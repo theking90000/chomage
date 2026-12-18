@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sync/atomic"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
@@ -104,12 +105,35 @@ func (i *installer) enroll(ctx context.Context) error {
 }
 
 func (i *installer) boot(ctx context.Context) error {
+	return i.ramBoot(ctx, "")
+}
+
+// Only an explicit recovery choice on a later invocation can supply the
+// current Debian boot ID. A failed Talos probe never invokes this path.
+func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 	c := i.current
+	retrying := consoleBoot != ""
+	phase := c.Cluster.Trust.Pending
+	if i.debianBoot != "" || c.Cluster.Trust.SystemUID != "" ||
+		retrying && (phase != intent.Booting || !intent.UUID(consoleBoot)) ||
+		!retrying && phase != intent.Prepared {
+		return errCancelled
+	}
+	if err := i.git.verify(ctx, c); err != nil {
+		return err
+	}
+	if err := i.keys.Verify(i.git.checkout.Directory(), c); err != nil {
+		return err
+	}
+	previous := i.git.checkout.Revision()
 	name := c.Names()[0]
 	m := c.Machines[name]
 	f, err := i.inspectDebian(ctx, target(m))
 	if err != nil {
 		return err
+	}
+	if retrying && f.BootID != consoleBoot {
+		return fmt.Errorf("%w, console and SSH boot IDs differ", debian.ErrIdentity)
 	}
 	req, err := request(c, m, f.BootID).Pin(f)
 	if err != nil {
@@ -122,7 +146,13 @@ func (i *installer) boot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err = i.ui.confirm(ctx, describe(c)+fmt.Sprintf("\nBoot %s · %s/%d via %s\nVerify exclusive access, provider console recovery and DHCPv4 on this address. Keep the console open.\nFetch and verify up to %d MiB of Talos %s boot images, publish the boot checkpoint and interrupt Debian once. SSH will disconnect. The maintenance API allows %s.\nDisk installation needs separate approval.", f.BootID, f.Link.Address, f.Link.PrefixLength, f.Link.Gateway, (release.Kernel.Size+release.Initramfs.Size+(1<<20)-1)>>20, release.Version, req.AdminIPv4), "boot "+name); err != nil {
+	phrase, description := "boot "+name, describe(c)
+	if retrying {
+		phrase = "retry boot " + name
+		description += "\nConfirm the previous handoff never started or the guest has since rebooted into verified Debian. Stop if uncertain.\nThis publishes a fresh reservation on main with the same encrypted identities."
+	}
+	description += fmt.Sprintf("\nBoot %s · %s/%d via %s\nVerify exclusive access, provider console recovery and DHCPv4 on this address. Keep the console open.\nFetch and verify up to %d MiB of Talos %s boot images, publish the boot checkpoint and interrupt Debian once. SSH will disconnect. The maintenance API allows %s.\nDisk installation needs separate approval.", f.BootID, f.Link.Address, f.Link.PrefixLength, f.Link.Gateway, (release.Kernel.Size+release.Initramfs.Size+(1<<20)-1)>>20, release.Version, req.AdminIPv4)
+	if err = i.ui.confirm(ctx, description, phrase); err != nil {
 		return err
 	}
 	req.CacheDir, err = i.ops.fetch(ctx, release)
@@ -138,7 +168,18 @@ func (i *installer) boot(ctx context.Context) error {
 	if err = req.Preflight(latest); err != nil {
 		return err
 	}
-	if err = i.advance(ctx, intent.Booting, ""); err != nil {
+	if i.git.checkout.Revision() != previous {
+		return errRevision
+	}
+	if retrying {
+		ring, err := i.keys.RenewBoot(c)
+		if err != nil {
+			return err
+		}
+		if err = i.save(ctx, c, ring); err != nil {
+			return err
+		}
+	} else if err = i.advance(ctx, intent.Booting, ""); err != nil {
 		return err
 	}
 	stored := i.current.Machines[name]
@@ -146,11 +187,29 @@ func (i *installer) boot(ctx context.Context) error {
 		i.current.Cluster.Talos != req.Version || i.current.Cluster.Trust.Pending != intent.Booting {
 		return debian.ErrIdentity
 	}
+	// A later invocation cannot recover this one-use check from Git. The
+	// helper must already hold its exclusive guard before calling it.
+	reservation := i.git.checkout
+	if reservation.Revision() == previous {
+		return errRevision
+	}
+	var consumed atomic.Bool
+	defer consumed.Store(true) // Invalidate even an unused approval on return.
+	req.VerifyReservation = func(ctx context.Context) error {
+		if !consumed.CompareAndSwap(false, true) || i.git.checkout != reservation ||
+			i.current.Cluster.Trust.Pending != intent.Booting {
+			return errRevision
+		}
+		if err := i.keys.Verify(reservation.Directory(), i.current); err != nil {
+			return err
+		}
+		return i.git.verify(ctx, i.current)
+	}
 	key := i.keys.MachineSSH()
 	defer clear(key)
+	i.debianBoot = f.BootID
 	if err = i.ops.boot(ctx, req, key); err != nil {
 		return errors.Join(err, errors.New("boot checkpoint retained, inspect the provider console before continuing, no automatic second handoff"))
 	}
-	i.debianBoot = f.BootID
 	return nil
 }

@@ -17,12 +17,30 @@ func (i *installer) install(ctx context.Context) error {
 	c := i.current
 	name := c.Names()[0]
 	m := c.Machines[name]
-	pin, err := i.ui.ask(ctx, "\n"+describe(c)+"\nWait for Talos maintenance mode. Use the independent console for this guest.\nEnter the current base64 certificate fingerprint from the displayed --cert-fingerprint option, or press Enter to stop.")
+	prompt := "\n" + describe(c) + "\nWait for Talos maintenance mode. Use the independent console for this guest.\nEnter the current base64 certificate fingerprint from the displayed --cert-fingerprint option, or press Enter to stop."
+	check := "check debian " + name
+	if i.debianBoot == "" {
+		prompt += fmt.Sprintf("\nIf the console shows the enrolled Debian system and you have ruled out a pending handoff, type %q for a read-only check.", check)
+	}
+	pin, err := i.ui.ask(ctx, prompt)
 	if err != nil {
 		return err
 	}
 	if pin == "" {
 		return errCancelled
+	}
+	if pin == check {
+		if i.debianBoot != "" {
+			return errCancelled
+		}
+		boot, err := i.ui.ask(ctx, "In the provider console, run cat /proc/sys/kernel/random/boot_id on Debian. Enter its UUID, or press Enter to stop.")
+		if err != nil {
+			return err
+		}
+		if !intent.UUID(boot) {
+			return errCancelled
+		}
+		return i.ramBoot(ctx, boot)
 	}
 	f, err := i.ops.maintenance(ctx, c, pin)
 	if err != nil {

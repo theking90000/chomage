@@ -83,6 +83,7 @@ func TestHandoffRejectsDifferentAssetOrArgumentsBeforeDial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.VerifyReservation = func(context.Context) error { t.Fatal("consumed invalid request"); return nil }
 	deny := func(context.Context, string) (net.Conn, error) {
 		t.Fatal("contacted a host with mismatched assets or arguments")
 		return nil, nil
@@ -131,6 +132,10 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 		v["ssh"] = "198.51.100.41 30100 192.0.2.10 22"
 	case "busy":
 		v["loaded"] = "1"
+	case "before-guard":
+		v["guard"] = "1:42"
+	case "before-pending":
+		v["idle"] = "0"
 	case "before-link":
 		v["links"] = strings.ReplaceAll(v["links"], "eth0", "eth1")
 		v["routes4"] = strings.ReplaceAll(v["routes4"], "eth0", "eth1")
@@ -157,14 +162,15 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 		tr.header += line
 	}
 	switch scenario {
-	case "refusal", "oversized", "helper-identity":
-		reply := map[string]string{"refusal": "prerequisite\n", "oversized": strings.Repeat("DO-NOT-PRINT", 50) + "\n", "helper-identity": "identity\n"}[scenario]
+	case "refusal", "oversized", "helper-identity", "missing-guard-id", "invalid-guard-id":
+		reply := map[string]string{"refusal": "prerequisite\n", "oversized": strings.Repeat("DO-NOT-PRINT", 50) + "\n", "helper-identity": "identity\n",
+			"missing-guard-id": "ready\n", "invalid-guard-id": "ready clear\n"}[scenario]
 		_, _ = io.WriteString(ch, reply)
 		b, _ := io.ReadAll(reader)
 		tr.contents = string(b)
 		return
 	}
-	if _, err := io.WriteString(ch, "ready\n"); err != nil {
+	if _, err := io.WriteString(ch, "ready 1:42\n"); err != nil {
 		return
 	}
 	b := make([]byte, len(fakeKernel+fakeInitrd))
@@ -193,7 +199,14 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 		return
 	}
 	v["memory"] = strings.Replace(v["memory"], "1600000", "1350000", 1)
+	v["guard"] = "1:42"
 	switch scenario {
+	case "lost-guard":
+		v["guard"] = "clear"
+	case "replaced-guard":
+		v["guard"] = "1:43"
+	case "pending-during-transfer":
+		v["idle"] = "0"
 	case "changed-id":
 		v["uuid"] = strings.Replace(v["uuid"], "45", "46", 1)
 	case "new-boot":
@@ -236,6 +249,7 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 func TestHandoffSSH(t *testing.T) {
 	host, _ := syntheticKey(t)
 	user, key := syntheticKey(t)
+	stale := errors.New("reservation superseded")
 	for _, tc := range []struct {
 		name     string
 		want     error
@@ -244,14 +258,19 @@ func TestHandoffSSH(t *testing.T) {
 	}{
 		{"accepted", nil, 3, true}, {"debian-sudo", nil, 3, true},
 		{"stale-boot", ErrIdentity, 1, false}, {"admin-drift", ErrIdentity, 1, false}, {"busy", ErrPrerequisite, 1, false},
+		{"before-guard", ErrPrerequisite, 1, false}, {"before-pending", ErrPrerequisite, 1, false},
 		{"before-link", ErrIdentity, 1, false}, {"before-gateway", ErrIdentity, 1, false}, {"before-prefix", ErrIdentity, 1, false}, {"before-layout", ErrIdentity, 1, false},
 		{"refusal", ErrPrerequisite, 2, false}, {"helper-identity", ErrIdentity, 2, false}, {"oversized", ErrStaging, 2, false},
+		{"missing-guard-id", ErrStaging, 2, false}, {"invalid-guard-id", ErrStaging, 2, false},
+		{"stale-reservation", stale, 2, false},
 		{"integrity", artifacts.ErrIntegrity, 2, false}, {"wrong-digest", ErrStaging, 2, false}, {"truncated", ErrStaging, 2, false},
 		{"wrong-manifest", ErrStaging, 2, false}, {"new-link", ErrIdentity, 3, false},
 		{"cancel", context.Canceled, 2, false}, {"short-kernel", ErrStaging, 2, false}, {"short-initrd", ErrStaging, 2, false},
 		{"changed-id", ErrIdentity, 3, false}, {"new-boot", ErrIdentity, 3, false}, {"new-source", ErrIdentity, 3, false},
 		{"new-route", ErrIdentity, 3, false}, {"new-layout", ErrIdentity, 3, false},
 		{"loaded-during-transfer", ErrPrerequisite, 3, false}, {"low-memory", ErrPrerequisite, 3, false},
+		{"pending-during-transfer", ErrPrerequisite, 3, false},
+		{"lost-guard", ErrPrerequisite, 3, false}, {"replaced-guard", ErrPrerequisite, 3, false},
 		{"lost-after-dispatch", ErrHandoffUnconfirmed, 3, true}, {"error-after-dispatch", ErrHandoffUnconfirmed, 3, true},
 		{"extra-after-dispatch", ErrHandoffUnconfirmed, 3, true},
 	} {
@@ -299,7 +318,18 @@ func TestHandoffSSH(t *testing.T) {
 			r := testRelease()
 			// Only the internal simulation receives synthetic image bytes.
 			req.pins.release = r
+			checked := 0
+			req.VerifyReservation = func(context.Context) error {
+				checked++
+				if tc.want == stale {
+					return stale
+				}
+				return nil
+			}
 			err = startRAM(ctx, req, key, dial, r, strings.NewReader(kernel), strings.NewReader(initrd))
+			if checked > 1 || (checked == 1) != (tc.channels == 3 || tc.want == stale) {
+				t.Fatal("reservation checked at wrong step", checked)
+			}
 			if !errors.Is(err, tc.want) || errors.Is(err, ErrHandoffUnconfirmed) != (tc.want == ErrHandoffUnconfirmed) ||
 				err != nil && strings.Contains(err.Error(), "DO-NOT-PRINT") {
 				t.Fatalf("want %v, got %v", tc.want, err)
@@ -325,7 +355,8 @@ func TestHandoffSSH(t *testing.T) {
 				if tc.channels == 3 && tr.contents != fakeKernel+fakeInitrd {
 					t.Fatal("wrong or truncated payload")
 				}
-				if (tc.name == "refusal" || tc.name == "helper-identity" || tc.name == "oversized") && tr.contents != "" {
+				if (tc.name == "refusal" || tc.name == "helper-identity" || tc.name == "oversized" ||
+					tc.name == "missing-guard-id" || tc.name == "invalid-guard-id") && tr.contents != "" {
 					t.Fatal("sent data before readiness")
 				}
 				decision := ""

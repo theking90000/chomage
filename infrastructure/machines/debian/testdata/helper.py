@@ -55,7 +55,7 @@ def simulate(arch, mode):
             return bytes(4 if mode == "unknown-efi" else 5)
         return {
             "/proc/sys/kernel/kexec_load_disabled": b"0",
-            "/sys/kernel/kexec_loaded": b"1" if loaded or mode == "busy" else b"0",
+            "/sys/kernel/kexec_loaded": b"1" if loaded or mode == "busy" or (mode == "late-load" and len(replies) == 2) else b"0",
             "/sys/kernel/security/lockdown": b"[none] integrity confidentiality",
             "/proc/meminfo": b"MemAvailable: 1550000 kB\nSwapTotal: 0 kB\n",
             "/boot/config-fake": b"CONFIG_KEXEC_FILE=y\n" if mode != "no-support" else b"",
@@ -88,6 +88,10 @@ def simulate(arch, mode):
         if args[0] == "/usr/bin/findmnt":
             return b"tmpfs\n" if mode != "disk" else b"ext4\n"
         assert args[0] == command
+        if args[1:] == ("show", "-p", "NJobs"):
+            if mode == "unknown-jobs":
+                return b""
+            return b"NJobs=1\n" if mode == "pending" or (mode == "late-job" and len(replies) == 2) else b"NJobs=0\n"
         if args[1] == "show":
             return b"LoadState=loaded\nActiveState=inactive\nNeedDaemonReload=no\n"
         return {"--version": b"systemd 257", "is-system-running": b"running\n"}[args[1]]
@@ -118,16 +122,29 @@ def simulate(arch, mode):
         loaded = True
         return 0
 
+    def lstat(path):
+        if path == "/run":
+            return Obj(st_dev=1, st_mode=0o755, st_uid=0)
+        assert path == "/run/test" and os.mkdir.called
+        inode = 43 if mode == "replaced-guard" and len(replies) >= 2 else 42
+        return Obj(st_dev=1, st_ino=inode, st_mode=0o700, st_uid=0)
+
+    def scheduled(path):
+        assert path == "/run/systemd/shutdown/scheduled"
+        return mode == "scheduled" or (mode == "late-shutdown" and len(replies) == 2)
+
     os = Obj(open=open_writer, O_TMPFILE=1, O_RDWR=2, fdopen=lambda fd, _: files[fd],
-             fstat=fstat, path=Obj(samestat=lambda a, b: a.st_ino == b.st_ino, exists=lambda _: False),
+             fstat=fstat, path=Obj(samestat=lambda a, b: a.st_ino == b.st_ino, exists=lambda _: False, lexists=scheduled),
              umask=Mock(), geteuid=lambda: 0, mkdir=Mock(), rmdir=Mock(),
              sync=lambda: calls.append("sync"),
              environ={"SSH_CONNECTION": "198.51.100.40 30100 192.0.2.10 22"},
              statvfs=lambda _: Obj(f_bavail=0 if mode == "full" else 128*MIB, f_frsize=1),
-             lstat=lambda _: Obj(st_dev=1, st_mode=0o755, st_uid=0),
+             lstat=lstat,
              uname=lambda: Obj(machine={"amd64":"x86_64", "arm64":"aarch64"}[arch], release="fake"))
     if mode == "wrong-peer":
         os.environ["SSH_CONNECTION"] = "198.51.100.41 30100 192.0.2.10 22"
+    if mode == "concurrent":
+        os.mkdir.side_effect = FileExistsError()
     if mode == "tampered":
         stdin = stdin.replace(KERNEL, b"X" * len(KERNEL))
     env = dict(__builtins__=safe, SYSTEMCTL=command, GUARD="/run/test", MIB=MIB,
@@ -143,15 +160,19 @@ def simulate(arch, mode):
         assert mode == "ok" and replies == ["ready", "verified", "queued"]
     except SystemExit as exc:
         assert mode not in ("ok", "rejected-queue") and exc.code == 1
+    except FileExistsError:
+        assert mode == "concurrent"
     except OSError:
         assert mode == "rejected-queue"
     expected = {"ok": ["load", "sync", "queue"], "rejected-load": ["load"],
                 "rejected-queue": ["load", "sync", "queue"]}
     assert calls == expected.get(mode, []), mode
-    assert os.rmdir.called == (os.mkdir.called and not calls), mode
+    own = os.mkdir.called and mode not in ("concurrent", "replaced-guard")
+    assert os.rmdir.called == (own and not calls), mode
 
 
 for case in ("ok", "rejected-load", "rejected-queue", "missing-decision", "extra-byte",
+             "pending", "unknown-jobs", "scheduled", "late-job", "late-shutdown", "late-load", "concurrent", "replaced-guard",
              "changed-link", "changed-mac", "changed-prefix", "changed-gateway", "duplicate-default", "tampered-args",
              "wrong-peer", "new-boot", "full", "disk", "no-support", "busy", "tampered"):
     simulate("amd64", case)

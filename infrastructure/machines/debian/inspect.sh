@@ -84,6 +84,22 @@ printf '\000disabled\000'
 if [ -r /proc/sys/kernel/kexec_load_disabled ]; then cat /proc/sys/kernel/kexec_load_disabled; fi
 printf '\000tool\000'
 if command -v kexec >/dev/null 2>&1; then printf 1; else printf 0; fi
+printf '\000guard\000'
+# A guard can represent an in-flight or uncertain handoff. Never clear it.
+guard=/run/chomage-ram-boot
+if [ -e "$guard" ] || [ -L "$guard" ]; then
+    [ ! -L "$guard" ] && [ -d "$guard" ] || exit 1
+    [ "$(stat -c '%u:%a' "$guard")" = 0:700 ]
+    stat -c '%d:%i' "$guard"
+else
+    printf clear
+fi
+printf '\000idle\000'
+scheduled=/run/systemd/shutdown/scheduled
+if [ ! -e "$scheduled" ] && [ ! -L "$scheduled" ] &&
+    systemctl is-system-running --quiet &&
+    jobs=$(systemctl show -p NJobs) && [ "$jobs" = NJobs=0 ]
+then printf 1; else printf 0; fi
 printf '\000lockdown\000'
 if [ -r /sys/kernel/security/lockdown ]; then cat /sys/kernel/security/lockdown; fi
 printf '\000secureboot\000'

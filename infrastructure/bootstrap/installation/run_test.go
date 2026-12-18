@@ -87,20 +87,29 @@ func simulate(t *testing.T) *drill {
 			SSHHostKey: pin.HostKey, SSHPort: pin.Port, SSHUser: pin.User,
 			BootID: debianID, SSHPeerIPv4: "198.51.100.40", RootPartition: "/dev/vda1", MemoryBytes: 2 << 30, AvailableBytes: 1500 << 20,
 			KexecConfigured: true, KexecFileConfigured: true, Lockdown: "none", SecureBoot: "not-applicable",
+			HandoffGuard: "clear", BootIdle: true,
 			Partitions: []debian.Partition{{Type: "0x83", Path: "/dev/vda1", Mountpoints: []string{"/"}}},
 			Link: debian.Link{Name: "ens3", Address: m.Address, MAC: m.Identity.MAC, PrefixLength: 24, Gateway: "192.0.2.1",
 				Routes: []debian.Route{{Destination: "0.0.0.0/0", Gateway: "192.0.2.1", Source: m.Address}}}}, nil
 	}
 	d.ops.fetch = func(_ context.Context, r artifacts.Release) (string, error) {
-		verify(intent.Prepared)
+		phase := d.current.Cluster.Trust.Pending
+		if phase != intent.Prepared && phase != intent.Booting {
+			t.Fatal("fetched outside a boot authorization")
+		}
+		verify(phase)
 		if release != r {
 			t.Fatal("wrong platform release")
 		}
 		return "/synthetic", nil
 	}
-	d.ops.boot = func(_ context.Context, req debian.RAMBootRequest, private []byte) error {
+	d.ops.boot = func(ctx context.Context, req debian.RAMBootRequest, private []byte) error {
+		if err := req.VerifyReservation(ctx); err != nil {
+			return err
+		}
 		verify(intent.Booting)
-		if req.Target != target(m) || req.ExpectedBootID != debianID || req.CacheDir != "/synthetic" || !bytes.Equal(key, private) {
+		if req.Target != target(m) || req.ExpectedBootID != d.debianBoot || !intent.UUID(d.debianBoot) ||
+			req.CacheDir != "/synthetic" || !bytes.Equal(key, private) {
 			t.Fatal("changed boot request")
 		}
 		d.effects = append(d.effects, "boot")

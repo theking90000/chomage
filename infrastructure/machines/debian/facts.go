@@ -44,6 +44,8 @@ type Facts struct {
 	KexecLoaded         bool            `json:"kexecLoaded"`
 	KexecDisabled       bool            `json:"kexecDisabled"`
 	KexecTool           bool            `json:"kexecTool"`
+	HandoffGuard        string          `json:"handoffGuard"` // "clear" or the root-owned guard's device and inode.
+	BootIdle            bool            `json:"bootIdle"`     // Running, no scheduled shutdown or queued jobs.
 	Lockdown            string          `json:"lockdown"`
 	SecureBoot          string          `json:"secureBoot"`
 }
@@ -51,7 +53,7 @@ type Facts struct {
 var fields = []string{
 	"os", "arch", "firmware", "virtualization", "kvm", "uuid", "boot",
 	"ssh", "root", "disks", "partitions", "links", "routes4", "routes6", "memory",
-	"kernel", "fileload", "loaded", "disabled", "tool", "lockdown", "secureboot",
+	"kernel", "fileload", "loaded", "disabled", "tool", "guard", "idle", "lockdown", "secureboot",
 }
 
 type sections map[string]string
@@ -227,7 +229,11 @@ func (f *Facts) kernel(v sections) bool {
 	default:
 		return false
 	}
-	for key, dst := range map[string]*bool{"loaded": &f.KexecLoaded, "disabled": &f.KexecDisabled, "tool": &f.KexecTool} {
+	f.HandoffGuard = v["guard"]
+	if f.HandoffGuard != "clear" && !validGuard(f.HandoffGuard) {
+		return false
+	}
+	for key, dst := range map[string]*bool{"loaded": &f.KexecLoaded, "disabled": &f.KexecDisabled, "tool": &f.KexecTool, "idle": &f.BootIdle} {
 		if v[key] != "1" && v[key] != "0" {
 			return false
 		}
@@ -263,4 +269,18 @@ func (f *Facts) kernel(v sections) bool {
 		return false
 	}
 	return v["secureboot"] == "" || f.Firmware == "uefi"
+}
+
+func validGuard(id string) bool {
+	device, inode, ok := strings.Cut(id, ":")
+	if !ok {
+		return false
+	}
+	for _, field := range []string{device, inode} {
+		n, err := strconv.ParseUint(field, 10, 64)
+		if err != nil || n == 0 || strconv.FormatUint(n, 10) != field {
+			return false
+		}
+	}
+	return true
 }

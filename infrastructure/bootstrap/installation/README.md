@@ -33,7 +33,7 @@ The Cluster and Keyring change together in a fast-forward Git commit. The first 
 |---|---|
 | No trust | Read and verify enrollment, then create the first platform signers |
 | `prepared` | Reinspect the pinned Debian machine before offering the RAM boot |
-| `booting` | Verify Talos maintenance mode at the console before offering installation. Never resubmit the handoff automatically |
+| `booting` | Verify Talos maintenance mode at the console. If Debian is running, the operator can explicitly request the recovery check below |
 | `installing` | Authenticate the installed Talos system and require positive proof that etcd is fresh. Never repeat the disk request |
 | `starting-etcd` | Read health and identity only. Never dispatch another etcd bootstrap |
 | Bound system UID | Observe the existing platform and reconcile the authorized Flux installation and binding |
@@ -41,6 +41,19 @@ The Cluster and Keyring change together in a fast-forward Git commit. The first 
 The phases are reservations. An interrupted operation may have been accepted even when the caller saw an error. A local Git commit alone is insufficient to authorize a write. If publication fails, keep the local checkout and review the proposed fast-forward on retry. If Git history diverges, stop and inspect both histories. Never reset a pending operation by editing the UID, removing a phase, checking out an old revision or deleting the Keyring.
 
 If the expected next state never appears, examine the provider console and preserve the Git history. In particular a crash between reservation and dispatch can require operator intervention. Proof of a fresh etcd data directory is valid for one installed boot and one process. See [commissioning](../../machines/commission/README.md) and [credential recovery](../../../docs/recovery.md).
+
+## Interrupted RAM boot
+
+On a new `bootstrap` invocation at `booting`, the maintenance fingerprint is still the normal next input. A failed Talos connection never triggers an SSH fallback. Stop if a handoff might still be running, another administrator has access, or the result of a previous write remains uncertain.
+
+Use the following recovery path only when the independent console confirms the previous handoff never started or the guest has since rebooted into the enrolled Debian system.
+
+1. At the fingerprint prompt type `check debian beacon`, substituting your Machine name. In the provider console, run `cat /proc/sys/kernel/random/boot_id`. Enter that UUID. Bootstrap verifies the current Git revision and Keyring, matches the console UUID to a pinned SSH inspection and checks the guest is idle. No machine settings change.
+2. Review the machine and address again. To interrupt this specific Debian boot once, type `retry boot beacon` with the same Machine name. Press Enter to stop instead. The initial `boot beacon` approval cannot authorize recovery.
+3. Bootstrap rechecks the guest after fetching the images. It publishes and independently verifies a fresh fast-forward on `main`, resealing the same Keyring without changing credentials or advancing trust. Only this invocation can consume that reservation. Publishing a retained local commit after a failed push never dispatches its handoff.
+4. The helper holds an exclusive [guest guard](../../machines/debian/README.md) while bootstrap checks that the exact reservation is still current and repeats the live inventory. On success, use the new maintenance fingerprint from the console. Installation and etcd initialization retain their separate approvals and can never be retried through this path.
+
+The checkout lock protects one local directory. Competing clones can supersede an earlier reservation, and only one helper can hold the guest guard on that boot. Git and the guest cannot form an atomic transaction. Keep other writers and reboot mechanisms stopped throughout. Never delete a guard, unload a kernel, or force a reboot to bypass a refusal.
 
 ## Verification
 

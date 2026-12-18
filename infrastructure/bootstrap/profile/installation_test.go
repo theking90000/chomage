@@ -58,6 +58,17 @@ func TestRecoverEachInstallationPhase(t *testing.T) {
 		if c.Cluster.Trust.Pending != stage || !maps.Equal(ring.PublicKeys, initial.PublicKeys) {
 			t.Fatal("bad transition")
 		}
+		renewed, renewalErr := s.RenewBoot(c)
+		if stage == intent.Booting {
+			must(t, renewalErr)
+			if renewed.Encrypted == ring.Encrypted || !maps.Equal(renewed.PublicKeys, ring.PublicKeys) ||
+				renewed.SOPSRecipient != ring.SOPSRecipient {
+				t.Fatal("renewal must change only the ciphertext")
+			}
+			ring = renewed // Recover the renewed checkpoint on a clean workstation.
+		} else if renewalErr == nil {
+			t.Fatal("renewed a reservation outside the boot stage")
+		}
 		files, err := intent.Split(c)
 		must(t, err)
 		must(t, files.Put("Keyring", fixtureName, "arbitrary.yaml", ring))
@@ -109,6 +120,9 @@ func TestRecoverEachInstallationPhase(t *testing.T) {
 		}
 		if _, _, err = s.Advance(changed, next, uid); err == nil {
 			t.Fatal("retargeted installation")
+		}
+		if _, err = s.RenewBoot(changed); err == nil {
+			t.Fatal("retargeted boot reservation")
 		}
 		if _, _, err = s.Advance(c, stage, uid); err == nil {
 			t.Fatal("repeated transition")

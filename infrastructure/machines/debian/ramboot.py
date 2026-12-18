@@ -84,6 +84,8 @@ def preflight(boot, arch, needed):
            read("/proc/meminfo", 65536).splitlines()) if len(p) == 3 and p[2] == b"kB"}
     require(mem[b"MemAvailable:"] >= needed and mem[b"SwapTotal:"] == 0)
     require(command(SYSTEMCTL, "is-system-running") == b"running\n")
+    require(not os.path.lexists("/run/systemd/shutdown/scheduled"))
+    require(command(SYSTEMCTL, "show", "-p", "NJobs") == b"NJobs=0\n")
     for unit in ("kexec.target", "systemd-kexec.service"):
         state = command(SYSTEMCTL, "show", "-p", "LoadState", "-p", "ActiveState",
                         "-p", "NeedDaemonReload", unit).splitlines()
@@ -136,9 +138,12 @@ def run():
     preflight(boot, arch, 512*MIB + 3*total)
     network(server, name, mac, prefix, gateway)
     os.mkdir(GUARD, 0o700)
+    lock = os.lstat(GUARD)
+    require(stat.S_ISDIR(lock.st_mode) and lock.st_dev == root.st_dev
+            and lock.st_uid == 0 and lock.st_mode & 0o7777 == 0o700)
     dispatched = False
     try:
-        print("ready", flush=True)
+        print("ready", "%d:%d" % (lock.st_dev, lock.st_ino), flush=True)
         k, khash = stage(*kernel, root.st_dev)
         i, ihash = stage(*initrd, root.st_dev)
         print("verified", khash, ihash, digest, flush=True)
@@ -154,6 +159,9 @@ def run():
         call.argtypes = [long, long, long, long, ctypes.c_char_p, long]
         nr = {"amd64": 320, "arm64": 294}[arch]
         require(read("/sys/kernel/kexec_loaded").strip() == b"0")
+        require(os.path.samestat(lock, os.lstat(GUARD)))
+        # Keep the guard through any failure from the first possible
+        # kernel write onward. A new boot provides a fresh /run.
         dispatched = True
         require(call(nr, k.fileno(), i.fileno(), len(args)+1, args, 0) == 0)
         require(read("/sys/kernel/kexec_loaded").strip() == b"1")
@@ -162,7 +170,7 @@ def run():
         command(SYSTEMCTL, "--no-ask-password", "--no-block", "kexec")
         print("queued", flush=True)
     finally:
-        if not dispatched:
+        if not dispatched and os.path.samestat(lock, os.lstat(GUARD)):
             os.rmdir(GUARD)
 
 

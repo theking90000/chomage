@@ -29,7 +29,11 @@ type RAMBootRequest struct {
 	CacheDir       string
 	ExpectedBootID string
 	AdminIPv4      netip.Prefix // Single /32 observed by the destination SSH server.
-	pins           *bootPins
+	// VerifyReservation must consume this invocation's fresh approval and
+	// recheck the published revision while the exclusive guest guard is held.
+	// BootRAM requires it. Read-only inspection and preflight do not call it.
+	VerifyReservation func(context.Context) error
+	pins              *bootPins
 }
 
 // Keep a private copy of the exact evidence presented for authorization.
@@ -124,7 +128,7 @@ func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
 	if err != nil {
 		return err
 	}
-	if req.pins == nil {
+	if req.pins == nil || req.VerifyReservation == nil {
 		return ErrInvalidTarget
 	}
 	kernel, err := artifacts.Open(ctx, req.CacheDir, release.Kernel)
@@ -227,6 +231,8 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 		return fmt.Errorf("%w, inconsistent link or memory observation", ErrIncomplete)
 	case !f.plainLayout():
 		return fmt.Errorf("%w, unexpected storage layout", ErrPrerequisite)
+	case f.HandoffGuard != "clear" || !f.BootIdle:
+		return fmt.Errorf("%w, unresolved handoff guard or system transition", ErrPrerequisite)
 	case !f.KexecConfigured || !f.KexecFileConfigured || f.KexecLoaded || f.KexecDisabled || f.Lockdown != "none":
 		return fmt.Errorf("%w, kernel loading state", ErrPrerequisite)
 	case f.Firmware == "bios" && f.SecureBoot != "not-applicable" || f.Firmware == "uefi" && f.SecureBoot != "disabled":
@@ -251,7 +257,7 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 	if err != nil {
 		return err
 	}
-	if req.pins == nil || req.Target != req.pins.target || release != req.pins.release ||
+	if req.pins == nil || req.VerifyReservation == nil || req.Target != req.pins.target || release != req.pins.release ||
 		release.Arch != req.Target.Arch || release.Version != req.Version || args != req.pins.args {
 		return ErrInvalidTarget
 	}
@@ -294,8 +300,13 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if _, err := io.WriteString(in, manifest); err != nil {
 			return ErrStaging
 		}
-		if err := expect(reply, "ready"); err != nil {
+		line, err := readReply(reply)
+		if err != nil {
 			return err
+		}
+		guard, ready := strings.CutPrefix(line, "ready ")
+		if !ready || !validGuard(guard) {
+			return ErrStaging
 		}
 		if _, err := io.CopyN(in, kernel, k.Size); err != nil {
 			return ErrStaging
@@ -306,12 +317,20 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if err := expect(reply, "verified "+k.SHA256+" "+i.SHA256+" "+digest); err != nil {
 			return err
 		}
-		// The helper is blocked on an explicit final instruction. Recheck
-		// all inventory on a second channel of the same pinned SSH session.
+		// The helper is blocked on an explicit final instruction. Check the
+		// fresh reservation under its guard, then all inventory on a second
+		// channel of the same pinned SSH session.
+		if err := req.VerifyReservation(ctx); err != nil {
+			return err
+		}
 		last, err := r.observe()
 		if err != nil {
 			return err
 		}
+		if last.HandoffGuard != guard {
+			return fmt.Errorf("%w, handoff guard changed", ErrPrerequisite)
+		}
+		last.HandoffGuard = "clear" // Only our own verified guard may differ.
 		if err := req.check(last, reserveBytes+2*total); err != nil {
 			return err
 		}
@@ -337,21 +356,30 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 }
 
 func expect(reply *bufio.Reader, want string) error {
-	line, err := reply.ReadSlice('\n')
+	line, err := readReply(reply)
 	if err != nil {
+		return err
+	}
+	if line != want {
 		return ErrStaging
 	}
+	return nil
+}
+
+func readReply(reply *bufio.Reader) (string, error) {
+	line, err := reply.ReadSlice('\n')
+	if err != nil {
+		return "", ErrStaging
+	}
 	switch string(line) {
-	case want + "\n":
-		return nil
 	case "identity\n":
-		return ErrIdentity
+		return "", ErrIdentity
 	case "prerequisite\n":
-		return ErrPrerequisite
+		return "", ErrPrerequisite
 	case "integrity\n":
-		return artifacts.ErrIntegrity
+		return "", artifacts.ErrIntegrity
 	default:
-		return ErrStaging
+		return string(line[:len(line)-1]), nil
 	}
 }
 

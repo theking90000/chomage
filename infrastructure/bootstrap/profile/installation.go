@@ -71,11 +71,26 @@ func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, 
 	return intent.Config{}, intent.Keyring{}, err
 }
 
+func (s *Session) installationMatches(c intent.Config) bool {
+	return s.matches(c) && c.ValidateCredentials() == nil && s.files["talos-secrets.yaml"] != nil &&
+		s.files["talosconfig"] != nil && s.files["kubeconfig"] != nil
+}
+
+// RenewBoot reseals the same authenticated authority and credentials with
+// fresh randomness. This permits a distinct Git reservation for one RAM
+// handoff without reversing trust or authorizing any machine operation.
+func (s *Session) RenewBoot(c intent.Config) (intent.Keyring, error) {
+	if c.Cluster.Trust.Pending != intent.Booting || c.Cluster.Trust.SystemUID != "" ||
+		!s.HasPublisher() || !s.installationMatches(c) {
+		return intent.Keyring{}, errCheckpoint
+	}
+	return sealed(c, s.box, s.files)
+}
+
 // Advance consumes the current authenticated phase. The system UID can only
 // be supplied by the caller after a verified Kubernetes readiness observation.
 func (s *Session) Advance(c intent.Config, phase, uid string) (intent.Config, intent.Keyring, error) {
-	if !s.matches(c) || c.ValidateCredentials() != nil || s.files["talos-secrets.yaml"] == nil ||
-		s.files["talosconfig"] == nil || s.files["kubeconfig"] == nil {
+	if !s.installationMatches(c) {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint
 	}
 	t := &c.Cluster.Trust

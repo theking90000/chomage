@@ -50,6 +50,10 @@ func TestOfflineOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := BootRAM(t.Context(), req, key); !errors.Is(err, ErrInvalidTarget) {
+		t.Fatal("request without a reservation reached the cache", err)
+	}
+	req.VerifyReservation = func(context.Context) error { t.Fatal("missing assets consumed the reservation"); return nil }
 	for _, tc := range []struct {
 		name   string
 		mutate func(*RAMBootRequest)
@@ -104,6 +108,9 @@ func TestRAMPreflight(t *testing.T) {
 		"memory":            func(f *Facts) { f.AvailableBytes = 1 },
 		"disabled":          func(f *Facts) { f.KexecDisabled = true },
 		"loaded":            func(f *Facts) { f.KexecLoaded = true },
+		"busy-guard":        func(f *Facts) { f.HandoffGuard = "1:42" },
+		"missing-guard":     func(f *Facts) { f.HandoffGuard = "" },
+		"pending-shutdown":  func(f *Facts) { f.BootIdle = false },
 		"missing":           func(f *Facts) { f.KexecConfigured = false },
 		"file-loading":      func(f *Facts) { f.KexecFileConfigured = false },
 		"lockdown":          func(f *Facts) { f.Lockdown = "integrity" },
