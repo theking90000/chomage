@@ -23,6 +23,11 @@ func TestRecoverEachInstallationPhase(t *testing.T) {
 	if _, err := exec.LookPath("talosctl"); err != nil {
 		t.Skip("requires local talosctl")
 	}
+	t.Run("direct", func(t *testing.T) { recoverInstallation(t, false) })
+	t.Run("tunnel", func(t *testing.T) { recoverInstallation(t, true) })
+}
+
+func recoverInstallation(t *testing.T, tunnel bool) {
 	f := newFixture(t)
 	root := t.TempDir()
 	c, err := config(f.root)
@@ -41,9 +46,20 @@ func TestRecoverEachInstallationPhase(t *testing.T) {
 	must(t, err)
 	defer func() { s.Close() }()
 	stale := capture(t, f.profile)
+	if tunnel {
+		c.Tunnel = &intent.Tunnel{Name: "backbone", Hub: "cp", Endpoint: "203.0.113.17:51820", Subnet: "10.68.0.0/24"}
+	}
 	draft := c
 	c, ring, err := s.Prepare(t.Context(), c)
 	must(t, err)
+	if tunnel {
+		if draft.Tunnel.Peers != nil || c.NodeAddress("cp") != "10.68.0.1" || len(s.files[tunnelFile]) == 0 {
+			t.Fatal("broken tunnel assignment")
+		}
+		if _, ok := privateProfile(s.files)[tunnelFile]; ok {
+			t.Fatal("tunnel private keys leaked into profile")
+		}
+	}
 	if _, _, err = s.Prepare(t.Context(), draft); err == nil {
 		t.Fatal("generated a second authority")
 	}
@@ -98,6 +114,25 @@ func TestRecoverEachInstallationPhase(t *testing.T) {
 				t.Fatal("lost credential", name)
 			}
 		}
+		if tunnel {
+			if err := checkTunnel(c, s.files); err != nil || c.NodeAddress("cp") != "10.68.0.1" {
+				t.Fatal("missing or changed WG identity", err)
+			}
+			if !bytes.Contains(s.files["kubeconfig"], []byte("192.0.2.10")) || !bytes.Contains(s.files["talosconfig"], []byte("192.0.2.10")) {
+				t.Fatal("direct management route lost")
+			}
+			changed := c
+			net := *c.Tunnel
+			net.Endpoint = "203.0.113.50:51820"
+			changed.Tunnel = &net
+			if s.matches(changed) || validateCustody(changed, s.files) == nil {
+				t.Fatal("tunnel transport was silently retargeted")
+			}
+			changed.Tunnel = nil
+			if s.matches(changed) || validateCustody(changed, s.files) == nil {
+				t.Fatal("downgraded into direct mode")
+			}
+		}
 		if stage == "" {
 			must(t, c.Validate())
 			if _, _, err = s.Advance(c, intent.Booting, ""); err == nil {
@@ -136,6 +171,20 @@ func TestRecoverEachInstallationPhase(t *testing.T) {
 			r, err := talosconfig.SingleRequest(c)
 			must(t, err)
 			must(t, talosconfig.VerifySingle(c, r.Installer, data))
+			if tunnel {
+				for _, key := range []string{"10.68.0.1", "kind: WireguardConfig", "192.0.2.10", "backendType: vxlan", "listenPort: 51820"} {
+					if !bytes.Contains(data, []byte(key)) {
+						t.Fatal("missing generated assertion", key)
+					}
+				}
+				for old, replacement := range map[string]string{"10.68.0.1": "10.68.0.5", "51820": "51821", "192.0.2.10": "192.0.2.3", "vxlan": "host-gw", "wg0": "wg1", "198.51.100.40/32": "0.0.0.0/0", "privateKey: ": "privateKey: invalid"} {
+					changed := bytes.ReplaceAll(data, []byte(old), []byte(replacement))
+					if bytes.Equal(data, changed) || talosconfig.VerifySingle(c, r.Installer, changed) == nil {
+						t.Fatal("accepted changed network field", old)
+					}
+					clear(changed)
+				}
+			}
 		} else if e == nil || data != nil {
 			t.Fatal("machine configuration released outside the boot stage")
 		}

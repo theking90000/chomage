@@ -154,6 +154,7 @@ func privateProfile(files map[string][]byte) map[string][]byte {
 	// A routine recovery never materializes the cluster's signing authority.
 	p := maps.Clone(files)
 	delete(p, "talos-secrets.yaml")
+	delete(p, tunnelFile)
 	delete(p, "authority.json")
 	return p
 }
@@ -250,7 +251,7 @@ func Seal(ctx context.Context, root string, opts Options) error {
 	}
 	defer wipe(files)
 	before := maps.Clone(files)
-	for _, key := range []string{"sops.agekey", "flux", "flux.pub", "known_hosts", "talosconfig", "kubeconfig", "dashboard-writer", "dashboard-writer.pub", "git-writer", "git-writer.pub", "ssh", "ssh.pub", "ssh_known_hosts", "wireguard.json"} {
+	for _, key := range []string{"sops.agekey", "flux", "flux.pub", "known_hosts", "talosconfig", "kubeconfig", "dashboard-writer", "dashboard-writer.pub", "git-writer", "git-writer.pub", "ssh", "ssh.pub", "ssh_known_hosts"} {
 		path := filepath.Join(dir, key)
 		if _, e := os.Lstat(path); errors.Is(e, os.ErrNotExist) {
 			continue

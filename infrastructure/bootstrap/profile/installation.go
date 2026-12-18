@@ -20,7 +20,7 @@ func (s *Session) MachineSSH() []byte {
 }
 
 func (s *Session) matches(c intent.Config) bool {
-	return s.cluster == c.Cluster.Name && bytes.Equal(s.files["authority.json"], authority(c))
+	return s.cluster == c.Cluster.Name && bytes.Equal(s.files["authority.json"], authority(c)) && checkTunnel(c, s.files) == nil
 }
 
 // Prepare creates a new authority only for the first enrolled control plane.
@@ -50,13 +50,24 @@ func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, 
 		clear(export)
 		return intent.Config{}, intent.Keyring{}, err
 	}
+	candidate := maps.Clone(s.files)
+	if c.Tunnel != nil {
+		tunnel, keyFile, e := enrollHub(c)
+		if e != nil {
+			clear(export)
+			clear(tc)
+			clear(kc)
+			return intent.Config{}, intent.Keyring{}, e
+		}
+		c.Tunnel = tunnel
+		candidate[tunnelFile] = keyFile
+	}
 	trust.Pending = intent.Prepared
 	c.Cluster.Trust = trust
-	candidate := maps.Clone(s.files)
 	candidate["talos-secrets.yaml"], candidate["talosconfig"], candidate["kubeconfig"] = export, tc, kc
 
 	// Exercise the actual native generator before taking Debian offline.
-	cfg, err := machineConfig(ctx, c, export)
+	cfg, err := machineConfig(ctx, c, candidate)
 	clear(cfg)
 	if err == nil {
 		var ring intent.Keyring
@@ -68,6 +79,7 @@ func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, 
 	clear(export)
 	clear(tc)
 	clear(kc)
+	clear(candidate[tunnelFile])
 	return intent.Config{}, intent.Keyring{}, err
 }
 
@@ -142,14 +154,24 @@ func (s *Session) MachineConfig(ctx context.Context, c intent.Config) ([]byte, e
 	if !s.matches(c) || c.Cluster.Trust.Pending != intent.Booting {
 		return nil, errCheckpoint
 	}
-	return machineConfig(ctx, c, s.files["talos-secrets.yaml"])
+	return machineConfig(ctx, c, s.files)
 }
 
-func machineConfig(ctx context.Context, c intent.Config, export []byte) ([]byte, error) {
-	r, err := talosconfig.SingleRequest(c)
+func machineConfig(ctx context.Context, c intent.Config, files map[string][]byte) ([]byte, error) {
+	keys, err := tunnelKeys(c, files)
 	if err != nil {
 		return nil, err
 	}
-	r.Secrets = export
+	defer wipe(keys)
+	var key []byte
+	if c.Tunnel != nil {
+		key = keys[c.Machines[c.Tunnel.Hub].Identity.UUID]
+	}
+	r, err := talosconfig.InstallationRequest(c, key)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(r.NetworkPatch)
+	r.Secrets = files["talos-secrets.yaml"]
 	return talosconfig.Generate(ctx, r)
 }

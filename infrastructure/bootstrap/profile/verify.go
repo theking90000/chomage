@@ -38,12 +38,20 @@ func authority(c intent.Config) []byte {
 		}{c.Cluster, c.Machines})
 		target = fmt.Sprintf("sha256:%x", sha256.Sum256(b))
 	}
+	// An optional Tunnel can be declared after init. Once enrolled, bind
+	// the public topology even after installation has reached readiness.
+	var tunnel string
+	if c.Tunnel != nil && c.Cluster.Trust != (intent.Trust{}) {
+		b, _ := json.Marshal(c.Tunnel)
+		tunnel = fmt.Sprintf("sha256:%x", sha256.Sum256(b))
+	}
 	data, _ := json.Marshal(struct {
 		Name   string
 		Trust  intent.Trust
 		Remote string
 		Target string `json:",omitempty"`
-	}{c.Cluster.Name, c.Cluster.Trust, remote, target})
+		Tunnel string `json:",omitempty"`
+	}{c.Cluster.Name, c.Cluster.Trust, remote, target, tunnel})
 	return data
 }
 
@@ -215,6 +223,9 @@ func validateClients(c intent.Config, files map[string][]byte) error {
 func validateCustody(c intent.Config, files map[string][]byte) error {
 	if !bytes.Equal(authority(c), files["authority.json"]) {
 		return errors.New("recovery credentials belong to a different trust domain or repository")
+	}
+	if err := checkTunnel(c, files); err != nil {
+		return err
 	}
 	if _, err := age.ParseX25519Identity(strings.TrimSpace(string(files["sops.agekey"]))); err != nil {
 		return errors.New("invalid SOPS identity")

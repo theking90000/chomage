@@ -8,10 +8,12 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
-// SingleRequest resolves a pinned, independently enrolled control plane. The
-// caller supplies Secrets only after the public target passes all checks.
+// SingleRequest resolves only the public target, including the node's
+// private network address when a Tunnel is present. Generation requires
+// InstallationRequest to also attach the authenticated private network patch.
 func SingleRequest(c intent.Config) (Request, error) {
 	if c.Cluster.Trust.Pending == "" || c.ValidateCredentials() != nil || len(c.Machines) != 1 {
 		return Request{}, errRequest
@@ -28,7 +30,58 @@ func SingleRequest(c intent.Config) (Request, error) {
 		Endpoint: netip.MustParseAddr(m.Address), NodeCount: 1,
 		Link: m.Provisioning.Link, AdminIPv4: netip.MustParsePrefix(m.Provisioning.AdminIPv4),
 	}
+	if t := c.Tunnel; t != nil {
+		if err := hubNetwork(c).Validate(); err != nil {
+			return Request{}, err
+		}
+		r.AdditionalSANs = []netip.Addr{r.Endpoint}
+		r.MeshIP = netip.MustParseAddr(c.NodeAddress(t.Hub))
+		r.Endpoint = r.MeshIP
+		r.Link = ""
+		return r, nil
+	}
 	if !r.validTarget() {
+		return Request{}, errRequest
+	}
+	return r, nil
+}
+
+// hubNetwork is reached only after validation of the initial control plane.
+// Operator clients connect to Machine.address. Kubernetes and etcd use the
+// assigned address on wg0. The UDP endpoint identifies a separate transport.
+func hubNetwork(c intent.Config) networking.Mesh {
+	t := c.Tunnel
+	peer := t.Peers[t.Hub]
+	p := c.Machines[t.Hub].Provisioning
+	return networking.Mesh{
+		Hub:      t.Hub,
+		Endpoint: netip.MustParseAddrPort(t.Endpoint),
+		Nodes: map[string]networking.Node{
+			t.Hub: {Link: p.Link, DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address), PublicKey: peer.PublicKey, ControlPlane: true},
+		},
+		AdminCIDRs: []netip.Prefix{netip.MustParsePrefix(p.AdminIPv4)},
+		AdminAPI:   true,
+		PodCIDRs:   []netip.Prefix{pods},
+	}
+}
+
+// InstallationRequest binds a private key to the enrolled public identity.
+// The caller supplies Secrets, then clears the returned NetworkPatch.
+func InstallationRequest(c intent.Config, private []byte) (Request, error) {
+	r, err := SingleRequest(c)
+	if err != nil {
+		return Request{}, err
+	}
+	if t := c.Tunnel; t != nil {
+		r.NetworkPatch, err = hubNetwork(c).Render(t.Hub, private)
+		if err != nil {
+			return Request{}, err
+		}
+	} else if len(private) != 0 {
+		return Request{}, errNetwork
+	}
+	if !r.validTarget() {
+		clear(r.NetworkPatch)
 		return Request{}, errRequest
 	}
 	return r, nil
@@ -38,15 +91,36 @@ func SingleRequest(c intent.Config) (Request, error) {
 // It accepts only fresh Generate output. It does not import arbitrary Talos
 // configuration or replace Generate's signer and native schema checks.
 func VerifySingle(c intent.Config, installer string, raw []byte) error {
-	r, err := SingleRequest(c)
-	if err != nil || installer != r.Installer || len(raw) == 0 || len(raw) > limit ||
+	if len(raw) == 0 || len(raw) > limit ||
 		(c.Cluster.Trust.Pending != intent.Booting && c.Cluster.Trust.Pending != intent.Installing) {
 		return errRequest
 	}
+	// Rebuild the expected patch from the public inventory. Only the private
+	// scalar is taken from the payload, and Render verifies its public half.
+	var private []byte
+	if c.Tunnel != nil {
+		for _, doc := range documents(raw) {
+			if text(doc, "kind") != "WireguardConfig" {
+				continue
+			}
+			if private != nil {
+				return errVerify
+			}
+			b, err := base64.StdEncoding.Strict().DecodeString(text(doc, "privateKey"))
+			defer clear(b)
+			if err != nil || len(b) != 32 {
+				return errVerify
+			}
+			private = b
+		}
+	}
+	r, err := InstallationRequest(c, private)
+	defer clear(r.NetworkPatch)
+	if err != nil || installer != r.Installer {
+		return errRequest
+	}
 	docs := targetDocuments(raw, r)
-	if docs == nil || !stringsMatch(list(docs["KubeAPIServerConfig"], "certExtraSANs"), r.sans()) ||
-		text(docs["KubeNodeConfig"], "taints", "node-role.kubernetes.io/control-plane") != "NoSchedule" ||
-		text(docs["KubeFlannelCNIConfig"], "backendType") != "host-gw" {
+	if docs == nil || !verifyControlPlaneNetwork(docs, r) {
 		return errVerify
 	}
 	// The root Talos document uses base64. The Kubernetes signer is PEM
