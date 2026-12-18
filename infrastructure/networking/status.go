@@ -102,6 +102,7 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 		return ErrLinkMismatch
 	}
 	want := map[string][]string{}
+	sources := map[string]string{}
 	for id, peer := range t.Peers {
 		if id == name {
 			continue
@@ -109,6 +110,9 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 		key := peer.PublicKey
 		if name != t.Hub {
 			key = t.Peers[t.Hub].PublicKey
+		}
+		if name == t.Hub {
+			sources[key] = peer.Source
 		}
 		want[key] = append(want[key], peer.Address+"/32")
 	}
@@ -132,7 +136,7 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 			}
 			if got.Endpoint != "" {
 				endpoint, e := netip.ParseAddrPort(got.Endpoint)
-				if e != nil || endpoint.Port() == 0 || !endpoint.Addr().Is4() || !endpoint.Addr().IsGlobalUnicast() {
+				if e != nil || endpoint.Port() == 0 || endpoint.String() != got.Endpoint || endpoint.Addr().String() != sources[got.PublicKey] || !intent.TransportSource(sources[got.PublicKey]) {
 					return ErrLinkMismatch
 				}
 			}

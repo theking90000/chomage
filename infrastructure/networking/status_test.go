@@ -14,7 +14,8 @@ func TestBoundPeerStatus(t *testing.T) {
 	}
 	net := &intent.Tunnel{Name: "backbone", Endpoint: m.Endpoint.String(), Hub: m.Hub, Subnet: "10.68.0.0/24", Peers: make(map[string]intent.TunnelPeer)}
 	for id, n := range m.Nodes {
-		net.Peers[id] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
+		source := map[string]string{"nat": "198.51.100.40", "metal": "203.0.113.8"}[id]
+		net.Peers[id] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String(), Source: source}
 	}
 	hub := []PeerStatus{
 		{PublicKey: m.Nodes["nat"].PublicKey, Endpoint: "198.51.100.40:35472", PersistentKeepaliveInterval: "0s", AllowedIPs: []string{"10.68.0.2/32"}},
@@ -23,6 +24,10 @@ func TestBoundPeerStatus(t *testing.T) {
 	nat := []PeerStatus{{PublicKey: m.Nodes["hub"].PublicKey, Endpoint: net.Endpoint, PersistentKeepaliveInterval: "25s", AllowedIPs: []string{"10.68.0.3/32", "10.68.0.1/32"}}}
 	if CheckPeers(net, "hub", hub) != nil || CheckPeers(net, "nat", nat) != nil {
 		t.Fatal("wrong hub or NAT status")
+	}
+	hub[0].Endpoint = "198.51.100.40:17282"
+	if CheckPeers(net, "hub", hub) != nil {
+		t.Fatal("legitimate change of NAT source port")
 	}
 	if nat[0].AllowedIPs[0] != "10.68.0.3/32" {
 		t.Fatal("modified evidence")
@@ -41,6 +46,7 @@ func TestBoundPeerStatus(t *testing.T) {
 			func(x *PeerStatus) { x.PresharedKeyConfigured = true },
 			func(x *PeerStatus) { x.PersistentKeepaliveInterval = "10s" },
 			func(x *PeerStatus) { x.Endpoint = "invalid" },
+			func(x *PeerStatus) { x.Endpoint = "198.51.100.41:17282" },
 		} {
 			changed := slices.Clone(peers)
 			edit(&changed[0])
