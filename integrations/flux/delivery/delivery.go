@@ -32,6 +32,20 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 }
 
 func RunWithProfile(ctx context.Context, c intent.Config, path string, state reconcile.State, planOnly bool, confirm Confirm, dir string) (Result, error) {
+	return Reconcile(ctx, c, path, state, Options{PlanOnly: planOnly, Confirm: confirm, Profile: dir})
+}
+
+// Options carries an optional dedicated writer in memory. It must come
+// from the unlocked instance, never from a publisher credential or Git.
+type Options struct {
+	Profile          string
+	Confirm          Confirm
+	PlanOnly         bool
+	RepositoryWriter []byte
+}
+
+func Reconcile(ctx context.Context, c intent.Config, path string, state reconcile.State, options Options) (Result, error) {
+	dir, planOnly, confirm := options.Profile, options.PlanOnly, options.Confirm
 	var out Result
 	if c.GitOps == nil || !reconcile.Compare(c, state).Converged() {
 		return out, errors.New("healthy verified platform required")
@@ -39,8 +53,8 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 	if len(c.Applications) > 0 && c.Charts == "" {
 		return out, errors.New("set Cluster.spec.charts to the trusted chart repository for these applications")
 	}
-	if _, _, requested := c.RepositoryClient(); requested {
-		return out, errors.New("an isolated repository binding is required before delivering this application")
+	if err := flux.CheckRepositoryClient(c); err != nil {
+		return out, err
 	}
 	if !validScope(c) {
 		return out, errors.New("invalid or noncanonical delivery scope")
@@ -89,14 +103,21 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 	if err != nil {
 		return out, err
 	}
+	isolated, err := k.planRepository(ctx, options.RepositoryWriter, state)
+	if err != nil {
+		return out, err
+	}
 	if ahead {
 		out.Proposed = append(out.Proposed, "push committed main from "+previous+" to "+repo.Revision())
 	}
 	for _, ch := range changes {
 		out.Proposed = append(out.Proposed, ch.description())
 	}
-	if len(out.Proposed) > 0 && planOnly {
-		return out, nil
+	if planOnly {
+		out.Proposed = append(out.Proposed, isolated.summary...)
+		if len(out.Proposed) > 0 {
+			return out, nil
+		}
 	}
 	if err = k.authorize(ahead, changes, out.Proposed, confirm); err != nil {
 		return out, err
@@ -160,6 +181,12 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 			return out, err
 		}
 		if out.Pending == "" {
+			if err = k.verifyRevision(ctx); err != nil {
+				return out, err
+			}
+			if err = k.deliverRepository(ctx, isolated, confirm, planOnly, &out); err != nil || out.Pending != "" {
+				return out, err
+			}
 			if err = k.verifyRevision(ctx); err != nil {
 				return out, err
 			}

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
@@ -75,6 +76,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			c, err = files.Draft()
 		}
 	}
+	if err == nil {
+		err = flux.CheckRepositoryClient(c)
+	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
 		return 1
@@ -113,6 +117,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	var p reconcile.Plan
 	var installed *controllers.Result
 	var dir string
+	var session *profile.Session
 	mode := "read only"
 	if *fixture != "" {
 		mode = "offline simulation"
@@ -125,22 +130,21 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			err = errors.New("expected the instance Keyring, check the complete checkout or initialize a protected instance")
 		}
 		if err == nil && ring != nil {
-			var s *profile.Session
 			if draft {
-				s, err = profile.Open(*path, c)
+				session, err = profile.Open(*path, c)
 			} else {
-				s, err = profile.OpenRuntime(ctx, *path, c, renewalApproval(c, *planOnly))
+				session, err = profile.OpenRuntime(ctx, *path, c, renewalApproval(c, *planOnly))
 			}
 			if err == nil {
-				defer s.Close()
+				defer session.Close()
 				if draft {
-					c, err = installation.Run(ctx, *path, c, s)
+					c, err = installation.Run(ctx, *path, c, session)
 					if err != nil {
 						fmt.Fprintln(errOut, "Installation stopped,", err)
 						return 3
 					}
 				}
-				dir, err = s.Runtime()
+				dir, err = session.Runtime()
 			}
 		}
 		if err == nil {
@@ -164,7 +168,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		if *fixture != "" {
 			p.Block("gitops", "offline", "offline evidence cannot verify a remote delivery")
 		} else {
-			result, e := delivery.RunWithProfile(ctx, c, *path, d.State, *planOnly, confirmDelivery, dir)
+			writer, e := session.RepositoryWriter(c)
+			if e != nil {
+				fmt.Fprintln(errOut, "Reconciliation stopped,", e)
+				return 1
+			}
+			defer clear(writer)
+			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{PlanOnly: *planOnly, Confirm: confirmDelivery, Profile: dir, RepositoryWriter: writer})
 			delivered = &result
 			switch {
 			case e != nil:

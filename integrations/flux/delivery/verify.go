@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -49,6 +50,12 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 	case "Kustomization":
 		return revision != "" && field(status, "lastAppliedRevision") == revision &&
 			(status["lastAttemptedRevision"] == nil || status["lastAttemptedRevision"] == revision)
+	case "OCIRepository":
+		pin := field(live, "spec", "ref", "digest")
+		got := field(status, "artifact", "revision")
+		return intent.Digest(pin) && (got == pin || strings.HasSuffix(got, "@"+pin))
+	case "HelmRelease":
+		return intent.Digest(revision) && field(status, "lastAttemptedRevisionDigest") == revision
 	case "HelmRepository":
 		return field(live, "spec", "type") == "default" && intent.Digest(field(status, "artifact", "revision"))
 	default:

@@ -151,6 +151,20 @@ func (s *Session) project(publication bool) (string, error) {
 	return path, nil
 }
 
+// RepositoryWriter returns only the separate dashboard key, only for the
+// matching bound instance and an explicit request for edit access. The caller
+// clears the copy. Never fall back to the bootstrap publisher.
+func (s *Session) RepositoryWriter(c intent.Config) ([]byte, error) {
+	_, app, ok := c.RepositoryClient()
+	if !ok || app.Repository.Access != "write" {
+		return nil, nil
+	}
+	if s == nil || !s.matches(c) || c.Validate() != nil || len(s.files["dashboard-writer"]) == 0 {
+		return nil, errors.New("the verified Keyring has no dedicated writer for this repository application")
+	}
+	return bytes.Clone(s.files["dashboard-writer"]), nil
+}
+
 func (s *Session) HasPublisher() bool {
 	return s.files["git-writer"] != nil && s.files["flux"] != nil && s.files["known_hosts"] != nil
 }

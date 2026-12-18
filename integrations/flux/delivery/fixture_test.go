@@ -71,6 +71,8 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 		m["finalizers"] = []any{"finalizers.fluxcd.io"}
 		spec := child(raw, "spec")
 		switch o.Kind {
+		case "OCIRepository":
+			status["artifact"] = obj{"revision": field(spec, "ref", "digest")}
 		case "GitRepository":
 			spec["timeout"] = "60s"
 			status["artifact"] = obj{"revision": revision}
@@ -169,7 +171,7 @@ func (f *fakeAPI) run(_ context.Context, b []byte, args ...string) ([]byte, erro
 		case "/apis/rbac.authorization.k8s.io/v1/namespaces/applications/rolebindings":
 			items = append([]any{}, f.bindings...)
 			for _, o := range f.live {
-				if o["kind"] == "RoleBinding" {
+				if o["kind"] == "RoleBinding" && field(o, "metadata", "namespace") == "applications" {
 					items = append(items, o)
 				}
 			}

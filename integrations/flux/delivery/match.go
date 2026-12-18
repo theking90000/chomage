@@ -83,7 +83,7 @@ func declared(o kubernetes.Object) (kubernetes.Fields, error) {
 }
 
 func fluxKind(kind string) bool {
-	return kind == "GitRepository" || kind == "Kustomization" || kind == "HelmRepository"
+	return kind == "GitRepository" || kind == "Kustomization" || kind == "HelmRepository" || kind == "OCIRepository"
 }
 
 // These are the defaults on the embedded Flux v2.10.2 v1 CRDs. An
@@ -131,7 +131,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 		delete(got, "status")
-	case "GitRepository", "HelmRepository", "Kustomization":
+	case "GitRepository", "HelmRepository", "OCIRepository", "Kustomization":
 		generation, ok := child(live, "metadata")["generation"].(float64)
 		if !ok || generation < 1 || generation != float64(int64(generation)) {
 			return nil, foreign

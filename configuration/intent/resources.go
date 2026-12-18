@@ -130,6 +130,7 @@ func (f Files) compile(draft bool) (Config, error) {
 	}
 	c := Config{Machines: map[string]Machine{}}
 	keyName := ""
+	var roles map[string]string
 	for _, r := range rr {
 		name := r.doc.Metadata.Name
 		if r.doc.Kind != "Keyring" && r.doc.Spec.Kind != 0 && len(f[r.file]) > MaxDocument {
@@ -203,6 +204,7 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, e
 			}
 			keyName = name
+			roles = k.PublicKeys
 		}
 	}
 	if c.Cluster.Name == "" {
@@ -210,6 +212,9 @@ func (f Files) compile(draft bool) (Config, error) {
 	}
 	if keyName != "" && keyName != c.Cluster.Name {
 		return Config{}, errors.New("Keyring name must match Cluster name")
+	}
+	if _, a, ok := c.RepositoryClient(); ok && roles != nil && (roles["flux"] == "" || a.Repository.Access == "write" && roles["dashboard"] == "") {
+		return Config{}, errors.New("the repository application requires matching Flux reader and optional dashboard writer identities in the Keyring")
 	}
 	if err := c.validate(draft); err != nil {
 		return Config{}, err

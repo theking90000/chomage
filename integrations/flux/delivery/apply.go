@@ -123,6 +123,13 @@ func (k client) apply(ctx context.Context, a action) error {
 	if next == nil || !reflect.DeepEqual(a, *next) {
 		return errConcurrent
 	}
+	return k.submit(ctx, a)
+}
+
+// submit revalidates the Git commit and cluster identity at dispatch. The
+// caller has already checked the complete binding and operation-specific
+// consent. A lost receipt is never retried in the same process.
+func (k client) submit(ctx context.Context, a action) error {
 	payload, err := json.Marshal(a.object)
 	if err != nil {
 		return errors.New("invalid platform object")
