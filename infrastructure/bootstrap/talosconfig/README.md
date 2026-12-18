@@ -24,11 +24,10 @@ alone does not authenticate the executable.
    caller authenticates the new cluster and binds the real `kube-system` UID.
    This call uses the cluster name, control plane role, versions, secrets
    and endpoint. Supply a verified control plane IP serving both APIs.
-   For a tunnel deployment, construct a separate client request with the
-   operator-reachable management IP as `Endpoint`. The machine request
-   uses the hub's private tunnel IP as its Kubernetes endpoint.
-   A Kubernetes-only load balancer will not work. Preserve both clients
-   inside the encrypted recovery archive for retries. `TalosClient(ctx,
+   For an operator Tunnel, use the private hub IPv4 for both the
+   client endpoint and the machine's Kubernetes endpoint.
+   A Kubernetes-only load balancer will not work. Preserve each client
+   in its own encrypted Key resource for retries. `TalosClient(ctx,
    Request)` issues just the Talos credential when needed separately.
 
 The Talos client has the `os:admin` role. The Kubernetes profile follows
@@ -63,26 +62,23 @@ cannot check physical devices, fetch images or infer permission.
 
 `TunnelMesh(c)` validates the full inventory and builds the network for
 enrolled machines, including a pending join. Waiting declarations get no
-routes or permissions. Workers sharing a public NAT source contribute one
-transport /32 at the hub. Only the hub's enrolled administrator receives
-operator access to the hub APIs.
+routes or permissions. The operator peer has its own private /32 for hub API access. Workers initiate authenticated UDP sessions through NAT.
 
 Use `InstallationRequest(c, private)` for the first control plane and
 `WorkerRequest(c, private)` for the worker named by `trust.joining`.
-The worker requires an existing system UID and a `prepared`, `booting`
-or `installing` checkpoint. Supply only that target's WireGuard private
+The worker requires an existing system UID and a `prepared` or `installing` checkpoint. Supply only that target's WireGuard private
 key. Set the returned request's `Secrets` to the authenticated cluster
 export, call `Generate` and clear the private patch promptly. Never
 initialize etcd during a worker join.
 
-At the maintenance boundary, `VerifySingle` and `VerifyWorker` require
-`booting` or `installing`. They rebuild the network from the inventory
+Before the SSH handoff, `VerifySingle` and `VerifyWorker` require
+`installing`. They rebuild the network from the inventory
 and check the target's public key before comparing the generated documents.
 The worker verifier checks both CA fingerprints, the worker's own addresses,
 the installer and disk, and the limited worker configuration. The public
 inventory has no digest of the private join tokens. Verify the encrypted
-Keyring and checkpoint before generation and pass the resulting bytes
-directly to maintenance. Authenticate the live system UID separately.
+Key resources and checkpoint before generation and pass the resulting bytes
+to the in-memory Talos embedded configuration builder. Authenticate the live system UID separately.
 
 ## Network modes
 
@@ -109,13 +105,13 @@ directly to maintenance. Authenticate the live system UID separately.
 
 For a **fresh tunnel hub**, set `NodeCount` to 1, use the same address for
 `Endpoint` and `MeshIP`, and put the physical management IPv4 address in
-`AdditionalSANs`. Set `AdminIPv4` to the enrolled operator source /32.
-The mesh requires `AdminAPI` enabled, that same admin source, the pod subnet
-and no other API or transport sources. Its WireGuard interface has a key,
-a listen port and a /32 address from first boot. Leave peers and tunnel
-routes absent. The only configured ingress exceptions are TCP 50000 from
-the admin and TCP 6443 from the admin and pods. WireGuard and VXLAN get
-no ingress exceptions until a peer is explicitly configured.
+`AdditionalSANs`. The operator address is a separate private /32.
+Bootstrap sets `AdminIPv4` to this address. The exact operator public key
+and route must appear once on the hub and never as a worker peer.
+Only the hub's WireGuard UDP port receives a public IPv4 exception.
+The operator can reach TCP 50000 and 6443 through the private network.
+Pods retain access to Kubernetes. The first worker introduces the
+additional overlay and trust traffic.
 
 The hub already configures [Flannel](https://docs.siderolabs.com/talos/v1.14/reference/configuration/kubernetes/kubeflannelcniconfig)
 with VXLAN on `wg0`, UDP 4789 and transport MTU 1420. Preserve these values
@@ -143,8 +139,8 @@ planner rejects the joining machine and waiting declarations. It uses
 Talos and Kubernetes CA pins, and runs native validation on both results.
 
 Every existing host gains the new worker's /32 route and VXLAN source.
-The hub gains a peer, trustd and Kubernetes API sources, and a WireGuard
-source only when the NAT egress is new. Existing workers add the /32 to
+The hub gains a peer and the required trustd and Kubernetes API sources.
+The portable UDP listener remains unchanged. Existing workers add the /32 to
 the allowed IPs of their existing hub peer. The planner subtracts exactly
 those additions from the new documents and checks every remaining field
 against the previous documents.

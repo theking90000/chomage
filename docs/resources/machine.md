@@ -18,7 +18,7 @@ spec:
 
 With the change committed on `main`, run `bootstrap` from the instance checkout. For a first installation with no declared machines, `bootstrap` can ask for the same information and create the resource. Bootstrap installs one control plane first. A [Tunnel](tunnel.md) lets workers join this hub.
 
-The guest needs the public key in `Keyring.spec.publicKeys.machine` installed for its Debian account. This is the machine **login** key. The server has its own **host** key. Read its fingerprint through the provider console with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Paste the Ed25519 output line, its `SHA256:…` token or just the 43-character digest. Bootstrap checks that fingerprint before using the login key. A failed check leaves your declaration in place.
+Register the public line from [Key](key.md) `machine`, field `spec.publicKey`, on the Debian account. This is the machine **login** key. The server has its own **host** key. The wizard fetches and displays the server's signed Ed25519 fingerprint before authentication. An independent pin can be a full `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` line, the `SHA256:…` token or just the digest. A failed check leaves your declaration in place.
 
 ## New worker
 
@@ -34,9 +34,9 @@ spec:
   address: 192.168.10.11
 ```
 
-The name is arbitrary. Bootstrap discovers the architecture. Each guest needs the machine login key and independent console access. Leave identity and peer assignments to bootstrap. The hub comes first, then workers in name order. An interrupted enrollment keeps its target.
+The name is arbitrary. Bootstrap discovers the architecture. Each guest needs the machine login key and a provider recovery route. Leave identity and peer assignments to bootstrap. The hub comes first, then workers in name order. An interrupted enrollment keeps its target.
 
-Bootstrap asks for the worker's public IPv4 address as seen by the hub after NAT. Confirm the router's egress IP for a private LAN guest. The workstation still uses the LAN address for installation. Review the [peer change and recovery steps](tunnel.md#adding-workers) before approving any interruption.
+The worker initiates its WireGuard connection to the hub. A LAN address works for the SSH handoff when the workstation can reach it. Review the [peer change and recovery steps](tunnel.md#adding-workers) before approving any interruption.
 
 ## Fields you choose
 
@@ -63,7 +63,7 @@ For a nonstandard SSH port or a preselected account, add this block inside `spec
 
 ## Fields bootstrap records
 
-After a verified, read-only inspection, the `enroll` approval records the discovered facts **in the original document**. Neighboring resources keep their paths. Bootstrap updates the Cluster and encrypted Keyring together with the machine and verifies publication. Debian keeps running at this point.
+After a verified, read-only inspection, the `enroll` approval records the discovered facts **in the original document**. Neighboring resources keep their paths. Bootstrap updates the Cluster and encrypted Key resources together with the machine and verifies publication. Debian keeps running at this point.
 
 | Field | Meaning |
 |---|---|
@@ -74,14 +74,16 @@ After a verified, read-only inspection, the `enroll` approval records the discov
 | `spec.identity.bytes` | Exact integer disk capacity in bytes, at least 2 GiB and divisible by 512 |
 | `spec.provisioning.hostKey` | Verified Ed25519 host public key without an SSH comment |
 | `spec.provisioning.link` | Name of the management interface |
-| `spec.provisioning.adminIPv4` | Single management source seen by the guest, including a `/32` prefix |
+| `spec.provisioning.adminIPv4` | SSH source observed during enrollment as an IPv4 `/32`. On a Tunnel it only binds the Debian handoff. A standalone host also uses it for management access after installation. |
 
 Leave `identity`, `hostKey`, `link` and `adminIPv4` absent for discovery. A fully pre-enrolled first server needs the complete hardware identity, hostname, platform and provisioning details. A partial identity is rejected. A changed identity stops reconciliation. Never remove recorded pins to authorize a replacement.
 
-The [combined example](../../examples/chomage.yaml) describes an already installed machine for offline observation. Its example trust values are synthetic. Keep the Cluster and Keyring from your own instance.
+The [combined example](../../examples/chomage.yaml) describes an already installed machine for offline observation. Its example trust values are synthetic. Keep the Cluster and Key resources from your own instance.
 
 ## What the resource authorizes
 
-`bootstrap --validate` checks the resource set locally. For a new instance, a queued worker or an interrupted installation, `bootstrap --plan` reports the next step offline. Normal `bootstrap` asks separately before publishing enrollment, interrupting Debian, replacing the whole disk and initializing the control plane. Stop before `boot` to leave Debian online. Previously approved changes on other machines can already be active. **The later `erase` approval destroys the contents of the selected disk.**
+`bootstrap --validate` checks the resource set locally. For a new instance, a queued worker or an interrupted installation, `bootstrap --plan` reports the next step offline. The first SSH connection displays the presented Ed25519 fingerprint before authentication. Compare against an independently trusted fingerprint if available. Choosing `y` accepts the risk of first-use trust. Subsequent connections must present the exact same key.
+
+**Stop before `erase` to leave Debian online.** That approval covers the RAM handoff and the disk installation. The separate `initialize` approval creates the first etcd cluster. Changes you approved on existing peers may already be active.
 
 Flux excludes Machine resources from application deployment. Deleting a Machine from Git never authorizes disk erasure or voter removal. See [first installation](../../infrastructure/bootstrap/installation/README.md) for checkpoints and recovery.

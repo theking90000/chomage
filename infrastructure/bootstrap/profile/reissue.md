@@ -5,7 +5,7 @@ For an already bound cluster, `bootstrap` verifies the encrypted archive once an
 An interrupted installation can also resume with expired clients. The original
 pair must have been valid together, with the enrolled endpoints and exact
 installation identities. Approved replacements remain in memory until the
-next separately authorized checkpoint seals them in the Keyring.
+next separately authorized checkpoint seals them in the Key.
 
 ## Explicit offline export
 

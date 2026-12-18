@@ -8,17 +8,15 @@ The default is a trusted instance checkout and one master password. On a clean w
 
 Passphrase mode reads from a private terminal. For automation, pass one long, unique passphrase through a private file descriptor numbered 3 or higher. Set `CHOMAGE_PASSPHRASE_FD` to its number. Avoid shell history, process arguments, exported secret values and command tracing. No passphrase reset is possible once all copies are lost.
 
-For a protected instance the initializer prints a dedicated Ed25519 public key for Debian. Install that public line using cloud-init or root's authorized_keys when provisioning a new machine. The matching private key stays inside the password-protected Keyring. The installing command uses it in memory. Verify each host key separately using its provider console. The machine key grants no Git rights.
+Install the `machine` public key printed by init on fresh Debian as `debian` with passwordless sudo or as `root`. Give the dedicated publisher write access to this private instance and the Flux key read access. Provider and Git account recovery stay external.
 
-The `Keyring` resource contains `spec.publicKeys`, `spec.sopsRecipient` and `spec.encrypted`. Its filename and position are arbitrary. A dedicated SOPS identity is reserved for workload secret management. The initial workflow does not yet provision decryption for workloads. The initializer also generates a read key for Flux and a separate publisher key for bootstrap. Use `--dashboard-writer` for a further independent writer. Register each public key with its intended destination.
+Protected init generates separate [Key resources](resources/key.md) for SSH, SOPS, the cluster signers and native secrets. Each private credential has its own age ciphertext. One encrypted recovery Key authenticates the instance, its trust pins and each named ciphertext. An ordinary edit can move a whole document without resealing. Keep every Key from the same commit together.
 
-A new instance starts without platform credentials. During first installation the command generates the Talos trust material, Kubernetes CA, dedicated client profiles and associated signers. Each encrypted checkpoint is bound to the exact enrolled machine and stage. After readiness the cluster UID and the two public CA fingerprints bind access. `bootstrap recovery check` reports coverage. On a completed new installation expect both platform profiles and cluster signers to be present.
-
-If the instance uses a [Tunnel](resources/tunnel.md), the same encrypted archive holds the WireGuard private keys by hardware UUID. The public Tunnel keeps the assigned addresses and public keys. Bootstrap verifies both halves on every unlock and binds the network to the checkpoint. An ordinary client restore leaves the WireGuard keys and cluster signers in the encrypted archive. Preserve the whole matching Git revision.
+The first enrollment issues platform clients for the chosen endpoint. Each [Tunnel](resources/tunnel.md) machine has its own private key bound to its hardware UUID. The separate operator key provides portable access to the private hub. Bootstrap sends each guest only its own configuration. Flux receives the reader key and approved application grants. Neither a Git reader nor a dashboard pod receives the master password or decrypted recovery index.
 
 ## Convert an existing key-protected instance
 
-Run `bootstrap recovery password` in the trusted checkout while the old key is available. Enter a new passphrase twice in the private terminal. The command decrypts the old snapshot, re-encrypts the same entries, compares the full result in memory and checks the written file again. The old key still unlocks old revisions. A password-protected snapshot is verified without being rewritten if this command is repeated.
+Run `chomage recovery password` while the old key is available. Enter the new password twice in the private terminal. Conversion authenticates every credential, rewraps the recovery Key and compares the decrypted result before replacing its YAML. Commit and verify from a clean clone. A copy of the old key can still open previous snapshots and their unchanged credentials. Rotate exposed credentials separately.
 
 For an existing instance missing a dedicated machine key, `bootstrap recovery seal --generate-ssh` creates one and includes it in recovery. A separate `--generate-writer dashboard-writer` can be used at the same time. Neither option registers a key on a server. Verify coverage and commit only the encrypted recovery change.
 
@@ -41,12 +39,12 @@ talosctl gen secrets --from-controlplane-config "$verified_control_plane" -o - |
   bootstrap recovery seal --include-platform --talos-secrets-stdin
 ```
 
-No machine installation document is stored or applied. The importer validates the CA private key pairs, both public CA fingerprints and the two client profiles. Check the summary. Review and commit only the updated YAML containing the Keyring to the private instance. Never add the independent key. Sealing unchanged material leaves the Git file intact.
+No machine installation document is stored or applied. The importer validates the CA private key pairs, both public CA fingerprints and the two client profiles. Check the summary. Review and commit only the updated YAML containing the Key to the private instance. Never add the independent key. Sealing unchanged material leaves the Git file intact.
 
 ## Start again
 
 1. Obtain a trusted copy of the instance on a clean Linux workstation. Verify its origin and revision. With key encryption, anyone knowing the public recipient can produce a replacement file. Old revisions can also contain valid but revoked credentials.
-2. Install the matching `bootstrap`, `talosctl`, `kubectl-1.37`, Git and OpenSSH clients. Check network access to the management endpoints. A changed egress IP can require out-of-band firewall recovery.
+2. Install the matching tools listed in [installation prerequisites](../infrastructure/bootstrap/installation/README.md#starting-conditions). A Tunnel requires outbound UDP to the public endpoint. A standalone host may still restrict access to the original public IP.
 3. In the instance root, run the normal command. Enter the password in the private terminal. Only older key-protected instances need `CHOMAGE_RECOVERY_IDENTITY` to point to a key outside the checkout.
 
 ```sh
@@ -55,15 +53,22 @@ unset CHOMAGE_RECOVERY_IDENTITY
 bootstrap
 ```
 
-For offline verification use `bootstrap recovery check`. The usual `bootstrap` and `bootstrap --plan` flows recover an ephemeral client directory under `/dev/shm`. They remove it on normal return. A hard kill can leave a private directory on tmpfs until cleanup or reboot. Existing local credentials cannot substitute for the Keyring. Administrative signing material stays in memory. A successful unlock grants no standing permission to change infrastructure.
+For offline verification run `chomage recovery check`. To inspect an enrolled platform directly, run the following in the trusted checkout. Substitute the hub's private address from the Tunnel or the standalone management address.
 
-For explicit use with other clients, `bootstrap recovery restore` writes a private operational profile to `$XDG_CONFIG_HOME/chomage/<name>` (usually under `~/.config`). This optional export includes operational Git and machine keys. Protect it as sensitive. The export excludes the signing archive. Partial, conflicting or insecure profiles are preserved. Choose a fresh private destination via `XDG_CONFIG_HOME` if needed. Flux can keep reconciling a connected source while the operator is offline.
+```sh
+chomage kubectl get nodes
+chomage talosctl --nodes 10.68.0.1 version
+```
+
+These wrappers invoke the real clients, including any command that can make changes. They use the selected credential over an inherited memory file, an isolated temporary home and the same operator connection as bootstrap. No profile installation is required. The normal command and `--plan` use a private temporary directory on `/dev/shm`. The process cleans up on normal exit. Protect the host, swap and crash dumps.
+
+Optional `chomage recovery restore` writes an operational profile under `$XDG_CONFIG_HOME/chomage/<name>`. It excludes signers and WireGuard keys. Use the wrappers above for a self-contained private connection. Never commit a restored profile.
 
 The live check covers Talos, Kubernetes, etcd health, repository access and the deployed Flux revision. A fresh home test verifies workstation loss. It cannot prove recovery after loss of disks, remote Git access, a provider console, the registry, external data or the entire control plane. Private signing material stays in the archive during normal startup.
 
 ## If the client certificates have expired
 
-Run `bootstrap` as usual. If a client has expired, bootstrap verifies the historical signatures, endpoint pins and original roles and asks for separate approval to issue temporary administrative credentials. Type `renew` followed by the cluster name in the private terminal. Only expired clients change. Temporary credentials last for at most 24 hours and the session removes their private directory on exit. On a fully enrolled platform the encrypted Keyring stays unchanged, so a later run may ask again. `bootstrap --plan` cannot issue certificates.
+Run `bootstrap` as usual. If a client has expired, bootstrap verifies the historical signatures, endpoint pins and original roles and asks for separate approval to issue temporary administrative credentials. Type `renew` followed by the cluster name in the private terminal. Only expired clients change. Temporary credentials last for at most 24 hours and the session removes their private directory on exit. On a fully enrolled platform the encrypted Key stays unchanged, so a later run may ask again. `bootstrap --plan` cannot issue certificates.
 
 For a queued worker or an interrupted installation, bootstrap also verifies the original pair of client identities at a time when both were valid. Before the first Kubernetes binding, review the target and both CA fingerprints. Approval permits use during the session and includes the replacements in the **next separately approved installation checkpoint**. Unlocking alone writes nothing to Git. Stopping before that checkpoint leaves the previous archive intact. The signing authorities, machine identities and pending operation are preserved.
 

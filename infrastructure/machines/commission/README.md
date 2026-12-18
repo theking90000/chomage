@@ -16,7 +16,7 @@ upgrade, snapshot restore, reset, Git or Flux operation.
 ## Caller contract
 
 1. While the durable checkpoint is `installing`, call `Check` to read the
-   installed system. Compare `proof.BootID()` with the earlier maintenance
+   installed system. Compare `proof.BootID()` with the original Debian
    boot ID when available. They must differ.
 2. Keep the proof in process, obtain explicit consent and durably checkpoint
    `starting-etcd` under exclusive control of the instance. The only allowed
@@ -42,7 +42,7 @@ observations if the cluster never becomes ready.
 
 ## Management and node addresses
 
-The physical uplink, SSH and maintenance use `Machine.spec.address`. After
+The physical uplink and the initial SSH connection use `Machine.spec.address`. After
 installation, Talos and Kubernetes clients use `Config.ClientAddress`.
 When the hub has an enrolled operator this must be the hub's private
 WireGuard address. Otherwise it remains the management address. Talos RPC

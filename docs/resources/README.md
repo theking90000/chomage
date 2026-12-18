@@ -7,7 +7,7 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 | [Machine](machine.md) | One server, its role and verified identity | You declare it. Bootstrap records discovered facts after approval. |
 | [Tunnel](tunnel.md) | Optional WireGuard network for the cluster | You select a hub, endpoint and subnet. Bootstrap assigns addresses and generates keys. |
 | [Cluster](#cluster) | One platform, its Git source and version pins | Init creates it. Bootstrap records trust. |
-| [Keyring](#keyring) | Public enrollment keys and encrypted recovery material | Init and bootstrap |
+| [Key](key.md) | One encrypted identity and its public key where applicable | Init and bootstrap |
 | [Application](#application) | A package to deploy from the chart source | You or the dashboard |
 | [RepositoryApplication](#repositoryapplication) | An application requesting access to the instance repository | You request access. Bootstrap asks for separate approval. |
 | [RetiredMachine](#retiredmachine) | The identity of a withdrawn machine | You record the old name and UUID. |
@@ -58,18 +58,9 @@ spec:
 | `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-repository` for the protected client. |
 | `trust` | Bootstrap records both CA fingerprints, the pending installation stage and eventually the verified Kubernetes system UID. While adding a worker, `joining` names the active machine and `pending` records the stage. Leave `trust` out of new declarations. |
 
-## Keyring
+## Key
 
-The Keyring name must match the Cluster name. Keep the generated document intact. Its `spec.publicKeys` provides Ed25519 public keys for enrollment. Each private counterpart stays inside `spec.encrypted`, an authenticated age archive. `spec.sopsRecipient` is a public encryption recipient.
-
-| Public key | Where it goes |
-|---|---|
-| `machine` | The initial Debian account's authorized keys |
-| `flux` | Read-only access to the private Git repository |
-| `publisher` | Optional Git write access for bootstrap checkpoints |
-| `dashboard` | Optional, separately revocable Git write access for the dashboard |
-
-A new instance has no cluster signing keys yet. The [first installation](../../infrastructure/bootstrap/installation/README.md) adds them to the encrypted archive before interrupting Debian. The [recovery guide](../recovery.md) explains how to unlock and verify it after losing the workstation. The web editor withholds any file containing a Keyring, including other documents in that file.
+Protected `init` writes individual [Key resources](key.md) separated by `---` in `keys.yaml`. The SSH public keys to register appear under `spec.publicKey` in the `machine`, `publisher`, `flux` and optional `dashboard` documents. See [recovery](../recovery.md) for using a clean clone and a single password.
 
 ## Application
 

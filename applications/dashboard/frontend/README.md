@@ -28,7 +28,7 @@ The frontend requests `GET api/state` every 30 seconds while visible and when th
 
 ## Edit one document
 
-Open **Configuration** or follow a resource’s configuration link. The editor works on complete public YAML files at any permitted path. A file can contain multiple resources separated by `---`. Its resource list shows the names and kinds of the documents that share it. A stream containing a Keyring or unsupported fields stays outside the editor.
+Open **Configuration** or follow a resource’s configuration link. The editor works on complete public YAML files at any permitted path. A file can contain multiple resources separated by `---`. Its resource list shows the names and kinds of the documents that share it. A stream containing a Key or unsupported fields stays outside the editor.
 
 Choose **New application** to copy an existing approved application to a new path. Supply a distinct resource name and any unused relative YAML filename. Only applications with public, nonprivileged values are available as templates. New packages and package version changes require review directly in Git.
 

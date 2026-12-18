@@ -6,21 +6,11 @@ no deployment, credential storage, remote calls or live network checks.
 
 ## Starting with one control plane
 
-To prepare a hub before adding any spokes, explicitly construct a `Mesh`
-with one `ControlPlane` node named by `Hub`. Supply its public `Endpoint`,
-physical link, private tunnel address, public key, `AdminCIDRs` and
-`PodCIDRs`. Leave `TransportCIDRs` empty. The rendered `wg0` keeps the
-private key, tunnel /32 and UDP listen port with zero peers or peer routes.
-The host firewall grants no UDP, kubelet, trust service or etcd exceptions.
-When adding the first spoke, supply its observed transport source ranges
-and revalidate the topology. A hub with spokes requires transport sources.
+For a new [Tunnel](../../docs/resources/tunnel.md), bootstrap constructs the mesh with the single hub, an independent operator peer, a public UDP endpoint and private node addresses. The hub's `wg0` keeps a route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. `TransportCIDRs` is empty. The firewall permits WireGuard UDP from any IPv4 address. A valid peer key is still required.
 
-The lone hub permits Talos management from `AdminCIDRs` on TCP 50000.
-Kubernetes TCP 6443 accepts `PodCIDRs` and optional private `APICIDRs`.
-Set `Mesh.AdminAPI` to `true` only when administrators also need direct
-Kubernetes API access. Every entry in `AdminCIDRs` must then be an
-individual IPv4 /32 or IPv6 /128, including private addresses. This option
-defaults to `false` and affects control planes only.
+The [operator](operator/operator.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private hub at TCP 50000 or 6443. Mutual TLS remains between the native clients and the hub. No host interface or persistent route is created. The operator cannot route to a worker directly. The hub proxies authenticated Talos requests to enrolled peers.
+
+Lower-level meshes without an operator use explicit transport source ranges when spokes are present. Their administrator CIDRs and transport rules have no role in the portable enrollment flow.
 
 ## Packet path
 
@@ -82,7 +72,7 @@ explicit exceptions. Peer addresses always use individual tunnel /32s.
 
 | Destination | Protocol and port | Allowed sources |
 | --- | --- | --- |
-| Hub transport with spokes | UDP endpoint port | `TransportCIDRs` observed after NAT |
+| Hub transport | UDP endpoint port | All IPv4 for a portable operator, otherwise explicit transport sources |
 | Spoke transport | UDP endpoint port | Hub endpoint host only |
 | CNI encapsulation | UDP `OverlayPort` | Other nodes |
 | Kubelet | TCP 10250 | Other control planes |
@@ -94,7 +84,7 @@ explicit exceptions. Peer addresses always use individual tunnel /32s.
 
 `AdminCIDRs` require explicit private management prefixes or individual
 public /32 or /128 addresses. `APICIDRs` and `PodCIDRs` must be private.
-Update `TransportCIDRs` when a spoke's NAT egress changes.
+Portable peers can roam. A fixed source pin, when present, must still match.
 Default MTU is 1420. A full-size packet with the IPv4, UDP and WireGuard headers needs a physical MTU of at least 1480. A local interface check cannot confirm the complete path MTU. Keep the ports for [host DNS](https://docs.siderolabs.com/talos/v1.14/networking/host-dns) (53) and the [DHCPv4 client](https://www.rfc-editor.org/rfc/rfc2131.html#section-4.1) (68) free. The overlay default is UDP 4789, matching the generated
 Flannel VXLAN configuration. Match the chosen CNI and its inner MTU.
 
@@ -113,11 +103,7 @@ Audit forwarding, workload policies and CNI host filtering separately.
 ## Boot and validation limits
 
 The tunnel is configured by the host from its machine configuration and
-has no Kubernetes dependency. First-boot maintenance still needs working
-[physical networking](https://docs.siderolabs.com/talos/v1.14/learn-more/networking-resources)
-to obtain or receive that configuration. Ensure console recovery and
-verified management access before changing links or ingress policy.
-Validate DHCP lease renewal where used. Link creation alone cannot
+has no Kubernetes dependency. Bootstrap delivers the initial network configuration through the authenticated Debian SSH connection. Keep an independent provider recovery route. Validate DHCP lease renewal where used. Link creation alone cannot
 guarantee peer handshakes or a particular service start order.
 
 In the owning machine configuration, explicitly select tunnel addresses

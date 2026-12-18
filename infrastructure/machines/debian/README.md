@@ -2,9 +2,9 @@
 
 ## Read-only inspection
 
-If the provider console displays an OpenSSH fingerprint, first use `VerifyHost(ctx, address, port, fingerprint)` with the independently verified Ed25519 host fingerprint. Use the `SHA256:` token, its [unpadded base64 SHA-256 digest](https://pkg.go.dev/golang.org/x/crypto/ssh#FingerprintSHA256), or the Ed25519 `ssh-keygen -lf` line. Only invalid syntax prompts for a correction. A host mismatch stops the operation. This lookup accepts a single canonical IPv4 address. It checks the signed host key, stops the SSH exchange before client authentication, and returns the canonical public key only on a match. It has a 12-second overall limit. The Talos maintenance API uses a separate certificate fingerprint.
+Use `HostFingerprint(ctx, address, port)` to read the public Ed25519 fingerprint before authentication. First-use trust can accept an active interceptor. For an independent check compare a trusted OpenSSH fingerprint or a complete `ssh-keygen` line. `VerifyHost` repeats the signed key exchange on a fresh connection. Only the exact accepted key is eligible for discovery.
 
-`Discover` and `Inspect` accept a canonical IP address, port (default 22), independently verified Ed25519 host public key and unencrypted SSH identity supplied in memory. Use the canonical OpenSSH public line without a comment or trailing newline. The caller owns the credential buffer.
+`Discover` and `Inspect` accept a canonical IP address, port (default 22), accepted Ed25519 host public key and unencrypted SSH identity supplied in memory. Use the canonical OpenSSH public line without a comment or trailing newline. The caller owns the credential buffer.
 
 - `Discover` reports candidate hardware facts and checks each supplied pin. Confirm candidates independently before recording the machine.
 - `Inspect` requires architecture, firmware, hardware UUID, provisioning interface name, active MAC, whole disk path and exact disk capacity. The interface must be unique by name and MAC. A duplicate or inactive default route stops inspection.
@@ -17,14 +17,14 @@ Supported guests run Debian 13 KVM with amd64 BIOS or arm64 UEFI, a plain root p
 
 ## Disruptive operation
 
-`BootRAM` interrupts Debian, disconnects SSH and requests a single Talos maintenance boot. The caller must authorize that interruption on the specific boot, exclude concurrent administrators or other reboot managers, confirm DHCPv4 reachability from the same IPv4 and arrange independent console access. A changed NAT source can leave the maintenance API unreachable. The caller must verify the new endpoint's identity out of band before trusting it.
+**BootRAM can erase the selected disk.** It transfers the verified kernel, stock initramfs and private configuration to the approved Debian guest over authenticated SSH. It then requests one kexec into Talos, which has enough configuration to install itself. Confirm working DHCPv4, provider recovery, exclusive administrative access and backups before the erase decision.
 
-Supply a fully pinned `Target`, the previously observed `ExpectedBootID`, the server-observed `AdminIPv4` as a single /32 and an exact supported version. This operation has a five-minute limit. It never downloads files, installs packages, modifies the bootloader, alters network settings, provisions disks or supplies machine credentials.
+Supply a fully pinned `Target`, the previously observed `ExpectedBootID`, the server-observed `AdminIPv4` as a single /32 and an exact supported version. The local workstation needs `/usr/bin/mksquashfs` with tar, PAX extended attributes and Zstandard support. The guest handoff has a five-minute limit.
 
 1. Call `request.Pin(facts)` on the verified inspection before requesting authorization. Keep the returned request. It captures the actual SSH host key, user and port, the administrative peer, interface, prefix, gateway, routes, disk layout, firmware, boot ID, kernel state, release and generated kernel arguments. A pinned request cannot be rebound. An unpinned request cannot boot.
 2. Show the machine, network, boot and intended release to the operator. After approval, use the returned request's `Release()` to fetch the [catalogued assets](../../bootstrap/artifacts/README.md) and set `CacheDir`. The catalog pins SHA-256 digests and sizes. It does not authenticate publisher signatures.
 3. Use `request.Preflight(latest)` on a fresh inspection before recording the durable reservation. The full normalized inventory must still match. Only available RAM may vary, subject to the budget. The SSH transport facts and request pins stay in memory and cannot be recovered from serialized observations.
-4. After confirming the reservation, set `VerifyReservation` to a one-use check of the exact newly published revision and Keyring. Call `BootRAM` once with that same request. The live handoff repeats the identity checks and verifies runtime tools, tmpfs capacity and both transferred images.
+4. After confirming the `installing` reservation, verify the approved machine configuration against the target, role, disk, signers, network and installer. Set `MachineConfig` and a one-shot `VerifyReservation` callback. Clear the bytes on return. The helper authenticates all three segments independently and repeats the live hardware and boot checks.
 
 The following conditions apply to the RAM boot.
 
@@ -39,14 +39,14 @@ The helper creates this root-owned directory atomically before staging. While ho
 
 For a guest whose only non-loopback interface is `eth0`, the handoff sets [`net.ifnames=0`](https://docs.siderolabs.com/talos/v1.14/reference/kernel) so Talos keeps the legacy name. The [pinned installer](https://github.com/siderolabs/talos/blob/v1.14.8/internal/pkg/install/install.go) carries this setting across disk installation. Bootstrap stops if another interface makes that choice ambiguous. It leaves predictable names such as `ens3` alone. Maintenance still requires the approved link name, MAC and management address.
 
-The [early configuration](https://docs.siderolabs.com/talos/v1.14/reference/kernel) sets [default ingress to block](https://docs.siderolabs.com/talos/v1.14/reference/configuration/network/networkdefaultactionconfig) and adds a [single TCP 50000 rule](https://docs.siderolabs.com/talos/v1.14/reference/configuration/network/networkruleconfig) for the approved source. Its non-secret YAML occupies a single [Zstandard raw block](https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.2) before base64 encoding. The command line also requests a halt if Talos detects an existing installation. No arbitrary kernel arguments are accepted.
+The [embedded layer builder](internal/embedded/embedded.go) uses the [upstream Talos image format](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/imager/embed.go). It sends tar on stdin to a local SquashFS builder with an anonymous memory descriptor for output. Only a pinned stock archive can receive the additional [Linux initramfs member](https://cdn.kernel.org/doc/html/latest/driver-api/early-userspace/buffer-format.html). The layer contains the native machine configuration at `/usr/local/etc/talos/config.yaml`, owned by root with mode `0400` and the Talos state SELinux label. It never enters Git, the image cache or the kernel command line in plaintext. Keep the workstation trusted and protect swap and crash dumps.
+
+[Talos configuration acquisition](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/config/acquire.go#L388-L416) checks persisted state first, then the embedded layer. A complete layer supplies the installation configuration. A constant fallback `talos.config.early` policy blocks inbound connections if the layer is absent. Bootstrap has no public maintenance API workflow.
 
 The helper uses only [kexec_file_load](https://man7.org/linux/man-pages/man2/kexec_load.2.html) with flags zero. Linux assigns syscall numbers [320 on amd64](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_64.tbl) and [294 on arm64](https://github.com/torvalds/linux/blob/v6.9/include/uapi/asm-generic/unistd.h). After checking the loaded state and syncing, it requests [systemctl kexec](https://manpages.debian.org/trixie/systemd/systemctl.1.en.html). Systemd 257 [recognizes a preloaded kernel](https://github.com/systemd/systemd/blob/v257/src/systemctl/systemctl-start-special.c#L17-L30) and [supports shutdown without kexec-tools](https://github.com/systemd/systemd/blob/v257/src/shutdown/shutdown.c#L570-L586).
 
 ## Interpreting the result
 
-- A nil result means systemd accepted a request. Independently verify the boot and firewall. A failed shutdown handoff may return to Debian.
-- Check `errors.Is(err, debian.ErrHandoffUnconfirmed)` first. The operation may have loaded a kernel or begun rebooting. Do not retry automatically, unload a kernel, or assume another reboot is safe. Inspect through the independent console. A loaded image may affect the next reboot.
-- Earlier failures include the inspection errors above, artifact cache or integrity errors, `ErrPrerequisite` and `ErrStaging`. Inspect the current boot again before any newly authorized attempt.
+A successful return means the guest accepted a reboot request. A disconnect at dispatch can also signal a successful handoff. In either case verify the installed Talos API with the enrolled client and CA, then match the boot and hardware. A timeout alone cannot authorize an additional request. See [installation and recovery](../../bootstrap/installation/README.md#durable-recovery-points).
 
-Tests use synthetic inventories, ephemeral keys, an in-memory SSH pair and a simulated helper with fake files, systemd and kernel calls. Optional local checks validate the generated firewall with zstd and talosctl v1.14.8. No test boots a machine.
+The helper and image packaging have focused offline checks. The embedded boot and installation still require a lab trial.
