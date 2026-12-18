@@ -20,6 +20,8 @@ With the change committed on `main`, run `bootstrap` from the instance checkout.
 
 The guest needs the public key in `Keyring.spec.publicKeys.machine` installed for its Debian account. This is the machine **login** key. The server has its own **host** key. Read its fingerprint through the provider console with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Bootstrap checks that fingerprint before using the login key.
 
+For a new control plane that should use a private cluster network, add the optional [Tunnel resource](tunnel.md) before enrollment. This leaves the Machine document unchanged.
+
 ## Fields you choose
 
 | Field | Meaning |
@@ -28,7 +30,7 @@ The guest needs the public key in `Keyring.spec.publicKeys.machine` installed fo
 | `kind` | `Machine` |
 | `metadata.name` | Unique name of 1–63 lowercase letters, digits or hyphens. Begin with a letter and end with a letter or digit. |
 | `spec.role` | `controlplane` or `worker`. The first machine must be a `controlplane`. A populated inventory needs a positive odd number of control planes. |
-| `spec.address` | Unique management IP. Fresh Debian enrollment uses a direct IPv4 address, with no port or SSH alias. |
+| `spec.address` | Unique management IP reachable from the workstation. Use a LAN address for a reachable local guest or a public address for a VPS. Fresh enrollment uses IPv4, without a port or SSH alias. The [Tunnel](tunnel.md) owns private node addresses and the UDP endpoint. |
 | `spec.hostname` | Optional node hostname. Defaults to the resource name during discovery. |
 | `spec.provisioning.user` | Optional SSH account, `debian` with passwordless sudo or `root`. If omitted, bootstrap asks and offers `debian`. |
 | `spec.provisioning.port` | Optional numeric SSH port. Defaults to 22. |

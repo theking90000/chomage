@@ -5,6 +5,7 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 | Kind | Purpose | Who writes it |
 |---|---|---|
 | [Machine](machine.md) | One server, its role and verified identity | You declare it. Bootstrap records discovered facts after approval. |
+| [Tunnel](tunnel.md) | Optional WireGuard network for the cluster | You select a hub, endpoint and subnet. Bootstrap assigns addresses and generates keys. |
 | [Cluster](#cluster) | One platform, its Git source and version pins | Init creates it. Bootstrap records trust. |
 | [Keyring](#keyring) | Public enrollment keys and encrypted recovery material | Init and bootstrap |
 | [Application](#application) | A package to deploy from the chart source | You or the dashboard |
@@ -26,6 +27,10 @@ spec:
 ```
 
 Replace the example address. See [Machine fields](machine.md) for SSH access, constraints, discovery, supported roles and the limits on joining existing clusters.
+
+## Tunnel
+
+Use [one Tunnel](tunnel.md) before first installation to separate management addresses, the public UDP endpoint and private node addresses. The [example](tunnel.yaml) works alongside the Machine above. The Machine fields stay the same.
 
 ## Cluster
 

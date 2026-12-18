@@ -14,6 +14,8 @@ The `Keyring` resource contains `spec.publicKeys`, `spec.sopsRecipient` and `spe
 
 A new instance starts without platform credentials. During first installation the command generates the Talos trust material, Kubernetes CA, dedicated client profiles and associated signers. Each encrypted checkpoint is bound to the exact enrolled machine and stage. After readiness the cluster UID and the two public CA fingerprints bind access. `bootstrap recovery check` reports coverage. On a completed new installation expect both platform profiles and cluster signers to be present.
 
+If the instance uses a [Tunnel](resources/tunnel.md), the same encrypted archive holds the WireGuard private keys by hardware UUID. The public Tunnel keeps the assigned addresses and public keys. Bootstrap verifies both halves on every unlock and binds the network to the checkpoint. An ordinary client restore leaves the WireGuard keys and cluster signers in the encrypted archive. Preserve the whole matching Git revision.
+
 ## Convert an existing key-protected instance
 
 Run `bootstrap recovery password` in the trusted checkout while the old key is available. Enter a new passphrase twice in the private terminal. The command decrypts the old snapshot, re-encrypts the same entries, compares the full result in memory and checks the written file again. The old key still unlocks old revisions. A password-protected snapshot is verified without being rewritten if this command is repeated.

@@ -11,6 +11,8 @@ The normal command in a new protected instance is `bootstrap`. It can enroll one
 - A fresh Debian 13 KVM guest with one plain system disk, amd64 BIOS or arm64 UEFI, DHCPv4, stable address and management source, working independent console and provider reinstall access. Install the `machine` public key on the guest as `debian` with existing passwordless sudo or as `root`. The [Debian checks](../../machines/debian/README.md) include storage, firmware, kernel loading state, swap, helper requirements and memory.
 - A reachable Git host and the [pinned upstream releases](../artifacts/README.md). Workstation boot downloads are cached under the user cache directory. Talos needs access to its installer and component images. Verify capacity and available addresses before enabling applications.
 
+For a first hub that should use a private cluster network, add one [Machine](../../../docs/resources/machine.md) and one [Tunnel](../../../docs/resources/tunnel.md) before enrollment. The offline plan distinguishes the management address, public UDP listener and private node address. Without a Tunnel, a standalone control plane uses the existing direct networking path. Moving an installed host to a tunnel requires a separately reviewed migration.
+
 ## Typical workflow
 
 ```sh
@@ -27,7 +29,7 @@ The operator reviews the actual machine, disk and observed SSH source. Confirm t
 
 ## Durable recovery points
 
-The Cluster and Keyring change together in a fast-forward Git commit. The first checkpoint can also add a Machine. The operator controls the filenames and neighboring documents. Each commit is verified independently using the Flux reader before the next machine operation. Credentials, command lines for private material and machine installation YAML are never stored as plaintext in Git.
+The Cluster and Keyring change together in a fast-forward Git commit. The first checkpoint can also add or complete a Machine and record the first public peer in a declared Tunnel. The operator controls the filenames and neighboring documents. Each commit is verified independently using the Flux reader before the next machine operation. Credentials, command lines for private material and machine installation YAML are never stored as plaintext in Git.
 
 | Stored checkpoint | Meaning on a later invocation |
 |---|---|

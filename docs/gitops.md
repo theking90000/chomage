@@ -21,7 +21,7 @@ This document selects a chart. The chart defines its own values, dependencies, h
 | Resource | Consumer | Rendered output |
 |---|---|---|
 | Cluster | Bootstrap and Flux | A public ConfigMap with the three target versions |
-| Machine and RetiredMachine | Bootstrap | Excluded from the applied manifests |
+| Machine, Tunnel and RetiredMachine | Bootstrap | Excluded from the applied manifests |
 | Keyring | Local operator | Excluded from the applied manifests |
 | Application | Flux | Namespaced HelmRelease with a fixed source, account and release name |
 | RepositoryApplication | Bootstrap for access, Flux for rollout | Isolated HelmRelease with the approved OCI chart, image and runtime account |

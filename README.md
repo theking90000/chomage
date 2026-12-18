@@ -27,7 +27,7 @@ The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an exi
 
 The [resource reference](docs/resources/) describes all supported kinds and their fields. A protected instance starts with a `Cluster` and an encrypted `Keyring`. Rename, regroup or move them freely. Commit ordinary `*.yaml` files anywhere in the repository. You can group several resources in a file with `---` and include an optional root README. The resource kind and name define its identity. See the [combined example](examples/chomage.yaml).
 
-**Adding a machine?** See the [Machine resource reference](docs/resources/machine.md) and [minimal YAML](docs/resources/machine.yaml). For a new control plane, declare the name, role and address. Bootstrap discovers and records the hardware after you verify the guest's identity.
+**Adding a machine?** See the [Machine resource reference](docs/resources/machine.md) and [minimal YAML](docs/resources/machine.yaml). For a new control plane, declare the name, role and address. Bootstrap discovers and records the hardware after you verify the guest's identity. For a private cluster network, declare one [Tunnel](docs/resources/tunnel.md) before enrollment.
 
 Run `bootstrap` from the instance for platform reconciliation. Use `bootstrap --plan` for a read-only comparison. [Changes to applications](docs/gitops.md) go directly to `main`. Flux translates the resources in the cluster. The product owns all deployment instructions, controller configuration and Helm charts.
 

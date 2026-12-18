@@ -113,6 +113,20 @@ def exercise(root):
     if preview.get("observed") is not False or "beacon" not in preview.get("next", ""):
         raise RuntimeError("The offline plan missed the documented Machine")
     print("The documented Machine was discovered in a mixed stream without contacting a guest.")
+    tunnel = machine.with_name("tunnel.yaml").read_bytes()
+    if tunnel not in machine.with_name("tunnel.md").read_bytes():
+        raise RuntimeError("The Tunnel example disagrees with the reference")
+    # Keep the workstation, public UDP and private node addresses distinct.
+    tunnel = tunnel.replace(b"192.0.2.10:51820", b"203.0.113.31:51820")
+    before += b"---\n" + tunnel
+    merged.write_bytes(before)
+    invoke(clone, second, TOOL, "--validate")
+    public_plan = invoke(clone, second, TOOL, "--plan", expect=2)
+    redacted = invoke(clone, second, TOOL, "--plan", "--json", expect=2)
+    for address in [b"192.0.2.10", b"203.0.113.31:51820", b"10.68.0.1"]:
+        if address not in public_plan or address in redacted:
+            raise RuntimeError("Incorrect address role in the Tunnel plan")
+    print("Management, public transport and cluster addresses verified without changing Machine.")
     invoke(clone, second, TOOL, "recovery", "check", password=password)
     if fresh.exists():
         raise RuntimeError("Read-only verification materialized credentials")

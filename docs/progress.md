@@ -11,7 +11,7 @@ The original lab used an older instance layout. Historical live observations app
 | Debian handoff | Downloaded and verified all four pinned boot assets, checked direct SSH using synthetic servers and ran a simulated installation and interrupted RAM boot recovery with native credential generation | End-to-end boot, independent console pin, disk operation and commissioning |
 | Flux | Prior private source, update, drift repair and pruning with an older binding. Current translation tested with the Flux CLI. Controller binding, admission and the Helm permission upgrade tested with a disposable Kubernetes v1.37.1 API | Verify source filtering, Helm fetch and rollout on a live cluster |
 | Dashboard | React, TypeScript, Go, Chromium and Git edits. Digest checks for both image architectures, local API consent, authorization and dry runs | Publication, real controller reconciliation and pod startup in the cluster |
-| Networking and topology | Offline single-node firewall and multi-node WireGuard rendering, quorum and identity guards | Peer enrollment, network migration, retirement and disaster reconstruction |
+| Networking and topology | Offline standalone and WireGuard hub generation, separate transport and management addresses, simulated tunnel enrollment, password recovery, observation and multi-node rendering | Real first boot, worker enrollment, NAT and forwarding, network migration, retirement and disaster reconstruction |
 | Architectures | Native amd64 and arm64 under QEMU for the bootstrap suite and dashboard image | Native ARM installation and image execution |
 
 ## Audit boundaries

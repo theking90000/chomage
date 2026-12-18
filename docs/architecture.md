@@ -15,6 +15,12 @@ An instance is a set of versioned resources. File organization is an operator ch
 
 No application list is compiled into bootstrap. An application is a package, a pinned version and chart-specific values. The [translation](gitops.md) runs inside standard Flux. The product owns Helm charts, images, RBAC and mapping rules. This design keeps the public resource contract independent of deployment mechanics.
 
+## Management and cluster networking
+
+A Machine has one management address. The optional [Tunnel](resources/tunnel.md) names the control plane, the common UDP destination and the private address pool. Keeping that topology in one resource lets an administrator review the effect on the entire cluster without repeating it on every machine. The address and public key for each enrolled peer stay in that resource. The matching private key is bound to the hardware UUID inside the encrypted Keyring.
+
+The host network comes up before Kubernetes. Operator clients continue to reach the original management address. Kubernetes node addresses and etcd listeners are checked against the tunnel, independently of physical reachability. [Talos multihoming](https://docs.siderolabs.com/talos/v1.14/networking/multihoming) and its [ingress firewall](https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall) define the underlying controls. Live NAT, forwarding and provider anti-spoofing remain separate verification steps.
+
 ## Identity and interruption
 
 An address is a locator. The initial Debian connection requires independent host authentication. Hardware UUID, MAC, firmware, system disk and exact capacity must agree on subsequent observations. The maintenance endpoint has a different identity. Verify its public key fingerprint through the provider console before sending machine credentials.
