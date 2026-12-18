@@ -123,19 +123,19 @@ func (s *Session) PrepareWorker(ctx context.Context, c intent.Config, actual int
 }
 
 func (s *Session) installationMatches(c intent.Config) bool {
-	return s.matches(c) && c.ValidateCredentials() == nil && s.files["talos-secrets.yaml"] != nil &&
+	return s.box.recipient != nil && s.matches(c) && c.ValidateCredentials() == nil && s.files["talos-secrets.yaml"] != nil &&
 		s.files["talosconfig"] != nil && s.files["kubeconfig"] != nil
 }
 
-// RenewBoot reseals the same authenticated authority and credentials with
-// fresh randomness. This permits a distinct Git reservation for one RAM
-// handoff without reversing trust or authorizing any machine operation.
+// RenewBoot reseals the same authority with fresh randomness. As with other
+// installation checkpoints this includes any approved replacement clients.
+// The reservation does not authorize any machine operation.
 func (s *Session) RenewBoot(c intent.Config) (intent.Keyring, error) {
 	if c.Cluster.Trust.Pending != intent.Booting ||
 		!s.HasPublisher() || !s.installationMatches(c) {
 		return intent.Keyring{}, errCheckpoint
 	}
-	return sealed(c, s.box, s.files)
+	return s.replace(c, maps.Clone(s.files))
 }
 
 // Advance consumes the current authenticated phase. The system UID can only
@@ -164,12 +164,20 @@ func (s *Session) Advance(c intent.Config, phase, uid string) (intent.Config, in
 
 func (s *Session) replace(c intent.Config, candidate map[string][]byte) (intent.Keyring, error) {
 	candidate["authority.json"] = authority(c)
+	maps.Copy(candidate, s.pending)
 	ring, err := sealed(c, s.box, candidate)
 	if err != nil {
 		return intent.Keyring{}, err
 	}
+	for name := range s.pending {
+		clear(s.files[name])
+	}
+	s.pending = nil
 	clear(s.files["authority.json"])
 	s.files = candidate
+	if s.checkpoint != nil {
+		s.checkpoint = &ring
+	}
 	return ring, nil
 }
 

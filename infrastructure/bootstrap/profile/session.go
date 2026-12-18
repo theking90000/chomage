@@ -22,6 +22,10 @@ type Session struct {
 	files   map[string][]byte
 	cluster string
 	temp    string
+	// Installation sessions keep the last sealed credentials in files.
+	// Only Runtime can project replacements before the next approved seal.
+	checkpoint *intent.Keyring
+	pending    map[string][]byte
 }
 
 // New generates a fresh set of roles in memory. In particular a password-based
@@ -61,7 +65,7 @@ func (s *Session) Verify(root string, c intent.Config) error {
 	if !s.matches(c) {
 		return errCheckpoint
 	}
-	ring, err := readKeyring(root, c.Cluster.Name)
+	ring, err := s.currentRing(root, c)
 	if err != nil || ring == nil {
 		return errCheckpoint
 	}
@@ -86,7 +90,10 @@ func (s *Session) Close() {
 		return
 	}
 	wipe(s.files)
+	wipe(s.pending)
 	s.files = nil
+	s.pending = nil
+	s.checkpoint = nil
 	s.box = lockbox{}
 	if s.temp != "" {
 		_ = os.RemoveAll(s.temp)
@@ -133,7 +140,11 @@ func (s *Session) project(publication bool) (string, error) {
 		names = append(names, "kubeconfig", "talosconfig")
 	}
 	for _, name := range names {
-		if b := s.files[name]; len(b) > 0 {
+		b := s.files[name]
+		if next := s.pending[name]; next != nil {
+			b = next
+		}
+		if len(b) > 0 {
 			material[name] = b
 		}
 	}

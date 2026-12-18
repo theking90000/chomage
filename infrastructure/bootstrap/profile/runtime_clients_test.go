@@ -36,7 +36,7 @@ func TestRuntimeCurrentPairNeedsNoSigningAuthority(t *testing.T) {
 	})
 	must(t, err)
 	defer s.Close()
-	if s.temp != "" || !maps.EqualFunc(s.files, original.files, bytes.Equal) {
+	if s.temp != "" || s.box.recipient != nil || !maps.EqualFunc(s.files, original.files, bytes.Equal) {
 		t.Fatal("ordinary session changed")
 	}
 	absent(t, normal)
@@ -65,6 +65,9 @@ func TestRuntimeReplacesOnlyExpiredClients(t *testing.T) {
 			must(t, err)
 			defer s.Close()
 			must(t, validateClients(c, s.files))
+			if s.installationMatches(c) {
+				t.Fatal("runtime renewal authorized an installation checkpoint")
+			}
 			for name, data := range original {
 				if bytes.Equal(s.files[name], data) == (name == expired) {
 					t.Fatal("changed the wrong client")

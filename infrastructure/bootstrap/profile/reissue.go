@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,7 +77,23 @@ func Reissue(ctx context.Context, root, destination string) (Reissued, error) {
 // renewClients takes the caller's private, decrypted archive. It replaces
 // only expired entries. The caller must wipe the archive even on failure.
 func renewClients(ctx context.Context, c intent.Config, files map[string][]byte, authorize func(Reissued) bool) (Reissued, error) {
-	// openArchive already checked the complete strict secrets export and its
+	pending := map[string][]byte{}
+	result, err := stageClients(ctx, c, files, pending, authorize)
+	if err != nil {
+		wipe(pending)
+		return Reissued{}, err
+	}
+	for name, next := range pending {
+		clear(files[name])
+		files[name] = next
+	}
+	return result, nil
+}
+
+// stageClients checks the archived pair without changing it. The caller
+// owns pending, including any partial result if signing fails.
+func stageClients(ctx context.Context, c intent.Config, files, pending map[string][]byte, authorize func(Reissued) bool) (Reissued, error) {
+	// openKeyring already checked the complete strict secrets export and its
 	// current validity. The two signers below are used only inside this call.
 	var export talosSecrets
 	if len(files["talos-secrets.yaml"]) == 0 || yaml.Unmarshal(files["talos-secrets.yaml"], &export) != nil {
@@ -103,12 +120,22 @@ func renewClients(ctx context.Context, c intent.Config, files map[string][]byte,
 			}
 		}
 	}
-	// Check BOTH original paths, endpoints, contexts, key pairs and client
-	// chains before either CA signs anything. Each may have expired separately.
+	// Imported operational profiles may have separate validity windows.
+	// Installation clients were enrolled together by InitialClients.
+	if c.NeedsInstallation() {
+		at, ok := installationPair(c, t, k, &export)
+		if !ok {
+			return Reissued{}, errOriginal
+		}
+		t.verifyAt, k.verifyAt = at, at
+	}
 	if err = observe.CheckProfilesAt(c, t.input, k.input, t.verifyAt, k.verifyAt); err != nil {
 		return Reissued{}, err
 	}
 	if !t.expired && !k.expired {
+		if c.NeedsInstallation() {
+			return Reissued{}, validateClients(c, files)
+		}
 		return Reissued{}, errors.New("both clients are current, use ordinary recovery")
 	}
 	if err = ctx.Err(); err != nil {
@@ -122,6 +149,7 @@ func renewClients(ctx context.Context, c intent.Config, files map[string][]byte,
 	if !approved {
 		return Reissued{}, errors.New("temporary client certificates require explicit approval")
 	}
+	candidate := maps.Clone(files)
 	for _, entry := range []struct {
 		name   string
 		client *archivedClient
@@ -139,10 +167,10 @@ func renewClients(ctx context.Context, c intent.Config, files map[string][]byte,
 		if e != nil {
 			return Reissued{}, e
 		}
-		clear(files[entry.name])
-		files[entry.name] = fresh
+		pending[entry.name] = fresh
+		candidate[entry.name] = fresh
 	}
-	if err = validateClients(c, files); err != nil {
+	if err = validateClients(c, candidate); err != nil {
 		return Reissued{}, errRenewal
 	}
 	if err = ctx.Err(); err != nil {
