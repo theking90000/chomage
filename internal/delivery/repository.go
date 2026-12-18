@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theking90000/chomage/internal/gitaccess"
 	"github.com/theking90000/chomage/internal/gitops"
 	"github.com/theking90000/chomage/internal/intent"
 )
@@ -32,7 +33,10 @@ type manifest struct {
 	SHA256    string            `json:"sha256"`
 }
 
-type repository struct{ dir, remote, ref string }
+type repository struct {
+	dir, remote, ref string
+	readURL, profile string
+}
 type publication struct {
 	previous string
 	files    map[string][]byte
@@ -47,9 +51,16 @@ func (r repository) git(ctx context.Context, in []byte, args ...string) ([]byte,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false"}, args...)...)
 	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1")
+	cmd.Env = gitaccess.Environment(os.Environ())
+	if (args[0] == "ls-remote" || args[0] == "fetch") && r.readURL != "" {
+		env, e := gitaccess.Pinned(r.profile, "flux")
+		if e != nil {
+			return nil, e
+		}
+		cmd.Env = env
+	}
 	cmd.Stdin = bytes.NewReader(in)
 	cmd.WaitDelay = time.Second
 	b, err := cmd.Output()
@@ -118,7 +129,11 @@ func (r repository) clean(ctx context.Context, c intent.Config) error {
 	if len(tracked) != len(files) {
 		return errors.New("commit the complete resource inventory before delivery")
 	}
-	for name := range files {
+	for name, source := range files {
+		data, e := r.git(ctx, nil, "cat-file", "blob", "HEAD:"+name)
+		if e != nil || !bytes.Equal(source, data) {
+			return errors.New("configuration differs from the committed Git object")
+		}
 		if !tracked[name] {
 			return errors.New("uncommitted or ignored configuration file")
 		}
@@ -128,8 +143,14 @@ func (r repository) clean(ctx context.Context, c intent.Config) error {
 	}
 	return nil
 }
+func (r repository) reader() string {
+	if r.readURL != "" {
+		return r.readURL
+	}
+	return r.remote
+}
 func (r repository) head(ctx context.Context) (string, error) {
-	line, err := r.text(ctx, "ls-remote", "--refs", r.remote, r.ref)
+	line, err := r.text(ctx, "ls-remote", "--refs", r.reader(), r.ref)
 	if err != nil {
 		return "", err
 	}
@@ -147,7 +168,7 @@ func (r repository) previous(ctx context.Context, oid string) (map[string][]byte
 		return nil, errors.New("invalid generated commit ID")
 	}
 	if _, err := r.text(ctx, "cat-file", "-e", oid+"^{commit}"); err != nil {
-		if _, err = r.text(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.remote, r.ref); err != nil {
+		if _, err = r.text(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", r.reader(), r.ref); err != nil {
 			return nil, err
 		}
 	}

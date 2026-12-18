@@ -77,6 +77,7 @@ type approval struct {
 	identity, knownHosts []byte
 	configDir            string
 	digest               [32]byte
+	readOnly             bool
 }
 
 func (a approval) close() {
@@ -85,6 +86,9 @@ func (a approval) close() {
 	}
 }
 func (a approval) valid(c intent.Config) error {
+	if a.readOnly {
+		return errors.New("write approval unavailable, reviewed local delivery.json required for changes")
+	}
 	if err := a.grant.check(c, time.Now()); err != nil {
 		return err
 	}
@@ -124,23 +128,32 @@ func loadApproval(c intent.Config, dir string) (approval, error) {
 	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return a, errors.New("another reconciliation is running for this cluster")
 	}
-	b, err := privateFile(filepath.Join(dir, "delivery.json"))
-	if err != nil {
-		return a, err
-	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if d.Decode(&a.grant) != nil || d.Decode(new(any)) != io.EOF {
-		return approval{}, errors.New("invalid delivery grant JSON")
-	}
-	if err = a.grant.check(c, time.Now()); err != nil {
-		return approval{}, err
+	var b []byte
+	grantPath := filepath.Join(dir, "delivery.json")
+	if _, err = os.Lstat(grantPath); errors.Is(err, os.ErrNotExist) {
+		a.readOnly = true
+	} else {
+		b, err = privateFile(grantPath)
+		if err != nil {
+			return a, err
+		}
+		d := json.NewDecoder(bytes.NewReader(b))
+		d.DisallowUnknownFields()
+		if d.Decode(&a.grant) != nil || d.Decode(new(any)) != io.EOF {
+			return approval{}, errors.New("invalid delivery grant JSON")
+		}
+		a.readOnly = !time.Now().Before(a.grant.Expires)
+		if !a.readOnly {
+			if err = a.grant.check(c, time.Now()); err != nil {
+				return approval{}, err
+			}
+		}
 	}
 	a.knownHosts, err = privateFile(filepath.Join(dir, "known_hosts"))
 	if err != nil {
 		return approval{}, err
 	}
-	if fmt.Sprintf("sha256:%x", sha256.Sum256(a.knownHosts)) != a.grant.HostKeysSHA256 {
+	if len(b) > 0 && fmt.Sprintf("sha256:%x", sha256.Sum256(a.knownHosts)) != a.grant.HostKeysSHA256 {
 		return approval{}, errors.New("Git host key file changed")
 	}
 	fields := strings.Fields(string(a.knownHosts))

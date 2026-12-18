@@ -165,3 +165,27 @@ func TestOnlyOwnedTimingDriftIsPatchable(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveredProfileCannotWrite(t *testing.T) {
+	c := demo(t)
+	d := t.TempDir()
+	if err := os.Chmod(d, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for f, b := range map[string]string{"flux": "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture", "known_hosts": "git.example.org ssh-ed25519 synthetic\n"} {
+		if err := os.WriteFile(filepath.Join(d, f), []byte(b), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := loadApproval(c, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	if !a.readOnly || a.valid(c) == nil {
+		t.Fatal("recovered access must not confer write authority")
+	}
+	if err := (client{config: c, approval: a}).apply(t.Context(), action{}); err == nil {
+		t.Fatal("write accepted")
+	}
+}

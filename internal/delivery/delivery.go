@@ -60,6 +60,8 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 	if err != nil {
 		return out, err
 	}
+	repo.readURL = c.GitOps.Repository
+	repo.profile = a.configDir
 	p, err := repo.plan(ctx, c)
 	if err != nil {
 		return out, err
@@ -90,8 +92,10 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 	if len(out.Proposed) > 0 && planOnly {
 		return out, nil
 	}
-	if err = a.valid(c); err != nil {
-		return out, err
+	if len(out.Proposed) > 0 {
+		if err = a.valid(c); err != nil {
+			return out, err
+		}
 	}
 	if err = repo.clean(ctx, c); err != nil {
 		return out, err
