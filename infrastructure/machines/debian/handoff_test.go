@@ -68,7 +68,43 @@ func testRelease() artifacts.Release {
 	a := func(s string) artifacts.Asset {
 		return artifacts.Asset{Size: int64(len(s)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(s)))}
 	}
-	return artifacts.Release{Kernel: a(fakeKernel), Initramfs: a(fakeInitrd)}
+	return artifacts.Release{Version: artifacts.Version, Arch: "amd64", Kernel: a(fakeKernel), Initramfs: a(fakeInitrd)}
+}
+
+func TestHandoffRejectsDifferentAssetOrArgumentsBeforeDial(t *testing.T) {
+	host, key := syntheticKey(t)
+	req := bootRequest()
+	req.Target.HostKey = hostLine(host)
+	f, err := parse(req.Target, envelope(bootSample(false)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err = req.Pin(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny := func(context.Context, string) (net.Conn, error) {
+		t.Fatal("contacted a host with mismatched assets or arguments")
+		return nil, nil
+	}
+	for name, modify := range map[string]func(*RAMBootRequest, *artifacts.Release){
+		"kernel":       func(_ *RAMBootRequest, r *artifacts.Release) { r.Kernel.SHA256 = r.Initramfs.SHA256 },
+		"initramfs":    func(_ *RAMBootRequest, r *artifacts.Release) { r.Initramfs.Size++ },
+		"architecture": func(_ *RAMBootRequest, r *artifacts.Release) { r.Arch = "arm64" },
+		"version":      func(_ *RAMBootRequest, r *artifacts.Release) { r.Version = "latest" },
+		"installer":    func(_ *RAMBootRequest, r *artifacts.Release) { r.Installer = r.InstallerIndex },
+		"early policy": func(r *RAMBootRequest, _ *artifacts.Release) { r.pins.args += " root=/dev/vda" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate, pins := req, *req.pins
+			candidate.pins = &pins
+			release := pins.release
+			modify(&candidate, &release)
+			if err := startRAM(t.Context(), candidate, key, deny, release, nil, nil); !errors.Is(err, ErrInvalidTarget) {
+				t.Fatal("accepted inconsistent handoff", err)
+			}
+		})
+	}
 }
 
 func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel context.CancelFunc) (tr trace) {
@@ -95,6 +131,15 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 		v["ssh"] = "198.51.100.41 30100 192.0.2.10 22"
 	case "busy":
 		v["loaded"] = "1"
+	case "before-link":
+		v["links"] = strings.ReplaceAll(v["links"], "eth0", "eth1")
+		v["routes4"] = strings.ReplaceAll(v["routes4"], "eth0", "eth1")
+	case "before-gateway":
+		v["routes4"] = strings.Replace(v["routes4"], "192.0.2.1", "192.0.2.2", 1)
+	case "before-prefix":
+		v["links"] = strings.Replace(v["links"], "24", "23", 1)
+	case "before-layout":
+		v["disks"] = strings.ReplaceAll(v["disks"], table, uuid)
 	}
 	if !tr.probe(channels, v) {
 		return
@@ -129,12 +174,15 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 		return
 	}
 	assets := testRelease()
-	response := "verified " + assets.Kernel.SHA256 + " " + assets.Initramfs.SHA256 + "\n"
+	headerDigest := fmt.Sprintf("%x", sha256.Sum256([]byte(tr.header)))
+	response := "verified " + assets.Kernel.SHA256 + " " + assets.Initramfs.SHA256 + " " + headerDigest + "\n"
 	switch scenario {
 	case "integrity":
 		response = "integrity\n"
 	case "wrong-digest":
-		response = "verified " + assets.Initramfs.SHA256 + " " + assets.Kernel.SHA256 + "\n"
+		response = "verified " + assets.Initramfs.SHA256 + " " + assets.Kernel.SHA256 + " " + headerDigest + "\n"
+	case "wrong-manifest":
+		response = strings.Replace(response, headerDigest, strings.Repeat("a", 64), 1)
 	case "truncated":
 		return
 	case "cancel":
@@ -154,6 +202,9 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 		v["ssh"] = "198.51.100.41 30100 192.0.2.10 22"
 	case "new-route":
 		v["routes4"] = strings.Replace(v["routes4"], "192.0.2.1", "192.0.2.2", 1)
+	case "new-link":
+		v["links"] = strings.ReplaceAll(v["links"], "eth0", "eth1")
+		v["routes4"] = strings.ReplaceAll(v["routes4"], "eth0", "eth1")
 	case "new-layout":
 		v["disks"] = strings.ReplaceAll(v["disks"], table, uuid)
 	case "loaded-during-transfer":
@@ -164,7 +215,7 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 	if !tr.probe(channels, v) {
 		return
 	}
-	b, _ = io.ReadAll(io.LimitReader(reader, 32))
+	b, _ = io.ReadAll(io.LimitReader(reader, 80))
 	tr.decision = string(b)
 	if tr.decision == "" || scenario == "lost-after-dispatch" {
 		return
@@ -193,8 +244,10 @@ func TestHandoffSSH(t *testing.T) {
 	}{
 		{"accepted", nil, 3, true}, {"debian-sudo", nil, 3, true},
 		{"stale-boot", ErrIdentity, 1, false}, {"admin-drift", ErrIdentity, 1, false}, {"busy", ErrPrerequisite, 1, false},
+		{"before-link", ErrIdentity, 1, false}, {"before-gateway", ErrIdentity, 1, false}, {"before-prefix", ErrIdentity, 1, false}, {"before-layout", ErrIdentity, 1, false},
 		{"refusal", ErrPrerequisite, 2, false}, {"helper-identity", ErrIdentity, 2, false}, {"oversized", ErrStaging, 2, false},
 		{"integrity", artifacts.ErrIntegrity, 2, false}, {"wrong-digest", ErrStaging, 2, false}, {"truncated", ErrStaging, 2, false},
+		{"wrong-manifest", ErrStaging, 2, false}, {"new-link", ErrIdentity, 3, false},
 		{"cancel", context.Canceled, 2, false}, {"short-kernel", ErrStaging, 2, false}, {"short-initrd", ErrStaging, 2, false},
 		{"changed-id", ErrIdentity, 3, false}, {"new-boot", ErrIdentity, 3, false}, {"new-source", ErrIdentity, 3, false},
 		{"new-route", ErrIdentity, 3, false}, {"new-layout", ErrIdentity, 3, false},
@@ -209,6 +262,14 @@ func TestHandoffSSH(t *testing.T) {
 			if tc.name == "debian-sudo" {
 				wantUser = "debian"
 				req.Target.User = wantUser
+			}
+			observed, err := parse(req.Target, envelope(bootSample(false)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err = req.Pin(observed)
+			if err != nil {
+				t.Fatal(err)
 			}
 			raw, peer := socketPair(t)
 			if err := peer.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
@@ -236,7 +297,9 @@ func TestHandoffSSH(t *testing.T) {
 				initrd = "short"
 			}
 			r := testRelease()
-			err := startRAM(ctx, req, key, dial, r, strings.NewReader(kernel), strings.NewReader(initrd))
+			// Only the internal simulation receives synthetic image bytes.
+			req.pins.release = r
+			err = startRAM(ctx, req, key, dial, r, strings.NewReader(kernel), strings.NewReader(initrd))
 			if !errors.Is(err, tc.want) || errors.Is(err, ErrHandoffUnconfirmed) != (tc.want == ErrHandoffUnconfirmed) ||
 				err != nil && strings.Contains(err.Error(), "DO-NOT-PRINT") {
 				t.Fatalf("want %v, got %v", tc.want, err)
@@ -253,8 +316,8 @@ func TestHandoffSSH(t *testing.T) {
 						t.Fatal("expected a fixed isolated helper")
 					}
 					args, _ := kernelArgs(req.Target.Arch, req.AdminIPv4)
-					want := fmt.Sprintf("%s 198.51.100.40 192.0.2.10 22 amd64\n%d %s\n%d %s\n%s\n",
-						req.ExpectedBootID, r.Kernel.Size, r.Kernel.SHA256, r.Initramfs.Size, r.Initramfs.SHA256, args)
+					want := fmt.Sprintf("%s 198.51.100.40 192.0.2.10 22 amd64 %s eth0 02:00:00:00:00:10 24 192.0.2.1\n%d %s\n%d %s\n%s\n",
+						req.ExpectedBootID, req.Version, r.Kernel.Size, r.Kernel.SHA256, r.Initramfs.Size, r.Initramfs.SHA256, args)
 					if tr.header != want {
 						t.Fatal("wrong manifest")
 					}
@@ -267,7 +330,7 @@ func TestHandoffSSH(t *testing.T) {
 				}
 				decision := ""
 				if tc.decision {
-					decision = "handoff\n"
+					decision = fmt.Sprintf("handoff %x\n", sha256.Sum256([]byte(tr.header)))
 				}
 				if tr.decision != decision {
 					t.Fatal("unexpected handoff decision")

@@ -18,6 +18,25 @@ type Link struct {
 	Routes       []Route `json:"routes"`
 }
 
+func (l Link) bootRoute() bool {
+	gw, err := netip.ParseAddr(l.Gateway)
+	if !uplink(l.Name) || l.PrefixLength < 1 || l.PrefixLength > 32 || err != nil || !gw.Is4() ||
+		(!gw.IsGlobalUnicast() && !gw.IsLinkLocalUnicast()) || l.Gateway == l.Address {
+		return false
+	}
+	found := false
+	for _, route := range l.Routes {
+		if route.Destination != "0.0.0.0/0" {
+			continue
+		}
+		if found || route.Gateway != l.Gateway || route.Source != "" && route.Source != l.Address {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 // Route is a main-table route through the selected link. Destinations use
 // CIDR notation, including default and host routes. IPv6 lifetimes, flags,
 // next-hop IDs and metrics are transient and excluded.
@@ -46,6 +65,7 @@ type ipLink struct {
 }
 
 type ipRoute struct {
+	Type        string            `json:"type"`
 	Device      string            `json:"dev"`
 	Destination string            `json:"dst"`
 	Gateway     string            `json:"gateway"`
@@ -56,6 +76,12 @@ type ipRoute struct {
 }
 
 var interfaceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
+
+// Talos v1.14.8 unconditionally trusts these interfaces before evaluating
+// the early ingress policy. None may be the external management interface.
+func uplink(name string) bool {
+	return interfaceName.MatchString(name) && name != "lo" && name != "siderolink" && name != "siderolinktun" && name != "kubespan"
+}
 
 func (f *Facts) network(t Target, v sections) error {
 	var links []ipLink
@@ -72,12 +98,12 @@ func (f *Facts) network(t Target, v sections) error {
 			if ip.Local != t.Address {
 				continue
 			}
-			if f.Link.Name != "" || t.Identity.MAC != "" && t.Identity.MAC != link.MAC {
+			if f.Link.Name != "" || t.Identity.MAC != "" && t.Identity.MAC != link.MAC || t.Link != "" && t.Link != link.Name {
 				return fmt.Errorf("%w, active interface", ErrIdentity)
 			}
-			if ip.Family != family || ip.Prefix == nil || *ip.Prefix < 0 || *ip.Prefix > addr.BitLen() ||
+			if ip.Family != family || ip.Prefix == nil || *ip.Prefix < 1 || *ip.Prefix > addr.BitLen() ||
 				ip.Scope != "global" || ip.Tentative || ip.Failed || ip.Deprecated ||
-				!interfaceName.MatchString(link.Name) || !validMAC(link.MAC) ||
+				!uplink(link.Name) || !validMAC(link.MAC) ||
 				link.State != "UP" || !slices.Contains(link.Flags, "UP") || !slices.Contains(link.Flags, "LOWER_UP") {
 				return fmt.Errorf("%w, address or interface is not active", ErrIncomplete)
 			}
@@ -87,6 +113,15 @@ func (f *Facts) network(t Target, v sections) error {
 	}
 	if f.Link.Name == "" {
 		return fmt.Errorf("%w, target address absent", ErrIdentity)
+	}
+	matches := 0
+	for _, link := range links {
+		if link.Name == f.Link.Name || link.MAC == f.Link.MAC {
+			matches++
+		}
+	}
+	if matches != 1 {
+		return fmt.Errorf("%w, ambiguous uplink", ErrIdentity)
 	}
 	if err = f.Link.routes(v["routes4"], false, addr.Is4()); err != nil {
 		return err
@@ -110,8 +145,10 @@ func (l *Link) routes(raw string, ipv6, required bool) error {
 		return bad
 	}
 	for _, r := range routes {
-		if required && len(r.Nexthops) != 0 && r.Destination == "default" {
-			return fmt.Errorf("%w, multipath default route", ErrUnsupported)
+		if required && (r.Destination == "default" || r.Destination == "0.0.0.0/0" || r.Destination == "::/0") &&
+			(r.Device != l.Name || len(r.Nexthops) != 0 || r.Type != "" && r.Type != "unicast" ||
+				slices.Contains(r.Flags, "linkdown") || slices.Contains(r.Flags, "dead")) {
+			return fmt.Errorf("%w, ambiguous or inactive default route", ErrUnsupported)
 		}
 		if r.Device != l.Name {
 			continue
@@ -144,7 +181,7 @@ func (l *Link) routes(raw string, ipv6, required bool) error {
 			}
 		}
 		if required && prefix.Bits() == 0 {
-			if r.Gateway == "" || l.Gateway != "" && l.Gateway != r.Gateway {
+			if r.Gateway == "" || r.Gateway == l.Address || l.Gateway != "" || r.Source != "" && r.Source != l.Address {
 				return fmt.Errorf("%w, ambiguous default route", ErrUnsupported)
 			}
 			l.Gateway = r.Gateway

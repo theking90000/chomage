@@ -3,6 +3,7 @@ package debian
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
 	"errors"
@@ -28,6 +29,16 @@ type RAMBootRequest struct {
 	CacheDir       string
 	ExpectedBootID string
 	AdminIPv4      netip.Prefix // Single /32 observed by the destination SSH server.
+	pins           *bootPins
+}
+
+// Keep a private copy of the exact evidence presented for authorization.
+// The cache location is assigned later, after the operator has consented.
+type bootPins struct {
+	target  Target
+	facts   Facts
+	release artifacts.Release
+	args    string
 }
 
 var (
@@ -41,7 +52,9 @@ var helper string
 
 const reserveBytes = 512 << 20
 
-func (req RAMBootRequest) release() (artifacts.Release, error) {
+// Release resolves the same catalog entry for download and offline staging.
+// Changing a pinned request's target or release invalidates it.
+func (req RAMBootRequest) Release() (artifacts.Release, error) {
 	if _, err := req.Target.validate(true); err != nil {
 		return artifacts.Release{}, err
 	}
@@ -50,14 +63,49 @@ func (req RAMBootRequest) release() (artifacts.Release, error) {
 		req.Target.Address == req.AdminIPv4.Addr().String() {
 		return artifacts.Release{}, ErrInvalidTarget
 	}
-	return artifacts.Select(req.Version, req.Target.Arch)
+	release, err := artifacts.Select(req.Version, req.Target.Arch)
+	if err != nil {
+		return artifacts.Release{}, err
+	}
+	if p := req.pins; p != nil && (req.Target != p.target || req.ExpectedBootID != p.facts.BootID ||
+		req.AdminIPv4.Addr().String() != p.facts.SSHPeerIPv4 || release != p.release) {
+		return artifacts.Release{}, ErrIdentity
+	}
+	return release, nil
+}
+
+// Pin returns a request bound to the initial verified observation. Call it
+// before approval and reuse the result after downloading the assets. The
+// request cannot be rebound to a different baseline or boot.
+func (req RAMBootRequest) Pin(f Facts) (RAMBootRequest, error) {
+	if req.pins != nil {
+		return RAMBootRequest{}, ErrInvalidTarget
+	}
+	if err := req.Preflight(f); err != nil {
+		return RAMBootRequest{}, err
+	}
+	args, err := kernelArgs(req.Target.Arch, req.AdminIPv4)
+	if err != nil {
+		return RAMBootRequest{}, err
+	}
+	release, err := req.Release()
+	if err != nil {
+		return RAMBootRequest{}, err
+	}
+	f.Link.Routes = slices.Clone(f.Link.Routes)
+	f.Partitions = slices.Clone(f.Partitions)
+	for i := range f.Partitions {
+		f.Partitions[i].Mountpoints = slices.Clone(f.Partitions[i].Mountpoints)
+	}
+	req.pins = &bootPins{req.Target, f, release, args}
+	return req, nil
 }
 
 // Preflight checks previously inspected facts against this request and the
 // exact release size. It opens no connection or cache and never grants boot
 // authority. BootRAM independently rechecks the machine at handoff.
 func (req RAMBootRequest) Preflight(f Facts) error {
-	release, err := req.release()
+	release, err := req.Release()
 	if err != nil {
 		return err
 	}
@@ -72,9 +120,12 @@ func (req RAMBootRequest) Preflight(f Facts) error {
 func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	release, err := req.release()
+	release, err := req.Release()
 	if err != nil {
 		return err
+	}
+	if req.pins == nil {
+		return ErrInvalidTarget
 	}
 	kernel, err := artifacts.Open(ctx, req.CacheDir, release.Kernel)
 	if err != nil {
@@ -164,23 +215,31 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 	t := req.Target
 	switch {
 	case f.Arch != t.Arch || f.Firmware != t.Firmware || f.Identity != t.Identity ||
-		f.Link.Address != t.Address || f.Link.MAC != t.Identity.MAC:
+		f.Link.Address != t.Address || f.Link.MAC != t.Identity.MAC || f.Link.Name != t.Link ||
+		f.SSHHostKey != t.HostKey || f.SSHUser != t.user() || f.SSHPort != t.port():
 		return fmt.Errorf("%w, target or hardware pins", ErrIdentity)
 	case f.OSID != "debian" || f.Version != "13" || f.Hypervisor != "kvm":
 		return fmt.Errorf("%w, operating system or hypervisor", ErrUnsupported)
 	case req.ExpectedBootID != f.BootID || req.AdminIPv4.Addr().String() != f.SSHPeerIPv4:
 		return fmt.Errorf("%w, Debian boot or SSH source", ErrIdentity)
-	case !interfaceName.MatchString(f.Link.Name) || f.Link.Name == "lo" || f.Link.Gateway == "" ||
-		f.MemoryBytes <= 0 || f.AvailableBytes > f.MemoryBytes || f.SwapFreeBytes > f.SwapTotalBytes:
+	case !f.Link.bootRoute() || f.MemoryBytes <= 0 || f.AvailableBytes > f.MemoryBytes ||
+		f.SwapFreeBytes < 0 || f.SwapFreeBytes > f.SwapTotalBytes:
 		return fmt.Errorf("%w, inconsistent link or memory observation", ErrIncomplete)
 	case !f.plainLayout():
 		return fmt.Errorf("%w, unexpected storage layout", ErrPrerequisite)
-	case !f.KexecConfigured || f.KexecLoaded || f.KexecDisabled || f.Lockdown != "none":
+	case !f.KexecConfigured || !f.KexecFileConfigured || f.KexecLoaded || f.KexecDisabled || f.Lockdown != "none":
 		return fmt.Errorf("%w, kernel loading state", ErrPrerequisite)
 	case f.Firmware == "bios" && f.SecureBoot != "not-applicable" || f.Firmware == "uefi" && f.SecureBoot != "disabled":
 		return fmt.Errorf("%w, Secure Boot active or unknown", ErrPrerequisite)
 	case f.SwapTotalBytes != 0 || f.AvailableBytes < required:
 		return fmt.Errorf("%w, swap or available memory", ErrPrerequisite)
+	}
+	if req.pins != nil {
+		// MemAvailable is expected to change while staging the images.
+		f.AvailableBytes = req.pins.facts.AvailableBytes
+		if !reflect.DeepEqual(f, req.pins.facts) {
+			return fmt.Errorf("%w, approved Debian inventory changed", ErrIdentity)
+		}
 	}
 	return nil
 }
@@ -191,6 +250,10 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 	args, err := kernelArgs(req.Target.Arch, req.AdminIPv4)
 	if err != nil {
 		return err
+	}
+	if req.pins == nil || req.Target != req.pins.target || release != req.pins.release ||
+		release.Arch != req.Target.Arch || release.Version != req.Version || args != req.pins.args {
+		return ErrInvalidTarget
 	}
 	k, i := release.Kernel, release.Initramfs
 	total := k.Size + i.Size
@@ -223,9 +286,12 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if session.Start(r.target.command(helperProgram())) != nil {
 			return ErrStaging
 		}
-		if _, err := fmt.Fprintf(in, "%s %s %s %d %s\n%d %s\n%d %s\n%s\n",
-			req.ExpectedBootID, req.AdminIPv4.Addr(), req.Target.Address, req.Target.port(), req.Target.Arch,
-			k.Size, k.SHA256, i.Size, i.SHA256, args); err != nil {
+		link := req.pins.facts.Link
+		manifest := fmt.Sprintf("%s %s %s %d %s %s %s %s %d %s\n%d %s\n%d %s\n%s\n",
+			req.ExpectedBootID, req.AdminIPv4.Addr(), req.Target.Address, req.Target.port(), req.Target.Arch, req.Version,
+			link.Name, link.MAC, link.PrefixLength, link.Gateway, k.Size, k.SHA256, i.Size, i.SHA256, args)
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(manifest)))
+		if _, err := io.WriteString(in, manifest); err != nil {
 			return ErrStaging
 		}
 		if err := expect(reply, "ready"); err != nil {
@@ -237,7 +303,7 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if _, err := io.CopyN(in, initrd, i.Size); err != nil {
 			return ErrStaging
 		}
-		if err := expect(reply, "verified "+k.SHA256+" "+i.SHA256); err != nil {
+		if err := expect(reply, "verified "+k.SHA256+" "+i.SHA256+" "+digest); err != nil {
 			return err
 		}
 		// The helper is blocked on an explicit final instruction. Recheck
@@ -249,15 +315,11 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if err := req.check(last, reserveBytes+2*total); err != nil {
 			return err
 		}
-		first.AvailableBytes = last.AvailableBytes
-		if !reflect.DeepEqual(first, last) {
-			return fmt.Errorf("%w, inventory changed during RAM staging", ErrIdentity)
-		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		sent = true
-		if _, err := io.WriteString(in, "handoff\n"); err != nil || in.Close() != nil {
+		if _, err := io.WriteString(in, "handoff "+digest+"\n"); err != nil || in.Close() != nil {
 			return ErrHandoffUnconfirmed
 		}
 		if err := expect(reply, "queued"); err != nil {

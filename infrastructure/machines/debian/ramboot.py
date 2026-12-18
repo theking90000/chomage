@@ -2,6 +2,7 @@
 # and binary images on stdin, followed by a separate handoff decision.
 import ctypes
 import hashlib
+import json
 import os
 import signal
 import stat
@@ -20,14 +21,15 @@ def require(condition, reason="prerequisite"):
         raise SystemExit(1)
 
 
-def field():
+def field(manifest):
     line = stream.readline(1025)
     require(line.endswith(b"\n") and len(line) <= 1024 and b"\0" not in line)
+    manifest.update(line)
     return line[:-1].decode("ascii")
 
 
-def asset():
-    size, digest = field().split()
+def asset(manifest):
+    size, digest = field(manifest).split()
     require(0 < int(size) <= 128*MIB and len(digest) == 64)
     return int(size), digest
 
@@ -42,6 +44,29 @@ def read(path, limit=4096):
 def command(*args):
     return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, check=True, timeout=5).stdout
+
+
+def network(server, name, mac, prefix, gateway):
+    # All arguments to ip are fixed. Recheck the approved interface and
+    # management route locally even after the client's final SSH inspection.
+    links = json.loads(command("ip", "-j", "address", "show"))
+    selected = [dev for dev in links if dev["ifname"] == name or dev.get("address") == mac]
+    require(len(selected) == 1, "identity")
+    dev = selected[0]
+    require(dev["ifname"] == name and dev["address"] == mac and dev["operstate"] == "UP"
+            and {"UP", "LOWER_UP"} <= set(dev["flags"]), "identity")
+    ips = [ip for link in links for ip in link.get("addr_info", []) if ip.get("local") == server]
+    require(len(ips) == 1 and ips[0] in dev["addr_info"], "identity")
+    ip = ips[0]
+    require(ip["family"] == "inet" and ip["scope"] == "global" and ip["prefixlen"] == int(prefix)
+            and not (ip.get("deprecated") or ip.get("tentative") or ip.get("dadfailed")), "identity")
+    routes = json.loads(command("ip", "-j", "-4", "route", "show", "table", "main"))
+    defaults = [r for r in routes if r.get("dst") in ("default", "0.0.0.0/0")]
+    require(len(defaults) == 1, "identity")
+    route = defaults[0]
+    require(route["dev"] == name and route["gateway"] == gateway and route.get("prefsrc", server) == server
+            and route.get("type", "unicast") == "unicast" and not route.get("nexthops")
+            and not {"dead", "linkdown"}.intersection(route.get("flags", [])), "identity")
 
 
 def preflight(boot, arch, needed):
@@ -91,11 +116,13 @@ def run():
     signal.alarm(300)
     os.umask(0o077)
     require(os.geteuid() == 0 and sys.version_info >= (3, 11) and ctypes.sizeof(ctypes.c_long) == 8)
-    boot, peer, server, port, arch = field().split()
+    manifest = hashlib.sha256()
+    boot, peer, server, port, arch, version, name, mac, prefix, gateway = field(manifest).split()
     ssh = os.environ["SSH_CONNECTION"].split()
     require(len(ssh) == 4 and [ssh[0], ssh[2], ssh[3]] == [peer, server, port], "identity")
-    kernel, initrd = asset(), asset()
-    args = field().encode("ascii")
+    kernel, initrd = asset(manifest), asset(manifest)
+    args = field(manifest).encode("ascii")
+    digest = manifest.hexdigest()
     total = kernel[0] + initrd[0]
     require(total <= 128*MIB)
     config = read("/boot/config-" + os.uname().release, MIB)
@@ -107,15 +134,17 @@ def run():
     fs = os.statvfs("/run")
     require(fs.f_bavail * fs.f_frsize >= total + 32*MIB)
     preflight(boot, arch, 512*MIB + 3*total)
+    network(server, name, mac, prefix, gateway)
     os.mkdir(GUARD, 0o700)
     dispatched = False
     try:
         print("ready", flush=True)
         k, khash = stage(*kernel, root.st_dev)
         i, ihash = stage(*initrd, root.st_dev)
-        print("verified", khash, ihash, flush=True)
-        require(stream.readline(9) == b"handoff\n" and stream.read(1) == b"")
+        print("verified", khash, ihash, digest, flush=True)
+        require(stream.readline(74) == b"handoff " + digest.encode("ascii") + b"\n" and stream.read(1) == b"")
         preflight(boot, arch, 512*MIB + 2*total)
+        network(server, name, mac, prefix, gateway)
         # Debian's stock systemd can use a preloaded kernel without any
         # installed kexec-tools. Use only KEXEC_FILE_LOAD, flags zero.
         # The failure path never falls back to the legacy load interface.

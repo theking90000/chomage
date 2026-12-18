@@ -39,6 +39,17 @@ func TestOfflineOnly(t *testing.T) {
 	req := bootRequest()
 	req.Target.HostKey = hostLine(host)
 	req.CacheDir = t.TempDir()
+	f, err := parse(req.Target, envelope(bootSample(false)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := BootRAM(t.Context(), req, key); !errors.Is(err, ErrInvalidTarget) {
+		t.Fatal("unbound request reached the cache", err)
+	}
+	req, err = req.Pin(f)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(*RAMBootRequest)
@@ -94,6 +105,7 @@ func TestRAMPreflight(t *testing.T) {
 		"disabled":          func(f *Facts) { f.KexecDisabled = true },
 		"loaded":            func(f *Facts) { f.KexecLoaded = true },
 		"missing":           func(f *Facts) { f.KexecConfigured = false },
+		"file-loading":      func(f *Facts) { f.KexecFileConfigured = false },
 		"lockdown":          func(f *Facts) { f.Lockdown = "integrity" },
 		"unknown-lockdown":  func(f *Facts) { f.Lockdown = "unknown" },
 		"previous-install":  func(f *Facts) { f.Partitions[0].Label = "STATE" },
@@ -118,6 +130,104 @@ func TestRAMPreflight(t *testing.T) {
 	v["disks"] = strings.Replace(v["disks"], `"ro":true`, `"ro":false`, 1)
 	if f, err := parse(req.Target, envelope(v)); err != nil || !f.ExtraStorage {
 		t.Fatal("missed another writable device")
+	}
+}
+
+func TestApprovedBootCannotBeRetargeted(t *testing.T) {
+	host, _ := syntheticKey(t)
+	r := bootRequest()
+	r.Target.HostKey = hostLine(host)
+	read := func() Facts {
+		f, err := parse(r.Target, envelope(bootSample(false)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	f := read()
+	req, err := r.Pin(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := req.Pin(f); !errors.Is(err, ErrInvalidTarget) {
+		t.Fatal("allowed re-pinning")
+	}
+	for _, modify := range []func(*Facts){
+		func(f *Facts) { f.Link.Routes[0].Metric++ },
+		func(f *Facts) { f.Link.PrefixLength = 23 },
+		func(f *Facts) { f.Partitions[0].UUID = uuid },
+		func(f *Facts) { f.Partitions[0].Mountpoints[0] = "/mnt" },
+		func(f *Facts) { f.MemoryBytes++ },
+	} {
+		changed := read()
+		modify(&changed)
+		if req.Preflight(changed) == nil {
+			t.Fatal("approved observation changed")
+		}
+	}
+	// Input slices must not alias the private baseline.
+	f.Link.Routes[0].Metric++
+	f.Partitions[0].Mountpoints[0] = "/mnt"
+	latest := read()
+	latest.AvailableBytes -= 256 << 20
+	if err := req.Preflight(latest); err != nil {
+		t.Fatal("changed the original baseline", err)
+	}
+	other, _ := syntheticKey(t)
+	for _, modify := range []func(*RAMBootRequest){
+		func(r *RAMBootRequest) { r.Target.HostKey = hostLine(other) },
+		func(r *RAMBootRequest) { r.Target.Port = 2222 },
+		func(r *RAMBootRequest) { r.Target.Link = "enp1s0" },
+		func(r *RAMBootRequest) { r.Target.User = "debian" },
+		func(r *RAMBootRequest) { r.AdminIPv4 = netip.MustParsePrefix("198.51.100.41/32") },
+		func(r *RAMBootRequest) { r.ExpectedBootID = uuid },
+	} {
+		changed := req
+		modify(&changed)
+		if _, err := changed.Release(); !errors.Is(err, ErrIdentity) {
+			t.Fatal("accepted a retargeted request", err)
+		}
+	}
+}
+
+func TestDebianCloudLayouts(t *testing.T) {
+	host, _ := syntheticKey(t)
+	for _, arm := range []bool{false, true} {
+		// The package supports both Debian GPT layouts on either platform.
+		// BIOS can have an ESP and UEFI can have a BIOS boot partition.
+		v, layout := bootSample(arm), bootSample(!arm)
+		for _, k := range []string{"root", "disks", "partitions"} {
+			v[k] = layout[k]
+		}
+		req := bootRequest()
+		req.Target.HostKey = hostLine(host)
+		if arm {
+			req.Target.Arch, req.Target.Firmware, req.Target.Link = "arm64", "uefi", "enp1s0"
+			for _, k := range []string{"links", "routes4", "routes6"} {
+				v[k] = strings.ReplaceAll(v[k], "eth0", "enp1s0")
+			}
+			v["links"] = strings.Replace(v["links"], `"prefixlen":24`, `"prefixlen":23`, 1)
+			v["routes4"] = strings.Replace(v["routes4"], "192.0.2.0/24", "192.0.2.0/23", 1)
+			v["disks"] = strings.Replace(v["disks"], `{"type":"rom","ro":true,"maj:min":"11:0"},`, "", 1)
+			v["disks"] = strings.Replace(v["disks"], `"maj:min":"8:0"`, `"maj:min":"254:16","kname":"vdb","size":65536`, 1)
+		}
+		f, err := parse(req.Target, envelope(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = req.Pin(f); err != nil {
+			t.Fatal("rejected supported layout", err)
+		}
+		if arm {
+			v["secureboot"] = ""
+			f, err = parse(req.Target, envelope(v))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = req.Pin(f); !errors.Is(err, ErrPrerequisite) {
+				t.Fatal("assumed UEFI Secure Boot was disabled")
+			}
+		}
 	}
 }
 

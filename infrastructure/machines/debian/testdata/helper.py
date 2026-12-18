@@ -5,6 +5,7 @@ import ast
 import builtins
 import hashlib
 import io
+import json
 import sys
 from types import SimpleNamespace as Obj
 from unittest.mock import Mock
@@ -33,12 +34,17 @@ def simulate(arch, mode):
     loaded = False
     boot = b"synthetic"
     command = "/usr/bin/systemctl"
-    stdin = b"synthetic 198.51.100.40 192.0.2.10 22 " + arch.encode() + b"\n"
+    stdin = (b"synthetic 198.51.100.40 192.0.2.10 22 " + arch.encode()
+             + b" v1.14.8 eth0 02:00:00:00:00:10 24 192.0.2.1\n")
     for image in (KERNEL, INITRD):
         stdin += b"%d %s\n" % (len(image), hashlib.sha256(image).hexdigest().encode())
-    stdin += ARGS + b"\n" + KERNEL + INITRD
+    stdin += ARGS + b"\n"
+    digest = hashlib.sha256(stdin).hexdigest().encode()
+    if mode == "tampered-args":
+        stdin = stdin.replace(ARGS, b"talos.platform=changed")
+    stdin += KERNEL + INITRD
     if mode != "missing-decision":
-        stdin += b"handoff\n"
+        stdin += b"handoff " + digest + b"\n"
     if mode == "extra-byte":
         stdin += b"!"
 
@@ -56,6 +62,23 @@ def simulate(arch, mode):
         }[path]
 
     def invoke(*args):
+        if args == ("ip", "-j", "address", "show"):
+            addr = {"local":"192.0.2.10", "family":"inet", "prefixlen":24, "scope":"global"}
+            link = {"ifname":"eth0", "address":"02:00:00:00:00:10", "operstate":"UP",
+                    "flags":["UP","LOWER_UP"], "addr_info":[addr]}
+            if len(replies) == 2:
+                if mode == "changed-link":
+                    link["ifname"] = "eth1"
+                if mode == "changed-prefix":
+                    addr["prefixlen"] = 23
+                if mode == "changed-mac":
+                    link["address"] = "02:00:00:00:00:20"
+            return json.dumps([link]).encode()
+        if args == ("ip", "-j", "-4", "route", "show", "table", "main"):
+            route = {"dst":"default","dev":"eth0","gateway":"192.0.2.1"}
+            if len(replies) == 2 and mode == "changed-gateway":
+                route["gateway"] = "192.0.2.5"
+            return json.dumps([route,route] if mode == "duplicate-default" else [route]).encode()
         if args == (command, "--no-ask-password", "--no-block", "kexec"):
             assert loaded and calls == ["load", "sync"]
             calls.append("queue")
@@ -108,7 +131,7 @@ def simulate(arch, mode):
     if mode == "tampered":
         stdin = stdin.replace(KERNEL, b"X" * len(KERNEL))
     env = dict(__builtins__=safe, SYSTEMCTL=command, GUARD="/run/test", MIB=MIB,
-               stream=io.BytesIO(stdin), os=os, sys=Obj(version_info=(3, 13)), hashlib=hashlib,
+               stream=io.BytesIO(stdin), os=os, sys=Obj(version_info=(3, 13)), hashlib=hashlib, json=json,
                signal=Obj(alarm=Mock()), open=open_reader, stat=Obj(S_ISREG=lambda _: True, S_ISDIR=lambda _: True),
                ctypes=Obj(sizeof=lambda _: 8, c_long=None, c_char_p=None,
                           CDLL=lambda _: Obj(syscall=Mock(side_effect=load))),
@@ -129,6 +152,7 @@ def simulate(arch, mode):
 
 
 for case in ("ok", "rejected-load", "rejected-queue", "missing-decision", "extra-byte",
+             "changed-link", "changed-mac", "changed-prefix", "changed-gateway", "duplicate-default", "tampered-args",
              "wrong-peer", "new-boot", "full", "disk", "no-support", "busy", "tampered"):
     simulate("amd64", case)
     simulate("arm64", case)

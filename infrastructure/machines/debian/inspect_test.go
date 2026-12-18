@@ -279,6 +279,9 @@ func TestInvalidPinsNeverDial(t *testing.T) {
 	}
 	for _, mutate := range []func(*Target){
 		func(t *Target) { t.User = "untrusted" },
+		func(t *Target) { t.Link = "lo" },
+		func(t *Target) { t.Link = "siderolinktun" },
+		func(t *Target) { t.Link = "eth0\n" },
 		func(t *Target) { t.HostKey = "" },
 		func(t *Target) { t.HostKey += " comment" },
 		func(t *Target) { t.HostKey += "\n" },
@@ -297,6 +300,11 @@ func TestInvalidPinsNeverDial(t *testing.T) {
 		if _, err := inspect(t.Context(), pin, key, false, deny); !errors.Is(err, ErrInvalidTarget) {
 			t.Fatal(err)
 		}
+	}
+	missingLink := original
+	missingLink.Link = ""
+	if _, err := inspect(t.Context(), missingLink, key, true, deny); !errors.Is(err, ErrInvalidTarget) {
+		t.Fatal("full inspection accepted a missing link pin", err)
 	}
 	if _, err := Inspect(t.Context(), Target{Address: original.Address, HostKey: original.HostKey}, nil); !errors.Is(err, ErrInvalidTarget) {
 		t.Fatal(err)

@@ -27,6 +27,7 @@ type Target struct {
 	Identity intent.Identity
 	Arch     string
 	Firmware string
+	Link     string // Provisioning uplink. Optional only during discovery.
 }
 
 var (
@@ -61,6 +62,13 @@ func (t Target) port() uint16 {
 	return t.Port
 }
 
+func (t Target) user() string {
+	if t.User == "" {
+		return "root"
+	}
+	return t.User
+}
+
 const maxOutput = 1 << 20
 
 var wholeDisk = regexp.MustCompile(`^/dev/((sd|vd|xvd)[a-z]{1,3}|nvme[0-9]+n[1-9][0-9]*|mmcblk[0-9]+)$`)
@@ -80,7 +88,8 @@ func (t Target) validate(full bool) (ssh.PublicKey, error) {
 		return nil, ErrInvalidTarget
 	}
 	i := t.Identity
-	if (full || i.UUID != "") && !intent.UUID(i.UUID) ||
+	if (full || t.Link != "") && !uplink(t.Link) ||
+		(full || i.UUID != "") && !intent.UUID(i.UUID) ||
 		(full || i.MAC != "") && !validMAC(i.MAC) ||
 		(full || i.Disk != "") && !wholeDisk.MatchString(i.Disk) ||
 		(full || i.Bytes != 0) && (i.Bytes < 2<<30 || i.Bytes%512 != 0) ||
@@ -161,9 +170,7 @@ func withSSH(ctx context.Context, t Target, privateKey []byte, full bool, dial d
 			return ErrAuthentication
 		}
 	}
-	if t.User == "" {
-		t.User = "root"
-	}
+	t.User = t.user()
 	return connect(ctx, t, dial, func(conn net.Conn, address string) error {
 		return authenticate(conn, address, t, pin, signer, use)
 	})

@@ -15,38 +15,43 @@ import (
 // Facts is an observation of one boot. Paths, network addresses and device
 // identifiers are inventory data and should stay out of public diagnostics.
 type Facts struct {
-	OSID               string          `json:"osID"`
-	Version            string          `json:"version"`
-	Arch               string          `json:"arch"`
-	Firmware           string          `json:"firmware"`
-	Hypervisor         string          `json:"hypervisor"`
-	UUIDSource         string          `json:"uuidSource"`
-	BootID             string          `json:"bootID"`
-	SSHPeerIPv4        string          `json:"sshPeerIPv4,omitempty"`
-	ExtraStorage       bool            `json:"extraStorage,omitempty"`
-	Identity           intent.Identity `json:"identity"`
-	RootPartition      string          `json:"rootPartition"`
-	PartitionTable     string          `json:"partitionTable"`
-	TableUUID          string          `json:"tableUUID"`
-	LogicalSectorBytes int64           `json:"logicalSectorBytes"`
-	Partitions         []Partition     `json:"partitions"`
-	Link               Link            `json:"link"`
-	MemoryBytes        int64           `json:"memoryBytes"`
-	AvailableBytes     int64           `json:"availableBytes"`
-	SwapTotalBytes     int64           `json:"swapTotalBytes"`
-	SwapFreeBytes      int64           `json:"swapFreeBytes"`
-	KexecConfigured    bool            `json:"kexecConfigured"`
-	KexecLoaded        bool            `json:"kexecLoaded"`
-	KexecDisabled      bool            `json:"kexecDisabled"`
-	KexecTool          bool            `json:"kexecTool"`
-	Lockdown           string          `json:"lockdown"`
-	SecureBoot         string          `json:"secureBoot"`
+	OSID        string `json:"osID"`
+	Version     string `json:"version"`
+	Arch        string `json:"arch"`
+	Firmware    string `json:"firmware"`
+	Hypervisor  string `json:"hypervisor"`
+	UUIDSource  string `json:"uuidSource"`
+	BootID      string `json:"bootID"`
+	SSHPeerIPv4 string `json:"sshPeerIPv4,omitempty"`
+	// These pins come from the verified SSH transport, never from stdout.
+	SSHHostKey          string          `json:"-"`
+	SSHUser             string          `json:"-"`
+	SSHPort             uint16          `json:"-"`
+	ExtraStorage        bool            `json:"extraStorage,omitempty"`
+	Identity            intent.Identity `json:"identity"`
+	RootPartition       string          `json:"rootPartition"`
+	PartitionTable      string          `json:"partitionTable"`
+	TableUUID           string          `json:"tableUUID"`
+	LogicalSectorBytes  int64           `json:"logicalSectorBytes"`
+	Partitions          []Partition     `json:"partitions"`
+	Link                Link            `json:"link"`
+	MemoryBytes         int64           `json:"memoryBytes"`
+	AvailableBytes      int64           `json:"availableBytes"`
+	SwapTotalBytes      int64           `json:"swapTotalBytes"`
+	SwapFreeBytes       int64           `json:"swapFreeBytes"`
+	KexecConfigured     bool            `json:"kexecConfigured"`
+	KexecFileConfigured bool            `json:"kexecFileConfigured"`
+	KexecLoaded         bool            `json:"kexecLoaded"`
+	KexecDisabled       bool            `json:"kexecDisabled"`
+	KexecTool           bool            `json:"kexecTool"`
+	Lockdown            string          `json:"lockdown"`
+	SecureBoot          string          `json:"secureBoot"`
 }
 
 var fields = []string{
 	"os", "arch", "firmware", "virtualization", "kvm", "uuid", "boot",
 	"ssh", "root", "disks", "partitions", "links", "routes4", "routes6", "memory",
-	"kernel", "loaded", "disabled", "tool", "lockdown", "secureboot",
+	"kernel", "fileload", "loaded", "disabled", "tool", "lockdown", "secureboot",
 }
 
 type sections map[string]string
@@ -113,6 +118,7 @@ func (f *Facts) sshPeer(t Target, raw string) error {
 	if src.Is4() {
 		f.SSHPeerIPv4 = src.String()
 	}
+	f.SSHHostKey, f.SSHUser, f.SSHPort = t.HostKey, t.user(), t.port()
 	return nil
 }
 
@@ -214,6 +220,13 @@ func (f *Facts) kernel(v sections) bool {
 		return false
 	}
 	f.KexecConfigured = v["kernel"] == "CONFIG_KEXEC=y"
+	switch v["fileload"] {
+	case "CONFIG_KEXEC_FILE=y":
+		f.KexecFileConfigured = true
+	case "", "# CONFIG_KEXEC_FILE is not set":
+	default:
+		return false
+	}
 	for key, dst := range map[string]*bool{"loaded": &f.KexecLoaded, "disabled": &f.KexecDisabled, "tool": &f.KexecTool} {
 		if v[key] != "1" && v[key] != "0" {
 			return false

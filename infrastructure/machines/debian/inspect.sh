@@ -73,6 +73,11 @@ if [ -r "$config" ]; then
 elif [ -r /proc/config.gz ]; then
     gzip -dc /proc/config.gz | awk '/^(CONFIG_KEXEC=|# CONFIG_KEXEC is not set$)/ { print }'
 fi
+printf '\000fileload\000'
+# The handoff helper requires this exact running kernel config file.
+if [ -r "$config" ]; then
+    awk '/^(CONFIG_KEXEC_FILE=|# CONFIG_KEXEC_FILE is not set$)/ { print }' "$config"
+fi
 printf '\000loaded\000'
 if [ -r /sys/kernel/kexec_loaded ]; then cat /sys/kernel/kexec_loaded; fi
 printf '\000disabled\000'

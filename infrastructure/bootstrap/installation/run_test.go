@@ -84,10 +84,12 @@ func simulate(t *testing.T) *drill {
 			t.Fatal("unexpected SSH access")
 		}
 		return debian.Facts{OSID: "debian", Version: "13", Arch: m.Arch, Firmware: m.Firmware, Hypervisor: "kvm", Identity: m.Identity,
+			SSHHostKey: pin.HostKey, SSHPort: pin.Port, SSHUser: pin.User,
 			BootID: debianID, SSHPeerIPv4: "198.51.100.40", RootPartition: "/dev/vda1", MemoryBytes: 2 << 30, AvailableBytes: 1500 << 20,
-			KexecConfigured: true, Lockdown: "none", SecureBoot: "not-applicable",
+			KexecConfigured: true, KexecFileConfigured: true, Lockdown: "none", SecureBoot: "not-applicable",
 			Partitions: []debian.Partition{{Type: "0x83", Path: "/dev/vda1", Mountpoints: []string{"/"}}},
-			Link:       debian.Link{Name: "ens3", Address: m.Address, MAC: m.Identity.MAC, Gateway: "192.0.2.1"}}, nil
+			Link: debian.Link{Name: "ens3", Address: m.Address, MAC: m.Identity.MAC, PrefixLength: 24, Gateway: "192.0.2.1",
+				Routes: []debian.Route{{Destination: "0.0.0.0/0", Gateway: "192.0.2.1", Source: m.Address}}}}, nil
 	}
 	d.ops.fetch = func(_ context.Context, r artifacts.Release) (string, error) {
 		verify(intent.Prepared)

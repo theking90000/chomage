@@ -7,7 +7,6 @@ import (
 	"net/netip"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
 )
 
@@ -15,7 +14,7 @@ func target(m intent.Machine) debian.Target {
 	p := m.Provisioning
 	return debian.Target{
 		Address: m.Address, Port: p.Port, User: p.User, HostKey: p.HostKey,
-		Identity: m.Identity, Arch: m.Arch, Firmware: m.Firmware,
+		Identity: m.Identity, Arch: m.Arch, Firmware: m.Firmware, Link: p.Link,
 	}
 }
 
@@ -65,9 +64,6 @@ func (i *installer) enroll(ctx context.Context) error {
 		}}
 	}
 	m := c.Machines[name]
-	if m.Provisioning.Link != f.Link.Name {
-		return debian.ErrIdentity
-	}
 	if err = request(c, m, f.BootID).Preflight(f); err != nil {
 		return err
 	}
@@ -95,21 +91,18 @@ func (i *installer) boot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if f.Link.Name != m.Provisioning.Link {
-		return debian.ErrIdentity
-	}
-	req := request(c, m, f.BootID)
-	if err = req.Preflight(f); err != nil {
+	req, err := request(c, m, f.BootID).Pin(f)
+	if err != nil {
 		return err
 	}
 	if _, err = i.keys.Runtime(); err != nil {
 		return err
 	}
-	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
+	release, err := req.Release()
 	if err != nil {
 		return err
 	}
-	if err = i.ui.confirm(ctx, describe(c)+fmt.Sprintf("\nBoot %s · gateway %s\nVerify exclusive access, provider console recovery and DHCPv4 on this address. Keep the console open.\nFetch and verify up to %d MiB of Talos %s boot images, publish the boot checkpoint and interrupt Debian once. SSH will disconnect. The maintenance API allows %s.\nDisk installation needs separate approval.", f.BootID, f.Link.Gateway, (release.Kernel.Size+release.Initramfs.Size+(1<<20)-1)>>20, c.Cluster.Talos, m.Provisioning.AdminIPv4), "boot "+name); err != nil {
+	if err = i.ui.confirm(ctx, describe(c)+fmt.Sprintf("\nBoot %s · %s/%d via %s\nVerify exclusive access, provider console recovery and DHCPv4 on this address. Keep the console open.\nFetch and verify up to %d MiB of Talos %s boot images, publish the boot checkpoint and interrupt Debian once. SSH will disconnect. The maintenance API allows %s.\nDisk installation needs separate approval.", f.BootID, f.Link.Address, f.Link.PrefixLength, f.Link.Gateway, (release.Kernel.Size+release.Initramfs.Size+(1<<20)-1)>>20, release.Version, req.AdminIPv4), "boot "+name); err != nil {
 		return err
 	}
 	req.CacheDir, err = i.ops.fetch(ctx, release)
@@ -122,14 +115,16 @@ func (i *installer) boot(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if latest.Link.Name != f.Link.Name || latest.Link.Gateway != f.Link.Gateway {
-		return debian.ErrIdentity
-	}
 	if err = req.Preflight(latest); err != nil {
 		return err
 	}
 	if err = i.advance(ctx, intent.Booting, ""); err != nil {
 		return err
+	}
+	stored := i.current.Machines[name]
+	if stored.Provisioning == nil || target(stored) != req.Target || stored.Provisioning.AdminIPv4 != req.AdminIPv4.String() ||
+		i.current.Cluster.Talos != req.Version || i.current.Cluster.Trust.Pending != intent.Booting {
+		return debian.ErrIdentity
 	}
 	key := i.keys.MachineSSH()
 	defer clear(key)

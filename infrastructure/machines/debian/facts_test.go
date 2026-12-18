@@ -21,7 +21,7 @@ const biosType = "21686148-6449-6e6f-744e-656564454649"
 
 func target() Target {
 	return Target{
-		Address: "192.0.2.10", Arch: "amd64", Firmware: "bios",
+		Address: "192.0.2.10", Arch: "amd64", Firmware: "bios", Link: "eth0",
 		Identity: intent.Identity{UUID: uuid, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 10 << 30},
 	}
 }
@@ -47,7 +47,7 @@ func sample(arm bool) sections {
 		"routes4": `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","metric":100,"flags":["onlink"]},{"dst":"192.0.2.0/24","dev":"eth0","prefsrc":"192.0.2.10"},{"dst":"198.51.100.5","dev":"eth0","gateway":"192.0.2.1"},{"dst":"10.1.0.0/24","dev":"other"}]`,
 		"routes6": `[{"dst":"default","gateway":"fe80::1","dev":"eth0","metric":1024,"flags":["onlink"],"expires":500,"nhid":19}]`,
 		"memory":  "MemTotal: 1048576 kB\nMemAvailable: 524288 kB\nSwapTotal: 2048 kB\nSwapFree: 1024 kB\n",
-		"kernel":  "CONFIG_KEXEC=y", "loaded": "0", "disabled": "0", "tool": "0",
+		"kernel":  "CONFIG_KEXEC=y", "fileload": "CONFIG_KEXEC_FILE=y", "loaded": "0", "disabled": "0", "tool": "0",
 		"lockdown": "[none] integrity confidentiality", "secureboot": "",
 	}
 	var partitions []string
@@ -95,7 +95,7 @@ func TestProfiles(t *testing.T) {
 		if f.RootPartition != root || f.PartitionTable != "gpt" || f.TableUUID != table || f.LogicalSectorBytes != 512 || len(f.Partitions) != count || f.Partitions[0].StartBytes != 1<<20 {
 			t.Fatal("did not preserve the full root disk layout")
 		}
-		if f.MemoryBytes != 1<<30 || f.AvailableBytes != 512<<20 || f.SwapTotalBytes != 2<<20 || f.SwapFreeBytes != 1<<20 || !f.KexecConfigured || f.KexecLoaded || f.KexecDisabled || f.KexecTool || f.Lockdown != "none" {
+		if f.MemoryBytes != 1<<30 || f.AvailableBytes != 512<<20 || f.SwapTotalBytes != 2<<20 || f.SwapFreeBytes != 1<<20 || !f.KexecConfigured || !f.KexecFileConfigured || f.KexecLoaded || f.KexecDisabled || f.KexecTool || f.Lockdown != "none" {
 			t.Fatal("incorrect kernel or memory state")
 		}
 		if f.Link.Address != pin.Address || f.Link.Name != "eth0" || f.Link.PrefixLength != 24 || f.Link.Gateway != "192.0.2.1" || f.Link.MAC != pin.Identity.MAC || len(f.Link.Routes) != 4 {
@@ -166,6 +166,7 @@ func TestEveryHardwarePin(t *testing.T) {
 	for name, modify := range map[string]func(*Target){
 		"uuid":         func(t *Target) { t.Identity.UUID = table },
 		"mac":          func(t *Target) { t.Identity.MAC = "02:00:00:00:00:ff" },
+		"link":         func(t *Target) { t.Link = "enp1s0" },
 		"disk":         func(t *Target) { t.Identity.Disk = "/dev/vdb" },
 		"capacity":     func(t *Target) { t.Identity.Bytes = 20 << 30 },
 		"address":      func(t *Target) { t.Address = "192.0.2.12" },
@@ -196,6 +197,7 @@ func TestRejectUnsafeSnapshots(t *testing.T) {
 		{"arm-bios", "arch", "x86_64", "aarch64", ErrUnsupported},
 		{"missing-id", "uuid", "/sys/class/dmi/id/product_uuid", "DO-NOT-PRINT", ErrIncomplete},
 		{"missing-kernel", "kernel", "CONFIG_KEXEC=y", "", ErrIncomplete},
+		{"ambiguous-file-load", "fileload", "CONFIG_KEXEC_FILE=y", "CONFIG_KEXEC_FILE=y\nCONFIG_KEXEC_FILE=n", ErrIncomplete},
 		{"missing-boot", "boot", "d5c69", "oops", ErrIncomplete},
 		{"malformed-memory", "memory", "1024", "999999", ErrIncomplete},
 		{"ambiguous-lockdown", "lockdown", "integrity", "[integrity]", ErrIncomplete},
@@ -207,6 +209,14 @@ func TestRejectUnsafeSnapshots(t *testing.T) {
 		{"readonly-root", "disks", `"ro":false`, `"ro":true`, ErrUnsupported},
 		{"down", "links", "LOWER_UP", "DOWN", ErrIncomplete},
 		{"wrong-prefix", "links", "24", "90", ErrIncomplete},
+		{"zero-prefix", "links", "24", "0", ErrIncomplete},
+		{"trusted-virtual-link", "links", "eth0", "siderolink", ErrIncomplete},
+		{"duplicate-mac", "links", `"ifname":"lo"`, `"ifname":"eth1","address":"02:00:00:00:00:10"`, ErrIdentity},
+		{"other-interface-default", "routes4", `"dev":"eth0"`, `"dev":"eth1"`, ErrUnsupported},
+		{"duplicate-default", "routes4", `"dst":"192.0.2.0/24"`, `"dst":"0.0.0.0/0","gateway":"192.0.2.1"`, ErrUnsupported},
+		{"different-default-source", "routes4", `"metric":100`, `"prefsrc":"192.0.2.11"`, ErrUnsupported},
+		{"inactive-default", "routes4", "onlink", "linkdown", ErrUnsupported},
+		{"self-gateway", "routes4", `"gateway":"192.0.2.1"`, `"gateway":"192.0.2.10"`, ErrUnsupported},
 		{"bad-route", "routes4", "192.0.2.1", "DO-NOT-PRINT", ErrIncomplete},
 		{"no-gateway", "routes4", "default", "203.0.113.1", ErrIncomplete},
 	} {
