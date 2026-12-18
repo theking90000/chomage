@@ -102,11 +102,16 @@ def exercise(root):
     public["machine"], public["flux"] = public["flux"], public["machine"]
     merged = clone / "anywhere" / "mixed.yaml"
     merged.parent.mkdir()
-    merged.write_bytes(original + b"---\n" + (clone / "cluster.yaml").read_bytes())
+    machine = Path(__file__).resolve().parents[1] / "docs" / "resources" / "machine.yaml"
+    merged.write_bytes(b"---\n".join([original, machine.read_bytes(), (clone / "cluster.yaml").read_bytes()]))
     keyfile.unlink()
     (clone / "cluster.yaml").unlink()
     before = merged.read_bytes()
     invoke(clone, second, TOOL, "--validate")
+    preview = json.loads(invoke(clone, second, TOOL, "--plan", "--json", expect=2))
+    if preview.get("observed") is not False or "beacon" not in preview.get("next", ""):
+        raise RuntimeError("The offline plan missed the documented Machine")
+    print("The documented Machine was discovered in a mixed stream without contacting a guest.")
     invoke(clone, second, TOOL, "recovery", "check", password=password)
     if fresh.exists():
         raise RuntimeError("Read-only verification materialized credentials")

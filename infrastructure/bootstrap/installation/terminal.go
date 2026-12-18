@@ -129,24 +129,34 @@ func (t terminal) enrollment(ctx context.Context, verify hostVerification) (stri
 	if err != nil {
 		return "", debian.Target{}, err
 	}
-	user, err := t.ask(ctx, "Account with the machine public key, debian with passwordless sudo or root [debian]")
-	if err != nil {
-		return "", debian.Target{}, err
+	candidate, err = t.verifyCandidate(ctx, verify, candidate)
+	return name, candidate, err
+}
+
+func (t terminal) verifyCandidate(ctx context.Context, verify hostVerification, candidate debian.Target) (debian.Target, error) {
+	if candidate.Port == 0 {
+		candidate.Port = 22
 	}
-	if user == "" {
-		user = "debian"
+	if candidate.User == "" {
+		user, err := t.ask(ctx, "Account with the machine public key, debian with passwordless sudo or root [debian]")
+		if err != nil {
+			return debian.Target{}, err
+		}
+		if user == "" {
+			user = "debian"
+		}
+		candidate.User = user
 	}
-	if user != "root" && user != "debian" {
-		return "", debian.Target{}, debian.ErrInvalidTarget
+	if candidate.User != "debian" && candidate.User != "root" {
+		return debian.Target{}, debian.ErrInvalidTarget
 	}
-	candidate.User = user
 	pin, err := t.ask(ctx, fmt.Sprintf("Verify %s at the provider console. Run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\nEnter only its public SHA256 fingerprint, including SHA256:", candidate.Address))
 	if err != nil {
-		return "", debian.Target{}, err
+		return debian.Target{}, err
 	}
 	candidate.HostKey, err = verify(ctx, candidate.Address, candidate.Port, pin)
 	if err != nil {
-		return "", debian.Target{}, err
+		return debian.Target{}, err
 	}
-	return name, candidate, nil
+	return candidate, nil
 }

@@ -37,8 +37,8 @@ func (i *installer) inspectDebian(ctx context.Context, t debian.Target) (debian.
 	return i.ops.inspect(ctx, t, key)
 }
 
-// enroll checks a candidate without changing the original inventory. An
-// existing Machine is always treated as a full set of required pins.
+// An initial machine may be interactive, a short declaration, or fully
+// pinned. All three follow the same independent verification and approval.
 func (i *installer) enroll(ctx context.Context) error {
 	c := i.current
 	var name string
@@ -51,17 +51,37 @@ func (i *installer) enroll(ctx context.Context) error {
 		}
 	} else {
 		name = c.Names()[0]
-		t = target(c.Machines[name])
+		m := c.Machines[name]
+		if m.NeedsDiscovery() {
+			t = debian.Target{Address: m.Address, Arch: m.Arch, Firmware: m.Firmware}
+			if p := m.Provisioning; p != nil {
+				t.User, t.Port = p.User, p.Port
+			}
+			t, err = i.ui.verifyCandidate(ctx, i.ops.host, t)
+			if err != nil {
+				return err
+			}
+		} else {
+			t = target(m)
+		}
 	}
 	f, err := i.inspectDebian(ctx, t)
 	if err != nil {
 		return err
 	}
-	if len(c.Machines) == 0 {
+	if c.Machines[name].NeedsDiscovery() {
+		original, declared := c.Machines[name]
+		host := original.Hostname
+		if host == "" {
+			host = name
+		}
 		c.Machines = map[string]intent.Machine{name: {
-			Role: "controlplane", Hostname: name, Address: t.Address, Arch: f.Arch, Firmware: f.Firmware, Identity: f.Identity,
+			Role: "controlplane", Hostname: host, Address: t.Address, Arch: f.Arch, Firmware: f.Firmware, Identity: f.Identity,
 			Provisioning: &intent.Provisioning{User: t.User, Port: t.Port, HostKey: t.HostKey, Link: f.Link.Name, AdminIPv4: f.SSHPeerIPv4 + "/32"},
 		}}
+		if declared && !matchesDeclaration(name, original, c.Machines[name]) {
+			return debian.ErrIdentity
+		}
 	}
 	m := c.Machines[name]
 	if err = request(c, m, f.BootID).Preflight(f); err != nil {

@@ -61,11 +61,11 @@ const (
 // Provisioning records public facts verified over the enrollment SSH session.
 // The initial provider network uses a DHCPv4 lease on the named uplink.
 type Provisioning struct {
-	User      string `yaml:"user"`
+	User      string `yaml:"user,omitempty"`
 	Port      uint16 `yaml:"port,omitempty"`
-	HostKey   string `yaml:"hostKey"`
-	Link      string `yaml:"link"`
-	AdminIPv4 string `yaml:"adminIPv4"`
+	HostKey   string `yaml:"hostKey,omitempty"`
+	Link      string `yaml:"link,omitempty"`
+	AdminIPv4 string `yaml:"adminIPv4,omitempty"`
 }
 
 var uplink = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
@@ -92,9 +92,9 @@ type Machine struct {
 	Hostname     string        `yaml:"hostname,omitempty"`
 	Role         string        `yaml:"role"`
 	Address      string        `yaml:"address"`
-	Arch         string        `yaml:"arch"`
-	Firmware     string        `yaml:"firmware"`
-	Identity     Identity      `yaml:"identity"`
+	Arch         string        `yaml:"arch,omitempty"`
+	Firmware     string        `yaml:"firmware,omitempty"`
+	Identity     Identity      `yaml:"identity,omitempty"`
 	Provisioning *Provisioning `yaml:"provisioning,omitempty"`
 }
 
@@ -209,12 +209,37 @@ func Address(s string) bool {
 	a, err := netip.ParseAddr(s)
 	return err == nil && a.IsGlobalUnicast() && !a.Is4In6() && a.Zone() == "" && a.String() == s
 }
-func (m Machine) validate() error {
+
+// NeedsDiscovery distinguishes a new request from enrolled hardware.
+// A partially populated identity is invalid and can never fall back to discovery.
+func (m Machine) NeedsDiscovery() bool { return m.Identity == (Identity{}) }
+
+func (m Machine) validate(discover bool) error {
 	if m.Role != "controlplane" && m.Role != "worker" {
 		return errors.New("role must be controlplane or worker")
 	}
 	if !Address(m.Address) {
 		return errors.New("address must be a canonical unicast IP")
+	}
+	if discover && m.NeedsDiscovery() {
+		if !netip.MustParseAddr(m.Address).Is4() {
+			return errors.New("fresh Debian enrollment requires a direct IPv4 address")
+		}
+		if m.Arch != "" && m.Arch != "amd64" && m.Arch != "arm64" {
+			return errors.New("arch must be amd64 or arm64")
+		}
+		if m.Firmware != "" && (m.Firmware != "bios" && m.Firmware != "uefi" || m.Firmware == "bios" && m.Arch == "arm64") {
+			return errors.New("firmware incompatible with arch")
+		}
+		if p := m.Provisioning; p != nil {
+			if p.User != "" && p.User != "root" && p.User != "debian" {
+				return errors.New("provisioning.user must be root or debian")
+			}
+			if p.HostKey != "" || p.Link != "" || p.AdminIPv4 != "" {
+				return errors.New("supply a complete hardware identity with enrollment pins, or leave all pins for discovery")
+			}
+		}
+		return nil
 	}
 	if m.Arch != "amd64" && m.Arch != "arm64" {
 		return errors.New("arch must be amd64 or arm64")
@@ -288,7 +313,7 @@ func (c Config) validate(draft bool) error {
 		if !Name(name) {
 			return errors.New("invalid machine name, expected a short DNS label")
 		}
-		if err := m.validate(); err != nil {
+		if err := m.validate(draft && t == (Trust{}) && c.GitOps != nil); err != nil {
 			return fmt.Errorf("machines.%s.%w", name, err)
 		}
 		if m.Role == "controlplane" {
@@ -301,6 +326,9 @@ func (c Config) validate(draft bool) error {
 			seen[m.Hostname] = true
 		}
 		for _, id := range []string{m.Address, m.Identity.UUID, m.Identity.MAC} {
+			if id == "" {
+				continue
+			}
 			if seen[id] {
 				return fmt.Errorf("machines.%s reuses an address, UUID or MAC", name)
 			}

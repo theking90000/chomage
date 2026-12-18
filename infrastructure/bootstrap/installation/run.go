@@ -41,8 +41,14 @@ func Next(c intent.Config) (string, error) {
 			return "Enroll a fresh Debian 13 guest using the machine public key and its verified host fingerprint", nil
 		}
 		m := c.Machines[c.Names()[0]]
-		if m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
-			return "", errors.New("a predeclared first Machine requires its hostname, enrollment pins and controlplane role")
+		if m.Role != "controlplane" {
+			return "", errors.New("the first Machine must be a controlplane")
+		}
+		if m.NeedsDiscovery() {
+			return "Verify the SSH fingerprint and discover the hardware for the declared Debian machine " + c.Names()[0], nil
+		}
+		if m.Provisioning == nil || m.Hostname == "" {
+			return "", errors.New("a pinned first Machine requires its hostname and complete provisioning details")
 		}
 		return "Check the declared Debian machine and publish the encrypted platform identities", nil
 	}

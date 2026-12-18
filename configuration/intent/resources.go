@@ -166,6 +166,13 @@ func (f Files) compile(draft bool) (Config, error) {
 			if err := content(r, &m); err != nil {
 				return Config{}, err
 			}
+			if m.NeedsDiscovery() {
+				for i, k := range r.doc.Spec.Content {
+					if i%2 == 0 && k.Value == "identity" {
+						return Config{}, errors.New("omit identity for discovery or supply every hardware pin")
+					}
+				}
+			}
 			c.Machines[name] = m
 		case "RetiredMachine":
 			var s retiredSpec

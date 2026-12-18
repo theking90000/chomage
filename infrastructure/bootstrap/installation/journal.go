@@ -74,6 +74,30 @@ func (j *journal) publish(ctx context.Context, c intent.Config, previous string)
 	return j.verify(ctx, c)
 }
 
+// matchesDeclaration is checked both on discovery and immediately before
+// writing the new resource. Supplied facts are constraints, never suggestions.
+func matchesDeclaration(name string, request, actual intent.Machine) bool {
+	if !request.NeedsDiscovery() || actual.NeedsDiscovery() || actual.Provisioning == nil || request.Role != actual.Role || request.Address != actual.Address {
+		return false
+	}
+	host := request.Hostname
+	if host == "" {
+		host = name
+	}
+	if actual.Hostname != host || request.Arch != "" && actual.Arch != request.Arch || request.Firmware != "" && actual.Firmware != request.Firmware {
+		return false
+	}
+	if p := request.Provisioning; p != nil {
+		if p.User != "" && p.User != actual.Provisioning.User || p.HostKey != "" || p.Link != "" || p.AdminIPv4 != "" {
+			return false
+		}
+		if p.Port != 0 {
+			return p.Port == actual.Provisioning.Port
+		}
+	}
+	return actual.Provisioning.Port == 22
+}
+
 // Only the first machine can be added here. Thereafter the validated public
 // configuration must be byte-for-byte equivalent in meaning except for trust.
 // Unrelated resources, filenames and neighbouring documents are preserved.
@@ -85,9 +109,11 @@ func resources(files intent.Files, before, after intent.Config, ring intent.Keyr
 	allowed := before
 	allowed.Cluster.Trust = after.Cluster.Trust
 	next := maps.Clone(files)
-	if len(before.Machines) == 0 && before.Cluster.Trust == (intent.Trust{}) && after.Cluster.Trust.Pending == intent.Prepared {
+	name := after.Names()[0]
+	request, declared := before.Machines[name]
+	if before.Cluster.Trust == (intent.Trust{}) && after.Cluster.Trust.Pending == intent.Prepared &&
+		(len(before.Machines) == 0 || len(before.Machines) == 1 && declared && matchesDeclaration(name, request, after.Machines[name])) {
 		allowed.Machines = after.Machines
-		name := after.Names()[0]
 		path := name + ".yaml"
 		for i := 1; next[path] != nil; i++ {
 			path = fmt.Sprintf("%s-%d.yaml", name, i)
