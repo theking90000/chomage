@@ -24,6 +24,7 @@ func demo(t *testing.T) intent.Config {
 	m := c.Machines["beacon"]
 	m.Hostname = "node-one"
 	c.Machines["beacon"] = m
+	c.Charts = "https://charts.example.org/chomage"
 	c.Applications = map[string]intent.Application{"welcome": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "beacon", "message": "First"}}}
 	return c
 }
@@ -38,7 +39,7 @@ func TestApprovalIdentityExpiryLock(t *testing.T) {
 	g := Grant{
 		SystemUID: c.Cluster.Trust.SystemUID, Expires: time.Now().Add(time.Hour), Repository: c.GitOps.Repository, Branch: c.GitOps.Branch,
 		SyncNamespace: c.GitOps.SyncNamespace, WorkloadNamespace: c.GitOps.WorkloadNamespace, HostKeysSHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(hosts)),
-		MachineUUID: c.Machines["beacon"].Identity.UUID,
+		MachineUUID: c.Machines["beacon"].Identity.UUID, Charts: c.Charts,
 	}
 	if g.check(c, g.Expires) == nil {
 		t.Fatal("expired grant accepted")
@@ -79,14 +80,7 @@ func TestApprovalIdentityExpiryLock(t *testing.T) {
 func TestRefuseForeignObjectsAndCredentialChanges(t *testing.T) {
 	c := demo(t)
 	for _, o := range flux.BindingResources(c, []byte("a"), []byte("b")) {
-		b, err := json.Marshal(o)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var live map[string]any
-		if err = json.Unmarshal(b, &live); err != nil {
-			t.Fatal(err)
-		}
+		live := serverObject(t, o)
 		if a, err := inspect(o, nil); err != nil || !a.create {
 			t.Fatal(o.Kind)
 		}
@@ -95,7 +89,7 @@ func TestRefuseForeignObjectsAndCredentialChanges(t *testing.T) {
 		}
 		labels := child(child(live, "metadata"), "labels")
 		labels[flux.InstanceLabel] = "another"
-		if _, err = inspect(o, live); err == nil {
+		if _, err := inspect(o, live); err == nil {
 			t.Fatal("adopted foreign", o.Kind)
 		}
 		labels[flux.InstanceLabel] = c.Cluster.Trust.SystemUID
@@ -113,7 +107,7 @@ func TestRefuseForeignObjectsAndCredentialChanges(t *testing.T) {
 		default:
 			continue
 		}
-		if _, err = inspect(o, live); err == nil {
+		if _, err := inspect(o, live); err == nil {
 			t.Fatal("accepted unsafe drift of", o.Kind)
 		}
 	}
@@ -137,25 +131,18 @@ func TestOnlyOwnedTimingDriftIsPatchable(t *testing.T) {
 		if o.Kind != "Kustomization" {
 			continue
 		}
-		var live map[string]any
-		b, err := json.Marshal(o)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = json.Unmarshal(b, &live); err != nil {
-			t.Fatal(err)
-		}
+		live := serverObject(t, o)
 		meta := child(live, "metadata")
-		meta["uid"] = "old"
-		meta["resourceVersion"] = "100"
+		e := meta["managedFields"].([]any)[0].(kubernetes.Fields)
+		spec := child(child(e, "fieldsV1"), "f:spec")
+		delete(spec, "f:interval")
 		child(live, "spec")["interval"] = "2m0s"
 		if _, err := inspect(o, live); err == nil {
 			t.Fatal("unowned field")
 		}
-		e := kubernetes.Fields{"manager": "chomage-bootstrap", "operation": "Update", "fieldsV1": kubernetes.Fields{"f:spec": kubernetes.Fields{"f:interval": kubernetes.Fields{}}}}
-		meta["managedFields"] = []any{e}
+		spec["f:interval"] = kubernetes.Fields{}
 		a, err := inspect(o, live)
-		if err != nil || a == nil || len(a.patch) != 3 || a.patch[0]["value"] != "old" || a.patch[1]["value"] != "100" || a.patch[2]["path"] != "/spec/interval" {
+		if err != nil || a == nil || len(a.patch) != 3 || a.patch[0]["value"] != meta["uid"] || a.patch[1]["value"] != "100" || a.patch[2]["path"] != "/spec/interval" {
 			t.Fatal("unsafe or missing patch", err)
 		}
 		e["manager"] = "foreign"

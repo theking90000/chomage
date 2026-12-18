@@ -7,8 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,18 +27,58 @@ type Grant struct {
 	SystemUID         string    `json:"systemUID"`
 	Repository        string    `json:"repository"`
 	Branch            string    `json:"branch"`
+	Charts            string    `json:"charts,omitempty"`
 	SyncNamespace     string    `json:"syncNamespace"`
 	WorkloadNamespace string    `json:"workloadNamespace"`
 	HostKeysSHA256    string    `json:"hostKeysSHA256"`
 	MachineUUID       string    `json:"machineUUID"`
 }
 
+var domainLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+// Never normalize a policy or transfer its authority between repositories.
+// In particular a missing charts field grants access to the core binding only.
+func validScope(c intent.Config) bool {
+	if c.GitOps == nil || c.Validate() != nil {
+		return false
+	}
+	if c.Charts == "" {
+		return len(c.Applications) == 0
+	}
+	u, err := url.Parse(c.Charts)
+	if err != nil || u.String() != c.Charts || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, e := strconv.ParseUint(port, 10, 16)
+		if e != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+			return false
+		}
+	}
+	host := u.Hostname()
+	if addr, e := netip.ParseAddr(host); e == nil {
+		return addr.String() == host && addr.Is6() == strings.HasPrefix(u.Host, "[")
+	}
+	if len(host) > 253 || strings.HasPrefix(u.Host, "[") {
+		return false
+	}
+	for _, part := range strings.Split(host, ".") {
+		if !domainLabel.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
 func (g Grant) check(c intent.Config, now time.Time) error {
 	if !now.Before(g.Expires) {
 		return errors.New("delivery approval expired")
 	}
+	if !validScope(c) || g.Charts != c.Charts {
+		return errors.New("delivery approval requires the exact trusted chart repository or a core-only instance")
+	}
 	s := c.GitOps
-	if s == nil || g.SystemUID != c.Cluster.Trust.SystemUID || g.Repository != s.Repository || g.Branch != s.Branch || g.SyncNamespace != s.SyncNamespace || g.WorkloadNamespace != s.WorkloadNamespace {
+	if g.SystemUID != c.Cluster.Trust.SystemUID || g.Repository != s.Repository || g.Branch != s.Branch || g.SyncNamespace != s.SyncNamespace || g.WorkloadNamespace != s.WorkloadNamespace {
 		return errors.New("delivery grant does not cover this cluster, Git destination and namespace pair")
 	}
 	if !intent.UUID(g.MachineUUID) || !intent.Digest(g.HostKeysSHA256) {
@@ -59,7 +103,7 @@ func privateFile(path string) ([]byte, error) {
 		return nil, errors.New("expected a private, bounded regular file in the delivery profile")
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || uint64(st.Uid) != uint64(os.Geteuid()) {
+	if !ok || uint64(st.Uid) != uint64(os.Geteuid()) || st.Nlink != 1 {
 		return nil, errors.New("delivery file owner mismatch")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 65537))
@@ -77,6 +121,7 @@ type approval struct {
 	digest               [32]byte
 	readOnly             bool
 	oneRun               bool
+	upgrade              *roleConsent
 }
 
 func (a approval) close() {
@@ -92,7 +137,7 @@ func (a approval) authorizedOnce(c intent.Config) (approval, error) {
 	s := c.GitOps
 	a.grant = Grant{
 		Expires: time.Now().Add(5 * time.Minute), SystemUID: c.Cluster.Trust.SystemUID,
-		Repository: s.Repository, Branch: s.Branch, SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace,
+		Repository: s.Repository, Branch: s.Branch, Charts: c.Charts, SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace,
 		HostKeysSHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(a.knownHosts)),
 		MachineUUID:    c.Machines[c.ControlPlanes()[0]].Identity.UUID,
 	}
@@ -108,6 +153,9 @@ func (a approval) valid(c intent.Config) error {
 	if err := a.grant.check(c, time.Now()); err != nil {
 		return err
 	}
+	if err := a.checkFiles(); err != nil {
+		return err
+	}
 	if a.oneRun {
 		if _, err := os.Lstat(filepath.Join(a.configDir, "delivery.json")); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("a local delivery policy exists, review it before granting access")
@@ -120,6 +168,62 @@ func (a approval) valid(c intent.Config) error {
 	}
 	return nil
 }
+
+func (a approval) checkFiles() error {
+	fail := errors.New("delivery profile changed during reconciliation")
+	if a.root == nil {
+		return fail
+	}
+	dir, err := os.Lstat(a.configDir)
+	if err != nil || !dir.IsDir() || dir.Mode().Perm() != 0700 {
+		return fail
+	}
+	locked, err := a.root.Stat()
+	if err != nil || !os.SameFile(dir, locked) {
+		return fail
+	}
+	for name, want := range map[string][]byte{"known_hosts": a.knownHosts, "flux": a.identity} {
+		actual, err := privateFile(filepath.Join(a.configDir, name))
+		equal := err == nil && bytes.Equal(want, actual)
+		clear(actual)
+		if !equal {
+			return fail
+		}
+	}
+	return nil
+}
+
+// Grant data is flat, with string values only. Reject duplicate keys,
+// alternate casing and null values before decoding the expiry and anchors.
+func decodeGrant(b []byte, g *Grant) bool {
+	d := json.NewDecoder(bytes.NewReader(b))
+	start, err := d.Token()
+	if err != nil || start != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		k, err := d.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := k.(string)
+		if !ok || seen[key] {
+			return false
+		}
+		switch key {
+		case "expires", "systemUID", "repository", "branch", "charts", "syncNamespace", "workloadNamespace", "hostKeysSHA256", "machineUUID":
+		default:
+			return false
+		}
+		seen[key] = true
+		v, err := d.Token()
+		if _, ok := v.(string); err != nil || !ok {
+			return false
+		}
+	}
+	return json.Unmarshal(b, g) == nil
+}
 func acquire(c intent.Config) (approval, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil || !filepath.IsAbs(dir) {
@@ -129,6 +233,9 @@ func acquire(c intent.Config) (approval, error) {
 }
 func loadApproval(c intent.Config, dir string) (approval, error) {
 	var a approval
+	if !validScope(c) || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return a, errors.New("expected a bound instance, canonical chart scope and private profile")
+	}
 	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return a, errors.New("private delivery profile unavailable")
@@ -159,9 +266,7 @@ func loadApproval(c intent.Config, dir string) (approval, error) {
 		if err != nil {
 			return a, err
 		}
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.DisallowUnknownFields()
-		if d.Decode(&a.grant) != nil || d.Decode(new(any)) != io.EOF {
+		if !decodeGrant(b, &a.grant) {
 			return approval{}, errors.New("invalid delivery grant JSON")
 		}
 		a.readOnly = !time.Now().Before(a.grant.Expires)

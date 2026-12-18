@@ -1,0 +1,307 @@
+package delivery
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"time"
+
+	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/kubernetes"
+)
+
+const releaseAccount = "chomage-release"
+const rbac = "rbac.authorization.k8s.io/v1"
+
+var (
+	errRole          = errors.New("cannot establish an exclusively owned base binding for Helm access")
+	errSourcePending = errors.New("waiting for the approved source before granting HelmRelease access")
+)
+
+// A standing policy never expands a Role. This capability exists only for
+// the reviewed revision, object identity, current rules and chart source.
+type roleConsent struct {
+	uid, version, charts, revision string
+	expires                        time.Time
+}
+
+func (k *client) authorize(ahead bool, changes []action, proposed []string, confirm Confirm) error {
+	a := k.approval
+	if ahead || len(changes) > 0 && a.readOnly {
+		if confirm == nil || !confirm(k.config, k.revision, slices.Clone(proposed)) {
+			return errors.New("changes require interactive approval or publication by the operator")
+		}
+		if len(changes) > 0 && a.readOnly {
+			var err error
+			a, err = a.authorizedOnce(k.config)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	for _, change := range changes {
+		if !change.upgrade {
+			continue
+		}
+		if err := a.valid(k.config); err != nil {
+			return err
+		}
+		detail := []string{
+			change.description(),
+			"Grant get, list, watch, create, patch, update and delete on helmreleases.helm.toolkit.fluxcd.io",
+			"Service account " + k.config.GitOps.SyncNamespace + "/" + flux.Reconciler + " can request releases from " + k.config.Charts,
+			"The release account can manage workloads and Helm storage Secrets in " + k.config.GitOps.WorkloadNamespace,
+		}
+		if a.upgrade != nil || k.revision == "" || confirm == nil || !confirm(k.config, k.revision, detail) {
+			return errors.New("HelmRelease permission expansion requires separate confirmation")
+		}
+		a.upgrade = &roleConsent{change.uid, change.resourceVersion, k.config.Charts, k.revision, time.Now().Add(5 * time.Minute)}
+	}
+	k.approval = a
+	return nil
+}
+
+func (k client) permitted(a action) bool {
+	p := k.approval.upgrade
+	return p != nil && p.uid == a.uid && p.version == a.resourceVersion && p.charts == k.config.Charts &&
+		p.revision == k.revision && time.Now().Before(p.expires)
+}
+
+func (k client) desired() []kubernetes.Object {
+	return flux.BindingResources(k.config, k.approval.identity, k.approval.knownHosts)
+}
+
+func key(o kubernetes.Object) string {
+	return o.Kind + "/" + o.Metadata.Namespace + "/" + o.Metadata.Name
+}
+
+// Compare against the actual core renderer. Pin the sole allowed rule
+// separately so a future renderer change cannot broaden this transition.
+func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
+	a, err := inspect(o, live)
+	if err == nil || k.config.Charts == "" || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
+		o.APIVersion != rbac || o.Metadata.Namespace != k.config.GitOps.WorkloadNamespace {
+		return a, err
+	}
+	base := k.config
+	base.Charts = ""
+	base.Applications = nil
+	for _, original := range flux.BindingResources(base, nil, nil) {
+		if key(original) != key(o) {
+			continue
+		}
+		if changed, e := inspect(original, live); e != nil || changed != nil {
+			return nil, errRole
+		}
+		extra := kubernetes.Fields{"apiGroups": []any{"helm.toolkit.fluxcd.io"}, "resources": []any{"helmreleases"}, "verbs": []any{"get", "list", "watch", "create", "patch", "update", "delete"}}
+		want, e := declared(o)
+		if e != nil {
+			return nil, e
+		}
+		rules, ok := live["rules"].([]any)
+		if !ok || len(rules) != 1 || !reflect.DeepEqual(want["rules"], []any{rules[0], extra}) {
+			return nil, errRole
+		}
+		change := conditional(o, live)
+		change.upgrade = true
+		change.patch = append(change.patch,
+			kubernetes.Fields{"op": "test", "path": "/rules", "value": rules},
+			kubernetes.Fields{"op": "add", "path": "/rules/-", "value": extra})
+		return change, nil
+	}
+	return nil, errRole
+}
+
+func releaseObject(o kubernetes.Object) bool {
+	return o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding") || o.Kind == "HelmRepository"
+}
+
+// Initial inspection reads every object before proposing a single write.
+// The only supported expansion starts with an intact core and an optional
+// prefix of individually verified release resources from an interrupted run.
+func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([]action, error) {
+	k.uids = map[string]string{}
+	var changes []action
+	var upgrade *action
+	gap, missingRole, missingPrincipal := false, false, false
+	for _, o := range objects {
+		live, err := k.get(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		a, err := k.review(o, live)
+		if err != nil {
+			return nil, err
+		}
+		if live != nil {
+			// A deleted Role must not turn a privilege expansion into an
+			// ordinary create under a standing grant.
+			if missingRole || missingPrincipal && (o.Kind == "Role" || o.Kind == "RoleBinding") {
+				return nil, errRole
+			}
+			k.uids[key(o)] = field(live, "metadata", "uid")
+		}
+		if live == nil && o.Metadata.Name == flux.Reconciler {
+			missingRole = missingRole || o.Kind == "Role"
+			missingPrincipal = missingPrincipal || o.Kind == "ServiceAccount"
+		}
+		if releaseObject(o) {
+			if live == nil {
+				gap = true
+			} else if gap {
+				return nil, errRole
+			}
+		}
+		if a == nil {
+			continue
+		}
+		if a.upgrade {
+			upgrade = a
+			continue
+		}
+		changes = append(changes, *a)
+	}
+	if upgrade != nil {
+		if slices.ContainsFunc(changes, func(a action) bool { return !a.create || !releaseObject(a.object) }) {
+			return nil, errRole
+		}
+		changes = append(changes, *upgrade)
+	}
+	if err := k.guardBindings(ctx, changes); err != nil {
+		return nil, err
+	}
+	return changes, nil
+}
+
+// Namespaced Roles can be granted by any RoleBinding in the same namespace.
+// Check the complete collection, including names outside our renderer, so a
+// dormant foreign binding cannot inherit newly granted permissions.
+func (k client) guardBindings(ctx context.Context, changes []action) error {
+	g := k.config.GitOps
+	apps := g.WorkloadNamespace
+	if k.uids["Namespace//"+apps] == "" {
+		return nil
+	}
+	if k.config.Charts == "" {
+		// A surviving release-only object requires explicit review, even if
+		// the reconciler Role itself has already returned to core rules.
+		for _, o := range []kubernetes.Object{
+			kubernetes.Resource("v1", "ServiceAccount", apps, releaseAccount, nil),
+			kubernetes.Resource(rbac, "Role", apps, releaseAccount, nil),
+			kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", apps, flux.Binding, nil),
+		} {
+			if live, err := k.get(ctx, o); err != nil || live != nil {
+				return errors.New("cannot establish core-only scope, review release resources")
+			}
+		}
+	}
+	bindings, err := k.list(ctx, rbac, "RoleBinding", "/apis/"+rbac+"/namespaces/"+apps+"/rolebindings")
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, o := range bindings {
+		m := child(o, "metadata")
+		name := field(m, "name")
+		roleKind := field(o, "roleRef", "kind")
+		if m["namespace"] != apps || name == "" || seen[name] || field(o, "roleRef", "name") == "" ||
+			(roleKind != "Role" && roleKind != "ClusterRole") || field(o, "roleRef", "apiGroup") != "rbac.authorization.k8s.io" {
+			return errRole
+		}
+		seen[name] = true
+		if name == flux.Reconciler || name == releaseAccount {
+			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !intent.UUID(field(m, "uid")) {
+				return errRole
+			}
+			if o["apiVersion"] != nil && o["apiVersion"] != rbac || o["kind"] != nil && o["kind"] != "RoleBinding" {
+				return errRole
+			}
+			o["kind"], o["apiVersion"] = "RoleBinding", rbac
+			for _, want := range k.desired() {
+				if want.Kind == "RoleBinding" && want.Metadata.Name == name {
+					if change, err := inspect(want, o); err != nil || change != nil {
+						return errRole
+					}
+				}
+			}
+			continue
+		}
+		role := field(o, "roleRef", "name")
+		if field(o, "roleRef", "kind") == "Role" && (role == flux.Reconciler || role == releaseAccount) {
+			return errRole
+		}
+		subjects, ok := o["subjects"].([]any)
+		if !ok && o["subjects"] != nil {
+			return errRole
+		}
+		for _, sub := range subjects {
+			s, ok := sub.(map[string]any)
+			if !ok || field(s, "name") == "" || field(s, "kind") == "" {
+				return errRole
+			}
+			accountNS := field(s, "namespace")
+			if accountNS == "" {
+				accountNS = apps
+			}
+			for ns, account := range map[string]string{g.SyncNamespace: flux.Reconciler, apps: releaseAccount} {
+				if s["kind"] == "ServiceAccount" && accountNS == ns && s["name"] == account ||
+					s["kind"] == "User" && s["name"] == "system:serviceaccount:"+ns+":"+account ||
+					s["kind"] == "Group" && (s["name"] == "system:authenticated" || s["name"] == "system:serviceaccounts" || s["name"] == "system:serviceaccounts:"+ns) {
+					return errRole
+				}
+			}
+		}
+	}
+	for _, name := range []string{flux.Reconciler, releaseAccount} {
+		if seen[name] != (k.uids["RoleBinding/"+apps+"/"+name] != "") {
+			return errRole
+		}
+	}
+	if slices.ContainsFunc(changes, func(a action) bool {
+		return a.upgrade || a.create && (releaseObject(a.object) || a.object.Kind == "Role" || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount")
+	}) {
+		// Never activate a dedicated impersonation account already used by
+		// a workload. A pod can request a token even when automount is off.
+		for ns, sa := range map[string]string{g.SyncNamespace: flux.Reconciler, apps: releaseAccount} {
+			if ns == apps && k.config.Charts == "" {
+				continue
+			}
+			pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+ns+"/pods?fieldSelector=spec.serviceAccountName%3D"+sa+"&limit=1")
+			if err != nil || len(pods) != 0 {
+				return errors.New("cannot grant privileges to a service account with unverified pod use")
+			}
+		}
+		if k.config.Charts == "" {
+			return nil
+		}
+		pending, err := k.list(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", "/apis/helm.toolkit.fluxcd.io/v2/namespaces/"+apps+"/helmreleases?limit=1")
+		if err != nil || len(pending) != 0 {
+			return errors.New("pre-existing or unverifiable HelmReleases, review before enabling delivery")
+		}
+	}
+	return nil
+}
+
+func (k client) list(ctx context.Context, api, kind, path string) ([]kubernetes.Fields, error) {
+	b, err := k.kubectl(ctx, nil, "get", "--raw", path)
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		APIVersion, Kind string
+		Metadata         *struct {
+			Continue           string
+			RemainingItemCount int
+		}
+		Items []kubernetes.Fields
+	}
+	if json.Unmarshal(b, &list) != nil || list.Kind != kind+"List" || list.APIVersion != api ||
+		list.Metadata == nil || list.Metadata.Continue != "" || list.Metadata.RemainingItemCount != 0 || list.Items == nil {
+		return nil, fmt.Errorf("cannot verify complete %s inventory", kind)
+	}
+	return list.Items, nil
+}

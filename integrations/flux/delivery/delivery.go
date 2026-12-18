@@ -10,7 +10,6 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/gitaccess"
-	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 type Result struct {
@@ -22,7 +21,8 @@ type Result struct {
 }
 
 // Confirm is a one-run prompt for an ungranted binding or a local Git
-// publication. Neither a restored credential nor Git can authorize a write.
+// publication. Extending an existing Role always triggers a separate call,
+// including when a matching persistent policy covers ordinary creation.
 type Confirm func(config intent.Config, revision string, changes []string) bool
 
 // Run reconciles the initial Flux binding. Application Health and rollout
@@ -38,6 +38,9 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 	}
 	if len(c.Applications) > 0 && c.Charts == "" {
 		return out, errors.New("set Cluster.spec.charts to the trusted chart repository for these applications")
+	}
+	if !validScope(c) {
+		return out, errors.New("invalid or noncanonical delivery scope")
 	}
 	var a approval
 	var err error
@@ -74,6 +77,7 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 		return out, err
 	}
 	out.Revision = repo.Revision()
+	k.revision = out.Revision
 	if err = k.checkUID(ctx); err != nil {
 		return out, err
 	}
@@ -86,31 +90,26 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 		out.Proposed = append(out.Proposed, "push committed main from "+previous+" to "+repo.Revision())
 	}
 	for _, ch := range changes {
-		op := "repair"
-		if ch.create {
-			op = "create"
-		}
-		out.Proposed = append(out.Proposed, op+" "+ch.object.Kind+" "+ch.object.Metadata.Name)
+		out.Proposed = append(out.Proposed, ch.description())
 	}
 	if len(out.Proposed) > 0 && planOnly {
 		return out, nil
 	}
-	if ahead || len(changes) > 0 && a.readOnly {
-		if confirm == nil || !confirm(c, repo.Revision(), out.Proposed) {
-			return out, errors.New("changes require interactive approval or publication by the operator")
-		}
-		if len(changes) > 0 && a.readOnly {
-			a, err = a.authorizedOnce(c)
-			if err != nil {
-				return out, err
-			}
-			k.approval = a
-		}
+	if err = k.authorize(ahead, changes, out.Proposed, confirm); err != nil {
+		return out, err
 	}
 	if err = repo.Clean(ctx, c); err != nil {
 		return out, err
 	}
 	if ahead {
+		if err = k.approval.checkFiles(); err != nil {
+			return out, err
+		}
+		if len(changes) > 0 {
+			if err = k.approval.valid(c); err != nil {
+				return out, err
+			}
+		}
 		if err = k.checkUID(ctx); err != nil {
 			return out, err
 		}
@@ -120,20 +119,35 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 		out.Applied = append(out.Applied, "published main with the bootstrap writer")
 	}
 	head := repo.Revision()
-	for _, ch := range changes {
-		if err = repo.Clean(ctx, c); err != nil {
-			return out, err
+	k.verifyRevision = func(ctx context.Context) error {
+		if err := repo.Clean(ctx, c); err != nil {
+			return err
+		}
+		if err := k.approval.checkFiles(); err != nil {
+			return err
 		}
 		if current, e := remote.Head(ctx); e != nil || current != head {
-			return out, errors.New("remote revision changed before binding, rerun bootstrap")
+			return errors.New("remote revision changed before binding, rerun bootstrap")
+		}
+		return nil
+	}
+	for _, ch := range changes {
+		if ch.upgrade {
+			if err = k.awaitSources(ctx, ch); err != nil {
+				return out, err
+			}
 		}
 		if err = k.apply(ctx, ch); err != nil {
+			if errors.Is(err, errSourcePending) {
+				out.Pending = errSourcePending.Error()
+				return out, nil
+			}
 			return out, err
 		}
-		out.Applied = append(out.Applied, "verified "+ch.object.Kind+" "+ch.object.Metadata.Name)
+		out.Applied = append(out.Applied, "verified "+ch.description())
 	}
-	if current, e := remote.Head(ctx); e != nil || current != head {
-		return out, errors.New("main changed before verification")
+	if err = k.verifyRevision(ctx); err != nil {
+		return out, err
 	}
 	// Do not annotate Flux objects to trigger reconciliation. Verify the commit
 	// observed by the controllers without assuming anything about the workloads.
@@ -143,11 +157,8 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 			return out, err
 		}
 		if out.Pending == "" {
-			if err = repo.Clean(ctx, c); err != nil {
+			if err = k.verifyRevision(ctx); err != nil {
 				return out, err
-			}
-			if current, e := remote.Head(ctx); e != nil || current != head {
-				return out, errors.New("remote main changed during verification")
 			}
 			out.Verified = true
 			return out, nil
@@ -161,45 +172,4 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 		case <-time.After(5 * time.Second):
 		}
 	}
-}
-
-func current(live map[string]any, kind, revision string) bool {
-	status := child(live, "status")
-	generation, _ := child(live, "metadata")["generation"].(float64)
-	if generation < 1 || status["observedGeneration"] != generation {
-		return false
-	}
-	conditions, _ := status["conditions"].([]any)
-	ready := false
-	for _, item := range conditions {
-		condition, _ := item.(map[string]any)
-		if condition["type"] == "Ready" && condition["status"] == "True" && condition["observedGeneration"] == generation {
-			ready = true
-		}
-	}
-	if !ready {
-		return false
-	}
-	if kind == "GitRepository" {
-		return field(status, "artifact", "revision") == revision
-	}
-	return field(status, "lastAppliedRevision") == revision
-}
-func (k client) postconditions(ctx context.Context, oid string) (string, error) {
-	g := k.config.GitOps
-	revision := g.Branch + "@sha1:" + oid
-	if len(oid) == 64 {
-		revision = g.Branch + "@sha256:" + oid
-	}
-	for _, binding := range []struct{ api, kind string }{{"source.toolkit.fluxcd.io/v1", "GitRepository"}, {"kustomize.toolkit.fluxcd.io/v1", "Kustomization"}} {
-		o := kubernetes.Resource(binding.api, binding.kind, g.SyncNamespace, flux.Binding, nil)
-		live, err := k.get(ctx, o)
-		if err != nil {
-			return "", err
-		}
-		if !current(live, o.Kind, revision) {
-			return "waiting for " + o.Kind + " at the published revision", nil
-		}
-	}
-	return "", nil
 }
