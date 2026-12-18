@@ -126,3 +126,42 @@ func TestOnlyCurrentFluxRevision(t *testing.T) {
 		t.Fatal("stale generation")
 	}
 }
+
+func TestOnlyOwnedTimingDriftIsPatchable(t *testing.T) {
+	c := demo(t)
+	for _, o := range gitops.BindingResources(c, nil, nil) {
+		if o.Kind != "Kustomization" {
+			continue
+		}
+		var live map[string]any
+		b, err := json.Marshal(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(b, &live); err != nil {
+			t.Fatal(err)
+		}
+		meta := child(live, "metadata")
+		meta["uid"] = "old"
+		meta["resourceVersion"] = "100"
+		child(live, "spec")["interval"] = "2m0s"
+		if _, err := inspect(o, live); err == nil {
+			t.Fatal("unowned field")
+		}
+		e := gitops.Fields{"manager": "chomage-bootstrap", "operation": "Update", "fieldsV1": gitops.Fields{"f:spec": gitops.Fields{"f:interval": gitops.Fields{}}}}
+		meta["managedFields"] = []any{e}
+		a, err := inspect(o, live)
+		if err != nil || a == nil || len(a.patch) != 3 || a.patch[0]["value"] != "old" || a.patch[1]["value"] != "100" || a.patch[2]["path"] != "/spec/interval" {
+			t.Fatal("unsafe or missing patch", err)
+		}
+		e["manager"] = "foreign"
+		if _, err := inspect(o, live); err == nil {
+			t.Fatal("foreign field")
+		}
+		e["manager"] = "chomage-bootstrap"
+		child(live, "spec")["targetNamespace"] = "foreign"
+		if _, err := inspect(o, live); err == nil {
+			t.Fatal("redirect")
+		}
+	}
+}

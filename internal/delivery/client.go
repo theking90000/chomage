@@ -63,6 +63,9 @@ func (k client) get(ctx context.Context, o gitops.Object) (map[string]any, error
 		kind += "." + group
 	}
 	args := []string{"get", kind, o.Metadata.Name, "--ignore-not-found", "--output=json"}
+	if o.Kind == "Kustomization" || o.Kind == "GitRepository" {
+		args = append(args, "--show-managed-fields")
+	}
 	if o.Metadata.Namespace != "" {
 		args = append(args, "--namespace", o.Metadata.Namespace)
 	}
@@ -140,6 +143,25 @@ type action struct {
 	object               gitops.Object
 	create               bool
 	uid, resourceVersion string
+	patch                []gitops.Fields
+}
+
+// kubectl create owns fields as Update, whereas server-side apply claims
+// them as Apply. A conditional patch preserves the existing field manager.
+func ownsField(live map[string]any, key string) bool {
+	managers, _ := child(live, "metadata")["managedFields"].([]any)
+	owned := false
+	for _, entry := range managers {
+		e, _ := entry.(map[string]any)
+		if _, ok := child(child(e, "fieldsV1"), "f:spec")["f:"+key]; !ok {
+			continue
+		}
+		if e["manager"] != "chomage-bootstrap" || e["operation"] != "Update" {
+			return false
+		}
+		owned = true
+	}
+	return owned
 }
 
 func inspect(o gitops.Object, live map[string]any) (*action, error) {
@@ -207,6 +229,24 @@ func inspect(o gitops.Object, live map[string]any) (*action, error) {
 	if a.uid == "" || a.resourceVersion == "" {
 		return nil, errors.New("missing write preconditions")
 	}
+	a.patch = []gitops.Fields{
+		{"op": "test", "path": "/metadata/uid", "value": a.uid},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": a.resourceVersion},
+	}
+	for _, key := range []string{"interval", "timeout"} {
+		desired, ok := child(want, "spec")[key]
+		if !ok || desired == child(live, "spec")[key] {
+			continue
+		}
+		if !ownsField(live, key) {
+			return nil, fmt.Errorf("cannot repair %s without exclusive field ownership", key)
+		}
+		a.patch = append(a.patch, gitops.Fields{"op": "replace", "path": "/spec/" + key, "value": desired})
+		delete(child(want, "spec"), key)
+	}
+	if len(a.patch) == 2 || !subset(want, live) {
+		return nil, errors.New("binding change outside the approved repair scope")
+	}
 	return a, nil
 }
 
@@ -254,17 +294,13 @@ func (k client) apply(ctx context.Context, a action) error {
 	}
 	args := []string{"create", "-f", "-", "--field-manager=chomage-bootstrap", "-o", "name"}
 	if !a.create {
-		var m map[string]any
-		if json.Unmarshal(payload, &m) != nil {
-			return errors.New("cannot build patch")
-		}
-		child(m, "metadata")["uid"] = a.uid
-		child(m, "metadata")["resourceVersion"] = a.resourceVersion
-		payload, err = json.Marshal(m)
+		payload, err = json.Marshal(next.patch)
 		if err != nil {
 			return errors.New("invalid patch")
 		}
-		args = []string{"apply", "--server-side", "-f", "-", "--field-manager=chomage-bootstrap", "-o", "name"}
+		group, _, _ := strings.Cut(a.object.APIVersion, "/")
+		resource := strings.ToLower(a.object.Kind) + "." + group
+		args = []string{"patch", resource, a.object.Metadata.Name, "--namespace", a.object.Metadata.Namespace, "--type=json", "--patch-file=/dev/stdin", "--field-manager=chomage-bootstrap", "-o", "name"}
 	}
 	if _, err = k.kubectl(ctx, payload, args...); err != nil {
 		return fmt.Errorf("apply %s %s, %w", a.object.Kind, a.object.Metadata.Name, err)
