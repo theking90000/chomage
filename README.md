@@ -1,47 +1,54 @@
 # Chomage
 
-Describe a Talos, Kubernetes and Flux deployment in Git. From the instance checkout, run `bootstrap`. The reusable product and the private instance have separate repositories.
+Chomage manages a Talos and Kubernetes platform from a private Git instance. This repository contains the reusable product. Each installation has its own repository with machine files, public configuration, native Flux inputs and encrypted recovery material.
 
-Bootstrap observes existing clusters without changing Talos or etcd. With [explicit GitOps configuration and a scoped local grant](docs/gitops.md), it publishes the generated branch, connects Flux, verifies application responses and supports controlled retirement.
+```text
+                     instance on main
+                   /                  \
+       bootstrap on demand         Flux continuously
+       machines · trust · network  releases · services · dashboard
+```
 
-## Try it offline
+## Start
 
-Use Linux with Go 1.26 and Make. The first build downloads the dependencies pinned in `go.sum`.
+Build on Linux with Go 1.26 and Make. Put `bin/` on your PATH. Git needs an author identity.
 
 ```sh
 make build
-bin/bootstrap --config examples/chomage.yaml --validate
+export PATH="$PWD/bin:$PATH"
+chomage init workshop
+cd workshop
+bootstrap --validate
+```
+
+The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an existing empty private repository and defaults to password protection. Install the displayed public keys with their indicated permissions. It can publish the first commit with a dedicated SSH writer. Each new instance begins as a draft.
+
+Configure each machine under `resources/machines/` and commit the files. Run `bootstrap` from the instance for platform reconciliation. Use `bootstrap --plan` for read-only inspection after access has been established. [Changes to applications](docs/gitops.md) go directly to main. Flux consumes `deploy/` without a generated branch.
+
+For a new workstation, start from a trusted clone and run `bootstrap` with the master password. [Recovery](docs/recovery.md) explains the role keys and the limits of an encrypted snapshot. Git, network reachability, external storage and provider console access are independent prerequisites.
+
+**Current scope.** Existing-cluster adoption, private Flux delivery and password recovery are implemented. The fresh Debian installation path is under development. Do not rely on an unverified path for destructive changes. Check the [verification record](docs/progress.md) before operating a cluster.
+
+## Product map
+
+| Area | Contents |
+|---|---|
+| [Applications](applications/) | [Dashboard](applications/dashboard/), [Flux binding](applications/flux/), [HTTP test](applications/http/) and their deployment definitions |
+| [Infrastructure](infrastructure/) | [Bootstrap](infrastructure/bootstrap/), [machine discovery](infrastructure/machines/) and [pre-cluster networking](infrastructure/networking/) |
+| [Integrations](integrations/) | Git, Kubernetes, Flux reconciliation and encrypted recovery |
+| [Configuration](configuration/intent/) | Shared, strict parser for instance documents |
+
+## Develop offline
+
+```sh
 bin/bootstrap --config examples/chomage.yaml --offline examples/observed.json
-```
-
-The example uses synthetic data and should return an empty plan. An offline observation can never authorize a change.
-
-## Adopt a cluster
-
-1. Start a private instance from [the example](examples/chomage.yaml). Replace all identifiers and versions. Each CA fingerprint covers the DER-encoded X.509 certificate with SHA-256. The system UID identifies the `kube-system` namespace. Independently confirm the hardware UUID, active MAC, boot mode and exact system disk size.
-2. Install the binary on your PATH together with the matching `talosctl` and `kubectl-1.37` clients. Keep the two single-cluster profiles with embedded certificates outside Git, owned by your account and readable only by you. The Talos context and Kubernetes cluster name must match `cluster.name`. Both profiles must point to declared control planes.
-3. Commit your changes in the instance checkout. Select the dedicated profiles for the session.
-
-```sh
-export TALOSCONFIG="$HOME/.config/chomage/workshop/talosconfig"
-export KUBECONFIG="$HOME/.config/chomage/workshop/kubeconfig"
-bootstrap
-```
-
-Use `--json` for a report that excludes addresses, MACs, UUIDs and keys. Exit codes are 0 for successful validation or convergence, 1 for invalid input or local access failure, 2 for pending changes and 3 for a blocked plan. Resolve the cause and run the same command. Loss of connectivity never means a node should be removed.
-
-## Development
-
-```sh
 make check
-go test -race -cover ./...
+python3 tests/init_recovery.py
+python3 applications/dashboard/chart-tests/check.py
 make cross
 make arm-test
 ```
 
-`make cross` writes static Linux binaries and checksums to `dist/`. `make arm-test` runs the arm64 test suite under user-mode QEMU using `qemu-aarch64-static`.
+The example is synthetic. The CLI reports exit code 0 for successful validation or convergence, 1 for invalid input or a local failure, 2 for pending changes and 3 for a blocked plan. `--json` excludes machine addresses, MACs, UUIDs and keys. The arm64 tests use user-mode QEMU. The [frontend](applications/dashboard/frontend/) has its own Node build and tests.
 
-- [Private GitOps delivery](docs/gitops.md)
-- [Architecture and ownership](docs/architecture.md)
-- [Coverage of the reference infrastructure](docs/coverage.md)
-- [Verification status and limitations](docs/progress.md)
+[Architecture and ownership](docs/architecture.md) · [Coverage of the reference infrastructure](docs/coverage.md) · [Recovery](docs/recovery.md)

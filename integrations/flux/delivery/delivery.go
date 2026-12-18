@@ -3,16 +3,13 @@ package delivery
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/applications"
 	"github.com/theking90000/chomage/applications/flux"
-	"github.com/theking90000/chomage/applications/http"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/integrations/gitaccess"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -24,27 +21,13 @@ type Result struct {
 	Verified bool     `json:"verified"`
 }
 
-func checkCapacity(c intent.Config, state reconcile.State) error {
-	needed := map[string]int64{}
-	for _, s := range c.Services {
-		needed[s.Machine] += httpapp.MemoryMiB
-	}
-	for n, request := range needed {
-		capacity := state.Machines[n].Memory
-		if capacity == nil || capacity.RequestedMiB < 0 || capacity.AllocatableMiB <= 0 {
-			return errors.New("verified memory accounting required")
-		}
-		// Allow for another full rollout and leave 24 MiB for system changes.
-		if capacity.AllocatableMiB-capacity.RequestedMiB < request+24 {
-			return fmt.Errorf("insufficient scheduling headroom on %s", n)
-		}
-	}
-	return nil
-}
+// Confirm is a one-run prompt for an ungranted binding or a local Git
+// publication. Neither a restored credential nor Git can authorize a write.
+type Confirm func(config intent.Config, revision string, changes []string) bool
 
-// Run only accepts freshly obtained evidence from the live CLI path. The
-// application controller has exclusive ownership of generated resources.
-func Run(ctx context.Context, c intent.Config, path string, state reconcile.State, planOnly bool) (Result, error) {
+// Run reconciles the initial Flux binding. Application Health and rollout
+// policies belong to Flux and the applications themselves.
+func Run(ctx context.Context, c intent.Config, path string, state reconcile.State, planOnly bool, confirm Confirm) (Result, error) {
 	var out Result
 	if c.GitOps == nil || !reconcile.Compare(c, state).Converged() {
 		return out, errors.New("healthy verified platform required")
@@ -63,12 +46,16 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 	if err != nil {
 		return out, err
 	}
-	repo.readURL = c.GitOps.Repository
-	repo.profile = a.configDir
-	p, err := repo.plan(ctx, c)
+	remote := gitaccess.Remote{Directory: repo.dir, Profile: a.configDir, URL: c.GitOps.Repository}
+	previous, err := remote.Head(ctx)
 	if err != nil {
 		return out, err
 	}
+	ahead, err := repo.ahead(ctx, previous)
+	if err != nil {
+		return out, err
+	}
+	out.Revision = repo.commit
 	if err = k.checkUID(ctx); err != nil {
 		return out, err
 	}
@@ -77,13 +64,8 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 	if err != nil {
 		return out, err
 	}
-	if p.changed || len(changes) > 0 {
-		if err = checkCapacity(c, state); err != nil {
-			return out, err
-		}
-	}
-	if p.changed {
-		out.Proposed = append(out.Proposed, "publish generated application tree")
+	if ahead {
+		out.Proposed = append(out.Proposed, "push committed main from "+previous+" to "+repo.commit)
 	}
 	for _, ch := range changes {
 		op := "repair"
@@ -95,40 +77,48 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 	if len(out.Proposed) > 0 && planOnly {
 		return out, nil
 	}
-	if len(out.Proposed) > 0 {
-		if err = a.valid(c); err != nil {
-			return out, err
+	if ahead || len(changes) > 0 && a.readOnly {
+		if confirm == nil || !confirm(c, repo.commit, out.Proposed) {
+			return out, errors.New("changes require interactive approval or publication by the operator")
+		}
+		if len(changes) > 0 && a.readOnly {
+			a, err = a.authorizedOnce(c)
+			if err != nil {
+				return out, err
+			}
+			k.approval = a
 		}
 	}
 	if err = repo.clean(ctx, c); err != nil {
 		return out, err
 	}
-	head := p.previous
-	if p.changed {
+	if ahead {
 		if err = k.checkUID(ctx); err != nil {
 			return out, err
 		}
-		head, err = repo.publish(ctx, p)
-		if err != nil {
+		if err = remote.Publish(ctx, previous, repo.commit, false); err != nil {
 			return out, err
 		}
-		out.Applied = append(out.Applied, "published generated application tree")
+		out.Applied = append(out.Applied, "published main with the bootstrap writer")
 	}
-	out.Revision = head
+	head := repo.commit
 	for _, ch := range changes {
 		if err = repo.clean(ctx, c); err != nil {
 			return out, err
+		}
+		if current, e := remote.Head(ctx); e != nil || current != head {
+			return out, errors.New("remote revision changed before binding, rerun bootstrap")
 		}
 		if err = k.apply(ctx, ch); err != nil {
 			return out, err
 		}
 		out.Applied = append(out.Applied, "verified "+ch.object.Kind+" "+ch.object.Metadata.Name)
 	}
-	if remote, e := repo.head(ctx); e != nil || remote != head {
-		return out, errors.New("generated revision changed before verification")
+	if current, e := remote.Head(ctx); e != nil || current != head {
+		return out, errors.New("main changed before verification")
 	}
 	// Do not annotate Flux objects to trigger reconciliation. Verify the commit
-	// observed by the controllers and then exercise the application's HTTP path.
+	// observed by the controllers without assuming anything about the workloads.
 	for {
 		out.Pending, err = k.postconditions(ctx, head)
 		if err != nil {
@@ -137,6 +127,9 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 		if out.Pending == "" {
 			if err = repo.clean(ctx, c); err != nil {
 				return out, err
+			}
+			if current, e := remote.Head(ctx); e != nil || current != head {
+				return out, errors.New("remote main changed during verification")
 			}
 			out.Verified = true
 			return out, nil
@@ -188,40 +181,6 @@ func (k client) postconditions(ctx context.Context, oid string) (string, error) 
 		}
 		if !current(live, o.Kind, revision) {
 			return "waiting for " + o.Kind + " at the published revision", nil
-		}
-	}
-	inv, err := k.get(ctx, kubernetes.Resource("v1", "ConfigMap", g.WorkloadNamespace, applications.Inventory, nil))
-	if err != nil {
-		return "", err
-	}
-	if inv == nil || field(inv, "data", "services") != strings.Join(k.config.ServiceNames(), ",") {
-		return "waiting for the generated inventory", nil
-	}
-	for _, name := range k.config.ServiceNames() {
-		svc := k.config.Services[name]
-		d, err := k.get(ctx, kubernetes.Resource("apps/v1", "Deployment", g.WorkloadNamespace, name, nil))
-		if err != nil {
-			return "", err
-		}
-		st := child(d, "status")
-		if d == nil || st["observedGeneration"] != child(d, "metadata")["generation"] || st["availableReplicas"] != float64(1) || st["updatedReplicas"] != float64(1) || st["readyReplicas"] != float64(1) {
-			return "waiting for deployment " + name, nil
-		}
-		path := "/api/v1/namespaces/" + g.WorkloadNamespace + "/services/http:" + name + ":http/proxy/"
-		body, err := k.kubectl(ctx, nil, "get", "--raw", path)
-		if err != nil || string(body) != httpapp.Body(svc) {
-			return "waiting for the expected HTTP response from " + name, nil
-		}
-	}
-	for _, name := range k.config.RetireServices {
-		for _, o := range []kubernetes.Object{kubernetes.Resource("v1", "ConfigMap", g.WorkloadNamespace, name, nil), kubernetes.Resource("v1", "Service", g.WorkloadNamespace, name, nil), kubernetes.Resource("apps/v1", "Deployment", g.WorkloadNamespace, name, nil)} {
-			live, err := k.get(ctx, o)
-			if err != nil {
-				return "", err
-			}
-			if live != nil {
-				return "waiting for controlled retirement of " + name, nil
-			}
 		}
 	}
 	return "", nil

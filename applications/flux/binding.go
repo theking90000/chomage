@@ -50,11 +50,11 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			"data": kubernetes.Fields{"identity": base64.StdEncoding.EncodeToString(identity), "known_hosts": base64.StdEncoding.EncodeToString(knownHosts)},
 		}),
 		kubernetes.Resource("source.toolkit.fluxcd.io/v1", "GitRepository", syncNS, Binding, kubernetes.Fields{
-			"spec": kubernetes.Fields{"url": g.Repository, "interval": "1m0s", "ref": kubernetes.Fields{"branch": g.Branch}, "secretRef": kubernetes.Fields{"name": KeySecret}},
+			"spec": kubernetes.Fields{"url": g.Repository, "sparseCheckout": []string{"deploy", "resources/services"}, "ignore": "/*\n!/deploy\n!/resources\n/resources/*\n!/resources/services\n", "interval": "1m0s", "ref": kubernetes.Fields{"branch": g.Branch}, "secretRef": kubernetes.Fields{"name": KeySecret}},
 		}),
 		kubernetes.Resource("kustomize.toolkit.fluxcd.io/v1", "Kustomization", syncNS, Binding, kubernetes.Fields{
 			"spec": kubernetes.Fields{
-				"interval": "1m0s", "timeout": "2m0s", "path": "./", "prune": true, "deletionPolicy": "Orphan",
+				"interval": "1m0s", "timeout": "2m0s", "path": "./deploy", "prune": true, "deletionPolicy": "Orphan",
 				"serviceAccountName": Reconciler, "targetNamespace": apps,
 				"sourceRef": kubernetes.Fields{"kind": "GitRepository", "name": Binding},
 			},

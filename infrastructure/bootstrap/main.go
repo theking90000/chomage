@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,10 +11,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/theking90000/chomage/applications"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -59,7 +60,6 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	path := fs.String("config", "chomage.yaml", "instance configuration file")
 	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
-	render := fs.Bool("render", false, "write only generated application YAML to stdout, without network access")
 	planOnly := fs.Bool("plan", false, "observe and plan without publishing or applying changes")
 	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
 	if err := fs.Parse(args); err != nil {
@@ -68,7 +68,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		return 1
 	}
-	if fs.NArg() != 0 || *validate && *fixture != "" || *render && (*validate || *fixture != "" || *machineReadable) || *planOnly && (*render || *validate || *fixture != "") {
+	if fs.NArg() != 0 || *validate && *fixture != "" || *planOnly && (*validate || *fixture != "") {
 		fmt.Fprintln(errOut, "incompatible options or unexpected argument")
 		return 1
 	}
@@ -90,17 +90,6 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
 		return 1
-	}
-	if *render {
-		b, err := applications.Render(c)
-		if err != nil {
-			fmt.Fprintln(errOut, err)
-			return 1
-		}
-		if _, err = out.Write(b); err != nil {
-			return 1
-		}
-		return 0
 	}
 	if *validate {
 		if *machineReadable {
@@ -141,7 +130,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			} else {
 				mode = "reconcile"
 			}
-			result, e := delivery.Run(ctx, c, *path, d.State, *planOnly)
+			result, e := delivery.Run(ctx, c, *path, d.State, *planOnly, confirmDelivery)
 			delivered = &result
 			switch {
 			case e != nil:
@@ -168,6 +157,22 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	return 0
+}
+
+func confirmDelivery(c intent.Config, revision string, changes []string) bool {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer tty.Close()
+	g := c.GitOps
+	fmt.Fprintf(tty, "Review cluster %s · %s\nGit %s · main %s\nNamespaces %s and %s\n", c.Cluster.Name, c.Cluster.Trust.SystemUID, g.Repository, revision, g.SyncNamespace, g.WorkloadNamespace)
+	for _, change := range changes {
+		fmt.Fprintln(tty, "  ", change)
+	}
+	fmt.Fprintf(tty, "The full committed revision will be used. Type %s to authorize this run only, or press Enter to cancel. ", c.Cluster.Name)
+	answer, err := bufio.NewReader(tty).ReadString('\n')
+	return err == nil && strings.TrimSpace(answer) == c.Cluster.Name
 }
 
 func offline(path string) (reconcile.State, error) {
@@ -253,7 +258,7 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 			fmt.Fprintln(w, "DONE    ", op)
 		}
 		if d.Verified {
-			fmt.Fprintln(w, "GitOps revision and application checks passed", d.Revision)
+			fmt.Fprintln(w, "Flux applied the verified Git revision", d.Revision)
 		}
 		if d.Pending != "" {
 			fmt.Fprintln(w, "PENDING ", d.Pending)

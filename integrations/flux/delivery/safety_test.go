@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/flux"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -24,7 +23,7 @@ func TestApprovalIdentityExpiryLock(t *testing.T) {
 	g := Grant{
 		SystemUID: c.Cluster.Trust.SystemUID, Expires: time.Now().Add(time.Hour), Repository: c.GitOps.Repository, Branch: c.GitOps.Branch,
 		SyncNamespace: c.GitOps.SyncNamespace, WorkloadNamespace: c.GitOps.WorkloadNamespace, HostKeysSHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(hosts)),
-		MaxHTTP: 1, MachineUUID: c.Machines["beacon"].Identity.UUID,
+		MachineUUID: c.Machines["beacon"].Identity.UUID,
 	}
 	if g.check(c, g.Expires) == nil {
 		t.Fatal("expired grant accepted")
@@ -102,17 +101,6 @@ func TestRefuseForeignObjectsAndCredentialChanges(t *testing.T) {
 		if _, err = inspect(o, live); err == nil {
 			t.Fatal("accepted unsafe drift of", o.Kind)
 		}
-	}
-}
-func TestHeadroom(t *testing.T) {
-	c := demo(t)
-	s := reconcile.State{Machines: map[string]reconcile.Machine{"beacon": {Memory: &reconcile.Capacity{RequestedMiB: 1200, AllocatableMiB: 1290}}}}
-	if err := checkCapacity(c, s); err != nil {
-		t.Fatal(err)
-	}
-	s.Machines["beacon"].Memory.RequestedMiB = 1275
-	if checkCapacity(c, s) == nil {
-		t.Fatal("insufficient memory ignored")
 	}
 }
 

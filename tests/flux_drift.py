@@ -4,7 +4,6 @@ Run from the private instance checkout. Only a public page string on the
 existing ConfigMap can change. Let Flux repair it, never apply a manual fix.
 """
 import argparse
-import html
 import json
 import os
 import subprocess
@@ -22,8 +21,14 @@ def main():
     cfg = yaml.safe_load(Path("chomage.yaml").read_text())
     target = args.approved_canary
     ns = cfg["gitops"]["workloadNamespace"]
-    service = cfg["services"][target]
-    if service["kind"] != "http" or set(cfg["services"]) != {target}:
+    if target != "welcome":
+        raise SystemExit("Only the named disposable welcome example may be used")
+    inputs = Path("resources/services")
+    if set(p.name for p in inputs.glob("*.yaml")) != {"kustomization.yaml", "welcome.yaml"}:
+        raise SystemExit("Expected one disposable canary input")
+    doc = yaml.safe_load((inputs / "welcome.yaml").read_text())
+    service = doc.get("spec", {})
+    if doc.get("metadata", {}).get("name") != target or service.get("kind") != "http":
         raise SystemExit("A single disposable HTTP service is required")
     trusted = cfg["cluster"]["trust"]["systemUID"]
     report = subprocess.run(
@@ -55,19 +60,19 @@ def main():
             labels.get("kustomize.toolkit.fluxcd.io/name") != "chomage" or
             labels.get("kustomize.toolkit.fluxcd.io/namespace") != cfg["gitops"]["syncNamespace"]):
         raise SystemExit("Canary ownership mismatch")
-    original = before["data"]["index.html"]
-    if html.escape(service["message"]) not in original:
+    original = before["data"]["message.txt"]
+    if service["message"] != original:
         raise SystemExit("Unexpected canary page")
     mutation = "Controlled drift in a disposable HTTP test"
     patch = [
         {"op": "test", "path": "/metadata/resourceVersion",
          "value": before["metadata"]["resourceVersion"]},
         {"op": "test", "path": "/metadata/uid", "value": before["metadata"]["uid"]},
-        {"op": "replace", "path": "/data/index.html", "value": mutation},
+        {"op": "replace", "path": "/data/message.txt", "value": mutation},
     ]
     changed = kube("-n", ns, "patch", "configmap", target, "--type=json",
                    "--patch", json.dumps(patch), "-o", "json")
-    if changed["data"]["index.html"] != mutation:
+    if changed["data"]["message.txt"] != mutation:
         raise SystemExit("Drift not observed")
     start = time.monotonic()
     while time.monotonic() - start < 155:

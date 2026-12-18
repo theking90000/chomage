@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/theking90000/chomage/applications/http"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -27,7 +26,6 @@ type Grant struct {
 	SyncNamespace     string    `json:"syncNamespace"`
 	WorkloadNamespace string    `json:"workloadNamespace"`
 	HostKeysSHA256    string    `json:"hostKeysSHA256"`
-	MaxHTTP           int       `json:"maxHTTP"`
 	MachineUUID       string    `json:"machineUUID"`
 }
 
@@ -39,15 +37,15 @@ func (g Grant) check(c intent.Config, now time.Time) error {
 	if s == nil || g.SystemUID != c.Cluster.Trust.SystemUID || g.Repository != s.Repository || g.Branch != s.Branch || g.SyncNamespace != s.SyncNamespace || g.WorkloadNamespace != s.WorkloadNamespace {
 		return errors.New("delivery grant does not cover this cluster, Git destination and namespace pair")
 	}
-	if g.MaxHTTP < 0 || len(c.Services) > g.MaxHTTP || !intent.UUID(g.MachineUUID) || !intent.Digest(g.HostKeysSHA256) {
-		return errors.New("invalid or exceeded delivery limits")
+	if !intent.UUID(g.MachineUUID) || !intent.Digest(g.HostKeysSHA256) {
+		return errors.New("invalid trust anchors in delivery grant")
 	}
-	for _, app := range c.Services {
-		if app.Kind != "http" || httpapp.Image(app) != httpapp.DefaultImage || c.Machines[app.Machine].Identity.UUID != g.MachineUUID {
-			return errors.New("delivery restricted to approved HTTP module and machine")
+	for _, n := range c.ControlPlanes() {
+		if c.Machines[n].Identity.UUID == g.MachineUUID {
+			return nil
 		}
 	}
-	return nil
+	return errors.New("approved control plane is absent")
 }
 
 func privateFile(path string) ([]byte, error) {
@@ -78,6 +76,7 @@ type approval struct {
 	configDir            string
 	digest               [32]byte
 	readOnly             bool
+	oneRun               bool
 }
 
 func (a approval) close() {
@@ -85,12 +84,34 @@ func (a approval) close() {
 		_ = a.root.Close()
 	}
 }
+func (a approval) authorizedOnce(c intent.Config) (approval, error) {
+	if len(c.ControlPlanes()) == 0 || c.GitOps == nil {
+		return a, errors.New("bound cluster required")
+	}
+	s := c.GitOps
+	a.grant = Grant{
+		Expires: time.Now().Add(5 * time.Minute), SystemUID: c.Cluster.Trust.SystemUID,
+		Repository: s.Repository, Branch: s.Branch, SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace,
+		HostKeysSHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(a.knownHosts)),
+		MachineUUID:    c.Machines[c.ControlPlanes()[0]].Identity.UUID,
+	}
+	a.readOnly = false
+	a.oneRun = true
+	return a, a.valid(c)
+}
+
 func (a approval) valid(c intent.Config) error {
 	if a.readOnly {
 		return errors.New("write approval unavailable, reviewed local delivery.json required for changes")
 	}
 	if err := a.grant.check(c, time.Now()); err != nil {
 		return err
+	}
+	if a.oneRun {
+		if _, err := os.Lstat(filepath.Join(a.configDir, "delivery.json")); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("a local delivery policy exists, review it before granting access")
+		}
+		return nil
 	}
 	b, err := privateFile(filepath.Join(a.configDir, "delivery.json"))
 	if err != nil || sha256.Sum256(b) != a.digest {
