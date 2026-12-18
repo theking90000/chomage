@@ -12,6 +12,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
+	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/integrations/recovery"
 	"golang.org/x/sys/unix"
 )
@@ -101,6 +102,31 @@ func (s *Session) Close() {
 	}
 }
 
+// ClientFile passes only the selected client profile to a native tool.
+// No Git, machine or signer identity is projected into the child's home.
+func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
+	if !s.matches(c) || c.Cluster.Trust == (intent.Trust{}) {
+		return nil, errCheckpoint
+	}
+	var name string
+	switch tool {
+	case "kubectl":
+		name = "kubeconfig"
+	case "talosctl":
+		name = "talosconfig"
+	default:
+		return nil, errors.New("unknown platform client")
+	}
+	raw := s.files[name]
+	if s.pending[name] != nil {
+		raw = s.pending[name]
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("platform client has not been issued")
+	}
+	return clients.Seal(raw)
+}
+
 // Runtime projects only the keys used by external clients into a private
 // tmpfs for as long as needed. Machine SSH and all issuing keys stay in memory.
 func (s *Session) Runtime() (string, error) {
@@ -116,7 +142,9 @@ func (s *Session) Publication() (string, error) {
 	return s.project(true)
 }
 
-func (s *Session) project(publication bool) (string, error) {
+// Scratch is a private tmpfs directory scoped to the current session.
+// Use a dedicated session when launching an interactive platform client.
+func (s *Session) Scratch() (string, error) {
 	if len(s.files) == 0 {
 		return "", errors.New("closed credential session")
 	}
@@ -131,6 +159,13 @@ func (s *Session) project(publication bool) (string, error) {
 			return "", errors.New("temporary profile unavailable")
 		}
 		s.temp = tmp
+	}
+	return s.temp, nil
+}
+
+func (s *Session) project(publication bool) (string, error) {
+	if _, err := s.Scratch(); err != nil {
+		return "", err
 	}
 	material := map[string][]byte{}
 	names := []string{"known_hosts", "flux", "git-writer"}

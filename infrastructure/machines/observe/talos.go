@@ -11,7 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
-	"github.com/theking90000/chomage/infrastructure/machines/internal/clients"
+	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 

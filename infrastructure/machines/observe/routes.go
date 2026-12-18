@@ -3,7 +3,7 @@ package observe
 import (
 	"context"
 
-	"github.com/theking90000/chomage/infrastructure/machines/internal/clients"
+	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/theking90000/chomage/infrastructure/machines/internal/clients"
+	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
 
 // Reject ambiguous identity evidence before encoding/json can merge

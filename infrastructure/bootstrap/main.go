@@ -34,6 +34,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) int {
+	if len(args) > 0 && (args[0] == "kubectl" || args[0] == "talosctl") {
+		return platformClient(ctx, args[0], args[1:], out, errOut)
+	}
 	if len(args) > 0 && (args[0] == "init" || args[0] == "create" || args[0] == "recovery") {
 		var err error
 		switch args[0] {
@@ -53,7 +56,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  bootstrap init [directory] [options]\n  bootstrap create [machine|tunnel]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore|password|reissue>\n\nRun from an instance checkout. Use init --help, create --help or recovery --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  bootstrap init [directory] [options]\n  bootstrap create [machine|tunnel]\n  bootstrap [options]\n  bootstrap kubectl <args...>\n  bootstrap talosctl <args...>\n  bootstrap recovery <seal|check|restore|password|reissue>\n\nRun from an instance checkout. Use init --help, create --help or recovery --help for details.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")
