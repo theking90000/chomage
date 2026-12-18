@@ -61,6 +61,13 @@ func withWorker(t *testing.T, d *drill) {
 		}
 		return ctx.Err()
 	}
+	workerProbe := offeredHost(t, m.Address, 22, m.Provisioning.HostKey)
+	d.ops.probe = func(ctx context.Context, ip string, port uint16) (string, error) {
+		if ip != m.Address {
+			return old.probe(ctx, ip, port)
+		}
+		return workerProbe(ctx, ip, port)
+	}
 	d.ops.host = func(ctx context.Context, ip string, port uint16, pin string) (string, error) {
 		if ip != m.Address {
 			return old.host(ctx, ip, port, pin)

@@ -25,6 +25,7 @@ type proof struct {
 }
 
 type operations struct {
+	probe       hostProbe
 	host        hostVerification
 	inspect     func(context.Context, debian.Target, []byte) (debian.Facts, error)
 	fetch       func(context.Context, artifacts.Release) (string, error)
@@ -40,7 +41,8 @@ type operations struct {
 
 func realOperations() operations {
 	return operations{
-		host: debian.VerifyHost,
+		probe: debian.HostFingerprint,
+		host:  debian.VerifyHost,
 		inspect: func(ctx context.Context, t debian.Target, key []byte) (debian.Facts, error) {
 			if t.Identity.UUID == "" {
 				return debian.Discover(ctx, t, key)

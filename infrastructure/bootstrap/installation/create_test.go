@@ -89,7 +89,7 @@ func TestDeclarationSurvivesFailedDiscovery(t *testing.T) {
 func TestDeclinePublishingPreservesLocalDraft(t *testing.T) {
 	d := simulate(t)
 	d.ui = answers("beacon", "192.0.2.10", "", "yes", "", "", "", "")
-	d.ops.host = func(context.Context, string, uint16, string) (string, error) {
+	d.ops.probe = func(context.Context, string, uint16) (string, error) {
 		t.Fatal("contacted guest")
 		return "", nil
 	}

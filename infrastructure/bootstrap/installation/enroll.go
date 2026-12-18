@@ -102,7 +102,7 @@ func (i *installer) enroll(ctx context.Context) error {
 			t.User, t.Port = p.User, p.Port
 		}
 		var err error
-		t, err = i.ui.verifyCandidate(ctx, i.ops.host, t)
+		t, err = i.ui.verifyCandidate(ctx, i.ops.probe, i.ops.host, t)
 		if err != nil {
 			return err
 		}

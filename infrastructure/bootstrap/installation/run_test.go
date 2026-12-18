@@ -73,6 +73,7 @@ func simulate(t *testing.T) *drill {
 		must(t, e)
 		d.published = append(d.published, stored.Cluster.Trust.Pending)
 	}
+	d.ops.probe = offeredHost(t, m.Address, 22, m.Provisioning.HostKey)
 	d.ops.host = func(_ context.Context, ip string, port uint16, pin string) (string, error) {
 		if ip != m.Address || port != 22 || pin != "provider" {
 			t.Fatal("incorrect host verification")

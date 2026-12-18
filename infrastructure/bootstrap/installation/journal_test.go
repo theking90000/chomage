@@ -37,6 +37,18 @@ func hostKey(t *testing.T) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 }
 
+func offeredHost(t *testing.T, address string, port uint16, line string) hostProbe {
+	t.Helper()
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	must(t, err)
+	return func(ctx context.Context, ip string, p uint16) (string, error) {
+		if ip != address || p != port {
+			t.Fatal("wrong SSH probe endpoint")
+		}
+		return ssh.FingerprintSHA256(key), ctx.Err()
+	}
+}
+
 func machine(t *testing.T) intent.Machine {
 	c, err := intent.Load("../../../examples/chomage.yaml")
 	must(t, err)
@@ -194,7 +206,7 @@ func TestTerminalSafety(t *testing.T) {
 	ui := answers("", "192.0.2.10:2222", "root", "console")
 	name, target, err := ui.machine(t.Context(), true)
 	must(t, err)
-	target, err = ui.verifyCandidate(t.Context(), verify, target)
+	target, err = ui.verifyCandidate(t.Context(), offeredHost(t, "192.0.2.10", 2222, key), verify, target)
 	must(t, err)
 	if name != "beacon" || target.HostKey != key || target.User != "root" {
 		t.Fatal("wrong enrollment")

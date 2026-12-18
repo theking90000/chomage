@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
@@ -109,6 +110,7 @@ func parseAddress(raw string) (string, uint16, error) {
 	return host, uint16(n), nil
 }
 
+type hostProbe func(context.Context, string, uint16) (string, error)
 type hostVerification func(context.Context, string, uint16, string) (string, error)
 
 func (t terminal) machine(ctx context.Context, first bool) (string, debian.Target, error) {
@@ -159,28 +161,41 @@ func (t terminal) account(ctx context.Context, candidate debian.Target) (debian.
 	return candidate, nil
 }
 
-func (t terminal) verifyCandidate(ctx context.Context, verify hostVerification, candidate debian.Target) (debian.Target, error) {
+func (t terminal) verifyCandidate(ctx context.Context, probe hostProbe, verify hostVerification, candidate debian.Target) (debian.Target, error) {
 	candidate, err := t.account(ctx, candidate)
 	if err != nil {
 		return debian.Target{}, err
 	}
-	const prompt = "Paste the SHA256 fingerprint, its bare digest or the Ed25519 output line. Press Enter to stop."
-	question := fmt.Sprintf("Verify %s at the provider console. Run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n%s", candidate.Address, prompt)
+	offered, err := probe(ctx, candidate.Address, candidate.Port)
+	if err != nil {
+		return debian.Target{}, err
+	}
+	const prompt = "Trust this key on first use? [y/N] Or paste an independent SHA256 fingerprint, bare digest or Ed25519 line."
+	question := fmt.Sprintf("SSH host %s:%d presented this unverified Ed25519 fingerprint\n%s\nFor an independent check, run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the guest console.\n%s", candidate.Address, candidate.Port, offered, prompt)
 	for {
 		pin, err := t.ask(ctx, question)
 		if err != nil {
 			return debian.Target{}, err
 		}
-		if strings.TrimSpace(pin) == "" {
+		switch strings.ToLower(strings.TrimSpace(pin)) {
+		case "", "n", "no", "stop":
 			return debian.Target{}, errCancelled
+		case "y", "yes":
+			pin = offered
 		}
+		// VerifyHost performs another signed exchange before any client key
+		// is used. Even an independent pin cannot approve a changed host.
 		candidate.HostKey, err = verify(ctx, candidate.Address, candidate.Port, pin)
 		if err == debian.ErrHostFingerprint {
-			question = "Invalid fingerprint format. Replace <digest> with the 43 unpadded base64 characters from the console.\n256 SHA256:<digest> root@host (ED25519)\n" + prompt
+			question = "Invalid fingerprint. Replace <digest> with 43 unpadded base64 characters.\n256 SHA256:<digest> root@host (ED25519)\n" + prompt
 			continue
 		}
 		if err != nil {
 			return debian.Target{}, err
+		}
+		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(candidate.HostKey))
+		if err != nil || key.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(key)) != candidate.HostKey+"\n" || ssh.FingerprintSHA256(key) != offered {
+			return debian.Target{}, debian.ErrIdentity
 		}
 		return candidate, nil
 	}
