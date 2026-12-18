@@ -1,7 +1,6 @@
 package commission
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/machines/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
@@ -121,19 +121,9 @@ func profiles(c intent.Config, m intent.Machine, t, k []byte) bool {
 	return role(tc.Crt, "", "os:admin") && role(kube.Users[0].User.Crt, "admin", "system:masters")
 }
 
-// Child processes always reopen the same sealed bytes validated in open.
-// The original directory can be removed or replaced without redirecting them.
 func sealed(b []byte) (*os.File, error) {
-	fd, err := unix.MemfdCreate("commission-client", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
+	f, err := clients.Seal(b)
 	if err != nil {
-		return nil, ErrProfile
-	}
-	f := os.NewFile(uintptr(fd), "client")
-	if _, err = f.Write(b); err == nil {
-		_, err = unix.FcntlInt(f.Fd(), unix.F_ADD_SEALS, unix.F_SEAL_WRITE|unix.F_SEAL_SHRINK|unix.F_SEAL_GROW|unix.F_SEAL_SEAL)
-	}
-	if err != nil {
-		f.Close()
 		return nil, ErrProfile
 	}
 	return f, nil
@@ -196,29 +186,15 @@ func open(ctx context.Context, c intent.Config, dir, phase string) (*session, er
 	}, nil
 }
 
-type bounded struct{ b bytes.Buffer }
-
-func (w *bounded) Write(p []byte) (int, error) {
-	if len(p) > 4<<20-w.b.Len() {
-		return 0, ErrEvidence
-	}
-	return w.b.Write(p)
-}
-
 func run(ctx context.Context, bin string, profile *os.File, args ...string) ([]byte, error) {
 	child, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(child, bin, args...)
-	cmd.Dir = "/"
-	cmd.Env = []string{"LC_ALL=C", "HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "KUBECONFIG=/dev/null", "TALOSCONFIG=/dev/null"}
-	cmd.WaitDelay = time.Second
-	if profile != nil {
-		cmd.ExtraFiles = []*os.File{profile}
-	}
-	var out, diag bounded
-	cmd.Stdout, cmd.Stderr = &out, &diag
-	if cmd.Run() != nil || diag.b.Len() != 0 || child.Err() != nil {
+	cmd := clients.Command{Path: bin, Profile: profile, OutputLimit: 4 << 20, DiagnosticLimit: 4 << 20}
+	out, diag, err := cmd.Run(child, nil, args...)
+	defer clear(diag)
+	if err != nil || len(diag) != 0 {
+		clear(out)
 		return nil, errors.Join(ErrPending, ctx.Err())
 	}
-	return out.b.Bytes(), nil
+	return out, nil
 }

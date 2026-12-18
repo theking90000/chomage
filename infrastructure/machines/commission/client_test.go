@@ -223,10 +223,6 @@ func TestPublicOfflineCommissioning(t *testing.T) {
 }
 
 func TestCommandBounds(t *testing.T) {
-	var w bounded
-	if _, err := w.Write(make([]byte, 4<<20+1)); err == nil || w.b.Len() != 0 {
-		t.Fatal("unbounded output")
-	}
 	for _, code := range []string{"echo SECRET >&2", "echo SECRET; exit 1"} {
 		out, err := run(t.Context(), "/bin/sh", nil, "-c", code)
 		if !errors.Is(err, ErrPending) || out != nil || strings.Contains(err.Error(), "SECRET") {

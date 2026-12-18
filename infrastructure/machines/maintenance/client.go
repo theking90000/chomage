@@ -19,6 +19,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
+	"github.com/theking90000/chomage/infrastructure/machines/internal/clients"
 )
 
 var (
@@ -206,19 +207,6 @@ func (cl client) read(ctx context.Context, what string, args ...string) ([]objec
 
 const outputLimit = 1 << 20
 
-type capture struct {
-	data      bytes.Buffer
-	remaining int
-}
-
-func (w *capture) Write(p []byte) (int, error) {
-	if len(p) > w.remaining {
-		return 0, ErrObservation
-	}
-	w.remaining -= len(p)
-	return w.data.Write(p)
-}
-
 func local() (command, error) {
 	bin, err := exec.LookPath("talosctl")
 	if err != nil || !filepath.IsAbs(bin) {
@@ -231,16 +219,7 @@ func local() (command, error) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, bin, args...)
-		cmd.Dir = "/"
-		cmd.WaitDelay = time.Second
-		cmd.Env = []string{"HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "TALOSCONFIG=/dev/null", "PATH=/usr/bin:/bin", "LC_ALL=C"}
-		if input != nil {
-			cmd.Stdin = bytes.NewReader(input)
-		}
-		out, diag := capture{remaining: outputLimit}, capture{remaining: 32 << 10}
-		cmd.Stdout, cmd.Stderr = &out, &diag
-		err := cmd.Run()
-		return out.data.Bytes(), diag.data.Bytes(), errors.Join(err, ctx.Err())
+		cmd := clients.Command{Path: bin, OutputLimit: outputLimit, DiagnosticLimit: 32 << 10}
+		return cmd.Run(ctx, input, args...)
 	}, nil
 }

@@ -179,11 +179,4 @@ func TestBoundedJSON(t *testing.T) {
 			t.Fatal("ambiguous response accepted")
 		}
 	}
-	w := capture{remaining: 4}
-	if n, err := w.Write([]byte("test")); err != nil || n != 4 {
-		t.Fatal(err)
-	}
-	if n, err := w.Write([]byte("overflow")); err == nil || n != 0 || w.data.Len() != 4 {
-		t.Fatal("capture limit exceeded")
-	}
 }
