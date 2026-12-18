@@ -64,8 +64,9 @@ func listen(ctx context.Context, hub netip.Addr, dial dialer) (context.Context, 
 // the two exact numeric destinations. Never resolve a name or route to a
 // caller-selected address. TLS and mutual authentication stay end to end.
 func bridge(ctx context.Context, client net.Conn, hub netip.Addr, dial dialer) {
-	defer client.Close()
-	defer context.AfterFunc(ctx, func() { client.Close() })()
+	closeClient := sync.OnceFunc(func() { client.Close() })
+	defer closeClient()
+	defer context.AfterFunc(ctx, closeClient)()
 	if client.SetDeadline(time.Now().Add(15*time.Second)) != nil {
 		return
 	}
@@ -86,7 +87,11 @@ func bridge(ctx context.Context, client net.Conn, hub netip.Addr, dial dialer) {
 	if err != nil {
 		return
 	}
-	defer remote.Close()
+	// A stalled peer can leave both relay directions blocked in the
+	// tunnel. Closing only the local client would leave stop waiting.
+	closeRemote := sync.OnceFunc(func() { remote.Close() })
+	defer closeRemote()
+	defer context.AfterFunc(ctx, closeRemote)()
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil ||
 		client.SetDeadline(time.Time{}) != nil {
 		return
@@ -95,8 +100,8 @@ func bridge(ctx context.Context, client net.Conn, hub netip.Addr, dial dialer) {
 	var active sync.WaitGroup
 	relay := func(to io.Writer, from io.Reader) {
 		_, _ = io.Copy(to, from)
-		client.Close()
-		remote.Close()
+		closeClient()
+		closeRemote()
 	}
 	active.Go(func() { relay(remote, reader) })
 	active.Go(func() { relay(client, remote) })

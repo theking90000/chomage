@@ -41,3 +41,35 @@ func TestCONNECTScope(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelStalledTunnel(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	remote, peer := net.Pipe()
+	defer peer.Close() // Don't read from the tunnel. Both directions must unblock.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bridge(ctx, server, netip.MustParseAddr("10.68.0.1"), func(context.Context, netip.AddrPort) (net.Conn, error) {
+			return remote, nil
+		})
+	}()
+	_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(client, "CONNECT 10.68.0.1:6443 HTTP/1.1\r\nHost: 10.68.0.1:6443\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(client, make([]byte, len("HTTP/1.1 200 Connection Established\r\n\r\n"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Write([]byte("blocked")); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancellation did not unblock the relay")
+	}
+}
