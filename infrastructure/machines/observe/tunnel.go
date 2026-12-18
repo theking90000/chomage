@@ -41,12 +41,12 @@ func checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name
 	physicalIP := false
 	for _, a := range raw {
 		addresses[a.Metadata.ID] = a.Spec
-		p, e := netip.ParsePrefix(a.Spec.Address)
-		if e != nil {
+		p := a.Spec.Address
+		if !p.IsValid() || a.Spec.LinkName == "" {
 			return nil, errShape
 		}
 		if p.Addr().String() == m.Address {
-			if physicalIP || a.Spec.LinkName != physical || a.Metadata.ID != physical+"/"+a.Spec.Address {
+			if physicalIP || a.Spec.LinkName != physical || a.Metadata.ID != physical+"/"+a.Spec.Address.String() {
 				return nil, networking.ErrLinkMismatch
 			}
 			physicalIP = true

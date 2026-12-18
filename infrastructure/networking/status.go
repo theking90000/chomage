@@ -36,9 +36,11 @@ type PeerStatus struct {
 }
 
 type AddressStatus struct {
-	Address, Local, LinkName string
-	Family, Scope, Flags     string
-	LinkIndex                uint32
+	Address              netip.Prefix
+	Local                netip.Addr
+	LinkName             string
+	Family, Scope, Flags string
+	LinkIndex            uint32
 }
 
 var (
@@ -73,14 +75,14 @@ func CheckLink(peer intent.TunnelPeer, port uint16, links map[string]LinkStatus,
 	if err != nil || !ip.Is4() || !ip.IsPrivate() {
 		return ErrLinkMismatch
 	}
-	want := peer.Address + "/32"
+	want := netip.PrefixFrom(ip, 32)
 	found := false
 	for id, a := range addresses {
 		if a.LinkName != tunnelLink && a.LinkIndex != link.Index && !strings.HasPrefix(id, tunnelLink+"/") &&
-			!strings.HasPrefix(a.Address, peer.Address+"/") && a.Local != peer.Address {
+			a.Address.Addr().Unmap() != ip && a.Local.Unmap() != ip {
 			continue
 		}
-		if id != tunnelLink+"/"+want || a.Address != want || a.Local != peer.Address || a.LinkName != tunnelLink ||
+		if id != tunnelLink+"/"+want.String() || a.Address != want || a.Local != ip || a.LinkName != tunnelLink ||
 			a.LinkIndex != link.Index || a.Family != "inet4" || a.Scope != "global" || a.Flags != "permanent" {
 			return ErrLinkMismatch
 		}
