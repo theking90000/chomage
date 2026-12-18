@@ -27,9 +27,13 @@ func request(c intent.Config, m intent.Machine, bootID string) debian.RAMBootReq
 func describe(c intent.Config) string {
 	name := c.Names()[0]
 	m := c.Machines[name]
-	return fmt.Sprintf("Cluster %s · %s · main\nControl plane %s at %s · %s %s\nUUID %s · %s %s · admin %s\nSystem disk %s · %d bytes (%.1f GiB)",
+	summary := fmt.Sprintf("Cluster %s · %s · main\nControl plane %s at %s · %s %s\nUUID %s · %s %s · admin %s\nSystem disk %s · %d bytes (%.1f GiB)",
 		c.Cluster.Name, c.GitOps.Repository, name, m.Address, m.Arch, m.Firmware, m.Identity.UUID,
 		m.Provisioning.Link, m.Identity.MAC, m.Provisioning.AdminIPv4, m.Identity.Disk, m.Identity.Bytes, float64(m.Identity.Bytes)/(1<<30))
+	if tunnel := TunnelPlan(c); tunnel != "" {
+		summary += "\n" + tunnel
+	}
+	return summary
 }
 
 func (i *installer) inspectDebian(ctx context.Context, t debian.Target) (debian.Facts, error) {
@@ -88,6 +92,9 @@ func (i *installer) enroll(ctx context.Context) error {
 	if err = request(c, m, f.BootID).Preflight(f); err != nil {
 		return err
 	}
+	if err = verifyDebianUplink(c, f.Link); err != nil {
+		return err
+	}
 	if _, err = intent.Split(c); err != nil {
 		return err
 	}
@@ -134,6 +141,9 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 	}
 	if retrying && f.BootID != consoleBoot {
 		return fmt.Errorf("%w, console and SSH boot IDs differ", debian.ErrIdentity)
+	}
+	if err = verifyDebianUplink(c, f.Link); err != nil {
+		return err
 	}
 	req, err := request(c, m, f.BootID).Pin(f)
 	if err != nil {

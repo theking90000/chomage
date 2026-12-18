@@ -223,7 +223,11 @@ func draftPlan(files intent.Files, c intent.Config, out, errOut io.Writer, asJSO
 			return 1
 		}
 	} else {
-		fmt.Fprintf(out, "Installation plan · %s · offline\n%s\nNo machine contacted or changed. Run bootstrap to verify live state and review each operation.\n", stage, next)
+		fmt.Fprintf(out, "Installation plan · %s · offline\n%s\n", stage, next)
+		if message := installation.TunnelPlan(c); message != "" {
+			fmt.Fprintln(out, message)
+		}
+		fmt.Fprintln(out, "No machine contacted or changed. Run bootstrap to verify live state and review each operation.")
 	}
 	return 2
 }

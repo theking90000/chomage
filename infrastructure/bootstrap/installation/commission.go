@@ -49,6 +49,9 @@ func (i *installer) install(ctx context.Context) error {
 	if !intent.UUID(f.BootID) || i.debianBoot == f.BootID {
 		return maintenance.ErrIdentity
 	}
+	if err = verifyUplink(c, f.Address, f.PrefixLength, f.Gateway, nil); err != nil {
+		return err
+	}
 	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
 	if err != nil {
 		return err

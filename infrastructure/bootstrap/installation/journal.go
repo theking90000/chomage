@@ -122,6 +122,21 @@ func resources(files intent.Files, before, after intent.Config, ring intent.Keyr
 			return nil, err
 		}
 	}
+	// An approved enrollment may append only the hub's generated key and
+	// first address to the reviewed Tunnel, in its existing document.
+	if t := before.Tunnel; t != nil && before.Cluster.Trust == (intent.Trust{}) && after.Cluster.Trust.Pending == intent.Prepared {
+		if t.Hub != name || after.Tunnel == nil || t.Peers != nil {
+			return nil, errors.New(failure)
+		}
+		expected, e := t.WithPeer(name, after.Tunnel.Peers[name].PublicKey)
+		if e != nil || !reflect.DeepEqual(expected, after.Tunnel) {
+			return nil, errors.New(failure)
+		}
+		allowed.Tunnel = expected
+		if err := next.Put("Tunnel", t.Name, "", expected); err != nil {
+			return nil, err
+		}
+	}
 	if !reflect.DeepEqual(after, allowed) {
 		return nil, errors.New(failure)
 	}

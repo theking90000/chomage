@@ -119,7 +119,7 @@ func simulate(t *testing.T) *drill {
 		if c.Cluster.Trust.Pending != intent.Booting || pin != "console" {
 			t.Fatal("wrong maintenance pin or checkpoint")
 		}
-		return maintenance.Facts{Name: "beacon", Identity: m.Identity, BootID: maintenanceID, Link: "ens3", AdminIPv4: m.Provisioning.AdminIPv4, Partitions: 3, Gateway: "192.0.2.1"}, nil
+		return maintenance.Facts{Name: "beacon", Identity: m.Identity, BootID: maintenanceID, Link: "ens3", AdminIPv4: m.Provisioning.AdminIPv4, Address: m.Address, PrefixLength: 24, Partitions: 3, Gateway: "192.0.2.1"}, nil
 	}
 	d.ops.install = func(_ context.Context, c intent.Config, pin string, raw []byte) error {
 		verify(intent.Installing)
