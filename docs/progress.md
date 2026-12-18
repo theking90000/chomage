@@ -1,22 +1,21 @@
 # Verification record
 
-The end goal is to rebuild the platform and recover a working Jellyfin instance from Git and independent recovery material. The private instance tracks its own evidence and permissions.
+The original lab used an older instance layout. Historical live observations apply only to that revision. Installation and delivery against a new instance require independent verification.
 
-| Milestone | Status | Evidence or gap |
+| Area | Verified | Remaining |
 |---|---|---|
-| A. Validation and planning | Verified locally | Parser, credential permissions, observation order, failures, identity preservation, quorum and empty plan |
-| A. Interrupted installation | Simulated only | Debian, maintenance, interrupted reads and resumption. No disk effects |
-| B. Adoption | Verified on a real machine | Authenticated Talos 1.14.8, Kubernetes 1.37.1, etcd and Flux 2.10.2. Two identical reports with unchanged profiles |
-| C. Installation | Unimplemented | The earlier manual experiment does not validate unattended installation |
-| D. Private Flux source | Verified on a real machine | Private SSH source, internal HTTP deployment, update, drift repair, explicit pruning and Kustomization timing repair. No controller replacement tested |
-| E. Networking and topology | Simulated only | Quorum guards and refusal of implicit retirement. No network changes |
-| F. Multiarchitecture | Verified locally and under emulation | Static Linux amd64 and arm64 binaries with verified SHA-256, tests and CLI under arm64 QEMU. Real ARM execution pending |
-| G. Services | Unimplemented | See the coverage matrix |
-| H. Independent recovery | Unimplemented | Off-site identity backup and clean restoration pending |
-| Jellyfin | Unimplemented | Catalog, accounts, playback and functional recovery pending |
+| Instance | Strict public resources, reordered and renamed files, nested directories, mixed YAML streams, duplicates and invalid references | Per-package validation beyond the generic application envelope |
+| Setup | Initial Git repository and upstream, simulated SSH publication and a fresh clone using only one password | Verify first publication against the operator's chosen host and registered keys |
+| Credential recovery | Native Talos secrets and two client profiles, checks of each installation phase after workstation loss, rejected substitutions and expired-client reissue | Prove access against a newly installed platform after losing the original workstation |
+| Platform | A previous real installation reported the same healthy Talos, Kubernetes, etcd and Flux observations twice | Fresh installation and the current resource model on real hardware |
+| Debian handoff | Architecture-specific pinned artifacts, direct SSH, synthetic inventory and simulated handoff, strict native configuration generation | End-to-end boot, independent console pin, disk operation and commissioning |
+| Flux | Prior private source, update, drift repair and pruning with an older binding. Current controller safety and native resource translation tested offline | Verify new source filtering, admission, Helm fetch and rollout on a live cluster |
+| Dashboard | React, TypeScript, Go, isolated browser and Git tests, local rootless OCI smoke test | Isolated runtime authorization and deployment in the cluster |
+| Networking and topology | Offline single-node firewall and multi-node WireGuard rendering, quorum and identity guards | Peer enrollment, network migration, retirement and disaster reconstruction |
+| Architectures | Linux amd64 locally and arm64 user-mode emulation for selected components | Native ARM installation and image execution |
 
-## Resuming
+## Audit boundaries
 
-Read the current instructions, instance permissions and progress. Compare Git references and working trees, inspect unfinished operations and revalidate identity. Keep both dedicated profiles outside Git. Never repeat a destructive command based on a journal entry alone.
+The [recovery test](../tests/init_recovery.py) uses a disposable Git remote and an unrelated home directory. The [checkpoint test](../infrastructure/bootstrap/profile/installation_test.go) uses real `talosctl` generation and synthetic addresses. The [Flux test](../applications/flux/render_test.go) invokes the local Flux renderer. No test in this set sends credentials to a provider, changes a cluster or installs an operating system.
 
-The observer currently expects configured Talos, dedicated profiles and a reachable Kubernetes API. It infers boot mode from sysfs. It does not yet verify all routes, firewall rules, exact image digests or reboot safety. The etcd check uses membership and per-node service health. No membership change is performed.
+A successful local test cannot certify a remote installation. Establish identity again before using a machine. Treat an interrupted installation as ambiguous until live evidence confirms what happened. See the [architecture](architecture.md), [recovery model](recovery.md) and [coverage matrix](coverage.md).

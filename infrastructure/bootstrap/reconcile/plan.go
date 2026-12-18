@@ -43,6 +43,7 @@ type Capacity struct {
 type Flux struct {
 	Observed       bool   `json:"observed"`
 	Version        string `json:"version,omitempty"`
+	HelmReady      bool   `json:"helmReady,omitempty"`
 	SourceReady    bool   `json:"sourceReady"`
 	KustomizeReady bool   `json:"kustomizeReady"`
 	Sources        int    `json:"sources"`
@@ -138,6 +139,8 @@ func Compare(c intent.Config, s State) Plan {
 		p.Block("flux", "unknown", "incomplete controller observation")
 	case !s.Flux.SourceReady || !s.Flux.KustomizeReady:
 		p.Change("flux", "repair-flux", "source or kustomize controller missing or unavailable")
+	case c.Charts != "" && !s.Flux.HelmReady:
+		p.Change("flux", "repair-flux", "Helm controller missing or unavailable")
 	case s.Flux.Version == "":
 		p.Block("flux", "unknown", "controller version unknown")
 	case s.Flux.Version != c.Cluster.Flux:

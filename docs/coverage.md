@@ -22,7 +22,7 @@ Static review of `server-setup` at commit `8d14991`. No modules were evaluated a
 | Synapse | Federation, well-known routes, identity, signing, media, PostgreSQL dump with C collation | Prove coordinated recovery before migration |
 | Rust Storage Streamer | File and S3 gateways, external data, two SQLite catalogs and exporter metrics | Preserve catalogs and remote data separately. Verify S3 independence |
 | SNCB Insights | Scheduled collection, application and data | Defer scheduling and packaging |
-| Jellyfin | Previously manual settings and library, Jellarr metrics, restricted port, private metrics route, state backup, daily restart | Prioritize measured recovery of settings **and** media. Reassess restarts from measurements |
+| Jellyfin | Previously manual settings and library, Jellarr metrics, restricted port, private metrics route, state backup, daily restart | Independent application qualification is deferred while infrastructure tooling is under development |
 | Sonarr, Radarr | Catalogs, consistent SQLite backups, shared paths and monitoring | Verify paths, permissions and snapshots |
 | qBittorrent, Deluge, separate variants, Transmission, Prowlarr and JOAL | Shared network namespace and third-party VPN, egress guard, co-location constraints, independent state | Deferred. No unencrypted fallback or real traffic in tests |
 | `virtualisation/debian-vm` | Host-managed VM and networking | Outside the platform. No VM creation |

@@ -10,8 +10,23 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
+
+func demo(t *testing.T) intent.Config {
+	t.Helper()
+	c, err := intent.Load("../../../examples/chomage.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "applications"}
+	m := c.Machines["beacon"]
+	m.Hostname = "node-one"
+	c.Machines["beacon"] = m
+	c.Applications = map[string]intent.Application{"welcome": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "beacon", "message": "First"}}}
+	return c
+}
 
 func TestApprovalIdentityExpiryLock(t *testing.T) {
 	c := demo(t)

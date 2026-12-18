@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/recovery"
 )
 
 const fixtureName = "synthetic-lab"
@@ -195,28 +196,21 @@ func newFixture(t *testing.T) *fixture {
 	until := time.Now().Add(4 * time.Hour)
 	f.talos, f.kube = f.tc.client(t, until), f.kc.client(t, until)
 	f.secrets = f.talosSecrets(t)
-	f.draft = []byte(`schema: chomage/v1
-layout: files
-cluster:
-  name: synthetic-lab
+	f.draft = []byte(`apiVersion: chomage.dev/v1
+kind: Cluster
+metadata: {name: synthetic-lab}
+spec:
   talos: v1.14.8
   kubernetes: v1.37.1
   flux: v2.10.2
   # trust
-gitops:
   repository: ssh://git@github.com/synthetic/example.git
-  branch: codex/gitops
   syncNamespace: synthetic-sync
   workloadNamespace: synthetic-apps
-`)
-	f.bound = bytes.Replace(f.draft, []byte("# trust"), fmt.Appendf(nil,
-		"trust:\n    talosCA: %s\n    kubernetesCA: %s\n    systemUID: 9ccf66eb-8197-495a-8a46-41edefb7b17e", f.tc.pin, f.kc.pin), 1)
-	for _, sub := range []string{"machines", "services"} {
-		must(t, os.MkdirAll(filepath.Join(f.root, "resources", sub), 0700))
-	}
-	store(t, f.path, f.draft)
-	store(t, filepath.Join(f.root, "resources/machines/cp.yaml"), []byte(`kind: Machine
-name: cp
+---
+apiVersion: chomage.dev/v1
+kind: Machine
+metadata: {name: cp}
 spec:
   role: controlplane
   address: 192.0.2.10
@@ -227,16 +221,80 @@ spec:
     mac: "02:00:00:00:00:10"
     disk: /dev/vda
     bytes: 42949672960
-`))
+`)
+	f.bound = bytes.Replace(f.draft, []byte("# trust"), fmt.Appendf(nil,
+		"trust:\n    talosCA: %s\n    kubernetesCA: %s\n    systemUID: 9ccf66eb-8197-495a-8a46-41edefb7b17e", f.tc.pin, f.kc.pin), 1)
+	must(t, os.MkdirAll(f.root, 0700))
+	store(t, f.path, f.draft)
 	store(t, f.talosPath, f.talosConfig(f.talos))
 	store(t, f.kubePath, f.kubeConfig(f.kube))
 	t.Setenv("TALOSCONFIG", f.talosPath)
 	t.Setenv("KUBECONFIG", f.kubePath)
-	must(t, Setup(t.Context(), f.root, fixtureName, "key"))
+	f.setupLegacyProfile(t)
 	key, err := keyPath(fixtureName)
 	must(t, err)
 	store(t, f.offline, load(t, key))
 	return f
+}
+
+// Older seal, activate and reissue workflows explicitly adopt a local
+// operator profile. Production initialization keeps this session in memory.
+func (f fixture) setupLegacyProfile(t *testing.T) {
+	t.Helper()
+	c, err := config(f.root)
+	must(t, err)
+	session, _, err := New(t.Context(), f.root, c, "key", InitialKeys{})
+	must(t, err)
+	defer session.Close()
+	absent(t, f.profile)
+	must(t, persist(f.root, c, session.box, session.files))
+	must(t, recovery.Install(f.profile, privateProfile(session.files)))
+}
+
+func (f fixture) keyringPath(t *testing.T) string {
+	t.Helper()
+	files, err := intent.ReadFiles(f.root)
+	must(t, err)
+	path, err := files.Lookup("Keyring", fixtureName)
+	must(t, err)
+	if path == "" {
+		t.Fatal("missing Keyring")
+	}
+	return filepath.Join(f.root, path)
+}
+
+func (f fixture) cipher(t *testing.T) []byte {
+	t.Helper()
+	data, err := readCipher(f.root, fixtureName)
+	must(t, err)
+	return data
+}
+
+// Alter an authenticated snapshot without going through production seal
+// validation. The surrounding resource stream remains valid and discoverable.
+func (f fixture) editRing(t *testing.T, edit func(*intent.Keyring)) {
+	t.Helper()
+	files, err := intent.ReadFiles(f.root)
+	must(t, err)
+	ring, err := files.Keyring(fixtureName)
+	must(t, err)
+	if ring == nil {
+		t.Fatal("missing Keyring")
+	}
+	edit(ring)
+	must(t, files.Put("Keyring", fixtureName, intent.KeysFile, *ring))
+	path, err := files.Lookup("Keyring", fixtureName)
+	must(t, err)
+	store(t, filepath.Join(f.root, path), files[path])
+}
+
+func (f fixture) writeCipher(t *testing.T, data []byte) {
+	t.Helper()
+	f.editRing(t, func(ring *intent.Keyring) {
+		encoded, err := armored(data)
+		must(t, err)
+		ring.Encrypted = encoded
+	})
 }
 
 func (f fixture) seal(t *testing.T) {

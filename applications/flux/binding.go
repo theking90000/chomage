@@ -32,14 +32,15 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	verbs := []string{"get", "list", "watch", "create", "patch", "update", "delete"}
 	const rbac = "rbac.authorization.k8s.io"
+	rules := []kubernetes.Fields{{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "verbs": verbs}}
+	if c.Charts != "" {
+		rules = append(rules, kubernetes.Fields{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": verbs})
+	}
 	objects := []kubernetes.Object{
 		namespace(syncNS), namespace(apps),
 		kubernetes.Resource("v1", "ServiceAccount", syncNS, Reconciler, kubernetes.Fields{"automountServiceAccountToken": false}),
 		kubernetes.Resource(rbac+"/v1", "Role", apps, Reconciler, kubernetes.Fields{
-			"rules": []kubernetes.Fields{
-				{"apiGroups": []string{""}, "resources": []string{"configmaps", "services"}, "verbs": verbs},
-				{"apiGroups": []string{"apps"}, "resources": []string{"deployments"}, "verbs": verbs},
-			},
+			"rules": rules,
 		}),
 		kubernetes.Resource(rbac+"/v1", "RoleBinding", apps, Reconciler, kubernetes.Fields{
 			"roleRef":  kubernetes.Fields{"apiGroup": rbac, "kind": "Role", "name": Reconciler},
@@ -50,15 +51,20 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			"data": kubernetes.Fields{"identity": base64.StdEncoding.EncodeToString(identity), "known_hosts": base64.StdEncoding.EncodeToString(knownHosts)},
 		}),
 		kubernetes.Resource("source.toolkit.fluxcd.io/v1", "GitRepository", syncNS, Binding, kubernetes.Fields{
-			"spec": kubernetes.Fields{"url": g.Repository, "sparseCheckout": []string{"deploy", "resources/services"}, "ignore": "/*\n!/deploy\n!/resources\n/resources/*\n!/resources/services\n", "interval": "1m0s", "ref": kubernetes.Fields{"branch": g.Branch}, "secretRef": kubernetes.Fields{"name": KeySecret}},
+			"spec": kubernetes.Fields{"url": g.Repository, "ignore": ignore, "interval": "1m0s", "ref": kubernetes.Fields{"branch": g.Branch}, "secretRef": kubernetes.Fields{"name": KeySecret}},
 		}),
 		kubernetes.Resource("kustomize.toolkit.fluxcd.io/v1", "Kustomization", syncNS, Binding, kubernetes.Fields{
 			"spec": kubernetes.Fields{
-				"interval": "1m0s", "timeout": "2m0s", "path": "./deploy", "prune": true, "deletionPolicy": "Orphan",
+				"interval": "1m0s", "timeout": "2m0s", "path": "./", "patches": Translation(), "prune": true, "deletionPolicy": "Orphan",
 				"serviceAccountName": Reconciler, "targetNamespace": apps,
 				"sourceRef": kubernetes.Fields{"kind": "GitRepository", "name": Binding},
 			},
 		}),
+	}
+	if c.Charts != "" {
+		last := objects[len(objects)-1]
+		objects = append(objects[:len(objects)-1], charts(apps, c.Charts, verbs)...)
+		objects = append(objects, last)
 	}
 	for i := range objects {
 		labels := objects[i].Metadata.Labels

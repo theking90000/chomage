@@ -80,6 +80,7 @@ type approval struct {
 }
 
 func (a approval) close() {
+	clear(a.identity)
 	if a.root != nil {
 		_ = a.root.Close()
 	}

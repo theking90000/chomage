@@ -58,7 +58,7 @@ func recoverProfile(ctx context.Context, args []string, out io.Writer) error {
 		if err := profile.Seal(ctx, ".", opts); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Verified encrypted recovery bundle and public SOPS policy. Commit both to the private instance.")
+		fmt.Fprintln(out, "Verified the encrypted Keyring and public keys. Commit the updated YAML to the private instance.")
 		return nil
 	case "password":
 		if len(args) != 1 {
@@ -70,7 +70,7 @@ func recoverProfile(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		if changed {
-			fmt.Fprintln(out, "Verified every credential with the new password. Commit recovery/instance.age and verify a clean clone. Older commits still use the old key.")
+			fmt.Fprintln(out, "Verified every credential with the new password. Commit the Keyring and verify a clean clone. Older commits still use the old key.")
 		} else {
 			fmt.Fprintln(out, "Verified password-protected recovery. No changes.")
 		}

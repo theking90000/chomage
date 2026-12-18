@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"path/filepath"
 	"reflect"
 
 	"github.com/theking90000/chomage/integrations/recovery"
@@ -27,8 +26,7 @@ func UsePassword(ctx context.Context, root string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	path := filepath.Join(root, bundle)
-	before, err := read(path, recovery.MaxCiphertext, false)
+	before, err := readCipher(root, c.Cluster.Name)
 	if err != nil {
 		return false, errors.New("expected an existing encrypted recovery bundle")
 	}
@@ -52,7 +50,7 @@ func UsePassword(ctx context.Context, root string) (bool, error) {
 	if err = ctx.Err(); err != nil {
 		return false, err
 	}
-	after, err := read(path, recovery.MaxCiphertext, false)
+	after, err := readCipher(root, c.Cluster.Name)
 	current, ce := config(root)
 	if err != nil || ce != nil || !bytes.Equal(before, after) || !reflect.DeepEqual(c, current) {
 		return false, errors.New("the instance changed during conversion, keep the current checkout and retry")
@@ -62,7 +60,7 @@ func UsePassword(ctx context.Context, root string) (bool, error) {
 	if err = persist(root, c, next, files); err != nil {
 		return false, err
 	}
-	stored, err := read(path, recovery.MaxCiphertext, false)
+	stored, err := readCipher(root, c.Cluster.Name)
 	if err != nil {
 		return true, errors.New("unable to read back the updated bundle, preserve the previous revision")
 	}

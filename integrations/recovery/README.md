@@ -27,7 +27,7 @@ whether an updated snapshot is needed.
 
 ## Trust and scope
 
-The encrypted file uses [age v1.4.0](https://pkg.go.dev/filippo.io/age@v1.4.0)
+The ciphertext in the instance's `Keyring.spec.encrypted` is age-armored YAML text. The encrypted archive uses [age v1.4.0](https://pkg.go.dev/filippo.io/age@v1.4.0)
 and a compact JSON payload with `version`, `instance` and `files`. Version
 `chomage/recovery/v1` uses the exact encoding produced by Go's
 `encoding/json` for the envelope, including sorted file keys and base64 file

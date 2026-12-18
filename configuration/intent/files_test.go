@@ -2,31 +2,39 @@ package intent
 
 import (
 	"bytes"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
 
+const example = "../../examples/chomage.yaml"
+const repository = "ssh://git@git.example.org/group/instance.git"
+
 func splitFixture(t *testing.T) (Config, Files) {
 	t.Helper()
-	c, err := Load("../../examples/chomage.yaml")
+	c, err := Load(example)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "generated/applications", SyncNamespace: "sync", WorkloadNamespace: "applications"}
-	m := c.Machines["beacon"]
-	m.Hostname = "node-one"
-	c.Machines["beacon"] = m
-	c.Services = map[string]Service{"welcome": {Kind: "http", Machine: "beacon", Message: "First"}}
-	c.RetireServices = []string{"previous"}
+	c.GitOps = &GitOps{Repository: repository, Branch: "main", SyncNamespace: DefaultSync, WorkloadNamespace: DefaultWorkloads}
+	c.Charts = "oci://charts.example.org/project"
+	c.Applications = map[string]Application{"welcome": {
+		Package: "http", Version: "1.2.3",
+		Values: map[string]any{"machine": "beacon", "message": "First\n---\nSecond\n", "nested": map[string]any{"active": true}},
+	}}
+	c.Retired = map[string]string{"former": "cfed32c6-0580-427c-8e97-2f96d821fa74"}
 	f, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c, f
 }
+
 func fixtureDir(t *testing.T, files Files) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -41,103 +49,352 @@ func fixtureDir(t *testing.T, files Files) string {
 	}
 	return dir
 }
-func TestResourceRoundTrip(t *testing.T) {
-	c, f := splitFixture(t)
-	d := fixtureDir(t, f)
-	got, err := Load(filepath.Join(d, RootFile))
+
+func TestExampleStream(t *testing.T) {
+	want, err := Decode(strings.NewReader(inlineFixture))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Layout = "files"
-	if !reflect.DeepEqual(got, c) {
-		t.Fatal("split changed intent")
+	want.Layout = "files"
+	got, err := Load(example)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("example changed machine or trust pins", err)
 	}
-	if len(f) != 4 {
-		t.Fatal(f.Names())
-	}
-	if bytes.Contains(f[RootFile], []byte("beacon")) || bytes.Contains(f[RootFile], []byte("welcome")) {
-		t.Fatal("duplicated inventory")
-	}
-}
-func TestResourceRejections(t *testing.T) {
-	m := "resources/machines/beacon.yaml"
-	s := "resources/services/welcome.yaml"
-	for name, edit := range map[string]func(Files){
-		"empty-machine": func(f Files) { f[m] = nil },
-		"wrong-kind":    func(f Files) { f[m] = bytes.Replace(f[m], []byte("Machine"), []byte("Service"), 1) },
-		"name-mismatch": func(f Files) { f[m] = bytes.Replace(f[m], []byte("beacon"), []byte("other"), 1) },
-		"unknown":       func(f Files) { f[s] = append(f[s], []byte("  mistyped: UNPRINTABLE\n")...) },
-		"second-doc":    func(f Files) { f[m] = append(f[m], []byte("---\nfoo: bar\n")...) },
-		"extra":         func(f Files) { f["resources/services/welcome.yml"] = f[s] },
-		"escape":        func(f Files) { f["resources/services/../../evil.yaml"] = f[s] },
-		"mixed":         func(f Files) { f[RootFile] = append(f[RootFile], []byte("machines: {}\n")...) },
-		"unset":         func(f Files) { delete(f, m) },
-		"service-ref":   func(f Files) { f[s] = bytes.Replace(f[s], []byte("beacon"), []byte("unknown"), 1) },
-		"no-gitops":     func(f Files) { f[RootFile] = bytes.Split(f[RootFile], []byte("gitops:"))[0] },
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, f := splitFixture(t)
-			edit(f)
-			if c, err := f.Compile(); err == nil || len(c.Machines) != 0 || strings.Contains(err.Error(), "UNPRINTABLE") {
-				t.Fatal("partial or unsafe config accepted")
-			}
-		})
-	}
-}
-func TestFilesystemEntries(t *testing.T) {
-	_, f := splitFixture(t)
-	d := fixtureDir(t, f)
-	root := filepath.Join(d, RootFile)
-	if err := os.Symlink(root, filepath.Join(d, "resources", "services", "alias.yaml")); err != nil {
+	f, err := ReadFiles(example)
+	if err != nil || len(f) != 1 {
 		t.Fatal(err)
 	}
-	if _, err := Load(root); err == nil {
-		t.Fatal("resource symlink allowed")
+	for kind, name := range map[string]string{"Cluster": "workshop", "Machine": "beacon"} {
+		if path, err := f.Lookup(kind, name); err != nil || path != filepath.Base(example) {
+			t.Fatal("wrong resource location", err)
+		}
 	}
-	d = fixtureDir(t, f)
-	root = filepath.Join(d, RootFile)
-	if err := os.Rename(filepath.Join(d, "resources", "services"), filepath.Join(d, "missing")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(root); err == nil {
-		t.Fatal("missing service directory silently removed services")
-	}
-}
-func TestDraftCannotOperate(t *testing.T) {
-	files := Files{RootFile: []byte("schema: chomage/v1\nlayout: files\ncluster: {name: example, talos: v1.14.8, kubernetes: v1.37.1, flux: v2.10.2}\n")}
-	c, err := files.Draft()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Validate() == nil {
-		t.Fatal("draft is live")
-	}
-	if _, err = files.Compile(); err == nil {
-		t.Fatal("draft passed live validation")
+	if path, err := f.Lookup("Application", "absent"); err != nil || path != "" {
+		t.Fatal("unexpected lookup result", err)
 	}
 }
 
-func TestMigrateAndRerun(t *testing.T) {
-	b, err := os.ReadFile("../../examples/chomage.yaml")
+func TestStreamOrderAndGrouping(t *testing.T) {
+	want, f := splitFixture(t)
+	if len(f) != 4 {
+		t.Fatal("expected one resource per default output file")
+	}
+	paths := f.Names()
+	// Try every permutation. For each adjacent pair, independently choose
+	// a document marker or a new file under an unrelated directory.
+	var permute func(int)
+	permute = func(i int) {
+		if i < len(paths) {
+			for j := i; j < len(paths); j++ {
+				paths[i], paths[j] = paths[j], paths[i]
+				permute(i + 1)
+				paths[i], paths[j] = paths[j], paths[i]
+			}
+			return
+		}
+		for mask := 0; mask < 1<<(len(paths)-1); mask++ {
+			streams := Files{}
+			name := "deeply/nested/home.yaml"
+			for j, path := range paths {
+				if j > 0 && mask&(1<<(j-1)) != 0 {
+					name = fmt.Sprintf("elsewhere/%d.yaml", j)
+				}
+				if len(streams[name]) > 0 {
+					streams[name] = append(streams[name], []byte("---\n")...)
+				}
+				streams[name] = append(streams[name], f[path]...)
+			}
+			c, err := streams.Compile()
+			if err != nil || !reflect.DeepEqual(c, want) {
+				t.Fatalf("order %v grouping %d changed intent, %v", paths, mask, err)
+			}
+		}
+	}
+	permute(0)
+	relocated := Files{}
+	for i, path := range paths {
+		relocated[fmt.Sprintf("a/%d/b/whatever.yaml", i)] = f[path]
+	}
+	dir := fixtureDir(t, relocated)
+	got, err := Load(dir)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("recursive load changed intent", err)
+	}
+	if c, err := Load(filepath.Join(dir, relocated.Names()[0])); err == nil || !reflect.DeepEqual(c, Config{}) {
+		t.Fatal("single file unexpectedly read its siblings")
+	}
+}
+
+func resource(t *testing.T, f Files, kind, name string) []byte {
+	t.Helper()
+	path, err := f.Lookup(kind, name)
+	if err != nil || path == "" {
+		t.Fatalf("missing %s %s, %v", kind, name, err)
+	}
+	return f[path]
+}
+
+func TestPutPreservesNeighbors(t *testing.T) {
+	c, f := splitFixture(t)
+	records := [][]byte{
+		resource(t, f, "Application", "welcome"),
+		resource(t, f, "Cluster", "workshop"),
+		resource(t, f, "Machine", "beacon"),
+	}
+	const path = "team/one-stream.yaml"
+	const fallback = "not-the-input.yaml"
+	machine := c.Machines["beacon"]
+	machine.Hostname = "beacon-node"
+	for i, tc := range []struct {
+		kind, name string
+		spec       any
+	}{
+		{"Application", "welcome", Application{Package: "http", Version: "2.0.0"}},
+		{"Cluster", "workshop", ClusterSpec{Repository: repository, Talos: "v1.14.9", Kubernetes: c.Cluster.Kubernetes, Flux: c.Cluster.Flux, Trust: c.Cluster.Trust}},
+		{"Machine", "beacon", machine},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			separator := []byte("---\n")
+			old := bytes.Join(records, separator)
+			stream := Files{path: bytes.Clone(old)}
+			if err := stream.Put(tc.kind, tc.name, fallback, tc.spec); err != nil {
+				t.Fatal(err)
+			}
+			got := stream[path]
+			if len(stream) != 1 || bytes.Equal(old, got) {
+				t.Fatal("updated the wrong file")
+			}
+			fresh, err := Encode(NewResource(tc.kind, tc.name, tc.spec))
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := slices.Clone(records)
+			expected[i] = fresh
+			if !bytes.Equal(got, bytes.Join(expected, separator)) {
+				t.Fatal("rewrote adjacent documents")
+			}
+			if _, err := stream.Compile(); err != nil {
+				t.Fatal("edit broke the stream", err)
+			}
+			if err := stream.Put(tc.kind, tc.name, fallback, tc.spec); err != nil || !bytes.Equal(got, stream[path]) {
+				t.Fatal("second edit was not idempotent", err)
+			}
+		})
+	}
+	stream := Files{path: bytes.Join(records, []byte("---\n"))}
+	old := bytes.Clone(stream[path])
+	for _, dest := range []string{path, "../escape.yaml"} {
+		if err := stream.Put("Application", "other", dest, c.Applications["welcome"]); err == nil || !bytes.Equal(old, stream[path]) || len(stream) != 1 {
+			t.Fatal("addition overwrote an unrelated resource or escaped the instance")
+		}
+	}
+	if err := stream.Put("Application", "other", fallback, c.Applications["welcome"]); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := stream.Lookup("Application", "other"); err != nil || path != fallback {
+		t.Fatal("wrong creation path", err)
+	}
+}
+
+func reject(t *testing.T, f Files) {
+	t.Helper()
+	for _, compile := range []func() (Config, error){f.Compile, f.Draft} {
+		got, err := compile()
+		if err == nil || !reflect.DeepEqual(got, Config{}) || strings.Contains(err.Error(), "UNPRINTABLE") {
+			t.Fatal("bad input authorized a configuration, exposed partial state, or leaked a raw value")
+		}
+	}
+}
+
+func TestStrictResourceStreams(t *testing.T) {
+	_, f := splitFixture(t)
+	stream := string(bytes.Join([][]byte{
+		resource(t, f, "Cluster", "workshop"), resource(t, f, "Machine", "beacon"),
+		resource(t, f, "Application", "welcome"), resource(t, f, "RetiredMachine", "former"),
+	}, []byte("---\n")))
+	if _, err := (Files{"valid.yaml": []byte(stream)}).Compile(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, from, to string }{
+		{"missing-version", "apiVersion: chomage.dev/v1\n", ""},
+		{"wrong-version", "chomage.dev/v1", "UNPRINTABLE"},
+		{"unknown-kind", "kind: Machine", "kind: UNPRINTABLE"},
+		{"unknown-envelope", "kind: Cluster", "kind: Cluster\nunexpected: UNPRINTABLE"},
+		{"duplicate-kind", "kind: Cluster", "kind: Cluster\nkind: Cluster"},
+		{"unknown-metadata", "name: workshop", "name: workshop\n  owner: UNPRINTABLE"},
+		{"duplicate-name", "name: workshop", "name: workshop\n  name: workshop"},
+		{"bad-name", "name: workshop", "name: UNPRINTABLE"},
+		{"scalar-spec", "spec:\n  repository:", "spec: UNPRINTABLE\n  repository:"},
+		{"unknown-cluster", "talos:", "mistake: UNPRINTABLE\n  talos:"},
+		{"duplicate-cluster", "talos:", "talos: v1.2.3\n  talos:"},
+		{"unknown-trust", "talosCA:", "secret: UNPRINTABLE\n    talosCA:"},
+		{"wrong-trust", "systemUID:", "systemUID: UNPRINTABLE #"},
+		{"unknown-identity", "uuid:", "typo: UNPRINTABLE\n    uuid:"},
+		{"duplicate-disk", "disk: /dev/vda", "disk: /dev/vda\n    disk: /dev/vda"},
+		{"invalid-bytes", "42949672960", "UNPRINTABLE"},
+		{"unknown-machine", "role:", "sshPrivateKey: UNPRINTABLE\n  role:"},
+		{"unknown-application", "package:", "unknown: UNPRINTABLE\n  package:"},
+		{"duplicate-values", "active: true", "active: true\n      active: false"},
+		{"unknown-retirement", "uuid: cfed", "secret: UNPRINTABLE\n  uuid: cfed"},
+		{"invalid-package", "package: http", "package: UNPRINTABLE"},
+		{"unversioned", "version: 1.2.3", "version: latest"},
+		{"unknown-machine-reference", "machine: beacon", "machine: UNPRINTABLE"},
+		{"non-string-machine-reference", "machine: beacon", "machine: [beacon]"},
+		{"credentialed-git", repository, "ssh://git:UNPRINTABLE@git.example.org/repo"},
+		{"credentialed-chart", "oci://charts.example.org/project", "https://user:UNPRINTABLE@charts.example.org"},
+		{"ambiguous-chart", "oci://charts.example.org/project", "oci://charts.example.org/path?token=UNPRINTABLE"},
+		{"unexpected-branch", "repository:", "branch: other\n  repository:"},
+		{"merge", "spec:", "spec:\n  <<: {unknown: UNPRINTABLE}"},
+		{"anchor", "spec:", "spec: &private"},
+		{"tag", "role: controlplane", "role: !!str controlplane"},
+		{"null", "active: true", "active: null"},
+		{"non-string-key", "active: true", "123: UNPRINTABLE"},
+		{"over-nested", "active: true", "active: " + strings.Repeat("[", 40) + "UNPRINTABLE" + strings.Repeat("]", 40)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := strings.Replace(stream, tc.from, tc.to, 1)
+			if raw == stream {
+				t.Fatal("fixture no longer exercises this case")
+			}
+			reject(t, Files{"input.yaml": []byte(raw)})
+		})
+	}
+	for name, doc := range map[string]string{
+		"empty": "", "comment": "# no resource\n", "old-layout": inlineFixture, "empty-trailer": stream + "---\n",
+		"broken-trailer": stream + "---\n[UNPRINTABLE", "scalar-trailer": stream + "---\nUNPRINTABLE\n",
+		"sequence": "- UNPRINTABLE\n", "no-cluster": string(resource(t, f, "Machine", "beacon")),
+		"multiple-clusters": stream + "---\n" + strings.Replace(string(resource(t, f, "Cluster", "workshop")), "workshop", "second", 1),
+	} {
+		t.Run(name, func(t *testing.T) { reject(t, Files{"group.yaml": []byte(doc)}) })
+	}
+	for _, sameFile := range []bool{false, true} {
+		g := maps.Clone(f)
+		path, _ := g.Lookup("Machine", "beacon")
+		if sameFile {
+			g[path] = bytes.Join([][]byte{g[path], g[path]}, []byte("---\n"))
+		} else {
+			g["secondary/renamed.yaml"] = g[path]
+		}
+		reject(t, g)
+		if path, err := g.Lookup("Cluster", "workshop"); err == nil || path != "" {
+			t.Fatal("lookup skipped a duplicate later in the input")
+		}
+	}
+}
+
+func TestFilesystemBoundaries(t *testing.T) {
+	b, err := os.ReadFile(example)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := fixtureDir(t, Files{RootFile: b})
-	if err = Migrate(dir); err != nil {
+	entry := "inside/original.yaml"
+	dir := fixtureDir(t, Files{entry: b, "README.md": []byte("notes"), ".hidden/other.yaml": []byte("not an input")})
+	f, err := ReadFiles(dir)
+	if err != nil || !reflect.DeepEqual(f, Files{entry: b}) {
+		t.Fatal("unexpected inputs", err)
+	}
+	if err := os.Symlink(filepath.Join(dir, entry), filepath.Join(dir, "alias.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	if err = Migrate(dir); err != nil {
+	for _, name := range []string{dir, filepath.Join(dir, "alias.yaml")} {
+		if files, err := ReadFiles(name); err == nil || files != nil {
+			t.Fatal("accepted a symlink or partial input")
+		}
+	}
+	if _, err := Load(filepath.Join(dir, entry)); err != nil {
+		t.Fatal("explicit file included sibling resources", err)
+	}
+	for _, name := range []string{"a.yml", "ops/kustomization.yaml", "ops/Kustomization", "ops/kustomization.yml", ".sourceignore", "empty.yaml", "hidden/.key.yaml"} {
+		t.Run(name, func(t *testing.T) {
+			other := b
+			if name == "empty.yaml" {
+				other = nil
+			}
+			dir := fixtureDir(t, Files{entry: b, name: other})
+			if files, err := ReadFiles(dir); err == nil || files != nil {
+				t.Fatal("partial discovery despite disallowed entry")
+			}
+		})
+	}
+	for _, name := range []string{"", "/a.yaml", "sub/../x.yaml", "sub//x.yaml", "./x.yaml", "x.yml", "C:/x.yaml", "a\\b.yaml",
+		"x\ny.yaml", " leading.yaml", "trailing /file.yaml", "a/.hidden/b.yaml", "sub/KUSTOMIZATION.yaml",
+		strings.Repeat("x", 251) + ".yaml", strings.Repeat("foo/", 256) + "a.yaml"} {
+		if ResourcePath(name) {
+			t.Fatal("invalid resource path accepted")
+		}
+		reject(t, Files{name: b})
+	}
+	if files, err := ReadFiles(t.TempDir()); err == nil || files != nil {
+		t.Fatal("accepted empty instance")
+	}
+}
+
+func TestResourceLimits(t *testing.T) {
+	dir := t.TempDir()
+	for i, size := range []int64{MaxResourceFile, MaxResourceFile, 1} {
+		path := filepath.Join(dir, fmt.Sprintf("file%d.yaml", i))
+		if err := os.WriteFile(path, []byte("#"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f, err := ReadFiles(dir); err == nil || f != nil {
+		t.Fatal("combined limit not enforced")
+	}
+	path := filepath.Join(dir, "file0.yaml")
+	if err := os.Truncate(path, MaxResourceFile+1); err != nil {
 		t.Fatal(err)
 	}
-	c, err := Load(filepath.Join(dir, RootFile))
-	if err != nil || c.Layout != "files" || len(c.Machines) != 1 {
-		t.Fatal("failed migration", err)
+	if f, err := ReadFiles(path); err == nil || f != nil {
+		t.Fatal("file limit not enforced")
 	}
-	dir = fixtureDir(t, Files{RootFile: b, "resources/machines/beacon.yaml": []byte("foreign")})
-	if Migrate(dir) == nil {
-		t.Fatal("overwritten conflicting resource")
+	files := Files{}
+	var stream bytes.Buffer
+	for i := range maxFiles + 1 {
+		name := fmt.Sprintf("resource-%d", i)
+		raw, err := Encode(NewResource("Application", name, Application{Package: "http", Version: "1.2.3"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name+".yaml"] = raw
+		stream.WriteString("---\n")
+		stream.Write(raw)
 	}
-	if original, err := os.ReadFile(filepath.Join(dir, RootFile)); err != nil || !bytes.Equal(original, b) {
-		t.Fatal("lost original root")
+	for _, f := range []Files{files, {"combined.yaml": stream.Bytes()}} {
+		if _, err := f.Lookup("Application", "resource-0"); err == nil {
+			t.Fatal("accepted oversized resource set")
+		}
 	}
+	_, f := splitFixture(t)
+	appPath, _ := f.Lookup("Application", "welcome")
+	f[appPath] = bytes.Replace(f[appPath], []byte("First"), bytes.Repeat([]byte("X"), MaxDocument+1), 1)
+	reject(t, f)
+}
+
+func FuzzResources(f *testing.F) {
+	b, err := os.ReadFile(example)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(b)
+	f.Add(bytes.Join([][]byte{b, b}, []byte("---\n")))
+	f.Add([]byte("apiVersion: chomage.dev/v1\nkind: Cluster\nmetadata: {name: demo}\nspec: {}\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		files := Files{"group.yaml": data}
+		c, err := files.Compile()
+		if err != nil {
+			if !reflect.DeepEqual(c, Config{}) {
+				t.Fatal("partial configuration escaped after validation error")
+			}
+			return
+		}
+		if err := c.Validate(); err != nil {
+			t.Fatal("inconsistent validation", err)
+		}
+		if path, err := files.Lookup("Cluster", c.Cluster.Name); err != nil || path != "group.yaml" {
+			t.Fatal("compiled cluster disappeared", err)
+		}
+	})
 }

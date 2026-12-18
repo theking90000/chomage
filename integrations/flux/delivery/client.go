@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -37,7 +36,7 @@ func (k client) kubectl(ctx context.Context, in []byte, args ...string) ([]byte,
 	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
 		return nil, errors.New("kubectl-1.37 unavailable")
 	}
-	cmd.Env = []string{"LC_ALL=C", "KUBECONFIG=" + path, "TALOSCONFIG=" + os.Getenv("TALOSCONFIG"), "HOME=" + os.Getenv("HOME")}
+	cmd.Env = []string{"LC_ALL=C", "KUBECONFIG=" + path, "HOME=/nonexistent"}
 	cmd.Stdin = bytes.NewReader(in)
 	cmd.WaitDelay = time.Second
 	data, err := cmd.Output()
@@ -64,7 +63,7 @@ func (k client) get(ctx context.Context, o kubernetes.Object) (map[string]any, e
 		kind += "." + group
 	}
 	args := []string{"get", kind, o.Metadata.Name, "--ignore-not-found", "--output=json"}
-	if o.Kind == "Kustomization" || o.Kind == "GitRepository" {
+	if o.Kind == "Kustomization" || o.Kind == "GitRepository" || o.Kind == "HelmRepository" {
 		args = append(args, "--show-managed-fields")
 	}
 	if o.Metadata.Namespace != "" {
@@ -180,7 +179,7 @@ func inspect(o kubernetes.Object, live map[string]any) (*action, error) {
 	if err = json.Unmarshal(b, &want); err != nil {
 		return nil, errors.New("invalid generated binding")
 	}
-	if o.Kind == "Kustomization" || o.Kind == "GitRepository" {
+	if o.Kind == "Kustomization" || o.Kind == "GitRepository" || o.Kind == "HelmRepository" {
 		spec := child(live, "spec")
 		// Prevent a live redirect, remote cluster, patches or extra credentials from
 		// silently broadening the scope of an otherwise matching binding.
@@ -205,7 +204,7 @@ func inspect(o kubernetes.Object, live map[string]any) (*action, error) {
 			}
 			return nil, fmt.Errorf("unexpected field in %s, inspect the live binding", o.Kind)
 		}
-		for _, key := range []string{"ref", "sourceRef", "secretRef"} {
+		for _, key := range []string{"ref", "sourceRef", "secretRef", "patches"} {
 			if v, ok := child(want, "spec")[key]; ok && !reflect.DeepEqual(v, spec[key]) {
 				return nil, fmt.Errorf("unexpected %s reference", o.Kind)
 			}

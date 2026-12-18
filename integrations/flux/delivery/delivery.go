@@ -28,34 +28,52 @@ type Confirm func(config intent.Config, revision string, changes []string) bool
 // Run reconciles the initial Flux binding. Application Health and rollout
 // policies belong to Flux and the applications themselves.
 func Run(ctx context.Context, c intent.Config, path string, state reconcile.State, planOnly bool, confirm Confirm) (Result, error) {
+	return RunWithProfile(ctx, c, path, state, planOnly, confirm, "")
+}
+
+func RunWithProfile(ctx context.Context, c intent.Config, path string, state reconcile.State, planOnly bool, confirm Confirm, dir string) (Result, error) {
 	var out Result
 	if c.GitOps == nil || !reconcile.Compare(c, state).Converged() {
 		return out, errors.New("healthy verified platform required")
 	}
-	a, err := acquire(c)
+	if len(c.Applications) > 0 && c.Charts == "" {
+		return out, errors.New("set Cluster.spec.charts to the trusted chart repository for these applications")
+	}
+	var a approval
+	var err error
+	if dir != "" {
+		a, err = loadApproval(c, dir)
+	} else {
+		a, err = acquire(c)
+	}
 	if err != nil {
 		return out, err
 	}
 	defer a.close()
-	access, err := observe.Credentials(c)
+	var access observe.Access
+	if dir != "" {
+		access, err = observe.InDirectory(c, dir)
+	} else {
+		access, err = observe.Credentials(c)
+	}
 	if err != nil {
 		return out, err
 	}
 	k := client{access: access, config: c, approval: a}
-	repo, err := openRepository(ctx, path, c)
+	repo, err := gitaccess.OpenCheckout(ctx, path, c)
 	if err != nil {
 		return out, err
 	}
-	remote := gitaccess.Remote{Directory: repo.dir, Profile: a.configDir, URL: c.GitOps.Repository}
+	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: a.configDir, URL: c.GitOps.Repository}
 	previous, err := remote.Head(ctx)
 	if err != nil {
 		return out, err
 	}
-	ahead, err := repo.ahead(ctx, previous)
+	ahead, err := repo.Ahead(ctx, previous)
 	if err != nil {
 		return out, err
 	}
-	out.Revision = repo.commit
+	out.Revision = repo.Revision()
 	if err = k.checkUID(ctx); err != nil {
 		return out, err
 	}
@@ -65,7 +83,7 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 		return out, err
 	}
 	if ahead {
-		out.Proposed = append(out.Proposed, "push committed main from "+previous+" to "+repo.commit)
+		out.Proposed = append(out.Proposed, "push committed main from "+previous+" to "+repo.Revision())
 	}
 	for _, ch := range changes {
 		op := "repair"
@@ -78,7 +96,7 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 		return out, nil
 	}
 	if ahead || len(changes) > 0 && a.readOnly {
-		if confirm == nil || !confirm(c, repo.commit, out.Proposed) {
+		if confirm == nil || !confirm(c, repo.Revision(), out.Proposed) {
 			return out, errors.New("changes require interactive approval or publication by the operator")
 		}
 		if len(changes) > 0 && a.readOnly {
@@ -89,21 +107,21 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 			k.approval = a
 		}
 	}
-	if err = repo.clean(ctx, c); err != nil {
+	if err = repo.Clean(ctx, c); err != nil {
 		return out, err
 	}
 	if ahead {
 		if err = k.checkUID(ctx); err != nil {
 			return out, err
 		}
-		if err = remote.Publish(ctx, previous, repo.commit, false); err != nil {
+		if err = remote.Publish(ctx, previous, repo.Revision(), false); err != nil {
 			return out, err
 		}
 		out.Applied = append(out.Applied, "published main with the bootstrap writer")
 	}
-	head := repo.commit
+	head := repo.Revision()
 	for _, ch := range changes {
-		if err = repo.clean(ctx, c); err != nil {
+		if err = repo.Clean(ctx, c); err != nil {
 			return out, err
 		}
 		if current, e := remote.Head(ctx); e != nil || current != head {
@@ -125,7 +143,7 @@ func Run(ctx context.Context, c intent.Config, path string, state reconcile.Stat
 			return out, err
 		}
 		if out.Pending == "" {
-			if err = repo.clean(ctx, c); err != nil {
+			if err = repo.Clean(ctx, c); err != nil {
 				return out, err
 			}
 			if current, e := remote.Head(ctx); e != nil || current != head {

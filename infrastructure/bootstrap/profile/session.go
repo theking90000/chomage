@@ -1,0 +1,150 @@
+package profile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/recovery"
+	"golang.org/x/sys/unix"
+)
+
+// Session lives for one bootstrap invocation. The checkout and one recovery
+// secret are sufficient, regardless of earlier profiles with the same name.
+type Session struct {
+	box     lockbox
+	files   map[string][]byte
+	cluster string
+	temp    string
+}
+
+// New generates a fresh set of roles in memory. In particular a password-based
+// instance never reads or writes a workstation configuration directory.
+func New(ctx context.Context, root string, c intent.Config, mode string, auth InitialKeys) (*Session, intent.Keyring, error) {
+	if ctx.Err() != nil || !intent.Name(c.Cluster.Name) || c.Cluster.Trust != (intent.Trust{}) {
+		return nil, intent.Keyring{}, errors.New("expected a fresh instance")
+	}
+	box, err := keys(root, c.Cluster.Name, mode, true)
+	if err != nil {
+		return nil, intent.Keyring{}, err
+	}
+	s := &Session{box: box, files: map[string][]byte{}, cluster: c.Cluster.Name}
+	if err = populate(c, s.files, auth); err != nil {
+		s.Close()
+		return nil, intent.Keyring{}, err
+	}
+	ring, err := sealed(c, s.box, s.files)
+	if err != nil {
+		s.Close()
+		return nil, intent.Keyring{}, err
+	}
+	return s, ring, nil
+}
+
+func Open(root string, c intent.Config) (*Session, error) {
+	k, files, err := unlock(root, c, "", false)
+	if err != nil {
+		return nil, err
+	}
+	return &Session{box: k, files: files, cluster: c.Cluster.Name}, nil
+}
+
+func (s *Session) Close() {
+	if s == nil {
+		return
+	}
+	wipe(s.files)
+	s.files = nil
+	s.box = lockbox{}
+	if s.temp != "" {
+		_ = os.RemoveAll(s.temp)
+		s.temp = ""
+	}
+}
+
+// Runtime projects only the keys used by external clients into a private
+// tmpfs for as long as needed. Machine SSH and all issuing keys stay in memory.
+func (s *Session) Runtime() (string, error) {
+	return s.project(false)
+}
+
+// Publication is restricted to the first push. It projects the optional
+// dashboard writer for a receive-pack probe without exposing platform clients.
+func (s *Session) Publication() (string, error) {
+	if !s.HasPublisher() || s.files["talosconfig"] != nil {
+		return "", errors.New("initial publication requires the original Git identities")
+	}
+	return s.project(true)
+}
+
+func (s *Session) project(publication bool) (string, error) {
+	if len(s.files) == 0 {
+		return "", errors.New("closed credential session")
+	}
+	if s.temp == "" {
+		var fs unix.Statfs_t
+		const base = "/dev/shm"
+		if unix.Statfs(base, &fs) != nil || fs.Type != unix.TMPFS_MAGIC {
+			return "", errors.New("a private temporary profile requires tmpfs at /dev/shm")
+		}
+		tmp, err := os.MkdirTemp(base, "chomage-")
+		if err != nil {
+			return "", errors.New("temporary profile unavailable")
+		}
+		s.temp = tmp
+	}
+	material := map[string][]byte{}
+	names := []string{"known_hosts", "flux", "git-writer"}
+	if publication {
+		names = append(names, "dashboard-writer")
+	} else {
+		names = append(names, "kubeconfig", "talosconfig")
+	}
+	for _, name := range names {
+		if b := s.files[name]; len(b) > 0 {
+			material[name] = b
+		}
+	}
+	// No partial upgrade to a profile which external programs might be using.
+	dir := "git"
+	if publication {
+		dir = "first-push"
+	} else if material["talosconfig"] != nil {
+		dir = "platform"
+	}
+	path := filepath.Join(s.temp, dir)
+	if err := recovery.Install(path, material); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (s *Session) HasPublisher() bool {
+	return s.files["git-writer"] != nil && s.files["flux"] != nil && s.files["known_hosts"] != nil
+}
+
+func (s *Session) Hint(out io.Writer, mode string) {
+	if mode == "key" {
+		if p, e := keyPath(s.cluster); e == nil {
+			fmt.Fprintf(out, "Keep an independent copy of the recovery key at %s\n", p)
+		}
+	}
+	public, err := publicInfo(s.files)
+	if err != nil {
+		return
+	}
+	for _, item := range []struct{ role, description string }{
+		{"machine", "Debian · add this public key through the provider or authorized_keys"},
+		{"flux", "Flux reader · grant read-only access to the private repository"},
+		{"publisher", "Bootstrap publisher · grant write access to this repository"},
+		{"dashboard", "Dashboard writer · grant write access only when enabling web edits"},
+	} {
+		if key := public.PublicKeys[item.role]; key != "" {
+			fmt.Fprintf(out, "\n%s\n%s\n", item.description, key)
+		}
+	}
+}

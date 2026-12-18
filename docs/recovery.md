@@ -1,6 +1,6 @@
 # Recover an instance
 
-The default is a trusted instance checkout and one master password. On a clean workstation you need the product or its source, GitHub access for the first clone, the required client tools and network connectivity. Neither an SSH agent nor an old workstation profile should be necessary. Keep the matching software release available. A private Git host still requires a way to obtain that first checkout. Keep a second copy, for example an offline Git bundle containing the latest verified main. A recovered SSH key cannot fetch its own encrypted archive.
+The default is a trusted instance checkout and one master password. On a clean workstation you need the product or its source, access to the Git host for the first clone, the required client tools and network connectivity. Neither an SSH agent nor an old workstation profile should be necessary. Keep the matching software release available. A private Git host still requires a way to obtain that first checkout. An offline Git bundle is an optional additional safeguard. A recovered SSH key cannot fetch its own encrypted archive.
 
 ## Create and protect the instance
 
@@ -8,9 +8,11 @@ The default is a trusted instance checkout and one master password. On a clean w
 
 Passphrase mode reads from a private terminal. For automation, pass one long, unique passphrase through a private file descriptor numbered 3 or higher. Set `CHOMAGE_PASSPHRASE_FD` to its number. Avoid shell history, process arguments, exported secret values and command tracing. No passphrase reset is possible once all copies are lost.
 
-For a protected instance the initializer prints a dedicated Ed25519 public key for Debian. Install that public line using cloud-init or root's authorized_keys when provisioning a new machine. Keep the corresponding private key inside the encrypted archive and the private operational profile. Verify each host key separately using its provider console. The machine key grants no Git rights.
+For a protected instance the initializer prints a dedicated Ed25519 public key for Debian. Install that public line using cloud-init or root's authorized_keys when provisioning a new machine. The matching private key stays inside the password-protected Keyring. The installing command uses it in memory. Verify each host key separately using its provider console. The machine key grants no Git rights.
 
-The initializer creates a separate SOPS identity and public policy for `secrets/*.sops.yaml` and JSON. For a GitOps instance it also generates a dedicated read key for Flux and a separate publisher key for bootstrap by default. For an optional dashboard writer, use `--dashboard-writer`. Register the public halves with the chosen host. Only public SOPS policy and encrypted recovery data are committed. Provisioning new client profiles or adopting a cluster requires updating the bundle.
+The `Keyring` resource contains `spec.publicKeys`, `spec.sopsRecipient` and `spec.encrypted`. Its filename and position are arbitrary. A dedicated SOPS identity is reserved for workload secret management. The initial workflow does not yet provision decryption for workloads. The initializer also generates a read key for Flux and a separate publisher key for bootstrap. Use `--dashboard-writer` for a further independent writer. Register each public key with its intended destination.
+
+A new instance starts without platform credentials. During first installation the command generates the Talos trust material, Kubernetes CA, dedicated client profiles and associated signers. Each encrypted checkpoint is bound to the exact enrolled machine and stage. After readiness the cluster UID and the two public CA fingerprints bind access. `bootstrap recovery check` reports coverage. On a completed new installation expect both platform profiles and cluster signers to be present.
 
 ## Convert an existing key-protected instance
 
@@ -25,19 +27,19 @@ Verify the hardware and public trust anchors first. Both client files must be de
 ```sh
 export TALOSCONFIG=/absolute/private/path/talosconfig
 export KUBECONFIG=/absolute/private/path/kubeconfig
-bootstrap recovery seal --mode key --include-platform
+bootstrap recovery seal --include-platform
 bootstrap recovery check
 ```
 
-With a verified source of the active Talos signing material, supply only the output of the matching `talosctl gen secrets` through a private pipe. Use this alternative when you also need to preserve the ability to issue new clients and machine configurations.
+With a verified source of the active Talos signing material, supply only the output of the matching `talosctl gen secrets` through a private pipe. Use this form when you also need to preserve the ability to issue new clients and machine configurations.
 
 ```sh
 set -o pipefail
 talosctl gen secrets --from-controlplane-config "$verified_control_plane" -o - |
-  bootstrap recovery seal --mode key --include-platform --talos-secrets-stdin
+  bootstrap recovery seal --include-platform --talos-secrets-stdin
 ```
 
-No machine installation document is stored or applied. The importer validates the CA private key pairs, both public CA fingerprints and the two client profiles. Check the summary. Commit `.gitattributes`, `.sops.yaml` and `recovery/instance.age` to the private instance. Never add the independent key. Sealing unchanged material leaves the Git file intact.
+No machine installation document is stored or applied. The importer validates the CA private key pairs, both public CA fingerprints and the two client profiles. Check the summary. Review and commit only the updated YAML containing the Keyring to the private instance. Never add the independent key. Sealing unchanged material leaves the Git file intact.
 
 ## Start again
 
@@ -51,13 +53,15 @@ unset CHOMAGE_RECOVERY_IDENTITY
 bootstrap
 ```
 
-For offline verification use `bootstrap recovery check`. To restore client credentials without contacting the cluster use `bootstrap recovery restore`. After restoring, `bootstrap --plan` performs a read-only comparison. Partial, conflicting or insecure profiles are preserved. Set a new, empty private `XDG_CONFIG_HOME` and retry. A missing or expired delivery grant cannot authorize a change. Flux can keep reconciling an already-connected source while the operator is offline.
+For offline verification use `bootstrap recovery check`. The usual `bootstrap` and `bootstrap --plan` flows recover an ephemeral client directory under `/dev/shm`. They remove it on normal return. A hard kill can leave a private directory on tmpfs until cleanup or reboot. Existing local credentials cannot substitute for the Keyring. Administrative signing material stays in memory. A successful unlock grants no standing permission to change infrastructure.
+
+For explicit use with other clients, `bootstrap recovery restore` writes a private operational profile to `$XDG_CONFIG_HOME/chomage/<name>` (usually under `~/.config`). This optional export includes operational Git and machine keys. Protect it as sensitive. The export excludes the signing archive. Partial, conflicting or insecure profiles are preserved. Choose a fresh private destination via `XDG_CONFIG_HOME` if needed. Flux can keep reconciling a connected source while the operator is offline.
 
 The live check covers Talos, Kubernetes, etcd health, repository access and the deployed Flux revision. A fresh home test verifies workstation loss. It cannot prove recovery after loss of disks, remote Git access, a provider console, the registry, external data or the entire control plane. Private signing material stays in the archive during normal startup.
 
 ## If the client certificates have expired
 
-Use `bootstrap recovery reissue /absolute/new-profile-directory` with an absent destination outside Git. The command requires valid pinned CAs, a complete signing export and both original client credentials. It verifies the original clients at their historical validity times before issuing temporary replacements with the same signed subject and groups. Only expired certificates are replaced and the lifetime is at most 24 hours. Point both client environment variables at the new profiles or choose a destination matching the cluster profile path under a new XDG configuration home. Verify access and arrange long-term renewal. This cannot renew an expired CA or repair lost signers.
+Use `bootstrap recovery reissue /absolute/new-profile-directory` with an absent destination outside Git. The command requires valid pinned CAs, a complete signing export and both original client credentials. It verifies the original clients at their historical validity times before issuing temporary replacements with the same signed subject and groups. Only expired certificates are replaced and the lifetime is at most 24 hours. Point the external Talos and Kubernetes clients at the two new files. Verify access and arrange long-term renewal. This cannot renew an expired CA or repair lost signers.
 
 ## Rotate safely
 

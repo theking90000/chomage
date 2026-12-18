@@ -1,6 +1,6 @@
 # Chomage
 
-Chomage manages a Talos and Kubernetes platform from a private Git instance. This repository contains the reusable product. Each installation has its own repository with machine files, public configuration, native Flux inputs and encrypted recovery material.
+Chomage manages a Talos and Kubernetes platform from a private Git instance. This repository contains the reusable product. Each installation has its own repository of YAML resources. The CLI and the in-cluster delivery layer consume the same branch.
 
 ```text
                      instance on main
@@ -16,18 +16,21 @@ Build on Linux with Go 1.26 and Make. Put `bin/` on your PATH. Git needs an auth
 ```sh
 make build
 export PATH="$PWD/bin:$PATH"
-chomage init workshop
+bootstrap init workshop
 cd workshop
 bootstrap --validate
+bootstrap recovery check
 ```
 
 The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an existing empty private repository and defaults to password protection. Install the displayed public keys with their indicated permissions. It can publish the first commit with a dedicated SSH writer. Each new instance begins as a draft.
 
-Configure each machine under `resources/machines/` and commit the files. Run `bootstrap` from the instance for platform reconciliation. Use `bootstrap --plan` for read-only inspection after access has been established. [Changes to applications](docs/gitops.md) go directly to main. Flux consumes `deploy/` without a generated branch.
+A protected instance starts with a `Cluster` and an encrypted `Keyring`. Rename, regroup or move them freely. Commit ordinary `*.yaml` files anywhere in the repository. You can group several resources in a file with `---` and include an optional root README. The resource kind and name define its identity. See the [combined example](examples/chomage.yaml).
+
+Run `bootstrap` from the instance for platform reconciliation. Use `bootstrap --plan` for a read-only comparison. [Changes to applications](docs/gitops.md) go directly to `main`. Flux translates the resources in the cluster. The product owns all deployment instructions, controller configuration and Helm charts.
 
 For a new workstation, start from a trusted clone and run `bootstrap` with the master password. [Recovery](docs/recovery.md) explains the role keys and the limits of an encrypted snapshot. Git, network reachability, external storage and provider console access are independent prerequisites.
 
-**Current scope.** Existing-cluster adoption, private Flux delivery and password recovery are implemented. The fresh Debian installation path is under development. Do not rely on an unverified path for destructive changes. Check the [verification record](docs/progress.md) before operating a cluster.
+**Current scope.** Initialization, offline recovery, observation, chart rendering and Git delivery have separate [verification records](docs/progress.md). The fresh Debian installation path is under development. Reserve destructive installation for a disposable lab after review.
 
 ## Product map
 
@@ -45,6 +48,7 @@ bin/bootstrap --config examples/chomage.yaml --offline examples/observed.json
 make check
 python3 tests/init_recovery.py
 python3 applications/dashboard/chart-tests/check.py
+python3 applications/http/chart-tests/check.py
 make cross
 make arm-test
 ```

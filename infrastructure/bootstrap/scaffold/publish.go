@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -55,13 +54,13 @@ func (o *options) gitIdentity(p prompt) error {
 	return nil
 }
 
-func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid string) error {
+func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid string, session *profile.Session) error {
 	g := gitRepo{dir: o.dir}
 	url, err := sshURL(o.repository)
 	if err != nil {
 		return err
 	}
-	dir, err := profile.Directory(o.name)
+	dir, err := session.Publication()
 	if err != nil {
 		return err
 	}
@@ -140,7 +139,7 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	if err != nil || !objectID.MatchString(oid) {
 		return errors.New("cannot establish the local main commit")
 	}
-	f, err := intent.ReadFiles(filepath.Join(dir, intent.RootFile))
+	f, err := intent.ReadFiles(dir)
 	if err != nil {
 		return err
 	}
@@ -150,11 +149,22 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 		return errors.New("instance does not match the Git origin")
 	}
 	o := options{dir: dir, repository: origin, name: c.Cluster.Name}
-	files, err := o.render(nil)
+	if c.Cluster.Trust != (intent.Trust{}) || len(c.Machines) != 0 || len(c.Applications) != 0 || len(c.Retired) != 0 || len(f) != 2 {
+		return errors.New("resume requires the original two-resource instance")
+	}
+	expected, err := o.cluster()
 	if err != nil {
 		return err
 	}
-	if err = addRecovery(root, files); err != nil {
+	files, err := intent.Split(expected)
+	if err != nil || !bytes.Equal(files[intent.RootFile], f[intent.RootFile]) {
+		return errors.New("unexpected initial Cluster")
+	}
+	ring, e := f.Keyring(o.name)
+	if e != nil || ring == nil {
+		return errors.New("missing initial Keyring")
+	}
+	if err = files.Put("Keyring", o.name, intent.KeysFile, *ring); err != nil {
 		return err
 	}
 	listing, err := g.read(ctx, "ls-tree", "-r", "--name-only", oid)
@@ -172,16 +182,17 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 			return errors.New("unexpected local change")
 		}
 	}
-	summary, err := profile.Check(dir, true)
+	session, err := profile.Open(dir, c)
 	if err != nil {
 		return err
 	}
-	if !summary.Publisher || !summary.Flux {
+	defer session.Close()
+	if !session.HasPublisher() {
 		return errors.New("the initial snapshot lacks a pinned publisher and Flux reader")
 	}
-	o.writer = summary.Dashboard
-	profile.Hint(out, o.name, "")
-	if err = o.publish(ctx, prompt{scanner: bufio.NewScanner(in), out: errOut}, out, oid); err != nil {
+	o.writer = ring.PublicKeys["dashboard"] != ""
+	session.Hint(out, "")
+	if err = o.publish(ctx, prompt{scanner: bufio.NewScanner(in), out: errOut}, out, oid, session); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "Verified the initial main commit on origin.")

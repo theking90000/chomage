@@ -36,8 +36,7 @@ func TestPasswordOnlyRestoration(t *testing.T) {
 	before := capture(t, f.profile, f.offline)
 	old, err := recovery.Identity(load(t, f.offline))
 	must(t, err)
-	path := filepath.Join(f.root, bundle)
-	previous := load(t, path)
+	previous := f.cipher(t)
 	expected, err := recovery.Open(fixtureName, previous, old)
 	must(t, err)
 	secret := rand.Text()
@@ -48,8 +47,8 @@ func TestPasswordOnlyRestoration(t *testing.T) {
 		t.Fatal("did not convert")
 	}
 	assertSame(t, before, f.profile, f.offline)
-	cipher := load(t, path)
-	if bytes.Contains(cipher, []byte(secret)) || bytes.Equal(previous, cipher) {
+	cipher := f.cipher(t)
+	if bytes.Contains(load(t, f.keyringPath(t)), []byte(secret)) || bytes.Contains(cipher, []byte(secret)) || bytes.Equal(previous, cipher) {
 		t.Fatal("invalid conversion")
 	}
 	if _, err = recovery.Open(fixtureName, cipher, old); err == nil {

@@ -38,7 +38,7 @@ set -eu
 role=''
 while [ "$#" -gt 2 ]; do
   case "$1" in
-    -i) role=$(basename "$2"); shift 2 ;;
+    -i) test -s "$2"; test "$(stat -c %a "$2")" = 600; role=$(basename "$2"); shift 2 ;;
     -o|-F|-p) shift 2 ;;
     *) exit 70 ;;
   esac
@@ -77,12 +77,9 @@ func TestFirstPushWithDedicatedSSHKeys(t *testing.T) {
 			if err := Initialize(t.Context(), append(args, mode, "--non-interactive"), strings.NewReader(""), &f.out, &f.diagnostics); err != nil {
 				t.Fatal(err)
 			}
-			dir := filepath.Join(f.root, "config", "chomage", "workshop")
-			for _, role := range []string{"ssh", "git-writer", "flux", "dashboard-writer"} {
-				public, err := os.ReadFile(filepath.Join(dir, role+".pub"))
-				if err != nil || !bytes.Contains(f.out.Bytes(), public) {
-					t.Fatal("public key display", role)
-				}
+			public, err := os.ReadFile(filepath.Join(f.dir, "keys.yaml"))
+			if err != nil || !bytes.Contains(public, []byte("kind: Keyring")) || privateMarker(public) {
+				t.Fatal("missing protected enrollment keys")
 			}
 			if resume {
 				if _, err := os.Stat(filepath.Join(f.root, "traffic")); !os.IsNotExist(err) {
@@ -121,7 +118,8 @@ func TestResumeNeverPublishesAnEditedTemplate(t *testing.T) {
 	if err := os.WriteFile("README.md", []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	git(t, f.dir, "commit", "-am", "Changed the initial documentation", "--quiet")
+	git(t, f.dir, "add", "README.md")
+	git(t, f.dir, "commit", "-m", "Changed the initial documentation", "--quiet")
 	if err := Initialize(t.Context(), []string{"--resume"}, strings.NewReader("yes\n"), &f.out, &f.diagnostics); err == nil {
 		t.Fatal("unexpected publication")
 	}

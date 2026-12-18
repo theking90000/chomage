@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 type GitOps struct {
@@ -17,11 +17,13 @@ type GitOps struct {
 	SyncNamespace     string `yaml:"syncNamespace"`
 	WorkloadNamespace string `yaml:"workloadNamespace"`
 }
-type Service struct {
-	Kind    string `yaml:"kind"`
-	Machine string `yaml:"machine,omitempty"`
-	Message string `yaml:"message,omitempty"`
-	Image   string `yaml:"image,omitempty"`
+
+// Application selects one packaged chart. Chart-specific values belong to the
+// chart schema, never to the platform binary.
+type Application struct {
+	Package string         `yaml:"package"`
+	Version string         `yaml:"version"`
+	Values  map[string]any `yaml:"values,omitempty"`
 }
 
 var repoRE = regexp.MustCompile(`^ssh://git@([a-z0-9][a-z0-9.-]*[a-z0-9])(?::([1-9][0-9]{0,4}))?/([a-zA-Z0-9_][a-zA-Z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
@@ -54,11 +56,6 @@ func SSHRepository(raw string) (string, error) {
 	return raw, nil
 }
 
-var branchRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9/_-]{0,80}$`)
-var imageRE = regexp.MustCompile(`^[a-z0-9][-a-z0-9.]*[a-z0-9](:[1-9][0-9]{0,4})?(/[a-z0-9][a-z0-9._-]*)+@sha256:[a-f0-9]{64}$`)
-
-// SingleBranch keeps the reviewed source and derived application tree on main.
-// Other branch names identify older, separate generated trees.
 func (g GitOps) SingleBranch() bool { return g.Branch == "main" }
 func (g GitOps) Host() string {
 	m := repoRE.FindStringSubmatch(g.Repository)
@@ -75,8 +72,8 @@ func (g GitOps) validate() error {
 	if repo, err := SSHRepository(g.Repository); err != nil || repo != g.Repository {
 		return errors.New("gitops.repository must be a canonical SSH URL for git with an explicit repository path")
 	}
-	if !branchRE.MatchString(g.Branch) || strings.Contains(g.Branch, "//") || strings.HasSuffix(g.Branch, "/") || g.Branch == "master" || g.Branch == "HEAD" {
-		return errors.New("gitops.branch must be main or a valid dedicated delivery branch")
+	if !g.SingleBranch() {
+		return errors.New("the instance must use main")
 	}
 	if g.SyncNamespace == g.WorkloadNamespace {
 		return errors.New("isolate sync credentials from the workload namespace")
@@ -89,46 +86,38 @@ func (g GitOps) validate() error {
 	return nil
 }
 
-func (c Config) ServiceNames() []string { return slices.Sorted(maps.Keys(c.Services)) }
-func (c Config) validateServices() error {
+func (c Config) ApplicationNames() []string { return slices.Sorted(maps.Keys(c.Applications)) }
+
+var chartVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9a-zA-Z.-]+)?$`)
+var chartPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9_.-]*)*/?$`)
+
+func (c Config) validateApplications() error {
 	if c.GitOps == nil {
-		if c.Services != nil || len(c.RetireServices) > 0 {
-			return errors.New("services require gitops settings")
+		if len(c.Applications) != 0 || c.Charts != "" {
+			return errors.New("applications require a Git repository")
 		}
 		return nil
 	}
 	if err := c.GitOps.validate(); err != nil {
 		return err
 	}
-	if c.Services == nil {
-		return errors.New("explicit services mapping required when GitOps is enabled")
-	}
-	for _, name := range c.ServiceNames() {
-		s := c.Services[name]
-		if !Name(name) || len(name) > 48 || name == "kustomization" || strings.HasPrefix(name, "chomage-") {
-			return errors.New("invalid or reserved service name")
-		}
-		m, ok := c.Machines[s.Machine]
-		if s.Machine != "" && (!ok || m.Hostname == "") {
-			return fmt.Errorf("services.%s requires a machine with a verified hostname", name)
-		}
-		if s.Image != "" && (!imageRE.MatchString(s.Image) || strings.Contains(s.Image, "..")) {
-			return fmt.Errorf("services.%s requires an OCI image pinned by digest", name)
-		}
-		if !Name(s.Kind) {
-			return fmt.Errorf("services.%s requires a valid application kind", name)
-		}
-		if s.Message != "" && (strings.TrimSpace(s.Message) == "" || len(s.Message) > 200 || strings.IndexFunc(s.Message, unicode.IsControl) >= 0) {
-			return fmt.Errorf("services.%s requires a public single-line message of at most 200 bytes", name)
+	if c.Charts != "" {
+		u, err := url.Parse(c.Charts)
+		if err != nil || (u.Scheme != "oci" && u.Scheme != "https") || u.User != nil || u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(c.Charts, "#%") || !chartPath.MatchString(u.Path) || strings.Contains(u.Path, "..") || len(c.Charts) > 512 {
+			return errors.New("cluster charts must be an OCI or HTTPS repository without credentials")
 		}
 	}
-	seen := map[string]bool{}
-	for _, name := range c.RetireServices {
-		_, active := c.Services[name]
-		if !Name(name) || active || seen[name] {
-			return errors.New("retireServices must name distinct inactive services")
+	for _, name := range c.ApplicationNames() {
+		a := c.Applications[name]
+		if !Name(name) || len(name) > 48 || !Name(a.Package) || len(a.Version) > 128 || !chartVersion.MatchString(a.Version) {
+			return errors.New("expected a short application name, package and exact chart version")
 		}
-		seen[name] = true
+		if raw, ok := a.Values["machine"]; ok {
+			n, ok := raw.(string)
+			if _, exists := c.Machines[n]; !ok || !exists {
+				return fmt.Errorf("application %s references an unknown machine", name)
+			}
+		}
 	}
 	return nil
 }

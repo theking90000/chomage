@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/crypto/ssh"
+
 	"go.yaml.in/yaml/v3"
 )
 
@@ -20,14 +22,14 @@ const Schema = "chomage/v1"
 const MaxDocument = 1 << 20
 
 type Config struct {
-	Layout         string             `yaml:"layout,omitempty"`
-	Schema         string             `yaml:"schema"`
-	Cluster        Cluster            `yaml:"cluster"`
-	Machines       map[string]Machine `yaml:"machines,omitempty"`
-	Retired        map[string]string  `yaml:"retired,omitempty"` // name -> previous system UUID
-	GitOps         *GitOps            `yaml:"gitops,omitempty"`
-	Services       map[string]Service `yaml:"services,omitempty"`
-	RetireServices []string           `yaml:"retireServices,omitempty"`
+	Layout       string                 `yaml:"layout,omitempty"`
+	Schema       string                 `yaml:"schema"`
+	Cluster      Cluster                `yaml:"cluster"`
+	Machines     map[string]Machine     `yaml:"machines,omitempty"`
+	Retired      map[string]string      `yaml:"retired,omitempty"` // name -> previous system UUID
+	GitOps       *GitOps                `yaml:"gitops,omitempty"`
+	Applications map[string]Application `yaml:"applications,omitempty"`
+	Charts       string                 `yaml:"charts,omitempty"`
 }
 
 type Cluster struct {
@@ -41,16 +43,58 @@ type Cluster struct {
 type Trust struct {
 	TalosCA      string `yaml:"talosCA"`
 	KubernetesCA string `yaml:"kubernetesCA"`
-	SystemUID    string `yaml:"systemUID"`
+	SystemUID    string `yaml:"systemUID,omitempty"`
+	Pending      string `yaml:"pending,omitempty" json:",omitempty"`
+}
+
+// During first installation the future Kubernetes system UID does not exist.
+// Every pending state has a separate, authenticated recovery checkpoint.
+// None of these states may enter the ordinary live reconciler.
+const (
+	Prepared     = "prepared"
+	Booting      = "booting"
+	Installing   = "installing"
+	StartingEtcd = "starting-etcd"
+)
+
+// Provisioning records public facts verified over the enrollment SSH session.
+// The initial provider network uses a DHCPv4 lease on the named uplink.
+type Provisioning struct {
+	User      string `yaml:"user"`
+	Port      uint16 `yaml:"port,omitempty"`
+	HostKey   string `yaml:"hostKey"`
+	Link      string `yaml:"link"`
+	AdminIPv4 string `yaml:"adminIPv4"`
+}
+
+var uplink = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
+
+func (p Provisioning) validate() error {
+	if p.User != "root" && p.User != "debian" {
+		return errors.New("provisioning.user must be root or debian")
+	}
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(p.HostKey))
+	if err != nil || k.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(k)) != p.HostKey+"\n" {
+		return errors.New("provisioning.hostKey must be a canonical Ed25519 host public key")
+	}
+	if !uplink.MatchString(p.Link) || p.Link == "lo" {
+		return errors.New("invalid provisioning uplink")
+	}
+	admin, err := netip.ParsePrefix(p.AdminIPv4)
+	if err != nil || !admin.Addr().Is4() || admin.Bits() != 32 || !Address(admin.Addr().String()) || admin.String() != p.AdminIPv4 {
+		return errors.New("provisioning.adminIPv4 requires one canonical management source /32")
+	}
+	return nil
 }
 
 type Machine struct {
-	Hostname string   `yaml:"hostname,omitempty"`
-	Role     string   `yaml:"role"`
-	Address  string   `yaml:"address"`
-	Arch     string   `yaml:"arch"`
-	Firmware string   `yaml:"firmware"`
-	Identity Identity `yaml:"identity"`
+	Hostname     string        `yaml:"hostname,omitempty"`
+	Role         string        `yaml:"role"`
+	Address      string        `yaml:"address"`
+	Arch         string        `yaml:"arch"`
+	Firmware     string        `yaml:"firmware"`
+	Identity     Identity      `yaml:"identity"`
+	Provisioning *Provisioning `yaml:"provisioning,omitempty"`
 }
 
 type Identity struct {
@@ -158,6 +202,11 @@ func (m Machine) validate() error {
 	if m.Firmware != "uefi" && (m.Firmware != "bios" || m.Arch != "amd64") {
 		return errors.New("firmware incompatible with arch")
 	}
+	if m.Provisioning != nil {
+		if err := m.Provisioning.validate(); err != nil {
+			return err
+		}
+	}
 	id := m.Identity
 	if !UUID(id.UUID) {
 		return errors.New("identity.uuid is invalid")
@@ -175,6 +224,13 @@ func (m Machine) validate() error {
 func (c Config) Names() []string { return slices.Sorted(maps.Keys(c.Machines)) }
 func (c Config) Validate() error {
 	return c.validate(false)
+}
+
+// ValidateCredentials also accepts a cryptographically pinned installation
+// which has yet to report a Kubernetes UID. Only offline client checks and the
+// installer call it. Credentials for general use still require Validate.
+func (c Config) ValidateCredentials() error {
+	return c.validate(c.Cluster.Trust.Pending != "")
 }
 
 func (c Config) validate(draft bool) error {
@@ -196,8 +252,20 @@ func (c Config) validate(draft bool) error {
 	t := cl.Trust
 	if draft && c.Layout == "files" && t == (Trust{}) {
 		// Editing an unbound template is safe. Live observation always calls Validate.
-	} else if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA || !UUID(t.SystemUID) {
-		return errors.New("cluster.trust requires two different SHA-256 fingerprints and the kube-system UID")
+	} else if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA {
+		return errors.New("cluster.trust requires two different SHA-256 fingerprints")
+	} else if t.Pending != "" {
+		if !draft || c.Layout != "files" || t.SystemUID != "" || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Machines) != 1 || len(c.Retired) > 0 ||
+			!slices.Contains([]string{Prepared, Booting, Installing, StartingEtcd}, t.Pending) {
+			return errors.New("installation checkpoint cannot authorize ordinary cluster access")
+		}
+		for _, m := range c.Machines {
+			if m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
+				return errors.New("missing initial control plane enrollment")
+			}
+		}
+	} else if !UUID(t.SystemUID) {
+		return errors.New("cluster.trust requires the kube-system UID")
 	}
 	cp := 0
 	seen := map[string]bool{}
@@ -235,7 +303,7 @@ func (c Config) validate(draft bool) error {
 		}
 		seen[id] = true
 	}
-	return c.validateServices()
+	return c.validateApplications()
 }
 
 func (c Config) ControlPlanes() []string {

@@ -97,6 +97,7 @@ func readAccess(path string, out any) ([32]byte, error) {
 	if err != nil {
 		return [32]byte{}, err
 	}
+	defer clear(raw)
 	return parseAccess(raw, out)
 }
 
@@ -146,8 +147,29 @@ func pinned(ca, cert, key, digest string, at time.Time) bool {
 	return err == nil
 }
 
-// Credentials never come from the Git document or a default client context.
+// Credentials checks an explicitly supplied pair for administrative adoption.
 func Credentials(c intent.Config) (Access, error) {
+	return atPaths(c, os.Getenv("TALOSCONFIG"), os.Getenv("KUBECONFIG"))
+}
+
+// InDirectory uses only this operator session's projected pair.
+func InDirectory(c intent.Config, dir string) (Access, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return Access{}, ErrProfile
+	}
+	return atPaths(c, filepath.Join(dir, "talosconfig"), filepath.Join(dir, "kubeconfig"))
+}
+
+// Recheck prevents an expired or substituted client from inheriting access.
+func (a Access) Recheck(c intent.Config) error {
+	got, err := atPaths(c, a.talosPath, a.kubePath)
+	if err != nil || got != a {
+		return ErrProfile
+	}
+	return nil
+}
+
+func atPaths(c intent.Config, talos, kube string) (Access, error) {
 	if err := c.Validate(); err != nil {
 		return Access{}, err
 	}
@@ -155,8 +177,7 @@ func Credentials(c intent.Config) (Access, error) {
 	var t talosFile
 	var k kubeFile
 	var err error
-	a.talosPath = os.Getenv("TALOSCONFIG")
-	a.kubePath = os.Getenv("KUBECONFIG")
+	a.talosPath, a.kubePath = talos, kube
 	a.talosHash, err = readAccess(a.talosPath, &t)
 	if err != nil {
 		return Access{}, fmt.Errorf("TALOSCONFIG, %w", err)
@@ -177,7 +198,7 @@ func CheckProfiles(c intent.Config, talos, kube []byte) error {
 // CheckProfilesAt checks historical credentials before offline reissue. A zero
 // time selects the current clock. Only Credentials can grant live access.
 func CheckProfilesAt(c intent.Config, talos, kube []byte, talosTime, kubeTime time.Time) error {
-	if err := c.Validate(); err != nil {
+	if err := c.ValidateCredentials(); err != nil {
 		return err
 	}
 	var t talosFile
@@ -237,6 +258,7 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 // confirming that the dedicated file still matches the verified credential.
 func (a Access) KubernetesProfile() (path, context string, err error) {
 	b, e := credential(a.kubePath)
+	defer clear(b)
 	if e != nil || sha256.Sum256(b) != a.kubeHash {
 		return "", "", ErrProfile
 	}

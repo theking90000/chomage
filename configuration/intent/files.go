@@ -12,344 +12,314 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
 
-const RootFile = "chomage.yaml"
-const ServiceIndex = "resources/services/kustomization.yaml"
+// These are default *output* names only. Discovery never uses them to infer
+// kind or resource identity.
+const RootFile = "cluster.yaml"
+const KeysFile = "keys.yaml"
 const LocalAPIVersion = "chomage.dev/v1"
-const maxBundle = 4 * MaxDocument
+const maxBundle = 12 << 20
 const maxFiles = 512
+const MaxResourceFile = 6 << 20
 
-// Files is a complete, bounded snapshot used by bootstrap and by the editor.
-// It never includes secrets, recovery archives or unrelated repository files.
+// Files may contain encrypted resources. Only the derived public Config may
+// be returned by an unprivileged HTTP endpoint.
 type Files map[string][]byte
 
 func (f Files) Names() []string { return slices.Sorted(maps.Keys(f)) }
 
-func ResourcePath(p string) bool {
-	if p == ServiceIndex {
+func ResourcePath(name string) bool {
+	if !utf8.ValidString(name) || !fs.ValidPath(name) || !strings.HasSuffix(name, ".yaml") || len(name) > 1024 ||
+		strings.ContainsAny(name, "\\:") || strings.IndexFunc(name, unicode.IsControl) >= 0 ||
+		strings.EqualFold(filepath.Base(name), "kustomization.yaml") {
 		return false
 	}
-	prefix, file := filepath.Split(p)
-	return (prefix == "resources/machines/" || prefix == "resources/services/") && strings.HasSuffix(file, ".yaml") && Name(strings.TrimSuffix(file, ".yaml"))
+	for part := range strings.SplitSeq(name, "/") {
+		if len(part) > 255 || strings.HasPrefix(part, ".") || strings.TrimSpace(part) != part {
+			return false
+		}
+	}
+	return true
 }
 
 func readFile(root *os.Root, p string) ([]byte, error) {
 	info, err := root.Lstat(p)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxDocument {
-		return nil, errors.New("expected a regular configuration file of at most 1 MiB")
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > MaxResourceFile {
+		return nil, errors.New("expected a nonempty regular YAML file of at most 6 MiB")
 	}
 	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, errors.New("cannot open configuration file")
+		return nil, errors.New("cannot open resource")
 	}
 	defer f.Close()
 	actual, err := f.Stat()
 	if err != nil || !os.SameFile(info, actual) || !actual.Mode().IsRegular() {
-		return nil, errors.New("configuration file changed during discovery")
+		return nil, errors.New("resource changed during discovery")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, MaxDocument+1))
+	b, err := io.ReadAll(io.LimitReader(f, MaxResourceFile+1))
 	if err != nil || int64(len(b)) != info.Size() {
-		return nil, errors.New("incomplete or changing configuration file")
+		return nil, errors.New("incomplete or changing resource")
 	}
 	return b, nil
 }
 
+// ReadFiles loads YAML streams recursively. Directories, filenames and order
+// have no semantic meaning. A file argument explicitly limits an offline read
+// to one stream. Live operations always use the complete repository.
 func ReadFiles(path string) (Files, error) {
-	root, err := os.OpenRoot(filepath.Dir(path))
+	info, err := os.Lstat(path)
+	if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
+		return nil, errors.New("expected an instance directory or YAML file")
+	}
+	dir := path
+	if !info.IsDir() {
+		dir = filepath.Dir(path)
+	}
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, errors.New("cannot open instance directory")
 	}
 	defer root.Close()
-	b, err := readFile(root, filepath.Base(path))
-	if err != nil {
-		return nil, fmt.Errorf("instance root, %w", err)
-	}
-	var c Config
-	if err = strict(bytes.NewReader(b), &c); err != nil {
-		return nil, fmt.Errorf("%s, %w", RootFile, err)
-	}
-	f := Files{RootFile: b}
-	if c.Layout == "" {
-		if filepath.Base(path) == RootFile {
-			if _, err = root.Lstat("resources"); !errors.Is(err, os.ErrNotExist) {
-				return nil, errors.New("resources directory requires layout: files")
-			}
-		}
-		return f, nil
-	}
-	if c.Layout != "files" {
-		return nil, errors.New("unknown layout, expected files")
-	}
-	total := len(b)
-	directories := map[string]bool{"resources": false, "resources/machines": false, "resources/services": false}
-	err = fs.WalkDir(root.FS(), "resources", func(name string, e fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return errors.New("incomplete resources directory, check out the full instance")
-		}
-		if e.IsDir() {
-			if _, known := directories[name]; !known {
-				return errors.New("unexpected directory under resources")
-			}
-			directories[name] = true
-			return nil
-		}
-		if !e.Type().IsRegular() {
-			return errors.New("resource symlinks and special files are forbidden")
-		}
-		if name == ServiceIndex {
-			if _, err := readFile(root, name); err != nil {
-				return err
-			}
-			return nil
-		}
-		if name == "resources/machines/.gitkeep" || name == "resources/services/.gitkeep" {
-			stat, err := e.Info()
-			if err != nil || stat.Size() != 0 {
-				return errors.New("expected empty .gitkeep")
-			}
-			return nil
-		}
+	f := Files{}
+	total := 0
+	load := func(name string) error {
 		if !ResourcePath(name) {
-			return errors.New("only <dns-label>.yaml files are allowed in resources/machines and resources/services")
+			return errors.New("use ordinary .yaml files, without hidden paths or Kustomize files")
 		}
 		if len(f) >= maxFiles {
-			return errors.New("too many resource files")
+			return errors.New("too many YAML files")
 		}
-		data, err := readFile(root, name)
+		b, err := readFile(root, name)
 		if err != nil {
 			return fmt.Errorf("%s, %w", name, err)
 		}
-		total += len(data)
+		total += len(b)
 		if total > maxBundle {
-			return errors.New("combined instance exceeds 4 MiB")
+			return errors.New("combined instance exceeds 12 MiB")
 		}
-		f[name] = data
+		f[name] = b
 		return nil
-	})
+	}
+	if !info.IsDir() {
+		err = load(filepath.Base(path))
+	} else {
+		err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return errors.New("cannot read complete instance")
+			}
+			if name == "." {
+				return nil
+			}
+			if d.IsDir() {
+				if strings.HasPrefix(d.Name(), ".") {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if strings.EqualFold(d.Name(), "kustomization") || strings.EqualFold(d.Name(), "kustomization.yml") || d.Name() == ".sourceignore" {
+				return errors.New("Flux and Kustomize control files belong in the product")
+			}
+			if strings.HasSuffix(d.Name(), ".yaml") {
+				return load(name)
+			}
+			if strings.HasSuffix(d.Name(), ".yml") {
+				return errors.New("use .yaml for every resource")
+			}
+			return nil
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !directories["resources/machines"] || !directories["resources/services"] {
-		return nil, errors.New("expected both resources/machines and resources/services directories, retain .gitkeep when empty")
+	if len(f) == 0 {
+		return nil, errors.New("no YAML resources found")
 	}
 	return f, nil
 }
 
-type metadata struct {
+type Metadata struct {
 	Name string `yaml:"name"`
 }
-type serviceDocument struct {
+type Resource[T any] struct {
 	APIVersion string   `yaml:"apiVersion"`
 	Kind       string   `yaml:"kind"`
-	Metadata   metadata `yaml:"metadata"`
-	Spec       Service  `yaml:"spec"`
+	Metadata   Metadata `yaml:"metadata"`
+	Spec       T        `yaml:"spec"`
 }
-type resource struct {
-	APIVersion string    `yaml:"apiVersion,omitempty"`
-	Metadata   *metadata `yaml:"metadata,omitempty"`
-	Kind       string    `yaml:"kind"`
-	Name       string    `yaml:"name"`
-	Spec       yaml.Node `yaml:"spec,omitempty"`
+type Document = Resource[yaml.Node]
+
+func NewResource[T any](kind, name string, spec T) Resource[T] {
+	return Resource[T]{LocalAPIVersion, kind, Metadata{Name: name}, spec}
 }
 
-func (c *Config) addResource(path string, b []byte) error {
-	var r resource
-	if err := strict(bytes.NewReader(b), &r); err != nil {
+func Encode(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := yaml.NewEncoder(&b)
+	e.SetIndent(2)
+	if e.Encode(v) != nil || e.Close() != nil {
+		return nil, errors.New("cannot encode YAML resource")
+	}
+	return b.Bytes(), nil
+}
+
+type location struct {
+	file  string
+	index int
+	doc   Document
+}
+
+// Parse every document before exposing a lookup result. A repeated kind/name
+// is an error, even if the second copy is identical or in the same file.
+func (f Files) resources() ([]location, error) {
+	if len(f) == 0 || len(f) > maxFiles {
+		return nil, errors.New("invalid number of YAML files")
+	}
+	total := 0
+	seen := map[[2]string]bool{}
+	var result []location
+	for _, path := range f.Names() {
+		b := f[path]
+		total += len(b)
+		if !ResourcePath(path) || len(b) == 0 || len(b) > MaxResourceFile || total > maxBundle {
+			return nil, errors.New("invalid YAML resource path or size")
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(b))
+		for i := 0; ; i++ {
+			var node yaml.Node
+			err := dec.Decode(&node)
+			if err == io.EOF {
+				if i == 0 {
+					return nil, fmt.Errorf("%s has no YAML document", path)
+				}
+				break
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s, %w", path, badYAML(err))
+			}
+			if len(result) >= maxFiles || len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
+				return nil, fmt.Errorf("%s, expected one resource per YAML document", path)
+			}
+			if err := checkTree(&node, 0); err != nil {
+				return nil, fmt.Errorf("%s, %w", path, err)
+			}
+			var doc Document
+			if node.Decode(&doc) != nil || doc.APIVersion != LocalAPIVersion || !Name(doc.Metadata.Name) || doc.Spec.Kind != yaml.MappingNode ||
+				len(node.Content[0].Content) != 8 {
+				return nil, fmt.Errorf("%s document %d, expected apiVersion %s, kind, metadata.name and spec", path, i+1, LocalAPIVersion)
+			}
+			for j, key := range node.Content[0].Content {
+				if j%2 == 0 && key.Value == "metadata" && len(node.Content[0].Content[j+1].Content) != 2 {
+					return nil, fmt.Errorf("%s, metadata only accepts name", path)
+				}
+			}
+			switch doc.Kind {
+			case "Cluster", "Machine", "Application", "RetiredMachine", "Keyring":
+			default:
+				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
+			}
+			id := [2]string{doc.Kind, doc.Metadata.Name}
+			if seen[id] {
+				return nil, fmt.Errorf("duplicate %s named %s", id[0], id[1])
+			}
+			seen[id] = true
+			result = append(result, location{path, i, doc})
+		}
+	}
+	return result, nil
+}
+
+func (f Files) Lookup(kind, name string) (string, error) {
+	rr, e := f.resources()
+	if e != nil {
+		return "", e
+	}
+	for _, r := range rr {
+		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
+			return r.file, nil
+		}
+	}
+	return "", nil
+}
+
+// Put edits one resource by identity, keeping its current path and any
+// neighboring documents. The default destination is used only on creation.
+func (f Files) Put(kind, name, preferred string, spec any) error {
+	rr, err := f.resources()
+	if err != nil {
 		return err
 	}
-	if r.APIVersion != "" || r.Metadata != nil {
-		if r.APIVersion != LocalAPIVersion || r.Kind != "Service" || r.Metadata == nil || r.Name != "" {
-			return errors.New("expected a local Service with apiVersion chomage.dev/v1 and metadata.name")
+	path, index := preferred, -1
+	for _, r := range rr {
+		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
+			path, index = r.file, r.index
+			break
 		}
-		r.Name = r.Metadata.Name
 	}
-	if !Name(r.Name) || r.Name+".yaml" != filepath.Base(path) {
-		return errors.New("resource name must equal the filename without .yaml")
+	if !ResourcePath(path) {
+		return errors.New("invalid output path")
 	}
-	machine := strings.HasPrefix(path, "resources/machines/")
-	decode := func(out any) error {
-		if r.Spec.Kind != yaml.MappingNode {
-			return errors.New("spec mapping required")
+	fresh, err := Encode(NewResource(kind, name, spec))
+	if err != nil {
+		return err
+	}
+	if index < 0 {
+		if len(f[path]) != 0 {
+			return errors.New("new resource would overwrite an existing file")
 		}
-		// Decode the original document a second time with the exact field set for
-		// its kind. Line numbers remain relative to the editor's resource file.
-		switch v := out.(type) {
-		case *Machine:
-			var typed typedResource[Machine]
-			if err := strict(bytes.NewReader(b), &typed); err != nil {
-				return err
-			}
-			*v = typed.Spec
-		case *Service:
-			if r.Metadata != nil {
-				var doc serviceDocument
-				if err := strict(bytes.NewReader(b), &doc); err != nil {
-					return err
-				}
-				*v = doc.Spec
-				return nil
-			}
-			var typed typedResource[Service]
-			if err := strict(bytes.NewReader(b), &typed); err != nil {
-				return err
-			}
-			*v = typed.Spec
-		default:
-			return errors.New("invalid resource type")
-		}
+		f[path] = fresh
 		return nil
 	}
-	switch {
-	case machine && r.Kind == "Machine":
-		var m Machine
-		if err := decode(&m); err != nil {
-			return err
+	// Preserve the bytes of adjacent documents. In a valid YAML stream a
+	// top-level --- marker cannot be part of a quoted or indented scalar.
+	start, end := 0, len(f[path])
+	d := yaml.NewDecoder(bytes.NewReader(f[path]))
+	for i := 0; i <= index+1; i++ {
+		var n yaml.Node
+		if e := d.Decode(&n); e == io.EOF {
+			break
+		} else if e != nil {
+			return badYAML(e)
 		}
-		c.Machines[r.Name] = m
-	case machine && r.Kind == "RetiredMachine":
-		var typed typedResource[retirement]
-		if err := strict(bytes.NewReader(b), &typed); err != nil {
-			return err
+		if i != index && i != index+1 {
+			continue
 		}
-		if c.Retired == nil {
-			c.Retired = map[string]string{}
+		pos := 0
+		for line := 1; line < n.Line; line++ {
+			j := bytes.IndexByte(f[path][pos:], '\n')
+			if j < 0 {
+				return errors.New("cannot locate YAML document")
+			}
+			pos += j + 1
 		}
-		c.Retired[r.Name] = typed.Spec.UUID
-	case !machine && r.Kind == "Service":
-		var s Service
-		if err := decode(&s); err != nil {
-			return err
+		if i == index {
+			start = pos
+			if bytes.HasPrefix(f[path][pos:], []byte("---")) {
+				fresh = append([]byte("---\n"), fresh...)
+			}
+		} else {
+			end = pos
 		}
-		c.Services[r.Name] = s
-	case !machine && r.Kind == "RetiredService":
-		if r.Spec.Kind != 0 {
-			return errors.New("RetiredService has no spec")
-		}
-		c.RetireServices = append(c.RetireServices, r.Name)
-	default:
-		return errors.New("resource kind must match its directory")
 	}
+	if end < start {
+		return errors.New("invalid YAML document boundaries")
+	}
+	out := slices.Concat(f[path][:start], fresh, f[path][end:])
+	if len(out) > MaxResourceFile {
+		return errors.New("updated YAML exceeds the file limit")
+	}
+	f[path] = out
 	return nil
 }
 
-type typedResource[T any] struct {
-	Kind string `yaml:"kind"`
-	Name string `yaml:"name"`
-	Spec T      `yaml:"spec"`
-}
-type retirement struct {
-	UUID string `yaml:"uuid"`
-}
-
-func (f Files) Compile() (Config, error) { return f.compile(false) }
-
-// Draft allows editing an initially empty template with no trust anchors. It
-// cannot be used to authorize delivery, observation or machine operations.
-func (f Files) Draft() (Config, error) { return f.compile(true) }
-func (f Files) compile(draft bool) (Config, error) {
-	var c Config
-	if len(f) == 0 || len(f) > maxFiles {
-		return Config{}, errors.New("invalid instance file count")
-	}
-	if err := strict(bytes.NewReader(f[RootFile]), &c); err != nil {
-		return Config{}, fmt.Errorf("%s, %w", RootFile, err)
-	}
-	if c.Layout == "files" {
-		if c.Machines != nil || c.Services != nil || c.Retired != nil || c.RetireServices != nil {
-			return Config{}, errors.New("layout files forbids inline inventories and retirement lists")
-		}
-		c.Machines = map[string]Machine{}
-		if c.GitOps != nil {
-			c.Services = map[string]Service{}
-		}
-		total := len(f[RootFile])
-		for _, p := range f.Names() {
-			if p == RootFile {
-				continue
-			}
-			if !ResourcePath(p) {
-				return Config{}, errors.New("invalid resource path")
-			}
-			total += len(f[p])
-			if total > maxBundle {
-				return Config{}, errors.New("combined instance exceeds 4 MiB")
-			}
-			if strings.HasPrefix(p, "resources/services/") && c.GitOps == nil {
-				return Config{}, errors.New("services require gitops configuration")
-			}
-			if err := c.addResource(p, f[p]); err != nil {
-				return Config{}, fmt.Errorf("%s, %w", p, err)
-			}
-		}
-	} else if len(f) != 1 {
-		return Config{}, errors.New("resource files require layout: files")
-	}
-	if err := c.validate(draft); err != nil {
-		return Config{}, err
-	}
-	return c, nil
-}
 func Load(path string) (Config, error) {
-	files, err := ReadFiles(path)
+	f, err := ReadFiles(path)
 	if err != nil {
 		return Config{}, err
 	}
-	return files.Compile()
-}
-
-// Split returns an instance in the canonical file layout without changing the
-// caller's model or writing files.
-func Split(c Config) (Files, error) {
-	if err := c.Validate(); err != nil {
-		return nil, err
-	}
-	out := Files{}
-	emit := func(path string, obj any) error {
-		var buf bytes.Buffer
-		enc := yaml.NewEncoder(&buf)
-		enc.SetIndent(2)
-		if err := enc.Encode(obj); err != nil {
-			return errors.New("cannot encode configuration")
-		}
-		if err := enc.Close(); err != nil {
-			return err
-		}
-		out[path] = buf.Bytes()
-		return nil
-	}
-	for n, m := range c.Machines {
-		if err := emit("resources/machines/"+n+".yaml", typedResource[Machine]{"Machine", n, m}); err != nil {
-			return nil, err
-		}
-	}
-	for n, id := range c.Retired {
-		if err := emit("resources/machines/"+n+".yaml", typedResource[retirement]{"RetiredMachine", n, retirement{id}}); err != nil {
-			return nil, err
-		}
-	}
-	for n, s := range c.Services {
-		if err := emit("resources/services/"+n+".yaml", serviceDocument{LocalAPIVersion, "Service", metadata{n}, s}); err != nil {
-			return nil, err
-		}
-	}
-	for _, n := range c.RetireServices {
-		if err := emit("resources/services/"+n+".yaml", resource{Kind: "RetiredService", Name: n}); err != nil {
-			return nil, err
-		}
-	}
-	c.Machines = nil
-	c.Retired = nil
-	c.Services = nil
-	c.RetireServices = nil
-	c.Layout = "files"
-	if err := emit(RootFile, c); err != nil {
-		return nil, err
-	}
-	if _, err := out.Compile(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return f.Compile()
 }

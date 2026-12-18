@@ -63,30 +63,29 @@ func matchesNetwork(docs map[string]object, r Request) bool {
 	return true
 }
 
-func verifyMachine(raw []byte, r Request, s *secrets) bool {
+func targetDocuments(raw []byte, r Request) map[string]object {
 	docs := map[string]object{}
 	for _, doc := range documents(raw) {
 		id := documentID(doc)
 		if id != "" && text(doc, "apiVersion") != "v1alpha1" {
-			return false
+			return nil
 		}
 		if docs[id] != nil {
-			return false
+			return nil
 		}
 		docs[id] = doc
 	}
 	root := docs[""]
 	if text(root, "version") != "v1alpha1" || text(root, "machine", "type") != r.Role || at(root, "machine", "install") != nil ||
-		text(root, "machine", "token") != s.TrustdInfo.Token || text(root, "cluster", "token") != s.Secrets.BootstrapToken ||
-		text(root, "machine", "ca", "crt") != s.Certs.OS.Crt || !stringsMatch(list(root, "machine", "certSANs"), r.sans()) {
-		return false
+		!stringsMatch(list(root, "machine", "certSANs"), r.sans()) {
+		return nil
 	}
 	expected := kind("UnattendedInstallConfig", object{
 		"installer":    object{"image": r.Installer},
 		"provisioning": object{"diskSelector": object{"match": `disk.dev_path == "` + r.Disk + `"`}, "wipe": false},
 	})
 	if !reflect.DeepEqual(docs["UnattendedInstallConfig"], expected) {
-		return false
+		return nil
 	}
 	host, cluster := docs["HostnameConfig"], docs["KubeClusterConfig"]
 	if text(host, "hostname") != r.Hostname || host["auto"] != nil ||
@@ -95,15 +94,28 @@ func verifyMachine(raw []byte, r Request, s *secrets) bool {
 		!stringsMatch(list(docs["KubeNetworkConfig"], "podSubnets"), []string{podSubnet}) ||
 		!stringsMatch(list(docs["KubeNetworkConfig"], "serviceSubnets"), []string{serviceSubnet}) ||
 		!strings.HasSuffix(text(docs["KubeletConfig"], "image"), ":"+r.KubernetesVersion) {
-		return false
+		return nil
 	}
 	node := docs["KubeNodeConfig"]
 	wg := docs["WireguardConfig/wg0"]
 	mesh := r.NodeCount > 1
 	subnet := []string{r.MeshIP.String() + "/32"}
 	if mesh != (wg != nil) || mesh && !stringsMatch(list(node, "nodeIP", "validSubnets"), subnet) {
+		return nil
+	}
+	return docs
+}
+
+func verifyMachine(raw []byte, r Request, s *secrets) bool {
+	docs := targetDocuments(raw, r)
+	root := docs[""]
+	if docs == nil || text(root, "machine", "token") != s.TrustdInfo.Token || text(root, "cluster", "token") != s.Secrets.BootstrapToken ||
+		text(root, "machine", "ca", "crt") != s.Certs.OS.Crt {
 		return false
 	}
+	node, wg := docs["KubeNodeConfig"], docs["WireguardConfig/wg0"]
+	mesh := r.NodeCount > 1
+	subnet := []string{r.MeshIP.String() + "/32"}
 	if r.Role == "worker" {
 		cas := list(docs["KubeAPIServerCAConfig"], "acceptedCAs")
 		if len(cas) != 1 {

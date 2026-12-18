@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
@@ -32,6 +31,7 @@ func (b *bounded) Write(p []byte) (int, error) {
 
 func (a Access) query(ctx context.Context, tool, path string, expected [32]byte, args ...string) ([]byte, error) {
 	b, err := credential(path)
+	defer clear(b)
 	if err != nil || sha256.Sum256(b) != expected {
 		return nil, ErrProfile
 	}
@@ -41,7 +41,7 @@ func (a Access) query(ctx context.Context, tool, path string, expected [32]byte,
 	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
 		return nil, errors.New("local client unavailable")
 	}
-	cmd.Env = []string{"LC_ALL=C", "TALOSCONFIG=" + a.talosPath, "KUBECONFIG=" + a.kubePath, "HOME=" + os.Getenv("HOME")}
+	cmd.Env = []string{"LC_ALL=C", "TALOSCONFIG=" + a.talosPath, "KUBECONFIG=" + a.kubePath, "HOME=/nonexistent"}
 	stdout := new(bounded)
 	// Do not expose command output, stderr, credentials or command arguments on failure.
 	cmd.Stdout = struct{ io.Writer }{stdout}

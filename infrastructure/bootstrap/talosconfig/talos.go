@@ -64,11 +64,15 @@ func hostAddress(a netip.Addr) bool {
 }
 
 func (r Request) valid() bool {
+	return len(r.Secrets) > 0 && len(r.Secrets) <= limit && r.validTarget()
+}
+
+func (r Request) validTarget() bool {
 	if !intent.Name(r.Name) || !intent.Name(r.Hostname) || (r.Role != "controlplane" && r.Role != "worker") ||
 		!hostAddress(r.Endpoint) || r.TalosVersion != Version || !intent.Version(r.KubernetesVersion) ||
 		!strings.HasPrefix(r.KubernetesVersion, "v1.") || !wholeDisk.MatchString(r.Disk) ||
 		len(r.Installer) > 512 || !image.MatchString(r.Installer) || strings.Contains(r.Installer, "..") ||
-		r.NodeCount < 1 || r.NodeCount > 256 || len(r.AdditionalSANs) > 32 || len(r.Secrets) == 0 || len(r.Secrets) > limit || len(r.NetworkPatch) > limit {
+		r.NodeCount < 1 || r.NodeCount > 256 || len(r.AdditionalSANs) > 32 || len(r.NetworkPatch) > limit {
 		return false
 	}
 	for _, a := range r.AdditionalSANs {

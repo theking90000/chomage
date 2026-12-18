@@ -16,7 +16,6 @@ import (
 const usage = `Usage
   bootstrap init [directory] [options]
   bootstrap init --resume
-  bootstrap init --split
 
 Initialize an empty directory or an empty Git clone and create a local main commit.
 By default there is no remote write. Use an existing empty private repository for --push.
@@ -30,18 +29,14 @@ By default there is no remote write. Use an existing empty private repository fo
   --push               publish the new main branch after verifying an empty remote
   --no-push            skip the publication prompt and stay local
   --non-interactive    skip prompts (defaults to no recovery setup and no push)
-  --from FILE          convert infrastructure only, without GitOps or recovery state
-
-Use --split alone inside an existing instance to convert its inline inventory in
-place. Review and commit the resulting files together.
 `
 
 type options struct {
-	dir, name, repository, recovery, from string
-	hostKey                               string
-	operatorGit                           bool
-	push, noPush, batch                   bool
-	writer, writerSet                     bool
+	dir, name, repository, recovery string
+	hostKey                         string
+	operatorGit                     bool
+	push, noPush, batch             bool
+	writer, writerSet               bool
 }
 
 func parseOptions(args []string) (options, error) {
@@ -53,7 +48,6 @@ func parseOptions(args []string) (options, error) {
 	fs.StringVar(&o.hostKey, "git-host-key", "", "")
 	fs.BoolVar(&o.operatorGit, "operator-git", false, "")
 	fs.StringVar(&o.recovery, "recovery", "", "")
-	fs.StringVar(&o.from, "from", "", "")
 	fs.BoolVar(&o.push, "push", false, "")
 	fs.BoolVar(&o.writer, "dashboard-writer", false, "")
 	fs.BoolVar(&o.noPush, "no-push", false, "")
@@ -84,12 +78,6 @@ func parseOptions(args []string) (options, error) {
 			o.writerSet = true
 		}
 	})
-	if o.from != "" {
-		if o.recovery != "" && o.recovery != "none" {
-			return o, errors.New("--from only converts public configuration, preserve the original credentials separately")
-		}
-		o.recovery = "none"
-	}
 	target := "."
 	if len(targets) == 1 {
 		target = targets[0]
@@ -148,13 +136,7 @@ func (p prompt) confirm(label string) (bool, error) {
 	}
 }
 
-func (o *options) complete(p prompt, origin string, source *intent.Config) error {
-	if source != nil {
-		if o.name != "" && o.name != source.Cluster.Name {
-			return errors.New("cannot rename an imported cluster")
-		}
-		o.name = source.Cluster.Name
-	}
+func (o *options) complete(p prompt, origin string) error {
 	if o.name == "" {
 		def := strings.ToLower(filepath.Base(o.dir))
 		if !intent.Name(def) {

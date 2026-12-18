@@ -22,6 +22,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
@@ -102,13 +103,12 @@ func (f fixture) replaceArchive(t *testing.T, change func(map[string][]byte)) {
 	must(t, err)
 	r, err := recovery.Recipient(id)
 	must(t, err)
-	path := filepath.Join(f.root, bundle)
-	files, err := recovery.Open(fixtureName, load(t, path), id)
+	files, err := recovery.Open(fixtureName, f.cipher(t), id)
 	must(t, err)
 	change(files)
 	cipher, err := recovery.Seal(fixtureName, files, r)
 	must(t, err)
-	store(t, path, cipher)
+	f.writeCipher(t, cipher)
 }
 
 func TestReissueRespectsClientLifetimesAndRoles(t *testing.T) {
@@ -254,7 +254,7 @@ func TestReissueFailsClosedBeforeUsingSigners(t *testing.T) {
 	f := newFixture(t)
 	f.seal(t)
 	f.cleanHome(t)
-	path := filepath.Join(f.root, bundle)
+	path := f.keyringPath(t)
 	original := load(t, path)
 	for _, variant := range []string{
 		"current", "missing-signers", "missing-talos", "missing-kube", "wrong-signer", "bad-ca-key",
@@ -413,7 +413,7 @@ func TestRecoveryNeverPublishesSignerAsOperationalKey(t *testing.T) {
 	f := newFixture(t)
 	f.seal(t)
 	f.cleanHome(t)
-	path := filepath.Join(f.root, bundle)
+	path := f.keyringPath(t)
 	original := load(t, path)
 	for _, variant := range []string{"ssh", "copied-export"} {
 		t.Run(variant, func(t *testing.T) {
@@ -426,6 +426,11 @@ func TestRecoveryNeverPublishesSignerAsOperationalKey(t *testing.T) {
 					must(t, err)
 					files["ssh"] = pem.EncodeToMemory(block)
 					files["ssh.pub"] = ssh.MarshalAuthorizedKey(public)
+					// Keep public and encrypted keys consistent. The specific
+					// issuer reuse check must still reject this profile.
+					f.editRing(t, func(r *intent.Keyring) {
+						r.PublicKeys["machine"] = string(bytes.TrimSpace(files["ssh.pub"]))
+					})
 				} else {
 					files["wireguard.json"] = bytes.Clone(f.secrets)
 				}
@@ -450,8 +455,7 @@ func TestReissueWithOnlyOnePassphrase(t *testing.T) {
 	f.seal(t)
 	id, err := recovery.Identity(load(t, f.offline))
 	must(t, err)
-	path := filepath.Join(f.root, bundle)
-	files, err := recovery.Open(fixtureName, load(t, path), id)
+	files, err := recovery.Open(fixtureName, f.cipher(t), id)
 	must(t, err)
 	files["talosconfig"] = f.talosConfig(f.tc.signedClient(t, roleTemplate(true, true)))
 	files["kubeconfig"] = f.kubeConfig(f.kc.signedClient(t, roleTemplate(false, true)))
@@ -460,7 +464,7 @@ func TestReissueWithOnlyOnePassphrase(t *testing.T) {
 	must(t, err)
 	cipher, err := recovery.Seal(fixtureName, files, r)
 	must(t, err)
-	store(t, path, cipher)
+	f.writeCipher(t, cipher)
 	before := capture(t, f.root)
 	f.cleanHome(t)
 	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")

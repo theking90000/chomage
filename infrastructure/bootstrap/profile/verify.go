@@ -28,11 +28,22 @@ func authority(c intent.Config) []byte {
 	if c.GitOps != nil {
 		remote = c.GitOps.Repository
 	}
+	// During installation bind all inputs that can affect a disk write. Once
+	// the system UID is known, the ordinary editable inventory takes over.
+	var target string
+	if c.Cluster.Trust.Pending != "" {
+		b, _ := json.Marshal(struct {
+			Cluster  intent.Cluster
+			Machines map[string]intent.Machine
+		}{c.Cluster, c.Machines})
+		target = fmt.Sprintf("sha256:%x", sha256.Sum256(b))
+	}
 	data, _ := json.Marshal(struct {
 		Name   string
 		Trust  intent.Trust
 		Remote string
-	}{c.Cluster.Name, c.Cluster.Trust, remote})
+		Target string `json:",omitempty"`
+	}{c.Cluster.Name, c.Cluster.Trust, remote, target})
 	return data
 }
 
@@ -110,7 +121,7 @@ func oneBlock(b []byte, types ...string) bool {
 
 func signers(c intent.Config, files map[string][]byte, operational map[string]bool) error {
 	invalid := errors.New("expected a complete Talos secrets export with valid signers matching both trust anchors")
-	if err := c.Validate(); err != nil {
+	if err := c.ValidateCredentials(); err != nil {
 		return invalid
 	}
 	d := yaml.NewDecoder(bytes.NewReader(files["talos-secrets.yaml"]))
@@ -164,14 +175,6 @@ func signers(c intent.Config, files map[string][]byte, operational map[string]bo
 	return nil
 }
 
-func policy(sops []byte) ([]byte, error) {
-	id, err := age.ParseX25519Identity(strings.TrimSpace(string(sops)))
-	if err != nil {
-		return nil, errors.New("missing or invalid SOPS identity")
-	}
-	return fmt.Appendf(nil, "creation_rules:\n  - path_regex: '^secrets/.*\\.sops\\.(yaml|json)$'\n    age: '%s'\n", id.Recipient().String()), nil
-}
-
 // Keep the profile dedicated, including the public half. An SSH agent is
 // never used to fill in missing material.
 func matchSSH(key, public []byte) bool {
@@ -213,8 +216,8 @@ func validateCustody(c intent.Config, files map[string][]byte) error {
 	if !bytes.Equal(authority(c), files["authority.json"]) {
 		return errors.New("recovery credentials belong to a different trust domain or repository")
 	}
-	if _, err := policy(files["sops.agekey"]); err != nil {
-		return err
+	if _, err := age.ParseX25519Identity(strings.TrimSpace(string(files["sops.agekey"]))); err != nil {
+		return errors.New("invalid SOPS identity")
 	}
 	seen := map[string]bool{}
 	for _, key := range []string{"flux", "git-writer", "dashboard-writer", "ssh"} {

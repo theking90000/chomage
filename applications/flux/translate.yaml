@@ -1,0 +1,51 @@
+# Flux applies these generic patches in memory. No patch lives in the instance.
+# Only version information crosses from infrastructure into the app namespace.
+- target: {group: 'chomage[.]dev', version: v1, kind: Cluster}
+  patch: |-
+    - {op: replace, path: /apiVersion, value: v1}
+    - {op: replace, path: /kind, value: ConfigMap}
+    - {op: replace, path: /metadata/name, value: chomage-platform}
+    - {op: add, path: /data, value: {}}
+    - {op: move, from: /spec/talos, path: /data/talos}
+    - {op: move, from: /spec/kubernetes, path: /data/kubernetes}
+    - {op: move, from: /spec/flux, path: /data/flux}
+    - {op: remove, path: /spec}
+# Kustomize discards local-config before server-side apply. Remove spec first
+# so even a changed filter cannot turn a Keyring into a usable credential.
+- target: {group: 'chomage[.]dev', version: v1, kind: 'Machine|RetiredMachine|Keyring'}
+  patch: |-
+    - {op: remove, path: /spec}
+    - op: add
+      path: /metadata/annotations
+      value: {config.kubernetes.io/local-config: "true"}
+# Refuse direct native releases instead of permitting an alternative service
+# account, chart source, cluster or install policy through another API.
+- target: {group: 'helm[.]toolkit[.]fluxcd[.]io', kind: HelmRelease}
+  patch: |-
+    - {op: test, path: /apiVersion, value: chomage.dev/v1}
+# Default an omitted values map before selecting the only three application
+# fields allowed to cross the boundary. Never forward the supplied spec.
+- target: {group: 'chomage[.]dev', version: v1, kind: Application}
+  patch: |-
+    apiVersion: chomage.dev/v1
+    kind: Application
+    metadata:
+      name: unused
+    spec:
+      values: {}
+- target: {group: 'chomage[.]dev', version: v1, kind: Application}
+  patch: |-
+    - {op: move, from: /spec, path: /input}
+    - {op: add, path: /spec, value: {}}
+    - {op: move, from: /input/values, path: /spec/values}
+    - {op: replace, path: /apiVersion, value: helm.toolkit.fluxcd.io/v2}
+    - {op: replace, path: /kind, value: HelmRelease}
+    - {op: add, path: /spec/interval, value: 10m}
+    - {op: add, path: /spec/serviceAccountName, value: chomage-release}
+    - {op: add, path: /spec/chart, value: {spec: {sourceRef: {kind: HelmRepository, name: chomage}}}}
+    - {op: move, from: /input/package, path: /spec/chart/spec/chart}
+    - {op: move, from: /input/version, path: /spec/chart/spec/version}
+    - {op: remove, path: /input}
+    - {op: copy, from: /metadata/name, path: /spec/releaseName}
+    - {op: add, path: /spec/install, value: {crds: Skip}}
+    - {op: add, path: /spec/upgrade, value: {crds: Skip}}

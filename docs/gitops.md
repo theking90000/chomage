@@ -1,31 +1,36 @@
-# Flux on one branch
+# From a resource to a release
 
-The instance owns `main`. Flux reads a sparse checkout of `deploy/` and `resources/services/`. Its [GitRepository](https://fluxcd.io/flux/components/source/gitrepositories/#sparse-checkout) also filters the artifact to those directories. This limits the published artifact. The read-only Git deploy key is still repository-wide. Encryption of all private material remains essential.
+The private repository holds Chomage resources on `main`. Bootstrap owns the Git reader, namespaces, initial controller installation and a small set of platform objects. [Flux](https://fluxcd.io/flux/components/kustomize/kustomizations/) then watches Git and builds resources using the [product's translation rules](../applications/flux/translate.yaml). Neither an application edit nor a dashboard push needs a local render step.
 
-```text
-Git main ──→ GitRepository ──→ Kustomization (./deploy)
-                                     │
-                  ┌──────────────────┴────────────────────┐
-            Kubernetes objects                      HelmRelease
-                  │                                       │
-             controllers                      OCI chart + valuesFrom
+```yaml
+apiVersion: chomage.dev/v1
+kind: Application
+metadata:
+  name: welcome
+spec:
+  package: http
+  version: 1.0.0
+  values:
+    message: Hello from Git
 ```
 
-[Bootstrap](../applications/flux/binding.go) connects the cluster, owns the restricted namespaces, service account, Role, RoleBinding, immutable Git Secret and two named Flux objects. It refuses to adopt foreign resources or redirect credentials. A short-lived local grant is optional. On a recovered workstation, a needed change is displayed for one-run approval. A clean deployment needs no grant.
+This document selects a chart. The chart defines its own values, dependencies, health checks and workload resources. The chart source is configured once through `Cluster.spec.charts`, an HTTPS or OCI repository. Publish the exact chart version there before enabling the application. This checkout contains source code and examples. Private chart publication and pull credentials require separate provisioning.
 
-The initial binding can reconcile ConfigMaps, Deployments and Services in its target namespace. A Helm workload needs a Helm controller, explicit permissions on the appropriate Flux objects and a release-scoped installer. Avoid giving an application controller credentials for the Talos or Kubernetes CAs.
+## Ownership
 
-## Edit an application
+| Resource | Consumer | Rendered output |
+|---|---|---|
+| Cluster | Bootstrap and Flux | A public ConfigMap with the three target versions |
+| Machine and RetiredMachine | Bootstrap | Excluded from the applied manifests |
+| Keyring | Local operator | Excluded from the applied manifests |
+| Application | Flux | Namespaced HelmRelease with a fixed source, account and release name |
 
-1. Edit a native input file in the instance. For a Helm release, the [dashboard example](../applications/dashboard/examples/) turns `values.yaml` into a ConfigMap through Kustomize. Its name is referenced by [HelmRelease valuesFrom](https://fluxcd.io/flux/components/helm/helmreleases/#values-references). The chart stays in the product and is distributed by immutable OCI reference.
-2. Review the rendered resources with `kubectl kustomize deploy`. The [HTTP example](../applications/http/) uses a local Kustomize replacement to serve one line of public text without an extra controller.
-3. Commit and push to main. The cluster reconciles without an operator laptop, a dashboard, a code generator or a CI job. A change to a machine still requires bootstrap.
-4. Check the actual revision, the reconciler conditions and individual workloads separately. A reconciled commit does not establish application readiness or data integrity.
+The [GitRepository](https://fluxcd.io/flux/components/source/gitrepositories/) selects YAML files. Its artifact can contain encrypted Keyring ciphertext. Treat artifact access as private. The mapper strips the Keyring spec and marks its document as local to the build. The password, issuing keys and bootstrap publisher never belong in the repository reader Secret. Only the repository's read key and host pin go there.
 
-## Operate the binding
+The installed Flux Kustomization carries generic JSON and merge patches. Flux synthesizes the build in memory when the source has ordinary YAML. The [HelmRelease](https://fluxcd.io/flux/components/helm/helmreleases/) receives the package, exact version and values. Native chart options stay in the chart. The configured reconciler cannot write Secrets. The release service account can manage Helm storage and selected workloads in the separate application namespace. It currently cannot create cross-namespace RBAC. Treat that namespace as a single trust domain. Protect direct Git write access accordingly.
 
-From a clean checkout run `bootstrap --plan`. Bootstrap compares the local and remote commits using the recovered read key. It checks the current observed generations of both Flux resources and their exact Git revisions. The normal command can push committed, fast-forward changes with the dedicated publisher after confirmation. A newer remote main, detached checkout, untracked deployment edits or a conflicting Git origin stop the operation. The command never merges Git history.
+Application health remains a separate condition from successful application of its HelmRelease. The [dashboard](../applications/dashboard/) observes the referenced Flux objects and commits only reviewed source edits. It can be removed without stopping Flux.
 
-Flux prunes removed declarations. For stateful workloads separate durable storage from the workload lifecycle and explicitly review retention and restore requirements before removing anything. The HTTP example is disposable. Removing its Kustomize entry and files returns the test namespace to the initial inventory. The root Kustomization uses the Orphan deletion policy, so deleting the binding itself cannot serve as an application uninstall command.
+## Verify the translation
 
-Legacy snapshots that mention a generated branch are historical evidence. For an existing destination, suspend the scoped Kustomization, verify its current inventory, prepare the equivalent `deploy/` tree on main and confirm the new source revision before resuming. Verify both inventories before allowing further changes. The reconciler deliberately refuses silent rewrites of existing source references.
+Run `go test -count=1 -v ./applications/flux` with the pinned Flux CLI installed. The test exercises `flux build kustomization --dry-run --in-memory-build` on arbitrary filenames and grouped documents, including a keyring marker. It checks which fields survive and verifies that a direct native HelmRelease is rejected. This tests the mapping locally. Live Git artifact filtering, Helm chart retrieval and rollout need their own checks.

@@ -19,6 +19,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
 )
 
@@ -30,14 +31,6 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) int {
-	if len(args) == 2 && args[0] == "init" && args[1] == "--split" {
-		if err := intent.Migrate("."); err != nil {
-			fmt.Fprintln(errOut, "Cannot split the instance,", err)
-			return 1
-		}
-		fmt.Fprintln(out, "Verified typed resource layout. Review the change and commit the root and resources together.")
-		return 0
-	}
 	if len(args) > 0 && (args[0] == "init" || args[0] == "recovery") {
 		var err error
 		if args[0] == "init" {
@@ -54,10 +47,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore>\n\nRun from an instance checkout. Use init --help or recovery --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  bootstrap init [directory] [options]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore>\n\nRun from an instance checkout. Use init --help or recovery --help for details.")
 		fs.PrintDefaults()
 	}
-	path := fs.String("config", "chomage.yaml", "instance configuration file")
+	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")
 	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
 	planOnly := fs.Bool("plan", false, "observe and plan without publishing or applying changes")
@@ -82,7 +75,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			if *machineReadable {
 				fmt.Fprintln(out, `{"valid":true,"draft":true,"ready":false}`)
 			} else {
-				fmt.Fprintf(out, "Valid draft · %d machine(s) · trust anchors required before adoption\n", len(draft.Machines))
+				fmt.Fprintf(out, "Valid draft · %d machine(s) · platform binding pending\n", len(draft.Machines))
 			}
 			return 0
 		}
@@ -99,24 +92,51 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		return 0
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	if *fixture == "" {
+		info, e := os.Stat(*path)
+		if e != nil || !info.IsDir() {
+			fmt.Fprintln(errOut, "Use the complete instance directory for live access, with its Keyring or explicit TALOSCONFIG and KUBECONFIG.")
+			return 1
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	var d observe.Discovery
+	var p reconcile.Plan
+	var installed *controllers.Result
+	var dir string
 	mode := "read only"
 	if *fixture != "" {
 		mode = "offline simulation"
 		d.State, err = offline(*fixture)
+		p = compare(c, d)
 	} else {
-		if err = profile.Activate(*path, c, !*planOnly); err == nil {
-			d, err = observe.Live(ctx, c)
+		if c.GitOps != nil || c.Cluster.Trust != (intent.Trust{}) {
+			ring, e := files.Keyring(c.Cluster.Name)
+			if e != nil {
+				err = e
+			} else if ring != nil {
+				var s *profile.Session
+				s, err = profile.Open(*path, c)
+				if err == nil {
+					defer s.Close()
+					dir, err = s.Runtime()
+				}
+			}
+		}
+		if err == nil {
+			if *planOnly {
+				mode = "live plan"
+			} else if c.GitOps != nil {
+				mode = "reconcile"
+			}
+			d, p, installed, err = observePlatform(ctx, c, *path, dir, *planOnly)
 		}
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Stopped before reconciliation,", err)
 		return 1
 	}
-	p := reconcile.Compare(c, d.State)
-	p.Blockers = append(p.Blockers, d.Issues...)
 	if ctx.Err() != nil {
 		p.Block("instance", "interrupted", "observation interrupted, run bootstrap again")
 	}
@@ -125,12 +145,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		if *fixture != "" {
 			p.Block("gitops", "offline", "offline evidence cannot verify a remote delivery")
 		} else {
-			if *planOnly {
-				mode = "live plan"
-			} else {
-				mode = "reconcile"
-			}
-			result, e := delivery.Run(ctx, c, *path, d.State, *planOnly, confirmDelivery)
+			result, e := delivery.RunWithProfile(ctx, c, *path, d.State, *planOnly, confirmDelivery, dir)
 			delivered = &result
 			switch {
 			case e != nil:
@@ -146,6 +161,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 	}
 	r := summarize(c, d.State, p, mode)
+	r.Controllers = installed
 	r.Delivery = delivered
 	if err = r.print(out, *machineReadable); err != nil {
 		return 1
@@ -195,15 +211,16 @@ func offline(path string) (reconcile.State, error) {
 }
 
 type summary struct {
-	Mode          string           `json:"mode"`
-	Nodes         []nodeSummary    `json:"nodes"`
-	Kubernetes    string           `json:"kubernetes,omitempty"`
-	Voters        int              `json:"voters"`
-	HealthyVoters int              `json:"healthyVoters"`
-	Flux          reconcile.Flux   `json:"flux"`
-	Plan          reconcile.Plan   `json:"plan"`
-	Converged     bool             `json:"converged"`
-	Delivery      *delivery.Result `json:"delivery,omitempty"`
+	Mode          string              `json:"mode"`
+	Nodes         []nodeSummary       `json:"nodes"`
+	Kubernetes    string              `json:"kubernetes,omitempty"`
+	Voters        int                 `json:"voters"`
+	HealthyVoters int                 `json:"healthyVoters"`
+	Flux          reconcile.Flux      `json:"flux"`
+	Plan          reconcile.Plan      `json:"plan"`
+	Converged     bool                `json:"converged"`
+	Controllers   *controllers.Result `json:"controllers,omitempty"`
+	Delivery      *delivery.Result    `json:"delivery,omitempty"`
 }
 type nodeSummary struct {
 	Name    string              `json:"name"`
@@ -253,6 +270,11 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 	} else {
 		fmt.Fprintln(w, "Flux state unknown")
 	}
+	if installed := r.Controllers; installed != nil {
+		for _, op := range installed.Applied {
+			fmt.Fprintln(w, "DONE    ", op)
+		}
+	}
 	if d := r.Delivery; d != nil {
 		for _, op := range d.Applied {
 			fmt.Fprintln(w, "DONE    ", op)
@@ -271,14 +293,14 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
 	}
 	if r.Converged {
-		if r.Delivery != nil && len(r.Delivery.Applied) > 0 {
+		if r.Controllers != nil && len(r.Controllers.Applied) > 0 || r.Delivery != nil && len(r.Delivery.Applied) > 0 {
 			_, err := fmt.Fprintln(w, "Changes applied and verified")
 			return err
 		}
 		_, err := fmt.Fprintln(w, "All observed checks passed · no changes")
 		return err
 	}
-	if r.Delivery != nil && r.Mode == "reconcile" {
+	if (r.Delivery != nil || r.Controllers != nil) && r.Mode == "reconcile" {
 		_, err := fmt.Fprintln(w, "Convergence unconfirmed · inspect the current state before retrying")
 		return err
 	}

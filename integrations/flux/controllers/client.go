@@ -71,7 +71,10 @@ func command(ctx context.Context, tool string, env []string, data []byte, args .
 }
 
 func (k client) state(ctx context.Context) (reconcile.State, error) {
-	d, err := observe.Live(ctx, k.c)
+	d, err := k.access.Live(ctx, k.c)
+	if len(d.Issues) > 0 {
+		return reconcile.State{}, errPlatform
+	}
 	return d.State, err
 }
 
@@ -98,8 +101,8 @@ func (k client) create(ctx context.Context, doc object, preview bool) (object, e
 func (k client) raw(ctx context.Context, data []byte, args ...string) (object, error) {
 	// Recheck both dedicated files and their certificate lifetimes before
 	// every request. Never fall back to a workstation context.
-	a, err := observe.Credentials(k.c)
-	if err != nil || a != k.access {
+	a := k.access
+	if err := a.Recheck(k.c); err != nil {
 		return nil, observe.ErrProfile
 	}
 	path, name, err := a.KubernetesProfile()

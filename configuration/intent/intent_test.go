@@ -1,17 +1,36 @@
 package intent
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
+// Synthetic inline input exercises Decode independently of repository discovery.
+const inlineFixture = `schema: chomage/v1
+cluster:
+  name: workshop
+  talos: v1.14.8
+  kubernetes: v1.37.1
+  flux: v2.10.2
+  trust:
+    talosCA: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    kubernetesCA: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    systemUID: 9d1c26df-b04f-4e16-adf5-5bcfaf045d1f
+machines:
+  beacon:
+    role: controlplane
+    address: 192.0.2.10
+    arch: amd64
+    firmware: bios
+    identity:
+      uuid: 59e927e5-2450-46c9-8682-07af5d6e0fd8
+      mac: "02:00:00:00:00:10"
+      disk: /dev/vda
+      bytes: 42949672960
+`
+
 func TestStrictConfig(t *testing.T) {
-	b, err := os.ReadFile("../../examples/chomage.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	good := string(b)
+	good := inlineFixture
 	if _, err := Decode(strings.NewReader(good)); err != nil {
 		t.Fatal(err)
 	}
@@ -77,11 +96,7 @@ func TestCollisions(t *testing.T) {
 }
 
 func FuzzDecode(f *testing.F) {
-	b, err := os.ReadFile("../../examples/chomage.yaml")
-	if err != nil {
-		f.Fatal(err)
-	}
-	f.Add(string(b))
+	f.Add(inlineFixture)
 	f.Add("---\n")
 	f.Fuzz(func(t *testing.T, s string) {
 		c, err := Decode(strings.NewReader(s))
@@ -89,4 +104,44 @@ func FuzzDecode(f *testing.F) {
 			t.Fatal("broken validation contract")
 		}
 	})
+}
+
+func TestRepositoryAndNamespaces(t *testing.T) {
+	for _, source := range []string{"git@git.example.org:group/instance.git", "https://git.example.org/group/instance.git", repository} {
+		normalized, err := SSHRepository(source)
+		if err != nil || normalized != repository {
+			t.Fatal("wrong canonical SSH URL", err)
+		}
+	}
+	for _, source := range []string{"git@host", "ssh://root@git.example.org/repo", "https://git.example.org:443/repo",
+		"https://UNPRINTABLE@git.example.org/repo", "ssh://git@git.example.org:99999/repo",
+		repository + "?token=UNPRINTABLE", repository + "/../repo"} {
+		if got, err := SSHRepository(source); err == nil || got != "" || strings.Contains(err.Error(), "UNPRINTABLE") {
+			t.Fatal("accepted or exposed invalid repository URL")
+		}
+	}
+	c, _ := splitFixture(t)
+	if c.GitOps.Host() != "git.example.org" {
+		t.Fatal("wrong host")
+	}
+	c.GitOps.Repository = "ssh://git@git.example.org:2222/group/instance.git"
+	c.GitOps.SyncNamespace, c.GitOps.WorkloadNamespace = "git-reader", "apps"
+	f, err := Split(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.Compile()
+	if err != nil || got.GitOps == nil || *got.GitOps != *c.GitOps || got.GitOps.Host() != "[git.example.org]:2222" {
+		t.Fatal("custom namespace or SSH port changed", err)
+	}
+	for _, ns := range []string{"default", "flux-system", "kube-system", "git-reader", "INVALID"} {
+		c.GitOps.WorkloadNamespace = ns
+		if c.Validate() == nil {
+			t.Fatal("accepted unsafe namespace")
+		}
+	}
+	c.GitOps = nil
+	if c.Validate() == nil {
+		t.Fatal("accepted applications without a source repository")
+	}
 }

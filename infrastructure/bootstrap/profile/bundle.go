@@ -21,7 +21,6 @@ import (
 	"github.com/theking90000/chomage/integrations/recovery"
 )
 
-const bundle = "recovery/instance.age"
 const github = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
 
 func wipe(files map[string][]byte) {
@@ -31,7 +30,7 @@ func wipe(files map[string][]byte) {
 }
 
 func config(root string) (intent.Config, error) {
-	f, err := intent.ReadFiles(filepath.Join(root, intent.RootFile))
+	f, err := intent.ReadFiles(root)
 	if err != nil {
 		return intent.Config{}, err
 	}
@@ -95,21 +94,23 @@ func unlock(root string, c intent.Config, mode string, create bool) (lockbox, ma
 // Both callers validate the clients separately. Only Reissue accepts
 // historically valid clients, and only for offline replacement.
 func openArchive(root string, c intent.Config, mode string, create bool) (lockbox, map[string][]byte, error) {
-	dir := filepath.Join(root, "recovery")
-	if info, e := os.Lstat(dir); e == nil && !info.IsDir() || e != nil && !errors.Is(e, os.ErrNotExist) {
-		return lockbox{}, nil, errors.New("recovery must be a real directory")
+	ring, err := readKeyring(root, c.Cluster.Name)
+	if err != nil {
+		return lockbox{}, nil, err
 	}
-	path := filepath.Join(root, bundle)
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) && create {
+	if ring == nil && create {
 		if mode == "" {
 			mode = "key"
 		}
 		k, err := keys(root, c.Cluster.Name, mode, true)
 		return k, map[string][]byte{}, err
 	}
-	cipher, err := read(path, recovery.MaxCiphertext, false)
+	if ring == nil {
+		return lockbox{}, nil, errors.New("missing encrypted Keyring in the instance")
+	}
+	cipher, err := ring.Ciphertext()
 	if err != nil {
-		return lockbox{}, nil, errors.New("encrypted recovery/instance.age unavailable, provide dedicated TALOSCONFIG and KUBECONFIG or check out the complete instance")
+		return lockbox{}, nil, err
 	}
 	expected := "key"
 	if bytes.HasPrefix(cipher, []byte("age-encryption.org/v1\n-> scrypt ")) {
@@ -137,19 +138,14 @@ func openArchive(root string, c intent.Config, mode string, create bool) (lockbo
 		wipe(files)
 		return lockbox{}, nil, err
 	}
-	if err = enrollment(root, files, false); err != nil {
+	public, e := publicInfo(files)
+	if e != nil || public.SOPSRecipient != ring.SOPSRecipient || !maps.Equal(ring.PublicKeys, public.PublicKeys) {
 		wipe(files)
-		return lockbox{}, nil, err
+		return lockbox{}, nil, errors.New("public keys or recipient differ from the encrypted Keyring")
 	}
 	if err = separate(k, files); err != nil {
 		wipe(files)
 		return lockbox{}, nil, err
-	}
-	expectedPolicy, err := policy(files["sops.agekey"])
-	actual, e := read(filepath.Join(root, ".sops.yaml"), 16384, false)
-	if err != nil || e != nil || !bytes.Equal(actual, expectedPolicy) {
-		wipe(files)
-		return lockbox{}, nil, errors.New("public SOPS policy does not match the encrypted recovery identity")
 	}
 	return k, files, nil
 }
@@ -162,70 +158,6 @@ func privateProfile(files map[string][]byte) map[string][]byte {
 	return p
 }
 
-func persist(root string, c intent.Config, k lockbox, files map[string][]byte) error {
-	if err := validate(c, files); err != nil {
-		return err
-	}
-	if err := separate(k, files); err != nil {
-		return err
-	}
-	cipher, err := recovery.Seal(c.Cluster.Name, files, k.recipient)
-	if err != nil {
-		return err
-	}
-	checked, err := recovery.Open(c.Cluster.Name, cipher, k.identity)
-	defer wipe(checked)
-	if err != nil || !maps.EqualFunc(checked, files, bytes.Equal) {
-		return errors.New("recovery self-check failed")
-	}
-	p, err := policy(files["sops.agekey"])
-	if err != nil {
-		return err
-	}
-	sopsPath := filepath.Join(root, ".sops.yaml")
-	if _, err = os.Lstat(sopsPath); errors.Is(err, os.ErrNotExist) {
-		if err = exclusive(sopsPath, p); err != nil {
-			return err
-		}
-	} else if b, e := read(sopsPath, 16384, false); e != nil || !bytes.Equal(p, b) {
-		return errors.New("refusing to replace an existing SOPS policy")
-	}
-	dir := filepath.Join(root, "recovery")
-	if err = os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return errors.New("cannot create recovery directory")
-	}
-	df, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
-	if err != nil {
-		return errors.New("invalid recovery directory")
-	}
-	defer df.Close()
-	f, err := os.CreateTemp(dir, ".sealed-")
-	if err != nil {
-		return errors.New("cannot write encrypted recovery material")
-	}
-	defer os.Remove(f.Name())
-	n, werr := f.Write(cipher)
-	serr := f.Sync()
-	cerr := f.Close()
-	if n != len(cipher) || errors.Join(werr, serr, cerr) != nil {
-		return errors.New("incomplete encrypted write, preserving previous bundle")
-	}
-	if os.Rename(f.Name(), filepath.Join(root, bundle)) != nil || df.Sync() != nil {
-		return errors.New("cannot confirm publishing the encrypted bundle, check the filesystem")
-	}
-	return nil
-}
-
-// Setup is the initializer callback. A new instance cannot inherit a different
-// profile which happens to use the same short name.
-func Setup(ctx context.Context, root, name, mode string) error {
-	return SetupWithWriter(ctx, root, name, mode, false)
-}
-
-func SetupWithWriter(ctx context.Context, root, name, mode string, writer bool) error {
-	return Initialize(ctx, root, name, mode, InitialKeys{Dashboard: writer})
-}
-
 // InitialKeys selects distinct repository-scoped roles. HostKey is the public
 // Ed25519 host line from a trusted source, without the hostname.
 type InitialKeys struct {
@@ -233,27 +165,8 @@ type InitialKeys struct {
 	HostKey              string
 }
 
-// Initialize runs under the initializer's exclusive checkout lock.
-func Initialize(ctx context.Context, root, name, mode string, auth InitialKeys) error {
-	c, err := config(root)
-	if err != nil || c.Cluster.Name != name {
-		return errors.New("invalid template")
-	}
-	dir, err := Directory(name)
-	if err != nil {
-		return err
-	}
-	if err = outside(root, dir); err != nil {
-		return err
-	}
-	if _, err = os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("profile already exists, preserve it and use a distinct name or XDG_CONFIG_HOME")
-	}
-	k, files, err := unlock(root, c, mode, true)
-	if err != nil {
-		return err
-	}
-	defer wipe(files)
+func populate(c intent.Config, files map[string][]byte, auth InitialKeys) error {
+	var err error
 	if err = sshPair(files, "ssh"); err != nil {
 		return err
 	}
@@ -282,19 +195,7 @@ func Initialize(ctx context.Context, root, name, mode string, auth InitialKeys) 
 			return err
 		}
 	}
-	if err = fresh(c, files); err != nil {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	if err = persist(root, c, k, files); err != nil {
-		return err
-	}
-	if err = enrollment(root, files, true); err != nil {
-		return err
-	}
-	return recovery.Install(dir, privateProfile(files))
+	return fresh(c, files)
 }
 
 func lock(dir string) (*os.File, error) {
@@ -424,9 +325,6 @@ func Seal(ctx context.Context, root string, opts Options) error {
 			return err
 		}
 	}
-	if err = enrollment(root, files, true); err != nil {
-		return err
-	}
 	// Preserve already-present, verified bytes during adoption. If interrupted,
 	// the authenticated bundle is complete and rerunning fills only missing files.
 	for key, data := range privateProfile(files) {
@@ -479,35 +377,6 @@ func check(root string, install, requirePlatform bool) (Summary, error) {
 	return s, nil
 }
 
-// Hint prints canonical public keys only. Never echo a file or its comment.
-func Hint(out io.Writer, name, mode string) {
-	if mode == "key" {
-		if p, err := keyPath(name); err == nil {
-			fmt.Fprintf(out, "Keep a separate offline copy of the recovery key at %s\n", p)
-		}
-	}
-	dir, err := Directory(name)
-	if err != nil {
-		return
-	}
-	for _, item := range []struct{ file, description string }{
-		{"ssh", "Debian machines · recovery/machine.pub · add via the provider or authorized_keys"},
-		{"flux", "Flux · add to the instance repository with read-only access"},
-		{"git-writer", "Bootstrap publisher · add to the instance repository with write access"},
-		{"dashboard-writer", "Dashboard · add to the instance repository with write access for web edits"},
-	} {
-		data, e := read(filepath.Join(dir, item.file+".pub"), 4096, true)
-		if e != nil {
-			continue
-		}
-		key, _, opts, rest, e := ssh.ParseAuthorizedKey(data)
-		if e != nil || key.Type() != ssh.KeyAlgoED25519 || len(opts) > 0 || len(rest) > 0 {
-			continue
-		}
-		fmt.Fprintf(out, "\n%s\n%s", item.description, ssh.MarshalAuthorizedKey(key))
-	}
-}
-
 // Activate selects only a complete explicit pair or a dedicated profile under
 // the current user configuration. This function runs once in the CLI process.
 func Activate(path string, c intent.Config, allowRestore bool) error {
@@ -522,7 +391,10 @@ func Activate(path string, c intent.Config, allowRestore bool) error {
 	if err != nil {
 		return err
 	}
-	root := filepath.Dir(path)
+	root := path
+	if info, e := os.Stat(root); e == nil && !info.IsDir() {
+		root = filepath.Dir(path)
+	}
 	if err = outside(root, dir); err != nil {
 		return err
 	}
@@ -530,7 +402,7 @@ func Activate(path string, c intent.Config, allowRestore bool) error {
 	_, te := os.Lstat(t)
 	_, ke := os.Lstat(k)
 	if errors.Is(te, os.ErrNotExist) && errors.Is(ke, os.ErrNotExist) {
-		if !allowRestore || filepath.Base(path) != intent.RootFile {
+		if !allowRestore {
 			return errors.New("no TALOSCONFIG or KUBECONFIG, use bootstrap recovery restore before planning")
 		}
 		_, e := check(root, true, true)

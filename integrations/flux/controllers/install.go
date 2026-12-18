@@ -17,6 +17,7 @@ import (
 )
 
 type Options struct {
+	Access    observe.Access
 	Helm      bool
 	PlanOnly  bool
 	Authorize func(config intent.Config, changes []string) bool
@@ -48,8 +49,8 @@ func Run(ctx context.Context, c intent.Config, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	a, err := observe.Credentials(c)
-	if err != nil {
+	a := opts.Access
+	if err := a.Recheck(c); err != nil {
 		return Result{}, err
 	}
 	return install(ctx, client{c: c, access: a}, c, opts, docs)

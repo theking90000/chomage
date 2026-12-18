@@ -1,33 +1,28 @@
 # Architecture and ownership
 
-An instance defines the desired state in `chomage.yaml`. The product provides shared rules. The private instance holds site choices and **public** trust anchors. Credential files live outside Git. Observation files are disposable snapshots.
+An instance is a set of versioned resources. File organization is an operator choice. The same kind and name always identify the same object. The [loader](../configuration/intent/) rejects duplicate identities, invalid references, unknown fields and ambiguous YAML before any action. Source locations are tracked independently so updates can preserve adjacent documents.
 
-| Owner | Responsibilities |
+## One authority per operation
+
+| Owner | Scope |
 |---|---|
-| Operator | Trust anchors, out-of-band access, recovery material, availability of Git, DNS, S3 and registry, approval boundaries |
-| `bootstrap` | Discovery, host preparation, OS, networking before Kubernetes, cluster membership and health, initial etcd bootstrap, minimal Flux controllers and Git trust binding |
-| Flux | Generated applications and supporting services, routing, certificates, scoped DNS, monitoring and application backup resources |
-| Specialized controllers | Child resources such as Pods owned by Deployments and TLS Secrets issued by cert-manager |
+| Instance repository | Desired state, public identity pins and encrypted recovery material |
+| Operator | Master password, initial Git and provider access, decisions that authorize destructive actions |
+| Bootstrap | Host discovery, pre-cluster networking, OS installation, platform identity, control plane bring-up, Flux installation and binding |
+| Flux | Continuous source synchronization and application of the product's generic translation |
+| Helm and other controllers | Chart rendering and reconciliation of the child objects they own |
+| Dashboard | Optional view of Git and live evidence, with reviewed commits to the same branch |
 
-Each declarative object has a single owner. Application changes must leave host PKI and installation intact. Generated resources must be reproducible from a product revision and an instance revision. The [verification record](progress.md) distinguishes the target architecture from current capabilities.
+No application list is compiled into bootstrap. An application is a package, a pinned version and chart-specific values. The [translation](gitops.md) runs inside standard Flux. The product owns Helm charts, images, RBAC and mapping rules. This design keeps the public resource contract independent of deployment mechanics.
 
-## Reconciliation
+## Identity and interruption
 
-1. Decode one bounded document. Reject extra fields, duplicate keys, aliases, invalid references, inconsistent versions and identity collisions before network access.
-2. Read current state with explicit profiles and deadlines. Missing evidence leaves the state unknown. Never try another context, regenerate a key or fall back to unauthenticated maintenance after an authentication failure.
-3. Calculate a deterministic plan. Distinguish blockers, prerequisites, proposed changes and convergence. An orphan needs an explicit retirement decision. An unreachable machine keeps its identity and data.
-4. Isolate execution from observation. Simulations and saved observations cannot authorize writes. Revalidate target, evidence and authorization before any effect. After an interruption observe again, skip completed effects and treat missing acknowledgments as unknown.
-5. Check postconditions. Protect identity and data ahead of convergence. An empty plan only covers the properties actually observed.
+An address is a locator. The initial Debian connection requires independent host authentication. Hardware UUID, MAC, firmware, system disk and exact capacity must agree on subsequent observations. The maintenance endpoint has a different identity. Verify its public key fingerprint through the provider console before sending machine credentials.
 
-## Decisions
+The platform's public CA pins precede its Kubernetes identity. A pending installation is ineligible for ordinary reconciliation. The protected Keyring binds its stage, machine and platform inputs. Once a trusted API provides the `kube-system` UID, the bound instance can enter ordinary reconciliation. A timeout is inconclusive. An unknown write result never justifies a repeated disk install or a second etcd bootstrap.
 
-- Go supports static Linux builds, the Kubernetes ecosystem and the two target architectures from the installed toolchain. The initial dependency set consists of one YAML parser.
-- Use Talos Community and Kubernetes. Start with only the Flux source and kustomize controllers. Require a resource budget for every additional controller and pin versions explicitly.
-- An IP locates a machine. Compare pinned CAs, hardware, disk, node identity and the UID of `kube-system` to detect address reuse and foreign clusters. No individual check authorizes destruction.
-- Use strict SSH host verification for Debian. Authenticate the maintenance endpoint independently before transmitting secrets. Stop on any ambiguity.
-- Preserve default-deny filtering and an out-of-band recovery path for network changes. Establish inter-site encryption before joining hosts. Retain the control-plane taint and budget against allocatable resources.
-- Recover identities from an independent copy, recover the cluster, attach Flux, then restore consistent volumes before starting applications. Keep real identities safe during recovery exercises.
+Recovery starts outside the cluster using the trusted repository and the operator's recovery secret. Only scoped operational identities may be supplied to a workload. See [recovery](recovery.md), [networking](../infrastructure/networking/) and [verification status](progress.md).
 
 ## Technical references
 
-[Talos 1.14 CLI](https://docs.siderolabs.com/talos/v1.14/reference/cli), [Talos release](https://github.com/siderolabs/talos/releases/tag/v1.14.8), [Flux 2.10 Git sources](https://v2-10.docs.fluxcd.io/flux/components/source/gitrepositories/), [Kustomization lifecycle](https://v2-10.docs.fluxcd.io/flux/components/kustomize/kustomizations/), [effective Kubernetes resource requests](https://kubernetes.io/docs/concepts/resource-management/effective-pod-requests-limits/).
+The pinned [Talos CLI](https://docs.siderolabs.com/talos/v1.14/reference/cli), [Talos release](https://github.com/siderolabs/talos/releases/tag/v1.14.8), [Flux Git sources](https://v2-10.docs.fluxcd.io/flux/components/source/gitrepositories/), [Kustomization lifecycle](https://v2-10.docs.fluxcd.io/flux/components/kustomize/kustomizations/) and [Kubernetes resource requests](https://kubernetes.io/docs/concepts/resource-management/effective-pod-requests-limits/) define the external interfaces.

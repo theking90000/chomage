@@ -1,8 +1,0 @@
-apiVersion: chomage.dev/v1
-kind: Service
-metadata:
-  name: welcome
-spec:
-  kind: http
-  machine: beacon
-  message: Hello from the private service

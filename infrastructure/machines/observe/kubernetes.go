@@ -56,7 +56,7 @@ func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 	}
 	for _, d := range deployments {
 		n := d.Metadata.Name
-		if n != "source-controller" && n != "kustomize-controller" {
+		if n != "source-controller" && n != "kustomize-controller" && n != "helm-controller" {
 			continue
 		}
 		version := d.Metadata.Labels["app.kubernetes.io/version"]
@@ -66,10 +66,13 @@ func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 		f.Version = version
 		want := d.Spec.Replicas
 		ready := want > 0 && d.Metadata.DeletionTimestamp == "" && d.Metadata.Generation > 0 && d.Status.ObservedGeneration == d.Metadata.Generation && d.Status.UpdatedReplicas == want && d.Status.ReadyReplicas == want && d.Status.AvailableReplicas == want
-		if n == "source-controller" {
+		switch n {
+		case "source-controller":
 			f.SourceReady = ready
-		} else {
+		case "kustomize-controller":
 			f.KustomizeReady = ready
+		case "helm-controller":
+			f.HelmReady = ready
 		}
 	}
 	sources, ok := list[struct{}](ctx, r, "/apis/source.toolkit.fluxcd.io/v1/gitrepositories")
@@ -110,9 +113,8 @@ func (d *Discovery) warn(n, reason string) {
 	d.Issues = append(d.Issues, reconcile.Finding{Target: n, Code: "observation", Reason: reason})
 }
 
-func Live(ctx context.Context, c intent.Config) (Discovery, error) {
-	a, err := Credentials(c)
-	if err != nil {
+func (a Access) Live(ctx context.Context, c intent.Config) (Discovery, error) {
+	if err := a.Recheck(c); err != nil {
 		return Discovery{}, err
 	}
 	return discover(ctx, a, c), nil

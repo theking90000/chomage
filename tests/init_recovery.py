@@ -6,7 +6,9 @@ import secrets
 import subprocess
 import tempfile
 
-TOOL = Path(__file__).resolve().parents[1] / "bin" / "bootstrap"
+import yaml
+
+TOOL = Path(os.environ.get('BOOTSTRAP', Path(__file__).resolve().parents[1] / 'bin' / 'bootstrap')).resolve()
 
 
 def environment(home):
@@ -47,50 +49,75 @@ def exercise(root):
     password = secrets.token_urlsafe(36).encode()
     source = root / "instance"
     source.mkdir(mode=0o700)
-    output = invoke(source, first, TOOL, "init", "--non-interactive", "--no-push",
-                    "--repository", "https://github.com/example/instance.git",
-                    "--recovery", "passphrase", "--dashboard-writer", password=password)
-    original = root / "creator/.config/chomage/instance"
-    if (original / "ssh.pub").read_bytes() not in output:
-        raise RuntimeError("Missing public machine key")
-    if any((original / role).read_bytes() in output for role in ("ssh", "flux", "git-writer", "dashboard-writer")):
-        raise RuntimeError("Leaked a private key")
-    print("Initialized an empty checkout with a machine public key and separate Git roles.")
+    stale = root / "creator/.config/chomage/instance"
+    stale.mkdir(mode=0o700, parents=True)
+    (stale / "ssh").write_bytes(b"old key must never be used")
+    args = ("init", "--no-push", "--name", "instance", "--repository",
+            "https://github.com/example/instance.git", "--recovery",
+            "passphrase", "--dashboard-writer")
+    output = invoke(source, first, TOOL, *args, password=password)
     tree = invoke(source, first, "git", "ls-tree", "-r", "--name-only", "main").decode().splitlines()
-    print("Initial main files", ", ".join(tree))
-    for role in ("ssh", "flux", "git-writer", "dashboard-writer"):
-        path = "recovery/" + ("machine" if role == "ssh" else role) + ".pub"
-        if path not in tree or invoke(source, first, "git", "show", "main:" + path) != (original / (role + ".pub")).read_bytes():
-            raise RuntimeError("Missing or incorrect public enrollment key in Git")
-    if "recovery/instance.age" not in tree or any(p.endswith(".agekey") for p in tree):
-        raise RuntimeError("Unsafe recovery layout")
+    if tree != ["cluster.yaml", "keys.yaml"]:
+        raise RuntimeError("The initial commit must contain exactly two YAML resources")
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Initialization left changes")
+    if invoke(source, first, "git", "config", "--get", "branch.main.merge") != b"refs/heads/main\n":
+        raise RuntimeError("No upstream for offline init")
+    keyfile = source / "keys.yaml"
+    keys = yaml.safe_load(keyfile.read_bytes())
+    public = keys["spec"]["publicKeys"]
+    if set(public) != {"machine", "publisher", "flux", "dashboard"} or len(set(public.values())) != 4:
+        raise RuntimeError("Unexpected or shared credentials")
+    if not all(p.encode() in output for p in public.values()):
+        raise RuntimeError("Missing operator instructions")
+    if "PRIVATE KEY" in keyfile.read_text() or password in keyfile.read_bytes():
+        raise RuntimeError("Unencrypted secrets in Git")
+    print("Init produced only cluster.yaml and keys.yaml with four independent public keys.")
+    replacement = root / "replacement"
+    replacement.mkdir()
+    invoke(replacement, first, TOOL, *args, password=password)
+    new = yaml.safe_load((replacement / "keys.yaml").read_bytes())["spec"]["publicKeys"]
+    if set(new.values()) & set(public.values()) or sorted(p.name for p in stale.iterdir()) != ["ssh"] or (stale/"ssh").read_bytes()!=b"old key must never be used":
+        raise RuntimeError("Initialization used or modified a stale workstation profile")
+    print("Independent same-name reinitialization with a stale profile passed.")
     clone = root / "clone"
     invoke(root, second, "git", "clone", "--quiet", "--no-local", "--single-branch", "--branch", "main", source, clone)
     fresh = root / "restored/.config/chomage/instance"
     invoke(clone, second, TOOL, "recovery", "restore", password=secrets.token_urlsafe(36).encode(), expect=1)
     if fresh.exists():
         raise RuntimeError("Incorrect password partially restored the profile")
-    enrollment = clone / "recovery/machine.pub"
-    public = enrollment.read_bytes()
-    enrollment.write_bytes((clone / "recovery/flux.pub").read_bytes())
+    keyfile = clone / "keys.yaml"
+    original = keyfile.read_bytes()
+    public["machine"], public["flux"] = public["flux"], public["machine"]
+    keyfile.write_text(yaml.safe_dump(keys))
     invoke(clone, second, TOOL, "recovery", "restore", password=password, expect=1)
     if fresh.exists():
-        raise RuntimeError("Restored despite mismatched public key")
-    enrollment.write_bytes(public)
-    invoke(clone, second, TOOL, "recovery", "restore", password=password)
-    keys = {"ssh", "ssh.pub", "flux", "flux.pub", "git-writer", "git-writer.pub", "known_hosts", "dashboard-writer", "dashboard-writer.pub", "sops.agekey"}
-    if {p.name for p in fresh.iterdir()} != keys or len({(fresh / role).read_bytes() for role in ("ssh.pub", "flux.pub", "git-writer.pub", "dashboard-writer.pub")}) != 4:
-        raise RuntimeError("Unexpected or shared credentials")
-    for item in keys:
-        src, dst = original / item, fresh / item
-        if src.read_bytes() != dst.read_bytes() or dst.stat().st_mode & 0o077:
-            raise RuntimeError("Incorrect restored bytes or permissions")
+        raise RuntimeError("Public key substitution was ignored")
+    public["machine"], public["flux"] = public["flux"], public["machine"]
+    merged = clone / "anywhere" / "mixed.yaml"
+    merged.parent.mkdir()
+    merged.write_bytes(original + b"---\n" + (clone / "cluster.yaml").read_bytes())
+    keyfile.unlink()
+    (clone / "cluster.yaml").unlink()
+    before = merged.read_bytes()
     invoke(clone, second, TOOL, "--validate")
-    if invoke(clone, second, "git", "status", "--porcelain"):
-        raise RuntimeError("Restore changed Git files")
-    print("Restored every operational credential from a fresh clone using only the password.")
+    invoke(clone, second, TOOL, "recovery", "check", password=password)
+    if fresh.exists():
+        raise RuntimeError("Read-only verification materialized credentials")
+    invoke(clone, second, TOOL, "recovery", "restore", password=password)
+    roles = {"machine":"ssh", "publisher":"git-writer", "dashboard":"dashboard-writer", "flux":"flux"}
+    for role, name in roles.items():
+        key = fresh / name
+        if key.stat().st_mode & 0o077:
+            raise RuntimeError("Weak client permissions")
+        pem = key.read_bytes()
+        if pem in output or pem in original:
+            raise RuntimeError("Credential leak")
+        if invoke(clone, second, "ssh-keygen", "-y", "-P", "", "-f", key).decode().split()[:2] != public[role].split():
+            raise RuntimeError("Restored private key mismatched public key")
+    if merged.read_bytes() != before:
+        raise RuntimeError("Restore changed YAML")
+    print("Renamed, nested and merged YAML resources verified after a fresh clone and one password.")
 
 
 if __name__ == "__main__":

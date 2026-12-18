@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
@@ -113,8 +115,7 @@ func TestRecoveryKeyDistinctFromOperationalRoles(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			other := *f
 			other.root = t.TempDir()
-			store(t, filepath.Join(other.root, "chomage.yaml"), f.draft)
-			must(t, os.CopyFS(filepath.Join(other.root, "resources"), os.DirFS(filepath.Join(f.root, "resources"))))
+			store(t, filepath.Join(other.root, "other.yaml"), f.draft)
 			key := filepath.Join(t.TempDir(), "independent")
 			store(t, key, load(t, filepath.Join(f.profile, role)))
 			t.Setenv("CHOMAGE_RECOVERY_IDENTITY", key)
@@ -170,17 +171,35 @@ func TestRestoreRefusesChangedCheckoutOrKey(t *testing.T) {
 	f.seal(t)
 	other, _, err := recovery.GenerateKey()
 	must(t, err)
-	bpath := filepath.Join(f.root, bundle)
-	cipher := load(t, bpath)
+	bpath := f.keyringPath(t)
+	cipher := f.cipher(t)
 	cipher[len(cipher)-1] ^= 1
-	sops := filepath.Join(f.root, ".sops.yaml")
+	wrongSOPS, err := age.GenerateX25519Identity()
+	must(t, err)
+	for label, change := range map[string]func(*intent.Keyring){
+		"ciphertext": func(r *intent.Keyring) { r.Encrypted, err = armored(cipher); must(t, err) },
+		"sops":       func(r *intent.Keyring) { r.SOPSRecipient = wrongSOPS.Recipient().String() },
+		"public-role-swap": func(r *intent.Keyring) {
+			r.PublicKeys["machine"], r.PublicKeys["flux"] = r.PublicKeys["flux"], r.PublicKeys["machine"]
+		},
+		"missing-role": func(r *intent.Keyring) { delete(r.PublicKeys, "flux") },
+	} {
+		t.Run(label, func(t *testing.T) {
+			original := load(t, bpath)
+			t.Cleanup(func() { store(t, bpath, original) })
+			f.editRing(t, change)
+			// The syntactically valid public document must fail only when
+			// compared with the encrypted credentials.
+			_, e := config(f.root)
+			must(t, e)
+			f.mustRejectRestore(t, f.cleanHome(t))
+		})
+	}
 	for label, file := range map[string]struct {
 		path string
 		data []byte
 	}{
 		"wrong-key":      {f.offline, other},
-		"ciphertext":     {bpath, cipher},
-		"sops":           {sops, []byte("creation_rules: []\n")},
 		"repo":           {f.path, bytes.Replace(f.bound, []byte("example.git"), []byte("changed.git"), 1)},
 		"system-uid":     {f.path, bytes.Replace(f.bound, []byte("9ccf66eb"), []byte("9ccf66ec"), 1)},
 		"replaced-trust": {f.path, bytes.Replace(f.bound, []byte(f.tc.pin), []byte(newCA(t, "foreign").pin), 1)},
@@ -219,8 +238,7 @@ func TestCheckValidatesAuthenticatedContents(t *testing.T) {
 	must(t, err)
 	r, err := recovery.Recipient(id)
 	must(t, err)
-	path := filepath.Join(f.root, bundle)
-	valid := load(t, path)
+	valid := f.cipher(t)
 	for _, variant := range []string{"missing-authority", "missing-talos", "missing-kube", "expired-client", "incomplete-signers", "bad-reader", "host-key", "mismatched-sops"} {
 		t.Run(variant, func(t *testing.T) {
 			files, err := recovery.Open(fixtureName, valid, id)
@@ -245,7 +263,7 @@ func TestCheckValidatesAuthenticatedContents(t *testing.T) {
 			}
 			cipher, err := recovery.Seal(fixtureName, files, r)
 			must(t, err)
-			store(t, path, cipher)
+			f.writeCipher(t, cipher)
 			f.mustRejectRestore(t, f.cleanHome(t))
 		})
 	}
