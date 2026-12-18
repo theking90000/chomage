@@ -96,6 +96,10 @@ func readAccess(path string, out any) ([32]byte, error) {
 	if err != nil {
 		return [32]byte{}, err
 	}
+	return parseAccess(raw, out)
+}
+
+func parseAccess(raw []byte, out any) ([32]byte, error) {
 	d := yaml.NewDecoder(bytes.NewReader(raw))
 	d.KnownFields(true)
 	if d.Decode(out) != nil || d.Decode(new(yaml.Node)) != io.EOF {
@@ -125,8 +129,14 @@ func pinned(ca, cert, key, digest string) bool {
 	if err != nil {
 		return false
 	}
+	defer clear(private)
+	keyBlock, keyTail := pem.Decode(private)
+	certBlock, certTail := pem.Decode(crt)
+	if keyBlock == nil || !strings.HasSuffix(keyBlock.Type, "PRIVATE KEY") || len(bytes.TrimSpace(keyTail)) != 0 || certBlock == nil || certBlock.Type != "CERTIFICATE" || len(bytes.TrimSpace(certTail)) != 0 || !bytes.HasPrefix(private, []byte("-----BEGIN ")) || !bytes.HasPrefix(crt, []byte("-----BEGIN CERTIFICATE-----")) {
+		return false
+	}
 	pair, err := tls.X509KeyPair(crt, private)
-	if err != nil || pair.Leaf == nil {
+	if err != nil || pair.Leaf == nil || pair.Leaf.IsCA || pair.Leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
 		return false
 	}
 	roots := x509.NewCertPool()
@@ -154,6 +164,28 @@ func Credentials(c intent.Config) (Access, error) {
 	if err != nil {
 		return Access{}, fmt.Errorf("KUBECONFIG, %w", err)
 	}
+	return verify(c, a, t, k)
+}
+
+// CheckProfiles verifies the pair before any recovered bytes reach disk.
+// It does not consult the workstation environment or invoke client tools.
+func CheckProfiles(c intent.Config, talos, kube []byte) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	var t talosFile
+	var k kubeFile
+	if _, err := parseAccess(talos, &t); err != nil {
+		return err
+	}
+	if _, err := parseAccess(kube, &k); err != nil {
+		return err
+	}
+	_, err := verify(c, Access{}, t, k)
+	return err
+}
+
+func verify(c intent.Config, a Access, t talosFile, k kubeFile) (Access, error) {
 	tc, ok := t.Contexts[t.Context]
 	if !ok || len(t.Contexts) != 1 || t.Context != c.Cluster.Name || len(tc.Endpoints) == 0 || !pinned(tc.CA, tc.Crt, tc.Key, c.Cluster.Trust.TalosCA) {
 		return Access{}, errors.New("unexpected or expired Talos context, CA or client certificate")

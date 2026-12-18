@@ -20,3 +20,4 @@
 *.local.*
 /.state/
 __pycache__/
+**/talos-secrets.yaml
