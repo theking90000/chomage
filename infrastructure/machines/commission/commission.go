@@ -183,14 +183,16 @@ type tunnel struct {
 }
 
 func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error) {
-	if c.Cluster.Trust.Pending != phase || c.ValidateCredentials() != nil ||
+	trust := c.Cluster.Trust
+	if trust.SystemUID != "" || trust.Joining != "" || trust.Pending != phase || c.ValidateCredentials() != nil ||
 		c.Cluster.Talos != artifacts.Version || c.Cluster.Kubernetes != kubernetes ||
-		len(c.Machines) != 1 || (phase != intent.Installing && phase != intent.StartingEtcd) {
+		len(c.Enrolled().Machines) != 1 || (phase != intent.Installing && phase != intent.StartingEtcd) {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
-	name := c.Names()[0]
+	name := c.InstallTarget()
 	m := enrollment{Machine: c.Machines[name], nodeIP: c.NodeAddress(name)}
-	if !netip.MustParseAddr(m.Address).Is4() || m.Provisioning.AdminIPv4 == m.Address+"/32" {
+	if m.Role != "controlplane" || m.Provisioning == nil ||
+		!netip.MustParseAddr(m.Address).Is4() || m.Provisioning.AdminIPv4 == m.Address+"/32" {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
 	if c.Tunnel != nil {
@@ -200,6 +202,7 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 		}
 		m.tunnel = &tunnel{publicKey: c.Tunnel.Peers[name].PublicKey, listenPort: endpoint.Port()}
 	}
+	// Bind the entire inventory, including waiting worker declarations.
 	// The phase transition is the only permitted change between check and use.
 	c.Cluster.Trust.Pending = intent.Installing
 	raw, err := json.Marshal(c)

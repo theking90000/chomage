@@ -1,6 +1,6 @@
 # Pinned Talos maintenance API
 
-This client supports the first control-plane installation on one verified Debian guest after a Talos v1.14.8 RAM boot. It has no endpoint discovery, certificate enrollment, provider access, image download or retry loop.
+This client checks one verified Debian guest after a Talos v1.14.8 RAM boot. It supports initial control-plane installation and one checkpointed worker joining an existing Tunnel cluster. It has no endpoint discovery, certificate enrollment, provider access, image download or retry loop.
 
 ## Trust and access
 
@@ -12,7 +12,9 @@ Talos [runs the maintenance API with the reader role](https://github.com/siderol
 
 ## Inspection
 
-`Inspect(ctx, config, consoleSPKI)` accepts a validated single-machine `booting` or `installing` checkpoint. It returns zero facts on any failure. A successful result requires all of the following.
+`Inspect(ctx, config, consoleSPKI)` requires a validated `booting` or `installing` checkpoint. The caller authenticates the complete inventory and checkpoint with the encrypted Keyring first. A worker join retains the cluster's system UID, identifies that worker in `trust.joining` and requires both hub and worker Tunnel assignments. The initial control plane requires an unbound cluster with a single enrolled machine. Either case can include waiting workers without assignments.
+
+The client uses `Config.InstallTarget()` and pins every command to that machine's management address and console fingerprint. Waiting declarations, the hub UDP endpoint and private tunnel addresses cannot redirect it. Inspection returns zero facts on any failure. A successful result requires all of the following.
 
 - The server reports Linux, the pinned Talos version, the expected architecture and metal mode. The same boot ID and ready maintenance stage must be observed before and after the other reads.
 - The hardware UUID, management interface name, active MAC, IP and interface index match the enrollment. The status resources must show a direct maintenance listener and one usable IPv4 default gateway on the same link.
@@ -23,10 +25,10 @@ The COSI reads are separate snapshots. Reserve an exclusive installation window 
 
 ## Destructive operation
 
-The caller obtains explicit installation approval, records a durable `installing` checkpoint and supplies freshly generated machine configuration in memory. `Apply(ctx, config, consoleSPKI, machineConfig)` checks the binding with `talosconfig.VerifySingle` and the selected platform installer digest. It repeats inspection immediately before the single apply attempt. The caller retains responsibility for clearing its input buffer.
+The caller obtains explicit installation approval, records a durable `installing` checkpoint and supplies freshly generated machine configuration in memory. `Apply(ctx, config, consoleSPKI, machineConfig)` checks the selected platform installer digest and calls `talosconfig.VerifySingle` for the first control plane or `talosconfig.VerifyWorker` for the joining worker. The public inventory cannot authenticate secret join tokens. Generate each payload from the authenticated cluster export and clear the caller's input buffer after use. The client repeats inspection immediately before the single apply attempt.
 
 **Applying this configuration can destroy all existing data on the selected disk, even with `wipe: false`.** The only write command is [apply-config](https://github.com/siderolabs/talos/blob/v1.14.8/cmd/talosctl/cmd/talos/apply-config.go) with mode auto and configuration on stdin. The [server's acknowledgement](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/internal/server/v1alpha1/v1alpha1_server.go) concerns acceptance of configuration. A nil result gives no proof of completed installation or a subsequent boot.
 
 An `ErrApplyUnconfirmed` result means the installation may already be underway. Never automatically resubmit. Verify the console, checkpoint and authenticated post-boot state independently. Other failures distinguish invalid requests, unavailable tools, missing evidence, mismatched identity, unsafe state and configuration binding failure. Raw CLI diagnostics and private data are never returned.
 
-Tests use synthetic CLI responses and local version/help checks. No guest or external service is contacted.
+Tests use synthetic CLI responses, local version/help checks and offline native configuration generation with ephemeral test material. No guest or external service is contacted.

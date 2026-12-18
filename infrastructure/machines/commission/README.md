@@ -4,6 +4,10 @@ This package implements one transition from an installed Talos v1.14.8
 control plane to a Kubernetes v1.37.1 cluster with a verified system UID.
 It accepts one enrolled metal machine with one management IPv4 address
 and an optional first WireGuard hub.
+Unassigned worker declarations can wait in the inventory during initial
+commissioning. The consent proof covers the complete inventory, so editing
+any waiting declaration invalidates it. A cluster with a system UID or a
+worker join checkpoint cannot enter this flow or dispatch etcd bootstrap.
 The caller supplies a private temporary directory containing the two initial
 clients. The helper validates both CA pins, certificates, roles and endpoints
 and passes sealed copies to the pinned local clients. It has no install,

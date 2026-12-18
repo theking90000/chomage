@@ -18,7 +18,6 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
 
 const (
@@ -30,12 +29,22 @@ const (
 	ack     = "Applied configuration without a reboot\n"
 )
 
-func request(t *testing.T) (intent.Config, string) {
+func syntheticHostKey(t *testing.T, seed byte) string {
 	t.Helper()
-	host, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32)).Public())
+	host, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, 32)).Public())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(host)), "\n")
+}
+
+func syntheticPin(label string) string {
+	sum := sha256.Sum256([]byte("disposable console fingerprint " + label))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+func request(t *testing.T) (intent.Config, string) {
+	t.Helper()
 	c := intent.Config{
 		Cluster: intent.Cluster{Name: "workshop", Talos: artifacts.Version, Kubernetes: "v1.37.1", Flux: "v2.10.2",
 			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Installing}},
@@ -43,11 +52,10 @@ func request(t *testing.T) (intent.Config, string) {
 		Machines: map[string]intent.Machine{"beacon": {
 			Role: "controlplane", Hostname: "beacon", Address: address, Arch: "amd64", Firmware: "bios",
 			Identity:     intent.Identity{UUID: uuid, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 42949672960},
-			Provisioning: &intent.Provisioning{User: "debian", HostKey: strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(host)), "\n"), Link: "ens3", AdminIPv4: admin},
+			Provisioning: &intent.Provisioning{User: "debian", HostKey: syntheticHostKey(t, 7), Link: "ens3", AdminIPv4: admin},
 		}},
 	}
-	sum := sha256.Sum256([]byte("disposable console fingerprint"))
-	return c, base64.StdEncoding.EncodeToString(sum[:])
+	return c, syntheticPin("beacon")
 }
 
 // Synthetic talosctl get -o json fixtures. Each resource is an independent
@@ -97,6 +105,8 @@ func samples() map[string]string {
 type scripted struct {
 	t        *testing.T
 	pin      string
+	host     string
+	payload  []byte
 	output   map[string]string
 	read     map[string]int
 	writes   int
@@ -104,7 +114,7 @@ type scripted struct {
 }
 
 func fixture(t *testing.T, pin string) *scripted {
-	return &scripted{t: t, pin: pin, output: samples(), read: map[string]int{}}
+	return &scripted{t: t, pin: pin, host: address, payload: []byte(private), output: samples(), read: map[string]int{}}
 }
 
 func (s *scripted) factory() (command, error) { return s.invoke, nil }
@@ -117,7 +127,7 @@ func (s *scripted) invoke(ctx context.Context, in []byte, args ...string) ([]byt
 	if slices.Equal(args, []string{"version", "--client", "--short"}) && in == nil {
 		return []byte("Client:\nTalos v1.14.8\n"), nil, nil
 	}
-	pinned := []string{"--talosconfig", "/dev/null", "--nodes", address, "--endpoints", address, "--insecure", "--cert-fingerprint", s.pin}
+	pinned := []string{"--talosconfig", "/dev/null", "--nodes", s.host, "--endpoints", s.host, "--insecure", "--cert-fingerprint", s.pin}
 	if len(args) <= len(pinned) || !slices.Equal(args[len(args)-len(pinned):], pinned) {
 		s.t.Fatal("remote command was not bound to the exact console key and host")
 	}
@@ -142,7 +152,7 @@ func (s *scripted) invoke(ctx context.Context, in []byte, args ...string) ([]byt
 	case "apply-config":
 		s.writes++
 		if s.writes != 1 || !slices.Equal(args, []string{"apply-config", "--mode", "auto", "--file", "/dev/stdin"}) ||
-			string(in) != private || s.read[bootIDs] != 2 || s.read[status] != 2 || len(s.read) != len(s.output) {
+			!bytes.Equal(in, s.payload) || s.read[bootIDs] != 2 || s.read[status] != 2 || len(s.read) != len(s.output) {
 			s.t.Fatal("unexpected installation retry, payload, mode or preflight")
 		}
 		if s.override == nil {
@@ -218,7 +228,7 @@ func TestRejectedBeforeNetwork(t *testing.T) {
 	}
 	c.Cluster.Trust.Pending = intent.Installing
 	s := fixture(t, pin)
-	if err := apply(t.Context(), c, pin, []byte(private), s.factory, talosconfig.VerifySingle); !errors.Is(err, ErrConfiguration) || len(s.read) > 0 || s.writes != 0 {
+	if err := apply(t.Context(), c, pin, []byte(private), s.factory, verifyPayload); !errors.Is(err, ErrConfiguration) || len(s.read) > 0 || s.writes != 0 {
 		t.Fatal("malformed configuration reached a network operation")
 	}
 	for _, raw := range [][]byte{nil, make([]byte, intent.MaxDocument+1)} {

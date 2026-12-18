@@ -60,7 +60,16 @@ func Inspect(ctx context.Context, c intent.Config, consoleSPKI string) (Facts, e
 // Nil means the API acknowledged this one request, not that Talos has booted.
 // Never automatically retry, especially after ErrApplyUnconfirmed.
 func Apply(ctx context.Context, c intent.Config, consoleSPKI string, machineConfig []byte) error {
-	return apply(ctx, c, consoleSPKI, machineConfig, local, talosconfig.VerifySingle)
+	return apply(ctx, c, consoleSPKI, machineConfig, local, verifyPayload)
+}
+
+// open has already checked the role, checkpoint and full network. Never
+// try one verifier after the other rejects a configuration.
+func verifyPayload(c intent.Config, installer string, raw []byte) error {
+	if c.Cluster.Trust.Joining != "" {
+		return talosconfig.VerifyWorker(c, installer, raw)
+	}
+	return talosconfig.VerifySingle(c, installer, raw)
 }
 
 type command func(context.Context, []byte, ...string) (stdout, stderr []byte, err error)
@@ -74,18 +83,34 @@ type client struct {
 }
 
 func open(ctx context.Context, c intent.Config, pin string, makeCommand factory) (client, error) {
-	phase := c.Cluster.Trust.Pending
-	if phase != intent.Booting && phase != intent.Installing || c.ValidateCredentials() != nil ||
-		c.Cluster.Talos != artifacts.Version || len(c.Machines) != 1 || len(pin) != base64.StdEncoding.EncodedLen(sha256.Size) {
+	trust := c.Cluster.Trust
+	if trust.Pending != intent.Booting && trust.Pending != intent.Installing ||
+		c.Cluster.Talos != artifacts.Version || len(pin) != base64.StdEncoding.EncodedLen(sha256.Size) {
 		return client{}, ErrRequest
 	}
 	digest, err := base64.StdEncoding.Strict().DecodeString(pin)
 	if err != nil || len(digest) != sha256.Size || bytes.Equal(digest, make([]byte, sha256.Size)) || base64.StdEncoding.EncodeToString(digest) != pin {
 		return client{}, ErrRequest
 	}
-	name := c.Names()[0]
+	// TunnelMesh validates the full inventory before projecting enrolled
+	// members. A waiting declaration cannot authorize an installation.
+	if c.Tunnel != nil {
+		if _, err := talosconfig.TunnelMesh(c); err != nil {
+			return client{}, ErrRequest
+		}
+	} else if c.ValidateCredentials() != nil {
+		return client{}, ErrRequest
+	}
+	name := c.InstallTarget()
 	m := c.Machines[name]
-	if m.Provisioning == nil || m.Role != "controlplane" || !netip.MustParseAddr(m.Address).Is4() ||
+	if trust.Joining == "" {
+		if trust.SystemUID != "" || m.Role != "controlplane" || len(c.Enrolled().Machines) != 1 {
+			return client{}, ErrRequest
+		}
+	} else if !intent.UUID(trust.SystemUID) || trust.Joining != name || c.Tunnel == nil || m.Role != "worker" {
+		return client{}, ErrRequest
+	}
+	if m.Provisioning == nil || !netip.MustParseAddr(m.Address).Is4() ||
 		m.Provisioning.AdminIPv4 == m.Address+"/32" || m.Arch == "amd64" && m.Firmware != "bios" ||
 		slices.Contains(trustedLinks, m.Provisioning.Link) {
 		return client{}, ErrRequest

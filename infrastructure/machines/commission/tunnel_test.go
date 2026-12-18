@@ -51,6 +51,9 @@ func tunnelFixture(t *testing.T, ready bool) (*session, *transcript) {
 func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	c, dir := syntheticClients(t)
 	c = withTunnel(t, c)
+	// A waiting worker sorts before the hub but has no address on wg0.
+	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.11"}
+	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.0.2.12"}
 	bin := t.TempDir()
 	_, first := tunnelFixture(t, false)
 	fakeTools(t, bin, first) // Requires physical --endpoints and --nodes.
@@ -60,6 +63,12 @@ func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	must(t, err)
 	c.Cluster.Trust.Pending = intent.StartingEtcd
 	must(t, p.Recheck(ctx, c, dir))
+	waiting := c.Machines["ahead"]
+	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.13"}
+	if err := Bootstrap(ctx, c, dir, p); !errors.Is(err, ErrProof) {
+		t.Fatal("proof allowed a different waiting inventory", err)
+	}
+	c.Machines["ahead"] = waiting
 	changed, other := c, *c.Tunnel
 	other.Endpoint = "203.0.113.9:51920"
 	changed.Tunnel = &other
@@ -79,6 +88,43 @@ func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	must(t, err)
 	if uid != namespaceID || string(marker) != "x" {
 		t.Fatal("wrong readiness or dispatch count")
+	}
+}
+
+func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
+	c := withTunnel(t, inventory(t))
+	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.12"}
+	w := c.Machines["first"]
+	w.Role, w.Hostname, w.Address = "worker", "worker-host", "192.0.2.11"
+	w.Identity.UUID, w.Identity.MAC = "59e927e5-2450-46c9-8682-07af5d6e0fd9", "02:00:00:00:00:11"
+	c.Machines["west"] = w
+	key, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))
+	must(t, err)
+	c.Tunnel, err = c.Tunnel.WithPeer("west", key, "203.0.113.11")
+	must(t, err)
+	c.Cluster.Trust.SystemUID, c.Cluster.Trust.Joining = namespaceID, "west"
+	must(t, c.ValidateCredentials())
+
+	s, _ := tunnelFixture(t, false)
+	p, err := s.check()
+	must(t, err)
+	ctx := t.Context()
+	// Invalid targets must be rejected before attempting to open clients.
+	for _, tc := range []struct{ joining, phase string }{
+		{"west", intent.Booting}, {"west", intent.Installing}, {"west", intent.StartingEtcd},
+		{"first", intent.Installing}, {"first", intent.StartingEtcd},
+		{"", intent.Installing}, {"", intent.StartingEtcd}, {"", ""},
+	} {
+		c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = tc.joining, tc.phase
+		if got, err := Check(ctx, c, ""); got != nil || !errors.Is(err, ErrRequest) {
+			t.Fatal("created a proof for a bound cluster", tc, err)
+		}
+		if uid, err := Ready(ctx, c, ""); uid != "" || !errors.Is(err, ErrRequest) {
+			t.Fatal("accepted a bound cluster as the initial control plane", tc, err)
+		}
+		if !errors.Is(p.Recheck(ctx, c, ""), ErrRequest) || !errors.Is(Bootstrap(ctx, c, "", p), ErrRequest) || !p.valid() {
+			t.Fatal("a bound cluster reached the dispatch path", tc)
+		}
 	}
 }
 

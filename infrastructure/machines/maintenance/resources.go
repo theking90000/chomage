@@ -168,6 +168,9 @@ func (cl client) version(ctx context.Context) error {
 	if meta["error"] != nil || meta["status"] != nil || version == nil || platform == nil {
 		return ErrObservation
 	}
+	if host, ok := meta["hostname"]; ok && host != cl.target.Address {
+		return fmt.Errorf("%w, Talos RPC node", ErrIdentity)
+	}
 	if version["tag"] != artifacts.Version || version["arch"] != cl.target.Arch || version["os"] != "linux" ||
 		platform["name"] != "metal" || platform["mode"] != "metal" || features["rbac"] == true {
 		return fmt.Errorf("%w, Talos release or platform", ErrIdentity)
