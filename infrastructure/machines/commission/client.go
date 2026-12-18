@@ -26,7 +26,7 @@ import (
 
 type session struct {
 	ctx     context.Context
-	m       intent.Machine
+	m       enrollment
 	binding binding
 	talos   func(...string) ([]byte, error)
 	kube    func(string) ([]byte, error)
@@ -153,7 +153,7 @@ func open(ctx context.Context, c intent.Config, dir, phase string) (*session, er
 	}
 	defer clear(t)
 	defer clear(k)
-	if !profiles(c, m, t, k) {
+	if !profiles(c, m.Machine, t, k) {
 		return nil, ErrProfile
 	}
 	tc, err := exec.LookPath("talosctl")

@@ -151,6 +151,11 @@ func (s *session) ready() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if s.m.tunnel != nil {
+		if err := s.network(); err != nil {
+			return "", err
+		}
+	}
 	current, err := s.boot()
 	if err != nil {
 		return "", err
@@ -164,21 +169,42 @@ func (s *session) ready() (string, error) {
 	return uid, nil
 }
 
-func target(c intent.Config, phase string) (intent.Machine, [sha256.Size]byte, error) {
+// Management clients and RPC metadata always use Machine.Address. Node
+// identity, including etcd membership, comes from the authenticated inventory.
+type enrollment struct {
+	intent.Machine
+	nodeIP string
+	tunnel *tunnel
+}
+
+type tunnel struct {
+	publicKey  string
+	listenPort uint16
+}
+
+func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error) {
 	if c.Cluster.Trust.Pending != phase || c.ValidateCredentials() != nil ||
 		c.Cluster.Talos != artifacts.Version || c.Cluster.Kubernetes != kubernetes ||
 		len(c.Machines) != 1 || (phase != intent.Installing && phase != intent.StartingEtcd) {
-		return intent.Machine{}, [sha256.Size]byte{}, ErrRequest
+		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
-	m := c.Machines[c.Names()[0]]
+	name := c.Names()[0]
+	m := enrollment{Machine: c.Machines[name], nodeIP: c.NodeAddress(name)}
 	if !netip.MustParseAddr(m.Address).Is4() || m.Provisioning.AdminIPv4 == m.Address+"/32" {
-		return intent.Machine{}, [sha256.Size]byte{}, ErrRequest
+		return enrollment{}, [sha256.Size]byte{}, ErrRequest
+	}
+	if c.Tunnel != nil {
+		endpoint, err := netip.ParseAddrPort(c.Tunnel.Endpoint)
+		if err != nil || c.Tunnel.Hub != name || m.Provisioning.Link == "wg0" {
+			return enrollment{}, [sha256.Size]byte{}, ErrRequest
+		}
+		m.tunnel = &tunnel{publicKey: c.Tunnel.Peers[name].PublicKey, listenPort: endpoint.Port()}
 	}
 	// The phase transition is the only permitted change between check and use.
 	c.Cluster.Trust.Pending = intent.Installing
 	raw, err := json.Marshal(c)
 	if err != nil {
-		return intent.Machine{}, [sha256.Size]byte{}, ErrRequest
+		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
 	return m, sha256.Sum256(raw), nil
 }

@@ -12,9 +12,11 @@ import (
 
 type service struct{ Running, Healthy, Unknown *bool }
 type etcdSpec struct {
-	Name                string
-	AdvertisedAddresses []string
-	ExtraArgs           map[string]json.RawMessage
+	Name                  string
+	AdvertisedAddresses   []string
+	ListenPeerAddresses   []string
+	ListenClientAddresses []string
+	ExtraArgs             map[string]json.RawMessage
 }
 
 func (s *session) etcd(ready bool) error {
@@ -22,8 +24,14 @@ func (s *session) etcd(ready bool) error {
 	if err != nil {
 		return err
 	}
-	if spec.Name != s.m.Hostname || !slices.Equal(spec.AdvertisedAddresses, []string{s.m.Address}) || len(spec.ExtraArgs) != 0 {
+	if spec.Name != s.m.Hostname || !slices.Equal(spec.AdvertisedAddresses, []string{s.m.nodeIP}) || len(spec.ExtraArgs) != 0 {
 		return fmt.Errorf("%w, etcd identity or arguments", ErrIdentity)
+	}
+	// With explicit listenSubnets, Talos v1.14.8 prepends loopback to
+	// clients only. Peer listeners must bind exclusively to the tunnel.
+	if s.m.tunnel != nil && (!slices.Equal(spec.ListenPeerAddresses, []string{s.m.nodeIP}) ||
+		!slices.Equal(spec.ListenClientAddresses, []string{"127.0.0.1", s.m.nodeIP})) {
+		return fmt.Errorf("%w, etcd tunnel listeners", ErrIdentity)
 	}
 	svcs, err := list[service](s, services)
 	if err != nil {
@@ -57,7 +65,7 @@ func (s *session) etcd(ready bool) error {
 		return err
 	}
 	lines := strings.SplitN(strings.TrimSuffix(string(b), "\n"), "\n", 3)
-	endpoint := "https://" + s.m.Address
+	endpoint := "https://" + s.m.nodeIP
 	if len(lines) != 2 || fields(lines[0]) != "NODE ID HOSTNAME PEER URLS CLIENT URLS LEARNER" ||
 		!slices.Equal(strings.Fields(lines[1]), []string{s.m.Address, id, s.m.Hostname, endpoint + ":2380", endpoint + ":2379", "false"}) {
 		return fmt.Errorf("%w, expected one local etcd voter", ErrIdentity)

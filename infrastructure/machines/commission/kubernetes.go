@@ -95,7 +95,7 @@ type node struct {
 	}
 }
 
-func (n node) verify(m intent.Machine, boot string) error {
+func (n node) verify(m enrollment, boot string) error {
 	const role = "node-role.kubernetes.io/control-plane"
 	meta, info := n.Metadata, n.Status.NodeInfo
 	if meta.Name != m.Hostname || !intent.UUID(meta.UID) || meta.DeletionTimestamp != "" ||
@@ -107,7 +107,7 @@ func (n node) verify(m intent.Machine, boot string) error {
 	ips := 0
 	for _, addr := range n.Status.Addresses {
 		if addr.Type == "InternalIP" {
-			if addr.Address != m.Address {
+			if addr.Address != m.nodeIP {
 				return fmt.Errorf("%w, Kubernetes node IP", ErrIdentity)
 			}
 			ips++

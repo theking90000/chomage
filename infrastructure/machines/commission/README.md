@@ -2,7 +2,8 @@
 
 This package implements one transition from an installed Talos v1.14.8
 control plane to a Kubernetes v1.37.1 cluster with a verified system UID.
-It accepts one enrolled metal machine with one explicit IPv4 endpoint.
+It accepts one enrolled metal machine with one management IPv4 address
+and an optional first WireGuard hub.
 The caller supplies a private temporary directory containing the two initial
 clients. The helper validates both CA pins, certificates, roles and endpoints
 and passes sealed copies to the pinned local clients. It has no install,
@@ -33,6 +34,34 @@ Bound the read-only polling loop with a context and check `errors.Is` for
 Never loop over `Bootstrap`. `ErrAmbiguous` includes a lost reply and an
 interrupted command. Keep the checkpoint and investigate through read-only
 observations if the cluster never becomes ready.
+
+## Management and node addresses
+
+Talos clients, Kubernetes clients, RPC node identifiers and the physical
+uplink always use `Machine.spec.address`. Without a Tunnel, this is also
+the node address. With a Tunnel, `Config.NodeAddress` selects the enrolled
+hub's private IPv4 address. The public UDP endpoint supplies the WireGuard
+listener port and may have a different IP behind provider NAT.
+
+Commissioning checks the observed [LinkStatus](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/machinery/resources/network/link_status.go)
+of `wg0` against the enrolled key, configured port, MTU 1420, zero firewall
+mark and an explicit empty peer list. It requires the kernel interface
+flags `UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP`. The
+[Talos node address controller](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/network/node_address.go)
+accepts operational states `up` and `unknown` on virtual links.
+The [ethtool carrier bit](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/network/link_status.go)
+can be false there. The sole tunnel [AddressStatus](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/machinery/resources/network/address_status.go)
+must identify the same interface by name and index and report the assigned
+permanent local /32. The checks run again before bootstrap and around
+Kubernetes readiness reads.
+
+The [Talos etcd controller](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/etcd/spec.go)
+must advertise the tunnel address and bind peer traffic to it exclusively.
+Client listeners must contain exactly `127.0.0.1` followed by that address.
+The sole member's peer and client URLs and the Kubernetes node's single
+`InternalIP` must also use the tunnel address. These observations establish
+local configuration and identity. They cannot prove NAT reachability,
+future peer handshakes or packet forwarding.
 
 ## Evidence and limits
 

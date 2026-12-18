@@ -1,0 +1,217 @@
+package commission
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/networking"
+)
+
+// Keep all three addresses distinct. The enrollment resource name "first"
+// also differs from the node hostname "example".
+const nodeIP = "10.68.0.1"
+
+func withTunnel(t *testing.T, c intent.Config) intent.Config {
+	t.Helper()
+	key, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
+	must(t, err)
+	network := intent.Tunnel{Name: "backbone", Hub: "first", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24"}
+	c.Tunnel, err = network.WithPeer("first", key)
+	must(t, err)
+	must(t, c.ValidateCredentials())
+	return c
+}
+
+func tunnelFixture(t *testing.T, ready bool) (*session, *transcript) {
+	t.Helper()
+	s, f := fixture(t, ready)
+	c := withTunnel(t, inventory(t))
+	m, h, err := target(c, intent.Installing)
+	must(t, err)
+	s.m, s.binding.intent = m, h
+	f.talos[links] += resource(links, "wg0", `{"index":7,"type":"nohdr","kind":"wireguard","mtu":1420,
+		"flags":"UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP","operationalState":"unknown","linkState":false,
+		"wireguard":{"publicKey":"`+c.Tunnel.Peers["first"].PublicKey+`","listenPort":51920,"firewallMark":0,"peers":[]}}`)
+	f.talos[addrs] += resource(addrs, "wg0/10.68.0.1/32", `{"address":"10.68.0.1/32","local":"10.68.0.1",
+		"linkName":"wg0","linkIndex":7,"family":"inet4","scope":"global","flags":"permanent"}`)
+	f.talos[specs] = resource(specs, "etcd", `{"name":"example","advertisedAddresses":["10.68.0.1"],
+		"listenPeerAddresses":["10.68.0.1"],"listenClientAddresses":["127.0.0.1","10.68.0.1"],"extraArgs":{}}`)
+	if ready {
+		f.talos["etcd members"] = strings.ReplaceAll(f.talos["etcd members"], "https://"+ip, "https://"+nodeIP)
+		f.kube[mainNode] = strings.ReplaceAll(f.kube[mainNode], ip, nodeIP)
+	}
+	return s, f
+}
+
+func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
+	c, dir := syntheticClients(t)
+	c = withTunnel(t, c)
+	bin := t.TempDir()
+	_, first := tunnelFixture(t, false)
+	fakeTools(t, bin, first) // Requires physical --endpoints and --nodes.
+	t.Setenv("PATH", bin)
+	ctx := t.Context()
+	p, err := Check(ctx, c, dir)
+	must(t, err)
+	c.Cluster.Trust.Pending = intent.StartingEtcd
+	must(t, p.Recheck(ctx, c, dir))
+	changed, other := c, *c.Tunnel
+	other.Endpoint = "203.0.113.9:51920"
+	changed.Tunnel = &other
+	if err := Bootstrap(ctx, changed, dir, p); !errors.Is(err, ErrProof) {
+		t.Fatal("proof allowed a different public endpoint", err)
+	}
+	must(t, Bootstrap(ctx, c, dir, p))
+	if err := Bootstrap(ctx, c, dir, p); !errors.Is(err, ErrProof) {
+		t.Fatal("proof allowed a second dispatch")
+	}
+	_, second := tunnelFixture(t, true)
+	mutate(t, second.talos, links, `"operationalState":"unknown","linkState":false`, `"operationalState":"up","linkState":true`)
+	fakeTools(t, bin, second)
+	uid, err := Ready(ctx, c, dir)
+	must(t, err)
+	marker, err := os.ReadFile(filepath.Join(bin, "dispatch"))
+	must(t, err)
+	if uid != namespaceID || string(marker) != "x" {
+		t.Fatal("wrong readiness or dispatch count")
+	}
+}
+
+func TestTunnelDriftBlocksDispatchAndReadiness(t *testing.T) {
+	expected := withTunnel(t, inventory(t)).Tunnel.Peers["first"].PublicKey
+	different, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))
+	must(t, err)
+	for _, tc := range []struct{ name, kind, before, after string }{
+		{"wrong RPC source", links, `"node":"192.0.2.10"`, `"node":"10.68.0.1"`},
+		{"wrong RPC metadata", "version --json", `"features":`, `"metadata":{"hostname":"10.68.0.1"},"features":`},
+		{"management moved", addrs, `"linkName":"enp1s0"`, `"linkName":"wg0"`},
+		{"different valid public key", links, expected, different},
+		{"missing public key", links, `"publicKey"`, `"other"`},
+		{"wrong listener", links, "51920", "51820"},
+		{"wrong MTU", links, "1420", "1419"},
+		{"wrong kind", links, `"kind":"wireguard"`, `"kind":"dummy"`},
+		{"wrong type", links, "nohdr", "ether"},
+		{"missing ethtool field", links, `"linkState":false,`, ""},
+		{"operationally down", links, "unknown", "down"},
+		{"not up", links, "UP,POINTTOPOINT", "POINTTOPOINT"},
+		{"no carrier", links, ",LOWER_UP", ""},
+		{"not running", links, ",RUNNING", ""},
+		{"unknown peers", links, `"peers":[]`, `"peers":null`},
+		{"missing peer evidence", links, `,"peers":[]`, ""},
+		{"unexpected peer", links, `"peers":[]`, `"peers":[{"publicKey":"SECRET"}]`},
+		{"unexpected secret", links, `"peers":[]`, `"peers":[],"privateKey":"SECRET"`},
+		{"packet mark", links, `"firewallMark":0`, `"firewallMark":1`},
+		{"missing packet mark", links, `"firewallMark":0,`, ""},
+		{"wrong link index", addrs, `"linkIndex":7`, `"linkIndex":8`},
+		{"wrong address ID", addrs, "wg0/10.68.0.1/32", "wg0/10.68.0.2/32"},
+		{"wrong address", addrs, `"address":"10.68.0.1/32"`, `"address":"10.68.0.2/32"`},
+		{"wrong prefix", addrs, `"address":"10.68.0.1/32"`, `"address":"10.68.0.1/24"`},
+		{"wrong local", addrs, `"local":"10.68.0.1"`, `"local":"192.0.2.10"`},
+		{"wrong family", addrs, "inet4", "inet6"},
+		{"wrong scope", addrs, "global", "link"},
+		{"tentative", addrs, "permanent", "tentative"},
+		{"advertise management", specs, `"advertisedAddresses":["10.68.0.1"]`, `"advertisedAddresses":["192.0.2.10"]`},
+		{"peer wildcard", specs, `"listenPeerAddresses":["10.68.0.1"]`, `"listenPeerAddresses":["0.0.0.0"]`},
+		{"extra listener", specs, `"listenPeerAddresses":["10.68.0.1"]`, `"listenPeerAddresses":["10.68.0.1","192.0.2.10"]`},
+		{"client wildcard", specs, `"127.0.0.1","10.68.0.1"`, `"0.0.0.0"`},
+		{"missing loopback", specs, `"127.0.0.1",`, ""},
+		{"missing client", specs, `"listenClientAddresses"`, `"other"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := tunnelFixture(t, false)
+			p, err := s.check()
+			must(t, err)
+			mutate(t, f.talos, tc.kind, tc.before, tc.after)
+			if err := s.bootstrap(p); err == nil || errors.Is(err, ErrPending) || errors.Is(err, ErrAmbiguous) || strings.Contains(err.Error(), "SECRET") || f.dispatch.Load() != 0 {
+				t.Fatal("contradictory evidence at dispatch", err)
+			}
+			s, f = tunnelFixture(t, true)
+			mutate(t, f.talos, tc.kind, tc.before, tc.after)
+			if uid, err := s.ready(); uid != "" || err == nil || errors.Is(err, ErrPending) || strings.Contains(err.Error(), "SECRET") {
+				t.Fatal("contradictory evidence at readiness", err)
+			}
+		})
+	}
+}
+
+func TestTunnelEnrollmentCannotFallBackToManagement(t *testing.T) {
+	c := withTunnel(t, inventory(t))
+	c.Tunnel.Peers = nil
+	if _, _, err := target(c, intent.Installing); !errors.Is(err, ErrRequest) {
+		t.Fatal("missing peer assignment", err)
+	}
+	c = withTunnel(t, inventory(t))
+	c.Machines["first"].Provisioning.Link = "wg0"
+	if _, _, err := target(c, intent.Installing); !errors.Is(err, ErrRequest) {
+		t.Fatal("same physical and tunnel interface name", err)
+	}
+}
+
+func TestTunnelRequiresPositiveAndUniqueEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, extra string
+		want              error
+	}{
+		{"missing interface", links, "", ErrPending},
+		{"missing address", addrs, "", ErrPending},
+		{"alias interface", links, resource(links, "other", `{"index":7}`), ErrIdentity},
+		{"duplicate key", links, resource(links, "other", `{"index":11,"wireguard":{"publicKey":"KEY"}}`), ErrIdentity},
+		{"extra address", addrs, resource(addrs, "wg0/10.68.0.2/32", `{"linkName":"wg0","linkIndex":7,"address":"10.68.0.2/32"}`), ErrIdentity},
+		{"duplicate IP", addrs, resource(addrs, "other/10.68.0.1/32", `{"linkName":"other","linkIndex":11,"address":"10.68.0.1/32"}`), ErrIdentity},
+		{"mapped alias", addrs, resource(addrs, "other/::ffff:10.68.0.1/128", `{"linkName":"other","linkIndex":11,"address":"::ffff:10.68.0.1/128"}`), ErrIdentity},
+		{"wrong local alias", addrs, resource(addrs, "other/10.68.0.5/32", `{"linkName":"other","linkIndex":11,"address":"10.68.0.5/32","local":"10.68.0.1"}`), ErrIdentity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := tunnelFixture(t, false)
+			if tc.extra == "" {
+				_, direct := fixture(t, false)
+				f.talos[tc.kind] = direct.talos[tc.kind]
+			} else {
+				f.talos[tc.kind] += strings.Replace(tc.extra, "KEY", s.m.tunnel.publicKey, 1)
+			}
+			if p, err := s.check(); p != nil || !errors.Is(err, tc.want) || f.dispatch.Load() != 0 {
+				t.Fatal("invalid tunnel evidence", err)
+			}
+		})
+	}
+}
+
+func TestTunnelReadinessSeparatesManagementAndNodeAddresses(t *testing.T) {
+	for _, tc := range []struct{ name, kind, before, after string }{
+		{"management metadata", "etcd members", ip, nodeIP},
+		{"public peer URL", "etcd members", nodeIP + ":2380", ip + ":2380"},
+		{"public client URL", "etcd members", nodeIP + ":2379", ip + ":2379"},
+		{"transport endpoint", "etcd members", nodeIP + ":2379", "203.0.113.8:2379"},
+		{"public InternalIP", mainNode, nodeIP, ip},
+		{"missing InternalIP", mainNode, "InternalIP", "ExternalIP"},
+		{"duplicate InternalIP", mainNode, `"addresses":[`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"},`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := tunnelFixture(t, true)
+			api := f.talos
+			if tc.kind == mainNode {
+				api = f.kube
+			}
+			mutate(t, api, tc.kind, tc.before, tc.after)
+			if uid, err := s.ready(); uid != "" || err == nil || f.dispatch.Load() != 0 {
+				t.Fatal("misdirected cluster became ready", err)
+			}
+		})
+	}
+	s, f := tunnelFixture(t, true)
+	read := s.kube
+	s.kube = func(path string) ([]byte, error) {
+		if path == mainNode {
+			mutate(t, f.talos, links, "51920", "51820")
+		}
+		return read(path)
+	}
+	if uid, err := s.ready(); uid != "" || !errors.Is(err, ErrIdentity) {
+		t.Fatal("tunnel changed during Kubernetes readback", err)
+	}
+}

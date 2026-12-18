@@ -3,7 +3,6 @@ package commission
 import (
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,7 +17,7 @@ func (s *session) inspect(ready bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, step := range []func() error{s.installed, s.hardware, s.storage, func() error { return s.status(ready) }, func() error { return s.etcd(ready) }} {
+	for _, step := range []func() error{s.installed, s.hardware, s.network, s.storage, func() error { return s.status(ready) }, func() error { return s.etcd(ready) }} {
 		if err := step(); err != nil {
 			return "", err
 		}
@@ -53,13 +52,19 @@ func (s *session) installed() error {
 		return err
 	}
 	var server struct {
-		Metadata struct{ Error, Status json.RawMessage }
+		Metadata struct {
+			Hostname      string
+			Error, Status json.RawMessage
+		}
 		Version  struct{ Tag, OS, Arch string }
 		Platform struct{ Name, Mode string }
 		Features struct{ RBAC bool }
 	}
 	if !decode(raw, &server) || server.Metadata.Error != nil || server.Metadata.Status != nil {
 		return ErrEvidence
+	}
+	if server.Metadata.Hostname != "" && server.Metadata.Hostname != s.m.Address {
+		return fmt.Errorf("%w, Talos RPC node", ErrIdentity)
 	}
 	if server.Version.Tag != artifacts.Version || server.Version.Arch != s.m.Arch || server.Version.OS != "linux" ||
 		server.Platform.Name != "metal" || server.Platform.Mode != "metal" || !server.Features.RBAC {
@@ -117,42 +122,6 @@ func (s *session) hardware() error {
 	if len(entries) == 0 || entries[0] != "." || slices.Contains(entries, "efi") != (m.Firmware == "uefi") ||
 		(m.Firmware == "bios" && (!slices.Contains(entries, "dmi") || !slices.Contains(entries, "acpi"))) {
 		return fmt.Errorf("%w, firmware", ErrIdentity)
-	}
-	ifaces, err := list[struct{ HardwareAddr, OperationalState string }](s, links)
-	if err != nil {
-		return err
-	}
-	matches := 0
-	for name, l := range ifaces {
-		if strings.ToLower(l.HardwareAddr) == m.Identity.MAC {
-			if name != m.Provisioning.Link || l.OperationalState != "up" {
-				return fmt.Errorf("%w, uplink", ErrIdentity)
-			}
-			matches++
-		}
-	}
-	if matches != 1 {
-		return fmt.Errorf("%w, MAC", ErrIdentity)
-	}
-	addresses, err := list[struct{ Address, LinkName string }](s, addrs)
-	if err != nil {
-		return err
-	}
-	matches = 0
-	for id, a := range addresses {
-		prefix, err := netip.ParsePrefix(a.Address)
-		if err != nil || a.LinkName == "" {
-			return ErrEvidence
-		}
-		if prefix.Addr().String() == m.Address {
-			if a.LinkName != m.Provisioning.Link || id != a.LinkName+"/"+a.Address {
-				return ErrIdentity
-			}
-			matches++
-		}
-	}
-	if matches != 1 {
-		return fmt.Errorf("%w, API address on uplink", ErrIdentity)
 	}
 	return nil
 }
