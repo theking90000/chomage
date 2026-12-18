@@ -47,7 +47,7 @@ func (j *journal) synchronize(ctx context.Context, c intent.Config, console term
 	if err != nil {
 		return err
 	}
-	ahead, err := j.checkout.Ahead(ctx, previous)
+	ahead, err := j.checkout.ResumePublication(ctx, previous)
 	if err != nil {
 		return err
 	}
