@@ -12,6 +12,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
+	"github.com/theking90000/chomage/infrastructure/networking/operator"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
@@ -21,6 +22,7 @@ type installer struct {
 	git                         *journal
 	ui                          terminal
 	ops                         operations
+	connect                     func(context.Context, intent.Config, operator.KeySource) (context.Context, func(), error)
 	debianBoot, maintenanceBoot string
 }
 
@@ -119,7 +121,7 @@ func Run(ctx context.Context, root string, c intent.Config, keys *profile.Sessio
 	}
 	defer tty.Close()
 	git := &journal{checkout: repo, remote: gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}}
-	i := installer{current: c, keys: keys, git: git, ui: ui, ops: realOperations()}
+	i := installer{current: c, keys: keys, git: git, ui: ui, ops: realOperations(), connect: operator.Open}
 	return i.run(ctx)
 }
 
@@ -130,6 +132,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	if err := i.git.synchronize(ctx, i.current, i.ui); err != nil {
 		return intent.Config{}, err
 	}
+	connected := false
 	for i.current.NeedsInstallation() {
 		if _, err := Next(i.current); err != nil {
 			return intent.Config{}, err
@@ -138,7 +141,17 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			return intent.Config{}, err
 		}
 		var err error
-		switch i.current.Cluster.Trust.Pending {
+		trust := i.current.Cluster.Trust
+		if !connected && i.connect != nil && (trust.SystemUID != "" || trust.Pending == intent.Installing || trust.Pending == intent.StartingEtcd) {
+			var stop func()
+			ctx, stop, err = i.connect(ctx, i.current, i.keys)
+			if err != nil {
+				return intent.Config{}, err
+			}
+			defer stop()
+			connected = true
+		}
+		switch trust.Pending {
 		case "":
 			err = i.enroll(ctx)
 		case intent.Prepared:

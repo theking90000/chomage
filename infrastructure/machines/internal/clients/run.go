@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/theking90000/chomage/infrastructure/networking/operator"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -65,6 +67,7 @@ func (c Command) Run(ctx context.Context, input []byte, args ...string) ([]byte,
 	cmd.WaitDelay = time.Second
 	cmd.Env = []string{"HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "TALOSCONFIG=/dev/null", "KUBECONFIG=/dev/null", "PATH=/usr/bin:/bin", "LC_ALL=C"}
 	if c.Profile != nil {
+		cmd.Env = operator.Environment(ctx, cmd.Env)
 		cmd.ExtraFiles = []*os.File{c.Profile}
 	}
 	if input != nil {

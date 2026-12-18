@@ -13,6 +13,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/networking/operator"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -56,7 +57,7 @@ func (k client) kubectl(ctx context.Context, in []byte, args ...string) ([]byte,
 		return nil, errors.New("kubectl-1.37 unavailable")
 	}
 	cmd.Dir = "/"
-	cmd.Env = []string{"LC_ALL=C", "KUBECONFIG=" + path, "HOME=/nonexistent"}
+	cmd.Env = operator.Environment(ctx, []string{"LC_ALL=C", "KUBECONFIG=" + path, "HOME=/nonexistent"})
 	cmd.Stdin = bytes.NewReader(in)
 	cmd.WaitDelay = time.Second
 	var out, diag bounded

@@ -13,6 +13,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/networking/operator"
 )
 
 var errAPI = errors.New("cannot verify Kubernetes response or controller installation request")
@@ -128,7 +129,7 @@ func (k client) raw(ctx context.Context, data []byte, args ...string) (object, e
 		return nil, err
 	}
 	flags := []string{"--kubeconfig", path, "--context", name, "--request-timeout=18s"}
-	out, err := command(ctx, "kubectl-1.37", []string{"HOME=/nonexistent", "KUBECONFIG=" + path, "LC_ALL=C"}, data, append(flags, args...)...)
+	out, err := command(ctx, "kubectl-1.37", operator.Environment(ctx, []string{"HOME=/nonexistent", "KUBECONFIG=" + path, "LC_ALL=C"}), data, append(flags, args...)...)
 	if err != nil {
 		return nil, err
 	}

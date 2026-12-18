@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/theking90000/chomage/infrastructure/networking/operator"
 )
 
 // Queries are assembled from constants and previously validated IP addresses.
@@ -41,7 +43,7 @@ func (a Access) query(ctx context.Context, tool, path string, expected [32]byte,
 	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
 		return nil, errors.New("local client unavailable")
 	}
-	cmd.Env = []string{"LC_ALL=C", "TALOSCONFIG=" + a.talosPath, "KUBECONFIG=" + a.kubePath, "HOME=/nonexistent"}
+	cmd.Env = operator.Environment(ctx, []string{"LC_ALL=C", "TALOSCONFIG=" + a.talosPath, "KUBECONFIG=" + a.kubePath, "HOME=/nonexistent"})
 	stdout := new(bounded)
 	// Do not expose command output, stderr, credentials or command arguments on failure.
 	cmd.Stdout = struct{ io.Writer }{stdout}

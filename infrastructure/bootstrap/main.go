@@ -21,6 +21,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/networking/operator"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
 )
@@ -150,6 +151,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 					}
 				}
 				dir, err = session.Runtime()
+				if err == nil {
+					var stop func()
+					ctx, stop, err = operator.Open(ctx, c, session)
+					if err == nil {
+						defer stop()
+					}
+				}
 			}
 		}
 		if err == nil {
