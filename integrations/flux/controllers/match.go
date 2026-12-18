@@ -75,6 +75,11 @@ func equivalent(want, got any, path string) bool {
 		}
 		return true
 	default:
+		// Kubernetes serializes resource.Quantity using its largest exact
+		// suffix. Keep these exceptions local to the pinned export fields.
+		if path == "ResourceQuota/spec/hard/pods" && w == "1000" && got == "1k" {
+			return true
+		}
 		if path == containerPath+"/resources/limits/cpu" && w == "1000m" && got == "1" {
 			return true
 		}

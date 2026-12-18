@@ -69,3 +69,17 @@ func TestRejectModifiedExport(t *testing.T) {
 		t.Fatalf("accepted modified manifest %s", fmt.Sprintf("%x", sha256.Sum256(raw)))
 	}
 }
+
+func TestCriticalPodQuantity(t *testing.T) {
+	quota := func(pods any) object {
+		return object{"spec": object{"hard": object{"pods": pods}}}
+	}
+	for _, got := range []any{"1000", "1k", "1K", "1001", "999", "1Ki", 1000.0, nil} {
+		if equivalent(quota("1000"), quota(got), "ResourceQuota") != (got == "1k" || got == "1000") {
+			t.Fatalf("unexpected quota comparison for %v", got)
+		}
+	}
+	if equivalent(quota("1000"), quota("1k"), "OtherKind") || equivalent(quota("999"), quota("1k"), "ResourceQuota") {
+		t.Fatal("allowed normalization outside the pinned pod quota")
+	}
+}
