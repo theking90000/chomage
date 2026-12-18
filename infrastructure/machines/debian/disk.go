@@ -54,7 +54,7 @@ var deviceID = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
 var dosTable = regexp.MustCompile(`^(0x)?[0-9a-f]{8}$`)
 var dosType = regexp.MustCompile(`^0x[0-9a-f]{1,2}$`)
 
-func rootDisk(raw, root string) (block, error) {
+func (f *Facts) rootDisk(raw, root string) (block, error) {
 	var list struct {
 		Devices []block `json:"blockdevices"`
 	}
@@ -78,6 +78,13 @@ func rootDisk(raw, root string) (block, error) {
 	}
 	if selected == nil {
 		return block{}, fmt.Errorf("%w, no directly mounted root partition", ErrUnsupported)
+	}
+	for i := range list.Devices {
+		d := &list.Devices[i]
+		if d != selected && (d.ReadOnly == nil || !*d.ReadOnly || len(d.Children) > 0 ||
+			d.Table != "" || d.Type != "disk" && d.Type != "rom") {
+			f.ExtraStorage = true
+		}
 	}
 	return *selected, nil
 }
@@ -118,7 +125,7 @@ func extents(raw, disk string) (map[string]extent, error) {
 }
 
 func (f *Facts) disk(t Target, v sections) error {
-	d, err := rootDisk(v["disks"], v["root"])
+	d, err := f.rootDisk(v["disks"], v["root"])
 	if err != nil {
 		return err
 	}

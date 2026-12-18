@@ -1,6 +1,6 @@
-// Package debian observes a single pinned machine over direct SSH. Its only
-// remote operation runs the embedded read-only inventory script. Neither
-// discovery nor inspection grants permission to change the machine.
+// Package debian observes a single pinned machine over direct SSH.
+// BootRAM is a separate, disruptive handoff requiring prior authorization.
+// Neither discovery nor inspection grants permission to change the machine.
 package debian
 
 import (
@@ -22,6 +22,7 @@ import (
 type Target struct {
 	Address  string
 	Port     uint16 // Zero selects port 22.
+	User     string // Empty or root, or debian with existing passwordless sudo.
 	HostKey  string // Canonical OpenSSH Ed25519 public key, no comment.
 	Identity intent.Identity
 	Arch     string
@@ -40,7 +41,26 @@ var (
 //go:embed inspect.sh
 var script []byte
 
-const command = "exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C /bin/sh -eu -s"
+const inspectProgram = "/bin/sh -eu -s"
+
+// program is constant embedded code. The remote login shell expands only
+// sshd's SSH_CONNECTION before sudo can discard it. No user arguments,
+// inherited PATH, agent, interactive password prompt or privilege changes.
+func (t Target) command(program string) string {
+	prefix := "exec "
+	if t.User == "debian" {
+		prefix += "/usr/bin/sudo -n -- "
+	}
+	return prefix + `/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C SSH_CONNECTION="$SSH_CONNECTION" ` + program
+}
+
+func (t Target) port() uint16 {
+	if t.Port == 0 {
+		return 22
+	}
+	return t.Port
+}
+
 const maxOutput = 1 << 20
 
 var wholeDisk = regexp.MustCompile(`^/dev/((sd|vd|xvd)[a-z]{1,3}|nvme[0-9]+n[1-9][0-9]*|mmcblk[0-9]+)$`)
@@ -51,7 +71,7 @@ func validMAC(raw string) bool {
 }
 
 func (t Target) validate(full bool) (ssh.PublicKey, error) {
-	if !intent.Address(t.Address) || len(t.HostKey) > 160 {
+	if !intent.Address(t.Address) || len(t.HostKey) > 160 || t.User != "" && t.User != "root" && t.User != "debian" {
 		return nil, ErrInvalidTarget
 	}
 	pin, _, opts, rest, err := ssh.ParseAuthorizedKey([]byte(t.HostKey))
@@ -99,62 +119,75 @@ func direct(ctx context.Context, address string) (net.Conn, error) {
 }
 
 func inspect(ctx context.Context, t Target, privateKey []byte, full bool, dial dialFunc) (Facts, error) {
-	pin, err := t.validate(full)
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	var facts Facts
+	err := withSSH(ctx, t, privateKey, full, dial, func(r remote) error {
+		var err error
+		facts, err = r.observe()
+		return err
+	})
 	if err != nil {
 		return Facts{}, err
 	}
+	return facts, nil
+}
+
+type remote struct {
+	client *ssh.Client
+	conn   net.Conn
+	target Target
+}
+
+func withSSH(ctx context.Context, t Target, privateKey []byte, full bool, dial dialFunc, use func(remote) error) error {
+	pin, err := t.validate(full)
+	if err != nil {
+		return err
+	}
 	if len(privateKey) == 0 || len(privateKey) > 64<<10 {
-		return Facts{}, ErrAuthentication
+		return ErrAuthentication
 	}
 	signer, err := ssh.ParsePrivateKey(privateKey)
 	if err != nil || signer.PublicKey().Type() == ssh.InsecureKeyAlgoDSA {
-		return Facts{}, ErrAuthentication
+		return ErrAuthentication
 	}
 	if signer.PublicKey().Type() == ssh.KeyAlgoRSA {
 		rsaSigner, ok := signer.(ssh.AlgorithmSigner)
 		if !ok {
-			return Facts{}, ErrAuthentication
+			return ErrAuthentication
 		}
 		signer, err = ssh.NewSignerWithAlgorithms(rsaSigner, []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256})
 		if err != nil {
-			return Facts{}, ErrAuthentication
+			return ErrAuthentication
 		}
 	}
-	if t.Port == 0 {
-		t.Port = 22
+	if t.User == "" {
+		t.User = "root"
 	}
-	address := net.JoinHostPort(t.Address, strconv.Itoa(int(t.Port)))
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
+	address := net.JoinHostPort(t.Address, strconv.Itoa(int(t.port())))
 	if err := ctx.Err(); err != nil {
-		return Facts{}, err
+		return err
 	}
 	conn, err := dial(ctx, address)
 	if err != nil {
-		return Facts{}, errors.Join(ErrUnreachable, ctx.Err())
+		return errors.Join(ErrUnreachable, ctx.Err())
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	deadline, _ := ctx.Deadline()
 	if conn.SetDeadline(deadline) != nil {
-		return Facts{}, errors.Join(ErrIncomplete, ctx.Err())
+		return errors.Join(ErrIncomplete, ctx.Err())
 	}
-	data, err := probe(conn, address, pin, signer)
-	if err != nil {
-		return Facts{}, errors.Join(err, ctx.Err())
-	}
-	if err := ctx.Err(); err != nil {
-		return Facts{}, err
-	}
-	return parse(t, data)
+	err = authenticate(conn, address, t, pin, signer, use)
+	return errors.Join(err, ctx.Err())
 }
 
-func probe(conn net.Conn, address string, pin ssh.PublicKey, signer ssh.Signer) ([]byte, error) {
+func authenticate(conn net.Conn, address string, t Target, pin ssh.PublicKey, signer ssh.Signer, use func(remote) error) error {
 	var mismatch, matched, attempted atomic.Bool
 	alg := ssh.SupportedAlgorithms()
 	cfg := ssh.ClientConfig{
-		User:              "root",
+		User:              t.User,
 		Config:            ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 		HostKeyCallback: func(name string, _ net.Addr, key ssh.PublicKey) error {
@@ -174,34 +207,38 @@ func probe(conn net.Conn, address string, pin ssh.PublicKey, signer ssh.Signer) 
 	if err != nil {
 		var negotiation *ssh.AlgorithmNegotiationError
 		if mismatch.Load() || errors.As(err, &negotiation) && negotiation.What == "host key" {
-			return nil, ErrIdentity
+			return ErrIdentity
 		}
 		if matched.Load() {
-			return nil, ErrAuthentication
+			return ErrAuthentication
 		}
-		return nil, ErrIncomplete
+		return ErrIncomplete
 	}
 	client := ssh.NewClient(c, channels, requests)
 	defer client.Close()
 	if !matched.Load() || !attempted.Load() {
-		return nil, ErrAuthentication
+		return ErrAuthentication
 	}
-	session, err := client.NewSession()
+	err = use(remote{client, conn, t})
+	if mismatch.Load() {
+		return errors.Join(err, ErrIdentity)
+	}
+	return err
+}
+
+func (r remote) observe() (Facts, error) {
+	session, err := r.client.NewSession()
 	if err != nil {
-		return nil, ErrIncomplete
+		return Facts{}, ErrIncomplete
 	}
 	defer session.Close()
-	out, diagnostic := bounded{conn: conn, limit: maxOutput}, bounded{conn: conn, limit: 8192}
+	out, diagnostic := bounded{conn: r.conn, limit: maxOutput}, bounded{conn: r.conn, limit: 8192}
 	session.Stdin = bytes.NewReader(script)
 	session.Stdout, session.Stderr = &out, &diagnostic
-	err = session.Run(command)
-	if mismatch.Load() {
-		return nil, ErrIdentity
+	if session.Run(r.target.command(inspectProgram)) != nil || diagnostic.data.Len() != 0 {
+		return Facts{}, ErrIncomplete
 	}
-	if err != nil || diagnostic.data.Len() != 0 {
-		return nil, ErrIncomplete
-	}
-	return out.data.Bytes(), nil
+	return parse(r.target, out.data.Bytes())
 }
 
 // An oversized stream terminates the underlying connection immediately, so

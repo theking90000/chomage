@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,8 @@ type Facts struct {
 	Hypervisor         string          `json:"hypervisor"`
 	UUIDSource         string          `json:"uuidSource"`
 	BootID             string          `json:"bootID"`
+	SSHPeerIPv4        string          `json:"sshPeerIPv4,omitempty"`
+	ExtraStorage       bool            `json:"extraStorage,omitempty"`
 	Identity           intent.Identity `json:"identity"`
 	RootPartition      string          `json:"rootPartition"`
 	PartitionTable     string          `json:"partitionTable"`
@@ -42,7 +45,7 @@ type Facts struct {
 
 var fields = []string{
 	"os", "arch", "firmware", "virtualization", "kvm", "uuid", "boot",
-	"root", "disks", "partitions", "links", "routes4", "routes6", "memory",
+	"ssh", "root", "disks", "partitions", "links", "routes4", "routes6", "memory",
 	"kernel", "loaded", "disabled", "tool", "lockdown", "secureboot",
 }
 
@@ -74,6 +77,9 @@ func parse(t Target, data []byte) (Facts, error) {
 	if err = f.platform(t, v); err != nil {
 		return Facts{}, err
 	}
+	if err = f.sshPeer(t, v["ssh"]); err != nil {
+		return Facts{}, err
+	}
 	if err = f.disk(t, v); err != nil {
 		return Facts{}, err
 	}
@@ -84,6 +90,30 @@ func parse(t Target, data []byte) (Facts, error) {
 		return Facts{}, fmt.Errorf("%w, memory or kernel state", ErrIncomplete)
 	}
 	return f, nil
+}
+
+func (f *Facts) sshPeer(t Target, raw string) error {
+	p := strings.Split(raw, " ")
+	if len(p) != 4 || !intent.Address(p[0]) || !intent.Address(p[2]) {
+		return fmt.Errorf("%w, SSH connection", ErrIncomplete)
+	}
+	for _, s := range []string{p[1], p[3]} {
+		port, err := strconv.ParseUint(s, 10, 16)
+		if err != nil || port == 0 || strconv.FormatUint(port, 10) != s {
+			return fmt.Errorf("%w, SSH port", ErrIncomplete)
+		}
+	}
+	if p[2] != t.Address || p[3] != strconv.Itoa(int(t.port())) {
+		return fmt.Errorf("%w, SSH destination", ErrIdentity)
+	}
+	src, dst := netip.MustParseAddr(p[0]), netip.MustParseAddr(p[2])
+	if src == dst || src.Is4() != dst.Is4() {
+		return fmt.Errorf("%w, SSH source", ErrIncomplete)
+	}
+	if src.Is4() {
+		f.SSHPeerIPv4 = src.String()
+	}
+	return nil
 }
 
 func (f *Facts) platform(t Target, v sections) error {

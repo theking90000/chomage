@@ -174,7 +174,7 @@ func TestPinnedSSH(t *testing.T) {
 		name string
 		want error
 	}{
-		{"inspect", nil}, {"discover", nil}, {"different-host-key", ErrIdentity},
+		{"inspect", nil}, {"discover", nil}, {"debian-sudo", nil}, {"different-host-key", ErrIdentity},
 		{"rsa-user", nil}, {"other-host-algorithm", ErrIdentity},
 		{"wrong-client-key", ErrAuthentication}, {"no-auth", ErrAuthentication},
 		{"nonzero", ErrIncomplete}, {"stderr", ErrIncomplete}, {"oversized", ErrIncomplete},
@@ -187,11 +187,17 @@ func TestPinnedSSH(t *testing.T) {
 			server := behavior{host: host, authorized: user.PublicKey(), output: envelope(sample(false))}
 			private := secret
 			full := true
+			wantUser := "root"
 			switch tc.name {
+			case "debian-sudo":
+				pin.User, wantUser = "debian", "debian"
 			case "discover", "partial-pin":
 				full = false
 				pin = Target{Address: pin.Address, Port: 2222, HostKey: pin.HostKey}
 				wantAddress = "192.0.2.10:2222"
+				v := sample(false)
+				v["ssh"] += "22"
+				server.output = envelope(v)
 				if tc.name == "partial-pin" {
 					pin.Identity.UUID = table
 				}
@@ -251,7 +257,8 @@ func TestPinnedSSH(t *testing.T) {
 					t.Fatal("ran a command without verified key authentication")
 				}
 			default:
-				if got.user != "root" || got.command != command || !bytes.Equal(got.input, script) {
+				if got.user != wantUser || got.command != pin.command(inspectProgram) || !bytes.Equal(got.input, script) ||
+					(wantUser == "debian") != strings.HasPrefix(got.command, "exec /usr/bin/sudo -n -- ") {
 					t.Fatal("unexpected SSH user, remote command or input")
 				}
 				if err == nil && f.Identity != target().Identity {
@@ -271,6 +278,7 @@ func TestInvalidPinsNeverDial(t *testing.T) {
 		return nil, nil
 	}
 	for _, mutate := range []func(*Target){
+		func(t *Target) { t.User = "untrusted" },
 		func(t *Target) { t.HostKey = "" },
 		func(t *Target) { t.HostKey += " comment" },
 		func(t *Target) { t.HostKey += "\n" },

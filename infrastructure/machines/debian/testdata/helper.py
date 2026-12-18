@@ -1,0 +1,135 @@
+# Execute only the embedded helper's function definitions. There is no
+# executable entry point, host filesystem, subprocess or kernel loader
+# available to those functions. The protocol is driven entirely in memory.
+import ast
+import builtins
+import hashlib
+import io
+import sys
+from types import SimpleNamespace as Obj
+from unittest.mock import Mock
+
+source = ast.parse(sys.stdin.read())
+functions = [node for node in source.body if isinstance(node, ast.FunctionDef)]
+code = compile(ast.Module(body=functions, type_ignores=[]), "<test>", "exec")
+safe = {name: vars(builtins)[name] for name in
+        ("SystemExit", "set", "len", "int", "min")}
+MIB = 1 << 20
+KERNEL, INITRD = b"kernel\0", b"rd\xff"
+ARGS = b"talos.platform=metal"
+
+
+class File(io.BytesIO):
+    def __init__(self, fd, data):
+        super().__init__(data)
+        self.fd = fd
+
+    def fileno(self):
+        return self.fd
+
+
+def simulate(arch, mode):
+    calls, files, replies = [], {}, []
+    loaded = False
+    boot = b"synthetic"
+    command = "/usr/bin/systemctl"
+    stdin = b"synthetic 198.51.100.40 192.0.2.10 22 " + arch.encode() + b"\n"
+    for image in (KERNEL, INITRD):
+        stdin += b"%d %s\n" % (len(image), hashlib.sha256(image).hexdigest().encode())
+    stdin += ARGS + b"\n" + KERNEL + INITRD
+    if mode != "missing-decision":
+        stdin += b"handoff\n"
+    if mode == "extra-byte":
+        stdin += b"!"
+
+    def read(path, *args):
+        if path.endswith("boot_id"):
+            return b"other" if mode == "new-boot" and len(replies) == 2 else boot
+        if path.startswith("/sys/firmware"):
+            return bytes(4 if mode == "unknown-efi" else 5)
+        return {
+            "/proc/sys/kernel/kexec_load_disabled": b"0",
+            "/sys/kernel/kexec_loaded": b"1" if loaded or mode == "busy" else b"0",
+            "/sys/kernel/security/lockdown": b"[none] integrity confidentiality",
+            "/proc/meminfo": b"MemAvailable: 1550000 kB\nSwapTotal: 0 kB\n",
+            "/boot/config-fake": b"CONFIG_KEXEC_FILE=y\n" if mode != "no-support" else b"",
+        }[path]
+
+    def invoke(*args):
+        if args == (command, "--no-ask-password", "--no-block", "kexec"):
+            assert loaded and calls == ["load", "sync"]
+            calls.append("queue")
+            if mode == "rejected-queue":
+                raise OSError()
+            return b""
+        if args[0] == "/usr/bin/findmnt":
+            return b"tmpfs\n" if mode != "disk" else b"ext4\n"
+        assert args[0] == command
+        if args[1] == "show":
+            return b"LoadState=loaded\nActiveState=inactive\nNeedDaemonReload=no\n"
+        return {"--version": b"systemd 257", "is-system-running": b"running\n"}[args[1]]
+
+    def open_writer(path, flags, perm):
+        assert path == "/run" and flags == 3 and perm == 0o600
+        fd = len(files) + 10
+        files[fd] = File(fd, b"")
+        return fd
+
+    def open_reader(path, mode):
+        assert path.startswith("/proc/self/fd/") and mode == "rb"
+        fd = int(path.rsplit("/", 1)[1])
+        files[fd] = File(fd, files[fd].getvalue())
+        return files[fd]
+
+    def fstat(fd):
+        return Obj(st_dev=1, st_nlink=0, st_mode=1, st_ino=fd, st_size=len(files[fd].getvalue()))
+
+    def load(nr, kernel, initrd, size, args, flags):
+        nonlocal loaded
+        assert nr == {"amd64": 320, "arm64": 294}[arch] and flags == 0
+        assert files[kernel].read() == KERNEL and files[initrd].read() == INITRD
+        assert args == ARGS and size == len(args) + 1 and not loaded
+        calls.append("load")
+        if mode == "rejected-load":
+            return -1
+        loaded = True
+        return 0
+
+    os = Obj(open=open_writer, O_TMPFILE=1, O_RDWR=2, fdopen=lambda fd, _: files[fd],
+             fstat=fstat, path=Obj(samestat=lambda a, b: a.st_ino == b.st_ino, exists=lambda _: False),
+             umask=Mock(), geteuid=lambda: 0, mkdir=Mock(), rmdir=Mock(),
+             sync=lambda: calls.append("sync"),
+             environ={"SSH_CONNECTION": "198.51.100.40 30100 192.0.2.10 22"},
+             statvfs=lambda _: Obj(f_bavail=0 if mode == "full" else 128*MIB, f_frsize=1),
+             lstat=lambda _: Obj(st_dev=1, st_mode=0o755, st_uid=0),
+             uname=lambda: Obj(machine={"amd64":"x86_64", "arm64":"aarch64"}[arch], release="fake"))
+    if mode == "wrong-peer":
+        os.environ["SSH_CONNECTION"] = "198.51.100.41 30100 192.0.2.10 22"
+    if mode == "tampered":
+        stdin = stdin.replace(KERNEL, b"X" * len(KERNEL))
+    env = dict(__builtins__=safe, SYSTEMCTL=command, GUARD="/run/test", MIB=MIB,
+               stream=io.BytesIO(stdin), os=os, sys=Obj(version_info=(3, 13)), hashlib=hashlib,
+               signal=Obj(alarm=Mock()), open=open_reader, stat=Obj(S_ISREG=lambda _: True, S_ISDIR=lambda _: True),
+               ctypes=Obj(sizeof=lambda _: 8, c_long=None, c_char_p=None,
+                          CDLL=lambda _: Obj(syscall=Mock(side_effect=load))),
+               print=lambda *a, **_: replies.append(a[0]))
+    exec(code, env)
+    env.update(read=read, command=invoke)
+    try:
+        env["run"]()
+        assert mode == "ok" and replies == ["ready", "verified", "queued"]
+    except SystemExit as exc:
+        assert mode not in ("ok", "rejected-queue") and exc.code == 1
+    except OSError:
+        assert mode == "rejected-queue"
+    expected = {"ok": ["load", "sync", "queue"], "rejected-load": ["load"],
+                "rejected-queue": ["load", "sync", "queue"]}
+    assert calls == expected.get(mode, []), mode
+    assert os.rmdir.called == (os.mkdir.called and not calls), mode
+
+
+for case in ("ok", "rejected-load", "rejected-queue", "missing-decision", "extra-byte",
+             "wrong-peer", "new-boot", "full", "disk", "no-support", "busy", "tampered"):
+    simulate("amd64", case)
+    simulate("arm64", case)
+simulate("arm64", "unknown-efi")

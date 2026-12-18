@@ -1,14 +1,40 @@
-# Debian machine observation
+# Debian inspection and Talos RAM boot
 
-`Discover` and `Inspect` accept one canonical IP address, an optional port, a previously verified Ed25519 host public key and an unencrypted SSH identity supplied in memory. The default port is 22. Supply the host key as a single canonical OpenSSH public line without a comment or trailing newline. The caller owns the credential buffer.
+## Read-only inspection
 
-- `Discover` reports candidate hardware facts and checks every supplied pin. Confirm candidates independently before recording the machine.
-- `Inspect` requires the architecture, firmware, hardware UUID, active MAC, whole disk path and exact disk capacity.
+`Discover` and `Inspect` accept a canonical IP address, port (default 22), independently verified Ed25519 host public key and unencrypted SSH identity supplied in memory. Use the canonical OpenSSH public line without a comment or trailing newline. The caller owns the credential buffer.
 
-Both functions connect directly as root, run the embedded [read-only script](inspect.sh) and return a single observation. The probe has a five-second dial limit and a 25-second overall limit. It rejects output above 1 MiB, any stderr, incomplete records and nonzero exits. It uses no SSH configuration, aliases, agent, interactive prompts or automatic trust enrollment.
+- `Discover` reports candidate hardware facts and checks each supplied pin. Confirm candidates independently before recording the machine.
+- `Inspect` requires architecture, firmware, hardware UUID, active MAC, whole disk path and exact disk capacity.
 
-Supported guests are Debian 13 KVM with amd64 BIOS or arm64 UEFI, a plain root partition and a GPT or MBR disk. The root mount's device number selects the whole disk. Kernel partition offsets and capacities are converted to bytes and checked against the block inventory. Routes cover the active link's IPv4 and IPv6 main tables. Missing lockdown and UEFI Secure Boot evidence is reported as `unknown`.
+An empty user selects `root`. The only other option is `debian` with existing passwordless `sudo -n` access. Neither path changes privileges or consults SSH aliases, agents or interactive authentication. The [inventory script](inspect.sh) checks the [SSH connection tuple](https://manpages.debian.org/trixie/openssh-client/ssh.1.en.html) against an established TCP socket and the client verifies the destination IP and port. `Facts.SSHPeerIPv4` records the source seen at the server, including NAT. It is empty for IPv6 connections.
 
-Use `errors.Is` to distinguish invalid pins, an unreachable endpoint, authentication failure, identity mismatch, incomplete evidence and an unsupported machine. A failure returns zero facts. An unreachable endpoint gives no evidence that a machine was retired. A successful observation grants no permission to install or change anything.
+Inspection has a five-second dial limit and a 25-second overall limit. Stderr, output above 1 MiB, incomplete records and nonzero exits fail. Use `errors.Is` to distinguish invalid pins, an unreachable endpoint, authentication failure, identity mismatch, incomplete evidence and an unsupported machine. A failure returns zero facts. A successful observation grants no authority to alter the machine.
 
-The test suite uses synthetic inventories, ephemeral keys and an in-memory SSH pair. It opens no listener and contacts no host.
+Supported guests run Debian 13 KVM with amd64 BIOS or arm64 UEFI, a plain root partition and GPT or MBR. The root mount's device number selects the whole disk. Kernel partition offsets and capacities are checked against the block inventory. Routes cover the active link's IPv4 and IPv6 main tables. Missing lockdown and UEFI Secure Boot evidence is reported as unknown.
+
+## Disruptive operation
+
+`BootRAM` interrupts Debian, disconnects SSH and requests a single Talos maintenance boot. The caller must authorize that interruption on the specific boot, exclude concurrent administrators or other reboot managers, confirm DHCPv4 reachability from the same IPv4 and arrange independent console access. A changed NAT source can leave the maintenance API unreachable. The caller must verify the new endpoint's identity out of band before trusting it.
+
+Supply a fully pinned `Target`, the previously observed `ExpectedBootID`, the server-observed `AdminIPv4` as a single /32, an exact supported version and an existing [verified artifact cache](../../bootstrap/artifacts/README.md). This operation has a five-minute limit. It never downloads files, installs packages, modifies the bootloader, alters network settings, provisions disks or supplies machine credentials.
+
+The following conditions apply to the RAM boot.
+
+- The only writable storage is the Debian root disk with a Linux root and optional EFI and BIOS boot partitions. Unexpected storage, prior Talos state, swap, active or unknown lockdown and active or unknown UEFI Secure Boot block the operation.
+- The guest needs two SSH session channels, Python 3.11+ with its standard library, running systemd 257, inactive kexec units, a readable Debian kernel config with file loading enabled, an empty kernel load slot and permission to load the images. Existing security restrictions remain in effect.
+- The combined images fit within 128 MiB. Before staging, available memory must cover 512 MiB plus three times the combined image size. After staging, it must cover 512 MiB plus twice the size. The root-owned tmpfs at `/run` must support anonymous temporary files with at least 32 MiB remaining after staging.
+
+[The helper](ramboot.py) receives the images over the existing SSH connection and verifies the size and SHA-256 of both read-only file descriptors. It runs from the installed interpreter and creates no executable files. A second full inspection must match the first except for available memory. Only then does the client issue the final handoff instruction. An exclusive guard in `/run/chomage-ram-boot` protects the transition. A dispatched attempt or abrupt process termination can leave it in place until the next boot.
+
+The [early configuration](https://docs.siderolabs.com/talos/v1.14/reference/kernel) sets [default ingress to block](https://docs.siderolabs.com/talos/v1.14/reference/configuration/network/networkdefaultactionconfig) and adds a [single TCP 50000 rule](https://docs.siderolabs.com/talos/v1.14/reference/configuration/network/networkruleconfig) for the approved source. Its non-secret YAML occupies a single [Zstandard raw block](https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.2) before base64 encoding. The command line also requests a halt if Talos detects an existing installation. No arbitrary kernel arguments are accepted.
+
+The helper uses only [kexec_file_load](https://man7.org/linux/man-pages/man2/kexec_load.2.html) with flags zero. Linux assigns syscall numbers [320 on amd64](https://github.com/torvalds/linux/blob/v6.12/arch/x86/entry/syscalls/syscall_64.tbl) and [294 on arm64](https://github.com/torvalds/linux/blob/v6.9/include/uapi/asm-generic/unistd.h). After checking the loaded state and syncing, it requests [systemctl kexec](https://manpages.debian.org/trixie/systemd/systemctl.1.en.html). Systemd 257 [recognizes a preloaded kernel](https://github.com/systemd/systemd/blob/v257/src/systemctl/systemctl-start-special.c#L17-L30) and [supports shutdown without kexec-tools](https://github.com/systemd/systemd/blob/v257/src/shutdown/shutdown.c#L570-L586).
+
+## Interpreting the result
+
+- A nil result means systemd accepted a request. Independently verify the boot and firewall. A failed shutdown handoff may return to Debian.
+- Check `errors.Is(err, debian.ErrHandoffUnconfirmed)` first. The operation may have loaded a kernel or begun rebooting. Do not retry automatically, unload a kernel, or assume another reboot is safe. Inspect through the independent console. A loaded image may affect the next reboot.
+- Earlier failures include the inspection errors above, artifact cache or integrity errors, `ErrPrerequisite` and `ErrStaging`. Inspect the current boot again before any newly authorized attempt.
+
+Tests use synthetic inventories, ephemeral keys, an in-memory SSH pair and a simulated helper with fake files, systemd and kernel calls. Optional local checks validate the generated firewall with zstd and talosctl v1.14.8. No test boots a machine.

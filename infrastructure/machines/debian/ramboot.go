@@ -1,0 +1,273 @@
+package debian
+
+import (
+	"bufio"
+	"context"
+	_ "embed"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+)
+
+// RAMBootRequest identifies exactly one previously observed Debian boot.
+// The caller must authorize the interruption and arrange separate, trusted
+// console access before invoking BootRAM. No credential belongs on the
+// kernel command line.
+type RAMBootRequest struct {
+	Target         Target
+	Version        string
+	CacheDir       string
+	ExpectedBootID string
+	AdminIPv4      netip.Prefix // Single /32 observed by the destination SSH server.
+}
+
+var (
+	ErrPrerequisite       = errors.New("Debian RAM boot prerequisites not met")
+	ErrStaging            = errors.New("Talos RAM staging failed")
+	ErrHandoffUnconfirmed = errors.New("Talos handoff may have started, verify out of band before any further action")
+)
+
+//go:embed ramboot.py
+var helper string
+
+// BootRAM loads a verified Talos kernel and initramfs from an offline cache
+// into the current Debian guest's RAM and requests an orderly systemd kexec.
+// Nil means systemd accepted the request. Check the subsequent boot and
+// maintenance identity independently. Never automatically repeat a handoff,
+// including after ErrHandoffUnconfirmed or a disconnected SSH session.
+func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if _, err := req.Target.validate(true); err != nil {
+		return err
+	}
+	if !intent.UUID(req.ExpectedBootID) || !req.AdminIPv4.Addr().Is4() || req.AdminIPv4.Bits() != 32 ||
+		!req.AdminIPv4.Addr().IsGlobalUnicast() || !netip.MustParseAddr(req.Target.Address).Is4() ||
+		req.Target.Address == req.AdminIPv4.Addr().String() {
+		return ErrInvalidTarget
+	}
+	release, err := artifacts.Select(req.Version, req.Target.Arch)
+	if err != nil {
+		return err
+	}
+	kernel, err := artifacts.Open(ctx, req.CacheDir, release.Kernel)
+	if err != nil {
+		return err
+	}
+	defer kernel.Close()
+	initrd, err := artifacts.Open(ctx, req.CacheDir, release.Initramfs)
+	if err != nil {
+		return err
+	}
+	defer initrd.Close()
+	return startRAM(ctx, req, privateKey, direct, release, kernel, initrd)
+}
+
+// The only configuration supplied to Talos is the early host firewall.
+// Keep this document short enough for a single RFC 8878 raw block. This
+// is a complete Zstandard frame without an external compressor or dictionary.
+func kernelArgs(arch string, admin netip.Prefix) (string, error) {
+	serial := "ttyS0"
+	if arch == "arm64" {
+		serial = "ttyAMA0"
+	} else if arch != "amd64" {
+		return "", ErrUnsupported
+	}
+	if !admin.Addr().Is4() || admin.Bits() != 32 || !admin.Addr().IsGlobalUnicast() {
+		return "", ErrInvalidTarget
+	}
+	policy := `apiVersion: v1alpha1
+kind: NetworkDefaultActionConfig
+ingress: block
+---
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: maintenance
+portSelector:
+  protocol: tcp
+  ports: [50000]
+ingress:
+  - subnet: ` + admin.String() + "\n"
+	n := len(policy)
+	if n > 255 {
+		return "", ErrPrerequisite
+	}
+	frame := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x20, byte(n), byte(n<<3 | 1), byte(n >> 5), 0}
+	frame = append(frame, policy...)
+	return "talos.platform=metal console=" + serial + " console=tty0 talos.halt_if_installed=1 " +
+		"init_on_alloc=1 slab_nomerge pti=on consoleblank=0 nvme_core.io_timeout=4294967295 " +
+		"printk.devkmsg=on selinux=1 module.sig_enforce=1 proc_mem.force_override=never " +
+		"talos.config.early=" + base64.StdEncoding.EncodeToString(frame), nil
+}
+
+// Talos looks for persisted STATE before it considers talos.config.early.
+// Accept the Debian root and optional firmware partitions only.
+func (f Facts) plainLayout() bool {
+	if f.ExtraStorage {
+		return false
+	}
+	var root, esp, bios bool
+	for _, p := range f.Partitions {
+		if p.ReadOnly || strings.EqualFold(p.Label, "STATE") {
+			return false
+		}
+		switch p.Type {
+		case "0fc63daf-8483-4772-8e79-3d69d8477de4", "0x83":
+			if root || p.Path != f.RootPartition || !slices.Equal(p.Mountpoints, []string{"/"}) {
+				return false
+			}
+			root = true
+		case "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef":
+			if esp || p.Filesystem != "vfat" || !slices.Equal(p.Mountpoints, []string{"/boot/efi"}) {
+				return false
+			}
+			esp = true
+		case "21686148-6449-6e6f-744e-656564454649":
+			if bios || p.Filesystem != "" || len(p.Mountpoints) != 0 {
+				return false
+			}
+			bios = true
+		default:
+			return false
+		}
+	}
+	return root && (f.Firmware != "uefi" || esp)
+}
+
+func (req RAMBootRequest) check(f Facts, required int64) error {
+	switch {
+	case req.ExpectedBootID != f.BootID || req.AdminIPv4.Addr().String() != f.SSHPeerIPv4:
+		return fmt.Errorf("%w, Debian boot or SSH source", ErrIdentity)
+	case !f.plainLayout():
+		return fmt.Errorf("%w, unexpected storage layout", ErrPrerequisite)
+	case !f.KexecConfigured || f.KexecLoaded || f.KexecDisabled || f.Lockdown != "none":
+		return fmt.Errorf("%w, kernel loading state", ErrPrerequisite)
+	case f.Firmware == "bios" && f.SecureBoot != "not-applicable" || f.Firmware == "uefi" && f.SecureBoot != "disabled":
+		return fmt.Errorf("%w, Secure Boot active or unknown", ErrPrerequisite)
+	case f.SwapTotalBytes != 0 || f.AvailableBytes < required:
+		return fmt.Errorf("%w, swap or available memory", ErrPrerequisite)
+	}
+	return nil
+}
+
+// Dependencies are private to allow synthetic SSH tests without a live host,
+// external network requests or an alternate public path for boot artifacts.
+func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial dialFunc, release artifacts.Release, kernel, initrd io.Reader) error {
+	args, err := kernelArgs(req.Target.Arch, req.AdminIPv4)
+	if err != nil {
+		return err
+	}
+	k, i := release.Kernel, release.Initramfs
+	total := k.Size + i.Size
+	const reserve = 512 << 20
+	sent := false
+	err = withSSH(ctx, req.Target, privateKey, true, dial, func(r remote) error {
+		first, err := r.observe()
+		if err != nil {
+			return err
+		}
+		if err := req.check(first, reserve+3*total); err != nil {
+			return err
+		}
+		session, err := r.client.NewSession()
+		if err != nil {
+			return ErrStaging
+		}
+		defer session.Close()
+		in, err := session.StdinPipe()
+		if err != nil {
+			return ErrStaging
+		}
+		defer in.Close()
+		out, err := session.StdoutPipe()
+		if err != nil {
+			return ErrStaging
+		}
+		reply := bufio.NewReaderSize(out, 256)
+		// Abort on any diagnostic from the helper. No remote output is logged.
+		session.Stderr = &bounded{conn: r.conn, limit: 0}
+		if session.Start(r.target.command(helperProgram())) != nil {
+			return ErrStaging
+		}
+		if _, err := fmt.Fprintf(in, "%s %s %s %d %s\n%d %s\n%d %s\n%s\n",
+			req.ExpectedBootID, req.AdminIPv4.Addr(), req.Target.Address, req.Target.port(), req.Target.Arch,
+			k.Size, k.SHA256, i.Size, i.SHA256, args); err != nil {
+			return ErrStaging
+		}
+		if err := expect(reply, "ready"); err != nil {
+			return err
+		}
+		if _, err := io.CopyN(in, kernel, k.Size); err != nil {
+			return ErrStaging
+		}
+		if _, err := io.CopyN(in, initrd, i.Size); err != nil {
+			return ErrStaging
+		}
+		if err := expect(reply, "verified "+k.SHA256+" "+i.SHA256); err != nil {
+			return err
+		}
+		// The helper is blocked on an explicit final instruction. Recheck
+		// all inventory on a second channel of the same pinned SSH session.
+		last, err := r.observe()
+		if err != nil {
+			return err
+		}
+		if err := req.check(last, reserve+2*total); err != nil {
+			return err
+		}
+		first.AvailableBytes = last.AvailableBytes
+		if !reflect.DeepEqual(first, last) {
+			return fmt.Errorf("%w, inventory changed during RAM staging", ErrIdentity)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		sent = true
+		if _, err := io.WriteString(in, "handoff\n"); err != nil || in.Close() != nil {
+			return ErrHandoffUnconfirmed
+		}
+		if err := expect(reply, "queued"); err != nil {
+			return err
+		}
+		if _, err := reply.ReadByte(); err != io.EOF || session.Wait() != nil {
+			return ErrHandoffUnconfirmed
+		}
+		return nil
+	})
+	if err != nil && sent && !errors.Is(err, ErrHandoffUnconfirmed) {
+		return errors.Join(ErrHandoffUnconfirmed, err)
+	}
+	return err
+}
+
+func expect(reply *bufio.Reader, want string) error {
+	line, err := reply.ReadSlice('\n')
+	if err != nil {
+		return ErrStaging
+	}
+	switch string(line) {
+	case want + "\n":
+		return nil
+	case "identity\n":
+		return ErrIdentity
+	case "prerequisite\n":
+		return ErrPrerequisite
+	case "integrity\n":
+		return artifacts.ErrIntegrity
+	default:
+		return ErrStaging
+	}
+}
+
+func helperProgram() string {
+	return `/usr/bin/python3 -I -B -S -c '` + strings.ReplaceAll(helper, "'", `'\''`) + "'"
+}

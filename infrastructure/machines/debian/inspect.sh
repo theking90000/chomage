@@ -29,6 +29,22 @@ do
 done
 printf '\000boot\000'
 cat /proc/sys/kernel/random/boot_id
+printf '\000ssh\000'
+# Confirm the sshd-reported tuple is an established socket. On the host,
+# "src" means the server and "dst" means the client, including through NAT.
+case ${SSH_CONNECTION-} in
+    ''|*[!0-9a-fA-F.:\ ]*) exit 1 ;;
+esac
+set -f
+set -- $SSH_CONNECTION
+set +f
+[ "$#" -eq 4 ]
+src=$3 dst=$1
+case "$src" in *:*) src="[$src]" ;; esac
+case "$dst" in *:*) dst="[$dst]" ;; esac
+ss -Htn state established src "$src" sport = ":$4" dst "$dst" dport = ":$2" |
+    awk 'END { exit (NR != 1) }'
+printf '%s' "$SSH_CONNECTION"
 printf '\000root\000'
 findmnt -rn -o MAJ:MIN --target /
 printf '\000disks\000'

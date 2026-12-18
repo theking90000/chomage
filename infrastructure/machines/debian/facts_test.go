@@ -42,6 +42,7 @@ func sample(arm bool) sections {
 		"virtualization": "kvm", "kvm": "kvm",
 		"uuid":    "/sys/class/dmi/id/product_uuid " + hex.EncodeToString([]byte(strings.ToUpper(uuid)+"\n")),
 		"boot":    "d5c695bc-21d7-4321-98ca-494630a44f59",
+		"ssh":     "198.51.100.40 30100 192.0.2.10 22",
 		"links":   `[{"ifname":"lo","addr_info":[]},{"ifname":"eth0","operstate":"UP","flags":["UP","LOWER_UP"],"address":"02:00:00:00:00:10","addr_info":[{"family":"inet","local":"192.0.2.10","prefixlen":24,"scope":"global"},{"family":"inet6","local":"2001:db8::10","prefixlen":64,"scope":"global"}]}]`,
 		"routes4": `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","metric":100,"flags":["onlink"]},{"dst":"192.0.2.0/24","dev":"eth0","prefsrc":"192.0.2.10"},{"dst":"198.51.100.5","dev":"eth0","gateway":"192.0.2.1"},{"dst":"10.1.0.0/24","dev":"other"}]`,
 		"routes6": `[{"dst":"default","gateway":"fe80::1","dev":"eth0","metric":1024,"flags":["onlink"],"expires":500,"nhid":19}]`,
@@ -88,7 +89,7 @@ func TestProfiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if f.OSID != "debian" || f.Version != "13" || f.Arch != pin.Arch || f.Firmware != pin.Firmware || f.Hypervisor != "kvm" || f.Identity != pin.Identity || f.UUIDSource != "dmi" {
+		if f.OSID != "debian" || f.Version != "13" || f.Arch != pin.Arch || f.Firmware != pin.Firmware || f.Hypervisor != "kvm" || f.Identity != pin.Identity || f.UUIDSource != "dmi" || f.SSHPeerIPv4 != "198.51.100.40" || f.ExtraStorage {
 			t.Fatal("wrong platform identity")
 		}
 		if f.RootPartition != root || f.PartitionTable != "gpt" || f.TableUUID != table || f.LogicalSectorBytes != 512 || len(f.Partitions) != count || f.Partitions[0].StartBytes != 1<<20 {
@@ -113,6 +114,7 @@ func TestDeviceTreeAndIPv6(t *testing.T) {
 	v["secureboot"], v["lockdown"] = "1", "none [integrity] confidentiality"
 	v["loaded"], v["disabled"], v["tool"] = "1", "1", "1"
 	pin := Target{Address: "2001:db8::10"}
+	v["ssh"] = "2001:db8::1 30100 2001:db8::10 22"
 	f, err := parse(pin, envelope(v))
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +185,11 @@ func TestRejectUnsafeSnapshots(t *testing.T) {
 		name, key, before, after string
 		want                     error
 	}{
+		{"missing-ssh", "ssh", "198.51.100.40", "", ErrIncomplete},
+		{"bad-client-port", "ssh", "30100", "0", ErrIncomplete},
+		{"wrong-server-address", "ssh", "192.0.2.10", "192.0.2.11", ErrIdentity},
+		{"wrong-server-port", "ssh", "22", "2222", ErrIdentity},
+		{"client-family", "ssh", "198.51.100.40", "2001:db8::1", ErrIncomplete},
 		{"wrong-os", "os", "debian", "DO-NOT-PRINT", ErrUnsupported},
 		{"obsolete", "os", "13", "12", ErrUnsupported},
 		{"wrong-hypervisor", "virtualization", "kvm", "docker", ErrUnsupported},
