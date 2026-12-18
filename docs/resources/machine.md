@@ -1,6 +1,6 @@
 # Machine
 
-A `Machine` declares one server. Put the resource in **any tracked `*.yaml` file** in the instance repository, at the root or in an ordinary subdirectory. A file can contain several resources separated by `---`. The identity is `Machine` plus `metadata.name`. Moving the document preserves that identity.
+A `Machine` declares one server in the [instance resource set](README.md). Put the resource in **any tracked `*.yaml` file** in the instance repository, at the root or in an ordinary subdirectory. A file can contain several resources separated by `---`. The identity is `Machine` plus `metadata.name`. Moving the document preserves that identity.
 
 ## New machine
 

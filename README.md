@@ -25,7 +25,7 @@ bootstrap --plan
 
 The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an existing empty private repository and defaults to password protection. Install the displayed public keys with their indicated permissions. It can publish the first commit with a dedicated SSH writer. Each new instance begins as a draft.
 
-A protected instance starts with a `Cluster` and an encrypted `Keyring`. Rename, regroup or move them freely. Commit ordinary `*.yaml` files anywhere in the repository. You can group several resources in a file with `---` and include an optional root README. The resource kind and name define its identity. See the [combined example](examples/chomage.yaml).
+The [resource reference](docs/resources/) describes all supported kinds and their fields. A protected instance starts with a `Cluster` and an encrypted `Keyring`. Rename, regroup or move them freely. Commit ordinary `*.yaml` files anywhere in the repository. You can group several resources in a file with `---` and include an optional root README. The resource kind and name define its identity. See the [combined example](examples/chomage.yaml).
 
 **Adding a machine?** See the [Machine resource reference](docs/resources/machine.md) and [minimal YAML](docs/resources/machine.yaml). For a new control plane, declare the name, role and address. Bootstrap discovers and records the hardware after you verify the guest's identity.
 
