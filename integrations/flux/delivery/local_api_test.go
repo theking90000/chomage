@@ -1,0 +1,300 @@
+//go:build linux && localapi
+
+package delivery
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/kubernetes"
+)
+
+// Consume only CRDs. No controller, workload, webhook or kubelet runs here.
+func (a localAPI) installSchemas(t *testing.T) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "/bin/flux", "install", "--export",
+		"--components=source-controller,kustomize-controller,helm-controller", "--toleration-keys=node-role.kubernetes.io/control-plane")
+	cmd.Env = []string{"HOME=/nonexistent", "KUBECONFIG=/dev/null", "LC_ALL=C"}
+	raw, err := cmd.Output()
+	must(t, err)
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "808f5c8ccdae6bcddb24aa68df058edd1fe7079c2b96aa76c481d08ec8a0f4fa" {
+		t.Fatal("unexpected Flux v2.10.2 export")
+	}
+	wanted := map[string]bool{"gitrepositories.source.toolkit.fluxcd.io": true, "helmrepositories.source.toolkit.fluxcd.io": true,
+		"helmreleases.helm.toolkit.fluxcd.io": true, "kustomizations.kustomize.toolkit.fluxcd.io": true}
+	d := yaml.NewDecoder(bytes.NewReader(raw))
+	for {
+		var o obj
+		err := d.Decode(&o)
+		if err == io.EOF {
+			break
+		}
+		must(t, err)
+		name := field(o, "metadata", "name")
+		if o["kind"] != "CustomResourceDefinition" || !wanted[name] {
+			continue
+		}
+		_, err = a.run(t.Context(), encode(t, o), "create", "--field-manager=chomage-flux-install", "--validate=strict", "-f", "-")
+		must(t, err)
+		_, err = a.run(t.Context(), nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/"+name)
+		must(t, err)
+		delete(wanted, name)
+	}
+	if len(wanted) != 0 {
+		t.Fatal("missing CRDs")
+	}
+}
+
+func (a localAPI) binding(t *testing.T, name string) client {
+	t.Helper()
+	c := demo(t)
+	c.GitOps.SyncNamespace, c.GitOps.WorkloadNamespace = name+"-sync", name+"-apps"
+	// No Git transport in this test. Only the API server is reachable.
+	k := client{command: a.run, revision: oid, verifyRevision: func(ctx context.Context) error { return ctx.Err() }}
+	system, err := k.get(t.Context(), kubernetes.Resource("v1", "Namespace", "", "kube-system", nil))
+	must(t, err)
+	c.Cluster.Trust.SystemUID = field(system, "metadata", "uid")
+	ca, err := os.ReadFile(filepath.Join(filepath.Dir(string(a)), "ca.crt"))
+	must(t, err)
+	block, _ := pem.Decode(ca)
+	if block == nil {
+		t.Fatal("missing local CA")
+	}
+	c.Cluster.Trust.KubernetesCA = fmt.Sprintf("sha256:%x", sha256.Sum256(block.Bytes))
+	dir := t.TempDir()
+	must(t, os.Chmod(dir, 0700))
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	host, err := ssh.NewPublicKey(pub)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), append([]byte(c.GitOps.Host()+" "), ssh.MarshalAuthorizedKey(host)...), 0600))
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	key, err := ssh.MarshalPrivateKey(priv, "local")
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "flux"), pem.EncodeToMemory(key), 0600))
+	k.config = c
+	k.approval, err = loadApproval(c, dir)
+	must(t, err)
+	t.Cleanup(k.approval.close)
+	return k
+}
+
+func TestLocalAPI(t *testing.T) {
+	api := startLocalAPI(t)
+	api.installSchemas(t)
+	t.Run("admission", func(t *testing.T) {
+		k := api.binding(t, "fresh")
+		for _, o := range k.desired() {
+			b, err := api.run(t.Context(), encode(t, o), "create", "-f", "-", "--validate=strict", "--field-manager="+manager, "--output=json", "--show-managed-fields")
+			if err != nil {
+				t.Errorf("%s: %v", key(o), err)
+				continue
+			}
+			var receipt obj
+			must(t, json.Unmarshal(b, &receipt))
+			live, err := k.get(t.Context(), o)
+			must(t, err)
+			assertLocalDefaults(t, o.Kind, live)
+			for phase, result := range map[string]obj{"create": receipt, "get": live} {
+				if todo, err := inspect(o, result); err != nil || todo != nil {
+					t.Errorf("%s %s mismatch, %v", phase, key(o), err)
+				}
+			}
+		}
+		api.verify(t, &k)
+		// Exercise the real optimistic repair patch on an object that has
+		// already acquired its controller finalizer and a Ready status.
+		_, err := api.run(t.Context(), encode(t, obj{"spec": obj{"interval": "9m0s"}}),
+			"patch", "gitrepository.source.toolkit.fluxcd.io", flux.Binding, "-n", k.config.GitOps.SyncNamespace,
+			"--type=merge", "--patch-file=/dev/stdin", "--field-manager="+manager)
+		must(t, err)
+		changes, err := k.inspectAll(t.Context(), k.desired())
+		must(t, err)
+		if len(changes) != 1 || changes[0].create || changes[0].upgrade || changes[0].object.Kind != "GitRepository" {
+			t.Fatal("expected a single approved interval repair")
+		}
+		must(t, k.authorize(false, changes, nil, func(intent.Config, string, []string) bool { return true }))
+		must(t, k.apply(t.Context(), changes[0]))
+		api.verify(t, &k)
+	})
+	t.Run("core-to-helm", api.transition)
+}
+
+func assertLocalDefaults(t *testing.T, kind string, actual obj) {
+	t.Helper()
+	spec := child(actual, "spec")
+	if kind == "GitRepository" && spec["timeout"] != "60s" || kind == "Kustomization" && spec["force"] != false ||
+		kind == "HelmRepository" && spec["provider"] != "generic" {
+		t.Errorf("unexpected admission default on %s", kind)
+	}
+	if kind == "HelmRepository" {
+		status := child(actual, "status")
+		if len(status) != 1 || status["observedGeneration"] != float64(-1) || current(actual, kind, revision) != (spec["type"] == "oci") {
+			t.Fatal("the admission default suffices only for an OCI data container")
+		}
+	}
+}
+
+// Use the real status subresources to test the guard against controller-style
+// writes. The revision is synthetic. No external repository is contacted.
+func (a localAPI) report(t *testing.T, k *client) {
+	t.Helper()
+	for _, o := range k.desired() {
+		if !fluxKind(o.Kind) || o.Kind == "HelmRepository" && field(o.Fields, "spec", "type") == "oci" {
+			continue
+		}
+		group, _, _ := strings.Cut(o.APIVersion, "/")
+		patch := func(value obj, flags ...string) {
+			args := []string{"patch", strings.ToLower(o.Kind) + "." + group, o.Metadata.Name, "--namespace", o.Metadata.Namespace,
+				"--field-manager=local-controller", "--type=merge", "--patch-file=/dev/stdin"}
+			_, err := a.run(t.Context(), encode(t, value), append(args, flags...)...)
+			must(t, err)
+		}
+		patch(obj{"metadata": obj{"finalizers": []string{"finalizers.fluxcd.io"}}})
+		live, err := k.get(t.Context(), o)
+		must(t, err)
+		generation := child(live, "metadata")["generation"]
+		now := time.Now().UTC().Format(time.RFC3339)
+		status := obj{"observedGeneration": generation, "conditions": []obj{{"type": "Ready", "status": "True", "observedGeneration": generation,
+			"lastTransitionTime": now, "reason": "LocalFixture", "message": "Synthetic observation"}}}
+		rev := k.fluxRevision(k.revision)
+		if o.Kind == "Kustomization" {
+			status["lastAttemptedRevision"], status["lastAppliedRevision"] = rev, rev
+		} else {
+			digest := "sha256:" + strings.Repeat("a", 64)
+			if o.Kind == "HelmRepository" {
+				rev = digest
+			}
+			status["artifact"] = obj{"revision": rev, "digest": digest, "lastUpdateTime": now, "path": "index", "url": "https://example.invalid/index"}
+		}
+		patch(obj{"status": status}, "--subresource=status")
+	}
+}
+
+func (a localAPI) verify(t *testing.T, k *client) {
+	t.Helper()
+	ctx := t.Context()
+	actions, err := k.inspectAll(ctx, k.desired())
+	must(t, err)
+	if len(actions) != 0 {
+		t.Fatal("unexpected repair of an admitted binding")
+	}
+	pending, err := k.postconditions(ctx, k.revision)
+	must(t, err)
+	if pending == "" {
+		t.Fatal("missing or stale status authorized delivery")
+	}
+	a.report(t, k)
+	pending, err = k.postconditions(ctx, k.revision)
+	must(t, err)
+	if pending != "" {
+		t.Fatal(pending)
+	}
+}
+
+func (a localAPI) checkAccess(t *testing.T, ns, account, target, verb, group, resource string, want bool) {
+	t.Helper()
+	sar := obj{"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": obj{
+		"user":               "system:serviceaccount:" + ns + ":" + account,
+		"groups":             []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:" + ns},
+		"resourceAttributes": obj{"namespace": target, "verb": verb, "group": group, "resource": resource},
+	}}
+	b, err := a.run(t.Context(), encode(t, sar), "create", "--raw=/apis/authorization.k8s.io/v1/subjectaccessreviews", "-f", "-")
+	must(t, err)
+	var result obj
+	must(t, json.Unmarshal(b, &result))
+	if result["kind"] != "SubjectAccessReview" || result["apiVersion"] != sar["apiVersion"] ||
+		field(result, "status", "evaluationError") != "" || child(result, "status")["allowed"] != want {
+		t.Fatalf("%s/%s must have allowed=%v for %s on %s/%s", ns, account, want, verb, target, resource)
+	}
+}
+
+func (a localAPI) transition(t *testing.T) {
+	ctx := t.Context()
+	k := a.binding(t, "upgrade")
+	original := k.approval
+	k.config.Charts, k.config.Applications = "", nil
+	g := k.config.GitOps
+	syncNS, apps := g.SyncNamespace, g.WorkloadNamespace
+	approve := func(intent.Config, string, []string) bool { return true }
+	changes, err := k.inspectAll(ctx, k.desired())
+	must(t, err)
+	if len(changes) != 8 {
+		t.Fatal("wrong core binding plan")
+	}
+	must(t, k.authorize(false, changes, nil, approve))
+	for _, change := range changes {
+		must(t, k.apply(ctx, change))
+	}
+	a.verify(t, &k)
+	const helm = "helm.toolkit.fluxcd.io"
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "", "configmaps", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
+	k.config.Charts, k.revision = oci, strings.Repeat("b", 40)
+	if k.approval.valid(k.config) == nil {
+		t.Fatal("core grant authorized a new chart source")
+	}
+	k.approval = original
+	changes, err = k.inspectAll(ctx, k.desired())
+	must(t, err)
+	if len(changes) != 5 || !changes[4].upgrade {
+		t.Fatal("unexpected upgrade plan")
+	}
+	prompts := 0
+	must(t, k.authorize(false, changes, nil, func(intent.Config, string, []string) bool { prompts++; return true }))
+	if prompts != 2 {
+		t.Fatal("missing separate authorization")
+	}
+	for _, change := range changes[:4] {
+		must(t, k.apply(ctx, change))
+	}
+	if err := k.apply(ctx, changes[4]); !errors.Is(err, errSourcePending) {
+		t.Fatal("stale source did not block upgrade", err)
+	}
+	a.report(t, &k)
+	repo, err := k.get(ctx, kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", apps, flux.Binding, nil))
+	must(t, err)
+	assertLocalDefaults(t, "HelmRepository", repo)
+	must(t, k.apply(ctx, changes[4]))
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "get", "", "secrets", false)
+	a.checkAccess(t, apps, releaseAccount, apps, "create", "", "secrets", true)
+	a.checkAccess(t, apps, releaseAccount, syncNS, "get", "", "secrets", false)
+	a.checkAccess(t, apps, releaseAccount, apps, "create", "rbac.authorization.k8s.io", "roles", false)
+	pending, err := k.postconditions(ctx, k.revision)
+	must(t, err)
+	if pending != "" {
+		t.Fatal(pending)
+	}
+	// Restore the exact rule values through a foreign manager. Matching
+	// visible rules cannot substitute for exclusive ownership.
+	role := changes[4].object
+	for _, rules := range []any{[]obj{}, role.Fields["rules"]} {
+		_, err := a.run(ctx, encode(t, obj{"rules": rules}), "patch", "role", flux.Reconciler, "-n", apps,
+			"--type=merge", "--patch-file=/dev/stdin", "--field-manager=foreign")
+		must(t, err)
+	}
+	if _, err := k.inspectAll(ctx, k.desired()); !errors.Is(err, errRole) {
+		t.Fatal("accepted a role with foreign rule ownership", err)
+	}
+}
