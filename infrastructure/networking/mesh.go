@@ -52,8 +52,11 @@ type Node struct {
 // management on control planes. AdminAPI also grants these hosts Kubernetes
 // API access and requires individual /32 or /128 addresses. APICIDRs add
 // private Kubernetes API sources. PodCIDRs grant only API access.
-// TransportCIDRs enumerate sources seen by the hub after NAT and must be
-// empty until the first spoke. Zero OverlayPort and MTU select 4789 and 1420.
+// Without Operator, TransportCIDRs enumerate sources seen by the hub after
+// NAT and must be empty until the first spoke. With a portable Operator,
+// only the hub's WireGuard UDP port accepts all IPv4 sources. The operator
+// has a dedicated /32 for the two APIs and is never a node or a spoke route.
+// Zero OverlayPort and MTU select 4789 and 1420.
 type Mesh struct {
 	Hub                                            string
 	Endpoint                                       netip.AddrPort
@@ -61,6 +64,7 @@ type Mesh struct {
 	AdminCIDRs, APICIDRs, PodCIDRs, TransportCIDRs []netip.Prefix
 	AdminAPI                                       bool
 	OverlayPort, MTU                               uint16
+	Operator                                       *intent.TunnelPeer
 }
 
 // PublicKey derives a canonical WireGuard public key. The caller supplies
@@ -172,6 +176,48 @@ func validSources(prefixes []netip.Prefix, privateOnly, hostOnly bool) bool {
 	return true
 }
 
+func (n Node) checkTunnelAddress(a netip.Addr) error {
+	if n.IPv4.Contains(a) || n.Gateway4 == a {
+		return errors.New("tunnel address overlaps physical networking")
+	}
+	for _, r := range n.Resolvers {
+		if r == a {
+			return errors.New("tunnel address overlaps an uplink resolver")
+		}
+	}
+	return nil
+}
+
+// The signed Tunnel owns the address pool. Require the selected operator
+// lease and both APIs to agree exactly before enabling a roaming endpoint.
+func (m Mesh) validateOperator() error {
+	op := m.Operator
+	if !intent.TransportSource(m.Endpoint.Addr().String()) || len(m.TransportCIDRs) != 0 {
+		return errors.New("a portable operator requires a public IPv4 hub without transport source restrictions")
+	}
+	if !m.AdminAPI || len(m.AdminCIDRs) != 1 || len(m.APICIDRs) != 0 ||
+		len(m.PodCIDRs) != 1 || m.PodCIDRs[0] != netip.MustParsePrefix("10.244.0.0/16") {
+		return errors.New("operator access requires one administrator, the cluster pod range and no other API sources")
+	}
+	a := m.AdminCIDRs[0].Addr()
+	if !a.Is4() || !a.IsPrivate() || m.AdminCIDRs[0].Bits() != 32 || op.Address != a.String() ||
+		op.Source != "" || !intent.TunnelKey(op.PublicKey) {
+		return errors.New("expected an independent operator public key and private IPv4 host address without a source")
+	}
+	for name, n := range m.Nodes {
+		if n.ControlPlane != (name == m.Hub) {
+			return errors.New("operator access requires the hub to be the only control plane")
+		}
+		if n.PublicKey == op.PublicKey {
+			return errKey
+		}
+		if err := n.checkTunnelAddress(a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Validate checks the whole topology without a private key or any I/O.
 // It cannot attest to reachability, forwarding or the real packet source.
 func (m Mesh) Validate() error {
@@ -179,7 +225,11 @@ func (m Mesh) Validate() error {
 	if !ok || len(m.Nodes) > 256 {
 		return errors.New("expected a named hub and between 1 and 256 mesh nodes")
 	}
-	if len(m.Nodes) == 1 {
+	if m.Operator != nil {
+		if err := m.validateOperator(); err != nil {
+			return err
+		}
+	} else if len(m.Nodes) == 1 {
 		if !hub.ControlPlane || len(m.TransportCIDRs) != 0 {
 			return errors.New("a lone hub must be a control plane with no transport sources")
 		}
@@ -245,13 +295,8 @@ func (m Mesh) Validate() error {
 	}
 	for a := range tunnels {
 		for _, n := range m.Nodes {
-			if n.IPv4.Contains(a) || n.Gateway4 == a {
-				return errors.New("tunnel address overlaps physical networking")
-			}
-			for _, r := range n.Resolvers {
-				if r == a {
-					return errors.New("tunnel address overlaps an uplink resolver")
-				}
+			if err := n.checkTunnelAddress(a); err != nil {
+				return err
 			}
 		}
 		for _, sources := range [][]netip.Prefix{m.PodCIDRs, m.AdminCIDRs, m.APICIDRs, m.TransportCIDRs} {

@@ -63,7 +63,10 @@ func TestTalosMetal(t *testing.T) {
 				t.Fatalf("expected exactly one %s", kind)
 			}
 		}
-		if len(m.Nodes) == 1 {
+		if m.Operator != nil && name == m.Hub {
+			docs, rules := inspectDocuments(t, machine, true)
+			checkOperatorHub(t, m, docs, rules)
+		} else if len(m.Nodes) == 1 {
 			docs, rules := inspectDocuments(t, machine, true)
 			checkLoneHub(t, m, keys[name], docs, rules)
 		}
@@ -91,5 +94,13 @@ func TestTalosMetal(t *testing.T) {
 	m, keys = hubOnly(t)
 	validate(m.Hub)
 	m.AdminAPI = true
+	validate(m.Hub)
+
+	// Verify Talos preserves a single public WireGuard port and the
+	// isolated API sources during a real strategic merge.
+	m, keys = operatorMesh(t)
+	validate(m.Hub)
+	validate("nat")
+	m.Nodes = map[string]Node{m.Hub: m.Nodes[m.Hub]}
 	validate(m.Hub)
 }

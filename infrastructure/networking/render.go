@@ -105,6 +105,12 @@ func (m Mesh) tunnel(name string, privateKey []byte, others []string) document {
 	}
 	if name != m.Hub {
 		wg.Peers = []peer{{PublicKey: m.Nodes[m.Hub].PublicKey, Endpoint: m.Endpoint.String(), Keepalive: "25s", AllowedIPs: routes}}
+	} else if m.Operator != nil {
+		// The operator initiates the handshake and may roam. Only the hub
+		// learns its endpoint or has a route to its private address.
+		prefix := m.AdminCIDRs[0].String()
+		wg.Peers = append(wg.Peers, peer{PublicKey: m.Operator.PublicKey, AllowedIPs: []string{prefix}})
+		wg.Routes = append(wg.Routes, route{Destination: prefix, Source: n.Tunnel.String()})
 	}
 	return wg
 }
@@ -136,10 +142,12 @@ func (m Mesh) firewall(name string, others []string) []document {
 			control = append(control, host(node.Tunnel))
 		}
 	}
-	if len(others) > 0 {
+	if len(others) > 0 || m.Operator != nil {
 		transport := m.TransportCIDRs
 		if name != m.Hub {
 			transport = []netip.Prefix{host(m.Endpoint.Addr())}
+		} else if m.Operator != nil {
+			transport = []netip.Prefix{netip.PrefixFrom(netip.IPv4Unspecified(), 0)}
 		}
 		allow("wireguard", "udp", []uint16{m.Endpoint.Port()}, transport)
 		allow("overlay", "udp", []uint16{m.overlay()}, nodes)
