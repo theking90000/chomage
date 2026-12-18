@@ -166,8 +166,11 @@ func TestTunnelInvalid(t *testing.T) {
 		t.Fatal("multiple tunnel declarations")
 	}
 	c.Cluster.Trust = Trust{}
-	if _, err := Split(c); err == nil {
-		t.Fatal("preseeded a draft with an unauthenticated key")
+	if _, err := Split(c); err != nil {
+		t.Fatal("desired peer assignments do not require a live cluster", err)
+	}
+	if err := c.ValidateAccess(); err == nil {
+		t.Fatal("public peer declarations alone cannot authenticate a client")
 	}
 	c.Tunnel = &base
 	m := c.Machines["beacon"]

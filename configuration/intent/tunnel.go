@@ -24,8 +24,8 @@ type Tunnel struct {
 	Operator *TunnelPeer `yaml:"operator,omitempty" json:",omitempty"`
 }
 
-// Peer assignments are written once by enrollment. They are public facts
-// checked against the encrypted Key resources before using a machine credential.
+// Peer assignments are desired addresses and public identities. They are
+// independent of which hosts are currently installed or reachable.
 type TunnelPeer struct {
 	Address   string `yaml:"address"`
 	PublicKey string `yaml:"publicKey"`
@@ -137,7 +137,7 @@ func (t Tunnel) validate(c Config, draft bool) error {
 	if err != nil {
 		return err
 	}
-	fresh := c.Cluster.Trust == (Trust{})
+	fresh := c.Cluster.Trust == (Trust{}) && len(t.Peers) == 0
 	need := len(c.Machines)
 	if fresh || t.Operator != nil {
 		need++ // Existing Tunnels without an operator keep their full pool.
@@ -162,13 +162,13 @@ func (t Tunnel) validate(c Config, draft bool) error {
 	}
 	if fresh {
 		if t.Peers != nil || t.Operator != nil {
-			return errors.New("omit Tunnel peers and operator before verified enrollment")
+			return errors.New("a Tunnel operator requires a declared hub peer")
 		}
 		return nil
 	}
 	for name := range c.Machines {
-		if _, ok := t.Peers[name]; !ok && !(draft && c.waiting(name)) {
-			return errors.New("Tunnel membership differs from the enrolled machines")
+		if _, ok := t.Peers[name]; !ok && !(draft && name != t.Hub && (c.Cluster.Trust == (Trust{}) || c.waiting(name))) {
+			return errors.New("Tunnel membership differs from declared machines")
 		}
 	}
 	addresses, keys := map[netip.Addr]bool{}, map[string]bool{}

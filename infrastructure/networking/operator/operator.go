@@ -36,7 +36,7 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 	if err := ctx.Err(); err != nil {
 		return ctx, nil, err
 	}
-	if source == nil || c.ValidateCredentials() != nil {
+	if source == nil || c.ValidateAccess() != nil {
 		return ctx, nil, errTransport
 	}
 	key, err := source.OperatorKey(c)

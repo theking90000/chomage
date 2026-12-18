@@ -175,6 +175,10 @@ func atPaths(c intent.Config, talos, kube string) (Access, error) {
 	if err := c.Validate(); err != nil {
 		return Access{}, err
 	}
+	return readPair(c, talos, kube)
+}
+
+func readPair(c intent.Config, talos, kube string) (Access, error) {
 	var a Access
 	var t talosFile
 	var k kubeFile
@@ -200,7 +204,7 @@ func CheckProfiles(c intent.Config, talos, kube []byte) error {
 // CheckProfilesAt checks historical credentials before offline reissue. A zero
 // time selects the current clock. Only Credentials can grant live access.
 func CheckProfilesAt(c intent.Config, talos, kube []byte, talosTime, kubeTime time.Time) error {
-	if err := c.ValidateCredentials(); err != nil {
+	if err := c.ValidateAccess(); err != nil {
 		return err
 	}
 	var t talosFile

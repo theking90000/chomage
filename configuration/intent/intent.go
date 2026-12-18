@@ -71,12 +71,16 @@ type Provisioning struct {
 
 var uplink = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
 
+func validHostKey(pin string) bool {
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pin))
+	return err == nil && k.Type() == ssh.KeyAlgoED25519 && string(ssh.MarshalAuthorizedKey(k)) == pin+"\n"
+}
+
 func (p Provisioning) validate() error {
 	if p.User != "root" && p.User != "debian" {
 		return errors.New("provisioning.user must be root or debian")
 	}
-	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(p.HostKey))
-	if err != nil || k.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(k)) != p.HostKey+"\n" {
+	if !validHostKey(p.HostKey) {
 		return errors.New("provisioning.hostKey must be a canonical Ed25519 host public key")
 	}
 	if !uplink.MatchString(p.Link) || p.Link == "lo" {
@@ -236,8 +240,11 @@ func (m Machine) validate(discover bool) error {
 			if p.User != "" && p.User != "root" && p.User != "debian" {
 				return errors.New("provisioning.user must be root or debian")
 			}
-			if p.HostKey != "" || p.Link != "" || p.AdminIPv4 != "" {
-				return errors.New("supply a complete hardware identity with enrollment pins, or leave all pins for discovery")
+			if p.HostKey != "" && !validHostKey(p.HostKey) {
+				return errors.New("provisioning.hostKey must be a canonical Ed25519 host public key")
+			}
+			if p.Link != "" || p.AdminIPv4 != "" {
+				return errors.New("set uplink and administrator constraints only with a full hardware identity")
 			}
 		}
 		return nil
@@ -270,6 +277,26 @@ func (m Machine) validate(discover bool) error {
 func (c Config) Names() []string { return slices.Sorted(maps.Keys(c.Machines)) }
 func (c Config) Validate() error {
 	return c.validate(false)
+}
+
+// ValidateAccess checks what a client needs before reading a live system.
+// The certificate authorities come from the unlocked signers. A Kubernetes
+// UID and hardware observations can only be obtained after authenticating.
+// This check alone never permits a write to either API.
+func (c Config) ValidateAccess() error {
+	t := c.Cluster.Trust
+	if t.Pending != "" || t.Joining != "" {
+		return c.ValidateCredentials()
+	}
+	if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA ||
+		(t.SystemUID != "" && !UUID(t.SystemUID)) || len(c.ControlPlanes()) == 0 {
+		return errors.New("expected distinct authenticated Talos and Kubernetes signers and a control plane")
+	}
+	if c.Tunnel != nil && c.Tunnel.Peers[c.Tunnel.Hub].Address == "" {
+		return errors.New("missing declared hub endpoint")
+	}
+	c.Cluster.Trust = Trust{}
+	return c.validate(true)
 }
 
 // ValidateCredentials also accepts a cryptographically pinned installation

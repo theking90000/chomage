@@ -98,7 +98,7 @@ func (request Machine) MatchesDiscovery(name string, actual Machine) bool {
 		return false
 	}
 	if p := request.Provisioning; p != nil {
-		if p.User != "" && p.User != actual.Provisioning.User || p.HostKey != "" || p.Link != "" || p.AdminIPv4 != "" {
+		if p.User != "" && p.User != actual.Provisioning.User || p.HostKey != "" && p.HostKey != actual.Provisioning.HostKey || p.Link != "" || p.AdminIPv4 != "" {
 			return false
 		}
 		if p.Port != 0 {
