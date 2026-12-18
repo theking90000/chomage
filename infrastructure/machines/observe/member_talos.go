@@ -56,9 +56,20 @@ func memberVoters(ctx context.Context, r reader, c intent.Config, hostname strin
 }
 
 func memberVersion(ctx context.Context, r reader, ip, arch, version string) error {
-	b, err := r.talos(ctx, ip, "version", "--json")
+	found, err := platformArch(ctx, r, ip, version)
 	if err != nil {
 		return err
+	}
+	if found != arch {
+		return fmt.Errorf("%w, Talos architecture", errMembers)
+	}
+	return nil
+}
+
+func platformArch(ctx context.Context, r reader, ip, version string) (string, error) {
+	b, err := r.talos(ctx, ip, "version", "--json")
+	if err != nil {
+		return "", err
 	}
 	var server struct {
 		Metadata struct {
@@ -71,11 +82,11 @@ func memberVersion(ctx context.Context, r reader, ip, arch, version string) erro
 	}
 	if json.Unmarshal(b, &server) != nil || server.Metadata.Error != nil || server.Metadata.Status != nil ||
 		server.Metadata.Hostname != "" && server.Metadata.Hostname != ip || !server.Features.RBAC ||
-		server.Version.Tag != version || server.Version.Arch != arch || server.Version.OS != "linux" ||
+		server.Version.Tag != version || (server.Version.Arch != "amd64" && server.Version.Arch != "arm64") || server.Version.OS != "linux" ||
 		server.Platform.Name != "metal" || server.Platform.Mode != "metal" {
-		return fmt.Errorf("%w, Talos release or platform", errMembers)
+		return "", fmt.Errorf("%w, Talos release or platform", errMembers)
 	}
-	return nil
+	return server.Version.Arch, nil
 }
 
 func installedWorker(ctx context.Context, r reader, ip, arch, version string) error {

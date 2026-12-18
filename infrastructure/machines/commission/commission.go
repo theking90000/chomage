@@ -202,13 +202,13 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 	}
 	name := c.InstallTarget()
 	m := enrollment{Machine: c.Machines[name], clientIP: c.ClientAddress(name), nodeIP: c.NodeAddress(name)}
-	if m.Role != "controlplane" || m.Provisioning == nil ||
-		!netip.MustParseAddr(m.Address).Is4() || m.Provisioning.AdminIPv4 == m.Address+"/32" {
+	if m.Role != "controlplane" || m.Uplink() == "" ||
+		!netip.MustParseAddr(m.Address).Is4() || m.Provisioning != nil && m.Provisioning.AdminIPv4 == m.Address+"/32" {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
 	if c.Tunnel != nil {
 		endpoint, err := netip.ParseAddrPort(c.Tunnel.Endpoint)
-		if err != nil || c.Tunnel.Hub != name || m.Provisioning.Link == "wg0" {
+		if err != nil || c.Tunnel.Hub != name || m.Uplink() == "wg0" {
 			return enrollment{}, [sha256.Size]byte{}, ErrRequest
 		}
 		// Freeze the public identities used during remote checks.

@@ -101,6 +101,16 @@ type Machine struct {
 	Firmware     string        `yaml:"firmware,omitempty"`
 	Identity     Identity      `yaml:"identity,omitempty"`
 	Provisioning *Provisioning `yaml:"provisioning,omitempty"`
+	// A Talos read can identify the uplink without any earlier SSH session.
+	// This value is never an instance field.
+	ObservedLink string `yaml:"-" json:",omitempty"`
+}
+
+func (m Machine) Uplink() string {
+	if m.Provisioning != nil && m.Provisioning.Link != "" {
+		return m.Provisioning.Link
+	}
+	return m.ObservedLink
 }
 
 type Identity struct {
@@ -254,6 +264,9 @@ func (m Machine) validate(discover bool) error {
 	}
 	if m.Firmware != "uefi" && (m.Firmware != "bios" || m.Arch != "amd64") {
 		return errors.New("firmware incompatible with arch")
+	}
+	if m.ObservedLink != "" && (!uplink.MatchString(m.ObservedLink) || m.ObservedLink == "lo" || m.Uplink() != m.ObservedLink) {
+		return errors.New("invalid or conflicting observed uplink")
 	}
 	if m.Provisioning != nil {
 		if err := m.Provisioning.validate(); err != nil {

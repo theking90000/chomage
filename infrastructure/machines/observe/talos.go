@@ -92,6 +92,22 @@ type talosNode struct {
 	previousRoutes bool
 }
 
+func firmware(ctx context.Context, r reader, ip string) (string, error) {
+	fw, err := r.talos(ctx, ip, "ls", "/sys/firmware")
+	if err != nil {
+		return "", err
+	}
+	entries := strings.Fields(string(fw))
+	switch {
+	case slices.Contains(entries, "efi"):
+		return "uefi", nil
+	case slices.Contains(entries, "dmi") && slices.Contains(entries, "acpi"):
+		return "bios", nil
+	default:
+		return "", errShape
+	}
+}
+
 func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (talosNode, string) {
 	return probeNetwork(ctx, r, c, name, nil)
 }
@@ -168,18 +184,9 @@ func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, b
 		a.Phase = reconcile.Mismatch
 		return out, "unexpected, read-only or ambiguous system disk"
 	}
-	fw, err := r.talos(ctx, ip, "ls", "/sys/firmware")
+	a.Firmware, err = firmware(ctx, r, ip)
 	if err != nil {
-		return out, "unknown boot mode"
-	}
-	entries := strings.Fields(string(fw))
-	switch {
-	case slices.Contains(entries, "efi"):
-		a.Firmware = "uefi"
-	case slices.Contains(entries, "dmi") && slices.Contains(entries, "acpi"):
-		a.Firmware = "bios"
-	default:
-		return out, "ambiguous boot mode"
+		return out, "unverified boot mode"
 	}
 	if a.Firmware != m.Firmware {
 		a.Phase = reconcile.Mismatch

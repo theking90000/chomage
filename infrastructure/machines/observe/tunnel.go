@@ -30,7 +30,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 			physical = link.Metadata.ID
 		}
 	}
-	if physical == "" || m.Provisioning != nil && m.Provisioning.Link != physical {
+	if physical == "" || m.Uplink() != "" && m.Uplink() != physical {
 		return networking.ErrLinkMismatch
 	}
 	raw, err := get[networking.AddressStatus](ctx, r, ip, "AddressStatuses.net.talos.dev")

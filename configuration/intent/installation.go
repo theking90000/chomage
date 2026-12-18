@@ -69,7 +69,7 @@ func (c Config) validateTarget() error {
 	if !ok {
 		return errors.New("Cluster has a pending installation but its Machine is missing, restore the matching Machine, Cluster and Key resources together from Git")
 	}
-	if m.Provisioning == nil || m.Hostname == "" || m.NeedsDiscovery() {
+	if m.Uplink() == "" || m.Hostname == "" || m.NeedsDiscovery() {
 		return errors.New("pending installation needs the original enrolled Machine with its verified identity, restore it from the matching Git revision")
 	}
 	if t.Joining == "" {

@@ -41,12 +41,13 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 	}
 	for name, m := range c.Machines {
 		p := m.Provisioning
-		if p == nil || m.Hostname == "" || p.AdminIPv4 == m.Address+"/32" || p.Link == "siderolinktun" {
+		if m.Hostname == "" || m.Uplink() == "" || m.Uplink() == "siderolinktun" ||
+			p == nil && mesh.Operator == nil || p != nil && p.AdminIPv4 == m.Address+"/32" {
 			return networking.Mesh{}, errRequest
 		}
 		peer := t.Peers[name]
 		mesh.Nodes[name] = networking.Node{
-			Link: p.Link, DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address),
+			Link: m.Uplink(), DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address),
 			PublicKey: peer.PublicKey, ControlPlane: name == t.Hub,
 		}
 		if mesh.Operator != nil {
@@ -112,7 +113,7 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 	m := c.Machines[name]
 	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
 	if err != nil || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" || m.Arch == "amd64" && m.Firmware != "bios" ||
-		m.Provisioning == nil || m.Address+"/32" == m.Provisioning.AdminIPv4 {
+		m.Provisioning == nil && mesh.Operator == nil || m.Provisioning != nil && m.Address+"/32" == m.Provisioning.AdminIPv4 {
 		return Request{}, errRequest
 	}
 	r := Request{
@@ -120,10 +121,10 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
 		Endpoint: netip.MustParseAddr(m.Address), NodeCount: len(c.Machines),
 	}
-	if m.Role == "controlplane" {
-		r.AdminIPv4 = netip.MustParsePrefix(m.Provisioning.AdminIPv4)
-	} else {
+	if m.Role == "worker" {
 		r.workerTrust = c.Cluster.Trust
+	} else if mesh.Operator == nil {
+		r.AdminIPv4 = netip.MustParsePrefix(m.Provisioning.AdminIPv4)
 	}
 	if c.Tunnel != nil {
 		if mesh.Operator != nil && name == mesh.Hub {

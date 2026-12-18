@@ -1,0 +1,215 @@
+package observe
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/networking"
+)
+
+// Only the first unsuccessful Talos read permits looking for a Debian guest.
+// Losing a partially authenticated observation is never evidence of Debian.
+var ErrTalosUnavailable = errors.New("no authenticated Talos response")
+var ErrKubernetesUnavailable = errors.New("Kubernetes has not returned an authenticated identity")
+
+func inventoryReader(c intent.Config, dir string) (reader, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || c.ValidateAccess() != nil {
+		return nil, ErrProfile
+	}
+	access, err := readPair(c, filepath.Join(dir, "talosconfig"), filepath.Join(dir, "kubeconfig"))
+	if err != nil {
+		return nil, err
+	}
+	return &memberReader{reader: access}, nil
+}
+
+// InspectMachine resolves the machine from the private API on each run.
+// The result is a short-lived input to the platform checks, never a YAML edit.
+func InspectMachine(ctx context.Context, c intent.Config, dir, name string) (intent.Machine, error) {
+	r, err := inventoryReader(c, dir)
+	if err != nil {
+		return intent.Machine{}, err
+	}
+	return inspectMachine(ctx, r, c, name)
+}
+
+func inspectMachine(ctx context.Context, r reader, c intent.Config, name string) (intent.Machine, error) {
+	want, ok := c.Machines[name]
+	ip := talosTarget(c, name)
+	if !ok || !intent.Address(ip) {
+		return intent.Machine{}, errShape
+	}
+	boot, err := memberBoot(ctx, r, ip)
+	if err != nil {
+		if ctx.Err() != nil {
+			return intent.Machine{}, ctx.Err()
+		}
+		if errors.Is(err, ErrRead) {
+			return intent.Machine{}, ErrTalosUnavailable
+		}
+		return intent.Machine{}, err
+	}
+	m, err := machineFacts(ctx, r, ip, name, want)
+	if err != nil {
+		return intent.Machine{}, fmt.Errorf("cannot verify %s on its authenticated Talos boot, %w", name, err)
+	}
+	current, err := memberBoot(ctx, r, ip)
+	if err != nil || current != boot {
+		return intent.Machine{}, errors.New("Talos boot changed during hardware discovery")
+	}
+	return m, nil
+}
+
+func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Machine) (intent.Machine, error) {
+	m := want
+	if m.Hostname == "" {
+		m.Hostname = name
+	}
+	hostname, err := one[struct{ Hostname string }](ctx, r, ip, "hostname")
+	if err != nil || hostname.Hostname != m.Hostname {
+		return intent.Machine{}, errors.New("hostname differs from Machine")
+	}
+	role, err := one[string](ctx, r, ip, "machinetype")
+	if err != nil || role != want.Role {
+		return intent.Machine{}, errors.New("role differs from Machine")
+	}
+	// Verify the exact release before relying on its resource formats.
+	v, err := one[struct{ Name, Version string }](ctx, r, ip, "version")
+	if err != nil || v.Name != "Talos" || !intent.Version(v.Version) {
+		return intent.Machine{}, errShape
+	}
+	m.Arch, err = platformArch(ctx, r, ip, v.Version)
+	if err != nil || want.Arch != "" && want.Arch != m.Arch {
+		return intent.Machine{}, errors.New("architecture unavailable or different")
+	}
+	m.Firmware, err = firmware(ctx, r, ip)
+	if err != nil || want.Firmware != "" && want.Firmware != m.Firmware {
+		return intent.Machine{}, errors.New("firmware unavailable or different")
+	}
+	info, err := one[struct{ UUID string }](ctx, r, ip, "systeminformation")
+	if err != nil || !intent.UUID(strings.ToLower(info.UUID)) {
+		return intent.Machine{}, errors.New("unverified system UUID")
+	}
+	identity := intent.Identity{UUID: strings.ToLower(info.UUID)}
+	addrs, err := get[networking.AddressStatus](ctx, r, ip, "AddressStatuses.net.talos.dev")
+	if err != nil {
+		return intent.Machine{}, err
+	}
+	var link string
+	for _, a := range addrs {
+		addr := a.Spec.Address
+		if !addr.IsValid() || a.Spec.LinkName == "" {
+			return intent.Machine{}, errShape
+		}
+		if addr.Addr().String() != want.Address {
+			continue
+		}
+		if link != "" || a.Metadata.ID != a.Spec.LinkName+"/"+addr.String() {
+			return intent.Machine{}, networking.ErrLinkMismatch
+		}
+		link = a.Spec.LinkName
+	}
+	if link == "" || link == "wg0" || want.Uplink() != "" && want.Uplink() != link {
+		return intent.Machine{}, networking.ErrLinkMismatch
+	}
+	links, err := get[networking.LinkStatus](ctx, r, ip, "links")
+	if err != nil {
+		return intent.Machine{}, err
+	}
+	for _, l := range links {
+		if l.Metadata.ID == link && l.Spec.OperationalState == "up" {
+			identity.MAC = strings.ToLower(l.Spec.HardwareAddr)
+		}
+	}
+	if identity.MAC == "" {
+		return intent.Machine{}, networking.ErrLinkMismatch
+	}
+	sd, err := one[struct{ DevPath string }](ctx, r, ip, "systemdisk")
+	if err != nil || sd.DevPath == "" {
+		return intent.Machine{}, errors.New("no verified system disk")
+	}
+	disks, err := get[disk](ctx, r, ip, "disks")
+	if err != nil {
+		return intent.Machine{}, err
+	}
+	for _, d := range disks {
+		if d.Spec.Path != sd.DevPath {
+			continue
+		}
+		if identity.Disk != "" || d.Spec.ReadOnly == nil || *d.Spec.ReadOnly || d.Spec.CDROM == nil || *d.Spec.CDROM {
+			return intent.Machine{}, errors.New("ambiguous or read-only system disk")
+		}
+		identity.Disk, identity.Bytes = d.Spec.Path, d.Spec.Size
+	}
+	if identity.Disk == "" || !want.NeedsDiscovery() && identity != want.Identity {
+		return intent.Machine{}, errors.New("cannot establish the declared hardware identity")
+	}
+	if want.NeedsDiscovery() {
+		m.Provisioning = nil
+	}
+	m.ObservedLink, m.Identity = link, identity
+	return m, nil
+}
+
+// Membership is evidence for one invocation. The UID binds subsequent writes
+// to this Kubernetes API. A missing or malformed list cannot authorize a join.
+type Membership struct {
+	UID   string
+	Nodes map[string]string // Machine name to live system UUID
+}
+
+func InspectMembership(ctx context.Context, c intent.Config, dir string) (Membership, error) {
+	r, err := inventoryReader(c, dir)
+	if err != nil {
+		return Membership{}, err
+	}
+	return membership(ctx, r, c)
+}
+
+func membership(ctx context.Context, r reader, c intent.Config) (Membership, error) {
+	ns, ok := systemNamespace(ctx, r)
+	if !ok {
+		if ctx.Err() != nil {
+			return Membership{}, ctx.Err()
+		}
+		return Membership{}, ErrKubernetesUnavailable
+	}
+	if ns.Kind != "Namespace" || ns.APIVersion != "v1" || ns.Status.Phase != "Active" || ns.Metadata.DeletionTimestamp != "" || c.Cluster.Trust.SystemUID != "" && ns.Metadata.UID != c.Cluster.Trust.SystemUID {
+		return Membership{}, errMembers
+	}
+	nodes, ok := readList[node](ctx, r, "/api/v1/nodes")
+	if !ok || nodes.APIVersion != "v1" || nodes.Kind != "NodeList" || nodes.Metadata.RemainingItemCount != 0 {
+		return Membership{}, errMembers
+	}
+	result := Membership{UID: ns.Metadata.UID, Nodes: map[string]string{}}
+	byHost := map[string]string{}
+	for name, m := range c.Machines {
+		host := m.Hostname
+		if host == "" {
+			host = name
+		}
+		if byHost[host] != "" {
+			return Membership{}, errMembers
+		}
+		byHost[host] = name
+	}
+	seen := map[string]bool{}
+	for _, n := range nodes.Items {
+		id := strings.ToLower(n.Status.NodeInfo.SystemUUID)
+		name := byHost[n.Metadata.Name]
+		if name == "" || result.Nodes[name] != "" || !intent.UUID(n.Metadata.UID) || n.Metadata.DeletionTimestamp != "" || !intent.UUID(id) || seen[id] {
+			return Membership{}, errMembers
+		}
+		seen[id] = true
+		result.Nodes[name] = id
+	}
+	check, ok := systemNamespace(ctx, r)
+	if !ok || check.Metadata.UID != result.UID || check.Metadata.DeletionTimestamp != "" || check.Status.Phase != "Active" {
+		return Membership{}, errMembers
+	}
+	return result, nil
+}
