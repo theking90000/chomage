@@ -25,6 +25,8 @@ type Tunnel struct {
 type TunnelPeer struct {
 	Address   string `yaml:"address"`
 	PublicKey string `yaml:"publicKey"`
+	// Source is the worker’s public egress IPv4 after NAT, confirmed during enrollment.
+	Source string `yaml:"source,omitempty" json:",omitempty"`
 }
 
 var (
@@ -80,13 +82,20 @@ func (t Tunnel) subnet() (netip.Prefix, error) {
 	return p, nil
 }
 
-func (t Tunnel) validate(c Config) error {
+// TransportSource is the exact public IPv4 address the hub will accept
+// for this worker's UDP packets. It may differ from the SSH address.
+func TransportSource(raw string) bool {
+	a, err := netip.ParseAddr(raw)
+	return err == nil && a.Is4() && a.IsGlobalUnicast() && !a.IsPrivate() &&
+		!sharedTransport.Contains(a) && a.As4()[0] != 0 && a.As4()[0] < 240 && a.String() == raw
+}
+
+func (t Tunnel) validate(c Config, draft bool) error {
 	if !Name(t.Name) || c.GitOps == nil || c.Machines[t.Hub].Role != "controlplane" || len(c.ControlPlanes()) != 1 {
 		return errors.New("Tunnel requires one named control plane hub and an instance repository")
 	}
 	ep, err := netip.ParseAddrPort(t.Endpoint)
-	if err != nil || !ep.Addr().Is4() || !ep.Addr().IsGlobalUnicast() || ep.Addr().IsPrivate() ||
-		sharedTransport.Contains(ep.Addr()) || ep.Port() == 0 || ep.Port() == 4789 || ep.String() != t.Endpoint {
+	if err != nil || !TransportSource(ep.Addr().String()) || ep.Port() == 0 || ep.Port() == 4789 || ep.String() != t.Endpoint {
 		return errors.New("Tunnel endpoint requires a canonical public IPv4 address and UDP port distinct from the overlay")
 	}
 	p, err := t.subnet()
@@ -114,13 +123,18 @@ func (t Tunnel) validate(c Config) error {
 		}
 		return nil
 	}
-	if len(t.Peers) != len(c.Machines) {
-		return errors.New("Tunnel membership differs from the enrolled machines")
+	for name := range c.Machines {
+		if _, ok := t.Peers[name]; !ok && !(draft && c.waiting(name)) {
+			return errors.New("Tunnel membership differs from the enrolled machines")
+		}
 	}
 	addresses, keys := map[netip.Addr]bool{}, map[string]bool{}
 	for name, peer := range t.Peers {
 		ip, err := netip.ParseAddr(peer.Address)
 		_, exists := c.Machines[name]
+		if name == t.Hub && peer.Source != "" || name != t.Hub && !TransportSource(peer.Source) {
+			return errors.New("only enrolled workers need a public Tunnel source address")
+		}
 		if !exists || err != nil || !p.Contains(ip) || ip == p.Addr() || !p.Contains(ip.Next()) || addresses[ip] ||
 			!TunnelKey(peer.PublicKey) || keys[peer.PublicKey] {
 			return errors.New("Tunnel peers need unique assigned host addresses and public keys for enrolled machines")
@@ -132,10 +146,13 @@ func (t Tunnel) validate(c Config) error {
 
 // WithPeer allocates a stable host address without reordering earlier
 // assignments. It never mutates the inventory reviewed before an approval.
-func (t Tunnel) WithPeer(name, publicKey string) (*Tunnel, error) {
+func (t Tunnel) WithPeer(name, publicKey, source string) (*Tunnel, error) {
 	p, err := t.subnet()
 	if err != nil {
 		return nil, err
+	}
+	if name == t.Hub && (source != "" || t.Peers != nil) || name != t.Hub && (!TransportSource(source) || t.Peers[t.Hub].Address == "") {
+		return nil, errors.New("enroll the hub first and confirm a public source IPv4 for each worker")
 	}
 	if _, ok := t.Peers[name]; ok || !Name(name) || !TunnelKey(publicKey) || len(t.Peers) >= 256 {
 		return nil, errors.New("invalid or already enrolled tunnel peer")
@@ -153,7 +170,7 @@ func (t Tunnel) WithPeer(name, publicKey string) (*Tunnel, error) {
 			if t.Peers == nil {
 				t.Peers = make(map[string]TunnelPeer)
 			}
-			t.Peers[name] = TunnelPeer{Address: ip.String(), PublicKey: publicKey}
+			t.Peers[name] = TunnelPeer{Address: ip.String(), PublicKey: publicKey, Source: source}
 			return &t, nil
 		}
 	}

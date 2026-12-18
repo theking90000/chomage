@@ -128,7 +128,7 @@ func resources(files intent.Files, before, after intent.Config, ring intent.Keyr
 		if t.Hub != name || after.Tunnel == nil || t.Peers != nil {
 			return nil, errors.New(failure)
 		}
-		expected, e := t.WithPeer(name, after.Tunnel.Peers[name].PublicKey)
+		expected, e := t.WithPeer(name, after.Tunnel.Peers[name].PublicKey, "")
 		if e != nil || !reflect.DeepEqual(expected, after.Tunnel) {
 			return nil, errors.New(failure)
 		}

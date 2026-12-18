@@ -42,7 +42,7 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 		t.Fatal("changed the direct transport")
 	}
 	draft.Tunnel.Endpoint = "203.0.113.32:51821"
-	hub, err := draft.Tunnel.WithPeer("beacon", testTunnelKey(t, 1))
+	hub, err := draft.Tunnel.WithPeer("beacon", testTunnelKey(t, 1), "")
 	if err != nil || draft.Tunnel.Peers != nil {
 		t.Fatal("assigned before approval", err)
 	}
@@ -58,7 +58,7 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 	a.Identity.MAC = "02:00:00:00:00:11"
 	a.Identity.UUID = "59e927e5-2450-46c9-8682-07af5d6e0fd9"
 	c.Machines["localvm"] = a
-	t2, err := hub.WithPeer("localvm", testTunnelKey(t, 2))
+	t2, err := hub.WithPeer("localvm", testTunnelKey(t, 2), "203.0.113.47")
 	if err != nil || len(hub.Peers) != 1 || hub.Peers["beacon"] != t2.Peers["beacon"] {
 		t.Fatal("existing lease moved", err)
 	}
@@ -80,12 +80,12 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"beacon", "localvm", "else"} {
-		if _, err := t2.WithPeer(name, testTunnelKey(t, 2)); err == nil {
+		if _, err := t2.WithPeer(name, testTunnelKey(t, 2), "203.0.113.47"); err == nil {
 			t.Fatal("reused peer identity", name)
 		}
 	}
 	t2.Subnet = "10.68.0.0/30"
-	if _, err := t2.WithPeer("other", testTunnelKey(t, 3)); err == nil {
+	if _, err := t2.WithPeer("other", testTunnelKey(t, 3), "203.0.113.47"); err == nil {
 		t.Fatal("allocated broadcast address")
 	}
 }
@@ -93,7 +93,7 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 func TestTunnelInvalid(t *testing.T) {
 	c := enrollment(t)
 	base := Tunnel{Name: "backbone", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	hub, e := base.WithPeer("beacon", testTunnelKey(t, 1))
+	hub, e := base.WithPeer("beacon", testTunnelKey(t, 1), "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -128,7 +128,7 @@ func TestTunnelInvalid(t *testing.T) {
 		reject(t, n)
 	}
 	for _, key := range []string{"", "?", base64.StdEncoding.EncodeToString(make([]byte, 32)), testTunnelKey(t, 1) + "\n"} {
-		if _, err := base.WithPeer("beacon", key); err == nil {
+		if _, err := base.WithPeer("beacon", key, ""); err == nil {
 			t.Fatal("accepted invalid key")
 		}
 	}

@@ -21,7 +21,7 @@ func withTunnel(t *testing.T, c intent.Config) intent.Config {
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
 	must(t, err)
 	network := intent.Tunnel{Name: "backbone", Hub: "first", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24"}
-	c.Tunnel, err = network.WithPeer("first", key)
+	c.Tunnel, err = network.WithPeer("first", key, "")
 	must(t, err)
 	must(t, c.ValidateCredentials())
 	return c

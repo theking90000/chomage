@@ -37,7 +37,7 @@ func enrollHub(c intent.Config) (*intent.Tunnel, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	updated, err := t.WithPeer(t.Hub, public)
+	updated, err := t.WithPeer(t.Hub, public, "")
 	if err != nil {
 		return nil, nil, err
 	}

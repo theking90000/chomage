@@ -25,7 +25,7 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 		t.Fatal(err)
 	}
 	network := intent.Tunnel{Name: "backbone", Endpoint: "203.0.113.31:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	c.Tunnel, err = network.WithPeer("beacon", key)
+	c.Tunnel, err = network.WithPeer("beacon", key, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,11 +47,12 @@ type Trust struct {
 	KubernetesCA string `yaml:"kubernetesCA"`
 	SystemUID    string `yaml:"systemUID,omitempty"`
 	Pending      string `yaml:"pending,omitempty" json:",omitempty"`
+	Joining      string `yaml:"joining,omitempty" json:",omitempty"`
 }
 
-// During first installation the future Kubernetes system UID does not exist.
+// A worker join retains the system UID and names the only guest eligible
+// for a machine operation. Only the initial hub can enter StartingEtcd.
 // Every pending state has a separate, authenticated recovery checkpoint.
-// None of these states may enter the ordinary live reconciler.
 const (
 	Prepared     = "prepared"
 	Booting      = "booting"
@@ -273,10 +274,10 @@ func (c Config) Validate() error {
 }
 
 // ValidateCredentials also accepts a cryptographically pinned installation
-// which has yet to report a Kubernetes UID. Only offline client checks and the
-// installer call it. Credentials for general use still require Validate.
+// or a bound cluster with waiting workers. Only offline client checks and
+// the installer call it. General use still requires Validate.
 func (c Config) ValidateCredentials() error {
-	return c.validate(c.Cluster.Trust.Pending != "")
+	return c.validate(c.Cluster.Trust != (Trust{}) && c.NeedsInstallation())
 }
 
 func (c Config) validate(draft bool) error {
@@ -295,16 +296,14 @@ func (c Config) validate(draft bool) error {
 	} else if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA {
 		return errors.New("cluster.trust requires two different SHA-256 fingerprints")
 	} else if t.Pending != "" {
-		if !draft || t.SystemUID != "" || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Machines) != 1 || len(c.Retired) > 0 ||
+		if !draft || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 ||
 			!slices.Contains([]string{Prepared, Booting, Installing, StartingEtcd}, t.Pending) {
 			return errors.New("installation checkpoint cannot authorize ordinary cluster access")
 		}
-		for _, m := range c.Machines {
-			if m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
-				return errors.New("missing initial control plane enrollment")
-			}
+		if err := c.validateTarget(); err != nil {
+			return err
 		}
-	} else if !UUID(t.SystemUID) {
+	} else if t.Joining != "" || !UUID(t.SystemUID) {
 		return errors.New("cluster.trust requires the kube-system UID")
 	}
 	cp := 0
@@ -314,7 +313,7 @@ func (c Config) validate(draft bool) error {
 		if !Name(name) {
 			return errors.New("invalid machine name, expected a short DNS label")
 		}
-		if err := m.validate(draft && t == (Trust{}) && c.GitOps != nil); err != nil {
+		if err := m.validate(draft && c.GitOps != nil && (t == (Trust{}) || c.waiting(name))); err != nil {
 			return fmt.Errorf("machines.%s.%w", name, err)
 		}
 		if m.Role == "controlplane" {
@@ -347,7 +346,7 @@ func (c Config) validate(draft bool) error {
 		seen[id] = true
 	}
 	if c.Tunnel != nil {
-		if err := c.Tunnel.validate(c); err != nil {
+		if err := c.Tunnel.validate(c, draft); err != nil {
 			return err
 		}
 	}
