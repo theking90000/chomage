@@ -1,9 +1,9 @@
-# First Flux controller installation
+# Flux controller installation and Helm enrollment
 
 `controllers.Run(ctx, cfg, controllers.Options{...})` prepares a fresh
-installation in `flux-system`. It can resume an interrupted installation
-created by this helper. The separate [delivery package](../delivery)
-handles Git access and application reconciliation.
+installation in `flux-system`. It can resume its own interrupted installation
+or add Helm to its own healthy two-controller installation. The separate
+[delivery package](../delivery) handles Git access and workload permissions.
 
 ## Calling the helper
 
@@ -14,13 +14,13 @@ handles Git access and application reconciliation.
   evidence, identity and capacity. Unknown Flux state is expected before
   the initial CRDs exist. Other blockers still stop installation.
 - Use `Options.PlanOnly` to read current evidence and inspect `Result.Proposed`.
-  This mode sends no create requests, including dry runs. A real install
+  This mode sends only reads, without server-side dry runs. A real change
   requires `Options.Authorize`, a callback receiving the config and exact
-  list of creates. No credential grants implicit approval. An already
+  list of proposed changes. No credential grants implicit approval. An already
   verified installation needs no approval or writes.
 - By default, source-controller and kustomize-controller request 64 MiB
   each and tolerate the control plane taint. To use helm-controller,
-  configure `Cluster.spec.charts` before the first installation. Bootstrap
+  configure `Cluster.spec.charts` on the instance. Bootstrap
   uses that setting to enable `Options.Helm`. The third controller adds
   another 64 MiB request. The check counts available 64 MiB slots per
   node after existing requests. This estimates scheduling capacity only.
@@ -30,7 +30,7 @@ handles Git access and application reconciliation.
   established CRDs and one updated, ready and available replica per selected
   deployment at its current generation. The operation has a five-minute
   deadline or the caller's shorter context deadline. `Applied` records
-  confirmed creates and `Pending` describes an outstanding rollout.
+  confirmed changes and `Pending` describes an outstanding rollout.
 
 ## Release and privileges
 
@@ -51,15 +51,14 @@ defaults. Kustomize and optionally Helm still receive the upstream
 namespaces. Restrict access to controller pods, service accounts and Flux
 resources accordingly. NetworkPolicy enforcement depends on the active CNI.
 
-## Interruption and conflict handling
+## Fresh installation
 
 Namespace, policies, schemas, identities and bindings precede deployments.
 The helper checks the live `kube-system` UID and, once known, the
 `flux-system` namespace UID before every create. Requests use the explicit
 profile through `kubectl-1.37`, strict field validation and a
 [server-side dry run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
-before the real POST. There is no update, takeover, upgrade, delete or
-automatic rollback operation.
+before the real POST. Fresh installation is create-only.
 
 Only a contiguous prefix of the expected objects is eligible for resumption.
 Each must carry the cluster UID, export fingerprint, namespace binding and
@@ -73,12 +72,47 @@ its pinned CRD. Flux v2.10.2 uses `helm.toolkit.fluxcd.io/v2` for HelmRelease
 and `v1` for the other seven resources. A failed list or unexpected API
 version stops installation without falling back to another version.
 
-Switching Helm mode requires a separate migration. A two-controller install
-has a different export fingerprint and both shared ClusterRoleBindings
-would need an additional subject. The create-only installer refuses this
-change before authorization, dry runs or writes.
+## Adding Helm later
 
-Kubernetes cannot atomically create this whole set. Concurrent changes or
+Set `Cluster.spec.charts` and review the plan. Enrollment requires the
+exact healthy two-controller installation for this instance at the same
+release, including exclusive ownership of the binding subjects and the
+export annotations. Both the original and the Helm exports are verified.
+The existing GitRepository and Kustomization may both be absent or both
+match the generated binding, including its current translation, ownership
+and known schema defaults. A different mapping needs separate review.
+Unrelated Flux resources, a waiting HelmRelease, unexpected controller pods
+or an incomplete API response block activation.
+
+Approve the remaining steps together for this run. They execute in order.
+
+1. Create the HelmRelease CRD and wait for it to be established.
+2. Create the `flux-system/helm-controller` service account.
+3. Add that account to the `crd-controller-flux-system` binding.
+4. Add it to the `cluster-reconciler-flux-system` binding, granting
+   **cluster-admin**.
+5. Create the pinned helm-controller Deployment and verify readiness.
+
+Only the two shared bindings receive JSON patches. Each tests the UID,
+resource version, previous export annotation, role reference and subjects
+before replacing the subject list and export annotation. The other 20
+existing objects keep their original fingerprints. Enrollment rechecks
+identity, capacity and inventory after approval and after each dry run.
+Each write requires readback before the next step. A fully verified run
+performs no writes.
+
+## Interruption and conflict handling
+
+An ambiguous reply stops the run. Review the live resources and rerun the
+plan. Only an exact prefix can resume and remaining changes require fresh
+approval. If step 4 succeeded, the account already has **cluster-admin**
+even if the Deployment failed. Restrict its use and review the binding
+before proceeding. Removing the charts setting does not revoke privileges.
+There is no automatic rollback, downgrade, deletion or release upgrade.
+Rollback requires a separately reviewed change accounting for live Helm
+workloads, credentials and any grants already made.
+
+Kubernetes cannot atomically change this whole set. Concurrent changes or
 admission mutations can leave an interrupted install requiring review.
 Field-manager metadata is evidence of workflow ownership and can be
 imitated by a privileged cluster actor. Run against a trusted control
@@ -89,5 +123,5 @@ plane, prevent conflicting writers and inspect any conflict before retrying.
 `go test -count=1 -v ./integrations/flux/controllers` checks the real local
 CLI export when available. It exercises installation, interruption,
 resumption, privilege changes and conflicts with a simulated Kubernetes
-API. It never uses live cluster credentials. A real rollout and admission
-behavior remain to be verified on an authorized fresh cluster.
+API. It never uses live cluster credentials. Real rollout and admission
+behavior remain to be verified on an authorized cluster.

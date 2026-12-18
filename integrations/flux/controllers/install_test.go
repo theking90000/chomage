@@ -137,7 +137,7 @@ func (k *fake) create(_ context.Context, want object, preview bool) (object, err
 		return nil, errAPI
 	}
 	m := child(got, "metadata")
-	m["uid"] = fmt.Sprintf("00000000-1111-4222-8333-%012d", len(k.created)+1)
+	m["uid"] = fmt.Sprintf("00000000-1111-4222-8333-%012d", len(k.live)+1)
 	m["resourceVersion"] = "1"
 	m["managedFields"] = []any{object{
 		"manager": manager, "operation": "Update", "apiVersion": got["apiVersion"], "fieldsType": "FieldsV1",
@@ -147,6 +147,8 @@ func (k *fake) create(_ context.Context, want object, preview bool) (object, err
 		}},
 	}}
 	switch got["kind"] {
+	case "ClusterRoleBinding":
+		child(array(m, "managedFields")[0].(object), "fieldsV1")["f:subjects"] = object{}
 	case "Namespace":
 		child(m, "labels")["kubernetes.io/metadata.name"] = namespace
 		got["spec"] = object{"finalizers": []any{"kubernetes"}}
@@ -191,6 +193,9 @@ func (k *fake) create(_ context.Context, want object, preview bool) (object, err
 	} else {
 		k.created = append(k.created, id(got))
 		k.live[id(got)] = got
+		if id(got) == helmDeployment {
+			k.evidence.Flux.HelmReady = true
+		}
 	}
 	return got, nil
 }
@@ -228,11 +233,10 @@ func TestOfflineCreateResumeAndNoop(t *testing.T) {
 	if err != nil || !second.Verified || len(second.Proposed)+len(second.Applied) != 0 || len(k.created) != 22 {
 		t.Fatal("not idempotent", err)
 	}
-	// Enabling Helm changes the export identity and the two shared RBAC
-	// bindings. Even with spare capacity it cannot be a create-only resume.
+	// A mismatched export without an explicit chart repository cannot
+	// request a privilege change, even with sufficient spare capacity.
 	k.evidence.Machines["hub"].Memory.RequestedMiB = 900
 	k.evidence.Flux = reconcile.Flux{Observed: true, SourceReady: true, KustomizeReady: true, Version: Version}
-	c = withCharts(t, c)
 	preview := len(k.preview)
 	unexpected := func(intent.Config, []string) bool {
 		t.Fatal("requested authority to upgrade an existing installation")

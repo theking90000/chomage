@@ -148,26 +148,29 @@ func storageVersion(spec object) (string, error) {
 	return version, nil
 }
 
-// Refuse any pre-existing reconciliation on an incomplete installation.
-// Only the fully installed, verified case may already have a Git binding.
-func emptyResources(ctx context.Context, k cluster, crd object) error {
+func resourcesFor(ctx context.Context, k cluster, crd object) ([]object, error) {
 	spec := child(crd, "spec")
 	version, err := storageVersion(spec)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	names := child(spec, "names")
 	group, kind, plural := field(spec, "group"), field(names, "kind"), field(names, "plural")
 	if kind == "" || !intent.Name(plural) {
-		return errExport
+		return nil, errExport
 	}
 	for label := range strings.SplitSeq(group, ".") {
 		if !intent.Name(label) {
-			return errExport
+			return nil, errExport
 		}
 	}
 	path := "/apis/" + group + "/" + version + "/" + plural
-	items, err := list(ctx, k, path, kind)
+	return list(ctx, k, path, kind)
+}
+
+// A fresh installation cannot already have a Git binding.
+func emptyResources(ctx context.Context, k cluster, crd object) error {
+	items, err := resourcesFor(ctx, k, crd)
 	if err != nil {
 		return err
 	}
@@ -177,10 +180,9 @@ func emptyResources(ctx context.Context, k cluster, crd object) error {
 	return nil
 }
 
-func inspect(ctx context.Context, k cluster, uid string, docs []object) (snapshot, error) {
-	var s snapshot
+func inventory(ctx context.Context, k cluster, uid string) (map[string]object, error) {
 	if !intent.UUID(uid) || checkUID(ctx, k, uid, "") != nil {
-		return s, errIdentity
+		return nil, errIdentity
 	}
 	live := map[string]object{}
 	for _, kind := range order {
@@ -194,18 +196,23 @@ func inspect(ctx context.Context, k cluster, uid string, docs []object) (snapsho
 		}
 		items, err := list(ctx, k, path, kind)
 		if err != nil {
-			return s, err
+			return nil, err
 		}
 		for _, o := range items {
 			if !relevant(o) {
 				continue
 			}
 			if live[id(o)] != nil || !owns(o) {
-				return s, errForeign
+				return nil, errForeign
 			}
 			live[id(o)] = o
 		}
 	}
+	return live, nil
+}
+
+func inspectInitial(ctx context.Context, k cluster, live map[string]object, docs []object) (snapshot, error) {
+	var s snapshot
 	for _, doc := range docs {
 		o := live[id(doc)]
 		if o == nil {
@@ -231,18 +238,23 @@ func inspect(ctx context.Context, k cluster, uid string, docs []object) (snapsho
 				}
 			}
 		}
-		// A pre-existing pod must not inherit controller privileges when
-		// the service accounts or role bindings are created.
-		pods, err := list(ctx, k, "/api/v1/namespaces/flux-system/pods", "Pod")
-		if err != nil {
-			return s, err
-		}
-		for _, pod := range pods {
-			sa := field(child(pod, "spec"), "serviceAccountName")
-			if live["Deployment/"+sa] == nil || child(pod, "metadata", "labels")["app"] != sa {
-				return s, errForeign
-			}
-		}
+		return s, checkPods(ctx, k, live)
 	}
 	return s, nil
+}
+
+// A pre-existing pod must not inherit controller privileges when the
+// service accounts or role bindings are created.
+func checkPods(ctx context.Context, k cluster, live map[string]object) error {
+	pods, err := list(ctx, k, "/api/v1/namespaces/flux-system/pods", "Pod")
+	if err != nil {
+		return err
+	}
+	for _, pod := range pods {
+		sa := field(child(pod, "spec"), "serviceAccountName")
+		if live["Deployment/"+sa] == nil || child(pod, "metadata", "labels")["app"] != sa {
+			return errForeign
+		}
+	}
+	return nil
 }

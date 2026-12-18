@@ -1,6 +1,6 @@
-// Package controllers performs a create-only initial Flux installation.
-// It never updates, deletes, adopts or upgrades resources or creates a Git
-// binding. A failed operation may leave an explicitly owned prefix to resume.
+// Package controllers installs Flux from pinned manifests and can enroll
+// Helm on the exact owned two-controller release. It never adopts resources,
+// deletes them, upgrades a release or creates a Git binding.
 package controllers
 
 import (
@@ -37,8 +37,8 @@ var (
 )
 
 // Run validates the dedicated profile, checks live platform evidence and
-// installs only the missing suffix of this exact controller set. A callback
-// approves a single plan. PlanOnly never submits a create or dry-run request.
+// installs only the missing suffix of the initial or Helm enrollment plan.
+// A callback approves a single plan. PlanOnly sends only read requests.
 func Run(ctx context.Context, c intent.Config, opts Options) (Result, error) {
 	if c.Validate() != nil || !intent.UUID(c.Cluster.Trust.SystemUID) || c.Cluster.Flux != Version {
 		return Result{}, errPlatform
@@ -61,6 +61,10 @@ func preflight(ctx context.Context, k cluster, c intent.Config, remaining []obje
 	if err != nil {
 		return err
 	}
+	return checkPlatform(c, state, remaining)
+}
+
+func checkPlatform(c intent.Config, state reconcile.State, remaining []object) error {
 	if state.SystemUID != c.Cluster.Trust.SystemUID || state.Flux.Version != "" && state.Flux.Version != Version ||
 		len(state.Machines) != len(c.Machines) {
 		return errPlatform
@@ -115,10 +119,15 @@ func describe(doc object) string {
 
 // Refuse any mutation by admission beyond known API defaults, before and
 // after the real create. A conflict is never converted into an update.
-func submit(ctx context.Context, k cluster, systemUID, nsUID string, o object) (string, error) {
+func submit(ctx context.Context, k cluster, systemUID, nsUID string, o object, guard func() error) (string, error) {
 	want := bind(o, nsUID)
 	var uid string
 	for _, preview := range []bool{true, false} {
+		if !preview && guard != nil {
+			if err := guard(); err != nil {
+				return "", err
+			}
+		}
 		if err := checkUID(ctx, k, systemUID, nsUID); err != nil {
 			return "", err
 		}
@@ -136,7 +145,11 @@ func submit(ctx context.Context, k cluster, systemUID, nsUID string, o object) (
 
 func refresh(ctx context.Context, k cluster, uid string, docs []object, previous snapshot) (snapshot, error) {
 	for {
-		s, err := inspect(ctx, k, uid, docs)
+		live, err := inventory(ctx, k, uid)
+		if err != nil {
+			return snapshot{}, err
+		}
+		s, err := inspectInitial(ctx, k, live, docs)
 		if err != nil {
 			return s, err
 		}
@@ -157,7 +170,19 @@ func refresh(ctx context.Context, k cluster, uid string, docs []object, previous
 func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs []object) (Result, error) {
 	var out Result
 	uid := c.Cluster.Trust.SystemUID
-	s, err := inspect(ctx, k, uid, docs)
+	live, err := inventory(ctx, k, uid)
+	if err != nil {
+		return out, err
+	}
+	if opts.Helm && c.Charts != "" && c.GitOps != nil &&
+		child(live["Namespace/"+namespace], "metadata", "annotations")[exportAnnotation] == "sha256:"+baseHash {
+		base, err := export(ctx, uid, false)
+		if err != nil {
+			return out, err
+		}
+		return enroll(ctx, k, c, opts, base, docs, live)
+	}
+	s, err := inspectInitial(ctx, k, live, docs)
 	if err != nil {
 		return out, err
 	}
@@ -191,7 +216,7 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 				return out, err
 			}
 		}
-		created, err := submit(ctx, k, uid, s.namespaceUID(), o)
+		created, err := submit(ctx, k, uid, s.namespaceUID(), o, nil)
 		if err != nil {
 			return out, fmt.Errorf("cannot confirm creation of %s, %w", id(o), err)
 		}

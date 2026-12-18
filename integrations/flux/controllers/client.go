@@ -34,6 +34,7 @@ type cluster interface {
 	state(context.Context) (reconcile.State, error)
 	get(context.Context, string) (object, error)
 	create(context.Context, object, bool) (object, error)
+	grant(context.Context, string, []object, bool) (object, error)
 }
 
 type client struct {
@@ -96,6 +97,23 @@ func (k client) create(ctx context.Context, doc object, preview bool) (object, e
 		return nil, errAPI
 	}
 	return k.raw(ctx, b, "create", "--raw", path, "-f", "-")
+}
+
+// Only the two pinned cluster-wide bindings can receive a JSON Patch.
+func (k client) grant(ctx context.Context, key string, patch []object, preview bool) (object, error) {
+	if key != helmCRB && key != adminCRB {
+		return nil, errAPI
+	}
+	b, err := json.Marshal(patch)
+	if err != nil {
+		return nil, errAPI
+	}
+	args := []string{"patch", "clusterrolebindings.v1.rbac.authorization.k8s.io", key[len("ClusterRoleBinding/"):],
+		"--type=json", "--patch-file=/dev/stdin", "--field-manager=" + manager, "--show-managed-fields=true", "-o=json"}
+	if preview {
+		args = append(args, "--dry-run=server")
+	}
+	return k.raw(ctx, b, args...)
 }
 
 func (k client) raw(ctx context.Context, data []byte, args ...string) (object, error) {
