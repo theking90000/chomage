@@ -204,7 +204,7 @@ func (f Files) resources() ([]location, error) {
 			if len(result) >= maxFiles || len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
 				return nil, fmt.Errorf("%s, expected one resource per YAML document", path)
 			}
-			if err := checkTree(&node, 0); err != nil {
+			if err := checkTree(&node); err != nil {
 				return nil, fmt.Errorf("%s, %w", path, err)
 			}
 			var doc Document

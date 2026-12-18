@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -124,7 +125,7 @@ kind: Application
 metadata: {name: empty}
 spec: {package: dashboard, version: 1.0.0}
 `
-	p := filepath.Join(dir, "anything.yaml")
+	p := filepath.Join(dir, "é #2, group.yaml")
 	run := func() (string, error) {
 		cmd := exec.CommandContext(t.Context(), "flux", "build", "kustomization", Binding, "--namespace", "sync", "--dry-run", "--in-memory-build", "--kustomization-file", binding, "--path", src)
 		cmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
@@ -173,10 +174,66 @@ spec: {package: dashboard, version: 1.0.0}
 	if len(entries) != 1 {
 		t.Fatal("generated files in the instance")
 	}
-	if err = os.WriteFile(p, []byte("apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata: {name: bypass}\nspec: {}\n"), 0600); err != nil {
+	// Exercise the exact same YAML through intent and Flux. Quoted identities
+	// must survive translation and booleans inside chart values must stay typed.
+	c.Applications = map[string]intent.Application{"true": {
+		Package: "off", Version: "1.0.0",
+		Values: map[string]any{"flags": []any{true, false, "on", "no"}, "ratio": 0.1, "id": "9007199254740993"},
+	}}
+	files, err := intent.Split(c)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = run(); err == nil {
-		t.Fatal("accepted a direct release")
+	var docs [][]byte
+	for _, path := range files.Names() {
+		docs = append(docs, files[path])
+	}
+	mixed := bytes.Join(docs, []byte("---\n"))
+	checked, err := (intent.Files{"mixed.yaml": mixed}).Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(p, mixed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run()
+	if err != nil {
+		t.Fatal(err, out)
+	}
+	dec = yaml.NewDecoder(strings.NewReader(strings.TrimSuffix(out, "---\n")))
+	var releases int
+	for {
+		var o kubernetes.Object
+		if err = dec.Decode(&o); err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.Kind != "HelmRelease" {
+			continue
+		}
+		releases++
+		spec := o.Fields["spec"].(map[string]any)
+		chart := spec["chart"].(map[string]any)["spec"].(map[string]any)
+		want := checked.Applications["true"]
+		if o.Metadata.Name != "true" || spec["releaseName"] != "true" || chart["chart"] != want.Package ||
+			chart["version"] != want.Version || !reflect.DeepEqual(spec["values"], want.Values) {
+			t.Fatal("application scalar types changed during Flux translation")
+		}
+	}
+	if releases != 1 {
+		t.Fatal("expected precisely one translated application")
+	}
+	for _, native := range []string{
+		"apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata: {name: bypass}\nspec: {}\n",
+		"apiVersion: v1\nkind: ConfigMap\nmetadata: {name: unrelated}\ndata: {note: synthetic}\n",
+	} {
+		if err = os.WriteFile(p, []byte(string(base)+"---\n"+native), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = run(); err == nil {
+			t.Fatal("accepted a direct native resource")
+		}
 	}
 }

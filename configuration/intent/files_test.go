@@ -224,6 +224,15 @@ func TestStrictResourceStreams(t *testing.T) {
 		{"unknown-metadata", "name: workshop", "name: workshop\n  owner: UNPRINTABLE"},
 		{"duplicate-name", "name: workshop", "name: workshop\n  name: workshop"},
 		{"bad-name", "name: workshop", "name: UNPRINTABLE"},
+		{"boolean-cluster-name", "name: workshop", "name: true"},
+		{"boolean-application-name", "name: welcome", "name: false"},
+		{"ambiguous-machine-name", "name: beacon", "name: on"},
+		{"boolean-retired-name", "name: former", "name: false"},
+		{"boolean-hostname", "role: controlplane", "role: controlplane\n  hostname: true"},
+		{"boolean-namespace", "talos:", "syncNamespace: true\n  talos:"},
+		{"boolean-package", "package: http", "package: true"},
+		{"ambiguous-package", "package: http", "package: no"},
+		{"float-disk-size", "42949672960", "42949672960.0"},
 		{"scalar-spec", "spec:\n  repository:", "spec: UNPRINTABLE\n  repository:"},
 		{"unknown-cluster", "talos:", "mistake: UNPRINTABLE\n  talos:"},
 		{"duplicate-cluster", "talos:", "talos: v1.2.3\n  talos:"},
@@ -280,6 +289,46 @@ func TestStrictResourceStreams(t *testing.T) {
 			t.Fatal("lookup skipped a duplicate later in the input")
 		}
 	}
+}
+
+func TestChartScalars(t *testing.T) {
+	_, base := splitFixture(t)
+	const app = `apiVersion: chomage.dev/v1
+kind: Application
+metadata: {name: "true"}
+spec:
+  package: "off"
+  version: 1.2.3
+  values:
+    options: [{enabled: true, disabled: false}, 0.1, 1.25e-2, 0, "on", "no"]
+    "yes": "2026-01-02"
+    limit: 9007199254740991
+    identifier: "9007199254740993"
+`
+	const p = "any folder/another.yaml"
+	base[p] = []byte(app)
+	c, err := base.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.Applications["true"]
+	if a.Package != "off" || a.Values["yes"] != "2026-01-02" || a.Values["identifier"] != "9007199254740993" ||
+		!reflect.DeepEqual(a.Values["options"], []any{map[string]any{"enabled": true, "disabled": false}, 0.1, 0.0125, 0, "on", "no"}) {
+		t.Fatal("quoted strings or chart scalar types changed")
+	}
+	for _, value := range []string{
+		"yes", "NO", "On", "off", "Y", "n", "1:23", "2026-01-02",
+		"0x10", "012", "08", "1_000", ".NaN", ".inf", "-.Inf", "1e-999999",
+		"9007199254740993", "-9007199254740993", "9.007199254740993e15", "0.10000000000000001",
+	} {
+		t.Run(value, func(t *testing.T) {
+			f := maps.Clone(base)
+			f[p] = []byte(strings.Replace(app, "enabled: true", "enabled: "+value, 1))
+			reject(t, f)
+		})
+	}
+	base[p] = []byte(strings.Replace(app, `"yes":`, "yes:", 1))
+	reject(t, base)
 }
 
 func TestFilesystemBoundaries(t *testing.T) {

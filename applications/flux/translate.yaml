@@ -1,4 +1,8 @@
 # Flux applies these generic patches in memory. No patch lives in the instance.
+# Reject native ConfigMaps before converting the single Cluster document.
+- target: {version: v1, kind: ConfigMap}
+  patch: |-
+    - {op: test, path: /apiVersion, value: chomage.dev/v1}
 # Only version information crosses from infrastructure into the app namespace.
 - target: {group: 'chomage[.]dev', version: v1, kind: Cluster}
   patch: |-
