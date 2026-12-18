@@ -161,6 +161,16 @@ func (f Files) compile(draft bool) (Config, error) {
 			} else if s.SyncNamespace != "" || s.WorkloadNamespace != "" {
 				return Config{}, errors.New("namespaces require a repository")
 			}
+		case "Tunnel":
+			if c.Tunnel != nil {
+				return Config{}, errors.New("only one Tunnel is allowed per instance")
+			}
+			var network Tunnel
+			if err := content(r, &network); err != nil {
+				return Config{}, err
+			}
+			network.Name = name
+			c.Tunnel = &network
 		case "Machine":
 			var m Machine
 			if err := content(r, &m); err != nil {
@@ -244,6 +254,11 @@ func Split(c Config) (Files, error) {
 	}
 	if e := add("Cluster", c.Cluster.Name, RootFile, c.ClusterResource()); e != nil {
 		return nil, e
+	}
+	if t := c.Tunnel; t != nil {
+		if e := add("Tunnel", t.Name, "tunnel.yaml", t); e != nil {
+			return nil, e
+		}
 	}
 	for name, m := range c.Machines {
 		if e := add("Machine", name, "machine-"+name+".yaml", m); e != nil {

@@ -26,6 +26,7 @@ const MaxDocument = 1 << 20
 // or Files.Draft to read them and Split to create a new set of resources.
 type Config struct {
 	Cluster      Cluster
+	Tunnel       *Tunnel
 	Machines     map[string]Machine
 	Retired      map[string]string // name -> previous system UUID
 	GitOps       *GitOps
@@ -344,6 +345,11 @@ func (c Config) validate(draft bool) error {
 			return errors.New("retired must identify distinct inactive machines by name and UUID")
 		}
 		seen[id] = true
+	}
+	if c.Tunnel != nil {
+		if err := c.Tunnel.validate(c); err != nil {
+			return err
+		}
 	}
 	return c.validateApplications()
 }

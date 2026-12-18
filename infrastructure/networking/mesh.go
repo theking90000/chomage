@@ -12,6 +12,8 @@ import (
 	"errors"
 	"net/netip"
 	"regexp"
+
+	"github.com/theking90000/chomage/configuration/intent"
 )
 
 const (
@@ -69,29 +71,6 @@ func PublicKey(privateKey []byte) (string, error) {
 		return "", errKey
 	}
 	return base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), nil
-}
-
-func validPublic(value string) bool {
-	if len(value) != 44 {
-		return false
-	}
-	raw, err := base64.StdEncoding.Strict().DecodeString(value)
-	if err != nil || len(raw) != 32 || base64.StdEncoding.EncodeToString(raw) != value || raw[31]&128 != 0 {
-		return false
-	}
-	curve := ecdh.X25519()
-	peer, err := curve.NewPublicKey(raw)
-	if err != nil {
-		return false
-	}
-	// The standard library rejects low-order points at ECDH time. This
-	// public validation probe never uses the operator's private key.
-	probe, err := curve.NewPrivateKey(bytes.Repeat([]byte{1}, 32))
-	if err != nil {
-		return false
-	}
-	_, err = probe.ECDH(peer)
-	return err == nil
 }
 
 func unicast(a netip.Addr) bool {
@@ -248,7 +227,7 @@ func (m Mesh) Validate() error {
 		if !n.Tunnel.Is4() || !n.Tunnel.IsPrivate() || tunnels[n.Tunnel] {
 			return errors.New("unique private IPv4 tunnel addresses required")
 		}
-		if !validPublic(n.PublicKey) || keys[n.PublicKey] {
+		if !intent.TunnelKey(n.PublicKey) || keys[n.PublicKey] {
 			return errKey
 		}
 		keys[n.PublicKey] = true
