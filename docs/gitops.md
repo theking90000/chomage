@@ -57,4 +57,4 @@ After interruption, inspect `--plan` and rerun. Foreign objects, ownership confl
 
 ## Validation
 
-`go test ./internal/delivery ./internal/gitops` uses private temporary Git repositories and synthetic credentials. Only with separate permission for a disposable HTTP test, run `tests/flux_drift.py` from the instance checkout using the absolute script path, `--bootstrap /path/to/bootstrap --approved-canary welcome` and the selected profiles. It changes one ConfigMap using UID and version checks, then waits for automatic correction. It never forces a Flux refresh.
+`go test ./integrations/flux/delivery ./applications/flux` uses private temporary Git repositories and synthetic credentials. Only with separate permission for a disposable HTTP test, run `tests/flux_drift.py` from the instance checkout using the absolute script path, `--bootstrap /path/to/bootstrap --approved-canary welcome` and the selected profiles. It changes one ConfigMap using UID and version checks, then waits for automatic correction. It never forces a Flux refresh.

@@ -1,0 +1,282 @@
+// Command bootstrap validates an instance before discovery and reconciliation.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/theking90000/chomage/applications"
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/integrations/flux/delivery"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, out, errOut io.Writer) int {
+	if len(args) == 2 && args[0] == "init" && args[1] == "--split" {
+		if err := intent.Migrate("."); err != nil {
+			fmt.Fprintln(errOut, "Cannot split the instance,", err)
+			return 1
+		}
+		fmt.Fprintln(out, "Verified typed resource layout. Review the change and commit the root and resources together.")
+		return 0
+	}
+	if len(args) > 0 && (args[0] == "init" || args[0] == "recovery") {
+		var err error
+		if args[0] == "init" {
+			err = initialize(ctx, args[1:], out, errOut)
+		} else {
+			err = recoverProfile(ctx, args[1:], out)
+		}
+		if err != nil {
+			fmt.Fprintln(errOut, "Stopped,", err)
+			return 1
+		}
+		return 0
+	}
+	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	fs.Usage = func() {
+		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore>\n\nRun from an instance checkout. Use init --help or recovery --help for details.")
+		fs.PrintDefaults()
+	}
+	path := fs.String("config", "chomage.yaml", "instance configuration file")
+	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
+	validate := fs.Bool("validate", false, "validate without credentials or network access")
+	render := fs.Bool("render", false, "write only generated application YAML to stdout, without network access")
+	planOnly := fs.Bool("plan", false, "observe and plan without publishing or applying changes")
+	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 1
+	}
+	if fs.NArg() != 0 || *validate && *fixture != "" || *render && (*validate || *fixture != "" || *machineReadable) || *planOnly && (*render || *validate || *fixture != "") {
+		fmt.Fprintln(errOut, "incompatible options or unexpected argument")
+		return 1
+	}
+	files, err := intent.ReadFiles(*path)
+	var c intent.Config
+	if err == nil {
+		c, err = files.Compile()
+	}
+	if err != nil && *validate && files != nil {
+		if draft, e := files.Draft(); e == nil {
+			if *machineReadable {
+				fmt.Fprintln(out, `{"valid":true,"draft":true,"ready":false}`)
+			} else {
+				fmt.Fprintf(out, "Valid draft · %d machine(s) · trust anchors required before adoption\n", len(draft.Machines))
+			}
+			return 0
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, "Configuration rejected,", err)
+		return 1
+	}
+	if *render {
+		b, err := applications.Render(c)
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		if _, err = out.Write(b); err != nil {
+			return 1
+		}
+		return 0
+	}
+	if *validate {
+		if *machineReadable {
+			fmt.Fprintln(out, `{"valid":true}`)
+		} else {
+			fmt.Fprintf(out, "Valid configuration · %d machine(s)\n", len(c.Machines))
+		}
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	var d observe.Discovery
+	mode := "read only"
+	if *fixture != "" {
+		mode = "offline simulation"
+		d.State, err = offline(*fixture)
+	} else {
+		if err = profile.Activate(*path, c, !*planOnly); err == nil {
+			d, err = observe.Live(ctx, c)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, "Stopped before reconciliation,", err)
+		return 1
+	}
+	p := reconcile.Compare(c, d.State)
+	p.Blockers = append(p.Blockers, d.Issues...)
+	if ctx.Err() != nil {
+		p.Block("instance", "interrupted", "observation interrupted, run bootstrap again")
+	}
+	var delivered *delivery.Result
+	if c.GitOps != nil && p.Converged() {
+		if *fixture != "" {
+			p.Block("gitops", "offline", "offline evidence cannot verify a remote delivery")
+		} else {
+			if *planOnly {
+				mode = "live plan"
+			} else {
+				mode = "reconcile"
+			}
+			result, e := delivery.Run(ctx, c, *path, d.State, *planOnly)
+			delivered = &result
+			switch {
+			case e != nil:
+				p.Block("gitops", "delivery", e.Error())
+			case !result.Verified:
+				for _, op := range result.Proposed {
+					p.Change("gitops", "delivery", op)
+				}
+				if result.Pending != "" {
+					p.Change("gitops", "pending", result.Pending)
+				}
+			}
+		}
+	}
+	r := summarize(c, d.State, p, mode)
+	r.Delivery = delivered
+	if err = r.print(out, *machineReadable); err != nil {
+		return 1
+	}
+	if len(p.Blockers) > 0 {
+		return 3
+	}
+	if len(p.Changes) > 0 {
+		return 2
+	}
+	return 0
+}
+
+func offline(path string) (reconcile.State, error) {
+	var s reconcile.State
+	f, err := os.Open(path)
+	if err != nil {
+		return s, errors.New("cannot read offline observation")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > intent.MaxDocument {
+		return s, errors.New("offline observation is too large or is not a regular file")
+	}
+	d := json.NewDecoder(io.LimitReader(f, intent.MaxDocument+1))
+	d.DisallowUnknownFields()
+	if d.Decode(&s) != nil || d.Decode(new(any)) != io.EOF || s.Machines == nil {
+		return reconcile.State{}, errors.New("invalid observation JSON")
+	}
+	return s, nil
+}
+
+type summary struct {
+	Mode          string           `json:"mode"`
+	Nodes         []nodeSummary    `json:"nodes"`
+	Kubernetes    string           `json:"kubernetes,omitempty"`
+	Voters        int              `json:"voters"`
+	HealthyVoters int              `json:"healthyVoters"`
+	Flux          reconcile.Flux   `json:"flux"`
+	Plan          reconcile.Plan   `json:"plan"`
+	Converged     bool             `json:"converged"`
+	Delivery      *delivery.Result `json:"delivery,omitempty"`
+}
+type nodeSummary struct {
+	Name    string              `json:"name"`
+	Phase   reconcile.Phase     `json:"phase"`
+	Talos   string              `json:"talos,omitempty"`
+	Ready   bool                `json:"ready"`
+	Healthy bool                `json:"healthy"`
+	Memory  *reconcile.Capacity `json:"memory,omitempty"`
+}
+
+func validVersion(v string) string {
+	if intent.Version(v) {
+		return v
+	}
+	return ""
+}
+func summarize(c intent.Config, s reconcile.State, p reconcile.Plan, mode string) summary {
+	r := summary{Mode: mode, Kubernetes: validVersion(s.Kubernetes), Voters: s.Voters, HealthyVoters: s.HealthyVoters, Flux: s.Flux, Plan: p, Converged: p.Converged()}
+	r.Flux.Version = validVersion(r.Flux.Version)
+	for _, n := range c.Names() {
+		a := s.Machines[n]
+		switch a.Phase {
+		case reconcile.Absent, reconcile.Unreachable, reconcile.Debian, reconcile.Maintenance, reconcile.Installed, reconcile.Partial, reconcile.Repair, reconcile.Foreign, reconcile.Mismatch:
+		default:
+			a.Phase = "unknown"
+		}
+		r.Nodes = append(r.Nodes, nodeSummary{n, a.Phase, validVersion(a.Talos), a.Ready, a.Healthy, a.Memory})
+	}
+	return r
+}
+func (r summary) print(w io.Writer, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	fmt.Fprintf(w, "Chomage · %s\n", r.Mode)
+	for _, n := range r.Nodes {
+		fmt.Fprintf(w, "%s · %s %s · ready %t · healthy %t\n", n.Name, n.Phase, n.Talos, n.Ready, n.Healthy)
+		if m := n.Memory; m != nil {
+			fmt.Fprintf(w, "  Memory requests %d / %d MiB allocatable\n", m.RequestedMiB, m.AllocatableMiB)
+		}
+	}
+	fmt.Fprintf(w, "Kubernetes %s · etcd %d/%d healthy voter(s)\n", r.Kubernetes, r.HealthyVoters, r.Voters)
+	if f := r.Flux; f.Observed {
+		fmt.Fprintf(w, "Flux %s · source %t · kustomize %t · %d Git source(s) · %d Kustomization(s)\n", f.Version, f.SourceReady, f.KustomizeReady, f.Sources, f.Reconcilers)
+	} else {
+		fmt.Fprintln(w, "Flux state unknown")
+	}
+	if d := r.Delivery; d != nil {
+		for _, op := range d.Applied {
+			fmt.Fprintln(w, "DONE    ", op)
+		}
+		if d.Verified {
+			fmt.Fprintln(w, "GitOps revision and application checks passed", d.Revision)
+		}
+		if d.Pending != "" {
+			fmt.Fprintln(w, "PENDING ", d.Pending)
+		}
+	}
+	for _, b := range r.Plan.Blockers {
+		fmt.Fprintf(w, "BLOCKED  %s · %s\n", b.Target, b.Reason)
+	}
+	for _, ch := range r.Plan.Changes {
+		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
+	}
+	if r.Converged {
+		if r.Delivery != nil && len(r.Delivery.Applied) > 0 {
+			_, err := fmt.Fprintln(w, "Changes applied and verified")
+			return err
+		}
+		_, err := fmt.Fprintln(w, "All observed checks passed · no changes")
+		return err
+	}
+	if r.Delivery != nil && r.Mode == "reconcile" {
+		_, err := fmt.Fprintln(w, "Convergence unconfirmed · inspect the current state before retrying")
+		return err
+	}
+	_, err := fmt.Fprintln(w, "No changes applied")
+	return err
+}
