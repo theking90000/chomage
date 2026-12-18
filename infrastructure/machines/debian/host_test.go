@@ -18,6 +18,93 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// Accept even the anonymous "none" method so an accidental authentication
+// cannot go unnoticed. Each call creates exactly one in-memory connection.
+func keyExchangeDial(t *testing.T, server ssh.Signer, port uint16) dialFunc {
+	t.Helper()
+	called := false
+	t.Cleanup(func() {
+		if !called {
+			t.Error("missing SSH handshake")
+		}
+	})
+	return func(_ context.Context, addr string) (net.Conn, error) {
+		want := "192.0.2.10:22"
+		if port == 2222 {
+			want = "192.0.2.10:2222"
+		}
+		if called || addr != want {
+			t.Fatal("unexpected SSH target or retry")
+		}
+		called = true
+		a, b := socketPair(t)
+		if err := b.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan bool, 1)
+		go func() {
+			auth := false
+			cfg := ssh.ServerConfig{
+				NoClientAuth:         true,
+				NoClientAuthCallback: func(ssh.ConnMetadata) (*ssh.Permissions, error) { auth = true; return nil, nil },
+				AuthLogCallback:      func(ssh.ConnMetadata, string, error) { auth = true },
+			}
+			cfg.AddHostKey(server)
+			c, _, _, _ := ssh.NewServerConn(b, &cfg)
+			if c != nil {
+				auth = true
+				c.Close()
+			}
+			b.Close()
+			done <- auth
+		}()
+		t.Cleanup(func() {
+			select {
+			case attempted := <-done:
+				if attempted {
+					t.Fatal("authentication attempted during host-key verification")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("in-memory SSH server did not stop")
+			}
+		})
+		return a, nil
+	}
+}
+
+// Advertise one public key while signing the exchange with another.
+type falseHostKey struct {
+	ssh.Signer
+	claim ssh.PublicKey
+}
+
+func (s falseHostKey) PublicKey() ssh.PublicKey { return s.claim }
+
+func TestHostFingerprintRequiresFreshVerification(t *testing.T) {
+	host, _ := syntheticKey(t)
+	replacement, _ := syntheticKey(t)
+	const address = "192.0.2.10"
+	ctx := t.Context()
+	for _, port := range []uint16{0, 2222} {
+		pin, err := probeFingerprint(ctx, address, port, keyExchangeDial(t, host, port))
+		if err != nil || pin != ssh.FingerprintSHA256(host.PublicKey()) {
+			t.Fatal("expected only the canonical Ed25519 fingerprint", err)
+		}
+		line, err := verifyHost(ctx, address, port, pin, keyExchangeDial(t, replacement, port))
+		if line != "" || !errors.Is(err, ErrIdentity) {
+			t.Fatal("a replacement host inherited the fingerprint", err)
+		}
+		line, err = verifyHost(ctx, address, port, pin, keyExchangeDial(t, host, port))
+		if line != hostLine(host) || err != nil {
+			t.Fatal("fresh signed exchange failed", err)
+		}
+	}
+	impostor := falseHostKey{Signer: replacement, claim: host.PublicKey()}
+	if got, err := probeFingerprint(ctx, address, 0, keyExchangeDial(t, impostor, 0)); got != "" || !errors.Is(err, ErrIncomplete) {
+		t.Fatal("unsigned identity exposed by probe", err)
+	}
+}
+
 func TestVerifyHostStopsAtKeyExchange(t *testing.T) {
 	host, _ := syntheticKey(t)
 	other, _ := syntheticKey(t)
@@ -29,6 +116,9 @@ func TestVerifyHostStopsAtKeyExchange(t *testing.T) {
 	wrongType, err := ssh.NewSignerFromKey(key)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := probeFingerprint(t.Context(), "192.0.2.10", 0, keyExchangeDial(t, wrongType, 0)); got != "" || !errors.Is(err, ErrIdentity) {
+		t.Fatal("unsupported host key accepted by probe", err)
 	}
 	for _, tc := range []struct {
 		name   string
@@ -47,54 +137,14 @@ func TestVerifyHostStopsAtKeyExchange(t *testing.T) {
 		{"mismatch", host, ssh.FingerprintSHA256(other.PublicKey()), 0, ErrIdentity},
 		{"keygen mismatch", host, "256 " + ssh.FingerprintSHA256(other.PublicKey()) + " root@host (ED25519)", 0, ErrIdentity},
 		{"wrong-algorithm", wrongType, ssh.FingerprintSHA256(wrongType.PublicKey()), 0, ErrIdentity},
+		{"wrong-signature", falseHostKey{Signer: other, claim: host.PublicKey()}, pin, 0, ErrIncomplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			a, b := socketPair(t)
-			if err := b.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				t.Fatal(err)
-			}
-			done := make(chan bool, 1)
-			go func() {
-				auth := false
-				cfg := ssh.ServerConfig{
-					NoClientAuth:         true,
-					NoClientAuthCallback: func(ssh.ConnMetadata) (*ssh.Permissions, error) { auth = true; return nil, nil },
-					AuthLogCallback:      func(ssh.ConnMetadata, string, error) { auth = true },
-				}
-				cfg.AddHostKey(tc.server)
-				c, _, _, _ := ssh.NewServerConn(b, &cfg)
-				if c != nil {
-					auth = true
-					c.Close()
-				}
-				b.Close()
-				done <- auth
-			}()
-			dials := 0
-			dial := func(_ context.Context, addr string) (net.Conn, error) {
-				dials++
-				want := "192.0.2.10:22"
-				if tc.port != 0 {
-					want = "192.0.2.10:2222"
-				}
-				if dials != 1 || addr != want {
-					t.Fatal("unexpected SSH target")
-				}
-				return a, nil
-			}
-			line, err := verifyHost(ctx, "192.0.2.10", tc.port, tc.pin, dial)
+			line, err := verifyHost(ctx, "192.0.2.10", tc.port, tc.pin, keyExchangeDial(t, tc.server, tc.port))
 			if !errors.Is(err, tc.want) || tc.want == nil && line != hostLine(host) || tc.want != nil && line != "" {
 				t.Fatalf("unexpected key lookup result, want %v, got %v", tc.want, err)
-			}
-			select {
-			case attempted := <-done:
-				if attempted {
-					t.Fatal("authentication attempted during host-key verification")
-				}
-			case <-ctx.Done():
-				t.Fatal("in-memory SSH server did not stop")
 			}
 		})
 	}
@@ -125,16 +175,25 @@ func TestVerifyHostFailClosed(t *testing.T) {
 		}
 	}
 	for _, invalid := range []string{"", "host", "127.0.0.1", "192.0.2.010", "192.0.2.10:22", "0.0.0.0", "fe80::1%eth0", "2001:db8::1", "::ffff:192.0.2.10"} {
+		if got, err := probeFingerprint(t.Context(), invalid, 0, deny); got != "" || !errors.Is(err, ErrInvalidTarget) {
+			t.Fatal("invalid address reached probe", err)
+		}
 		if line, err := verifyHost(t.Context(), invalid, 0, pin, deny); line != "" || !errors.Is(err, ErrInvalidTarget) {
 			t.Fatal("invalid address accepted", err)
 		}
 	}
 	unreachable := func(context.Context, string) (net.Conn, error) { return nil, errors.New("UNPRINTABLE") }
+	if got, err := probeFingerprint(t.Context(), addr, 0, unreachable); got != "" || !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), "UNPRINTABLE") {
+		t.Fatal("probe dial failure")
+	}
 	if line, err := verifyHost(t.Context(), addr, 0, pin, unreachable); line != "" || !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), "UNPRINTABLE") {
 		t.Fatal("bad dial failure")
 	}
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
+	if got, err := HostFingerprint(canceled, addr, 0); got != "" || !errors.Is(err, context.Canceled) {
+		t.Fatal("probe ignored cancellation")
+	}
 	if line, err := verifyHost(canceled, addr, 0, pin, deny); line != "" || !errors.Is(err, context.Canceled) {
 		t.Fatal("ignored cancellation")
 	}

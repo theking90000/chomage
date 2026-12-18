@@ -48,6 +48,22 @@ func hostFingerprint(input string) (string, error) {
 	return "SHA256:" + raw, nil
 }
 
+// HostFingerprint returns the untrusted OpenSSH fingerprint of the Ed25519
+// key that signed this key exchange. It stops before authentication, including
+// SSH's "none" method. Port zero selects 22. Compare the result independently
+// and call VerifyHost on a fresh connection before using any credential.
+func HostFingerprint(ctx context.Context, address string, port uint16) (string, error) {
+	return probeFingerprint(ctx, address, port, direct)
+}
+
+func probeFingerprint(ctx context.Context, address string, port uint16, dial dialFunc) (string, error) {
+	key, err := exchangeHostKey(ctx, address, port, dial)
+	if err != nil {
+		return "", err
+	}
+	return ssh.FingerprintSHA256(key), nil
+}
+
 // VerifyHost returns a canonical Ed25519 host public key only after matching
 // an OpenSSH fingerprint independently read at the provider console. Supply
 // the SHA256: token, its unpadded digest or the corresponding ssh-keygen line.
@@ -57,33 +73,44 @@ func VerifyHost(ctx context.Context, address string, port uint16, fingerprint st
 	return verifyHost(ctx, address, port, fingerprint, direct)
 }
 
-// Return a private error from HostKeyCallback even on success. x/crypto/ssh
-// verifies the host's signature first and only authenticates if the callback
-// returns nil. The public key travels back through the typed handshake error.
-type hostMatch struct{ line string }
-
-func (*hostMatch) Error() string { return "host key matched, ending key exchange" }
-
 func verifyHost(ctx context.Context, address string, port uint16, fingerprint string, dial dialFunc) (string, error) {
-	if !intent.Address(address) || !netip.MustParseAddr(address).Is4() {
-		return "", ErrInvalidTarget
-	}
-	fingerprint, err := hostFingerprint(fingerprint)
+	pin, err := hostFingerprint(fingerprint)
 	if err != nil {
 		return "", err
 	}
+	key, err := exchangeHostKey(ctx, address, port, dial)
+	if err != nil {
+		return "", err
+	}
+	if ssh.FingerprintSHA256(key) != pin {
+		return "", ErrIdentity
+	}
+	return strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(key)), "\n"), nil
+}
+
+// Return a private error from HostKeyCallback even on success. x/crypto/ssh
+// verifies the host's signature first and only authenticates if the callback
+// returns nil. The public key travels back through the typed handshake error.
+type presentedHostKey struct{ key ssh.PublicKey }
+
+func (*presentedHostKey) Error() string { return "host key observed, ending key exchange" }
+
+func exchangeHostKey(ctx context.Context, address string, port uint16, dial dialFunc) (ssh.PublicKey, error) {
+	if !intent.Address(address) || !netip.MustParseAddr(address).Is4() {
+		return nil, ErrInvalidTarget
+	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	var matched *hostMatch
-	err = connect(ctx, Target{Address: address, Port: port}, dial, func(conn net.Conn, endpoint string) error {
+	var presented *presentedHostKey
+	err := connect(ctx, Target{Address: address, Port: port}, dial, func(conn net.Conn, endpoint string) error {
 		cfg := ssh.ClientConfig{
 			Config:            transportConfig(),
 			HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 			HostKeyCallback: func(name string, _ net.Addr, pub ssh.PublicKey) error {
-				if name != endpoint || pub.Type() != ssh.KeyAlgoED25519 || ssh.FingerprintSHA256(pub) != fingerprint {
+				if name != endpoint || pub.Type() != ssh.KeyAlgoED25519 {
 					return ErrIdentity
 				}
-				return &hostMatch{strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(pub)), "\n")}
+				return &presentedHostKey{pub}
 			},
 		}
 		c, _, _, err := ssh.NewClientConn(conn, endpoint, &cfg)
@@ -92,7 +119,7 @@ func verifyHost(ctx context.Context, address string, port uint16, fingerprint st
 			return ErrIncomplete
 		}
 		switch {
-		case errors.As(err, &matched):
+		case errors.As(err, &presented):
 			return nil
 		case errors.Is(err, ErrIdentity) || hostKeyNegotiationFailed(err):
 			return ErrIdentity
@@ -101,10 +128,10 @@ func verifyHost(ctx context.Context, address string, port uint16, fingerprint st
 		}
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if matched == nil {
-		return "", ErrIncomplete
+	if presented == nil || presented.key == nil {
+		return nil, ErrIncomplete
 	}
-	return matched.line, nil
+	return presented.key, nil
 }
