@@ -13,23 +13,21 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
-	"github.com/theking90000/chomage/infrastructure/machines/maintenance"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
 )
 
 const (
-	workerDebian      = "517f0325-d1ab-40a5-b250-3852d8e95570"
-	workerMaintenance = "517f0325-d1ab-40a5-b250-3852d8e95571"
-	workerInstalled   = "517f0325-d1ab-40a5-b250-3852d8e95572"
-	workerEgress      = "203.0.113.42"
+	workerDebian    = "517f0325-d1ab-40a5-b250-3852d8e95570"
+	workerInstalled = "517f0325-d1ab-40a5-b250-3852d8e95572"
+	workerEgress    = "203.0.113.42"
 )
 
 func hubAnswers() []string {
-	return []string{"", "provider", "enroll beacon", "boot beacon", "console", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic"}
+	return []string{"", "provider", "enroll beacon", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic"}
 }
 
 func workerAnswers() []string {
-	return []string{"", "arm-pin", workerEgress, "enroll arm", "review peers arm", "peer beacon arm", "boot arm", "worker-console", "erase arm /dev/vda", "bind arm"}
+	return []string{"", "arm-pin", workerEgress, "enroll arm", "review peers arm", "peer beacon arm", "erase arm /dev/vda", "bind arm"}
 }
 
 // Reuse the control-plane drill, with independent worker hardware and a
@@ -45,7 +43,7 @@ func withWorker(t *testing.T, d *drill) {
 	must(t, err)
 	ssh := d.keys.MachineSSH()
 	t.Cleanup(func() { clear(ssh) })
-	linked := false
+	linked, installed := false, false
 	verify := func(phase string) {
 		t.Helper()
 		must(t, d.verifyCheckpoint(t.Context()))
@@ -83,6 +81,15 @@ func withWorker(t *testing.T, d *drill) {
 		}
 		if pin.HostKey != m.Provisioning.HostKey || pin.User != "debian" || !bytes.Equal(ssh, key) {
 			t.Fatal("wrong worker credential")
+		}
+		if d.current.Cluster.Trust.Pending != "" && pin != target(m) {
+			t.Fatal("missing approved worker pins")
+		}
+		if installed {
+			if d.debianBoot != "" {
+				t.Fatal("probed Debian again in the dispatching process")
+			}
+			return debian.Facts{}, debian.ErrUnreachable
 		}
 		return debian.Facts{OSID: "debian", Version: "13", Arch: m.Arch, Firmware: m.Firmware, Hypervisor: "kvm", Identity: m.Identity,
 			SSHHostKey: pin.HostKey, SSHPort: pin.Port, SSHUser: pin.User, BootID: workerDebian, SSHPeerIPv4: "192.168.10.7", RootPartition: "/dev/vda2", MemoryBytes: 4 << 30, AvailableBytes: 3 << 30,
@@ -128,55 +135,44 @@ func withWorker(t *testing.T, d *drill) {
 		if req.Target.Address != m.Address {
 			return old.boot(ctx, req, key)
 		}
+		if req.VerifyReservation == nil {
+			t.Fatal("worker dispatch without a fresh reservation")
+		}
 		must(t, req.VerifyReservation(ctx))
-		verify(intent.Booting)
-		if !linked || req.Target != target(m) || req.ExpectedBootID != workerDebian || !bytes.Equal(ssh, key) {
+		verify(intent.Installing)
+		if installed || !linked || req.Target != target(m) || req.CacheDir != "/synthetic" || req.ExpectedBootID != workerDebian || !bytes.Equal(ssh, key) {
 			t.Fatal("wrong worker handoff")
 		}
-		d.effects = append(d.effects, "boot arm")
-		return nil
-	}
-	d.ops.maintenance = func(ctx context.Context, c intent.Config, pin string) (maintenance.Facts, error) {
-		if c.Cluster.Trust.Joining == "" {
-			return old.maintenance(ctx, c, pin)
-		}
-		verify(intent.Booting)
-		if pin != "worker-console" {
-			t.Fatal("unverified worker console")
-		}
-		return maintenance.Facts{Name: "arm", Identity: m.Identity, BootID: workerMaintenance, Link: "ens3", AdminIPv4: m.Provisioning.AdminIPv4, Address: m.Address, PrefixLength: 24, Partitions: 2, Gateway: "192.168.10.1"}, nil
-	}
-	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte, approval maintenance.Approval) error {
-		if c.Cluster.Trust.Joining == "" {
-			return old.install(ctx, c, pin, raw, approval)
-		}
-		if approval.Verify == nil || approval.Facts.BootID != workerMaintenance || approval.Facts.Identity != m.Identity {
-			t.Fatal("missing approved worker inspection")
-		}
-		if err := approval.Verify(ctx); err != nil {
-			return err
-		}
-		verify(intent.Installing)
+		c, raw := d.current, req.MachineConfig
 		must(t, talosconfig.VerifyWorker(c, release.Installer, raw))
 		if bytes.Contains(raw, []byte(c.Tunnel.Operator.PublicKey)) || bytes.Contains(raw, []byte(c.Tunnel.Operator.Address)) {
 			t.Fatal("operator appeared in a worker configuration")
 		}
-		if pin != "worker-console" || talosconfig.VerifySingle(c, release.Installer, raw) == nil {
-			t.Fatal("control plane credentials or wrong pin")
+		if talosconfig.VerifySingle(c, release.Installer, raw) == nil {
+			t.Fatal("control plane credentials in worker dispatch")
 		}
-		d.effects = append(d.effects, "disk arm")
-		return maintenance.ErrApplyUnconfirmed
+		installed = true
+		d.effects = append(d.effects, "install arm")
+		return debian.ErrHandoffUnconfirmed
 	}
 	d.ops.joined = func(ctx context.Context, c intent.Config, dir string) (string, error) {
 		verify(intent.Installing)
+		if !installed {
+			t.Fatal("observed a worker before dispatch")
+		}
 		return workerInstalled, ctx.Err()
 	}
 }
 
-func checkWorker(t *testing.T, d *drill) {
+func checkWorker(t *testing.T, d *drill, retried bool) {
 	t.Helper()
-	if !slices.Equal(d.effects, []string{"boot", "disk", "etcd", "peers", "boot arm", "disk arm"}) ||
-		!slices.Equal(d.published, []string{intent.Prepared, intent.Booting, intent.Installing, intent.StartingEtcd, "", intent.Prepared, intent.Booting, intent.Installing, ""}) {
+	stages := []string{intent.Prepared, intent.Installing, intent.StartingEtcd, "", intent.Prepared, intent.Installing}
+	if retried {
+		stages = append(stages, intent.Installing)
+	}
+	stages = append(stages, "")
+	if !slices.Equal(d.effects, []string{"install", "etcd", "peers", "install arm"}) ||
+		!slices.Equal(d.published, stages) {
 		t.Fatal("unexpected action or checkpoint", d.effects, d.published)
 	}
 	if d.current.NeedsInstallation() || d.current.Cluster.Trust.SystemUID != systemUID || d.current.Cluster.Trust.Joining != "" || d.current.Machines["arm"].Arch != "arm64" {
@@ -197,7 +193,7 @@ func TestWorkerAlongsideHub(t *testing.T) {
 	if _, e := d.run(t.Context()); e != nil {
 		t.Fatal(e, d.effects, d.published)
 	}
-	checkWorker(t, d)
+	checkWorker(t, d, false)
 	files, e := intent.ReadFiles(d.git.checkout.Directory())
 	must(t, e)
 	if !bytes.HasPrefix(files[declaredPath], prefix) || !bytes.HasSuffix(files[declaredPath], suffix) || len(files) != 2 {
@@ -230,28 +226,46 @@ func TestAddWorkerLaterAndRecover(t *testing.T) {
 	d.remote.head = j.checkout.Revision()
 	d.restart(t, answers("", "arm-pin", "192.168.10.11"))
 	withWorker(t, d)
-	if _, err = d.run(t.Context()); err == nil || d.remote.writes != 5 {
+	if _, err = d.run(t.Context()); err == nil || d.remote.writes != 4 {
 		t.Fatal("accepted LAN as public NAT source")
 	}
 	d.restart(t, answers(append(workerAnswers()[:4], "")...))
 	if _, err = d.run(t.Context()); !errors.Is(err, errCancelled) || d.current.Cluster.Trust.Pending != intent.Prepared {
 		t.Fatal("did not preserve Debian", err)
 	}
-	d.restart(t, answers(append(workerAnswers()[4:7], "")...))
-	if _, err = d.run(t.Context()); !errors.Is(err, errCancelled) || d.current.Cluster.Trust.Pending != intent.Booting {
-		t.Fatal("did not preserve RAM checkpoint", err)
+	// Lose the first dispatch after the existing members admitted the worker.
+	dispatch := d.ops.boot
+	d.ops.boot = func(context.Context, debian.RAMBootRequest, []byte) error { return debian.ErrStaging }
+	d.restart(t, answers(workerAnswers()[4:7]...))
+	if _, err = d.run(t.Context()); !errors.Is(err, debian.ErrStaging) || d.current.Cluster.Trust.Pending != intent.Installing {
+		t.Fatal("worker staging failure lost its reservation", err)
 	}
-	joined := d.ops.joined
+	d.ops.peers = func(context.Context, intent.Config, string, peering.Review) error {
+		t.Fatal("replayed peer admission")
+		return nil
+	}
+	members, joined := d.ops.members, d.ops.joined
+	verified := false
+	d.ops.members = func(ctx context.Context, c intent.Config, dir string) error {
+		verified = true
+		return members(ctx, c, dir)
+	}
+	d.ops.boot = func(ctx context.Context, req debian.RAMBootRequest, key []byte) error {
+		if !verified {
+			t.Fatal("worker retry before verifying existing peers")
+		}
+		return dispatch(ctx, req, key)
+	}
 	d.ops.joined = func(context.Context, intent.Config, string) (string, error) { return "", errCheckpoint }
-	d.restart(t, answers(workerAnswers()[7:9]...))
-	if _, err = d.run(t.Context()); !errors.Is(err, errCheckpoint) || d.current.Cluster.Trust.Pending != intent.Installing {
-		t.Fatal("installation ambiguity lost", err)
+	d.restart(t, answers("retry erase arm /dev/vda"))
+	if _, err = d.run(t.Context()); !errors.Is(err, errCheckpoint) || !verified || d.current.Cluster.Trust.Pending != intent.Installing {
+		t.Fatal("worker retry omitted membership verification or lost the checkpoint", err)
 	}
 	d.ops.joined = joined
 	d.restart(t, answers("bind arm"))
 	_, err = d.run(t.Context())
 	must(t, err)
-	checkWorker(t, d)
+	checkWorker(t, d, true)
 	if d.current.Cluster.Trust != trust {
 		t.Fatal("worker changed original authority")
 	}

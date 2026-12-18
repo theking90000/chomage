@@ -42,7 +42,7 @@ func TestTunnelEnrollmentAndRestart(t *testing.T) {
 	if !intent.TunnelKey(peer.PublicKey) {
 		t.Fatal("missing public tunnel identity")
 	}
-	d.restart(t, answers("boot beacon", "console", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic"))
+	d.restart(t, answers("erase beacon /dev/vda", "initialize synthetic", "bind synthetic"))
 	_, err := d.run(t.Context())
 	must(t, err)
 	d.checkResult(t, false)
@@ -59,7 +59,7 @@ func TestTunnelEnrollmentAndRestart(t *testing.T) {
 func TestTunnelRejectsConflictingUplinkBeforeEnrollment(t *testing.T) {
 	d := simulate(t)
 	declareTunnel(t, d)
-	d.ui = answers("", "provider", "enroll beacon", "boot beacon")
+	d.ui = answers("", "provider", "enroll beacon", "erase beacon /dev/vda")
 	inspect := d.ops.inspect
 	d.ops.inspect = func(ctx context.Context, target debian.Target, private []byte) (debian.Facts, error) {
 		f, e := inspect(ctx, target, private)

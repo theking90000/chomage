@@ -19,18 +19,16 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
-	"github.com/theking90000/chomage/infrastructure/machines/maintenance"
 )
 
 const (
-	debianID      = "78591401-c5b9-453b-a553-186dc2b343a5"
-	maintenanceID = "78591402-c5b9-453b-a553-186dc2b343a5"
-	installedID   = "78591403-c5b9-453b-a553-186dc2b343a5"
-	systemUID     = "78591404-c5b9-453b-a553-186dc2b343a5"
+	debianID    = "78591401-c5b9-453b-a553-186dc2b343a5"
+	installedID = "78591403-c5b9-453b-a553-186dc2b343a5"
+	systemUID   = "78591404-c5b9-453b-a553-186dc2b343a5"
 )
 
 func authorized() terminal {
-	return answers("", "192.0.2.10", "", "no", "publish synthetic", "provider", "enroll beacon", "boot beacon", "console", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic")
+	return answers("", "192.0.2.10", "", "no", "publish synthetic", "provider", "enroll beacon", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic")
 }
 
 type drill struct {
@@ -80,9 +78,19 @@ func simulate(t *testing.T) *drill {
 		}
 		return m.Provisioning.HostKey, nil
 	}
+	installed := false
 	d.ops.inspect = func(_ context.Context, pin debian.Target, private []byte) (debian.Facts, error) {
 		if pin.Address != m.Address || pin.HostKey != m.Provisioning.HostKey || pin.User != "debian" || !bytes.Equal(key, private) {
 			t.Fatal("unexpected SSH access")
+		}
+		if d.current.Cluster.Trust.Pending != "" && pin != target(m) {
+			t.Fatal("missing approved Debian pins")
+		}
+		if installed {
+			if d.debianBoot != "" {
+				t.Fatal("probed Debian again in the dispatching process")
+			}
+			return debian.Facts{}, debian.ErrUnreachable
 		}
 		return debian.Facts{OSID: "debian", Version: "13", Arch: m.Arch, Firmware: m.Firmware, Hypervisor: "kvm", Identity: m.Identity,
 			SSHHostKey: pin.HostKey, SSHPort: pin.Port, SSHUser: pin.User,
@@ -95,7 +103,7 @@ func simulate(t *testing.T) *drill {
 	}
 	d.ops.fetch = func(_ context.Context, r artifacts.Release) (string, error) {
 		phase := d.current.Cluster.Trust.Pending
-		if phase != intent.Prepared && phase != intent.Booting {
+		if phase != intent.Prepared && phase != intent.Installing {
 			t.Fatal("fetched outside a boot authorization")
 		}
 		verify(phase)
@@ -105,41 +113,28 @@ func simulate(t *testing.T) *drill {
 		return "/synthetic", nil
 	}
 	d.ops.boot = func(ctx context.Context, req debian.RAMBootRequest, private []byte) error {
+		if req.VerifyReservation == nil {
+			t.Fatal("dispatch without a fresh reservation")
+		}
 		if err := req.VerifyReservation(ctx); err != nil {
 			return err
 		}
-		verify(intent.Booting)
+		verify(intent.Installing)
 		if req.Target != target(m) || req.ExpectedBootID != d.debianBoot || !intent.UUID(d.debianBoot) ||
 			req.CacheDir != "/synthetic" || !bytes.Equal(key, private) {
 			t.Fatal("changed boot request")
 		}
-		d.effects = append(d.effects, "boot")
-		return nil
-	}
-	d.ops.maintenance = func(_ context.Context, c intent.Config, pin string) (maintenance.Facts, error) {
-		if c.Cluster.Trust.Pending != intent.Booting || pin != "console" {
-			t.Fatal("wrong maintenance pin or checkpoint")
+		must(t, talosconfig.VerifySingle(d.current, release.Installer, req.MachineConfig))
+		if installed {
+			t.Fatal("replayed disk installation on an installed target")
 		}
-		return maintenance.Facts{Name: "beacon", Identity: m.Identity, BootID: maintenanceID, Link: "ens3", AdminIPv4: m.Provisioning.AdminIPv4, Address: m.Address, PrefixLength: 24, Partitions: 3, Gateway: "192.0.2.1"}, nil
-	}
-	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte, approval maintenance.Approval) error {
-		if approval.Verify == nil || approval.Facts.BootID != maintenanceID || approval.Facts.Identity != m.Identity {
-			t.Fatal("missing approved inspection")
-		}
-		if err := approval.Verify(ctx); err != nil {
-			return err
-		}
-		verify(intent.Installing)
-		if pin != "console" {
-			t.Fatal("lost the independent maintenance pin")
-		}
-		must(t, talosconfig.VerifySingle(c, release.Installer, raw))
-		d.effects = append(d.effects, "disk")
+		installed = true
+		d.effects = append(d.effects, "install")
 		return nil
 	}
 	d.ops.check = func(_ context.Context, c intent.Config, dir string) (proof, error) {
 		verify(intent.Installing)
-		if c.Cluster.Trust.Pending != intent.Installing {
+		if !installed || c.Cluster.Trust.Pending != intent.Installing {
 			t.Fatal("incorrect pre-bootstrap phase")
 		}
 		for _, name := range []string{"talosconfig", "kubeconfig"} {
@@ -184,11 +179,11 @@ func (d *drill) restart(t *testing.T, ui terminal) {
 
 func (d *drill) checkResult(t *testing.T, created bool) {
 	t.Helper()
-	stages := []string{intent.Prepared, intent.Booting, intent.Installing, intent.StartingEtcd, ""}
+	stages := []string{intent.Prepared, intent.Installing, intent.StartingEtcd, ""}
 	if created {
 		stages = append([]string{""}, stages...)
 	}
-	if !reflect.DeepEqual(d.effects, []string{"boot", "disk", "etcd"}) ||
+	if !reflect.DeepEqual(d.effects, []string{"install", "etcd"}) ||
 		!reflect.DeepEqual(d.published, stages) {
 		t.Fatalf("unexpected effects %v or checkpoints %v", d.effects, d.published)
 	}
@@ -210,6 +205,9 @@ func TestOneCommandFromEmptyInventory(t *testing.T) {
 	got, err := d.run(t.Context())
 	must(t, err)
 	d.checkResult(t, true)
+	if strings.Count(out.String(), "erase beacon /dev/vda") != 1 {
+		t.Fatal("expected a single approval for the selected disk")
+	}
 	if got.Cluster.Trust.SystemUID != systemUID || strings.Contains(out.String(), "PRIVATE KEY") || strings.Contains(out.String(), "ENCRYPTED FILE") {
 		t.Fatal("invalid result or secret in transcript")
 	}
@@ -217,17 +215,17 @@ func TestOneCommandFromEmptyInventory(t *testing.T) {
 
 func TestDiskRequiresCurrentGitAtDispatch(t *testing.T) {
 	d := simulate(t)
-	install := d.ops.install
+	dispatch := d.ops.boot
 	var captured func(context.Context) error
-	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte, approval maintenance.Approval) error {
-		captured = approval.Verify
+	d.ops.boot = func(ctx context.Context, req debian.RAMBootRequest, key []byte) error {
+		captured = req.VerifyReservation
 		head := d.remote.head
 		d.remote.head = strings.Repeat("a", 40)
-		err := install(ctx, c, pin, raw, approval)
+		err := dispatch(ctx, req, key)
 		d.remote.head = head
 		return err
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, errRevision) || d.current.Cluster.Trust.Pending != intent.Installing || !reflect.DeepEqual(d.effects, []string{"boot"}) {
+	if _, err := d.run(t.Context()); !errors.Is(err, errRevision) || d.current.Cluster.Trust.Pending != intent.Installing || len(d.effects) != 0 {
 		t.Fatal("sent disk request with superseded reservation", err, d.effects)
 	}
 	if captured == nil || !errors.Is(captured(t.Context()), errRevision) {
@@ -247,7 +245,7 @@ func TestEtcdRequiresCurrentGitAtDispatch(t *testing.T) {
 		}
 		return p, err
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, errRevision) || d.current.Cluster.Trust.Pending != intent.StartingEtcd || !reflect.DeepEqual(d.effects, []string{"boot", "disk"}) {
+	if _, err := d.run(t.Context()); !errors.Is(err, errRevision) || d.current.Cluster.Trust.Pending != intent.StartingEtcd || !reflect.DeepEqual(d.effects, []string{"install"}) {
 		t.Fatal("sent etcd request with superseded reservation", err, d.effects)
 	}
 }
@@ -259,19 +257,14 @@ func TestUnknownResultsNeverReplayAnOperation(t *testing.T) {
 		must(t, boot(ctx, r, k))
 		return debian.ErrHandoffUnconfirmed
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, debian.ErrHandoffUnconfirmed) {
-		t.Fatal("lost ambiguous handoff", err)
-	}
-	d.restart(t, answers("console", "erase beacon /dev/vda"))
-	install := d.ops.install
-	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte, approval maintenance.Approval) error {
-		must(t, install(ctx, c, pin, raw, approval))
-		return maintenance.ErrApplyUnconfirmed
-	}
 	check := d.ops.check
-	d.ops.check = func(context.Context, intent.Config, string) (proof, error) { return proof{}, commission.ErrEvidence }
-	if _, err := d.run(t.Context()); !errors.Is(err, commission.ErrEvidence) {
-		t.Fatal("wrong disk continuation", err)
+	reads := 0
+	d.ops.check = func(context.Context, intent.Config, string) (proof, error) {
+		reads++
+		return proof{}, commission.ErrEvidence
+	}
+	if _, err := d.run(t.Context()); !errors.Is(err, commission.ErrEvidence) || reads != 1 || !reflect.DeepEqual(d.effects, []string{"install"}) || d.current.Cluster.Trust.Pending != intent.Installing {
+		t.Fatal("ambiguous disk dispatch must only observe the installed system", err, reads, d.effects)
 	}
 	d.restart(t, answers("initialize synthetic"))
 	d.ops.check = func(ctx context.Context, c intent.Config, dir string) (proof, error) {
@@ -309,20 +302,16 @@ func TestNoDisruptiveEffectBeforeReadback(t *testing.T) {
 	}
 }
 
-func TestNoDiskEffectAfterIdentityDrift(t *testing.T) {
+func TestEtcdRequiresNewInstalledBoot(t *testing.T) {
 	d := simulate(t)
-	observe := d.ops.maintenance
-	count := 0
-	d.ops.maintenance = func(ctx context.Context, c intent.Config, pin string) (maintenance.Facts, error) {
-		f, err := observe(ctx, c, pin)
-		count++
-		if count == 2 {
-			f.BootID = installedID
-		}
-		return f, err
+	check := d.ops.check
+	d.ops.check = func(ctx context.Context, c intent.Config, dir string) (proof, error) {
+		p, err := check(ctx, c, dir)
+		p.boot = debianID
+		return p, err
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, maintenance.ErrIdentity) || !reflect.DeepEqual(d.effects, []string{"boot"}) {
-		t.Fatal("disk effect after a boot change", err)
+	if _, err := d.run(t.Context()); !errors.Is(err, commission.ErrProof) || d.current.Cluster.Trust.Pending != intent.Installing || !reflect.DeepEqual(d.effects, []string{"install"}) {
+		t.Fatal("initialized etcd with the original Debian boot ID", err, d.effects)
 	}
 }
 

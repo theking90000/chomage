@@ -71,7 +71,7 @@ func TestDocumentedMachineFromCommittedStream(t *testing.T) {
 		if err != nil || !strings.Contains(next, "beacon") {
 			t.Fatal(next, err)
 		}
-		sequence := []string{"provider", "enroll beacon", "boot beacon", "console", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic"}
+		sequence := []string{"provider", "enroll beacon", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic"}
 		if extra == "" {
 			sequence = append([]string{""}, sequence...)
 		}
