@@ -1,10 +1,12 @@
 package profile
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -51,6 +53,32 @@ func Open(root string, c intent.Config) (*Session, error) {
 		return nil, err
 	}
 	return &Session{box: k, files: files, cluster: c.Cluster.Name}, nil
+}
+
+// Verify reopens the current ciphertext using this session's recovery secret.
+// Use it after taking the checkout lock and before making a new checkpoint.
+func (s *Session) Verify(root string, c intent.Config) error {
+	if !s.matches(c) {
+		return errCheckpoint
+	}
+	ring, err := readKeyring(root, c.Cluster.Name)
+	if err != nil || ring == nil {
+		return errCheckpoint
+	}
+	data, err := ring.Ciphertext()
+	if err != nil {
+		return errCheckpoint
+	}
+	opened, err := recovery.Open(c.Cluster.Name, data, s.box.identity)
+	defer wipe(opened)
+	if err != nil || !maps.EqualFunc(s.files, opened, bytes.Equal) {
+		return errCheckpoint
+	}
+	pub, err := publicInfo(opened)
+	if err != nil || pub.SOPSRecipient != ring.SOPSRecipient || !maps.Equal(pub.PublicKeys, ring.PublicKeys) {
+		return errCheckpoint
+	}
+	return nil
 }
 
 func (s *Session) Close() {

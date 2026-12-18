@@ -4,7 +4,7 @@
 
 ## Boot assets
 
-On 2026-12-18, the [immutable release record](https://api.github.com/repos/siderolabs/talos/releases/tags/v1.14.8) for [Talos v1.14.8](https://github.com/siderolabs/talos/releases/tag/v1.14.8) reported release ID `475060468`. The 2,298-byte [published SHA-256 manifest](https://github.com/siderolabs/talos/releases/download/v1.14.8/sha256sum.txt) hashed to `5afe7f28406ccf70f1ed667b4eabdee26b88a8ceb2a5c27a4e382e479bee691f`, matching the release metadata. Each of its four selected checksums matched the corresponding GitHub asset digest. HTTP HEAD responses confirmed the byte counts.
+On 2026-12-18, the [immutable release record](https://api.github.com/repos/siderolabs/talos/releases/tags/v1.14.8) for [Talos v1.14.8](https://github.com/siderolabs/talos/releases/tag/v1.14.8) reported release ID `475060468`. The 2,298-byte [published SHA-256 manifest](https://github.com/siderolabs/talos/releases/download/v1.14.8/sha256sum.txt) hashed to `5afe7f28406ccf70f1ed667b4eabdee26b88a8ceb2a5c27a4e382e479bee691f`, matching the release metadata. Each of its four selected checksums matched the corresponding GitHub asset digest. On 2026-12-18 the product downloader retrieved all four complete assets anonymously. Each matched its pinned size and SHA-256 both during download and when reopened from the offline cache. None was executed.
 
 | Architecture | Kernel | Bytes | Initramfs | Bytes |
 | --- | --- | ---: | --- | ---: |

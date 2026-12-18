@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -47,7 +48,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  bootstrap init [directory] [options]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore>\n\nRun from an instance checkout. Use init --help or recovery --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  bootstrap init [directory] [options]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore|password|reissue>\n\nRun from an instance checkout. Use init --help or recovery --help for details.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")
@@ -68,26 +69,26 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	files, err := intent.ReadFiles(*path)
 	var c intent.Config
 	if err == nil {
-		c, err = files.Compile()
-	}
-	if err != nil && *validate && files != nil {
-		if draft, e := files.Draft(); e == nil {
-			if *machineReadable {
-				fmt.Fprintln(out, `{"valid":true,"draft":true,"ready":false}`)
-			} else {
-				fmt.Fprintf(out, "Valid draft · %d machine(s) · platform binding pending\n", len(draft.Machines))
-			}
-			return 0
+		if *fixture != "" {
+			c, err = files.Compile()
+		} else {
+			c, err = files.Draft()
 		}
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
 		return 1
 	}
+	draft := c.Cluster.Trust.SystemUID == ""
 	if *validate {
-		if *machineReadable {
+		switch {
+		case draft && *machineReadable:
+			fmt.Fprintln(out, `{"valid":true,"draft":true,"ready":false}`)
+		case draft:
+			fmt.Fprintf(out, "Valid draft · %d machine(s) · platform binding pending\n", len(c.Machines))
+		case *machineReadable:
 			fmt.Fprintln(out, `{"valid":true}`)
-		} else {
+		default:
 			fmt.Fprintf(out, "Valid configuration · %d machine(s)\n", len(c.Machines))
 		}
 		return 0
@@ -99,7 +100,14 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			return 1
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	if draft && *planOnly {
+		return draftPlan(files, c, out, errOut, *machineReadable)
+	}
+	timeout := 15 * time.Minute
+	if draft {
+		timeout = time.Hour
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var d observe.Discovery
 	var p reconcile.Plan
@@ -111,17 +119,24 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		d.State, err = offline(*fixture)
 		p = compare(c, d)
 	} else {
-		if c.GitOps != nil || c.Cluster.Trust != (intent.Trust{}) {
-			ring, e := files.Keyring(c.Cluster.Name)
-			if e != nil {
-				err = e
-			} else if ring != nil {
-				var s *profile.Session
-				s, err = profile.Open(*path, c)
-				if err == nil {
-					defer s.Close()
-					dir, err = s.Runtime()
+		var ring *intent.Keyring
+		ring, err = files.Keyring(c.Cluster.Name)
+		if err == nil && ring == nil && (draft || c.GitOps != nil) {
+			err = errors.New("expected the instance Keyring, check the complete checkout or initialize a protected instance")
+		}
+		if err == nil && ring != nil {
+			var s *profile.Session
+			s, err = profile.Open(*path, c)
+			if err == nil {
+				defer s.Close()
+				if draft {
+					c, err = installation.Run(ctx, *path, c, s)
+					if err != nil {
+						fmt.Fprintln(errOut, "Installation stopped,", err)
+						return 3
+					}
 				}
+				dir, err = s.Runtime()
 			}
 		}
 		if err == nil {
@@ -134,7 +149,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(errOut, "Stopped before reconciliation,", err)
+		fmt.Fprintln(errOut, "Reconciliation stopped,", err)
 		return 1
 	}
 	if ctx.Err() != nil {
@@ -175,6 +190,30 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	return 0
 }
 
+func draftPlan(files intent.Files, c intent.Config, out, errOut io.Writer, asJSON bool) int {
+	next, err := installation.Next(c)
+	k, e := files.Keyring(c.Cluster.Name)
+	if err == nil && (e != nil || k == nil || k.PublicKeys["publisher"] == "" || k.PublicKeys["flux"] == "") {
+		err = errors.New("installation requires a protected Keyring with publisher and Flux identities")
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, "Installation blocked,", err)
+		return 3
+	}
+	stage := c.Cluster.Trust.Pending
+	if stage == "" {
+		stage = "unbound"
+	}
+	if asJSON {
+		if json.NewEncoder(out).Encode(map[string]any{"mode": "installation plan", "converged": false, "checkpoint": stage, "next": next, "observed": false}) != nil {
+			return 1
+		}
+	} else {
+		fmt.Fprintf(out, "Installation plan · %s · offline\n%s\nNo machine contacted or changed. Run bootstrap to verify live state and review each operation.\n", stage, next)
+	}
+	return 2
+}
+
 func confirmDelivery(c intent.Config, revision string, changes []string) bool {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
@@ -183,6 +222,9 @@ func confirmDelivery(c intent.Config, revision string, changes []string) bool {
 	defer tty.Close()
 	g := c.GitOps
 	fmt.Fprintf(tty, "Review cluster %s · %s\nGit %s · main %s\nNamespaces %s and %s\n", c.Cluster.Name, c.Cluster.Trust.SystemUID, g.Repository, revision, g.SyncNamespace, g.WorkloadNamespace)
+	if c.Charts != "" {
+		fmt.Fprintln(tty, "Chart repository", c.Charts)
+	}
 	for _, change := range changes {
 		fmt.Fprintln(tty, "  ", change)
 	}

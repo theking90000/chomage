@@ -1,0 +1,162 @@
+package installation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
+	"github.com/theking90000/chomage/integrations/gitaccess"
+)
+
+type installer struct {
+	current                     intent.Config
+	keys                        *profile.Session
+	git                         *journal
+	ui                          terminal
+	ops                         operations
+	debianBoot, maintenanceBoot string
+}
+
+// Next describes the only allowed continuation. This function is offline and
+// cannot establish whether an earlier external operation succeeded.
+func Next(c intent.Config) (string, error) {
+	if c.Layout != "files" || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 || len(c.Machines) > 1 ||
+		c.Cluster.Trust.SystemUID != "" || c.Cluster.Talos != talosconfig.Version || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" {
+		return "", errors.New("initial installation requires a single new control plane, the supported platform versions and a private Git repository")
+	}
+	if len(c.Applications) > 0 && c.Charts == "" {
+		return "", errors.New("set the trusted chart repository for the configured applications before installing")
+	}
+	if _, err := intent.Split(c); err != nil {
+		return "", err
+	}
+	if c.Cluster.Trust == (intent.Trust{}) {
+		if len(c.Machines) == 0 {
+			return "Enroll a fresh Debian 13 guest using the machine public key and its verified host fingerprint", nil
+		}
+		m := c.Machines[c.Names()[0]]
+		if m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
+			return "", errors.New("a predeclared first Machine requires its hostname, enrollment pins and controlplane role")
+		}
+		return "Check the declared Debian machine and publish the encrypted platform identities", nil
+	}
+	if _, err := talosconfig.SingleRequest(c); err != nil {
+		return "", err
+	}
+	switch c.Cluster.Trust.Pending {
+	case intent.Prepared:
+		return "Recheck Debian and authorize a one-time Talos RAM boot", nil
+	case intent.Booting:
+		return "Verify the current maintenance console fingerprint before approving disk installation", nil
+	case intent.Installing:
+		return "Observe the installed system and check for a fresh etcd directory without repeating the disk request", nil
+	case intent.StartingEtcd:
+		return "Observe readiness and bind the authenticated system UID without repeating etcd initialization", nil
+	}
+	return "", errors.New("unsupported installation checkpoint")
+}
+
+// Run takes the checkout lock used by recovery and init, then verifies each
+// remote revision independently. Credentials remain owned by the caller so
+// the normal observer can continue with the same session after first boot.
+func Run(ctx context.Context, root string, c intent.Config, keys *profile.Session) (intent.Config, error) {
+	if _, err := Next(c); err != nil {
+		return intent.Config{}, err
+	}
+	if keys == nil || !keys.HasPublisher() {
+		return intent.Config{}, errors.New("a Keyring with separate machine, publisher and Flux identities is required")
+	}
+	lock, err := os.OpenFile(root, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return intent.Config{}, errors.New("installation requires the instance checkout root")
+	}
+	defer lock.Close()
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return intent.Config{}, errors.New("another operation owns this checkout")
+	}
+	repo, err := gitaccess.OpenCheckout(ctx, root, c)
+	if err != nil {
+		return intent.Config{}, err
+	}
+	if err = keys.Verify(root, c); err != nil {
+		return intent.Config{}, err
+	}
+	dir, err := keys.Runtime()
+	if err != nil {
+		return intent.Config{}, err
+	}
+	ui, tty, err := privateTerminal()
+	if err != nil {
+		return intent.Config{}, err
+	}
+	defer tty.Close()
+	git := &journal{checkout: repo, remote: gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}}
+	i := installer{current: c, keys: keys, git: git, ui: ui, ops: realOperations()}
+	return i.run(ctx)
+}
+
+func (i *installer) run(ctx context.Context) (intent.Config, error) {
+	if _, err := Next(i.current); err != nil {
+		return intent.Config{}, err
+	}
+	if err := i.git.synchronize(ctx, i.current, i.ui); err != nil {
+		return intent.Config{}, err
+	}
+	for i.current.Cluster.Trust.SystemUID == "" {
+		if err := ctx.Err(); err != nil {
+			return intent.Config{}, err
+		}
+		var err error
+		switch i.current.Cluster.Trust.Pending {
+		case "":
+			err = i.enroll(ctx)
+		case intent.Prepared:
+			err = i.boot(ctx)
+		case intent.Booting:
+			err = i.install(ctx)
+		case intent.Installing:
+			err = i.startEtcd(ctx)
+		case intent.StartingEtcd:
+			err = i.bind(ctx)
+		default:
+			return intent.Config{}, errors.New("unknown checkpoint")
+		}
+		if err != nil {
+			return intent.Config{}, err
+		}
+	}
+	if err := i.current.Validate(); err != nil {
+		return intent.Config{}, err
+	}
+	if err := i.git.verify(ctx, i.current); err != nil {
+		return intent.Config{}, err
+	}
+	return i.current, nil
+}
+
+func (i *installer) advance(ctx context.Context, stage, uid string) error {
+	after, ring, err := i.keys.Advance(i.current, stage, uid)
+	if err != nil {
+		return err
+	}
+	return i.save(ctx, after, ring)
+}
+
+func (i *installer) save(ctx context.Context, after intent.Config, ring intent.Keyring) error {
+	if err := i.git.record(ctx, i.current, after, ring); err != nil {
+		return err
+	}
+	i.current = after
+	stage := after.Cluster.Trust.Pending
+	if stage == "" {
+		stage = "ready"
+	}
+	fmt.Fprintf(i.ui.out, "Verified main %s · %s\n", i.git.checkout.Revision(), stage)
+	return ctx.Err()
+}

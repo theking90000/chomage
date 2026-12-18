@@ -20,6 +20,7 @@ bootstrap init workshop
 cd workshop
 bootstrap --validate
 bootstrap recovery check
+bootstrap --plan
 ```
 
 The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an existing empty private repository and defaults to password protection. Install the displayed public keys with their indicated permissions. It can publish the first commit with a dedicated SSH writer. Each new instance begins as a draft.
@@ -30,7 +31,7 @@ Run `bootstrap` from the instance for platform reconciliation. Use `bootstrap --
 
 For a new workstation, start from a trusted clone and run `bootstrap` with the master password. [Recovery](docs/recovery.md) explains the role keys and the limits of an encrypted snapshot. Git, network reachability, external storage and provider console access are independent prerequisites.
 
-**Current scope.** Initialization, offline recovery, observation, chart rendering and Git delivery have separate [verification records](docs/progress.md). The fresh Debian installation path is under development. Reserve destructive installation for a disposable lab after review.
+**Current scope.** Initialization, offline recovery, observation, chart rendering and Git delivery have separate [verification records](docs/progress.md). The [first-installation flow](infrastructure/bootstrap/installation/README.md) supports a single disposable Debian 13 KVM guest with explicit console checks and destructive approvals. Its end-to-end hardware trial is still pending.
 
 ## Product map
 

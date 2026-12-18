@@ -1,5 +1,6 @@
 """Exercise the actual CLI with two empty homes and one disposable password."""
 
+import json
 import os
 from pathlib import Path
 import secrets
@@ -63,6 +64,11 @@ def exercise(root):
         raise RuntimeError("Initialization left changes")
     if invoke(source, first, "git", "config", "--get", "branch.main.merge") != b"refs/heads/main\n":
         raise RuntimeError("No upstream for offline init")
+    preview = json.loads(invoke(source, first, TOOL, "--plan", "--json", expect=2))
+    if preview.get("checkpoint") != "unbound" or preview.get("observed") is not False:
+        raise RuntimeError("The initial plan must explain enrollment without network or credentials")
+    if invoke(source, first, "git", "status", "--porcelain"):
+        raise RuntimeError("Planning changed the instance")
     keyfile = source / "keys.yaml"
     keys = yaml.safe_load(keyfile.read_bytes())
     public = keys["spec"]["publicKeys"]
