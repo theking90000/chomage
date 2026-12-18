@@ -2,7 +2,7 @@ GO ?= go
 export CGO_ENABLED := 0
 BUILD = $(GO) build -trimpath -buildvcs=false -ldflags="-s -w"
 
-.PHONY: build check test cross arm-test
+.PHONY: build check test cross arm-test wireguard-test
 build:
 	$(BUILD) -o bin/bootstrap ./infrastructure/bootstrap
 	ln -sfn bootstrap bin/chomage
@@ -21,3 +21,14 @@ cross:
 
 arm-test:
 	GOOS=linux GOARCH=arm64 $(GO) test -exec qemu-aarch64-static ./...
+
+# A loopback-only network namespace, disposable keys and in-memory TUNs.
+wireguard-test:
+	mkdir -p .cache
+	cd tests/wireguard && $(GO) test -mod=readonly -c -o ../../.cache/wireguard.test .
+	bwrap --unshare-user --unshare-net --unshare-pid --unshare-ipc --unshare-uts \
+		--disable-userns --assert-userns-disabled --cap-drop ALL --uid 1000 --gid 1000 \
+		--new-session --die-with-parent --clearenv --setenv GOMAXPROCS 2 \
+		--ro-bind .cache/wireguard.test /check --dev /dev --proc /proc \
+		--size 16777216 --tmpfs /tmp --remount-ro / --chdir /tmp \
+		/check -test.v -test.timeout 30s

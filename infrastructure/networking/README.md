@@ -132,6 +132,16 @@ policy tests. With local `talosctl v1.14.8`, `TestTalosMetal` generates
 synthetic machine configurations in memory and checks them with
 `talosctl validate --strict --mode metal`. It also checks the merged
 WireGuard and firewall documents for a lone hub with `AdminAPI` off and on.
-A live test must still verify provider routing, WireGuard
-handshakes, spoke forwarding, negative ingress probes, DHCP and actual API
-access.
+Run `make wireguard-test` from the project root on Linux with Bubblewrap
+and unprivileged user namespaces. The [packet test](../../tests/wireguard/packets_test.go)
+builds in a separate Go module. It passes rendered keys, keepalives and
+allowed IPs to the [WireGuard Go implementation](https://www.wireguard.com/quickstart/)
+inside a disposable loopback network. Two workers initiate real UDP
+sessions using ephemeral ports on the same address. The test checks
+bidirectional delivery, a change of source port, private source filtering
+and traffic relayed by the hub. It uses in-memory TUN devices and forwards
+packets in the test process. No host interfaces or privileged access are
+required.
+
+A live trial still needs to check provider routing, NAT, the actual Talos
+firewall and kernel forwarding, MTU, DHCP and API access.
