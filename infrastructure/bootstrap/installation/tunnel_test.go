@@ -69,9 +69,37 @@ func TestTunnelRejectsConflictingUplinkBeforeEnrollment(t *testing.T) {
 	if _, err := d.run(t.Context()); !errors.Is(err, errOverlap) || len(d.effects) > 0 || d.remote.writes != 0 {
 		t.Fatal("conflict with physical network not caught before enrollment", err)
 	}
-	for _, gateway := range []string{"10.68.0.1", "invalid"} {
+	for _, gateway := range []string{"10.68.0.1", "10.105.0.1", "10.244.0.8", "invalid"} {
 		if verifyUplink(d.current, "192.0.2.10", 32, gateway, nil) == nil {
 			t.Fatal("accepted gateway", gateway)
 		}
+	}
+}
+
+func TestTunnelChecksPhysicalRoutesAndMTU(t *testing.T) {
+	c := intent.Config{Tunnel: &intent.Tunnel{Hub: "beacon", Subnet: "10.68.0.0/24"}, Machines: map[string]intent.Machine{"beacon": {Address: "10.2.0.1"}}}
+	link := debian.Link{Address: "10.2.0.1", PrefixLength: 32, Gateway: "10.2.0.2", MTU: 1480, Routes: []debian.Route{
+		{Destination: "0.0.0.0/0", Gateway: "10.2.0.2"},
+		{Destination: "10.2.0.2/32"},
+		{Destination: "::/0", Gateway: "fe80::1"},
+	}}
+	must(t, verifyDebianUplink(c, link))
+	for name, edit := range map[string]func(l *debian.Link){
+		"physical subnet": func(l *debian.Link) { l.PrefixLength = 8 },
+		"pod route":       func(l *debian.Link) { l.Routes[1].Destination = "10.244.3.0/24" },
+		"service route":   func(l *debian.Link) { l.Routes[1].Destination = "10.96.0.0/11" },
+		"next hop":        func(l *debian.Link) { l.Routes[1].Gateway = "10.244.0.1" },
+		"source":          func(l *debian.Link) { l.Routes[1].Source = "10.96.0.9" },
+		"short MTU":       func(l *debian.Link) { l.MTU = 1479 },
+		"missing MTU":     func(l *debian.Link) { l.MTU = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := link
+			other.Routes = append([]debian.Route(nil), link.Routes...)
+			edit(&other)
+			if verifyDebianUplink(c, other) == nil {
+				t.Fatal("accepted conflicting uplink")
+			}
+		})
 	}
 }

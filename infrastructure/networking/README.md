@@ -95,7 +95,7 @@ explicit exceptions. Peer addresses always use individual tunnel /32s.
 `AdminCIDRs` require explicit private management prefixes or individual
 public /32 or /128 addresses. `APICIDRs` and `PodCIDRs` must be private.
 Update `TransportCIDRs` when a spoke's NAT egress changes.
-Default MTU is 1420. The overlay default is UDP 4789, matching the generated
+Default MTU is 1420. A full-size packet with the IPv4, UDP and WireGuard headers needs a physical MTU of at least 1480. A local interface check cannot confirm the complete path MTU. Keep the ports for [host DNS](https://docs.siderolabs.com/talos/v1.14/networking/host-dns) (53) and the [DHCPv4 client](https://www.rfc-editor.org/rfc/rfc2131.html#section-4.1) (68) free. The overlay default is UDP 4789, matching the generated
 Flannel VXLAN configuration. Match the chosen CNI and its inner MTU.
 
 A [NetworkRuleConfig](https://docs.siderolabs.com/talos/v1.14/reference/configuration/network/networkruleconfig)

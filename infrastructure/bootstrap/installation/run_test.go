@@ -89,7 +89,7 @@ func simulate(t *testing.T) *drill {
 			KexecConfigured: true, KexecFileConfigured: true, Lockdown: "none", SecureBoot: "not-applicable",
 			HandoffGuard: "clear", BootIdle: true,
 			Partitions: []debian.Partition{{Type: "0x83", Path: "/dev/vda1", Mountpoints: []string{"/"}}},
-			Link: debian.Link{Name: "ens3", Address: m.Address, MAC: m.Identity.MAC, PrefixLength: 24, Gateway: "192.0.2.1",
+			Link: debian.Link{Name: "ens3", MTU: 1500, Address: m.Address, MAC: m.Identity.MAC, PrefixLength: 24, Gateway: "192.0.2.1",
 				Routes: []debian.Route{{Destination: "0.0.0.0/0", Gateway: "192.0.2.1", Source: m.Address}}}}, nil
 	}
 	d.ops.fetch = func(_ context.Context, r artifacts.Release) (string, error) {

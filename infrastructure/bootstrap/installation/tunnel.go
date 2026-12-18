@@ -7,9 +7,10 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
-var errOverlap = errors.New("Tunnel subnet conflicts with the observed uplink or gateway, choose a disjoint private subnet before enrollment")
+var errOverlap = errors.New("observed uplink or route conflicts with the Tunnel, pod or service networks, verify the DHCP configuration and assigned ranges")
 
 // TunnelPlan describes public network roles only. Call it for human review,
 // never in the redacted machine-readable report.
@@ -42,21 +43,24 @@ func verifyUplink(c intent.Config, address string, bits int, gateway string, rou
 	if c.Tunnel == nil {
 		return nil
 	}
-	p, err := netip.ParsePrefix(c.Tunnel.Subnet)
-	ip, e1 := netip.ParseAddr(address)
-	gw, e2 := netip.ParseAddr(gateway)
-	if err != nil || e1 != nil || e2 != nil || !ip.Is4() || !gw.Is4() || bits < 1 || bits > 32 ||
-		ip.String() != c.Machines[c.InstallTarget()].Address || p.Overlaps(netip.PrefixFrom(ip, bits)) || p.Contains(gw) {
+	ip, err := netip.ParseAddr(address)
+	gw, e := netip.ParseAddr(gateway)
+	if err != nil || e != nil || !ip.Is4() || !gw.Is4() || bits < 1 || bits > 32 ||
+		ip.String() != c.Machines[c.InstallTarget()].Address ||
+		c.Tunnel.Overlaps(netip.PrefixFrom(ip, bits)) || c.Tunnel.Overlaps(netip.PrefixFrom(gw, 32)) {
 		return errOverlap
 	}
 	for _, r := range routes {
 		dest, e := netip.ParsePrefix(r.Destination)
-		if e != nil || dest.Bits() > 0 && p.Overlaps(dest) {
+		if e != nil || dest != dest.Masked() || dest.Bits() > 0 && c.Tunnel.Overlaps(dest) {
 			return errOverlap
 		}
-		if r.Gateway != "" {
-			next, e := netip.ParseAddr(r.Gateway)
-			if e != nil || p.Contains(next) {
+		for _, raw := range []string{r.Gateway, r.Source} {
+			if raw == "" {
+				continue
+			}
+			next, e := netip.ParseAddr(raw)
+			if e != nil || c.Tunnel.Overlaps(netip.PrefixFrom(next, next.BitLen())) {
 				return errOverlap
 			}
 		}
@@ -65,5 +69,8 @@ func verifyUplink(c intent.Config, address string, bits int, gateway string, rou
 }
 
 func verifyDebianUplink(c intent.Config, link debian.Link) error {
+	if c.Tunnel != nil && link.MTU < networking.MinimumIPv4MTU {
+		return fmt.Errorf("Tunnel requires a management link MTU of at least %d, observed %d", networking.MinimumIPv4MTU, link.MTU)
+	}
 	return verifyUplink(c, link.Address, link.PrefixLength, link.Gateway, link.Routes)
 }

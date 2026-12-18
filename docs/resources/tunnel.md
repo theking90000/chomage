@@ -35,7 +35,7 @@ After installation
 
 Talos configures the link before Kubernetes starts. Kubernetes uses the private node IPs and Flannel carries cross-node pod traffic over the link. The workstation can go offline. A second worker also connects to the hub. Traffic between workers is decrypted and forwarded there, then encrypted again for its destination. The hub must support forwarding and is a single point of failure.
 
-The UDP endpoint needs to reach the hub's listener on the declared port. A spoke such as `localvm` initiates its own connection to the hub. The [network renderer](../../infrastructure/networking/) uses a [keepalive](https://www.wireguard.com/quickstart/#nat-and-firewall-traversal-persistence) for NAT. An operator still needs a route to the guest for initial setup. Web and DNS destinations are independent of this tunnel.
+The UDP endpoint needs to reach the hub's listener on the declared port. The installer uses a 1420-byte tunnel MTU and checks that the IPv4 uplink can carry at least 1480 bytes. A smaller limit elsewhere along the path still needs checking. A spoke such as `localvm` initiates its own connection to the hub. The [network renderer](../../infrastructure/networking/) uses a [keepalive](https://www.wireguard.com/quickstart/#nat-and-firewall-traversal-persistence) for NAT. An operator still needs a route to the guest for initial setup. Web and DNS destinations are independent of this tunnel.
 
 ## Fields
 

@@ -81,7 +81,7 @@ func withWorker(t *testing.T, d *drill) {
 			SSHHostKey: pin.HostKey, SSHPort: pin.Port, SSHUser: pin.User, BootID: workerDebian, SSHPeerIPv4: "192.168.10.7", RootPartition: "/dev/vda2", MemoryBytes: 4 << 30, AvailableBytes: 3 << 30,
 			KexecConfigured: true, KexecFileConfigured: true, Lockdown: "none", SecureBoot: "disabled", HandoffGuard: "clear", BootIdle: true,
 			Partitions: []debian.Partition{{Type: "0xef", Path: "/dev/vda1", Filesystem: "vfat", Mountpoints: []string{"/boot/efi"}}, {Type: "0x83", Path: "/dev/vda2", Mountpoints: []string{"/"}}},
-			Link:       debian.Link{Name: "ens3", Address: m.Address, MAC: m.Identity.MAC, PrefixLength: 24, Gateway: "192.168.10.1", Routes: []debian.Route{{Destination: "0.0.0.0/0", Gateway: "192.168.10.1", Source: m.Address}}}}, nil
+			Link:       debian.Link{Name: "ens3", MTU: 1500, Address: m.Address, MAC: m.Identity.MAC, PrefixLength: 24, Gateway: "192.168.10.1", Routes: []debian.Route{{Destination: "0.0.0.0/0", Gateway: "192.168.10.1", Source: m.Address}}}}, nil
 	}
 	d.ops.peers = func(ctx context.Context, c intent.Config, dir string, review peering.Review) error {
 		verify(intent.Prepared)
