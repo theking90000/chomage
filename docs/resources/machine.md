@@ -16,11 +16,27 @@ spec:
   address: 192.0.2.10
 ```
 
-With the change committed on `main`, run `bootstrap` from the instance checkout. For a first installation with no declared machines, `bootstrap` can ask for the same information and create the resource. The current installer supports **one fresh control plane**. An existing cluster can describe workers and additional control planes with verified identities. Automatic joining of a new server to an existing cluster is still pending.
+With the change committed on `main`, run `bootstrap` from the instance checkout. For a first installation with no declared machines, `bootstrap` can ask for the same information and create the resource. Bootstrap installs one control plane first. A [Tunnel](tunnel.md) lets workers join this hub.
 
 The guest needs the public key in `Keyring.spec.publicKeys.machine` installed for its Debian account. This is the machine **login** key. The server has its own **host** key. Read its fingerprint through the provider console with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Bootstrap checks that fingerprint before using the login key.
 
-For a new control plane that should use a private cluster network, add the optional [Tunnel resource](tunnel.md) before enrollment. This leaves the Machine document unchanged.
+## New worker
+
+In an instance with a [Tunnel](tunnel.md), add another Machine anywhere. You can declare workers alongside the first hub or after it is ready. Here the workstation can reach a guest over its LAN.
+
+```yaml
+apiVersion: chomage.dev/v1
+kind: Machine
+metadata:
+  name: arm
+spec:
+  role: worker
+  address: 192.168.10.11
+```
+
+The name is arbitrary. Bootstrap discovers the architecture. Each guest needs the machine login key and independent console access. Leave identity and peer assignments to bootstrap. The hub comes first, then workers in name order. An interrupted enrollment keeps its target.
+
+Bootstrap asks for the worker's public IPv4 address as seen by the hub after NAT. Confirm the router's egress IP for a private LAN guest. The workstation still uses the LAN address for installation. Review the [peer change and recovery steps](tunnel.md#adding-workers) before approving any interruption.
 
 ## Fields you choose
 
@@ -66,6 +82,6 @@ The [combined example](../../examples/chomage.yaml) describes an already install
 
 ## What the resource authorizes
 
-`bootstrap --validate` checks the resource set locally. For an unbound draft, `bootstrap --plan` reports the next step offline. Normal `bootstrap` asks separately before publishing enrollment, interrupting Debian, replacing the whole disk and initializing the control plane. Stop before `boot` to leave Debian online. **The later `erase` approval destroys the contents of the selected disk.**
+`bootstrap --validate` checks the resource set locally. For a new instance, a queued worker or an interrupted installation, `bootstrap --plan` reports the next step offline. Normal `bootstrap` asks separately before publishing enrollment, interrupting Debian, replacing the whole disk and initializing the control plane. Stop before `boot` to leave Debian online. Previously approved changes on other machines can already be active. **The later `erase` approval destroys the contents of the selected disk.**
 
 Flux excludes Machine resources from application deployment. Deleting a Machine from Git never authorizes disk erasure or voter removal. See [first installation](../../infrastructure/bootstrap/installation/README.md) for checkpoints and recovery.

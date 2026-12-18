@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"sync/atomic"
 
@@ -25,10 +26,17 @@ func request(c intent.Config, m intent.Machine, bootID string) debian.RAMBootReq
 }
 
 func describe(c intent.Config) string {
-	name := c.Names()[0]
-	m := c.Machines[name]
-	summary := fmt.Sprintf("Cluster %s · %s · main\nControl plane %s at %s · %s %s\nUUID %s · %s %s · admin %s\nSystem disk %s · %d bytes (%.1f GiB)",
-		c.Cluster.Name, c.GitOps.Repository, name, m.Address, m.Arch, m.Firmware, m.Identity.UUID,
+	name := c.InstallTarget()
+	return describeGuest(c, name, c.Machines[name])
+}
+
+func describeGuest(c intent.Config, name string, m intent.Machine) string {
+	role := "Control plane"
+	if m.Role == "worker" {
+		role = "Worker"
+	}
+	summary := fmt.Sprintf("Cluster %s · %s · main\n%s %s at %s · %s %s\nUUID %s · %s %s · admin %s\nSystem disk %s · %d bytes (%.1f GiB)",
+		c.Cluster.Name, c.GitOps.Repository, role, name, m.Address, m.Arch, m.Firmware, m.Identity.UUID,
 		m.Provisioning.Link, m.Identity.MAC, m.Provisioning.AdminIPv4, m.Identity.Disk, m.Identity.Bytes, float64(m.Identity.Bytes)/(1<<30))
 	if tunnel := TunnelPlan(c); tunnel != "" {
 		summary += "\n" + tunnel
@@ -46,6 +54,9 @@ func (i *installer) inspectDebian(ctx context.Context, t debian.Target) (debian.
 // pinned. All three follow the same independent verification and approval.
 func (i *installer) enroll(ctx context.Context) error {
 	c := i.current
+	if err := i.verifyExisting(ctx); err != nil {
+		return err
+	}
 	var name string
 	var t debian.Target
 	var err error
@@ -55,7 +66,7 @@ func (i *installer) enroll(ctx context.Context) error {
 			return err
 		}
 	} else {
-		name = c.Names()[0]
+		name = c.InstallTarget()
 		m := c.Machines[name]
 		if m.NeedsDiscovery() {
 			t = debian.Target{Address: m.Address, Arch: m.Arch, Firmware: m.Firmware}
@@ -74,34 +85,48 @@ func (i *installer) enroll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if c.Machines[name].NeedsDiscovery() {
-		original, declared := c.Machines[name]
+	original, declared := c.Machines[name]
+	m := original
+	if original.NeedsDiscovery() {
 		host := original.Hostname
 		if host == "" {
 			host = name
 		}
-		c.Machines = map[string]intent.Machine{name: {
-			Role: "controlplane", Hostname: host, Address: t.Address, Arch: f.Arch, Firmware: f.Firmware, Identity: f.Identity,
+		role := original.Role
+		if !declared {
+			role = "controlplane"
+		}
+		m = intent.Machine{
+			Role: role, Hostname: host, Address: t.Address, Arch: f.Arch, Firmware: f.Firmware, Identity: f.Identity,
 			Provisioning: &intent.Provisioning{User: t.User, Port: t.Port, HostKey: t.HostKey, Link: f.Link.Name, AdminIPv4: f.SSHPeerIPv4 + "/32"},
-		}}
-		if declared && !original.MatchesDiscovery(name, c.Machines[name]) {
+		}
+		if declared && !original.MatchesDiscovery(name, m) {
 			return debian.ErrIdentity
 		}
 	}
-	m := c.Machines[name]
 	if err = request(c, m, f.BootID).Preflight(f); err != nil {
 		return err
 	}
 	if err = verifyDebianUplink(c, f.Link); err != nil {
 		return err
 	}
+	summary := fmt.Sprintf("\nObserved Debian %s, gateway %s, %d MiB RAM.\nVerify this is the intended disposable guest and the Git repository is private.", f.Version, f.Link.Gateway, f.MemoryBytes>>20)
+	if c.Cluster.Trust.SystemUID != "" {
+		return i.enrollWorker(ctx, name, m, summary)
+	}
+	c.Machines = maps.Clone(c.Machines)
+	if c.Machines == nil {
+		c.Machines = make(map[string]intent.Machine)
+	}
+	c.Machines[name] = m
 	if _, err = intent.Split(c); err != nil {
 		return err
 	}
-	if err = i.ui.confirm(ctx, describe(c)+fmt.Sprintf("\nObserved Debian %s, gateway %s, %d MiB RAM.\nVerify this is the intended disposable guest and the Git repository is private.\nGenerate and publish encrypted Talos and Kubernetes signers and clients, plus the public inventory. This step leaves Debian running.", f.Version, f.Link.Gateway, f.MemoryBytes>>20), "enroll "+name); err != nil {
+	summary += "\nGenerate and publish encrypted Talos and Kubernetes signers and clients, plus the public inventory. This step leaves Debian running."
+	if err = i.ui.confirm(ctx, describe(c)+summary, "enroll "+name); err != nil {
 		return err
 	}
-	if err = i.git.verify(ctx, i.current); err != nil {
+	if err = i.verifyCheckpoint(ctx); err != nil {
 		return err
 	}
 	after, ring, err := i.keys.Prepare(ctx, c)
@@ -121,7 +146,7 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 	c := i.current
 	retrying := consoleBoot != ""
 	phase := c.Cluster.Trust.Pending
-	if i.debianBoot != "" || c.Cluster.Trust.SystemUID != "" ||
+	if i.debianBoot != "" || c.ValidateCredentials() != nil ||
 		retrying && (phase != intent.Booting || !intent.UUID(consoleBoot)) ||
 		!retrying && phase != intent.Prepared {
 		return errCancelled
@@ -133,7 +158,7 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 		return err
 	}
 	previous := i.git.checkout.Revision()
-	name := c.Names()[0]
+	name := c.InstallTarget()
 	m := c.Machines[name]
 	f, err := i.inspectDebian(ctx, target(m))
 	if err != nil {
@@ -152,6 +177,11 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 	if _, err = i.keys.Runtime(); err != nil {
 		return err
 	}
+	if c.Cluster.Trust.Joining != "" && !retrying {
+		if err = i.preparePeers(ctx); err != nil {
+			return err
+		}
+	}
 	release, err := req.Release()
 	if err != nil {
 		return err
@@ -167,6 +197,9 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 	}
 	req.CacheDir, err = i.ops.fetch(ctx, release)
 	if err != nil {
+		return err
+	}
+	if err = i.verifyExisting(ctx); err != nil {
 		return err
 	}
 	// A download can take minutes. Verify the approved boot again before

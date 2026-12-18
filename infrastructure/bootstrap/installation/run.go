@@ -23,12 +23,12 @@ type installer struct {
 	debianBoot, maintenanceBoot string
 }
 
-// Next describes the only allowed continuation. This function is offline and
+// Next describes the only allowed continuation for this declaration. This function is offline and
 // cannot establish whether an earlier external operation succeeded.
 func Next(c intent.Config) (string, error) {
-	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 || len(c.Machines) > 1 ||
-		c.Cluster.Trust.SystemUID != "" || c.Cluster.Talos != talosconfig.Version || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" {
-		return "", errors.New("initial installation requires a single new control plane, the supported platform versions and a private Git repository")
+	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 || !c.NeedsInstallation() ||
+		c.Cluster.Talos != talosconfig.Version || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" {
+		return "", errors.New("installation requires a new control plane or a queued worker, the supported platform versions and a private Git repository")
 	}
 	if len(c.Applications) > 0 && c.Charts == "" {
 		return "", errors.New("set the trusted chart repository for the configured applications before installing")
@@ -36,16 +36,22 @@ func Next(c intent.Config) (string, error) {
 	if _, err := intent.Split(c); err != nil {
 		return "", err
 	}
+	if c.Cluster.Trust.SystemUID != "" {
+		return workerPlan(c)
+	}
+	if len(c.Enrolled().Machines) > 1 {
+		return "", errors.New("declare one new control plane first, additional workers need a Tunnel and must omit enrollment pins")
+	}
 	if c.Cluster.Trust == (intent.Trust{}) {
 		if len(c.Machines) == 0 {
 			return "Enroll a fresh Debian 13 guest using the machine public key and its verified host fingerprint", nil
 		}
-		m := c.Machines[c.Names()[0]]
+		m := c.Machines[c.InstallTarget()]
 		if m.Role != "controlplane" {
 			return "", errors.New("the first Machine must be a controlplane")
 		}
 		if m.NeedsDiscovery() {
-			return "Verify the SSH fingerprint and discover the hardware for the declared Debian machine " + c.Names()[0], nil
+			return "Verify the SSH fingerprint and discover the hardware for the declared Debian machine " + c.InstallTarget(), nil
 		}
 		if m.Provisioning == nil || m.Hostname == "" {
 			return "", errors.New("a pinned first Machine requires its hostname and complete provisioning details")
@@ -114,7 +120,10 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	if err := i.git.synchronize(ctx, i.current, i.ui); err != nil {
 		return intent.Config{}, err
 	}
-	for i.current.Cluster.Trust.SystemUID == "" {
+	for i.current.NeedsInstallation() {
+		if _, err := Next(i.current); err != nil {
+			return intent.Config{}, err
+		}
 		if err := ctx.Err(); err != nil {
 			return intent.Config{}, err
 		}
@@ -127,7 +136,11 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		case intent.Booting:
 			err = i.install(ctx)
 		case intent.Installing:
-			err = i.startEtcd(ctx)
+			if i.current.Cluster.Trust.Joining != "" {
+				err = i.finishWorker(ctx)
+			} else {
+				err = i.startEtcd(ctx)
+			}
 		case intent.StartingEtcd:
 			err = i.bind(ctx)
 		default:
@@ -135,6 +148,9 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		}
 		if err != nil {
 			return intent.Config{}, err
+		}
+		if i.current.Cluster.Trust.Pending == "" && i.current.NeedsInstallation() {
+			i.debianBoot, i.maintenanceBoot = "", ""
 		}
 	}
 	if err := i.current.Validate(); err != nil {
@@ -162,6 +178,9 @@ func (i *installer) save(ctx context.Context, after intent.Config, ring intent.K
 	stage := after.Cluster.Trust.Pending
 	if stage == "" {
 		stage = "ready"
+		if after.NeedsInstallation() {
+			stage = "next worker " + after.InstallTarget()
+		}
 	}
 	fmt.Fprintf(i.ui.out, "Verified main %s · %s\n", i.git.checkout.Revision(), stage)
 	return ctx.Err()

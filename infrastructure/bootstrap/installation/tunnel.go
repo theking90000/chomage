@@ -18,13 +18,21 @@ func TunnelPlan(c intent.Config) string {
 	if t == nil {
 		return ""
 	}
-	node := c.NodeAddress(t.Hub)
+	name := c.InstallTarget()
+	node := c.NodeAddress(name)
 	if node == "" {
-		p, err := netip.ParsePrefix(t.Subnet)
+		var err error
+		node, err = t.NextAddress()
 		if err != nil {
 			return ""
 		}
-		node = p.Addr().Next().String()
+	}
+	if name != t.Hub {
+		source := t.Peers[name].Source
+		if source == "" {
+			source = "confirm at enrollment"
+		}
+		return fmt.Sprintf("Tunnel %s · hub %s · UDP endpoint %s\nWorker %s · management %s · private node %s · public egress %s", t.Name, t.Hub, t.Endpoint, name, c.Machines[name].Address, node, source)
 	}
 	return fmt.Sprintf("Tunnel %s · hub %s · UDP endpoint %s\nManagement %s · Kubernetes and etcd %s · WireGuard subnet %s\nThe first hub has no remote peers or UDP ingress. Bootstrap keeps its private key in the encrypted Keyring.",
 		t.Name, t.Hub, t.Endpoint, c.Machines[t.Hub].Address, node, t.Subnet)
@@ -38,7 +46,7 @@ func verifyUplink(c intent.Config, address string, bits int, gateway string, rou
 	ip, e1 := netip.ParseAddr(address)
 	gw, e2 := netip.ParseAddr(gateway)
 	if err != nil || e1 != nil || e2 != nil || !ip.Is4() || !gw.Is4() || bits < 1 || bits > 32 ||
-		ip.String() != c.Machines[c.Tunnel.Hub].Address || p.Overlaps(netip.PrefixFrom(ip, bits)) || p.Contains(gw) {
+		ip.String() != c.Machines[c.InstallTarget()].Address || p.Overlaps(netip.PrefixFrom(ip, bits)) || p.Contains(gw) {
 		return errOverlap
 	}
 	for _, r := range routes {

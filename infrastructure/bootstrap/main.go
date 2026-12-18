@@ -83,11 +83,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
 		return 1
 	}
-	draft := c.Cluster.Trust.SystemUID == ""
+	draft := c.NeedsInstallation()
 	if *validate {
 		switch {
 		case draft && *machineReadable:
 			fmt.Fprintln(out, `{"valid":true,"draft":true,"ready":false}`)
+		case draft && c.Cluster.Trust.SystemUID != "":
+			fmt.Fprintf(out, "Valid draft · %d machine(s) · worker enrollment pending\n", len(c.Machines))
 		case draft:
 			fmt.Fprintf(out, "Valid draft · %d machine(s) · platform binding pending\n", len(c.Machines))
 		case *machineReadable:
@@ -217,6 +219,9 @@ func draftPlan(files intent.Files, c intent.Config, out, errOut io.Writer, asJSO
 	stage := c.Cluster.Trust.Pending
 	if stage == "" {
 		stage = "unbound"
+		if c.Cluster.Trust.SystemUID != "" {
+			stage = "worker-declared"
+		}
 	}
 	if asJSON {
 		if json.NewEncoder(out).Encode(map[string]any{"mode": "installation plan", "converged": false, "checkpoint": stage, "next": next, "observed": false}) != nil {

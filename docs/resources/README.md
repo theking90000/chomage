@@ -14,7 +14,7 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 
 ## Machine
 
-The [Machine reference](machine.md#new-machine) includes the complete first-server example, SSH settings, hardware checks and supported roles.
+The [Machine reference](machine.md#new-machine) includes the first server, a [LAN worker](machine.md#new-worker), SSH settings, hardware checks and supported roles.
 
 ## Tunnel
 
@@ -42,7 +42,7 @@ spec:
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
 | `charts` | Optional trusted `oci://` or `https://` source. Set it before enabling chart delivery. Keep registry credentials out of the URL. |
 | `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-repository` for the protected client. |
-| `trust` | Bootstrap records both CA fingerprints, the pending installation stage and eventually the verified Kubernetes system UID. Leave this field out of new declarations. |
+| `trust` | Bootstrap records both CA fingerprints, the pending installation stage and eventually the verified Kubernetes system UID. While adding a worker, `joining` names the active machine and `pending` records the stage. Leave `trust` out of new declarations. |
 
 ## Keyring
 

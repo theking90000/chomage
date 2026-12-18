@@ -12,9 +12,15 @@ import yaml
 TOOL = Path(os.environ.get('BOOTSTRAP', Path(__file__).resolve().parents[1] / 'bin' / 'bootstrap')).resolve()
 
 
-def example(kind):
+def example(kind, section=None):
     path = Path(__file__).resolve().parents[1] / "docs" / "resources" / f"{kind}.md"
-    _, start, rest = path.read_bytes().partition(b"```yaml\n")
+    text = path.read_bytes()
+    if section:
+        _, header, text = text.partition(f"\n## {section}\n".encode())
+        if not header:
+            raise RuntimeError(f"Missing section {section} in {path.name}")
+        text = text.partition(b"\n## ")[0]
+    _, start, rest = text.partition(b"```yaml\n")
     body, end, _ = rest.partition(b"\n```")
     if not start or not end:
         raise RuntimeError(f"Missing YAML example in {path.name}")
@@ -133,6 +139,16 @@ def exercise(root):
         if address not in public_plan or address in redacted:
             raise RuntimeError("Incorrect address role in the Tunnel plan")
     print("Management, public transport and cluster addresses verified without changing Machine.")
+    before += b"---\n" + example("machine", "New worker")
+    merged.write_bytes(before)
+    invoke(clone, second, TOOL, "--validate")
+    redacted = invoke(clone, second, TOOL, "--plan", "--json", expect=2)
+    preview = json.loads(redacted)
+    if preview.get("observed") is not False or "beacon" not in preview.get("next", ""):
+        raise RuntimeError("The offline plan must enroll the hub before the documented worker")
+    if any(address in redacted for address in (b"192.168.10.11", b"192.0.2.10", b"203.0.113.31", b"10.68.0.")):
+        raise RuntimeError("Private topology in the machine-readable plan")
+    print("The documented hub and LAN worker passed offline planning together.")
     invoke(clone, second, TOOL, "recovery", "check", password=password)
     if fresh.exists():
         raise RuntimeError("Read-only verification materialized credentials")

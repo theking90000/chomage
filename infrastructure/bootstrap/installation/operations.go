@@ -12,6 +12,8 @@ import (
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
 	"github.com/theking90000/chomage/infrastructure/machines/maintenance"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/machines/peering"
 )
 
 // Only authenticated reads are repeatable. A proof is minted by an observation
@@ -31,6 +33,9 @@ type operations struct {
 	install     func(context.Context, intent.Config, string, []byte) error
 	check       func(context.Context, intent.Config, string) (proof, error)
 	ready       func(context.Context, intent.Config, string) (string, error)
+	members     func(context.Context, intent.Config, string) error
+	joined      func(context.Context, intent.Config, string) (string, error)
+	peers       func(context.Context, intent.Config, string, peering.Review) error
 }
 
 func realOperations() operations {
@@ -53,7 +58,10 @@ func realOperations() operations {
 				return commission.Bootstrap(ctx, next, dir, p)
 			}}, nil
 		},
-		ready: commission.Ready,
+		ready:   commission.Ready,
+		members: checkExisting,
+		joined:  joined,
+		peers:   peering.Converge,
 	}
 }
 
@@ -84,7 +92,7 @@ func observeUntilReady[T any](ctx context.Context, query func(context.Context) (
 			return zero, err
 		}
 		got, err := query(ctx)
-		if !errors.Is(err, commission.ErrPending) {
+		if !errors.Is(err, commission.ErrPending) && !errors.Is(err, observe.ErrJoinPending) {
 			return got, err
 		}
 		select {

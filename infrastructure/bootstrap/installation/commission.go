@@ -15,7 +15,7 @@ import (
 // The independent fingerprint comes from the current provider console.
 func (i *installer) install(ctx context.Context) error {
 	c := i.current
-	name := c.Names()[0]
+	name := c.InstallTarget()
 	m := c.Machines[name]
 	prompt := "\n" + describe(c) + "\nWait for Talos maintenance mode. Use the independent console for this guest.\nEnter the current base64 certificate fingerprint from the displayed --cert-fingerprint option, or press Enter to stop."
 	check := "check debian " + name
@@ -65,6 +65,9 @@ func (i *installer) install(ctx context.Context) error {
 	if err = i.ui.confirm(ctx, description, "erase "+name+" "+m.Identity.Disk); err != nil {
 		return err
 	}
+	if err := i.verifyExisting(ctx); err != nil {
+		return err
+	}
 	// Check the specific boot and storage again after the operator review.
 	now, err := i.ops.maintenance(ctx, c, pin)
 	if err != nil {
@@ -74,6 +77,9 @@ func (i *installer) install(ctx context.Context) error {
 		return maintenance.ErrIdentity
 	}
 	if err = i.advance(ctx, intent.Installing, ""); err != nil {
+		return err
+	}
+	if err := i.verifyCheckpoint(ctx); err != nil {
 		return err
 	}
 	i.maintenanceBoot = f.BootID
@@ -87,6 +93,9 @@ func (i *installer) install(ctx context.Context) error {
 
 func (i *installer) startEtcd(ctx context.Context) error {
 	c := i.current
+	if c.Cluster.Trust.SystemUID != "" || c.Cluster.Trust.Joining != "" {
+		return errCheckpoint
+	}
 	dir, err := i.keys.Runtime()
 	if err != nil {
 		return err
@@ -116,6 +125,9 @@ func (i *installer) startEtcd(ctx context.Context) error {
 
 func (i *installer) bind(ctx context.Context) error {
 	c := i.current
+	if c.Cluster.Trust.SystemUID != "" || c.Cluster.Trust.Joining != "" {
+		return errCheckpoint
+	}
 	dir, err := i.keys.Runtime()
 	if err != nil {
 		return err

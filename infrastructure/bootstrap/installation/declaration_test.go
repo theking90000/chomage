@@ -15,8 +15,20 @@ const declaredPath = "unstructured/anything #1.yaml"
 
 func exampleYAML(t *testing.T, resource string) []byte {
 	t.Helper()
+	return sectionYAML(t, resource, "")
+}
+
+func sectionYAML(t *testing.T, resource, heading string) []byte {
+	t.Helper()
 	doc, err := os.ReadFile("../../../docs/resources/" + resource + ".md")
 	must(t, err)
+	if heading != "" {
+		_, after, ok := bytes.Cut(doc, []byte("## "+heading+"\n"))
+		if !ok {
+			t.Fatalf("missing section in %s", resource)
+		}
+		doc = after
+	}
 	_, rest, start := bytes.Cut(doc, []byte("```yaml\n"))
 	body, _, end := bytes.Cut(rest, []byte("\n```"))
 	if !start || !end {
