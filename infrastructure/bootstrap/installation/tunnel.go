@@ -31,7 +31,7 @@ func TunnelPlan(c intent.Config) string {
 	if name != t.Hub {
 		source := t.Peers[name].Source
 		if source == "" {
-			source = "confirm at enrollment"
+			source = "learned by WireGuard"
 		}
 		return fmt.Sprintf("Tunnel %s · hub %s · UDP endpoint %s\nWorker %s · management %s · private node %s · public egress %s", t.Name, t.Hub, t.Endpoint, name, c.Machines[name].Address, node, source)
 	}

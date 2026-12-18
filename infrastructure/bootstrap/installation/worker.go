@@ -21,7 +21,7 @@ func workerPlan(c intent.Config) (string, error) {
 	}
 	switch c.Cluster.Trust.Pending {
 	case "":
-		return "Verify the existing cluster, discover Debian worker " + name + " and confirm its public WireGuard egress address", nil
+		return "Verify the existing cluster, discover Debian worker " + name + " and verify the private network", nil
 	case intent.Prepared:
 		return "Check existing members and review peer changes before authorizing installation on " + name, nil
 	case intent.Installing:
@@ -38,33 +38,17 @@ func (i *installer) enrollWorker(ctx context.Context, name string, m intent.Mach
 	if c.Tunnel == nil || name != c.InstallTarget() || !c.Machines[name].MatchesDiscovery(name, m) || m.Role != "worker" {
 		return errCheckpoint
 	}
-	question := "Public IPv4 from which " + name + " will send WireGuard packets after NAT"
-	suggested := ""
-	if intent.TransportSource(m.Address) {
-		suggested = m.Address
-		question += " [" + suggested + "]"
+	if c.Tunnel.Operator == nil {
+		return errors.New("worker enrollment requires a Tunnel with an operator identity")
 	}
-	source, err := i.ui.ask(ctx, question)
-	if err != nil {
+	summary += fmt.Sprintf("\nThe worker must reach %s over UDP. The hub learns its source after WireGuard authentication.\nPublish the verified hardware, private address and encrypted peer key. This step leaves Debian running.", c.Tunnel.Endpoint)
+	if err := i.ui.confirm(ctx, describeGuest(c, name, m)+summary, "enroll "+name); err != nil {
 		return err
 	}
-	if source == "" {
-		source = suggested
-	}
-	if source == "" {
-		return errCancelled
-	}
-	if !intent.TransportSource(source) {
-		return errors.New("expected a single public egress IPv4 address for this worker")
-	}
-	summary += fmt.Sprintf("\nConfirm the hub sees UDP from %s/32. The worker must be able to reach %s and keep this source.\nPublish the verified hardware, address assignment and encrypted peer key. The cluster authority is unchanged. This step leaves Debian running.", source, c.Tunnel.Endpoint)
-	if err = i.ui.confirm(ctx, describeGuest(c, name, m)+summary, "enroll "+name); err != nil {
+	if err := i.verifyExisting(ctx); err != nil {
 		return err
 	}
-	if err = i.verifyExisting(ctx); err != nil {
-		return err
-	}
-	after, ring, err := i.keys.PrepareWorker(ctx, c, m, source)
+	after, ring, err := i.keys.PrepareWorker(ctx, c, m, "")
 	if err != nil {
 		return err
 	}

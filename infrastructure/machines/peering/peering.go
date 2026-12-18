@@ -149,7 +149,7 @@ func reviewText(c intent.Config, host string) string {
 	peer := c.Tunnel.Peers[name]
 	change := fmt.Sprintf("Route %s/32 through the hub and allow this node's overlay traffic.", peer.Address)
 	if host == c.Tunnel.Hub && c.Tunnel.Operator != nil {
-		change = fmt.Sprintf("Add WireGuard peer %s with %s/32 for overlay, trust and Kubernetes API traffic. Check its egress against %s. The UDP listener and operator access stay unchanged.", peer.PublicKey, peer.Address, peer.Source)
+		change = fmt.Sprintf("Add WireGuard peer %s with %s/32 for overlay, trust and Kubernetes API traffic. The UDP listener and operator access stay unchanged.", peer.PublicKey, peer.Address)
 	} else if host == c.Tunnel.Hub {
 		change = fmt.Sprintf("Add WireGuard peer %s with %s/32. Admit UDP from %s/32 at %s and allow its internal overlay, trust and Kubernetes API traffic.", peer.PublicKey, peer.Address, peer.Source, c.Tunnel.Endpoint)
 	}

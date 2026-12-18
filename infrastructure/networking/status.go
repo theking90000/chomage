@@ -145,8 +145,8 @@ func operatorAlias(op intent.TunnelPeer, links map[string]LinkStatus, addresses 
 
 // CheckPeers compares exact peer keys and allowed IP sets. A spoke has one
 // configured destination. The hub learns the authenticated transport address
-// of each NATed spoke at runtime. Only a separate operator peer may roam
-// between IPv4 addresses. LinkStatus alone cannot attest to a handshake.
+// of each NATed spoke at runtime. Honor explicit source pins while allowing
+// authenticated roaming on public UDP listeners. LinkStatus alone cannot attest to a handshake.
 func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 	if t == nil || status == nil || t.Peers[name].PublicKey == "" || t.Peers[t.Hub].PublicKey == "" {
 		return ErrLinkMismatch
@@ -203,7 +203,7 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 					return ErrLinkMismatch
 				}
 				source := sources[got.PublicKey]
-				if (op == nil || got.PublicKey != op.PublicKey) && (endpoint.Addr().String() != source || !intent.TransportSource(source)) {
+				if (op == nil || source != "") && (endpoint.Addr().String() != source || !intent.TransportSource(source)) {
 					return ErrLinkMismatch
 				}
 			}

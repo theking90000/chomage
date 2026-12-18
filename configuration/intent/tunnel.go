@@ -29,7 +29,7 @@ type Tunnel struct {
 type TunnelPeer struct {
 	Address   string `yaml:"address"`
 	PublicKey string `yaml:"publicKey"`
-	// Source is the worker’s public egress IPv4 after NAT, confirmed during enrollment.
+	// Source pins a fixed egress when the hub uses a restricted UDP allowlist.
 	Source string `yaml:"source,omitempty" json:",omitempty"`
 }
 
@@ -118,8 +118,7 @@ func (t Tunnel) Overlaps(prefix netip.Prefix) bool {
 		prefix.Overlaps(pool) || prefix.Overlaps(clusterPods) || prefix.Overlaps(clusterServices)
 }
 
-// TransportSource is the exact public IPv4 address the hub will accept
-// for this worker's UDP packets. It may differ from the SSH address.
+// TransportSource accepts a canonical public IPv4 WireGuard address.
 func TransportSource(raw string) bool {
 	a, err := netip.ParseAddr(raw)
 	return err == nil && a.Is4() && a.IsGlobalUnicast() && !a.IsPrivate() &&
@@ -183,8 +182,8 @@ func (t Tunnel) validate(c Config, draft bool) error {
 	for name, peer := range t.Peers {
 		ip, err := netip.ParseAddr(peer.Address)
 		_, exists := c.Machines[name]
-		if name == t.Hub && peer.Source != "" || name != t.Hub && !TransportSource(peer.Source) {
-			return errors.New("only enrolled workers need a public Tunnel source address")
+		if name == t.Hub && peer.Source != "" || name != t.Hub && !t.validSource(peer.Source) {
+			return errors.New("invalid WireGuard source constraint")
 		}
 		if !exists || err != nil || !p.Contains(ip) || ip == p.Addr() || !p.Contains(ip.Next()) || addresses[ip] ||
 			!TunnelKey(peer.PublicKey) || keys[peer.PublicKey] {
@@ -195,11 +194,17 @@ func (t Tunnel) validate(c Config, draft bool) error {
 	return nil
 }
 
+// Operator hubs already accept authenticated WireGuard traffic from any
+// source. Workers behind NAT can roam just like the operator.
+func (t Tunnel) validSource(source string) bool {
+	return t.Operator != nil && source == "" || TransportSource(source)
+}
+
 // WithPeer allocates a stable host address without reordering earlier
 // assignments. It never mutates the inventory reviewed before an approval.
 func (t Tunnel) WithPeer(name, publicKey, source string) (*Tunnel, error) {
-	if name == t.Hub && (source != "" || t.Peers != nil || t.Operator != nil) || name != t.Hub && (!TransportSource(source) || t.Peers[t.Hub].Address == "") {
-		return nil, errors.New("enroll the hub first and confirm a public source IPv4 for each worker")
+	if name == t.Hub && (source != "" || t.Peers != nil || t.Operator != nil) || name != t.Hub && (!t.validSource(source) || t.Peers[t.Hub].Address == "") {
+		return nil, errors.New("enroll the hub before workers and check the WireGuard source policy")
 	}
 	if _, ok := t.Peers[name]; ok || !Name(name) || !TunnelKey(publicKey) || len(t.Peers) >= 256 {
 		return nil, errors.New("invalid or already enrolled tunnel peer")

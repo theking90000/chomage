@@ -27,7 +27,7 @@ func hubAnswers() []string {
 }
 
 func workerAnswers() []string {
-	return []string{"", "arm-pin", workerEgress, "enroll arm", "review peers arm", "peer beacon arm", "erase arm /dev/vda", "bind arm"}
+	return []string{"", "arm-pin", "enroll arm", "review peers arm", "peer beacon arm", "erase arm /dev/vda", "bind arm"}
 }
 
 // Reuse the control-plane drill, with independent worker hardware and a
@@ -49,7 +49,7 @@ func withWorker(t *testing.T, d *drill) {
 		must(t, d.verifyCheckpoint(t.Context()))
 		c := d.current
 		if c.Cluster.Trust.Pending != phase || c.Cluster.Trust.SystemUID != systemUID || c.InstallTarget() != "arm" || !reflect.DeepEqual(c.Machines["arm"], m) ||
-			c.NodeAddress("beacon") != "10.68.0.1" || c.NodeAddress("arm") != "10.68.0.2" || c.Tunnel.Peers["arm"].Source != workerEgress {
+			c.NodeAddress("beacon") != "10.68.0.1" || c.NodeAddress("arm") != "10.68.0.2" || c.Tunnel.Peers["arm"].Source != "" {
 			t.Fatal("worker action with stale or wrong authority", phase)
 		}
 	}
@@ -199,7 +199,7 @@ func TestWorkerAlongsideHub(t *testing.T) {
 	if !bytes.HasPrefix(files[declaredPath], prefix) || !bytes.HasSuffix(files[declaredPath], suffix) || len(files) != 2 {
 		t.Fatal("changed the operator's resource layout")
 	}
-	for _, value := range []string{"Worker arm at 192.168.10.11", "10.68.0.2", workerEgress + "/32", "10.68.0.1"} {
+	for _, value := range []string{"Worker arm at 192.168.10.11", "10.68.0.2", "learned by WireGuard", "10.68.0.1"} {
 		if !strings.Contains(transcript.String(), value) {
 			t.Fatal("missing network distinction", value)
 		}
@@ -227,16 +227,16 @@ func TestAddWorkerLaterAndRecover(t *testing.T) {
 	d.restart(t, answers("", "arm-pin", "192.168.10.11"))
 	withWorker(t, d)
 	if _, err = d.run(t.Context()); err == nil || d.remote.writes != 4 {
-		t.Fatal("accepted LAN as public NAT source")
+		t.Fatal("accepted the address as a worker enrollment approval")
 	}
-	d.restart(t, answers(append(workerAnswers()[:4], "")...))
+	d.restart(t, answers(append(workerAnswers()[:3], "")...))
 	if _, err = d.run(t.Context()); !errors.Is(err, errCancelled) || d.current.Cluster.Trust.Pending != intent.Prepared {
 		t.Fatal("did not preserve Debian", err)
 	}
 	// Lose the first dispatch after the existing members admitted the worker.
 	dispatch := d.ops.boot
 	d.ops.boot = func(context.Context, debian.RAMBootRequest, []byte) error { return debian.ErrStaging }
-	d.restart(t, answers(workerAnswers()[4:7]...))
+	d.restart(t, answers(workerAnswers()[3:6]...))
 	if _, err = d.run(t.Context()); !errors.Is(err, debian.ErrStaging) || d.current.Cluster.Trust.Pending != intent.Installing {
 		t.Fatal("worker staging failure lost its reservation", err)
 	}
