@@ -37,7 +37,7 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 		return fmt.Sprintf(`{"node":"192.0.2.10","metadata":{"id":%q},"spec":%s}`+"\n", id, spec)
 	}
 	f.ts[observedLinks] = res("ens3", `{"hardwareAddr":"02:00:00:00:00:10","operationalState":"up","index":2}`) + res("wg0", `{"index":7,"type":"nohdr","kind":"wireguard","mtu":1420,"flags":"UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP","operationalState":"unknown","linkState":false,"wireguard":{"publicKey":"`+key+`","listenPort":51820,"firewallMark":0,"peers":[]}}`)
-	f.ts[observedAddresses] = res("ens3/192.0.2.10/24", `{"address":"192.0.2.10/24","linkName":"ens3"}`) + res("wg0/10.68.0.1/32", `{"address":"10.68.0.1/32","local":"10.68.0.1","linkName":"wg0","linkIndex":7,"family":"inet4","scope":"global","flags":"permanent"}`)
+	f.ts[observedAddresses] = res("ens3/192.0.2.10/24", `{"address":"192.0.2.10/24","linkName":"ens3"}`) + res("wg0/10.68.0.1/32", `{"address":"10.68.0.1/32","linkName":"wg0","linkIndex":7,"family":"inet4","scope":"global","flags":"permanent"}`)
 	f.ts[observedListeners] = res("etcd", `{"name":"talos-alpha","advertisedAddresses":["10.68.0.1"],"listenPeerAddresses":["10.68.0.1"],"listenClientAddresses":["127.0.0.1","10.68.0.1"],"extraArgs":{}}`)
 	f.ts["etcd members"] = strings.ReplaceAll(f.ts["etcd members"], "https://192.0.2.10", "https://10.68.0.1")
 	f.ks["/api/v1/nodes"] = strings.Replace(f.ks["/api/v1/nodes"], `"allocatable"`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"}],"allocatable"`, 1)

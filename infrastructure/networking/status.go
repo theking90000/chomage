@@ -82,7 +82,10 @@ func CheckLink(peer intent.TunnelPeer, port uint16, links map[string]LinkStatus,
 			a.Address.Addr().Unmap() != ip && a.Local.Unmap() != ip {
 			continue
 		}
-		if id != tunnelLink+"/"+want.String() || a.Address != want || a.Local != ip || a.LinkName != tunnelLink ||
+		// Talos v1.14.8 may omit local even for an assigned IPv4 /32.
+		// Always require the exact status ID, address and link, and reject
+		// any conflicting local value when the server does supply it.
+		if id != tunnelLink+"/"+want.String() || a.Address != want || a.Local.IsValid() && a.Local != ip || a.LinkName != tunnelLink ||
 			a.LinkIndex != link.Index || a.Family != "inet4" || a.Scope != "global" || a.Flags != "permanent" {
 			return ErrLinkMismatch
 		}

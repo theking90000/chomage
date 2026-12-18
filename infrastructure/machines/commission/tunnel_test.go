@@ -56,6 +56,8 @@ func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.0.2.12"}
 	bin := t.TempDir()
 	_, first := tunnelFixture(t, false)
+	// Talos v1.14.8 may omit the optional local address in its JSON output.
+	mutate(t, first.talos, addrs, `"local":"10.68.0.1",`, "")
 	fakeTools(t, bin, first) // Requires physical --endpoints and --nodes.
 	t.Setenv("PATH", bin)
 	ctx := t.Context()
