@@ -58,6 +58,10 @@ def exercise(root):
     print("Initialized an empty checkout with a machine public key and separate Git roles.")
     tree = invoke(source, first, "git", "ls-tree", "-r", "--name-only", "main").decode().splitlines()
     print("Initial main files", ", ".join(tree))
+    for role in ("ssh", "flux", "git-writer", "dashboard-writer"):
+        path = "recovery/" + ("machine" if role == "ssh" else role) + ".pub"
+        if path not in tree or invoke(source, first, "git", "show", "main:" + path) != (original / (role + ".pub")).read_bytes():
+            raise RuntimeError("Missing or incorrect public enrollment key in Git")
     if "recovery/instance.age" not in tree or any(p.endswith(".agekey") for p in tree):
         raise RuntimeError("Unsafe recovery layout")
     if invoke(source, first, "git", "status", "--porcelain"):
@@ -68,6 +72,13 @@ def exercise(root):
     invoke(clone, second, TOOL, "recovery", "restore", password=secrets.token_urlsafe(36).encode(), expect=1)
     if fresh.exists():
         raise RuntimeError("Incorrect password partially restored the profile")
+    enrollment = clone / "recovery/machine.pub"
+    public = enrollment.read_bytes()
+    enrollment.write_bytes((clone / "recovery/flux.pub").read_bytes())
+    invoke(clone, second, TOOL, "recovery", "restore", password=password, expect=1)
+    if fresh.exists():
+        raise RuntimeError("Restored despite mismatched public key")
+    enrollment.write_bytes(public)
     invoke(clone, second, TOOL, "recovery", "restore", password=password)
     keys = {"ssh", "ssh.pub", "flux", "flux.pub", "git-writer", "git-writer.pub", "known_hosts", "dashboard-writer", "dashboard-writer.pub", "sops.agekey"}
     if {p.name for p in fresh.iterdir()} != keys or len({(fresh / role).read_bytes() for role in ("ssh.pub", "flux.pub", "git-writer.pub", "dashboard-writer.pub")}) != 4:

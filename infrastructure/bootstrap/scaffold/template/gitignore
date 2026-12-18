@@ -34,6 +34,10 @@ wireguard.json
 bin/
 recovery/*
 !recovery/instance.age
+!recovery/machine.pub
+!recovery/flux.pub
+!recovery/git-writer.pub
+!recovery/dashboard-writer.pub
 /secrets/*
 !/secrets/*.sops.yaml
 !/secrets/*.sops.json

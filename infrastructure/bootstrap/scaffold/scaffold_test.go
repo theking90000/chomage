@@ -230,9 +230,11 @@ func TestPublishedCheckoutRestoresOnFreshWorkstation(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := git(t, f.remote, "ls-tree", "-r", "--name-only", "main")
-	for _, private := range []string{"dashboard-writer", "flux", "agekey"} {
-		if strings.Contains(list, private) {
-			t.Fatal("draft publication included a credential")
+	for path := range strings.SplitSeq(list, "\n") {
+		if strings.HasPrefix(path, "recovery/") && path != "recovery/instance.age" {
+			if _, allowed := profile.PublicKeys()[path]; !allowed {
+				t.Fatal("draft publication included a credential")
+			}
 		}
 	}
 	clone := filepath.Join(f.root, "clean")

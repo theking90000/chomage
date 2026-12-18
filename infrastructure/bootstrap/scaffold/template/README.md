@@ -4,7 +4,7 @@ The cluster configuration lives in `chomage.yaml`, with one machine per file in 
 
 ## Prepare a fresh Debian machine
 
-With recovery enabled, `bootstrap init` printed the public SSH key for this instance. Install that line for the initial root account using the provider's SSH key field, cloud-init or `authorized_keys`. The public copy is `ssh.pub` in the private Chomage profile. Record the server's own Ed25519 host public key separately through a trusted console. Never copy a personal private key into the checkout.
+With recovery enabled, `bootstrap init` printed the public SSH key for this instance. Install that line for the initial root account using the provider's SSH key field, cloud-init or `authorized_keys`. Use [the public machine key](recovery/machine.pub) directly from Git. Its private half is encrypted in `recovery/instance.age`. Record the server's own Ed25519 host public key separately through a trusted console. Never copy a personal private key into the checkout.
 
 ## Configure an existing cluster
 
@@ -44,7 +44,7 @@ In `deploy/kustomization.yaml`, list `../resources/services` alongside the inven
 
 ## Dashboard access
 
-Keep the read-only Flux key separate from the publisher. Protected Git instances normally have a dedicated `git-writer` key sealed in the archive. If you opted into a dashboard writer, register only `dashboard-writer.pub` with write access to this instance repository. Initialization generates and seals the key locally. It never registers keys with the Git host.
+Add `recovery/flux.pub` with read access and `recovery/git-writer.pub` with write access to this repository. Protected Git instances normally have a dedicated `git-writer` key sealed in the archive. If you opted into a dashboard writer, register `recovery/dashboard-writer.pub` with write access to this instance repository. Initialization generates and seals the key locally. It never registers keys with the Git host.
 
 ## Recovery
 

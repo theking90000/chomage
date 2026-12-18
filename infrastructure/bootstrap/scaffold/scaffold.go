@@ -215,6 +215,16 @@ func addRecovery(root *os.Root, files map[string][]byte) error {
 	if err != nil || len(recipients) != 1 || strings.ContainsAny(rule.Age, " \t\r\n#") {
 		return errors.New("expected one public SOPS age recipient")
 	}
+	for path := range profile.PublicKeys() {
+		if _, e := root.Lstat(path); errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		pub, e := readBounded(root, path)
+		if e != nil || len(pub) > 512 || !profile.CanonicalPublic(pub) {
+			return errors.New("expected a canonical Ed25519 public key for enrollment")
+		}
+		files[path] = pub
+	}
 	files[bundle] = b
 	files[".sops.yaml"] = sops
 	return nil

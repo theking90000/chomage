@@ -1,5 +1,5 @@
 // Package profile connects the interactive operator to the encrypted recovery
-// bundle. The only paths inside the checkout are public policy and ciphertext.
+// bundle. The only paths inside the checkout are public keys, policy and ciphertext.
 package profile
 
 import (

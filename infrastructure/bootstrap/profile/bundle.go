@@ -137,6 +137,10 @@ func openArchive(root string, c intent.Config, mode string, create bool) (lockbo
 		wipe(files)
 		return lockbox{}, nil, err
 	}
+	if err = enrollment(root, files, false); err != nil {
+		wipe(files)
+		return lockbox{}, nil, err
+	}
 	if err = separate(k, files); err != nil {
 		wipe(files)
 		return lockbox{}, nil, err
@@ -287,6 +291,9 @@ func Initialize(ctx context.Context, root, name, mode string, auth InitialKeys) 
 	if err = persist(root, c, k, files); err != nil {
 		return err
 	}
+	if err = enrollment(root, files, true); err != nil {
+		return err
+	}
 	return recovery.Install(dir, privateProfile(files))
 }
 
@@ -417,6 +424,9 @@ func Seal(ctx context.Context, root string, opts Options) error {
 			return err
 		}
 	}
+	if err = enrollment(root, files, true); err != nil {
+		return err
+	}
 	// Preserve already-present, verified bytes during adoption. If interrupted,
 	// the authenticated bundle is complete and rerunning fills only missing files.
 	for key, data := range privateProfile(files) {
@@ -481,7 +491,7 @@ func Hint(out io.Writer, name, mode string) {
 		return
 	}
 	for _, item := range []struct{ file, description string }{
-		{"ssh", "Debian machines · install in root authorized_keys or cloud-init"},
+		{"ssh", "Debian machines · recovery/machine.pub · add via the provider or authorized_keys"},
 		{"flux", "Flux · add to the instance repository with read-only access"},
 		{"git-writer", "Bootstrap publisher · add to the instance repository with write access"},
 		{"dashboard-writer", "Dashboard · add to the instance repository with write access for web edits"},
