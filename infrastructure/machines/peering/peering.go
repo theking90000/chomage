@@ -148,7 +148,9 @@ func reviewText(c intent.Config, host string) string {
 	h := c.Machines[host]
 	peer := c.Tunnel.Peers[name]
 	change := fmt.Sprintf("Route %s/32 through the hub and allow this node's overlay traffic.", peer.Address)
-	if host == c.Tunnel.Hub {
+	if host == c.Tunnel.Hub && c.Tunnel.Operator != nil {
+		change = fmt.Sprintf("Add WireGuard peer %s with %s/32 for overlay, trust and Kubernetes API traffic. Check its egress against %s. The UDP listener and operator access stay unchanged.", peer.PublicKey, peer.Address, peer.Source)
+	} else if host == c.Tunnel.Hub {
 		change = fmt.Sprintf("Add WireGuard peer %s with %s/32. Admit UDP from %s/32 at %s and allow its internal overlay, trust and Kubernetes API traffic.", peer.PublicKey, peer.Address, peer.Source, c.Tunnel.Endpoint)
 	}
 	return fmt.Sprintf("Cluster %s · %s · %s · UUID %s\n%s\nVerify exclusive access and upstream source filtering. Talos will try this change for five minutes and persist it without reboot only after cluster and network verification. A confirmed change survives a restart. Independent recovery requires console access.", c.Cluster.Name, host, h.Address, h.Identity.UUID, change)

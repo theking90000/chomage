@@ -2,7 +2,9 @@ package talosconfig
 
 import (
 	"encoding/base64"
+	"maps"
 	"net/netip"
+	"reflect"
 	"slices"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -97,6 +99,22 @@ func tunnel(r Request, w object) ([]string, bool) {
 	if len(addresses) != 1 || len(addresses[0]) != 1 || text(addresses[0], "address") != own {
 		return nil, false
 	}
+	if r.operatorKey != "" {
+		// Remove only the exact operator pair from the node view. The
+		// original documents must remain intact for the native comparison.
+		if public == r.operatorKey {
+			return nil, false
+		}
+		w = maps.Clone(w)
+		for _, k := range []string{"peers", "routes"} {
+			w[k] = slices.Clone(list(w, k))
+		}
+		admin := r.AdminIPv4.String()
+		if !subtractOne(w, "peers", object{"publicKey": r.operatorKey, "allowedIPs": []any{admin}}) ||
+			!subtractOne(w, "routes", object{"destination": admin, "source": r.MeshIP.String()}) {
+			return nil, false
+		}
+	}
 	if r.NodeCount == 1 {
 		// Mesh.Render omits both empty lists. A malformed list must never
 		// collapse to an apparently empty peer or route set.
@@ -113,7 +131,7 @@ func tunnel(r Request, w object) ([]string, bool) {
 		}
 		ips = append(ips, p.String())
 	}
-	if len(ips) != r.NodeCount-1 || r.Endpoint != r.MeshIP && !slices.Contains(ips, r.Endpoint.String()+"/32") {
+	if slices.Contains(ips, r.AdminIPv4.String()) || len(ips) != r.NodeCount-1 || r.Endpoint != r.MeshIP && !slices.Contains(ips, r.Endpoint.String()+"/32") {
 		return nil, false
 	}
 	for _, san := range r.AdditionalSANs {
@@ -125,7 +143,7 @@ func tunnel(r Request, w object) ([]string, bool) {
 	if r.Role == "worker" && (len(peers) != 1 || text(peers[0], "endpoint") == "") {
 		return nil, false
 	}
-	seen := map[string]bool{public: true}
+	seen := map[string]bool{public: true, r.operatorKey: true}
 	for _, peer := range peers {
 		k := text(peer, "publicKey")
 		if !random32(k) || seen[k] || !only(peer, "publicKey", "allowedIPs", "endpoint", "persistentKeepaliveInterval") {
@@ -229,10 +247,29 @@ func mesh(r Request, docs []object) (int, int, bool) {
 	control := r.Role == "controlplane"
 	peerless := r.NodeCount == 1
 	admin := r.AdminIPv4.String()
-	if peerless && (len(rules) != 2 || rules["chomage-apid"] == nil || rules["chomage-kube-api"] == nil) {
+	portable := r.operatorKey != ""
+	expected := 2
+	if portable {
+		// The only public transport exception is exactly this IPv4 UDP
+		// rule. No catch-all is permitted in the general source parser.
+		expected++
+		wireguard := kind("NetworkRuleConfig", object{
+			"name":         "chomage-wireguard",
+			"portSelector": object{"protocol": "udp", "ports": []any{port}},
+			"ingress":      []any{object{"subnet": "0.0.0.0/0"}},
+		})
+		if !reflect.DeepEqual(rules["chomage-wireguard"], wireguard) ||
+			rules["chomage-etcd"] != nil || rules["chomage-kubelet"] != nil {
+			return 0, 0, false
+		}
+	}
+	if peerless && (len(rules) != expected || rules["chomage-apid"] == nil || rules["chomage-kube-api"] == nil) {
 		return 0, 0, false
 	}
 	for name, rule := range rules {
+		if portable && name == "chomage-wireguard" {
+			continue
+		}
 		ports := list(rule, "portSelector", "ports")
 		selector, _ := rule["portSelector"].(object)
 		policy := members(rule, "ingress")
@@ -281,7 +318,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 		case "chomage-apid":
 			ok = protocol == "tcp" && len(ports) == 1 && ports[0] == 50000
 			if r.AdminIPv4.IsValid() {
-				ok = ok && slices.Contains(sources, admin) && (!peerless || len(sources) == 1)
+				ok = ok && slices.Contains(sources, admin) && (!(peerless || portable) || len(sources) == 1)
 			}
 		case "chomage-kube-api":
 			ok = control && protocol == "tcp" && len(ports) == 1 && ports[0] == 6443 && slices.Contains(sources, podSubnet)

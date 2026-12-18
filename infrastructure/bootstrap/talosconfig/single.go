@@ -34,6 +34,11 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 		Nodes:    make(map[string]networking.Node, len(c.Machines)),
 		AdminAPI: true, PodCIDRs: []netip.Prefix{pods},
 	}
+	if t.Operator != nil {
+		operator := *t.Operator
+		mesh.Operator = &operator
+		mesh.AdminCIDRs = []netip.Prefix{netip.MustParsePrefix(operator.Address + "/32")}
+	}
 	for name, m := range c.Machines {
 		p := m.Provisioning
 		if p == nil || m.Hostname == "" || p.AdminIPv4 == m.Address+"/32" || p.Link == "siderolinktun" {
@@ -43,6 +48,9 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 		mesh.Nodes[name] = networking.Node{
 			Link: p.Link, DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address),
 			PublicKey: peer.PublicKey, ControlPlane: name == t.Hub,
+		}
+		if mesh.Operator != nil {
+			continue
 		}
 		if name == t.Hub {
 			mesh.AdminCIDRs = []netip.Prefix{netip.MustParsePrefix(p.AdminIPv4)}
@@ -118,6 +126,10 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		r.workerTrust = c.Cluster.Trust
 	}
 	if c.Tunnel != nil {
+		if mesh.Operator != nil && name == mesh.Hub {
+			r.AdminIPv4 = mesh.AdminCIDRs[0]
+			r.operatorKey = mesh.Operator.PublicKey
+		}
 		r.AdditionalSANs = []netip.Addr{r.Endpoint}
 		r.MeshIP = mesh.Nodes[name].Tunnel
 		r.Endpoint = mesh.Nodes[mesh.Hub].Tunnel

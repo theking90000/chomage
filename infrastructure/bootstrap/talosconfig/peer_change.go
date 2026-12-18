@@ -128,6 +128,11 @@ func subtractPeer(docs map[string]object, previous networking.Mesh, name string,
 		!subtractIngress(docs, "kube-api", "tcp", 6443, host) {
 		return false
 	}
+	if previous.Operator != nil {
+		// Roaming operators already require the UDP listener. Its rule
+		// must survive adding a worker byte for byte.
+		return true
+	}
 	for _, source := range previous.TransportCIDRs {
 		if source.Addr().String() == join.Source {
 			return true // Existing NAT source. The transport rule must be unchanged.

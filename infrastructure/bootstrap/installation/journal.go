@@ -112,7 +112,19 @@ func recordEnrollment(next intent.Files, allowed *intent.Config, after intent.Co
 		}
 		peer := after.Tunnel.Peers[name]
 		expected, err := t.WithPeer(name, peer.PublicKey, peer.Source)
-		if err != nil || !reflect.DeepEqual(expected, after.Tunnel) {
+		if err != nil {
+			return errCheckpoint
+		}
+		if initial {
+			// A new Tunnel always reserves a distinct operator peer. The
+			// validated draft and encrypted Keyring constrain its identity.
+			if after.Tunnel.Operator == nil {
+				return errCheckpoint
+			}
+			operator := *after.Tunnel.Operator
+			expected.Operator = &operator
+		}
+		if !reflect.DeepEqual(expected, after.Tunnel) {
 			return errCheckpoint
 		}
 		allowed.Tunnel = expected

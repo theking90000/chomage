@@ -92,8 +92,11 @@ func withWorker(t *testing.T, d *drill) {
 		change, e := review.Plan(ctx, "beacon")
 		must(t, e)
 		defer clear(change.Payload)
-		if bytes.Contains(change.Payload, []byte(m.Address)) || !bytes.Contains(change.Payload, []byte(workerEgress+"/32")) || change.Previous == change.Desired {
-			t.Fatal("incorrect generated NAT exception")
+		op := c.Tunnel.Operator
+		if op == nil || !bytes.Contains(change.Payload, []byte(op.PublicKey)) || !bytes.Contains(change.Payload, []byte(op.Address+"/32")) ||
+			bytes.Contains(change.Payload, []byte(m.Address)) || bytes.Contains(change.Payload, []byte(workerEgress+"/32")) ||
+			bytes.Count(change.Payload, []byte("0.0.0.0/0")) != 1 || change.Previous == change.Desired {
+			t.Fatal("worker changed the public WireGuard listener or displaced the operator")
 		}
 		if linked {
 			return nil
@@ -148,6 +151,9 @@ func withWorker(t *testing.T, d *drill) {
 		}
 		verify(intent.Installing)
 		must(t, talosconfig.VerifyWorker(c, release.Installer, raw))
+		if bytes.Contains(raw, []byte(c.Tunnel.Operator.PublicKey)) || bytes.Contains(raw, []byte(c.Tunnel.Operator.Address)) {
+			t.Fatal("operator appeared in a worker configuration")
+		}
 		if pin != "worker-console" || talosconfig.VerifySingle(c, release.Installer, raw) == nil {
 			t.Fatal("control plane credentials or wrong pin")
 		}

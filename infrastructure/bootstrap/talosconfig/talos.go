@@ -61,6 +61,8 @@ type Request struct {
 	Gateway4                        netip.Addr
 	Resolvers                       []netip.Addr
 	workerTrust                     intent.Trust
+	// Only a verified hub request can authorize a roaming operator.
+	operatorKey string
 }
 
 func hostAddress(a netip.Addr) bool {
@@ -85,7 +87,7 @@ func (r Request) validTarget() bool {
 		}
 	}
 	if !r.MeshIP.IsValid() {
-		return r.NodeCount == 1 && r.Role == "controlplane" && r.Endpoint.Is4() && len(r.NetworkPatch) == 0 && validSingle(r)
+		return r.operatorKey == "" && r.NodeCount == 1 && r.Role == "controlplane" && r.Endpoint.Is4() && len(r.NetworkPatch) == 0 && validSingle(r)
 	}
 	if !r.MeshIP.Is4() || !r.MeshIP.IsPrivate() || !hostAddress(r.MeshIP) || !r.Endpoint.Is4() || !r.Endpoint.IsPrivate() ||
 		len(r.NetworkPatch) == 0 || r.Link != "" || r.IPv4 != (netip.Prefix{}) || r.Gateway4.IsValid() || len(r.Resolvers) != 0 {
@@ -93,6 +95,10 @@ func (r Request) validTarget() bool {
 	}
 	if r.AdminIPv4 != (netip.Prefix{}) && (r.Role != "controlplane" || !validAdmin(r.AdminIPv4) ||
 		r.AdminIPv4.Contains(r.MeshIP) || slices.Contains(r.AdditionalSANs, r.AdminIPv4.Addr())) {
+		return false
+	}
+	if r.operatorKey != "" && (r.Role != "controlplane" || !r.AdminIPv4.Addr().IsPrivate() ||
+		r.Endpoint != r.MeshIP || !intent.TunnelKey(r.operatorKey)) {
 		return false
 	}
 	if r.NodeCount == 1 {
