@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/theking90000/chomage/internal/delivery"
 	"github.com/theking90000/chomage/internal/gitops"
 	"github.com/theking90000/chomage/internal/intent"
 	"github.com/theking90000/chomage/internal/observe"
@@ -33,6 +34,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
 	render := fs.Bool("render", false, "write only generated application YAML to stdout, without network access")
+	planOnly := fs.Bool("plan", false, "observe and plan without publishing or applying changes")
 	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -40,7 +42,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		return 1
 	}
-	if fs.NArg() != 0 || *validate && *fixture != "" || *render && (*validate || *fixture != "" || *machineReadable) {
+	if fs.NArg() != 0 || *validate && *fixture != "" || *render && (*validate || *fixture != "" || *machineReadable) || *planOnly && (*render || *validate || *fixture != "") {
 		fmt.Fprintln(errOut, "incompatible options or unexpected argument")
 		return 1
 	}
@@ -68,7 +70,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		return 0
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	var d observe.Discovery
 	mode := "read only"
@@ -87,7 +89,33 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if ctx.Err() != nil {
 		p.Block("instance", "interrupted", "observation interrupted, run bootstrap again")
 	}
+	var delivered *delivery.Result
+	if c.GitOps != nil && p.Converged() {
+		if *fixture != "" {
+			p.Block("gitops", "offline", "offline evidence cannot verify a remote delivery")
+		} else {
+			if *planOnly {
+				mode = "live plan"
+			} else {
+				mode = "reconcile"
+			}
+			result, e := delivery.Run(ctx, c, *path, d.State, *planOnly)
+			delivered = &result
+			switch {
+			case e != nil:
+				p.Block("gitops", "delivery", e.Error())
+			case !result.Verified:
+				for _, op := range result.Proposed {
+					p.Change("gitops", "delivery", op)
+				}
+				if result.Pending != "" {
+					p.Change("gitops", "pending", result.Pending)
+				}
+			}
+		}
+	}
 	r := summarize(c, d.State, p, mode)
+	r.Delivery = delivered
 	if err = r.print(out, *machineReadable); err != nil {
 		return 1
 	}
@@ -120,14 +148,15 @@ func offline(path string) (reconcile.State, error) {
 }
 
 type summary struct {
-	Mode          string         `json:"mode"`
-	Nodes         []nodeSummary  `json:"nodes"`
-	Kubernetes    string         `json:"kubernetes,omitempty"`
-	Voters        int            `json:"voters"`
-	HealthyVoters int            `json:"healthyVoters"`
-	Flux          reconcile.Flux `json:"flux"`
-	Plan          reconcile.Plan `json:"plan"`
-	Converged     bool           `json:"converged"`
+	Mode          string           `json:"mode"`
+	Nodes         []nodeSummary    `json:"nodes"`
+	Kubernetes    string           `json:"kubernetes,omitempty"`
+	Voters        int              `json:"voters"`
+	HealthyVoters int              `json:"healthyVoters"`
+	Flux          reconcile.Flux   `json:"flux"`
+	Plan          reconcile.Plan   `json:"plan"`
+	Converged     bool             `json:"converged"`
+	Delivery      *delivery.Result `json:"delivery,omitempty"`
 }
 type nodeSummary struct {
 	Name    string              `json:"name"`
@@ -177,6 +206,17 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 	} else {
 		fmt.Fprintln(w, "Flux state unknown")
 	}
+	if d := r.Delivery; d != nil {
+		for _, op := range d.Applied {
+			fmt.Fprintln(w, "DONE    ", op)
+		}
+		if d.Verified {
+			fmt.Fprintln(w, "GitOps revision and application checks passed", d.Revision)
+		}
+		if d.Pending != "" {
+			fmt.Fprintln(w, "PENDING ", d.Pending)
+		}
+	}
 	for _, b := range r.Plan.Blockers {
 		fmt.Fprintf(w, "BLOCKED  %s · %s\n", b.Target, b.Reason)
 	}
@@ -184,7 +224,15 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
 	}
 	if r.Converged {
+		if r.Delivery != nil && len(r.Delivery.Applied) > 0 {
+			_, err := fmt.Fprintln(w, "Changes applied and verified")
+			return err
+		}
 		_, err := fmt.Fprintln(w, "All observed checks passed · no changes")
+		return err
+	}
+	if r.Delivery != nil && r.Mode == "reconcile" {
+		_, err := fmt.Fprintln(w, "Convergence unconfirmed · inspect the current state before retrying")
 		return err
 	}
 	_, err := fmt.Fprintln(w, "No changes applied")

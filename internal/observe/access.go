@@ -193,3 +193,13 @@ func Credentials(c intent.Config) (Access, error) {
 	a.kubeContext = k.Current
 	return a, nil
 }
+
+// KubernetesProfile returns only the location and selected context after
+// confirming that the dedicated file still matches the verified credential.
+func (a Access) KubernetesProfile() (path, context string, err error) {
+	b, e := credential(a.kubePath)
+	if e != nil || sha256.Sum256(b) != a.kubeHash {
+		return "", "", ErrProfile
+	}
+	return a.kubePath, a.kubeContext, nil
+}
