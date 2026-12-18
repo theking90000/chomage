@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,8 +16,41 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// ErrHostFingerprint is a syntax error detected before opening any connection.
+var ErrHostFingerprint = fmt.Errorf("%w, invalid Ed25519 host fingerprint", ErrInvalidTarget)
+
+// A complete ssh-keygen line may have no comment, "no comment" or user@host.
+// Only root@host may omit the final algorithm label. Anchoring the entire
+// line excludes additional keys, arbitrary text and other algorithms.
+const (
+	keygenHost    = `[A-Za-z0-9][A-Za-z0-9._-]{0,252}`
+	keygenComment = `([A-Za-z_][A-Za-z0-9._-]{0,31}@` + keygenHost + `|no[ \t]+comment)`
+)
+
+var keygenHostLine = regexp.MustCompile(`^256[ \t]+(SHA256:[A-Za-z0-9+/]{43})[ \t]+` +
+	`(root@` + keygenHost + `|(` + keygenComment + `[ \t]+)?\(ED25519\))$`)
+
+func hostFingerprint(input string) (string, error) {
+	if len(input) > 512 {
+		return "", ErrHostFingerprint
+	}
+	if line := keygenHostLine.FindStringSubmatch(input); line != nil {
+		input = line[1]
+	}
+	raw := strings.TrimPrefix(input, "SHA256:")
+	if len(raw) != base64.RawStdEncoding.EncodedLen(sha256.Size) {
+		return "", ErrHostFingerprint
+	}
+	digest, err := base64.RawStdEncoding.Strict().DecodeString(raw)
+	if err != nil || len(digest) != sha256.Size || base64.RawStdEncoding.EncodeToString(digest) != raw {
+		return "", ErrHostFingerprint
+	}
+	return "SHA256:" + raw, nil
+}
+
 // VerifyHost returns a canonical Ed25519 host public key only after matching
-// an OpenSSH SHA256: fingerprint independently read at the provider console.
+// an OpenSSH fingerprint independently read at the provider console. Supply
+// the SHA256: token, its unpadded digest or the corresponding ssh-keygen line.
 // The direct IPv4 connection ends during key exchange, before authentication.
 // Port zero selects 22. No SSH username, credential or command is supplied.
 func VerifyHost(ctx context.Context, address string, port uint16, fingerprint string) (string, error) {
@@ -30,14 +65,12 @@ type hostMatch struct{ line string }
 func (*hostMatch) Error() string { return "host key matched, ending key exchange" }
 
 func verifyHost(ctx context.Context, address string, port uint16, fingerprint string, dial dialFunc) (string, error) {
-	raw, ok := strings.CutPrefix(fingerprint, "SHA256:")
-	if !intent.Address(address) || !netip.MustParseAddr(address).Is4() || !ok ||
-		len(raw) != base64.RawStdEncoding.EncodedLen(sha256.Size) {
+	if !intent.Address(address) || !netip.MustParseAddr(address).Is4() {
 		return "", ErrInvalidTarget
 	}
-	digest, err := base64.RawStdEncoding.Strict().DecodeString(raw)
-	if err != nil || len(digest) != sha256.Size || base64.RawStdEncoding.EncodeToString(digest) != raw {
-		return "", ErrInvalidTarget
+	fingerprint, err := hostFingerprint(fingerprint)
+	if err != nil {
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

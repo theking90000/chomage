@@ -150,13 +150,24 @@ func (t terminal) verifyCandidate(ctx context.Context, verify hostVerification, 
 	if candidate.User != "debian" && candidate.User != "root" {
 		return debian.Target{}, debian.ErrInvalidTarget
 	}
-	pin, err := t.ask(ctx, fmt.Sprintf("Verify %s at the provider console. Run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\nEnter only its public SHA256 fingerprint, including SHA256:", candidate.Address))
-	if err != nil {
-		return debian.Target{}, err
+	const prompt = "Paste the SHA256 fingerprint, its bare digest or the Ed25519 output line. Press Enter to stop."
+	question := fmt.Sprintf("Verify %s at the provider console. Run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n%s", candidate.Address, prompt)
+	for {
+		pin, err := t.ask(ctx, question)
+		if err != nil {
+			return debian.Target{}, err
+		}
+		if strings.TrimSpace(pin) == "" {
+			return debian.Target{}, errCancelled
+		}
+		candidate.HostKey, err = verify(ctx, candidate.Address, candidate.Port, pin)
+		if err == debian.ErrHostFingerprint {
+			question = "Invalid fingerprint format. Replace <digest> with the 43 unpadded base64 characters from the console.\n256 SHA256:<digest> root@host (ED25519)\n" + prompt
+			continue
+		}
+		if err != nil {
+			return debian.Target{}, err
+		}
+		return candidate, nil
 	}
-	candidate.HostKey, err = verify(ctx, candidate.Address, candidate.Port, pin)
-	if err != nil {
-		return debian.Target{}, err
-	}
-	return candidate, nil
 }

@@ -21,6 +21,7 @@ import (
 func TestVerifyHostStopsAtKeyExchange(t *testing.T) {
 	host, _ := syntheticKey(t)
 	other, _ := syntheticKey(t)
+	pin := ssh.FingerprintSHA256(host.PublicKey())
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -30,15 +31,22 @@ func TestVerifyHostStopsAtKeyExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name        string
-		server, pin ssh.Signer
-		port        uint16
-		want        error
+		name   string
+		server ssh.Signer
+		pin    string
+		port   uint16
+		want   error
 	}{
-		{"verified", host, host, 0, nil},
-		{"custom-port", host, host, 2222, nil},
-		{"mismatch", host, other, 0, ErrIdentity},
-		{"wrong-algorithm", wrongType, wrongType, 0, ErrIdentity},
+		{"verified", host, pin, 0, nil},
+		{"bare digest", host, strings.TrimPrefix(pin, "SHA256:"), 0, nil},
+		{"keygen", host, "256 " + pin + " root@host.example (ED25519)", 2222, nil},
+		{"keygen without label", host, "256\t" + pin + " root@debian-1", 0, nil},
+		{"keygen user", host, "256 " + pin + " debian@host (ED25519)", 0, nil},
+		{"keygen omitted comment", host, "256 " + pin + " (ED25519)", 0, nil},
+		{"keygen no comment", host, "256 " + pin + " no comment (ED25519)", 0, nil},
+		{"mismatch", host, ssh.FingerprintSHA256(other.PublicKey()), 0, ErrIdentity},
+		{"keygen mismatch", host, "256 " + ssh.FingerprintSHA256(other.PublicKey()) + " root@host (ED25519)", 0, ErrIdentity},
+		{"wrong-algorithm", wrongType, ssh.FingerprintSHA256(wrongType.PublicKey()), 0, ErrIdentity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -76,7 +84,7 @@ func TestVerifyHostStopsAtKeyExchange(t *testing.T) {
 				}
 				return a, nil
 			}
-			line, err := verifyHost(ctx, "192.0.2.10", tc.port, ssh.FingerprintSHA256(tc.pin.PublicKey()), dial)
+			line, err := verifyHost(ctx, "192.0.2.10", tc.port, tc.pin, dial)
 			if !errors.Is(err, tc.want) || tc.want == nil && line != hostLine(host) || tc.want != nil && line != "" {
 				t.Fatalf("unexpected key lookup result, want %v, got %v", tc.want, err)
 			}
@@ -100,9 +108,19 @@ func TestVerifyHostFailClosed(t *testing.T) {
 		t.Fatal("invalid request reached the network")
 		return nil, nil
 	}
+	bare := strings.TrimPrefix(pin, "SHA256:")
+	report := "256 " + pin + " root@host"
 	for _, invalid := range []string{"", pin + "=", pin + "\n", pin + " comment", " " + pin, strings.ToLower(pin),
-		"SHA256:" + strings.Repeat("A", 42) + "B", "SHA256:" + strings.Repeat("x", 20), hostLine(host)} {
-		if line, err := verifyHost(t.Context(), addr, 0, invalid, deny); line != "" || !errors.Is(err, ErrInvalidTarget) {
+		"SHA256:" + strings.Repeat("A", 42) + "B", "SHA256:" + strings.Repeat("x", 20), hostLine(host),
+		bare + "=", "SHA256:" + pin, "MD5:" + bare, strings.Repeat("A", 42) + "B", "256 " + bare + " root@host",
+		"4096 " + pin + " root@host", "256 " + pin, report + " (RSA)", report + " (ECDSA)", report + " (ed25519)",
+		"256 " + pin + " debian@host", "256 " + pin + " no comment", "256 " + pin + " arbitrary text (ED25519)",
+		"256 " + pin + " no comment (RSA)", "256 " + pin + " (ECDSA)", "256 " + pin + " debian@host (ED25519) " + pin,
+		"256 " + pin + " debian@host (RSA)", "256 " + pin + " root@host " + pin + " (ED25519)",
+		"256 " + pin + " unknown", "256 " + pin + " root@", "256 " + pin + " root@host;command", report + " arbitrary",
+		"Fingerprint " + pin, pin + " " + pin, report + " " + pin, report + "\n" + report, "256\n" + pin + " root@host",
+		report + " (ED25519) " + bare, report + "\r", report + "\x00", report + strings.Repeat("x", 512)} {
+		if line, err := verifyHost(t.Context(), addr, 0, invalid, deny); line != "" || err != ErrHostFingerprint || !errors.Is(err, ErrInvalidTarget) {
 			t.Fatal("invalid fingerprint accepted", err)
 		}
 	}
