@@ -20,7 +20,8 @@ func (r *memberReader) talos(ctx context.Context, address string, args ...string
 		r.lostConnection = errors.Is(err, ErrRead)
 		return nil, err
 	}
-	if (args[0] == "get" || args[0] == "version") && !clients.UniqueStream(b) {
+	// Resource streams are checked in get and clients.Resources.
+	if args[0] == "version" && !clients.UniqueStream(b) {
 		return nil, errShape
 	}
 	return b, nil

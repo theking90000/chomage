@@ -19,6 +19,7 @@ import (
 
 const (
 	hubIP      = "192.0.2.10"
+	hubNodeIP  = "10.68.0.1"
 	eastIP     = "10.68.0.2"
 	westIP     = "10.68.0.3"
 	westBoot   = "7127637a-7789-4bb3-b366-000000000003"
@@ -127,7 +128,7 @@ func memberTranscript(t *testing.T, c intent.Config) *memberFake {
 		m := c.Machines[name]
 		memberIP := c.NodeAddress(name)
 		ip := memberIP
-		if name == c.Tunnel.Hub {
+		if name == c.Tunnel.Hub && c.Tunnel.Operator == nil {
 			ip = m.Address
 		}
 		d := map[string]string{}
@@ -175,7 +176,9 @@ func (f *memberFake) setPeers(c intent.Config, name string) {
 	ip := c.NodeAddress(name)
 	peers := []networking.PeerStatus{}
 	if name == hub {
-		ip = c.Machines[hub].Address
+		if c.Tunnel.Operator == nil {
+			ip = c.Machines[hub].Address
+		}
 		if op := c.Tunnel.Operator; op != nil {
 			peers = append(peers, networking.PeerStatus{PublicKey: op.PublicKey, AllowedIPs: []string{op.Address + "/32"}, PersistentKeepaliveInterval: "0s"})
 		}

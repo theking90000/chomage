@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func resource(t *testing.T, ip, ns, kind, id string, spec any) string {
@@ -21,11 +23,16 @@ func resource(t *testing.T, ip, ns, kind, id string, spec any) string {
 }
 
 func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
-	for _, test := range []string{"hub", "edge", "missing-persistent", "foreign", "boot-change", "unknown-node", "sensitive-error", "truncated", "wrong-source"} {
+	for _, test := range []string{"hub", "edge", "operator-hub", "operator-edge", "operator-wrong-source", "missing-persistent", "foreign", "boot-change", "unknown-node", "sensitive-error", "truncated", "wrong-source"} {
 		t.Run(test, func(t *testing.T) {
 			r := setup(t)
-			host, ip := "hub", "192.0.2.10"
-			if test == "edge" {
+			hub := "192.0.2.10"
+			if strings.HasPrefix(test, "operator-") {
+				r.prior.Tunnel.Operator = &intent.TunnelPeer{Address: "10.68.0.254"}
+				hub = "10.68.0.1"
+			}
+			host, ip := "hub", hub
+			if test == "edge" || test == "operator-edge" {
 				host, ip = "edge", "10.68.0.2"
 			}
 			if test == "unknown-node" {
@@ -33,7 +40,7 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 			}
 			boots, reads := 0, 0
 			cl := client{prior: r.prior, run: func(ctx context.Context, b []byte, args ...string) ([]byte, []byte, error) {
-				if b != nil || len(args) != 14 || args[8] != "get" || !slices.Equal(args[:8], []string{"--talosconfig", "/proc/self/fd/3", "--context", "example", "--endpoints", "192.0.2.10", "--nodes", ip}) || args[10] != "--namespace" || args[12] != "--output" || args[13] != "json" {
+				if b != nil || len(args) != 14 || args[8] != "get" || !slices.Equal(args[:8], []string{"--talosconfig", "/proc/self/fd/3", "--context", "example", "--endpoints", hub, "--nodes", ip}) || args[10] != "--namespace" || args[12] != "--output" || args[13] != "json" {
 					t.Fatal("unverified client arguments", args)
 				}
 				kind := args[9]
@@ -60,6 +67,8 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 					source := ip
 					if test == "wrong-source" {
 						source = "203.0.113.9"
+					} else if test == "operator-wrong-source" {
+						source = "192.0.2.10"
 					}
 					data = resource(t, source, "config", kind, "v1alpha1", string(content(host, "after")))
 					if test != "missing-persistent" {
@@ -74,7 +83,7 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 				return []byte(data), nil, ctx.Err()
 			}}
 			got, err := cl.inspect(t.Context(), host)
-			if test == "hub" || test == "edge" {
+			if test == "hub" || test == "edge" || test == "operator-hub" || test == "operator-edge" {
 				if err != nil || got.boot != bootID || got.active != sum(t, content(host, "after")) || got.persistent != sum(t, content(host, "before")) || boots != 2 || reads != 1 {
 					t.Fatal("could not authenticate both views", err)
 				}
@@ -82,6 +91,26 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 				t.Fatal("unexpected read or response")
 			}
 		})
+	}
+}
+
+func TestOperatorPeeringCannotFallBackToManagement(t *testing.T) {
+	r := setup(t)
+	r.prior.Tunnel.Operator = &intent.TunnelPeer{Address: "10.68.0.254"}
+	for name, ip := range map[string]string{"hub": "10.68.0.1", "edge": "10.68.0.2"} {
+		cl := client{prior: r.prior, run: func(_ context.Context, _ []byte, args ...string) ([]byte, []byte, error) {
+			if args[5] != "10.68.0.1" || args[7] != ip || args[8] != "apply-config" {
+				t.Fatal("wrong endpoint or node")
+			}
+			return nil, []byte("Applied configuration without a reboot\n"), nil
+		}}
+		if err := cl.apply(t.Context(), name, []byte("fixture"), persist); err != nil {
+			t.Fatal("operator apply", err)
+		}
+	}
+	delete(r.prior.Tunnel.Peers, "hub")
+	if ip, args, err := (client{prior: r.prior}).target("edge"); ip != "" || args != nil || !errors.Is(err, errRequest) {
+		t.Fatal("missing private hub assignment")
 	}
 }
 

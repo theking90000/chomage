@@ -47,7 +47,7 @@ func TestOperatorPersistsThroughWorkerExtension(t *testing.T) {
 		t.Fatal("bound preflight", err)
 	}
 	check := buildCheck(t, c, map[string]bool{"beacon": true})
-	data := f.talosData[hubIP]
+	data := f.talosData[hubNodeIP]
 	op := c.Tunnel.Operator
 	// Either status may lag the new worker, but neither can lose the operator.
 	for _, slow := range []string{observedLinks, observedRoutes} {
@@ -62,7 +62,7 @@ func TestOperatorPersistsThroughWorkerExtension(t *testing.T) {
 		requireMemberFailure(t, check, f)
 		f.setPeers(desired, "beacon")
 		data[slow] = old
-		replaceMember(t, data, observedRoutes, peerRoute(hubIP, c.NodeAddress("beacon"), op.Address), "")
+		replaceMember(t, data, observedRoutes, peerRoute(hubNodeIP, hubNodeIP, op.Address), "")
 		requireMemberFailure(t, check, f)
 		f.setPeers(desired, "beacon")
 		if _, err := check.observe(t.Context(), f); err != nil {

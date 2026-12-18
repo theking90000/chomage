@@ -63,14 +63,17 @@ func open(ctx context.Context, prior intent.Config, a observe.Access) (client, f
 	return client{prior: prior, run: run}, func() { profile.Close() }, nil
 }
 
-// The control plane's management address is the sole proxy. Once
-// installed, spokes are selected only by their authenticated /32.
+// The enrolled hub endpoint is the sole proxy. Once installed, spokes
+// are selected only by their authenticated /32.
 func (cl client) target(name string) (string, []string, error) {
 	c := cl.prior
 	if c.Tunnel == nil || c.Tunnel.Peers[name].Address == "" || c.Machines[name].Address == "" {
 		return "", nil, errRequest
 	}
-	hub := c.Machines[c.Tunnel.Hub].Address
+	hub := c.ClientAddress(c.Tunnel.Hub)
+	if hub == "" {
+		return "", nil, errRequest
+	}
 	ip := c.NodeAddress(name)
 	if name == c.Tunnel.Hub {
 		ip = hub

@@ -67,7 +67,7 @@ func (s *session) etcd(ready bool) error {
 	lines := strings.SplitN(strings.TrimSuffix(string(b), "\n"), "\n", 3)
 	endpoint := "https://" + s.m.nodeIP
 	if len(lines) != 2 || fields(lines[0]) != "NODE ID HOSTNAME PEER URLS CLIENT URLS LEARNER" ||
-		!slices.Equal(strings.Fields(lines[1]), []string{s.m.Address, id, s.m.Hostname, endpoint + ":2380", endpoint + ":2379", "false"}) {
+		!slices.Equal(strings.Fields(lines[1]), []string{s.m.clientIP, id, s.m.Hostname, endpoint + ":2380", endpoint + ":2379", "false"}) {
 		return fmt.Errorf("%w, expected one local etcd voter", ErrIdentity)
 	}
 	return nil
@@ -149,7 +149,7 @@ func (s *session) virgin() error {
 	if err != nil {
 		return err
 	}
-	if err = preparing(s.m.Address, b); err != nil {
+	if err = preparing(s.m.clientIP, b); err != nil {
 		return err
 	}
 	if err = s.parentDirectory(); err != nil {
@@ -167,7 +167,7 @@ func (s *session) virgin() error {
 		return ErrUnsafe
 	}
 	row := strings.Fields(lines[1])
-	if (len(row) != 9 && len(row) != 10) || row[0] != s.m.Address || row[1] != "drwx------" ||
+	if (len(row) != 9 && len(row) != 10) || row[0] != s.m.clientIP || row[1] != "drwx------" ||
 		row[2] != "60" || row[3] != "60" || row[len(row)-1] != "." ||
 		(len(row) == 10 && row[8] != "system_u:object_r:etcd_data_t:s0") {
 		return ErrUnsafe

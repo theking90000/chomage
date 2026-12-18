@@ -11,6 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/machines/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -30,6 +31,11 @@ func get[T any](ctx context.Context, r reader, ip, kind string) ([]resource[T], 
 	b, err := r.talos(ctx, ip, "get", kind, "--output", "json")
 	if err != nil {
 		return nil, err
+	}
+	// Reject duplicate fields before encoding/json can merge identities or
+	// replace an earlier peer list. This covers both live and member checks.
+	if !clients.UniqueStream(b) {
+		return nil, errShape
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	var out []resource[T]
@@ -90,14 +96,20 @@ func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (ta
 	return probeNetwork(ctx, r, c, name, nil)
 }
 
+// A spoke is selected by its private node IP through the hub in both
+// Tunnel modes. The operator changes the hub address used by the client.
+func talosTarget(c intent.Config, name string) string {
+	if c.Tunnel != nil && name != c.Tunnel.Hub {
+		return c.NodeAddress(name)
+	}
+	return c.ClientAddress(name)
+}
+
 // A baseline is supplied only during the strict member checks. Ordinary
 // discovery reports role drift through the existing reconciliation plan.
 func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.Tunnel) (talosNode, string) {
 	m := c.Machines[name]
-	ip := m.Address
-	if c.Tunnel != nil && name != c.Tunnel.Hub {
-		ip = c.NodeAddress(name)
-	}
+	ip := talosTarget(c, name)
 	out := talosNode{machine: reconcile.Machine{Phase: reconcile.Partial}}
 	a := &out.machine
 	si, err := one[struct{ UUID string }](ctx, r, ip, "systeminformation")

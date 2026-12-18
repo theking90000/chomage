@@ -61,6 +61,16 @@ func operatorFixture(t *testing.T, ready bool) (*session, *transcript) {
 	f.talos[routes] = resource(routes, "inet4//10.68.0.254/32/1024",
 		`{"family":"inet4","dst":"10.68.0.254/32","src":"10.68.0.1","outLinkIndex":7,"outLinkName":"wg0",
 		"table":"main","priority":1024,"scope":"link","type":"unicast","protocol":"static"}`)
+	// Only RPC metadata and client output move. The uplink retains ip.
+	for kind, body := range f.talos {
+		switch kind {
+		case etcdStatus, etcdDir, "etcd members":
+			f.talos[kind] = strings.ReplaceAll(body, ip, nodeIP)
+		default:
+			f.talos[kind] = strings.ReplaceAll(body, `"node":"`+ip+`"`, `"node":"`+nodeIP+`"`)
+		}
+	}
+	mutate(t, f.talos, "version --json", `"features":`, `"metadata":{"hostname":"`+nodeIP+`"},"features":`)
 	return s, f
 }
 
@@ -81,11 +91,14 @@ func TestCommissionWithOperator(t *testing.T) {
 
 func TestOperatorDriftStopsCommissioning(t *testing.T) {
 	s, f := operatorFixture(t, false)
-	f.talos[routes] = resource(routes, "inet4/192.0.2.1//1024", `{"family":"inet4","dst":"","gateway":"192.0.2.1","outLinkName":"enp1s0"}`)
+	f.talos[routes] = strings.Replace(resource(routes, "inet4/192.0.2.1//1024", `{"family":"inet4","dst":"","gateway":"192.0.2.1","outLinkName":"enp1s0"}`), ip, nodeIP, 1)
 	if p, err := s.check(); p != nil || !errors.Is(err, ErrIdentity) {
 		t.Fatal("a physical default route cannot replace the operator route", err)
 	}
 	for _, tc := range []struct{ name, kind, before, after string }{
+		{"management RPC metadata", "version --json", nodeIP, ip},
+		{"management RPC source", links, nodeIP, ip},
+		{"missing physical address", addrs, `"address":"` + ip + `/32"`, `"address":"` + nodeIP + `/32"`},
 		{"wrong key", links, `"peers":[{"publicKey":"`, `"peers":[{"publicKey":"other`},
 		{"wrong address", links, "10.68.0.254/32", "10.68.0.253/32"},
 		{"missing peer", links, `"peers":[`, `"peers":[],"other":[`},
@@ -107,6 +120,19 @@ func TestOperatorDriftStopsCommissioning(t *testing.T) {
 			mutate(t, f.talos, tc.kind, tc.before, tc.after)
 			if uid, err := s.ready(); uid != "" || err == nil || errors.Is(err, ErrPending) {
 				t.Fatal("operator drift at readiness", err)
+			}
+		})
+	}
+}
+
+func TestOperatorRejectsPublicEtcdMetadata(t *testing.T) {
+	for _, kind := range []string{etcdStatus, etcdDir, "etcd members"} {
+		t.Run(kind, func(t *testing.T) {
+			ready := kind == "etcd members"
+			s, f := operatorFixture(t, ready)
+			mutate(t, f.talos, kind, nodeIP, ip)
+			if _, err := s.inspect(ready); err == nil || errors.Is(err, ErrPending) {
+				t.Fatal("management node label on a private client", err)
 			}
 		})
 	}

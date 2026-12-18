@@ -43,7 +43,7 @@ func (s *session) network() error {
 		}
 	}
 	if matches != 1 {
-		return fmt.Errorf("%w, API address on uplink", ErrIdentity)
+		return fmt.Errorf("%w, management address on uplink", ErrIdentity)
 	}
 	if m.tunnel == nil {
 		return nil

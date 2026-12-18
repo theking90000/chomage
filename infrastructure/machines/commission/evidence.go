@@ -50,7 +50,7 @@ func list[T any](s *session, kind string) (map[string]T, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w, reading %s", err, kind)
 	}
-	out, ok := clients.Resources[T](b, s.m.Address, ns, kind)
+	out, ok := clients.Resources[T](b, s.m.clientIP, ns, kind)
 	if !ok {
 		return nil, fmt.Errorf("%w, invalid %s", ErrEvidence, kind)
 	}

@@ -180,12 +180,12 @@ func (s *session) ready() (string, error) {
 	return uid, nil
 }
 
-// Management clients and RPC metadata always use Machine.Address. Node
-// identity, including etcd membership, comes from the authenticated inventory.
+// The physical uplink always retains Machine.Address. RPC metadata follows
+// the installed client endpoint, while etcd and Kubernetes use the node IP.
 type enrollment struct {
 	intent.Machine
-	nodeIP string
-	tunnel *tunnel
+	clientIP, nodeIP string
+	tunnel           *tunnel
 }
 
 type tunnel struct {
@@ -201,7 +201,7 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
 	name := c.InstallTarget()
-	m := enrollment{Machine: c.Machines[name], nodeIP: c.NodeAddress(name)}
+	m := enrollment{Machine: c.Machines[name], clientIP: c.ClientAddress(name), nodeIP: c.NodeAddress(name)}
 	if m.Role != "controlplane" || m.Provisioning == nil ||
 		!netip.MustParseAddr(m.Address).Is4() || m.Provisioning.AdminIPv4 == m.Address+"/32" {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest

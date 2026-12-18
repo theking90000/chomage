@@ -53,17 +53,29 @@ func testOperator(t *testing.T) *intent.TunnelPeer {
 	return &intent.TunnelPeer{PublicKey: key, Address: "10.68.0.254"}
 }
 
+func (f *fake) clientTarget(target string) {
+	for kind, raw := range f.ts {
+		if kind == "etcd members" {
+			f.ts[kind] = strings.Replace(raw, "\n"+f.target+" ", "\n"+target+" ", 1)
+		} else {
+			f.ts[kind] = strings.ReplaceAll(raw, `"node":"`+f.target+`"`, `"node":"`+target+`"`)
+		}
+	}
+	f.target = target
+}
+
 func TestOperatorEvidenceBelongsOnlyToHub(t *testing.T) {
 	c, f := tunnelReady(t)
 	op := testOperator(t)
 	c.Tunnel.Operator = op
 	mustMember(t, c.Validate())
 	original := f.ts[observedRoutes]
+	f.clientTarget(hubNodeIP)
 	replaceMember(t, f.ts, observedLinks, `"peers":[]`, `"peers":[{"publicKey":"`+op.PublicKey+`","endpoint":"198.51.100.40:42514","allowedIPs":["10.68.0.254/32"],"persistentKeepaliveInterval":"0s"}]`)
 	if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
 		t.Fatal("missing operator route")
 	}
-	f.ts[observedRoutes] = routeTranscript(c, "beacon", hubIP)
+	f.ts[observedRoutes] = routeTranscript(c, "beacon", hubNodeIP)
 	d := discover(t.Context(), f, c)
 	if len(d.Issues) != 0 || !reconcile.Compare(c, d.State).Converged() || len(d.State.Machines) != 1 {
 		t.Fatal("hub with an enrolled operator", d.Issues)
@@ -73,6 +85,7 @@ func TestOperatorEvidenceBelongsOnlyToHub(t *testing.T) {
 		t.Fatal("missing independent operator evidence")
 	}
 	c.Tunnel.Operator = nil
+	f.clientTarget(hubIP)
 	if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
 		t.Fatal("operator accepted on a legacy hub")
 	}
@@ -98,6 +111,9 @@ func TestTunnelNeedsIndependentNodeEvidence(t *testing.T) {
 		t.Fatal("unobserved tunnel accepted offline")
 	}
 	for _, tc := range [][3]string{
+		{observedLinks, `"peers":[]`, `"Peers":[{"publicKey":"other"}],"peers":[]`},
+		{observedAddresses, `"linkName":"wg0"`, `"LinkName":"ens3","linkName":"wg0"`},
+		{observedLinks, `"node":"192.0.2.10"`, `"node":"10.68.0.1","node":"192.0.2.10"`},
 		{observedLinks, "51820", "51821"}, {observedLinks, "1420", "1380"}, {observedLinks, "LOWER_UP", "DORMANT"},
 		{observedLinks, `"peers":[]`, `"peers":[{}]`}, {observedLinks, `"publicKey"`, `"privateKey"`},
 		{observedAddresses, "wg0/10.68.0.1/32", "wg0/10.68.0.1/24"}, {observedAddresses, "ens3/192", "eth0/192"},

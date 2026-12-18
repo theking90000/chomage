@@ -63,7 +63,7 @@ func (s *session) installed() error {
 	if !decode(raw, &server) || server.Metadata.Error != nil || server.Metadata.Status != nil {
 		return ErrEvidence
 	}
-	if server.Metadata.Hostname != "" && server.Metadata.Hostname != s.m.Address {
+	if server.Metadata.Hostname != "" && server.Metadata.Hostname != s.m.clientIP {
 		return fmt.Errorf("%w, Talos RPC node", ErrIdentity)
 	}
 	if server.Version.Tag != artifacts.Version || server.Version.Arch != s.m.Arch || server.Version.OS != "linux" ||

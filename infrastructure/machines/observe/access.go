@@ -220,15 +220,21 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 	if !ok || len(t.Contexts) != 1 || t.Context != c.Cluster.Name || len(tc.Endpoints) == 0 || !pinned(tc.CA, tc.Crt, tc.Key, c.Cluster.Trust.TalosCA, talosTime) {
 		return Access{}, errors.New("unexpected or expired Talos context, CA or client certificate")
 	}
+	endpoint := func(ip string) bool {
+		if c.Tunnel != nil {
+			return ip != "" && ip == c.ClientAddress(c.Tunnel.Hub)
+		}
+		return c.UsesAddress(ip)
+	}
 	for _, ep := range tc.Endpoints {
-		if !c.UsesAddress(ep) {
+		if !endpoint(ep) {
 			return Access{}, errors.New("Talos endpoint outside inventory")
 		}
 	}
 	for _, node := range tc.Nodes {
 		found := false
-		for _, m := range c.Machines {
-			if m.Address == node {
+		for name := range c.Machines {
+			if node != "" && c.ClientAddress(name) == node {
 				found = true
 				break
 			}
@@ -245,16 +251,16 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 		return Access{}, errors.New("Kubernetes context does not match the instance")
 	}
 	u, err := url.Parse(cl.Cluster.Server)
-	if err != nil || u.Scheme != "https" || !c.UsesAddress(u.Hostname()) || u.Port() != "6443" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
+	if err != nil || u.Scheme != "https" || !endpoint(u.Hostname()) || u.Port() != "6443" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
 		return Access{}, errors.New("Kubernetes endpoint outside inventory")
 	}
 	if !pinned(cl.Cluster.CA, user.User.Certificate, user.User.Key, c.Cluster.Trust.KubernetesCA, kubeTime) {
 		return Access{}, errors.New("unexpected or expired Kubernetes CA or certificate")
 	}
 	if c.Tunnel != nil {
-		hub := c.Machines[c.Tunnel.Hub].Address
-		if len(tc.Endpoints) != 1 || tc.Endpoints[0] != hub || u.Hostname() != hub {
-			return Access{}, errors.New("management clients must target the enrolled hub address")
+		hub := c.ClientAddress(c.Tunnel.Hub)
+		if len(tc.Endpoints) != 1 || c.Tunnel.Operator != nil && cl.Cluster.Server != "https://"+hub+":6443" {
+			return Access{}, errors.New("installed clients must target the enrolled hub address")
 		}
 		a.talosHub = hub
 	}

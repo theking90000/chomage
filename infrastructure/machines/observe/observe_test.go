@@ -15,12 +15,13 @@ import (
 
 type fake struct {
 	t      *testing.T
+	target string
 	ts, ks map[string]string
 	calls  []string
 }
 
 func (f *fake) talos(_ context.Context, ip string, args ...string) ([]byte, error) {
-	if ip != "192.0.2.10" {
+	if ip != f.target {
 		f.t.Fatal("unexpected target")
 	}
 	key := strings.Join(args, " ")
@@ -52,7 +53,7 @@ func newFake(t *testing.T) (intent.Config, *fake) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fake{t: t, ts: map[string]string{}, ks: map[string]string{}}
+	f := &fake{t: t, target: hubIP, ts: map[string]string{}, ks: map[string]string{}}
 	resource := func(id, spec string) string {
 		return fmt.Sprintf(`{"node":"192.0.2.10","metadata":{"id":%q},"spec":%s}`, id, spec)
 	}

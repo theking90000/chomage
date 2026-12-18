@@ -79,7 +79,7 @@ func private(dir string) ([]byte, []byte, error) {
 
 // Require the two single-purpose clients issued at installation. The shared
 // verifier checks both trust anchors, chains, key pairs and API endpoints.
-func profiles(c intent.Config, m intent.Machine, t, k []byte) bool {
+func profiles(c intent.Config, m enrollment, t, k []byte) bool {
 	if observe.CheckProfiles(c, t, k) != nil {
 		return false
 	}
@@ -103,9 +103,9 @@ func profiles(c intent.Config, m intent.Machine, t, k []byte) bool {
 		return false
 	}
 	tc := talos.Contexts[c.Cluster.Name]
-	if !slices.Equal(tc.Endpoints, []string{m.Address}) || len(tc.Nodes) != 0 ||
+	if !slices.Equal(tc.Endpoints, []string{m.clientIP}) || len(tc.Nodes) != 0 ||
 		kube.Current != "admin@"+c.Cluster.Name || kube.Users[0].Name != kube.Current ||
-		kube.Clusters[0].Cluster.Server != "https://"+m.Address+":6443" {
+		kube.Clusters[0].Cluster.Server != "https://"+m.clientIP+":6443" {
 		return false
 	}
 	role := func(raw, cn, org string) bool {
@@ -143,7 +143,7 @@ func open(ctx context.Context, c intent.Config, dir, phase string) (*session, er
 	}
 	defer clear(t)
 	defer clear(k)
-	if !profiles(c, m.Machine, t, k) {
+	if !profiles(c, m, t, k) {
 		return nil, ErrProfile
 	}
 	tc, err := exec.LookPath("talosctl")
@@ -177,7 +177,7 @@ func open(ctx context.Context, c intent.Config, dir, phase string) (*session, er
 		ctx: ctx, m: m, binding: binding{h, sha256.Sum256(t), sha256.Sum256(k)},
 		close: func() { tf.Close(); kf.Close() },
 		talos: func(args ...string) ([]byte, error) {
-			flags := []string{"--talosconfig", path, "--context", c.Cluster.Name, "--endpoints", m.Address, "--nodes", m.Address}
+			flags := []string{"--talosconfig", path, "--context", c.Cluster.Name, "--endpoints", m.clientIP, "--nodes", m.clientIP}
 			return run(ctx, tc, tf, append(flags, args...)...)
 		},
 		kube: func(endpoint string) ([]byte, error) {

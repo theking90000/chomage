@@ -24,6 +24,11 @@ func must(t *testing.T, err error) {
 
 func syntheticClients(t *testing.T) (intent.Config, string) {
 	t.Helper()
+	return syntheticClientsAt(t, ip)
+}
+
+func syntheticClientsAt(t *testing.T, endpoint string) (intent.Config, string) {
+	t.Helper()
 	if _, err := exec.LookPath("talosctl"); err != nil {
 		t.Skip("requires local talosctl v1.14.8 for offline synthetic credentials")
 	}
@@ -32,7 +37,7 @@ func syntheticClients(t *testing.T) (intent.Config, string) {
 	must(t, err)
 	defer clear(secrets)
 	trust, tc, kc, err := talosconfig.InitialClients(t.Context(), talosconfig.Request{
-		Name: c.Cluster.Name, Role: "controlplane", Endpoint: netip.MustParseAddr(ip), TalosVersion: c.Cluster.Talos, KubernetesVersion: kubernetes, Secrets: secrets,
+		Name: c.Cluster.Name, Role: "controlplane", Endpoint: netip.MustParseAddr(endpoint), TalosVersion: c.Cluster.Talos, KubernetesVersion: kubernetes, Secrets: secrets,
 	})
 	must(t, err)
 	defer clear(tc)
@@ -141,15 +146,20 @@ func TestPrivateInputBoundaries(t *testing.T) {
 // Scripts verify explicit selectors and sealed files without reading keys.
 func fakeTools(t *testing.T, bin string, f *transcript) {
 	t.Helper()
+	fakeToolsAt(t, bin, f, ip)
+}
+
+func fakeToolsAt(t *testing.T, bin string, f *transcript, endpoint string) {
+	t.Helper()
 	for _, tool := range []string{"talosctl", "kubectl-1.37"} {
 		var body strings.Builder
 		body.WriteString("#!/bin/sh\nset -eu\n[ \"$HOME\" = /nonexistent ] && [ \"$KUBECONFIG\" = /dev/null ] && [ \"$TALOSCONFIG\" = /dev/null ] || exit 91\n")
 		reports := f.talos
 		if tool == "talosctl" {
-			body.WriteString(`if [ "$*" = "version --client --short" ]; then printf 'Client:\nTalos v1.14.8\n'; exit; fi
-[ "$1 $2 $3 $4 $5 $6 $7 $8" = "--talosconfig /proc/self/fd/3 --context synthetic --endpoints 192.0.2.10 --nodes 192.0.2.10" ] || exit 90
+			fmt.Fprintf(&body, `if [ "$*" = "version --client --short" ]; then printf 'Client:\nTalos v1.14.8\n'; exit; fi
+[ "$1 $2 $3 $4 $5 $6 $7 $8" = "--talosconfig /proc/self/fd/3 --context synthetic --endpoints %s --nodes %s" ] || exit 90
 shift 8
-`)
+`, endpoint, endpoint)
 		} else {
 			body.WriteString(`if [ "$*" = "version --client --output=json" ]; then printf '%s' '{"clientVersion":{"gitVersion":"v1.37.1"}}'; exit; fi
 [ "$1 $2 $3 $4 $5 $6 $7" = "--kubeconfig /proc/self/fd/3 --context admin@synthetic --request-timeout=10s get --raw" ] || exit 90
@@ -174,6 +184,39 @@ shift 7
 		}
 		body.WriteString("*) echo UNEXPECTED >&2; exit 93;;\nesac\n")
 		must(t, os.WriteFile(filepath.Join(bin, tool), []byte(body.String()), 0700))
+	}
+}
+
+func TestPublicCommissioningUsesPrivateOperatorEndpoint(t *testing.T) {
+	c, dir := syntheticClientsAt(t, nodeIP)
+	c = withTunnel(t, c)
+	s, first := operatorFixture(t, false)
+	c.Tunnel.Operator = s.m.tunnel.Operator
+	bin := t.TempDir()
+	fakeToolsAt(t, bin, first, nodeIP)
+	t.Setenv("PATH", bin)
+	ctx := t.Context()
+	p, err := Check(ctx, c, dir)
+	must(t, err)
+	c.Cluster.Trust.Pending = intent.StartingEtcd
+	must(t, Bootstrap(ctx, c, dir, p, currentReservation))
+	_, ready := operatorFixture(t, true)
+	fakeToolsAt(t, bin, ready, nodeIP)
+	if uid, err := Ready(ctx, c, dir); uid != namespaceID || err != nil {
+		t.Fatal("private commissioning", err)
+	}
+	for _, file := range []string{"talosconfig", "kubeconfig"} {
+		path := filepath.Join(dir, file)
+		raw, err := os.ReadFile(path)
+		must(t, err)
+		defer clear(raw)
+		changed := bytes.ReplaceAll(raw, []byte(nodeIP), []byte(ip))
+		defer clear(changed)
+		must(t, os.WriteFile(path, changed, 0600))
+		if uid, err := Ready(ctx, c, dir); uid != "" || !errors.Is(err, ErrProfile) {
+			t.Fatal("management endpoint accepted", file, err)
+		}
+		must(t, os.WriteFile(path, raw, 0600))
 	}
 }
 

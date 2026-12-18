@@ -42,11 +42,14 @@ observations if the cluster never becomes ready.
 
 ## Management and node addresses
 
-Talos clients, Kubernetes clients, RPC node identifiers and the physical
-uplink always use `Machine.spec.address`. Without a Tunnel, this is also
-the node address. With a Tunnel, `Config.NodeAddress` selects the enrolled
-hub's private IPv4 address. The public UDP endpoint supplies the WireGuard
-listener port and may have a different IP behind provider NAT.
+The physical uplink, SSH and maintenance use `Machine.spec.address`. After
+installation, Talos and Kubernetes clients use `Config.ClientAddress`.
+When the hub has an enrolled operator this must be the hub's private
+WireGuard address. Otherwise it remains the management address. Talos RPC
+metadata, etcd status and directory listings must identify the same client
+target. In either Tunnel mode `Config.NodeAddress` selects the private hub
+address for etcd and Kubernetes node identity. The public UDP endpoint
+supplies the WireGuard listener port and may have a different IP behind NAT.
 
 Commissioning checks the observed [LinkStatus](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/machinery/resources/network/link_status.go)
 of `wg0` against the enrolled key, configured port, MTU 1420 and zero firewall

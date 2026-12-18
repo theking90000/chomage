@@ -173,7 +173,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	expected := map[string]string{}
 	names := c.Names()
 	if c.Tunnel != nil {
-		// Verify the management endpoint before using its Talos proxy.
+		// Verify the hub endpoint before using its Talos proxy.
 		names = append(c.ControlPlanes(), slices.DeleteFunc(names, func(n string) bool { return n == c.Tunnel.Hub })...)
 	}
 	for _, name := range names {
@@ -195,7 +195,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 				expected[t.name] = c.NodeAddress(name)
 			}
 			if leaderIP == "" || t.etcdHealthy {
-				leaderIP = m.Address
+				leaderIP = c.ClientAddress(name)
 			}
 		}
 	}

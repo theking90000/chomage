@@ -93,13 +93,13 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	return nil
 }
 
-func checkListeners(ctx context.Context, r reader, management, node, hostname string) bool {
+func checkListeners(ctx context.Context, r reader, target, node, hostname string) bool {
 	type spec struct {
 		Name                                                            string
 		AdvertisedAddresses, ListenPeerAddresses, ListenClientAddresses []string
 		ExtraArgs                                                       map[string]string
 	}
-	s, e := one[spec](ctx, r, management, "EtcdSpecs.etcd.talos.dev")
+	s, e := one[spec](ctx, r, target, "EtcdSpecs.etcd.talos.dev")
 	return e == nil && s.Name == hostname && len(s.ExtraArgs) == 0 && slices.Equal(s.AdvertisedAddresses, []string{node}) &&
 		slices.Equal(s.ListenPeerAddresses, []string{node}) && slices.Equal(s.ListenClientAddresses, []string{"127.0.0.1", node})
 }
