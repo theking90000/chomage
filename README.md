@@ -11,7 +11,7 @@ Chomage manages a Talos and Kubernetes platform from a private Git instance. Thi
 
 ## Start
 
-Build on Linux with Go 1.26 and Make. Put `bin/` on your PATH. Git needs an author identity.
+Build on Linux with Go 1.26 and Make. Put `bin/` on your PATH. `bootstrap init` uses your configured Git identity when available. On a fresh workstation it can create the first commit with a temporary bootstrap identity without changing your Git configuration.
 
 ```sh
 make build
