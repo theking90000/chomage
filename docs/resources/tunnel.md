@@ -1,6 +1,6 @@
 # Tunnel
 
-A `Tunnel` defines a private network for the cluster. Add [this resource](tunnel.yaml) alongside the [first Machine](machine.md) **before enrollment** to choose WireGuard. It can live anywhere in the same repository. The name `backbone` is arbitrary. The hub must refer to the Machine's `metadata.name`.
+A `Tunnel` defines a private network for the cluster. Add the following resource alongside the [first Machine](machine.md#new-machine) **before enrollment** to choose WireGuard. It can live anywhere in the same repository. The name `backbone` is arbitrary. The hub must refer to the Machine's `metadata.name`.
 
 ```yaml
 apiVersion: chomage.dev/v1

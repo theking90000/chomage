@@ -5,7 +5,6 @@ import (
 	"crypto/ecdh"
 	"encoding/base64"
 	"maps"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -28,7 +27,7 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile("../../docs/resources/tunnel.yaml")
+	b, err := Encode(NewResource("Tunnel", "backbone", Tunnel{Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24"}))
 	if err != nil {
 		t.Fatal(err)
 	}

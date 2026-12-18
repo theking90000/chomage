@@ -1,7 +1,0 @@
-apiVersion: chomage.dev/v1
-kind: Machine
-metadata:
-  name: beacon
-spec:
-  role: controlplane
-  address: 192.0.2.10

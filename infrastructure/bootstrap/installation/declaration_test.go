@@ -13,16 +13,21 @@ import (
 
 const declaredPath = "unstructured/anything #1.yaml"
 
+func exampleYAML(t *testing.T, resource string) []byte {
+	t.Helper()
+	doc, err := os.ReadFile("../../../docs/resources/" + resource + ".md")
+	must(t, err)
+	_, rest, start := bytes.Cut(doc, []byte("```yaml\n"))
+	body, _, end := bytes.Cut(rest, []byte("\n```"))
+	if !start || !end {
+		t.Fatalf("missing YAML example in %s.md", resource)
+	}
+	return append(body, '\n')
+}
+
 func declaration(t *testing.T, extra string) []byte {
 	t.Helper()
-	raw, e := os.ReadFile("../../../docs/resources/machine.yaml")
-	must(t, e)
-	doc, e := os.ReadFile("../../../docs/resources/machine.md")
-	must(t, e)
-	if !bytes.Contains(doc, raw) {
-		t.Fatal("reference and copyable Machine differ")
-	}
-	return append(raw, extra...)
+	return append(exampleYAML(t, "machine"), extra...)
 }
 
 // Put the documented resource in an arbitrary stream with a neighbor on

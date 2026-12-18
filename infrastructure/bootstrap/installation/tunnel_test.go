@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -14,8 +13,7 @@ import (
 
 func declareTunnel(t *testing.T, d *drill) ([]byte, []byte) {
 	t.Helper()
-	raw, err := os.ReadFile("../../../docs/resources/tunnel.yaml")
-	must(t, err)
+	raw := exampleYAML(t, "tunnel")
 	// Keep the UDP address different from both the enrollment address and
 	// the future Kubernetes address, as with a port-forwarded hub.
 	raw = bytes.Replace(raw, []byte("192.0.2.10:"), []byte("203.0.113.29:"), 1)

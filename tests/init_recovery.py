@@ -12,6 +12,15 @@ import yaml
 TOOL = Path(os.environ.get('BOOTSTRAP', Path(__file__).resolve().parents[1] / 'bin' / 'bootstrap')).resolve()
 
 
+def example(kind):
+    path = Path(__file__).resolve().parents[1] / "docs" / "resources" / f"{kind}.md"
+    _, start, rest = path.read_bytes().partition(b"```yaml\n")
+    body, end, _ = rest.partition(b"\n```")
+    if not start or not end:
+        raise RuntimeError(f"Missing YAML example in {path.name}")
+    return body + b"\n"
+
+
 def environment(home):
     home.mkdir(mode=0o700)
     return {
@@ -103,8 +112,7 @@ def exercise(root):
     public["machine"], public["flux"] = public["flux"], public["machine"]
     merged = clone / "anywhere" / "mixed.yaml"
     merged.parent.mkdir()
-    machine = Path(__file__).resolve().parents[1] / "docs" / "resources" / "machine.yaml"
-    merged.write_bytes(b"---\n".join([original, machine.read_bytes(), (clone / "cluster.yaml").read_bytes()]))
+    merged.write_bytes(b"---\n".join([original, example("machine"), (clone / "cluster.yaml").read_bytes()]))
     keyfile.unlink()
     (clone / "cluster.yaml").unlink()
     before = merged.read_bytes()
@@ -113,9 +121,7 @@ def exercise(root):
     if preview.get("observed") is not False or "beacon" not in preview.get("next", ""):
         raise RuntimeError("The offline plan missed the documented Machine")
     print("The documented Machine was discovered in a mixed stream without contacting a guest.")
-    tunnel = machine.with_name("tunnel.yaml").read_bytes()
-    if tunnel not in machine.with_name("tunnel.md").read_bytes():
-        raise RuntimeError("The Tunnel example disagrees with the reference")
+    tunnel = example("tunnel")
     # Keep the workstation, public UDP and private node addresses distinct.
     tunnel = tunnel.replace(b"192.0.2.10:51820", b"203.0.113.31:51820")
     before += b"---\n" + tunnel

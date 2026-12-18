@@ -4,7 +4,7 @@ A `Machine` declares one server in the [instance resource set](README.md). Put t
 
 ## New machine
 
-For the first server in a fresh instance, copy [this example](machine.yaml) and replace the example address with the guest's direct IPv4 address.
+For the first server in a fresh instance, replace `192.0.2.10` with the guest's management IPv4 address.
 
 ```yaml
 apiVersion: chomage.dev/v1

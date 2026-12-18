@@ -14,23 +14,11 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 
 ## Machine
 
-For the **first server**, the entire document can be as short as [machine.yaml](machine.yaml).
-
-```yaml
-apiVersion: chomage.dev/v1
-kind: Machine
-metadata:
-  name: beacon
-spec:
-  role: controlplane
-  address: 192.0.2.10
-```
-
-Replace the example address. See [Machine fields](machine.md) for SSH access, constraints, discovery, supported roles and the limits on joining existing clusters.
+The [Machine reference](machine.md#new-machine) includes the complete first-server example, SSH settings, hardware checks and supported roles.
 
 ## Tunnel
 
-Use [one Tunnel](tunnel.md) before first installation to separate management addresses, the public UDP endpoint and private node addresses. The [example](tunnel.yaml) works alongside the Machine above. The Machine fields stay the same.
+Use [one Tunnel](tunnel.md) before first installation to separate management addresses, the public UDP endpoint and private node addresses. Its example uses the same hub name as the Machine example.
 
 ## Cluster
 
