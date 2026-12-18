@@ -1,6 +1,8 @@
 # Create an instance
 
-Run `bootstrap init workshop` from the directory in which you want to create a checkout. For an empty clone run `bootstrap init` inside it. The command needs a Git author and committer. It refuses to overwrite an existing working tree or history.
+Run `bootstrap init workshop` from the directory in which you want to create a checkout. For an empty clone run `bootstrap init` inside it. The command refuses to overwrite an existing working tree or history.
+
+The initial commit uses your configured Git author and committer. If either identity is missing, bootstrap uses `Chomage bootstrap <bootstrap@chomage.invalid>` for that role on this commit only. Your Git identity settings stay unchanged.
 
 The CLI asks for a name, existing private Git remote, recovery method, optional dashboard writer and first publication. Passphrase protection is the interactive default. Use a unique passphrase of at least 16 characters, entered only at the private terminal prompt. The Git host, account access and initial clone remain external prerequisites.
 

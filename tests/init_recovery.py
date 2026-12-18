@@ -17,8 +17,6 @@ def environment(home):
     return {
         "HOME": str(home), "PATH": os.environ["PATH"], "LC_ALL": "C",
         "XDG_CONFIG_HOME": str(home / ".config"),
-        "GIT_AUTHOR_NAME": "Chomage test", "GIT_AUTHOR_EMAIL": "test@example.org",
-        "GIT_COMMITTER_NAME": "Chomage test", "GIT_COMMITTER_EMAIL": "test@example.org",
         "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
         "GIT_ALLOW_PROTOCOL": "file",
     }
@@ -57,6 +55,9 @@ def exercise(root):
             "https://github.com/example/instance.git", "--recovery",
             "passphrase", "--dashboard-writer")
     output = invoke(source, first, TOOL, *args, password=password)
+    identities = invoke(source, first, "git", "log", "-1", "--format=%an <%ae>%n%cn <%ce>", "main")
+    if identities != b"Chomage bootstrap <bootstrap@chomage.invalid>\n" * 2:
+        raise RuntimeError("Unexpected initial identity in a fresh home")
     tree = invoke(source, first, "git", "ls-tree", "-r", "--name-only", "main").decode().splitlines()
     if tree != ["cluster.yaml", "keys.yaml"]:
         raise RuntimeError("The initial commit must contain exactly two YAML resources")

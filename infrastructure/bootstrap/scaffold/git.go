@@ -16,7 +16,10 @@ import (
 
 // A fresh checkout has no history or staged files. Keep Git operations local
 // unless publication has been explicitly selected.
-type gitRepo struct{ dir string }
+type gitRepo struct {
+	dir       string
+	commitEnv []string
+}
 
 var objectID = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 
@@ -35,8 +38,18 @@ func gitEnv() []string {
 func (g gitRepo) run(ctx context.Context, in []byte, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "http.followRedirects=false"}, args...)...)
-	cmd.Env = gitEnv()
+	options := []string{"-c", "core.fsmonitor=false", "-c", "http.followRedirects=false"}
+	env := gitEnv()
+	switch args[0] {
+	case "var", "commit-tree":
+		// Avoid guessing an operator's identity from the workstation.
+		options = append(options, "-c", "user.useConfigOnly=true")
+		fallthrough
+	case "update-ref":
+		env = append(env, g.commitEnv...)
+	}
+	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
+	cmd.Env = env
 	cmd.Dir = g.dir
 	cmd.Stdin = bytes.NewReader(in)
 	cmd.WaitDelay = time.Second
@@ -120,7 +133,15 @@ func (g gitRepo) verifyEmptyRemote(ctx context.Context, url string) error {
 	return nil
 }
 
-func (g gitRepo) prepare(ctx context.Context, cloned bool, origin, requested string, push bool) error {
+func (g gitRepo) hasIdentity(ctx context.Context, role string) bool {
+	// Git rejects a blank name but can return "Name <> <timestamp>".
+	ident, err := g.read(ctx, "var", role+"IDENT")
+	name, rest, _ := strings.Cut(ident, " <")
+	email, _, ok := strings.Cut(rest, "> ")
+	return err == nil && ok && strings.TrimSpace(name) != "" && strings.TrimSpace(email) != ""
+}
+
+func (g *gitRepo) prepare(ctx context.Context, cloned bool, origin, requested string, push bool) error {
 	if !cloned {
 		if _, err := g.read(ctx, "init", "--quiet", "--initial-branch=main"); err != nil {
 			return err
@@ -133,9 +154,15 @@ func (g gitRepo) prepare(ctx context.Context, cloned bool, origin, requested str
 	if actual != origin {
 		return errors.New("origin changed during initialization")
 	}
-	for _, identity := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
-		if _, err = g.read(ctx, "var", identity); err != nil {
-			return errors.New("configure your Git user.name and user.email before initialization")
+	// Preserve each complete Git identity independently. Overrides are
+	// confined to child processes for this initial commit and its reflog.
+	for _, role := range []string{"GIT_AUTHOR_", "GIT_COMMITTER_"} {
+		if g.hasIdentity(ctx, role) {
+			continue
+		}
+		g.commitEnv = append(g.commitEnv, role+"NAME=Chomage bootstrap", role+"EMAIL=bootstrap@chomage.invalid")
+		if !g.hasIdentity(ctx, role) {
+			return errors.New("cannot establish the initial Git commit identity")
 		}
 	}
 	if origin == "" && requested != "" {

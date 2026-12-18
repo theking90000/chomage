@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,6 +80,67 @@ func (f *fixture) assertOffline(t *testing.T) {
 		t.Fatal("unexpected remote operation")
 	}
 }
+
+func TestInitialCommitIdentity(t *testing.T) {
+	const fallback = "Chomage bootstrap <bootstrap@chomage.invalid>"
+	const operator = "Ada Example <ada@example.org>"
+	const config = "[user]\n\tname = Ada Example\n\temail = ada@example.org\n\tuseConfigOnly = true\n"
+	for _, tt := range []struct {
+		name, global, author, committer string
+	}{
+		{"empty home", "", fallback, fallback},
+		{"explicit only", "[user]\n\tuseConfigOnly = true\n", fallback, fallback},
+		{"partial config", "[user]\n\tname = Incomplete\n", fallback, fallback},
+		{"blank email", "[user]\n\tname = Incomplete\n\temail =\n", fallback, fallback},
+		{"blank name", "[user]\n\tname =\n\temail = ada@example.org\n", fallback, fallback},
+		{"configured", config, operator, operator},
+		{"author override", "", "Author <author@example.org>", fallback},
+		{"committer override", config, operator, "Committer <committer@example.org>"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := fresh(t)
+			global := filepath.Join(f.root, ".gitconfig")
+			t.Setenv("GIT_CONFIG_GLOBAL", global)
+			t.Setenv("EMAIL", "implicit@example.org")
+			for _, name := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
+				// fresh already registered cleanup for each variable.
+				if err := os.Unsetenv(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.global != "" {
+				if err := os.WriteFile(global, []byte(tt.global), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch tt.name {
+			case "author override":
+				t.Setenv("GIT_AUTHOR_NAME", "Author")
+				t.Setenv("GIT_AUTHOR_EMAIL", "author@example.org")
+			case "committer override":
+				t.Setenv("GIT_COMMITTER_NAME", "Committer")
+				t.Setenv("GIT_COMMITTER_EMAIL", "committer@example.org")
+			}
+			before := gitEnv()
+			if err := f.run(t, "", f.dir, "--non-interactive", "--no-push"); err != nil {
+				t.Fatal(err)
+			}
+			f.assertOffline(t)
+			got := git(t, f.dir, "log", "-1", "--format=%an <%ae>%n%cn <%ce>", "main")
+			if got != tt.author+"\n"+tt.committer {
+				t.Fatal("unexpected author or committer")
+			}
+			data, err := os.ReadFile(global)
+			if tt.global == "" && !errors.Is(err, os.ErrNotExist) || string(data) != tt.global {
+				t.Fatal("changed the operator's Git configuration")
+			}
+			if strings.Contains(git(t, f.dir, "config", "--local", "--list"), "user.") || !slices.Equal(before, gitEnv()) {
+				t.Fatal("persisted an identity in the checkout or process environment")
+			}
+		})
+	}
+}
+
 func TestLocalInitCreatesDraft(t *testing.T) {
 	f := fresh(t)
 	if err := f.run(t, "", "--non-interactive", f.dir); err != nil {
