@@ -11,6 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 type resource[T any] struct {
@@ -67,10 +68,6 @@ type disk struct {
 	ReadOnly *bool  `json:"readonly"`
 	CDROM    *bool  `json:"cdrom"`
 }
-type link struct {
-	MAC   string `json:"hardwareAddr"`
-	State string `json:"operationalState"`
-}
 type status struct {
 	Stage  string
 	Status struct{ Ready bool }
@@ -82,8 +79,12 @@ type talosNode struct {
 	name        string
 }
 
-func probeTalos(ctx context.Context, r reader, m intent.Machine) (talosNode, string) {
+func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (talosNode, string) {
+	m := c.Machines[name]
 	ip := m.Address
+	if c.Tunnel != nil && name != c.Tunnel.Hub {
+		ip = c.NodeAddress(name)
+	}
 	out := talosNode{machine: reconcile.Machine{Phase: reconcile.Partial}}
 	a := &out.machine
 	si, err := one[struct{ UUID string }](ctx, r, ip, "systeminformation")
@@ -98,13 +99,13 @@ func probeTalos(ctx context.Context, r reader, m intent.Machine) (talosNode, str
 		a.Phase = reconcile.Mismatch
 		return out, "unexpected hardware UUID"
 	}
-	links, err := get[link](ctx, r, ip, "links")
+	links, err := get[networking.LinkStatus](ctx, r, ip, "links")
 	if err != nil {
 		return out, "no network interface evidence"
 	}
 	match := 0
 	for _, iface := range links {
-		if strings.ToLower(iface.Spec.MAC) == m.Identity.MAC && iface.Spec.State == "up" {
+		if strings.ToLower(iface.Spec.HardwareAddr) == m.Identity.MAC && iface.Spec.OperationalState == "up" {
 			match++
 			a.Identity.MAC = m.Identity.MAC
 		}
@@ -112,6 +113,15 @@ func probeTalos(ctx context.Context, r reader, m intent.Machine) (talosNode, str
 	if match != 1 {
 		a.Phase = reconcile.Mismatch
 		return out, "the expected MAC must identify exactly one active interface"
+	}
+	if c.Tunnel != nil {
+		a.Tunnel, err = checkTunnel(ctx, r, ip, c, name, links)
+		if err != nil {
+			if errors.Is(err, networking.ErrLinkMismatch) {
+				a.Phase = reconcile.Mismatch
+			}
+			return out, "incomplete or conflicting WireGuard link, peer or address evidence"
+		}
 	}
 	sd, err := one[struct{ DevPath string }](ctx, r, ip, "systemdisk")
 	if err != nil {
@@ -182,6 +192,9 @@ func probeTalos(ctx context.Context, r reader, m intent.Machine) (talosNode, str
 	}
 	a.Healthy = st.Status.Ready
 	if role == "controlplane" {
+		if c.Tunnel != nil && !checkListeners(ctx, r, ip, c.NodeAddress(name), out.name) {
+			return out, "etcd is not bound to the approved tunnel address"
+		}
 		serviceList, err := get[service](ctx, r, ip, "services")
 		if err != nil {
 			return out, "unknown etcd state"
@@ -198,7 +211,7 @@ func probeTalos(ctx context.Context, r reader, m intent.Machine) (talosNode, str
 
 // Fail closed if a new CLI changes the table schema. Never infer membership
 // just from Kubernetes nodes or the desired number of control planes.
-func voters(ctx context.Context, r reader, ip string, health map[string]bool) (int, int) {
+func voters(ctx context.Context, r reader, ip string, health map[string]bool, expected map[string]string) (int, int) {
 	b, err := r.talos(ctx, ip, "etcd", "members")
 	if err != nil {
 		return 0, 0
@@ -214,6 +227,12 @@ func voters(ctx context.Context, r reader, ip string, health map[string]bool) (i
 		fields := strings.Fields(row)
 		if len(fields) != 6 || fields[0] != ip || fields[5] != "false" || seen[fields[1]] || names[fields[2]] {
 			return 0, 0
+		}
+		if len(expected) > 0 {
+			addr, ok := expected[fields[2]]
+			if !ok || fields[3] != "https://"+addr+":2380" || fields[4] != "https://"+addr+":2379" {
+				return 0, 0
+			}
 		}
 		seen[fields[1]] = true
 		names[fields[2]] = true

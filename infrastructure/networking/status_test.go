@@ -1,0 +1,55 @@
+package networking
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/theking90000/chomage/configuration/intent"
+)
+
+func TestBoundPeerStatus(t *testing.T) {
+	m, keys := example(t)
+	for _, k := range keys {
+		defer clear(k)
+	}
+	net := &intent.Tunnel{Name: "backbone", Endpoint: m.Endpoint.String(), Hub: m.Hub, Subnet: "10.68.0.0/24", Peers: make(map[string]intent.TunnelPeer)}
+	for id, n := range m.Nodes {
+		net.Peers[id] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
+	}
+	hub := []PeerStatus{
+		{PublicKey: m.Nodes["nat"].PublicKey, Endpoint: "198.51.100.40:35472", PersistentKeepaliveInterval: "0s", AllowedIPs: []string{"10.68.0.2/32"}},
+		{PublicKey: m.Nodes["metal"].PublicKey, Endpoint: "", PersistentKeepaliveInterval: "0s", AllowedIPs: []string{"10.68.0.3/32"}},
+	}
+	nat := []PeerStatus{{PublicKey: m.Nodes["hub"].PublicKey, Endpoint: net.Endpoint, PersistentKeepaliveInterval: "25s", AllowedIPs: []string{"10.68.0.3/32", "10.68.0.1/32"}}}
+	if CheckPeers(net, "hub", hub) != nil || CheckPeers(net, "nat", nat) != nil {
+		t.Fatal("wrong hub or NAT status")
+	}
+	if nat[0].AllowedIPs[0] != "10.68.0.3/32" {
+		t.Fatal("modified evidence")
+	}
+	for _, scope := range []string{"hub", "nat"} {
+		peers := hub
+		if scope == "nat" {
+			peers = nat
+		}
+		if CheckPeers(net, scope, nil) == nil || CheckPeers(net, scope, peers[:len(peers)-1]) == nil {
+			t.Fatal("missing peer")
+		}
+		for _, edit := range []func(*PeerStatus){
+			func(x *PeerStatus) { x.PublicKey = m.Nodes[scope].PublicKey },
+			func(x *PeerStatus) { x.AllowedIPs = []string{"0.0.0.0/0"} },
+			func(x *PeerStatus) { x.PresharedKeyConfigured = true },
+			func(x *PeerStatus) { x.PersistentKeepaliveInterval = "10s" },
+			func(x *PeerStatus) { x.Endpoint = "invalid" },
+		} {
+			changed := slices.Clone(peers)
+			edit(&changed[0])
+			if CheckPeers(net, scope, changed) == nil {
+				t.Fatal("accepted incorrect peer", scope)
+			}
+		}
+	}
+	if CheckPeers(net, "hub", []PeerStatus{hub[0], hub[0]}) == nil || CheckPeers(net, "unknown", nat) == nil {
+		t.Fatal("unknown peer")
+	}
+}

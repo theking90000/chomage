@@ -65,6 +65,7 @@ type kubeFile struct {
 type Access struct {
 	talosPath, kubePath       string
 	talosContext, kubeContext string
+	talosHub                  string
 	talosHash, kubeHash       [32]byte
 }
 
@@ -248,6 +249,13 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 	}
 	if !pinned(cl.Cluster.CA, user.User.Certificate, user.User.Key, c.Cluster.Trust.KubernetesCA, kubeTime) {
 		return Access{}, errors.New("unexpected or expired Kubernetes CA or certificate")
+	}
+	if c.Tunnel != nil {
+		hub := c.Machines[c.Tunnel.Hub].Address
+		if len(tc.Endpoints) != 1 || tc.Endpoints[0] != hub || u.Hostname() != hub {
+			return Access{}, errors.New("management clients must target the enrolled hub address")
+		}
+		a.talosHub = hub
 	}
 	a.talosContext = t.Context
 	a.kubeContext = k.Current

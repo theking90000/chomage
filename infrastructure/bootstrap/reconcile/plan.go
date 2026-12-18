@@ -4,6 +4,7 @@ package reconcile
 import (
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -33,6 +34,31 @@ type Machine struct {
 	Ready    bool            `json:"ready"`
 	Healthy  bool            `json:"healthy"`
 	Memory   *Capacity       `json:"memory,omitempty"`
+	Tunnel   *TunnelEvidence `json:"tunnel,omitempty"`
+}
+
+// TunnelEvidence is set after checking the kernel interface and peer set.
+// The separate InternalIP comes from Kubernetes.
+type TunnelEvidence struct {
+	Address    string `json:"address"`
+	PublicKey  string `json:"publicKey"`
+	ListenPort uint16 `json:"listenPort"`
+	PeerCount  int    `json:"peerCount"`
+	InternalIP string `json:"internalIP"`
+}
+
+func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool {
+	if c.Tunnel == nil {
+		return observed == nil
+	}
+	peer := c.Tunnel.Peers[name]
+	ep, err := netip.ParseAddrPort(c.Tunnel.Endpoint)
+	count := 1
+	if name == c.Tunnel.Hub {
+		count = len(c.Tunnel.Peers) - 1
+	}
+	return err == nil && observed != nil && observed.Address == peer.Address && observed.InternalIP == peer.Address &&
+		observed.PublicKey == peer.PublicKey && observed.ListenPort == ep.Port() && observed.PeerCount == count
 }
 
 type Capacity struct {
@@ -103,6 +129,9 @@ func Compare(c intent.Config, s State) Plan {
 			continue
 		}
 		p.machine(n, c.Machines[n], a, c.Cluster.Talos)
+		if a.Phase == Installed && !matchesTunnel(c, n, a.Tunnel) {
+			p.Block(n, "tunnel", "unverified WireGuard identity, membership or Kubernetes node address")
+		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(s.Machines)) {
 		if _, active := c.Machines[n]; active {

@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -20,6 +21,7 @@ type node struct {
 	Spec     struct{ Unschedulable bool }
 	Status   struct {
 		Conditions  []struct{ Type, Status string }
+		Addresses   []struct{ Type, Address string }
 		NodeInfo    struct{ Architecture, SystemUUID, OSImage, KubeletVersion string }
 		Allocatable map[string]string
 	}
@@ -126,9 +128,19 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	health := map[string]bool{}
 	talosNames := map[string]string{}
 	var leaderIP string
-	for _, name := range c.Names() {
+	expected := map[string]string{}
+	names := c.Names()
+	if c.Tunnel != nil {
+		// Verify the management endpoint before using its Talos proxy.
+		names = append(c.ControlPlanes(), slices.DeleteFunc(names, func(n string) bool { return n == c.Tunnel.Hub })...)
+	}
+	for _, name := range names {
 		m := c.Machines[name]
-		t, issue := probeTalos(ctx, r, m)
+		if c.Tunnel != nil && name != c.Tunnel.Hub && leaderIP == "" {
+			d.warn(name, "no verified Talos proxy for this tunnel")
+			continue
+		}
+		t, issue := probeTalos(ctx, r, c, name)
 		s.Machines[name] = t.machine
 		if issue != "" {
 			d.warn(name, issue)
@@ -137,6 +149,9 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		talosNames[name] = t.name
 		if m.Role == "controlplane" && t.machine.Role == "controlplane" {
 			health[t.name] = t.etcdHealthy
+			if c.Tunnel != nil {
+				expected[t.name] = c.NodeAddress(name)
+			}
 			if leaderIP == "" || t.etcdHealthy {
 				leaderIP = m.Address
 			}
@@ -146,7 +161,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		d.warn("cluster", "no authenticated and verified Talos control plane")
 		return d
 	}
-	s.Voters, s.HealthyVoters = voters(ctx, r, leaderIP, health)
+	s.Voters, s.HealthyVoters = voters(ctx, r, leaderIP, health, expected)
 	var ns struct{ Metadata meta }
 	b, err := r.kube(ctx, "/api/v1/namespaces/kube-system")
 	if err != nil || json.Unmarshal(b, &ns) != nil || ns.Metadata.Name != "kube-system" || !intent.UUID(ns.Metadata.UID) {
@@ -209,6 +224,21 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 			a.Phase = reconcile.Mismatch
 			s.Machines[name] = a
 			continue
+		}
+		if a.Tunnel != nil {
+			count := 0
+			for _, addr := range n.Status.Addresses {
+				if addr.Type == "InternalIP" {
+					count++
+					a.Tunnel.InternalIP = addr.Address
+				}
+			}
+			if count != 1 || a.Tunnel.InternalIP != c.NodeAddress(name) {
+				a.Phase = reconcile.Mismatch
+				s.Machines[name] = a
+				d.warn(name, "Kubernetes InternalIP does not match the tunnel assignment")
+				continue
+			}
 		}
 		matched[name] = true
 		a.Arch = n.Status.NodeInfo.Architecture

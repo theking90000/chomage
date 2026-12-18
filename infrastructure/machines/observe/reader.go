@@ -53,7 +53,11 @@ func (a Access) query(ctx context.Context, tool, path string, expected [32]byte,
 }
 
 func (a Access) talos(ctx context.Context, address string, args ...string) ([]byte, error) {
-	common := []string{"--talosconfig", a.talosPath, "--context", a.talosContext, "--endpoints", address, "--nodes", address}
+	endpoint := address
+	if a.talosHub != "" {
+		endpoint = a.talosHub
+	}
+	common := []string{"--talosconfig", a.talosPath, "--context", a.talosContext, "--endpoints", endpoint, "--nodes", address}
 	return a.query(ctx, "talosctl", a.talosPath, a.talosHash, append(common, args...)...)
 }
 func (a Access) kube(ctx context.Context, path string) ([]byte, error) {
