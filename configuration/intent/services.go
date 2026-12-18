@@ -24,6 +24,84 @@ type Application struct {
 	Package string         `yaml:"package"`
 	Version string         `yaml:"version"`
 	Values  map[string]any `yaml:"values,omitempty"`
+	// Only a separate, explicitly typed resource can request Git access.
+	Repository *RepositoryGrant `yaml:"-"`
+}
+
+// RepositoryGrant requests a credential boundary around one otherwise
+// ordinary application. A request in Git alone never grants access.
+type RepositoryGrant struct {
+	Access      string `yaml:"access"`
+	ChartDigest string `yaml:"chartDigest"`
+}
+
+type repositoryApplication struct {
+	Application     `yaml:",inline"`
+	RepositoryGrant `yaml:",inline"`
+}
+
+func (a Application) Kind() string {
+	if a.Repository != nil {
+		return "RepositoryApplication"
+	}
+	return "Application"
+}
+
+// RepositoryClient is unique in a valid instance. Each protected release
+// needs a separate credential trust domain.
+func (c Config) RepositoryClient() (string, Application, bool) {
+	for name, app := range c.Applications {
+		if app.Repository != nil {
+			return name, app, true
+		}
+	}
+	return "", Application{}, false
+}
+
+var imagePath = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[1-9][0-9]{0,4})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+$`)
+
+// RepositoryImage returns an immutable, tag-free reference. No service
+// account, projected credentials or registry secret can be supplied in Git.
+func (a Application) RepositoryImage() (string, bool) {
+	image, ok := a.Values["image"].(map[string]any)
+	if !ok || len(image) != 2 {
+		return "", false
+	}
+	repo, _ := image["repository"].(string)
+	digest, _ := image["digest"].(string)
+	if !Digest(digest) || len(repo) > 255 || strings.Contains(repo, "..") || !imagePath.MatchString(repo) {
+		return "", false
+	}
+	host, _, _ := strings.Cut(repo, "/")
+	if _, p, ok := strings.Cut(host, ":"); ok {
+		if _, e := strconv.ParseUint(p, 10, 16); e != nil {
+			return "", false
+		}
+	} else if !strings.Contains(host, ".") && host != "localhost" {
+		return "", false
+	}
+	return repo + "@" + digest, true
+}
+
+func (a Application) checkGrant(charts string) error {
+	g := a.Repository
+	if g == nil || (g.Access != "read" && g.Access != "write") {
+		return errors.New("repository access must be read or write")
+	}
+	if !strings.HasPrefix(charts, "oci://") || !Digest(g.ChartDigest) {
+		return errors.New("repository access requires a pinned chartDigest and an OCI chart source")
+	}
+	if _, ok := a.RepositoryImage(); !ok {
+		return errors.New("repository access requires a registry-qualified image repository and sha256 digest")
+	}
+	for key := range a.Values {
+		switch key {
+		case "image", "resources", "scratchSize", "tolerateControlPlane":
+		default:
+			return errors.New("unsupported repository application value, Git credentials and binding are supplied by the platform")
+		}
+	}
+	return nil
 }
 
 var repoRE = regexp.MustCompile(`^ssh://git@([a-z0-9][a-z0-9.-]*[a-z0-9])(?::([1-9][0-9]{0,4}))?/([a-zA-Z0-9_][a-zA-Z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
@@ -107,8 +185,18 @@ func (c Config) validateApplications() error {
 			return errors.New("cluster charts must be an OCI or HTTPS repository without credentials")
 		}
 	}
+	hasClient := false
 	for _, name := range c.ApplicationNames() {
 		a := c.Applications[name]
+		if a.Repository != nil {
+			if hasClient {
+				return errors.New("only one RepositoryApplication can use the dedicated repository identity")
+			}
+			if err := a.checkGrant(c.Charts); err != nil {
+				return fmt.Errorf("application %s, %w", name, err)
+			}
+			hasClient = true
+		}
 		if !Name(name) || len(name) > 48 || !Name(a.Package) || len(a.Version) > 128 || !chartVersion.MatchString(a.Version) {
 			return errors.New("expected a short application name, package and exact chart version")
 		}

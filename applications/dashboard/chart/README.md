@@ -4,7 +4,7 @@ This chart renders exactly one Deployment and one NetworkPolicy that denies ingr
 
 ## Public application settings
 
-The [Application example](../examples/console.yaml) supplies an image repository without a tag, a pinned `sha256` digest, and CPU and memory settings. Its package and version select the chart. The instance contains no Kubernetes binding, account name or Git credential references.
+The [RepositoryApplication example](../examples/console.yaml) supplies an image repository without a tag, a pinned `sha256` digest, and CPU and memory settings. Its package, version and OCI manifest digest identify the approved chart. Set `access` to `read` or explicitly request `write`. The instance contains no Kubernetes binding, account name or Git credential references.
 
 ## Platform contract
 

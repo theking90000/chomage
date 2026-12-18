@@ -175,9 +175,19 @@ func (f Files) compile(draft bool) (Config, error) {
 				c.Retired = map[string]string{}
 			}
 			c.Retired[name] = s.UUID
-		case "Application":
+		case "Application", "RepositoryApplication":
+			if _, duplicate := c.Applications[name]; duplicate {
+				return Config{}, fmt.Errorf("duplicate application named %s", name)
+			}
 			var a Application
-			if err := content(r, &a); err != nil {
+			if r.doc.Kind == "RepositoryApplication" {
+				var protected repositoryApplication
+				if err := content(r, &protected); err != nil {
+					return Config{}, err
+				}
+				a = protected.Application
+				a.Repository = &protected.RepositoryGrant
+			} else if err := content(r, &a); err != nil {
 				return Config{}, err
 			}
 			if c.Applications == nil {
@@ -235,7 +245,11 @@ func Split(c Config) (Files, error) {
 		}
 	}
 	for name, a := range c.Applications {
-		if e := add("Application", name, "app-"+name+".yaml", a); e != nil {
+		var spec any = a
+		if a.Repository != nil {
+			spec = repositoryApplication{a, *a.Repository}
+		}
+		if e := add(a.Kind(), name, "app-"+name+".yaml", spec); e != nil {
 			return nil, e
 		}
 	}

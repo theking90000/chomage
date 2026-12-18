@@ -39,6 +39,9 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 	if len(c.Applications) > 0 && c.Charts == "" {
 		return out, errors.New("set Cluster.spec.charts to the trusted chart repository for these applications")
 	}
+	if _, _, requested := c.RepositoryClient(); requested {
+		return out, errors.New("an isolated repository binding is required before delivering this application")
+	}
 	if !validScope(c) {
 		return out, errors.New("invalid or noncanonical delivery scope")
 	}

@@ -144,7 +144,7 @@ export function instance(data: ObjectData): Instance {
     files: array(data.files).flatMap(f => {
       const documents = array(f.documents).map(d => ({ name: text(d.name), kind: text(d.kind) }))
       if (!allowedPath(text(f.path)) || !documents.length || documents.some(d =>
-        !validName(d.name) || !['Cluster', 'Machine', 'Application', 'RetiredMachine'].includes(d.kind))) return []
+        !validName(d.name) || !['Cluster', 'Machine', 'Application', 'RepositoryApplication', 'RetiredMachine'].includes(d.kind))) return []
       return [{ path: text(f.path), content: text(f.content), documents }]
     }),
     applications: array(data.applications).map(a => ({

@@ -47,7 +47,8 @@
         "limits": { "$ref": "#/definitions/quantities" }
       }
     },
-    "scratchSize": { "$ref": "#/definitions/size" }
+    "scratchSize": { "$ref": "#/definitions/size" },
+    "tolerateControlPlane": { "type": "boolean" }
   },
   "definitions": {
     "secretName": {

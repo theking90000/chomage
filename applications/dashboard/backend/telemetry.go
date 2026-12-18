@@ -213,6 +213,11 @@ func (k kubeReader) workloads(ctx context.Context, applications []applicationVie
 			return
 		}
 		item := &applications[i]
+		// Isolated releases do not live in the regular workload namespace.
+		// A namesake in that namespace would give misleading health results.
+		if item.isolated {
+			continue
+		}
 		name := item.Name
 		if release, ok := k.controller(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", namespace, name); ok {
 			spec := release.Spec

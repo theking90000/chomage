@@ -24,6 +24,12 @@ spec:
       serviceAccountName: {{ .Release.Name | quote }}
       automountServiceAccountToken: true
       enableServiceLinks: false
+      {{- if .Values.tolerateControlPlane }}
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      {{- end }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets:
         {{- range . }}

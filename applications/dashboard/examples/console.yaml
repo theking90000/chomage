@@ -1,10 +1,12 @@
 apiVersion: chomage.dev/v1
-kind: Application
+kind: RepositoryApplication
 metadata:
   name: console
 spec:
   package: dashboard
   version: 1.0.0
+  access: read
+  chartDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   values:
     image:
       repository: registry.example.invalid/chomage/dashboard

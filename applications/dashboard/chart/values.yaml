@@ -27,3 +27,6 @@ resources:
     ephemeral-storage: 256Mi
 
 scratchSize: 128Mi
+
+# Enable only if intentionally sharing a control plane with this application.
+tolerateControlPlane: false

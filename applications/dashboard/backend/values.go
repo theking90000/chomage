@@ -50,10 +50,10 @@ func publicDocuments(data []byte) ([]document, bool) {
 		switch obj.Kind {
 		case "Cluster", "Machine", "RetiredMachine":
 			// The shared intent decoder strictly validates each typed spec.
-		case "Application":
+		case "Application", "RepositoryApplication":
 			spec := &obj.Spec
 			doc.fixed = map[string]string{}
-			doc.copyable = true
+			doc.copyable = obj.Kind == "Application"
 			seen := map[string]bool{}
 			for i := 0; i < len(spec.Content); i += 2 {
 				k, v := spec.Content[i].Value, spec.Content[i+1]
@@ -62,7 +62,10 @@ func publicDocuments(data []byte) ([]document, bool) {
 				}
 				seen[k] = true
 				switch k {
-				case "package", "version":
+				case "package", "version", "chartDigest", "access":
+					if (k == "chartDigest" || k == "access") && obj.Kind != "RepositoryApplication" {
+						return nil, false
+					}
 					if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
 						return nil, false
 					}
@@ -159,6 +162,8 @@ func publicValues(doc *yaml.Node) (map[string]string, bool) {
 		value := node.Value
 		fixed[key] = node.Tag + ":" + value
 		switch key {
+		case "tolerateControlPlane":
+			return node.Tag == "!!bool"
 		case "image.repository":
 			return registryPath.MatchString(value) && !strings.Contains(value, "..")
 		case "binding":

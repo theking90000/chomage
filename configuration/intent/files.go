@@ -218,7 +218,7 @@ func (f Files) resources() ([]location, error) {
 				}
 			}
 			switch doc.Kind {
-			case "Cluster", "Machine", "Application", "RetiredMachine", "Keyring":
+			case "Cluster", "Machine", "Application", "RepositoryApplication", "RetiredMachine", "Keyring":
 			default:
 				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
 			}

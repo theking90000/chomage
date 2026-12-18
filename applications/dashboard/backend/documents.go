@@ -189,6 +189,17 @@ func protected(before, after intent.Config) bool {
 	if before.Cluster.Name != after.Cluster.Name || before.ClusterResource() != after.ClusterResource() || !maps.Equal(before.Retired, after.Retired) {
 		return true
 	}
+	// Runtime credentials must never authorize changing the code or
+	// permissions of the process that holds them.
+	for name, app := range before.Applications {
+		if app.Repository == nil {
+			continue
+		}
+		next := after.Applications[name]
+		if !reflect.DeepEqual(app.Repository, next.Repository) || !reflect.DeepEqual(app.Values["image"], next.Values["image"]) {
+			return true
+		}
+	}
 	for name, m := range before.Machines {
 		current, ok := after.Machines[name]
 		if !ok || m.Identity != current.Identity || !reflect.DeepEqual(m.Provisioning, current.Provisioning) {

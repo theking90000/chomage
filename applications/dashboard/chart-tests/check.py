@@ -195,10 +195,23 @@ class DashboardChart(unittest.TestCase):
                 error = render(values, reject=True)
                 self.assertRegex(error, "schema|exceeds|must differ")
 
+    def test_control_plane_requires_explicit_toleration(self):
+        def pod():
+            return one(render(self.values), "Deployment")["spec"]["template"]["spec"]
+        self.assertNotIn("tolerations", pod())
+        self.values["tolerateControlPlane"] = True
+        self.assertEqual(pod()["tolerations"], [
+            {"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}
+        ])
+        self.values["tolerateControlPlane"] = "true"
+        self.assertIn("schema", render(self.values, reject=True))
+
     def test_application_selects_this_exact_package(self):
         chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
         self.assertEqual(self.instance["apiVersion"], "chomage.dev/v1")
-        self.assertEqual(self.instance["kind"], "Application")
+        self.assertEqual(self.instance["kind"], "RepositoryApplication")
+        self.assertEqual(self.instance["spec"]["access"], "read")
+        self.assertRegex(self.instance["spec"]["chartDigest"], "^sha256:[a-f0-9]{64}$")
         self.assertEqual(self.instance["metadata"]["name"], RELEASE)
         self.assertEqual(self.instance["spec"]["package"], chart["name"])
         self.assertEqual(self.instance["spec"]["version"], chart["version"])

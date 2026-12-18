@@ -304,6 +304,7 @@ type observation struct {
 	ObservedAt string `json:"observedAt,omitempty"`
 }
 type applicationView struct {
+	isolated     bool
 	Name         string `json:"name"`
 	Package      string `json:"package"`
 	Version      string `json:"version"`
@@ -352,7 +353,7 @@ func (s snapshot) view(revision, token string, push bool) stateView {
 	}
 	for _, name := range c.ApplicationNames() {
 		app := c.Applications[name]
-		item := applicationView{Name: name, Package: app.Package, Version: app.Version, Source: s.sources[identity{"Application", name}]}
+		item := applicationView{Name: name, Package: app.Package, Version: app.Version, Source: s.sources[identity{app.Kind(), name}], isolated: app.Repository != nil}
 		if item.Source != "" {
 			item.Machine, _ = app.Values["machine"].(string)
 			if _, ok := s.templates[name]; ok && v.CanEdit {

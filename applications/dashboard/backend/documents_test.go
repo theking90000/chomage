@@ -59,6 +59,26 @@ func TestApplicationPublicValues(t *testing.T) {
 	if err != nil || s.files[dashboardFile] == nil {
 		t.Fatal("public dashboard values not recognized")
 	}
+	if _, ok := s.templates["console"]; ok {
+		t.Fatal("privileged applications must not be copied as templates")
+	}
+	for _, change := range [][2]string{
+		{"access: read", "access: write"},
+		{strings.Repeat("a", 64), strings.Repeat("c", 64)},
+		{strings.Repeat("b", 64), strings.Repeat("d", 64)},
+		{"version: 1.0.0", "version: 1.0.1"},
+	} {
+		next := strings.Replace(string(public), change[0], change[1], 1)
+		if err := s.validate(editRequest{Path: dashboardFile, Content: next}, true); !errors.Is(err, errLocked) {
+			t.Fatalf("permitted a protected application change: %v", err)
+		}
+	}
+	if err := s.validate(editRequest{Path: dashboardFile, Content: strings.Replace(string(public), "kind: RepositoryApplication", "kind: Application", 1)}, true); !errors.Is(err, errDocument) {
+		t.Fatal("accepted repository access on an ordinary application", err)
+	}
+	if err := s.validate(editRequest{Path: dashboardFile, Content: strings.Replace(string(public), "memory: 32Mi", "memory: 48Mi", 1)}, true); err != nil {
+		t.Fatal("resource changes should remain editable", err)
+	}
 	for _, field := range []string{
 		"git: {writerSecret: unauthorized}",
 		"git: {readerSecret: different-identity}",
