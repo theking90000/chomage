@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"slices"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -78,7 +79,7 @@ func uplink(link object, dhcp4 bool) bool {
 
 func tunnel(r Request, w object) ([]string, bool) {
 	if text(w, "name") != "wg0" || w["up"] != true || number(w, "mtu") < 1280 || number(w, "mtu") > 1420 ||
-		number(w, "listenPort") < 1 || number(w, "listenPort") > 65535 ||
+		!intent.TunnelUDPPort(number(w, "listenPort")) ||
 		!only(w, "apiVersion", "kind", "name", "up", "mtu", "addresses", "routes", "privateKey", "listenPort", "peers") {
 		return nil, false
 	}
@@ -270,7 +271,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 			ok = protocol == "udp" && len(ports) == 1 && ports[0] == port
 		case "chomage-overlay":
 			overlay, _ = ports[0].(int)
-			ok = protocol == "udp" && len(ports) == 1 && overlay > 0 && overlay <= 65535 && overlay != port && samePaths(sources, ips)
+			ok = protocol == "udp" && len(ports) == 1 && intent.TunnelUDPPort(overlay) && overlay != port && samePaths(sources, ips)
 		case "chomage-etcd":
 			ok = control && protocol == "tcp" && len(ports) == 2 && ports[0] == 2379 && ports[1] == 2380
 		case "chomage-trustd":

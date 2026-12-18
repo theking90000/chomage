@@ -89,6 +89,20 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 	}
 }
 
+func TestWorkerCannotDialItself(t *testing.T) {
+	c := enrollment(t)
+	c.Cluster.Trust = Trust{}
+	c.Tunnel = &Tunnel{Name: "backbone", Endpoint: "203.0.113.1:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
+	c.Machines["worker"] = Machine{Role: "worker", Address: "203.0.113.1"}
+	if err := c.validate(true); err == nil || !strings.Contains(err.Error(), "own address") {
+		t.Fatal("self-loop should fail before discovery", err)
+	}
+	c.Tunnel.Endpoint = "192.0.2.10:51820"
+	if err := c.validate(true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTunnelInvalid(t *testing.T) {
 	c := enrollment(t)
 	base := Tunnel{Name: "backbone", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
@@ -108,7 +122,7 @@ func TestTunnelInvalid(t *testing.T) {
 			t.Fatal("accepted invalid tunnel")
 		}
 	}
-	for _, a := range []string{"localhost:51820", "192.0.2.10", "192.0.2.10:4789", "192.0.2.10:00001", "192.0.2.10:0", "100.65.0.1:51820", "192.168.10.1:51820", "[::1]:51820", "[2001:db8::1]:51820", "0.0.0.0:51820"} {
+	for _, a := range []string{"localhost:51820", "192.0.2.10", "192.0.2.10:4789", "192.0.2.10:53", "192.0.2.10:68", "192.0.2.10:00001", "192.0.2.10:0", "100.65.0.1:51820", "192.168.10.1:51820", "[::1]:51820", "[2001:db8::1]:51820", "0.0.0.0:51820"} {
 		t.Run(a, func(t *testing.T) { n := *hub; n.Endpoint = a; reject(t, n) })
 	}
 	for _, s := range []string{"10.68.0.1/24", "172.16.0.0/11", "172.16.0.0/31", "10.68.0.0/32", "0.0.0.0/0", "10.0.0.0/8", "10.244.0.0/16", "10.96.0.0/24", "192.0.2.0/24", "fd12::/64"} {

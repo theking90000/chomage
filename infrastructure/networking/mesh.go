@@ -17,8 +17,11 @@ import (
 )
 
 const (
-	tunnelLink         = "wg0"
-	defaultMTU         = 1420
+	tunnelLink = "wg0"
+	defaultMTU = 1420
+	// MinimumIPv4MTU accommodates a full wg0 packet on the installer's
+	// physical uplink plus IPv4 (20), UDP (8) and WireGuard (32) bytes.
+	MinimumIPv4MTU     = defaultMTU + 20 + 8 + 32
 	defaultOverlayPort = 4789 // Talos v1.14.8 generated Flannel VXLAN default.
 )
 
@@ -184,7 +187,7 @@ func (m Mesh) Validate() error {
 		return errors.New("WireGuard transport sources are required for a hub with spokes")
 	}
 	endpoint := m.Endpoint.Addr()
-	if !unicast(endpoint) || endpoint.IsPrivate() || m.Endpoint.Port() == 0 || m.Endpoint.Port() == m.overlay() || m.mtu() < 1280 || m.mtu() > 1420 {
+	if !unicast(endpoint) || endpoint.IsPrivate() || !intent.TunnelUDPPort(int(m.Endpoint.Port())) || !intent.TunnelUDPPort(int(m.overlay())) || m.Endpoint.Port() == m.overlay() || m.mtu() < 1280 || m.mtu() > 1420 {
 		return errors.New("expected a public hub IP, distinct UDP ports and a WireGuard MTU between 1280 and 1420")
 	}
 	if len(m.AdminCIDRs) == 0 || !validSources(m.AdminCIDRs, false, true) || !validSources(m.APICIDRs, true, false) ||
@@ -223,6 +226,9 @@ func (m Mesh) Validate() error {
 	for name, n := range m.Nodes {
 		if !nodeName.MatchString(name) || !n.validLink() || endpoint.Is6() && !n.IPv6.IsValid() {
 			return errors.New("invalid node name, uplink, gateway or resolver")
+		}
+		if name != m.Hub && (n.IPv4.Addr() == endpoint || n.IPv6.Addr() == endpoint) {
+			return errors.New("a worker cannot reach a hub at its own address")
 		}
 		if !n.Tunnel.Is4() || !n.Tunnel.IsPrivate() || tunnels[n.Tunnel] {
 			return errors.New("unique private IPv4 tunnel addresses required")

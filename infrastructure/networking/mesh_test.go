@@ -111,11 +111,20 @@ func TestRefuseAmbiguousTopology(t *testing.T) {
 		"no transport source":         func(m *Mesh) { m.TransportCIDRs = nil },
 		"wide transport source":       func(m *Mesh) { m.TransportCIDRs = []netip.Prefix{prefix("0.0.0.0/0")} },
 		"wrong transport family":      func(m *Mesh) { m.TransportCIDRs = []netip.Prefix{prefix("2001:db8:1::9/128")} },
-		"local hub endpoint":          func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("127.0.0.1:51820") },
-		"private hub endpoint":        func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("192.168.0.1:51820") },
-		"zero port":                   func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("192.0.2.10:0") },
-		"overlay port collision":      func(m *Mesh) { m.OverlayPort = m.Endpoint.Port() },
-		"unbounded mtu":               func(m *Mesh) { m.MTU = 65535 },
+		"worker is endpoint": func(m *Mesh) {
+			n := m.Nodes["metal"]
+			n.IPv4 = prefix("192.0.2.10/24")
+			n.Gateway4 = addr("192.0.2.1")
+			m.Nodes["metal"] = n
+		},
+		"local hub endpoint":     func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("127.0.0.1:51820") },
+		"private hub endpoint":   func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("192.168.0.1:51820") },
+		"zero port":              func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("192.0.2.10:0") },
+		"host DNS collision":     func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("192.0.2.10:53") },
+		"DHCP collision":         func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("192.0.2.10:68") },
+		"host DNS versus VXLAN":  func(m *Mesh) { m.OverlayPort = 53 },
+		"overlay port collision": func(m *Mesh) { m.OverlayPort = m.Endpoint.Port() },
+		"unbounded mtu":          func(m *Mesh) { m.MTU = 65535 },
 	}
 	for name, mutate := range bad {
 		t.Run(name, func(t *testing.T) {

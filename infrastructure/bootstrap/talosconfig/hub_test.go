@@ -123,9 +123,11 @@ func TestPeerlessHubIngress(t *testing.T) {
 		"peer": func(w object) {
 			w["peers"] = []object{{"publicKey": w["privateKey"], "allowedIPs": []string{"10.68.0.2/32"}}}
 		},
-		"malformed peers": func(w object) { w["peers"] = []any{1} },
-		"mtu":             func(w object) { w["mtu"] = 1400 },
-		"port collision":  func(w object) { w["listenPort"] = 4789 },
+		"malformed peers":    func(w object) { w["peers"] = []any{1} },
+		"mtu":                func(w object) { w["mtu"] = 1400 },
+		"host DNS collision": func(w object) { w["listenPort"] = 53 },
+		"DHCP collision":     func(w object) { w["listenPort"] = 68 },
+		"port collision":     func(w object) { w["listenPort"] = 4789 },
 	} {
 		t.Run(name, func(t *testing.T) { reject(t, altered(t, base.NetworkPatch, "WireguardConfig/wg0", set)) })
 	}

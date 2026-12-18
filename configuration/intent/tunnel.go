@@ -82,6 +82,21 @@ func (t Tunnel) subnet() (netip.Prefix, error) {
 	return p, nil
 }
 
+// TunnelUDPPort excludes Talos Host DNS and DHCPv4 client sockets.
+// The WireGuard and overlay listeners must also use distinct ports.
+func TunnelUDPPort(port int) bool {
+	return port > 0 && port <= 65535 && port != 53 && port != 68
+}
+
+// Overlaps reports conflicts with any of the cluster's private IPv4
+// networks. Invalid inputs are unsafe. Callers handle default routes
+// separately because they cover every destination by design.
+func (t Tunnel) Overlaps(prefix netip.Prefix) bool {
+	pool, err := t.subnet()
+	return err != nil || !prefix.IsValid() || prefix.Addr().Is4In6() ||
+		prefix.Overlaps(pool) || prefix.Overlaps(clusterPods) || prefix.Overlaps(clusterServices)
+}
+
 // TransportSource is the exact public IPv4 address the hub will accept
 // for this worker's UDP packets. It may differ from the SSH address.
 func TransportSource(raw string) bool {
@@ -95,8 +110,8 @@ func (t Tunnel) validate(c Config, draft bool) error {
 		return errors.New("Tunnel requires one named control plane hub and an instance repository")
 	}
 	ep, err := netip.ParseAddrPort(t.Endpoint)
-	if err != nil || !TransportSource(ep.Addr().String()) || ep.Port() == 0 || ep.Port() == 4789 || ep.String() != t.Endpoint {
-		return errors.New("Tunnel endpoint requires a canonical public IPv4 address and UDP port distinct from the overlay")
+	if err != nil || !TransportSource(ep.Addr().String()) || !TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 || ep.String() != t.Endpoint {
+		return errors.New("Tunnel endpoint requires a canonical public IPv4 address and UDP port outside DNS (53), DHCP (68) and VXLAN (4789)")
 	}
 	p, err := t.subnet()
 	if err != nil {
@@ -107,12 +122,15 @@ func (t Tunnel) validate(c Config, draft bool) error {
 	}
 	for name, m := range c.Machines {
 		host, err := netip.ParseAddr(m.Address)
-		if err != nil || !host.Is4() || p.Contains(host) || clusterPods.Contains(host) || clusterServices.Contains(host) {
+		if err != nil || !host.Is4() || t.Overlaps(netip.PrefixFrom(host, 32)) {
 			return fmt.Errorf("machine %s needs a management IPv4 address outside the cluster networks", name)
+		}
+		if name != t.Hub && host == ep.Addr() {
+			return fmt.Errorf("worker %s would send WireGuard traffic to its own address", name)
 		}
 		if m.Provisioning != nil && m.Provisioning.AdminIPv4 != "" {
 			source, e := netip.ParsePrefix(m.Provisioning.AdminIPv4)
-			if e != nil || source.Overlaps(p) || source.Overlaps(clusterPods) || source.Overlaps(clusterServices) {
+			if e != nil || t.Overlaps(source) {
 				return fmt.Errorf("machine %s has an administration source overlapping cluster networking", name)
 			}
 		}
