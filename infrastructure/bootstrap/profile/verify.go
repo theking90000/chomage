@@ -23,6 +23,7 @@ import (
 	"github.com/theking90000/chomage/integrations/recovery"
 )
 
+// authority preserves the original encrypted format solely for legacy instances.
 func authority(c intent.Config) []byte {
 	var remote string
 	if c.GitOps != nil {
@@ -130,7 +131,7 @@ func oneBlock(b []byte, types ...string) bool {
 func signers(c intent.Config, files map[string][]byte, operational map[string]bool) error {
 	invalid := errors.New("expected a complete Talos secrets export with valid signers matching both trust anchors")
 	if c.Cluster.Trust == (intent.Trust{}) {
-		if _, err := intent.Split(c); err != nil || files["talosconfig"] != nil || files["kubeconfig"] != nil {
+		if _, err := intent.Split(c); err != nil {
 			return invalid
 		}
 	} else if err := c.ValidateCredentials(); err != nil {
@@ -219,14 +220,18 @@ func validate(c intent.Config, files map[string][]byte) error {
 
 func validateClients(c intent.Config, files map[string][]byte) error {
 	if files["talosconfig"] != nil || files["kubeconfig"] != nil {
+		c, err := accessConfig(c, files)
+		if err != nil {
+			return err
+		}
 		return observe.CheckProfiles(c, files["talosconfig"], files["kubeconfig"])
 	}
 	return nil
 }
 
 func validateCustody(c intent.Config, files map[string][]byte) error {
-	if !bytes.Equal(authority(c), files["authority.json"]) {
-		return errors.New("recovery credentials belong to a different trust domain or repository")
+	if !owns(c, files) {
+		return errOwner
 	}
 	if err := checkTunnel(c, files); err != nil {
 		return err

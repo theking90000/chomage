@@ -74,7 +74,11 @@ func fresh(c intent.Config, files map[string][]byte) error {
 			files["known_hosts"] = []byte(github)
 		}
 	}
-	files["authority.json"] = authority(c)
+	if c.Cluster.Trust == (intent.Trust{}) {
+		files["authority.json"] = ownership(c, files["talosconfig"] != nil)
+	} else {
+		files["authority.json"] = authority(c)
+	}
 	return nil
 }
 
@@ -135,7 +139,7 @@ func openKeySet(root string, c intent.Config, mode string, create bool, ring int
 	if create && c.Cluster.Trust != (intent.Trust{}) && files["talosconfig"] == nil && files["talos-secrets.yaml"] == nil {
 		draft := c
 		draft.Cluster.Trust = intent.Trust{}
-		if bytes.Equal(files["authority.json"], authority(draft)) {
+		if owns(draft, files) {
 			files["authority.json"] = authority(c)
 		}
 	}
@@ -284,6 +288,9 @@ func Seal(ctx context.Context, root string, opts Options) error {
 		}
 	}
 	if opts.Signers != nil {
+		if c.Cluster.Trust == (intent.Trust{}) && files["talos-secrets.yaml"] == nil {
+			return errors.New("importing signers requires independently verified CA pins")
+		}
 		data, err := io.ReadAll(io.LimitReader(opts.Signers, recovery.MaxFile+1))
 		if err != nil || len(data) == 0 || len(data) > recovery.MaxFile {
 			return errors.New("missing or oversized Talos secrets export")

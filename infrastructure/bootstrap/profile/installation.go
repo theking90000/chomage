@@ -24,7 +24,7 @@ func (s *Session) matches(c intent.Config) bool {
 }
 
 func (s *Session) matchesAuthority(c intent.Config) bool {
-	return s != nil && s.cluster == c.Cluster.Name && bytes.Equal(s.files["authority.json"], authority(c))
+	return s != nil && s.cluster == c.Cluster.Name && owns(c, s.files)
 }
 
 // Prepare binds the first enrolled control plane to the authority created
