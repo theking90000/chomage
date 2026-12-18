@@ -149,7 +149,13 @@ func (k client) deliverRepository(ctx context.Context, p repositoryPlan, confirm
 		if err != nil {
 			return err
 		}
+		// A standing delivery grant cannot extend this separate decision.
+		// Cap the local copy checked again at dispatch after Git and API reads.
 		expires := time.Now().Add(5 * time.Minute)
+		if k.approval.grant.Expires.Before(expires) {
+			expires = k.approval.grant.Expires
+		}
+		k.approval.grant.Expires = expires
 		for index := p.first; index < len(p.objects); index++ {
 			o := p.objects[index]
 			if index > 1 {
@@ -220,15 +226,14 @@ func (k client) checkRepositoryStep(ctx context.Context, p repositoryPlan, index
 	if current != index {
 		return errConcurrent
 	}
-	o := p.objects[index]
-	if o.Kind == "Secret" || o.Kind == "Kustomization" || o.Kind == "RoleBinding" || index == p.first {
-		if err = k.repositoryBoundary(ctx, p.objects, index); err != nil {
-			return err
-		}
-		pending, e := k.postconditions(ctx, k.revision)
-		if e != nil || pending != "" {
-			return errors.New("the active Git delivery binding changed before repository delegation")
-		}
+	// Creating a Role or ServiceAccount can activate an existing binding.
+	// Verify the full namespace boundary before every write.
+	if err = k.repositoryBoundary(ctx, p.objects, index); err != nil {
+		return err
+	}
+	pending, e := k.postconditions(ctx, k.revision)
+	if e != nil || pending != "" {
+		return errors.New("the active Git delivery binding changed before repository delegation")
 	}
 	if !time.Now().Before(expires) {
 		return errors.New("repository access approval expired")
@@ -282,5 +287,7 @@ func (k client) repositoryReady(ctx context.Context, p repositoryPlan) (string, 
 	if field(live, "status", "lastAttemptedRevision") != a.Version+"+"+strings.TrimPrefix(digest, "sha256:")[:12] {
 		return "", fmt.Errorf("published OCI chart differs from version %s and its reviewed digest", a.Version)
 	}
-	return "", k.checkUID(ctx)
+	// The release may have spent minutes waiting for its chart or rollout.
+	// Confirm that its underlying Git source and ordinary binding still match.
+	return k.postconditions(ctx, k.revision)
 }
