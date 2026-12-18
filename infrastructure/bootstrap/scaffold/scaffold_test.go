@@ -170,6 +170,26 @@ func TestEmptyCloneAndTypedExamples(t *testing.T) {
 	f.assertOffline(t)
 }
 
+func TestNoPushStillConfiguresMain(t *testing.T) {
+	f := fresh(t)
+	git(t, f.root, "init", "--bare", "-b", "main", f.remote)
+	if err := f.run(t, "", nil, f.dir, "--repository", httpsRepo, "--non-interactive", "--no-push"); err != nil {
+		t.Fatal(err)
+	}
+	f.assertOffline(t)
+	if git(t, f.dir, "config", "--local", "branch.main.remote") != "origin" || git(t, f.dir, "config", "--local", "branch.main.merge") != "refs/heads/main" {
+		t.Fatal("missing upstream")
+	}
+	if got := git(t, f.dir, "for-each-ref", "refs/remotes/"); got != "" {
+		t.Fatal("fabricated a remote ref")
+	}
+	git(t, f.dir, "remote", "set-url", "origin", f.remote)
+	git(t, f.dir, "-c", "push.default=simple", "-c", "push.autoSetupRemote=false", "push")
+	if git(t, f.remote, "rev-parse", "main") != git(t, f.dir, "rev-parse", "HEAD") || git(t, f.dir, "rev-parse", "@{upstream}") != git(t, f.dir, "rev-parse", "HEAD") {
+		t.Fatal("plain git push does not advance the configured upstream")
+	}
+}
+
 func TestExplicitInitialPush(t *testing.T) {
 	f := fresh(t)
 	git(t, f.root, "init", "--bare", "-b", "main", f.remote)

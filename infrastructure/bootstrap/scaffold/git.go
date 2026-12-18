@@ -151,6 +151,16 @@ func (g gitRepo) prepare(ctx context.Context, cloned bool, origin, requested str
 			return err
 		}
 	}
+	// Configure the destination even when the operator explicitly wants a
+	// local-only commit. An empty origin lacks a tracking ref, so "git
+	// branch --set-upstream-to" cannot be used until after the first push.
+	if requested != "" {
+		for _, setting := range [][2]string{{"branch.main.remote", "origin"}, {"branch.main.merge", "refs/heads/main"}} {
+			if _, err := g.read(ctx, "config", "--local", "--replace-all", setting[0], setting[1]); err != nil {
+				return errors.New("cannot configure main to track origin/main")
+			}
+		}
+	}
 	if _, err = g.read(ctx, "symbolic-ref", "HEAD", "refs/heads/main"); err != nil {
 		return err
 	}

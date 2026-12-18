@@ -11,11 +11,11 @@ The prompts cover the cluster name, a private repository URL, the recovery metho
 
 ## Start with a remote
 
-Create an empty private repository on your Git host. Check its visibility there. Git can check its advertised refs but cannot establish a provider's visibility settings. Run `bootstrap init workshop` and paste the clone URL when prompted. For example, `git@forge.example.org:team/workshop.git` becomes `ssh://git@forge.example.org/team/workshop.git` for Flux. An explicit SSH URL can include a nonstandard port. The origin retains its supplied spelling.
+Create an empty private repository on your Git host. Check its visibility there. Git can check its advertised refs but cannot establish a provider's visibility settings. Run `bootstrap init workshop` and paste the clone URL when prompted. For example, `git@forge.example.org:team/workshop.git` becomes `ssh://git@forge.example.org/team/workshop.git` for Flux. An explicit SSH URL can include a nonstandard port. The origin retains its supplied spelling. The local branch tracks `origin/main` even with `--no-push`. Git may show that upstream as gone until the first push or fetch populates the remote-tracking ref.
 
 For a custom host supply the server's verified public Ed25519 host key, obtainable from a trusted administrator. GitHub's published Ed25519 key is built in. The interactive flow displays the public user keys for registration. Give Flux read-only access to this repository. Grant the bootstrap publisher repository write access. Only enable the optional dashboard writer if the dashboard should be able to push to the repository. No Git provider token is necessary.
 
-The first publication checks the empty remote as the Flux reader, sends exactly the generated commit with the publisher key, reads it back using the Flux key, then configures upstream tracking for main. A dashboard dry run checks the receive-pack handshake. Branch protection can still block a later edit. No force pushes, Git provider API or repository settings changes are performed.
+The first publication checks the empty remote as the Flux reader, sends exactly the generated commit with the publisher key, reads it back using the Flux key, then verifies upstream tracking for main. A dashboard dry run checks the receive-pack handshake. Branch protection can still block a later edit. No force pushes, Git provider API or repository settings changes are performed.
 
 Use `--no-push` to configure the remote offline. Run `bootstrap init --resume` in the unmodified initial checkout to finish after registering keys. Resume reuses the authenticated identities and verifies the initial tree. The alternative `--operator-git` uses preconfigured operator Git credentials for the initial publication and omits the dedicated publisher. An unprotected draft also uses the operator's Git client.
 
@@ -23,7 +23,7 @@ Use `--no-push` to configure the remote offline. Run `bootstrap init --resume` i
 
 ## Machine access
 
-With recovery enabled, the initializer creates a separate Ed25519 key for initial Debian access. It prints only the public line. Add that line to the new machine during provider provisioning. The private key stays in the encrypted bundle and private profile. Check the server host key separately through a trusted channel before enrollment.
+With recovery enabled, the initializer creates a separate Ed25519 key for initial Debian access. It prints the public line and commits it to `recovery/machine.pub`. Add that line to the new machine during provider provisioning. The private key stays in the encrypted bundle and private profile. Check the server host key separately through a trusted channel before enrollment.
 
 ## Optional dashboard access
 
@@ -35,7 +35,7 @@ The generated [README](template/README.md) explains how to add verified trust an
 
 Manage applications directly in `deploy/` using native Kustomize resources or Flux `HelmRelease` manifests. Prepared Kustomize replacements can consume local inputs from `resources/services/` through an explicit directory reference. The optional example in `examples/` stays outside the active configuration. Review the rendered resources offline with `kubectl kustomize deploy`.
 
-Recovery setup contributes only the encrypted `recovery/instance.age` and the public `.sops.yaml` rule to the commit. The bundle can recover only credentials sealed into it. Update it when adopting an existing cluster or rotating keys. Keep an independent copy of the master secret.
+Recovery setup commits the encrypted `recovery/instance.age`, canonical public keys under `recovery/` and the public `.sops.yaml` rule. The bundle can recover only credentials sealed into it. Update it when adopting an existing cluster or rotating keys. Keep an independent copy of the master secret.
 
 ## Convert existing configuration
 
