@@ -14,72 +14,81 @@ const (
 	maxKeys      = 300 // one per node plus platform identities for up to 256 nodes
 )
 
-// Only the recovery Key is password-protected. Its encrypted contents bind
+// Only the recovery Key uses the master secret. Its encrypted contents bind
 // the instance, its trust pins and the exact set of named age ciphertexts.
-// The wrapping identity never becomes a workload or an operator credential.
 type index struct {
 	Version  string
 	Instance string
-	Identity []byte
-	Trust    []byte
-	Digests  map[string][]byte
+	Trust    json.RawMessage // a canonical JSON byte map from splitKeys
+	Keys     map[string]wrappedKey
 }
 
-// Vault is the result of authenticating the complete set. Reuse an envelope
-// only if its name and plaintext still match. No digest of plaintext enters Git.
+type wrappedKey struct {
+	Identity []byte
+	Digest   []byte
+}
+
+func (m index) wipe() {
+	clear(m.Trust)
+	for _, key := range m.Keys {
+		clear(key.Identity)
+	}
+}
+
+// Vault caches an authenticated snapshot for resealing. Keep it private.
+// No digest of plaintext enters Git.
 type Vault struct {
 	instance string
-	identity *age.X25519Identity
 	cache    map[string]cachedKey
 }
 
 type cachedKey struct {
+	identity   *age.X25519Identity
 	digest     [sha256.Size]byte
 	ciphertext []byte
 }
 
+// SealKeys creates a snapshot, reusing ciphertext only for unchanged roles.
+// A nil Vault starts from scratch. Each new or changed part gets a fresh
+// wrapping identity so earlier snapshots cannot decrypt its replacement.
 func (v *Vault) SealKeys(name string, files map[string][]byte, recipient age.Recipient) (map[string][]byte, error) {
-	if !instanceName.MatchString(name) || !validFiles(files) || !supportedRecipient(recipient) {
+	if !instanceName.MatchString(name) || !supportedRecipient(recipient) || v != nil && v.instance != name {
 		return nil, errSeal
 	}
 	parts, err := splitKeys(files)
-	if err != nil {
-		return nil, errFiles
-	}
 	defer clearKeyParts(parts)
-	if len(parts) < 2 || len(parts) > maxKeys || len(parts["trust"]) == 0 || parts[recoveryKey] != nil {
+	if err != nil || len(parts) < 2 || len(parts) > maxKeys || len(files["authority.json"]) == 0 {
 		return nil, errFiles
 	}
 	if v == nil {
-		id, e := age.GenerateX25519Identity()
-		if e != nil {
-			return nil, errSeal
-		}
-		v = &Vault{instance: name, identity: id}
+		v = &Vault{}
 	}
-	if v.instance != name || v.identity == nil {
-		return nil, errSeal
-	}
-	meta := index{Version: indexVersion, Instance: name, Identity: []byte(v.identity.String()), Trust: parts["trust"], Digests: map[string][]byte{}}
-	defer clear(meta.Identity)
+	meta := index{Version: indexVersion, Instance: name, Trust: parts["trust"], Keys: map[string]wrappedKey{}}
+	defer meta.wipe()
 	out := make(map[string][]byte, len(parts))
 	for role, plain := range parts {
 		if role == "trust" {
 			continue
 		}
-		if !instanceName.MatchString(role) {
+		if !instanceName.MatchString(role) || role == recoveryKey {
 			return nil, errFiles
 		}
-		if old, ok := v.cache[role]; ok && sha256.Sum256(plain) == old.digest {
+		old, ok := v.cache[role]
+		key := old.identity
+		if ok && sha256.Sum256(plain) == old.digest {
 			out[role] = bytes.Clone(old.ciphertext)
 		} else {
-			out[role], err = encrypt(plain, v.identity.Recipient())
+			key, err = age.GenerateX25519Identity()
+			if err != nil {
+				return nil, errSeal
+			}
+			out[role], err = encrypt(plain, key.Recipient())
 			if err != nil {
 				return nil, errSeal
 			}
 		}
 		digest := sha256.Sum256(out[role])
-		meta.Digests[role] = digest[:]
+		meta.Keys[role] = wrappedKey{Identity: []byte(key.String()), Digest: digest[:]}
 	}
 	raw, err := json.Marshal(meta)
 	defer clear(raw)
@@ -99,6 +108,13 @@ func OpenKeys(name string, sealed map[string][]byte, identity age.Identity) (map
 	if !instanceName.MatchString(name) || len(sealed) < 2 || len(sealed) > maxKeys {
 		return nil, nil, errOpen
 	}
+	left := 2 * MaxCiphertext
+	for role, body := range sealed {
+		if !instanceName.MatchString(role) || role == "trust" || len(body) == 0 || len(body) > MaxCiphertext || len(body) > left {
+			return nil, nil, errOpen
+		}
+		left -= len(body)
+	}
 	raw, err := decrypt(sealed[recoveryKey], identity)
 	if err != nil {
 		return nil, nil, errOpen
@@ -106,45 +122,47 @@ func OpenKeys(name string, sealed map[string][]byte, identity age.Identity) (map
 	defer clear(raw)
 	var meta index
 	err = json.Unmarshal(raw, &meta)
-	defer clear(meta.Identity)
-	defer clear(meta.Trust)
-	if err != nil || meta.Version != indexVersion || meta.Instance != name || len(meta.Trust) == 0 || len(meta.Digests) != len(sealed)-1 {
+	defer meta.wipe()
+	if err != nil || meta.Version != indexVersion || meta.Instance != name || len(meta.Trust) == 0 || len(meta.Keys) != len(sealed)-1 {
 		return nil, nil, errOpen
 	}
+	// Reject duplicate names, unknown fields, aliases and trailing bytes.
 	encoded, err := json.Marshal(meta)
 	defer clear(encoded)
 	if err != nil || !bytes.Equal(encoded, raw) {
 		return nil, nil, errOpen
 	}
-	left := 2 * MaxCiphertext
-	for role, want := range meta.Digests {
-		body := sealed[role]
-		if !instanceName.MatchString(role) || role == recoveryKey || role == "trust" || len(body) == 0 || len(body) > MaxCiphertext || len(body) > left {
-			return nil, nil, errOpen
-		}
-		left -= len(body)
+	for role, entry := range meta.Keys {
+		body, ok := sealed[role]
 		digest := sha256.Sum256(body)
-		if !bytes.Equal(want, digest[:]) {
+		if !ok || role == recoveryKey || !bytes.Equal(entry.Digest, digest[:]) {
 			return nil, nil, errOpen
 		}
 	}
-	key, err := age.ParseX25519Identity(string(meta.Identity))
-	if err != nil {
-		return nil, nil, errOpen
-	}
-	v := &Vault{instance: name, identity: key, cache: make(map[string]cachedKey, len(meta.Digests))}
+	v := &Vault{instance: name, cache: make(map[string]cachedKey, len(meta.Keys))}
 	parts := map[string][]byte{"trust": meta.Trust}
 	defer clearKeyParts(parts)
-	for role := range meta.Digests {
-		plain, e := decrypt(sealed[role], key)
-		if e != nil {
+	seen := make(map[string]bool, len(meta.Keys))
+	for role, entry := range meta.Keys {
+		key, err := age.ParseX25519Identity(string(entry.Identity))
+		if err != nil {
+			return nil, nil, errOpen
+		}
+		// Never carry a shared wrapping key forward into a later snapshot.
+		public := key.Recipient().String()
+		if seen[public] {
+			return nil, nil, errOpen
+		}
+		seen[public] = true
+		plain, err := decrypt(sealed[role], key)
+		if err != nil {
 			return nil, nil, errOpen
 		}
 		parts[role] = plain
-		v.cache[role] = cachedKey{digest: sha256.Sum256(plain), ciphertext: bytes.Clone(sealed[role])}
+		v.cache[role] = cachedKey{identity: key, digest: sha256.Sum256(plain), ciphertext: bytes.Clone(sealed[role])}
 	}
 	files, err := joinKeys(parts)
-	if err != nil || !validFiles(files) {
+	if err != nil || len(files["authority.json"]) == 0 {
 		clearKeyParts(files)
 		return nil, nil, errOpen
 	}

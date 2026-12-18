@@ -40,11 +40,11 @@ func TestIdentityTypes(t *testing.T) {
 			must(t, err)
 			r, err := Recipient(id)
 			must(t, err)
-			b, err := Seal("test-lab", map[string][]byte{"flux": []byte(sentinel)}, r)
+			b, err := (*Vault)(nil).SealKeys("test-lab", testFiles(), r)
 			must(t, err)
-			files, err := Open("test-lab", b, id)
+			files, _, err := OpenKeys("test-lab", b, id)
 			must(t, err)
-			if string(files["flux"]) != sentinel {
+			if string(files["sops.agekey"]) != sentinel {
 				t.Fatal("unreadable credential after recovery")
 			}
 		})
@@ -91,7 +91,7 @@ func TestPassphrasePolicy(t *testing.T) {
 	weak, err := age.NewScryptRecipient("weak")
 	must(t, err)
 	weak.SetWorkFactor(1)
-	if b, err := Seal("lab", map[string][]byte{"ssh": []byte(sentinel)}, weak); b != nil || !errors.Is(err, errSeal) {
+	if b, err := (*Vault)(nil).SealKeys("lab", testFiles(), weak); b != nil || !errors.Is(err, errSeal) {
 		t.Fatal("accepted scrypt recipient outside the fixed passphrase profile")
 	}
 }
@@ -122,16 +122,25 @@ func TestPassphraseRecovery(t *testing.T) {
 	}
 	r, _, err := Passphrase([]byte(" " + sentinel))
 	must(t, err)
-	b, err := Seal("lab", map[string][]byte{"ssh": []byte(sentinel)}, r)
+	recipient, old := keyPair(t)
+	initial, err := (*Vault)(nil).SealKeys("lab", testFiles(), recipient)
 	must(t, err)
+	opened, vault, err := OpenKeys("lab", initial, old)
+	must(t, err)
+	b, err := vault.SealKeys("lab", opened, r)
+	must(t, err)
+	if !bytes.Equal(initial["sops"], b["sops"]) || bytes.Equal(initial[recoveryKey], b[recoveryKey]) {
+		t.Fatal("password conversion should change only the recovery Key")
+	}
+	mustRefuse(t, "lab", b, old)
 	_, wrong, err := Passphrase([]byte(sentinel))
 	must(t, err)
 	mustRefuse(t, "lab", b, wrong)
 	_, good, err := Passphrase([]byte(" " + sentinel))
 	must(t, err)
-	files, err := Open("lab", b, good)
+	files, _, err := OpenKeys("lab", b, good)
 	must(t, err)
-	if string(files["ssh"]) != sentinel {
+	if string(files["sops.agekey"]) != sentinel {
 		t.Fatal("passphrase recovery changed the credential")
 	}
 }

@@ -90,7 +90,7 @@ func Passphrase(pass []byte) (age.Recipient, age.Identity, error) {
 	return passphraseRecipient{r, r}, id, nil
 }
 
-// Restrict Seal to scrypt recipients built by Passphrase. Exposing a tunable
+// Restrict SealKeys to scrypt recipients built by Passphrase. Exposing a tunable
 // work factor would let callers create weak or unreadable recovery files.
 type passphraseRecipient struct {
 	age.Recipient

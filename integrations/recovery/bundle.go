@@ -4,7 +4,6 @@ package recovery
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"regexp"
@@ -19,7 +18,6 @@ const (
 	MaxCiphertext = 4 << 20
 	MaxIdentity   = 64 << 10
 	maxPlaintext  = 3 << 20 // JSON and base64 expansion of MaxPayload.
-	format        = "chomage/recovery/v1"
 )
 
 var (
@@ -57,34 +55,6 @@ func validFiles(files map[string][]byte) bool {
 	return true
 }
 
-// The v1 encoding is the compact JSON emitted by encoding/json. Data is
-// binary-safe. No archive filenames or extraction options are interpreted.
-type envelope struct {
-	Version  string            `json:"version"`
-	Instance string            `json:"instance"`
-	Files    map[string][]byte `json:"files"`
-}
-
-// Seal returns an age file for a single recovery secret. It never writes
-// plaintext to the filesystem or incorporates input into error messages.
-func Seal(name string, files map[string][]byte, recipient age.Recipient) ([]byte, error) {
-	if !instanceName.MatchString(name) {
-		return nil, errors.New("invalid recovery instance name")
-	}
-	if !validFiles(files) {
-		return nil, errFiles
-	}
-	if !supportedRecipient(recipient) {
-		return nil, errSeal
-	}
-	plain, err := json.Marshal(envelope{Version: format, Instance: name, Files: files})
-	if err != nil {
-		return nil, errSeal
-	}
-	defer clear(plain)
-	return encrypt(plain, recipient)
-}
-
 func encrypt(plain []byte, recipient age.Recipient) ([]byte, error) {
 	if len(plain) == 0 || len(plain) > maxPlaintext || !supportedRecipient(recipient) {
 		return nil, errSeal
@@ -103,20 +73,7 @@ func encrypt(plain []byte, recipient age.Recipient) ([]byte, error) {
 	return ciphertext.Bytes(), nil
 }
 
-// Open authenticates the complete message, including the final age stream
-// chunk, before parsing any credentials. It returns no files on failure.
-func Open(name string, ciphertext []byte, identity age.Identity) (map[string][]byte, error) {
-	if !instanceName.MatchString(name) || len(ciphertext) == 0 || len(ciphertext) > MaxCiphertext || !supportedIdentity(identity) {
-		return nil, errOpen
-	}
-	plain, err := decrypt(ciphertext, identity)
-	if err != nil {
-		return nil, errOpen
-	}
-	defer clear(plain)
-	return decodeEnvelope(name, plain)
-}
-
+// Consume the entire age stream, including its final authenticated chunk.
 func decrypt(ciphertext []byte, identity age.Identity) ([]byte, error) {
 	if len(ciphertext) == 0 || len(ciphertext) > MaxCiphertext || !supportedIdentity(identity) {
 		return nil, errOpen
@@ -131,19 +88,4 @@ func decrypt(ciphertext []byte, identity age.Identity) ([]byte, error) {
 		return nil, errOpen
 	}
 	return plain, nil
-}
-
-func decodeEnvelope(name string, plain []byte) (map[string][]byte, error) {
-	var env envelope
-	if json.Unmarshal(plain, &env) != nil || env.Version != format || env.Instance != name || !validFiles(env.Files) {
-		return nil, errOpen
-	}
-	// Reject ambiguous maps, duplicate keys, unknown fields, aliases in field
-	// spelling and trailing data, even in a valid age envelope.
-	encoded, err := json.Marshal(env)
-	defer clear(encoded)
-	if err != nil || !bytes.Equal(encoded, plain) {
-		return nil, errOpen
-	}
-	return env.Files, nil
 }
