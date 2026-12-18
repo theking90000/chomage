@@ -21,7 +21,10 @@ func Translation() []kubernetes.Fields {
 	return patches
 }
 
-const ignore = "*\n!*/\n!*.yaml\n.git/\n.*/\n.*\n[Kk]ustomization.yaml\n"
+// Flux visits files even when their parent directory is filtered. Its
+// matcher checks every path component, so explicitly allowing directories
+// would also include the non-YAML files inside them.
+const ignore = "*\n!*.yaml\n*.yaml/\n.*\n[Kk]ustomization.yaml\n"
 
 // The release identity has no privileges outside its own namespace. Helm's
 // release history uses Secrets. The repository reader lives in a separate
