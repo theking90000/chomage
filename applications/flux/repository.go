@@ -20,11 +20,14 @@ const (
 )
 
 func CheckRepositoryClient(c intent.Config) error {
+	if c.GitOps != nil && (c.GitOps.SyncNamespace == RepositoryNamespace || c.GitOps.WorkloadNamespace == RepositoryNamespace) {
+		return errors.New("the repository application namespace is reserved")
+	}
 	name, a, ok := c.RepositoryClient()
 	if !ok {
 		return nil
 	}
-	if c.GitOps == nil || c.GitOps.SyncNamespace == RepositoryNamespace || c.GitOps.WorkloadNamespace == RepositoryNamespace || name == "default" || name == RepositoryInstaller {
+	if c.GitOps == nil || name == "default" || name == RepositoryInstaller {
 		return errors.New("the repository client requires a separate namespace and a unique runtime identity")
 	}
 	if _, ok := a.RepositoryImage(); !ok {

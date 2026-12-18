@@ -12,10 +12,10 @@ import (
 
 func current(live kubernetes.Fields, kind, revision string) bool {
 	status := child(live, "status")
-	// OCI HelmRepository is a data container. Flux publishes no status for
-	// this type. Exact configuration and ownership are checked separately.
+	// Flux does not publish an index for an OCI HelmRepository. The pinned
+	// CRD may supply only its unobserved generation sentinel on admission.
 	if kind == "HelmRepository" && field(live, "spec", "type") == "oci" {
-		return live["status"] == nil || status != nil && len(status) == 0
+		return live["status"] == nil || status != nil && (len(status) == 0 || len(status) == 1 && status["observedGeneration"] == float64(-1))
 	}
 	generation, _ := child(live, "metadata")["generation"].(float64)
 	if generation < 1 || status["observedGeneration"] != generation {

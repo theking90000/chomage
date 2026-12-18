@@ -42,14 +42,26 @@ func (k client) repositoryBoundary(ctx context.Context, objects []kubernetes.Obj
 		if k.uids["Namespace//"+space] == "" {
 			continue
 		}
-		for _, kind := range []string{"Role", "RoleBinding"} {
+		kinds := []string{"Role", "RoleBinding"}
+		if space == syncNS {
+			kinds = append(kinds, "Kustomization")
+		}
+		for _, kind := range kinds {
+			api := rbac
 			approved := map[string]string{}
+			if kind == "Kustomization" {
+				api = "kustomize.toolkit.fluxcd.io/v1"
+				// A waiting reconciler could impersonate the newly authorized account.
+				if uid := k.uids["Kustomization/"+syncNS+"/"+flux.Binding]; uid != "" {
+					approved[flux.Binding] = uid
+				}
+			}
 			for _, o := range objects[:installed] {
 				if o.Kind == kind && o.Metadata.Namespace == space {
 					approved[o.Metadata.Name] = k.uids[key(o)]
 				}
 			}
-			items, err := k.list(ctx, rbac, kind, "/apis/"+rbac+"/namespaces/"+space+"/"+strings.ToLower(kind)+"s")
+			items, err := k.list(ctx, api, kind, "/apis/"+api+"/namespaces/"+space+"/"+strings.ToLower(kind)+"s")
 			if err != nil {
 				return err
 			}
@@ -76,6 +88,10 @@ func (k client) repositoryBoundary(ctx context.Context, objects []kubernetes.Obj
 			return errBoundary
 		}
 	}
+	pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+syncNS+"/pods?fieldSelector=spec.serviceAccountName%3D"+flux.RepositoryBinding+"&limit=1")
+	if err != nil || len(pods) != 0 {
+		return errBoundary
+	}
 	if installed == len(objects) {
 		return nil
 	}
@@ -101,10 +117,6 @@ func (k client) repositoryBoundary(ctx context.Context, objects []kubernetes.Obj
 		if err != nil || len(items) != 0 {
 			return errBoundary
 		}
-	}
-	pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+syncNS+"/pods?fieldSelector=spec.serviceAccountName%3D"+flux.RepositoryBinding+"&limit=1")
-	if err != nil || len(pods) != 0 {
-		return errBoundary
 	}
 	return nil
 }

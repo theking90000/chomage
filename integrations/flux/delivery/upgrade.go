@@ -203,6 +203,10 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}}
+	if name, _, ok := k.config.RepositoryClient(); ok {
+		accounts = append(accounts, [2]string{g.SyncNamespace, flux.RepositoryBinding}, [2]string{flux.RepositoryNamespace, flux.RepositoryInstaller}, [2]string{flux.RepositoryNamespace, name})
+	}
 	seen := map[string]bool{}
 	for _, o := range bindings {
 		m := child(o, "metadata")
@@ -247,7 +251,8 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			if accountNS == "" {
 				accountNS = apps
 			}
-			for ns, account := range map[string]string{g.SyncNamespace: flux.Reconciler, apps: releaseAccount} {
+			for _, pair := range accounts {
+				ns, account := pair[0], pair[1]
 				if s["kind"] == "ServiceAccount" && accountNS == ns && s["name"] == account ||
 					s["kind"] == "User" && s["name"] == "system:serviceaccount:"+ns+":"+account ||
 					s["kind"] == "Group" && (s["name"] == "system:authenticated" || s["name"] == "system:serviceaccounts" || s["name"] == "system:serviceaccounts:"+ns) {
