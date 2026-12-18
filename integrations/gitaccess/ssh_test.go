@@ -1,6 +1,8 @@
 package gitaccess
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -24,5 +26,15 @@ func TestPinned(t *testing.T) {
 	s := strings.Join(e, "\n")
 	if strings.Contains(s, "avoid-ambient") || strings.Contains(s, "GIT_CONFIG_COUNT") || !strings.Contains(s, "StrictHostKeyChecking=yes") || !strings.Contains(s, "IdentityAgent=none") || !strings.Contains(s, "-i '/clean profile/flux'") {
 		t.Fatal("unsafe SSH configuration")
+	}
+}
+
+func TestInterruptedRemoteRead(t *testing.T) {
+	dir := t.TempDir()
+	r := Remote{Directory: dir, Profile: dir, URL: "ssh://git@git.example.org/group/demo.git"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.Head(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation misreported as an SSH or URL problem", err)
 	}
 }

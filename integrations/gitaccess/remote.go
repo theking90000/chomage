@@ -38,13 +38,19 @@ func (r Remote) command(ctx context.Context, role string, args ...string) ([]byt
 		cmd.Dir = r.Directory
 		cmd.WaitDelay = time.Second
 		out, e := cmd.Output()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if e != nil || len(out) > 1<<20 {
 			return nil, errors.New("pinned Git request failed, check SSH host identity, key access and branch protection")
 		}
 		return out, nil
 	}
 	url, e := run("ls-remote", "--get-url", r.URL)
-	if e != nil || string(url) != r.URL+"\n" {
+	if e != nil {
+		return nil, e
+	}
+	if string(url) != r.URL+"\n" {
 		return nil, errors.New("unexpected Git URL rewrite")
 	}
 	return run(args...)
