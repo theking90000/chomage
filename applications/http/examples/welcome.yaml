@@ -1,0 +1,9 @@
+apiVersion: chomage.dev/v1
+kind: Application
+metadata:
+  name: welcome
+spec:
+  package: http
+  version: 1.0.0
+  values:
+    message: Git is the source of this response.

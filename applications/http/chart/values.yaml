@@ -1,0 +1,4 @@
+message: A private HTTP example.
+# Set machine only when its resource name matches kubernetes.io/hostname.
+# machine: worker-01
+tolerateControlPlane: false
