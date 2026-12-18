@@ -94,41 +94,53 @@ def preflight(boot, arch, needed):
         require(set(state) == {b"LoadState=loaded", b"ActiveState=inactive", b"NeedDaemonReload=no"})
 
 
-def stage(size, digest, device):
-    # Anonymous tmpfs inode. Only its read-only descriptor survives the
-    # transfer. Check the bytes read back from that same descriptor.
+def transfer(src, size, consume):
+    while size:
+        block = src.read(min(size, 256*1024))
+        require(block, "integrity")
+        consume(block)
+        size -= len(block)
+
+
+def stage(device, *parts):
+    # Only an anonymous, read-only tmpfs descriptor survives. Verify each
+    # segment independently, including the private initramfs extension.
     with os.fdopen(os.open("/run", os.O_TMPFILE | os.O_RDWR, 0o600), "wb") as dst:
         info = os.fstat(dst.fileno())
         require(info.st_dev == device and info.st_nlink == 0 and stat.S_ISREG(info.st_mode))
-        remaining = size
-        while remaining:
-            block = stream.read(min(remaining, 256*1024))
-            require(block, "integrity")
-            dst.write(block)
-            remaining -= len(block)
+        total = 0
+        for size, _ in parts:
+            transfer(stream, size, dst.write)
+            total += size
         dst.flush()
         src = open("/proc/self/fd/%d" % dst.fileno(), "rb")
     checked = os.fstat(src.fileno())
-    require(os.path.samestat(info, checked) and checked.st_size == size, "integrity")
-    actual = hashlib.file_digest(src, "sha256").hexdigest()
-    require(actual == digest, "integrity")
+    require(os.path.samestat(info, checked) and checked.st_size == total, "integrity")
+    hashes = []
+    for size, digest in parts:
+        check = hashlib.sha256()
+        transfer(src, size, check.update)
+        actual = check.hexdigest()
+        require(actual == digest, "integrity")
+        hashes.append(actual)
     src.seek(0)
-    return src, actual
+    return src, hashes
 
 
 def run():
     signal.alarm(300)
     os.umask(0o077)
     require(os.geteuid() == 0 and sys.version_info >= (3, 11) and ctypes.sizeof(ctypes.c_long) == 8)
+    require(ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0)  # PR_SET_DUMPABLE, this process only.
     manifest = hashlib.sha256()
     boot, peer, server, port, arch, version, name, mac, prefix, gateway = field(manifest).split()
     ssh = os.environ["SSH_CONNECTION"].split()
     require(len(ssh) == 4 and [ssh[0], ssh[2], ssh[3]] == [peer, server, port], "identity")
-    kernel, initrd = asset(manifest), asset(manifest)
+    kernel, initrd, tail = asset(manifest), asset(manifest), asset(manifest)
     args = field(manifest).encode("ascii")
     digest = manifest.hexdigest()
-    total = kernel[0] + initrd[0]
-    require(total <= 128*MIB)
+    total = kernel[0] + initrd[0] + tail[0]
+    require(tail[0] <= 2*MIB and total < 128*MIB)
     config = read("/boot/config-" + os.uname().release, MIB)
     require(b"CONFIG_KEXEC_FILE=y" in config.splitlines())
     require(command(SYSTEMCTL, "--version").split()[:2] == [b"systemd", b"257"])
@@ -146,9 +158,9 @@ def run():
     dispatched = False
     try:
         print("ready", "%d:%d" % (lock.st_dev, lock.st_ino), flush=True)
-        k, khash = stage(*kernel, root.st_dev)
-        i, ihash = stage(*initrd, root.st_dev)
-        print("verified", khash, ihash, digest, flush=True)
+        k, (khash,) = stage(root.st_dev, kernel)
+        i, (ihash, thash) = stage(root.st_dev, initrd, tail)
+        print("verified", khash, ihash, thash, digest, flush=True)
         require(stream.readline(74) == b"handoff " + digest.encode("ascii") + b"\n" and stream.read(1) == b"")
         preflight(boot, arch, 512*MIB + 2*total)
         network(server, name, mac, prefix, gateway)

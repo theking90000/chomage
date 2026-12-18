@@ -16,7 +16,7 @@ code = compile(ast.Module(body=functions, type_ignores=[]), "<test>", "exec")
 safe = {name: vars(builtins)[name] for name in
         ("SystemExit", "set", "len", "int", "min")}
 MIB = 1 << 20
-KERNEL, INITRD = b"kernel\0", b"rd\xff"
+KERNEL, INITRD, TAIL = b"kernel\0", b"rd\xff", b"\0private-config\xff\n"
 ARGS = b"talos.platform=metal"
 
 
@@ -36,13 +36,23 @@ def simulate(arch, mode):
     command = "/usr/bin/systemctl"
     stdin = (b"synthetic 198.51.100.40 192.0.2.10 22 " + arch.encode()
              + b" v1.14.8 eth0 02:00:00:00:00:10 24 192.0.2.1\n")
-    for image in (KERNEL, INITRD):
-        stdin += b"%d %s\n" % (len(image), hashlib.sha256(image).hexdigest().encode())
+    hashes = []
+    for image in (KERNEL, INITRD, TAIL):
+        size = len(image)
+        if image == TAIL and mode == "empty-tail":
+            size = 0
+        if image == TAIL and mode == "large-tail":
+            size = 2*MIB + 1
+        if image == INITRD and mode == "large-total":
+            size = 128*MIB - len(KERNEL) - len(TAIL)
+        hashes.append(hashlib.sha256(image).hexdigest())
+        stdin += b"%d %s\n" % (size, hashes[-1].encode())
     stdin += ARGS + b"\n"
     digest = hashlib.sha256(stdin).hexdigest().encode()
     if mode == "tampered-args":
         stdin = stdin.replace(ARGS, b"talos.platform=changed")
-    stdin += KERNEL + INITRD
+    expected = hashlib.sha256(stdin).hexdigest()
+    stdin += KERNEL + INITRD + TAIL
     if mode != "missing-decision":
         stdin += b"handoff " + digest + b"\n"
     if mode == "extra-byte":
@@ -102,10 +112,15 @@ def simulate(arch, mode):
         files[fd] = File(fd, b"")
         return fd
 
-    def open_reader(path, mode):
-        assert path.startswith("/proc/self/fd/") and mode == "rb"
+    def open_reader(path, access):
+        assert path.startswith("/proc/self/fd/") and access == "rb"
         fd = int(path.rsplit("/", 1)[1])
-        files[fd] = File(fd, files[fd].getvalue())
+        data = files[fd].getvalue()
+        if fd == 11 and mode == "stored-initrd":
+            data = b"!" + data[1:]
+        if fd == 11 and mode == "stored-tail":
+            data = data[:-1] + b"!"
+        files[fd] = File(fd, data)
         return files[fd]
 
     def fstat(fd):
@@ -114,7 +129,7 @@ def simulate(arch, mode):
     def load(nr, kernel, initrd, size, args, flags):
         nonlocal loaded
         assert nr == {"amd64": 320, "arm64": 294}[arch] and flags == 0
-        assert files[kernel].read() == KERNEL and files[initrd].read() == INITRD
+        assert files[kernel].read() == KERNEL and files[initrd].read() == INITRD + TAIL
         assert args == ARGS and size == len(args) + 1 and not loaded
         calls.append("load")
         if mode == "rejected-load":
@@ -147,12 +162,25 @@ def simulate(arch, mode):
         os.mkdir.side_effect = FileExistsError()
     if mode == "tampered":
         stdin = stdin.replace(KERNEL, b"X" * len(KERNEL))
+    if mode == "tampered-tail":
+        stdin = stdin.replace(TAIL, b"X" * len(TAIL))
+
+    def respond(*args, **_):
+        assert "private-config" not in repr(args)
+        if args[0] == "verified":
+            assert args[1:] == (*hashes, expected)
+        replies.append(args[0])
+
+    def prctl(*args):
+        assert args == (4, 0, 0, 0, 0)
+        return -1 if mode == "dumpable" else 0
+
     env = dict(__builtins__=safe, SYSTEMCTL=command, GUARD="/run/test", MIB=MIB,
                stream=io.BytesIO(stdin), os=os, sys=Obj(version_info=(3, 13)), hashlib=hashlib, json=json,
                signal=Obj(alarm=Mock()), open=open_reader, stat=Obj(S_ISREG=lambda _: True, S_ISDIR=lambda _: True),
                ctypes=Obj(sizeof=lambda _: 8, c_long=None, c_char_p=None,
-                          CDLL=lambda _: Obj(syscall=Mock(side_effect=load))),
-               print=lambda *a, **_: replies.append(a[0]))
+                          CDLL=lambda _: Obj(prctl=prctl, syscall=Mock(side_effect=load))),
+               print=respond)
     exec(code, env)
     env.update(read=read, command=invoke)
     try:
@@ -167,11 +195,16 @@ def simulate(arch, mode):
     expected = {"ok": ["load", "sync", "queue"], "rejected-load": ["load"],
                 "rejected-queue": ["load", "sync", "queue"]}
     assert calls == expected.get(mode, []), mode
+    if mode in ("empty-tail", "large-tail", "large-total", "dumpable"):
+        assert not os.mkdir.called and not files and replies == ["prerequisite"]
+    if mode in ("stored-tail", "stored-initrd", "tampered-tail", "tampered"):
+        assert replies == ["ready", "integrity"]
     own = os.mkdir.called and mode not in ("concurrent", "replaced-guard")
     assert os.rmdir.called == (own and not calls), mode
 
 
 for case in ("ok", "rejected-load", "rejected-queue", "missing-decision", "extra-byte",
+             "empty-tail", "large-tail", "large-total", "stored-initrd", "stored-tail", "tampered-tail", "dumpable",
              "pending", "unknown-jobs", "scheduled", "late-job", "late-shutdown", "late-load", "concurrent", "replaced-guard",
              "changed-link", "changed-mac", "changed-prefix", "changed-gateway", "duplicate-default", "tampered-args",
              "wrong-peer", "new-boot", "full", "disk", "no-support", "busy", "tampered"):

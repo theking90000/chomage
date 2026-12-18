@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,7 @@ func (tr *trace) probe(channels <-chan ssh.NewChannel, v sections) bool {
 
 const fakeKernel = "fake-kernel\x00\n"
 const fakeInitrd = "fake-initrd\xff\x00"
+const fakeTail = "\x00DO-NOT-PRINT\xff\n"
 
 func testRelease() artifacts.Release {
 	a := func(s string) artifacts.Asset {
@@ -89,22 +91,33 @@ func TestHandoffRejectsDifferentAssetOrArgumentsBeforeDial(t *testing.T) {
 		return nil, nil
 	}
 	for name, modify := range map[string]func(*RAMBootRequest, *artifacts.Release){
-		"kernel":       func(_ *RAMBootRequest, r *artifacts.Release) { r.Kernel.SHA256 = r.Initramfs.SHA256 },
-		"initramfs":    func(_ *RAMBootRequest, r *artifacts.Release) { r.Initramfs.Size++ },
-		"architecture": func(_ *RAMBootRequest, r *artifacts.Release) { r.Arch = "arm64" },
-		"version":      func(_ *RAMBootRequest, r *artifacts.Release) { r.Version = "latest" },
-		"installer":    func(_ *RAMBootRequest, r *artifacts.Release) { r.Installer = r.InstallerIndex },
-		"early policy": func(r *RAMBootRequest, _ *artifacts.Release) { r.pins.args += " root=/dev/vda" },
+		"kernel":           func(_ *RAMBootRequest, r *artifacts.Release) { r.Kernel.SHA256 = r.Initramfs.SHA256 },
+		"initramfs":        func(_ *RAMBootRequest, r *artifacts.Release) { r.Initramfs.Size++ },
+		"architecture":     func(_ *RAMBootRequest, r *artifacts.Release) { r.Arch = "arm64" },
+		"version":          func(_ *RAMBootRequest, r *artifacts.Release) { r.Version = "latest" },
+		"installer":        func(_ *RAMBootRequest, r *artifacts.Release) { r.Installer = r.InstallerIndex },
+		"kernel arguments": func(r *RAMBootRequest, _ *artifacts.Release) { r.pins.args += " root=/dev/vda" },
+		"admin":            func(r *RAMBootRequest, _ *artifacts.Release) { r.AdminIPv4 = netip.MustParsePrefix("198.51.100.41/32") },
+		"boot":             func(r *RAMBootRequest, _ *artifacts.Release) { r.ExpectedBootID = uuid },
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate, pins := req, *req.pins
 			candidate.pins = &pins
 			release := pins.release
 			modify(&candidate, &release)
-			if err := startRAM(t.Context(), candidate, key, deny, release, nil, nil); !errors.Is(err, ErrInvalidTarget) {
+			if err := startRAM(t.Context(), candidate, key, deny, release, nil, nil, []byte(fakeTail)); !errors.Is(err, ErrInvalidTarget) {
 				t.Fatal("accepted inconsistent handoff", err)
 			}
 		})
+	}
+	for _, tail := range [][]byte{nil, make([]byte, maxExtension+1)} {
+		if err := startRAM(t.Context(), req, key, deny, req.pins.release, nil, nil, tail); !errors.Is(err, ErrStaging) {
+			t.Fatal("accepted invalid extension size", err)
+		}
+	}
+	req.pins.release.Initramfs.Size = maxPayload - req.pins.release.Kernel.Size - int64(len(fakeTail))
+	if err := startRAM(t.Context(), req, key, deny, req.pins.release, nil, nil, []byte(fakeTail)); !errors.Is(err, ErrStaging) {
+		t.Fatal("accepted oversized combined payload", err)
 	}
 }
 
@@ -154,7 +167,7 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 		return
 	}
 	reader := bufio.NewReader(ch)
-	for range 4 {
+	for range 5 {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			return
@@ -173,7 +186,7 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 	if _, err := io.WriteString(ch, "ready 1:42\n"); err != nil {
 		return
 	}
-	b := make([]byte, len(fakeKernel+fakeInitrd))
+	b := make([]byte, len(fakeKernel+fakeInitrd+fakeTail))
 	n, err := io.ReadFull(reader, b)
 	tr.contents = string(b[:n])
 	if err != nil {
@@ -181,12 +194,17 @@ func simulate(raw net.Conn, host, client ssh.Signer, scenario string, cancel con
 	}
 	assets := testRelease()
 	headerDigest := fmt.Sprintf("%x", sha256.Sum256([]byte(tr.header)))
-	response := "verified " + assets.Kernel.SHA256 + " " + assets.Initramfs.SHA256 + " " + headerDigest + "\n"
+	tailHash := fmt.Sprintf("%x", sha256.Sum256(b[len(fakeKernel+fakeInitrd):]))
+	response := "verified " + assets.Kernel.SHA256 + " " + assets.Initramfs.SHA256 + " " + tailHash + " " + headerDigest + "\n"
 	switch scenario {
 	case "integrity":
 		response = "integrity\n"
 	case "wrong-digest":
-		response = "verified " + assets.Initramfs.SHA256 + " " + assets.Kernel.SHA256 + " " + headerDigest + "\n"
+		response = strings.Replace(response, assets.Kernel.SHA256, assets.Initramfs.SHA256, 1)
+	case "wrong-tail":
+		response = strings.Replace(response, tailHash, assets.Initramfs.SHA256, 1)
+	case "missing-tail":
+		response = strings.Replace(response, tailHash+" ", "", 1)
 	case "wrong-manifest":
 		response = strings.Replace(response, headerDigest, strings.Repeat("a", 64), 1)
 	case "truncated":
@@ -264,6 +282,7 @@ func TestHandoffSSH(t *testing.T) {
 		{"missing-guard-id", ErrStaging, 2, false}, {"invalid-guard-id", ErrStaging, 2, false},
 		{"stale-reservation", stale, 2, false},
 		{"integrity", artifacts.ErrIntegrity, 2, false}, {"wrong-digest", ErrStaging, 2, false}, {"truncated", ErrStaging, 2, false},
+		{"wrong-tail", ErrStaging, 2, false}, {"missing-tail", ErrStaging, 2, false},
 		{"wrong-manifest", ErrStaging, 2, false}, {"new-link", ErrIdentity, 3, false},
 		{"cancel", context.Canceled, 2, false}, {"short-kernel", ErrStaging, 2, false}, {"short-initrd", ErrStaging, 2, false},
 		{"changed-id", ErrIdentity, 3, false}, {"new-boot", ErrIdentity, 3, false}, {"new-source", ErrIdentity, 3, false},
@@ -326,7 +345,8 @@ func TestHandoffSSH(t *testing.T) {
 				}
 				return nil
 			}
-			err = startRAM(ctx, req, key, dial, r, strings.NewReader(kernel), strings.NewReader(initrd))
+			req.MachineConfig = []byte("DO-NOT-PRINT")
+			err = startRAM(ctx, req, key, dial, r, strings.NewReader(kernel), strings.NewReader(initrd), []byte(fakeTail))
 			if checked > 1 || (checked == 1) != (tc.channels == 3 || tc.want == stale) {
 				t.Fatal("reservation checked at wrong step", checked)
 			}
@@ -341,18 +361,21 @@ func TestHandoffSSH(t *testing.T) {
 					t.Fatalf("unexpected SSH user or number of commands (%d)", len(tr.commands))
 				}
 				if tc.channels >= 2 {
+					if strings.Contains(tr.commands[1], "DO-NOT-PRINT") || strings.Contains(tr.header, "DO-NOT-PRINT") {
+						t.Fatal("exposed private config outside the binary transfer")
+					}
 					if !strings.HasPrefix(tr.commands[1], req.Target.command("/usr/bin/python3 -I -B -S -c ")) ||
 						strings.Contains(tr.commands[1], req.ExpectedBootID) || strings.Contains(tr.commands[1], req.Target.Address) {
 						t.Fatal("expected a fixed isolated helper")
 					}
-					args, _ := kernelArgs(req.Target.Arch, req.Target.Link, req.AdminIPv4)
-					want := fmt.Sprintf("%s 198.51.100.40 192.0.2.10 22 amd64 %s eth0 02:00:00:00:00:10 24 192.0.2.1\n%d %s\n%d %s\n%s\n",
-						req.ExpectedBootID, req.Version, r.Kernel.Size, r.Kernel.SHA256, r.Initramfs.Size, r.Initramfs.SHA256, args)
+					args, _ := kernelArgs(req.Target.Arch, req.Target.Link)
+					want := fmt.Sprintf("%s 198.51.100.40 192.0.2.10 22 amd64 %s eth0 02:00:00:00:00:10 24 192.0.2.1\n%d %s\n%d %s\n%d %x\n%s\n",
+						req.ExpectedBootID, req.Version, r.Kernel.Size, r.Kernel.SHA256, r.Initramfs.Size, r.Initramfs.SHA256, len(fakeTail), sha256.Sum256([]byte(fakeTail)), args)
 					if tr.header != want {
 						t.Fatal("wrong manifest")
 					}
 				}
-				if tc.channels == 3 && tr.contents != fakeKernel+fakeInitrd {
+				if tc.channels == 3 && tr.contents != fakeKernel+fakeInitrd+fakeTail {
 					t.Fatal("wrong or truncated payload")
 				}
 				if (tc.name == "refusal" || tc.name == "helper-identity" || tc.name == "oversized" ||

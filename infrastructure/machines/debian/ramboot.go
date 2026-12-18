@@ -2,10 +2,10 @@ package debian
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -17,19 +17,22 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/machines/debian/internal/embedded"
 	"github.com/theking90000/chomage/infrastructure/machines/internal/partition"
 )
 
 // RAMBootRequest identifies exactly one previously observed Debian boot.
-// The caller must authorize the interruption and arrange separate, trusted
-// console access before invoking BootRAM. No credential belongs on the
-// kernel command line.
+// The caller must authorize the interruption and destructive installation
+// on the selected disk before invoking BootRAM.
 type RAMBootRequest struct {
 	Target         Target
 	Version        string
 	CacheDir       string
 	ExpectedBootID string
 	AdminIPv4      netip.Prefix // Single /32 observed by the destination SSH server.
+	// MachineConfig is the validated, approved Talos configuration. Supply
+	// it after Pin and clear it after BootRAM returns. Never serialize it.
+	MachineConfig []byte `json:"-" yaml:"-"`
 	// VerifyReservation must consume this invocation's fresh approval and
 	// recheck the published revision while the exclusive guest guard is held.
 	// BootRAM requires it. Read-only inspection and preflight do not call it.
@@ -55,7 +58,12 @@ var (
 //go:embed ramboot.py
 var helper string
 
-const reserveBytes = 512 << 20
+const (
+	reserveBytes     = 512 << 20
+	maxMachineConfig = 1 << 20
+	maxExtension     = 2 << 20
+	maxPayload       = 128 << 20
+)
 
 // Release resolves the same catalog entry for download and offline staging.
 // Changing a pinned request's target or release invalidates it.
@@ -89,7 +97,7 @@ func (req RAMBootRequest) Pin(f Facts) (RAMBootRequest, error) {
 	if err := req.Preflight(f); err != nil {
 		return RAMBootRequest{}, err
 	}
-	args, err := kernelArgs(req.Target.Arch, req.Target.Link, req.AdminIPv4)
+	args, err := kernelArgs(req.Target.Arch, req.Target.Link)
 	if err != nil {
 		return RAMBootRequest{}, err
 	}
@@ -106,9 +114,9 @@ func (req RAMBootRequest) Pin(f Facts) (RAMBootRequest, error) {
 	return req, nil
 }
 
-// Preflight checks previously inspected facts against this request and the
-// exact release size. It opens no connection or cache and never grants boot
-// authority. BootRAM independently rechecks the machine at handoff.
+// Preflight checks previously inspected facts against the stock release
+// size. It opens no connection or cache and never grants boot authority.
+// BootRAM rechecks the machine including the extension size at handoff.
 func (req RAMBootRequest) Preflight(f Facts) error {
 	release, err := req.Release()
 	if err != nil {
@@ -117,11 +125,11 @@ func (req RAMBootRequest) Preflight(f Facts) error {
 	return req.check(f, reserveBytes+3*(release.Kernel.Size+release.Initramfs.Size))
 }
 
-// BootRAM loads a verified Talos kernel and initramfs from an offline cache
-// into the current Debian guest's RAM and requests an orderly systemd kexec.
-// Nil means systemd accepted the request. Check the subsequent boot and
-// maintenance identity independently. Never automatically repeat a handoff,
-// including after ErrHandoffUnconfirmed or a disconnected SSH session.
+// BootRAM loads the verified Talos kernel, stock initramfs and a private
+// configuration extension into RAM. The configured boot can erase the disk.
+// Nil means systemd accepted the request. Verify the installed identity
+// independently. Never repeat a handoff automatically, including after
+// ErrHandoffUnconfirmed or a disconnected SSH session.
 func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -129,7 +137,8 @@ func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
 	if err != nil {
 		return err
 	}
-	if req.pins == nil || req.VerifyReservation == nil {
+	if req.pins == nil || req.VerifyReservation == nil ||
+		len(req.MachineConfig) > maxMachineConfig || len(bytes.TrimSpace(req.MachineConfig)) == 0 {
 		return ErrInvalidTarget
 	}
 	kernel, err := artifacts.Open(ctx, req.CacheDir, release.Kernel)
@@ -142,40 +151,22 @@ func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
 		return err
 	}
 	defer initrd.Close()
-	return startRAM(ctx, req, privateKey, direct, release, kernel, initrd)
+	tail, err := embedded.Build(ctx, req.MachineConfig, release.Initramfs.Size)
+	defer clear(tail)
+	if err != nil {
+		return fmt.Errorf("%w, embedded configuration: %w", ErrStaging, err)
+	}
+	return startRAM(ctx, req, privateKey, direct, release, kernel, initrd, tail)
 }
 
-// The only configuration supplied to Talos is the early host firewall.
-// Keep this document short enough for a single RFC 8878 raw block. This
-// is a complete Zstandard frame without an external compressor or dictionary.
-func kernelArgs(arch, link string, admin netip.Prefix) (string, error) {
+// All configuration travels in the initramfs, never on the command line.
+func kernelArgs(arch, link string) (string, error) {
 	serial := "ttyS0"
 	if arch == "arm64" {
 		serial = "ttyAMA0"
 	} else if arch != "amd64" {
 		return "", ErrUnsupported
 	}
-	if !admin.Addr().Is4() || admin.Bits() != 32 || !admin.Addr().IsGlobalUnicast() {
-		return "", ErrInvalidTarget
-	}
-	policy := `apiVersion: v1alpha1
-kind: NetworkDefaultActionConfig
-ingress: block
----
-apiVersion: v1alpha1
-kind: NetworkRuleConfig
-name: maintenance
-portSelector:
-  protocol: tcp
-  ports: [50000]
-ingress:
-  - subnet: ` + admin.String() + "\n"
-	n := len(policy)
-	if n > 255 {
-		return "", ErrPrerequisite
-	}
-	frame := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x20, byte(n), byte(n<<3 | 1), byte(n >> 5), 0}
-	frame = append(frame, policy...)
 	// Talos preserves net.ifnames across the disk installation. Retain
 	// legacy eth0 only after check establishes a single non-loopback NIC.
 	naming := ""
@@ -184,11 +175,9 @@ ingress:
 	}
 	return "talos.platform=metal console=" + serial + " console=tty0 talos.halt_if_installed=1 " +
 		"init_on_alloc=1 slab_nomerge pti=on consoleblank=0 nvme_core.io_timeout=4294967295 " +
-		"printk.devkmsg=on selinux=1 module.sig_enforce=1 proc_mem.force_override=never " +
-		naming + "talos.config.early=" + base64.StdEncoding.EncodeToString(frame), nil
+		"printk.devkmsg=on selinux=1 module.sig_enforce=1 " + naming + "proc_mem.force_override=never", nil
 }
 
-// Talos looks for persisted STATE before it considers talos.config.early.
 // Accept the Debian root and optional firmware partitions only.
 func (f Facts) checkLayout() error {
 	if f.ExtraStorage {
@@ -276,17 +265,25 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 
 // Dependencies are private to allow synthetic SSH tests without a live host,
 // external network requests or an alternate public path for boot artifacts.
-func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial dialFunc, release artifacts.Release, kernel, initrd io.Reader) error {
-	args, err := kernelArgs(req.Target.Arch, req.Target.Link, req.AdminIPv4)
+func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial dialFunc, release artifacts.Release, kernel, initrd io.Reader, tail []byte) error {
+	args, err := kernelArgs(req.Target.Arch, req.Target.Link)
 	if err != nil {
 		return err
 	}
 	if req.pins == nil || req.VerifyReservation == nil || req.Target != req.pins.target || release != req.pins.release ||
-		release.Arch != req.Target.Arch || release.Version != req.Version || args != req.pins.args {
+		release.Arch != req.Target.Arch || release.Version != req.Version || args != req.pins.args ||
+		req.ExpectedBootID != req.pins.facts.BootID || req.AdminIPv4.Bits() != 32 || req.AdminIPv4.Addr().String() != req.pins.facts.SSHPeerIPv4 {
 		return ErrInvalidTarget
 	}
 	k, i := release.Kernel, release.Initramfs
-	total := k.Size + i.Size
+	if k.Size < 1 || i.Size < 1 || k.Size >= maxPayload || i.Size >= maxPayload || len(tail) == 0 || len(tail) > maxExtension {
+		return ErrStaging
+	}
+	total := k.Size + i.Size + int64(len(tail))
+	if total >= maxPayload {
+		return ErrStaging
+	}
+	tailHash := fmt.Sprintf("%x", sha256.Sum256(tail))
 	sent := false
 	err = withSSH(ctx, req.Target, privateKey, true, dial, func(r remote) error {
 		first, err := r.observe()
@@ -310,16 +307,16 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if err != nil {
 			return ErrStaging
 		}
-		reply := bufio.NewReaderSize(out, 256)
+		reply := bufio.NewReaderSize(out, 512)
 		// Abort on any diagnostic from the helper. No remote output is logged.
 		session.Stderr = &bounded{conn: r.conn, limit: 0}
 		if session.Start(r.target.command(helperProgram())) != nil {
 			return ErrStaging
 		}
 		link := req.pins.facts.Link
-		manifest := fmt.Sprintf("%s %s %s %d %s %s %s %s %d %s\n%d %s\n%d %s\n%s\n",
+		manifest := fmt.Sprintf("%s %s %s %d %s %s %s %s %d %s\n%d %s\n%d %s\n%d %s\n%s\n",
 			req.ExpectedBootID, req.AdminIPv4.Addr(), req.Target.Address, req.Target.port(), req.Target.Arch, req.Version,
-			link.Name, link.MAC, link.PrefixLength, link.Gateway, k.Size, k.SHA256, i.Size, i.SHA256, args)
+			link.Name, link.MAC, link.PrefixLength, link.Gateway, k.Size, k.SHA256, i.Size, i.SHA256, len(tail), tailHash, args)
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(manifest)))
 		if _, err := io.WriteString(in, manifest); err != nil {
 			return ErrStaging
@@ -338,7 +335,10 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if _, err := io.CopyN(in, initrd, i.Size); err != nil {
 			return ErrStaging
 		}
-		if err := expect(reply, "verified "+k.SHA256+" "+i.SHA256+" "+digest); err != nil {
+		if n, err := in.Write(tail); err != nil || n != len(tail) {
+			return ErrStaging
+		}
+		if err := expect(reply, "verified "+k.SHA256+" "+i.SHA256+" "+tailHash+" "+digest); err != nil {
 			return err
 		}
 		// The helper is blocked on an explicit final instruction. Check the

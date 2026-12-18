@@ -1,21 +1,16 @@
 package debian
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
-	"io"
 	"net/netip"
 	"os"
 	"os/exec"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
-	"go.yaml.in/yaml/v3"
 )
 
 func bootRequest() RAMBootRequest {
@@ -39,6 +34,7 @@ func TestOfflineOnly(t *testing.T) {
 	req := bootRequest()
 	req.Target.HostKey = hostLine(host)
 	req.CacheDir = t.TempDir()
+	req.MachineConfig = []byte("synthetic private configuration")
 	f, err := parse(req.Target, envelope(bootSample(false)))
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +55,9 @@ func TestOfflineOnly(t *testing.T) {
 		mutate func(*RAMBootRequest)
 		want   error
 	}{
+		{"missing-config", func(r *RAMBootRequest) { r.MachineConfig = nil }, ErrInvalidTarget},
+		{"blank-config", func(r *RAMBootRequest) { r.MachineConfig = []byte("  \t\n") }, ErrInvalidTarget},
+		{"oversize-config", func(r *RAMBootRequest) { r.MachineConfig = make([]byte, maxMachineConfig+1) }, ErrInvalidTarget},
 		{"missing-kernel", func(*RAMBootRequest) {}, os.ErrNotExist},
 		{"noncanonical-target", func(r *RAMBootRequest) { r.Target.User = "ssh-user" }, ErrInvalidTarget},
 		{"unpinned-disk", func(r *RAMBootRequest) { r.Target.Identity.Disk = "" }, ErrInvalidTarget},
@@ -86,7 +85,7 @@ func TestRetainLegacyNameOnlyOnOneInterface(t *testing.T) {
 	host, _ := syntheticKey(t)
 	req.Target.HostKey = hostLine(host)
 	for _, link := range []string{"eth0", "ens3", "enp1s0"} {
-		args, err := kernelArgs(req.Target.Arch, link, req.AdminIPv4)
+		args, err := kernelArgs(req.Target.Arch, link)
 		if err != nil || strings.Contains(args, " net.ifnames=0 ") != (link == "eth0") {
 			t.Fatal("unexpected interface naming policy", link, err)
 		}
@@ -259,89 +258,26 @@ func TestDebianCloudLayouts(t *testing.T) {
 	}
 }
 
-func earlyConfig(t *testing.T, arch string) []byte {
-	t.Helper()
-	args, err := kernelArgs(arch, "eth0", bootRequest().AdminIPv4)
-	if err != nil || len(args) > 1024 || strings.ContainsAny(args, "\n\r\x00") {
-		t.Fatal("invalid command line", err)
-	}
-	for _, disallowed := range []string{"talos.config=", "talos.config.inline=", "talos.experimental=", "talos.reset=", "root=", "init=", "install=", "noefi", "lockdown="} {
-		if strings.Contains(args, disallowed) {
-			t.Fatal("unapproved kernel argument", disallowed)
-		}
-	}
-	serial := "ttyS0"
-	if arch == "arm64" {
-		serial = "ttyAMA0"
-	}
-	if !strings.HasPrefix(args, "talos.platform=metal console="+serial+" console=tty0 talos.halt_if_installed=1 ") ||
-		!strings.Contains(args, " module.sig_enforce=1 ") {
-		t.Fatal("wrong platform or protections")
-	}
-	_, b64, ok := strings.Cut(args, " talos.config.early=")
-	frame, err := base64.StdEncoding.Strict().DecodeString(b64)
-	if !ok || err != nil || len(frame) < 10 || !bytes.Equal(frame[:5], []byte{0x28, 0xb5, 0x2f, 0xfd, 0x20}) ||
-		int(frame[5]) != len(frame)-9 || frame[6]&7 != 1 || int(frame[6]>>3)+int(frame[7])*32 != len(frame)-9 || frame[8] != 0 {
-		t.Fatal("incorrect Zstandard frame")
-	}
-	return frame
-}
-
-func TestEarlyFirewall(t *testing.T) {
+func TestRAMKernelArguments(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64"} {
-		frame := earlyConfig(t, arch)
-		decoder := yaml.NewDecoder(bytes.NewReader(frame[9:]))
-		for _, want := range []map[string]any{
-			{"apiVersion": "v1alpha1", "kind": "NetworkDefaultActionConfig", "ingress": "block"},
-			{"apiVersion": "v1alpha1", "kind": "NetworkRuleConfig", "name": "maintenance",
-				"portSelector": map[string]any{"protocol": "tcp", "ports": []any{50000}},
-				"ingress":      []any{map[string]any{"subnet": "198.51.100.40/32"}}},
-		} {
-			var got map[string]any
-			if err := decoder.Decode(&got); err != nil || !reflect.DeepEqual(got, want) {
-				t.Fatal("unexpected firewall document", err)
+		args, err := kernelArgs(arch, "eth0")
+		if err != nil || len(args) > 1024 || strings.ContainsAny(args, "\n\r\x00") {
+			t.Fatal("invalid command line", err)
+		}
+		for _, disallowed := range []string{"talos.config", "50000", bootRequest().AdminIPv4.Addr().String(), "talos.experimental=", "talos.reset=", "root=", "init=", "install=", "noefi", "lockdown="} {
+			if strings.Contains(args, disallowed) {
+				t.Fatal("unapproved kernel argument", disallowed)
 			}
 		}
-		if err := decoder.Decode(new(any)); err != io.EOF {
-			t.Fatal("unexpected extra configuration", err)
+		serial := "ttyS0"
+		if arch == "arm64" {
+			serial = "ttyAMA0"
+		}
+		if !strings.HasPrefix(args, "talos.platform=metal console="+serial+" console=tty0 talos.halt_if_installed=1 ") ||
+			!strings.Contains(args, " module.sig_enforce=1 ") {
+			t.Fatal("wrong platform or protections")
 		}
 	}
-}
-
-// Exercise local parsers only. Commands run in a disposable directory with
-// a clean environment. No ambient talosconfig, host access or network client.
-func TestEarlyFirewallTools(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires local zstd and talosctl")
-	}
-	dir := t.TempDir()
-	run := func(bin string, input []byte, args ...string) []byte {
-		t.Helper()
-		path, err := exec.LookPath(bin)
-		if err != nil {
-			t.Skip("requires " + bin)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.Dir = dir
-		cmd.Env = []string{"HOME=" + dir, "XDG_CONFIG_HOME=" + dir, "PATH=/usr/bin:/bin", "LC_ALL=C"}
-		cmd.Stdin = bytes.NewReader(input)
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("%s failed, %v", bin, err)
-		}
-		return out
-	}
-	frame := earlyConfig(t, "amd64")
-	decoded := run("zstd", frame, "-q", "-d", "-c")
-	if !bytes.Equal(decoded, frame[9:]) {
-		t.Fatal("Zstandard roundtrip failed")
-	}
-	if !bytes.Contains(run("talosctl", nil, "version", "--client"), []byte(artifacts.Version+"\n")) {
-		t.Skip("requires Talos " + artifacts.Version)
-	}
-	run("talosctl", decoded, "validate", "--config", "/dev/stdin", "--mode", "metal", "--strict")
 }
 
 func TestEmbeddedHelper(t *testing.T) {
