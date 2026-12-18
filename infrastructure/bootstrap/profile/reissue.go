@@ -18,6 +18,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
@@ -61,6 +62,20 @@ func Reissue(ctx context.Context, root, destination string) (Reissued, error) {
 	}
 	defer wipe(files)
 
+	// This command already represents an explicit request to reissue.
+	result, err := renewClients(ctx, c, files, func(Reissued) bool { return true })
+	if err != nil {
+		return Reissued{}, err
+	}
+	if err = recovery.Install(destination, privateProfile(files)); err != nil {
+		return Reissued{}, err
+	}
+	return result, nil
+}
+
+// renewClients takes the caller's private, decrypted archive. It replaces
+// only expired entries. The caller must wipe the archive even on failure.
+func renewClients(ctx context.Context, c intent.Config, files map[string][]byte, authorize func(Reissued) bool) (Reissued, error) {
 	// openArchive already checked the complete strict secrets export and its
 	// current validity. The two signers below are used only inside this call.
 	var export talosSecrets
@@ -99,28 +114,41 @@ func Reissue(ctx context.Context, root, destination string) (Reissued, error) {
 	if err = ctx.Err(); err != nil {
 		return Reissued{}, err
 	}
-	talos, tEnd, err := t.replaceExpired(now)
-	if err != nil {
+	result := Reissued{Talos: t.expired, Kubernetes: k.expired, Expires: earlier(t.expires(now), k.expires(now))}
+	approved := authorize != nil && authorize(result)
+	if err = ctx.Err(); err != nil {
 		return Reissued{}, err
 	}
-	defer clear(talos)
-	kube, kEnd, err := k.replaceExpired(now)
-	if err != nil {
-		return Reissued{}, err
+	if !approved {
+		return Reissued{}, errors.New("temporary client certificates require explicit approval")
 	}
-	defer clear(kube)
-	if err = observe.CheckProfiles(c, talos, kube); err != nil {
+	for _, entry := range []struct {
+		name   string
+		client *archivedClient
+	}{{"talosconfig", t}, {"kubeconfig", k}} {
+		if err = ctx.Err(); err != nil {
+			return Reissued{}, err
+		}
+		if !time.Now().Before(result.Expires) {
+			return Reissued{}, errRenewal
+		}
+		if !entry.client.expired {
+			continue
+		}
+		fresh, e := entry.client.issue(now)
+		if e != nil {
+			return Reissued{}, e
+		}
+		clear(files[entry.name])
+		files[entry.name] = fresh
+	}
+	if err = validateClients(c, files); err != nil {
 		return Reissued{}, errRenewal
 	}
 	if err = ctx.Err(); err != nil {
 		return Reissued{}, err
 	}
-	output := privateProfile(files)
-	output["talosconfig"], output["kubeconfig"] = talos, kube
-	if err = recovery.Install(destination, output); err != nil {
-		return Reissued{}, err
-	}
-	return Reissued{Talos: t.expired, Kubernetes: k.expired, Expires: earlier(tEnd, kEnd)}, nil
+	return result, nil
 }
 
 type archivedClient struct {
@@ -248,17 +276,21 @@ func earlier(a, b time.Time) time.Time {
 	return b
 }
 
-func (v *archivedClient) replaceExpired(now time.Time) ([]byte, time.Time, error) {
+func (v *archivedClient) expires(now time.Time) time.Time {
 	if !v.expired {
-		return v.input, v.leaf.NotAfter, nil
+		return v.leaf.NotAfter
 	}
-	expiry := earlier(v.ca.Leaf.NotAfter, now.Add(min(24*time.Hour, v.leaf.NotAfter.Sub(v.leaf.NotBefore))))
-	if !expiry.After(now) {
-		return nil, time.Time{}, errRenewal
+	return earlier(v.ca.Leaf.NotAfter, now.Add(min(24*time.Hour, v.leaf.NotAfter.Sub(v.leaf.NotBefore))))
+}
+
+func (v *archivedClient) issue(now time.Time) ([]byte, error) {
+	expiry := v.expires(now)
+	if !v.expired || !expiry.After(now) {
+		return nil, errRenewal
 	}
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, time.Time{}, errRenewal
+		return nil, errRenewal
 	}
 	defer clear(key)
 	// Preserve the exact signed subject, including all groups. The replacement
@@ -272,11 +304,11 @@ func (v *archivedClient) replaceExpired(now time.Time) ([]byte, time.Time, error
 	}
 	cert, err := x509.CreateCertificate(rand.Reader, template, v.ca.Leaf, pub, v.ca.PrivateKey)
 	if err != nil {
-		return nil, time.Time{}, errRenewal
+		return nil, errRenewal
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return nil, time.Time{}, errRenewal
+		return nil, errRenewal
 	}
 	defer clear(der)
 	private := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
@@ -285,7 +317,7 @@ func (v *archivedClient) replaceExpired(now time.Time) ([]byte, time.Time, error
 	v.key.SetString(base64.StdEncoding.EncodeToString(private))
 	data, err := yaml.Marshal(&v.doc)
 	if err != nil {
-		return nil, time.Time{}, errRenewal
+		return nil, errRenewal
 	}
-	return data, expiry, nil
+	return data, nil
 }
