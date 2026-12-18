@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net"
 	"net/netip"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,9 +20,10 @@ const Schema = "chomage/v1"
 const MaxDocument = 1 << 20
 
 type Config struct {
+	Layout         string             `yaml:"layout,omitempty"`
 	Schema         string             `yaml:"schema"`
 	Cluster        Cluster            `yaml:"cluster"`
-	Machines       map[string]Machine `yaml:"machines"`
+	Machines       map[string]Machine `yaml:"machines,omitempty"`
 	Retired        map[string]string  `yaml:"retired,omitempty"` // name -> previous system UUID
 	GitOps         *GitOps            `yaml:"gitops,omitempty"`
 	Services       map[string]Service `yaml:"services,omitempty"`
@@ -35,7 +35,7 @@ type Cluster struct {
 	Talos      string `yaml:"talos"`
 	Kubernetes string `yaml:"kubernetes"`
 	Flux       string `yaml:"flux"`
-	Trust      Trust  `yaml:"trust"`
+	Trust      Trust  `yaml:"trust,omitempty"`
 }
 
 type Trust struct {
@@ -60,19 +60,6 @@ type Identity struct {
 	Bytes int64  `yaml:"bytes" json:"bytes"`
 }
 
-func Load(path string) (Config, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return Config{}, errors.New("configuration missing or unreadable")
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return Config{}, errors.New("expected a regular configuration file")
-	}
-	return Decode(f)
-}
-
 var errorLine = regexp.MustCompile(`line ([0-9]+)`)
 
 // Never echo raw YAML or decoder errors. An invalid document may contain secrets.
@@ -85,31 +72,41 @@ func badYAML(err error) error {
 }
 
 func Decode(r io.Reader) (Config, error) {
+	var c Config
+	if err := strict(r, &c); err != nil {
+		return Config{}, err
+	}
+	if c.Layout != "" {
+		return Config{}, errors.New("resource directories require a complete checkout")
+	}
+	if err := c.Validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+func strict(r io.Reader, out any) error {
 	b, err := io.ReadAll(io.LimitReader(r, MaxDocument+1))
 	if err != nil || len(b) > MaxDocument {
-		return Config{}, errors.New("read error or configuration larger than 1 MiB")
+		return errors.New("read error or configuration larger than 1 MiB")
 	}
 	var tree yaml.Node
 	d := yaml.NewDecoder(bytes.NewReader(b))
 	if err = d.Decode(&tree); err != nil {
-		return Config{}, badYAML(err)
+		return badYAML(err)
 	}
 	if d.Decode(new(yaml.Node)) != io.EOF {
-		return Config{}, errors.New("expected a single YAML document")
+		return errors.New("expected a single YAML document")
 	}
 	if err = checkTree(&tree, 0); err != nil {
-		return Config{}, err
+		return err
 	}
-	var c Config
 	d = yaml.NewDecoder(bytes.NewReader(b))
 	d.KnownFields(true)
-	if err = d.Decode(&c); err != nil {
-		return Config{}, badYAML(err)
+	if err = d.Decode(out); err != nil {
+		return badYAML(err)
 	}
-	if err = c.Validate(); err != nil {
-		return Config{}, err
-	}
-	return c, nil
+	return nil
 }
 
 func checkTree(node *yaml.Node, depth int) error {
@@ -177,6 +174,13 @@ func (m Machine) validate() error {
 
 func (c Config) Names() []string { return slices.Sorted(maps.Keys(c.Machines)) }
 func (c Config) Validate() error {
+	return c.validate(false)
+}
+
+func (c Config) validate(draft bool) error {
+	if c.Layout != "" && c.Layout != "files" {
+		return errors.New("unsupported layout, use files or omit layout for inline instances")
+	}
 	if c.Schema != Schema {
 		return errors.New("expected schema chomage/v1")
 	}
@@ -190,7 +194,9 @@ func (c Config) Validate() error {
 		}
 	}
 	t := cl.Trust
-	if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA || !UUID(t.SystemUID) {
+	if draft && c.Layout == "files" && t == (Trust{}) {
+		// Editing an unbound template is safe. Live observation always calls Validate.
+	} else if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA || !UUID(t.SystemUID) {
 		return errors.New("cluster.trust requires two different SHA-256 fingerprints and the kube-system UID")
 	}
 	cp := 0
@@ -219,7 +225,7 @@ func (c Config) Validate() error {
 			seen[id] = true
 		}
 	}
-	if cp == 0 || cp%2 == 0 {
+	if (cp == 0 || cp%2 == 0) && !(draft && c.Layout == "files" && t == (Trust{}) && len(c.Machines) == 0) {
 		return errors.New("expected a positive odd number of control planes")
 	}
 	for name, id := range c.Retired {

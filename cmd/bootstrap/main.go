@@ -28,6 +28,14 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) int {
+	if len(args) == 2 && args[0] == "init" && args[1] == "--split" {
+		if err := intent.Migrate("."); err != nil {
+			fmt.Fprintln(errOut, "Cannot split the instance,", err)
+			return 1
+		}
+		fmt.Fprintln(out, "Verified typed resource layout. Review the change and commit the root and resources together.")
+		return 0
+	}
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	path := fs.String("config", "chomage.yaml", "instance configuration file")

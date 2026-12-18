@@ -96,17 +96,35 @@ func (r repository) clean(ctx context.Context, c intent.Config) error {
 	if err != nil || branch == r.ref {
 		return errors.New("use a source branch separate from the generated branch")
 	}
-	b, err := r.git(ctx, nil, "show", "HEAD:chomage.yaml")
+	files, err := intent.ReadFiles(filepath.Join(r.dir, intent.RootFile))
 	if err != nil {
-		return errors.New("commit chomage.yaml before delivery")
+		return err
 	}
-	current, err := os.ReadFile(filepath.Join(r.dir, "chomage.yaml"))
-	if err != nil || !bytes.Equal(b, current) {
-		return errors.New("commit changes to chomage.yaml before delivery")
-	}
-	source, err := intent.Decode(bytes.NewReader(b))
+	source, err := files.Compile()
 	if err != nil || !reflect.DeepEqual(source, c) {
 		return errors.New("configuration changed during observation, rerun bootstrap")
+	}
+	tree, err := r.git(ctx, nil, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", intent.RootFile, "resources")
+	if err != nil {
+		return errors.New("commit the instance before delivery")
+	}
+	tracked := map[string]bool{}
+	for _, name := range strings.Split(string(tree), "\x00") {
+		if name == "" || strings.HasSuffix(name, "/.gitkeep") {
+			continue
+		}
+		tracked[name] = true
+	}
+	if len(tracked) != len(files) {
+		return errors.New("commit the complete resource inventory before delivery")
+	}
+	for name := range files {
+		if !tracked[name] {
+			return errors.New("uncommitted or ignored configuration file")
+		}
+	}
+	if _, err = r.git(ctx, nil, "diff", "--quiet", "--no-ext-diff", "HEAD", "--", intent.RootFile, "resources"); err != nil {
+		return errors.New("commit all configuration and resource edits before delivery")
 	}
 	return nil
 }
