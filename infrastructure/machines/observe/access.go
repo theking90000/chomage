@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -108,7 +109,7 @@ func parseAccess(raw []byte, out any) ([32]byte, error) {
 	return sha256.Sum256(raw), nil
 }
 
-func pinned(ca, cert, key, digest string) bool {
+func pinned(ca, cert, key, digest string, at time.Time) bool {
 	b, err := base64.StdEncoding.DecodeString(ca)
 	if err != nil {
 		return false
@@ -141,7 +142,7 @@ func pinned(ca, cert, key, digest string) bool {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	_, err = pair.Leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	_, err = pair.Leaf.Verify(x509.VerifyOptions{CurrentTime: at, Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
 	return err == nil
 }
 
@@ -164,12 +165,18 @@ func Credentials(c intent.Config) (Access, error) {
 	if err != nil {
 		return Access{}, fmt.Errorf("KUBECONFIG, %w", err)
 	}
-	return verify(c, a, t, k)
+	return verify(c, a, t, k, time.Time{}, time.Time{})
 }
 
 // CheckProfiles verifies the pair before any recovered bytes reach disk.
 // It does not consult the workstation environment or invoke client tools.
 func CheckProfiles(c intent.Config, talos, kube []byte) error {
+	return CheckProfilesAt(c, talos, kube, time.Time{}, time.Time{})
+}
+
+// CheckProfilesAt checks historical credentials before offline reissue. A zero
+// time selects the current clock. Only Credentials can grant live access.
+func CheckProfilesAt(c intent.Config, talos, kube []byte, talosTime, kubeTime time.Time) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -181,13 +188,13 @@ func CheckProfiles(c intent.Config, talos, kube []byte) error {
 	if _, err := parseAccess(kube, &k); err != nil {
 		return err
 	}
-	_, err := verify(c, Access{}, t, k)
+	_, err := verify(c, Access{}, t, k, talosTime, kubeTime)
 	return err
 }
 
-func verify(c intent.Config, a Access, t talosFile, k kubeFile) (Access, error) {
+func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeTime time.Time) (Access, error) {
 	tc, ok := t.Contexts[t.Context]
-	if !ok || len(t.Contexts) != 1 || t.Context != c.Cluster.Name || len(tc.Endpoints) == 0 || !pinned(tc.CA, tc.Crt, tc.Key, c.Cluster.Trust.TalosCA) {
+	if !ok || len(t.Contexts) != 1 || t.Context != c.Cluster.Name || len(tc.Endpoints) == 0 || !pinned(tc.CA, tc.Crt, tc.Key, c.Cluster.Trust.TalosCA, talosTime) {
 		return Access{}, errors.New("unexpected or expired Talos context, CA or client certificate")
 	}
 	for _, ep := range tc.Endpoints {
@@ -218,7 +225,7 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile) (Access, error) 
 	if err != nil || u.Scheme != "https" || !c.UsesAddress(u.Hostname()) || u.Port() != "6443" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
 		return Access{}, errors.New("Kubernetes endpoint outside inventory")
 	}
-	if !pinned(cl.Cluster.CA, user.User.Certificate, user.User.Key, c.Cluster.Trust.KubernetesCA) {
+	if !pinned(cl.Cluster.CA, user.User.Certificate, user.User.Key, c.Cluster.Trust.KubernetesCA, kubeTime) {
 		return Access{}, errors.New("unexpected or expired Kubernetes CA or certificate")
 	}
 	a.talosContext = t.Context
