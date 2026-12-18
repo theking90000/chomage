@@ -8,6 +8,13 @@ import (
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
+// A peerless hub uses the future overlay settings without opening either
+// UDP port. The first peer must not require replacing the cluster CNI.
+const (
+	hubMTU         = 1420
+	hubOverlayPort = 4789
+)
+
 func only(o object, fields ...string) bool {
 	for key := range o {
 		if !slices.Contains(fields, key) {
@@ -77,7 +84,7 @@ func tunnel(r Request, w object) ([]string, bool) {
 	}
 	key, err := base64.StdEncoding.Strict().DecodeString(text(w, "privateKey"))
 	defer clear(key)
-	if err != nil {
+	if err != nil || base64.StdEncoding.EncodeToString(key) != text(w, "privateKey") {
 		return nil, false
 	}
 	public, err := networking.PublicKey(key)
@@ -89,6 +96,13 @@ func tunnel(r Request, w object) ([]string, bool) {
 	if len(addresses) != 1 || len(addresses[0]) != 1 || text(addresses[0], "address") != own {
 		return nil, false
 	}
+	if r.NodeCount == 1 {
+		// Mesh.Render omits both empty lists. A malformed list must never
+		// collapse to an apparently empty peer or route set.
+		_, peers := w["peers"]
+		_, routes := w["routes"]
+		return nil, !peers && !routes && number(w, "mtu") == hubMTU && number(w, "listenPort") != hubOverlayPort
+	}
 	var ips, allowed []string
 	for _, route := range members(w, "routes") {
 		p, err := netip.ParsePrefix(text(route, "destination"))
@@ -98,10 +112,18 @@ func tunnel(r Request, w object) ([]string, bool) {
 		}
 		ips = append(ips, p.String())
 	}
-	if len(ips) != r.NodeCount-1 {
+	if len(ips) != r.NodeCount-1 || r.Endpoint != r.MeshIP && !slices.Contains(ips, r.Endpoint.String()+"/32") {
 		return nil, false
 	}
+	for _, san := range r.AdditionalSANs {
+		if slices.Contains(ips, san.String()+"/32") {
+			return nil, false
+		}
+	}
 	peers := members(w, "peers")
+	if r.Role == "worker" && (len(peers) != 1 || text(peers[0], "endpoint") == "") {
+		return nil, false
+	}
 	seen := map[string]bool{public: true}
 	for _, peer := range peers {
 		k := text(peer, "publicKey")
@@ -113,6 +135,7 @@ func tunnel(r Request, w object) ([]string, bool) {
 		if endpoint := text(peer, "endpoint"); endpoint != "" {
 			ep, err := netip.ParseAddrPort(endpoint)
 			if err != nil || len(peers) != 1 || !ep.Addr().IsGlobalUnicast() || ep.Addr().IsPrivate() || int(ep.Port()) != number(w, "listenPort") ||
+				slices.Contains(r.AdditionalSANs, ep.Addr()) ||
 				text(peer, "persistentKeepaliveInterval") != "25s" {
 				return nil, false
 			}
@@ -131,6 +154,9 @@ func tunnel(r Request, w object) ([]string, bool) {
 // Only the networking package owns the topology and public key inventory.
 // A network patch never gets to mutate installation, PKI or Kubernetes docs.
 func mesh(r Request, docs []object) (int, int, bool) {
+	if !r.MeshIP.IsValid() || !r.validTarget() {
+		return 0, 0, false
+	}
 	var link, dhcp, wg object
 	rules := map[string]object{}
 	block, resolver := false, false
@@ -184,6 +210,15 @@ func mesh(r Request, docs []object) (int, int, bool) {
 	if !block || link == nil || wg == nil || dhcp != nil && text(dhcp, "name") != text(link, "name") || !uplink(link, dhcp != nil) {
 		return 0, 0, false
 	}
+	if r.NodeCount == 1 && dhcp == nil {
+		for _, address := range members(link, "addresses") {
+			// uplink already checked the address syntax and family count.
+			p, _ := netip.ParsePrefix(text(address, "address"))
+			if p.Addr().Is4() && p.Addr() != r.AdditionalSANs[0] {
+				return 0, 0, false
+			}
+		}
+	}
 	ips, ok := tunnel(r, wg)
 	if !ok {
 		return 0, 0, false
@@ -191,6 +226,11 @@ func mesh(r Request, docs []object) (int, int, bool) {
 	port := number(wg, "listenPort")
 	overlay := 0
 	control := r.Role == "controlplane"
+	peerless := r.NodeCount == 1
+	admin := r.AdminIPv4.String()
+	if peerless && (len(rules) != 2 || rules["chomage-apid"] == nil || rules["chomage-kube-api"] == nil) {
+		return 0, 0, false
+	}
 	for name, rule := range rules {
 		ports := list(rule, "portSelector", "ports")
 		selector, _ := rule["portSelector"].(object)
@@ -210,11 +250,11 @@ func mesh(r Request, docs []object) (int, int, bool) {
 			switch name {
 			case "chomage-wireguard":
 			case "chomage-apid":
-				if !control && !known || !private && !p.IsSingleIP() {
+				if !control && !known || !private && !p.IsSingleIP() || r.AdminIPv4.IsValid() && !known && p != r.AdminIPv4 {
 					return 0, 0, false
 				}
 			case "chomage-kube-api":
-				if !control || !private {
+				if !control || !private && p != r.AdminIPv4 {
 					return 0, 0, false
 				}
 			default:
@@ -239,8 +279,14 @@ func mesh(r Request, docs []object) (int, int, bool) {
 			ok = protocol == "tcp" && len(ports) == 1 && ports[0] == 10250
 		case "chomage-apid":
 			ok = protocol == "tcp" && len(ports) == 1 && ports[0] == 50000
+			if r.AdminIPv4.IsValid() {
+				ok = ok && slices.Contains(sources, admin) && (!peerless || len(sources) == 1)
+			}
 		case "chomage-kube-api":
 			ok = control && protocol == "tcp" && len(ports) == 1 && ports[0] == 6443 && slices.Contains(sources, podSubnet)
+			if r.AdminIPv4.IsValid() {
+				ok = ok && samePaths(sources, append(slices.Clone(ips), podSubnet, admin))
+			}
 			for _, ip := range ips {
 				ok = ok && slices.Contains(sources, ip)
 			}
@@ -250,6 +296,9 @@ func mesh(r Request, docs []object) (int, int, bool) {
 		if !ok {
 			return 0, 0, false
 		}
+	}
+	if peerless {
+		return hubMTU, hubOverlayPort, true
 	}
 	ok = overlay != 0 && rules["chomage-wireguard"] != nil && rules["chomage-apid"] != nil
 	if control {

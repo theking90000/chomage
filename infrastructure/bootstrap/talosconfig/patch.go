@@ -83,8 +83,12 @@ var physical = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
 func validLink(name string) bool {
 	return physical.MatchString(name) && name != "lo" && name != "wg0" && name != "kubespan" && name != "siderolink"
 }
+func validAdmin(admin netip.Prefix) bool {
+	return admin.Bits() == 32 && admin.Addr().Is4() && hostAddress(admin.Addr())
+}
+
 func validSingle(r Request) bool {
-	if !validLink(r.Link) || r.AdminIPv4.Bits() != 32 || !r.AdminIPv4.Addr().Is4() || !hostAddress(r.AdminIPv4.Addr()) || len(r.Resolvers) > 8 {
+	if !validLink(r.Link) || !validAdmin(r.AdminIPv4) || len(r.Resolvers) > 8 {
 		return false
 	}
 	for _, dns := range r.Resolvers {
@@ -154,7 +158,7 @@ func patches(r Request) ([]byte, []byte, error) {
 	docs := []object{main, kind("HostnameConfig", object{"hostname": r.Hostname})}
 	api := kind("KubeAPIServerConfig", object{"certExtraSANs": r.sans()})
 	flannel := kind("KubeFlannelCNIConfig", object{"backendType": "host-gw"})
-	if r.NodeCount == 1 {
+	if !r.MeshIP.IsValid() {
 		docs = append(docs, single(r)...)
 	} else {
 		network := documents(r.NetworkPatch)

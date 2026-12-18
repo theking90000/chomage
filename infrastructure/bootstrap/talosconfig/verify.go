@@ -35,15 +35,21 @@ func documentID(doc object) string {
 // route and tunnel key. Talos supplies hostDNS in its base resolver config.
 func matchesNetwork(docs map[string]object, r Request) bool {
 	raw := r.NetworkPatch
-	if r.NodeCount == 1 {
+	if !r.MeshIP.IsValid() {
 		var err error
 		raw, err = encode(single(r))
 		if err != nil {
 			return false
 		}
 	}
+	network := documents(raw)
+	if r.MeshIP.IsValid() {
+		if _, _, ok := mesh(r, network); !ok {
+			return false
+		}
+	}
 	expected := map[string]object{"ResolverConfig": kind("ResolverConfig", object{})}
-	for _, doc := range documents(raw) {
+	for _, doc := range network {
 		expected[documentID(doc)] = doc
 	}
 	expected["ResolverConfig"]["hostDNS"] = object{"enabled": true, "forwardKubeDNSToHost": true}
@@ -53,14 +59,36 @@ func matchesNetwork(docs map[string]object, r Request) bool {
 		}
 	}
 	for id, doc := range docs {
+		if expected[id] != nil {
+			continue
+		}
+		if r.MeshIP.IsValid() && !nativeMeshDocument(id, r.Role) {
+			return false
+		}
 		switch text(doc, "kind") {
 		case "NetworkRuleConfig", "NetworkDefaultActionConfig", "LinkConfig", "WireguardConfig", "DHCPv4Config", "ResolverConfig":
-			if expected[id] == nil {
-				return false
-			}
+			return false
 		}
 	}
 	return true
+}
+
+// Only the pinned generator's non-network documents may accompany the
+// verified mesh. An additional route, discovery service or alternative
+// tunnel can change traffic paths without modifying the expected wg0.
+func nativeMeshDocument(id, role string) bool {
+	switch id {
+	case "", "DiscoveryIdentityConfig", "UnattendedInstallConfig", "VolumeConfig/EPHEMERAL",
+		"FilesystemTrimConfig", "SecurityProfileConfig", "HostnameConfig", "KubeClusterConfig",
+		"KubeNodeConfig", "KubeletConfig", "KubeNetworkConfig", "KubeAPIServerCAConfig", "KubePrismConfig":
+		return true
+	case "KubeAggregatorCAConfig", "KubeAdmissionControlConfig/PodSecurity", "KubeAuditPolicyConfig",
+		"KubeAuthenticationConfig", "KubeAuthorizerConfig/node", "KubeAuthorizerConfig/rbac",
+		"KubeEtcdEncryptionConfig", "KubeServiceAccountConfig", "KubeAPIServerConfig",
+		"KubeControllerManagerConfig", "KubeSchedulerConfig", "KubeProxyConfig", "KubeFlannelCNIConfig", "KubeCoreDNSConfig":
+		return role == "controlplane"
+	}
+	return false
 }
 
 func targetDocuments(raw []byte, r Request) map[string]object {
@@ -98,10 +126,25 @@ func targetDocuments(raw []byte, r Request) map[string]object {
 	}
 	node := docs["KubeNodeConfig"]
 	wg := docs["WireguardConfig/wg0"]
-	mesh := r.NodeCount > 1
-	subnet := []string{r.MeshIP.String() + "/32"}
-	if mesh != (wg != nil) || mesh && !stringsMatch(list(node, "nodeIP", "validSubnets"), subnet) {
+	if r.MeshIP.IsValid() != (wg != nil) {
 		return nil
+	}
+	if wg != nil {
+		machine, _ := root["machine"].(object)
+		features, _ := machine["features"].(object)
+		cl, _ := root["cluster"].(object)
+		if !only(machine, "type", "token", "ca", "certSANs", "features") || !only(cl, "token", "etcd") ||
+			!only(features, "diskQuotaSupport") ||
+			!only(cluster, "apiVersion", "kind", "clusterName", "endpoint") ||
+			!only(node, "apiVersion", "kind", "nodeIP", "labels", "taints") ||
+			!reflect.DeepEqual(node["nodeIP"], object{"validSubnets": []any{r.MeshIP.String() + "/32"}}) ||
+			!only(docs["KubeNetworkConfig"], "apiVersion", "kind", "dnsDomain", "podSubnets", "serviceSubnets") ||
+			text(docs["KubeNetworkConfig"], "dnsDomain") != "cluster.local" ||
+			!only(docs["KubeletConfig"], "apiVersion", "kind", "image", "config", "defaultRuntimeSeccompProfileEnabled") ||
+			!reflect.DeepEqual(docs["KubeletConfig"]["config"], object{}) ||
+			!reflect.DeepEqual(docs["KubePrismConfig"], kind("KubePrismConfig", object{"port": 7445})) {
+			return nil
+		}
 	}
 	return docs
 }
@@ -113,9 +156,10 @@ func verifyMachine(raw []byte, r Request, s *secrets) bool {
 		text(root, "machine", "ca", "crt") != s.Certs.OS.Crt {
 		return false
 	}
-	node, wg := docs["KubeNodeConfig"], docs["WireguardConfig/wg0"]
-	mesh := r.NodeCount > 1
-	subnet := []string{r.MeshIP.String() + "/32"}
+	if identity := docs["DiscoveryIdentityConfig"]; r.MeshIP.IsValid() &&
+		(text(identity, "clusterID") != s.Cluster.ID || text(identity, "clusterSecret") != s.Cluster.Secret) {
+		return false
+	}
 	if r.Role == "worker" {
 		cas := list(docs["KubeAPIServerCAConfig"], "acceptedCAs")
 		if len(cas) != 1 {
@@ -127,8 +171,7 @@ func verifyMachine(raw []byte, r Request, s *secrets) bool {
 			docs["KubeAPIServerCAConfig"]["issuingCA"] == nil && docs["KubeAPIServerConfig"] == nil &&
 			docs["KubeAggregatorCAConfig"] == nil && docs["KubeServiceAccountConfig"] == nil && docs["KubeEtcdEncryptionConfig"] == nil
 	}
-	if text(node, "taints", "node-role.kubernetes.io/control-plane") != "NoSchedule" ||
-		text(root, "machine", "ca", "key") != s.Certs.OS.Key ||
+	if text(root, "machine", "ca", "key") != s.Certs.OS.Key ||
 		text(root, "cluster", "etcd", "ca", "crt") != s.Certs.Etcd.Crt || text(root, "cluster", "etcd", "ca", "key") != s.Certs.Etcd.Key {
 		return false
 	}
@@ -137,19 +180,37 @@ func verifyMachine(raw []byte, r Request, s *secrets) bool {
 			return false
 		}
 	}
+	return pemMatches(text(docs["KubeServiceAccountConfig"], "issuer", "privateKey"), s.Certs.K8sServiceAccount.Key) &&
+		bytes.Contains(raw, []byte(s.Secrets.SecretboxEncryptionSecret+s.Secrets.AESCBCEncryptionSecret)) &&
+		verifyControlPlaneNetwork(docs, r)
+}
+
+// verifyControlPlaneNetwork runs after targetDocuments, both for the
+// generation check and the independent installation transport check.
+func verifyControlPlaneNetwork(docs map[string]object, r Request) bool {
 	api, flannel := docs["KubeAPIServerConfig"], docs["KubeFlannelCNIConfig"]
-	if !pemMatches(text(docs["KubeServiceAccountConfig"], "issuer", "privateKey"), s.Certs.K8sServiceAccount.Key) ||
-		!stringsMatch(list(api, "certExtraSANs"), r.sans()) || !strings.HasSuffix(text(api, "image"), ":"+r.KubernetesVersion) ||
-		!bytes.Contains(raw, []byte(s.Secrets.SecretboxEncryptionSecret+s.Secrets.AESCBCEncryptionSecret)) {
+	if r.Role != "controlplane" || !stringsMatch(list(api, "certExtraSANs"), r.sans()) ||
+		!strings.HasSuffix(text(api, "image"), ":"+r.KubernetesVersion) ||
+		text(docs["KubeNodeConfig"], "taints", "node-role.kubernetes.io/control-plane") != "NoSchedule" {
 		return false
 	}
-	if !mesh {
+	if !r.MeshIP.IsValid() {
 		return text(flannel, "backendType") == "host-gw" && number(flannel, "backendPort") == 0
 	}
-	overlay := list(docs["NetworkRuleConfig/chomage-overlay"], "portSelector", "ports")
-	return stringsMatch(list(root, "cluster", "etcd", "advertisedSubnets"), subnet) &&
-		stringsMatch(list(root, "cluster", "etcd", "listenSubnets"), subnet) &&
-		text(api, "extraArgs", "advertise-address") == r.MeshIP.String() &&
-		text(flannel, "backendType") == "vxlan" && number(flannel, "backendMTU") == number(wg, "mtu") &&
-		len(overlay) == 1 && overlay[0] == number(flannel, "backendPort") && stringsMatch(list(flannel, "extraArgs"), []string{"--iface=wg0"})
+	overlay := hubOverlayPort
+	if r.NodeCount > 1 {
+		ports := list(docs["NetworkRuleConfig/chomage-overlay"], "portSelector", "ports")
+		if len(ports) != 1 {
+			return false
+		}
+		overlay, _ = ports[0].(int)
+	}
+	subnet := []string{r.MeshIP.String() + "/32"}
+	etcd, _ := at(docs[""], "cluster", "etcd").(object)
+	return only(etcd, "ca", "advertisedSubnets", "listenSubnets") &&
+		stringsMatch(list(etcd, "advertisedSubnets"), subnet) && stringsMatch(list(etcd, "listenSubnets"), subnet) &&
+		only(api, "apiVersion", "kind", "image", "certExtraSANs", "extraArgs") &&
+		reflect.DeepEqual(api["extraArgs"], object{"advertise-address": r.MeshIP.String()}) &&
+		reflect.DeepEqual(flannel, kind("KubeFlannelCNIConfig", object{"backendType": "vxlan", "backendPort": overlay,
+			"backendMTU": number(docs["WireguardConfig/wg0"], "mtu"), "extraArgs": []any{"--iface=wg0"}}))
 }

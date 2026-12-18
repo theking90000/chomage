@@ -42,9 +42,12 @@ var (
 )
 
 // Request describes one node. The caller must independently verify disk
-// identity, inventory, installer provenance and authorization. A multi-node
-// request uses the private patch from networking.Mesh.Render. On one host,
-// specify Link and AdminIPv4, leaving both IPv4 and Gateway4 unset for DHCP.
+// identity, inventory, installer provenance and authorization. Set MeshIP
+// and the private patch from networking.Mesh.Render together, including on
+// a new hub with no peers. Endpoint is the cluster's tunnel address in this
+// mode. AdditionalSANs belong to this node. AdminIPv4 grants the operator
+// access to both APIs on a control plane. A standalone host uses Link and
+// AdminIPv4, leaving both IPv4 and Gateway4 unset for DHCP.
 type Request struct {
 	Name, Role, Hostname            string
 	Disk, Installer                 string
@@ -80,15 +83,30 @@ func (r Request) validTarget() bool {
 			return false
 		}
 	}
-	if r.NodeCount == 1 {
-		return r.Role == "controlplane" && r.Endpoint.Is4() && !r.MeshIP.IsValid() && len(r.NetworkPatch) == 0 && validSingle(r)
+	if !r.MeshIP.IsValid() {
+		return r.NodeCount == 1 && r.Role == "controlplane" && r.Endpoint.Is4() && len(r.NetworkPatch) == 0 && validSingle(r)
 	}
-	return r.MeshIP.Is4() && r.MeshIP.IsPrivate() && hostAddress(r.MeshIP) && len(r.NetworkPatch) > 0 && r.Link == "" && r.AdminIPv4 == (netip.Prefix{}) &&
-		r.IPv4 == (netip.Prefix{}) && !r.Gateway4.IsValid() && len(r.Resolvers) == 0
+	if !r.MeshIP.Is4() || !r.MeshIP.IsPrivate() || !hostAddress(r.MeshIP) || !r.Endpoint.Is4() || !r.Endpoint.IsPrivate() ||
+		len(r.NetworkPatch) == 0 || r.Link != "" || r.IPv4 != (netip.Prefix{}) || r.Gateway4.IsValid() || len(r.Resolvers) != 0 {
+		return false
+	}
+	if r.AdminIPv4 != (netip.Prefix{}) && (r.Role != "controlplane" || !validAdmin(r.AdminIPv4) ||
+		r.AdminIPv4.Contains(r.MeshIP) || slices.Contains(r.AdditionalSANs, r.AdminIPv4.Addr())) {
+		return false
+	}
+	if r.NodeCount == 1 {
+		return r.Role == "controlplane" && r.Endpoint == r.MeshIP && r.AdminIPv4.IsValid() &&
+			len(r.AdditionalSANs) == 1 && r.AdditionalSANs[0].Is4() && hostAddress(r.AdditionalSANs[0]) && r.AdditionalSANs[0] != r.MeshIP
+	}
+	return r.Role == "controlplane" || r.MeshIP != r.Endpoint && !slices.Contains(r.AdditionalSANs, r.Endpoint)
 }
 
 func (r Request) sans() []string {
-	out := []string{r.Endpoint.String()}
+	var out []string
+	// A worker's trustd CSR is for its own Talos API, never the hub.
+	if r.Role == "controlplane" {
+		out = append(out, r.Endpoint.String())
+	}
 	if r.MeshIP.IsValid() {
 		out = append(out, r.MeshIP.String())
 	}
@@ -208,10 +226,16 @@ func (r Request) clusterEndpoint() string {
 }
 
 func (r Request) args(role string) []string {
-	return []string{"gen", "config", r.Name, r.clusterEndpoint(),
+	args := []string{"gen", "config", r.Name, r.clusterEndpoint(),
 		"--talos-version", Version, "--kubernetes-version", strings.TrimPrefix(r.KubernetesVersion, "v"),
 		"--output-types", role, "--output", "-", "--with-docs=false", "--with-examples=false",
 		"--with-secrets", "/proc/self/fd/3"}
+	if r.MeshIP.IsValid() {
+		// KubePrism and trustd both consume discovered control-plane
+		// addresses, including their physical uplinks. Use the static hub.
+		args = append(args, "--with-cluster-discovery=false")
+	}
+	return args
 }
 
 // Generate returns one private configuration after strict offline metal

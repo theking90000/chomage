@@ -24,6 +24,9 @@ alone does not authenticate the executable.
    caller authenticates the new cluster and binds the real `kube-system` UID.
    This call uses the cluster name, control plane role, versions, secrets
    and endpoint. Supply a verified control plane IP serving both APIs.
+   For a tunnel deployment, construct a separate client request with the
+   operator-reachable management IP as `Endpoint`. The machine request
+   uses the hub's private tunnel IP as its Kubernetes endpoint.
    A Kubernetes-only load balancer will not work. Preserve both clients
    inside the encrypted recovery archive for retries. `TalosClient(ctx,
    Request)` issues just the Talos credential when needed separately.
@@ -58,7 +61,7 @@ cannot check physical devices, fetch images or infer permission.
 
 ## Network modes
 
-- **One node** requires a control plane, the physical `Link` and an
+- **Standalone mode** requires one control plane, the physical `Link` and an
   `AdminIPv4` /32. Use DHCP by leaving `IPv4` and `Gateway4` unset or supply
   both for static addressing. A gateway outside the local prefix gets a
   direct /32 route before the default route. `Resolvers` can set IPv4 DNS
@@ -68,15 +71,35 @@ cannot check physical devices, fetch images or infer permission.
   [host-gw](https://github.com/flannel-io/flannel/blob/master/Documentation/backends.md)
   without VXLAN or WireGuard. The control plane keeps its `NoSchedule`
   taint. Ordinary workloads require a worker or an explicit toleration.
-- **Two or more nodes** require the private IPv4 `MeshIP` and the exact
-  `NetworkPatch` returned by [networking.Mesh.Render](../../networking/README.md)
-  for that node. Leave the single-node network fields unset. Use pod subnet
-  `10.244.0.0/16` and service subnet `10.96.0.0/12`. The
+- **Tunnel mode** requires the node's private IPv4 `MeshIP` and the exact
+  `NetworkPatch` returned by [networking.Mesh.Render](../../networking/README.md).
+  The patch supplies the uplink, routes and DNS settings. Leave `Link`,
+  `IPv4`, `Gateway4` and `Resolvers` unset. Set `Endpoint` to the hub's
+  tunnel IP on every node. The
   [node address and etcd bindings](https://docs.siderolabs.com/talos/v1.14/networking/multihoming)
-  use the node's tunnel /32. Control planes advertise their tunnel IP for
-  Kubernetes and configure [Flannel](https://docs.siderolabs.com/talos/v1.14/reference/configuration/kubernetes/kubeflannelcniconfig)
-  with VXLAN on `wg0`, using the mesh MTU and overlay port. Plan a coordinated
-  network migration before expanding a single-node cluster.
+  use the node's tunnel /32. Keep it separate from pod subnet
+  `10.244.0.0/16` and service subnet `10.96.0.0/12`. External cluster
+  discovery is disabled to keep physical addresses out of the discovered
+  control plane endpoints. Local KubePrism remains enabled.
+
+For a **fresh tunnel hub**, set `NodeCount` to 1, use the same address for
+`Endpoint` and `MeshIP`, and put the physical management IPv4 address in
+`AdditionalSANs`. Set `AdminIPv4` to the enrolled operator source /32.
+The mesh requires `AdminAPI` enabled, that same admin source, the pod subnet
+and no other API or transport sources. Its WireGuard interface has a key,
+a listen port and a /32 address from first boot. Leave peers and tunnel
+routes absent. The only configured ingress exceptions are TCP 50000 from
+the admin and TCP 6443 from the admin and pods. WireGuard and VXLAN get
+no ingress exceptions until a peer is explicitly configured.
+
+The hub already configures [Flannel](https://docs.siderolabs.com/talos/v1.14/reference/configuration/kubernetes/kubeflannelcniconfig)
+with VXLAN on `wg0`, UDP 4789 and transport MTU 1420. Preserve these values
+when adding peers. Each peer requires explicit tunnel routes, allowed IPs
+and firewall rules. A worker's `AdditionalSANs` may describe only its own
+management addresses. The worker's certificate request excludes the
+hub's public and tunnel addresses. A standalone configuration stays on
+`host-gw`. This generator does not convert an installed cluster or
+orchestrate worker enrollment.
 
 The [Talos ingress firewall](https://docs.siderolabs.com/talos/v1.14/networking/ingress-firewall)
 has built-in exceptions and filters host input by source, protocol and port.
