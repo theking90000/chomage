@@ -40,6 +40,23 @@ func unique(d *json.Decoder, depth int) bool {
 	return err == nil
 }
 
+// UniqueStream rejects duplicate fields throughout a stream of JSON
+// resources. The consuming decoder still checks record count and shape.
+func UniqueStream(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	for d.More() {
+		if !unique(d, 0) {
+			return false
+		}
+	}
+	_, err := d.Token()
+	return err == io.EOF
+}
+
 // Decode requires exactly one JSON value with no ambiguous field names.
 func Decode(data []byte, out any) bool {
 	d := json.NewDecoder(bytes.NewReader(data))

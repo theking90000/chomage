@@ -2,12 +2,14 @@ package profile
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -95,4 +97,19 @@ func checkTunnel(c intent.Config, files map[string][]byte) error {
 	keys, err := tunnelKeys(c, files)
 	wipe(keys)
 	return err
+}
+
+// PeerChange renders an existing host's authorized network change from
+// the encrypted checkpoint. The caller must clear the private Payload.
+func (s *Session) PeerChange(ctx context.Context, c intent.Config, host string) (talosconfig.PeerChange, error) {
+	if c.Cluster.Trust.Pending != intent.Prepared || c.Cluster.Trust.Joining == "" || c.Cluster.Trust.Joining == host ||
+		!s.installationMatches(c) || c.Tunnel.Peers[host].Address == "" {
+		return talosconfig.PeerChange{}, errCheckpoint
+	}
+	keys, err := tunnelKeys(c, s.files)
+	if err != nil {
+		return talosconfig.PeerChange{}, err
+	}
+	defer wipe(keys)
+	return talosconfig.PlanPeerChange(ctx, c, host, keys[c.Machines[host].Identity.UUID], s.files["talos-secrets.yaml"])
 }

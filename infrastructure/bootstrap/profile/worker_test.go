@@ -106,6 +106,23 @@ func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
 		if s.matches(bad) {
 			t.Fatal("accepted an unapproved public egress")
 		}
+		if _, e := s.PeerChange(ctx, bad, "cp"); e == nil {
+			t.Fatal("rendered a foreign change")
+		}
+		if _, e := s.PeerChange(ctx, c, "arm"); e == nil {
+			t.Fatal("made an existing-member payload for the new guest")
+		}
+		change, e := s.PeerChange(ctx, c, "cp")
+		if stage == intent.Prepared {
+			must(t, e)
+			got, e := talosconfig.ConfigDigest(change.Payload)
+			clear(change.Payload)
+			if e != nil || got != change.Desired || got == change.Previous {
+				t.Fatal("invalid authenticated change")
+			}
+		} else if e == nil {
+			t.Fatal("released a hub payload outside network preparation")
+		}
 		if _, _, e = s.Advance(c, intent.StartingEtcd, ""); e == nil {
 			t.Fatal("worker entered etcd bootstrap")
 		}
