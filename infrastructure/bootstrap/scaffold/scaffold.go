@@ -98,8 +98,8 @@ func privateMarker(b []byte) bool {
 	return bytes.Contains(b, []byte("AGE-SECRET-KEY-")) || bytes.Contains(b, []byte("PRIVATE KEY"))
 }
 
-// Initialize prepares the repository locally. The first remote write happens
-// only after a complete encrypted commit and explicit publication consent.
+// Initialize obtains one review for the selected local and remote changes.
+// Only explicit non-interactive mode skips this review.
 func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) == 1 && args[0] == "--resume" {
 		return resume(ctx, in, out, errOut)
@@ -127,7 +127,7 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 			return err
 		}
 	}
-	questions := prompt{scanner: bufio.NewScanner(in), out: errOut}
+	questions := prompt{reader: bufio.NewReader(in), out: errOut}
 	if err = o.complete(questions, origin); err != nil {
 		return err
 	}
@@ -145,8 +145,12 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = os.MkdirAll(o.dir, 0700); err != nil {
-		return errors.New("cannot create the target directory")
+	created := false
+	if _, err := os.Lstat(o.dir); errors.Is(err, os.ErrNotExist) {
+		if os.MkdirAll(filepath.Dir(o.dir), 0700) != nil || os.Mkdir(o.dir, 0700) != nil {
+			return errors.New("cannot create the target directory")
+		}
+		created = true
 	}
 	root, err := os.OpenRoot(o.dir)
 	if err != nil {
@@ -158,6 +162,19 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 		return errors.New("cannot lock the target directory")
 	}
 	defer lock.Close()
+	info, err := lock.Stat()
+	if err != nil {
+		return errors.New("cannot establish the target directory")
+	}
+	if created {
+		// Key generation requires an existing root. Remove only our own
+		// empty directory on cancellation, never a clone or user file.
+		defer func() {
+			if current, err := os.Lstat(o.dir); err == nil && os.SameFile(info, current) {
+				_ = syscall.Rmdir(o.dir)
+			}
+		}()
+	}
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return errors.New("another initializer owns this directory")
 	}
@@ -179,6 +196,32 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	if _, err = files.Draft(); err != nil {
 		return err
 	}
+	for _, data := range files {
+		if privateMarker(data) {
+			return errors.New("refusing to commit plaintext credentials")
+		}
+	}
+	var reviewed string
+	if !o.batch {
+		tree, patch, err := g.preview(ctx, cloned, files)
+		if err != nil {
+			return err
+		}
+		if err = o.review(ctx, questions, out, patch, session); err != nil {
+			return err
+		}
+		reviewed = tree
+	}
+	current, err := os.Lstat(o.dir)
+	if err != nil || !os.SameFile(info, current) {
+		return errors.New("target directory changed during initialization")
+	}
+	if now, err := destination(o.dir); err != nil || now != cloned {
+		return errors.New("target changed during initialization")
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	if err = g.prepare(ctx, cloned, origin, o.repository, o.push && !o.managed()); err != nil {
 		return err
 	}
@@ -189,18 +232,13 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	if err != nil || !maps.EqualFunc(files, actual, bytes.Equal) {
 		return errors.New("instance changed before the initial commit")
 	}
-	for _, data := range files {
-		if privateMarker(data) {
-			return errors.New("refusing to commit plaintext credentials")
-		}
-	}
-	oid, err := g.commit(ctx, o.repository, files)
+	oid, err := g.commit(ctx, o.repository, files, reviewed)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "Created the %s instance on local main.\n", o.name)
 	fmt.Fprintln(out, "Resources are identified by kind and metadata.name. Any .yaml file can contain multiple documents separated by ---.")
-	if session != nil {
+	if session != nil && o.batch {
 		session.Hint(out, o.recovery)
 	}
 	if o.push {

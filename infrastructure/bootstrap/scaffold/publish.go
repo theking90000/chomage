@@ -10,10 +10,13 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
@@ -54,6 +57,36 @@ func (o *options) gitIdentity(p prompt) error {
 	return nil
 }
 
+func (o options) review(ctx context.Context, p prompt, out io.Writer, patch []byte, session *profile.Session) error {
+	question := "Commit locally on main?"
+	var details strings.Builder
+	if session != nil {
+		session.Hint(&details, o.recovery)
+	}
+	if o.push {
+		url := o.repository
+		if o.managed() {
+			var err error
+			url, err = sshURL(url)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(&details, "\nRegister the public Git keys above in the empty private repository before continuing.")
+		}
+		question = "Commit and push main to " + url + "?"
+		if o.resuming {
+			question = "Push main to " + url + "?"
+		}
+	}
+	text := details.String()
+	if privateMarker(patch) || privateMarker([]byte(text)) || !utf8.ValidString(text) ||
+		strings.IndexFunc(text, func(r rune) bool { return r != '\n' && !unicode.IsPrint(r) }) != -1 {
+		return errors.New("refusing to display unsafe Git review data")
+	}
+	read := func(context.Context) (string, error) { return p.read() }
+	return review.Git(ctx, out, read, patch, text+"\n"+question)
+}
+
 func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid string, session *profile.Session) error {
 	g := gitRepo{dir: o.dir}
 	url, err := sshURL(o.repository)
@@ -65,21 +98,41 @@ func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid strin
 		return err
 	}
 	remote := gitaccess.Remote{Directory: o.dir, Profile: dir, URL: url}
-	if !o.batch {
-		fmt.Fprintln(out, "\nAdd the Git keys above to", url)
-		fmt.Fprintln(out, "Only public keys belong on the Git host. Verify this is an empty private repository.")
-		proceed, err := p.confirm("Verify access and publish main now?")
-		if err != nil || !proceed {
-			return errors.New("initial commit saved locally, run bootstrap init --resume from this checkout when ready")
+	published := false
+	if o.resuming {
+		// Acknowledgement may have been lost. The read-only key can also
+		// be unregistered. Publish will always recheck for an empty remote.
+		head, readErr := remote.Head(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if readErr == nil && head != "" {
+			if head != oid {
+				return errors.New("remote main differs from the initial commit, no push attempted")
+			}
+			published = true
+		} else {
+			patch, err := gitaccess.Diff(ctx, o.dir, "", oid)
+			if err != nil {
+				return err
+			}
+			if err := o.review(ctx, p, out, patch, session); err != nil {
+				return err
+			}
 		}
 	}
 	origin, err := g.origin(ctx)
 	current, e := g.read(ctx, "rev-parse", "HEAD")
-	if err != nil || e != nil || current != oid || origin != o.repository {
+	branch, branchErr := g.read(ctx, "symbolic-ref", "HEAD")
+	status, statusErr := g.read(ctx, "status", "--porcelain", "--untracked-files=all")
+	if err != nil || e != nil || current != oid || origin != o.repository ||
+		branchErr != nil || branch != "refs/heads/main" || statusErr != nil || status != "" {
 		return errors.New("origin or local commit changed, publication cancelled")
 	}
-	if err = remote.Publish(ctx, "", oid, o.writer); err != nil {
-		return fmt.Errorf("%w. The local commit is safe. Run bootstrap init --resume after checking key registration", err)
+	if !published {
+		if err = remote.Publish(ctx, "", oid, o.writer); err != nil {
+			return fmt.Errorf("%w. The local commit is safe. Run bootstrap init --resume after checking key registration", err)
+		}
 	}
 	// Git may update the tracking ref when the pinned SSH URL also
 	// names origin. Accept only the verified commit or an absent ref.
@@ -120,24 +173,24 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	if err != nil || origin == "" {
 		return errors.New("expected the original private Git origin")
 	}
+	oid, err := g.read(ctx, "rev-parse", "--verify", "HEAD")
+	if err != nil || !objectID.MatchString(oid) {
+		return errors.New("cannot establish the local main commit")
+	}
 	for _, test := range []struct {
 		args []string
 		want string
 	}{
 		{[]string{"rev-parse", "--show-toplevel"}, dir},
 		{[]string{"symbolic-ref", "HEAD"}, "refs/heads/main"},
-		{[]string{"rev-list", "--count", "HEAD"}, "1"},
+		{[]string{"rev-list", "--count", oid}, "1"},
 		{[]string{"status", "--porcelain", "--untracked-files=all"}, ""},
-		{[]string{"log", "-1", "--format=%B", "HEAD"}, "Initialize Chomage instance\n"},
+		{[]string{"log", "-1", "--format=%B", oid}, "Initialize Chomage instance\n"},
 	} {
 		val, e := g.read(ctx, test.args...)
 		if e != nil || val != test.want {
 			return errors.New("resume requires a clean initial main checkout")
 		}
-	}
-	oid, err := g.read(ctx, "rev-parse", "HEAD")
-	if err != nil || !objectID.MatchString(oid) {
-		return errors.New("cannot establish the local main commit")
 	}
 	f, err := intent.ReadFiles(dir)
 	if err != nil {
@@ -148,7 +201,7 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	if err != nil || e != nil || c.GitOps == nil || c.GitOps.Repository != url {
 		return errors.New("instance does not match the Git origin")
 	}
-	o := options{dir: dir, repository: origin, name: c.Cluster.Name}
+	o := options{dir: dir, repository: origin, name: c.Cluster.Name, push: true, resuming: true}
 	if c.Cluster.Trust != (intent.Trust{}) || len(c.Machines) != 0 || len(c.Applications) != 0 || len(c.Retired) != 0 || len(f) != 2 {
 		return errors.New("resume requires the initial Cluster and keys")
 	}
@@ -191,8 +244,7 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 		return errors.New("the initial snapshot lacks a pinned publisher and Flux reader")
 	}
 	o.writer = ring["dashboard"].PublicKey != ""
-	session.Hint(out, "")
-	if err = o.publish(ctx, prompt{scanner: bufio.NewScanner(in), out: errOut}, out, oid, session); err != nil {
+	if err = o.publish(ctx, prompt{reader: bufio.NewReader(in), out: errOut}, out, oid, session); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "Verified the initial main commit on origin.")

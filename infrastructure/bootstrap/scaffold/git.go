@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
 // A fresh checkout has no history or staged files. Keep Git operations local
@@ -194,9 +197,54 @@ func (g *gitRepo) prepare(ctx context.Context, cloned bool, origin, requested st
 	return nil
 }
 
-// Hash only the approved in-memory files. The commit uses their exact tree ID,
-// so a concurrent edit or staged credential cannot enter the published object.
-func (g gitRepo) commit(ctx context.Context, repository string, files map[string][]byte) (string, error) {
+// preview stores only generated public resources and ciphertext in a
+// temporary object database. Even a declined review leaves an existing
+// clone's objects, branch, configuration and index untouched.
+func (g gitRepo) preview(ctx context.Context, cloned bool, files intent.Files) (string, []byte, error) {
+	dir, err := os.MkdirTemp("", "chomage-init-")
+	if err != nil {
+		return "", nil, errors.New("cannot create a temporary Git repository for review")
+	}
+	defer os.RemoveAll(dir)
+	args := []string{"init", "--quiet", "--bare", "--template=", "--initial-branch=main"}
+	if cloned {
+		format, err := g.read(ctx, "rev-parse", "--show-object-format")
+		if err != nil || format != "sha1" && format != "sha256" {
+			return "", nil, errors.New("cannot establish the Git object format")
+		}
+		args = append(args, "--object-format="+format)
+	}
+	temp := gitRepo{dir: dir}
+	if _, err := temp.read(ctx, args...); err != nil {
+		return "", nil, err
+	}
+	tree, _, err := temp.initialTree(ctx, files)
+	if err != nil {
+		return "", nil, err
+	}
+	patch, err := gitaccess.Diff(ctx, dir, "", tree)
+	return tree, patch, err
+}
+
+func (g gitRepo) initialTree(ctx context.Context, files intent.Files) (string, string, error) {
+	var listing strings.Builder
+	for _, path := range files.Names() {
+		id, err := g.run(ctx, files[path], "hash-object", "-w", "--no-filters", "--stdin")
+		if err != nil || !objectID.MatchString(id) {
+			return "", "", errors.New("failed to store a generated Git blob")
+		}
+		fmt.Fprintf(&listing, "100644 blob %s\t%s\n", id, path)
+	}
+	tree, err := g.run(ctx, []byte(listing.String()), "mktree")
+	if err != nil || !objectID.MatchString(tree) {
+		return "", "", errors.New("cannot create the initial tree")
+	}
+	return tree, listing.String(), nil
+}
+
+// Commit only the exact approved tree. The index is populated separately
+// and may not introduce an unrelated staged file into the commit.
+func (g gitRepo) commit(ctx context.Context, repository string, files intent.Files, reviewed string) (string, error) {
 	origin, err := g.inspectEmpty(ctx)
 	if err != nil {
 		return "", err
@@ -204,29 +252,18 @@ func (g gitRepo) commit(ctx context.Context, repository string, files map[string
 	if origin != repository {
 		return "", errors.New("origin changed during initialization, no commit attempted")
 	}
-	var lines []string
-	for path, data := range files {
-		id, err := g.run(ctx, data, "hash-object", "-w", "--stdin")
-		if err != nil || !objectID.MatchString(id) {
-			return "", errors.New("failed to store a generated Git blob")
-		}
-		lines = append(lines, "100644 blob "+id+"\t"+path)
-	}
-	slices.SortFunc(lines, func(a, b string) int {
-		_, pa, _ := strings.Cut(a, "\t")
-		_, pb, _ := strings.Cut(b, "\t")
-		return strings.Compare(pa, pb)
-	})
-	listing := strings.Join(lines, "\n")
-	if _, err := g.run(ctx, []byte(listing+"\n"), "update-index", "--index-info"); err != nil {
+	tree, listing, err := g.initialTree(ctx, files)
+	if err != nil {
 		return "", err
 	}
-	tree, err := g.read(ctx, "write-tree")
-	if err != nil || !objectID.MatchString(tree) {
-		return "", errors.New("cannot create the initial tree")
+	if reviewed != "" && tree != reviewed {
+		return "", errors.New("initial tree changed after review")
 	}
-	actual, err := g.read(ctx, "ls-tree", "-r", tree)
-	if err != nil || actual != listing {
+	if _, err := g.run(ctx, []byte(listing), "update-index", "--index-info"); err != nil {
+		return "", err
+	}
+	actual, err := g.read(ctx, "write-tree")
+	if err != nil || actual != tree {
 		return "", errors.New("unexpected files in the initial tree, no commit or push attempted")
 	}
 	head, err := g.read(ctx, "symbolic-ref", "HEAD")

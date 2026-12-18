@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 )
 
 const usage = `Usage
@@ -18,7 +19,8 @@ const usage = `Usage
   bootstrap init --resume
 
 Initialize an empty directory or an empty Git clone and create a local main commit.
-By default there is no remote write. Use an existing empty private repository for --push.
+Review the exact Git diff before committing. Managed instances with a remote
+offer to publish to the empty private repository in the same review.
 
   --name NAME          cluster DNS label (defaults to the directory name)
   --repository URL     SSH clone URL, git@host:path or corresponding HTTPS URL
@@ -27,7 +29,7 @@ By default there is no remote write. Use an existing empty private repository fo
   --recovery MODE      key, passphrase or none
   --dashboard-writer   generate a separate dashboard SSH key and seal it for recovery
   --push               publish the new main branch after verifying an empty remote
-  --no-push            skip the publication prompt and stay local
+  --no-push            review and commit locally without publishing
   --non-interactive    skip prompts (defaults to no recovery setup and no push)
 `
 
@@ -35,7 +37,7 @@ type options struct {
 	dir, name, repository, recovery string
 	hostKey                         string
 	operatorGit                     bool
-	push, noPush, batch             bool
+	push, noPush, batch, resuming   bool
 	writer, writerSet               bool
 }
 
@@ -103,18 +105,27 @@ func sshURL(raw string) (string, error) {
 }
 
 type prompt struct {
-	scanner *bufio.Scanner
-	out     io.Writer
+	reader *bufio.Reader
+	out    io.Writer
+}
+
+// Never treat an unterminated answer at EOF as consent.
+func (p prompt) read() (string, error) {
+	line, err := p.reader.ReadSlice('\n')
+	if err != nil {
+		return "", review.ErrDeclined
+	}
+	return strings.TrimSpace(string(line)), nil
 }
 
 func (p prompt) ask(label, def string) (string, error) {
 	if _, err := fmt.Fprintf(p.out, "%s [%s] ", label, def); err != nil {
 		return "", errors.New("cannot display init prompt")
 	}
-	if !p.scanner.Scan() {
-		return "", errors.New("initialization cancelled, provide all requested answers or use --non-interactive")
+	value, err := p.read()
+	if err != nil {
+		return "", err
 	}
-	value := strings.TrimSpace(p.scanner.Text())
 	if value == "" {
 		return def, nil
 	}
@@ -202,11 +213,8 @@ func (o *options) complete(p prompt, origin string) error {
 			return err
 		}
 	}
-	if !o.push && !o.noPush && !o.batch && dest != "" {
-		o.push, err = p.confirm("Publish the first commit to " + dest + " on main?")
-		if err != nil {
-			return err
-		}
+	if !o.noPush && !o.batch && o.managed() {
+		o.push = true
 	}
 	return nil
 }

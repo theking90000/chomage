@@ -3,6 +3,7 @@ package scaffold
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 )
 
 const httpsRepo = "https://git.example.org/team/lab.git"
@@ -79,6 +81,21 @@ func (f *fixture) assertOffline(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.root, "transport.log")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unexpected remote operation")
 	}
+}
+
+// Compare the displayed bytes with an independent rendering of the actual
+// commit, including every armor line in the encrypted Key resources.
+func (f *fixture) reviewed(t *testing.T, question string) string {
+	t.Helper()
+	patch := git(t, f.dir, "show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "HEAD", "--") + "\n"
+	notes, ok := strings.CutPrefix(f.out.String(), patch)
+	if !ok || !strings.Contains(notes, question+" [y/N] ") || strings.Count(notes, "[y/N]") != 1 {
+		t.Fatal("expected the complete committed patch followed by one review")
+	}
+	if privateMarker(f.out.Bytes()) || privateMarker(f.diagnostics.Bytes()) {
+		t.Fatal("disclosed a credential in the review")
+	}
+	return notes
 }
 
 func TestInitialCommitIdentity(t *testing.T) {
@@ -323,11 +340,12 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	f := fresh(t)
 	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(f.root, "operator"))
-	err := f.run(t, "\nhttps://github.com/example/workshop.git\nkey\nyes\nno\n", f.dir)
+	err := f.run(t, "\nhttps://github.com/example/workshop.git\nkey\nyes\ny\n", f.dir, "--no-push")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.assertOffline(t)
+	notes := f.reviewed(t, "Commit locally on main?")
 	if files := git(t, f.dir, "ls-files"); files != "cluster.yaml\nkeys.yaml" {
 		t.Fatal(files)
 	}
@@ -347,7 +365,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 		if key == "" {
 			t.Fatal("missing SSH role")
 		}
-		if !strings.Contains(f.out.String(), key) {
+		if !strings.Contains(notes, key) {
 			t.Fatal("missing role instructions")
 		}
 	}
@@ -394,9 +412,10 @@ func TestCurrentDirAndExplicitNoPush(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Chdir(f.dir)
-			if err := f.run(t, "", "--name", "null", "--repository", httpsRepo, "--recovery", "none", option); err != nil {
+			if err := f.run(t, "y\n", "--name", "null", "--repository", httpsRepo, "--recovery", "none", option); err != nil {
 				t.Fatal(err)
 			}
+			f.reviewed(t, "Commit locally on main?")
 			if f.diagnostics.Len() != 0 {
 				t.Fatal("unexpected interactive question")
 			}
@@ -411,6 +430,71 @@ func TestCurrentDirAndExplicitNoPush(t *testing.T) {
 			f.assertOffline(t)
 		})
 	}
+}
+
+func TestReviewLeavesEmptyCloneUntouched(t *testing.T) {
+	f := fresh(t)
+	git(t, f.root, "init", "-b", "legacy", f.dir)
+	git(t, f.dir, "remote", "add", "origin", httpsRepo)
+	original := git(t, f.dir, "config", "--local", "--list")
+	objects := git(t, f.dir, "count-objects")
+	for _, answer := range []string{"", "\n", "no\n", "y", "yes", "publish\n"} {
+		f.out.Reset()
+		err := f.run(t, answer, f.dir, "--name", "workshop", "--recovery", "none", "--operator-git", "--push")
+		if !errors.Is(err, review.ErrDeclined) || !strings.Contains(f.out.String(), "Commit and push main to "+httpsRepo+"? [y/N]") {
+			t.Fatal("expected a declined review", err)
+		}
+		if cloned, err := destination(f.dir); !cloned || err != nil ||
+			git(t, f.dir, "config", "--local", "--list") != original ||
+			git(t, f.dir, "symbolic-ref", "HEAD") != "refs/heads/legacy" ||
+			git(t, f.dir, "count-objects") != objects ||
+			git(t, f.dir, "ls-files", "--stage") != "" || git(t, f.dir, "for-each-ref") != "" {
+			t.Fatal("declining the review changed the empty clone")
+		}
+		f.assertOffline(t)
+	}
+}
+
+func TestReviewUsesClonedObjectFormat(t *testing.T) {
+	f := fresh(t)
+	git(t, f.root, "init", "--object-format=sha256", "-b", "legacy", f.dir)
+	if err := f.run(t, "y\n", f.dir, "--name", "workshop", "--recovery", "none", "--repository", httpsRepo, "--no-push"); err != nil {
+		t.Fatal(err)
+	}
+	f.reviewed(t, "Commit locally on main?")
+	f.assertOffline(t)
+}
+
+type duringReview func()
+
+func (edit duringReview) Read(p []byte) (int, error) {
+	edit()
+	return copy(p, "yes\n"), io.EOF
+}
+
+func TestReviewCannotConsumeConcurrentStaging(t *testing.T) {
+	f := fresh(t)
+	git(t, f.root, "init", "-b", "legacy", f.dir)
+	input := duringReview(func() {
+		if !strings.Contains(f.out.String(), "[y/N]") {
+			t.Fatal("asked before displaying the review")
+		}
+		path := filepath.Join(f.dir, "other")
+		if err := os.WriteFile(path, []byte("preserve"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, f.dir, "add", "other")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	})
+	args := []string{f.dir, "--name", "workshop", "--repository", httpsRepo, "--recovery", "none", "--push"}
+	if err := Initialize(t.Context(), args, input, &f.out, &f.diagnostics); err == nil ||
+		git(t, f.dir, "show", ":other") != "preserve" || git(t, f.dir, "ls-files") != "other" ||
+		git(t, f.dir, "for-each-ref") != "" || git(t, f.dir, "symbolic-ref", "HEAD") != "refs/heads/legacy" {
+		t.Fatal("failed to preserve concurrent staging", err)
+	}
+	f.assertOffline(t)
 }
 
 func TestIgnoreForeignGitContext(t *testing.T) {

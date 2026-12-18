@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 )
 
 func dedicatedRemote(t *testing.T) (*fixture, []string) {
@@ -86,9 +89,20 @@ func TestFirstPushWithDedicatedSSHKeys(t *testing.T) {
 					t.Fatal("early network access")
 				}
 				t.Chdir(f.dir)
-				if err := Initialize(t.Context(), []string{"--resume"}, strings.NewReader("yes\n"), &f.out, &f.diagnostics); err != nil {
+				f.out.Reset()
+				if err := f.run(t, "\n", "--resume"); !errors.Is(err, review.ErrDeclined) {
+					t.Fatal("resumed without permission", err)
+				}
+				f.reviewed(t, "Push main to "+args[2]+"?")
+				before, err := os.ReadFile(filepath.Join(f.root, "traffic"))
+				if err != nil || bytes.Contains(before, []byte("receive-pack")) || git(t, f.remote, "for-each-ref") != "" {
+					t.Fatal("a refused publication contacted a writer")
+				}
+				f.out.Reset()
+				if err := f.run(t, "yes\n", "--resume"); err != nil {
 					t.Fatal(err)
 				}
+				f.reviewed(t, "Push main to "+args[2]+"?")
 			}
 			head := git(t, f.dir, "rev-parse", "HEAD")
 			if git(t, f.remote, "rev-parse", "main") != head || git(t, f.dir, "rev-parse", "@{upstream}") != head {
@@ -107,6 +121,29 @@ func TestFirstPushWithDedicatedSSHKeys(t *testing.T) {
 				t.Fatal("leaked credential")
 			}
 		})
+	}
+}
+
+func TestManagedReviewCoversPublicationOnce(t *testing.T) {
+	f, args := dedicatedRemote(t)
+	if err := f.run(t, "y\n", append(args, "--name", "workshop")...); err != nil {
+		t.Fatal(err)
+	}
+	notes := f.reviewed(t, "Commit and push main to "+args[2]+"?")
+	instructions, _, _ := strings.Cut(notes, "[y/N]")
+	if strings.Count(instructions, "ssh-ed25519 ") != 4 || !strings.Contains(instructions, "Register the public Git keys") ||
+		f.diagnostics.Len() != 0 || git(t, f.remote, "rev-parse", "main") != git(t, f.dir, "rev-parse", "HEAD") {
+		t.Fatal("missing registration instructions or unexpected additional question")
+	}
+	t.Chdir(f.dir)
+	f.out.Reset()
+	if err := f.run(t, "", "--resume"); err != nil {
+		t.Fatal(err)
+	}
+	traffic, err := os.ReadFile(filepath.Join(f.root, "traffic"))
+	if err != nil || bytes.Count(traffic, []byte("git-writer git-receive-pack")) != 1 ||
+		strings.Contains(f.out.String(), "[y/N]") || strings.Contains(f.out.String(), "diff --git") {
+		t.Fatal("reviewed or resent an already published commit")
 	}
 }
 func TestResumeNeverPublishesAnEditedTemplate(t *testing.T) {
