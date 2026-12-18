@@ -1,0 +1,144 @@
+package observe
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+)
+
+func memberResource[T any](ctx context.Context, r reader, ip, kind, namespace, id string) (T, error) {
+	var zero T
+	items, err := get[T](ctx, r, ip, kind)
+	if err != nil {
+		return zero, err
+	}
+	if len(items) != 1 {
+		return zero, errShape
+	}
+	md := items[0].Metadata
+	if md.ID != id || md.Type != kind || md.Namespace != namespace || md.Phase != "running" {
+		return zero, errShape
+	}
+	return items[0].Spec, nil
+}
+
+func memberBoot(ctx context.Context, r reader, ip string) (string, error) {
+	v, err := memberResource[struct{ BootID string }](ctx, r, ip, "BootIDs.runtime.talos.dev", "runtime", "boot-id")
+	if err != nil {
+		return "", err
+	}
+	if !intent.UUID(v.BootID) {
+		return "", errShape
+	}
+	return v.BootID, nil
+}
+
+func memberVoters(ctx context.Context, r reader, c intent.Config, hostname string) (int, int) {
+	hub := c.Tunnel.Hub
+	ip := c.Machines[hub].Address
+	v, err := memberResource[struct{ MemberID string }](ctx, r, ip, "EtcdMembers.etcd.talos.dev", "etcd", "local")
+	if err != nil {
+		return 0, 0
+	}
+	id, err := strconv.ParseUint(v.MemberID, 16, 64)
+	if err != nil || id == 0 || fmt.Sprintf("%016x", id) != v.MemberID {
+		return 0, 0
+	}
+	health := map[string]bool{hostname: true} // etcd health checked in probe
+	expected := map[string]string{hostname: c.NodeAddress(hub)}
+	return matchingVoters(ctx, r, ip, health, expected, v.MemberID)
+}
+
+func memberVersion(ctx context.Context, r reader, ip, arch, version string) error {
+	b, err := r.talos(ctx, ip, "version", "--json")
+	if err != nil {
+		return err
+	}
+	var server struct {
+		Metadata struct {
+			Hostname      string
+			Error, Status json.RawMessage
+		}
+		Version  struct{ Tag, OS, Arch string }
+		Platform struct{ Name, Mode string }
+		Features struct{ RBAC bool }
+	}
+	if json.Unmarshal(b, &server) != nil || server.Metadata.Error != nil || server.Metadata.Status != nil ||
+		server.Metadata.Hostname != "" && server.Metadata.Hostname != ip || !server.Features.RBAC ||
+		server.Version.Tag != version || server.Version.Arch != arch || server.Version.OS != "linux" ||
+		server.Platform.Name != "metal" || server.Platform.Mode != "metal" {
+		return fmt.Errorf("%w, Talos release or platform", errMembers)
+	}
+	return nil
+}
+
+func installedWorker(ctx context.Context, r reader, ip, arch, version string) error {
+	s, err := memberResource[struct{ Phase, Image, Error string }](ctx, r, ip,
+		"UnattendedInstallStatuses.runtime.talos.dev", "runtime", "unattended-install")
+	if err != nil {
+		return err
+	}
+	release, err := artifacts.Select(version, arch)
+	if err != nil || s.Image != release.Installer || s.Error != "" {
+		return fmt.Errorf("%w, worker installer", errMembers)
+	}
+	switch s.Phase {
+	case "pending", "installing", "waiting-for-reboot":
+		return ErrJoinPending
+	case "installed":
+		return nil
+	default:
+		return errShape
+	}
+}
+
+func joiningError(err error) error {
+	if errors.Is(err, ErrRead) {
+		return ErrJoinPending
+	}
+	return err
+}
+
+func (check memberCheck) probe(ctx context.Context, r *memberReader, name string, registered node) (talosNode, string, error) {
+	c := check.members.Expected(name)
+	m := c.Machines[name]
+	ip := c.NodeAddress(name)
+	if name == c.Tunnel.Hub {
+		ip = m.Address
+	}
+	boot, err := memberBoot(ctx, r, ip)
+	if err == nil && registered.Metadata.UID != "" && registered.Status.NodeInfo.BootID != boot {
+		return talosNode{}, "", fmt.Errorf("%w, Kubernetes boot identity", errMembers)
+	}
+	if err == nil {
+		err = memberVersion(ctx, r, ip, m.Arch, c.Cluster.Talos)
+	}
+	if name == check.joining {
+		if err == nil {
+			err = installedWorker(ctx, r, ip, m.Arch, c.Cluster.Talos)
+		}
+		err = joiningError(err)
+	}
+	if err != nil {
+		return talosNode{}, "", err
+	}
+	t, issue := probeNetwork(ctx, r, c, name, check.members.Current().Tunnel)
+	a := t.machine
+	if a.Phase == reconcile.Mismatch || a.Talos != "" && a.Talos != c.Cluster.Talos ||
+		t.name != "" && (m.Hostname != "" && m.Hostname != t.name || registered.Metadata.UID != "" && registered.Metadata.Name != t.name) {
+		return talosNode{}, "", errMembers
+	}
+	if name == check.joining && (r.lostConnection || t.starting || a.Phase == reconcile.Installed && !a.Healthy) {
+		return talosNode{}, "", ErrJoinPending
+	}
+	if issue != "" || a.Phase != reconcile.Installed || !a.Healthy || m.Role == "controlplane" && !t.etcdHealthy {
+		return talosNode{}, "", errMembers
+	}
+	return t, boot, nil
+}

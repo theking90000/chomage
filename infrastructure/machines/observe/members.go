@@ -1,0 +1,223 @@
+package observe
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+)
+
+var (
+	// ErrJoinPending permits another read of CheckMembers or Joined. It
+	// never authorizes an installation, configuration change or bootstrap.
+	ErrJoinPending = errors.New("waiting for the approved worker or peer update")
+	errMembers     = errors.New("cluster membership or health differs from the enrolled platform")
+)
+
+// CheckMembers verifies the current Tunnel platform without requiring Flux.
+// For a prepared or booting worker, extended marks the existing machines
+// that must already have the new peer set. The joining worker is never read.
+func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[string]bool) error {
+	m, err := reconcile.NewMembers(c, extended)
+	if err != nil {
+		return err
+	}
+	_, err = a.checkMembership(ctx, m.Current(), memberCheck{members: m})
+	return err
+}
+
+// Joined returns the installed worker's boot ID only after the entire new
+// membership is healthy. Authenticate the checkpoint and open Access against
+// the prior membership. The caller must compare the earlier maintenance boot.
+func (a Access) Joined(ctx context.Context, c intent.Config) (string, error) {
+	if c.Cluster.Trust.Pending != intent.Installing {
+		return "", errMembers
+	}
+	prior, desired, err := c.JoinNetworks()
+	if err != nil {
+		return "", errMembers
+	}
+	m, err := reconcile.NewMembers(desired, nil)
+	if err != nil {
+		return "", err
+	}
+	return a.checkMembership(ctx, prior, memberCheck{members: m, joining: c.Cluster.Trust.Joining})
+}
+
+type memberCheck struct {
+	members reconcile.Members
+	joining string
+}
+
+func (a Access) checkMembership(ctx context.Context, prior intent.Config, check memberCheck) (string, error) {
+	if err := a.Recheck(prior); err != nil {
+		return "", err
+	}
+	boot, err := check.observe(ctx, a)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if e := a.Recheck(prior); e != nil {
+		return "", e
+	}
+	return boot, err
+}
+
+func (check memberCheck) observe(ctx context.Context, source reader) (string, error) {
+	r := &memberReader{reader: source}
+	c := check.members.Current()
+	hub := c.Tunnel.Hub
+	d := Discovery{State: reconcile.State{Machines: map[string]reconcile.Machine{}}}
+	s := &d.State
+	hosts, boots := map[string]string{}, map[string]string{}
+	previousPeers := false
+	probe := func(name string, registered node) error {
+		t, boot, err := check.probe(ctx, r, name, registered)
+		if err != nil {
+			return fmt.Errorf("%s, %w", name, err)
+		}
+		s.Machines[name], hosts[name], boots[name] = t.machine, t.name, boot
+		if t.previousPeers {
+			previousPeers = true
+			check.members = check.members.Previous(name)
+		}
+		return nil
+	}
+	// Establish the hub and the only voter before trusting the proxy.
+	if err := probe(hub, node{}); err != nil {
+		return "", err
+	}
+	s.Voters, s.HealthyVoters = memberVoters(ctx, r, c, hosts[hub])
+	if s.Voters != 1 || s.HealthyVoters != 1 {
+		return "", fmt.Errorf("%w, etcd voter", errMembers)
+	}
+	ns, ok := systemNamespace(ctx, r)
+	if !ok || !activeSystem(ns, c) {
+		return "", fmt.Errorf("%w, kube-system", errMembers)
+	}
+	s.SystemUID = ns.Metadata.UID
+	s.Kubernetes = kubeVersion(ctx, r)
+	ready, err := r.kube(ctx, "/readyz")
+	if s.Kubernetes != c.Cluster.Kubernetes || err != nil || strings.TrimSpace(string(ready)) != "ok" {
+		return "", fmt.Errorf("%w, Kubernetes API", errMembers)
+	}
+	nodes, err := check.nodes(ctx, r, boots, hosts)
+	if err != nil {
+		return "", err
+	}
+	for _, name := range c.Names() {
+		if name != hub && name != check.joining {
+			if err := probe(name, nodes[name]); err != nil {
+				return "", err
+			}
+		}
+	}
+	if check.joining != "" {
+		if err := probe(check.joining, nodes[check.joining]); err != nil {
+			return "", err
+		}
+	}
+	// Corroborate every Talos boot with Kubernetes after the proxy reads.
+	// Refuse a replaced Node, a changed boot or an unexpected registration.
+	if len(c.Machines) > 1 {
+		again, err := check.nodes(ctx, r, boots, hosts)
+		if err != nil {
+			return "", err
+		}
+		for name, n := range nodes {
+			if again[name].Metadata.UID != n.Metadata.UID {
+				return "", fmt.Errorf("%w, Kubernetes node changed", errMembers)
+			}
+		}
+		nodes = again
+	}
+	if check.joining != "" && !nodes[check.joining].ready("worker") {
+		return "", ErrJoinPending
+	}
+	pods, ok := list[pod](ctx, r, "/api/v1/pods")
+	if !ok {
+		return "", fmt.Errorf("%w, pod inventory", errMembers)
+	}
+	ordered := make([]node, 0, len(nodes))
+	for _, name := range c.Names() {
+		ordered = append(ordered, nodes[name])
+	}
+	d.matchNodes(c, hosts, ordered, pods, true)
+	if len(d.Issues) != 0 || !check.members.Compare(*s).Converged() {
+		return "", errMembers
+	}
+	if ns, ok := systemNamespace(ctx, r); !ok || !activeSystem(ns, c) {
+		return "", fmt.Errorf("%w, kube-system changed", errMembers)
+	}
+	if name := check.joining; name != "" {
+		again, err := memberBoot(ctx, r, c.NodeAddress(name))
+		if err != nil {
+			return "", joiningError(err)
+		}
+		if again != boots[name] {
+			return "", fmt.Errorf("%w, worker boot changed", errMembers)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if previousPeers {
+		return "", ErrJoinPending
+	}
+	return boots[check.joining], nil
+}
+
+func activeSystem(ns namespace, c intent.Config) bool {
+	return ns.APIVersion == "v1" && ns.Kind == "Namespace" && ns.Metadata.DeletionTimestamp == "" &&
+		ns.Status.Phase == "Active" && ns.Metadata.UID == c.Cluster.Trust.SystemUID
+}
+
+func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[string]string) (map[string]node, error) {
+	c := check.members.Current()
+	items, ok := readList[node](ctx, r, "/api/v1/nodes")
+	if !ok || items.APIVersion != "v1" || items.Kind != "NodeList" || items.Metadata.RemainingItemCount != 0 {
+		return nil, fmt.Errorf("%w, incomplete node list", errMembers)
+	}
+	want := make(map[string]string, len(c.Machines))
+	for name, m := range c.Machines {
+		want[m.Identity.UUID] = name
+	}
+	found := map[string]node{}
+	uids, names := map[string]bool{}, map[string]bool{}
+	for _, n := range items.Items {
+		meta, info := n.Metadata, n.Status.NodeInfo
+		name := want[strings.ToLower(info.SystemUUID)]
+		m := c.Machines[name]
+		_, cp := meta.Labels["node-role.kubernetes.io/control-plane"]
+		ip, unique := n.internalIP()
+		if name == "" || found[name].Metadata.UID != "" || !intent.UUID(meta.UID) || uids[meta.UID] ||
+			!intent.Name(meta.Name) || names[meta.Name] || meta.DeletionTimestamp != "" || n.Spec.Unschedulable ||
+			m.Hostname != "" && meta.Name != m.Hostname || hosts[name] != "" && meta.Name != hosts[name] ||
+			meta.Labels["kubernetes.io/hostname"] != meta.Name || meta.Labels["kubernetes.io/arch"] != m.Arch ||
+			info.Architecture != m.Arch || info.OperatingSystem != "linux" || info.KubeletVersion != c.Cluster.Kubernetes ||
+			!intent.UUID(info.BootID) || boots[name] != "" && info.BootID != boots[name] ||
+			cp != (m.Role == "controlplane") || !unique || ip != c.NodeAddress(name) {
+			return nil, fmt.Errorf("%w, Kubernetes node identity", errMembers)
+		}
+		conditions := map[string]bool{}
+		for _, condition := range n.Status.Conditions {
+			if condition.Type == "" || condition.Status == "" || conditions[condition.Type] {
+				return nil, fmt.Errorf("%w, ambiguous node conditions", errMembers)
+			}
+			conditions[condition.Type] = true
+		}
+		if name != check.joining && !n.ready(m.Role) {
+			return nil, fmt.Errorf("%w, unhealthy existing member", errMembers)
+		}
+		names[meta.Name], uids[meta.UID], found[name] = true, true, n
+	}
+	for name := range c.Machines {
+		if name != check.joining && found[name].Metadata.UID == "" {
+			return nil, fmt.Errorf("%w, missing existing member", errMembers)
+		}
+	}
+	return found, nil
+}

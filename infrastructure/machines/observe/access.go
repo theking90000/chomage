@@ -88,6 +88,7 @@ func credential(path string) ([]byte, error) {
 	}
 	b, err := io.ReadAll(io.LimitReader(f, intent.MaxDocument+1))
 	if err != nil || len(b) > intent.MaxDocument {
+		clear(b)
 		return nil, errors.New("cannot read credential file")
 	}
 	return b, nil
@@ -271,4 +272,15 @@ func (a Access) KubernetesProfile() (path, context string, err error) {
 		return "", "", ErrProfile
 	}
 	return a.kubePath, a.kubeContext, nil
+}
+
+// TalosClient returns the verified bytes themselves so the caller can seal
+// them without reopening the credential path. Clear the bytes after use.
+func (a Access) TalosClient() (config []byte, context string, err error) {
+	b, err := credential(a.talosPath)
+	if err != nil || sha256.Sum256(b) != a.talosHash {
+		clear(b)
+		return nil, "", ErrProfile
+	}
+	return b, a.talosContext, nil
 }

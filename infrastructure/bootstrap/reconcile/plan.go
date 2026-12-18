@@ -113,6 +113,10 @@ func SafeToStop(voters, healthy int, stoppingHealthy bool) bool {
 }
 
 func Compare(c intent.Config, s State) Plan {
+	return compare(c, s, nil)
+}
+
+func compare(c intent.Config, s State, members *Members) Plan {
 	p := Plan{Blockers: []Finding{}, Changes: []Finding{}}
 	if err := c.Validate(); err != nil {
 		p.Block("instance", "invalid", err.Error())
@@ -129,7 +133,11 @@ func Compare(c intent.Config, s State) Plan {
 			continue
 		}
 		p.machine(n, c.Machines[n], a, c.Cluster.Talos)
-		if a.Phase == Installed && !matchesTunnel(c, n, a.Tunnel) {
+		want := c
+		if members != nil {
+			want = members.Expected(n)
+		}
+		if a.Phase == Installed && !matchesTunnel(want, n, a.Tunnel) {
 			p.Block(n, "tunnel", "unverified WireGuard identity, membership or Kubernetes node address")
 		}
 	}
@@ -162,6 +170,9 @@ func Compare(c intent.Config, s State) Plan {
 		p.Block("cluster", "unknown", "Kubernetes version unavailable")
 	} else if s.Kubernetes != c.Cluster.Kubernetes {
 		p.Change("cluster", "kubernetes-version", "plan a Kubernetes migration")
+	}
+	if members != nil {
+		return p
 	}
 	switch {
 	case !s.Flux.Observed:

@@ -22,7 +22,7 @@ type node struct {
 	Status   struct {
 		Conditions  []struct{ Type, Status string }
 		Addresses   []struct{ Type, Address string }
-		NodeInfo    struct{ Architecture, SystemUUID, OSImage, KubeletVersion string }
+		NodeInfo    struct{ Architecture, SystemUUID, OSImage, KubeletVersion, BootID, OperatingSystem string }
 		Allocatable map[string]string
 	}
 }
@@ -35,19 +35,49 @@ type deployment struct {
 	}
 }
 
-func list[T any](ctx context.Context, r reader, path string) ([]T, bool) {
+type apiList[T any] struct {
+	APIVersion, Kind string
+	Metadata         struct {
+		Continue           string
+		RemainingItemCount int
+	}
+	Items []T
+}
+
+func readList[T any](ctx context.Context, r reader, path string) (apiList[T], bool) {
+	var result apiList[T]
 	b, err := r.kube(ctx, path)
-	if err != nil {
-		return nil, false
+	if err != nil || json.Unmarshal(b, &result) != nil || result.Items == nil || result.Metadata.Continue != "" {
+		return apiList[T]{}, false
 	}
-	var result struct {
-		Metadata struct{ Continue string }
-		Items    []T
+	return result, true
+}
+
+func list[T any](ctx context.Context, r reader, path string) ([]T, bool) {
+	items, ok := readList[T](ctx, r, path)
+	return items.Items, ok
+}
+
+type namespace struct {
+	APIVersion, Kind string
+	Metadata         meta
+	Status           struct{ Phase string }
+}
+
+func systemNamespace(ctx context.Context, r reader) (namespace, bool) {
+	var ns namespace
+	b, err := r.kube(ctx, "/api/v1/namespaces/kube-system")
+	ok := err == nil && json.Unmarshal(b, &ns) == nil && ns.Metadata.Name == "kube-system" && intent.UUID(ns.Metadata.UID)
+	return ns, ok
+}
+
+func kubeVersion(ctx context.Context, r reader) string {
+	var v struct{ GitVersion string }
+	b, err := r.kube(ctx, "/version")
+	if err == nil && json.Unmarshal(b, &v) == nil && intent.Version(v.GitVersion) {
+		return v.GitVersion
 	}
-	if json.Unmarshal(b, &result) != nil || result.Items == nil || result.Metadata.Continue != "" {
-		return nil, false
-	}
-	return result.Items, true
+	return ""
 }
 
 func observeFlux(ctx context.Context, r reader) reconcile.Flux {
@@ -103,6 +133,18 @@ func (n node) ready(role string) bool {
 		conditions[c.Type] = c.Status
 	}
 	return conditions["Ready"] == "True" && conditions["MemoryPressure"] == "False" && conditions["PIDPressure"] == "False" && conditions["DiskPressure"] == "False" && (conditions["NetworkUnavailable"] == "" || conditions["NetworkUnavailable"] == "False")
+}
+
+func (n node) internalIP() (string, bool) {
+	var ip string
+	count := 0
+	for _, addr := range n.Status.Addresses {
+		if addr.Type == "InternalIP" {
+			count++
+			ip = addr.Address
+		}
+	}
+	return ip, count == 1
 }
 
 // Discovery returns only normalized evidence and static, non-sensitive diagnostics.
@@ -162,9 +204,8 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		return d
 	}
 	s.Voters, s.HealthyVoters = voters(ctx, r, leaderIP, health, expected)
-	var ns struct{ Metadata meta }
-	b, err := r.kube(ctx, "/api/v1/namespaces/kube-system")
-	if err != nil || json.Unmarshal(b, &ns) != nil || ns.Metadata.Name != "kube-system" || !intent.UUID(ns.Metadata.UID) {
+	ns, ok := systemNamespace(ctx, r)
+	if !ok {
 		d.warn("cluster", "cannot verify kube-system identity")
 		return d
 	}
@@ -172,11 +213,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	if s.SystemUID != c.Cluster.Trust.SystemUID {
 		return d
 	}
-	var v struct{ GitVersion string }
-	b, err = r.kube(ctx, "/version")
-	if err == nil && json.Unmarshal(b, &v) == nil && intent.Version(v.GitVersion) {
-		s.Kubernetes = v.GitVersion
-	}
+	s.Kubernetes = kubeVersion(ctx, r)
 	nodes, ok := list[node](ctx, r, "/api/v1/nodes")
 	if !ok {
 		d.warn("cluster", "incomplete node list")
@@ -186,6 +223,13 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	if !podsOK {
 		d.warn("cluster", "memory requests unavailable")
 	}
+	d.matchNodes(c, talosNames, nodes, pods, podsOK)
+	s.Flux = observeFlux(ctx, r)
+	return d
+}
+
+func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, nodes []node, pods []pod, podsOK bool) {
+	s := &d.State
 	matched := map[string]bool{}
 	for _, n := range nodes {
 		id := strings.ToLower(n.Status.NodeInfo.SystemUUID)
@@ -226,14 +270,9 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 			continue
 		}
 		if a.Tunnel != nil {
-			count := 0
-			for _, addr := range n.Status.Addresses {
-				if addr.Type == "InternalIP" {
-					count++
-					a.Tunnel.InternalIP = addr.Address
-				}
-			}
-			if count != 1 || a.Tunnel.InternalIP != c.NodeAddress(name) {
+			ip, unique := n.internalIP()
+			a.Tunnel.InternalIP = ip
+			if !unique || ip != c.NodeAddress(name) {
 				a.Phase = reconcile.Mismatch
 				s.Machines[name] = a
 				d.warn(name, "Kubernetes InternalIP does not match the tunnel assignment")
@@ -244,6 +283,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		a.Arch = n.Status.NodeInfo.Architecture
 		a.Ready = n.ready(a.Role)
 		if podsOK {
+			var err error
 			a.Memory, err = capacity(n, pods)
 			if err != nil {
 				d.warn(name, "unknown memory capacity")
@@ -261,6 +301,4 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 			d.warn(name, "no Kubernetes node corroborates the Talos identity")
 		}
 	}
-	s.Flux = observeFlux(ctx, r)
-	return d
 }

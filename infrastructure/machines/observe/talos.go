@@ -16,7 +16,8 @@ import (
 
 type resource[T any] struct {
 	Metadata struct {
-		ID string `json:"id"`
+		ID                     string `json:"id"`
+		Namespace, Type, Phase string
 	} `json:"metadata"`
 	Node string `json:"node"`
 	Spec T      `json:"spec"`
@@ -70,16 +71,27 @@ type disk struct {
 }
 type status struct {
 	Stage  string
-	Status struct{ Ready bool }
+	Status struct {
+		Ready           *bool
+		UnmetConditions []json.RawMessage
+	}
 }
 type service struct{ Healthy, Running, Unknown bool }
 type talosNode struct {
-	machine     reconcile.Machine
-	etcdHealthy bool
-	name        string
+	machine       reconcile.Machine
+	etcdHealthy   bool
+	name          string
+	starting      bool
+	previousPeers bool
 }
 
 func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (talosNode, string) {
+	return probeNetwork(ctx, r, c, name, nil)
+}
+
+// A baseline is supplied only during the strict member checks. Ordinary
+// discovery reports role drift through the existing reconciliation plan.
+func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.Tunnel) (talosNode, string) {
 	m := c.Machines[name]
 	ip := m.Address
 	if c.Tunnel != nil && name != c.Tunnel.Hub {
@@ -115,8 +127,11 @@ func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (ta
 		return out, "the expected MAC must identify exactly one active interface"
 	}
 	if c.Tunnel != nil {
-		a.Tunnel, err = checkTunnel(ctx, r, ip, c, name, links)
-		if err != nil {
+		a.Tunnel, err = checkTunnel(ctx, r, ip, c, name, links, baseline)
+		if errors.Is(err, errPreviousPeers) {
+			out.previousPeers = true
+		} else if err != nil {
+			out.starting = errors.Is(err, networking.ErrLinkPending)
 			if errors.Is(err, networking.ErrLinkMismatch) {
 				a.Phase = reconcile.Mismatch
 			}
@@ -165,6 +180,10 @@ func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (ta
 		return out, "unknown Talos role"
 	}
 	a.Role = role
+	if baseline != nil && role != m.Role {
+		a.Phase = reconcile.Mismatch
+		return out, "unexpected Talos role"
+	}
 	v, err := one[struct{ Name, Version string }](ctx, r, ip, "version")
 	if err != nil || v.Name != "Talos" || !intent.Version(v.Version) {
 		return out, "unknown Talos version"
@@ -188,9 +207,18 @@ func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (ta
 		ready[v.Metadata.ID] = v.Spec.Phase == "ready"
 	}
 	if st.Stage != "running" || !ready["STATE"] || !ready["EPHEMERAL"] {
+		out.starting = st.Stage == "booting" || st.Stage == "running"
+		for _, v := range volumes {
+			if (v.Metadata.ID == "STATE" || v.Metadata.ID == "EPHEMERAL") && v.Spec.Phase == "failed" {
+				out.starting = false
+			}
+		}
 		return out, "Talos or system volumes starting"
 	}
-	a.Healthy = st.Status.Ready
+	a.Healthy = st.Status.Ready != nil && *st.Status.Ready
+	if baseline != nil && (st.Status.Ready == nil || a.Healthy && len(st.Status.UnmetConditions) != 0) {
+		return out, "inconsistent Talos health"
+	}
 	if role == "controlplane" {
 		if c.Tunnel != nil && !checkListeners(ctx, r, ip, c.NodeAddress(name), out.name) {
 			return out, "etcd is not bound to the approved tunnel address"
@@ -212,6 +240,10 @@ func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (ta
 // Fail closed if a new CLI changes the table schema. Never infer membership
 // just from Kubernetes nodes or the desired number of control planes.
 func voters(ctx context.Context, r reader, ip string, health map[string]bool, expected map[string]string) (int, int) {
+	return matchingVoters(ctx, r, ip, health, expected, "")
+}
+
+func matchingVoters(ctx context.Context, r reader, ip string, health map[string]bool, expected map[string]string, onlyID string) (int, int) {
 	b, err := r.talos(ctx, ip, "etcd", "members")
 	if err != nil {
 		return 0, 0
@@ -225,7 +257,8 @@ func voters(ctx context.Context, r reader, ip string, health map[string]bool, ex
 	healthy := 0
 	for _, row := range lines[1:] {
 		fields := strings.Fields(row)
-		if len(fields) != 6 || fields[0] != ip || fields[5] != "false" || seen[fields[1]] || names[fields[2]] {
+		if len(fields) != 6 || fields[0] != ip || fields[5] != "false" || seen[fields[1]] || names[fields[2]] ||
+			onlyID != "" && fields[1] != onlyID {
 			return 0, 0
 		}
 		if len(expected) > 0 {

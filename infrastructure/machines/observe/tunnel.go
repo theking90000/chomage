@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -11,8 +12,10 @@ import (
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
+var errPreviousPeers = errors.New("the previous WireGuard peer set is still reported")
+
 // Collect only public link status, never the WireGuard configuration.
-func checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus]) (*reconcile.TunnelEvidence, error) {
+func checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.Tunnel) (*reconcile.TunnelEvidence, error) {
 	t := c.Tunnel
 	ep, err := netip.ParseAddrPort(t.Endpoint)
 	if err != nil {
@@ -59,10 +62,16 @@ func checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name
 		return nil, err
 	}
 	wg := ifaces["wg0"].Wireguard
+	evidence := &reconcile.TunnelEvidence{Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}
 	if err = networking.CheckPeers(t, name, wg.Peers); err != nil {
+		// Compare the very same observation. A second read could hide a
+		// conflicting topology seen during the first one.
+		if previous != nil && previous != t && networking.CheckPeers(previous, name, wg.Peers) == nil {
+			return evidence, errPreviousPeers
+		}
 		return nil, err
 	}
-	return &reconcile.TunnelEvidence{Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}, nil
+	return evidence, nil
 }
 
 func checkListeners(ctx context.Context, r reader, management, node, hostname string) bool {
