@@ -1,0 +1,179 @@
+// Command bootstrap validates an instance before discovery and reconciliation.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/theking90000/chomage/internal/intent"
+	"github.com/theking90000/chomage/internal/observe"
+	"github.com/theking90000/chomage/internal/reconcile"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, out, errOut io.Writer) int {
+	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	path := fs.String("config", "chomage.yaml", "instance configuration file")
+	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
+	validate := fs.Bool("validate", false, "validate without credentials or network access")
+	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 1
+	}
+	if fs.NArg() != 0 || *validate && *fixture != "" {
+		fmt.Fprintln(errOut, "incompatible options or unexpected argument")
+		return 1
+	}
+	c, err := intent.Load(*path)
+	if err != nil {
+		fmt.Fprintln(errOut, "Configuration rejected,", err)
+		return 1
+	}
+	if *validate {
+		if *machineReadable {
+			fmt.Fprintln(out, `{"valid":true}`)
+		} else {
+			fmt.Fprintf(out, "Valid configuration · %d machine(s)\n", len(c.Machines))
+		}
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	var d observe.Discovery
+	mode := "read only"
+	if *fixture != "" {
+		mode = "offline simulation"
+		d.State, err = offline(*fixture)
+	} else {
+		d, err = observe.Live(ctx, c)
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, "Stopped before reconciliation,", err)
+		return 1
+	}
+	p := reconcile.Compare(c, d.State)
+	p.Blockers = append(p.Blockers, d.Issues...)
+	if ctx.Err() != nil {
+		p.Block("instance", "interrupted", "observation interrupted, run bootstrap again")
+	}
+	r := summarize(c, d.State, p, mode)
+	if err = r.print(out, *machineReadable); err != nil {
+		return 1
+	}
+	if len(p.Blockers) > 0 {
+		return 3
+	}
+	if len(p.Changes) > 0 {
+		return 2
+	}
+	return 0
+}
+
+func offline(path string) (reconcile.State, error) {
+	var s reconcile.State
+	f, err := os.Open(path)
+	if err != nil {
+		return s, errors.New("cannot read offline observation")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > intent.MaxDocument {
+		return s, errors.New("offline observation is too large or is not a regular file")
+	}
+	d := json.NewDecoder(io.LimitReader(f, intent.MaxDocument+1))
+	d.DisallowUnknownFields()
+	if d.Decode(&s) != nil || d.Decode(new(any)) != io.EOF || s.Machines == nil {
+		return reconcile.State{}, errors.New("invalid observation JSON")
+	}
+	return s, nil
+}
+
+type summary struct {
+	Mode          string         `json:"mode"`
+	Nodes         []nodeSummary  `json:"nodes"`
+	Kubernetes    string         `json:"kubernetes,omitempty"`
+	Voters        int            `json:"voters"`
+	HealthyVoters int            `json:"healthyVoters"`
+	Flux          reconcile.Flux `json:"flux"`
+	Plan          reconcile.Plan `json:"plan"`
+	Converged     bool           `json:"converged"`
+}
+type nodeSummary struct {
+	Name    string              `json:"name"`
+	Phase   reconcile.Phase     `json:"phase"`
+	Talos   string              `json:"talos,omitempty"`
+	Ready   bool                `json:"ready"`
+	Healthy bool                `json:"healthy"`
+	Memory  *reconcile.Capacity `json:"memory,omitempty"`
+}
+
+func validVersion(v string) string {
+	if intent.Version(v) {
+		return v
+	}
+	return ""
+}
+func summarize(c intent.Config, s reconcile.State, p reconcile.Plan, mode string) summary {
+	r := summary{Mode: mode, Kubernetes: validVersion(s.Kubernetes), Voters: s.Voters, HealthyVoters: s.HealthyVoters, Flux: s.Flux, Plan: p, Converged: p.Converged()}
+	r.Flux.Version = validVersion(r.Flux.Version)
+	for _, n := range c.Names() {
+		a := s.Machines[n]
+		switch a.Phase {
+		case reconcile.Absent, reconcile.Unreachable, reconcile.Debian, reconcile.Maintenance, reconcile.Installed, reconcile.Partial, reconcile.Repair, reconcile.Foreign, reconcile.Mismatch:
+		default:
+			a.Phase = "unknown"
+		}
+		r.Nodes = append(r.Nodes, nodeSummary{n, a.Phase, validVersion(a.Talos), a.Ready, a.Healthy, a.Memory})
+	}
+	return r
+}
+func (r summary) print(w io.Writer, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	fmt.Fprintf(w, "Chomage · %s\n", r.Mode)
+	for _, n := range r.Nodes {
+		fmt.Fprintf(w, "%s · %s %s · ready %t · healthy %t\n", n.Name, n.Phase, n.Talos, n.Ready, n.Healthy)
+		if m := n.Memory; m != nil {
+			fmt.Fprintf(w, "  Memory requests %d / %d MiB allocatable\n", m.RequestedMiB, m.AllocatableMiB)
+		}
+	}
+	fmt.Fprintf(w, "Kubernetes %s · etcd %d/%d healthy voter(s)\n", r.Kubernetes, r.HealthyVoters, r.Voters)
+	if f := r.Flux; f.Observed {
+		fmt.Fprintf(w, "Flux %s · source %t · kustomize %t · %d Git source(s) · %d Kustomization(s)\n", f.Version, f.SourceReady, f.KustomizeReady, f.Sources, f.Reconcilers)
+	} else {
+		fmt.Fprintln(w, "Flux state unknown")
+	}
+	for _, b := range r.Plan.Blockers {
+		fmt.Fprintf(w, "BLOCKED  %s · %s\n", b.Target, b.Reason)
+	}
+	for _, ch := range r.Plan.Changes {
+		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
+	}
+	if r.Converged {
+		_, err := fmt.Fprintln(w, "All observed checks passed · no changes")
+		return err
+	}
+	_, err := fmt.Fprintln(w, "No changes applied")
+	return err
+}
