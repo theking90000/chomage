@@ -92,6 +92,11 @@ func nativeMeshDocument(id, role string) bool {
 }
 
 func targetDocuments(raw []byte, r Request) map[string]object {
+	// The pinned worker generator emits neither comments nor directives.
+	// Both disappear during YAML decoding and could carry other credentials.
+	if r.Role == "worker" && bytes.ContainsAny(raw, "#%") {
+		return nil
+	}
 	docs := map[string]object{}
 	for _, doc := range documents(raw) {
 		id := documentID(doc)
@@ -161,6 +166,9 @@ func verifyMachine(raw []byte, r Request, s *secrets) bool {
 		return false
 	}
 	if r.Role == "worker" {
+		if r.workerTrust.Joining != "" && !verifyWorkerDocuments(docs, r, r.workerTrust) {
+			return false
+		}
 		cas := list(docs["KubeAPIServerCAConfig"], "acceptedCAs")
 		if len(cas) != 1 {
 			return false

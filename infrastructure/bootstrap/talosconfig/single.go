@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/netip"
+	"slices"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
@@ -15,65 +16,132 @@ import (
 // private network address when a Tunnel is present. Generation requires
 // InstallationRequest to also attach the authenticated private network patch.
 func SingleRequest(c intent.Config) (Request, error) {
-	if c.Cluster.Trust.Pending == "" || c.ValidateCredentials() != nil || len(c.Machines) != 1 {
-		return Request{}, errRequest
+	r, _, err := installationTarget(c, "controlplane")
+	return r, err
+}
+
+// TunnelMesh reconstructs only the members with authenticated assignments.
+// Validate the full inventory first so a suspended or malformed assignment
+// cannot be hidden by projecting the currently enrolled machines.
+func TunnelMesh(c intent.Config) (networking.Mesh, error) {
+	if c.Tunnel == nil || c.ValidateCredentials() != nil {
+		return networking.Mesh{}, errRequest
 	}
-	m := c.Machines[c.Names()[0]]
+	c = c.Enrolled()
+	t := c.Tunnel
+	mesh := networking.Mesh{
+		Hub: t.Hub, Endpoint: netip.MustParseAddrPort(t.Endpoint),
+		Nodes:    make(map[string]networking.Node, len(c.Machines)),
+		AdminAPI: true, PodCIDRs: []netip.Prefix{pods},
+	}
+	for name, m := range c.Machines {
+		p := m.Provisioning
+		if p == nil || m.Hostname == "" || p.AdminIPv4 == m.Address+"/32" || p.Link == "siderolinktun" {
+			return networking.Mesh{}, errRequest
+		}
+		peer := t.Peers[name]
+		mesh.Nodes[name] = networking.Node{
+			Link: p.Link, DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address),
+			PublicKey: peer.PublicKey, ControlPlane: name == t.Hub,
+		}
+		if name == t.Hub {
+			mesh.AdminCIDRs = []netip.Prefix{netip.MustParsePrefix(p.AdminIPv4)}
+		} else {
+			// Several workers may share the same NAT egress address.
+			src := netip.PrefixFrom(netip.MustParseAddr(peer.Source), 32)
+			mesh.TransportCIDRs = append(mesh.TransportCIDRs, src)
+		}
+	}
+	slices.SortFunc(mesh.TransportCIDRs, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })
+	mesh.TransportCIDRs = slices.Compact(mesh.TransportCIDRs)
+	if err := mesh.Validate(); err != nil {
+		return networking.Mesh{}, err
+	}
+	return mesh, nil
+}
+
+func installationTarget(c intent.Config, role string) (Request, networking.Mesh, error) {
+	var mesh networking.Mesh
+	trust := c.Cluster.Trust
+	if trust.Pending == "" {
+		return Request{}, mesh, errRequest
+	}
+	if c.Tunnel != nil {
+		var err error
+		mesh, err = TunnelMesh(c)
+		if err != nil {
+			return Request{}, mesh, err
+		}
+	} else if c.ValidateCredentials() != nil {
+		return Request{}, mesh, errRequest
+	}
+	c = c.Enrolled()
+	name := c.InstallTarget()
+	m := c.Machines[name]
+	if m.Role != role {
+		return Request{}, mesh, errRequest
+	}
+	switch role {
+	case "controlplane":
+		if len(c.Machines) != 1 || trust.Joining != "" || trust.SystemUID != "" {
+			return Request{}, mesh, errRequest
+		}
+	case "worker":
+		if c.Tunnel == nil || !intent.UUID(trust.SystemUID) || trust.Joining != name ||
+			!slices.Contains([]string{intent.Prepared, intent.Booting, intent.Installing}, trust.Pending) {
+			return Request{}, mesh, errRequest
+		}
+	default:
+		return Request{}, mesh, errRequest
+	}
 	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
 	if err != nil || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" || m.Arch == "amd64" && m.Firmware != "bios" ||
 		m.Provisioning == nil || m.Address+"/32" == m.Provisioning.AdminIPv4 {
-		return Request{}, errRequest
+		return Request{}, mesh, errRequest
 	}
 	r := Request{
 		Name: c.Cluster.Name, Role: m.Role, Hostname: m.Hostname, Disk: m.Identity.Disk, Installer: release.Installer,
 		TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
-		Endpoint: netip.MustParseAddr(m.Address), NodeCount: 1,
-		Link: m.Provisioning.Link, AdminIPv4: netip.MustParsePrefix(m.Provisioning.AdminIPv4),
+		Endpoint: netip.MustParseAddr(m.Address), NodeCount: len(c.Machines),
 	}
-	if t := c.Tunnel; t != nil {
-		if err := hubNetwork(c).Validate(); err != nil {
-			return Request{}, err
-		}
+	if role == "controlplane" {
+		r.AdminIPv4 = netip.MustParsePrefix(m.Provisioning.AdminIPv4)
+	} else {
+		r.workerTrust = trust
+	}
+	if c.Tunnel != nil {
 		r.AdditionalSANs = []netip.Addr{r.Endpoint}
-		r.MeshIP = netip.MustParseAddr(c.NodeAddress(t.Hub))
-		r.Endpoint = r.MeshIP
-		r.Link = ""
-		return r, nil
+		r.MeshIP = mesh.Nodes[name].Tunnel
+		r.Endpoint = mesh.Nodes[mesh.Hub].Tunnel
+		return r, mesh, nil
 	}
+	r.Link = m.Provisioning.Link
 	if !r.validTarget() {
-		return Request{}, errRequest
+		return Request{}, mesh, errRequest
 	}
-	return r, nil
-}
-
-// hubNetwork is reached only after validation of the initial control plane.
-// Operator clients connect to Machine.address. Kubernetes and etcd use the
-// assigned address on wg0. The UDP endpoint identifies a separate transport.
-func hubNetwork(c intent.Config) networking.Mesh {
-	t := c.Tunnel
-	peer := t.Peers[t.Hub]
-	p := c.Machines[t.Hub].Provisioning
-	return networking.Mesh{
-		Hub:      t.Hub,
-		Endpoint: netip.MustParseAddrPort(t.Endpoint),
-		Nodes: map[string]networking.Node{
-			t.Hub: {Link: p.Link, DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address), PublicKey: peer.PublicKey, ControlPlane: true},
-		},
-		AdminCIDRs: []netip.Prefix{netip.MustParsePrefix(p.AdminIPv4)},
-		AdminAPI:   true,
-		PodCIDRs:   []netip.Prefix{pods},
-	}
+	return r, mesh, nil
 }
 
 // InstallationRequest binds a private key to the enrolled public identity.
 // The caller supplies Secrets, then clears the returned NetworkPatch.
 func InstallationRequest(c intent.Config, private []byte) (Request, error) {
-	r, err := SingleRequest(c)
+	return installationRequest(c, "controlplane", private)
+}
+
+// WorkerRequest binds the single pending worker to its own private tunnel
+// key and the existing hub. The caller supplies the authenticated cluster
+// export in Secrets for generation and clears NetworkPatch after use.
+func WorkerRequest(c intent.Config, private []byte) (Request, error) {
+	return installationRequest(c, "worker", private)
+}
+
+func installationRequest(c intent.Config, role string, private []byte) (Request, error) {
+	r, mesh, err := installationTarget(c, role)
 	if err != nil {
 		return Request{}, err
 	}
-	if t := c.Tunnel; t != nil {
-		r.NetworkPatch, err = hubNetwork(c).Render(t.Hub, private)
+	if c.Tunnel != nil {
+		r.NetworkPatch, err = mesh.Render(c.InstallTarget(), private)
 		if err != nil {
 			return Request{}, err
 		}
@@ -91,6 +159,17 @@ func InstallationRequest(c intent.Config, private []byte) (Request, error) {
 // It accepts only fresh Generate output. It does not import arbitrary Talos
 // configuration or replace Generate's signer and native schema checks.
 func VerifySingle(c intent.Config, installer string, raw []byte) error {
+	return verifyInstallation(c, installer, raw, "controlplane")
+}
+
+// VerifyWorker checks the generated payload against a bound worker
+// checkpoint. The caller must separately authenticate the Keyring because
+// the public inventory contains no copy or digest of the join tokens.
+func VerifyWorker(c intent.Config, installer string, raw []byte) error {
+	return verifyInstallation(c, installer, raw, "worker")
+}
+
+func verifyInstallation(c intent.Config, installer string, raw []byte, role string) error {
 	if len(raw) == 0 || len(raw) > limit ||
 		(c.Cluster.Trust.Pending != intent.Booting && c.Cluster.Trust.Pending != intent.Installing) {
 		return errRequest
@@ -114,12 +193,18 @@ func VerifySingle(c intent.Config, installer string, raw []byte) error {
 			private = b
 		}
 	}
-	r, err := InstallationRequest(c, private)
+	r, err := installationRequest(c, role, private)
 	defer clear(r.NetworkPatch)
 	if err != nil || installer != r.Installer {
 		return errRequest
 	}
 	docs := targetDocuments(raw, r)
+	if role == "worker" {
+		if docs == nil || !verifyWorkerDocuments(docs, r, c.Cluster.Trust) {
+			return errVerify
+		}
+		return nil
+	}
 	if docs == nil || !verifyControlPlaneNetwork(docs, r) {
 		return errVerify
 	}

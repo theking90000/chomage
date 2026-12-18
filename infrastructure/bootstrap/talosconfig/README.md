@@ -59,6 +59,31 @@ the current disk identity, size and intended use against fresh machine
 inventory and obtain authorization before any installation. This package
 cannot check physical devices, fetch images or infer permission.
 
+### Enrollment checkpoints
+
+`TunnelMesh(c)` validates the full inventory and builds the network for
+enrolled machines, including a pending join. Waiting declarations get no
+routes or permissions. Workers sharing a public NAT source contribute one
+transport /32 at the hub. Only the hub's enrolled administrator receives
+operator access to the hub APIs.
+
+Use `InstallationRequest(c, private)` for the first control plane and
+`WorkerRequest(c, private)` for the worker named by `trust.joining`.
+The worker requires an existing system UID and a `prepared`, `booting`
+or `installing` checkpoint. Supply only that target's WireGuard private
+key. Set the returned request's `Secrets` to the authenticated cluster
+export, call `Generate` and clear the private patch promptly. Never
+initialize etcd during a worker join.
+
+At the maintenance boundary, `VerifySingle` and `VerifyWorker` require
+`booting` or `installing`. They rebuild the network from the inventory
+and check the target's public key before comparing the generated documents.
+The worker verifier checks both CA fingerprints, the worker's own addresses,
+the installer and disk, and the limited worker configuration. The public
+inventory has no digest of the private join tokens. Verify the encrypted
+Keyring and checkpoint before generation and pass the resulting bytes
+directly to maintenance. Authenticate the live system UID separately.
+
 ## Network modes
 
 - **Standalone mode** requires one control plane, the physical `Link` and an

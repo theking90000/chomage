@@ -60,6 +60,7 @@ type Request struct {
 	AdminIPv4, IPv4                 netip.Prefix
 	Gateway4                        netip.Addr
 	Resolvers                       []netip.Addr
+	workerTrust                     intent.Trust
 }
 
 func hostAddress(a netip.Addr) bool {
