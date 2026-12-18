@@ -97,7 +97,7 @@ func Run(ctx context.Context, root string, c intent.Config, keys *profile.Sessio
 		return intent.Config{}, err
 	}
 	if keys == nil || !keys.HasPublisher() {
-		return intent.Config{}, errors.New("a Keyring with separate machine, publisher and Flux identities is required")
+		return intent.Config{}, errors.New("installation requires separate machine, publisher and Flux keys")
 	}
 	lock, err := lockCheckout(root)
 	if err != nil {
@@ -219,7 +219,7 @@ func (i *installer) advance(ctx context.Context, stage, uid string) error {
 	return i.save(ctx, after, ring)
 }
 
-func (i *installer) save(ctx context.Context, after intent.Config, ring intent.Keyring) error {
+func (i *installer) save(ctx context.Context, after intent.Config, ring intent.KeySet) error {
 	if err := i.git.record(ctx, i.current, after, ring); err != nil {
 		return err
 	}

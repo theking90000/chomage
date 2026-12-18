@@ -166,13 +166,13 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	}
 	var session *profile.Session
 	if o.recovery != "none" {
-		var ring intent.Keyring
+		var ring intent.KeySet
 		session, ring, err = profile.New(ctx, o.dir, c, o.recovery, profile.InitialKeys{Publisher: o.managed(), Dashboard: o.writer, HostKey: o.hostKey})
 		if err != nil {
 			return err
 		}
 		defer session.Close()
-		if err = files.Put("Keyring", o.name, intent.KeysFile, ring); err != nil {
+		if err = files.PutKeys(ring); err != nil {
 			return err
 		}
 	}

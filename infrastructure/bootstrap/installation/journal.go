@@ -117,7 +117,7 @@ func recordEnrollment(next intent.Files, allowed *intent.Config, after intent.Co
 		}
 		if initial {
 			// A new Tunnel always reserves a distinct operator peer. The
-			// validated draft and encrypted Keyring constrain its identity.
+			// validated draft and encrypted Key resources constrain its identity.
 			if after.Tunnel.Operator == nil {
 				return errCheckpoint
 			}
@@ -133,7 +133,7 @@ func recordEnrollment(next intent.Files, allowed *intent.Config, after intent.Co
 	return nil
 }
 
-func resources(files intent.Files, before, after intent.Config, ring intent.Keyring) (intent.Files, error) {
+func resources(files intent.Files, before, after intent.Config, ring intent.KeySet) (intent.Files, error) {
 	if after.ValidateCredentials() != nil {
 		return nil, errCheckpoint
 	}
@@ -154,25 +154,31 @@ func resources(files intent.Files, before, after intent.Config, ring intent.Keyr
 	if !reflect.DeepEqual(after, allowed) {
 		return nil, errCheckpoint
 	}
-	old, err := files.Keyring(before.Cluster.Name)
-	if err != nil || old == nil || !maps.Equal(old.PublicKeys, ring.PublicKeys) || old.SOPSRecipient != ring.SOPSRecipient || old.Encrypted == ring.Encrypted {
-		return nil, errors.New("checkpoint must preserve the enrolled identities and update the encrypted Keyring")
+	old, err := files.Keys()
+	if err != nil || old == nil || old["recovery"].Encrypted == ring["recovery"].Encrypted {
+		return nil, errors.New("checkpoint requires a fresh authenticated recovery Key")
+	}
+	for role, previous := range old {
+		updated, ok := ring[role]
+		if !ok || previous.PublicKey != updated.PublicKey || (role != "recovery" && role != "talos-client" && role != "kubernetes-client" && previous != updated) {
+			return nil, errors.New("checkpoint must preserve existing private identities")
+		}
 	}
 	if err = next.Put("Cluster", after.Cluster.Name, intent.RootFile, after.ClusterResource()); err != nil {
 		return nil, err
 	}
-	if err = next.Put("Keyring", after.Cluster.Name, intent.KeysFile, ring); err != nil {
+	if err = next.PutKeys(ring); err != nil {
 		return nil, err
 	}
 	actual, e := next.Draft()
-	stored, k := next.Keyring(after.Cluster.Name)
-	if e != nil || k != nil || !reflect.DeepEqual(actual, after) || !reflect.DeepEqual(stored, &ring) {
+	stored, k := next.Keys()
+	if e != nil || k != nil || !reflect.DeepEqual(actual, after) || !maps.Equal(stored, ring) {
 		return nil, errCheckpoint
 	}
 	return next, nil
 }
 
-func (j *journal) record(ctx context.Context, before, after intent.Config, ring intent.Keyring) error {
+func (j *journal) record(ctx context.Context, before, after intent.Config, ring intent.KeySet) error {
 	if err := j.verify(ctx, before); err != nil {
 		return err
 	}

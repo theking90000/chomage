@@ -31,7 +31,7 @@ var (
 )
 
 // Review separates installation policy (Git, credentials, operator) from
-// the actual Talos RPC protocol. Plan must use the authenticated Keyring.
+// the actual Talos RPC protocol. Plan must use the authenticated Key resources.
 type Review struct {
 	Verify  func(context.Context) error
 	Confirm func(context.Context, string, string) error

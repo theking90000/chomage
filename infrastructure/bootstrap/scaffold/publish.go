@@ -150,7 +150,7 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	}
 	o := options{dir: dir, repository: origin, name: c.Cluster.Name}
 	if c.Cluster.Trust != (intent.Trust{}) || len(c.Machines) != 0 || len(c.Applications) != 0 || len(c.Retired) != 0 || len(f) != 2 {
-		return errors.New("resume requires the original two-resource instance")
+		return errors.New("resume requires the initial Cluster and keys")
 	}
 	expected, err := o.cluster()
 	if err != nil {
@@ -160,11 +160,11 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	if err != nil || !bytes.Equal(files[intent.RootFile], f[intent.RootFile]) {
 		return errors.New("unexpected initial Cluster")
 	}
-	ring, e := f.Keyring(o.name)
+	ring, e := f.Keys()
 	if e != nil || ring == nil {
-		return errors.New("missing initial Keyring")
+		return errors.New("missing initial keys")
 	}
-	if err = files.Put("Keyring", o.name, intent.KeysFile, *ring); err != nil {
+	if err = files.PutKeys(ring); err != nil {
 		return err
 	}
 	listing, err := g.read(ctx, "ls-tree", "-r", "--name-only", oid)
@@ -190,7 +190,7 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	if !session.HasPublisher() {
 		return errors.New("the initial snapshot lacks a pinned publisher and Flux reader")
 	}
-	o.writer = ring.PublicKeys["dashboard"] != ""
+	o.writer = ring["dashboard"].PublicKey != ""
 	session.Hint(out, "")
 	if err = o.publish(ctx, prompt{scanner: bufio.NewScanner(in), out: errOut}, out, oid, session); err != nil {
 		return err

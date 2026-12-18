@@ -58,7 +58,7 @@ func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
 		}
 		files, e := intent.Split(c)
 		must(t, e)
-		must(t, files.Put("Keyring", fixtureName, "keys.yaml", ring))
+		must(t, files.PutKeys(ring))
 		var stream bytes.Buffer
 		for i, name := range files.Names() {
 			if i > 0 {

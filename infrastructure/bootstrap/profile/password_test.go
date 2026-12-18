@@ -37,7 +37,7 @@ func TestPasswordOnlyRestoration(t *testing.T) {
 	old, err := recovery.Identity(load(t, f.offline))
 	must(t, err)
 	previous := f.cipher(t)
-	expected, err := recovery.Open(fixtureName, previous, old)
+	expected, _, err := recovery.OpenKeys(fixtureName, previous, old)
 	must(t, err)
 	secret := rand.Text()
 	supplyPassword(t, secret)
@@ -48,15 +48,15 @@ func TestPasswordOnlyRestoration(t *testing.T) {
 	}
 	assertSame(t, before, f.profile, f.offline)
 	cipher := f.cipher(t)
-	if bytes.Contains(load(t, f.keyringPath(t)), []byte(secret)) || bytes.Contains(cipher, []byte(secret)) || bytes.Equal(previous, cipher) {
+	if bytes.Contains(load(t, f.keyringPath(t)), []byte(secret)) || bytes.Contains(cipher["recovery"], []byte(secret)) || bytes.Equal(previous["recovery"], cipher["recovery"]) {
 		t.Fatal("invalid conversion")
 	}
-	if _, err = recovery.Open(fixtureName, cipher, old); err == nil {
+	if _, _, err = recovery.OpenKeys(fixtureName, cipher, old); err == nil {
 		t.Fatal("old key still accepted by new archive")
 	}
 	_, id, err := recovery.Passphrase([]byte(secret))
 	must(t, err)
-	got, err := recovery.Open(fixtureName, cipher, id)
+	got, _, err := recovery.OpenKeys(fixtureName, cipher, id)
 	must(t, err)
 	if !maps.EqualFunc(got, expected, bytes.Equal) {
 		t.Fatal("conversion changed the contents")

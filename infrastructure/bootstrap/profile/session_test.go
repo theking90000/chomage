@@ -12,7 +12,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
-func TestKeyringCanShareAnyResourceStream(t *testing.T) {
+func TestKeysCanShareAnyResourceStream(t *testing.T) {
 	for _, position := range []string{"first", "middle", "last"} {
 		t.Run(position, func(t *testing.T) {
 			f := newFixture(t)
@@ -41,7 +41,7 @@ func TestKeyringCanShareAnyResourceStream(t *testing.T) {
 			must(t, Seal(t.Context(), f.root, Options{GenerateWriter: "dashboard-writer"}))
 			body := load(t, path)
 			if f.keyringPath(t) != path || !bytes.HasPrefix(body, prefix) || !bytes.HasSuffix(body, suffix) || bytes.Contains(body, ring) {
-				t.Fatal("Keyring update changed an adjacent document or moved the resource")
+				t.Fatal("Updating keys changed an adjacent document or moved the resource")
 			}
 			absent(t, filepath.Join(f.root, intent.KeysFile))
 			f.cleanHome(t)
@@ -71,15 +71,20 @@ func TestPasswordSessionDoesNotRequireLocalProfile(t *testing.T) {
 	s, ring, err := New(t.Context(), root, c, "passphrase", InitialKeys{Dashboard: true, Publisher: true})
 	must(t, err)
 	defer s.Close()
-	if !s.HasPublisher() || len(ring.PublicKeys) != 4 || bytes.Equal(s.files["ssh"], load(t, filepath.Join(f.profile, "ssh"))) {
+	if !s.HasPublisher() || ring["talos-ca"].Encrypted == "" || ring["kubernetes-ca"].Encrypted == "" || bytes.Equal(s.files["ssh"], load(t, filepath.Join(f.profile, "ssh"))) {
 		t.Fatal("wrong role set or reused local private material")
 	}
-	raw, err := intent.Encode(intent.NewResource("Keyring", fixtureName, ring))
-	must(t, err)
+	docs := intent.Files{}
+	must(t, docs.PutKeys(ring))
+	raw := docs[intent.KeysFile]
 	store(t, filepath.Join(root, "custody.yaml"), raw)
 	var hint bytes.Buffer
 	s.Hint(&hint, "passphrase")
-	for _, pub := range ring.PublicKeys {
+	for role := range roleKeys {
+		pub := ring[role].PublicKey
+		if pub == "" {
+			t.Fatal("missing SSH role")
+		}
 		if !bytes.Contains(hint.Bytes(), []byte(pub)) {
 			t.Fatal("missing enrollment key")
 		}

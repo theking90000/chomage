@@ -11,7 +11,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
 
-var errCheckpoint = errors.New("installation checkpoint differs from the verified Keyring or is out of order")
+var errCheckpoint = errors.New("installation checkpoint differs from the verified Key resources or is out of order")
 
 // MachineSSH returns a temporary copy for Debian enrollment only. The caller
 // clears it on return. No default SSH agent or workstation file participates.
@@ -27,23 +27,22 @@ func (s *Session) matchesAuthority(c intent.Config) bool {
 	return s != nil && s.cluster == c.Cluster.Name && bytes.Equal(s.files["authority.json"], authority(c))
 }
 
-// Prepare creates a new authority only for the first enrolled control plane.
-// Reject any existing platform material, including partial imports. Nothing
-// changes on disk. The caller must publish the returned Keyring and public
-// configuration together before attempting a remote operation.
-func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, intent.Keyring, error) {
+// Prepare binds the first enrolled control plane to the authority created
+// by init. A missing signer or preexisting client must never silently cause
+// the creation of a new trust domain.
+func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, intent.KeySet, error) {
 	if !s.matches(c) || c.Cluster.Trust != (intent.Trust{}) || c.GitOps == nil ||
-		len(c.Enrolled().Machines) != 1 || len(c.Retired) != 0 || s.files["talos-secrets.yaml"] != nil ||
+		len(c.Enrolled().Machines) != 1 || len(c.Retired) != 0 || s.files["talos-secrets.yaml"] == nil ||
 		s.files["talosconfig"] != nil || s.files["kubeconfig"] != nil {
-		return intent.Config{}, intent.Keyring{}, errCheckpoint
+		return intent.Config{}, nil, errCheckpoint
 	}
 	target := c.InstallTarget()
 	m := c.Machines[target]
 	if m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
-		return intent.Config{}, intent.Keyring{}, errCheckpoint
+		return intent.Config{}, nil, errCheckpoint
 	}
 	if err := ctx.Err(); err != nil {
-		return intent.Config{}, intent.Keyring{}, err
+		return intent.Config{}, nil, err
 	}
 
 	// Assign the hub before issuing either client. A portable operator's
@@ -53,26 +52,22 @@ func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, 
 	if c.Tunnel != nil {
 		tunnel, keyFile, err := enrollHub(c)
 		if err != nil {
-			return intent.Config{}, intent.Keyring{}, err
+			return intent.Config{}, nil, err
 		}
 		c.Tunnel = tunnel
 		generated[tunnelFile] = keyFile
 	}
 	endpoint, err := netip.ParseAddr(c.ClientAddress(target))
 	if err != nil || !endpoint.Is4() {
-		return intent.Config{}, intent.Keyring{}, errCheckpoint
+		return intent.Config{}, nil, errCheckpoint
 	}
-	export, err := talosconfig.NewSecrets(ctx, c.Cluster.Talos)
-	if err != nil {
-		return intent.Config{}, intent.Keyring{}, err
-	}
-	generated["talos-secrets.yaml"] = export
+	export := s.files["talos-secrets.yaml"]
 	trust, tc, kc, err := talosconfig.InitialClients(ctx, talosconfig.Request{
 		Name: c.Cluster.Name, TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
 		Role: m.Role, Endpoint: endpoint, Secrets: export,
 	})
 	if err != nil {
-		return intent.Config{}, intent.Keyring{}, err
+		return intent.Config{}, nil, err
 	}
 	generated["talosconfig"], generated["kubeconfig"] = tc, kc
 	trust.Pending = intent.Prepared
@@ -84,11 +79,11 @@ func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, 
 	cfg, err := machineConfig(ctx, c, candidate)
 	clear(cfg)
 	if err != nil {
-		return intent.Config{}, intent.Keyring{}, err
+		return intent.Config{}, nil, err
 	}
 	ring, err := s.replace(c, candidate)
 	if err != nil {
-		return intent.Config{}, intent.Keyring{}, err
+		return intent.Config{}, nil, err
 	}
 	generated = nil // The session now owns the generated material.
 	return c, ring, nil
@@ -97,20 +92,20 @@ func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, 
 // PrepareWorker retains the bound authority. The caller has authenticated
 // Debian and confirmed the public egress. A failed trial generation must
 // leave both the old session and the input declaration usable for retry.
-func (s *Session) PrepareWorker(ctx context.Context, c intent.Config, actual intent.Machine, source string) (intent.Config, intent.Keyring, error) {
+func (s *Session) PrepareWorker(ctx context.Context, c intent.Config, actual intent.Machine, source string) (intent.Config, intent.KeySet, error) {
 	name := c.InstallTarget()
 	if c.Tunnel == nil || c.Cluster.Trust.Pending != "" || !intent.UUID(c.Cluster.Trust.SystemUID) ||
 		!s.HasPublisher() || !s.installationMatches(c) || !c.Machines[name].MatchesDiscovery(name, actual) || actual.Role != "worker" {
-		return intent.Config{}, intent.Keyring{}, errCheckpoint
+		return intent.Config{}, nil, errCheckpoint
 	}
 	keys, err := tunnelKeys(c, s.files)
 	if err != nil {
-		return intent.Config{}, intent.Keyring{}, err
+		return intent.Config{}, nil, err
 	}
 	defer wipe(keys)
 	tunnel, keyFile, err := addPeer(c.Tunnel, name, actual.Identity.UUID, source, keys)
 	if err != nil {
-		return intent.Config{}, intent.Keyring{}, err
+		return intent.Config{}, nil, err
 	}
 	c.Machines = maps.Clone(c.Machines)
 	c.Machines[name] = actual
@@ -122,7 +117,7 @@ func (s *Session) PrepareWorker(ctx context.Context, c intent.Config, actual int
 	raw, err := machineConfig(ctx, c, candidate)
 	clear(raw)
 	if err == nil {
-		var ring intent.Keyring
+		var ring intent.KeySet
 		ring, err = s.replace(c, candidate)
 		if err == nil {
 			clear(old)
@@ -130,7 +125,7 @@ func (s *Session) PrepareWorker(ctx context.Context, c intent.Config, actual int
 		}
 	}
 	clear(keyFile)
-	return intent.Config{}, intent.Keyring{}, err
+	return intent.Config{}, nil, err
 }
 
 func (s *Session) installationMatches(c intent.Config) bool {
@@ -141,19 +136,19 @@ func (s *Session) installationMatches(c intent.Config) bool {
 // RenewBoot reseals the same authority with fresh randomness. As with other
 // installation checkpoints this includes any approved replacement clients.
 // The reservation does not authorize any machine operation.
-func (s *Session) RenewBoot(c intent.Config) (intent.Keyring, error) {
+func (s *Session) RenewBoot(c intent.Config) (intent.KeySet, error) {
 	if c.Cluster.Trust.Pending != intent.Booting ||
 		!s.HasPublisher() || !s.installationMatches(c) {
-		return intent.Keyring{}, errCheckpoint
+		return nil, errCheckpoint
 	}
 	return s.replace(c, maps.Clone(s.files))
 }
 
 // Advance consumes the current authenticated phase. The system UID can only
 // be supplied by the caller after a verified Kubernetes readiness observation.
-func (s *Session) Advance(c intent.Config, phase, uid string) (intent.Config, intent.Keyring, error) {
+func (s *Session) Advance(c intent.Config, phase, uid string) (intent.Config, intent.KeySet, error) {
 	if !s.installationMatches(c) {
-		return intent.Config{}, intent.Keyring{}, errCheckpoint
+		return intent.Config{}, nil, errCheckpoint
 	}
 	before := c.Cluster.Trust
 	t := &c.Cluster.Trust
@@ -161,24 +156,24 @@ func (s *Session) Advance(c intent.Config, phase, uid string) (intent.Config, in
 	if phase == "" {
 		t.SystemUID, t.Joining = uid, ""
 	} else if uid != "" {
-		return intent.Config{}, intent.Keyring{}, errCheckpoint
+		return intent.Config{}, nil, errCheckpoint
 	}
 	if !before.CanAdvance(*t) {
-		return intent.Config{}, intent.Keyring{}, errCheckpoint
+		return intent.Config{}, nil, errCheckpoint
 	}
 	ring, err := s.replace(c, maps.Clone(s.files))
 	if err != nil {
-		return intent.Config{}, intent.Keyring{}, err
+		return intent.Config{}, nil, err
 	}
 	return c, ring, nil
 }
 
-func (s *Session) replace(c intent.Config, candidate map[string][]byte) (intent.Keyring, error) {
+func (s *Session) replace(c intent.Config, candidate map[string][]byte) (intent.KeySet, error) {
 	candidate["authority.json"] = authority(c)
 	maps.Copy(candidate, s.pending)
-	ring, err := sealed(c, s.box, candidate)
+	ring, err := sealed(c, &s.box, candidate)
 	if err != nil {
-		return intent.Keyring{}, err
+		return nil, err
 	}
 	for name := range s.pending {
 		clear(s.files[name])
@@ -187,7 +182,7 @@ func (s *Session) replace(c intent.Config, candidate map[string][]byte) (intent.
 	clear(s.files["authority.json"])
 	s.files = candidate
 	if s.checkpoint != nil {
-		s.checkpoint = &ring
+		s.checkpoint = maps.Clone(ring)
 	}
 	return ring, nil
 }

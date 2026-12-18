@@ -78,14 +78,13 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 		}
 	}
 	for _, stage := range []string{intent.Prepared, intent.Booting, intent.Installing, intent.StartingEtcd, ""} {
-		if c.Cluster.Trust.Pending != stage || !maps.Equal(ring.PublicKeys, initial.PublicKeys) {
+		if c.Cluster.Trust.Pending != stage || !preserved(initial, ring) {
 			t.Fatal("bad transition")
 		}
 		renewed, renewalErr := s.RenewBoot(c)
 		if stage == intent.Booting {
 			must(t, renewalErr)
-			if renewed.Encrypted == ring.Encrypted || !maps.Equal(renewed.PublicKeys, ring.PublicKeys) ||
-				renewed.SOPSRecipient != ring.SOPSRecipient {
+			if renewed["recovery"] == ring["recovery"] || !preserved(ring, renewed) || len(ring) != len(renewed) {
 				t.Fatal("renewal must change only the ciphertext")
 			}
 			ring = renewed // Recover the renewed checkpoint on a clean workstation.
@@ -94,7 +93,7 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 		}
 		files, err := intent.Split(c)
 		must(t, err)
-		must(t, files.Put("Keyring", fixtureName, "arbitrary.yaml", ring))
+		must(t, files.PutKeys(ring))
 		dir := t.TempDir()
 		var stream bytes.Buffer
 		for i, name := range files.Names() {
@@ -215,4 +214,13 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 		t.Run("worker", func(t *testing.T) { recoverWorker(t, c, s, pass) })
 	}
 	assertSame(t, stale, f.profile)
+}
+
+func preserved(first, next intent.KeySet) bool {
+	for name, key := range first {
+		if name != "recovery" && next[name] != key {
+			return false
+		}
+	}
+	return true
 }

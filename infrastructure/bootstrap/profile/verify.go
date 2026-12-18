@@ -129,7 +129,11 @@ func oneBlock(b []byte, types ...string) bool {
 
 func signers(c intent.Config, files map[string][]byte, operational map[string]bool) error {
 	invalid := errors.New("expected a complete Talos secrets export with valid signers matching both trust anchors")
-	if err := c.ValidateCredentials(); err != nil {
+	if c.Cluster.Trust == (intent.Trust{}) {
+		if _, err := intent.Split(c); err != nil || files["talosconfig"] != nil || files["kubeconfig"] != nil {
+			return invalid
+		}
+	} else if err := c.ValidateCredentials(); err != nil {
 		return invalid
 	}
 	d := yaml.NewDecoder(bytes.NewReader(files["talos-secrets.yaml"]))

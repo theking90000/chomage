@@ -75,7 +75,7 @@ func observePlatform(ctx context.Context, c intent.Config, path, dir string, pla
 		// before adoption. It never authorizes a Git or cluster write.
 		access, err = observe.Credentials(c)
 	} else {
-		err = errors.New("a verified Keyring is required for delivery")
+		err = errors.New("verified Key resources are required for delivery")
 	}
 	if err != nil {
 		return observe.Discovery{}, reconcile.Plan{}, nil, err

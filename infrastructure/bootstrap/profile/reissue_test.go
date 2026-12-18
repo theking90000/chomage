@@ -103,10 +103,10 @@ func (f fixture) replaceArchive(t *testing.T, change func(map[string][]byte)) {
 	must(t, err)
 	r, err := recovery.Recipient(id)
 	must(t, err)
-	files, err := recovery.Open(fixtureName, f.cipher(t), id)
+	files, _, err := recovery.OpenKeys(fixtureName, f.cipher(t), id)
 	must(t, err)
 	change(files)
-	cipher, err := recovery.Seal(fixtureName, files, r)
+	cipher, err := (*recovery.Vault)(nil).SealKeys(fixtureName, files, r)
 	must(t, err)
 	f.writeCipher(t, cipher)
 }
@@ -428,11 +428,11 @@ func TestRecoveryNeverPublishesSignerAsOperationalKey(t *testing.T) {
 					files["ssh.pub"] = ssh.MarshalAuthorizedKey(public)
 					// Keep public and encrypted keys consistent. The specific
 					// issuer reuse check must still reject this profile.
-					f.editRing(t, func(r *intent.Keyring) {
-						r.PublicKeys["machine"] = string(bytes.TrimSpace(files["ssh.pub"]))
+					f.editRing(t, func(r intent.KeySet) {
+						r["machine"] = intent.Key{PublicKey: string(bytes.TrimSpace(files["ssh.pub"])), Encrypted: r["machine"].Encrypted}
 					})
 				} else {
-					files["wireguard.json"] = bytes.Clone(f.secrets)
+					files["ssh_known_hosts"] = bytes.Clone(f.secrets)
 				}
 			})
 			if _, err := Check(f.root, true); err == nil {
@@ -455,14 +455,14 @@ func TestReissueWithOnlyOnePassphrase(t *testing.T) {
 	f.seal(t)
 	id, err := recovery.Identity(load(t, f.offline))
 	must(t, err)
-	files, err := recovery.Open(fixtureName, f.cipher(t), id)
+	files, _, err := recovery.OpenKeys(fixtureName, f.cipher(t), id)
 	must(t, err)
 	files["talosconfig"] = f.talosConfig(f.tc.signedClient(t, roleTemplate(true, true)))
 	files["kubeconfig"] = f.kubeConfig(f.kc.signedClient(t, roleTemplate(false, true)))
 	secret := rand.Text()
 	r, _, err := recovery.Passphrase([]byte(secret))
 	must(t, err)
-	cipher, err := recovery.Seal(fixtureName, files, r)
+	cipher, err := (*recovery.Vault)(nil).SealKeys(fixtureName, files, r)
 	must(t, err)
 	f.writeCipher(t, cipher)
 	before := capture(t, f.root)

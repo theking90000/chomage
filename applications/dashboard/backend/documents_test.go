@@ -214,12 +214,16 @@ func keyring(t *testing.T) []byte {
 	if _, err = w.Write(bytes.Repeat([]byte(hidden), 8)); err != nil || w.Close() != nil || envelope.Close() != nil {
 		t.Fatal("synthetic encryption")
 	}
-	k := intent.Keyring{SOPSRecipient: id.Recipient().String(), PublicKeys: map[string]string{"machine": strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))}, Encrypted: data.String()}
-	out, err := intent.Encode(intent.NewResource("Keyring", "workshop", k))
-	if err != nil {
+	k := intent.KeySet{
+		"sops":     {PublicKey: id.Recipient().String(), Encrypted: data.String()},
+		"machine":  {PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))), Encrypted: data.String()},
+		"recovery": {Encrypted: data.String()},
+	}
+	out := intent.Files{}
+	if err := out.PutKeys(k); err != nil {
 		t.Fatal(err)
 	}
-	return out
+	return out[intent.KeysFile]
 }
 
 func TestMixedKeyringNeverLeavesGit(t *testing.T) {
@@ -232,7 +236,7 @@ func TestMixedKeyringNeverLeavesGit(t *testing.T) {
 	git(t, work, "commit", "-m", "Test a mixed resource stream")
 	git(t, work, "push", d.opt.git.local, "main")
 	data := response(t, d, request("GET", "/api/state", "", nil), 200)
-	for _, private := range []string{"Keyring", "sopsRecipient", "PUBLIC KEY", "ssh-ed25519", "ENCRYPTED FILE", "encrypted:", siteFile, "some other name.yaml"} {
+	for _, private := range []string{"kind: Key", "publicKey", "PUBLIC KEY", "ssh-ed25519", "ENCRYPTED FILE", "encrypted:", siteFile, "some other name.yaml"} {
 		if bytes.Contains(data, []byte(private)) {
 			t.Fatal("protected stream leaked to the browser")
 		}
@@ -278,7 +282,7 @@ func TestMultipleResourcesAtArbitraryPaths(t *testing.T) {
 }
 
 func TestUnsupportedDocumentKindsAndSecretVariants(t *testing.T) {
-	for _, kind := range []string{"Keyring", "KeYrInG", "Secret", "SecretList", "ConfigMap", "Kustomization", "HelmRelease"} {
+	for _, kind := range []string{"Key", "KeY", "Keyring", "KeYrInG", "Secret", "SecretList", "ConfigMap", "Kustomization", "HelmRelease"} {
 		doc := []byte("apiVersion: chomage.dev/v1\nkind: " + kind + "\nmetadata: {name: x}\nspec: {field: hidden}\n")
 		for _, stream := range [][]byte{doc, append(append(bytes.Clone(sample(t)[appFile]), []byte("---\n")...), doc...)} {
 			if _, ok := publicDocuments(stream); ok {

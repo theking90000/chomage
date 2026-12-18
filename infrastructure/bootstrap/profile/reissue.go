@@ -93,7 +93,7 @@ func renewClients(ctx context.Context, c intent.Config, files map[string][]byte,
 // stageClients checks the archived pair without changing it. The caller
 // owns pending, including any partial result if signing fails.
 func stageClients(ctx context.Context, c intent.Config, files, pending map[string][]byte, authorize func(Reissued) bool) (Reissued, error) {
-	// openKeyring already checked the complete strict secrets export and its
+	// openKeySet already checked the complete strict secrets export and its
 	// current validity. The two signers below are used only inside this call.
 	var export talosSecrets
 	if len(files["talos-secrets.yaml"]) == 0 || yaml.Unmarshal(files["talos-secrets.yaml"], &export) != nil {

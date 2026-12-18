@@ -107,7 +107,7 @@ test('unreachable machines keep unknown condition and expose blockers as plain t
 
 test('read-only access hides all write controls and excludes out-of-scope files', async () => {
   state.canEdit = false
-  state.files.push({ path: 'protected.yaml', content: 'never render', documents: [{ name: 'keys', kind: 'Keyring' }] })
+  state.files.push({ path: 'protected.yaml', content: 'never render', documents: [{ name: 'keys', kind: 'Key' }] })
   state.files.push({ path: 'kustomization.yaml', content: 'excluded' })
   await config()
   expect(input().readOnly).toBe(true)

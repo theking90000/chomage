@@ -82,6 +82,13 @@ func Seal(name string, files map[string][]byte, recipient age.Recipient) ([]byte
 		return nil, errSeal
 	}
 	defer clear(plain)
+	return encrypt(plain, recipient)
+}
+
+func encrypt(plain []byte, recipient age.Recipient) ([]byte, error) {
+	if len(plain) == 0 || len(plain) > maxPlaintext || !supportedRecipient(recipient) {
+		return nil, errSeal
+	}
 	var ciphertext bytes.Buffer
 	w, err := age.Encrypt(&ciphertext, recipient)
 	if err != nil {
@@ -102,15 +109,31 @@ func Open(name string, ciphertext []byte, identity age.Identity) (map[string][]b
 	if !instanceName.MatchString(name) || len(ciphertext) == 0 || len(ciphertext) > MaxCiphertext || !supportedIdentity(identity) {
 		return nil, errOpen
 	}
+	plain, err := decrypt(ciphertext, identity)
+	if err != nil {
+		return nil, errOpen
+	}
+	defer clear(plain)
+	return decodeEnvelope(name, plain)
+}
+
+func decrypt(ciphertext []byte, identity age.Identity) ([]byte, error) {
+	if len(ciphertext) == 0 || len(ciphertext) > MaxCiphertext || !supportedIdentity(identity) {
+		return nil, errOpen
+	}
 	r, err := age.Decrypt(bytes.NewReader(ciphertext), singleIdentity{identity})
 	if err != nil {
 		return nil, errOpen
 	}
 	plain, err := io.ReadAll(io.LimitReader(r, maxPlaintext+1))
-	defer clear(plain)
-	if err != nil || len(plain) > maxPlaintext {
+	if err != nil || len(plain) == 0 || len(plain) > maxPlaintext {
+		clear(plain)
 		return nil, errOpen
 	}
+	return plain, nil
+}
+
+func decodeEnvelope(name string, plain []byte) (map[string][]byte, error) {
 	var env envelope
 	if json.Unmarshal(plain, &env) != nil || env.Version != format || env.Instance != name || !validFiles(env.Files) {
 		return nil, errOpen

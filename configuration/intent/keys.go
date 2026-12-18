@@ -171,6 +171,7 @@ func (f Files) PutKeys(keys KeySet) error {
 	if len(changed) == 0 {
 		return nil
 	}
+	insertAt := 0
 	for _, r := range rr {
 		out := changed[r.file]
 		if out == nil {
@@ -183,13 +184,23 @@ func (f Files) PutKeys(keys KeySet) error {
 		name := r.doc.Metadata.Name
 		if r.doc.Kind != "Key" || keys[name] == current[name] {
 			out.Write(raw[r.start:r.end])
-			continue
+		} else {
+			fresh, err := Encode(NewResource("Key", name, keys[name]))
+			if err != nil {
+				return err
+			}
+			out.Write(r.withMarker(raw, fresh))
 		}
-		fresh, err := Encode(NewResource("Key", name, keys[name]))
-		if err != nil {
-			return err
+		if r.doc.Kind == "Key" && r.file == dst {
+			insertAt = out.Len()
 		}
-		out.Write(r.withMarker(raw, fresh))
+	}
+	// Keep new identities with the existing group, even in a mixed stream.
+	var suffix []byte
+	if len(keys) > len(current) && insertAt > 0 {
+		out := changed[dst]
+		suffix = bytes.Clone(out.Bytes()[insertAt:])
+		out.Truncate(insertAt)
 	}
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
 		if _, exists := current[name]; exists {
@@ -207,6 +218,9 @@ func (f Files) PutKeys(keys KeySet) error {
 			out.WriteString("---\n")
 		}
 		out.Write(fresh)
+	}
+	if len(suffix) != 0 {
+		changed[dst].Write(suffix)
 	}
 	next := maps.Clone(f)
 	for path, out := range changed {

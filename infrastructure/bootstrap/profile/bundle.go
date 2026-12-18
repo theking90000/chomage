@@ -94,14 +94,14 @@ func unlock(root string, c intent.Config, mode string, create bool) (lockbox, ma
 // Callers verify clients separately. Expired leaves can only authorize
 // checked replacements after consent.
 func openArchive(root string, c intent.Config, mode string, create bool) (lockbox, map[string][]byte, error) {
-	ring, err := readKeyring(root, c.Cluster.Name)
+	ring, err := readKeys(root)
 	if err != nil {
 		return lockbox{}, nil, err
 	}
-	return openKeyring(root, c, mode, create, ring)
+	return openKeySet(root, c, mode, create, ring)
 }
 
-func openKeyring(root string, c intent.Config, mode string, create bool, ring *intent.Keyring) (lockbox, map[string][]byte, error) {
+func openKeySet(root string, c intent.Config, mode string, create bool, ring intent.KeySet) (lockbox, map[string][]byte, error) {
 	if ring == nil && create {
 		if mode == "" {
 			mode = "key"
@@ -110,9 +110,9 @@ func openKeyring(root string, c intent.Config, mode string, create bool, ring *i
 		return k, map[string][]byte{}, err
 	}
 	if ring == nil {
-		return lockbox{}, nil, errors.New("missing encrypted Keyring in the instance")
+		return lockbox{}, nil, errors.New("missing encrypted keys in the instance")
 	}
-	cipher, err := ring.Ciphertext()
+	cipher, err := ring["recovery"].Ciphertext()
 	if err != nil {
 		return lockbox{}, nil, err
 	}
@@ -127,7 +127,8 @@ func openKeyring(root string, c intent.Config, mode string, create bool, ring *i
 	if err != nil {
 		return lockbox{}, nil, err
 	}
-	files, err := recovery.Open(c.Cluster.Name, cipher, k.identity)
+	files, vault, err := openKeys(c.Cluster.Name, ring, k.identity)
+	k.vault = vault
 	if err != nil {
 		return lockbox{}, nil, err
 	}
@@ -141,11 +142,6 @@ func openKeyring(root string, c intent.Config, mode string, create bool, ring *i
 	if err = validateCustody(c, files); err != nil {
 		wipe(files)
 		return lockbox{}, nil, err
-	}
-	public, e := publicInfo(files)
-	if e != nil || public.SOPSRecipient != ring.SOPSRecipient || !maps.Equal(ring.PublicKeys, public.PublicKeys) {
-		wipe(files)
-		return lockbox{}, nil, errors.New("public keys or recipient differ from the encrypted Keyring")
 	}
 	if err = separate(k, files); err != nil {
 		wipe(files)

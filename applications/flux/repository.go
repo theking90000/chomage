@@ -193,7 +193,7 @@ func repositoryTranslation(name string, a intent.Application, syncNS string) ([]
 	}
 	return []fields{
 		{"target": fields{"group": "helm[.]toolkit[.]fluxcd[.]io", "kind": "HelmRelease"}, "patch": "- {op: test, path: /apiVersion, value: chomage.dev/v1}"},
-		{"target": fields{"group": "chomage[.]dev", "version": "v1", "kind": "Cluster|Application|Machine|Tunnel|RetiredMachine|Keyring"},
+		{"target": fields{"group": "chomage[.]dev", "version": "v1", "kind": "Cluster|Application|Machine|Tunnel|RetiredMachine|Key"},
 			"patch": "- {op: remove, path: /spec}\n- {op: add, path: /metadata/annotations, value: {config.kubernetes.io/local-config: \"true\"}}"},
 		{"target": fields{"group": "chomage[.]dev", "version": "v1", "kind": "RepositoryApplication"}, "patch": string(data)},
 	}, nil

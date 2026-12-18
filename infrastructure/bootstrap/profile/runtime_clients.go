@@ -8,7 +8,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
-// OpenRuntime unlocks the existing Keyring once for a fully bound platform.
+// OpenRuntime unlocks the existing Key resources once for a fully bound platform.
 // The callback authorizes only temporary replacements for expired clients.
 // No files are projected until Runtime. Always close a successful session.
 func OpenRuntime(ctx context.Context, root string, c intent.Config, authorize func(Reissued) bool) (session *Session, err error) {
@@ -38,7 +38,7 @@ func OpenRuntime(ctx context.Context, root string, c intent.Config, authorize fu
 		return nil, err
 	}
 	if len(files["talosconfig"]) == 0 || len(files["kubeconfig"]) == 0 {
-		return nil, errors.New("the Keyring must contain both platform clients")
+		return nil, errors.New("the Key resources must contain both platform clients")
 	}
 	if validateClients(c, files) != nil {
 		if _, err = renewClients(ctx, c, files, authorize); err != nil {

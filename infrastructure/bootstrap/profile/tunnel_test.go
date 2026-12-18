@@ -106,7 +106,7 @@ func TestLegacyTunnelAuthorityAndKeys(t *testing.T) {
 	defer clear(raw)
 	candidate := maps.Clone(s.files)
 	candidate["authority.json"], candidate[tunnelFile] = auth, raw
-	ring, err := sealed(c, s.box, candidate)
+	ring, err := sealed(c, &s.box, candidate)
 	must(t, err)
 	root := checkpointCopy(t, c, ring)
 	f.cleanHome(t)

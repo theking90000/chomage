@@ -79,7 +79,7 @@ func TestSealCheckAndActivate(t *testing.T) {
 	key := load(t, f.offline)
 	id, err := recovery.Identity(key)
 	must(t, err)
-	sealed, err := recovery.Open(fixtureName, f.cipher(t), id)
+	sealed, _, err := recovery.OpenKeys(fixtureName, f.cipher(t), id)
 	must(t, err)
 	if !bytes.Equal(sealed["talos-secrets.yaml"], f.secrets) {
 		t.Fatal("Talos signer backup changed")

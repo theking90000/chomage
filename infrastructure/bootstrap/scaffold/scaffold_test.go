@@ -338,11 +338,15 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ring, err := docs.Keyring("workshop")
-	if err != nil || ring == nil || len(ring.PublicKeys) != 4 {
+	ring, err := docs.Keys()
+	if err != nil || ring == nil || ring["talos-ca"].Encrypted == "" || ring["kubernetes-ca"].Encrypted == "" {
 		t.Fatal("missing keys", err)
 	}
-	for _, key := range ring.PublicKeys {
+	for _, role := range []string{"machine", "publisher", "flux", "dashboard"} {
+		key := ring[role].PublicKey
+		if key == "" {
+			t.Fatal("missing SSH role")
+		}
 		if !strings.Contains(f.out.String(), key) {
 			t.Fatal("missing role instructions")
 		}

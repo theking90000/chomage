@@ -101,7 +101,7 @@ func TestNativeTranslation(t *testing.T) {
 	}
 	stream := string(base) + `---
 apiVersion: chomage.dev/v1
-kind: Keyring
+kind: Key
 metadata: {name: workshop}
 spec: {encrypted: PRIVATE-MARKER}
 ---
@@ -144,7 +144,7 @@ spec: {package: dashboard, version: 1.0.0}
 	if err != nil {
 		t.Fatal(err, out)
 	}
-	for _, forbidden := range []string{"PRIVATE-MARKER", "untrusted", "forbidden", "kubeConfig", "192.0.2.10", "systemUID", "Keyring", "role: controlplane"} {
+	for _, forbidden := range []string{"PRIVATE-MARKER", "untrusted", "forbidden", "kubeConfig", "192.0.2.10", "systemUID", "Key", "role: controlplane"} {
 		if strings.Contains(out, forbidden) {
 			t.Fatal("unexpected output", forbidden)
 		}

@@ -78,7 +78,7 @@ func TestFirstPushWithDedicatedSSHKeys(t *testing.T) {
 				t.Fatal(err)
 			}
 			public, err := os.ReadFile(filepath.Join(f.dir, "keys.yaml"))
-			if err != nil || !bytes.Contains(public, []byte("kind: Keyring")) || privateMarker(public) {
+			if err != nil || !bytes.Contains(public, []byte("kind: Key")) || privateMarker(public) {
 				t.Fatal("missing protected enrollment keys")
 			}
 			if resume {

@@ -23,11 +23,11 @@ import (
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
-func checkpointCopy(t *testing.T, c intent.Config, ring intent.Keyring) string {
+func checkpointCopy(t *testing.T, c intent.Config, ring intent.KeySet) string {
 	t.Helper()
 	files, err := intent.Split(c)
 	must(t, err)
-	must(t, files.Put("Keyring", fixtureName, "private.yaml", ring))
+	must(t, files.PutKeys(ring))
 	root := t.TempDir()
 	for name, data := range files {
 		store(t, filepath.Join(root, name), data)
@@ -269,7 +269,7 @@ func TestInstallationHistoricalIdentity(t *testing.T) {
 	})
 }
 
-func nativeDraft(t *testing.T, password string, tunnel bool) (*fixture, intent.Config, intent.Keyring, time.Time) {
+func nativeDraft(t *testing.T, password string, tunnel bool) (*fixture, intent.Config, intent.KeySet, time.Time) {
 	t.Helper()
 	if _, err := exec.LookPath("talosctl"); err != nil {
 		t.Skip("requires local talosctl")
@@ -394,7 +394,7 @@ func TestInstallationNativeExpiry(t *testing.T) {
 				t.Fatal("invalid transition consumed a renewal")
 			}
 			must(t, s.Verify(root, c))
-			var ring intent.Keyring
+			var ring intent.KeySet
 			switch stage {
 			case intent.Prepared:
 				c, ring, err = s.Advance(c, intent.Booting, "")
@@ -502,7 +502,7 @@ func TestReissueKeepsEnrolledAPIAddress(t *testing.T) {
 				s.files[tunnelFile], err = json.Marshal(map[string][]byte{c.Machines["cp"].Identity.UUID: private})
 				must(t, err)
 				s.files["authority.json"] = authority(c)
-				ring, err = sealed(c, s.box, s.files)
+				ring, err = sealed(c, &s.box, s.files)
 				must(t, err)
 				s.Close()
 			}

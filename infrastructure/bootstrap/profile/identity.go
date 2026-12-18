@@ -21,6 +21,7 @@ import (
 )
 
 type lockbox struct {
+	vault     *recovery.Vault
 	recipient age.Recipient
 	identity  age.Identity
 }

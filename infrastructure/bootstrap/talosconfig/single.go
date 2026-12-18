@@ -188,7 +188,7 @@ func VerifySingle(c intent.Config, installer string, raw []byte) error {
 }
 
 // VerifyWorker checks the generated payload against a bound worker
-// checkpoint. The caller must separately authenticate the Keyring because
+// checkpoint. The caller must separately authenticate the Key resources because
 // the public inventory contains no copy or digest of the join tokens.
 func VerifyWorker(c intent.Config, installer string, raw []byte) error {
 	return verifyInstallation(c, installer, raw, "worker")

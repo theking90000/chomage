@@ -40,10 +40,10 @@ func TunnelPlan(c intent.Config) string {
 		if err != nil {
 			return ""
 		}
-		return fmt.Sprintf("Tunnel %s · hub %s · UDP endpoint %s\nManagement %s · Kubernetes and etcd %s · WireGuard subnet %s\nAfter installation only WireGuard UDP accepts public IPv4 traffic for administration. Bootstrap uses %s/32 for private Talos and Kubernetes access. The encrypted Keyring holds a separate operator key.",
+		return fmt.Sprintf("Tunnel %s · hub %s · UDP endpoint %s\nManagement %s · Kubernetes and etcd %s · WireGuard subnet %s\nAfter installation only WireGuard UDP accepts public IPv4 traffic for administration. Bootstrap uses %s/32 for private Talos and Kubernetes access. The encrypted Key resources include a separate operator identity.",
 			t.Name, t.Hub, t.Endpoint, c.Machines[t.Hub].Address, node, t.Subnet, operator)
 	}
-	return fmt.Sprintf("Tunnel %s · hub %s · UDP endpoint %s\nManagement %s · Kubernetes and etcd %s · WireGuard subnet %s\nThe first hub has no remote peers or UDP ingress. Bootstrap keeps its private key in the encrypted Keyring.",
+	return fmt.Sprintf("Tunnel %s · hub %s · UDP endpoint %s\nManagement %s · Kubernetes and etcd %s · WireGuard subnet %s\nThe first hub has no remote peers or UDP ingress. Bootstrap keeps its private key in the encrypted Key resources.",
 		t.Name, t.Hub, t.Endpoint, c.Machines[t.Hub].Address, node, t.Subnet)
 }
 

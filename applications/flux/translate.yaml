@@ -15,8 +15,8 @@
     - {op: move, from: /spec/flux, path: /data/flux}
     - {op: remove, path: /spec}
 # Kustomize discards local-config before server-side apply. Remove spec first
-# so even a changed filter cannot turn a Keyring into a usable credential.
-- target: {group: 'chomage[.]dev', version: v1, kind: 'Machine|Tunnel|RetiredMachine|Keyring|RepositoryApplication'}
+# so even a changed filter cannot turn an encrypted Key into a usable credential.
+- target: {group: 'chomage[.]dev', version: v1, kind: 'Machine|Tunnel|RetiredMachine|Key|RepositoryApplication'}
   patch: |-
     - {op: remove, path: /spec}
     - op: add

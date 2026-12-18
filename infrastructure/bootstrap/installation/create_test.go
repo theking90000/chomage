@@ -47,7 +47,7 @@ func TestLocalDeclarationsNeedNeitherCredentialsNorNetwork(t *testing.T) {
 	after, err := intent.ReadFiles(j.checkout.Directory())
 	must(t, err)
 	if len(after) != len(before)+3 || !bytes.Equal(before["beacon.yaml"], after["beacon.yaml"]) {
-		t.Fatal("overwrote the existing stream or changed the Keyring")
+		t.Fatal("overwrote the existing stream or changed the Key resources")
 	}
 	for kind, input := range map[string][]string{"machine": {"west", "192.0.2.20", ""}, "tunnel": {}, "keyring": {}} {
 		prev := j.checkout

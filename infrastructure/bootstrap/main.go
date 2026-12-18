@@ -106,7 +106,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if *fixture == "" {
 		info, e := os.Stat(*path)
 		if e != nil || !info.IsDir() {
-			fmt.Fprintln(errOut, "Use the complete instance directory for live access, with its Keyring or explicit TALOSCONFIG and KUBECONFIG.")
+			fmt.Fprintln(errOut, "Use the complete instance directory for live access, with its Key resources or explicit TALOSCONFIG and KUBECONFIG.")
 			return 1
 		}
 	}
@@ -130,10 +130,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		d.State, err = offline(*fixture)
 		p = compare(c, d)
 	} else {
-		var ring *intent.Keyring
-		ring, err = files.Keyring(c.Cluster.Name)
+		var ring intent.KeySet
+		ring, err = files.Keys()
 		if err == nil && ring == nil && (draft || c.GitOps != nil) {
-			err = errors.New("expected the instance Keyring, check the complete checkout or initialize a protected instance")
+			err = errors.New("expected the instance Key resources, check the complete checkout or initialize a protected instance")
 		}
 		if err == nil && ring != nil {
 			if draft {
@@ -219,9 +219,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 
 func draftPlan(files intent.Files, c intent.Config, out, errOut io.Writer, asJSON bool) int {
 	next, err := installation.Next(c)
-	k, e := files.Keyring(c.Cluster.Name)
-	if err == nil && (e != nil || k == nil || k.PublicKeys["publisher"] == "" || k.PublicKeys["flux"] == "") {
-		err = errors.New("installation requires a protected Keyring with publisher and Flux identities")
+	k, e := files.Keys()
+	if err == nil && (e != nil || k == nil || k["publisher"].PublicKey == "" || k["flux"].PublicKey == "") {
+		err = errors.New("installation requires encrypted publisher and Flux keys")
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Installation blocked,", err)
@@ -277,13 +277,13 @@ func askRenewal(in io.Reader, out io.Writer, c intent.Config, r profile.Reissued
 	}
 	trust := c.Cluster.Trust
 	identity := trust.SystemUID
-	retention := "The Keyring stays unchanged."
+	retention := "The Key resources stay unchanged."
 	if c.NeedsInstallation() {
 		if identity == "" {
 			identity = "initial binding pending"
 		}
 		identity += fmt.Sprintf("\nInstalling %s · Talos CA %s · Kubernetes CA %s", c.InstallTarget(), trust.TalosCA, trust.KubernetesCA)
-		retention = "Use these credentials now and include them in the encrypted Keyring at the next separately approved installation checkpoint."
+		retention = "Use these credentials now and include them in the encrypted Key resources at the next separately approved installation checkpoint."
 	}
 	_, err := fmt.Fprintf(out, "Review cluster %s · %s\nExpired administrative clients · %s\nUse the pinned signers to issue temporary credentials with the original roles.\nMaximum lifetime 24 hours · first client expiration %s\n%s This grants no permission to change Git or the platform.\nType renew %s to proceed, or press Enter to cancel. ",
 		c.Cluster.Name, identity, strings.Join(clients, ", "), r.Expires.UTC().Format(time.RFC3339), retention, c.Cluster.Name)

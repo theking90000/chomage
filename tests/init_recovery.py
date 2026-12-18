@@ -86,8 +86,13 @@ def exercise(root):
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Planning changed the instance")
     keyfile = source / "keys.yaml"
-    keys = yaml.safe_load(keyfile.read_bytes())
-    public = keys["spec"]["publicKeys"]
+    keys = list(yaml.safe_load_all(keyfile.read_bytes()))
+    by_name = {d["metadata"]["name"]: d["spec"] for d in keys if d["kind"] == "Key"}
+    if len(keys) != len(by_name) or not {"sops", "recovery", "talos-ca", "kubernetes-ca", "etcd-ca"} <= by_name.keys():
+        raise RuntimeError("Missing or repeated key resources")
+    if not all(spec["encrypted"].startswith("-----BEGIN AGE ENCRYPTED FILE-----") for spec in by_name.values()):
+        raise RuntimeError("Missing encrypted key material")
+    public = {name: spec["publicKey"] for name, spec in by_name.items() if spec.get("publicKey", "").startswith("ssh-ed25519 ")}
     if set(public) != {"machine", "publisher", "flux", "dashboard"} or len(set(public.values())) != 4:
         raise RuntimeError("Unexpected or shared credentials")
     if not all(p.encode() in output for p in public.values()):
@@ -98,7 +103,7 @@ def exercise(root):
     replacement = root / "replacement"
     replacement.mkdir()
     invoke(replacement, first, TOOL, *args, password=password)
-    new = yaml.safe_load((replacement / "keys.yaml").read_bytes())["spec"]["publicKeys"]
+    new = {d["metadata"]["name"]: d["spec"].get("publicKey") for d in yaml.safe_load_all((replacement / "keys.yaml").read_bytes())}
     if set(new.values()) & set(public.values()) or sorted(p.name for p in stale.iterdir()) != ["ssh"] or (stale/"ssh").read_bytes()!=b"old key must never be used":
         raise RuntimeError("Initialization used or modified a stale workstation profile")
     print("Independent same-name reinitialization with a stale profile passed.")
@@ -110,12 +115,11 @@ def exercise(root):
         raise RuntimeError("Incorrect password partially restored the profile")
     keyfile = clone / "keys.yaml"
     original = keyfile.read_bytes()
-    public["machine"], public["flux"] = public["flux"], public["machine"]
-    keyfile.write_text(yaml.safe_dump(keys))
+    by_name["machine"]["publicKey"], by_name["flux"]["publicKey"] = public["flux"], public["machine"]
+    keyfile.write_text(yaml.safe_dump_all(keys))
     invoke(clone, second, TOOL, "recovery", "restore", password=password, expect=1)
     if fresh.exists():
         raise RuntimeError("Public key substitution was ignored")
-    public["machine"], public["flux"] = public["flux"], public["machine"]
     merged = clone / "anywhere" / "mixed.yaml"
     merged.parent.mkdir()
     merged.write_bytes(b"---\n".join([original, example("machine"), (clone / "cluster.yaml").read_bytes()]))

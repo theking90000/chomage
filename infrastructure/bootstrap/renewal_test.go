@@ -35,7 +35,7 @@ func TestRenewalConsent(t *testing.T) {
 		if !askRenewal(strings.NewReader("renew "+c.Cluster.Name+"\n"), &out, c, cert) {
 			t.Fatal("complete consent rejected")
 		}
-		for _, marker := range []string{c.Cluster.Trust.SystemUID, "clients · " + clients + "\n", "2030-01-01T00:00:00Z", "Keyring stays unchanged", "24 hours"} {
+		for _, marker := range []string{c.Cluster.Trust.SystemUID, "clients · " + clients + "\n", "2030-01-01T00:00:00Z", "Key resources stay unchanged", "24 hours"} {
 			if !strings.Contains(out.String(), marker) {
 				t.Fatal("missing disclosure", marker)
 			}
@@ -65,12 +65,12 @@ func TestInstallationRenewalConsent(t *testing.T) {
 	if !approve() {
 		t.Fatal("cannot recover an unbound installation", c.ValidateCredentials())
 	}
-	for _, marker := range []string{"initial binding pending", "Installing beacon", c.Cluster.Trust.TalosCA, c.Cluster.Trust.KubernetesCA, "encrypted Keyring", "separately approved installation checkpoint", "no permission to change Git or the platform"} {
+	for _, marker := range []string{"initial binding pending", "Installing beacon", c.Cluster.Trust.TalosCA, c.Cluster.Trust.KubernetesCA, "encrypted Key resources", "separately approved installation checkpoint", "no permission to change Git or the platform"} {
 		if !strings.Contains(out.String(), marker) {
 			t.Fatal("missing disclosure", marker)
 		}
 	}
-	if strings.Contains(out.String(), "Keyring stays unchanged") {
+	if strings.Contains(out.String(), "Key resources stay unchanged") {
 		t.Fatal("undisclosed persistence")
 	}
 	c.Cluster.Trust = intent.Trust{}

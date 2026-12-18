@@ -142,7 +142,7 @@ func (i *installer) enroll(ctx context.Context) error {
 	if _, err = intent.Split(c); err != nil {
 		return err
 	}
-	summary += "\nGenerate and publish encrypted Talos and Kubernetes signers and clients, plus the public inventory. This step leaves Debian running."
+	summary += "\nUse the signers created at init to issue Talos and Kubernetes clients. Publish the encrypted clients, plus the public inventory. This step leaves Debian running."
 	if err = i.ui.confirm(ctx, describe(c)+summary, "enroll "+name); err != nil {
 		return err
 	}

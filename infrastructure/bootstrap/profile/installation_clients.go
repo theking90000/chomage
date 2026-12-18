@@ -29,13 +29,13 @@ func OpenInstallation(ctx context.Context, root string, c intent.Config, authori
 	if err != nil {
 		return nil, err
 	}
-	box, files, err := openKeyring(root, c, "", false, ring)
+	box, files, err := openKeySet(root, c, "", false, ring)
 	if err != nil {
 		return nil, err
 	}
 	s := &Session{box: box, files: files, cluster: c.Cluster.Name, checkpoint: ring}
 	if c.Cluster.Trust == (intent.Trust{}) {
-		if files["talosconfig"] != nil || files["kubeconfig"] != nil || files["talos-secrets.yaml"] != nil {
+		if files["talosconfig"] != nil || files["kubeconfig"] != nil || files["talos-secrets.yaml"] == nil {
 			err = errCheckpoint
 		}
 	} else if !s.HasPublisher() || !s.installationMatches(c) {
@@ -64,7 +64,7 @@ func OpenInstallation(ctx context.Context, root string, c intent.Config, authori
 	return s, nil
 }
 
-func installationRing(root string, c intent.Config) (*intent.Keyring, error) {
+func installationRing(root string, c intent.Config) (intent.KeySet, error) {
 	docs, err := intent.ReadFiles(root)
 	if err != nil {
 		return nil, err
@@ -73,16 +73,16 @@ func installationRing(root string, c intent.Config) (*intent.Keyring, error) {
 	if err != nil || !reflect.DeepEqual(current, c) {
 		return nil, errCheckpoint
 	}
-	ring, err := docs.Keyring(c.Cluster.Name)
+	ring, err := docs.Keys()
 	if err != nil || ring == nil {
 		return nil, errCheckpoint
 	}
 	return ring, nil
 }
 
-func (s *Session) currentRing(root string, c intent.Config) (*intent.Keyring, error) {
+func (s *Session) currentRing(root string, c intent.Config) (intent.KeySet, error) {
 	if s.checkpoint == nil {
-		return readKeyring(root, c.Cluster.Name)
+		return readKeys(root)
 	}
 	ring, err := installationRing(root, c)
 	if err != nil || !reflect.DeepEqual(s.checkpoint, ring) {

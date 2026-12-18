@@ -103,7 +103,7 @@ spec: {uuid: 9d1c26df-b04f-4e16-adf5-5bcfaf045d1f}
       GIT_COMMITTER_NAME: 'Acceptance', GIT_COMMITTER_EMAIL: 'test@example.invalid' },
   })
   const sealed = readFileSync(join(dir, 'acceptance', 'keys.yaml'), 'utf8').trimEnd()
-  assert.match(sealed, /kind: Keyring/)
+  assert.match(sealed, /kind: Key/)
   put('restricted/independent.yaml', sealed + '\n')
   put('private settings.yaml', `apiVersion: chomage.dev/v1
 kind: Application
@@ -159,7 +159,7 @@ async function open(browser, editable, visit) {
     assert.equal(snapshot.canEdit, editable)
     assert.equal(snapshot.push, false)
     assert.ok(!JSON.stringify(snapshot).includes(hidden))
-    assert.doesNotMatch(JSON.stringify(snapshot), /AGE ENCRYPTED FILE|sopsRecipient|ssh-ed25519/)
+    assert.doesNotMatch(JSON.stringify(snapshot), /AGE ENCRYPTED FILE|publicKey|ssh-ed25519/)
     assert.deepEqual(snapshot.files.map(f => f.path), [
       site, consoleFile, application,
     ])
@@ -291,7 +291,7 @@ test('offline dashboard reads, validates and commits one reviewed file per updat
       const newApplication = await editor.inputValue()
       assert.match(newApplication, /kind: Application/)
       assert.match(newApplication, /package: http/)
-      assert.doesNotMatch(newApplication, /writerSecret|RetiredMachine|Keyring/)
+      assert.doesNotMatch(newApplication, /writerSecret|RetiredMachine|Key/)
       await submit('validate', 'Validate', 200)
       await click('Review changes')
       await dialog.getByLabel('Commit message').fill('Create a separate application')

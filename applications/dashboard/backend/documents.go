@@ -23,7 +23,7 @@ var (
 	errDocument = errors.New("Invalid or non-public dashboard document.")
 	errLocked   = errors.New("This change affects protected identity, access or repository settings. Review it directly in Git.")
 	errNoChange = errors.New("No changes to commit.")
-	sensitive   = regexp.MustCompile("(?i)-----BEGIN |age-secret-key-|age-encryption[.]org|ENC\\[AES|github_pat_|gh[pousr]_[a-z0-9]{10,}|glpat-|://[^/\\s]+:[^/\\s]*@|\\bbearer\\s+|\\b([a-z0-9]+[_-])*((api|private|secret[_-]?access)[_-]?key|pass(word|phrase)|token|secret|credentials|authorization|encrypted|sopsRecipient|client[_-]?secret)\\s*[:=]")
+	sensitive   = regexp.MustCompile("(?i)-----BEGIN |age-secret-key-|age-encryption[.]org|ENC\\[AES|github_pat_|gh[pousr]_[a-z0-9]{10,}|glpat-|://[^/\\s]+:[^/\\s]*@|\\bbearer\\s+|\\b([a-z0-9]+[_-])*((api|private|secret[_-]?access)[_-]?key|pass(word|phrase)|token|secret|credentials|authorization|encrypted|publicKey|client[_-]?secret)\\s*[:=]")
 )
 
 func publicText(data []byte) bool {
@@ -122,7 +122,7 @@ type identity struct{ kind, name string }
 type snapshot struct {
 	config intent.Config
 	// The full bundle is for shared validation only. It can contain an encrypted
-	// Keyring. Only the files and documents below can pass the HTTP boundary.
+	// Key. Only the files and documents below can pass the HTTP boundary.
 	all       intent.Files
 	files     intent.Files
 	docs      map[string][]document

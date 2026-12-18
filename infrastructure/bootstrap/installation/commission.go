@@ -148,7 +148,7 @@ func (i *installer) bind(ctx context.Context) error {
 	}
 	// A restart at starting-etcd authorizes observations only. Even after a
 	// proven successful boot, publication needs fresh operator authorization.
-	if err = i.ui.confirm(ctx, describe(c)+"\nKubernetes is ready. Bind the verified kube-system UID "+uid+" and publish the completed Keyring to main.", "bind "+c.Cluster.Name); err != nil {
+	if err = i.ui.confirm(ctx, describe(c)+"\nKubernetes is ready. Bind the verified kube-system UID "+uid+" and publish the completed Key resources to main.", "bind "+c.Cluster.Name); err != nil {
 		return err
 	}
 	verified, err := i.ops.ready(ctx, c, dir)

@@ -201,7 +201,7 @@ func TestRuntimeNativeClientsAfterExpiry(t *testing.T) {
 		t.Skip("requires local talosctl")
 	}
 	// Generate both credentials exactly as an installation does. Only the
-	// public inventory and encrypted Keyring go into the simulated checkout.
+	// public inventory and encrypted Key resources go into the simulated checkout.
 	c, err := intent.Load("../../../examples/chomage.yaml")
 	must(t, err)
 	c.Cluster.Name = fixtureName
@@ -222,12 +222,12 @@ func TestRuntimeNativeClientsAfterExpiry(t *testing.T) {
 	secret := rand.Text()
 	rec, id, err := recovery.Passphrase([]byte(secret))
 	must(t, err)
-	ring, err := sealed(c, lockbox{recipient: rec, identity: id}, files)
+	ring, err := sealed(c, &lockbox{recipient: rec, identity: id}, files)
 	must(t, err)
 	wipe(files)
 	docs, err := intent.Split(c)
 	must(t, err)
-	must(t, docs.Put("Keyring", fixtureName, "recovery.yaml", ring))
+	must(t, docs.PutKeys(ring))
 	root, home := t.TempDir(), t.TempDir()
 	for name, data := range docs {
 		store(t, filepath.Join(root, name), data)

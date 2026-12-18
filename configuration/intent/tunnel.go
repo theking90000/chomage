@@ -25,7 +25,7 @@ type Tunnel struct {
 }
 
 // Peer assignments are written once by enrollment. They are public facts
-// checked against the encrypted Keyring before using a machine credential.
+// checked against the encrypted Key resources before using a machine credential.
 type TunnelPeer struct {
 	Address   string `yaml:"address"`
 	PublicKey string `yaml:"publicKey"`

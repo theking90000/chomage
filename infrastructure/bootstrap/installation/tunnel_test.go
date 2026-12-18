@@ -33,7 +33,7 @@ func TestTunnelEnrollmentAndRestart(t *testing.T) {
 	if original.Tunnel.Peers != nil || d.current.NodeAddress("beacon") != "10.68.0.1" || d.current.Machines["beacon"].Address != "192.0.2.10" {
 		t.Fatal("mixed controlplane addresses")
 	}
-	for _, want := range []string{"203.0.113.29:51820", "10.68.0.1", "192.0.2.10", "encrypted Keyring"} {
+	for _, want := range []string{"203.0.113.29:51820", "10.68.0.1", "192.0.2.10", "encrypted Key resources"} {
 		if !strings.Contains(transcript.String(), want) {
 			t.Fatal("missing review field", want)
 		}

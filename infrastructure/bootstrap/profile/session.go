@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/integrations/recovery"
 	"golang.org/x/sys/unix"
 )
@@ -24,29 +25,36 @@ type Session struct {
 	temp    string
 	// Installation sessions keep the last sealed credentials in files.
 	// Only Runtime can project replacements before the next approved seal.
-	checkpoint *intent.Keyring
+	checkpoint intent.KeySet
 	pending    map[string][]byte
 }
 
 // New generates a fresh set of roles in memory. In particular a password-based
 // instance never reads or writes a workstation configuration directory.
-func New(ctx context.Context, root string, c intent.Config, mode string, auth InitialKeys) (*Session, intent.Keyring, error) {
+func New(ctx context.Context, root string, c intent.Config, mode string, auth InitialKeys) (*Session, intent.KeySet, error) {
 	if ctx.Err() != nil || !intent.Name(c.Cluster.Name) || c.Cluster.Trust != (intent.Trust{}) {
-		return nil, intent.Keyring{}, errors.New("expected a fresh instance")
+		return nil, nil, errors.New("expected a fresh instance")
 	}
 	box, err := keys(root, c.Cluster.Name, mode, true)
 	if err != nil {
-		return nil, intent.Keyring{}, err
+		return nil, nil, err
 	}
 	s := &Session{box: box, files: map[string][]byte{}, cluster: c.Cluster.Name}
 	if err = populate(c, s.files, auth); err != nil {
 		s.Close()
-		return nil, intent.Keyring{}, err
+		return nil, nil, err
 	}
-	ring, err := sealed(c, s.box, s.files)
+	// The cluster owns its signers before any machine exists. Only the
+	// endpoint-specific clients depend on enrollment.
+	s.files["talos-secrets.yaml"], err = talosconfig.NewSecrets(ctx, c.Cluster.Talos)
 	if err != nil {
 		s.Close()
-		return nil, intent.Keyring{}, err
+		return nil, nil, err
+	}
+	ring, err := sealed(c, &s.box, s.files)
+	if err != nil {
+		s.Close()
+		return nil, nil, err
 	}
 	return s, ring, nil
 }
@@ -69,17 +77,9 @@ func (s *Session) Verify(root string, c intent.Config) error {
 	if err != nil || ring == nil {
 		return errCheckpoint
 	}
-	data, err := ring.Ciphertext()
-	if err != nil {
-		return errCheckpoint
-	}
-	opened, err := recovery.Open(c.Cluster.Name, data, s.box.identity)
+	opened, _, err := openKeys(c.Cluster.Name, ring, s.box.identity)
 	defer wipe(opened)
 	if err != nil || !maps.EqualFunc(s.files, opened, bytes.Equal) {
-		return errCheckpoint
-	}
-	pub, err := publicInfo(opened)
-	if err != nil || pub.SOPSRecipient != ring.SOPSRecipient || !maps.Equal(pub.PublicKeys, ring.PublicKeys) {
 		return errCheckpoint
 	}
 	return nil
@@ -171,7 +171,7 @@ func (s *Session) RepositoryWriter(c intent.Config) ([]byte, error) {
 		return nil, nil
 	}
 	if s == nil || !s.matches(c) || c.Validate() != nil || len(s.files["dashboard-writer"]) == 0 {
-		return nil, errors.New("the verified Keyring has no dedicated writer for this repository application")
+		return nil, errors.New("no verified writer key is available for this repository application")
 	}
 	return bytes.Clone(s.files["dashboard-writer"]), nil
 }
@@ -196,7 +196,7 @@ func (s *Session) Hint(out io.Writer, mode string) {
 		{"publisher", "Bootstrap publisher · grant write access to this repository"},
 		{"dashboard", "Dashboard writer · grant write access only when enabling web edits"},
 	} {
-		if key := public.PublicKeys[item.role]; key != "" {
+		if key := public[item.role]; key != "" {
 			fmt.Fprintf(out, "\n%s\n%s\n", item.description, key)
 		}
 	}

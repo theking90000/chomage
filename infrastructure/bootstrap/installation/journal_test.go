@@ -95,8 +95,9 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *journal, *upstream
 	s, k, err := profile.New(t.Context(), dir, c, "key", profile.InitialKeys{Publisher: true})
 	must(t, err)
 	t.Cleanup(s.Close)
-	ring, err := intent.Encode(intent.NewResource("Keyring", c.Cluster.Name, k))
-	must(t, err)
+	docs := intent.Files{}
+	must(t, docs.PutKeys(k))
+	ring := docs[intent.KeysFile]
 	cluster, err := intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
 	must(t, err)
 	// The preferred machine filename is already a multi-document stream.

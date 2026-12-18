@@ -243,57 +243,62 @@ func (f fixture) setupLegacyProfile(t *testing.T) {
 	t.Helper()
 	c, err := config(f.root)
 	must(t, err)
-	session, _, err := New(t.Context(), f.root, c, "key", InitialKeys{})
+	box, err := keys(f.root, c.Cluster.Name, "key", true)
 	must(t, err)
-	defer session.Close()
+	files := map[string][]byte{}
+	defer wipe(files)
+	must(t, populate(c, files, InitialKeys{}))
 	absent(t, f.profile)
-	must(t, persist(f.root, c, session.box, session.files))
-	must(t, recovery.Install(f.profile, privateProfile(session.files)))
+	must(t, persist(f.root, c, box, files))
+	must(t, recovery.Install(f.profile, privateProfile(files)))
 }
 
 func (f fixture) keyringPath(t *testing.T) string {
 	t.Helper()
 	files, err := intent.ReadFiles(f.root)
 	must(t, err)
-	path, err := files.Lookup("Keyring", fixtureName)
+	path, err := files.Lookup("Key", "recovery")
 	must(t, err)
 	if path == "" {
-		t.Fatal("missing Keyring")
+		t.Fatal("missing Key resources")
 	}
 	return filepath.Join(f.root, path)
 }
 
-func (f fixture) cipher(t *testing.T) []byte {
+func (f fixture) cipher(t *testing.T) map[string][]byte {
 	t.Helper()
-	data, err := readCipher(f.root, fixtureName)
+	ring, err := readKeys(f.root)
+	must(t, err)
+	data, err := ciphertexts(ring)
 	must(t, err)
 	return data
 }
 
-// Alter an authenticated snapshot without going through production seal
-// validation. The surrounding resource stream remains valid and discoverable.
-func (f fixture) editRing(t *testing.T, edit func(*intent.Keyring)) {
+// Test-only bypass of policy checks for malformed but authenticated sets.
+func (f fixture) editRing(t *testing.T, edit func(intent.KeySet)) {
 	t.Helper()
-	files, err := intent.ReadFiles(f.root)
+	path := f.keyringPath(t)
+	ring, err := readKeys(f.root)
 	must(t, err)
-	ring, err := files.Keyring(fixtureName)
-	must(t, err)
-	if ring == nil {
-		t.Fatal("missing Keyring")
-	}
 	edit(ring)
-	must(t, files.Put("Keyring", fixtureName, intent.KeysFile, *ring))
-	path, err := files.Lookup("Keyring", fixtureName)
-	must(t, err)
-	store(t, filepath.Join(f.root, path), files[path])
+	docs := intent.Files{}
+	must(t, docs.PutKeys(ring))
+	store(t, path, docs[intent.KeysFile])
 }
 
-func (f fixture) writeCipher(t *testing.T, data []byte) {
+func (f fixture) writeCipher(t *testing.T, data map[string][]byte) {
 	t.Helper()
-	f.editRing(t, func(ring *intent.Keyring) {
-		encoded, err := armored(data)
-		must(t, err)
-		ring.Encrypted = encoded
+	f.editRing(t, func(ring intent.KeySet) {
+		for name := range ring {
+			if data[name] == nil {
+				delete(ring, name)
+			}
+		}
+		for name, body := range data {
+			encoded, err := armored(body)
+			must(t, err)
+			ring[name] = intent.Key{PublicKey: ring[name].PublicKey, Encrypted: encoded}
+		}
 	})
 }
 

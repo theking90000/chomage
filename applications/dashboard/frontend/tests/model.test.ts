@@ -37,7 +37,7 @@ test('location does not define document identity or authorize protected streams'
   const paths = ['one.yaml', 'site/production.yaml', 'a/b/c/d/space #2.yaml', 'région/ö.yaml']
   const documents = [{ kind: 'Machine', name: 'alpha' }]
   const files = paths.map(path => ({ path, content: '', documents }))
-  files.push({ path: 'protected.yaml', content: '', documents: [...documents, { kind: 'Keyring', name: 'keys' }] })
+  files.push({ path: 'protected.yaml', content: '', documents: [...documents, { kind: 'Key', name: 'keys' }] })
   const state = instance({ instance: 'test', revision: 'abc', files })
   expect(state.files.map(f => f.path)).toEqual(paths)
   for (const path of ['unapproved.yml', '/path.yaml', '.git/config.yaml', 'foo/../secret.yaml', 'a//file.yaml',

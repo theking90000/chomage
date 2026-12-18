@@ -21,7 +21,7 @@ const (
 	operatorSlot = "operator"
 )
 
-var errTunnel = errors.New("tunnel membership or keys differ from the encrypted Keyring, recover the matching revision before continuing")
+var errTunnel = errors.New("tunnel membership or keys differ from the encrypted Key resources, recover the matching revision before continuing")
 
 // Only enrollment creates this material. The hardware UUID identifies the
 // owner even when a management address is reused. Keep it inside the same

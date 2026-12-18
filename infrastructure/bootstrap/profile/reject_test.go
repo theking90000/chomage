@@ -172,17 +172,25 @@ func TestRestoreRefusesChangedCheckoutOrKey(t *testing.T) {
 	other, _, err := recovery.GenerateKey()
 	must(t, err)
 	bpath := f.keyringPath(t)
-	cipher := f.cipher(t)
+	cipher := f.cipher(t)["recovery"]
 	cipher[len(cipher)-1] ^= 1
 	wrongSOPS, err := age.GenerateX25519Identity()
 	must(t, err)
-	for label, change := range map[string]func(*intent.Keyring){
-		"ciphertext": func(r *intent.Keyring) { r.Encrypted, err = armored(cipher); must(t, err) },
-		"sops":       func(r *intent.Keyring) { r.SOPSRecipient = wrongSOPS.Recipient().String() },
-		"public-role-swap": func(r *intent.Keyring) {
-			r.PublicKeys["machine"], r.PublicKeys["flux"] = r.PublicKeys["flux"], r.PublicKeys["machine"]
+	for label, change := range map[string]func(intent.KeySet){
+		"ciphertext": func(r intent.KeySet) {
+			encoded, err := armored(cipher)
+			must(t, err)
+			r["recovery"] = intent.Key{Encrypted: encoded}
 		},
-		"missing-role": func(r *intent.Keyring) { delete(r.PublicKeys, "flux") },
+		"sops": func(r intent.KeySet) {
+			r["sops"] = intent.Key{PublicKey: wrongSOPS.Recipient().String(), Encrypted: r["sops"].Encrypted}
+		},
+		"public-role-swap": func(r intent.KeySet) {
+			a, b := r["machine"], r["flux"]
+			a.PublicKey, b.PublicKey = b.PublicKey, a.PublicKey
+			r["machine"], r["flux"] = a, b
+		},
+		"missing-role": func(r intent.KeySet) { delete(r, "flux") },
 	} {
 		t.Run(label, func(t *testing.T) {
 			original := load(t, bpath)
@@ -241,7 +249,7 @@ func TestCheckValidatesAuthenticatedContents(t *testing.T) {
 	valid := f.cipher(t)
 	for _, variant := range []string{"missing-authority", "missing-talos", "missing-kube", "expired-client", "incomplete-signers", "bad-reader", "host-key", "mismatched-sops"} {
 		t.Run(variant, func(t *testing.T) {
-			files, err := recovery.Open(fixtureName, valid, id)
+			files, _, err := recovery.OpenKeys(fixtureName, valid, id)
 			must(t, err)
 			switch variant {
 			case "missing-authority":
@@ -261,7 +269,10 @@ func TestCheckValidatesAuthenticatedContents(t *testing.T) {
 			case "mismatched-sops":
 				files["sops.agekey"] = []byte("synthetic-private-marker")
 			}
-			cipher, err := recovery.Seal(fixtureName, files, r)
+			cipher, err := (*recovery.Vault)(nil).SealKeys(fixtureName, files, r)
+			if err != nil && (variant == "incomplete-signers" || variant == "bad-reader" || variant == "missing-authority") {
+				return
+			}
 			must(t, err)
 			f.writeCipher(t, cipher)
 			f.mustRejectRestore(t, f.cleanHome(t))
