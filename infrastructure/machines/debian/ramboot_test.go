@@ -2,6 +2,7 @@ package debian
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/netip"
 	"os"
@@ -263,6 +264,11 @@ func TestRAMKernelArguments(t *testing.T) {
 		args, err := kernelArgs(arch, "eth0")
 		if err != nil || len(args) > 1024 || strings.ContainsAny(args, "\n\r\x00") {
 			t.Fatal("invalid command line", err)
+		}
+		args, policy, found := strings.Cut(args, " talos.config.early=")
+		frame, e := base64.StdEncoding.DecodeString(policy)
+		if !found || e != nil || len(frame) < 9 || string(frame[9:]) != "apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: block\n" {
+			t.Fatal("missing emergency ingress block")
 		}
 		for _, disallowed := range []string{"talos.config", "50000", bootRequest().AdminIPv4.Addr().String(), "talos.experimental=", "talos.reset=", "root=", "init=", "install=", "noefi", "lockdown="} {
 			if strings.Contains(args, disallowed) {

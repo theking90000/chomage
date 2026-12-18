@@ -18,7 +18,7 @@ var (
 )
 
 // CheckMembers verifies the current Tunnel platform without requiring Flux.
-// For a prepared or booting worker, extended marks the existing machines
+// For a prepared or installing worker, extended marks the existing machines
 // that must already have the new peer set. The joining worker is never read.
 func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[string]bool) error {
 	m, err := reconcile.NewMembers(c, extended)
@@ -31,7 +31,7 @@ func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[
 
 // Joined returns the installed worker's boot ID only after the entire new
 // membership is healthy. Authenticate the checkpoint and open Access against
-// the prior membership. The caller must compare the earlier maintenance boot.
+// the prior membership. The caller must compare the earlier Debian boot.
 func (a Access) Joined(ctx context.Context, c intent.Config) (string, error) {
 	if c.Cluster.Trust.Pending != intent.Installing {
 		return "", errMembers

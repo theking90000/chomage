@@ -77,12 +77,12 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 			reference[k] = bytes.Clone(b)
 		}
 	}
-	for _, stage := range []string{intent.Prepared, intent.Booting, intent.Installing, intent.StartingEtcd, ""} {
+	for _, stage := range []string{intent.Prepared, intent.Installing, intent.StartingEtcd, ""} {
 		if c.Cluster.Trust.Pending != stage || !preserved(initial, ring) {
 			t.Fatal("bad transition")
 		}
 		renewed, renewalErr := s.RenewBoot(c)
-		if stage == intent.Booting {
+		if stage == intent.Installing {
 			must(t, renewalErr)
 			if renewed["recovery"] == ring["recovery"] || !preserved(ring, renewed) || len(ring) != len(renewed) {
 				t.Fatal("renewal must change only the ciphertext")
@@ -146,7 +146,7 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 		}
 		if stage == "" {
 			must(t, c.Validate())
-			if _, _, err = s.Advance(c, intent.Booting, ""); err == nil {
+			if _, _, err = s.Advance(c, intent.Installing, ""); err == nil {
 				t.Fatal("reentered installation after completion")
 			}
 			break
@@ -159,7 +159,7 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 		other := m
 		other.Identity.Disk = "/dev/vdb"
 		changed.Machines["cp"] = other
-		next := map[string]string{intent.Prepared: intent.Booting, intent.Booting: intent.Installing, intent.Installing: intent.StartingEtcd}[stage]
+		next := map[string]string{intent.Prepared: intent.Installing, intent.Installing: intent.StartingEtcd}[stage]
 		uid := ""
 		if stage == intent.StartingEtcd {
 			uid = "9ccf66eb-8197-495a-8a46-41edefb7b17e"
@@ -177,7 +177,7 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 			t.Fatal("skipped trust checks")
 		}
 		data, e := s.MachineConfig(t.Context(), c)
-		if stage == intent.Booting {
+		if stage == intent.Installing {
 			must(t, e)
 			r, err := talosconfig.SingleRequest(c)
 			must(t, err)

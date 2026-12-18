@@ -23,9 +23,7 @@ func workerPlan(c intent.Config) (string, error) {
 	case "":
 		return "Verify the existing cluster, discover Debian worker " + name + " and confirm its public WireGuard egress address", nil
 	case intent.Prepared:
-		return "Check existing members and review peer changes before authorizing a one-time RAM boot for " + name, nil
-	case intent.Booting:
-		return "Verify the current maintenance console fingerprint before approving installation on worker " + name, nil
+		return "Check existing members and review peer changes before authorizing installation on " + name, nil
 	case intent.Installing:
 		return "Observe worker " + name + " through the hub and verify its registered Kubernetes identity without repeating installation", nil
 	default:
@@ -160,9 +158,9 @@ func (i *installer) finishWorker(ctx context.Context) error {
 	fmt.Fprintln(i.ui.out, "Waiting for the installed worker to register on its private address and the existing cluster to report healthy membership.")
 	boot, err := observeUntilReady(ctx, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, dir) })
 	if err != nil {
-		return fmt.Errorf("worker not confirmed, inspect the console and resume without repeating the disk request, %w", err)
+		return fmt.Errorf("worker not confirmed, rerun bootstrap to check membership again, %w", err)
 	}
-	if !intent.UUID(boot) || boot == i.debianBoot || boot == i.maintenanceBoot {
+	if !intent.UUID(boot) || boot == i.debianBoot {
 		return errCheckpoint
 	}
 	description := describe(c) + "\nVerified worker boot " + boot + " on cluster " + t.SystemUID + ". Publish its completed enrollment on main."

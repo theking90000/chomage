@@ -1,5 +1,5 @@
 // Package clients holds the local process and decoding boundaries shared
-// by the Talos maintenance, commissioning and network clients.
+// by the Talos commissioning and network clients.
 package clients
 
 import (

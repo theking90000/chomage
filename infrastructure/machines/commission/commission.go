@@ -45,7 +45,7 @@ type Proof struct {
 }
 
 // BootID identifies the installed boot checked before consent. Compare it
-// with the maintenance boot ID when that independent evidence is available.
+// with the Debian boot ID when that independent evidence is available.
 func (p *Proof) BootID() string {
 	if p == nil {
 		return ""

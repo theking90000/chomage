@@ -255,12 +255,12 @@ func TestInstallationHistoricalIdentity(t *testing.T) {
 		// the original session and the option to retry a good checkpoint.
 		pending := s.pending["talosconfig"]
 		pending[0] ^= 1
-		if _, _, err = s.Advance(c, intent.Booting, ""); err == nil {
+		if _, _, err = s.Advance(c, intent.Installing, ""); err == nil {
 			t.Fatal("sealed an invalid replacement")
 		}
 		pending[0] ^= 1
 		must(t, s.Verify(f.root, c))
-		next, ring, err := s.Advance(c, intent.Booting, "")
+		next, ring, err := s.Advance(c, intent.Installing, "")
 		must(t, err)
 		must(t, s.Verify(checkpointCopy(t, next, ring), next))
 		if !bytes.Equal(s.files["kubeconfig"], original) {
@@ -344,8 +344,8 @@ func TestInstallationNativeExpiry(t *testing.T) {
 		const uid = "9ccf66eb-8197-495a-8a46-41edefb7b17e"
 		retried := false
 		for _, stage := range []string{
-			intent.Prepared, intent.Booting, intent.Booting, intent.Installing, intent.StartingEtcd,
-			"", intent.Prepared, intent.Booting, intent.Installing,
+			intent.Prepared, intent.Installing, intent.Installing, intent.StartingEtcd,
+			"", intent.Prepared, intent.Installing,
 		} {
 			if c.Cluster.Trust.Pending != stage {
 				t.Fatal("unexpected installation phase")
@@ -397,15 +397,13 @@ func TestInstallationNativeExpiry(t *testing.T) {
 			var ring intent.KeySet
 			switch stage {
 			case intent.Prepared:
-				c, ring, err = s.Advance(c, intent.Booting, "")
-			case intent.Booting:
+				c, ring, err = s.Advance(c, intent.Installing, "")
+			case intent.Installing:
 				if !retried {
 					ring, err = s.RenewBoot(c)
 					retried = true
-				} else {
-					c, ring, err = s.Advance(c, intent.Installing, "")
+					break
 				}
-			case intent.Installing:
 				if c.Cluster.Trust.Joining == "" {
 					c, ring, err = s.Advance(c, intent.StartingEtcd, "")
 				} else {
@@ -515,7 +513,7 @@ func TestReissueKeepsEnrolledAPIAddress(t *testing.T) {
 				defer s.Close()
 				checkClientEndpoint(t, s.files["talosconfig"], s.files["kubeconfig"], want)
 				checkClientEndpoint(t, s.pending["talosconfig"], s.pending["kubeconfig"], want)
-				for _, stage := range []string{intent.Booting, intent.Installing, intent.StartingEtcd, ""} {
+				for _, stage := range []string{intent.Installing, intent.StartingEtcd, ""} {
 					uid := ""
 					if stage == "" {
 						uid = "9ccf66eb-8197-495a-8a46-41edefb7b17e"

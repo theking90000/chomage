@@ -75,7 +75,7 @@ def exercise(root):
         raise RuntimeError("Unexpected initial identity in a fresh home")
     tree = invoke(source, first, "git", "ls-tree", "-r", "--name-only", "main").decode().splitlines()
     if tree != ["cluster.yaml", "keys.yaml"]:
-        raise RuntimeError("The initial commit must contain exactly two YAML resources")
+        raise RuntimeError("The initial commit must contain exactly two YAML files")
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Initialization left changes")
     if invoke(source, first, "git", "config", "--get", "branch.main.merge") != b"refs/heads/main\n":

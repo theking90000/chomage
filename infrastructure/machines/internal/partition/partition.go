@@ -1,5 +1,5 @@
-// Package partition shares disk type recognition between the Debian and
-// Talos maintenance observations. Both still check their own evidence.
+// Package partition recognizes the supported Debian root and firmware
+// partitions before authorizing a single-disk Talos installation.
 package partition
 
 import "strings"

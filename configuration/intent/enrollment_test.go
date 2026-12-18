@@ -54,7 +54,7 @@ func TestDraftAndCheckpoints(t *testing.T) {
 	if _, err := f.Compile(); err == nil {
 		t.Fatal("unbound configuration authorized a live operation")
 	}
-	for _, phase := range []string{Prepared, Booting, Installing, StartingEtcd} {
+	for _, phase := range []string{Prepared, Installing, StartingEtcd} {
 		t.Run(phase, func(t *testing.T) {
 			c := enrollment(t)
 			c.Cluster.Trust.SystemUID = ""

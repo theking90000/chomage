@@ -203,7 +203,7 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 	ctx := t.Context()
 	// Invalid targets must be rejected before attempting to open clients.
 	for _, tc := range []struct{ joining, phase string }{
-		{"west", intent.Booting}, {"west", intent.Installing}, {"west", intent.StartingEtcd},
+		{"west", intent.Installing}, {"west", intent.StartingEtcd},
 		{"first", intent.Installing}, {"first", intent.StartingEtcd},
 		{"", intent.Installing}, {"", intent.StartingEtcd}, {"", ""},
 	} {

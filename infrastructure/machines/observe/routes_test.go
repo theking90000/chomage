@@ -39,7 +39,7 @@ func routeTranscript(c intent.Config, name, ip string) string {
 }
 
 func TestOperatorPersistsThroughWorkerExtension(t *testing.T) {
-	c := memberIntent(t, intent.Booting)
+	c := memberIntent(t, intent.Installing)
 	c.Tunnel.Operator = testOperator(t)
 	prior, desired := memberViews(t, c)
 	f := memberTranscript(t, prior)
@@ -133,7 +133,7 @@ func TestRouteAndPeerUpdatesConvergeIndependently(t *testing.T) {
 }
 
 func TestTrialRejectsConflictingRoutesEvenWhilePeersLag(t *testing.T) {
-	c := memberIntent(t, intent.Booting)
+	c := memberIntent(t, intent.Installing)
 	prior, desired := memberViews(t, c)
 	check := buildCheck(t, c, map[string]bool{"beacon": true})
 	routes := routeTranscript(desired, "beacon", hubIP)

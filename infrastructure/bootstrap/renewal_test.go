@@ -58,7 +58,7 @@ func TestInstallationRenewalConsent(t *testing.T) {
 	m.Provisioning = &intent.Provisioning{User: "debian", Port: 22, HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
 	c.Machines["beacon"] = m
 	c.Cluster.Trust.SystemUID = ""
-	c.Cluster.Trust.Pending = intent.Booting
+	c.Cluster.Trust.Pending = intent.Installing
 	cert := profile.Reissued{Talos: true, Kubernetes: true, Expires: time.Unix(1893456000, 0)}
 	var out bytes.Buffer
 	approve := func() bool { return askRenewal(strings.NewReader("renew "+c.Cluster.Name+"\n"), &out, c, cert) }

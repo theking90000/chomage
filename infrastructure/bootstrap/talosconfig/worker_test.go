@@ -120,7 +120,7 @@ func TestTunnelMeshEnrolledMembers(t *testing.T) {
 func TestWorkerRequestCheckpoints(t *testing.T) {
 	f := queued(t)
 	f.enroll(t, "west", "198.51.100.7")
-	for _, stage := range []string{intent.Prepared, intent.Booting, intent.Installing} {
+	for _, stage := range []string{intent.Prepared, intent.Installing} {
 		f.c.Cluster.Trust.Pending = stage
 		r, err := WorkerRequest(f.c, f.keys["west"])
 		must(t, err)
@@ -171,7 +171,7 @@ func TestNativeWorkerEnrollment(t *testing.T) {
 	must(t, err)
 	clear(tc)
 	clear(kc)
-	trust.Pending = intent.Booting
+	trust.Pending = intent.Installing
 	f.c.Cluster.Trust = trust
 	hub, err := InstallationRequest(f.c, f.keys["beacon"])
 	must(t, err)
@@ -205,7 +205,7 @@ func TestNativeWorkerEnrollment(t *testing.T) {
 		if VerifyWorker(f.c, r.Installer, raw) == nil {
 			t.Fatal("prepared checkpoint authorized dispatch")
 		}
-		f.c.Cluster.Trust.Pending = intent.Booting
+		f.c.Cluster.Trust.Pending = intent.Installing
 		must(t, VerifyWorker(f.c, r.Installer, raw))
 		f.c.Cluster.Trust.Pending = intent.Installing
 		must(t, VerifyWorker(f.c.Enrolled(), r.Installer, raw))
@@ -228,7 +228,7 @@ func TestWorkerTransportRejectsTampering(t *testing.T) {
 	clear(kc)
 	f.c.Cluster.Trust = trust
 	f.enroll(t, "west", "198.51.100.7")
-	f.c.Cluster.Trust.Pending = intent.Booting
+	f.c.Cluster.Trust.Pending = intent.Installing
 	r, err := WorkerRequest(f.c, f.keys["west"])
 	must(t, err)
 	defer clear(r.NetworkPatch)

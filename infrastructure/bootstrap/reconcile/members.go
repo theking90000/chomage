@@ -29,7 +29,7 @@ func NewMembers(c intent.Config, extended map[string]bool) (Members, error) {
 			return Members{}, errMembers
 		}
 		return Members{current: c}, nil
-	case intent.Prepared, intent.Booting:
+	case intent.Prepared, intent.Installing:
 		current, desired, err := c.JoinNetworks()
 		if err != nil {
 			return Members{}, errMembers

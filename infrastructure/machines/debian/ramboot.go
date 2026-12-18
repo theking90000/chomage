@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -159,7 +160,18 @@ func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
 	return startRAM(ctx, req, privateKey, direct, release, kernel, initrd, tail)
 }
 
-// All configuration travels in the initramfs, never on the command line.
+// Talos v1.14.8 stops at a complete embedded configuration. If it finds
+// no layer, the next source is talos.config.early. Supply only a constant
+// deny-by-default rule there so a missing layer cannot open a public
+// maintenance listener. Never put credentials or host pins on the cmdline.
+func fallbackFirewall() string {
+	const rule = "apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: block\n"
+	// One RFC 8878 single-segment frame containing a final raw block.
+	n := len(rule)
+	frame := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x20, byte(n), byte(n<<3 | 1), byte(n >> 5), 0}
+	return base64.StdEncoding.EncodeToString(append(frame, rule...))
+}
+
 func kernelArgs(arch, link string) (string, error) {
 	serial := "ttyS0"
 	if arch == "arm64" {
@@ -175,7 +187,7 @@ func kernelArgs(arch, link string) (string, error) {
 	}
 	return "talos.platform=metal console=" + serial + " console=tty0 talos.halt_if_installed=1 " +
 		"init_on_alloc=1 slab_nomerge pti=on consoleblank=0 nvme_core.io_timeout=4294967295 " +
-		"printk.devkmsg=on selinux=1 module.sig_enforce=1 " + naming + "proc_mem.force_override=never", nil
+		"printk.devkmsg=on selinux=1 module.sig_enforce=1 " + naming + "proc_mem.force_override=never talos.config.early=" + fallbackFirewall(), nil
 }
 
 // Accept the Debian root and optional firmware partitions only.

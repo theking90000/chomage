@@ -17,13 +17,13 @@ import (
 )
 
 type installer struct {
-	current                     intent.Config
-	keys                        *profile.Session
-	git                         *journal
-	ui                          terminal
-	ops                         operations
-	connect                     func(context.Context, intent.Config, operator.KeySource) (context.Context, func(), error)
-	debianBoot, maintenanceBoot string
+	current    intent.Config
+	keys       *profile.Session
+	git        *journal
+	ui         terminal
+	ops        operations
+	connect    func(context.Context, intent.Config, operator.KeySource) (context.Context, func(), error)
+	debianBoot string
 }
 
 // Next describes the only allowed continuation for this declaration. This function is offline and
@@ -66,9 +66,7 @@ func Next(c intent.Config) (string, error) {
 	}
 	switch c.Cluster.Trust.Pending {
 	case intent.Prepared:
-		return "Recheck Debian and authorize a one-time Talos RAM boot", nil
-	case intent.Booting:
-		return "Verify the current maintenance console fingerprint before approving disk installation", nil
+		return "Review the enrolled Debian host and approve replacing its disk with Talos", nil
 	case intent.Installing:
 		return "Observe the installed system and check for a fresh etcd directory without repeating the disk request", nil
 	case intent.StartingEtcd:
@@ -156,9 +154,10 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			err = i.enroll(ctx)
 		case intent.Prepared:
 			err = i.boot(ctx)
-		case intent.Booting:
-			err = i.install(ctx)
 		case intent.Installing:
+			if err = i.resume(ctx); err != nil {
+				return intent.Config{}, err
+			}
 			if i.current.Cluster.Trust.Joining != "" {
 				err = i.finishWorker(ctx)
 			} else {
@@ -173,7 +172,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			return intent.Config{}, err
 		}
 		if i.current.Cluster.Trust.Pending == "" && i.current.NeedsInstallation() {
-			i.debianBoot, i.maintenanceBoot = "", ""
+			i.debianBoot = ""
 		}
 	}
 	if err := i.current.Validate(); err != nil {

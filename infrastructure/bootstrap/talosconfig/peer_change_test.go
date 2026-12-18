@@ -118,7 +118,7 @@ func TestPeerPlanRefusals(t *testing.T) {
 	for _, name := range []string{"", "west", "ahead", "missing"} {
 		refuse(t.Context(), valid, name, f.keys[name], secrets)
 	}
-	for _, stage := range []string{"", intent.Booting, intent.Installing, intent.StartingEtcd} {
+	for _, stage := range []string{"", intent.Installing, intent.StartingEtcd} {
 		c := valid
 		c.Cluster.Trust.Pending = stage
 		refuse(t.Context(), c, "beacon", key, secrets)

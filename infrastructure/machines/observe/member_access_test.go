@@ -62,7 +62,7 @@ func TestPublicMemberObservationUsesOnlyTheVerifiedHub(t *testing.T) {
 func checkHubClients(t *testing.T, endpoint string) {
 	t.Helper()
 	ctx := t.Context()
-	c := memberIntent(t, intent.Booting)
+	c := memberIntent(t, intent.Installing)
 	if endpoint == hubNodeIP {
 		c.Tunnel.Operator = testOperator(t)
 	}

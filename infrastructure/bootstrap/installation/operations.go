@@ -11,7 +11,6 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
-	"github.com/theking90000/chomage/infrastructure/machines/maintenance"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
 )
@@ -25,18 +24,16 @@ type proof struct {
 }
 
 type operations struct {
-	probe       hostProbe
-	host        hostVerification
-	inspect     func(context.Context, debian.Target, []byte) (debian.Facts, error)
-	fetch       func(context.Context, artifacts.Release) (string, error)
-	boot        func(context.Context, debian.RAMBootRequest, []byte) error
-	maintenance func(context.Context, intent.Config, string) (maintenance.Facts, error)
-	install     func(context.Context, intent.Config, string, []byte, maintenance.Approval) error
-	check       func(context.Context, intent.Config, string) (proof, error)
-	ready       func(context.Context, intent.Config, string) (string, error)
-	members     func(context.Context, intent.Config, string) error
-	joined      func(context.Context, intent.Config, string) (string, error)
-	peers       func(context.Context, intent.Config, string, peering.Review) error
+	probe   hostProbe
+	host    hostVerification
+	inspect func(context.Context, debian.Target, []byte) (debian.Facts, error)
+	fetch   func(context.Context, artifacts.Release) (string, error)
+	boot    func(context.Context, debian.RAMBootRequest, []byte) error
+	check   func(context.Context, intent.Config, string) (proof, error)
+	ready   func(context.Context, intent.Config, string) (string, error)
+	members func(context.Context, intent.Config, string) error
+	joined  func(context.Context, intent.Config, string) (string, error)
+	peers   func(context.Context, intent.Config, string, peering.Review) error
 }
 
 func realOperations() operations {
@@ -50,7 +47,6 @@ func realOperations() operations {
 			return debian.Inspect(ctx, t, key)
 		},
 		fetch: fetch, boot: debian.BootRAM,
-		maintenance: maintenance.Inspect, install: maintenance.Apply,
 		check: func(ctx context.Context, c intent.Config, dir string) (proof, error) {
 			p, err := commission.Check(ctx, c, dir)
 			if err != nil {
@@ -84,7 +80,7 @@ func fetch(ctx context.Context, release artifacts.Release) (string, error) {
 }
 
 // Only the read-only post-installation calls can use this polling helper.
-// Transport errors on the three state-changing operations are never retried.
+// Transport errors on the state-changing operations are never retried.
 func observeUntilReady[T any](ctx context.Context, query func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()

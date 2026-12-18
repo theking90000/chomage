@@ -9,7 +9,7 @@ import (
 )
 
 func TestExistingMembersAndApprovedExtensions(t *testing.T) {
-	for _, phase := range []string{intent.Prepared, intent.Booting} {
+	for _, phase := range []string{intent.Prepared, intent.Installing} {
 		c := memberIntent(t, phase)
 		prior, desired := memberViews(t, c)
 		for _, extended := range []map[string]bool{nil, {"beacon": true}, {"east": true}, {"beacon": true, "east": true}, {"east": false}} {
@@ -66,7 +66,7 @@ func TestPreviousPeerStatusRequiresHealthyMembers(t *testing.T) {
 }
 
 func TestFirstWorkerKeepsPeerlessHubUntilExplicitlyExtended(t *testing.T) {
-	c := memberIntent(t, intent.Booting)
+	c := memberIntent(t, intent.Installing)
 	delete(c.Machines, "east")
 	delete(c.Tunnel.Peers, "east")
 	prior, desired := memberViews(t, c)
@@ -101,7 +101,7 @@ func TestMembershipTargetGuards(t *testing.T) {
 	if err := a.CheckMembers(t.Context(), prior, map[string]bool{"beacon": true}); err == nil || errors.Is(err, ErrProfile) {
 		t.Fatal("bound cluster approved a new peer")
 	}
-	for _, phase := range []string{"", intent.Prepared, intent.Booting, intent.StartingEtcd} {
+	for _, phase := range []string{"", intent.Prepared, "booting", intent.StartingEtcd} {
 		x := c
 		x.Cluster.Trust.Pending = phase
 		if boot, err := a.Joined(t.Context(), x); boot != "" || !errors.Is(err, errMembers) {
@@ -109,7 +109,7 @@ func TestMembershipTargetGuards(t *testing.T) {
 		}
 	}
 	for _, alter := range []func(*intent.Config){
-		func(c *intent.Config) { c.Cluster.Trust.Pending = intent.Installing },
+		func(c *intent.Config) { c.Cluster.Trust.Pending = "booting" },
 		func(c *intent.Config) { c.Cluster.Trust.Joining = "beacon" },
 		func(c *intent.Config) { c.Cluster.Trust.SystemUID = "" },
 		func(c *intent.Config) { c.Tunnel = nil },

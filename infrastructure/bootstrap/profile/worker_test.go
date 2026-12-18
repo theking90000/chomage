@@ -52,7 +52,7 @@ func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
 		t.Fatal("mutated declaration")
 	}
 	c = next
-	for _, stage := range []string{intent.Prepared, intent.Booting, intent.Installing, ""} {
+	for _, stage := range []string{intent.Prepared, intent.Installing, ""} {
 		if c.Cluster.Trust.Pending != stage || c.Cluster.Trust.SystemUID != bound.Cluster.Trust.SystemUID || c.NodeAddress("arm") != "10.68.0.2" || c.Tunnel.Peers["arm"].Source != source || c.Tunnel.Peers["cp"] != bound.Tunnel.Peers["cp"] {
 			t.Fatal("changed identity or network", stage)
 		}
@@ -134,7 +134,7 @@ func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
 			t.Fatal("changed verified kube-system UID")
 		}
 		cfg, e := s.MachineConfig(ctx, c)
-		if stage == intent.Booting {
+		if stage == intent.Installing {
 			must(t, e)
 			rel, e := artifacts.Select(c.Cluster.Talos, worker.Arch)
 			must(t, e)
@@ -157,7 +157,7 @@ func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
 			}
 			return
 		}
-		to, uid := map[string]string{intent.Prepared: intent.Booting, intent.Booting: intent.Installing}[stage], ""
+		to, uid := map[string]string{intent.Prepared: intent.Installing}[stage], ""
 		if stage == intent.Installing {
 			uid = bound.Cluster.Trust.SystemUID
 		}

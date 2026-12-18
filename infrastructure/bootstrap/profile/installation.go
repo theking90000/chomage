@@ -137,7 +137,7 @@ func (s *Session) installationMatches(c intent.Config) bool {
 // installation checkpoints this includes any approved replacement clients.
 // The reservation does not authorize any machine operation.
 func (s *Session) RenewBoot(c intent.Config) (intent.KeySet, error) {
-	if c.Cluster.Trust.Pending != intent.Booting ||
+	if c.Cluster.Trust.Pending != intent.Installing ||
 		!s.HasPublisher() || !s.installationMatches(c) {
 		return nil, errCheckpoint
 	}
@@ -188,9 +188,9 @@ func (s *Session) replace(c intent.Config, candidate map[string][]byte) (intent.
 }
 
 // MachineConfig returns fresh, strictly validated bytes bound to the exact
-// enrollment. The caller clears the result after passing it to maintenance.
+// enrollment. The caller clears the result after transfer to Debian.
 func (s *Session) MachineConfig(ctx context.Context, c intent.Config) ([]byte, error) {
-	if !s.matches(c) || c.Cluster.Trust.Pending != intent.Booting {
+	if !s.matches(c) || c.Cluster.Trust.Pending != intent.Installing {
 		return nil, errCheckpoint
 	}
 	return machineConfig(ctx, c, s.files)

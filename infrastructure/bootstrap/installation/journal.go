@@ -145,8 +145,8 @@ func resources(files intent.Files, before, after intent.Config, ring intent.KeyS
 		if err := recordEnrollment(next, &allowed, after); err != nil {
 			return nil, err
 		}
-	case prev.Pending == intent.Booting && prev == current:
-		// A repeated RAM handoff requires a fresh ciphertext reservation.
+	case prev.Pending == intent.Installing && prev == current:
+		// An explicitly approved retry on the same Debian guest requires a fresh ciphertext reservation.
 	case !prev.CanAdvance(current):
 		return nil, errCheckpoint
 	}

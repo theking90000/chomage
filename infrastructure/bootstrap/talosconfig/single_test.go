@@ -20,7 +20,7 @@ func TestVerifySingle(t *testing.T) {
 	must(t, err)
 	clear(tc)
 	clear(kc)
-	trust.Pending = intent.Booting
+	trust.Pending = intent.Installing
 	c.Cluster.Trust = trust
 	c.GitOps = &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}
 	m := c.Machines[r.Hostname]

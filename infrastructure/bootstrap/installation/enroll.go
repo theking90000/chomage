@@ -7,8 +7,10 @@ import (
 	"maps"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
 )
 
@@ -35,7 +37,7 @@ func describeGuest(c intent.Config, name string, m intent.Machine) string {
 	if m.Role == "worker" {
 		role = "Worker"
 	}
-	summary := fmt.Sprintf("Cluster %s · %s · main\n%s %s at %s · %s %s\nUUID %s · %s %s · admin %s\nSystem disk %s · %d bytes (%.1f GiB)",
+	summary := fmt.Sprintf("Cluster %s · %s · main\n%s %s at %s · %s %s\nUUID %s · %s %s · observed SSH source %s\nSystem disk %s · %d bytes (%.1f GiB)",
 		c.Cluster.Name, c.GitOps.Repository, role, name, m.Address, m.Arch, m.Firmware, m.Identity.UUID,
 		m.Provisioning.Link, m.Identity.MAC, m.Provisioning.AdminIPv4, m.Identity.Disk, m.Identity.Bytes, float64(m.Identity.Bytes)/(1<<30))
 	if tunnel := TunnelPlan(c); tunnel != "" {
@@ -160,14 +162,35 @@ func (i *installer) boot(ctx context.Context) error {
 	return i.ramBoot(ctx, "")
 }
 
-// Only an explicit recovery choice on a later invocation can supply the
-// current Debian boot ID. A failed Talos probe never invokes this path.
-func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
+// On a new invocation an installing checkpoint permits observation only.
+// Authenticated proof of the original Debian guest permits offering a fresh
+// approval. Talos timeouts or failed SSH authentication can never trigger it.
+func (i *installer) resume(ctx context.Context) error {
+	if i.debianBoot != "" {
+		return nil
+	}
+	if err := i.verifyCheckpoint(ctx); err != nil {
+		return err
+	}
+	m := i.current.Machines[i.current.InstallTarget()]
+	probe, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	f, err := i.inspectDebian(probe, target(m))
+	if err != nil {
+		return ctx.Err()
+	}
+	if !intent.UUID(f.BootID) {
+		return debian.ErrIdentity
+	}
+	return i.ramBoot(ctx, f.BootID)
+}
+
+func (i *installer) ramBoot(ctx context.Context, resumedBoot string) error {
 	c := i.current
-	retrying := consoleBoot != ""
+	retrying := resumedBoot != ""
 	phase := c.Cluster.Trust.Pending
 	if i.debianBoot != "" || c.ValidateCredentials() != nil ||
-		retrying && (phase != intent.Booting || !intent.UUID(consoleBoot)) ||
+		retrying && (phase != intent.Installing || !intent.UUID(resumedBoot)) ||
 		!retrying && phase != intent.Prepared {
 		return errCancelled
 	}
@@ -184,8 +207,8 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 	if err != nil {
 		return err
 	}
-	if retrying && f.BootID != consoleBoot {
-		return fmt.Errorf("%w, console and SSH boot IDs differ", debian.ErrIdentity)
+	if retrying && f.BootID != resumedBoot {
+		return fmt.Errorf("%w, Debian rebooted during the recovery check", debian.ErrIdentity)
 	}
 	if err = verifyDebianUplink(c, f.Link); err != nil {
 		return err
@@ -206,12 +229,13 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 	if err != nil {
 		return err
 	}
-	phrase, description := "boot "+name, describe(c)
+	phrase, description := "erase "+name+" "+m.Identity.Disk, describe(c)
 	if retrying {
-		phrase = "retry boot " + name
-		description += "\nConfirm the previous handoff never started or the guest has since rebooted into verified Debian. Stop if uncertain.\nThis publishes a fresh reservation on main with the same encrypted identities."
+		phrase = "retry " + phrase
+		description += "\nThe original Debian guest still responds with the enrolled key. Continue only if the previous handoff is no longer pending. This creates a new installation approval."
 	}
-	description += fmt.Sprintf("\nBoot %s · %s/%d via %s\nVerify exclusive access, provider console recovery and DHCPv4 on this address. Keep the console open.\nFetch and verify up to %d MiB of Talos %s boot images, publish the boot checkpoint and interrupt Debian once. SSH will disconnect. The maintenance API allows %s.\nDisk installation needs separate approval.", f.BootID, f.Link.Address, f.Link.PrefixLength, f.Link.Gateway, (release.Kernel.Size+release.Initramfs.Size+(1<<20)-1)>>20, release.Version, req.AdminIPv4)
+	description += fmt.Sprintf("\nBoot %s · %s/%d via %s\nInstaller %s\nThis replaces Debian and can destroy ALL data on %s. Verify exclusive access, backups, provider reinstall access and DHCPv4 on this address.\nBootstrap will verify up to %d MiB of Talos %s boot images, publish the installation checkpoint, then send the configuration over pinned SSH into RAM. Debian will reboot and Talos will install automatically. Recovery of the old disk requires a separate backup.",
+		f.BootID, f.Link.Address, f.Link.PrefixLength, f.Link.Gateway, release.Installer, m.Identity.Disk, (release.Kernel.Size+release.Initramfs.Size+(1<<20)-1)>>20, release.Version)
 	if err = i.ui.confirm(ctx, description, phrase); err != nil {
 		return err
 	}
@@ -242,24 +266,47 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 		if err = i.save(ctx, c, ring); err != nil {
 			return err
 		}
-	} else if err = i.advance(ctx, intent.Booting, ""); err != nil {
+	} else if err = i.advance(ctx, intent.Installing, ""); err != nil {
 		return err
 	}
 	stored := i.current.Machines[name]
 	if stored.Provisioning == nil || target(stored) != req.Target || stored.Provisioning.AdminIPv4 != req.AdminIPv4.String() ||
-		i.current.Cluster.Talos != req.Version || i.current.Cluster.Trust.Pending != intent.Booting {
+		i.current.Cluster.Talos != req.Version || i.current.Cluster.Trust.Pending != intent.Installing {
 		return debian.ErrIdentity
+	}
+	// Generate only for this authenticated reservation. Recheck the
+	// installer digest, role, disk, endpoints, signers and network policy
+	// at the last boundary before any private configuration is transferred.
+	material, err := i.keys.MachineConfig(ctx, i.current)
+	if err != nil {
+		return err
+	}
+	defer clear(material)
+	verifyConfig := talosconfig.VerifySingle
+	if i.current.Cluster.Trust.Joining != "" {
+		verifyConfig = talosconfig.VerifyWorker
+	}
+	if err = verifyConfig(i.current, release.Installer, material); err != nil {
+		return err
+	}
+	req.MachineConfig = material
+	if err = i.verifyCheckpoint(ctx); err != nil {
+		return err
 	}
 	key := i.keys.MachineSSH()
 	defer clear(key)
 	i.debianBoot = f.BootID
-	err = i.withReservation(previous, intent.Booting, func(verify func(context.Context) error) error {
+	err = i.withReservation(previous, intent.Installing, func(verify func(context.Context) error) error {
 		// The Debian helper holds the exclusive guard during verification.
 		req.VerifyReservation = verify
 		return i.ops.boot(ctx, req, key)
 	})
+	if errors.Is(err, debian.ErrHandoffUnconfirmed) {
+		fmt.Fprintln(i.ui.out, "SSH disconnected during handoff. Checking the installed system without repeating the request.")
+		return ctx.Err()
+	}
 	if err != nil {
-		return errors.Join(err, errors.New("boot checkpoint retained, inspect the provider console before continuing, no automatic second handoff"))
+		return errors.Join(err, errors.New("installation checkpoint retained, rerun bootstrap to check progress"))
 	}
 	return nil
 }

@@ -161,7 +161,7 @@ func TestOperatorKeyVerifiesCustodyEveryTime(t *testing.T) {
 	}
 	reject(nil, c)
 	wrong := c
-	wrong.Cluster.Trust.Pending = intent.Booting
+	wrong.Cluster.Trust.Pending = intent.Installing
 	reject(s, wrong)
 	changed := *c.Tunnel
 	changed.Operator = nil

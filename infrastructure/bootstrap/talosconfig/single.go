@@ -96,7 +96,7 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 		}
 	case "worker":
 		if c.Tunnel == nil || !intent.UUID(trust.SystemUID) || trust.Joining != name ||
-			!slices.Contains([]string{intent.Prepared, intent.Booting, intent.Installing}, trust.Pending) {
+			!slices.Contains([]string{intent.Prepared, intent.Installing}, trust.Pending) {
 			return Request{}, mesh, errRequest
 		}
 	default:
@@ -196,7 +196,7 @@ func VerifyWorker(c intent.Config, installer string, raw []byte) error {
 
 func verifyInstallation(c intent.Config, installer string, raw []byte, role string) error {
 	if len(raw) == 0 || len(raw) > limit ||
-		(c.Cluster.Trust.Pending != intent.Booting && c.Cluster.Trust.Pending != intent.Installing) {
+		c.Cluster.Trust.Pending != intent.Installing {
 		return errRequest
 	}
 	// Rebuild the expected patch from the public inventory. Only the private

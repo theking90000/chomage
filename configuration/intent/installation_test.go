@@ -76,7 +76,7 @@ func TestWorkerCheckpointPreservesClusterIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Cluster.Trust.Joining = "west"
-	for _, stage := range []string{Prepared, Booting, Installing} {
+	for _, stage := range []string{Prepared, Installing} {
 		c.Cluster.Trust.Pending = stage
 		if c.ValidateCredentials() != nil || c.Validate() == nil || c.InstallTarget() != "west" || len(c.Enrolled().Machines) != 2 {
 			t.Fatal("invalid pending worker projection", stage)

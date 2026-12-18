@@ -228,7 +228,7 @@ func (p *Plan) machine(n string, m intent.Machine, a Machine, talos string) {
 	case Debian:
 		p.Change(n, "prepare", "verified Debian host, prepare temporary boot after approval")
 	case Maintenance:
-		p.Change(n, "install", "Talos in maintenance, verify independent fingerprint and installation approval")
+		p.Change(n, "install", "Unexpected maintenance mode, verify the installation checkpoint before recovery")
 	case Repair:
 		p.Change(n, "repair", "investigate repair without reinitializing")
 	case Installed:

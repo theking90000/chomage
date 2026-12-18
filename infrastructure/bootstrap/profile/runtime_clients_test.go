@@ -151,7 +151,7 @@ func TestRuntimeRequiresVerifiedHistoryBeforeApproval(t *testing.T) {
 	c, err = config(f.root)
 	must(t, err)
 	pending := c
-	pending.Cluster.Trust.SystemUID, pending.Cluster.Trust.Pending = "", intent.Booting
+	pending.Cluster.Trust.SystemUID, pending.Cluster.Trust.Pending = "", intent.Installing
 	reject(pending)
 	stale := c
 	stale.Cluster.Flux = "v2.10.1"

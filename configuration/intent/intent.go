@@ -55,7 +55,6 @@ type Trust struct {
 // Every pending state has a separate, authenticated recovery checkpoint.
 const (
 	Prepared     = "prepared"
-	Booting      = "booting"
 	Installing   = "installing"
 	StartingEtcd = "starting-etcd"
 )
@@ -297,7 +296,7 @@ func (c Config) validate(draft bool) error {
 		return errors.New("cluster.trust requires two different SHA-256 fingerprints")
 	} else if t.Pending != "" {
 		if !draft || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 ||
-			!slices.Contains([]string{Prepared, Booting, Installing, StartingEtcd}, t.Pending) {
+			!slices.Contains([]string{Prepared, Installing, StartingEtcd}, t.Pending) {
 			return errors.New("installation checkpoint cannot authorize ordinary cluster access")
 		}
 		if err := c.validateTarget(); err != nil {

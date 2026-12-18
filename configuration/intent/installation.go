@@ -116,12 +116,8 @@ func (t Trust) CanAdvance(next Trust) bool {
 		return false
 	}
 	switch t.Pending {
-	case Prepared, Booting:
-		expected := Booting
-		if t.Pending == Booting {
-			expected = Installing
-		}
-		t.Pending = expected
+	case Prepared:
+		t.Pending = Installing
 		return t == next
 	case Installing:
 		if t.Joining == "" {
