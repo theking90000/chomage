@@ -16,11 +16,13 @@ spec:
       {{- include "dashboard.selector" . | nindent 6 }}
   template:
     metadata:
+      annotations:
+        chomage.dev/kustomization: {{ .Values.binding | quote }}
       labels:
         {{- include "dashboard.labels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ .Release.Name | quote }}
-      automountServiceAccountToken: {{ .Values.telemetry.enabled }}
+      automountServiceAccountToken: true
       enableServiceLinks: false
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets:
@@ -45,23 +47,6 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-          env:
-            - name: CHOMAGE_REPOSITORY
-              value: {{ .Values.git.repository | quote }}
-            - name: CHOMAGE_GIT_DIR
-              value: /var/run/chomage/git
-            - name: CHOMAGE_ALLOW_EDITS
-              value: {{ .Values.git.allowEdits | quote }}
-            - name: CHOMAGE_OBSERVE
-              value: {{ .Values.telemetry.enabled | quote }}
-            {{- if .Values.telemetry.enabled }}
-            - name: CHOMAGE_SYNC_NAMESPACE
-              value: {{ .Values.telemetry.syncNamespace | quote }}
-            - name: CHOMAGE_WORKLOAD_NAMESPACE
-              value: {{ .Values.telemetry.workloadNamespace | quote }}
-            - name: CHOMAGE_FLUX_NAME
-              value: {{ .Values.telemetry.fluxName | quote }}
-            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           startupProbe:
@@ -83,24 +68,44 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 5
           volumeMounts:
-            - name: git
-              mountPath: /var/run/chomage/git
+            - name: binding
+              mountPath: /var/run/chomage/binding
               readOnly: true
+            {{- range $role, $secret := dict "reader" .Values.git.readerSecret "writer" .Values.git.writerSecret }}
+            {{- if $secret }}
+            - name: {{ $role }}
+              mountPath: /var/run/chomage/{{ $role }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             - name: scratch
               mountPath: /tmp
       volumes:
-        - name: git
+        - name: binding
+          downwardAPI:
+            defaultMode: 0440
+            items:
+              - path: kustomization
+                fieldRef:
+                  fieldPath: metadata.annotations['chomage.dev/kustomization']
+        {{- range $role, $secret := dict "reader" .Values.git.readerSecret "writer" .Values.git.writerSecret }}
+        {{- if $secret }}
+        - name: {{ $role }}
           projected:
             defaultMode: 0440
             sources:
               - secret:
-                  name: {{ .Values.git.existingSecret | quote }}
+                  name: {{ $secret | quote }}
                   optional: false
                   items:
+                    - key: repository
+                      path: repository
                     - key: identity
                       path: identity
                     - key: known_hosts
                       path: known_hosts
+        {{- end }}
+        {{- end }}
         - name: scratch
           emptyDir:
             sizeLimit: {{ .Values.scratchSize | quote }}

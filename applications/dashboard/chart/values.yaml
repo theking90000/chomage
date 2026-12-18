@@ -4,21 +4,16 @@ image:
   digest: ""
   pullSecrets: []
 
-git:
-  # SSH clone URL of the instance repository.
-  repository: ""
-  # An existing Secret in the release namespace containing identity and known_hosts.
-  existingSecret: ""
-  allowEdits: false
+# The platform supplies the binding and repository access at reconciliation.
+# The runtime ServiceAccount must already exist under the release name.
+# The binding identifies a Flux Kustomization in namespace/name form.
+binding: ""
 
-telemetry:
-  enabled: false
-  # Set false if a separate administrator supplies the runtime RoleBindings.
-  createRBAC: true
-  syncNamespace: ""
-  workloadNamespace: ""
-  fluxName: chomage
-  includeHelmReleases: false
+git:
+  # Existing Secret names in the release namespace. Each projects the keys
+  # repository, identity and known_hosts. A distinct writer enables Git edits.
+  readerSecret: ""
+  writerSecret: ""
 
 # CPU uses millicores. Memory and local storage use mebibytes.
 resources:

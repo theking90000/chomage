@@ -20,21 +20,23 @@ The tests use synthetic API responses. The Vite development server only serves t
 ## Read the overview
 
 - **Git desired** shows the instance revision and its declared inventory.
-- **Flux applied** shows the last reported applied revision. The comparison uses the target reported by the Flux source. When Flux tracks `main` and the target is missing, the instance revision is the fallback. Separate generated branches need their own target.
-- **Workload health** counts independent service observations. A ready Flux reconciler alone cannot establish that a workload is ready. Missing readiness or observation time yields an unknown state.
+- **Flux applied** shows the last reported applied revision. The comparison uses the target reported by the Flux source. When the target is missing, the current `main` revision is the fallback.
+- **Workload health** counts independent application observations. A ready Flux reconciler alone cannot establish that a workload is ready. Missing readiness or observation time yields an unknown state.
 - The infrastructure plan lists blockers separately from proposed changes. Machine timestamps are independent of workload and Flux timestamps.
 
 The frontend requests `GET api/state` every 30 seconds while visible and when the page becomes visible again. A failed refresh preserves the last snapshot with a warning and its retrieval time. Observation times come from the API.
 
 ## Edit one document
 
-Open **Configuration** or follow a resource’s configuration link. The editor accepts public instance configuration, typed machine and service files, and approved native YAML documents under `deploy/`. The generated `resources/services/kustomization.yaml` stays out of the editor. On a native `main` deployment, a new Service is a local Kustomize input. Its values require an explicit mapping to a workload.
+Open **Configuration** or follow a resource’s configuration link. The editor works on complete public YAML files at any permitted path. A file can contain multiple resources separated by `---`. Its resource list shows the names and kinds of the documents that share it. A stream containing a Keyring or unsupported fields stays outside the editor.
+
+Choose **New application** to copy an existing approved application to a new path. Supply a distinct resource name and any unused relative YAML filename. Only applications with public, nonprivileged values are available as templates. New packages and package version changes require review directly in Git.
 
 1. Edit the YAML. Keep sensitive values out of the document. The draft stays in page memory.
 2. Select **Validate** or press Ctrl+S or Command+S. The browser sends the file and base revision to `POST api/validate`. Editing the draft invalidates its previous check.
 3. Select **Review changes**, inspect the diff and plan, then enter a commit message. The final action identifies whether the backend will make a local commit or also push it. Only this action sends `POST api/commit`.
 
-A changed Git revision blocks submission. If the underlying document is unchanged, select **Update and keep draft** and validate again. If upstream edited the same document, copy the draft before loading the latest version and reconciling the two edits. Closing or reloading the browser can lose an uncommitted draft.
+A changed Git revision, live Flux binding or Git credential blocks submission. When the repository and underlying document are unchanged, select **Update and keep draft** and validate again. If upstream edited the same document, copy the draft before loading the latest version and reconciling the two edits. Closing or reloading the browser can lose an uncommitted draft.
 
 Flux can reconcile watched workload changes after a push. Use `bootstrap --plan` and `bootstrap` in the instance checkout for host operations.
 

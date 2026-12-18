@@ -1,5 +1,6 @@
 export interface Machine {
   name: string
+  source?: string
   role: string
   arch: string
   firmware: string
@@ -12,15 +13,15 @@ export interface Machine {
   requestedMiB?: number
 }
 
-export interface Service {
+export interface Application {
   name: string
-  kind: string
+  package: string
+  version: string
   machine: string
   source?: string
+  templateSpec?: string
   ready?: boolean
   observedAt?: string
-  dependsOn?: string[]
-  provides?: string[]
 }
 
 interface GitOps {
@@ -35,6 +36,7 @@ interface GitOps {
 }
 
 export interface ConfigFile {
+  documents?: { kind: string; name: string }[]
   path: string
   content: string
 }
@@ -56,11 +58,10 @@ export interface Instance extends Plan {
   canEdit: boolean
   csrf: string
   push: boolean
-  layout: 'files' | 'inline'
   files: ConfigFile[]
   machines: Machine[]
-  services: Service[]
-  cluster: { talos?: string; kubernetes?: string; flux?: string }
+  applications: Application[]
+  cluster: { source?: string; talos?: string; kubernetes?: string; flux?: string }
   gitops: GitOps
   observedAt: string
 }
@@ -70,27 +71,27 @@ interface Edit extends ConfigFile {
   message: string
 }
 
-export type Kind = 'machines' | 'services'
-export const rootFile = 'chomage.yaml'
+export type Kind = 'machines' | 'applications'
 export const canEdit = (s: Instance) => s.canEdit && Boolean(s.csrf && s.revision)
-export const canCreate = (s: Instance) => canEdit(s) && s.layout === 'files'
+export const canCreate = (s: Instance) => canEdit(s) && s.applications.some(app => app.templateSpec)
 export const recorded = (at?: string): at is string => Boolean(at && Date.parse(at) > 0)
 export const observed = (s: Instance) => recorded(s.observedAt)
-export const resourcePath = (kind: Kind, id: string) => 'resources/' + kind + '/' + id + '.yaml'
 export const validName = (id: string) => /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(id)
+export const fileLink = (path: string) => '#config/' + path.split('/').map(encodeURIComponent).join('/')
 
 export function sourceFile(s: Instance, kind: Kind, name: string) {
-  const native = kind === 'services' && s.services.find(service => service.name === name)?.source
-  if (native && allowedPath(native)) return native
-  return s.layout === 'files' ? resourcePath(kind, name) : rootFile
+  const path = s[kind].find(resource => resource.name === name)?.source
+  return path && s.files.some(file => file.path === path) ? path : ''
 }
 
-// Allow only public instance documents, even if a future API exposes extra files.
-function allowedPath(path: string) {
-  if (path === 'resources/services/kustomization.yaml') return false
-  if (/^deploy\/(?:[a-z][a-z0-9-]*\/){0,3}[a-z][a-z0-9-]*\.yaml$/.test(path)) return true
-  const match = /^resources\/(?:machines|services)\/([^/]+)\.yaml$/.exec(path)
-  return path === rootFile || Boolean(match && validName(match[1]))
+// Keep path admission aligned with configuration/intent.ResourcePath.
+// A filename carries no information about the resources in the stream.
+export function allowedPath(path: string) {
+  const size = (text: string) => new TextEncoder().encode(text).length
+  const parts = path.split('/')
+  return path.endsWith('.yaml') && size(path) <= 1024 && !/[\\:\p{Cc}]/u.test(path) &&
+    parts.at(-1)?.toLowerCase() !== 'kustomization.yaml' &&
+    parts.every(p => p !== '' && !p.startsWith('.') && p.trim() === p && size(p) <= 255)
 }
 
 function malformed(): never {
@@ -109,7 +110,6 @@ function text(raw: unknown) {
 }
 
 const flag = (raw: unknown) => typeof raw === 'boolean' ? raw : undefined
-const labels = (raw: unknown) => Array.isArray(raw) ? raw.map(text) : undefined
 
 function fields<T extends string>(raw: unknown, names: T[]) {
   const item = record(raw ?? {})
@@ -133,23 +133,26 @@ export function instance(data: ObjectData): Instance {
   return {
     ...plan(data),
     instance: text(data.instance), revision: text(data.revision),
-    layout: data.layout === 'files' ? 'files' : 'inline',
     canEdit: data.canEdit === true, csrf: text(data.csrf ?? ''), push: data.push === true,
     observedAt: text(data.observedAt ?? ''),
-    cluster: fields(data.cluster, ['talos', 'kubernetes', 'flux']),
+    cluster: fields(data.cluster, ['talos', 'kubernetes', 'flux', 'source']),
     gitops: {
       ...fields(gitops, ['repository', 'branch', 'syncNamespace', 'workloadNamespace',
         'desiredRevision', 'appliedRevision', 'observedAt']),
       ready: flag(gitops.ready),
     },
-    files: array(data.files).filter(f => allowedPath(text(f.path)))
-      .map(f => ({ path: text(f.path), content: text(f.content) })),
-    services: array(data.services).map(s => ({
-      name: text(s.name), ...fields(s, ['kind', 'machine', 'observedAt', 'source']),
-      ready: flag(s.ready), dependsOn: labels(s.dependsOn), provides: labels(s.provides),
+    files: array(data.files).flatMap(f => {
+      const documents = array(f.documents).map(d => ({ name: text(d.name), kind: text(d.kind) }))
+      if (!allowedPath(text(f.path)) || !documents.length || documents.some(d =>
+        !validName(d.name) || !['Cluster', 'Machine', 'Application', 'RetiredMachine'].includes(d.kind))) return []
+      return [{ path: text(f.path), content: text(f.content), documents }]
+    }),
+    applications: array(data.applications).map(a => ({
+      name: text(a.name), ...fields(a, ['package', 'version', 'machine', 'observedAt', 'source', 'templateSpec']),
+      ready: flag(a.ready),
     })),
     machines: array(data.machines).map(m => ({
-      name: text(m.name), ...fields(m, ['role', 'arch', 'firmware', 'hostname', 'address', 'phase']),
+      name: text(m.name), ...fields(m, ['role', 'arch', 'firmware', 'hostname', 'address', 'phase', 'source']),
       ready: flag(m.ready), healthy: flag(m.healthy),
       allocatableMiB: typeof m.allocatableMiB === 'number' ? m.allocatableMiB : undefined,
       requestedMiB: typeof m.requestedMiB === 'number' ? m.requestedMiB : undefined,
@@ -198,13 +201,13 @@ export async function fetchInstance() {
 }
 
 export async function validate(s: Instance, file: ConfigFile) {
-  const data = await request('validate', { ...file, revision: s.revision, message: '' }, s.csrf)
+  const data = await request('validate', { path: file.path, content: file.content, revision: s.revision, message: '' }, s.csrf)
   if (data.valid !== true) throw new Error('Validation failed. Check your configuration.')
   return plan(data)
 }
 
 export async function commit(s: Instance, file: ConfigFile, message: string) {
-  const data = await request('commit', { ...file, revision: s.revision, message }, s.csrf)
+  const data = await request('commit', { path: file.path, content: file.content, revision: s.revision, message }, s.csrf)
   if (data.valid !== true) throw new Error('The server rejected this change. Return to the editor and validate again.')
   return text(data.revision ?? '')
 }

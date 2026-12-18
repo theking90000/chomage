@@ -8,17 +8,19 @@ import type { Instance } from '../src/api'
 function fixture(): Instance {
   return {
     instance: 'test-instance', revision: '0123456789abcdef', csrf: 'test-only', canEdit: true, push: true,
-    layout: 'files', files: [
-      { path: 'chomage.yaml', content: 'schema: chomage/v1\nlayout: files\n' },
-      { path: 'resources/machines/alpha.yaml', content: 'kind: Machine\nname: alpha\n' },
+    files: [
+      { path: 'my instance.yaml', documents: [{ kind: 'Cluster', name: 'test-instance' }],
+        content: 'apiVersion: chomage.dev/v1\nkind: Cluster\nmetadata: {name: test-instance}\nspec: {talos: v1.13.1}\n' },
+      { path: 'hardware/site/host.yaml', documents: [{ kind: 'Machine', name: 'alpha' }],
+        content: 'apiVersion: chomage.dev/v1\nkind: Machine\nmetadata: {name: alpha}\nspec: {role: worker}\n' },
     ],
-    cluster: { talos: 'v1.13.1', kubernetes: 'v1.37.5', flux: 'v2.10.0' },
-    gitops: { repository: 'ssh://git@git.example.org/platform/test.git', branch: 'generated/flux' },
+    cluster: { source: 'my instance.yaml', talos: 'v1.13.1', kubernetes: 'v1.37.5', flux: 'v2.10.0' },
+    gitops: { repository: 'ssh://git@git.example.org/platform/test.git', branch: 'main' },
     machines: [{
-      name: 'alpha', hostname: 'alpha', role: 'controlplane', arch: 'amd64', firmware: 'uefi', address: '192.0.2.1',
+      name: 'alpha', source: 'hardware/site/host.yaml', hostname: 'alpha', role: 'controlplane', arch: 'amd64', firmware: 'uefi', address: '192.0.2.1',
       phase: 'talos', ready: true, healthy: true, allocatableMiB: 4096, requestedMiB: 1024,
     }],
-    services: [], observedAt: '2026-02-01T04:05:06Z', blockers: [], changes: [],
+    applications: [], observedAt: '2026-02-01T04:05:06Z', blockers: [], changes: [],
   }
 }
 
@@ -67,14 +69,14 @@ test('absent observations never produce synthetic health or memory readings', as
   await screen.findByText('Awaiting observation')
   expect(screen.queryByText('Ready')).toBeNull()
   expect(screen.queryByRole('progressbar')).toBeNull()
-  expect(screen.getByText('No services declared')).toBeTruthy()
+  expect(screen.getByText('No applications declared')).toBeTruthy()
   await user.click(link(/alpha/))
   await screen.findByText('This machine has no recorded observation.')
   expect(screen.queryByText('Healthy')).toBeNull()
 })
 
 test('machine inventory, filters and details link to the correct declaration', async () => {
-  state.services = [{ name: 'sample', kind: 'http', machine: 'alpha' }]
+  state.applications = [{ name: 'sample', package: 'http', version: '1.0.0', machine: 'alpha' }]
   render(<App />)
   await screen.findByText('No planned changes')
   expect(screen.getByRole('progressbar').getAttribute('value')).toBe('1024')
@@ -84,9 +86,9 @@ test('machine inventory, filters and details link to the correct declaration', a
   await user.click(button('Clear search'))
   await user.click(link(/alpha/))
   await screen.findByText('Observed state')
-  expect(link('Edit configuration').getAttribute('href')).toBe('#config/resources/machines/alpha.yaml')
+  expect(link('Edit configuration').getAttribute('href')).toBe('#config/hardware/site/host.yaml')
   await user.click(link(/sample/))
-  await screen.findByText('Service declaration')
+  await screen.findByText('Application declaration')
   expect(link('alpha').getAttribute('href')).toBe('#machines/alpha')
 })
 
@@ -105,13 +107,13 @@ test('unreachable machines keep unknown condition and expose blockers as plain t
 
 test('read-only access hides all write controls and excludes out-of-scope files', async () => {
   state.canEdit = false
-  state.files.push({ path: 'private/token.yaml', content: 'not a document' })
-  state.files.push({ path: 'resources/services/kustomization.yaml', content: 'generated' })
+  state.files.push({ path: 'protected.yaml', content: 'never render', documents: [{ name: 'keys', kind: 'Keyring' }] })
+  state.files.push({ path: 'kustomization.yaml', content: 'excluded' })
   await config()
   expect(input().readOnly).toBe(true)
-  expect(screen.queryByText('New resource')).toBeNull()
+  expect(screen.queryByText('New application')).toBeNull()
   expect(screen.queryByText('Validate')).toBeNull()
-  expect(screen.queryByText('token.yaml')).toBeNull()
+  expect(screen.queryByText('protected.yaml')).toBeNull()
   expect(screen.queryByText('kustomization.yaml')).toBeNull()
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
@@ -121,7 +123,7 @@ test.each([true, false])('validation and a reviewed commit use the current revis
   await config()
   const content = input().value + '# verified edit\n'
   const original = state.revision
-  const path = 'chomage.yaml'
+  const path = 'my instance.yaml'
   edit(content)
   expect(button('Review changes').disabled).toBe(true)
   post = endpoint => {
@@ -176,41 +178,43 @@ test('stale revision errors keep the draft, with navigation guarded until explic
   edit('draft text')
   await user.click(button('Validate'))
   expect(screen.getByText(/Git revision changed/)).toBeTruthy()
-  await user.click(link('alpha.yaml'))
+  await user.click(link('host.yaml'))
   await screen.findByText('Discard your changes?')
   await user.click(button('Keep editing'))
   expect(input().value).toBe('draft text')
-  await user.click(link('alpha.yaml'))
+  await user.click(link('host.yaml'))
   await screen.findByText('Discard your changes?')
   await user.click(button('Discard changes'))
   expect(input().value).toBe(state.files[1].content)
 })
 
-test('new resources are typed drafts and cannot overwrite existing files', async () => {
+test('a new application reuses an approved package and can live at any unused path', async () => {
+  state.applications.push({ name: 'sample', package: 'http', version: '1.0.0', machine: 'alpha',
+    templateSpec: 'package: http\nversion: 1.0.0\nvalues:\n  machine: alpha\n' })
   await config()
-  await user.click(button('New resource'))
-  const name = screen.getByLabelText('Resource name')
-  await user.type(name, 'alpha')
+  await user.click(button('New application'))
+  const name = screen.getByLabelText('Application name')
+  const path = screen.getByLabelText('New YAML path')
+  await user.type(name, 'sample')
+  await user.type(path, 'fresh.yaml')
   expect(button('Create draft').disabled).toBe(true)
   await user.clear(name)
   await user.type(name, 'beta')
-  await user.selectOptions(screen.getByLabelText('Platform'), 'arm64/uefi')
+  await user.clear(path)
+  await user.type(path, 'my instance.yaml')
+  expect(button('Create draft').disabled).toBe(true)
+  await user.clear(path)
+  await user.type(path, '../escape.yaml')
+  expect(button('Create draft').disabled).toBe(true)
+  await user.clear(path)
+  await user.type(path, 'north/one #2.yaml')
   await user.click(button('Create draft'))
-  expect(input().value).toContain('kind: Machine\nname: beta\nspec:\n  role: worker')
-  expect(input().value).toContain('arch: arm64')
-  expect(location.hash).toBe('#config/resources/machines/beta.yaml')
+  expect(input().value).toContain('kind: Application\nmetadata:\n  name: "beta"\nspec:\n  package: http\n  version: 1.0.0')
+  expect(location.hash).toBe('#config/north/one%20%232.yaml')
+  expect(fetcher).toHaveBeenCalledTimes(1)
   await user.click(button('Discard'))
   await user.click(button('Discard changes'))
-  await user.click(button('New resource'))
-  await user.selectOptions(screen.getByLabelText('Resource type'), 'services')
-  await user.type(screen.getByLabelText('Resource name'), 'kustomization')
-  expect(button('Create draft').disabled).toBe(true)
-  await user.clear(screen.getByLabelText('Resource name'))
-  await user.type(screen.getByLabelText('Resource name'), 'welcome')
-  await user.click(button('Create draft'))
-  expect(input().value).toContain('apiVersion: chomage.dev/v1\nkind: Service\nmetadata:\n  name: welcome\nspec:\n  kind: http\n  machine: alpha')
-  expect(location.hash).toBe('#config/resources/services/welcome.yaml')
-  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(input().value).toBe(state.files[0].content)
 })
 
 test('initial load failures can be retried without reloading the browser', async () => {
@@ -221,14 +225,16 @@ test('initial load failures can be retried without reloading the browser', async
   await waitFor(() => expect(screen.getByText('Infrastructure overview')).toBeTruthy())
 })
 
-test('workload readiness is independent of Flux and the service links to its native source', async () => {
-  state.gitops = { ...state.gitops, branch: 'main', appliedRevision: 'fedcba9876543210', ready: true, observedAt: state.observedAt }
-  const source = 'deploy/platform/tenant/edge/release.yaml'
-  state.files.push({ path: source, content: 'kind: HelmRelease\n' })
-  state.services = [
-    { name: 'edge', kind: 'HelmRelease', machine: 'alpha', ready: false, observedAt: state.observedAt,
-      source, dependsOn: ['network'], provides: ['gateway'] },
-    { name: 'stale', kind: 'Service', machine: 'alpha', ready: true },
+test('workload readiness is independent of Flux and an application links to its full stream', async () => {
+  state.gitops = { ...state.gitops, appliedRevision: 'fedcba9876543210', ready: true, observedAt: state.observedAt }
+  const source = 'any/folder #1/placements.yaml'
+  const content = 'kind: Application\nmetadata: {name: edge}\n---\nkind: Application\nmetadata: {name: stale}\n'
+  state.files.push({ path: source, content, documents: [
+    { kind: 'Application', name: 'edge' }, { kind: 'Application', name: 'stale' },
+  ] })
+  state.applications = [
+    { name: 'edge', package: 'gateway', version: '1.2.3', machine: 'alpha', ready: false, observedAt: state.observedAt, source },
+    { name: 'stale', package: 'http', version: '1.0.0', machine: '', ready: true, source },
   ]
   render(<App />)
   await screen.findByText('0 of 2 ready')
@@ -236,16 +242,15 @@ test('workload readiness is independent of Flux and the service links to its nat
   expect(screen.getByText('fedcba987')).toBeTruthy()
   expect(link(/Flux applied.*Target 012345678/)).toBeTruthy()
   await user.click(link(/edge/))
-  await screen.findByText('Service declaration')
+  await screen.findByText('Application declaration')
   expect(screen.getByText('gateway')).toBeTruthy()
-  expect(screen.getByText('network')).toBeTruthy()
-  expect(link('Edit configuration').getAttribute('href')).toBe('#config/' + source)
+  expect(screen.getByText('1.2.3')).toBeTruthy()
+  expect(link('Edit configuration').getAttribute('href')).toBe('#config/any/folder%20%231/placements.yaml')
   await user.click(link('Edit configuration'))
   await screen.findByRole('textbox', { name: 'YAML configuration' })
-  expect(input().value).toBe('kind: HelmRelease\n')
-  await user.click(button('New resource'))
-  await user.selectOptions(screen.getByLabelText('Resource type'), 'services')
-  expect(screen.getByText(/local Kustomize input/)).toBeTruthy()
+  expect(input().value).toBe(content)
+  expect(screen.getByLabelText('Resources in this file').textContent).toContain('Application edge')
+  expect(screen.getByLabelText('Resources in this file').textContent).toContain('Application stale')
 })
 
 test('a failed refresh preserves the last response and retries without losing edits', async () => {
@@ -306,7 +311,7 @@ test('automatic polling detects new heads and protects in-progress drafts', asyn
   expect(button('Validate').disabled).toBe(true)
 })
 
-test('a head update inside review disables submission and keeps the editor contents', async () => {
+test.each(['head', 'credential'])('a %s update inside review disables submission and keeps the editor contents', async change => {
   vi.useFakeTimers()
   history.replaceState(null, '', '#config')
   await act(async () => { render(<App />) })
@@ -315,7 +320,8 @@ test('a head update inside review disables submission and keeps the editor conte
   fireEvent.click(button('Review changes'))
   fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'Adjust resources' } })
   expect(button('Commit and push').disabled).toBe(false)
-  state.revision = 'abcdefabcdefabcdef'
+  if (change === 'head') state.revision = 'abcdefabcdefabcdef'
+  else state.csrf = 'rotated'
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
   expect(button('Commit and push').disabled).toBe(true)
   fireEvent.click(button('Back to editor'))

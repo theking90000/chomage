@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "git", "telemetry", "resources", "scratchSize"],
+  "required": ["image", "binding", "git", "resources", "scratchSize"],
   "properties": {
     "image": {
       "type": "object",
@@ -24,38 +24,18 @@
         }
       }
     },
+    "binding": {
+      "type": "string",
+      "description": "Flux Kustomization namespace/name",
+      "pattern": "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
     "git": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repository", "existingSecret", "allowEdits"],
+      "required": ["readerSecret", "writerSecret"],
       "properties": {
-        "repository": {
-          "type": "string",
-          "pattern": "^ssh://git@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(/[a-zA-Z0-9_-]+)+/[a-zA-Z0-9_.-]+\\.git$",
-          "not": { "pattern": "\\.\\." }
-        },
-        "existingSecret": { "$ref": "#/definitions/secretName" },
-        "allowEdits": { "type": "boolean" }
-      }
-    },
-    "telemetry": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["enabled", "createRBAC", "syncNamespace", "workloadNamespace", "fluxName", "includeHelmReleases"],
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "createRBAC": { "type": "boolean" },
-        "syncNamespace": { "$ref": "#/definitions/optionalNamespace" },
-        "workloadNamespace": { "$ref": "#/definitions/optionalNamespace" },
-        "fluxName": { "$ref": "#/definitions/label" },
-        "includeHelmReleases": { "type": "boolean" }
-      },
-      "if": { "properties": { "enabled": { "const": true } } },
-      "then": {
-        "properties": {
-          "syncNamespace": { "minLength": 1 },
-          "workloadNamespace": { "minLength": 1 }
-        }
+        "readerSecret": { "$ref": "#/definitions/secretName" },
+        "writerSecret": { "oneOf": [{ "const": "" }, { "$ref": "#/definitions/secretName" }] }
       }
     },
     "resources": {
@@ -70,14 +50,6 @@
     "scratchSize": { "$ref": "#/definitions/size" }
   },
   "definitions": {
-    "label": {
-      "type": "string",
-      "maxLength": 63,
-      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
-    },
-    "optionalNamespace": {
-      "oneOf": [{ "const": "" }, { "$ref": "#/definitions/label" }]
-    },
     "secretName": {
       "type": "string",
       "maxLength": 253,

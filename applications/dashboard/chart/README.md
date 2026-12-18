@@ -1,49 +1,68 @@
 # Chomage dashboard chart
 
-This chart runs one dashboard pod. The image contains the backend at `/usr/local/bin/dashboard` and the frontend at `/opt/chomage/web`. The process binds to `127.0.0.1:8080` inside the pod. All three probes execute `/usr/local/bin/dashboard health` inside the container.
+This chart renders exactly one Deployment and one NetworkPolicy that denies ingress to its pods. The dashboard listens on `127.0.0.1:8080` inside the pod. Use a private Kubernetes port forward to reach it. The `Recreate` strategy briefly interrupts access during rollouts.
 
-The chart creates a dedicated ServiceAccount, a Deployment and an ingress-denying NetworkPolicy. It creates no Service, Ingress, persistent volume or Secret. The `Recreate` strategy avoids overlapping dashboard instances during a rollout and causes a short interruption. The Git checkout under `/tmp` is disposable.
+## Public application settings
 
-## Required values
+The [Application example](../examples/console.yaml) supplies an image repository without a tag, a pinned `sha256` digest, and CPU and memory settings. Its package and version select the chart. The instance contains no Kubernetes binding, account name or Git credential references.
 
-Supply the following fields in a public values file. The defaults intentionally leave them empty so an incomplete installation fails during rendering.
+## Platform contract
 
-| Value | Meaning |
+Before reconciling this release, provision a dedicated namespace isolated from ordinary workload installers. Create a runtime ServiceAccount in that namespace **named exactly after the Helm release**. The pod uses its projected API token. The chart never creates a ServiceAccount, Role, RoleBinding or Secret.
+
+In the Flux binding namespace, grant that runtime account only `get` on the named `kustomizations.kustomize.toolkit.fluxcd.io` and `gitrepositories.source.toolkit.fluxcd.io` using `resourceNames`. Both objects must have the same namespace and name. The dashboard requires no Secret API reads, Kubernetes writes or cluster-wide permissions. Keep permission to install or change this Deployment restricted to trusted release automation. A pod author in this namespace could mount the same credentials.
+
+At reconciliation, supply the following Helm values for the authorized release. Keep them out of public Application values. The binding and reader are required. The platform must reserve these fields and reject attempts to override them before rendering.
+
+| Platform value | Meaning |
 | --- | --- |
-| `image.repository` | Registry and image path without a tag or digest |
-| `image.digest` | Pinned image manifest digest in `sha256:<64 lowercase hex characters>` form |
-| `git.repository` | Instance URL in `ssh://git@host/owner/repository.git` form |
-| `git.existingSecret` | Name of a pre-existing Secret in the release namespace |
+| `image.pullSecrets` | Optional list of existing registry Secret names |
+| `binding` | One existing Flux Kustomization in `namespace/name` form, such as `chomage-sync/chomage` |
+| `git.readerSecret` | Name of an existing repository-specific reader Secret in the release namespace |
+| `git.writerSecret` | Optional name of a separate writer Secret in the same namespace. The empty default keeps the dashboard read-only. |
 
-Use a dedicated repository key and independently verified SSH host entries. Provision the Secret outside the public chart inputs. Its keys must be `identity` and `known_hosts`. Only these files are projected under `/var/run/chomage/git`, read-only with mode `0440`. The process runs as UID and GID 65532 with the same filesystem group.
+The binding appears on the pod as the `chomage.dev/kustomization` annotation. The Downward API projects it into `/var/run/chomage/binding/kustomization`.
 
-For a private image registry, supply a list of existing pull Secret names in `image.pullSecrets`. The chart source in Flux has its own registry authentication.
+On every operation the dashboard reads the Kustomization, follows its GitRepository source reference and obtains the SSH URL, branch, revision and target namespace from those live objects. It requires a local target namespace and the single branch `main`. Suspended or deleting objects, alternate sources, remote clusters, redirects and conflicting refs prevent access. A missing binding or revoked API access also blocks Git operations. Flux status changes alone preserve a draft's authorization.
 
-## Optional access
+## Credentials and rotation
 
-- `git.allowEdits` defaults to false. Enable it only with a repository-specific writer key. A push to a watched path can trigger workload reconciliation.
-- `telemetry.enabled` defaults to false. In this mode the pod has no mounted Kubernetes API token or runtime RoleBindings from the chart.
-- To enable observations, set `telemetry.enabled` to true and supply `telemetry.syncNamespace` and `telemetry.workloadNamespace`. The sync Role permits only `get` on the GitRepository and Kustomization named by `telemetry.fluxName` (default `chomage`). The workload Role permits `get` and `list` on Deployments, DaemonSets and StatefulSets. Add `telemetry.includeHelmReleases: true` only when HelmRelease observations are needed.
-- If the Helm installer cannot manage the two target namespaces, set `telemetry.createRBAC` to false and provision the corresponding reader Roles and RoleBindings separately. Bind them to the ServiceAccount named after the release in the release namespace.
+Provision each Git Secret outside the public chart inputs. Each projection contains exactly these files.
 
-The runtime has no Kubernetes write permissions from this chart. The NetworkPolicy leaves egress unchanged. Existing egress restrictions must allow DNS and SSH to the instance host, plus the Kubernetes API when observations are enabled.
+| File | Contents |
+| --- | --- |
+| `repository` | Approved canonical URL matching the GitRepository exactly, such as `ssh://git@host/owner/instance.git` or `ssh://git@host:2222/owner/instance`. A single trailing line feed is accepted. |
+| `identity` | Dedicated unencrypted Ed25519 SSH key scoped to this repository |
+| `known_hosts` | Independently verified Ed25519 entries for the exact hostname, or `[host]:port` for a custom port |
+
+The pod reads the Secret projections at `/var/run/chomage/reader` and, when selected, `/var/run/chomage/writer`. Both are read-only with file mode `0440`. The pod runs as UID and GID 65532 with the same filesystem group. Its disposable bare repository and temporary SSH files live under a bounded `/tmp` volume.
+
+Give the reader only Git read access. Enabling edits requires a different key with the same repository and host pins. The reader handles fetches and revision checks. The writer handles only the reviewed single-file push. A missing or invalid writer projection cannot authorize changes. If a referenced Secret is missing at startup, Kubernetes waits for it before starting the pod.
+
+The backend rechecks the live binding and the mounted credentials before pushing. A replaced Flux object, changed spec or rotated key invalidates the previous review. To revoke access immediately, revoke the deploy key at the Git provider and remove the writer reference or roll the pod. A running pod can retain old projected files while Kubernetes propagates updates. A Git push can trigger Flux reconciliation of watched paths. It never directly applies host changes.
+
+## Optional workload observations
+
+An administrator can separately grant the release ServiceAccount read access in the Kustomization's target namespace. Use a namespaced Role with verb `get` and explicit `resourceNames` for only the relevant Deployments, StatefulSets or DaemonSets in the `apps` API group. For example, an HTTP application named `welcome` needs only `get` on the Deployment named `welcome`. The subject is the ServiceAccount named after the Helm release in the release namespace.
+
+For a native release, optional `get` on the named `helmreleases.helm.toolkit.fluxcd.io` lets the dashboard follow its local `spec.releaseName`. Grant the corresponding controller name as well. The dashboard inspects controllers with the application or release name and does not enumerate the namespace. Workloads with other names require a separate mapping. Unobserved applications remain unknown. Reads have a four-second budget and cover up to 64 declared applications per refresh.
+
+The NetworkPolicy leaves egress unchanged. Existing egress restrictions must allow DNS, SSH to the approved Git host and the Kubernetes API. The image contains the backend at `/usr/local/bin/dashboard` and frontend at `/opt/chomage/web`. All probes execute `/usr/local/bin/dashboard health` inside the container.
 
 ## Validate and access
 
-From `applications/dashboard`, run these local checks against your values.
+Run the offline checks from `applications/dashboard`. The suite verifies the example's package and version, checks that rendering without platform references fails, and runs Helm lint, template and package checks using synthetic platform values merged with `spec.values`. It checks read-only and writer-enabled deployments and the exact set of rendered resources.
 
 ```sh
-helm lint chart --strict --values examples/values.yaml
-helm template chomage-dashboard chart --namespace chomage-dashboard --values examples/values.yaml
-kubectl-1.37 kustomize examples
+python3 chart-tests/check.py
 ```
 
-The schema rejects unsupported keys, missing image pins, incorrectly typed booleans and malformed paths. CPU quantities use `m`. Memory, ephemeral storage and `scratchSize` use `Mi`. Requests must fit the limits. The scratch volume must fit the ephemeral storage limit, leaving room for container logs.
+The schema rejects unsupported keys, missing image pins, malformed references and identical reader and writer Secret names. CPU quantities use `m`. Memory, ephemeral storage and `scratchSize` use `Mi`. Requests must fit the limits. Leave enough ephemeral storage above the scratch volume for container logs.
 
-After deployment, use a Kubernetes identity authorized for pod port forwarding. Keep access to this tunnel restricted, especially in edit mode.
+Restrict pod port forwarding to trusted operators. Anyone who can reach the forwarded port can use the dashboard's active Git permissions. After deployment, set `release_namespace` to the isolated namespace where the platform installed `console` and open a local tunnel.
 
 ```sh
-kubectl -n chomage-dashboard port-forward --address 127.0.0.1 deployment/chomage-dashboard 8080:8080
+kubectl -n "$release_namespace" port-forward --address 127.0.0.1 deployment/console 8080:8080
 ```
 
-Open [the local dashboard](http://127.0.0.1:8080/). Stop the tunnel when finished.
+Open [the local dashboard](http://127.0.0.1:8080/) and stop the tunnel when finished.

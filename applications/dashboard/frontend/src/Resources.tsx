@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { observed, recorded, sourceFile, type Kind, type Machine, type Service } from './api'
+import { observed, recorded, sourceFile, type Kind, type Machine, type Application } from './api'
 import { Readiness, Revision } from './Delivery'
 import { AddButton, Definitions, FileAction, Heading, Icon, ObservedAt, Panel, sections, Timestamp, useDashboard, type Tone } from './ui'
 
@@ -38,31 +38,31 @@ function Memory({ item }: { item: Machine }) {
   </div>
 }
 
-type Resource = Machine | Service
+type Resource = Machine | Application
 
 function ResourceName({ item }: { item: Resource }) {
-  const service = 'kind' in item
+  const application = 'package' in item
   return <div className="resource-name">
-    <span className="mini"><Icon name={service ? 'service' : 'machine'} /></span>
+    <span className="mini"><Icon name={application ? 'application' : 'machine'} /></span>
     <div className="name-lines">
       <strong>{item.name}</strong>
-      <span className="minor">{service ? (item.kind || 'service').toUpperCase() : role(item.role)}</span>
+      <span className="minor">{application ? item.package + ' · ' + item.version : role(item.role)}</span>
     </div>
   </div>
 }
 
 function Table({ kind, items }: { kind: Kind; items: Resource[] }) {
   const machine = kind === 'machines'
-  const columns = machine ? ['Machine', 'Platform', 'Memory requests', 'Health'] : ['Service', 'Placement', 'Workload']
-  const row = machine ? 'machine-row' : 'service-row'
+  const columns = machine ? ['Machine', 'Platform', 'Memory requests', 'Health'] : ['Application', 'Placement', 'Workload']
+  const row = machine ? 'machine-row' : 'application-row'
   return <div className="resource-table">
     <div className={'column-labels ' + row}>{columns.map(col => <span key={col}>{col}</span>)}</div>
     <ul>{items.map(item => <li key={item.name}>
       <a href={'#' + kind + '/' + encodeURIComponent(item.name)} className={'resource-row ' + row}>
         <ResourceName item={item} />
-        {'kind' in item
+        {'package' in item
           ? <>
-            <span className="placement"><Icon name="machine" />{item.machine || 'Unassigned'}</span>
+            <span className="placement"><Icon name="machine" />{item.machine || (item.source ? 'Unassigned' : 'Unknown')}</span>
             <Readiness item={item} />
           </>
           : <>
@@ -77,17 +77,14 @@ function Table({ kind, items }: { kind: Kind; items: Resource[] }) {
 }
 
 function Empty({ kind }: { kind: Kind }) {
-  const { state } = useDashboard()
   const machine = kind === 'machines'
-  const canAdd = machine || Boolean(state.machines.length && state.gitops.repository)
   return <div className="empty">
-    <span className="outline-icon"><Icon name={machine ? 'machine' : 'service'} /></span>
+    <span className="outline-icon"><Icon name={machine ? 'machine' : 'application'} /></span>
     <div className="name-lines">
       <strong>No {kind} declared</strong>
-      <p className="hint">{machine ? 'Define the first node in the instance configuration.'
-        : 'Service placement will appear here once configured.'}</p>
+      <p className="hint">{machine ? 'Declare a Machine resource in the instance repository.'
+        : 'Declare an Application in Git to select a package and version.'}</p>
     </div>
-    {canAdd && <AddButton kind={kind} compact />}
   </div>
 }
 
@@ -107,7 +104,7 @@ export function Listing({ kind }: { kind: Kind }) {
   const machine = kind === 'machines'
   const query = search.trim().toLowerCase()
   const matches = state[kind].filter(item => {
-    const values = 'kind' in item ? [item.name, item.kind, item.machine, item.source || '', ...(item.dependsOn ?? []), ...(item.provides ?? [])]
+    const values = 'package' in item ? [item.name, item.package, item.version, item.machine, item.source || '']
       : [item.name, item.hostname, item.address, item.arch, item.firmware, item.role, role(item.role),
         machineStatus(item, observed(state))[1]]
     return values.some(value => value.toLowerCase().includes(query))
@@ -119,7 +116,7 @@ export function Listing({ kind }: { kind: Kind }) {
   </label>
   const title = <>{machine ? 'Inventory' : 'Placements'}<span className="total" aria-live="polite">{matches.length}</span></>
   return <>
-    <Heading title={sections[kind][0]} extra={<AddButton kind={kind} />}>
+    <Heading title={sections[kind][0]} extra={machine ? undefined : <AddButton />}>
       {machine ? <ObservedAt /> : <p className="hint">Desired placement and last reported workload readiness.</p>}
     </Heading>
     <Panel title={title} extra={box}>
@@ -134,7 +131,7 @@ export function Listing({ kind }: { kind: Kind }) {
 
 function MachineDetails({ item, path }: { item: Machine; path: string }) {
   const { state } = useDashboard()
-  const services = state.services.filter(s => s.machine === item.name)
+  const applications = state.applications.filter(a => a.machine === item.name)
   const issues = [...state.blockers, ...state.changes].some(f => f.target === item.name)
   const talos = item.phase === 'talos'
   return <>
@@ -145,7 +142,7 @@ function MachineDetails({ item, path }: { item: Machine; path: string }) {
       <Panel title="Desired configuration"><Definitions rows={[
         ['Role', role(item.role)], ['Hostname', <code>{item.hostname || '—'}</code>],
         ['Address', <code>{item.address || '—'}</code>], ['Architecture', <code>{item.arch}</code>],
-        ['Firmware', item.firmware.toUpperCase()], ['Source file', <code>{path}</code>],
+        ['Firmware', item.firmware.toUpperCase()], ['Source file', path ? <code>{path}</code> : 'Protected stream'],
       ]} /></Panel>
       <Panel title="Observed state">
         {observed(state) && item.phase ? <Definitions rows={[
@@ -156,32 +153,25 @@ function MachineDetails({ item, path }: { item: Machine; path: string }) {
         ]} /> : <div className="card-body"><p className="hint">This machine has no recorded observation.</p></div>}
       </Panel>
     </div>
-    <Panel title={<>Placed services<span className="total">{services.length}</span></>}>
-      {services.length ? <Table kind="services" items={services} />
-        : <div className="card-body"><p className="hint">No services are assigned to this machine.</p></div>}
+    <Panel title={<>Placed applications<span className="total">{applications.length}</span></>}>
+      {applications.length ? <Table kind="applications" items={applications} />
+        : <div className="card-body"><p className="hint">No applications are assigned to this machine.</p></div>}
     </Panel>
     {issues && <a className="link" href="#plan">Review findings for this machine<Icon name="forward" /></a>}
   </>
 }
 
-function Labels({ names }: { names?: string[] }) {
-  if (!names) return <>Not reported</>
-  if (!names.length) return <>None declared</>
-  return <ul className="labels">{names.map((name, i) => <li key={i}><code>{name}</code></li>)}</ul>
-}
-
-function ServiceDetails({ item, path }: { item: Service; path: string }) {
+function ApplicationDetails({ item, path }: { item: Application; path: string }) {
   const { state } = useDashboard()
   const machine = state.machines.find(m => m.name === item.machine)
   return <>
-    <Heading title={item.name} extra={<FileAction path={path} />}><p className="hint">Service declaration</p></Heading>
+    <Heading title={item.name} extra={<FileAction path={path} />}><p className="hint">Application declaration</p></Heading>
     <div className="columns balanced">
       <Panel title="Desired configuration"><Definitions rows={[
-        ['Service type', <code>{item.kind}</code>],
-        ['Machine', machine ? <a href={'#machines/' + machine.name} className="link">{item.machine}</a> : 'Unassigned'],
-        ['Depends on', <Labels names={item.dependsOn} />],
-        ['Provides', <Labels names={item.provides} />],
-        ['Source file', <code>{path}</code>],
+        ['Package', <code>{item.package}</code>],
+        ['Chart version', <code>{item.version}</code>],
+        ['Machine', machine ? <a href={'#machines/' + machine.name} className="link">{item.machine}</a> : item.source ? 'Unassigned' : 'Unknown'],
+        ['Source file', path ? <code>{path}</code> : 'Protected stream'],
       ]} /></Panel>
       <Panel title="Observed state"><Definitions rows={[
         ['Workload', <Readiness item={item} />],
@@ -207,6 +197,6 @@ export function Details({ kind, name }: { kind: Kind; name: string }) {
     {!item ? <Panel title="Resource unavailable"><div className="card-body">
       <p className="hint">This resource is absent from the current revision.</p>
     </div></Panel>
-      : 'kind' in item ? <ServiceDetails item={item} path={path} /> : <MachineDetails item={item} path={path} />}
+      : 'package' in item ? <ApplicationDetails item={item} path={path} /> : <MachineDetails item={item} path={path} />}
   </>
 }

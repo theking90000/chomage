@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest'
-import { canEdit, instance, validName } from '../src/api'
+import { allowedPath, canEdit, instance, validName } from '../src/api'
 import { diff } from '../src/diff'
 import { fluxTarget } from '../src/Delivery'
 
 test('normalizes empty Go slices without granting edit access for a missing token', () => {
-  const state = instance({ instance: 'fresh', revision: 'feed0323', machines: null, services: null, canEdit: true })
+  const state = instance({ instance: 'fresh', revision: 'feed0323', machines: null, applications: null, canEdit: true })
   expect(state.machines).toEqual([])
-  expect(state.services).toEqual([])
+  expect(state.applications).toEqual([])
   expect(canEdit(state)).toBe(false)
 })
 
@@ -26,18 +26,22 @@ test('large replacements do not allocate a quadratic diff matrix', () => {
   expect(entries.map(line => line.type)).toEqual(['removed', 'added'])
 })
 
-test('a generated branch never implicitly compares its target against main', () => {
-  const state = instance({ instance: 'test', revision: 'abc', gitops: { branch: 'generated/flux' } })
-  expect(fluxTarget(state)).toBeUndefined()
+test('the live source target takes precedence over the current Git head', () => {
+  const state = instance({ instance: 'test', revision: 'abc', gitops: { branch: 'main' } })
+  expect(fluxTarget(state)).toBe('abc')
   state.gitops.desiredRevision = 'def'
   expect(fluxTarget(state)).toBe('def')
-  state.gitops = { branch: 'main' }
-  expect(fluxTarget(state)).toBe('abc')
 })
 
-test('only approved documents are offered to the editor', () => {
-  const paths = ['deploy/public.yaml', 'deploy/cat/app.yaml', 'deploy/a/b/c/helm.yaml', 'deploy/a/b/c/d/bad.yaml',
-    'deploy/.env', 'deploy/../private.yaml', 'resources/services/kustomization.yaml', 'resources/services/hello.yaml']
-  const state = instance({ instance: 'test', revision: 'abc', files: paths.map(path => ({ path, content: '' })) })
-  expect(state.files.map(f => f.path)).toEqual([...paths.slice(0, 3), paths.at(-1)])
+test('location does not define document identity or authorize protected streams', () => {
+  const paths = ['one.yaml', 'site/production.yaml', 'a/b/c/d/space #2.yaml', 'région/ö.yaml']
+  const documents = [{ kind: 'Machine', name: 'alpha' }]
+  const files = paths.map(path => ({ path, content: '', documents }))
+  files.push({ path: 'protected.yaml', content: '', documents: [...documents, { kind: 'Keyring', name: 'keys' }] })
+  const state = instance({ instance: 'test', revision: 'abc', files })
+  expect(state.files.map(f => f.path)).toEqual(paths)
+  for (const path of ['unapproved.yml', '/path.yaml', '.git/config.yaml', 'foo/../secret.yaml', 'a//file.yaml',
+    'dir/kustomization.yaml', 'a:b.yaml', 'a\\b.yaml', 'a\nb.yaml', 'a'.repeat(251) + '.yaml']) {
+    expect(allowedPath(path)).toBe(false)
+  }
 })

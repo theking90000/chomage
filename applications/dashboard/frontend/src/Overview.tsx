@@ -1,4 +1,4 @@
-import { canCreate, observed, recorded, rootFile, type Finding, type Instance } from './api'
+import { canCreate, observed, recorded, type Finding, type Instance } from './api'
 import { Delivery, fluxTarget, Readiness, Revision } from './Delivery'
 import { Inventory } from './Resources'
 import { AddButton, count, Definitions, FileAction, Heading, Icon, ObservedAt, Panel, Timestamp, useDashboard } from './ui'
@@ -6,7 +6,7 @@ import { AddButton, count, Definitions, FileAction, Heading, Icon, ObservedAt, P
 function Platform() {
   const { state } = useDashboard()
   const versions = [['talos', 'Talos Linux'], ['kubernetes', 'Kubernetes'], ['flux', 'Flux']] as const
-  return <Panel title="Desired versions" extra={<FileAction path={rootFile} small />}>
+  return <Panel title="Desired versions" extra={<FileAction path={state.cluster.source || ''} small />}>
     <ul className="versions">{versions.map(([key, title]) => {
       const glyph = key === 'flux' ? 'sync' : key
       return <li key={key}>
@@ -93,7 +93,7 @@ export function Overview() {
     <Delivery />
     <Banner />
     <div className="columns">
-      <div className="panels"><Inventory kind="machines" /><Inventory kind="services" /></div>
+      <div className="panels"><Inventory kind="machines" /><Inventory kind="applications" /></div>
       <div className="panels"><Platform /><GitOps /></div>
     </div>
   </>

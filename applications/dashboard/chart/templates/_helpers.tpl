@@ -11,6 +11,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- end -}}
 
 {{- define "dashboard.validate" -}}
+{{- if eq .Values.git.readerSecret .Values.git.writerSecret -}}
+  {{- fail "git.writerSecret must differ from git.readerSecret" -}}
+{{- end -}}
 {{- $resources := .Values.resources -}}
 {{- range $name, $suffix := dict "cpu" "m" "memory" "Mi" "ephemeral-storage" "Mi" -}}
   {{- $request := index $resources.requests $name | trimSuffix $suffix | int64 -}}

@@ -1,0 +1,30 @@
+# Build from the repository root with Containerfile.dockerignore.
+# Each pin is an OCI index including Linux amd64 and arm64.
+FROM docker.io/library/node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web
+WORKDIR /src
+COPY applications/dashboard/frontend/package.json applications/dashboard/frontend/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY applications/dashboard/frontend/index.html applications/dashboard/frontend/tsconfig.json ./
+COPY applications/dashboard/frontend/src/ ./src/
+RUN npm run build
+
+FROM docker.io/library/golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS server
+WORKDIR /src
+ENV GOTOOLCHAIN=local CGO_ENABLED=0
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+COPY configuration/intent/ ./configuration/intent/
+COPY integrations/gitaccess/ ./integrations/gitaccess/
+COPY applications/dashboard/backend/ ./applications/dashboard/backend/
+RUN GOPROXY=off go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" \
+    -o /out/dashboard ./applications/dashboard/backend
+
+FROM docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+RUN apk add --no-cache git openssh-client-default \
+    && addgroup -S -g 65532 dashboard \
+    && adduser -S -D -H -u 65532 -G dashboard -s /sbin/nologin dashboard \
+    && test -x /usr/bin/git && test -x /usr/bin/ssh
+COPY --from=server /out/dashboard /usr/local/bin/dashboard
+COPY --from=web /src/dist/ /opt/chomage/web/
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/dashboard"]

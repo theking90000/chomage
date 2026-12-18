@@ -1,14 +1,14 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react'
-import { canCreate, canEdit, observed, type Instance, type Kind } from './api'
+import { canCreate, canEdit, fileLink, observed, type Instance } from './api'
 
-type Glyph = 'overview' | 'machine' | 'service' | 'sync' | 'plan' | 'config' | 'revision' | 'branch'
+type Glyph = 'overview' | 'machine' | 'application' | 'sync' | 'plan' | 'config' | 'revision' | 'branch'
   | 'copy' | 'check' | 'warning' | 'info' | 'plus' | 'close' | 'next' | 'forward' | 'back' | 'clock'
   | 'search' | 'edit' | 'lock' | 'file' | 'talos' | 'kubernetes'
 
 export const sections = {
   overview: ['Overview', 'overview'],
   machines: ['Machines', 'machine'],
-  services: ['Services', 'service'],
+  applications: ['Applications', 'application'],
   plan: ['Reconciliation', 'plan'],
   config: ['Configuration', 'config'],
 } as const
@@ -22,7 +22,7 @@ interface Dashboard {
   refresh: () => void
   refreshing: boolean
   changed: boolean
-  create: (kind?: Kind) => void
+  create: () => void
   copy: (text: string) => void
 }
 
@@ -71,8 +71,8 @@ export function Header({ section, dirty, state, copy }: {
           return <a key={key} href={'#' + key} aria-label={title} aria-current={section === key ? 'page' : undefined}>
             <Icon name={glyph} />
             <span className="nav-title">{title}</span>
-            <span className="nav-short">{key === 'plan' ? 'Plan' : key === 'config' ? 'Files' : title}</span>
-            {(key === 'machines' || key === 'services') && <span className="nav-count">{state[key].length}</span>}
+            <span className="nav-short">{key === 'plan' ? 'Plan' : key === 'config' ? 'Files' : key === 'applications' ? 'Apps' : title}</span>
+            {(key === 'machines' || key === 'applications') && <span className="nav-count">{state[key].length}</span>}
             {key === 'plan' && state.blockers.length > 0 && <span className="nav-alert">{state.blockers.length}</span>}
             {key === 'config' && dirty && <span className="unsaved">Draft</span>}
           </a>
@@ -135,18 +135,16 @@ export function FileAction({ path, small }: { path: string; small?: boolean }) {
   if (!state.files.some(f => f.path === path)) return null
   const editing = canEdit(state)
   const label = editing ? 'Edit configuration' : 'View configuration'
-  return small ? <a href={'#config/' + path} className="icon-button" title={label} aria-label={label}>
+  return small ? <a href={fileLink(path)} className="icon-button" title={label} aria-label={label}>
     <Icon name={editing ? 'edit' : 'file'} />
-  </a> : <a className="button primary" href={'#config/' + path}><Icon name="file" />{label}</a>
+  </a> : <a className="button primary" href={fileLink(path)}><Icon name="file" />{label}</a>
 }
 
-export function AddButton({ kind, compact }: { kind?: Kind; compact?: boolean }) {
+export function AddButton() {
   const { state, create, changed } = useDashboard()
   if (!canCreate(state) || changed) return null
-  const name = kind === 'machines' ? 'machine' : kind === 'services'
-    ? state.gitops.branch === 'main' ? 'service input' : 'service' : 'resource'
-  return <button className={compact ? 'button compact' : 'button primary'} onClick={() => create(kind)}>
-    <Icon name="plus" />{compact ? 'Add ' : 'New '}{name}
+  return <button className="button primary" onClick={create}>
+    <Icon name="plus" />New application
   </button>
 }
 

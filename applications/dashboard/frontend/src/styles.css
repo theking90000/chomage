@@ -305,14 +305,14 @@ main.frame { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ga
 
 /* Resource lists */
 .resource-table { container-type: inline-size }
-.machine-row, .service-row {
+.machine-row, .application-row {
   display: grid;
   align-items: center;
   column-gap: clamp(14px, 2.5cqw, 32px);
   padding-inline: var(--pad);
 }
 .machine-row { grid-template-columns: minmax(0, 1.55fr) minmax(77px, .75fr) minmax(154px, 1.6fr) minmax(97px, 1fr) 16px }
-.service-row { grid-template-columns: minmax(0, 2.3fr) minmax(0, 1.6fr) minmax(97px, 1fr) 16px }
+.application-row { grid-template-columns: minmax(0, 2.3fr) minmax(0, 1.6fr) minmax(97px, 1fr) 16px }
 .column-labels {
   padding-block: 9px;
   background: var(--wash);
@@ -327,7 +327,7 @@ main.frame { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ga
 .resource-table li:last-child .resource-row { border-radius: 0 0 12px 12px }
 .resource-table li + li, .versions li + li, .findings li + li, .pair + .pair { border-top: 1px solid var(--light-line) }
 .resource-name, .placement { display: flex; align-items: center; gap: 11px; min-width: 0 }
-.service-row .mini, .sync.mini { background: #f1eefb; color: #6554ac }
+.application-row .mini, .sync.mini { background: #f1eefb; color: #6554ac }
 .name-lines, .arch { display: grid; gap: 2px; min-width: 0 }
 .placement { font-size: .94rem }
 .placement .icon { width: 16px; height: 16px; color: var(--muted) }
@@ -411,6 +411,21 @@ input::placeholder { color: #647777 }
 }
 .editor-head code { margin-right: auto; font-size: .93rem }
 .editor-head .status { flex: none; white-space: nowrap }
+.stream-resources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 var(--pad) 14px;
+}
+.stream-resources span {
+  padding: 4px 8px;
+  font-size: .82rem;
+  color: var(--muted);
+  border-radius: 6px;
+  background: var(--wash);
+  overflow-wrap: anywhere;
+}
+.stream-resources strong { color: var(--accent-strong) }
 .editor-body {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -550,19 +565,19 @@ dialog::backdrop { background: #071a1eb0 }
     grid-template-areas: "node status arrow" "platform platform platform" "memory memory memory";
     gap: 8px;
   }
-  .resource-row .mini, .service-row.column-labels { display: none }
+  .resource-row .mini, .application-row.column-labels { display: none }
   .machine-row .status { max-width: 96px; padding: 3px 6px; font-size: .8rem }
   .machine-row .memory { max-width: none }
   .machine-row .meter-caption::before { content: "Requests" }
-  .service-row.resource-row {
+  .application-row.resource-row {
     grid-template-columns: minmax(0, 1fr) auto 14px;
     grid-template-areas: "node status arrow" "placement status arrow";
     gap: 6px 10px;
   }
-  .service-row .resource-name { grid-area: node }
-  .service-row .status { grid-area: status }
-  .service-row > .icon { grid-area: arrow }
-  .service-row .placement { grid-area: placement }
+  .application-row .resource-name { grid-area: node }
+  .application-row .status { grid-area: status }
+  .application-row > .icon { grid-area: arrow }
+  .application-row .placement { grid-area: placement }
   .placement { gap: 6px; font-size: .88rem }
 }
 

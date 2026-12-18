@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { canEdit, commit, errorText, rootFile, validate, type ConfigFile, type Plan } from './api'
+import { canEdit, commit, errorText, fileLink, validate, type ConfigFile, type Plan } from './api'
 import { diff } from './diff'
 import { Findings } from './Overview'
 import { AddButton, count, Heading, Icon, Modal, Panel, short, useDashboard } from './ui'
@@ -27,7 +27,7 @@ function FileList({ active, draft }: { active: string; draft: ConfigFile | null 
     <label className="mobile-files">
       <Icon name="file" />
       <select aria-label="Configuration file" value={active} onChange={event => {
-        location.hash = 'config/' + event.currentTarget.value
+        location.hash = fileLink(event.currentTarget.value)
       }}>
         {!files.includes(active) && <option value={active}>Choose a file</option>}
         {files.map(path => <option value={path} key={path}>{path}</option>)}
@@ -40,7 +40,7 @@ function FileList({ active, draft }: { active: string; draft: ConfigFile | null 
           const entries = files.filter(path => folderOf(path) === folder)
           return <div key={folder}>
             {folder && <h3>{folder}</h3>}
-            {entries.map(path => <a key={path} href={'#config/' + path} className="file"
+            {entries.map(path => <a key={path} href={fileLink(path)} className="file"
               title={path} aria-current={path === active ? 'page' : undefined}>
               <Icon name="file" /><span>{path.slice(folder.length)}</span>
             </a>)}
@@ -146,7 +146,7 @@ function Editor({ file, original, change, discard, onSaving, onCommitted }: File
     const content = original?.includes('\r\n') ? value.replaceAll('\n', '\r\n') : value
     generation.current++
     setResult(undefined)
-    change(content === original ? null : { path: file.path, content })
+    change(content === original ? null : { ...file, content })
   }
 
   async function check() {
@@ -171,6 +171,9 @@ function Editor({ file, original, change, discard, onSaving, onCommitted }: File
         <Icon name="copy" />
       </button>
     </div>
+    {file.documents && file.documents.length > 1 && <div className="stream-resources" aria-label="Resources in this file">
+      {file.documents.map(doc => <span key={doc.kind + '/' + doc.name}>{doc.kind} <strong>{doc.name}</strong></span>)}
+    </div>}
     <div className="editor-body">
       <pre ref={numbers} className="numbers" aria-hidden="true">{lines}</pre>
       <textarea className="source" aria-label="YAML configuration" readOnly={!editable} autoComplete="off"
@@ -207,7 +210,7 @@ interface ConfigurationProps extends EditorControls {
 
 export function Configuration({ selected, draft, ...controls }: ConfigurationProps) {
   const { state } = useDashboard()
-  const path = selected || draft?.path || rootFile
+  const path = selected || draft?.path || state.cluster.source || state.files[0]?.path || ''
   const original = state.files.find(f => f.path === path)
   const file = draft?.path === path ? draft : original
   return <>
@@ -219,7 +222,7 @@ export function Configuration({ selected, draft, ...controls }: ConfigurationPro
       <FileList active={path} draft={draft} />
       {file ? <Editor key={path} {...controls} file={file} original={original?.content} />
         : <Panel title="File unavailable"><div className="card-body">
-          <p className="hint">Choose a file from the current revision.</p>
+          <p className="hint">{state.files.length ? 'Choose a file from the current revision.' : 'No public YAML files are available. Protected documents stay in Git.'}</p>
         </div></Panel>}
     </div>
   </>

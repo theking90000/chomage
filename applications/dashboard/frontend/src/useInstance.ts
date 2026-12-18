@@ -7,7 +7,8 @@ const pollPeriod = 30_000
 // unchanged. This also covers a new document when its path is still free.
 export function canRetain(current: Instance, incoming: Instance, draft: ConfigFile) {
   const source = (state: Instance) => state.files.find(f => f.path === draft.path)?.content
-  return current.instance === incoming.instance && canEdit(incoming) && current.layout === incoming.layout &&
+  return current.instance === incoming.instance && current.gitops.repository === incoming.gitops.repository &&
+    current.gitops.branch === incoming.gitops.branch && canEdit(incoming) &&
     current.push === incoming.push && source(current) === source(incoming)
 }
 
@@ -48,8 +49,10 @@ export function useInstance(locked: boolean, saving: boolean) {
       if (writing && !afterCommit) return
       setConfirmed(new Date().toISOString())
       setError('')
-      const changed = current && (latest.revision !== current.revision || latest.instance !== current.instance ||
-        latest.push !== current.push || canEdit(latest) !== canEdit(current) || latest.layout !== current.layout)
+      // The server binds the review token to the live Flux objects and both
+      // projected Git keys. A rotation can leave the Git revision unchanged.
+      const changed = current && (latest.csrf !== current.csrf || latest.revision !== current.revision || latest.instance !== current.instance ||
+        latest.push !== current.push || canEdit(latest) !== canEdit(current))
       if (!afterCommit && protect && changed) {
         setIncoming(latest)
       } else {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { type ConfigFile, type Kind } from './api'
+import { fileLink, type ConfigFile } from './api'
 import { Configuration } from './Configuration'
 import { NewResource } from './NewResource'
 import { Overview, Reconciliation } from './Overview'
@@ -15,7 +15,9 @@ type Action =
 function route(hash: string) {
   const [key, ...rest] = hash.slice(1).split('/')
   const section = Object.hasOwn(sections, key) ? key as Section : 'overview'
-  return { section, selected: rest.join('/') }
+  let selected = ''
+  try { selected = decodeURIComponent(rest.join('/')) } catch { /* malformed URL */ }
+  return { section, selected }
 }
 
 export function App() {
@@ -24,7 +26,7 @@ export function App() {
   const { section, selected } = route(hash)
   const [notification, setNotification] = useState('')
   const [selection, setSelection] = useState('')
-  const [creating, setCreating] = useState<Kind>()
+  const [creating, setCreating] = useState(false)
   const [pending, setPending] = useState<Action>()
   const [draft, setDraft] = useState<ConfigFile | null>(null)
   const [reset, setReset] = useState(0)
@@ -65,7 +67,7 @@ export function App() {
     function onRoute() {
       const next = location.hash
       const target = route(next)
-      setCreating(undefined)
+      setCreating(false)
       setSelection('')
       if (saving || target.section === 'config' && target.selected && dirtyPath && target.selected !== dirtyPath) {
         history.replaceState(null, '', hash || '#overview')
@@ -99,10 +101,10 @@ export function App() {
     switch (action.type) {
       case 'latest': if (incoming) adopt(incoming); break
       case 'navigate': navigate(action.hash); break
-      case 'discard': navigate('#config/' + (state?.files.some(f => f.path === dirtyPath) ? dirtyPath : 'chomage.yaml')); break
+      case 'discard': navigate(dirtyPath && state?.files.some(f => f.path === dirtyPath) ? fileLink(dirtyPath) : '#config'); break
       case 'draft':
         setDraft(action.file)
-        navigate('#config/' + action.file.path)
+        navigate(fileLink(action.file.path))
         break
     }
   }
@@ -136,7 +138,7 @@ export function App() {
     <Header section={section} state={state} copy={copy} dirty={Boolean(draft)} />
     <main className="frame" id="main" tabIndex={-1} ref={main}>
       {state ? <DashboardContext.Provider value={{
-        state, copy, refresh, refreshing, changed: Boolean(incoming), create: kind => setCreating(kind || 'machines'),
+        state, copy, refresh, refreshing, changed: Boolean(incoming), create: () => setCreating(true),
       }}>
         {error && <div role="status" className="update-notice warning">
           <Icon name="warning" />
@@ -162,8 +164,8 @@ export function App() {
           }}>{retain ? 'Update and keep draft' : 'Load latest'}</button>
         </div>}
         {view()}
-        {creating && <NewResource initial={creating} close={() => setCreating(undefined)} create={file => {
-          setCreating(undefined)
+        {creating && <NewResource close={() => setCreating(false)} create={file => {
+          setCreating(false)
           confirm({ type: 'draft', file })
         }} />}
         {pending && <Modal title="Discard your changes?" close={() => setPending(undefined)}>
