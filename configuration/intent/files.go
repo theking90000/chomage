@@ -168,9 +168,10 @@ func Encode(v any) ([]byte, error) {
 }
 
 type location struct {
-	file  string
-	index int
-	doc   Document
+	file       string
+	index      int
+	doc        Document
+	start, end int // Byte offsets in file, including the opening document marker.
 }
 
 // Parse every document before exposing a lookup result. A repeated kind/name
@@ -189,6 +190,7 @@ func (f Files) resources() ([]location, error) {
 			return nil, errors.New("invalid YAML resource path or size")
 		}
 		dec := yaml.NewDecoder(bytes.NewReader(b))
+		line, offset := 1, 0
 		for i := 0; ; i++ {
 			var node yaml.Node
 			err := dec.Decode(&node)
@@ -218,7 +220,7 @@ func (f Files) resources() ([]location, error) {
 				}
 			}
 			switch doc.Kind {
-			case "Cluster", "Machine", "Tunnel", "Application", "RepositoryApplication", "RetiredMachine", "Keyring":
+			case "Cluster", "Machine", "Tunnel", "Application", "RepositoryApplication", "RetiredMachine", "Key":
 			default:
 				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
 			}
@@ -227,7 +229,19 @@ func (f Files) resources() ([]location, error) {
 				return nil, fmt.Errorf("duplicate %s named %s", id[0], id[1])
 			}
 			seen[id] = true
-			result = append(result, location{path, i, doc})
+			// YAML reports the opening line. Advance once across the stream
+			// so batch edits preserve every neighboring document byte-for-byte.
+			for ; line < node.Line; line++ {
+				next := bytes.IndexByte(b[offset:], '\n')
+				if next < 0 {
+					return nil, errors.New("cannot locate YAML document")
+				}
+				offset += next + 1
+			}
+			if i > 0 {
+				result[len(result)-1].end = offset
+			}
+			result = append(result, location{file: path, index: i, doc: doc, start: offset, end: len(b)})
 		}
 	}
 	return result, nil
@@ -282,10 +296,12 @@ func (f Files) Put(kind, name, preferred string, spec any) error {
 	if err != nil {
 		return err
 	}
-	path, index := preferred, -1
-	for _, r := range rr {
+	path := preferred
+	var existing *location
+	for i := range rr {
+		r := &rr[i]
 		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
-			path, index = r.file, r.index
+			path, existing = r.file, r
 			break
 		}
 	}
@@ -296,53 +312,24 @@ func (f Files) Put(kind, name, preferred string, spec any) error {
 	if err != nil {
 		return err
 	}
-	if index < 0 {
-		if len(f[path]) != 0 {
-			return errors.New("new resource would overwrite an existing file")
-		}
-		f[path] = fresh
-		return nil
+	out := fresh
+	if existing != nil {
+		out = slices.Concat(f[path][:existing.start], existing.withMarker(f[path], fresh), f[path][existing.end:])
+	} else if len(f[path]) != 0 {
+		return errors.New("new resource would overwrite an existing file")
 	}
-	// Preserve the bytes of adjacent documents. In a valid YAML stream a
-	// top-level --- marker cannot be part of a quoted or indented scalar.
-	start, end := 0, len(f[path])
-	d := yaml.NewDecoder(bytes.NewReader(f[path]))
-	for i := 0; i <= index+1; i++ {
-		var n yaml.Node
-		if e := d.Decode(&n); e == io.EOF {
-			break
-		} else if e != nil {
-			return badYAML(e)
-		}
-		if i != index && i != index+1 {
-			continue
-		}
-		pos := 0
-		for line := 1; line < n.Line; line++ {
-			j := bytes.IndexByte(f[path][pos:], '\n')
-			if j < 0 {
-				return errors.New("cannot locate YAML document")
-			}
-			pos += j + 1
-		}
-		if i == index {
-			start = pos
-			if bytes.HasPrefix(f[path][pos:], []byte("---")) {
-				fresh = append([]byte("---\n"), fresh...)
-			}
-		} else {
-			end = pos
-		}
-	}
-	if end < start {
-		return errors.New("invalid YAML document boundaries")
-	}
-	out := slices.Concat(f[path][:start], fresh, f[path][end:])
 	if len(out) > MaxResourceFile {
 		return errors.New("updated YAML exceeds the file limit")
 	}
 	f[path] = out
 	return nil
+}
+
+func (r location) withMarker(b, fresh []byte) []byte {
+	if bytes.HasPrefix(b[r.start:], []byte("---")) {
+		return append([]byte("---\n"), fresh...)
+	}
+	return fresh
 }
 
 func Load(path string) (Config, error) {

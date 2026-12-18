@@ -3,6 +3,8 @@ package intent
 import (
 	"bytes"
 	"crypto/ed25519"
+	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -210,90 +212,168 @@ func TestProvisioning(t *testing.T) {
 	}
 }
 
-func testArchive(t *testing.T) Keyring {
+func testKeys(t *testing.T) KeySet {
 	t.Helper()
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	armored := armor.NewWriter(&buf)
-	writer, err := age.Encrypt(armored, id.Recipient())
-	if err != nil {
-		t.Fatal(err)
+	keys := KeySet{}
+	for name, pub := range map[string]string{
+		"recovery": "", "machine": syntheticHostKey(t, 1), "sops": id.Recipient().String(),
+		"flux": syntheticHostKey(t, 2), "publisher": syntheticHostKey(t, 3), "dashboard": syntheticHostKey(t, 4),
+		"wireguard-operator": testTunnelKey(t, 1), "wireguard-59e927e5-2450-46c9-8682-07af5d6e0fd8": testTunnelKey(t, 2),
+		"private-data": "",
+	} {
+		var buf bytes.Buffer
+		armored := armor.NewWriter(&buf)
+		writer, err := age.Encrypt(armored, id.Recipient())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(name)); err != nil || writer.Close() != nil || armored.Close() != nil {
+			t.Fatal("synthetic encryption failed")
+		}
+		keys[name] = Key{PublicKey: pub, Encrypted: buf.String()}
 	}
-	if _, err = writer.Write([]byte("disposable test content")); err != nil {
-		t.Fatal(err)
-	}
-	if writer.Close() != nil || armored.Close() != nil {
-		t.Fatal("failed to finish synthetic archive")
-	}
-	return Keyring{PublicKeys: map[string]string{"machine": syntheticHostKey(t, 1), "flux": syntheticHostKey(t, 2)},
-		SOPSRecipient: id.Recipient().String(), Encrypted: buf.String()}
+	return keys
 }
 
-func TestKeyringIsSeparateFromPublicConfig(t *testing.T) {
-	want, f := splitFixture(t)
-	key := testArchive(t)
-	data, err := Encode(NewResource("Keyring", "workshop", key))
+func keyDoc(t *testing.T, name string, k Key) []byte {
+	t.Helper()
+	data, err := Encode(NewResource("Key", name, k))
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, _ := f.Lookup("Machine", "beacon")
-	machine := f[path]
-	prefix := slices.Concat([]byte("# Preserve this archive exactly.\n"), data, []byte("---\n"))
-	f[path] = slices.Concat(prefix, machine)
-	got, err := f.Compile()
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatal("public config must omit keyring material", err)
+	return data
+}
+
+func TestKeysAreIndependentOfPublicConfig(t *testing.T) {
+	want, f := splitFixture(t)
+	if got, err := f.Keys(); err != nil || got != nil {
+		t.Fatal("unexpected keys", err)
 	}
-	found, err := f.Keyring("workshop")
-	if err != nil || found == nil || !reflect.DeepEqual(*found, key) {
-		t.Fatal("failed to find embedded keyring", err)
-	}
-	if k, err := f.Keyring("wrong"); err == nil || k != nil {
-		t.Fatal("wrong cluster retrieved a keyring")
-	}
-	// A public edit in the same stream must leave the archive bytes intact.
-	updated := want.Machines["beacon"]
-	updated.Hostname = "beacon-node"
-	if err := f.Put("Machine", "beacon", "unused.yaml", updated); err != nil {
+	keys := testKeys(t)
+	if err := f.PutKeys(keys); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(f[path], prefix) {
-		t.Fatal("an adjacent resource edit rewrote the Keyring")
+	if got, err := f.Keys(); err != nil || !maps.Equal(got, keys) {
+		t.Fatal("incomplete Key set", err)
 	}
-	if got, err := f.Compile(); err != nil || !reflect.DeepEqual(got.Machines["beacon"], updated) {
-		t.Fatal("adjacent machine edit was lost", err)
+	if got, err := f.Compile(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("public config must omit Key material", err)
 	}
-	for name, edit := range map[string]func(*Keyring){
-		"recipient":    func(k *Keyring) { k.SOPSRecipient = "UNPRINTABLE" },
-		"no-machine":   func(k *Keyring) { delete(k.PublicKeys, "machine") },
-		"unknown-role": func(k *Keyring) { k.PublicKeys["other"] = "UNPRINTABLE" },
-		"reused":       func(k *Keyring) { k.PublicKeys["dashboard"] = k.PublicKeys["machine"] },
-		"bad-key":      func(k *Keyring) { k.PublicKeys["machine"] = "UNPRINTABLE" },
-		"plaintext":    func(k *Keyring) { k.Encrypted = "UNPRINTABLE" },
-		"truncated":    func(k *Keyring) { k.Encrypted = k.Encrypted[:len(k.Encrypted)/2] },
+	data := f[KeysFile]
+	if bytes.Count(data, []byte("\n---\n")) != len(keys)-1 {
+		t.Fatal("expected a single YAML stream")
+	}
+	second := Files{}
+	if err := second.PutKeys(keys); err != nil || !bytes.Equal(second[KeysFile], data) {
+		t.Fatal("unstable Key order", err)
+	}
+	missing := maps.Clone(keys)
+	delete(missing, "private-data")
+	if err := f.PutKeys(missing); err == nil || !bytes.Equal(f[KeysFile], data) {
+		t.Fatal("omission allowed implicit deletion")
+	}
+}
+
+func TestPutKeysPreservesAdjacentResources(t *testing.T) {
+	_, f := splitFixture(t)
+	keys := testKeys(t)
+	path, _ := f.Lookup("Machine", "beacon")
+	sep := []byte("---\n")
+	sops := slices.Concat([]byte("# Preserve this Key exactly.\n"), keyDoc(t, "sops", keys["sops"]))
+	prefix := slices.Concat(f[path], sep)
+	f[path] = slices.Concat(prefix, keyDoc(t, "recovery", keys["recovery"]), sep, sops)
+	f["other.yaml"] = keyDoc(t, "machine", keys["machine"])
+	initial := f[path]
+	unchanged := KeySet{"machine": keys["machine"], "recovery": keys["recovery"], "sops": keys["sops"]}
+	if err := f.PutKeys(unchanged); err != nil || !bytes.Equal(initial, f[path]) {
+		t.Fatal("no-op rewrote documents", err)
+	}
+	update := testKeys(t)
+	keys["recovery"], keys["machine"] = update["recovery"], update["machine"]
+	if err := f.PutKeys(keys); err != nil {
+		t.Fatal(err)
+	}
+	if f[KeysFile] != nil || !bytes.HasPrefix(f[path], prefix) || !bytes.Contains(f[path], sops) ||
+		!bytes.Contains(f[path], keyDoc(t, "publisher", keys["publisher"])) || !bytes.Equal(f["other.yaml"], keyDoc(t, "machine", keys["machine"])) {
+		t.Fatal("changed a neighbor or misplaced new keys")
+	}
+	if got, err := f.Keys(); err != nil || !maps.Equal(got, keys) {
+		t.Fatal("failed to find embedded Key resources", err)
+	}
+}
+
+func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
+	want, f := splitFixture(t)
+	first := bytes.TrimSuffix(f[RootFile], []byte("\n"))
+	f[KeysFile] = first
+	delete(f, RootFile)
+	keys := testKeys(t)
+	if err := f.PutKeys(keys); err != nil || !bytes.HasPrefix(f[KeysFile], first) {
+		t.Fatal("lost the Cluster already in keys.yaml", err)
+	}
+	if got, err := f.Compile(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal("existing cluster changed", err)
+	}
+	before := maps.Clone(f)
+	for i := 0; i < maxFiles; i++ {
+		keys[fmt.Sprintf("extra-%d", i)] = keys["recovery"]
+	}
+	if err := f.PutKeys(keys); err == nil || !reflect.DeepEqual(f, before) {
+		t.Fatal("accepted excessive documents or changed input")
+	}
+}
+
+func TestKeyRejections(t *testing.T) {
+	base := testKeys(t)
+	for name, edit := range map[string]func(KeySet){
+		"recipient":         func(k KeySet) { k["sops"] = k["machine"] },
+		"missing-machine":   func(k KeySet) { delete(k, "machine") },
+		"missing-recovery":  func(k KeySet) { delete(k, "recovery") },
+		"missing-sops":      func(k KeySet) { delete(k, "sops") },
+		"unexpected-public": func(k KeySet) { k["other"] = k["machine"] },
+		"reused":            func(k KeySet) { k["dashboard"] = k["machine"] },
+		"bad-ssh":           func(k KeySet) { k["machine"] = Key{"UNPRINTABLE", k["machine"].Encrypted} },
+		"ssh-comment":       func(k KeySet) { k["flux"] = Key{k["flux"].PublicKey + " comment", k["flux"].Encrypted} },
+		"wireguard":         func(k KeySet) { k["wireguard-operator"] = k["recovery"] },
+		"bad-uuid":          func(k KeySet) { k["wireguard-invalid"] = k["wireguard-operator"] },
+		"plaintext":         func(k KeySet) { k["recovery"] = Key{Encrypted: "UNPRINTABLE"} },
+		"truncated":         func(k KeySet) { k["recovery"] = Key{Encrypted: k["recovery"].Encrypted[:123]} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, files := splitFixture(t)
-			k := testArchive(t)
-			edit(&k)
-			if err := files.Put("Keyring", "workshop", "strange/name.yaml", k); err != nil {
-				t.Fatal(err)
+			_, f := splitFixture(t)
+			keys := maps.Clone(base)
+			edit(keys)
+			before := maps.Clone(f)
+			if err := f.PutKeys(keys); err == nil || strings.Contains(err.Error(), "UNPRINTABLE") || !reflect.DeepEqual(f, before) {
+				t.Fatal("unsafe or partial edit")
 			}
-			reject(t, files)
-			if found, err := files.Keyring("workshop"); err == nil || found != nil || strings.Contains(err.Error(), "UNPRINTABLE") {
-				t.Fatal("bad keyring exposed sensitive data")
+			for id, key := range keys {
+				f["nested/"+id+".yaml"] = keyDoc(t, id, key)
+			}
+			reject(t, f)
+			if got, err := f.Keys(); err == nil || got != nil || strings.Contains(err.Error(), "UNPRINTABLE") {
+				t.Fatal("invalid Key exposed sensitive data")
 			}
 		})
 	}
-	other, err := Encode(NewResource("Keyring", "other", key))
-	if err != nil {
+	_, f := splitFixture(t)
+	if err := f.PutKeys(base); err != nil {
 		t.Fatal(err)
 	}
-	f["other.yaml"] = other
-	reject(t, f)
-	f[path] = machine // Only the other cluster retains a keyring.
-	reject(t, f)
+	doc := keyDoc(t, "recovery", base["recovery"])
+	for _, bad := range [][]byte{doc, bytes.Replace(doc, []byte("kind: Key"), []byte("kind: Keyring"), 1)} {
+		f["other.yaml"] = bad
+		reject(t, f)
+	}
+	delete(f, "other.yaml")
+	data := f[KeysFile]
+	for _, field := range []string{`publicKey: ""`, "privateKey: UNPRINTABLE", "encrypted: UNPRINTABLE"} {
+		invalid := bytes.Replace(doc, []byte("spec:\n"), []byte("spec:\n  "+field+"\n"), 1)
+		f[KeysFile] = bytes.Replace(data, doc, invalid, 1)
+		reject(t, f)
+	}
 }

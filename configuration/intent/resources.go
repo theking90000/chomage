@@ -4,13 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 
-	"filippo.io/age"
-	"filippo.io/age/armor"
 	"go.yaml.in/yaml/v3"
-	"golang.org/x/crypto/ssh"
 )
 
 type ClusterSpec struct {
@@ -44,43 +39,6 @@ func (c Config) ClusterResource() ClusterSpec {
 	return s
 }
 
-// Keyring describes only public enrollment information and an authenticated,
-// password- or key-protected age ciphertext. It is not a Kubernetes Secret.
-type Keyring struct {
-	PublicKeys    map[string]string `yaml:"publicKeys"`
-	SOPSRecipient string            `yaml:"sopsRecipient"`
-	Encrypted     string            `yaml:"encrypted"`
-}
-
-func (k Keyring) Ciphertext() ([]byte, error) {
-	fail := errors.New("invalid Keyring public information or age ciphertext")
-	if _, e := age.ParseX25519Recipient(k.SOPSRecipient); e != nil || k.PublicKeys["machine"] == "" {
-		return nil, fail
-	}
-	seen := map[string]bool{}
-	for role, s := range k.PublicKeys {
-		switch role {
-		case "machine", "flux", "publisher", "dashboard":
-		default:
-			return nil, fail
-		}
-		pub, _, _, _, e := ssh.ParseAuthorizedKey([]byte(s))
-		if e != nil || pub.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(pub)) != s+"\n" || seen[s] {
-			return nil, fail
-		}
-		seen[s] = true
-	}
-	b, e := io.ReadAll(io.LimitReader(armor.NewReader(strings.NewReader(k.Encrypted)), (4<<20)+1))
-	if e != nil || len(b) > 4<<20 {
-		return nil, fail
-	}
-	h, e := age.ExtractHeader(bytes.NewReader(b))
-	if e != nil || len(b) <= len(h)+32 || !bytes.HasPrefix(b, h) {
-		return nil, fail
-	}
-	return b, nil
-}
-
 type retiredSpec struct {
 	UUID string `yaml:"uuid"`
 }
@@ -98,29 +56,6 @@ func content(r location, out any) error {
 	return nil
 }
 
-// Keyring selects the only archive for this cluster regardless of path.
-func (f Files) Keyring(cluster string) (*Keyring, error) {
-	rr, e := f.resources()
-	if e != nil {
-		return nil, e
-	}
-	var found *Keyring
-	for _, r := range rr {
-		if r.doc.Kind != "Keyring" {
-			continue
-		}
-		var k Keyring
-		if found != nil || r.doc.Metadata.Name != cluster || content(r, &k) != nil {
-			return nil, errors.New("expected one Keyring matching the cluster")
-		}
-		if _, e := k.Ciphertext(); e != nil {
-			return nil, e
-		}
-		found = &k
-	}
-	return found, nil
-}
-
 func (f Files) Compile() (Config, error) { return f.compile(false) }
 func (f Files) Draft() (Config, error)   { return f.compile(true) }
 func (f Files) compile(draft bool) (Config, error) {
@@ -129,11 +64,16 @@ func (f Files) compile(draft bool) (Config, error) {
 		return Config{}, err
 	}
 	c := Config{Machines: map[string]Machine{}}
-	keyName := ""
-	var roles map[string]string
+	keys, err := keysIn(rr)
+	if err != nil {
+		return Config{}, err
+	}
 	for _, r := range rr {
 		name := r.doc.Metadata.Name
-		if r.doc.Kind != "Keyring" && r.doc.Spec.Kind != 0 && len(f[r.file]) > MaxDocument {
+		if r.doc.Kind == "Key" {
+			continue
+		}
+		if len(f[r.file]) > MaxDocument {
 			b, e := Encode(&r.doc.Spec)
 			if e != nil || len(b) > MaxDocument {
 				return Config{}, errors.New("resource exceeds 1 MiB")
@@ -212,26 +152,13 @@ func (f Files) compile(draft bool) (Config, error) {
 				c.Applications = map[string]Application{}
 			}
 			c.Applications[name] = a
-		case "Keyring":
-			var k Keyring
-			if keyName != "" || content(r, &k) != nil {
-				return Config{}, errors.New("expected one valid Keyring")
-			}
-			if _, e := k.Ciphertext(); e != nil {
-				return Config{}, e
-			}
-			keyName = name
-			roles = k.PublicKeys
 		}
 	}
 	if c.Cluster.Name == "" {
 		return Config{}, errors.New("one Cluster resource is required")
 	}
-	if keyName != "" && keyName != c.Cluster.Name {
-		return Config{}, errors.New("Keyring name must match Cluster name")
-	}
-	if _, a, ok := c.RepositoryClient(); ok && roles != nil && (roles["flux"] == "" || a.Repository.Access == "write" && roles["dashboard"] == "") {
-		return Config{}, errors.New("the repository application requires matching Flux reader and optional dashboard writer identities in the Keyring")
+	if _, a, ok := c.RepositoryClient(); ok && keys != nil && (keys["flux"].PublicKey == "" || a.Repository.Access == "write" && keys["dashboard"].PublicKey == "") {
+		return Config{}, errors.New("the repository application requires a Flux reader Key and a dashboard Key for write access")
 	}
 	if err := c.validate(draft); err != nil {
 		return Config{}, err
