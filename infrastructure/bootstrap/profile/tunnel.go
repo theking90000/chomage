@@ -20,11 +20,20 @@ var errTunnel = errors.New("tunnel membership or keys differ from the encrypted 
 // encrypted archive as the signers, never in the restored client profile.
 func enrollHub(c intent.Config) (*intent.Tunnel, []byte, error) {
 	t := c.Tunnel
-	if t == nil || t.Peers != nil || c.Cluster.Trust != (intent.Trust{}) || len(c.Machines) != 1 {
+	if t == nil || t.Peers != nil || c.Cluster.Trust != (intent.Trust{}) || len(c.Enrolled().Machines) != 1 {
 		return nil, nil, errTunnel
 	}
 	m := c.Machines[t.Hub]
 	if m.Role != "controlplane" || !intent.UUID(m.Identity.UUID) {
+		return nil, nil, errTunnel
+	}
+	return addPeer(t, t.Hub, m.Identity.UUID, "", map[string][]byte{})
+}
+
+// addPeer appends one random key. Existing peer keys and host addresses
+// are retained even if the new worker sorts before the hub.
+func addPeer(t *intent.Tunnel, name, uuid, source string, keys map[string][]byte) (*intent.Tunnel, []byte, error) {
+	if keys == nil || !intent.UUID(uuid) || keys[uuid] != nil {
 		return nil, nil, errTunnel
 	}
 	private, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -37,11 +46,12 @@ func enrollHub(c intent.Config) (*intent.Tunnel, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	updated, err := t.WithPeer(t.Hub, public, "")
+	updated, err := t.WithPeer(name, public, source)
 	if err != nil {
 		return nil, nil, err
 	}
-	sealed, err := json.Marshal(map[string][]byte{m.Identity.UUID: raw})
+	keys[uuid] = raw
+	sealed, err := json.Marshal(keys)
 	if err != nil {
 		return nil, nil, errTunnel
 	}

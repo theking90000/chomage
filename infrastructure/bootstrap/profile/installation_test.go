@@ -104,6 +104,7 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 		store(t, filepath.Join(dir, "all.yaml"), stream.Bytes())
 		s.Close()
 		f.cleanHome(t)
+		t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
 		c, err = config(dir)
 		must(t, err)
 		supplyPassword(t, pass)
@@ -191,6 +192,9 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 		clear(data)
 		c, ring, err = s.Advance(c, next, uid)
 		must(t, err)
+	}
+	if tunnel {
+		t.Run("worker", func(t *testing.T) { recoverWorker(t, c, s, pass) })
 	}
 	assertSame(t, stale, f.profile)
 }

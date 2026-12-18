@@ -29,11 +29,11 @@ func (s *Session) matches(c intent.Config) bool {
 // configuration together before attempting a remote operation.
 func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, intent.Keyring, error) {
 	if !s.matches(c) || c.Cluster.Trust != (intent.Trust{}) || c.GitOps == nil ||
-		len(c.Machines) != 1 || len(c.Retired) != 0 || s.files["talos-secrets.yaml"] != nil ||
+		len(c.Enrolled().Machines) != 1 || len(c.Retired) != 0 || s.files["talos-secrets.yaml"] != nil ||
 		s.files["talosconfig"] != nil || s.files["kubeconfig"] != nil {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint
 	}
-	m := c.Machines[c.Names()[0]]
+	m := c.Machines[c.InstallTarget()]
 	endpoint, err := netip.ParseAddr(m.Address)
 	if err != nil || !endpoint.Is4() || m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint
@@ -83,6 +83,45 @@ func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, 
 	return intent.Config{}, intent.Keyring{}, err
 }
 
+// PrepareWorker retains the bound authority. The caller has authenticated
+// Debian and confirmed the public egress. A failed trial generation must
+// leave both the old session and the input declaration usable for retry.
+func (s *Session) PrepareWorker(ctx context.Context, c intent.Config, actual intent.Machine, source string) (intent.Config, intent.Keyring, error) {
+	name := c.InstallTarget()
+	if c.Tunnel == nil || c.Cluster.Trust.Pending != "" || !intent.UUID(c.Cluster.Trust.SystemUID) ||
+		!s.HasPublisher() || !s.installationMatches(c) || !c.Machines[name].MatchesDiscovery(name, actual) || actual.Role != "worker" {
+		return intent.Config{}, intent.Keyring{}, errCheckpoint
+	}
+	keys, err := tunnelKeys(c, s.files)
+	if err != nil {
+		return intent.Config{}, intent.Keyring{}, err
+	}
+	defer wipe(keys)
+	tunnel, keyFile, err := addPeer(c.Tunnel, name, actual.Identity.UUID, source, keys)
+	if err != nil {
+		return intent.Config{}, intent.Keyring{}, err
+	}
+	c.Machines = maps.Clone(c.Machines)
+	c.Machines[name] = actual
+	c.Tunnel = tunnel
+	c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = name, intent.Prepared
+	candidate := maps.Clone(s.files)
+	old := candidate[tunnelFile]
+	candidate[tunnelFile] = keyFile
+	raw, err := machineConfig(ctx, c, candidate)
+	clear(raw)
+	if err == nil {
+		var ring intent.Keyring
+		ring, err = s.replace(c, candidate)
+		if err == nil {
+			clear(old)
+			return c, ring, nil
+		}
+	}
+	clear(keyFile)
+	return intent.Config{}, intent.Keyring{}, err
+}
+
 func (s *Session) installationMatches(c intent.Config) bool {
 	return s.matches(c) && c.ValidateCredentials() == nil && s.files["talos-secrets.yaml"] != nil &&
 		s.files["talosconfig"] != nil && s.files["kubeconfig"] != nil
@@ -92,7 +131,7 @@ func (s *Session) installationMatches(c intent.Config) bool {
 // fresh randomness. This permits a distinct Git reservation for one RAM
 // handoff without reversing trust or authorizing any machine operation.
 func (s *Session) RenewBoot(c intent.Config) (intent.Keyring, error) {
-	if c.Cluster.Trust.Pending != intent.Booting || c.Cluster.Trust.SystemUID != "" ||
+	if c.Cluster.Trust.Pending != intent.Booting ||
 		!s.HasPublisher() || !s.installationMatches(c) {
 		return intent.Keyring{}, errCheckpoint
 	}
@@ -105,31 +144,17 @@ func (s *Session) Advance(c intent.Config, phase, uid string) (intent.Config, in
 	if !s.installationMatches(c) {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint
 	}
+	before := c.Cluster.Trust
 	t := &c.Cluster.Trust
-	switch t.Pending {
-	case intent.Prepared:
-		if phase != intent.Booting {
-			return intent.Config{}, intent.Keyring{}, errCheckpoint
-		}
-	case intent.Booting:
-		if phase != intent.Installing {
-			return intent.Config{}, intent.Keyring{}, errCheckpoint
-		}
-	case intent.Installing:
-		if phase != intent.StartingEtcd {
-			return intent.Config{}, intent.Keyring{}, errCheckpoint
-		}
-	case intent.StartingEtcd:
-		if phase != "" || !intent.UUID(uid) {
-			return intent.Config{}, intent.Keyring{}, errCheckpoint
-		}
-	default:
+	t.Pending = phase
+	if phase == "" {
+		t.SystemUID, t.Joining = uid, ""
+	} else if uid != "" {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint
 	}
-	if phase != "" && uid != "" {
+	if !before.CanAdvance(*t) {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint
 	}
-	t.Pending, t.SystemUID = phase, uid
 	ring, err := s.replace(c, maps.Clone(s.files))
 	if err != nil {
 		return intent.Config{}, intent.Keyring{}, err
@@ -165,9 +190,13 @@ func machineConfig(ctx context.Context, c intent.Config, files map[string][]byte
 	defer wipe(keys)
 	var key []byte
 	if c.Tunnel != nil {
-		key = keys[c.Machines[c.Tunnel.Hub].Identity.UUID]
+		key = keys[c.Machines[c.InstallTarget()].Identity.UUID]
 	}
-	r, err := talosconfig.InstallationRequest(c, key)
+	build := talosconfig.InstallationRequest
+	if c.Cluster.Trust.Joining != "" {
+		build = talosconfig.WorkerRequest
+	}
+	r, err := build(c, key)
 	if err != nil {
 		return nil, err
 	}
