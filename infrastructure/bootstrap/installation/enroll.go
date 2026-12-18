@@ -84,7 +84,7 @@ func (i *installer) enroll(ctx context.Context) error {
 			Role: "controlplane", Hostname: host, Address: t.Address, Arch: f.Arch, Firmware: f.Firmware, Identity: f.Identity,
 			Provisioning: &intent.Provisioning{User: t.User, Port: t.Port, HostKey: t.HostKey, Link: f.Link.Name, AdminIPv4: f.SSHPeerIPv4 + "/32"},
 		}}
-		if declared && !matchesDeclaration(name, original, c.Machines[name]) {
+		if declared && !original.MatchesDiscovery(name, c.Machines[name]) {
 			return debian.ErrIdentity
 		}
 	}

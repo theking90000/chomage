@@ -147,32 +147,44 @@ func (t Tunnel) validate(c Config, draft bool) error {
 // WithPeer allocates a stable host address without reordering earlier
 // assignments. It never mutates the inventory reviewed before an approval.
 func (t Tunnel) WithPeer(name, publicKey, source string) (*Tunnel, error) {
-	p, err := t.subnet()
-	if err != nil {
-		return nil, err
-	}
 	if name == t.Hub && (source != "" || t.Peers != nil) || name != t.Hub && (!TransportSource(source) || t.Peers[t.Hub].Address == "") {
 		return nil, errors.New("enroll the hub first and confirm a public source IPv4 for each worker")
 	}
 	if _, ok := t.Peers[name]; ok || !Name(name) || !TunnelKey(publicKey) || len(t.Peers) >= 256 {
 		return nil, errors.New("invalid or already enrolled tunnel peer")
 	}
-	taken := map[string]bool{}
 	for _, v := range t.Peers {
 		if v.PublicKey == publicKey {
 			return nil, errors.New("Tunnel peers require distinct keys")
 		}
+	}
+	ip, err := t.NextAddress()
+	if err != nil {
+		return nil, err
+	}
+	t.Peers = maps.Clone(t.Peers)
+	if t.Peers == nil {
+		t.Peers = make(map[string]TunnelPeer)
+	}
+	t.Peers[name] = TunnelPeer{Address: ip, PublicKey: publicKey, Source: source}
+	return &t, nil
+}
+
+// NextAddress previews the same lease WithPeer would assign without
+// allocating keys or changing the Tunnel.
+func (t Tunnel) NextAddress() (string, error) {
+	p, err := t.subnet()
+	if err != nil {
+		return "", err
+	}
+	taken := map[string]bool{}
+	for _, v := range t.Peers {
 		taken[v.Address] = true
 	}
 	for ip := p.Addr().Next(); p.Contains(ip.Next()); ip = ip.Next() {
 		if !taken[ip.String()] {
-			t.Peers = maps.Clone(t.Peers)
-			if t.Peers == nil {
-				t.Peers = make(map[string]TunnelPeer)
-			}
-			t.Peers[name] = TunnelPeer{Address: ip.String(), PublicKey: publicKey, Source: source}
-			return &t, nil
+			return ip.String(), nil
 		}
 	}
-	return nil, errors.New("Tunnel has no free address")
+	return "", errors.New("Tunnel has no free address")
 }

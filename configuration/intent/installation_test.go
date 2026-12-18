@@ -81,6 +81,16 @@ func TestWorkerCheckpointPreservesClusterIdentity(t *testing.T) {
 		if c.ValidateCredentials() != nil || c.Validate() == nil || c.InstallTarget() != "west" || len(c.Enrolled().Machines) != 2 {
 			t.Fatal("invalid pending worker projection", stage)
 		}
+		a, b, e := c.JoinNetworks()
+		if e != nil || len(a.Machines) != 1 || len(b.Machines) != 2 || a.NodeAddress("west") != "" || b.NodeAddress("west") != "10.68.0.2" || a.Cluster.Trust != b.Cluster.Trust || b.Cluster.Trust.SystemUID != c.Cluster.Trust.SystemUID {
+			t.Fatal("inconsistent old or new membership", e)
+		}
+		if ip, err := a.Tunnel.NextAddress(); err != nil || ip != b.NodeAddress("west") {
+			t.Fatal("preview and allocation differ")
+		}
+		if c.Cluster.Trust.CanAdvance(Trust{Pending: StartingEtcd}) || c.Cluster.Trust.CanAdvance(a.Cluster.Trust) != (stage == Installing) {
+			t.Fatal("wrong worker transition")
+		}
 	}
 	for _, alter := range []func(*Config){
 		func(x *Config) { x.Cluster.Trust.Joining = "beacon" },

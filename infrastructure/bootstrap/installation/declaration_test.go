@@ -92,7 +92,7 @@ func TestDeclaredMachineRetainsPinsAndRequiresApproval(t *testing.T) {
 func TestMachineCannotLoseRecordedIdentity(t *testing.T) {
 	m := machine(t)
 	r := intent.Machine{Role: m.Role, Address: m.Address}
-	if !matchesDeclaration("beacon", r, m) {
+	if !r.MatchesDiscovery("beacon", m) {
 		t.Fatal("matching candidate refused")
 	}
 	for _, edit := range []func(*intent.Machine){
@@ -107,7 +107,7 @@ func TestMachineCannotLoseRecordedIdentity(t *testing.T) {
 	} {
 		request := r
 		edit(&request)
-		if matchesDeclaration("beacon", request, m) {
+		if request.MatchesDiscovery("beacon", m) {
 			t.Fatal("accepted changed declaration")
 		}
 	}

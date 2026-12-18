@@ -1,4 +1,4 @@
-// Package installation coordinates a single new control plane. The instance
+// Package installation coordinates one machine installation at a time. The instance
 // repository contains every durable input, including interrupted operations.
 package installation
 
@@ -74,71 +74,80 @@ func (j *journal) publish(ctx context.Context, c intent.Config, previous string)
 	return j.verify(ctx, c)
 }
 
-// matchesDeclaration is checked both on discovery and immediately before
-// writing the new resource. Supplied facts are constraints, never suggestions.
-func matchesDeclaration(name string, request, actual intent.Machine) bool {
-	if !request.NeedsDiscovery() || actual.NeedsDiscovery() || actual.Provisioning == nil || request.Role != actual.Role || request.Address != actual.Address {
-		return false
-	}
-	host := request.Hostname
-	if host == "" {
-		host = name
-	}
-	if actual.Hostname != host || request.Arch != "" && actual.Arch != request.Arch || request.Firmware != "" && actual.Firmware != request.Firmware {
-		return false
-	}
-	if p := request.Provisioning; p != nil {
-		if p.User != "" && p.User != actual.Provisioning.User || p.HostKey != "" || p.Link != "" || p.AdminIPv4 != "" {
-			return false
-		}
-		if p.Port != 0 {
-			return p.Port == actual.Provisioning.Port
-		}
-	}
-	return actual.Provisioning.Port == 22
-}
+var errCheckpoint = errors.New("checkpoint would change unrelated resources or identities")
 
-// Only the first machine can be added here. Thereafter the validated public
-// configuration must be byte-for-byte equivalent in meaning except for trust.
-// Unrelated resources, filenames and neighbouring documents are preserved.
-func resources(files intent.Files, before, after intent.Config, ring intent.Keyring) (intent.Files, error) {
-	const failure = "checkpoint would change unrelated resources or identities"
-	if len(after.Machines) != 1 || after.Cluster.Trust == (intent.Trust{}) {
-		return nil, errors.New(failure)
+// Derive the only allowed inventory change from the prior document set:
+// fill one declaration, append one public peer, retain all other machines.
+// Only the initial hub may be declared interactively.
+func recordEnrollment(next intent.Files, allowed *intent.Config, after intent.Config) error {
+	name := after.InstallTarget()
+	initial := allowed.Cluster.Trust == (intent.Trust{})
+	if !initial {
+		expect := allowed.Cluster.Trust
+		expect.Pending, expect.Joining = intent.Prepared, allowed.InstallTarget()
+		if expect != after.Cluster.Trust || after.Tunnel == nil || name == "" {
+			return errCheckpoint
+		}
+	} else if after.Cluster.Trust.Joining != "" || after.Cluster.Trust.SystemUID != "" {
+		return errCheckpoint
 	}
-	allowed := before
-	allowed.Cluster.Trust = after.Cluster.Trust
-	next := maps.Clone(files)
-	name := after.Names()[0]
-	request, declared := before.Machines[name]
-	if before.Cluster.Trust == (intent.Trust{}) && after.Cluster.Trust.Pending == intent.Prepared &&
-		(len(before.Machines) == 0 || len(before.Machines) == 1 && declared && matchesDeclaration(name, request, after.Machines[name])) {
-		allowed.Machines = after.Machines
+	actual := after.Machines[name]
+	request, declared := allowed.Machines[name]
+	if declared && name != allowed.InstallTarget() || !declared && len(allowed.Machines) != 0 {
+		return errCheckpoint
+	}
+	if !declared || !reflect.DeepEqual(request, actual) {
+		if declared && !request.MatchesDiscovery(name, actual) {
+			return errCheckpoint
+		}
+		allowed.Machines = maps.Clone(allowed.Machines)
+		if allowed.Machines == nil {
+			allowed.Machines = make(map[string]intent.Machine)
+		}
+		allowed.Machines[name] = actual
 		path := name + ".yaml"
 		for i := 1; next[path] != nil; i++ {
 			path = fmt.Sprintf("%s-%d.yaml", name, i)
 		}
-		if err := next.Put("Machine", name, path, after.Machines[name]); err != nil {
-			return nil, err
+		if err := next.Put("Machine", name, path, actual); err != nil {
+			return err
 		}
 	}
-	// An approved enrollment may append only the hub's generated key and
-	// first address to the reviewed Tunnel, in its existing document.
-	if t := before.Tunnel; t != nil && before.Cluster.Trust == (intent.Trust{}) && after.Cluster.Trust.Pending == intent.Prepared {
-		if t.Hub != name || after.Tunnel == nil || t.Peers != nil {
-			return nil, errors.New(failure)
+	if t := allowed.Tunnel; t != nil {
+		if after.Tunnel == nil || initial != (t.Hub == name) {
+			return errCheckpoint
 		}
-		expected, e := t.WithPeer(name, after.Tunnel.Peers[name].PublicKey, "")
-		if e != nil || !reflect.DeepEqual(expected, after.Tunnel) {
-			return nil, errors.New(failure)
+		peer := after.Tunnel.Peers[name]
+		expected, err := t.WithPeer(name, peer.PublicKey, peer.Source)
+		if err != nil || !reflect.DeepEqual(expected, after.Tunnel) {
+			return errCheckpoint
 		}
 		allowed.Tunnel = expected
-		if err := next.Put("Tunnel", t.Name, "", expected); err != nil {
+		return next.Put("Tunnel", t.Name, "", expected)
+	}
+	return nil
+}
+
+func resources(files intent.Files, before, after intent.Config, ring intent.Keyring) (intent.Files, error) {
+	if after.ValidateCredentials() != nil {
+		return nil, errCheckpoint
+	}
+	allowed := before
+	next := maps.Clone(files)
+	prev, current := before.Cluster.Trust, after.Cluster.Trust
+	switch {
+	case prev.Pending == "" && current.Pending == intent.Prepared:
+		if err := recordEnrollment(next, &allowed, after); err != nil {
 			return nil, err
 		}
+	case prev.Pending == intent.Booting && prev == current:
+		// A repeated RAM handoff requires a fresh ciphertext reservation.
+	case !prev.CanAdvance(current):
+		return nil, errCheckpoint
 	}
+	allowed.Cluster.Trust = current
 	if !reflect.DeepEqual(after, allowed) {
-		return nil, errors.New(failure)
+		return nil, errCheckpoint
 	}
 	old, err := files.Keyring(before.Cluster.Name)
 	if err != nil || old == nil || !maps.Equal(old.PublicKeys, ring.PublicKeys) || old.SOPSRecipient != ring.SOPSRecipient || old.Encrypted == ring.Encrypted {
@@ -153,7 +162,7 @@ func resources(files intent.Files, before, after intent.Config, ring intent.Keyr
 	actual, e := next.Draft()
 	stored, k := next.Keyring(after.Cluster.Name)
 	if e != nil || k != nil || !reflect.DeepEqual(actual, after) || !reflect.DeepEqual(stored, &ring) {
-		return nil, errors.New(failure)
+		return nil, errCheckpoint
 	}
 	return next, nil
 }
@@ -175,7 +184,11 @@ func (j *journal) record(ctx context.Context, before, after intent.Config, ring 
 		phase = "ready"
 	}
 	previous := j.checkout.Revision()
-	updated, err := j.checkout.Checkpoint(ctx, before, next, "Record "+after.Cluster.Name+" control plane checkpoint "+phase)
+	name := before.InstallTarget()
+	if name == "" {
+		name = after.InstallTarget()
+	}
+	updated, err := j.checkout.Checkpoint(ctx, before, next, "Record "+after.Cluster.Name+" machine "+name+" checkpoint "+phase)
 	if err != nil {
 		return err
 	}
