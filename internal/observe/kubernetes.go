@@ -201,7 +201,9 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		if a.Phase != reconcile.Installed {
 			continue
 		}
-		if matched[name] || n.Metadata.Name != talosNames[name] || n.Status.NodeInfo.Architecture != c.Machines[name].Arch {
+		expected := c.Machines[name].Hostname
+		if matched[name] || n.Metadata.Name != talosNames[name] || n.Status.NodeInfo.Architecture != c.Machines[name].Arch ||
+			(expected != "" && (expected != n.Metadata.Name || n.Metadata.Labels["kubernetes.io/hostname"] != expected || n.Metadata.Labels["kubernetes.io/arch"] != c.Machines[name].Arch)) {
 			a.Phase = reconcile.Mismatch
 			s.Machines[name] = a
 			continue

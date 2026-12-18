@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/theking90000/chomage/internal/gitops"
 	"github.com/theking90000/chomage/internal/intent"
 	"github.com/theking90000/chomage/internal/observe"
 	"github.com/theking90000/chomage/internal/reconcile"
@@ -31,6 +32,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	path := fs.String("config", "chomage.yaml", "instance configuration file")
 	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
+	render := fs.Bool("render", false, "write only generated application YAML to stdout, without network access")
 	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -38,7 +40,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		return 1
 	}
-	if fs.NArg() != 0 || *validate && *fixture != "" {
+	if fs.NArg() != 0 || *validate && *fixture != "" || *render && (*validate || *fixture != "" || *machineReadable) {
 		fmt.Fprintln(errOut, "incompatible options or unexpected argument")
 		return 1
 	}
@@ -46,6 +48,17 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
 		return 1
+	}
+	if *render {
+		b, err := gitops.Render(c)
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		if _, err = out.Write(b); err != nil {
+			return 1
+		}
+		return 0
 	}
 	if *validate {
 		if *machineReadable {

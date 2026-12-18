@@ -21,10 +21,13 @@ const Schema = "chomage/v1"
 const MaxDocument = 1 << 20
 
 type Config struct {
-	Schema   string             `yaml:"schema"`
-	Cluster  Cluster            `yaml:"cluster"`
-	Machines map[string]Machine `yaml:"machines"`
-	Retired  map[string]string  `yaml:"retired,omitempty"` // name -> previous system UUID
+	Schema         string             `yaml:"schema"`
+	Cluster        Cluster            `yaml:"cluster"`
+	Machines       map[string]Machine `yaml:"machines"`
+	Retired        map[string]string  `yaml:"retired,omitempty"` // name -> previous system UUID
+	GitOps         *GitOps            `yaml:"gitops,omitempty"`
+	Services       map[string]Service `yaml:"services,omitempty"`
+	RetireServices []string           `yaml:"retireServices,omitempty"`
 }
 
 type Cluster struct {
@@ -42,6 +45,7 @@ type Trust struct {
 }
 
 type Machine struct {
+	Hostname string   `yaml:"hostname,omitempty"`
 	Role     string   `yaml:"role"`
 	Address  string   `yaml:"address"`
 	Arch     string   `yaml:"arch"`
@@ -202,6 +206,12 @@ func (c Config) Validate() error {
 		if m.Role == "controlplane" {
 			cp++
 		}
+		if m.Hostname != "" {
+			if !Name(m.Hostname) || seen[m.Hostname] {
+				return errors.New("invalid or duplicate node hostname")
+			}
+			seen[m.Hostname] = true
+		}
 		for _, id := range []string{m.Address, m.Identity.UUID, m.Identity.MAC} {
 			if seen[id] {
 				return fmt.Errorf("machines.%s reuses an address, UUID or MAC", name)
@@ -219,7 +229,7 @@ func (c Config) Validate() error {
 		}
 		seen[id] = true
 	}
-	return nil
+	return c.validateServices()
 }
 
 func (c Config) ControlPlanes() []string {
