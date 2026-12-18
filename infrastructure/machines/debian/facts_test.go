@@ -43,7 +43,7 @@ func sample(arm bool) sections {
 		"uuid":    "/sys/class/dmi/id/product_uuid " + hex.EncodeToString([]byte(strings.ToUpper(uuid)+"\n")),
 		"boot":    "d5c695bc-21d7-4321-98ca-494630a44f59",
 		"ssh":     "198.51.100.40 30100 192.0.2.10 22",
-		"links":   `[{"ifname":"lo","addr_info":[]},{"ifname":"eth0","operstate":"UP","flags":["UP","LOWER_UP"],"address":"02:00:00:00:00:10","addr_info":[{"family":"inet","local":"192.0.2.10","prefixlen":24,"scope":"global"},{"family":"inet6","local":"2001:db8::10","prefixlen":64,"scope":"global"}]}]`,
+		"links":   `[{"ifname":"lo","addr_info":[]},{"ifname":"eth0","operstate":"UP","mtu":1500,"flags":["UP","LOWER_UP"],"address":"02:00:00:00:00:10","addr_info":[{"family":"inet","local":"192.0.2.10","prefixlen":24,"scope":"global"},{"family":"inet6","local":"2001:db8::10","prefixlen":64,"scope":"global"}]}]`,
 		"routes4": `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","metric":100,"flags":["onlink"]},{"dst":"192.0.2.0/24","dev":"eth0","prefsrc":"192.0.2.10"},{"dst":"198.51.100.5","dev":"eth0","gateway":"192.0.2.1"},{"dst":"10.1.0.0/24","dev":"other"}]`,
 		"routes6": `[{"dst":"default","gateway":"fe80::1","dev":"eth0","metric":1024,"flags":["onlink"],"expires":500,"nhid":19}]`,
 		"memory":  "MemTotal: 1048576 kB\nMemAvailable: 524288 kB\nSwapTotal: 2048 kB\nSwapFree: 1024 kB\n",
@@ -98,7 +98,7 @@ func TestProfiles(t *testing.T) {
 		if f.MemoryBytes != 1<<30 || f.AvailableBytes != 512<<20 || f.SwapTotalBytes != 2<<20 || f.SwapFreeBytes != 1<<20 || !f.KexecConfigured || !f.KexecFileConfigured || f.KexecLoaded || f.KexecDisabled || f.KexecTool || f.Lockdown != "none" {
 			t.Fatal("incorrect kernel or memory state")
 		}
-		if f.Link.Address != pin.Address || f.Link.Name != "eth0" || f.Link.PrefixLength != 24 || f.Link.Gateway != "192.0.2.1" || f.Link.MAC != pin.Identity.MAC || len(f.Link.Routes) != 4 {
+		if f.Link.Address != pin.Address || f.Link.Name != "eth0" || f.Link.MTU != 1500 || f.Link.otherLinks || f.Link.PrefixLength != 24 || f.Link.Gateway != "192.0.2.1" || f.Link.MAC != pin.Identity.MAC || len(f.Link.Routes) != 4 {
 			t.Fatal("wrong active network")
 		}
 		if arm && f.SecureBoot != "unknown" || !arm && f.SecureBoot != "not-applicable" {

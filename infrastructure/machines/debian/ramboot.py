@@ -50,6 +50,8 @@ def network(server, name, mac, prefix, gateway):
     # All arguments to ip are fixed. Recheck the approved interface and
     # management route locally even after the client's final SSH inspection.
     links = json.loads(command("ip", "-j", "address", "show"))
+    if name == "eth0":
+        require(len([link for link in links if link["ifname"] != "lo"]) == 1, "identity")
     selected = [dev for dev in links if dev["ifname"] == name or dev.get("address") == mac]
     require(len(selected) == 1, "identity")
     dev = selected[0]

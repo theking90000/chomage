@@ -81,6 +81,27 @@ func TestOfflineOnly(t *testing.T) {
 	}
 }
 
+func TestRetainLegacyNameOnlyOnOneInterface(t *testing.T) {
+	req := bootRequest()
+	host, _ := syntheticKey(t)
+	req.Target.HostKey = hostLine(host)
+	for _, link := range []string{"eth0", "ens3", "enp1s0"} {
+		args, err := kernelArgs(req.Target.Arch, link, req.AdminIPv4)
+		if err != nil || strings.Contains(args, " net.ifnames=0 ") != (link == "eth0") {
+			t.Fatal("unexpected interface naming policy", link, err)
+		}
+	}
+	v := bootSample(false)
+	v["links"] = strings.Replace(v["links"], `{"ifname":"lo"`, `{"ifname":"eth1","addr_info":[]},{"ifname":"lo"`, 1)
+	f, err := parse(req.Target, envelope(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = req.Pin(f); !errors.Is(err, ErrPrerequisite) {
+		t.Fatal("legacy interface ambiguity was not detected before boot", err)
+	}
+}
+
 func TestRAMPreflight(t *testing.T) {
 	req := bootRequest()
 	for _, arm := range []bool{false, true} {
@@ -240,7 +261,7 @@ func TestDebianCloudLayouts(t *testing.T) {
 
 func earlyConfig(t *testing.T, arch string) []byte {
 	t.Helper()
-	args, err := kernelArgs(arch, bootRequest().AdminIPv4)
+	args, err := kernelArgs(arch, "eth0", bootRequest().AdminIPv4)
 	if err != nil || len(args) > 1024 || strings.ContainsAny(args, "\n\r\x00") {
 		t.Fatal("invalid command line", err)
 	}

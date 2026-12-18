@@ -345,7 +345,7 @@ func TestHandoffSSH(t *testing.T) {
 						strings.Contains(tr.commands[1], req.ExpectedBootID) || strings.Contains(tr.commands[1], req.Target.Address) {
 						t.Fatal("expected a fixed isolated helper")
 					}
-					args, _ := kernelArgs(req.Target.Arch, req.AdminIPv4)
+					args, _ := kernelArgs(req.Target.Arch, req.Target.Link, req.AdminIPv4)
 					want := fmt.Sprintf("%s 198.51.100.40 192.0.2.10 22 amd64 %s eth0 02:00:00:00:00:10 24 192.0.2.1\n%d %s\n%d %s\n%s\n",
 						req.ExpectedBootID, req.Version, r.Kernel.Size, r.Kernel.SHA256, r.Initramfs.Size, r.Initramfs.SHA256, args)
 					if tr.header != want {

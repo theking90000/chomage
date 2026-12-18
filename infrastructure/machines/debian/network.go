@@ -14,8 +14,10 @@ type Link struct {
 	Address      string  `json:"address"`
 	PrefixLength int     `json:"prefixLength"`
 	MAC          string  `json:"mac"`
+	MTU          uint32  `json:"mtu"`
 	Gateway      string  `json:"gateway"`
 	Routes       []Route `json:"routes"`
+	otherLinks   bool
 }
 
 func (l Link) bootRoute() bool {
@@ -52,6 +54,7 @@ type ipLink struct {
 	Name      string   `json:"ifname"`
 	MAC       string   `json:"address"`
 	State     string   `json:"operstate"`
+	MTU       uint32   `json:"mtu"`
 	Flags     []string `json:"flags"`
 	Addresses []struct {
 		Family     string `json:"family"`
@@ -107,7 +110,7 @@ func (f *Facts) network(t Target, v sections) error {
 				link.State != "UP" || !slices.Contains(link.Flags, "UP") || !slices.Contains(link.Flags, "LOWER_UP") {
 				return fmt.Errorf("%w, address or interface is not active", ErrIncomplete)
 			}
-			f.Link = Link{Name: link.Name, Address: ip.Local, PrefixLength: *ip.Prefix, MAC: link.MAC}
+			f.Link = Link{Name: link.Name, Address: ip.Local, PrefixLength: *ip.Prefix, MAC: link.MAC, MTU: link.MTU}
 			f.Identity.MAC = link.MAC
 		}
 	}
@@ -116,6 +119,9 @@ func (f *Facts) network(t Target, v sections) error {
 	}
 	matches := 0
 	for _, link := range links {
+		if link.Name != "lo" && link.Name != f.Link.Name {
+			f.Link.otherLinks = true
+		}
 		if link.Name == f.Link.Name || link.MAC == f.Link.MAC {
 			matches++
 		}

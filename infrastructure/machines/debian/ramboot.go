@@ -88,7 +88,7 @@ func (req RAMBootRequest) Pin(f Facts) (RAMBootRequest, error) {
 	if err := req.Preflight(f); err != nil {
 		return RAMBootRequest{}, err
 	}
-	args, err := kernelArgs(req.Target.Arch, req.AdminIPv4)
+	args, err := kernelArgs(req.Target.Arch, req.Target.Link, req.AdminIPv4)
 	if err != nil {
 		return RAMBootRequest{}, err
 	}
@@ -147,7 +147,7 @@ func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
 // The only configuration supplied to Talos is the early host firewall.
 // Keep this document short enough for a single RFC 8878 raw block. This
 // is a complete Zstandard frame without an external compressor or dictionary.
-func kernelArgs(arch string, admin netip.Prefix) (string, error) {
+func kernelArgs(arch, link string, admin netip.Prefix) (string, error) {
 	serial := "ttyS0"
 	if arch == "arm64" {
 		serial = "ttyAMA0"
@@ -175,10 +175,16 @@ ingress:
 	}
 	frame := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x20, byte(n), byte(n<<3 | 1), byte(n >> 5), 0}
 	frame = append(frame, policy...)
+	// Talos preserves net.ifnames across the disk installation. Retain
+	// legacy eth0 only after check establishes a single non-loopback NIC.
+	naming := ""
+	if link == "eth0" {
+		naming = "net.ifnames=0 "
+	}
 	return "talos.platform=metal console=" + serial + " console=tty0 talos.halt_if_installed=1 " +
 		"init_on_alloc=1 slab_nomerge pti=on consoleblank=0 nvme_core.io_timeout=4294967295 " +
 		"printk.devkmsg=on selinux=1 module.sig_enforce=1 proc_mem.force_override=never " +
-		"talos.config.early=" + base64.StdEncoding.EncodeToString(frame), nil
+		naming + "talos.config.early=" + base64.StdEncoding.EncodeToString(frame), nil
 }
 
 // Talos looks for persisted STATE before it considers talos.config.early.
@@ -226,6 +232,8 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 		return fmt.Errorf("%w, operating system or hypervisor", ErrUnsupported)
 	case req.ExpectedBootID != f.BootID || req.AdminIPv4.Addr().String() != f.SSHPeerIPv4:
 		return fmt.Errorf("%w, Debian boot or SSH source", ErrIdentity)
+	case f.Link.Name == "eth0" && f.Link.otherLinks:
+		return fmt.Errorf("%w, legacy eth0 requires one unambiguous interface", ErrPrerequisite)
 	case !f.Link.bootRoute() || f.MemoryBytes <= 0 || f.AvailableBytes > f.MemoryBytes ||
 		f.SwapFreeBytes < 0 || f.SwapFreeBytes > f.SwapTotalBytes:
 		return fmt.Errorf("%w, inconsistent link or memory observation", ErrIncomplete)
@@ -253,7 +261,7 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 // Dependencies are private to allow synthetic SSH tests without a live host,
 // external network requests or an alternate public path for boot artifacts.
 func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial dialFunc, release artifacts.Release, kernel, initrd io.Reader) error {
-	args, err := kernelArgs(req.Target.Arch, req.AdminIPv4)
+	args, err := kernelArgs(req.Target.Arch, req.Target.Link, req.AdminIPv4)
 	if err != nil {
 		return err
 	}
