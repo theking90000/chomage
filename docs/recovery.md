@@ -4,7 +4,7 @@ The default is a trusted instance checkout and one master password. On a clean w
 
 ## Create and protect the instance
 
-`chomage init workshop` creates the source checkout. The interactive default is a passphrase. You can also choose a new age key or a configuration-only draft. Key mode creates a dedicated private file at `$XDG_CONFIG_HOME/chomage/.recovery-keys/workshop.agekey`. The usual base directory is `~/.config`. Preserve the file independently. To use an existing dedicated native age or unencrypted OpenSSH Ed25519 identity, set `CHOMAGE_RECOVERY_IDENTITY` to an absolute file outside Git, owned by you and mode 0600 or 0400.
+`bootstrap init workshop` creates the source checkout. The interactive default is a passphrase. You can also choose a new age key or a configuration-only draft. Key mode creates a dedicated private file at `$XDG_CONFIG_HOME/chomage/.recovery-keys/workshop.agekey`. The usual base directory is `~/.config`. Preserve the file independently. To use an existing dedicated native age or unencrypted OpenSSH Ed25519 identity, set `CHOMAGE_RECOVERY_IDENTITY` to an absolute file outside Git, owned by you and mode 0600 or 0400.
 
 Passphrase mode reads from a private terminal. For automation, pass one long, unique passphrase through a private file descriptor numbered 3 or higher. Set `CHOMAGE_PASSPHRASE_FD` to its number. Avoid shell history, process arguments, exported secret values and command tracing. No passphrase reset is possible once all copies are lost.
 
@@ -61,7 +61,9 @@ The live check covers Talos, Kubernetes, etcd health, repository access and the 
 
 ## If the client certificates have expired
 
-Use `bootstrap recovery reissue /absolute/new-profile-directory` with an absent destination outside Git. The command requires valid pinned CAs, a complete signing export and both original client credentials. It verifies the original clients at their historical validity times before issuing temporary replacements with the same signed subject and groups. Only expired certificates are replaced and the lifetime is at most 24 hours. Point the external Talos and Kubernetes clients at the two new files. Verify access and arrange long-term renewal. This cannot renew an expired CA or repair lost signers.
+In a bound installation run `bootstrap` as usual. If a client has expired, bootstrap verifies the historical signatures, endpoint pins and original roles and asks for separate approval to issue temporary administrative credentials. Type `renew` followed by the cluster name in the private terminal. Only expired clients change. Temporary credentials last for at most 24 hours and the session removes their private directory on exit. The encrypted Keyring stays unchanged, so a later run may ask again. `bootstrap --plan` cannot issue certificates.
+
+For external tools, use `bootstrap recovery reissue /absolute/new-profile-directory` with an absent destination outside Git. The command requires valid pinned CAs, a complete signing export and both original client credentials. It verifies the original clients at their historical validity times before issuing temporary replacements with the same signed subject and groups. Only expired certificates are replaced and the lifetime is at most 24 hours. Point the external Talos and Kubernetes clients at the two new files. Verify access and arrange long-term renewal. This cannot renew an expired CA or repair lost signers.
 
 ## Rotate safely
 

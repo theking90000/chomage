@@ -1,4 +1,8 @@
-# Offline client reissue
+# Temporary operator clients
+
+For an already bound cluster, `bootstrap` verifies the encrypted archive once and can ask for temporary renewal before observation. The session keeps the original signers in memory and projects operational files into a private directory on tmpfs. The prompt shows the affected clients and the earliest expiry of the resulting pair. An offline plan, a missing terminal or a refusal cannot mint a certificate. An installation checkpoint still requires usable original clients.
+
+## Explicit offline export
 
 `profile.Reissue(ctx context.Context, root, destination string) (profile.Reissued, error)`
 reads an existing instance checkout. Use a trusted revision and either the

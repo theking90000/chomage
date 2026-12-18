@@ -91,8 +91,8 @@ func unlock(root string, c intent.Config, mode string, create bool) (lockbox, ma
 }
 
 // openArchive verifies archive custody, trust anchors, signers and policy.
-// Both callers validate the clients separately. Only Reissue accepts
-// historically valid clients, and only for offline replacement.
+// Callers verify clients separately. Reissue and OpenRuntime may use an
+// expired leaf only to authorize a checked replacement after consent.
 func openArchive(root string, c intent.Config, mode string, create bool) (lockbox, map[string][]byte, error) {
 	ring, err := readKeyring(root, c.Cluster.Name)
 	if err != nil {

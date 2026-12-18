@@ -126,7 +126,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		if err == nil && ring != nil {
 			var s *profile.Session
-			s, err = profile.Open(*path, c)
+			if draft {
+				s, err = profile.Open(*path, c)
+			} else {
+				s, err = profile.OpenRuntime(ctx, *path, c, renewalApproval(c, *planOnly))
+			}
 			if err == nil {
 				defer s.Close()
 				if draft {
@@ -212,6 +216,42 @@ func draftPlan(files intent.Files, c intent.Config, out, errOut io.Writer, asJSO
 		fmt.Fprintf(out, "Installation plan · %s · offline\n%s\nNo machine contacted or changed. Run bootstrap to verify live state and review each operation.\n", stage, next)
 	}
 	return 2
+}
+
+// A plan may read existing credentials but never mints a new certificate.
+// Renewal is independent of every Git or platform write approval.
+func renewalApproval(c intent.Config, planOnly bool) func(profile.Reissued) bool {
+	if planOnly {
+		return nil
+	}
+	return func(r profile.Reissued) bool {
+		tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+		if err != nil {
+			return false
+		}
+		defer tty.Close()
+		return askRenewal(tty, tty, c, r)
+	}
+}
+
+func askRenewal(in io.Reader, out io.Writer, c intent.Config, r profile.Reissued) bool {
+	var clients []string
+	if r.Talos {
+		clients = append(clients, "Talos")
+	}
+	if r.Kubernetes {
+		clients = append(clients, "Kubernetes")
+	}
+	if len(clients) == 0 || !intent.Name(c.Cluster.Name) || !intent.UUID(c.Cluster.Trust.SystemUID) || r.Expires.IsZero() {
+		return false
+	}
+	_, err := fmt.Fprintf(out, "Review cluster %s · %s\nExpired administrative clients · %s\nUse the pinned signers to issue temporary credentials with the original roles for this run.\nMaximum lifetime 24 hours · first client expiration %s\nThe Keyring stays unchanged. This grants no permission to change Git or the platform.\nType renew %s to proceed, or press Enter to cancel. ",
+		c.Cluster.Name, c.Cluster.Trust.SystemUID, strings.Join(clients, ", "), r.Expires.UTC().Format(time.RFC3339), c.Cluster.Name)
+	if err != nil {
+		return false
+	}
+	answer, err := bufio.NewReader(io.LimitReader(in, 128)).ReadString('\n')
+	return err == nil && strings.TrimSpace(answer) == "renew "+c.Cluster.Name
 }
 
 func confirmDelivery(c intent.Config, revision string, changes []string) bool {
