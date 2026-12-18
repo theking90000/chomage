@@ -2,12 +2,15 @@ package maintenance
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/machines/internal/partition"
 )
 
 // Explicit readiness plus a positively identified partitioned disk are
@@ -46,10 +49,17 @@ func (cl client) storage(ctx context.Context, f *Facts) error {
 	if err != nil {
 		return err
 	}
-	count, err := checkVolumes(probed, name, f.Identity.Bytes)
+	count, err := checkVolumes(probed, name, cl.target.Arch, f.Identity.Bytes)
 	if err != nil {
 		return err
 	}
+	// The list contains only specs keyed by device name. JSON orders the
+	// map keys, so a change in discovery order cannot invalidate approval.
+	inventory, err := json.Marshal(probed)
+	if err != nil {
+		return ErrObservation
+	}
+	f.volumesDigest = sha256.Sum256(inventory)
 	f.Partitions = count
 	installed, err := cl.list(ctx, systemDisks)
 	if err != nil {
@@ -65,7 +75,7 @@ func devicePath(id string, d object) bool {
 	return !strings.ContainsAny(id, "/\x00") && id != "." && id != ".." && d["dev_path"] == "/dev/"+id
 }
 
-func checkVolumes(items map[string]object, name string, capacity int64) (int, error) {
+func checkVolumes(items map[string]object, name, arch string, capacity int64) (int, error) {
 	disk := items[name]
 	if disk["type"] != "disk" || disk["parent"] != nil || number(disk, "size") != capacity ||
 		!slices.Contains([]string{"gpt", "dos", "mbr"}, text(disk, "name")) {
@@ -74,6 +84,7 @@ func checkVolumes(items map[string]object, name string, capacity int64) (int, er
 	type span struct{ start, end int64 }
 	var regions []span
 	linux := false
+	seen := map[partition.Role]bool{}
 	for id, v := range items {
 		if !devicePath(id, v) {
 			return 0, fmt.Errorf("%w, invalid volume path", ErrObservation)
@@ -127,8 +138,18 @@ func checkVolumes(items map[string]object, name string, capacity int64) (int, er
 			}
 		}
 		regions = append(regions, span{start, start + size})
-		linux = linux || strings.EqualFold(text(v, "partition_type"), "0fc63daf-8483-4772-8e79-3d69d8477de4") ||
-			slices.Contains([]string{"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs"}, text(v, "name"))
+		if disk["name"] == "gpt" {
+			role := partition.GPT(text(v, "partition_type"), arch)
+			if role == partition.Unknown || seen[role] {
+				return 0, fmt.Errorf("%w, unrecognized or duplicate GPT role on partition %d", ErrUnsafe, index)
+			}
+			seen[role] = true
+			linux = linux || role == partition.Linux
+		} else {
+			// Talos exposes GPT type UUIDs only. For MBR, retain the
+			// filesystem check in addition to the earlier Debian inspection.
+			linux = linux || slices.Contains([]string{"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs"}, text(v, "name"))
+		}
 	}
 	if !linux {
 		return 0, fmt.Errorf("%w, no existing Linux partition", ErrUnsafe)

@@ -50,6 +50,9 @@ type Facts struct {
 	// Approval must use the original inspection of this console key.
 	// A JSON report alone cannot authorize an installation.
 	consoleSPKI string
+	// Bind approval to the complete observed partition table, even when
+	// an intervening change preserves the partition count and disk size.
+	volumesDigest [32]byte
 }
 
 // Inspect accepts only the base64 SHA-256 SPKI digest independently verified

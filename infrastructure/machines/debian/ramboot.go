@@ -17,6 +17,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/machines/internal/partition"
 )
 
 // RAMBootRequest identifies exactly one previously observed Debian boot.
@@ -189,36 +190,48 @@ ingress:
 
 // Talos looks for persisted STATE before it considers talos.config.early.
 // Accept the Debian root and optional firmware partitions only.
-func (f Facts) plainLayout() bool {
+func (f Facts) checkLayout() error {
 	if f.ExtraStorage {
-		return false
+		return fmt.Errorf("%w, additional storage detected outside the Debian system disk", ErrPrerequisite)
 	}
 	var root, esp, bios bool
 	for _, p := range f.Partitions {
 		if p.ReadOnly || strings.EqualFold(p.Label, "STATE") {
-			return false
+			return fmt.Errorf("%w, read-only partition or existing Talos state", ErrPrerequisite)
 		}
-		switch p.Type {
-		case "0fc63daf-8483-4772-8e79-3d69d8477de4", "0x83":
+		role := partition.GPT(p.Type, f.Arch)
+		if f.PartitionTable != "gpt" {
+			switch p.Type {
+			case "0x83":
+				role = partition.Linux
+			case "0xef":
+				role = partition.EFI
+			}
+		}
+		switch role {
+		case partition.Linux:
 			if root || p.Path != f.RootPartition || !slices.Equal(p.Mountpoints, []string{"/"}) {
-				return false
+				return fmt.Errorf("%w, expected one Linux partition mounted only at /", ErrPrerequisite)
 			}
 			root = true
-		case "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef":
+		case partition.EFI:
 			if esp || p.Filesystem != "vfat" || !slices.Equal(p.Mountpoints, []string{"/boot/efi"}) {
-				return false
+				return fmt.Errorf("%w, expected one FAT EFI partition mounted only at /boot/efi", ErrPrerequisite)
 			}
 			esp = true
-		case "21686148-6449-6e6f-744e-656564454649":
+		case partition.BIOS:
 			if bios || p.Filesystem != "" || len(p.Mountpoints) != 0 {
-				return false
+				return fmt.Errorf("%w, expected one unmounted BIOS boot partition without a filesystem", ErrPrerequisite)
 			}
 			bios = true
 		default:
-			return false
+			return fmt.Errorf("%w, unsupported type on partition %d for %s, inspect lsblk -o NAME,TYPE,SIZE,RO,FSTYPE,PARTTYPE,MOUNTPOINTS", ErrPrerequisite, p.Number, f.Arch)
 		}
 	}
-	return root && (f.Firmware != "uefi" || esp)
+	if !root || f.Firmware == "uefi" && !esp {
+		return fmt.Errorf("%w, missing Linux root or required EFI partition", ErrPrerequisite)
+	}
+	return nil
 }
 
 func (req RAMBootRequest) check(f Facts, required int64) error {
@@ -237,8 +250,11 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 	case !f.Link.bootRoute() || f.MemoryBytes <= 0 || f.AvailableBytes > f.MemoryBytes ||
 		f.SwapFreeBytes < 0 || f.SwapFreeBytes > f.SwapTotalBytes:
 		return fmt.Errorf("%w, inconsistent link or memory observation", ErrIncomplete)
-	case !f.plainLayout():
-		return fmt.Errorf("%w, unexpected storage layout", ErrPrerequisite)
+	}
+	if err := f.checkLayout(); err != nil {
+		return err
+	}
+	switch {
 	case f.HandoffGuard != "clear" || !f.BootIdle:
 		return fmt.Errorf("%w, unresolved handoff guard or system transition", ErrPrerequisite)
 	case !f.KexecConfigured || !f.KexecFileConfigured || f.KexecLoaded || f.KexecDisabled || f.Lockdown != "none":

@@ -29,7 +29,9 @@ func TestChangedValidEvidenceRequiresNewApproval(t *testing.T) {
 		{"new gateway", routes, `"192.0.2.1"`, `"192.0.2.2"`},
 		{"new lease", addresses, address + "/32", address + "/24"},
 		{"new MTU", links, `"mtu":1500`, `"mtu":1492`},
-		{"new partition", volumes, "", record(volumes, "vda2", `{"dev_path":"/dev/vda2","type":"partition","parent":"vda","parent_dev_path":"/dev/vda","partition_index":2,"size":1048576,"offset":42947575808,"partition_uuid":"59e927e5-2450-46c9-8682-07af5d6e0fd8"}`)},
+		{"recreated partition", volumes, "cfed32c6-0580-427c-8e97-2f96d821fa74", "cfed32c6-0580-427c-8e97-2f96d821fa75"},
+		{"resized partition", volumes, "40000000000", "39999999488"},
+		{"new partition", volumes, "", record(volumes, "vda2", `{"dev_path":"/dev/vda2","type":"partition","parent":"vda","parent_dev_path":"/dev/vda","partition_index":2,"partition_type":"21686148-6449-6e6f-744e-656564454649","size":1048576,"offset":42947575808,"partition_uuid":"59e927e5-2450-46c9-8682-07af5d6e0fd8"}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := fixture(t, pin)
