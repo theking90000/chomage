@@ -46,6 +46,14 @@ get, list, watch, create, patch, update and delete on HelmReleases. The
 JSON patch tests object UID, resource version and exact prior rules.
 There is no general RBAC repair, downgrade or automatic cleanup.
 
+## Delegating access to one repository client
+
+An optional [RepositoryApplication](../../../applications/dashboard/examples/) has a separate five-minute review even if an operator policy already covers ordinary delivery. A shorter policy expiry still applies. Before each write the helper verifies the object sequence, both namespace boundaries and the underlying binding. It checks the current Git commit, cluster identity and approval again at dispatch.
+
+The isolated [resources](../../../applications/flux/repository.go) include an OCIRepository pinned by digest, independent reconciler, installer and runtime accounts, and immutable Git Secrets. A mismatched live object blocks further delegation. Once Flux reports success, the helper checks the observed chart digest and release version, compares the full HelmRelease spec and rechecks the ordinary binding. The installer can create Deployments and read Secrets throughout this one namespace. Kubernetes [cannot restrict top-level create by object name](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources). Protect all installer permissions accordingly.
+
+The [local API suite](../../../tests/local_api.sh) runs a private API server and etcd inside a disposable network namespace. It checks admission, permission reviews and server-side dry runs with synthetic fixtures. It supplies simulated controller status. It requires the public artifacts listed in the script and an available unprivileged user namespace.
+
 ## Verification limits
 
 The helper checks object identity, labels and
@@ -56,7 +64,7 @@ to exclusively owned timing fields. Each write checks the approved Git
 head and system UID, then verifies its receipt and the same object by
 UID. Convergence checks the full binding and current Flux generation
 and revision. [OCI HelmRepository](https://fluxcd.io/flux/components/source/helmrepositories/#helm-oci-repository)
-has no status. An exact OCI binding cannot prove chart availability.
+can have an unobserved generation without an index artifact. An exact OCI HelmRepository binding cannot prove chart availability. The isolated OCIRepository has its own readiness and digest checks.
 Application installation and rollout health are separate concerns.
 
 Use a trusted API server and restrict other writers during the transition.
