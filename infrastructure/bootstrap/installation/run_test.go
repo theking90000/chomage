@@ -121,7 +121,13 @@ func simulate(t *testing.T) *drill {
 		}
 		return maintenance.Facts{Name: "beacon", Identity: m.Identity, BootID: maintenanceID, Link: "ens3", AdminIPv4: m.Provisioning.AdminIPv4, Address: m.Address, PrefixLength: 24, Partitions: 3, Gateway: "192.0.2.1"}, nil
 	}
-	d.ops.install = func(_ context.Context, c intent.Config, pin string, raw []byte) error {
+	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte, approval maintenance.Approval) error {
+		if approval.Verify == nil || approval.Facts.BootID != maintenanceID || approval.Facts.Identity != m.Identity {
+			t.Fatal("missing approved inspection")
+		}
+		if err := approval.Verify(ctx); err != nil {
+			return err
+		}
 		verify(intent.Installing)
 		if pin != "console" {
 			t.Fatal("lost the independent maintenance pin")
@@ -204,6 +210,26 @@ func TestOneCommandFromEmptyInventory(t *testing.T) {
 	}
 }
 
+func TestDiskRequiresCurrentGitAtDispatch(t *testing.T) {
+	d := simulate(t)
+	install := d.ops.install
+	var captured func(context.Context) error
+	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte, approval maintenance.Approval) error {
+		captured = approval.Verify
+		head := d.remote.head
+		d.remote.head = strings.Repeat("a", 40)
+		err := install(ctx, c, pin, raw, approval)
+		d.remote.head = head
+		return err
+	}
+	if _, err := d.run(t.Context()); !errors.Is(err, errRevision) || d.current.Cluster.Trust.Pending != intent.Installing || !reflect.DeepEqual(d.effects, []string{"boot"}) {
+		t.Fatal("sent disk request with superseded reservation", err, d.effects)
+	}
+	if captured == nil || !errors.Is(captured(t.Context()), errRevision) {
+		t.Fatal("reused a disk approval after failure")
+	}
+}
+
 func TestEtcdRequiresCurrentGitAtDispatch(t *testing.T) {
 	d := simulate(t)
 	check := d.ops.check
@@ -233,8 +259,8 @@ func TestUnknownResultsNeverReplayAnOperation(t *testing.T) {
 	}
 	d.restart(t, answers("console", "erase beacon /dev/vda"))
 	install := d.ops.install
-	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte) error {
-		must(t, install(ctx, c, pin, raw))
+	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte, approval maintenance.Approval) error {
+		must(t, install(ctx, c, pin, raw, approval))
 		return maintenance.ErrApplyUnconfirmed
 	}
 	check := d.ops.check

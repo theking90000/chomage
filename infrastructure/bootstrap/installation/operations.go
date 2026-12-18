@@ -30,7 +30,7 @@ type operations struct {
 	fetch       func(context.Context, artifacts.Release) (string, error)
 	boot        func(context.Context, debian.RAMBootRequest, []byte) error
 	maintenance func(context.Context, intent.Config, string) (maintenance.Facts, error)
-	install     func(context.Context, intent.Config, string, []byte) error
+	install     func(context.Context, intent.Config, string, []byte, maintenance.Approval) error
 	check       func(context.Context, intent.Config, string) (proof, error)
 	ready       func(context.Context, intent.Config, string) (string, error)
 	members     func(context.Context, intent.Config, string) error

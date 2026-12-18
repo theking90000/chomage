@@ -41,11 +41,15 @@ type Facts struct {
 	BootID       string          `json:"bootID"`
 	Identity     intent.Identity `json:"identity"`
 	Link         string          `json:"link"`
+	MTU          uint32          `json:"mtu,omitempty"`
 	Address      string          `json:"address"`
 	PrefixLength int             `json:"prefixLength"`
 	Gateway      string          `json:"gateway"`
 	AdminIPv4    string          `json:"adminIPv4"`
 	Partitions   int             `json:"partitions"`
+	// Approval must use the original inspection of this console key.
+	// A JSON report alone cannot authorize an installation.
+	consoleSPKI string
 }
 
 // Inspect accepts only the base64 SHA-256 SPKI digest independently verified
@@ -54,14 +58,22 @@ func Inspect(ctx context.Context, c intent.Config, consoleSPKI string) (Facts, e
 	return inspect(ctx, c, consoleSPKI, local)
 }
 
+// Approval binds the exact facts reviewed by the operator to a one-use
+// reservation check. Verify must confirm the approved installation is still
+// current. Its errors are returned to the caller and must be safe to display.
+type Approval struct {
+	Facts  Facts
+	Verify func(context.Context) error
+}
+
 // Apply is destructive to the selected disk, including with wipe=false.
 // The caller owns authorization, an exclusive installation window and the
 // durable installing checkpoint. Supply only freshly generated, validated
 // talosconfig.Generate output. The caller retains ownership of machineConfig.
 // Nil means the API acknowledged this one request, not that Talos has booted.
 // Never automatically retry, especially after ErrApplyUnconfirmed.
-func Apply(ctx context.Context, c intent.Config, consoleSPKI string, machineConfig []byte) error {
-	return apply(ctx, c, consoleSPKI, machineConfig, local, verifyPayload)
+func Apply(ctx context.Context, c intent.Config, consoleSPKI string, machineConfig []byte, approval Approval) error {
+	return apply(ctx, c, consoleSPKI, machineConfig, local, verifyPayload, approval)
 }
 
 // open has already checked the role, checkpoint and full network. Never
@@ -80,6 +92,7 @@ type verifyConfig func(intent.Config, string, []byte) error
 type client struct {
 	target     intent.Machine
 	name, spki string
+	tunnel     *intent.Tunnel
 	run        command
 }
 
@@ -95,10 +108,13 @@ func open(ctx context.Context, c intent.Config, pin string, makeCommand factory)
 	}
 	// TunnelMesh validates the full inventory before projecting enrolled
 	// members. A waiting declaration cannot authorize an installation.
+	var tunnel *intent.Tunnel
 	if c.Tunnel != nil {
 		if _, err := talosconfig.TunnelMesh(c); err != nil {
 			return client{}, ErrRequest
 		}
+		// Freeze the subnet used to check the maintenance lease and routes.
+		tunnel = &intent.Tunnel{Subnet: c.Tunnel.Subnet}
 	} else if c.ValidateCredentials() != nil {
 		return client{}, ErrRequest
 	}
@@ -129,7 +145,7 @@ func open(ctx context.Context, c intent.Config, pin string, makeCommand factory)
 	if err != nil || len(diag) != 0 || string(out) != "Client:\nTalos "+artifacts.Version+"\n" {
 		return client{}, errors.Join(ErrTool, ctx.Err())
 	}
-	return client{target: m, name: name, spki: pin, run: run}, nil
+	return client{target: m, name: name, spki: pin, tunnel: tunnel, run: run}, nil
 }
 
 func inspect(ctx context.Context, c intent.Config, pin string, makeCommand factory) (Facts, error) {
@@ -142,8 +158,8 @@ func inspect(ctx context.Context, c intent.Config, pin string, makeCommand facto
 	return cl.observe(ctx)
 }
 
-func apply(ctx context.Context, c intent.Config, pin string, raw []byte, makeCommand factory, verify verifyConfig) error {
-	if c.Cluster.Trust.Pending != intent.Installing {
+func apply(ctx context.Context, c intent.Config, pin string, raw []byte, makeCommand factory, verify verifyConfig, approval Approval) error {
+	if c.Cluster.Trust.Pending != intent.Installing || approval.Verify == nil || approval.Facts.consoleSPKI != pin {
 		return ErrRequest
 	}
 	if len(raw) == 0 || len(raw) > intent.MaxDocument {
@@ -165,7 +181,17 @@ func apply(ctx context.Context, c intent.Config, pin string, raw []byte, makeCom
 	if verify(c, release.Installer, data) != nil {
 		return ErrConfiguration
 	}
-	if _, err := cl.observe(ctx); err != nil {
+	facts, err := cl.observe(ctx)
+	if err != nil {
+		return err
+	}
+	if facts != approval.Facts {
+		return fmt.Errorf("%w, approved maintenance facts changed", ErrIdentity)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := approval.Verify(ctx); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

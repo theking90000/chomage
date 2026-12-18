@@ -76,6 +76,7 @@ func (i *installer) install(ctx context.Context) error {
 	if now != f {
 		return maintenance.ErrIdentity
 	}
+	previous := i.git.checkout.Revision()
 	if err = i.advance(ctx, intent.Installing, ""); err != nil {
 		return err
 	}
@@ -83,7 +84,9 @@ func (i *installer) install(ctx context.Context) error {
 		return err
 	}
 	i.maintenanceBoot = f.BootID
-	err = i.ops.install(ctx, i.current, pin, material)
+	err = i.withReservation(previous, intent.Installing, func(verify func(context.Context) error) error {
+		return i.ops.install(ctx, i.current, pin, material, maintenance.Approval{Facts: f, Verify: verify})
+	})
 	if errors.Is(err, maintenance.ErrApplyUnconfirmed) {
 		fmt.Fprintln(i.ui.out, "Installation acknowledgement unavailable. Checking only the authenticated installed system.")
 		return ctx.Err()

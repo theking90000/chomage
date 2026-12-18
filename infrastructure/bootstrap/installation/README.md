@@ -35,7 +35,7 @@ Before interrupting Debian, bootstrap checks the previous members and reads thei
 
 ## Durable recovery points
 
-The Cluster and Keyring change together in a fast-forward Git commit. Each enrollment can add or complete a Machine and record its public peer in a declared Tunnel. For workers, `Cluster.spec.trust.joining` identifies the machine while `pending` records the stage. The operator controls the filenames and neighboring documents. Each commit is verified independently using the Flux reader before the next machine operation. Credentials, command lines for private material and machine installation YAML are never stored as plaintext in Git.
+The Cluster and Keyring change together in a fast-forward Git commit. Each enrollment can add or complete a Machine and record its public peer in a declared Tunnel. For workers, `Cluster.spec.trust.joining` identifies the machine while `pending` records the stage. The operator controls the filenames and neighboring documents. Each commit is verified independently using the Flux reader before the next machine operation. Immediately before a RAM handoff, disk write or etcd bootstrap, the transport checks the approved machine and consumes a one-use check of the Git reservation. A changed revision stops the request. Credentials, command lines for private material and machine installation YAML are never stored as plaintext in Git.
 
 | Stored checkpoint | Meaning on a later invocation |
 |---|---|

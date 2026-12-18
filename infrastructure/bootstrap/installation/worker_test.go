@@ -136,9 +136,15 @@ func withWorker(t *testing.T, d *drill) {
 		}
 		return maintenance.Facts{Name: "arm", Identity: m.Identity, BootID: workerMaintenance, Link: "ens3", AdminIPv4: m.Provisioning.AdminIPv4, Address: m.Address, PrefixLength: 24, Partitions: 2, Gateway: "192.168.10.1"}, nil
 	}
-	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte) error {
+	d.ops.install = func(ctx context.Context, c intent.Config, pin string, raw []byte, approval maintenance.Approval) error {
 		if c.Cluster.Trust.Joining == "" {
-			return old.install(ctx, c, pin, raw)
+			return old.install(ctx, c, pin, raw, approval)
+		}
+		if approval.Verify == nil || approval.Facts.BootID != workerMaintenance || approval.Facts.Identity != m.Identity {
+			t.Fatal("missing approved worker inspection")
+		}
+		if err := approval.Verify(ctx); err != nil {
+			return err
 		}
 		verify(intent.Installing)
 		must(t, talosconfig.VerifyWorker(c, release.Installer, raw))

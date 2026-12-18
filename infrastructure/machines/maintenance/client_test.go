@@ -90,7 +90,7 @@ func samples() map[string]string {
 		bootIDs:    record(bootIDs, "boot-id", `{"bootID":"d5c695bc-21d7-4321-98ca-494630a44f59"}`),
 		systemInfo: record(systemInfo, "systeminformation", `{"uuid":"E637FCEC-94C6-40DA-8EAC-A2D819180051"}`),
 		service:    record(service, "maintenance", `{"listenAddress":":50000","reachableAddresses":["192.0.2.10"]}`),
-		links:      record(links, "lo", `{"index":1,"type":"loopback"}`) + record(links, "ens3", `{"hardwareAddr":"02:00:00:00:00:10","index":2,"type":"ether","kind":"","operationalState":"up","flags":"UP,BROADCAST,RUNNING,MULTICAST,LOWER_UP"}`),
+		links:      record(links, "lo", `{"index":1,"type":"loopback"}`) + record(links, "ens3", `{"hardwareAddr":"02:00:00:00:00:10","index":2,"type":"ether","mtu":1500,"kind":"","operationalState":"up","flags":"UP,BROADCAST,RUNNING,MULTICAST,LOWER_UP"}`),
 		addresses:  record(addresses, "lo/127.0.0.1/8", `{"address":"127.0.0.1/8","scope":"host"}`) + record(addresses, "ens3/192.0.2.10/32", `{"address":"192.0.2.10/32","linkName":"ens3","linkIndex":2,"scope":"global","flags":"permanent","family":"inet4"}`),
 		routes:     record(routes, "default", `{"family":"inet4","dst":"","gateway":"192.0.2.1","outLinkName":"ens3","outLinkIndex":2,"table":"main","scope":"global","type":"unicast","protocol":"dhcp"}`),
 		chains:     record(chains, "ingress", ingressFixture) + record(chains, "prerouting", `{"hook":"prerouting"}`),
@@ -110,6 +110,7 @@ type scripted struct {
 	output   map[string]string
 	read     map[string]int
 	writes   int
+	verified int
 	override func(string, int, string) (string, string, error)
 }
 
@@ -119,10 +120,36 @@ func fixture(t *testing.T, pin string) *scripted {
 
 func (s *scripted) factory() (command, error) { return s.invoke, nil }
 
+// Capture the original preflight before an individual test changes any
+// scripted responses. Subsequent reads belong to the final observation.
+func (s *scripted) review(c intent.Config) Approval {
+	s.t.Helper()
+	facts, err := inspect(s.t.Context(), c, s.pin, s.factory)
+	if err != nil {
+		s.t.Fatal("initial synthetic inspection failed", err)
+	}
+	s.read = map[string]int{}
+	return s.approve(facts)
+}
+
+func (s *scripted) approve(facts Facts) Approval {
+	return Approval{Facts: facts, Verify: func(ctx context.Context) error {
+		s.t.Helper()
+		s.verified++
+		if ctx.Err() != nil || s.verified != 1 || s.writes != 0 || s.read[bootIDs] != 2 || s.read[status] != 2 || len(s.read) != len(s.output) {
+			s.t.Fatal("reservation verified outside the final handoff")
+		}
+		return nil
+	}}
+}
+
 func (s *scripted) invoke(ctx context.Context, in []byte, args ...string) ([]byte, []byte, error) {
 	s.t.Helper()
 	if ctx.Err() != nil {
 		s.t.Fatal("invoked a command after cancellation")
+	}
+	if s.verified != 0 && args[0] != "apply-config" {
+		s.t.Fatal("another command intervened after approval")
 	}
 	if slices.Equal(args, []string{"version", "--client", "--short"}) && in == nil {
 		return []byte("Client:\nTalos v1.14.8\n"), nil, nil
@@ -151,7 +178,7 @@ func (s *scripted) invoke(ctx context.Context, in []byte, args ...string) ([]byt
 		}
 	case "apply-config":
 		s.writes++
-		if s.writes != 1 || !slices.Equal(args, []string{"apply-config", "--mode", "auto", "--file", "/dev/stdin"}) ||
+		if s.writes != 1 || s.verified != 1 || !slices.Equal(args, []string{"apply-config", "--mode", "auto", "--file", "/dev/stdin"}) ||
 			!bytes.Equal(in, s.payload) || s.read[bootIDs] != 2 || s.read[status] != 2 || len(s.read) != len(s.output) {
 			s.t.Fatal("unexpected installation retry, payload, mode or preflight")
 		}
@@ -199,13 +226,13 @@ func TestPinnedReadAndSingleApply(t *testing.T) {
 				f.Link != "ens3" || f.Address != address || f.AdminIPv4 != admin || f.Gateway != "192.0.2.1" || f.Partitions != 1 || s.writes != 0 {
 				t.Fatal("incomplete or incorrect evidence", err)
 			}
-			if err := apply(t.Context(), c, pin, []byte(private), s.factory, verify); !errors.Is(err, ErrRequest) {
+			if err := apply(t.Context(), c, pin, []byte(private), s.factory, verify, s.approve(f)); !errors.Is(err, ErrRequest) {
 				t.Fatal("booting checkpoint authorized an install")
 			}
 			c.Cluster.Trust.Pending = intent.Installing
 			s.read = map[string]int{}
 			data := []byte(private)
-			if err := apply(t.Context(), c, pin, data, s.factory, verify); err != nil || s.writes != 1 || string(data) != private {
+			if err := apply(t.Context(), c, pin, data, s.factory, verify, s.approve(f)); err != nil || s.writes != 1 || string(data) != private {
 				t.Fatal("installation failed", err)
 			}
 		})
@@ -228,11 +255,12 @@ func TestRejectedBeforeNetwork(t *testing.T) {
 	}
 	c.Cluster.Trust.Pending = intent.Installing
 	s := fixture(t, pin)
-	if err := apply(t.Context(), c, pin, []byte(private), s.factory, verifyPayload); !errors.Is(err, ErrConfiguration) || len(s.read) > 0 || s.writes != 0 {
+	approval := s.review(c)
+	if err := apply(t.Context(), c, pin, []byte(private), s.factory, verifyPayload, approval); !errors.Is(err, ErrConfiguration) || len(s.read) > 0 || s.writes != 0 {
 		t.Fatal("malformed configuration reached a network operation")
 	}
 	for _, raw := range [][]byte{nil, make([]byte, intent.MaxDocument+1)} {
-		if err := apply(t.Context(), c, pin, raw, deny, verify); !errors.Is(err, ErrConfiguration) {
+		if err := apply(t.Context(), c, pin, raw, deny, verify, approval); !errors.Is(err, ErrConfiguration) {
 			t.Fatal(err)
 		}
 	}
@@ -255,13 +283,14 @@ func TestAmbiguousInstallationNeverRetried(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := fixture(t, pin)
+			approval := s.review(c)
 			s.override = func(key string, n int, out string) (string, string, error) {
 				if key == "apply-config" {
 					return tc.out, tc.diag, tc.err
 				}
 				return out, "", nil
 			}
-			err := apply(t.Context(), c, pin, []byte(private), s.factory, verify)
+			err := apply(t.Context(), c, pin, []byte(private), s.factory, verify, approval)
 			if !errors.Is(err, ErrApplyUnconfirmed) || strings.Contains(err.Error(), private) || s.writes != 1 {
 				t.Fatal("ambiguous response mishandled")
 			}
@@ -299,6 +328,7 @@ func TestNoPartialResults(t *testing.T) {
 	for key := range samples() {
 		t.Run(key, func(t *testing.T) {
 			s := fixture(t, pin)
+			approval := s.review(c)
 			s.override = func(k string, n int, out string) (string, string, error) {
 				if k == key {
 					return out, private, errors.New(private)
@@ -310,7 +340,7 @@ func TestNoPartialResults(t *testing.T) {
 				t.Fatal("failed query leaked input or partial evidence")
 			}
 			s.read = map[string]int{}
-			if err := apply(t.Context(), c, pin, []byte(private), s.factory, verify); !errors.Is(err, ErrObservation) || s.writes != 0 {
+			if err := apply(t.Context(), c, pin, []byte(private), s.factory, verify, approval); !errors.Is(err, ErrObservation) || s.writes != 0 {
 				t.Fatal("read failure authorized installation")
 			}
 		})

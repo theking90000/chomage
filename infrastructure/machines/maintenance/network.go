@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 // Talos's built-in preamble trusts these names. An external management
@@ -46,6 +50,16 @@ func (cl client) network(ctx context.Context, f *Facts) error {
 	}
 	f.Link = p.Link
 	f.Identity.MAC = text(link, "hardwareAddr")
+	if cl.tunnel != nil {
+		mtu := number(link, "mtu")
+		if mtu < 0 || mtu > math.MaxUint32 {
+			return fmt.Errorf("%w, physical uplink MTU", ErrObservation)
+		}
+		if mtu < networking.MinimumIPv4MTU {
+			return fmt.Errorf("%w, physical uplink MTU below %d", ErrUnsafe, networking.MinimumIPv4MTU)
+		}
+		f.MTU = uint32(mtu)
+	}
 	ipsByID, err := cl.list(ctx, addresses)
 	if err != nil {
 		return err
@@ -54,6 +68,16 @@ func (cl client) network(ctx context.Context, f *Facts) error {
 		prefix, e := netip.ParsePrefix(text(s, "address"))
 		if e != nil {
 			return fmt.Errorf("%w, invalid address status", ErrObservation)
+		}
+		// Check every connected address range, including secondary NICs.
+		// Point-to-point links can publish a distinct local address.
+		if cl.tunnel != nil {
+			if cl.tunnel.Overlaps(prefix) {
+				return fmt.Errorf("%w, observed address overlaps cluster networking", ErrUnsafe)
+			}
+			if err := checkObservedIP(cl.tunnel, s, "local"); err != nil {
+				return err
+			}
 		}
 		if prefix.Addr().String() != m.Address {
 			continue
@@ -89,7 +113,15 @@ func (cl client) network(ctx context.Context, f *Facts) error {
 		}
 		// The zero netip.Prefix used for an omitted RTM destination
 		// marshals to an empty string. Some routes carry an explicit /0.
-		if dst != "" && dst != "0.0.0.0/0" {
+		if dst == "0.0.0.0/0" {
+			dst = ""
+		}
+		if cl.tunnel != nil {
+			if err := checkTunnelRoute(cl.tunnel, r, dst); err != nil {
+				return err
+			}
+		}
+		if dst != "" {
 			continue
 		}
 		gateway, e := netip.ParseAddr(text(r, "gateway"))
@@ -116,6 +148,57 @@ func (cl client) network(ctx context.Context, f *Facts) error {
 		return fmt.Errorf("%w, maintenance ingress rules", ErrUnsafe)
 	}
 	f.AdminIPv4 = p.AdminIPv4
+	return nil
+}
+
+// RouteStatus uses plain IPs for src and gateway. The zero netip.Addr
+// serializes as an empty string. IPv6 cannot overlap these IPv4 networks.
+func checkObservedIP(t *intent.Tunnel, item object, key string) error {
+	if v, present := item[key]; !present || v == "" {
+		return nil
+	}
+	ip, err := netip.ParseAddr(text(item, key))
+	if err != nil {
+		return fmt.Errorf("%w, invalid network address", ErrObservation)
+	}
+	if t.Overlaps(netip.PrefixFrom(ip, ip.BitLen())) {
+		return fmt.Errorf("%w, observed address overlaps cluster networking", ErrUnsafe)
+	}
+	return nil
+}
+
+// Only the destination of a default route is exempt. Main-table routes
+// can be connected, DHCP-supplied, or learned by another protocol.
+func checkTunnelRoute(t *intent.Tunnel, r object, dst string) error {
+	if dst != "" {
+		prefix, err := netip.ParsePrefix(dst)
+		if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
+			return fmt.Errorf("%w, invalid IPv4 route prefix", ErrObservation)
+		}
+		if t.Overlaps(prefix) {
+			return fmt.Errorf("%w, main route overlaps cluster networking", ErrUnsafe)
+		}
+	}
+	for _, field := range []string{"src", "gateway"} {
+		if err := checkObservedIP(t, r, field); err != nil {
+			return err
+		}
+	}
+	if raw, present := r["nextHops"]; present {
+		hops, ok := raw.([]any)
+		if !ok {
+			return ErrObservation
+		}
+		for _, raw := range hops {
+			hop, ok := raw.(object)
+			if !ok || hop["gateway"] == nil {
+				return ErrObservation
+			}
+			if err := checkObservedIP(t, hop, "gateway"); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

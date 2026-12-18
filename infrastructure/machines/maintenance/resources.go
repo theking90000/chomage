@@ -225,7 +225,7 @@ func (cl client) observe(ctx context.Context) (Facts, error) {
 	if uuid != cl.target.Identity.UUID {
 		return Facts{}, fmt.Errorf("%w, hardware UUID", ErrIdentity)
 	}
-	f := Facts{Name: cl.name, Version: artifacts.Version, Arch: cl.target.Arch, BootID: id}
+	f := Facts{Name: cl.name, Version: artifacts.Version, Arch: cl.target.Arch, BootID: id, consoleSPKI: cl.spki}
 	f.Identity.UUID = uuid
 	if err := cl.network(ctx, &f); err != nil {
 		return Facts{}, err

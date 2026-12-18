@@ -79,13 +79,14 @@ func TestRejectedEvidenceNeverDispatches(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := fixture(t, pin)
+			approval := s.review(c)
 			old := s.output[tc.kind]
 			s.output[tc.kind] = strings.Replace(old, tc.old, tc.new, 1)
 			if old == s.output[tc.kind] {
 				t.Fatal("ineffective fixture")
 			}
-			err := apply(t.Context(), c, pin, []byte(private), s.factory, verify)
-			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), private) || s.writes != 0 {
+			err := apply(t.Context(), c, pin, []byte(private), s.factory, verify, approval)
+			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), private) || s.writes != 0 || s.verified != 0 {
 				t.Fatalf("expected %v, got %v", tc.want, err)
 			}
 		})
@@ -101,6 +102,7 @@ func TestIncompleteInventories(t *testing.T) {
 			}
 			t.Run(key+"-"+suffix, func(t *testing.T) {
 				s := fixture(t, pin)
+				approval := s.review(c)
 				switch suffix {
 				case "empty":
 					s.output[key] = ""
@@ -109,7 +111,7 @@ func TestIncompleteInventories(t *testing.T) {
 				case "truncated":
 					s.output[key] += `{"node":"UNPRINTABLE"`
 				}
-				err := apply(t.Context(), c, pin, []byte(private), s.factory, verify)
+				err := apply(t.Context(), c, pin, []byte(private), s.factory, verify, approval)
 				if err == nil || strings.Contains(err.Error(), private) || s.writes != 0 {
 					t.Fatal("incomplete evidence permitted installation")
 				}
@@ -124,8 +126,9 @@ func TestIncompleteInventories(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := fixture(t, pin)
+			approval := s.review(c)
 			s.output[extra.kind] += extra.record
-			if err := apply(t.Context(), c, pin, []byte(private), s.factory, verify); !errors.Is(err, ErrUnsafe) || s.writes != 0 {
+			if err := apply(t.Context(), c, pin, []byte(private), s.factory, verify, approval); !errors.Is(err, ErrUnsafe) || s.writes != 0 {
 				t.Fatal(err)
 			}
 		})
@@ -142,13 +145,14 @@ func TestObservationChanges(t *testing.T) {
 		{bootIDs, bootID, uuid, ErrIdentity},
 	} {
 		s := fixture(t, pin)
+		approval := s.review(c)
 		s.override = func(key string, n int, out string) (string, string, error) {
 			if key == tc.kind && n == 2 {
 				return strings.Replace(out, tc.old, tc.new, 1), "", nil
 			}
 			return out, "", nil
 		}
-		err := apply(t.Context(), c, pin, []byte(private), s.factory, verify)
+		err := apply(t.Context(), c, pin, []byte(private), s.factory, verify, approval)
 		if !errors.Is(err, tc.want) || s.writes != 0 {
 			t.Fatal(err)
 		}
@@ -156,13 +160,14 @@ func TestObservationChanges(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s := fixture(t, pin)
+	approval := s.review(c)
 	s.override = func(key string, n int, out string) (string, string, error) {
 		if key == bootIDs && n == 2 {
 			cancel()
 		}
 		return out, "", nil
 	}
-	err := apply(ctx, c, pin, []byte(private), s.factory, verify)
+	err := apply(ctx, c, pin, []byte(private), s.factory, verify, approval)
 	if !errors.Is(err, context.Canceled) || s.writes != 0 {
 		t.Fatal("cancellation dispatched an installation")
 	}

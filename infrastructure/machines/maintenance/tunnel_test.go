@@ -99,15 +99,16 @@ func TestMaintenanceUsesOnlyCheckpointedMachine(t *testing.T) {
 				t.Fatal("wrong inspection target", err)
 			}
 			s = tc.make(t, pin)
-			if err := apply(t.Context(), c, pin, []byte(private), s.factory, tc.check); !errors.Is(err, ErrRequest) {
+			approval := s.approve(f)
+			if err := apply(t.Context(), c, pin, []byte(private), s.factory, tc.check, approval); !errors.Is(err, ErrRequest) {
 				t.Fatal("booting checkpoint allowed installation", err)
 			}
 			c.Cluster.Trust.Pending = intent.Installing
-			if err := apply(t.Context(), c, pin, []byte(private), s.factory, verifyPayload); !errors.Is(err, ErrConfiguration) ||
+			if err := apply(t.Context(), c, pin, []byte(private), s.factory, verifyPayload, approval); !errors.Is(err, ErrConfiguration) ||
 				len(s.read) != 0 || s.writes != 0 {
 				t.Fatal("malformed payload reached the network", err)
 			}
-			if err := apply(t.Context(), c, pin, []byte(private), s.factory, tc.check); err != nil || s.writes != 1 {
+			if err := apply(t.Context(), c, pin, []byte(private), s.factory, tc.check, approval); err != nil || s.writes != 1 {
 				t.Fatal("failed to dispatch to the enrolled target exactly once", err)
 			}
 		})
@@ -130,13 +131,14 @@ func TestJoiningWorkerAlongsideExistingWorkerNeverRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := workerFixture(t, pin)
+	approval := s.review(c)
 	s.override = func(key string, n int, out string) (string, string, error) {
 		if key == "apply-config" {
 			return "", private, errors.New(private)
 		}
 		return out, "", nil
 	}
-	err = apply(t.Context(), c, pin, []byte(private), s.factory, verifyJoin)
+	err = apply(t.Context(), c, pin, []byte(private), s.factory, verifyJoin, approval)
 	if !errors.Is(err, ErrApplyUnconfirmed) || strings.Contains(err.Error(), private) || s.writes != 1 {
 		t.Fatal("uncertain worker installation retried or misdirected", err)
 	}
@@ -192,12 +194,13 @@ func TestNativeMaintenancePayloadsCannotSwapRoles(t *testing.T) {
 		{worker, workerFixture(t, workerPin), workerConfig, hubConfig},
 	} {
 		s := tt.cli
+		approval := s.review(tt.c)
 		s.payload = tt.payload
-		if err := apply(t.Context(), tt.c, s.pin, tt.wrong, s.factory, verifyPayload); !errors.Is(err, ErrConfiguration) ||
+		if err := apply(t.Context(), tt.c, s.pin, tt.wrong, s.factory, verifyPayload, approval); !errors.Is(err, ErrConfiguration) ||
 			len(s.read) != 0 || s.writes != 0 {
 			t.Fatal("misdirected configuration reached a maintenance operation", err)
 		}
-		if err := apply(t.Context(), tt.c, s.pin, tt.payload, s.factory, verifyPayload); err != nil || s.writes != 1 {
+		if err := apply(t.Context(), tt.c, s.pin, tt.payload, s.factory, verifyPayload, approval); err != nil || s.writes != 1 {
 			t.Fatal("correct configuration failed for", tt.c.InstallTarget(), err)
 		}
 	}
@@ -233,11 +236,12 @@ func TestWorkerCheckpointRequiredBeforeMaintenance(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, pin := tunnelRequest(t, true)
+			approval := workerFixture(t, pin).review(c)
 			alter(&c)
 			if f, err := inspect(t.Context(), c, pin, deny); !errors.Is(err, ErrRequest) || f != (Facts{}) {
 				t.Fatal("invalid inspection target", err)
 			}
-			if err := apply(t.Context(), c, pin, []byte(private), deny, verifyJoin); !errors.Is(err, ErrRequest) {
+			if err := apply(t.Context(), c, pin, []byte(private), deny, verifyJoin, approval); !errors.Is(err, ErrRequest) {
 				t.Fatal("invalid installation target", err)
 			}
 		})
@@ -255,11 +259,12 @@ func TestWorkerRejectsEvidenceFromHub(t *testing.T) {
 		{disks, "68719476736", "42949672960"},
 	} {
 		s := workerFixture(t, pin)
+		approval := s.review(c)
 		if !strings.Contains(s.output[tc.kind], tc.before) {
 			t.Fatal("ineffective fixture", tc.kind)
 		}
 		s.output[tc.kind] = strings.Replace(s.output[tc.kind], tc.before, tc.after, 1)
-		err := apply(t.Context(), c, pin, []byte(private), s.factory, verifyJoin)
+		err := apply(t.Context(), c, pin, []byte(private), s.factory, verifyJoin, approval)
 		if err == nil || errors.Is(err, ErrConfiguration) || s.writes != 0 {
 			t.Fatal("hub evidence accepted during worker installation", tc.kind, err)
 		}
