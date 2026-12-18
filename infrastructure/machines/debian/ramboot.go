@@ -39,6 +39,31 @@ var (
 //go:embed ramboot.py
 var helper string
 
+const reserveBytes = 512 << 20
+
+func (req RAMBootRequest) release() (artifacts.Release, error) {
+	if _, err := req.Target.validate(true); err != nil {
+		return artifacts.Release{}, err
+	}
+	if !intent.UUID(req.ExpectedBootID) || !req.AdminIPv4.Addr().Is4() || req.AdminIPv4.Bits() != 32 ||
+		!req.AdminIPv4.Addr().IsGlobalUnicast() || !netip.MustParseAddr(req.Target.Address).Is4() ||
+		req.Target.Address == req.AdminIPv4.Addr().String() {
+		return artifacts.Release{}, ErrInvalidTarget
+	}
+	return artifacts.Select(req.Version, req.Target.Arch)
+}
+
+// Preflight checks previously inspected facts against this request and the
+// exact release size. It opens no connection or cache and never grants boot
+// authority. BootRAM independently rechecks the machine at handoff.
+func (req RAMBootRequest) Preflight(f Facts) error {
+	release, err := req.release()
+	if err != nil {
+		return err
+	}
+	return req.check(f, reserveBytes+3*(release.Kernel.Size+release.Initramfs.Size))
+}
+
 // BootRAM loads a verified Talos kernel and initramfs from an offline cache
 // into the current Debian guest's RAM and requests an orderly systemd kexec.
 // Nil means systemd accepted the request. Check the subsequent boot and
@@ -47,15 +72,7 @@ var helper string
 func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	if _, err := req.Target.validate(true); err != nil {
-		return err
-	}
-	if !intent.UUID(req.ExpectedBootID) || !req.AdminIPv4.Addr().Is4() || req.AdminIPv4.Bits() != 32 ||
-		!req.AdminIPv4.Addr().IsGlobalUnicast() || !netip.MustParseAddr(req.Target.Address).Is4() ||
-		req.Target.Address == req.AdminIPv4.Addr().String() {
-		return ErrInvalidTarget
-	}
-	release, err := artifacts.Select(req.Version, req.Target.Arch)
+	release, err := req.release()
 	if err != nil {
 		return err
 	}
@@ -144,9 +161,18 @@ func (f Facts) plainLayout() bool {
 }
 
 func (req RAMBootRequest) check(f Facts, required int64) error {
+	t := req.Target
 	switch {
+	case f.Arch != t.Arch || f.Firmware != t.Firmware || f.Identity != t.Identity ||
+		f.Link.Address != t.Address || f.Link.MAC != t.Identity.MAC:
+		return fmt.Errorf("%w, target or hardware pins", ErrIdentity)
+	case f.OSID != "debian" || f.Version != "13" || f.Hypervisor != "kvm":
+		return fmt.Errorf("%w, operating system or hypervisor", ErrUnsupported)
 	case req.ExpectedBootID != f.BootID || req.AdminIPv4.Addr().String() != f.SSHPeerIPv4:
 		return fmt.Errorf("%w, Debian boot or SSH source", ErrIdentity)
+	case !interfaceName.MatchString(f.Link.Name) || f.Link.Name == "lo" || f.Link.Gateway == "" ||
+		f.MemoryBytes <= 0 || f.AvailableBytes > f.MemoryBytes || f.SwapFreeBytes > f.SwapTotalBytes:
+		return fmt.Errorf("%w, inconsistent link or memory observation", ErrIncomplete)
 	case !f.plainLayout():
 		return fmt.Errorf("%w, unexpected storage layout", ErrPrerequisite)
 	case !f.KexecConfigured || f.KexecLoaded || f.KexecDisabled || f.Lockdown != "none":
@@ -168,14 +194,13 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 	}
 	k, i := release.Kernel, release.Initramfs
 	total := k.Size + i.Size
-	const reserve = 512 << 20
 	sent := false
 	err = withSSH(ctx, req.Target, privateKey, true, dial, func(r remote) error {
 		first, err := r.observe()
 		if err != nil {
 			return err
 		}
-		if err := req.check(first, reserve+3*total); err != nil {
+		if err := req.check(first, reserveBytes+3*total); err != nil {
 			return err
 		}
 		session, err := r.client.NewSession()
@@ -221,7 +246,7 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if err != nil {
 			return err
 		}
-		if err := req.check(last, reserve+2*total); err != nil {
+		if err := req.check(last, reserveBytes+2*total); err != nil {
 			return err
 		}
 		first.AvailableBytes = last.AvailableBytes

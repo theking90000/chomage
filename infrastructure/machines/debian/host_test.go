@@ -1,0 +1,197 @@
+package debian
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"golang.org/x/crypto/ssh"
+)
+
+func TestVerifyHostStopsAtKeyExchange(t *testing.T) {
+	host, _ := syntheticKey(t)
+	other, _ := syntheticKey(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongType, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		server, pin ssh.Signer
+		port        uint16
+		want        error
+	}{
+		{"verified", host, host, 0, nil},
+		{"custom-port", host, host, 2222, nil},
+		{"mismatch", host, other, 0, ErrIdentity},
+		{"wrong-algorithm", wrongType, wrongType, 0, ErrIdentity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			a, b := socketPair(t)
+			if err := b.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan bool, 1)
+			go func() {
+				auth := false
+				cfg := ssh.ServerConfig{
+					NoClientAuth:         true,
+					NoClientAuthCallback: func(ssh.ConnMetadata) (*ssh.Permissions, error) { auth = true; return nil, nil },
+					AuthLogCallback:      func(ssh.ConnMetadata, string, error) { auth = true },
+				}
+				cfg.AddHostKey(tc.server)
+				c, _, _, _ := ssh.NewServerConn(b, &cfg)
+				if c != nil {
+					auth = true
+					c.Close()
+				}
+				b.Close()
+				done <- auth
+			}()
+			dials := 0
+			dial := func(_ context.Context, addr string) (net.Conn, error) {
+				dials++
+				want := "192.0.2.10:22"
+				if tc.port != 0 {
+					want = "192.0.2.10:2222"
+				}
+				if dials != 1 || addr != want {
+					t.Fatal("unexpected SSH target")
+				}
+				return a, nil
+			}
+			line, err := verifyHost(ctx, "192.0.2.10", tc.port, ssh.FingerprintSHA256(tc.pin.PublicKey()), dial)
+			if !errors.Is(err, tc.want) || tc.want == nil && line != hostLine(host) || tc.want != nil && line != "" {
+				t.Fatalf("unexpected key lookup result, want %v, got %v", tc.want, err)
+			}
+			select {
+			case attempted := <-done:
+				if attempted {
+					t.Fatal("authentication attempted during host-key verification")
+				}
+			case <-ctx.Done():
+				t.Fatal("in-memory SSH server did not stop")
+			}
+		})
+	}
+}
+
+func TestVerifyHostFailClosed(t *testing.T) {
+	host, _ := syntheticKey(t)
+	pin := ssh.FingerprintSHA256(host.PublicKey())
+	addr := "192.0.2.10"
+	deny := func(context.Context, string) (net.Conn, error) {
+		t.Fatal("invalid request reached the network")
+		return nil, nil
+	}
+	for _, invalid := range []string{"", pin + "=", pin + "\n", pin + " comment", " " + pin, strings.ToLower(pin),
+		"SHA256:" + strings.Repeat("A", 42) + "B", "SHA256:" + strings.Repeat("x", 20), hostLine(host)} {
+		if line, err := verifyHost(t.Context(), addr, 0, invalid, deny); line != "" || !errors.Is(err, ErrInvalidTarget) {
+			t.Fatal("invalid fingerprint accepted", err)
+		}
+	}
+	for _, invalid := range []string{"", "host", "127.0.0.1", "192.0.2.010", "192.0.2.10:22", "0.0.0.0", "fe80::1%eth0", "2001:db8::1", "::ffff:192.0.2.10"} {
+		if line, err := verifyHost(t.Context(), invalid, 0, pin, deny); line != "" || !errors.Is(err, ErrInvalidTarget) {
+			t.Fatal("invalid address accepted", err)
+		}
+	}
+	unreachable := func(context.Context, string) (net.Conn, error) { return nil, errors.New("UNPRINTABLE") }
+	if line, err := verifyHost(t.Context(), addr, 0, pin, unreachable); line != "" || !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), "UNPRINTABLE") {
+		t.Fatal("bad dial failure")
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if line, err := verifyHost(canceled, addr, 0, pin, deny); line != "" || !errors.Is(err, context.Canceled) {
+		t.Fatal("ignored cancellation")
+	}
+	a, b := socketPair(t)
+	b.Close()
+	closed := func(context.Context, string) (net.Conn, error) { return a, nil }
+	if line, err := verifyHost(t.Context(), addr, 0, pin, closed); line != "" || !errors.Is(err, ErrIncomplete) {
+		t.Fatal("unexpected truncated handshake result", err)
+	}
+}
+
+func TestRequestPreflight(t *testing.T) {
+	host, _ := syntheticKey(t)
+	for _, arm := range []bool{false, true} {
+		req := bootRequest()
+		req.Target.HostKey = hostLine(host)
+		if arm {
+			req.Target.Arch, req.Target.Firmware = "arm64", "uefi"
+		}
+		f, err := parse(req.Target, envelope(bootSample(arm)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, err := artifacts.Select(req.Version, req.Target.Arch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.AvailableBytes = (512 << 20) + 3*(release.Kernel.Size+release.Initramfs.Size)
+		before, _ := json.Marshal(f)
+		if err := req.Preflight(f); err != nil {
+			t.Fatal("exact capacity rejected", err)
+		}
+		after, _ := json.Marshal(f)
+		if !bytes.Equal(before, after) {
+			t.Fatal("preflight mutated the observation")
+		}
+		f.AvailableBytes--
+		if err := req.Preflight(f); !errors.Is(err, ErrPrerequisite) {
+			t.Fatal("accepted insufficient RAM")
+		}
+	}
+	req := bootRequest()
+	req.Target.HostKey = hostLine(host)
+	f, err := parse(req.Target, envelope(bootSample(false)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*RAMBootRequest, *Facts)
+		want   error
+	}{
+		{"release", func(r *RAMBootRequest, _ *Facts) { r.Version = "latest" }, artifacts.ErrUnsupported},
+		{"incomplete", func(r *RAMBootRequest, _ *Facts) { r.Target.HostKey = "" }, ErrInvalidTarget},
+		{"missing-id", func(r *RAMBootRequest, _ *Facts) { r.Target.Identity.UUID = "" }, ErrInvalidTarget},
+		{"unsupported", func(r *RAMBootRequest, _ *Facts) { r.Target.Arch = "arm64" }, ErrUnsupported},
+		{"broad-admin", func(r *RAMBootRequest, _ *Facts) { r.AdminIPv4 = netip.MustParsePrefix("0.0.0.0/0") }, ErrInvalidTarget},
+		{"foreign-host", func(_ *RAMBootRequest, f *Facts) { f.Identity.UUID = uuid + "1" }, ErrIdentity},
+		{"foreign-disk", func(_ *RAMBootRequest, f *Facts) { f.Identity.Bytes++ }, ErrIdentity},
+		{"wrong-link", func(_ *RAMBootRequest, f *Facts) { f.Link.MAC = "02:00:00:00:00:12" }, ErrIdentity},
+		{"address", func(_ *RAMBootRequest, f *Facts) { f.Link.Address = "192.0.2.13" }, ErrIdentity},
+		{"firmware", func(_ *RAMBootRequest, f *Facts) { f.Firmware = "uefi" }, ErrIdentity},
+		{"new-boot", func(_ *RAMBootRequest, f *Facts) { f.BootID = uuid }, ErrIdentity},
+		{"ssh-peer", func(_ *RAMBootRequest, f *Facts) { f.SSHPeerIPv4 = "198.51.100.41" }, ErrIdentity},
+		{"other-os", func(_ *RAMBootRequest, f *Facts) { f.Version = "12" }, ErrUnsupported},
+		{"gateway", func(_ *RAMBootRequest, f *Facts) { f.Link.Gateway = "" }, ErrIncomplete},
+		{"inconsistent-memory", func(_ *RAMBootRequest, f *Facts) { f.AvailableBytes = f.MemoryBytes + 1 }, ErrIncomplete},
+		{"loaded", func(_ *RAMBootRequest, f *Facts) { f.KexecLoaded = true }, ErrPrerequisite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, observed := req, f
+			tc.change(&r, &observed)
+			if err := r.Preflight(observed); !errors.Is(err, tc.want) {
+				t.Fatalf("expected %v, got %v", tc.want, err)
+			}
+		})
+	}
+}

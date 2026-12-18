@@ -164,6 +164,12 @@ func withSSH(ctx context.Context, t Target, privateKey []byte, full bool, dial d
 	if t.User == "" {
 		t.User = "root"
 	}
+	return connect(ctx, t, dial, func(conn net.Conn, address string) error {
+		return authenticate(conn, address, t, pin, signer, use)
+	})
+}
+
+func connect(ctx context.Context, t Target, dial dialFunc, use func(net.Conn, string) error) error {
 	address := net.JoinHostPort(t.Address, strconv.Itoa(int(t.port())))
 	if err := ctx.Err(); err != nil {
 		return err
@@ -179,16 +185,25 @@ func withSSH(ctx context.Context, t Target, privateKey []byte, full bool, dial d
 	if conn.SetDeadline(deadline) != nil {
 		return errors.Join(ErrIncomplete, ctx.Err())
 	}
-	err = authenticate(conn, address, t, pin, signer, use)
+	err = use(conn, address)
 	return errors.Join(err, ctx.Err())
+}
+
+func transportConfig() ssh.Config {
+	alg := ssh.SupportedAlgorithms()
+	return ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs}
+}
+
+func hostKeyNegotiationFailed(err error) bool {
+	var negotiation *ssh.AlgorithmNegotiationError
+	return errors.As(err, &negotiation) && negotiation.What == "host key"
 }
 
 func authenticate(conn net.Conn, address string, t Target, pin ssh.PublicKey, signer ssh.Signer, use func(remote) error) error {
 	var mismatch, matched, attempted atomic.Bool
-	alg := ssh.SupportedAlgorithms()
 	cfg := ssh.ClientConfig{
 		User:              t.User,
-		Config:            ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
+		Config:            transportConfig(),
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 		HostKeyCallback: func(name string, _ net.Addr, key ssh.PublicKey) error {
 			if name != address || !bytes.Equal(key.Marshal(), pin.Marshal()) {
@@ -205,8 +220,7 @@ func authenticate(conn net.Conn, address string, t Target, pin ssh.PublicKey, si
 	}
 	c, channels, requests, err := ssh.NewClientConn(conn, address, &cfg)
 	if err != nil {
-		var negotiation *ssh.AlgorithmNegotiationError
-		if mismatch.Load() || errors.As(err, &negotiation) && negotiation.What == "host key" {
+		if mismatch.Load() || hostKeyNegotiationFailed(err) {
 			return ErrIdentity
 		}
 		if matched.Load() {

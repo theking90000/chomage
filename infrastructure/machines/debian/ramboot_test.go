@@ -74,26 +74,34 @@ func TestRAMPreflight(t *testing.T) {
 			pin.Arch, pin.Firmware = "arm64", "uefi"
 		}
 		f, err := parse(pin, envelope(bootSample(arm)))
-		if err != nil || req.check(f, 900<<20) != nil {
+		candidate := req
+		candidate.Target = pin
+		if err != nil || candidate.check(f, 900<<20) != nil {
 			t.Fatal("expected supported Debian layout", err)
+		}
+		if arm {
+			for _, state := range []string{"unknown", "enabled"} {
+				f.SecureBoot = state
+				if !errors.Is(candidate.check(f, 900<<20), ErrPrerequisite) {
+					t.Fatal("unsafe UEFI boot admitted")
+				}
+			}
 		}
 	}
 	for name, modify := range map[string]func(*Facts){
-		"swap":               func(f *Facts) { f.SwapTotalBytes = 1 },
-		"memory":             func(f *Facts) { f.AvailableBytes = 1 },
-		"disabled":           func(f *Facts) { f.KexecDisabled = true },
-		"loaded":             func(f *Facts) { f.KexecLoaded = true },
-		"missing":            func(f *Facts) { f.KexecConfigured = false },
-		"lockdown":           func(f *Facts) { f.Lockdown = "integrity" },
-		"unknown-lockdown":   func(f *Facts) { f.Lockdown = "unknown" },
-		"secureboot":         func(f *Facts) { f.Firmware, f.SecureBoot = "uefi", "enabled" },
-		"unknown-secureboot": func(f *Facts) { f.Firmware, f.SecureBoot = "uefi", "unknown" },
-		"previous-install":   func(f *Facts) { f.Partitions[0].Label = "STATE" },
-		"foreign-storage":    func(f *Facts) { f.ExtraStorage = true },
-		"extra-partition":    func(f *Facts) { f.Partitions = append(f.Partitions, f.Partitions[0]) },
-		"unrecognized-type":  func(f *Facts) { f.Partitions[0].Type = uuid },
-		"extra-mount":        func(f *Facts) { f.Partitions[0].Mountpoints = append(f.Partitions[0].Mountpoints, "/mnt") },
-		"invalid-esp":        func(f *Facts) { f.Partitions[1].Filesystem = "ext4" },
+		"swap":              func(f *Facts) { f.SwapTotalBytes = 1 },
+		"memory":            func(f *Facts) { f.AvailableBytes = 1 },
+		"disabled":          func(f *Facts) { f.KexecDisabled = true },
+		"loaded":            func(f *Facts) { f.KexecLoaded = true },
+		"missing":           func(f *Facts) { f.KexecConfigured = false },
+		"lockdown":          func(f *Facts) { f.Lockdown = "integrity" },
+		"unknown-lockdown":  func(f *Facts) { f.Lockdown = "unknown" },
+		"previous-install":  func(f *Facts) { f.Partitions[0].Label = "STATE" },
+		"foreign-storage":   func(f *Facts) { f.ExtraStorage = true },
+		"extra-partition":   func(f *Facts) { f.Partitions = append(f.Partitions, f.Partitions[0]) },
+		"unrecognized-type": func(f *Facts) { f.Partitions[0].Type = uuid },
+		"extra-mount":       func(f *Facts) { f.Partitions[0].Mountpoints = append(f.Partitions[0].Mountpoints, "/mnt") },
+		"invalid-esp":       func(f *Facts) { f.Partitions[1].Filesystem = "ext4" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, err := parse(req.Target, envelope(bootSample(false)))

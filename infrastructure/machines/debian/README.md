@@ -2,6 +2,8 @@
 
 ## Read-only inspection
 
+If the provider console displays an OpenSSH fingerprint, first use `VerifyHost(ctx, address, port, fingerprint)` with the independently verified Ed25519 host fingerprint. Use exactly `SHA256:` followed by the [unpadded base64 SHA-256 digest](https://pkg.go.dev/golang.org/x/crypto/ssh#FingerprintSHA256). This lookup accepts a single canonical IPv4 address. It checks the signed host key, stops the SSH exchange before client authentication, and returns the canonical public key only on a match. It has a 12-second overall limit. The Talos maintenance API uses a separate certificate fingerprint.
+
 `Discover` and `Inspect` accept a canonical IP address, port (default 22), independently verified Ed25519 host public key and unencrypted SSH identity supplied in memory. Use the canonical OpenSSH public line without a comment or trailing newline. The caller owns the credential buffer.
 
 - `Discover` reports candidate hardware facts and checks each supplied pin. Confirm candidates independently before recording the machine.
@@ -18,6 +20,8 @@ Supported guests run Debian 13 KVM with amd64 BIOS or arm64 UEFI, a plain root p
 `BootRAM` interrupts Debian, disconnects SSH and requests a single Talos maintenance boot. The caller must authorize that interruption on the specific boot, exclude concurrent administrators or other reboot managers, confirm DHCPv4 reachability from the same IPv4 and arrange independent console access. A changed NAT source can leave the maintenance API unreachable. The caller must verify the new endpoint's identity out of band before trusting it.
 
 Supply a fully pinned `Target`, the previously observed `ExpectedBootID`, the server-observed `AdminIPv4` as a single /32, an exact supported version and an existing [verified artifact cache](../../bootstrap/artifacts/README.md). This operation has a five-minute limit. It never downloads files, installs packages, modifies the bootloader, alters network settings, provisions disks or supplies machine credentials.
+
+Use `request.Preflight(facts)` on the prior inspection to check its identity, firmware, boot ID, SSH source, storage layout, kernel state and release-specific RAM budget offline. It needs no artifact cache. The live handoff repeats those checks and additionally verifies runtime tools, tmpfs capacity and the transferred images.
 
 The following conditions apply to the RAM boot.
 
