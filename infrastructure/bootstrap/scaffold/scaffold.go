@@ -38,10 +38,15 @@ func (o options) render(source *intent.Config) (map[string][]byte, error) {
 		"resources/machines/.gitkeep": {},
 		"resources/services/.gitkeep": {},
 	}
-	for dst, src := range map[string]string{
+	paths := map[string]string{
 		"README.md": "README.md", ".gitignore": "gitignore", ".gitattributes": "gitattributes",
 		"examples/beacon.yaml": "examples/beacon.yaml", "examples/welcome.yaml": "examples/welcome.yaml",
-	} {
+	}
+	if repo != "" {
+		paths["deploy/kustomization.yaml"] = "deploy/kustomization.yaml"
+		paths["deploy/inventory.yaml"] = "deploy/inventory.yaml"
+	}
+	for dst, src := range paths {
 		b, err := templates.ReadFile("template/" + src)
 		if err != nil {
 			return nil, err
@@ -50,7 +55,7 @@ func (o options) render(source *intent.Config) (map[string][]byte, error) {
 	}
 	if source != nil {
 		c := *source
-		if repo != "" && c.GitOps == nil {
+		if repo != "" {
 			c.GitOps = &intent.GitOps{Repository: repo, Branch: "main", SyncNamespace: "chomage-sync", WorkloadNamespace: "chomage-apps"}
 			c.Services = map[string]intent.Service{}
 		}
@@ -97,14 +102,32 @@ func destination(dir string) (bool, error) {
 // Conversion must never look like a restore. Only the public configuration
 // model is re-encoded. A protected instance needs its original recovery state.
 func readSource(path string) (*intent.Config, error) {
+	dir := filepath.Dir(path)
 	for _, marker := range []string{".sops.yaml", "recovery"} {
-		if _, err := os.Lstat(filepath.Join(filepath.Dir(path), marker)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(dir, marker)); !errors.Is(err, os.ErrNotExist) {
 			return nil, errors.New("source has recovery or encryption state, preserve the original checkout and recover its credentials")
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "deploy")); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("--from cannot copy an existing deploy tree, preserve the complete checkout")
+	}
+	// A standalone inline file can sit beside service inputs that the public
+	// configuration parser does not load. Never discard those on conversion.
+	inputs, err := os.ReadDir(filepath.Join(dir, "resources", "services"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("cannot establish whether the source has service inputs")
+	}
+	for _, file := range inputs {
+		if file.Name() != ".gitkeep" || !file.Type().IsRegular() {
+			return nil, errors.New("--from cannot copy existing service inputs, preserve the complete checkout")
 		}
 	}
 	c, err := intent.Load(path)
 	if err != nil {
 		return nil, fmt.Errorf("invalid source instance, %w", err)
+	}
+	if c.GitOps != nil || len(c.Services) != 0 || len(c.RetireServices) != 0 {
+		return nil, errors.New("source is missing its GitOps application tree, use the complete original checkout")
 	}
 	return &c, nil
 }
@@ -327,6 +350,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return err
 	}
 	fmt.Fprintf(out, "Created the %s instance on local main.\n", o.name)
+	if o.repository != "" {
+		fmt.Fprintln(out, "The deploy/ Kustomization starts with an empty inventory. Add application manifests there.")
+	}
 	if o.writer {
 		fmt.Fprintln(out, "Dashboard key generated. Register dashboard-writer.pub with write access to this repository to enable web edits.")
 	}

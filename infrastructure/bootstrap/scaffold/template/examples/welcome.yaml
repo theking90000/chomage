@@ -1,5 +1,7 @@
+apiVersion: chomage.dev/v1
 kind: Service
-name: welcome
+metadata:
+  name: welcome
 spec:
   kind: http
   machine: beacon

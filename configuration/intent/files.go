@@ -17,6 +17,8 @@ import (
 )
 
 const RootFile = "chomage.yaml"
+const ServiceIndex = "resources/services/kustomization.yaml"
+const LocalAPIVersion = "chomage.dev/v1"
 const maxBundle = 4 * MaxDocument
 const maxFiles = 512
 
@@ -27,6 +29,9 @@ type Files map[string][]byte
 func (f Files) Names() []string { return slices.Sorted(maps.Keys(f)) }
 
 func ResourcePath(p string) bool {
+	if p == ServiceIndex {
+		return false
+	}
 	prefix, file := filepath.Split(p)
 	return (prefix == "resources/machines/" || prefix == "resources/services/") && strings.HasSuffix(file, ".yaml") && Name(strings.TrimSuffix(file, ".yaml"))
 }
@@ -94,6 +99,12 @@ func ReadFiles(path string) (Files, error) {
 		if !e.Type().IsRegular() {
 			return errors.New("resource symlinks and special files are forbidden")
 		}
+		if name == ServiceIndex {
+			if _, err := readFile(root, name); err != nil {
+				return err
+			}
+			return nil
+		}
 		if name == "resources/machines/.gitkeep" || name == "resources/services/.gitkeep" {
 			stat, err := e.Info()
 			if err != nil || stat.Size() != 0 {
@@ -127,16 +138,33 @@ func ReadFiles(path string) (Files, error) {
 	return f, nil
 }
 
+type metadata struct {
+	Name string `yaml:"name"`
+}
+type serviceDocument struct {
+	APIVersion string   `yaml:"apiVersion"`
+	Kind       string   `yaml:"kind"`
+	Metadata   metadata `yaml:"metadata"`
+	Spec       Service  `yaml:"spec"`
+}
 type resource struct {
-	Kind string    `yaml:"kind"`
-	Name string    `yaml:"name"`
-	Spec yaml.Node `yaml:"spec,omitempty"`
+	APIVersion string    `yaml:"apiVersion,omitempty"`
+	Metadata   *metadata `yaml:"metadata,omitempty"`
+	Kind       string    `yaml:"kind"`
+	Name       string    `yaml:"name"`
+	Spec       yaml.Node `yaml:"spec,omitempty"`
 }
 
 func (c *Config) addResource(path string, b []byte) error {
 	var r resource
 	if err := strict(bytes.NewReader(b), &r); err != nil {
 		return err
+	}
+	if r.APIVersion != "" || r.Metadata != nil {
+		if r.APIVersion != LocalAPIVersion || r.Kind != "Service" || r.Metadata == nil || r.Name != "" {
+			return errors.New("expected a local Service with apiVersion chomage.dev/v1 and metadata.name")
+		}
+		r.Name = r.Metadata.Name
 	}
 	if !Name(r.Name) || r.Name+".yaml" != filepath.Base(path) {
 		return errors.New("resource name must equal the filename without .yaml")
@@ -156,6 +184,14 @@ func (c *Config) addResource(path string, b []byte) error {
 			}
 			*v = typed.Spec
 		case *Service:
+			if r.Metadata != nil {
+				var doc serviceDocument
+				if err := strict(bytes.NewReader(b), &doc); err != nil {
+					return err
+				}
+				*v = doc.Spec
+				return nil
+			}
 			var typed typedResource[Service]
 			if err := strict(bytes.NewReader(b), &typed); err != nil {
 				return err
@@ -295,7 +331,7 @@ func Split(c Config) (Files, error) {
 		}
 	}
 	for n, s := range c.Services {
-		if err := emit("resources/services/"+n+".yaml", typedResource[Service]{"Service", n, s}); err != nil {
+		if err := emit("resources/services/"+n+".yaml", serviceDocument{LocalAPIVersion, "Service", metadata{n}, s}); err != nil {
 			return nil, err
 		}
 	}

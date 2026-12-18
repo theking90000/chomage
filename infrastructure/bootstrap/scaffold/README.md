@@ -29,7 +29,9 @@ Add `--dashboard-writer` to generate a separate SSH key for web edits. This opti
 
 ## Complete the instance
 
-The generated [README](template/README.md) explains how to add verified trust anchors and one typed file per machine or service. The initial template is a draft with no live targets or generated manifests. By default Flux applies only `deploy/` on `main`. Bootstrap creates this directory for the first validated configuration and keeps it in sync with the source files.
+The generated [README](template/README.md) explains how to add verified trust anchors and one typed file per machine. The initial draft contains no live machines. When a remote is configured, the first commit includes `deploy/kustomization.yaml` and `deploy/inventory.yaml`. Flux reconciles `deploy/` on `main` and supplies the target namespace. The first sync applies only an empty inventory ConfigMap.
+
+Manage applications directly in `deploy/` using native Kustomize resources or Flux `HelmRelease` manifests. Prepared Kustomize replacements can consume local inputs from `resources/services/` through an explicit directory reference. The optional example in `examples/` stays outside the active configuration. Review the rendered resources offline with `kubectl kustomize deploy`.
 
 Recovery setup contributes only the encrypted `recovery/instance.age` and the public `.sops.yaml` rule to the commit. The bundle can recover only credentials sealed into it. Update it when adopting an existing cluster or rotating keys. Keep an independent copy of the master secret.
 
@@ -43,6 +45,6 @@ To start a separate checkout with only an existing public configuration, use the
 bootstrap init converted --from /path/to/chomage.yaml --non-interactive
 ```
 
-This converts a complete validated public configuration to the file layout. It preserves the cluster name and any bound GitOps destination. It omits unrelated files and credentials. It rejects source directories with a `.sops.yaml` or `recovery/` entry and refuses to generate a replacement recovery identity. For a protected instance, clone and recover the original repository.
+This converts validated infrastructure configuration to the file layout and preserves the cluster name. A new `--repository` adds the empty inventory. To avoid losing applications, `--from` rejects a source with GitOps settings, service inputs, a local Kustomize index or a `deploy/` tree. It also rejects `.sops.yaml` or `recovery/` in the source directory and refuses to generate a replacement recovery identity. For an existing GitOps or protected instance, clone and recover the complete original repository.
 
 If initialization stops partway through, preserve generated credentials and inspect the directory. Re-running `init` refuses to overwrite existing files. If Git cannot confirm an attempted publication, compare the local and remote commit IDs before retrying.

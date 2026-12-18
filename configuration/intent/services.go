@@ -69,7 +69,7 @@ func (c Config) validateServices() error {
 	}
 	for _, name := range c.ServiceNames() {
 		s := c.Services[name]
-		if !Name(name) || len(name) > 48 || strings.HasPrefix(name, "chomage-") {
+		if !Name(name) || len(name) > 48 || name == "kustomization" || strings.HasPrefix(name, "chomage-") {
 			return errors.New("invalid or reserved service name")
 		}
 		m, ok := c.Machines[s.Machine]

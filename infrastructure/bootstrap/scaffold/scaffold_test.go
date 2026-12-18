@@ -106,6 +106,9 @@ func TestLocalInitCreatesDraft(t *testing.T) {
 	if c.Cluster.Name != "workshop" || c.Layout != "files" || len(c.Machines) != 0 || c.GitOps != nil {
 		t.Fatal("invalid template")
 	}
+	if _, err := os.Lstat(filepath.Join(f.dir, "deploy")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a local-only draft does not configure Flux")
+	}
 	if _, err = files.Compile(); err == nil {
 		t.Fatal("an unconfigured template cannot become operational")
 	}
@@ -139,9 +142,7 @@ func TestEmptyCloneAndTypedExamples(t *testing.T) {
 	if c.Cluster.Name != "test-cluster" || c.GitOps == nil || c.GitOps.Repository != sshRepo || !c.GitOps.SingleBranch() {
 		t.Fatal("origin missing from template")
 	}
-	if _, err := os.Lstat(filepath.Join(f.dir, "deploy")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("draft must not include generated manifests")
-	}
+	assertStarter(t, f.dir)
 	for folder, name := range map[string]string{"machines": "beacon", "services": "welcome"} {
 		b, err := os.ReadFile(filepath.Join(f.dir, "examples", name+".yaml"))
 		if err != nil {
@@ -216,13 +217,14 @@ func TestPublishedCheckoutRestoresOnFreshWorkstation(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := git(t, f.remote, "ls-tree", "-r", "--name-only", "main")
-	for _, private := range []string{"dashboard-writer", "flux", "agekey", "deploy/"} {
+	for _, private := range []string{"dashboard-writer", "flux", "agekey"} {
 		if strings.Contains(list, private) {
-			t.Fatal("draft publication included a credential or generated resource")
+			t.Fatal("draft publication included a credential")
 		}
 	}
 	clone := filepath.Join(f.root, "clean")
 	git(t, f.root, "clone", "--config", "core.autocrlf=true", f.remote, clone)
+	assertStarter(t, clone)
 	t.Setenv("XDG_CONFIG_HOME", second)
 	if _, err := profile.Check(clone, true); err == nil {
 		t.Fatal("restored without the master secret")
@@ -501,6 +503,7 @@ func TestImportSplit(t *testing.T) {
 	if c.Layout != "files" || c.Cluster.Name != "workshop" || len(c.Machines) != 1 || c.GitOps == nil || !c.GitOps.SingleBranch() {
 		t.Fatal("lost typed resources")
 	}
+	assertStarter(t, f.dir)
 	f.assertOffline(t)
 }
 

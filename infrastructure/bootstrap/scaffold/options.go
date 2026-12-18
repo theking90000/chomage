@@ -28,7 +28,7 @@ By default there is no remote write. Use an existing empty private repository fo
   --push               publish the new main branch after verifying an empty remote
   --no-push            skip the publication prompt and stay local
   --non-interactive    skip prompts (defaults to no recovery setup and no push)
-  --from FILE          convert validated public configuration only, without recovery
+  --from FILE          convert infrastructure only, without GitOps or recovery state
 
 Use --split alone inside an existing instance to convert its inline inventory in
 place. Review and commit the resulting files together.
@@ -175,9 +175,6 @@ func (o *options) complete(p prompt, origin string, source *intent.Config) error
 	if o.repository == "" {
 		o.repository = origin
 	}
-	if o.repository == "" && source != nil && source.GitOps != nil {
-		o.repository = source.GitOps.Repository
-	}
 	if o.repository == "" && !o.batch {
 		raw, err := p.ask("Private Git repository URL, leave blank for local use", "")
 		if err != nil {
@@ -195,9 +192,6 @@ func (o *options) complete(p prompt, origin string, source *intent.Config) error
 			return errors.New("requested repository does not match the clone origin")
 		}
 		o.repository = origin
-	}
-	if source != nil && source.GitOps != nil && source.GitOps.Repository != dest {
-		return errors.New("imported GitOps destination differs from the intended repository")
 	}
 	if o.recovery == "" {
 		o.recovery = "none"

@@ -1,12 +1,12 @@
 # Chomage instance
 
-The source of truth is `chomage.yaml` and the typed files in `resources/`. Files in `examples/` are synthetic documentation and have no operational effect.
+The cluster configuration lives in `chomage.yaml`, with one machine per file in `resources/machines/`. GitOps instances declare applications in `deploy/`. The synthetic files in `examples/` have no operational effect.
 
 ## Configure an existing cluster
 
 1. Verify the machine and public trust anchors independently. Complete `cluster.trust` in `chomage.yaml` using the shape below. Never use the example values for a real cluster.
 2. Create one file per machine under `resources/machines/` following [the example](examples/beacon.yaml). The filename must equal the resource name plus `.yaml`. Record the exact size of the whole system disk in bytes.
-3. For application delivery, configure the GitOps destination and a dedicated read-only Flux key. Create one file per service under `resources/services/` following [the example](examples/welcome.yaml). Service placement references the machine name.
+3. For application delivery, verify the GitOps destination and configure a dedicated read-only Flux key.
 4. Run `bootstrap --validate` to check a complete configuration offline. Commit your changes. With the local client profiles available, run `bootstrap --plan` here to inspect proposed changes, then `bootstrap` to reconcile.
 
 ```yaml
@@ -17,9 +17,28 @@ trust:
   systemUID: 9d1c26df-b04f-4e16-adf5-5bcfaf045d1f
 ```
 
-## GitOps and dashboard access
+## Applications on main
 
-The default layout keeps source and generated manifests on `main`. Flux applies only the manifests under `deploy/`. That directory is absent from the draft. Bootstrap creates it after validating the first complete configuration. Edit the source files and let bootstrap regenerate the manifests. Publishing the initial commit alone does not grant Flux access or change a cluster.
+With a Git remote, the starter `deploy/kustomization.yaml` includes only `inventory.yaml`. The first sync creates the `chomage-inventory` ConfigMap with an empty `data.services` value. Flux supplies the target namespace. Publishing the initial commit alone does not grant Flux access or change a cluster.
+
+Add native Kubernetes resources, Kustomize directories or Flux `HelmRelease` manifests under `deploy/`. Include each path explicitly in the `resources` list of `deploy/kustomization.yaml`. Keep the inventory entry. Run `kubectl kustomize deploy` to review the manifests locally. Commit the declarations to `main`. Flux reconciles that directory independently of the dashboard.
+
+### Optional service inputs
+
+For a workload prepared to use Kustomize replacements, copy [the local input example](examples/welcome.yaml) to `resources/services/welcome.yaml` and adjust its machine reference. Create `resources/services/kustomization.yaml` with the following content.
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+commonAnnotations:
+  config.kubernetes.io/local-config: "true"
+resources:
+  - welcome.yaml
+```
+
+In `deploy/kustomization.yaml`, list `../resources/services` alongside the inventory and the prepared workload. Use `replacements` there to copy fields such as `spec.message` into that workload. The annotation keeps the `chomage.dev/v1` input out of the cluster. Adding an input alone creates no workload. Verify the rendered objects with `kubectl kustomize deploy` before committing.
+
+## Dashboard access
 
 Keep the read-only Flux key separate from the identity that publishes changes. If you opted into a dashboard writer, register only `dashboard-writer.pub` with write access to this instance repository. Initialization generates and seals the key locally. It never registers keys with the Git host.
 
