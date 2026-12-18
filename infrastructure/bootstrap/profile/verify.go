@@ -65,41 +65,77 @@ type talosSecrets struct {
 	}
 }
 
-func (cert issuer) valid(digest string) bool {
+func (cert issuer) signingPair(digest string) *tls.Certificate {
 	crt, err := base64.StdEncoding.DecodeString(cert.Crt)
 	if err != nil {
-		return false
+		return nil
 	}
 	key, err := base64.StdEncoding.DecodeString(cert.Key)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer clear(key)
+	if !oneBlock(crt, "CERTIFICATE") || !oneBlock(key, "PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "ED25519 PRIVATE KEY") {
+		return nil
+	}
 	pair, err := tls.X509KeyPair(crt, key)
 	if err != nil || len(pair.Certificate) != 1 || pair.Leaf == nil {
-		return false
+		return nil
 	}
 	ca := pair.Leaf
 	now := time.Now()
-	if !ca.IsCA || ca.KeyUsage&x509.KeyUsageCertSign == 0 || ca.CheckSignatureFrom(ca) != nil || now.Before(ca.NotBefore) || !now.Before(ca.NotAfter) {
-		return false
+	if !ca.IsCA || ca.KeyUsage&x509.KeyUsageCertSign == 0 || !bytes.Equal(ca.RawSubject, ca.RawIssuer) || ca.CheckSignatureFrom(ca) != nil || now.Before(ca.NotBefore) || !now.Before(ca.NotAfter) {
+		return nil
 	}
-	return digest == "" || fmt.Sprintf("sha256:%x", sha256.Sum256(ca.Raw)) == digest
+	if digest != "" && fmt.Sprintf("sha256:%x", sha256.Sum256(ca.Raw)) != digest {
+		return nil
+	}
+	return &pair
 }
 
-func signers(c intent.Config, data []byte) error {
+func oneBlock(b []byte, types ...string) bool {
+	block, tail := pem.Decode(b)
+	if block == nil || len(block.Headers) != 0 || len(bytes.TrimSpace(tail)) != 0 ||
+		!bytes.HasPrefix(b, []byte("-----BEGIN ")) || bytes.Count(b, []byte("-----BEGIN ")) != 1 {
+		return false
+	}
+	defer clear(block.Bytes)
+	for _, name := range types {
+		if block.Type == name {
+			return true
+		}
+	}
+	return false
+}
+
+func signers(c intent.Config, files map[string][]byte, operational map[string]bool) error {
 	invalid := errors.New("expected a complete Talos secrets export with valid signers matching both trust anchors")
 	if err := c.Validate(); err != nil {
 		return invalid
 	}
-	d := yaml.NewDecoder(bytes.NewReader(data))
+	d := yaml.NewDecoder(bytes.NewReader(files["talos-secrets.yaml"]))
 	d.KnownFields(true)
 	var s talosSecrets
 	if d.Decode(&s) != nil || d.Decode(new(any)) != io.EOF || s.Cluster.ID == "" || s.Cluster.Secret == "" || s.TrustdInfo.Token == "" || s.Secrets.BootstrapToken == "" || (s.Secrets.SecretboxEncryptionSecret == "") == (s.Secrets.AESCBCEncryptionSecret == "") {
 		return invalid
 	}
-	if !s.Certs.OS.valid(c.Cluster.Trust.TalosCA) || !s.Certs.K8s.valid(c.Cluster.Trust.KubernetesCA) || !s.Certs.Etcd.valid("") || !s.Certs.K8sAggregator.valid("") {
-		return invalid
+	// A signer encoded as an SSH key would otherwise escape through the
+	// normal operational profile even when the secrets export is excluded.
+	for _, entry := range []struct {
+		cert issuer
+		pin  string
+	}{
+		{s.Certs.OS, c.Cluster.Trust.TalosCA}, {s.Certs.K8s, c.Cluster.Trust.KubernetesCA},
+		{s.Certs.Etcd, ""}, {s.Certs.K8sAggregator, ""},
+	} {
+		pair := entry.cert.signingPair(entry.pin)
+		if pair == nil {
+			return invalid
+		}
+		public, err := ssh.NewPublicKey(pair.Leaf.PublicKey)
+		if err != nil || operational[ssh.FingerprintSHA256(public)] {
+			return invalid
+		}
 	}
 	key, err := base64.StdEncoding.DecodeString(s.Certs.K8sServiceAccount.Key)
 	if err != nil {
@@ -110,8 +146,20 @@ func signers(c intent.Config, data []byte) error {
 	if p == nil || len(bytes.TrimSpace(rest)) != 0 {
 		return invalid
 	}
-	if _, err = ssh.ParseRawPrivateKey(key); err != nil {
+	account, err := ssh.ParsePrivateKey(key)
+	if err != nil || operational[ssh.FingerprintSHA256(account.PublicKey())] {
 		return invalid
+	}
+	// Detect a copied export or private PEM in any operational asset.
+	output := privateProfile(files)
+	for _, value := range []string{s.Certs.OS.Key, s.Certs.K8s.Key, s.Certs.Etcd.Key, s.Certs.K8sAggregator.Key, s.Certs.K8sServiceAccount.Key} {
+		raw, _ := base64.StdEncoding.DecodeString(value)
+		defer clear(raw)
+		for _, data := range output {
+			if bytes.Contains(data, raw) || bytes.Contains(data, []byte(value)) {
+				return invalid
+			}
+		}
 	}
 	return nil
 }
@@ -148,21 +196,25 @@ func matchHost(host string, data []byte) bool {
 }
 
 func validate(c intent.Config, files map[string][]byte) error {
+	if err := validateCustody(c, files); err != nil {
+		return err
+	}
+	return validateClients(c, files)
+}
+
+func validateClients(c intent.Config, files map[string][]byte) error {
+	if files["talosconfig"] != nil || files["kubeconfig"] != nil {
+		return observe.CheckProfiles(c, files["talosconfig"], files["kubeconfig"])
+	}
+	return nil
+}
+
+func validateCustody(c intent.Config, files map[string][]byte) error {
 	if !bytes.Equal(authority(c), files["authority.json"]) {
 		return errors.New("recovery credentials belong to a different trust domain or repository")
 	}
 	if _, err := policy(files["sops.agekey"]); err != nil {
 		return err
-	}
-	if files["talosconfig"] != nil || files["kubeconfig"] != nil {
-		if err := observe.CheckProfiles(c, files["talosconfig"], files["kubeconfig"]); err != nil {
-			return err
-		}
-	}
-	if files["talos-secrets.yaml"] != nil {
-		if err := signers(c, files["talos-secrets.yaml"]); err != nil {
-			return err
-		}
 	}
 	seen := map[string]bool{}
 	for _, key := range []string{"flux", "git-writer", "dashboard-writer", "ssh"} {
@@ -181,6 +233,9 @@ func validate(c intent.Config, files map[string][]byte) error {
 	}
 	if files["known_hosts"] != nil && (c.GitOps == nil || !matchHost(c.GitOps.Host(), files["known_hosts"])) {
 		return errors.New("invalid pinned Git SSH host key")
+	}
+	if files["talos-secrets.yaml"] != nil {
+		return signers(c, files, seen)
 	}
 	return nil
 }

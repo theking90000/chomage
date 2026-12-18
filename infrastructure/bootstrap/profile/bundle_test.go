@@ -54,14 +54,14 @@ func TestSealCheckAndActivate(t *testing.T) {
 	f := newFixture(t)
 	s, err := Check(f.root, false)
 	must(t, err)
-	if s != (Summary{Flux: true}) {
+	if s != (Summary{Flux: true, MachineSSH: true}) {
 		t.Fatal("draft falsely reports platform or writer credentials")
 	}
 	f.seal(t)
 	for _, writer := range []string{"git-writer", "dashboard-writer"} {
 		must(t, Seal(t.Context(), f.root, Options{GenerateWriter: writer}))
 	}
-	expected := Summary{Platform: true, Signers: true, Flux: true, Dashboard: true, Publisher: true}
+	expected := Summary{Platform: true, Signers: true, Flux: true, Dashboard: true, Publisher: true, MachineSSH: true}
 	s, err = Check(f.root, false)
 	must(t, err)
 	if s != expected {

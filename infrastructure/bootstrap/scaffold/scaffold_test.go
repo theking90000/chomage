@@ -238,7 +238,7 @@ func TestPublishedCheckoutRestoresOnFreshWorkstation(t *testing.T) {
 		t.Fatal("dashboard writer absent from recovery")
 	}
 	var readerPublic []byte
-	for _, name := range []string{"sops.agekey", "flux", "flux.pub", "dashboard-writer", "dashboard-writer.pub"} {
+	for _, name := range []string{"sops.agekey", "ssh", "ssh.pub", "flux", "flux.pub", "dashboard-writer", "dashboard-writer.pub"} {
 		expected, err := os.ReadFile(filepath.Join(first, "chomage", "workshop", name))
 		if err != nil {
 			t.Fatal(err)
@@ -369,7 +369,7 @@ func TestInteractiveRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.assertOffline(t)
-	if method != "key" {
+	if method != "passphrase" {
 		t.Fatal(method)
 	}
 	files := git(t, f.dir, "ls-tree", "-r", "--name-only", "HEAD")

@@ -2,6 +2,10 @@
 
 The cluster configuration lives in `chomage.yaml`, with one machine per file in `resources/machines/`. GitOps instances declare applications in `deploy/`. The synthetic files in `examples/` have no operational effect.
 
+## Prepare a fresh Debian machine
+
+With recovery enabled, `bootstrap init` printed the public SSH key for this instance. Install that line for the initial root account using the provider's SSH key field, cloud-init or `authorized_keys`. The public copy is `ssh.pub` in the private Chomage profile. Record the server's own Ed25519 host public key separately through a trusted console. Never copy a personal private key into the checkout.
+
 ## Configure an existing cluster
 
 1. Verify the machine and public trust anchors independently. Complete `cluster.trust` in `chomage.yaml` using the shape below. Never use the example values for a real cluster.

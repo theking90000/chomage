@@ -196,7 +196,7 @@ func (o *options) complete(p prompt, origin string, source *intent.Config) error
 	if o.recovery == "" {
 		o.recovery = "none"
 		if !o.batch {
-			mode, err := p.ask("Recovery method (key, passphrase, none)", "key")
+			mode, err := p.ask("Recovery method (passphrase, key, none)", "passphrase")
 			if err != nil {
 				return err
 			}

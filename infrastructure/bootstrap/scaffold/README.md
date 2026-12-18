@@ -7,7 +7,7 @@ bootstrap init workshop
 cd workshop
 ```
 
-The prompts cover the cluster name, a private repository URL, the recovery method, optional dashboard access and whether to publish. Pressing Enter selects the directory name when valid, a local checkout when no origin exists, key recovery, no dashboard writer and no push. The command creates one local commit on `main`.
+The prompts cover the cluster name, a private repository URL, the recovery method, optional dashboard access and whether to publish. Pressing Enter selects the directory name when valid, a local checkout when no origin exists, passphrase recovery, no dashboard writer and no push. The command creates one local commit on `main`.
 
 ## Start with a remote
 
@@ -16,12 +16,16 @@ Create an empty private repository at your Git host. Check its visibility there.
 ```sh
 bootstrap init workshop --non-interactive \
   --repository https://git.example.org/team/workshop.git \
-  --recovery key --push
+  --recovery passphrase --push
 ```
 
 The checkout retains its original transport. Flux receives the matching `ssh://git@git.example.org/team/workshop.git` URL. The initializer checks for an empty remote before creating files and again just before pushing the exact verified commit. It never force-pushes. A changed destination, rewritten push URL, staged files or existing refs stop publication. The command checks the resulting remote commit and configures upstream tracking.
 
 Use `--no-push` to skip the publication question. Local initialization works offline, including with a configured URL. `--non-interactive` skips all setup choices and defaults to no recovery and no push. Explicit passphrase recovery still needs a private terminal or the private file descriptor selected by `CHOMAGE_PASSPHRASE_FD`. Keep the passphrase or recovery key outside Git.
+
+## Machine access
+
+With recovery enabled, the initializer creates a separate Ed25519 key for initial Debian access. It prints only the public line. Add that line to the new machine during provider provisioning. The private key stays in the encrypted bundle and private profile. Check the server host key separately through a trusted channel before enrollment.
 
 ## Optional dashboard access
 

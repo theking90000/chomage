@@ -80,6 +80,21 @@ func fresh(c intent.Config, files map[string][]byte) error {
 }
 
 func unlock(root string, c intent.Config, mode string, create bool) (lockbox, map[string][]byte, error) {
+	k, files, err := openArchive(root, c, mode, create)
+	if err != nil {
+		return lockbox{}, nil, err
+	}
+	if err := validateClients(c, files); err != nil {
+		wipe(files)
+		return lockbox{}, nil, err
+	}
+	return k, files, nil
+}
+
+// openArchive verifies archive custody, trust anchors, signers and policy.
+// Both callers validate the clients separately. Only Reissue accepts
+// historically valid clients, and only for offline replacement.
+func openArchive(root string, c intent.Config, mode string, create bool) (lockbox, map[string][]byte, error) {
 	dir := filepath.Join(root, "recovery")
 	if info, e := os.Lstat(dir); e == nil && !info.IsDir() || e != nil && !errors.Is(e, os.ErrNotExist) {
 		return lockbox{}, nil, errors.New("recovery must be a real directory")
@@ -118,7 +133,7 @@ func unlock(root string, c intent.Config, mode string, create bool) (lockbox, ma
 			files["authority.json"] = authority(c)
 		}
 	}
-	if err = validate(c, files); err != nil {
+	if err = validateCustody(c, files); err != nil {
 		wipe(files)
 		return lockbox{}, nil, err
 	}
@@ -203,6 +218,7 @@ func Setup(ctx context.Context, root, name, mode string) error {
 	return SetupWithWriter(ctx, root, name, mode, false)
 }
 
+// The initializer already holds an exclusive lock on the checkout.
 func SetupWithWriter(ctx context.Context, root, name, mode string, writer bool) error {
 	c, err := config(root)
 	if err != nil || c.Cluster.Name != name {
@@ -223,6 +239,9 @@ func SetupWithWriter(ctx context.Context, root, name, mode string, writer bool) 
 		return err
 	}
 	defer wipe(files)
+	if err = sshPair(files, "ssh"); err != nil {
+		return err
+	}
 	if writer {
 		if c.GitOps == nil {
 			return errors.New("a dashboard writer requires GitOps")
@@ -260,9 +279,15 @@ type Options struct {
 	IncludePlatform bool
 	Signers         io.Reader
 	GenerateWriter  string
+	GenerateSSH     bool
 }
 
 func Seal(ctx context.Context, root string, opts Options) error {
+	guard, err := lock(root)
+	if err != nil {
+		return err
+	}
+	defer guard.Close()
 	c, err := config(root)
 	if err != nil {
 		return err
@@ -335,6 +360,11 @@ func Seal(ctx context.Context, root string, opts Options) error {
 	if c.Cluster.Trust != (intent.Trust{}) && files["talosconfig"] == nil {
 		return errors.New("a bound instance needs the explicit credential pair, use --include-platform")
 	}
+	if opts.GenerateSSH && files["ssh"] == nil && files["ssh.pub"] == nil {
+		if err = sshPair(files, "ssh"); err != nil {
+			return err
+		}
+	}
 	if w := opts.GenerateWriter; w != "" {
 		if c.GitOps == nil || (w != "dashboard-writer" && w != "git-writer") {
 			return errors.New("select a GitOps instance and a dedicated writer role")
@@ -372,7 +402,7 @@ func Seal(ctx context.Context, root string, opts Options) error {
 	return recovery.Install(dir, privateProfile(files))
 }
 
-type Summary struct{ Platform, Signers, Flux, Dashboard, Publisher bool }
+type Summary struct{ Platform, Signers, Flux, Dashboard, Publisher, MachineSSH bool }
 
 func Check(root string, install bool) (Summary, error) { return check(root, install, false) }
 func check(root string, install, requirePlatform bool) (Summary, error) {
@@ -385,7 +415,14 @@ func check(root string, install, requirePlatform bool) (Summary, error) {
 		return Summary{}, err
 	}
 	defer wipe(files)
-	s := Summary{files["talosconfig"] != nil, files["talos-secrets.yaml"] != nil, files["flux"] != nil && files["known_hosts"] != nil, files["dashboard-writer"] != nil, files["git-writer"] != nil}
+	s := Summary{
+		Platform:   files["talosconfig"] != nil,
+		Signers:    files["talos-secrets.yaml"] != nil,
+		Flux:       files["flux"] != nil && files["known_hosts"] != nil,
+		Dashboard:  files["dashboard-writer"] != nil,
+		Publisher:  files["git-writer"] != nil,
+		MachineSSH: files["ssh"] != nil,
+	}
 	if requirePlatform && !s.Platform {
 		return Summary{}, errors.New("recovery is initialized but no cluster credentials have been sealed")
 	}
@@ -413,6 +450,13 @@ func Hint(out io.Writer, name, mode string) {
 	}
 	dir, err := Directory(name)
 	if err == nil {
+		// Re-encode the public bytes. Never echo an arbitrary file or comment.
+		if data, e := read(filepath.Join(dir, "ssh.pub"), 4096, true); e == nil {
+			pub, _, opts, rest, e := ssh.ParseAuthorizedKey(data)
+			if e == nil && pub.Type() == ssh.KeyAlgoED25519 && len(opts) == 0 && len(rest) == 0 {
+				fmt.Fprintf(out, "Machine public key for Debian authorized_keys or cloud-init\n%s", ssh.MarshalAuthorizedKey(pub))
+			}
+		}
 		if _, err = os.Stat(filepath.Join(dir, "dashboard-writer.pub")); err == nil {
 			fmt.Fprintf(out, "Dashboard writer public key file %s (registration required)\n", filepath.Join(dir, "dashboard-writer.pub"))
 		}
