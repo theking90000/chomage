@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/netip"
 	"sync/atomic"
 
@@ -188,7 +189,7 @@ type enrollment struct {
 }
 
 type tunnel struct {
-	publicKey  string
+	intent.Tunnel
 	listenPort uint16
 }
 
@@ -210,7 +211,13 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 		if err != nil || c.Tunnel.Hub != name || m.Provisioning.Link == "wg0" {
 			return enrollment{}, [sha256.Size]byte{}, ErrRequest
 		}
-		m.tunnel = &tunnel{publicKey: c.Tunnel.Peers[name].PublicKey, listenPort: endpoint.Port()}
+		// Freeze the public identities used during remote checks.
+		m.tunnel = &tunnel{Tunnel: *c.Tunnel, listenPort: endpoint.Port()}
+		m.tunnel.Peers = maps.Clone(c.Tunnel.Peers)
+		if c.Tunnel.Operator != nil {
+			op := *c.Tunnel.Operator
+			m.tunnel.Operator = &op
+		}
 	}
 	// Bind the entire inventory, including waiting worker declarations.
 	// The phase transition is the only permitted change between check and use.

@@ -49,8 +49,13 @@ hub's private IPv4 address. The public UDP endpoint supplies the WireGuard
 listener port and may have a different IP behind provider NAT.
 
 Commissioning checks the observed [LinkStatus](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/machinery/resources/network/link_status.go)
-of `wg0` against the enrolled key, configured port, MTU 1420, zero firewall
-mark and an explicit empty peer list. It requires the kernel interface
+of `wg0` against the enrolled key, configured port, MTU 1420 and zero firewall
+mark. A hub without an operator must report an explicit empty peer list.
+With an operator, the hub must report exactly its public key, its single
+allowed /32 and the matching static kernel route through `wg0` sourced
+from the hub address. The operator endpoint can be unknown or roam across
+IPv4 addresses and ports. No persistent keepalive is allowed on the hub.
+Commissioning requires the kernel interface
 flags `UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP`. The
 [Talos node address controller](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/network/node_address.go)
 accepts operational states `up` and `unknown` on virtual links.

@@ -37,14 +37,17 @@ type Machine struct {
 	Tunnel   *TunnelEvidence `json:"tunnel,omitempty"`
 }
 
-// TunnelEvidence is set after checking the kernel interface and peer set.
+// TunnelEvidence is set after checking the kernel interface, peers and routes.
+// Only the hub records a verified operator identity. Never retain its endpoint.
 // The separate InternalIP comes from Kubernetes.
 type TunnelEvidence struct {
-	Address    string `json:"address"`
-	PublicKey  string `json:"publicKey"`
-	ListenPort uint16 `json:"listenPort"`
-	PeerCount  int    `json:"peerCount"`
-	InternalIP string `json:"internalIP"`
+	Address         string `json:"address"`
+	PublicKey       string `json:"publicKey"`
+	ListenPort      uint16 `json:"listenPort"`
+	PeerCount       int    `json:"peerCount"`
+	InternalIP      string `json:"internalIP"`
+	OperatorKey     string `json:"operatorKey,omitempty"`
+	OperatorAddress string `json:"operatorAddress,omitempty"`
 }
 
 func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool {
@@ -54,10 +57,16 @@ func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool 
 	peer := c.Tunnel.Peers[name]
 	ep, err := netip.ParseAddrPort(c.Tunnel.Endpoint)
 	count := 1
+	var operatorKey, operatorAddress string
 	if name == c.Tunnel.Hub {
 		count = len(c.Tunnel.Peers) - 1
+		if op := c.Tunnel.Operator; op != nil {
+			count++
+			operatorKey, operatorAddress = op.PublicKey, op.Address
+		}
 	}
 	return err == nil && observed != nil && observed.Address == peer.Address && observed.InternalIP == peer.Address &&
+		observed.OperatorKey == operatorKey && observed.OperatorAddress == operatorAddress &&
 		observed.PublicKey == peer.PublicKey && observed.ListenPort == ep.Port() && observed.PeerCount == count
 }
 

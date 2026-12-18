@@ -22,6 +22,9 @@ func peerRoute(ip, src, peer string) string {
 func routeTranscript(c intent.Config, name, ip string) string {
 	own := c.NodeAddress(name)
 	var out strings.Builder
+	if name == c.Tunnel.Hub && c.Tunnel.Operator != nil {
+		out.WriteString(peerRoute(ip, own, c.Tunnel.Operator.Address))
+	}
 	for _, peer := range c.Names() {
 		if peer != name {
 			out.WriteString(peerRoute(ip, own, c.NodeAddress(peer)))
@@ -33,6 +36,72 @@ func routeTranscript(c intent.Config, name, ip string) string {
 	out.WriteString(routeRecord(ip, "inet4/10.244.1.0/10.244.1.0/24/0", `"family":"inet4","dst":"10.244.1.0/24","gateway":"10.244.1.0","outLinkName":"flannel.1","outLinkIndex":8,"table":"main","type":"unicast","scope":"global"`))
 	out.WriteString(routeRecord(ip, "ens3/inet6//fe80::/64/256", `"family":"inet6","dst":"fe80::/64","outLinkName":"ens3","outLinkIndex":2,"table":"main","priority":256,"type":"unicast","scope":"global"`))
 	return out.String()
+}
+
+func TestOperatorPersistsThroughWorkerExtension(t *testing.T) {
+	c := memberIntent(t, intent.Booting)
+	c.Tunnel.Operator = testOperator(t)
+	prior, desired := memberViews(t, c)
+	f := memberTranscript(t, prior)
+	if _, err := buildCheck(t, prior, nil).observe(t.Context(), f); err != nil {
+		t.Fatal("bound preflight", err)
+	}
+	check := buildCheck(t, c, map[string]bool{"beacon": true})
+	data := f.talosData[hubIP]
+	op := c.Tunnel.Operator
+	// Either status may lag the new worker, but neither can lose the operator.
+	for _, slow := range []string{observedLinks, observedRoutes} {
+		f.setPeers(prior, "beacon")
+		old := data[slow]
+		f.setPeers(desired, "beacon")
+		data[slow] = old
+		if _, err := check.observe(t.Context(), f); !errors.Is(err, ErrJoinPending) {
+			t.Fatal("expected a safe transition", slow, err)
+		}
+		replaceMember(t, data, observedLinks, op.PublicKey, "UNPRINTABLE")
+		requireMemberFailure(t, check, f)
+		f.setPeers(desired, "beacon")
+		data[slow] = old
+		replaceMember(t, data, observedRoutes, peerRoute(hubIP, c.NodeAddress("beacon"), op.Address), "")
+		requireMemberFailure(t, check, f)
+		f.setPeers(desired, "beacon")
+		if _, err := check.observe(t.Context(), f); err != nil {
+			t.Fatal("new worker with the enrolled operator", err)
+		}
+	}
+	invalid := *prior.Tunnel
+	invalid.Operator = nil
+	if node, issue := probeNetwork(t.Context(), f, desired, "beacon", &invalid); issue == "" || node.machine.Phase != reconcile.Mismatch {
+		t.Fatal("a worker extension cannot change the operator")
+	}
+}
+
+func TestJoinedWorkerCannotInheritOperator(t *testing.T) {
+	c := memberIntent(t, intent.Installing)
+	op := testOperator(t)
+	c.Tunnel.Operator = op
+	_, desired := memberViews(t, c)
+	f := memberTranscript(t, desired)
+	check := buildCheck(t, c, nil)
+	if boot, err := check.observe(t.Context(), f); boot != westBoot || err != nil {
+		t.Fatal("operator should be present on the hub alone", err)
+	}
+	for _, tc := range []struct{ name, kind, before, after string }{
+		{"operator route", observedRoutes, "", peerRoute(westIP, westIP, op.Address)},
+		{"operator source", observedRoutes, `"dst":""`, `"dst":"","src":"` + op.Address + `"`},
+		{"operator key", observedLinks, c.Tunnel.Peers["beacon"].PublicKey, op.PublicKey},
+		{"operator allowed IP", observedLinks, `"AllowedIPs":[`, `"AllowedIPs":["` + op.Address + `/32",`},
+		{"operator local alias", observedAddresses, `"linkName":"ens3"`, `"linkName":"ens3","local":"` + op.Address + `"`},
+		{"operator on another interface", observedLinks, `"index":2`, `"index":2,"wireguard":{"peers":[{"publicKey":"` + op.PublicKey + `"}]}`},
+		{"operator subnet on another interface", observedLinks, `"index":2`, `"index":2,"wireguard":{"peers":[{"allowedIPs":["10.68.0.0/24"]}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := memberTranscript(t, desired)
+			replaceMember(t, f.talosData[westIP], tc.kind, tc.before, tc.after)
+			requireMemberFailure(t, check, f)
+			requireMemberFailure(t, buildCheck(t, desired, nil), f)
+		})
+	}
 }
 
 func TestRouteAndPeerUpdatesConvergeIndependently(t *testing.T) {

@@ -48,6 +48,70 @@ func tunnelFixture(t *testing.T, ready bool) (*session, *transcript) {
 	return s, f
 }
 
+func operatorFixture(t *testing.T, ready bool) (*session, *transcript) {
+	t.Helper()
+	s, f := tunnelFixture(t, ready)
+	c := withTunnel(t, inventory(t))
+	key, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
+	must(t, err)
+	c.Tunnel.Operator = &intent.TunnelPeer{PublicKey: key, Address: "10.68.0.254"}
+	s.m, s.binding.intent, err = target(c, intent.Installing)
+	must(t, err)
+	mutate(t, f.talos, links, `"peers":[]`, `"peers":[{"publicKey":"`+key+`","allowedIPs":["10.68.0.254/32"],"persistentKeepaliveInterval":"0s"}]`)
+	f.talos[routes] = resource(routes, "inet4//10.68.0.254/32/1024",
+		`{"family":"inet4","dst":"10.68.0.254/32","src":"10.68.0.1","outLinkIndex":7,"outLinkName":"wg0",
+		"table":"main","priority":1024,"scope":"link","type":"unicast","protocol":"static"}`)
+	return s, f
+}
+
+func TestCommissionWithOperator(t *testing.T) {
+	s, f := operatorFixture(t, false)
+	p, err := s.check()
+	must(t, err)
+	mutate(t, f.talos, links, `"allowedIPs":`, `"endpoint":"192.168.10.11:1234","allowedIPs":`)
+	must(t, s.bootstrap(p, currentReservation))
+	if f.dispatch.Load() != 1 || namespace(routes) != "network" {
+		t.Fatal("commissioning with a roaming operator")
+	}
+	s, _ = operatorFixture(t, true)
+	if uid, err := s.ready(); uid != namespaceID || err != nil {
+		t.Fatal("readiness with an unknown operator endpoint", err)
+	}
+}
+
+func TestOperatorDriftStopsCommissioning(t *testing.T) {
+	s, f := operatorFixture(t, false)
+	f.talos[routes] = resource(routes, "inet4/192.0.2.1//1024", `{"family":"inet4","dst":"","gateway":"192.0.2.1","outLinkName":"enp1s0"}`)
+	if p, err := s.check(); p != nil || !errors.Is(err, ErrIdentity) {
+		t.Fatal("a physical default route cannot replace the operator route", err)
+	}
+	for _, tc := range []struct{ name, kind, before, after string }{
+		{"wrong key", links, `"peers":[{"publicKey":"`, `"peers":[{"publicKey":"other`},
+		{"wrong address", links, "10.68.0.254/32", "10.68.0.253/32"},
+		{"missing peer", links, `"peers":[`, `"peers":[],"other":[`},
+		{"wrong source", routes, "10.68.0.1", "192.0.2.10"},
+		{"wrong destination", routes, `"dst":"10.68.0.254/32"`, `"dst":"10.68.0.2/32"`},
+		{"wrong link", routes, "wg0", "enp1s0"},
+		{"unknown origin", routes, `"namespace":"network"`, `"namespace":"other"`},
+		{"wrong route origin", routes, `{"node":`, `{"unverified":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := operatorFixture(t, false)
+			p, err := s.check()
+			must(t, err)
+			mutate(t, f.talos, tc.kind, tc.before, tc.after)
+			if err := s.bootstrap(p, currentReservation); err == nil || errors.Is(err, ErrPending) || f.dispatch.Load() != 0 {
+				t.Fatal("unsafe operator dispatch", err)
+			}
+			s, f = operatorFixture(t, true)
+			mutate(t, f.talos, tc.kind, tc.before, tc.after)
+			if uid, err := s.ready(); uid != "" || err == nil || errors.Is(err, ErrPending) {
+				t.Fatal("operator drift at readiness", err)
+			}
+		})
+	}
+}
+
 func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	c, dir := syntheticClients(t)
 	c = withTunnel(t, c)
@@ -220,7 +284,7 @@ func TestTunnelRequiresPositiveAndUniqueEvidence(t *testing.T) {
 				_, direct := fixture(t, false)
 				f.talos[tc.kind] = direct.talos[tc.kind]
 			} else {
-				f.talos[tc.kind] += strings.Replace(tc.extra, "KEY", s.m.tunnel.publicKey, 1)
+				f.talos[tc.kind] += strings.Replace(tc.extra, "KEY", s.m.tunnel.Peers["first"].PublicKey, 1)
 			}
 			if p, err := s.check(); p != nil || !errors.Is(err, tc.want) || f.dispatch.Load() != 0 {
 				t.Fatal("invalid tunnel evidence", err)

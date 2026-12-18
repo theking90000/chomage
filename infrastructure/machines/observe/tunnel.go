@@ -55,7 +55,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	if !physicalIP {
 		return networking.ErrLinkMismatch
 	}
-	if err = networking.CheckLink(t.Peers[name], ep.Port(), ifaces, addresses); err != nil {
+	if err = networking.CheckLink(t, name, ep.Port(), ifaces, addresses); err != nil {
 		return err
 	}
 	wg := ifaces["wg0"].Wireguard
@@ -63,6 +63,11 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	// approved extension only, each snapshot can match either complete
 	// topology. A mixed pair still requires another verified observation.
 	extending := previous != nil && previous != t
+	// A worker extension never enrolls, removes or rotates the operator.
+	if extending && ((t.Operator == nil) != (previous.Operator == nil) ||
+		t.Operator != nil && *t.Operator != *previous.Operator) {
+		return networking.ErrLinkMismatch
+	}
 	if err = networking.CheckPeers(t, name, wg.Peers); err != nil {
 		if !extending || networking.CheckPeers(previous, name, wg.Peers) != nil {
 			return err
@@ -74,13 +79,17 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 		return err
 	}
 	index := ifaces["wg0"].Index
-	if !routesMatch(t, name, index, routes) {
-		if !extending || !routesMatch(previous, name, index, routes) {
+	if !networking.RoutesMatch(t, name, index, routes) {
+		if !extending || !networking.RoutesMatch(previous, name, index, routes) {
 			return networking.ErrLinkMismatch
 		}
 		node.previousRoutes = true
 	}
 	node.machine.Tunnel = &reconcile.TunnelEvidence{Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}
+	if name == t.Hub && t.Operator != nil {
+		node.machine.Tunnel.OperatorKey = t.Operator.PublicKey
+		node.machine.Tunnel.OperatorAddress = t.Operator.Address
+	}
 	return nil
 }
 

@@ -46,6 +46,42 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 	return c, f
 }
 
+func testOperator(t *testing.T) *intent.TunnelPeer {
+	t.Helper()
+	key, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
+	mustMember(t, err)
+	return &intent.TunnelPeer{PublicKey: key, Address: "10.68.0.254"}
+}
+
+func TestOperatorEvidenceBelongsOnlyToHub(t *testing.T) {
+	c, f := tunnelReady(t)
+	op := testOperator(t)
+	c.Tunnel.Operator = op
+	mustMember(t, c.Validate())
+	original := f.ts[observedRoutes]
+	replaceMember(t, f.ts, observedLinks, `"peers":[]`, `"peers":[{"publicKey":"`+op.PublicKey+`","endpoint":"198.51.100.40:42514","allowedIPs":["10.68.0.254/32"],"persistentKeepaliveInterval":"0s"}]`)
+	if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
+		t.Fatal("missing operator route")
+	}
+	f.ts[observedRoutes] = routeTranscript(c, "beacon", hubIP)
+	d := discover(t.Context(), f, c)
+	if len(d.Issues) != 0 || !reconcile.Compare(c, d.State).Converged() || len(d.State.Machines) != 1 {
+		t.Fatal("hub with an enrolled operator", d.Issues)
+	}
+	ev := d.State.Machines["beacon"].Tunnel
+	if ev == nil || ev.OperatorKey != op.PublicKey || ev.OperatorAddress != op.Address || ev.PeerCount != 1 {
+		t.Fatal("missing independent operator evidence")
+	}
+	c.Tunnel.Operator = nil
+	if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
+		t.Fatal("operator accepted on a legacy hub")
+	}
+	f.ts[observedRoutes] = original
+	if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
+		t.Fatal("unapproved operator accepted without its route")
+	}
+}
+
 func TestTunnelNeedsIndependentNodeEvidence(t *testing.T) {
 	c, f := tunnelReady(t)
 	result := discover(t.Context(), f, c)

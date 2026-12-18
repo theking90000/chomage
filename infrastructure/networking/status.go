@@ -3,6 +3,7 @@ package networking
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -51,7 +52,14 @@ var (
 // CheckLink verifies a public network snapshot. On virtual links Talos
 // accepts up or unknown. ethtool can report carrier=false while the kernel
 // confirms the link is running. Positive flags and the exact /32 matter.
-func CheckLink(peer intent.TunnelPeer, port uint16, links map[string]LinkStatus, addresses map[string]AddressStatus) error {
+func CheckLink(t *intent.Tunnel, name string, port uint16, links map[string]LinkStatus, addresses map[string]AddressStatus) error {
+	if t == nil || t.Peers[name].PublicKey == "" {
+		return ErrLinkMismatch
+	}
+	peer := t.Peers[name]
+	if t.Operator != nil && operatorAlias(*t.Operator, links, addresses) {
+		return ErrLinkMismatch
+	}
 	link, ok := links[tunnelLink]
 	if !ok {
 		return ErrLinkPending
@@ -97,16 +105,68 @@ func CheckLink(peer intent.TunnelPeer, port uint16, links map[string]LinkStatus,
 	return nil
 }
 
+// The operator identity belongs to a remote client. No machine can own its
+// address or key, or grant it access through a second WireGuard interface.
+func operatorAlias(op intent.TunnelPeer, links map[string]LinkStatus, addresses map[string]AddressStatus) bool {
+	ip, err := netip.ParseAddr(op.Address)
+	if err != nil || !ip.Is4() {
+		return true
+	}
+	for _, a := range addresses {
+		if a.Address.Addr().Unmap() == ip || a.Local.Unmap() == ip {
+			return true
+		}
+	}
+	for name, link := range links {
+		wg := link.Wireguard
+		if wg == nil {
+			continue
+		}
+		if wg.PublicKey == op.PublicKey {
+			return true
+		}
+		if name == tunnelLink {
+			continue // CheckPeers verifies the exact wg0 membership.
+		}
+		for _, peer := range wg.Peers {
+			if peer.PublicKey == op.PublicKey {
+				return true
+			}
+			for _, allowed := range peer.AllowedIPs {
+				p, err := netip.ParsePrefix(allowed)
+				if err != nil || p.Contains(ip) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // CheckPeers compares exact peer keys and allowed IP sets. A spoke has one
 // configured destination. The hub learns the authenticated transport address
-// of each NATed spoke at runtime. LinkStatus alone cannot attest to a handshake.
+// of each NATed spoke at runtime. Only a separate operator peer may roam
+// between IPv4 addresses. LinkStatus alone cannot attest to a handshake.
 func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 	if t == nil || status == nil || t.Peers[name].PublicKey == "" || t.Peers[t.Hub].PublicKey == "" {
 		return ErrLinkMismatch
 	}
 	want := map[string][]string{}
 	sources := map[string]string{}
+	op := t.Operator
+	if op != nil {
+		addr, err := t.OperatorAddress()
+		if err != nil || op.Address != addr || op.Source != "" || !intent.TunnelKey(op.PublicKey) {
+			return ErrLinkMismatch
+		}
+		if name == t.Hub {
+			want[op.PublicKey] = []string{op.Address + "/32"}
+		}
+	}
 	for id, peer := range t.Peers {
+		if op != nil && (peer.PublicKey == op.PublicKey || peer.Address == op.Address) {
+			return ErrLinkMismatch
+		}
 		if id == name {
 			continue
 		}
@@ -139,7 +199,11 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 			}
 			if got.Endpoint != "" {
 				endpoint, e := netip.ParseAddrPort(got.Endpoint)
-				if e != nil || endpoint.Port() == 0 || endpoint.String() != got.Endpoint || endpoint.Addr().String() != sources[got.PublicKey] || !intent.TransportSource(sources[got.PublicKey]) {
+				if e != nil || !endpoint.Addr().Is4() || endpoint.Port() == 0 || endpoint.String() != got.Endpoint {
+					return ErrLinkMismatch
+				}
+				source := sources[got.PublicKey]
+				if (op == nil || got.PublicKey != op.PublicKey) && (endpoint.Addr().String() != source || !intent.TransportSource(source)) {
 					return ErrLinkMismatch
 				}
 			}
@@ -149,4 +213,104 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 		delete(want, got.PublicKey)
 	}
 	return nil
+}
+
+// RouteStatus is kernel evidence. WireGuard's allowed IPs alone cannot tell
+// us which link the kernel actually routes a packet to.
+type RouteStatus struct {
+	Family, Table, Scope, Type, Protocol, Flags string
+	Dst                                         *netip.Prefix
+	Src, Gateway                                netip.Addr
+	OutLinkName                                 string
+	OutLinkIndex, Priority                      uint32
+	NextHops                                    []struct {
+		OutLinkName string
+		Gateway     netip.Addr
+	}
+}
+
+func (r RouteStatus) involvesTunnel(pool netip.Prefix, index uint32) bool {
+	// A physical default route covers every peer by design. Other prefixes
+	// overlapping the reserved pool could compete with an approved route.
+	if r.Dst.Bits() > 0 && r.Dst.Overlaps(pool) || r.OutLinkName == "wg0" || r.OutLinkIndex == index || pool.Contains(r.Gateway) {
+		return true
+	}
+	for _, hop := range r.NextHops {
+		if hop.OutLinkName == "wg0" || pool.Contains(hop.Gateway) {
+			return true
+		}
+	}
+	return false
+}
+
+// Linux may expose its own address and link multicast entries. Neither
+// grants a peer route. Their metrics can vary and local src may be absent.
+func (r RouteStatus) kernelLocal(id, own string) bool {
+	if r.Protocol != "kernel" {
+		return false
+	}
+	switch r.Dst.String() {
+	case own + "/32":
+		return r.Type == "local" && r.Scope == "host" && (!r.Src.IsValid() || r.Src.String() == own) &&
+			id == fmt.Sprintf("local/inet4//%s/%d", r.Dst, r.Priority)
+	case "ff00::/8":
+		return r.Type == "multicast" && r.Scope == "global" && !r.Src.IsValid() &&
+			id == fmt.Sprintf("local/wg0/inet6//%s/%d", r.Dst, r.Priority)
+	}
+	return false
+}
+
+// RoutesMatch checks every expected peer route and rules out competing routes.
+// Talos v1.14.8 installs each rendered IPv4 destination with link scope
+// and DefaultRouteMetric (1024). Its main-table IPv4 RouteID omits the
+// outgoing interface, so also check both the link name and kernel index.
+func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]RouteStatus) bool {
+	if t == nil || t.Peers[name].Address == "" || len(routes) == 0 {
+		return false
+	}
+	pool, err := netip.ParsePrefix(t.Subnet)
+	if err != nil || index == 0 {
+		return false
+	}
+	own := t.Peers[name].Address
+	want := make(map[string]bool, len(t.Peers))
+	if name == t.Hub && t.Operator != nil {
+		want[t.Operator.Address+"/32"] = true
+	}
+	for other, peer := range t.Peers {
+		if other != name {
+			want[peer.Address+"/32"] = true
+		}
+	}
+	local := map[string]bool{}
+	for id, r := range routes {
+		// Talos encodes a default route as an empty destination or /0.
+		if r.Dst == nil || r.Family != "inet4" && r.Family != "inet6" ||
+			r.Dst.IsValid() && (r.Dst.Addr().Is4() != (r.Family == "inet4") || r.Dst.Addr().Is4In6() || *r.Dst != r.Dst.Masked()) {
+			return false
+		}
+		if t.Operator != nil && r.Src.Unmap().String() == t.Operator.Address {
+			return false
+		}
+		if !r.involvesTunnel(pool, index) {
+			continue
+		}
+		if r.OutLinkName != "wg0" || r.OutLinkIndex != index || r.Gateway.IsValid() || r.NextHops != nil {
+			return false
+		}
+		dst := r.Dst.String()
+		if r.Table == "local" {
+			if local[dst] || !r.kernelLocal(id, own) {
+				return false
+			}
+			local[dst] = true
+			continue
+		}
+		if !want[dst] || r.Table != "main" || r.Type != "unicast" || r.Scope != "link" || r.Protocol != "static" ||
+			r.Src.String() != own || r.Flags != "" || r.Priority != 1024 || id != "inet4//"+dst+"/1024" {
+			return false
+		}
+		delete(want, dst)
+	}
+	return len(want) == 0
 }

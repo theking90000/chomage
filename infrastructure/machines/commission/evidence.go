@@ -14,6 +14,7 @@ const (
 	info     = "SystemInformations.hardware.talos.dev"
 	links    = "LinkStatuses.net.talos.dev"
 	addrs    = "AddressStatuses.net.talos.dev"
+	routes   = "RouteStatuses.net.talos.dev"
 	hosts    = "HostnameStatuses.net.talos.dev"
 	system   = "SystemDisks.block.talos.dev"
 	disks    = "Disks.block.talos.dev"
@@ -28,7 +29,7 @@ func namespace(kind string) string {
 	switch kind {
 	case info:
 		return "hardware"
-	case links, addrs, hosts:
+	case links, addrs, hosts, routes:
 		return "network"
 	case roles:
 		return "config"

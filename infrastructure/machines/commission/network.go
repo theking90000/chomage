@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -49,13 +48,23 @@ func (s *session) network() error {
 	if m.tunnel == nil {
 		return nil
 	}
-	peer := intent.TunnelPeer{PublicKey: m.tunnel.publicKey, Address: m.nodeIP}
-	err = networking.CheckLink(peer, m.tunnel.listenPort, ifaces, addresses)
+	t := &m.tunnel.Tunnel
+	err = networking.CheckLink(t, t.Hub, m.tunnel.listenPort, ifaces, addresses)
 	if errors.Is(err, networking.ErrLinkPending) {
 		return fmt.Errorf("%w, WireGuard interface", ErrPending)
 	}
-	if err != nil || len(ifaces["wg0"].Wireguard.Peers) != 0 {
-		return fmt.Errorf("%w, expected the enrolled WireGuard hub with no peers", ErrIdentity)
+	link := ifaces["wg0"]
+	if err != nil || networking.CheckPeers(t, t.Hub, link.Wireguard.Peers) != nil {
+		return fmt.Errorf("%w, WireGuard hub or peer identity", ErrIdentity)
+	}
+	if t.Operator != nil {
+		status, err := list[networking.RouteStatus](s, routes)
+		if err != nil {
+			return err
+		}
+		if !networking.RoutesMatch(t, t.Hub, link.Index, status) {
+			return fmt.Errorf("%w, WireGuard operator route", ErrIdentity)
+		}
 	}
 	return nil
 }

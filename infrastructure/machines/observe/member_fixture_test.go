@@ -176,6 +176,9 @@ func (f *memberFake) setPeers(c intent.Config, name string) {
 	peers := []networking.PeerStatus{}
 	if name == hub {
 		ip = c.Machines[hub].Address
+		if op := c.Tunnel.Operator; op != nil {
+			peers = append(peers, networking.PeerStatus{PublicKey: op.PublicKey, AllowedIPs: []string{op.Address + "/32"}, PersistentKeepaliveInterval: "0s"})
+		}
 		for _, other := range c.Names() {
 			if other != name {
 				p := c.Tunnel.Peers[other]

@@ -45,6 +45,43 @@ func TestNoop(t *testing.T) {
 		t.Fatal("observation mutated")
 	}
 }
+
+func TestOperatorEvidenceCannotBeReplayedOnAnotherTunnel(t *testing.T) {
+	c := intent.Config{Tunnel: &intent.Tunnel{
+		Endpoint: "203.0.113.8:51920", Hub: "beacon",
+		Peers: map[string]intent.TunnelPeer{
+			"beacon": {Address: "10.68.0.1", PublicKey: "hub"},
+			"east":   {Address: "10.68.0.2", PublicKey: "worker"},
+		},
+		Operator: &intent.TunnelPeer{Address: "10.68.0.254", PublicKey: "operator"},
+	}}
+	hub := TunnelEvidence{Address: "10.68.0.1", InternalIP: "10.68.0.1", PublicKey: "hub", ListenPort: 51920, PeerCount: 2, OperatorKey: "operator", OperatorAddress: "10.68.0.254"}
+	worker := TunnelEvidence{Address: "10.68.0.2", InternalIP: "10.68.0.2", PublicKey: "worker", ListenPort: 51920, PeerCount: 1}
+	if !matchesTunnel(c, "beacon", &hub) || !matchesTunnel(c, "east", &worker) {
+		t.Fatal("only the hub should count the operator")
+	}
+	for _, edit := range []func(*TunnelEvidence){
+		func(e *TunnelEvidence) { e.OperatorKey = "other" },
+		func(e *TunnelEvidence) { e.OperatorAddress = "10.68.0.253" },
+		func(e *TunnelEvidence) { e.PeerCount-- },
+	} {
+		got := hub
+		edit(&got)
+		if matchesTunnel(c, "beacon", &got) {
+			t.Fatal("stale operator evidence")
+		}
+	}
+	worker.OperatorKey = hub.OperatorKey
+	if matchesTunnel(c, "east", &worker) {
+		t.Fatal("worker claimed the operator")
+	}
+	c.Tunnel.Operator = nil
+	hub.PeerCount--
+	if matchesTunnel(c, "beacon", &hub) {
+		t.Fatal("legacy hub claimed the operator")
+	}
+}
+
 func TestPhases(t *testing.T) {
 	for phase, code := range map[Phase]string{Absent: "absent", Unreachable: "unreachable", Partial: "partial", Foreign: "foreign", Mismatch: "identity-mismatch", Debian: "prepare", Maintenance: "install", Repair: "repair", Phase("na"): "unknown"} {
 		t.Run(string(phase), func(t *testing.T) {
