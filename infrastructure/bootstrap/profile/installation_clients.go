@@ -107,7 +107,7 @@ func installationPair(c intent.Config, t, k *archivedClient, export *talosSecret
 	if c.Tunnel != nil {
 		hub = c.Tunnel.Hub
 	}
-	address := c.Machines[hub].Address
+	address := c.ClientAddress(hub)
 	tc := field(field(t.doc.Content[0], "contexts"), name)
 	kc := k.doc.Content[0]
 	cluster := field(onlyItem(kc, "clusters"), "cluster")

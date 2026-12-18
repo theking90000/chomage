@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os/exec"
@@ -173,7 +174,8 @@ func TestInstallationHistoricalIdentity(t *testing.T) {
 		time.Sleep(time.Until(expiry.Add(2 * time.Hour)))
 		for _, variant := range []string{
 			"Talos role", "Kubernetes group", "Kubernetes subject", "non-overlap", "renamed context",
-			"namespace", "extra node", "worker endpoint", "no signatures", "partial clients", "wrong signer", "missing tunnel",
+			"namespace", "extra node", "worker endpoint", "physical Talos", "physical Kubernetes",
+			"no signatures", "partial clients", "wrong signer", "missing tunnel",
 		} {
 			store(t, path, base)
 			f.replaceArchive(t, func(files map[string][]byte) {
@@ -211,9 +213,13 @@ func TestInstallationHistoricalIdentity(t *testing.T) {
 				case "namespace":
 					replace("kubeconfig", "namespace: default", "namespace: other")
 				case "extra node":
-					replace("talosconfig", "endpoints:", "nodes: [192.0.2.10]\n        endpoints:")
+					replace("talosconfig", "endpoints:", "nodes: [10.68.0.1]\n        endpoints:")
 				case "worker endpoint":
-					replace("kubeconfig", "192.0.2.10", "192.168.10.11")
+					replace("kubeconfig", "10.68.0.1", "10.68.0.2")
+				case "physical Talos":
+					replace("talosconfig", "10.68.0.1", "192.0.2.10")
+				case "physical Kubernetes":
+					replace("kubeconfig", "10.68.0.1", "192.0.2.10")
 				case "no signatures":
 					delete(files, "talos-secrets.yaml")
 				case "partial clients":
@@ -460,4 +466,108 @@ func TestInstallationNativeExpiry(t *testing.T) {
 		}
 	})
 	assertSame(t, before, home, f.profile)
+}
+
+func checkClientEndpoint(t *testing.T, tc, kc []byte, want string) {
+	t.Helper()
+	var talos, kube yaml.Node
+	must(t, yaml.Unmarshal(tc, &talos))
+	must(t, yaml.Unmarshal(kc, &kube))
+	context := field(field(talos.Content[0], "contexts"), fixtureName)
+	cluster := field(onlyItem(kube.Content[0], "clusters"), "cluster")
+	if !equalString(onlyItem(context, "endpoints"), want) || field(context, "nodes") != nil ||
+		!equalString(field(cluster, "server"), "https://"+want+":6443") {
+		t.Fatal("client endpoint changed during recovery")
+	}
+}
+
+func TestReissueKeepsEnrolledAPIAddress(t *testing.T) {
+	for _, mode := range []string{"operator", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			f, c, ring, expiry := nativeDraft(t, "", mode == "operator")
+			want := "10.68.0.1"
+			if mode == "legacy" {
+				// Reconstruct a pre-operator Tunnel around a native physical
+				// client pair, with only the machine key in its archive.
+				want = "192.0.2.10"
+				s, err := Open(f.root, c)
+				must(t, err)
+				defer s.Close()
+				private, public, err := newTunnelKey()
+				must(t, err)
+				defer clear(private)
+				n := intent.Tunnel{Name: "backbone", Hub: "cp", Endpoint: "203.0.113.17:51820", Subnet: "10.68.0.0/24"}
+				c.Tunnel, err = n.WithPeer("cp", public, "")
+				must(t, err)
+				s.files[tunnelFile], err = json.Marshal(map[string][]byte{c.Machines["cp"].Identity.UUID: private})
+				must(t, err)
+				s.files["authority.json"] = authority(c)
+				ring, err = sealed(c, s.box, s.files)
+				must(t, err)
+				s.Close()
+			}
+			root := checkpointCopy(t, c, ring)
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(time.Until(expiry.Add(time.Hour)))
+				approve := func(plan Reissued) bool { return plan.Talos && plan.Kubernetes }
+				s, err := OpenInstallation(t.Context(), root, c, approve)
+				must(t, err)
+				defer s.Close()
+				checkClientEndpoint(t, s.files["talosconfig"], s.files["kubeconfig"], want)
+				checkClientEndpoint(t, s.pending["talosconfig"], s.pending["kubeconfig"], want)
+				for _, stage := range []string{intent.Booting, intent.Installing, intent.StartingEtcd, ""} {
+					uid := ""
+					if stage == "" {
+						uid = "9ccf66eb-8197-495a-8a46-41edefb7b17e"
+					}
+					c, ring, err = s.Advance(c, stage, uid)
+					must(t, err)
+				}
+				s.Close()
+				bound := checkpointCopy(t, c, ring)
+				before := capture(t, bound, f.profile)
+				time.Sleep(25 * time.Hour)
+				runtime, err := OpenRuntime(t.Context(), bound, c, approve)
+				must(t, err)
+				defer runtime.Close()
+				checkClientEndpoint(t, runtime.files["talosconfig"], runtime.files["kubeconfig"], want)
+				out := filepath.Join(t.TempDir(), "reissued")
+				_, err = Reissue(t.Context(), bound, out)
+				must(t, err)
+				absent(t, filepath.Join(out, tunnelFile))
+				absent(t, filepath.Join(out, "talos-secrets.yaml"))
+				tc := load(t, filepath.Join(out, "talosconfig"))
+				kc := load(t, filepath.Join(out, "kubeconfig"))
+				defer clear(tc)
+				defer clear(kc)
+				checkClientEndpoint(t, tc, kc, want)
+				must(t, observe.CheckProfiles(c, tc, kc))
+				assertSame(t, before, bound, f.profile)
+
+				// Neither archive format may silently switch to the other's
+				// address, even if both files agree and the leaves are valid.
+				other := "192.0.2.10"
+				if mode == "legacy" {
+					other = "10.68.0.1"
+				}
+				f.root = checkpointCopy(t, c, ring)
+				f.replaceArchive(t, func(files map[string][]byte) {
+					for _, file := range []string{"talosconfig", "kubeconfig"} {
+						files[file] = bytes.ReplaceAll(files[file], []byte(want), []byte(other))
+					}
+				})
+				if got, err := OpenRuntime(t.Context(), f.root, c, func(Reissued) bool {
+					t.Fatal("retargeted clients reached authorization")
+					return false
+				}); err == nil || got != nil {
+					t.Fatal("retargeted runtime session accepted")
+				}
+				bad := filepath.Join(t.TempDir(), "invalid")
+				if _, err := Reissue(t.Context(), f.root, bad); err == nil {
+					t.Fatal("retargeted export accepted")
+				}
+				absent(t, bad)
+			})
+		})
+	}
 }

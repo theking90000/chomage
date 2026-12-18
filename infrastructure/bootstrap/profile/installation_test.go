@@ -54,7 +54,9 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 	c, ring, err := s.Prepare(t.Context(), c)
 	must(t, err)
 	var operator []byte
+	wantEndpoint := "192.0.2.10"
 	if tunnel {
+		wantEndpoint = "10.68.0.1"
 		if draft.Tunnel.Peers != nil || draft.Tunnel.Operator != nil || c.NodeAddress("cp") != "10.68.0.1" || len(s.files[tunnelFile]) == 0 {
 			t.Fatal("broken tunnel assignment")
 		}
@@ -115,6 +117,7 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 		supplyPassword(t, pass)
 		s, err = Open(dir, c)
 		must(t, err)
+		checkClientEndpoint(t, s.files["talosconfig"], s.files["kubeconfig"], wantEndpoint)
 		for name, b := range reference {
 			if !bytes.Equal(b, s.files[name]) {
 				t.Fatal("lost credential", name)
@@ -129,9 +132,6 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 			clear(key)
 			if err := checkTunnel(c, s.files); err != nil || c.NodeAddress("cp") != "10.68.0.1" {
 				t.Fatal("missing or changed WG identity", err)
-			}
-			if !bytes.Contains(s.files["kubeconfig"], []byte("192.0.2.10")) || !bytes.Contains(s.files["talosconfig"], []byte("192.0.2.10")) {
-				t.Fatal("direct management route lost")
 			}
 			changed := c
 			net := *c.Tunnel
@@ -192,7 +192,11 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 						t.Fatal("missing generated assertion", key)
 					}
 				}
-				for old, replacement := range map[string]string{"10.68.0.1": "10.68.0.5", "51820": "51821", "192.0.2.10": "192.0.2.3", "vxlan": "host-gw", "wg0": "wg1", "198.51.100.40/32": "0.0.0.0/0", "privateKey: ": "privateKey: invalid"} {
+				for old, replacement := range map[string]string{
+					"10.68.0.1": "10.68.0.5", "51820": "51821", "192.0.2.10": "192.0.2.3",
+					"vxlan": "host-gw", "wg0": "wg1", "privateKey: ": "privateKey: invalid",
+					"subnet: " + r.AdminIPv4.String(): "subnet: 0.0.0.0/0",
+				} {
 					changed := bytes.ReplaceAll(data, []byte(old), []byte(replacement))
 					if bytes.Equal(data, changed) || talosconfig.VerifySingle(c, r.Installer, changed) == nil {
 						t.Fatal("accepted changed network field", old)

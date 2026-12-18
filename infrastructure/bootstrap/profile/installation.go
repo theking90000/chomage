@@ -37,54 +37,61 @@ func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, 
 		s.files["talosconfig"] != nil || s.files["kubeconfig"] != nil {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint
 	}
-	m := c.Machines[c.InstallTarget()]
-	endpoint, err := netip.ParseAddr(m.Address)
-	if err != nil || !endpoint.Is4() || m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
+	target := c.InstallTarget()
+	m := c.Machines[target]
+	if m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
+		return intent.Config{}, intent.Keyring{}, errCheckpoint
+	}
+	if err := ctx.Err(); err != nil {
+		return intent.Config{}, intent.Keyring{}, err
+	}
+
+	// Assign the hub before issuing either client. A portable operator's
+	// TLS endpoint is the hub's private address from the first checkpoint.
+	generated := map[string][]byte{}
+	defer func() { wipe(generated) }()
+	if c.Tunnel != nil {
+		tunnel, keyFile, err := enrollHub(c)
+		if err != nil {
+			return intent.Config{}, intent.Keyring{}, err
+		}
+		c.Tunnel = tunnel
+		generated[tunnelFile] = keyFile
+	}
+	endpoint, err := netip.ParseAddr(c.ClientAddress(target))
+	if err != nil || !endpoint.Is4() {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint
 	}
 	export, err := talosconfig.NewSecrets(ctx, c.Cluster.Talos)
 	if err != nil {
 		return intent.Config{}, intent.Keyring{}, err
 	}
+	generated["talos-secrets.yaml"] = export
 	trust, tc, kc, err := talosconfig.InitialClients(ctx, talosconfig.Request{
 		Name: c.Cluster.Name, TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
 		Role: m.Role, Endpoint: endpoint, Secrets: export,
 	})
 	if err != nil {
-		clear(export)
 		return intent.Config{}, intent.Keyring{}, err
 	}
-	candidate := maps.Clone(s.files)
-	if c.Tunnel != nil {
-		tunnel, keyFile, e := enrollHub(c)
-		if e != nil {
-			clear(export)
-			clear(tc)
-			clear(kc)
-			return intent.Config{}, intent.Keyring{}, e
-		}
-		c.Tunnel = tunnel
-		candidate[tunnelFile] = keyFile
-	}
+	generated["talosconfig"], generated["kubeconfig"] = tc, kc
 	trust.Pending = intent.Prepared
 	c.Cluster.Trust = trust
-	candidate["talos-secrets.yaml"], candidate["talosconfig"], candidate["kubeconfig"] = export, tc, kc
+	candidate := maps.Clone(s.files)
+	maps.Copy(candidate, generated)
 
 	// Exercise the actual native generator before taking Debian offline.
 	cfg, err := machineConfig(ctx, c, candidate)
 	clear(cfg)
-	if err == nil {
-		var ring intent.Keyring
-		ring, err = s.replace(c, candidate)
-		if err == nil {
-			return c, ring, nil
-		}
+	if err != nil {
+		return intent.Config{}, intent.Keyring{}, err
 	}
-	clear(export)
-	clear(tc)
-	clear(kc)
-	clear(candidate[tunnelFile])
-	return intent.Config{}, intent.Keyring{}, err
+	ring, err := s.replace(c, candidate)
+	if err != nil {
+		return intent.Config{}, intent.Keyring{}, err
+	}
+	generated = nil // The session now owns the generated material.
+	return c, ring, nil
 }
 
 // PrepareWorker retains the bound authority. The caller has authenticated

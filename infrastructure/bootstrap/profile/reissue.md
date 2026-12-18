@@ -1,6 +1,11 @@
 # Temporary operator clients
 
-For an already bound cluster, `bootstrap` verifies the encrypted archive once and can ask for temporary renewal before observation. The session keeps the original signers in memory and projects operational files into a private directory on tmpfs. The prompt shows the affected clients and the earliest expiry of the resulting pair. An offline plan, a missing terminal or a refusal cannot mint a certificate. An installation checkpoint still requires usable original clients.
+For an already bound cluster, `bootstrap` verifies the encrypted archive once and can ask for temporary renewal before observation. The session keeps the original signers in memory and projects operational files into a private directory on tmpfs. The prompt shows the affected clients and the earliest expiry of the resulting pair. An offline plan, a missing terminal or a refusal cannot mint a certificate.
+
+An interrupted installation can also resume with expired clients. The original
+pair must have been valid together, with the enrolled endpoints and exact
+installation identities. Approved replacements remain in memory until the
+next separately authorized checkpoint seals them in the Keyring.
 
 ## Explicit offline export
 
@@ -21,6 +26,12 @@ The result's `Talos` and `Kubernetes` fields identify replaced clients.
 `Expires` is the earlier of the two resulting client expiry times. The
 function leaves the archive, active environment and existing profiles alone.
 The caller can explicitly use the new `talosconfig` and `kubeconfig` paths.
+
+For Tunnels with an enrolled operator, both profiles keep the hub's private
+WireGuard address. An offline export contains no WireGuard keys and does
+not establish a route to that address. Use the authenticated Tunnel to
+reach it. Older Tunnels without an operator keep the original physical
+endpoint. Renewal never switches between the two.
 
 ## Verification and limits
 
