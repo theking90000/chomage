@@ -249,17 +249,28 @@ test('offline dashboard reads, validates and commits one reviewed file per updat
       assert.equal(repo.read('log', '-1', '--format=%s'), message)
       assert.equal(repo.read('show', 'main:restricted/independent.yaml'), repo.sealed)
 
-      // Editing this dashboard's own image follows the same review path.
+      // Sizing is editable. The running process cannot replace its own code or grant.
       const previous = repo.read('rev-parse', 'main')
       const valuesPath = consoleFile
       await page.getByRole('link', { name: 'cluster control.yaml' }).click()
       await page.getByRole('region', { name: 'Configuration editor' }).getByText(valuesPath, { exact: true }).waitFor()
-      const updated = values.replace('a'.repeat(64), 'c'.repeat(64))
+      for (const blocked of [
+        values.replace('a'.repeat(64), 'c'.repeat(64)),
+        values.replace('b'.repeat(64), 'c'.repeat(64)),
+        values.replace('access: read', 'access: write'),
+      ]) {
+        assert.notEqual(blocked, values)
+        await editor.fill(blocked)
+        await submit('validate', 'Validate', 422)
+        assert.equal(await page.getByRole('button', { name: 'Review changes' }).isDisabled(), true)
+        assert.equal(repo.read('rev-parse', 'main'), previous)
+      }
+      const updated = values.replace('memory: 32Mi', 'memory: 48Mi')
       assert.notEqual(updated, values)
       await editor.fill(updated)
       await submit('validate', 'Validate', 200)
       await click('Review changes')
-      await dialog.getByLabel('Commit message').fill('Pin the dashboard image')
+      await dialog.getByLabel('Commit message').fill('Increase the dashboard memory request')
       await fit(page, 390)
       await submit('commit', 'Commit changes', 200)
       const head = repo.read('rev-parse', 'main')
@@ -270,6 +281,7 @@ test('offline dashboard reads, validates and commits one reviewed file per updat
 
       // Start from an approved application without inheriting Git access.
       await click('New application')
+      assert.equal(await dialog.getByLabel('Copy settings from').locator('option[value="console"]').count(), 0)
       await dialog.getByLabel('Copy settings from').selectOption('welcome')
       await dialog.getByLabel('Application name').fill('second')
       const destination = 'a different group/special #2.yaml'
