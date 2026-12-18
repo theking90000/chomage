@@ -2,11 +2,9 @@
 package intent
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math"
 	"math/big"
@@ -22,18 +20,17 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const Schema = "chomage/v1"
 const MaxDocument = 1 << 20
 
+// Config is the public state derived from resource streams. Use Files.Compile
+// or Files.Draft to read them and Split to create a new set of resources.
 type Config struct {
-	Layout       string                 `yaml:"layout,omitempty"`
-	Schema       string                 `yaml:"schema"`
-	Cluster      Cluster                `yaml:"cluster"`
-	Machines     map[string]Machine     `yaml:"machines,omitempty"`
-	Retired      map[string]string      `yaml:"retired,omitempty"` // name -> previous system UUID
-	GitOps       *GitOps                `yaml:"gitops,omitempty"`
-	Applications map[string]Application `yaml:"applications,omitempty"`
-	Charts       string                 `yaml:"charts,omitempty"`
+	Cluster      Cluster
+	Machines     map[string]Machine
+	Retired      map[string]string // name -> previous system UUID
+	GitOps       *GitOps
+	Applications map[string]Application
+	Charts       string
 }
 
 type Cluster struct {
@@ -119,44 +116,6 @@ func badYAML(err error) error {
 	return errors.New(msg)
 }
 
-func Decode(r io.Reader) (Config, error) {
-	var c Config
-	if err := strict(r, &c); err != nil {
-		return Config{}, err
-	}
-	if c.Layout != "" {
-		return Config{}, errors.New("resource directories require a complete checkout")
-	}
-	if err := c.Validate(); err != nil {
-		return Config{}, err
-	}
-	return c, nil
-}
-
-func strict(r io.Reader, out any) error {
-	b, err := io.ReadAll(io.LimitReader(r, MaxDocument+1))
-	if err != nil || len(b) > MaxDocument {
-		return errors.New("read error or configuration larger than 1 MiB")
-	}
-	var tree yaml.Node
-	d := yaml.NewDecoder(bytes.NewReader(b))
-	if err = d.Decode(&tree); err != nil {
-		return badYAML(err)
-	}
-	if d.Decode(new(yaml.Node)) != io.EOF {
-		return errors.New("expected a single YAML document")
-	}
-	if err = checkTree(&tree); err != nil {
-		return err
-	}
-	d = yaml.NewDecoder(bytes.NewReader(b))
-	d.KnownFields(true)
-	if err = d.Decode(out); err != nil {
-		return badYAML(err)
-	}
-	return nil
-}
-
 func checkTree(node *yaml.Node, path ...string) error {
 	if node == nil || len(path) > 32 {
 		return errors.New("configuration nesting exceeds the limit")
@@ -194,19 +153,15 @@ var ambiguousString = regexp.MustCompile(`^(?:[yYnN]|yes|Yes|YES|no|No|NO|on|On|
 
 // Inspect the original tags before yaml.v3 can coerce a boolean into a
 // string identity. Only hardware quantities and chart values accept other
-// scalar types. Paths cover resource streams and the inline decoder.
+// scalar types under a resource's spec.
 func validScalar(n *yaml.Node, path []string) bool {
 	if n.Tag == "!!str" {
 		return n.Style != 0 || !ambiguousString.MatchString(n.Value)
 	}
-	switch {
-	case len(path) >= 3 && path[0] == "spec":
-		path = path[1:]
-	case len(path) >= 4 && (path[0] == "machines" || path[0] == "applications"):
-		path = path[2:]
-	default:
+	if len(path) < 3 || path[0] != "spec" {
 		return false
 	}
+	path = path[1:]
 	if len(path) == 2 && (path[0] == "identity" && path[1] == "bytes" || path[0] == "provisioning" && path[1] == "port") {
 		return n.Tag == "!!int" && json.Valid([]byte(n.Value))
 	}
@@ -299,12 +254,6 @@ func (c Config) ValidateCredentials() error {
 }
 
 func (c Config) validate(draft bool) error {
-	if c.Layout != "" && c.Layout != "files" {
-		return errors.New("unsupported layout, use files or omit layout for inline instances")
-	}
-	if c.Schema != Schema {
-		return errors.New("expected schema chomage/v1")
-	}
 	cl := c.Cluster
 	if !Name(cl.Name) {
 		return errors.New("cluster.name must be a short DNS label")
@@ -315,12 +264,12 @@ func (c Config) validate(draft bool) error {
 		}
 	}
 	t := cl.Trust
-	if draft && c.Layout == "files" && t == (Trust{}) {
+	if draft && t == (Trust{}) {
 		// Editing an unbound template is safe. Live observation always calls Validate.
 	} else if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA {
 		return errors.New("cluster.trust requires two different SHA-256 fingerprints")
 	} else if t.Pending != "" {
-		if !draft || c.Layout != "files" || t.SystemUID != "" || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Machines) != 1 || len(c.Retired) > 0 ||
+		if !draft || t.SystemUID != "" || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Machines) != 1 || len(c.Retired) > 0 ||
 			!slices.Contains([]string{Prepared, Booting, Installing, StartingEtcd}, t.Pending) {
 			return errors.New("installation checkpoint cannot authorize ordinary cluster access")
 		}
@@ -358,7 +307,7 @@ func (c Config) validate(draft bool) error {
 			seen[id] = true
 		}
 	}
-	if (cp == 0 || cp%2 == 0) && !(draft && c.Layout == "files" && t == (Trust{}) && len(c.Machines) == 0) {
+	if (cp == 0 || cp%2 == 0) && !(draft && t == (Trust{}) && len(c.Machines) == 0) {
 		return errors.New("expected a positive odd number of control planes")
 	}
 	for name, id := range c.Retired {

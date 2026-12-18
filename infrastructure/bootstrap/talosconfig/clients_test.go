@@ -32,7 +32,7 @@ func TestInitialClientsBeforeBootstrap(t *testing.T) {
 	}
 	pins.SystemUID = "12345678-9abc-4def-b012-3456789abcde"
 	c := intent.Config{
-		Schema: intent.Schema, Cluster: intent.Cluster{
+		Cluster: intent.Cluster{
 			Name: r.Name, Talos: r.TalosVersion, Kubernetes: r.KubernetesVersion, Flux: "v2.7.1", Trust: pins,
 		},
 		Machines: map[string]intent.Machine{r.Hostname: {

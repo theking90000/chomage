@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,10 +84,36 @@ func TestDraftAndCheckpoints(t *testing.T) {
 	}
 }
 
+func TestRejectAggregateConfig(t *testing.T) {
+	for _, pending := range []string{"", Prepared} {
+		c := enrollment(t)
+		if pending != "" {
+			c.Cluster.Trust.SystemUID, c.Cluster.Trust.Pending = "", pending
+		}
+		if err := c.ValidateCredentials(); err != nil {
+			t.Fatal("invalid fixture", err)
+		}
+		// Even complete, correctly pinned inputs must use resource documents.
+		legacy, err := Encode(map[string]any{
+			"schema": "chomage/v1", "cluster": c.Cluster, "machines": c.Machines, "gitops": c.GitOps,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reject(t, Files{"input.yaml": legacy})
+		reject(t, Files{"input.yaml": append([]byte("layout: files\n"), legacy...)})
+		f, err := Split(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f["other.yaml"] = legacy
+		reject(t, f)
+	}
+}
+
 func TestUnsafeCheckpoints(t *testing.T) {
 	for name, edit := range map[string]func(*Config){
 		"unknown":          func(c *Config) { c.Cluster.Trust.Pending = "UNPRINTABLE" },
-		"inline":           func(c *Config) { c.Layout = "" },
 		"already-bound":    func(c *Config) { c.Cluster.Trust.SystemUID = "9d1c26df-b04f-4e16-adf5-5bcfaf045d1f" },
 		"no-talos-ca":      func(c *Config) { c.Cluster.Trust.TalosCA = "" },
 		"same-ca":          func(c *Config) { c.Cluster.Trust.KubernetesCA = c.Cluster.Trust.TalosCA },
@@ -214,7 +241,8 @@ func TestKeyringIsSeparateFromPublicConfig(t *testing.T) {
 	}
 	path, _ := f.Lookup("Machine", "beacon")
 	machine := f[path]
-	f[path] = bytes.Join([][]byte{data, machine}, []byte("---\n"))
+	prefix := slices.Concat([]byte("# Preserve this archive exactly.\n"), data, []byte("---\n"))
+	f[path] = slices.Concat(prefix, machine)
 	got, err := f.Compile()
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("public config must omit keyring material", err)
@@ -225,6 +253,18 @@ func TestKeyringIsSeparateFromPublicConfig(t *testing.T) {
 	}
 	if k, err := f.Keyring("wrong"); err == nil || k != nil {
 		t.Fatal("wrong cluster retrieved a keyring")
+	}
+	// A public edit in the same stream must leave the archive bytes intact.
+	updated := want.Machines["beacon"]
+	updated.Hostname = "beacon-node"
+	if err := f.Put("Machine", "beacon", "unused.yaml", updated); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(f[path], prefix) {
+		t.Fatal("an adjacent resource edit rewrote the Keyring")
+	}
+	if got, err := f.Compile(); err != nil || !reflect.DeepEqual(got.Machines["beacon"], updated) {
+		t.Fatal("adjacent machine edit was lost", err)
 	}
 	for name, edit := range map[string]func(*Keyring){
 		"recipient":    func(k *Keyring) { k.SOPSRecipient = "UNPRINTABLE" },

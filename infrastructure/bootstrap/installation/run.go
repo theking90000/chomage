@@ -26,7 +26,7 @@ type installer struct {
 // Next describes the only allowed continuation. This function is offline and
 // cannot establish whether an earlier external operation succeeded.
 func Next(c intent.Config) (string, error) {
-	if c.Layout != "files" || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 || len(c.Machines) > 1 ||
+	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 || len(c.Machines) > 1 ||
 		c.Cluster.Trust.SystemUID != "" || c.Cluster.Talos != talosconfig.Version || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" {
 		return "", errors.New("initial installation requires a single new control plane, the supported platform versions and a private Git repository")
 	}

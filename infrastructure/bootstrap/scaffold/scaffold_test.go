@@ -99,7 +99,7 @@ func TestLocalInitCreatesDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Cluster.Name != "workshop" || c.Layout != "files" || len(c.Machines) != 0 || c.GitOps != nil {
+	if c.Cluster.Name != "workshop" || len(c.Machines) != 0 || c.GitOps != nil {
 		t.Fatal("invalid template")
 	}
 	if _, err := os.Lstat(filepath.Join(f.dir, "deploy")); !errors.Is(err, os.ErrNotExist) {

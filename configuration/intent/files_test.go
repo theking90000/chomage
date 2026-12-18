@@ -51,11 +51,23 @@ func fixtureDir(t *testing.T, files Files) string {
 }
 
 func TestExampleStream(t *testing.T) {
-	want, err := Decode(strings.NewReader(inlineFixture))
-	if err != nil {
-		t.Fatal(err)
+	want := Config{
+		Cluster: Cluster{
+			Name: "workshop", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2",
+			Trust: Trust{
+				TalosCA:      "sha256:" + strings.Repeat("a", 64),
+				KubernetesCA: "sha256:" + strings.Repeat("b", 64),
+				SystemUID:    "9d1c26df-b04f-4e16-adf5-5bcfaf045d1f",
+			},
+		},
+		Machines: map[string]Machine{"beacon": {
+			Role: "controlplane", Address: "192.0.2.10", Arch: "amd64", Firmware: "bios",
+			Identity: Identity{
+				UUID: "59e927e5-2450-46c9-8682-07af5d6e0fd8", MAC: "02:00:00:00:00:10",
+				Disk: "/dev/vda", Bytes: 42949672960,
+			},
+		}},
 	}
-	want.Layout = "files"
 	got, err := Load(example)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("example changed machine or trust pins", err)
@@ -218,6 +230,10 @@ func TestStrictResourceStreams(t *testing.T) {
 	for _, tc := range []struct{ name, from, to string }{
 		{"missing-version", "apiVersion: chomage.dev/v1\n", ""},
 		{"wrong-version", "chomage.dev/v1", "UNPRINTABLE"},
+		{"old-version", "chomage.dev/v1", "chomage/v1"},
+		{"layout-in-envelope", "kind: Cluster", "kind: Cluster\nlayout: files"},
+		{"layout-in-spec", "talos:", "layout: files\n  talos:"},
+		{"schema-in-spec", "talos:", "schema: chomage/v1\n  talos:"},
 		{"unknown-kind", "kind: Machine", "kind: UNPRINTABLE"},
 		{"unknown-envelope", "kind: Cluster", "kind: Cluster\nunexpected: UNPRINTABLE"},
 		{"duplicate-kind", "kind: Cluster", "kind: Cluster\nkind: Cluster"},
@@ -242,6 +258,15 @@ func TestStrictResourceStreams(t *testing.T) {
 		{"duplicate-disk", "disk: /dev/vda", "disk: /dev/vda\n    disk: /dev/vda"},
 		{"invalid-bytes", "42949672960", "UNPRINTABLE"},
 		{"unknown-machine", "role:", "sshPrivateKey: UNPRINTABLE\n  role:"},
+		{"misspelled-address", "address:", "adress:"},
+		{"duplicate-arch", "arch:", "arch: arm64\n  arch:"},
+		{"duplicate-spec", "role:", "role: controlplane\nspec:\n  role:"},
+		{"not-address", "192.0.2.10", "target.example.org"},
+		{"multicast-mac", "02:00:", "ff:00:"},
+		{"arm-bios", "amd64", "arm64"},
+		{"no-control-plane", "controlplane", "worker"},
+		{"zero-size", "42949672960", "0"},
+		{"partition", "/dev/vda", "/dev/nvme0n1p2"},
 		{"unknown-application", "package:", "unknown: UNPRINTABLE\n  package:"},
 		{"duplicate-values", "active: true", "active: true\n      active: false"},
 		{"unknown-retirement", "uuid: cfed", "secret: UNPRINTABLE\n  uuid: cfed"},
@@ -269,9 +294,11 @@ func TestStrictResourceStreams(t *testing.T) {
 		})
 	}
 	for name, doc := range map[string]string{
-		"empty": "", "comment": "# no resource\n", "old-layout": inlineFixture, "empty-trailer": stream + "---\n",
+		"empty": "", "comment": "# no resource\n", "empty-trailer": stream + "---\n",
 		"broken-trailer": stream + "---\n[UNPRINTABLE", "scalar-trailer": stream + "---\nUNPRINTABLE\n",
 		"sequence": "- UNPRINTABLE\n", "no-cluster": string(resource(t, f, "Machine", "beacon")),
+		"no-machines":       string(resource(t, f, "Cluster", "workshop")),
+		"repeated-stream":   stream + "---\n" + stream,
 		"multiple-clusters": stream + "---\n" + strings.Replace(string(resource(t, f, "Cluster", "workshop")), "workshop", "second", 1),
 	} {
 		t.Run(name, func(t *testing.T) { reject(t, Files{"group.yaml": []byte(doc)}) })
@@ -428,6 +455,7 @@ func FuzzResources(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add(b)
+	f.Add([]byte("---\n"))
 	f.Add(bytes.Join([][]byte{b, b}, []byte("---\n")))
 	f.Add([]byte("apiVersion: chomage.dev/v1\nkind: Cluster\nmetadata: {name: demo}\nspec: {}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {

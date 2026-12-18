@@ -28,7 +28,7 @@ func (s *Session) matches(c intent.Config) bool {
 // changes on disk. The caller must publish the returned Keyring and public
 // configuration together before attempting a remote operation.
 func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, intent.Keyring, error) {
-	if !s.matches(c) || c.Cluster.Trust != (intent.Trust{}) || c.Layout != "files" || c.GitOps == nil ||
+	if !s.matches(c) || c.Cluster.Trust != (intent.Trust{}) || c.GitOps == nil ||
 		len(c.Machines) != 1 || len(c.Retired) != 0 || s.files["talos-secrets.yaml"] != nil ||
 		s.files["talosconfig"] != nil || s.files["kubeconfig"] != nil {
 		return intent.Config{}, intent.Keyring{}, errCheckpoint

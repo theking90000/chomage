@@ -77,7 +77,7 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *journal, *upstream
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	c := intent.Config{Schema: intent.Schema, Layout: "files", Machines: map[string]intent.Machine{},
+	c := intent.Config{Machines: map[string]intent.Machine{},
 		Cluster: intent.Cluster{Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
 		GitOps:  &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads, Branch: "main"}}
 	s, k, err := profile.New(t.Context(), dir, c, "key", profile.InitialKeys{Publisher: true})

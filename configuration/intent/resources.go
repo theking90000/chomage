@@ -128,7 +128,7 @@ func (f Files) compile(draft bool) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Schema: Schema, Layout: "files", Machines: map[string]Machine{}}
+	c := Config{Machines: map[string]Machine{}}
 	keyName := ""
 	for _, r := range rr {
 		name := r.doc.Metadata.Name
@@ -219,7 +219,6 @@ func (f Files) compile(draft bool) (Config, error) {
 
 // Split chooses convenient names for new files. Reading never assumes them.
 func Split(c Config) (Files, error) {
-	c.Layout = "files"
 	if e := c.validate(true); e != nil {
 		return nil, e
 	}

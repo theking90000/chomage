@@ -15,7 +15,7 @@ import (
 )
 
 func synthetic() intent.Config {
-	return intent.Config{Schema: intent.Schema, Cluster: intent.Cluster{
+	return intent.Config{Cluster: intent.Cluster{
 		Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: Version,
 		Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), SystemUID: systemUID},
 	}, Machines: map[string]intent.Machine{"hub": {

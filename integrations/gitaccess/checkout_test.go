@@ -50,7 +50,6 @@ func local(t *testing.T) (Checkout, intent.Config) {
 			t.Fatal(err)
 		}
 	}
-	c.Layout = "files"
 	r, err = OpenCheckout(t.Context(), d, c)
 	if err != nil {
 		t.Fatal(err)
