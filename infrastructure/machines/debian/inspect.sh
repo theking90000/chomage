@@ -1,0 +1,71 @@
+#!/bin/sh
+# Read-only Debian discovery. The SSH client supplies a fixed PATH and locale.
+# NUL separators frame named sections. No parameters or user paths are used.
+set -eu
+printf 'chomage-debian-v1\000os\000'
+awk -F= '/^(ID|VERSION_ID)=/ { print }' /etc/os-release
+printf '\000arch\000'
+uname -m
+printf '\000firmware\000'
+if [ -d /sys/firmware/efi ]; then printf uefi; else printf bios; fi
+printf '\000virtualization\000'
+systemd-detect-virt || :
+printf '\000kvm\000'
+lscpu | awk -F: '/^Hypervisor vendor:/ && $2 ~ /^[[:space:]]*KVM[[:space:]]*$/ { print "kvm" }'
+if [ -r /sys/firmware/devicetree/base/hypervisor/compatible ]; then
+    tr '\000' '\n' < /sys/firmware/devicetree/base/hypervisor/compatible | awk '/^linux,kvm$/ { print "kvm" }'
+fi
+printf '\000uuid\000'
+for file in /sys/class/dmi/id/product_uuid \
+    /sys/firmware/devicetree/base/product-uuid \
+    /sys/firmware/devicetree/base/system-uuid \
+    /sys/firmware/devicetree/base/vm,uuid \
+    /sys/firmware/devicetree/base/uuid
+do
+    [ -r "$file" ] || continue
+    printf '%s ' "$file"
+    od -An -v -tx1 -N64 "$file" | tr -d ' \n'
+    printf '\n'
+done
+printf '\000boot\000'
+cat /proc/sys/kernel/random/boot_id
+printf '\000root\000'
+findmnt -rn -o MAJ:MIN --target /
+printf '\000disks\000'
+lsblk --json --bytes --output NAME,KNAME,PATH,TYPE,PKNAME,MAJ:MIN,PTTYPE,PTUUID,PARTTYPE,PARTUUID,PARTLABEL,PARTFLAGS,SIZE,LOG-SEC,FSTYPE,UUID,MOUNTPOINTS,RO
+printf '\000partitions\000'
+for part in /sys/class/block/*/partition; do
+    [ -r "$part" ] || continue
+    dir=${part%/partition}
+    read -r number < "$part"
+    read -r start < "$dir/start"
+    read -r size < "$dir/size"
+    printf '%s %s %s %s\n' "${dir##*/}" "$number" "$start" "$size"
+done
+printf '\000links\000'
+ip -j address show
+printf '\000routes4\000'
+ip -j -4 route show table main
+printf '\000routes6\000'
+if [ -e /proc/net/if_inet6 ]; then ip -j -6 route show table main; else printf '[]'; fi
+printf '\000memory\000'
+awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ { print }' /proc/meminfo
+printf '\000kernel\000'
+config="/boot/config-$(uname -r)"
+if [ -r "$config" ]; then
+    awk '/^(CONFIG_KEXEC=|# CONFIG_KEXEC is not set$)/ { print }' "$config"
+elif [ -r /proc/config.gz ]; then
+    gzip -dc /proc/config.gz | awk '/^(CONFIG_KEXEC=|# CONFIG_KEXEC is not set$)/ { print }'
+fi
+printf '\000loaded\000'
+if [ -r /sys/kernel/kexec_loaded ]; then cat /sys/kernel/kexec_loaded; fi
+printf '\000disabled\000'
+if [ -r /proc/sys/kernel/kexec_load_disabled ]; then cat /proc/sys/kernel/kexec_load_disabled; fi
+printf '\000tool\000'
+if command -v kexec >/dev/null 2>&1; then printf 1; else printf 0; fi
+printf '\000lockdown\000'
+if [ -r /sys/kernel/security/lockdown ]; then cat /sys/kernel/security/lockdown; fi
+printf '\000secureboot\000'
+efi=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+if [ -r "$efi" ]; then od -An -j4 -N1 -tu1 "$efi"; fi
+printf '\000end\000'

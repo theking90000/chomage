@@ -1,0 +1,223 @@
+package debian
+
+import (
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
+)
+
+// Facts is an observation of one boot. Paths, network addresses and device
+// identifiers are inventory data and should stay out of public diagnostics.
+type Facts struct {
+	OSID               string          `json:"osID"`
+	Version            string          `json:"version"`
+	Arch               string          `json:"arch"`
+	Firmware           string          `json:"firmware"`
+	Hypervisor         string          `json:"hypervisor"`
+	UUIDSource         string          `json:"uuidSource"`
+	BootID             string          `json:"bootID"`
+	Identity           intent.Identity `json:"identity"`
+	RootPartition      string          `json:"rootPartition"`
+	PartitionTable     string          `json:"partitionTable"`
+	TableUUID          string          `json:"tableUUID"`
+	LogicalSectorBytes int64           `json:"logicalSectorBytes"`
+	Partitions         []Partition     `json:"partitions"`
+	Link               Link            `json:"link"`
+	MemoryBytes        int64           `json:"memoryBytes"`
+	AvailableBytes     int64           `json:"availableBytes"`
+	SwapTotalBytes     int64           `json:"swapTotalBytes"`
+	SwapFreeBytes      int64           `json:"swapFreeBytes"`
+	KexecConfigured    bool            `json:"kexecConfigured"`
+	KexecLoaded        bool            `json:"kexecLoaded"`
+	KexecDisabled      bool            `json:"kexecDisabled"`
+	KexecTool          bool            `json:"kexecTool"`
+	Lockdown           string          `json:"lockdown"`
+	SecureBoot         string          `json:"secureBoot"`
+}
+
+var fields = []string{
+	"os", "arch", "firmware", "virtualization", "kvm", "uuid", "boot",
+	"root", "disks", "partitions", "links", "routes4", "routes6", "memory",
+	"kernel", "loaded", "disabled", "tool", "lockdown", "secureboot",
+}
+
+type sections map[string]string
+
+func decode(data []byte) (sections, error) {
+	want := len(fields)*2 + 3
+	parts := bytes.SplitN(data, []byte{0}, want+1)
+	if len(data) > maxOutput || len(parts) != want || string(parts[0]) != "chomage-debian-v1" ||
+		string(parts[want-2]) != "end" || len(parts[want-1]) != 0 {
+		return nil, ErrIncomplete
+	}
+	values := make(sections, len(fields))
+	for i, field := range fields {
+		if string(parts[2*i+1]) != field {
+			return nil, ErrIncomplete
+		}
+		values[field] = string(bytes.TrimSpace(parts[2*i+2]))
+	}
+	return values, nil
+}
+
+func parse(t Target, data []byte) (Facts, error) {
+	v, err := decode(data)
+	if err != nil {
+		return Facts{}, err
+	}
+	var f Facts
+	if err = f.platform(t, v); err != nil {
+		return Facts{}, err
+	}
+	if err = f.disk(t, v); err != nil {
+		return Facts{}, err
+	}
+	if err = f.network(t, v); err != nil {
+		return Facts{}, err
+	}
+	if !f.memory(v["memory"]) || !f.kernel(v) {
+		return Facts{}, fmt.Errorf("%w, memory or kernel state", ErrIncomplete)
+	}
+	return f, nil
+}
+
+func (f *Facts) platform(t Target, v sections) error {
+	os := map[string]string{}
+	for line := range strings.SplitSeq(v["os"], "\n") {
+		k, value, ok := strings.Cut(line, "=")
+		if !ok || (k != "ID" && k != "VERSION_ID") || os[k] != "" || value == "" {
+			return ErrIncomplete
+		}
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[0] == value[len(value)-1] {
+			value = value[1 : len(value)-1]
+		}
+		os[k] = value
+	}
+	f.OSID, f.Version = os["ID"], os["VERSION_ID"]
+	f.Firmware, f.Hypervisor, f.BootID = v["firmware"], v["virtualization"], v["boot"]
+	if f.OSID == "" || f.Version == "" || f.Firmware == "" || f.Hypervisor == "" || v["arch"] == "" || !intent.UUID(f.BootID) {
+		return fmt.Errorf("%w, operating system or boot", ErrIncomplete)
+	}
+	switch v["arch"] {
+	case "x86_64":
+		f.Arch = "amd64"
+	case "aarch64":
+		f.Arch = "arm64"
+	default:
+		return fmt.Errorf("%w, CPU architecture", ErrUnsupported)
+	}
+	if t.Arch != "" && t.Arch != f.Arch || t.Firmware != "" && t.Firmware != f.Firmware {
+		return fmt.Errorf("%w, architecture or firmware", ErrIdentity)
+	}
+	if f.Hypervisor == "qemu" && slices.Contains(strings.Fields(v["kvm"]), "kvm") {
+		f.Hypervisor = "kvm"
+	}
+	if f.OSID != "debian" || f.Version != "13" || f.Hypervisor != "kvm" || !supportedPlatform(f.Arch, f.Firmware) {
+		return fmt.Errorf("%w, require Debian 13 KVM with amd64 BIOS or arm64 UEFI", ErrUnsupported)
+	}
+	return f.hardwareUUID(v["uuid"], t.Identity.UUID)
+}
+
+func (f *Facts) hardwareUUID(raw, expected string) error {
+	for line := range strings.SplitSeq(raw, "\n") {
+		path, text, ok := strings.Cut(line, " ")
+		if !ok || len(text) > 128 {
+			return fmt.Errorf("%w, hardware UUID", ErrIncomplete)
+		}
+		source := "device-tree"
+		switch path {
+		case "/sys/class/dmi/id/product_uuid":
+			source = "dmi"
+		case "/sys/firmware/devicetree/base/product-uuid", "/sys/firmware/devicetree/base/system-uuid",
+			"/sys/firmware/devicetree/base/vm,uuid", "/sys/firmware/devicetree/base/uuid":
+		default:
+			return ErrIncomplete
+		}
+		b, err := hex.DecodeString(text)
+		if err != nil {
+			return ErrIncomplete
+		}
+		id := strings.ToLower(strings.TrimRight(string(b), "\x00\r\n"))
+		if len(b) == 16 && source == "device-tree" {
+			id = fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+		}
+		if !intent.UUID(id) {
+			return fmt.Errorf("%w, hardware UUID", ErrIncomplete)
+		}
+		if expected != "" && id != expected || f.Identity.UUID != "" && id != f.Identity.UUID {
+			return fmt.Errorf("%w, hardware UUID", ErrIdentity)
+		}
+		if f.Identity.UUID == "" {
+			f.Identity.UUID, f.UUIDSource = id, source
+		}
+	}
+	return nil
+}
+
+func (f *Facts) memory(raw string) bool {
+	dst := map[string]*int64{
+		"MemTotal:": &f.MemoryBytes, "MemAvailable:": &f.AvailableBytes,
+		"SwapTotal:": &f.SwapTotalBytes, "SwapFree:": &f.SwapFreeBytes,
+	}
+	for line := range strings.SplitSeq(raw, "\n") {
+		p := strings.Fields(line)
+		if len(p) != 3 || dst[p[0]] == nil || p[2] != "kB" {
+			return false
+		}
+		n, err := strconv.ParseUint(p[1], 10, 53)
+		if err != nil {
+			return false
+		}
+		*dst[p[0]] = int64(n) * 1024
+		delete(dst, p[0])
+	}
+	return len(dst) == 0 && f.MemoryBytes > 0 && f.AvailableBytes <= f.MemoryBytes && f.SwapFreeBytes <= f.SwapTotalBytes
+}
+
+func (f *Facts) kernel(v sections) bool {
+	if v["kernel"] != "CONFIG_KEXEC=y" && v["kernel"] != "# CONFIG_KEXEC is not set" {
+		return false
+	}
+	f.KexecConfigured = v["kernel"] == "CONFIG_KEXEC=y"
+	for key, dst := range map[string]*bool{"loaded": &f.KexecLoaded, "disabled": &f.KexecDisabled, "tool": &f.KexecTool} {
+		if v[key] != "1" && v[key] != "0" {
+			return false
+		}
+		*dst = v[key] == "1"
+	}
+	f.Lockdown = "unknown"
+	for _, token := range strings.Fields(v["lockdown"]) {
+		switch token {
+		case "[none]", "[integrity]", "[confidentiality]":
+			if f.Lockdown != "unknown" {
+				return false
+			}
+			f.Lockdown = token[1 : len(token)-1]
+		case "none", "integrity", "confidentiality":
+		default:
+			return false
+		}
+	}
+	if v["lockdown"] != "" && f.Lockdown == "unknown" {
+		return false
+	}
+	switch v["secureboot"] {
+	case "":
+		f.SecureBoot = "unknown"
+		if f.Firmware == "bios" {
+			f.SecureBoot = "not-applicable"
+		}
+	case "0":
+		f.SecureBoot = "disabled"
+	case "1":
+		f.SecureBoot = "enabled"
+	default:
+		return false
+	}
+	return v["secureboot"] == "" || f.Firmware == "uefi"
+}
