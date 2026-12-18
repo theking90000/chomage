@@ -54,14 +54,15 @@ func Reissue(ctx context.Context, root, destination string) (Reissued, error) {
 	if err != nil {
 		return Reissued{}, err
 	}
-	if err = c.Validate(); err != nil {
-		return Reissued{}, err
-	}
 	_, files, err := openArchive(root, c, "", false)
 	if err != nil {
 		return Reissued{}, err
 	}
 	defer wipe(files)
+	c, err = accessConfig(c, files)
+	if err != nil {
+		return Reissued{}, err
+	}
 
 	// This command already represents an explicit request to reissue.
 	result, err := renewClients(ctx, c, files, func(Reissued) bool { return true })
@@ -93,43 +94,9 @@ func renewClients(ctx context.Context, c intent.Config, files map[string][]byte,
 // stageClients checks the archived pair without changing it. The caller
 // owns pending, including any partial result if signing fails.
 func stageClients(ctx context.Context, c intent.Config, files, pending map[string][]byte, authorize func(Reissued) bool) (Reissued, error) {
-	// openKeySet already checked the complete strict secrets export and its
-	// current validity. The two signers below are used only inside this call.
-	var export talosSecrets
-	if len(files["talos-secrets.yaml"]) == 0 || yaml.Unmarshal(files["talos-secrets.yaml"], &export) != nil {
-		return Reissued{}, errors.New("reissue requires the original Talos signing export in the encrypted bundle")
-	}
-	talosCA := export.Certs.OS.signingPair(c.Cluster.Trust.TalosCA)
-	kubeCA := export.Certs.K8s.signingPair(c.Cluster.Trust.KubernetesCA)
-	if talosCA == nil || kubeCA == nil || bytes.Equal(talosCA.Leaf.RawSubjectPublicKeyInfo, kubeCA.Leaf.RawSubjectPublicKeyInfo) {
-		return Reissued{}, errors.New("two independent current signers matching the pinned CAs are required")
-	}
 	now := time.Now().UTC().Truncate(time.Second)
-	t, err := originalClient(files["talosconfig"], talosCA, c.Cluster.Name, true, now)
+	t, k, err := checkedPair(c, files, now)
 	if err != nil {
-		return Reissued{}, err
-	}
-	k, err := originalClient(files["kubeconfig"], kubeCA, c.Cluster.Name, false, now)
-	if err != nil {
-		return Reissued{}, err
-	}
-	for _, client := range []*archivedClient{t, k} {
-		for _, issuer := range []*tls.Certificate{talosCA, kubeCA} {
-			if bytes.Equal(client.leaf.RawSubjectPublicKeyInfo, issuer.Leaf.RawSubjectPublicKeyInfo) {
-				return Reissued{}, errOriginal
-			}
-		}
-	}
-	// Imported operational profiles may have separate validity windows.
-	// Installation clients were enrolled together by InitialClients.
-	if c.NeedsInstallation() {
-		at, ok := installationPair(c, t, k, &export)
-		if !ok {
-			return Reissued{}, errOriginal
-		}
-		t.verifyAt, k.verifyAt = at, at
-	}
-	if err = observe.CheckProfilesAt(c, t.input, k.input, t.verifyAt, k.verifyAt); err != nil {
 		return Reissued{}, err
 	}
 	if !t.expired && !k.expired {
@@ -177,6 +144,50 @@ func stageClients(ctx context.Context, c intent.Config, files, pending map[strin
 		return Reissued{}, err
 	}
 	return result, nil
+}
+
+// checkedPair authenticates the archived clients, including expired ones,
+// without issuing replacements or changing either resource.
+func checkedPair(c intent.Config, files map[string][]byte, now time.Time) (*archivedClient, *archivedClient, error) {
+	// openKeySet already checked the complete strict secrets export and its
+	// current validity. The two signers below are used only inside this call.
+	var export talosSecrets
+	if len(files["talos-secrets.yaml"]) == 0 || yaml.Unmarshal(files["talos-secrets.yaml"], &export) != nil {
+		return nil, nil, errors.New("reissue requires the original Talos signing export in the encrypted bundle")
+	}
+	talosCA := export.Certs.OS.signingPair(c.Cluster.Trust.TalosCA)
+	kubeCA := export.Certs.K8s.signingPair(c.Cluster.Trust.KubernetesCA)
+	if talosCA == nil || kubeCA == nil || bytes.Equal(talosCA.Leaf.RawSubjectPublicKeyInfo, kubeCA.Leaf.RawSubjectPublicKeyInfo) {
+		return nil, nil, errors.New("two independent current signers matching the pinned CAs are required")
+	}
+	t, err := originalClient(files["talosconfig"], talosCA, c.Cluster.Name, true, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	k, err := originalClient(files["kubeconfig"], kubeCA, c.Cluster.Name, false, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, client := range []*archivedClient{t, k} {
+		for _, issuer := range []*tls.Certificate{talosCA, kubeCA} {
+			if bytes.Equal(client.leaf.RawSubjectPublicKeyInfo, issuer.Leaf.RawSubjectPublicKeyInfo) {
+				return nil, nil, errOriginal
+			}
+		}
+	}
+	// Imported operational profiles may have separate validity windows.
+	// Installation clients were enrolled together by InitialClients.
+	if c.Cluster.Trust.SystemUID == "" || c.Cluster.Trust.Pending != "" {
+		at, ok := installationPair(c, t, k, &export)
+		if !ok {
+			return nil, nil, errOriginal
+		}
+		t.verifyAt, k.verifyAt = at, at
+	}
+	if err = observe.CheckProfilesAt(c, t.input, k.input, t.verifyAt, k.verifyAt); err != nil {
+		return nil, nil, err
+	}
+	return t, k, nil
 }
 
 type archivedClient struct {

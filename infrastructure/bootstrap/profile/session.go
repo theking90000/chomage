@@ -24,10 +24,10 @@ type Session struct {
 	files   map[string][]byte
 	cluster string
 	temp    string
-	// Installation sessions keep the last sealed credentials in files.
-	// Only Runtime can project replacements before the next approved seal.
-	checkpoint intent.KeySet
-	pending    map[string][]byte
+	desired *intent.Config
+	ring    intent.KeySet
+	// Replacements are for the current process only and never enter Git.
+	pending map[string][]byte
 }
 
 // New generates a fresh set of roles in memory. In particular a password-based
@@ -57,6 +57,12 @@ func New(ctx context.Context, root string, c intent.Config, mode string, auth In
 		s.Close()
 		return nil, nil, err
 	}
+	s.desired, err = snapshotOf(c)
+	if err != nil {
+		s.Close()
+		return nil, nil, err
+	}
+	s.ring = maps.Clone(ring)
 	return s, ring, nil
 }
 
@@ -69,19 +75,19 @@ func Open(root string, c intent.Config) (*Session, error) {
 }
 
 // Verify reopens the current ciphertext using this session's recovery secret.
-// Use it after taking the checkout lock and before making a new checkpoint.
+// Use it after taking the checkout lock and before acting on the proposal.
 func (s *Session) Verify(root string, c intent.Config) error {
 	if !s.matches(c) {
-		return errCheckpoint
+		return errDesired
 	}
-	ring, err := s.currentRing(root, c)
+	ring, err := s.currentRing(root)
 	if err != nil || ring == nil {
-		return errCheckpoint
+		return errDesired
 	}
 	opened, _, err := openKeys(c.Cluster.Name, ring, s.box.identity)
 	defer wipe(opened)
 	if err != nil || !maps.EqualFunc(s.files, opened, bytes.Equal) {
-		return errCheckpoint
+		return errDesired
 	}
 	return nil
 }
@@ -94,7 +100,7 @@ func (s *Session) Close() {
 	wipe(s.pending)
 	s.files = nil
 	s.pending = nil
-	s.checkpoint = nil
+	s.desired, s.ring = nil, nil
 	s.box = lockbox{}
 	if s.temp != "" {
 		_ = os.RemoveAll(s.temp)
@@ -105,8 +111,8 @@ func (s *Session) Close() {
 // ClientFile passes only the selected client profile to a native tool.
 // No Git, machine or signer identity is projected into the child's home.
 func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
-	if !s.matches(c) || c.Cluster.Trust == (intent.Trust{}) {
-		return nil, errCheckpoint
+	if !s.matches(c) || s.files["talosconfig"] == nil {
+		return nil, errDesired
 	}
 	var name string
 	switch tool {
@@ -116,6 +122,9 @@ func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
 		name = "talosconfig"
 	default:
 		return nil, errors.New("unknown platform client")
+	}
+	if err := s.activeClients(); err != nil {
+		return nil, err
 	}
 	raw := s.files[name]
 	if s.pending[name] != nil {
@@ -130,6 +139,9 @@ func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
 // Runtime projects only the keys used by external clients into a private
 // tmpfs for as long as needed. Machine SSH and all issuing keys stay in memory.
 func (s *Session) Runtime() (string, error) {
+	if err := s.activeClients(); err != nil {
+		return "", err
+	}
 	return s.project(false)
 }
 

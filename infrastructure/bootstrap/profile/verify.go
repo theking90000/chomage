@@ -220,6 +220,11 @@ func validate(c intent.Config, files map[string][]byte) error {
 
 func validateClients(c intent.Config, files map[string][]byte) error {
 	if files["talosconfig"] != nil || files["kubeconfig"] != nil {
+		if c.Cluster.Trust == (intent.Trust{}) {
+			if err := archivedAccess(c, files); err != nil {
+				return err
+			}
+		}
 		c, err := accessConfig(c, files)
 		if err != nil {
 			return err

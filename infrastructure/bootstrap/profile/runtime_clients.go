@@ -48,8 +48,7 @@ func OpenRuntime(ctx context.Context, root string, c intent.Config, authorize fu
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	// A runtime session cannot seal installation checkpoints, even if a
-	// caller subsequently passes it a configuration with waiting workers.
+	// A runtime session cannot propose new credentials or machine installs.
 	box.recipient = nil
 	return &Session{box: box, files: files, cluster: c.Cluster.Name}, nil
 }

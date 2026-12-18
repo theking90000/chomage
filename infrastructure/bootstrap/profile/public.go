@@ -113,7 +113,14 @@ func openKeys(name string, keys intent.KeySet, identity age.Identity) (map[strin
 
 // Seal and reopen before any private data can leave the process.
 func sealed(c intent.Config, k *lockbox, files map[string][]byte) (intent.KeySet, error) {
-	if e := validate(c, files); e != nil {
+	if e := validateCustody(c, files); e != nil {
+		return nil, e
+	}
+	if c.Cluster.Trust == (intent.Trust{}) && files["talosconfig"] != nil {
+		if e := archivedAccess(c, files); e != nil {
+			return nil, e
+		}
+	} else if e := validateClients(c, files); e != nil {
 		return nil, e
 	}
 	if e := separate(*k, files); e != nil {
@@ -153,7 +160,7 @@ func readKeys(root string) (intent.KeySet, error) {
 }
 
 // Offline adoption only adds keys next to recovery or rewraps that key.
-// Enrollment and reissuance use the Git checkpoint transaction instead.
+// The caller publishes new desired credentials separately after review.
 func persist(root string, c intent.Config, k lockbox, files map[string][]byte) error {
 	keys, e := sealed(c, &k, files)
 	if e != nil {

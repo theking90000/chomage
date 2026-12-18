@@ -2,94 +2,14 @@ package profile
 
 import (
 	"bytes"
-	"context"
 	"crypto/x509"
 	"net"
-	"reflect"
 	"slices"
 	"time"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/theking90000/chomage/configuration/intent"
+	"go.yaml.in/yaml/v3"
 )
-
-// OpenInstallation unlocks a draft or an interrupted installation in memory.
-// Consent covers using short-lived clients now and including them in the
-// next independently approved installation checkpoint. No checkpoint is
-// made here. A fresh draft has no platform clients and cannot renew any.
-func OpenInstallation(ctx context.Context, root string, c intent.Config, authorize func(Reissued) bool) (*Session, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !c.NeedsInstallation() {
-		return nil, errCheckpoint
-	}
-	ring, err := installationRing(root, c)
-	if err != nil {
-		return nil, err
-	}
-	box, files, err := openKeySet(root, c, "", false, ring)
-	if err != nil {
-		return nil, err
-	}
-	s := &Session{box: box, files: files, cluster: c.Cluster.Name, checkpoint: ring}
-	if c.Cluster.Trust == (intent.Trust{}) {
-		if files["talosconfig"] != nil || files["kubeconfig"] != nil || files["talos-secrets.yaml"] == nil {
-			err = errCheckpoint
-		}
-	} else if !s.HasPublisher() || !s.installationMatches(c) {
-		err = errCheckpoint
-	} else {
-		s.pending = map[string][]byte{}
-		_, err = stageClients(ctx, c, files, s.pending, func(plan Reissued) bool {
-			// A passphrase prompt or the review itself can outlive a Git
-			// update. Recheck both the public inventory and sealed bytes.
-			if _, e := s.currentRing(root, c); e != nil || authorize == nil || !authorize(plan) {
-				return false
-			}
-			_, e := s.currentRing(root, c)
-			return e == nil
-		})
-	}
-	if stopped := ctx.Err(); stopped != nil {
-		err = stopped
-	} else if _, e := s.currentRing(root, c); e != nil {
-		err = errCheckpoint
-	}
-	if err != nil {
-		s.Close()
-		return nil, err
-	}
-	return s, nil
-}
-
-func installationRing(root string, c intent.Config) (intent.KeySet, error) {
-	docs, err := intent.ReadFiles(root)
-	if err != nil {
-		return nil, err
-	}
-	current, err := docs.Draft()
-	if err != nil || !reflect.DeepEqual(current, c) {
-		return nil, errCheckpoint
-	}
-	ring, err := docs.Keys()
-	if err != nil || ring == nil {
-		return nil, errCheckpoint
-	}
-	return ring, nil
-}
-
-func (s *Session) currentRing(root string, c intent.Config) (intent.KeySet, error) {
-	if s.checkpoint == nil {
-		return readKeys(root)
-	}
-	ring, err := installationRing(root, c)
-	if err != nil || !reflect.DeepEqual(s.checkpoint, ring) {
-		return nil, errCheckpoint
-	}
-	return ring, nil
-}
 
 // An installation uses the specific operator identities made by
 // talosconfig.InitialClients. Check those constraints in addition to the

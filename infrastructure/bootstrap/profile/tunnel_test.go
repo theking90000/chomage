@@ -17,10 +17,10 @@ func TestTunnelCredentialCustody(t *testing.T) {
 	c, err := config(newFixture(t).root)
 	must(t, err)
 	c.Tunnel = &intent.Tunnel{Name: "test", Subnet: "10.68.0.0/24", Hub: "cp", Endpoint: "203.0.113.1:51820"}
-	t1, b1, err := enrollHub(c)
+	t1, b1, err := assignTunnel(c, nil)
 	must(t, err)
 	defer clear(b1)
-	t2, b2, err := enrollHub(c)
+	t2, b2, err := assignTunnel(c, nil)
 	must(t, err)
 	defer clear(b2)
 	if c.Tunnel.Peers != nil || c.Tunnel.Operator != nil || t1.Peers["cp"].PublicKey == t2.Peers["cp"].PublicKey ||
@@ -33,11 +33,13 @@ func TestTunnelCredentialCustody(t *testing.T) {
 		t.Fatal("accepted private key on an unbound draft")
 	}
 	c.Tunnel = t1
-	c.Cluster.Trust.Pending = intent.Prepared
 	keys, err := tunnelKeys(c, files)
 	must(t, err)
 	defer wipe(keys)
-	uuid := c.Machines["cp"].Identity.UUID
+	uuid := guestSlot(t, keys)
+	if uuid == c.Machines["cp"].Identity.UUID {
+		t.Fatal("persisted observed UUID")
+	}
 	if len(keys) != 2 || len(keys[uuid]) != 32 || len(keys[operatorSlot]) != 32 || bytes.Equal(keys[uuid], keys[operatorSlot]) {
 		t.Fatal("missing private key")
 	}
@@ -66,8 +68,12 @@ func TestTunnelCredentialCustody(t *testing.T) {
 	m := c.Machines["cp"]
 	m.Identity.UUID = "59e927e5-2450-46c9-8682-07af5d6e0fd8"
 	c.Machines["cp"] = m
+	if checkTunnel(c, files) != nil {
+		t.Fatal("new key assignment depends on hardware")
+	}
+	c.Cluster.Trust.Pending = intent.Prepared
 	if checkTunnel(c, files) == nil {
-		t.Fatal("private key assigned to a different guest")
+		t.Fatal("legacy hardware key binding bypassed")
 	}
 	c.Tunnel = nil
 	if checkTunnel(c, files) == nil {
@@ -108,7 +114,7 @@ func TestLegacyTunnelAuthorityAndKeys(t *testing.T) {
 	candidate["authority.json"], candidate[tunnelFile] = auth, raw
 	ring, err := sealed(c, &s.box, candidate)
 	must(t, err)
-	root := checkpointCopy(t, c, ring)
+	root := desiredCopy(t, c, ring)
 	f.cleanHome(t)
 	before := capture(t, root)
 	legacySession, err := OpenRuntime(t.Context(), root, c, nil)
@@ -121,18 +127,27 @@ func TestLegacyTunnelAuthorityAndKeys(t *testing.T) {
 	keys, err := tunnelKeys(c, legacySession.files)
 	must(t, err)
 	defer wipe(keys)
-	updated, data, err := addPeer(c.Tunnel, "west", "59e927e5-2450-46c9-8682-07af5d6e0fd8", "203.0.113.2", keys)
-	must(t, err)
-	defer clear(data)
-	if updated.Operator != nil || updated.Peers["west"].Address != "10.68.0.2" || bytes.Contains(data, []byte(operatorSlot)) {
-		t.Fatal("added an operator during legacy worker enrollment")
+	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.0.2.11"}
+	if _, data, err := assignTunnel(c, legacySession.files); err == nil || data != nil {
+		t.Fatal("silently upgraded a legacy network")
 	}
 	assertSame(t, before, root)
 }
 
+func guestSlot(t *testing.T, keys map[string][]byte) string {
+	t.Helper()
+	for name := range keys {
+		if name != operatorSlot {
+			return name
+		}
+	}
+	t.Fatal("missing guest key")
+	return ""
+}
+
 func TestOperatorKeyVerifiesCustodyEveryTime(t *testing.T) {
-	f, c, _, _ := nativeDraft(t, "", true)
-	s, err := OpenInstallation(t.Context(), f.root, c, nil)
+	f, c, _, _ := nativeDesired(t, "", true)
+	s, err := OpenDesired(t.Context(), f.root, c)
 	must(t, err)
 	defer s.Close()
 	before := capture(t, f.root, f.profile)
@@ -173,7 +188,7 @@ func TestOperatorKeyVerifiesCustodyEveryTime(t *testing.T) {
 	keys, err := tunnelKeys(c, s.files)
 	must(t, err)
 	defer wipe(keys)
-	uuid := c.Machines["cp"].Identity.UUID
+	uuid := guestSlot(t, keys)
 	original := s.files[tunnelFile]
 	for _, invalid := range []map[string][]byte{
 		{uuid: keys[uuid]},

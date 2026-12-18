@@ -380,7 +380,9 @@ func TestTalosIssuerKeyLabels(t *testing.T) {
 	// traditional SEC1 encoding and a different PEM label.
 	osKey, err := x509.MarshalPKCS8PrivateKey(f.tc.private)
 	must(t, err)
-	export.Certs.OS.Key = encodedPEM("ED25519 PRIVATE KEY", osKey)
+	// Preserve the native export layout, including omission of the unused
+	// encryption scheme, while substituting only the signers under test.
+	f.secrets = bytes.Replace(f.secrets, []byte(export.Certs.OS.Key), []byte(encodedPEM("ED25519 PRIVATE KEY", osKey)), 1)
 	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	must(t, err)
 	ecDER, err := x509.MarshalECPrivateKey(ecKey)
@@ -391,9 +393,8 @@ func TestTalosIssuerKeyLabels(t *testing.T) {
 	}
 	cert, err := x509.CreateCertificate(rand.Reader, &template, &template, &ecKey.PublicKey, ecKey)
 	must(t, err)
-	export.Certs.Etcd = issuer{Crt: encodedPEM("CERTIFICATE", cert), Key: encodedPEM("EC PRIVATE KEY", ecDER)}
-	f.secrets, err = yaml.Marshal(export)
-	must(t, err)
+	f.secrets = bytes.Replace(f.secrets, []byte(export.Certs.Etcd.Crt), []byte(encodedPEM("CERTIFICATE", cert)), 1)
+	f.secrets = bytes.Replace(f.secrets, []byte(export.Certs.Etcd.Key), []byte(encodedPEM("EC PRIVATE KEY", ecDER)), 1)
 	f.seal(t)
 	if s, err := Check(f.root, false); err != nil || !s.Signers {
 		t.Fatalf("expected verified signer backup, got %v", err)

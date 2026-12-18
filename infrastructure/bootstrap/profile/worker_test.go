@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"maps"
-	"path/filepath"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -12,156 +11,88 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
 
-// Continue from the password-only hub drill. Each stage is read back
-// without the old session, any client files or a local age identity.
-func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
-	ctx := t.Context()
-	defer func() { s.Close() }()
-	c := bound
-	c.Machines = maps.Clone(bound.Machines)
+func TestDesiredWorkerSubset(t *testing.T) {
+	f, first, old, _ := nativeDesired(t, "", true)
+	c := first
+	c.Machines = maps.Clone(first.Machines)
 	c.Machines["arm"] = intent.Machine{Role: "worker", Address: "192.168.10.11"}
-	worker := bound.Machines["cp"]
+	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.168.10.12"}
+	root := desiredCopy(t, c, old)
+	s, err := OpenDesired(t.Context(), root, c)
+	must(t, err)
+	defer s.Close()
+	before := capture(t, root, f.profile)
+	next, ring, err := s.Intent(t.Context(), c)
+	must(t, err)
+	if !preserved(old, ring) || len(ring) != len(old)+2 || c.NodeAddress("arm") != "" || next.NodeAddress("arm") != "10.68.0.2" || next.NodeAddress("west") != "10.68.0.3" ||
+		next.Tunnel.Peers["cp"] != first.Tunnel.Peers["cp"] || *next.Tunnel.Operator != *first.Tunnel.Operator {
+		t.Fatal("worker assignment changed existing keys or leases")
+	}
+	assertSame(t, before, root, f.profile)
+	published := desiredCopy(t, next, ring)
+	must(t, s.Verify(published, next))
+	runtime := first
+	runtime.Cluster.Trust, err = s.Pins(next)
+	must(t, err)
+	runtime.Cluster.Trust.Pending = intent.Installing
+	hub, err := s.MachineConfig(t.Context(), runtime)
+	must(t, err)
+	clear(hub)
+	runtime.Machines = maps.Clone(first.Machines)
+	worker := runtime.Machines["cp"]
 	worker.Hostname, worker.Address, worker.Role = "arm", "192.168.10.11", "worker"
 	worker.Arch, worker.Firmware = "arm64", "uefi"
 	worker.Identity.UUID, worker.Identity.MAC = "59e927e5-2450-46c9-8682-07af5d6e0fd9", "02:00:00:00:00:11"
 	p := *worker.Provisioning
 	p.Port, p.AdminIPv4 = 22, "192.168.10.1/32"
 	worker.Provisioning = &p
-	const source = "203.0.113.201"
-	if _, _, e := s.PrepareWorker(ctx, c, worker, worker.Address); e == nil || !s.matches(c) {
-		t.Fatal("guessed public egress from LAN address or lost the prior authority")
+	runtime.Machines["arm"] = worker
+	net := *next.Tunnel
+	net.Peers = maps.Clone(net.Peers)
+	delete(net.Peers, "west")
+	runtime.Tunnel = &net
+	runtime.Cluster.Trust.SystemUID = "9ccf66eb-8197-495a-8a46-41edefb7b17e"
+	runtime.Cluster.Trust.Joining, runtime.Cluster.Trust.Pending = "arm", intent.Prepared
+	bad := runtime
+	network := *runtime.Tunnel
+	network.Peers = maps.Clone(network.Peers)
+	network.Peers["arm"] = next.Tunnel.Peers["west"]
+	bad.Tunnel = &network
+	if s.matches(bad) {
+		t.Fatal("accepted a different waiting worker's address and key")
 	}
-	other := worker
-	other.Identity.UUID = bound.Machines["cp"].Identity.UUID
-	if _, _, e := s.PrepareWorker(ctx, c, other, source); e == nil || !s.matches(c) {
-		t.Fatal("replaced existing private key")
+	if _, e := s.PeerChange(t.Context(), bad, "cp"); e == nil {
+		t.Fatal("released credentials for an unapproved network")
 	}
-	original := map[string][]byte{}
-	defer wipe(original)
-	for name, b := range s.files {
-		if name != tunnelFile && name != "authority.json" {
-			original[name] = bytes.Clone(b)
-		}
+	if _, e := s.PeerChange(t.Context(), runtime, "arm"); e == nil {
+		t.Fatal("released a host change for a joining worker")
 	}
-	hubKeys, err := tunnelKeys(c, s.files)
+	change, err := s.PeerChange(t.Context(), runtime, "cp")
 	must(t, err)
-	defer wipe(hubKeys)
-	next, ring, err := s.PrepareWorker(ctx, c, worker, source)
+	defer clear(change.Payload)
+	digest, err := talosconfig.ConfigDigest(change.Payload)
 	must(t, err)
-	if !c.Machines["arm"].NeedsDiscovery() || c.NodeAddress("arm") != "" {
-		t.Fatal("mutated declaration")
+	if digest != change.Desired || digest == change.Previous {
+		t.Fatal("wrong authenticated peer change")
 	}
-	c = next
-	for _, stage := range []string{intent.Prepared, intent.Installing, ""} {
-		if c.Cluster.Trust.Pending != stage || c.Cluster.Trust.SystemUID != bound.Cluster.Trust.SystemUID || c.NodeAddress("arm") != "10.68.0.2" || c.Tunnel.Peers["arm"].Source != source || c.Tunnel.Peers["cp"] != bound.Tunnel.Peers["cp"] {
-			t.Fatal("changed identity or network", stage)
+	runtime.Cluster.Trust.Pending = intent.Installing
+	raw, err := s.MachineConfig(t.Context(), runtime)
+	must(t, err)
+	defer clear(raw)
+	rel, err := artifacts.Select(c.Cluster.Talos, worker.Arch)
+	must(t, err)
+	must(t, talosconfig.VerifyWorker(runtime, rel.Installer, raw))
+	keys, err := tunnelKeys(next, s.files)
+	must(t, err)
+	defer wipe(keys)
+	guest, err := s.tunnelKey(runtime, "arm")
+	must(t, err)
+	defer clear(guest)
+	for _, key := range keys {
+		value := []byte(base64.StdEncoding.EncodeToString(key))
+		if bytes.Contains(raw, value) != bytes.Equal(key, guest) {
+			t.Fatal("wrong private key in worker configuration")
 		}
-		files, e := intent.Split(c)
-		must(t, e)
-		must(t, files.PutKeys(ring))
-		var stream bytes.Buffer
-		for i, name := range files.Names() {
-			if i > 0 {
-				stream.WriteString("---\n")
-			}
-			stream.Write(files[name])
-		}
-		home := t.TempDir()
-		dir := t.TempDir()
-		store(t, filepath.Join(dir, "joined.yaml"), stream.Bytes())
-		s.Close()
-		t.Setenv("HOME", home)
-		t.Setenv("XDG_CONFIG_HOME", home)
-		t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
-		supplyPassword(t, pass)
-		c, e = config(dir)
-		must(t, e)
-		s, e = Open(dir, c)
-		must(t, e)
-		must(t, s.Verify(dir, c))
-		for k, b := range original {
-			if !bytes.Equal(b, s.files[k]) {
-				t.Fatal("worker enrollment changed authority", k)
-			}
-		}
-		keys, e := tunnelKeys(c, s.files)
-		must(t, e)
-		defer wipe(keys)
-		id := c.Machines["cp"].Identity.UUID
-		if !bytes.Equal(keys[id], hubKeys[id]) || len(keys) != 3 || c.Tunnel.Operator == nil || bound.Tunnel.Operator == nil ||
-			!bytes.Equal(keys[operatorSlot], hubKeys[operatorSlot]) || *c.Tunnel.Operator != *bound.Tunnel.Operator {
-			t.Fatal("lost tunnel identity")
-		}
-		for _, key := range keys {
-			if bytes.Contains(stream.Bytes(), []byte(base64.StdEncoding.EncodeToString(key))) {
-				t.Fatal("private key visible in YAML")
-			}
-		}
-		bad := c
-		network := *c.Tunnel
-		network.Peers = maps.Clone(c.Tunnel.Peers)
-		peer := network.Peers["arm"]
-		peer.Source = "203.0.113.202"
-		network.Peers["arm"] = peer
-		bad.Tunnel = &network
-		if s.matches(bad) {
-			t.Fatal("accepted an unapproved public egress")
-		}
-		if _, e := s.PeerChange(ctx, bad, "cp"); e == nil {
-			t.Fatal("rendered a foreign change")
-		}
-		if _, e := s.PeerChange(ctx, c, "arm"); e == nil {
-			t.Fatal("made an existing-member payload for the new guest")
-		}
-		change, e := s.PeerChange(ctx, c, "cp")
-		if stage == intent.Prepared {
-			must(t, e)
-			if bytes.Contains(change.Payload, []byte(base64.StdEncoding.EncodeToString(keys[operatorSlot]))) {
-				t.Fatal("operator private key reached the hub")
-			}
-			got, e := talosconfig.ConfigDigest(change.Payload)
-			clear(change.Payload)
-			if e != nil || got != change.Desired || got == change.Previous {
-				t.Fatal("invalid authenticated change")
-			}
-		} else if e == nil {
-			t.Fatal("released a hub payload outside network preparation")
-		}
-		if _, _, e = s.Advance(c, intent.StartingEtcd, ""); e == nil {
-			t.Fatal("worker entered etcd bootstrap")
-		}
-		if _, _, e = s.Advance(c, "", worker.Identity.UUID); e == nil {
-			t.Fatal("changed verified kube-system UID")
-		}
-		cfg, e := s.MachineConfig(ctx, c)
-		if stage == intent.Installing {
-			must(t, e)
-			rel, e := artifacts.Select(c.Cluster.Talos, worker.Arch)
-			must(t, e)
-			must(t, talosconfig.VerifyWorker(c, rel.Installer, cfg))
-			if bytes.Contains(cfg, []byte(base64.StdEncoding.EncodeToString(keys[id]))) ||
-				bytes.Contains(cfg, []byte(base64.StdEncoding.EncodeToString(keys[operatorSlot]))) ||
-				!bytes.Contains(cfg, []byte(base64.StdEncoding.EncodeToString(keys[worker.Identity.UUID]))) {
-				t.Fatal("mixed private network identities")
-			}
-			clear(cfg)
-			_, e = s.RenewBoot(c)
-			must(t, e)
-		} else if e == nil {
-			t.Fatal("released credentials outside boot reservation")
-		}
-		if stage == "" {
-			must(t, c.Validate())
-			if c.Cluster.Trust != bound.Cluster.Trust || c.NeedsInstallation() {
-				t.Fatal("cluster trust changed after join")
-			}
-			return
-		}
-		to, uid := map[string]string{intent.Prepared: intent.Installing}[stage], ""
-		if stage == intent.Installing {
-			uid = bound.Cluster.Trust.SystemUID
-		}
-		c, ring, err = s.Advance(c, to, uid)
-		must(t, err)
 	}
+	must(t, s.Verify(published, runtime))
 }

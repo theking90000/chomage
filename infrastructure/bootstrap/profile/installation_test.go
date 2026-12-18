@@ -2,218 +2,232 @@ package profile
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"maps"
 	"os/exec"
-	"path/filepath"
-	"strings"
+	"reflect"
 	"testing"
-
-	"golang.org/x/crypto/ssh"
+	"testing/synctest"
+	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
 
-func TestRecoverEachInstallationPhase(t *testing.T) {
+func TestInteractiveFirstIntentAndOnePassword(t *testing.T) {
 	if testing.Short() {
 		t.Skip("full-cost passphrase derivations")
 	}
 	if _, err := exec.LookPath("talosctl"); err != nil {
 		t.Skip("requires local talosctl")
 	}
-	t.Run("direct", func(t *testing.T) { recoverInstallation(t, false) })
-	t.Run("tunnel", func(t *testing.T) { recoverInstallation(t, true) })
-}
-
-func recoverInstallation(t *testing.T, tunnel bool) {
 	f := newFixture(t)
-	root := t.TempDir()
 	c, err := config(f.root)
 	must(t, err)
-	m := c.Machines["cp"]
-	host, _, err := ed25519.GenerateKey(rand.Reader)
-	must(t, err)
-	pub, err := ssh.NewPublicKey(host)
-	must(t, err)
-	m.Hostname, m.Firmware = "cp", "bios"
-	m.Provisioning = &intent.Provisioning{User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
-	c.Machines["cp"] = m
+	c.Machines = map[string]intent.Machine{}
 	pass := rand.Text()
 	supplyPassword(t, pass)
-	s, initial, err := New(t.Context(), root, c, "passphrase", InitialKeys{Dashboard: true, Publisher: true})
+	s, initial, err := New(t.Context(), t.TempDir(), c, "passphrase", InitialKeys{Publisher: true, Dashboard: true})
 	must(t, err)
-	defer func() { s.Close() }()
-	stale := capture(t, f.profile)
-	if tunnel {
-		c.Tunnel = &intent.Tunnel{Name: "backbone", Hub: "cp", Endpoint: "203.0.113.17:51820", Subnet: "10.68.0.0/24"}
-	}
-	draft := c
-	c, ring, err := s.Prepare(t.Context(), c)
+	s.Close()
+	root := desiredCopy(t, c, initial)
+	f.cleanHome(t)
+	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
+	supplyPassword(t, pass)
+	before := capture(t, root, f.profile)
+	s, err = OpenDesired(t.Context(), root, c)
 	must(t, err)
-	var operator []byte
-	wantEndpoint := "192.0.2.10"
-	if tunnel {
-		wantEndpoint = "10.68.0.1"
-		if draft.Tunnel.Peers != nil || draft.Tunnel.Operator != nil || c.NodeAddress("cp") != "10.68.0.1" || len(s.files[tunnelFile]) == 0 {
-			t.Fatal("broken tunnel assignment")
-		}
-		operator, err = s.OperatorKey(c)
-		must(t, err)
-		defer clear(operator)
-		if _, ok := privateProfile(s.files)[tunnelFile]; ok {
-			t.Fatal("tunnel private keys leaked into profile")
-		}
+	defer s.Close()
+	_, same, err := s.Intent(t.Context(), c)
+	must(t, err)
+	if !maps.Equal(initial, same) {
+		t.Fatal("rewrapped empty instance")
 	}
-	if _, _, err = s.Prepare(t.Context(), draft); err == nil {
-		t.Fatal("generated a second authority")
+	c.Machines["cp"] = intent.Machine{Role: "controlplane", Address: "192.0.2.10"}
+	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.0.2.11"}
+	c.Tunnel = &intent.Tunnel{Name: "test", Hub: "cp", Endpoint: "203.0.113.1:51820", Subnet: "10.68.0.0/24"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, k, e := s.Intent(ctx, c); e == nil || k != nil {
+		t.Fatal("accepted cancelled request")
 	}
-	reference := map[string][]byte{}
-	defer wipe(reference)
-	for k, b := range s.files {
-		if k != "authority.json" {
-			reference[k] = bytes.Clone(b)
-		}
+	next, ring, err := s.Intent(t.Context(), c)
+	must(t, err)
+	if c.Tunnel.Peers != nil || c.Tunnel.Operator != nil || len(next.Tunnel.Peers) != 2 || next.Tunnel.Operator == nil || !reflect.DeepEqual(next.Machines, c.Machines) || next.Cluster.Trust != (intent.Trust{}) {
+		t.Fatal("issued hardware or altered the declaration")
 	}
-	for _, stage := range []string{intent.Prepared, intent.Installing, intent.StartingEtcd, ""} {
-		if c.Cluster.Trust.Pending != stage || !preserved(initial, ring) {
-			t.Fatal("bad transition")
-		}
-		renewed, renewalErr := s.RenewBoot(c)
-		if stage == intent.Installing {
-			must(t, renewalErr)
-			if renewed["recovery"] == ring["recovery"] || !preserved(ring, renewed) || len(ring) != len(renewed) {
-				t.Fatal("renewal must change only the ciphertext")
-			}
-			ring = renewed // Recover the renewed checkpoint on a clean workstation.
-		} else if renewalErr == nil {
-			t.Fatal("renewed a reservation outside the boot stage")
-		}
-		files, err := intent.Split(c)
+	if !preserved(initial, ring) || len(ring) != len(initial)+5 {
+		t.Fatal("expected 2 clients and 3 WireGuard identities")
+	}
+	if s.Verify(root, next) == nil {
+		t.Fatal("accepted unpublished proposal")
+	}
+	assertSame(t, before, root, f.profile)
+	published := desiredCopy(t, next, ring)
+	must(t, s.Verify(published, next))
+	s.Close()
+	f.cleanHome(t)
+	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
+	supplyPassword(t, pass)
+	s2, err := OpenDesired(t.Context(), published, next)
+	must(t, err)
+	defer s2.Close()
+	checkClientEndpoint(t, s2.files["talosconfig"], s2.files["kubeconfig"], "10.68.0.1")
+	pins, err := s2.Pins(next)
+	must(t, err)
+	if !intent.Digest(pins.TalosCA) || !intent.Digest(pins.KubernetesCA) || pins.SystemUID != "" || pins.Pending != "" {
+		t.Fatal("live state returned with CA pins")
+	}
+	again, same, err := s2.Intent(t.Context(), next)
+	must(t, err)
+	if !reflect.DeepEqual(again, next) || !maps.Equal(ring, same) {
+		t.Fatal("repeated intent changed keys")
+	}
+}
+
+func TestDesiredNoOpAndTemporaryClients(t *testing.T) {
+	for _, tunnel := range []bool{false, true} {
+		f, c, ring, expiry := nativeDesired(t, "", tunnel)
+		before := capture(t, f.root, f.profile)
+		summary, err := Check(f.root, false)
 		must(t, err)
-		must(t, files.PutKeys(ring))
-		dir := t.TempDir()
-		var stream bytes.Buffer
-		for i, name := range files.Names() {
-			if i > 0 {
-				stream.WriteString("---\n")
-			}
-			stream.Write(files[name])
+		if !summary.Platform || !summary.Signers || !summary.Publisher {
+			t.Fatal("incomplete recovery")
 		}
-		for name, b := range reference {
-			if len(b) > 0 && !strings.HasSuffix(name, ".pub") && bytes.Contains(stream.Bytes(), b) {
-				t.Fatal("leaked credential", name)
-			}
-		}
-		store(t, filepath.Join(dir, "all.yaml"), stream.Bytes())
-		s.Close()
-		f.cleanHome(t)
-		t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
-		c, err = config(dir)
-		must(t, err)
-		supplyPassword(t, pass)
-		s, err = Open(dir, c)
-		must(t, err)
-		checkClientEndpoint(t, s.files["talosconfig"], s.files["kubeconfig"], wantEndpoint)
-		for name, b := range reference {
-			if !bytes.Equal(b, s.files[name]) {
-				t.Fatal("lost credential", name)
-			}
-		}
-		if tunnel {
-			key, err := s.OperatorKey(c)
+		synctest.Test(t, func(t *testing.T) {
+			time.Sleep(time.Until(expiry.Add(time.Hour)))
+			s, err := OpenDesired(t.Context(), f.root, c)
 			must(t, err)
-			if !bytes.Equal(key, operator) || bytes.Contains(stream.Bytes(), []byte(base64.StdEncoding.EncodeToString(operator))) {
-				t.Fatal("operator key lost or exposed in public checkout")
-			}
-			clear(key)
-			if err := checkTunnel(c, s.files); err != nil || c.NodeAddress("cp") != "10.68.0.1" {
-				t.Fatal("missing or changed WG identity", err)
-			}
-			changed := c
-			net := *c.Tunnel
-			net.Endpoint = "203.0.113.50:51820"
-			changed.Tunnel = &net
-			if s.matches(changed) || validateCustody(changed, s.files) == nil {
-				t.Fatal("tunnel transport was silently retargeted")
-			}
-			changed.Tunnel = nil
-			if s.matches(changed) || validateCustody(changed, s.files) == nil {
-				t.Fatal("downgraded into direct mode")
-			}
-		}
-		if stage == "" {
-			must(t, c.Validate())
-			if _, _, err = s.Advance(c, intent.Installing, ""); err == nil {
-				t.Fatal("reentered installation after completion")
-			}
-			break
-		}
-		if c.Validate() == nil {
-			t.Fatal("checkpoint authorized ordinary reconciliation")
-		}
-		changed := c
-		changed.Machines = maps.Clone(c.Machines)
-		other := m
-		other.Identity.Disk = "/dev/vdb"
-		changed.Machines["cp"] = other
-		next := map[string]string{intent.Prepared: intent.Installing, intent.Installing: intent.StartingEtcd}[stage]
-		uid := ""
-		if stage == intent.StartingEtcd {
-			uid = "9ccf66eb-8197-495a-8a46-41edefb7b17e"
-		}
-		if _, _, err = s.Advance(changed, next, uid); err == nil {
-			t.Fatal("retargeted installation")
-		}
-		if _, err = s.RenewBoot(changed); err == nil {
-			t.Fatal("retargeted boot reservation")
-		}
-		if _, _, err = s.Advance(c, stage, uid); err == nil {
-			t.Fatal("repeated transition")
-		}
-		if _, _, err = s.Advance(c, "", ""); err == nil {
-			t.Fatal("skipped trust checks")
-		}
-		data, e := s.MachineConfig(t.Context(), c)
-		if stage == intent.Installing {
-			must(t, e)
-			r, err := talosconfig.SingleRequest(c)
+			defer s.Close()
+			next, same, err := s.Intent(t.Context(), c)
 			must(t, err)
-			must(t, talosconfig.VerifySingle(c, r.Installer, data))
-			if tunnel {
-				if bytes.Contains(data, []byte(base64.StdEncoding.EncodeToString(operator))) {
-					t.Fatal("operator private key reached the control plane installer")
-				}
-				for _, key := range []string{"10.68.0.1", "kind: WireguardConfig", "192.0.2.10", "backendType: vxlan", "listenPort: 51820"} {
-					if !bytes.Contains(data, []byte(key)) {
-						t.Fatal("missing generated assertion", key)
-					}
-				}
-				for old, replacement := range map[string]string{
-					"10.68.0.1": "10.68.0.5", "51820": "51821", "192.0.2.10": "192.0.2.3",
-					"vxlan": "host-gw", "wg0": "wg1", "privateKey: ": "privateKey: invalid",
-					"subnet: " + r.AdminIPv4.String(): "subnet: 0.0.0.0/0",
-				} {
-					changed := bytes.ReplaceAll(data, []byte(old), []byte(replacement))
-					if bytes.Equal(data, changed) || talosconfig.VerifySingle(c, r.Installer, changed) == nil {
-						t.Fatal("accepted changed network field", old)
-					}
-					clear(changed)
+			if !maps.Equal(ring, same) || !reflect.DeepEqual(c, next) {
+				t.Fatal("expired clients churned Git")
+			}
+			pins, err := s.Pins(c)
+			must(t, err)
+			if len(s.pending) != 0 || s.temp != "" {
+				t.Fatal("read-only validation issued or installed keys")
+			}
+			access := c
+			access.Cluster.Trust = pins
+			for _, tool := range []string{"talosctl", "kubectl"} {
+				fd, err := s.ClientFile(access, tool)
+				must(t, err)
+				must(t, fd.Close())
+			}
+			if len(s.pending) != 2 {
+				t.Fatal("missing temporary client pair")
+			}
+			for name, raw := range s.pending {
+				if bytes.Equal(s.files[name], raw) || !time.Now().Before(outputLeaf(t, raw, name == "talosconfig").NotAfter) {
+					t.Fatal("invalid transient client")
 				}
 			}
-		} else if e == nil || data != nil {
-			t.Fatal("machine configuration released outside the boot stage")
+			_, err = s.Runtime()
+			must(t, err)
+			must(t, s.Verify(f.root, c))
+			_, same, err = s.Intent(t.Context(), c)
+			must(t, err)
+			if !maps.Equal(ring, same) {
+				t.Fatal("temporary clients reached Git")
+			}
+		})
+		assertSame(t, before, f.root, f.profile)
+	}
+}
+
+func TestLegacyAuthorityProposal(t *testing.T) {
+	f, c, _, _ := nativeDesired(t, "", false)
+	s, err := OpenDesired(t.Context(), f.root, c)
+	must(t, err)
+	defer s.Close()
+	pins, err := s.Pins(c)
+	must(t, err)
+	for _, phase := range []string{intent.Prepared, intent.Installing, intent.StartingEtcd, ""} {
+		legacy := c
+		legacy.Cluster.Trust = pins
+		legacy.Cluster.Trust.Pending = phase
+		if phase == "" {
+			legacy.Cluster.Trust.SystemUID = "9ccf66eb-8197-495a-8a46-41edefb7b17e"
 		}
-		clear(data)
-		c, ring, err = s.Advance(c, next, uid)
+		candidate := maps.Clone(s.files)
+		candidate["authority.json"] = authority(legacy)
+		old, err := sealed(legacy, &s.box, candidate)
 		must(t, err)
+		root := desiredCopy(t, legacy, old)
+		before := capture(t, root)
+		if invalid, e := OpenDesired(t.Context(), desiredCopy(t, c, old), c); e == nil || invalid != nil {
+			t.Fatal("accepted stripped legacy trust")
+		}
+		original, err := OpenDesired(t.Context(), root, legacy)
+		must(t, err)
+		must(t, original.Verify(root, legacy))
+		next, ring, err := original.Intent(t.Context(), legacy)
+		must(t, err)
+		if !reflect.DeepEqual(next, c) || len(ring) != len(old) || !preserved(old, ring) || old["recovery"] == ring["recovery"] {
+			t.Fatal("expected only a new recovery index")
+		}
+		assertSame(t, before, root)
+		newRoot := desiredCopy(t, next, ring)
+		must(t, original.Verify(newRoot, next))
+		original.Close()
 	}
-	if tunnel {
-		t.Run("worker", func(t *testing.T) { recoverWorker(t, c, s, pass) })
+}
+
+func TestDesiredRuntimeHub(t *testing.T) {
+	f, c, ring, _ := nativeDesired(t, "", true)
+	s, err := OpenDesired(t.Context(), f.root, c)
+	must(t, err)
+	defer s.Close()
+	runtime := c
+	runtime.Cluster.Trust, err = s.Pins(c)
+	must(t, err)
+	runtime.Cluster.Trust.Pending = intent.Installing
+	for _, bad := range []func(*intent.Config){
+		func(x *intent.Config) { x.Cluster.Trust.TalosCA = x.Cluster.Trust.KubernetesCA },
+		func(x *intent.Config) { m := x.Machines["cp"]; m.Identity.Disk = "/dev/vdb"; x.Machines["cp"] = m },
+		func(x *intent.Config) { m := x.Machines["cp"]; m.Address = "192.0.2.99"; x.Machines["cp"] = m },
+		func(x *intent.Config) { net := *x.Tunnel; net.Endpoint = "192.0.2.99:51820"; x.Tunnel = &net },
+		func(x *intent.Config) { x.Cluster.Trust.Pending = intent.Prepared },
+	} {
+		x := runtime
+		x.Machines = maps.Clone(runtime.Machines)
+		bad(&x)
+		if raw, e := s.MachineConfig(t.Context(), x); e == nil || raw != nil {
+			t.Fatal("accepted changed machine intent")
+		}
 	}
-	assertSame(t, stale, f.profile)
+	raw, err := s.MachineConfig(t.Context(), runtime)
+	must(t, err)
+	defer clear(raw)
+	r, err := talosconfig.SingleRequest(runtime)
+	must(t, err)
+	must(t, talosconfig.VerifySingle(runtime, r.Installer, raw))
+	operator, err := s.OperatorKey(runtime)
+	must(t, err)
+	defer clear(operator)
+	if bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString(operator))) {
+		t.Fatal("operator private key reached the control plane")
+	}
+	for old, replacement := range map[string]string{
+		"10.68.0.1": "10.68.0.5", "51820": "51821", "192.0.2.10": "192.0.2.3",
+		"vxlan": "host-gw", "wg0": "wg1", "privateKey: ": "privateKey: invalid",
+		"subnet: " + r.AdminIPv4.String(): "subnet: 0.0.0.0/0",
+	} {
+		changed := bytes.ReplaceAll(raw, []byte(old), []byte(replacement))
+		if bytes.Equal(raw, changed) || talosconfig.VerifySingle(runtime, r.Installer, changed) == nil {
+			t.Fatal("accepted changed network field", old)
+		}
+		clear(changed)
+	}
+	got, err := readKeys(f.root)
+	must(t, err)
+	if !maps.Equal(got, ring) {
+		t.Fatal("rendering changed Git")
+	}
 }
 
 func preserved(first, next intent.KeySet) bool {

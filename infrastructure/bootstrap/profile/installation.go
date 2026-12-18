@@ -6,206 +6,195 @@ import (
 	"errors"
 	"maps"
 	"net/netip"
+	"reflect"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
 
-var errCheckpoint = errors.New("installation checkpoint differs from the verified Key resources or is out of order")
+var errDesired = errors.New("instance differs from the verified declarations or encrypted Key resources")
 
-// MachineSSH returns a temporary copy for Debian enrollment only. The caller
-// clears it on return. No default SSH agent or workstation file participates.
+// MachineSSH returns a temporary copy for Debian enrollment only.
 func (s *Session) MachineSSH() []byte {
 	return bytes.Clone(s.files["ssh"])
 }
 
+func (s *Session) inventory(fallback intent.Config) intent.Config {
+	if s.desired != nil {
+		return *s.desired
+	}
+	return fallback
+}
+
 func (s *Session) matches(c intent.Config) bool {
-	return s.matchesAuthority(c) && checkTunnel(c, s.files) == nil
+	if s == nil || s.cluster != c.Cluster.Name || len(s.files) == 0 {
+		return false
+	}
+	full := s.inventory(c)
+	if !owns(full, s.files) || checkTunnel(full, s.files) != nil {
+		return false
+	}
+	if s.desired == nil || reflect.DeepEqual(full, c) {
+		return true
+	}
+	return s.runtimeSubset(full, c)
 }
 
-func (s *Session) matchesAuthority(c intent.Config) bool {
-	return s != nil && s.cluster == c.Cluster.Name && owns(c, s.files)
+// A runtime projection can resolve unknown hardware and omit waiting
+// workers. It cannot change a reviewed constraint, endpoint or key.
+func (s *Session) runtimeSubset(full, c intent.Config) bool {
+	pins, err := signerPins(s.files)
+	t := c.Cluster.Trust
+	if err != nil || t.TalosCA != pins.TalosCA || t.KubernetesCA != pins.KubernetesCA ||
+		full.Cluster.Trust.SystemUID != "" && t.SystemUID != "" && t.SystemUID != full.Cluster.Trust.SystemUID ||
+		c.ValidateAccess() != nil || (full.Tunnel == nil) != (c.Tunnel == nil) {
+		return false
+	}
+	for name, actual := range c.Machines {
+		expected, ok := full.Machines[name]
+		if !ok || !matchesMachine(name, expected, actual) {
+			return false
+		}
+	}
+	if c.Tunnel != nil {
+		tunnel := *full.Tunnel
+		tunnel.Peers = maps.Clone(full.Tunnel.Peers)
+		for name := range tunnel.Peers {
+			if _, keep := c.Machines[name]; !keep {
+				delete(tunnel.Peers, name)
+			}
+		}
+		if !reflect.DeepEqual(&tunnel, c.Tunnel) {
+			return false
+		}
+	}
+	c.Cluster.Trust, c.Machines, c.Tunnel = full.Cluster.Trust, full.Machines, full.Tunnel
+	return reflect.DeepEqual(c, full)
 }
 
-// Prepare binds the first enrolled control plane to the authority created
-// by init. A missing signer or preexisting client must never silently cause
-// the creation of a new trust domain.
-func (s *Session) Prepare(ctx context.Context, c intent.Config) (intent.Config, intent.KeySet, error) {
-	if !s.matches(c) || c.Cluster.Trust != (intent.Trust{}) || c.GitOps == nil ||
-		len(c.Enrolled().Machines) != 1 || len(c.Retired) != 0 || s.files["talos-secrets.yaml"] == nil ||
-		s.files["talosconfig"] != nil || s.files["kubeconfig"] != nil {
-		return intent.Config{}, nil, errCheckpoint
+func matchesMachine(name string, want, got intent.Machine) bool {
+	if want.Role != got.Role || want.Address != got.Address ||
+		want.Hostname != "" && want.Hostname != got.Hostname || want.Hostname == "" && got.Hostname != "" && got.Hostname != name ||
+		want.Arch != "" && want.Arch != got.Arch || want.Firmware != "" && want.Firmware != got.Firmware ||
+		want.Identity != (intent.Identity{}) && want.Identity != got.Identity {
+		return false
 	}
-	target := c.InstallTarget()
-	m := c.Machines[target]
-	if m.Provisioning == nil || m.Hostname == "" || m.Role != "controlplane" {
-		return intent.Config{}, nil, errCheckpoint
+	a, b := want.Provisioning, got.Provisioning
+	// Debian SSH options do not exist on an already authenticated Talos
+	// guest. Preserve explicit hardware and provisioning pins for all other cases.
+	if b == nil && got.ObservedLink != "" && want.NeedsDiscovery() && !got.NeedsDiscovery() {
+		return true
 	}
+	if a == nil {
+		return true
+	}
+	return b != nil && (a.User == "" || a.User == b.User) && (a.Port == 0 || a.Port == b.Port) &&
+		(a.HostKey == "" || a.HostKey == b.HostKey) && (a.Link == "" || a.Link == b.Link) &&
+		(a.AdminIPv4 == "" || a.AdminIPv4 == b.AdminIPv4)
+}
+
+// Intent proposes only declared topology and durable credentials. It neither
+// inspects machines nor publishes files. The caller reviews and publishes the
+// complete return value, then calls Verify against the resulting checkout.
+func (s *Session) Intent(ctx context.Context, c intent.Config) (intent.Config, intent.KeySet, error) {
 	if err := ctx.Err(); err != nil {
 		return intent.Config{}, nil, err
 	}
-
-	// Assign the hub before issuing either client. A portable operator's
-	// TLS endpoint is the hub's private address from the first checkpoint.
+	if s == nil || s.desired == nil || s.box.recipient == nil || !s.matches(*s.desired) || !canDeclare(*s.desired, c) {
+		return intent.Config{}, nil, errDesired
+	}
+	if _, err := intent.Split(c); err != nil {
+		return intent.Config{}, nil, err
+	}
+	if _, err := signerPins(s.files); err != nil {
+		return intent.Config{}, nil, err
+	}
 	generated := map[string][]byte{}
 	defer func() { wipe(generated) }()
-	if c.Tunnel != nil {
-		tunnel, keyFile, err := enrollHub(c)
+	network, raw, err := assignTunnel(c, s.files)
+	if err != nil {
+		return intent.Config{}, nil, err
+	}
+	if raw != nil {
+		generated[tunnelFile] = raw
+	}
+	c.Cluster.Trust = intent.Trust{}
+	c.Tunnel = network
+	if len(c.Machines) != 0 && s.files["talosconfig"] == nil {
+		if len(c.ControlPlanes()) != 1 {
+			return intent.Config{}, nil, errOwner
+		}
+		hub := c.ControlPlanes()[0]
+		endpoint, err := netip.ParseAddr(c.ClientAddress(hub))
+		if err != nil || !endpoint.Is4() {
+			return intent.Config{}, nil, errOwner
+		}
+		_, tc, kc, err := talosconfig.InitialClients(ctx, talosconfig.Request{
+			Name: c.Cluster.Name, TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
+			Role: "controlplane", Endpoint: endpoint, Secrets: s.files["talos-secrets.yaml"],
+		})
 		if err != nil {
 			return intent.Config{}, nil, err
 		}
-		c.Tunnel = tunnel
-		generated[tunnelFile] = keyFile
+		generated["talosconfig"], generated["kubeconfig"] = tc, kc
 	}
-	endpoint, err := netip.ParseAddr(c.ClientAddress(target))
-	if err != nil || !endpoint.Is4() {
-		return intent.Config{}, nil, errCheckpoint
-	}
-	export := s.files["talos-secrets.yaml"]
-	trust, tc, kc, err := talosconfig.InitialClients(ctx, talosconfig.Request{
-		Name: c.Cluster.Name, TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
-		Role: m.Role, Endpoint: endpoint, Secrets: export,
-	})
-	if err != nil {
-		return intent.Config{}, nil, err
-	}
-	generated["talosconfig"], generated["kubeconfig"] = tc, kc
-	trust.Pending = intent.Prepared
-	c.Cluster.Trust = trust
 	candidate := maps.Clone(s.files)
 	maps.Copy(candidate, generated)
-
-	// Exercise the actual native generator before taking Debian offline.
-	cfg, err := machineConfig(ctx, c, candidate)
-	clear(cfg)
+	generated["authority.json"] = ownership(c, candidate["talosconfig"] != nil)
+	candidate["authority.json"] = generated["authority.json"]
+	snapshot, err := snapshotOf(c)
 	if err != nil {
 		return intent.Config{}, nil, err
 	}
-	ring, err := s.replace(c, candidate)
+	if maps.EqualFunc(candidate, s.files, bytes.Equal) {
+		return c, maps.Clone(s.ring), nil
+	}
+	box := s.box
+	ring, err := sealed(c, &box, candidate)
 	if err != nil {
 		return intent.Config{}, nil, err
 	}
-	generated = nil // The session now owns the generated material.
+	if err = ctx.Err(); err != nil {
+		return intent.Config{}, nil, err
+	}
+	for name := range generated {
+		clear(s.files[name])
+	}
+	s.box, s.files, s.desired, s.ring = box, candidate, snapshot, maps.Clone(ring)
+	generated = nil
 	return c, ring, nil
 }
 
-// PrepareWorker retains the bound authority. The caller has authenticated
-// Debian and confirmed the public egress. A failed trial generation must
-// leave both the old session and the input declaration usable for retry.
-func (s *Session) PrepareWorker(ctx context.Context, c intent.Config, actual intent.Machine, source string) (intent.Config, intent.KeySet, error) {
-	name := c.InstallTarget()
-	if c.Tunnel == nil || c.Cluster.Trust.Pending != "" || !intent.UUID(c.Cluster.Trust.SystemUID) ||
-		!s.HasPublisher() || !s.installationMatches(c) || !c.Machines[name].MatchesDiscovery(name, actual) || actual.Role != "worker" {
-		return intent.Config{}, nil, errCheckpoint
-	}
-	keys, err := tunnelKeys(c, s.files)
-	if err != nil {
-		return intent.Config{}, nil, err
-	}
-	defer wipe(keys)
-	tunnel, keyFile, err := addPeer(c.Tunnel, name, actual.Identity.UUID, source, keys)
-	if err != nil {
-		return intent.Config{}, nil, err
-	}
-	c.Machines = maps.Clone(c.Machines)
-	c.Machines[name] = actual
-	c.Tunnel = tunnel
-	c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = name, intent.Prepared
-	candidate := maps.Clone(s.files)
-	old := candidate[tunnelFile]
-	candidate[tunnelFile] = keyFile
-	raw, err := machineConfig(ctx, c, candidate)
-	clear(raw)
-	if err == nil {
-		var ring intent.KeySet
-		ring, err = s.replace(c, candidate)
-		if err == nil {
-			clear(old)
-			return c, ring, nil
+// An interactive first run adds declarations to an empty checkout. Never
+// let in-memory discovery replace a previously verified declaration.
+func canDeclare(before, next intent.Config) bool {
+	for _, m := range next.Machines {
+		if m.ObservedLink != "" {
+			return false
 		}
 	}
-	clear(keyFile)
-	return intent.Config{}, nil, err
+	if len(before.Machines) == 0 && before.Tunnel == nil && before.Cluster.Trust == (intent.Trust{}) {
+		next.Machines, next.Tunnel = before.Machines, nil
+	}
+	return reflect.DeepEqual(before, next)
 }
 
 func (s *Session) installationMatches(c intent.Config) bool {
-	return s.box.recipient != nil && s.matches(c) && c.ValidateCredentials() == nil && s.files["talos-secrets.yaml"] != nil &&
+	return s.matches(c) && s.box.recipient != nil && c.ValidateCredentials() == nil && s.files["talos-secrets.yaml"] != nil &&
 		s.files["talosconfig"] != nil && s.files["kubeconfig"] != nil
 }
 
-// RenewBoot reseals the same authority with fresh randomness. As with other
-// installation checkpoints this includes any approved replacement clients.
-// The reservation does not authorize any machine operation.
-func (s *Session) RenewBoot(c intent.Config) (intent.KeySet, error) {
-	if c.Cluster.Trust.Pending != intent.Installing ||
-		!s.HasPublisher() || !s.installationMatches(c) {
-		return nil, errCheckpoint
-	}
-	return s.replace(c, maps.Clone(s.files))
-}
-
-// Advance consumes the current authenticated phase. The system UID can only
-// be supplied by the caller after a verified Kubernetes readiness observation.
-func (s *Session) Advance(c intent.Config, phase, uid string) (intent.Config, intent.KeySet, error) {
-	if !s.installationMatches(c) {
-		return intent.Config{}, nil, errCheckpoint
-	}
-	before := c.Cluster.Trust
-	t := &c.Cluster.Trust
-	t.Pending = phase
-	if phase == "" {
-		t.SystemUID, t.Joining = uid, ""
-	} else if uid != "" {
-		return intent.Config{}, nil, errCheckpoint
-	}
-	if !before.CanAdvance(*t) {
-		return intent.Config{}, nil, errCheckpoint
-	}
-	ring, err := s.replace(c, maps.Clone(s.files))
-	if err != nil {
-		return intent.Config{}, nil, err
-	}
-	return c, ring, nil
-}
-
-func (s *Session) replace(c intent.Config, candidate map[string][]byte) (intent.KeySet, error) {
-	candidate["authority.json"] = authority(c)
-	maps.Copy(candidate, s.pending)
-	ring, err := sealed(c, &s.box, candidate)
-	if err != nil {
-		return nil, err
-	}
-	for name := range s.pending {
-		clear(s.files[name])
-	}
-	s.pending = nil
-	clear(s.files["authority.json"])
-	s.files = candidate
-	if s.checkpoint != nil {
-		s.checkpoint = maps.Clone(ring)
-	}
-	return ring, nil
-}
-
-// MachineConfig returns fresh, strictly validated bytes bound to the exact
-// enrollment. The caller clears the result after transfer to Debian.
+// MachineConfig renders only for a caller-verified in-memory installation
+// target. The caller clears the result after transfer to Debian.
 func (s *Session) MachineConfig(ctx context.Context, c intent.Config) ([]byte, error) {
-	if !s.matches(c) || c.Cluster.Trust.Pending != intent.Installing {
-		return nil, errCheckpoint
+	if !s.installationMatches(c) || c.Cluster.Trust.Pending != intent.Installing || c.Machines[c.InstallTarget()].Provisioning == nil {
+		return nil, errDesired
 	}
-	return machineConfig(ctx, c, s.files)
-}
-
-func machineConfig(ctx context.Context, c intent.Config, files map[string][]byte) ([]byte, error) {
-	keys, err := tunnelKeys(c, files)
+	key, err := s.tunnelKey(c, c.InstallTarget())
 	if err != nil {
 		return nil, err
 	}
-	defer wipe(keys)
-	var key []byte
-	if c.Tunnel != nil {
-		key = keys[c.Machines[c.InstallTarget()].Identity.UUID]
-	}
+	defer clear(key)
 	build := talosconfig.InstallationRequest
 	if c.Cluster.Trust.Joining != "" {
 		build = talosconfig.WorkerRequest
@@ -215,6 +204,6 @@ func machineConfig(ctx context.Context, c intent.Config, files map[string][]byte
 		return nil, err
 	}
 	defer clear(r.NetworkPatch)
-	r.Secrets = files["talos-secrets.yaml"]
+	r.Secrets = s.files["talos-secrets.yaml"]
 	return talosconfig.Generate(ctx, r)
 }
