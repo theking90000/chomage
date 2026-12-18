@@ -8,7 +8,7 @@ The end goal is to rebuild the platform and recover a working Jellyfin instance 
 | A. Interrupted installation | Simulated only | Debian, maintenance, interrupted reads and resumption. No disk effects |
 | B. Adoption | Verified on a real machine | Authenticated Talos 1.14.8, Kubernetes 1.37.1, etcd and Flux 2.10.2. Two identical reports with unchanged profiles |
 | C. Installation | Unimplemented | The earlier manual experiment does not validate unattended installation |
-| D. Private Flux source | Unimplemented | Two controllers observed. Private Git and application reconciliation still to prove |
+| D. Private Flux source | Verified on a real machine | Private SSH source, internal HTTP deployment, update, drift repair, explicit pruning and Kustomization timing repair. No controller replacement tested |
 | E. Networking and topology | Simulated only | Quorum guards and refusal of implicit retirement. No network changes |
 | F. Multiarchitecture | Verified locally and under emulation | Static Linux amd64 and arm64 binaries with verified SHA-256, tests and CLI under arm64 QEMU. Real ARM execution pending |
 | G. Services | Unimplemented | See the coverage matrix |

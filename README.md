@@ -2,7 +2,7 @@
 
 Describe a Talos, Kubernetes and Flux deployment in Git. From the instance checkout, run `bootstrap`. The reusable product and the private instance have separate repositories.
 
-The first release adopts an existing cluster in read-only mode. It detects drift, preserves machine identities and leaves existing etcd membership untouched.
+Bootstrap observes existing clusters without changing Talos or etcd. With [explicit GitOps configuration and a scoped local grant](docs/gitops.md), it publishes the generated branch, connects Flux, verifies application responses and supports controlled retirement.
 
 ## Try it offline
 
@@ -41,6 +41,7 @@ make arm-test
 
 `make cross` writes static Linux binaries and checksums to `dist/`. `make arm-test` runs the arm64 test suite under user-mode QEMU using `qemu-aarch64-static`.
 
+- [Private GitOps delivery](docs/gitops.md)
 - [Architecture and ownership](docs/architecture.md)
 - [Coverage of the reference infrastructure](docs/coverage.md)
 - [Verification status and limitations](docs/progress.md)
