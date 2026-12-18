@@ -1,0 +1,210 @@
+// Package controllers performs a create-only initial Flux installation.
+// It never updates, deletes, adopts or upgrades resources or creates a Git
+// binding. A failed operation may leave an explicitly owned prefix to resume.
+package controllers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
+)
+
+type Options struct {
+	Helm      bool
+	PlanOnly  bool
+	Authorize func(config intent.Config, changes []string) bool
+}
+
+type Result struct {
+	Proposed []string `json:"proposed,omitempty"`
+	Applied  []string `json:"applied,omitempty"`
+	Pending  string   `json:"pending,omitempty"`
+	Verified bool     `json:"verified"`
+}
+
+var (
+	errPlatform = errors.New("fully bound healthy platform with matching versions and identity required")
+	errCapacity = errors.New("insufficient or unknown allocatable memory for the remaining Flux controllers")
+	errChanged  = errors.New("Flux installation changed concurrently, inspect and rerun bootstrap")
+)
+
+// Run validates the dedicated profile, checks live platform evidence and
+// installs only the missing suffix of this exact controller set. A callback
+// approves a single plan. PlanOnly never submits a create or dry-run request.
+func Run(ctx context.Context, c intent.Config, opts Options) (Result, error) {
+	if c.Validate() != nil || !intent.UUID(c.Cluster.Trust.SystemUID) || c.Cluster.Flux != Version {
+		return Result{}, errPlatform
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	docs, err := export(ctx, c.Cluster.Trust.SystemUID, opts.Helm)
+	if err != nil {
+		return Result{}, err
+	}
+	a, err := observe.Credentials(c)
+	if err != nil {
+		return Result{}, err
+	}
+	return install(ctx, client{c: c, access: a}, c, opts, docs)
+}
+
+func preflight(ctx context.Context, k cluster, c intent.Config, remaining []object) error {
+	state, err := k.state(ctx)
+	if err != nil {
+		return err
+	}
+	if state.SystemUID != c.Cluster.Trust.SystemUID || state.Flux.Version != "" && state.Flux.Version != Version ||
+		len(state.Machines) != len(c.Machines) {
+		return errPlatform
+	}
+	for name := range c.Machines {
+		if state.Machines[name].Phase != reconcile.Installed {
+			return errPlatform
+		}
+	}
+	plan := reconcile.Compare(c, state)
+	for _, f := range append(plan.Blockers, plan.Changes...) {
+		// Before installation there cannot be complete Flux evidence.
+		// All other observations still have to be healthy.
+		if f.Target != "flux" || f.Code != "unknown" && f.Code != "repair-flux" {
+			return errPlatform
+		}
+	}
+	var need int64
+	for _, o := range remaining {
+		if o["kind"] == "Deployment" {
+			need++
+		}
+	}
+	for _, m := range state.Machines {
+		if need == 0 {
+			break
+		}
+		mem := m.Memory
+		if mem == nil || mem.RequestedMiB < 0 || mem.AllocatableMiB < mem.RequestedMiB {
+			continue
+		}
+		need -= min(need, (mem.AllocatableMiB-mem.RequestedMiB)/64)
+	}
+	if need > 0 {
+		return errCapacity
+	}
+	return nil
+}
+
+func describe(doc object) string {
+	change := "create " + id(doc)
+	if child(doc, "roleRef")["name"] == "cluster-admin" {
+		var subjects []string
+		for _, entry := range array(doc, "subjects") {
+			s := entry.(object)
+			subjects = append(subjects, field(s, "name"))
+		}
+		change += " granting cluster-admin to " + strings.Join(subjects, ", ")
+	}
+	return change
+}
+
+// Refuse any mutation by admission beyond known API defaults, before and
+// after the real create. A conflict is never converted into an update.
+func submit(ctx context.Context, k cluster, systemUID, nsUID string, o object) (string, error) {
+	want := bind(o, nsUID)
+	var uid string
+	for _, preview := range []bool{true, false} {
+		if err := checkUID(ctx, k, systemUID, nsUID); err != nil {
+			return "", err
+		}
+		got, err := k.create(ctx, want, preview)
+		if err != nil {
+			return "", err
+		}
+		if !equivalent(want, got, field(o, "kind")) || !preview && !owns(got) {
+			return "", errForeign
+		}
+		uid = field(child(got, "metadata"), "uid")
+	}
+	return uid, nil
+}
+
+func refresh(ctx context.Context, k cluster, uid string, docs []object, previous snapshot) (snapshot, error) {
+	for {
+		s, err := inspect(ctx, k, uid, docs)
+		if err != nil {
+			return s, err
+		}
+		if !slices.Equal(s.uids, previous.uids) {
+			return s, errChanged
+		}
+		if s.pending == "" || len(s.uids) < len(docs) && !s.schemaPending {
+			return s, nil
+		}
+		select {
+		case <-ctx.Done():
+			return s, ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs []object) (Result, error) {
+	var out Result
+	uid := c.Cluster.Trust.SystemUID
+	s, err := inspect(ctx, k, uid, docs)
+	if err != nil {
+		return out, err
+	}
+	remaining := docs[len(s.uids):]
+	if err = preflight(ctx, k, c, remaining); err != nil {
+		return out, err
+	}
+	for _, o := range remaining {
+		out.Proposed = append(out.Proposed, describe(o))
+	}
+	out.Pending = s.pending
+	if opts.PlanOnly {
+		out.Verified = len(remaining) == 0 && s.pending == ""
+		return out, nil
+	}
+	if len(remaining) > 0 {
+		if opts.Authorize == nil || !opts.Authorize(c, slices.Clone(out.Proposed)) {
+			return out, errors.New("explicit approval is required for the initial Flux controller installation")
+		}
+		if err = preflight(ctx, k, c, remaining); err != nil {
+			return out, err
+		}
+	}
+	for i, o := range remaining {
+		// Recheck the approved prefix after interaction and before any
+		// cluster-wide privilege grant or new running controller.
+		if i == 0 || o["kind"] == "ClusterRoleBinding" || o["kind"] == "Deployment" {
+			s, err = refresh(ctx, k, uid, docs, s)
+			out.Pending = s.pending
+			if err != nil {
+				return out, err
+			}
+		}
+		created, err := submit(ctx, k, uid, s.namespaceUID(), o)
+		if err != nil {
+			return out, fmt.Errorf("cannot confirm creation of %s, %w", id(o), err)
+		}
+		s.uids = append(s.uids, created)
+		out.Applied = append(out.Applied, describe(o))
+	}
+	s, err = refresh(ctx, k, uid, docs, s)
+	out.Pending = s.pending
+	if err != nil {
+		return out, err
+	}
+	if err = checkUID(ctx, k, uid, s.namespaceUID()); err != nil {
+		return out, err
+	}
+	out.Verified = true
+	return out, nil
+}

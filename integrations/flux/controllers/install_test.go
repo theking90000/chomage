@@ -1,0 +1,217 @@
+package controllers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+)
+
+func synthetic() intent.Config {
+	return intent.Config{Schema: intent.Schema, Cluster: intent.Cluster{
+		Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: Version,
+		Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), SystemUID: systemUID},
+	}, Machines: map[string]intent.Machine{"hub": {
+		Role: "controlplane", Address: "192.0.2.10", Arch: "amd64", Firmware: "uefi",
+		Identity: intent.Identity{UUID: "11111111-2222-4333-8444-555555555555", MAC: "02:00:00:00:00:11", Disk: "/dev/vda", Bytes: 16 << 30},
+	}}}
+}
+
+type fake struct {
+	uid              string
+	evidence         reconcile.State
+	live             map[string]object
+	preview, created []string
+	intercept        func(object, bool) error
+	foreign, partial string
+}
+
+func fresh() *fake {
+	c := synthetic()
+	m := c.Machines["hub"]
+	return &fake{uid: systemUID, live: map[string]object{}, evidence: reconcile.State{
+		SystemUID: systemUID, Kubernetes: c.Cluster.Kubernetes, Voters: 1, HealthyVoters: 1,
+		Machines: map[string]reconcile.Machine{"hub": {
+			Phase: reconcile.Installed, Identity: m.Identity, Arch: m.Arch, Firmware: m.Firmware, Role: m.Role,
+			Talos: c.Cluster.Talos, Ready: true, Healthy: true, Memory: &reconcile.Capacity{AllocatableMiB: 1290, RequestedMiB: 1100},
+		}},
+	}}
+}
+
+func (k *fake) state(context.Context) (reconcile.State, error) { return k.evidence, nil }
+
+func (k *fake) get(_ context.Context, path string) (object, error) {
+	if path == "/api/v1/namespaces/kube-system" {
+		return object{"kind": "Namespace", "apiVersion": "v1", "metadata": object{"name": "kube-system", "uid": k.uid}}, nil
+	}
+	if path == "/api/v1/namespaces/flux-system" {
+		return k.live["Namespace/flux-system"], nil
+	}
+	kind := ""
+	for name, route := range collections {
+		if route == path {
+			kind = name
+		}
+	}
+	switch path {
+	case "/apis/apps/v1/deployments":
+		kind = "Deployment"
+	case "/api/v1/namespaces/flux-system/pods":
+		kind = "Pod"
+	}
+	api := "v1"
+	if strings.HasPrefix(path, "/apis/") {
+		api = strings.Split(path, "/")[2] + "/v1"
+	}
+	items := []any{}
+	for _, o := range k.live {
+		if o["kind"] == "CustomResourceDefinition" {
+			spec := child(o, "spec")
+			if path == "/apis/"+field(spec, "group")+"/v1/"+field(child(spec, "names"), "plural") {
+				kind = field(child(spec, "names"), "kind")
+			}
+		}
+		if o["kind"] == kind {
+			api = field(o, "apiVersion")
+			items = append(items, o)
+		}
+	}
+	if kind == "" {
+		return nil, errAPI
+	}
+	if kind == k.foreign {
+		items = append(items, object{"metadata": object{"name": "unexpected"}})
+	}
+	meta := object{}
+	if kind == k.partial {
+		meta["continue"] = "more"
+	}
+	return object{"apiVersion": api, "kind": kind + "List", "metadata": meta, "items": items}, nil
+}
+
+func (k *fake) create(_ context.Context, want object, preview bool) (object, error) {
+	if k.live[id(want)] != nil {
+		return nil, errChanged
+	}
+	b, _ := json.Marshal(want)
+	var got object
+	if json.Unmarshal(b, &got) != nil {
+		return nil, errAPI
+	}
+	m := child(got, "metadata")
+	m["uid"] = fmt.Sprintf("00000000-1111-4222-8333-%012d", len(k.created)+1)
+	m["resourceVersion"] = "1"
+	m["managedFields"] = []any{object{
+		"manager": manager, "operation": "Update", "apiVersion": got["apiVersion"], "fieldsType": "FieldsV1",
+		"fieldsV1": object{"f:metadata": object{
+			"f:labels":      object{"f:" + flux.OwnerLabel: object{}, "f:" + flux.InstanceLabel: object{}},
+			"f:annotations": object{"f:" + exportAnnotation: object{}, "f:" + namespaceAnnotation: object{}},
+		}},
+	}}
+	switch got["kind"] {
+	case "Namespace":
+		child(m, "labels")["kubernetes.io/metadata.name"] = namespace
+		got["spec"] = object{"finalizers": []any{"kubernetes"}}
+	case "CustomResourceDefinition":
+		child(got, "spec")["conversion"] = object{"strategy": "None"}
+		got["status"] = object{"conditions": []any{object{"type": "Established", "status": "True"}}}
+	case "Service":
+		spec := child(got, "spec")
+		spec["clusterIP"] = "10.96.0.10"
+		spec["clusterIPs"] = []any{"10.96.0.10"}
+		spec["ipFamilies"] = []any{"IPv4"}
+		spec["sessionAffinity"] = "None"
+		spec["internalTrafficPolicy"] = "Cluster"
+		spec["ipFamilyPolicy"] = "SingleStack"
+	case "Deployment":
+		m["generation"] = float64(1)
+		child(m, "annotations")["deployment.kubernetes.io/revision"] = "1"
+		got["status"] = object{"observedGeneration": float64(1), "readyReplicas": float64(1), "updatedReplicas": float64(1), "availableReplicas": float64(1)}
+		spec := child(got, "spec")
+		spec["revisionHistoryLimit"] = float64(10)
+		spec["progressDeadlineSeconds"] = float64(600)
+		if spec["strategy"] == nil {
+			spec["strategy"] = object{"type": "RollingUpdate", "rollingUpdate": object{"maxUnavailable": "25%", "maxSurge": "25%"}}
+		}
+		pod := child(spec, "template", "spec")
+		pod["serviceAccount"] = pod["serviceAccountName"]
+		pod["restartPolicy"] = "Always"
+		pod["schedulerName"] = "default-scheduler"
+		pod["dnsPolicy"] = "ClusterFirst"
+		container := array(pod, "containers")[0].(object)
+		child(container, "resources", "limits")["cpu"] = "1"
+		container["terminationMessagePath"] = "/dev/termination-log"
+		container["terminationMessagePolicy"] = "File"
+	}
+	if k.intercept != nil {
+		if err := k.intercept(got, preview); err != nil {
+			return nil, err
+		}
+	}
+	if preview {
+		k.preview = append(k.preview, id(got))
+	} else {
+		k.created = append(k.created, id(got))
+		k.live[id(got)] = got
+	}
+	return got, nil
+}
+
+func approve(intent.Config, []string) bool { return true }
+
+func TestOfflineCreateResumeAndNoop(t *testing.T) {
+	docs := resources(t, false)
+	c, k := synthetic(), fresh()
+	plan, err := install(t.Context(), k, c, Options{PlanOnly: true, Authorize: approve}, docs)
+	if err != nil || plan.Verified || len(plan.Proposed) != 22 || len(k.created)+len(k.preview) != 0 {
+		t.Fatal("expected read-only plan", err)
+	}
+	for _, opt := range []Options{{}, {Authorize: func(intent.Config, []string) bool { return false }}} {
+		if _, err = install(t.Context(), k, c, opt, docs); err == nil || len(k.created)+len(k.preview) != 0 {
+			t.Fatal("unapproved create")
+		}
+	}
+	k.intercept = func(o object, dry bool) error {
+		if !dry && id(o) == "Deployment/kustomize-controller" {
+			return errAPI
+		}
+		return nil
+	}
+	first, err := install(t.Context(), k, c, Options{Authorize: approve}, docs)
+	if !errors.Is(err, errAPI) || len(first.Applied) != 21 || first.Verified {
+		t.Fatal("expected late interruption", err, len(first.Applied))
+	}
+	k.intercept = nil
+	resumed, err := install(t.Context(), k, c, Options{Authorize: approve}, docs)
+	if err != nil || !resumed.Verified || !slices.Equal(resumed.Applied, []string{"create Deployment/kustomize-controller"}) || len(k.created) != 22 {
+		t.Fatal("cannot resume exact prefix", err, resumed)
+	}
+	second, err := install(t.Context(), k, c, Options{}, docs)
+	if err != nil || !second.Verified || len(second.Proposed)+len(second.Applied) != 0 || len(k.created) != 22 {
+		t.Fatal("not idempotent", err)
+	}
+	if _, err = install(t.Context(), k, c, Options{Helm: true, Authorize: approve}, resources(t, true)); !errors.Is(err, errForeign) {
+		t.Fatal("upgraded an existing installation", err)
+	}
+}
+
+func TestHelmRequiresAnAdditionalSlot(t *testing.T) {
+	c, k := synthetic(), fresh()
+	docs := resources(t, true)
+	opts := Options{Helm: true, Authorize: approve}
+	if _, err := install(t.Context(), k, c, opts, docs); !errors.Is(err, errCapacity) || len(k.created) != 0 {
+		t.Fatal("insufficient memory was ignored", err)
+	}
+	k.evidence.Machines["hub"].Memory.RequestedMiB = 1098
+	r, err := install(t.Context(), k, c, opts, docs)
+	if err != nil || !r.Verified || len(k.created) != 25 || k.live["Deployment/helm-controller"] == nil {
+		t.Fatal("Helm installation failed", err)
+	}
+}

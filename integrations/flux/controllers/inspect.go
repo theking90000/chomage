@@ -1,0 +1,202 @@
+package controllers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
+)
+
+var (
+	errForeign  = errors.New("foreign, changed or out-of-order Flux resources, refusing to adopt or upgrade")
+	errIdentity = errors.New("cluster or Flux namespace identity changed or unavailable")
+)
+
+type snapshot struct {
+	uids          []string
+	pending       string
+	schemaPending bool
+}
+
+func (s snapshot) namespaceUID() string {
+	if len(s.uids) > 0 {
+		return s.uids[0]
+	}
+	return ""
+}
+
+func checkUID(ctx context.Context, k cluster, systemUID, nsUID string) error {
+	for _, ns := range []struct{ name, uid string }{{"kube-system", systemUID}, {namespace, nsUID}} {
+		if ns.uid == "" {
+			continue
+		}
+		o, err := k.get(ctx, collections["Namespace"]+"/"+ns.name)
+		m := child(o, "metadata")
+		if err != nil || o["kind"] != "Namespace" || o["apiVersion"] != "v1" || m["name"] != ns.name || m["uid"] != ns.uid || m["deletionTimestamp"] != nil {
+			return errIdentity
+		}
+	}
+	return nil
+}
+
+func list(ctx context.Context, k cluster, path, kind string) ([]object, error) {
+	doc, err := k.get(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	version := "v1"
+	if strings.HasPrefix(path, "/apis/") {
+		version = strings.Split(path, "/")[2] + "/v1"
+	}
+	items := array(doc, "items")
+	m := child(doc, "metadata")
+	if doc["apiVersion"] != version || doc["kind"] != kind+"List" || items == nil || m == nil || m["continue"] != nil && m["continue"] != "" {
+		return nil, errAPI
+	}
+	result := make([]object, 0, len(items))
+	for _, item := range items {
+		o, ok := item.(object)
+		if !ok || name(o) == "" || o["kind"] != nil && o["kind"] != kind || o["apiVersion"] != nil && o["apiVersion"] != doc["apiVersion"] {
+			return nil, errAPI
+		}
+		// Native lists commonly omit per-item type metadata.
+		o["kind"], o["apiVersion"] = kind, doc["apiVersion"]
+		result = append(result, o)
+	}
+	return result, nil
+}
+
+func relevant(o object) bool {
+	if child(o, "metadata", "labels")["app.kubernetes.io/part-of"] == "flux" {
+		return true
+	}
+	switch o["kind"] {
+	case "Namespace":
+		return name(o) == namespace
+	case "Deployment":
+		return child(o, "metadata")["namespace"] == namespace ||
+			slices.Contains([]string{"source-controller", "kustomize-controller", "helm-controller", "notification-controller", "image-reflector-controller", "image-automation-controller", "source-watcher"}, name(o))
+	case "CustomResourceDefinition":
+		return strings.HasSuffix(name(o), ".fluxcd.io")
+	case "ClusterRoleBinding", "ClusterRole":
+		for _, subject := range array(o, "subjects") {
+			s, _ := subject.(object)
+			if s["namespace"] == namespace {
+				return true
+			}
+		}
+		return strings.HasSuffix(name(o), "-flux-system")
+	case "ServiceAccount":
+		return name(o) != "default"
+	default:
+		return true
+	}
+}
+
+func ready(o object) bool {
+	status := child(o, "status")
+	switch o["kind"] {
+	case "CustomResourceDefinition":
+		for _, condition := range array(status, "conditions") {
+			c, _ := condition.(object)
+			if c["type"] == "Established" && c["status"] == "True" {
+				return true
+			}
+		}
+		return false
+	case "Deployment":
+		generation, _ := child(o, "metadata")["generation"].(float64)
+		return generation > 0 && status["observedGeneration"] == generation &&
+			status["readyReplicas"] == float64(1) && status["updatedReplicas"] == float64(1) && status["availableReplicas"] == float64(1)
+	}
+	return true
+}
+
+// Refuse any pre-existing reconciliation on an incomplete installation.
+// Only the fully installed, verified case may already have a Git binding.
+func emptyResources(ctx context.Context, k cluster, crd object) error {
+	spec := child(crd, "spec")
+	kind := field(child(spec, "names"), "kind")
+	path := "/apis/" + field(spec, "group") + "/v1/" + field(child(spec, "names"), "plural")
+	items, err := list(ctx, k, path, kind)
+	if err != nil {
+		return err
+	}
+	if len(items) != 0 {
+		return errForeign
+	}
+	return nil
+}
+
+func inspect(ctx context.Context, k cluster, uid string, docs []object) (snapshot, error) {
+	var s snapshot
+	if !intent.UUID(uid) || checkUID(ctx, k, uid, "") != nil {
+		return s, errIdentity
+	}
+	live := map[string]object{}
+	for _, kind := range order {
+		path := collections[kind]
+		if kind == "Deployment" {
+			// A second controller installation in a different namespace can
+			// also reconcile the shared, cluster-wide Flux custom resources.
+			path = "/apis/apps/v1/deployments"
+		} else if strings.Contains(path, "/namespaces/") && live["Namespace/"+namespace] == nil {
+			continue
+		}
+		items, err := list(ctx, k, path, kind)
+		if err != nil {
+			return s, err
+		}
+		for _, o := range items {
+			if !relevant(o) {
+				continue
+			}
+			if live[id(o)] != nil || !owns(o) {
+				return s, errForeign
+			}
+			live[id(o)] = o
+		}
+	}
+	for _, doc := range docs {
+		o := live[id(doc)]
+		if o == nil {
+			break
+		}
+		if !equivalent(bind(doc, s.namespaceUID()), o, field(doc, "kind")) {
+			return s, fmt.Errorf("%s, %w", id(doc), errForeign)
+		}
+		s.uids = append(s.uids, field(child(o, "metadata"), "uid"))
+		if !ready(o) && s.pending == "" {
+			s.pending = "waiting for " + id(doc)
+			s.schemaPending = o["kind"] == "CustomResourceDefinition"
+		}
+	}
+	if len(live) != len(s.uids) {
+		return s, errForeign
+	}
+	if len(live) != 0 && len(live) < len(docs) {
+		for _, doc := range docs[:len(live)] {
+			if doc["kind"] == "CustomResourceDefinition" && ready(live[id(doc)]) {
+				if err := emptyResources(ctx, k, doc); err != nil {
+					return s, err
+				}
+			}
+		}
+		// A pre-existing pod must not inherit controller privileges when
+		// the service accounts or role bindings are created.
+		pods, err := list(ctx, k, "/api/v1/namespaces/flux-system/pods", "Pod")
+		if err != nil {
+			return s, err
+		}
+		for _, pod := range pods {
+			sa := field(child(pod, "spec"), "serviceAccountName")
+			if live["Deployment/"+sa] == nil || child(pod, "metadata", "labels")["app"] != sa {
+				return s, errForeign
+			}
+		}
+	}
+	return s, nil
+}
