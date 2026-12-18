@@ -43,6 +43,42 @@ func example(t testing.TB) (Mesh, map[string][]byte) {
 	return m, keys
 }
 
+func hubOnly(t testing.TB) (Mesh, map[string][]byte) {
+	t.Helper()
+	m, keys := example(t)
+	hub := m.Nodes[m.Hub]
+	m.Nodes = map[string]Node{m.Hub: {
+		Link: hub.Link, DHCP4: true, ControlPlane: true, PublicKey: hub.PublicKey, Tunnel: hub.Tunnel,
+	}}
+	m.TransportCIDRs, m.APICIDRs = nil, nil
+	return m, keys
+}
+
+func TestRefuseUnsafeLoneHub(t *testing.T) {
+	for name, change := range map[string]func(*Mesh){
+		"no node":     func(m *Mesh) { m.Nodes = nil },
+		"missing hub": func(m *Mesh) { m.Hub = "" },
+		"worker": func(m *Mesh) {
+			n := m.Nodes[m.Hub]
+			n.ControlPlane = false
+			m.Nodes[m.Hub] = n
+		},
+		"transport with no peer": func(m *Mesh) { m.TransportCIDRs = []netip.Prefix{prefix("198.51.100.40/32")} },
+		"missing endpoint":       func(m *Mesh) { m.Endpoint = netip.AddrPort{} },
+		"no admin":               func(m *Mesh) { m.AdminAPI = true; m.AdminCIDRs = nil },
+		"no pods":                func(m *Mesh) { m.PodCIDRs = nil },
+		"wide administrator":     func(m *Mesh) { m.AdminAPI = true; m.AdminCIDRs = []netip.Prefix{prefix("10.55.9.0/24")} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, keys := hubOnly(t)
+			change(&m)
+			if b, err := m.Render("hub", keys["hub"]); err == nil || b != nil {
+				t.Fatal("unsafe lone hub accepted")
+			}
+		})
+	}
+}
+
 func TestRender(t *testing.T) {
 	m, keys := example(t)
 	for _, name := range []string{"hub", "nat", "metal"} {

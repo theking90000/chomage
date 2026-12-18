@@ -63,6 +63,10 @@ func TestTalosMetal(t *testing.T) {
 				t.Fatalf("expected exactly one %s", kind)
 			}
 		}
+		if len(m.Nodes) == 1 {
+			docs, rules := inspectDocuments(t, machine, true)
+			checkLoneHub(t, m, keys[name], docs, rules)
+		}
 		run(machine, "validate", "--config", "/dev/stdin", "--mode", "metal", "--strict")
 		clear(machine)
 	}
@@ -82,4 +86,10 @@ func TestTalosMetal(t *testing.T) {
 		m.Nodes[name] = n
 	}
 	validate("nat")
+
+	// A preconfigured hub must be valid without any peer or transport rule.
+	m, keys = hubOnly(t)
+	validate(m.Hub)
+	m.AdminAPI = true
+	validate(m.Hub)
 }

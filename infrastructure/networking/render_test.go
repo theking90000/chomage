@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -24,6 +25,11 @@ func inspectPatch(t *testing.T, m Mesh, name string, keys map[string][]byte) (ma
 			t.Fatal("patch included the wrong private material")
 		}
 	}
+	return inspectDocuments(t, b, false)
+}
+
+func inspectDocuments(t *testing.T, b []byte, generated bool) (map[string]document, map[string]string) {
+	t.Helper()
 	docs := map[string]document{}
 	rules := map[string]string{}
 	decoder := yaml.NewDecoder(bytes.NewReader(b))
@@ -35,7 +41,19 @@ func inspectPatch(t *testing.T, m Mesh, name string, keys map[string][]byte) (ma
 			t.Fatal("invalid YAML")
 		}
 		var doc document
-		if n.Decode(&doc) != nil || doc.APIVersion != "v1alpha1" {
+		if n.Decode(&doc) != nil {
+			t.Fatal("invalid document")
+		}
+		if generated {
+			// Talos adds unrelated, repeatable machine documents. Inspect
+			// all WireGuard and ingress documents after the strategic merge.
+			switch doc.Kind {
+			case "WireguardConfig", "NetworkDefaultActionConfig", "NetworkRuleConfig":
+			default:
+				continue
+			}
+		}
+		if doc.APIVersion != "v1alpha1" {
 			t.Fatal("invalid document")
 		}
 		id := doc.Kind
@@ -66,6 +84,70 @@ func inspectPatch(t *testing.T, m Mesh, name string, keys map[string][]byte) (ma
 		t.Fatal("expected blocked host ingress by default")
 	}
 	return docs, rules
+}
+
+func checkLoneHub(t *testing.T, m Mesh, key []byte, docs map[string]document, rules map[string]string) {
+	t.Helper()
+	want := map[string]string{"tcp/50000": "[203.0.113.8/32]", "tcp/6443": "[10.244.0.0/16]"}
+	if m.AdminAPI {
+		want["tcp/6443"] = "[10.244.0.0/16 203.0.113.8/32]"
+	}
+	if !maps.Equal(rules, want) {
+		t.Fatal("unexpected ingress on the lone control plane")
+	}
+	wg := docs["WireguardConfig"]
+	if wg.Name != "wg0" || !wg.Up || wg.MTU != 1420 || wg.ListenPort != m.Endpoint.Port() ||
+		wg.PrivateKey != base64.StdEncoding.EncodeToString(key) || !slices.Equal(wg.Addresses, []address{{"10.68.0.1/32"}}) ||
+		len(wg.Peers) != 0 || len(wg.Routes) != 0 {
+		t.Fatal("invalid lone hub key, listener, tunnel address, peers or routes")
+	}
+}
+
+func TestLoneHubFirewallAndRoutes(t *testing.T) {
+	m, keys := hubOnly(t)
+	for _, enabled := range []bool{false, true} {
+		m.AdminAPI = enabled
+		docs, rules := inspectPatch(t, m, m.Hub, keys)
+		checkLoneHub(t, m, keys[m.Hub], docs, rules)
+	}
+}
+
+func TestAdminAPIOnlyChangesControlPlaneKubernetesAccess(t *testing.T) {
+	m, keys := example(t)
+	other := m.Nodes["metal"]
+	other.ControlPlane = true
+	m.Nodes["metal"] = other
+	m.AdminCIDRs = append(m.AdminCIDRs, prefix("192.168.9.4/32"), prefix("fd55::7/128"))
+	want := map[string]string{
+		"hub":   "[10.244.0.0/16 10.55.0.0/28 10.68.0.2/32 10.68.0.3/32 192.168.9.4/32 203.0.113.8/32 fd55::7/128]",
+		"metal": "[10.244.0.0/16 10.55.0.0/28 10.68.0.1/32 10.68.0.2/32 192.168.9.4/32 203.0.113.8/32 fd55::7/128]",
+	}
+	for _, name := range []string{"hub", "metal", "nat"} {
+		m.AdminAPI = false
+		_, before := inspectPatch(t, m, name, keys)
+		m.AdminAPI = true
+		_, after := inspectPatch(t, m, name, keys)
+		if sources, ok := want[name]; ok {
+			before["tcp/6443"] = sources
+		}
+		if !maps.Equal(before, after) {
+			t.Fatal("administrator access changed unrelated ingress or missed a control plane")
+		}
+	}
+}
+
+func TestAdminAPIDisallowsPrivateRanges(t *testing.T) {
+	for _, network := range []string{"10.55.9.0/24", "fd55::/64"} {
+		m, keys := example(t)
+		m.AdminCIDRs = []netip.Prefix{prefix("203.0.113.8/32"), prefix(network)}
+		if err := m.Validate(); err != nil {
+			t.Fatal("private Talos management prefixes should still be valid", err)
+		}
+		m.AdminAPI = true
+		if b, err := m.Render("nat", keys["nat"]); err == nil || b != nil {
+			t.Fatal("wide administrator source accepted for Kubernetes API")
+		}
+	}
 }
 
 func TestHubFirewallAndRoutes(t *testing.T) {

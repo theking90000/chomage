@@ -136,18 +136,24 @@ func (m Mesh) firewall(name string, others []string) []document {
 			control = append(control, host(node.Tunnel))
 		}
 	}
-	transport := m.TransportCIDRs
-	if name != m.Hub {
-		transport = []netip.Prefix{host(m.Endpoint.Addr())}
+	if len(others) > 0 {
+		transport := m.TransportCIDRs
+		if name != m.Hub {
+			transport = []netip.Prefix{host(m.Endpoint.Addr())}
+		}
+		allow("wireguard", "udp", []uint16{m.Endpoint.Port()}, transport)
+		allow("overlay", "udp", []uint16{m.overlay()}, nodes)
+		allow("kubelet", "tcp", []uint16{10250}, control)
 	}
-	allow("wireguard", "udp", []uint16{m.Endpoint.Port()}, transport)
-	allow("overlay", "udp", []uint16{m.overlay()}, nodes)
-	allow("kubelet", "tcp", []uint16{10250}, control)
 	if m.Nodes[name].ControlPlane {
 		allow("apid", "tcp", []uint16{50000}, control, m.AdminCIDRs)
 		allow("trustd", "tcp", []uint16{50001}, nodes)
 		allow("etcd", "tcp", []uint16{2379, 2380}, control)
-		allow("kube-api", "tcp", []uint16{6443}, nodes, m.PodCIDRs, m.APICIDRs)
+		var admins []netip.Prefix
+		if m.AdminAPI {
+			admins = m.AdminCIDRs
+		}
+		allow("kube-api", "tcp", []uint16{6443}, nodes, m.PodCIDRs, m.APICIDRs, admins)
 	} else {
 		allow("apid", "tcp", []uint16{50000}, control)
 	}

@@ -44,14 +44,17 @@ type Node struct {
 }
 
 // Mesh has a single public UDP endpoint. AdminCIDRs authorize Talos
-// management on control planes. APICIDRs add private Kubernetes API sources.
-// PodCIDRs grant only API access. TransportCIDRs enumerate the source ranges
-// seen by the hub after NAT. Zero OverlayPort and MTU select 4789 and 1420.
+// management on control planes. AdminAPI also grants these hosts Kubernetes
+// API access and requires individual /32 or /128 addresses. APICIDRs add
+// private Kubernetes API sources. PodCIDRs grant only API access.
+// TransportCIDRs enumerate sources seen by the hub after NAT and must be
+// empty until the first spoke. Zero OverlayPort and MTU select 4789 and 1420.
 type Mesh struct {
 	Hub                                            string
 	Endpoint                                       netip.AddrPort
 	Nodes                                          map[string]Node
 	AdminCIDRs, APICIDRs, PodCIDRs, TransportCIDRs []netip.Prefix
+	AdminAPI                                       bool
 	OverlayPort, MTU                               uint16
 }
 
@@ -190,17 +193,31 @@ func validSources(prefixes []netip.Prefix, privateOnly, hostOnly bool) bool {
 // Validate checks the whole topology without a private key or any I/O.
 // It cannot attest to reachability, forwarding or the real packet source.
 func (m Mesh) Validate() error {
-	_, ok := m.Nodes[m.Hub]
-	if !ok || len(m.Nodes) < 2 || len(m.Nodes) > 256 {
-		return errors.New("expected a named hub and between 2 and 256 mesh nodes")
+	hub, ok := m.Nodes[m.Hub]
+	if !ok || len(m.Nodes) > 256 {
+		return errors.New("expected a named hub and between 1 and 256 mesh nodes")
+	}
+	if len(m.Nodes) == 1 {
+		if !hub.ControlPlane || len(m.TransportCIDRs) != 0 {
+			return errors.New("a lone hub must be a control plane with no transport sources")
+		}
+	} else if len(m.TransportCIDRs) == 0 {
+		return errors.New("WireGuard transport sources are required for a hub with spokes")
 	}
 	endpoint := m.Endpoint.Addr()
 	if !unicast(endpoint) || endpoint.IsPrivate() || m.Endpoint.Port() == 0 || m.Endpoint.Port() == m.overlay() || m.mtu() < 1280 || m.mtu() > 1420 {
 		return errors.New("expected a public hub IP, distinct UDP ports and a WireGuard MTU between 1280 and 1420")
 	}
 	if len(m.AdminCIDRs) == 0 || !validSources(m.AdminCIDRs, false, true) || !validSources(m.APICIDRs, true, false) ||
-		len(m.PodCIDRs) == 0 || !validSources(m.PodCIDRs, true, false) || len(m.TransportCIDRs) == 0 || !validSources(m.TransportCIDRs, false, false) {
+		len(m.PodCIDRs) == 0 || !validSources(m.PodCIDRs, true, false) || !validSources(m.TransportCIDRs, false, false) {
 		return errors.New("expected canonical scoped administration, API, pod and WireGuard transport sources")
+	}
+	if m.AdminAPI {
+		for _, p := range m.AdminCIDRs {
+			if !p.IsSingleIP() {
+				return errors.New("administrator access to the Kubernetes API requires individual host addresses")
+			}
+		}
 	}
 	for _, p := range m.TransportCIDRs {
 		if p.Addr().Is4() != endpoint.Is4() {
