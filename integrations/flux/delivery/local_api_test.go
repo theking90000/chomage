@@ -40,7 +40,8 @@ func (a localAPI) installSchemas(t *testing.T) {
 		t.Fatal("unexpected Flux v2.10.2 export")
 	}
 	wanted := map[string]bool{"gitrepositories.source.toolkit.fluxcd.io": true, "helmrepositories.source.toolkit.fluxcd.io": true,
-		"helmreleases.helm.toolkit.fluxcd.io": true, "kustomizations.kustomize.toolkit.fluxcd.io": true}
+		"ocirepositories.source.toolkit.fluxcd.io": true,
+		"helmreleases.helm.toolkit.fluxcd.io":      true, "kustomizations.kustomize.toolkit.fluxcd.io": true}
 	d := yaml.NewDecoder(bytes.NewReader(raw))
 	for {
 		var o obj
@@ -87,16 +88,21 @@ func (a localAPI) binding(t *testing.T, name string) client {
 	host, err := ssh.NewPublicKey(pub)
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), append([]byte(c.GitOps.Host()+" "), ssh.MarshalAuthorizedKey(host)...), 0600))
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	must(t, err)
-	key, err := ssh.MarshalPrivateKey(priv, "local")
-	must(t, err)
-	must(t, os.WriteFile(filepath.Join(dir, "flux"), pem.EncodeToMemory(key), 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "flux"), localSSHKey(t), 0600))
 	k.config = c
 	k.approval, err = loadApproval(c, dir)
 	must(t, err)
 	t.Cleanup(k.approval.close)
 	return k
+}
+
+func localSSHKey(t *testing.T) []byte {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	key, err := ssh.MarshalPrivateKey(priv, "local")
+	must(t, err)
+	return pem.EncodeToMemory(key)
 }
 
 func TestLocalAPI(t *testing.T) {
@@ -138,6 +144,7 @@ func TestLocalAPI(t *testing.T) {
 		api.verify(t, &k)
 	})
 	t.Run("core-to-helm", api.transition)
+	t.Run("repository", api.repository)
 }
 
 func assertLocalDefaults(t *testing.T, kind string, actual obj) {
@@ -163,32 +170,47 @@ func (a localAPI) report(t *testing.T, k *client) {
 		if !fluxKind(o.Kind) || o.Kind == "HelmRepository" && field(o.Fields, "spec", "type") == "oci" {
 			continue
 		}
-		group, _, _ := strings.Cut(o.APIVersion, "/")
-		patch := func(value obj, flags ...string) {
-			args := []string{"patch", strings.ToLower(o.Kind) + "." + group, o.Metadata.Name, "--namespace", o.Metadata.Namespace,
-				"--field-manager=local-controller", "--type=merge", "--patch-file=/dev/stdin"}
-			_, err := a.run(t.Context(), encode(t, value), append(args, flags...)...)
-			must(t, err)
-		}
-		patch(obj{"metadata": obj{"finalizers": []string{"finalizers.fluxcd.io"}}})
-		live, err := k.get(t.Context(), o)
-		must(t, err)
-		generation := child(live, "metadata")["generation"]
-		now := time.Now().UTC().Format(time.RFC3339)
-		status := obj{"observedGeneration": generation, "conditions": []obj{{"type": "Ready", "status": "True", "observedGeneration": generation,
-			"lastTransitionTime": now, "reason": "LocalFixture", "message": "Synthetic observation"}}}
-		rev := k.fluxRevision(k.revision)
-		if o.Kind == "Kustomization" {
-			status["lastAttemptedRevision"], status["lastAppliedRevision"] = rev, rev
-		} else {
-			digest := "sha256:" + strings.Repeat("a", 64)
-			if o.Kind == "HelmRepository" {
-				rev = digest
-			}
-			status["artifact"] = obj{"revision": rev, "digest": digest, "lastUpdateTime": now, "path": "index", "url": "https://example.invalid/index"}
-		}
-		patch(obj{"status": status}, "--subresource=status")
+		a.ready(t, k, o)
 	}
+}
+
+func (a localAPI) patch(t *testing.T, o kubernetes.Object, value obj, flags ...string) {
+	t.Helper()
+	group, _, _ := strings.Cut(o.APIVersion, "/")
+	args := []string{"patch", strings.ToLower(o.Kind) + "." + group, o.Metadata.Name, "--namespace", o.Metadata.Namespace,
+		"--field-manager=local-controller", "--type=merge", "--patch-file=/dev/stdin"}
+	_, err := a.run(t.Context(), encode(t, value), append(args, flags...)...)
+	must(t, err)
+}
+
+func (a localAPI) ready(t *testing.T, k *client, o kubernetes.Object) {
+	t.Helper()
+	a.patch(t, o, obj{"metadata": obj{"finalizers": []string{"finalizers.fluxcd.io"}}})
+	live, err := k.get(t.Context(), o)
+	must(t, err)
+	generation := child(live, "metadata")["generation"]
+	now := time.Now().UTC().Format(time.RFC3339)
+	status := obj{"observedGeneration": generation, "conditions": []obj{{"type": "Ready", "status": "True", "observedGeneration": generation,
+		"lastTransitionTime": now, "reason": "LocalFixture", "message": "Synthetic observation"}}}
+	rev := k.fluxRevision(k.revision)
+	switch o.Kind {
+	case "Kustomization":
+		status["lastAttemptedRevision"], status["lastAppliedRevision"] = rev, rev
+	case "HelmRelease":
+		_, app, _ := k.config.RepositoryClient()
+		status["lastAttemptedRevisionDigest"] = app.Repository.ChartDigest
+		status["lastAttemptedRevision"] = app.Version + "+" + strings.TrimPrefix(app.Repository.ChartDigest, "sha256:")[:12]
+	default:
+		digest := "sha256:" + strings.Repeat("a", 64)
+		if o.Kind == "HelmRepository" {
+			rev = digest
+		} else if o.Kind == "OCIRepository" {
+			_, app, _ := k.config.RepositoryClient()
+			rev = app.Version + "@" + app.Repository.ChartDigest
+		}
+		status["artifact"] = obj{"revision": rev, "digest": digest, "lastUpdateTime": now, "path": "index", "url": "https://example.invalid/index"}
+	}
+	a.patch(t, o, obj{"status": status}, "--subresource=status")
 }
 
 func (a localAPI) verify(t *testing.T, k *client) {
@@ -214,10 +236,16 @@ func (a localAPI) verify(t *testing.T, k *client) {
 
 func (a localAPI) checkAccess(t *testing.T, ns, account, target, verb, group, resource string, want bool) {
 	t.Helper()
+	a.namedAccess(t, ns, account, target, verb, group, resource, "", want)
+}
+
+func (a localAPI) namedAccess(t *testing.T, ns, account, target, verb, group, resource, name string, want bool) {
+	t.Helper()
+	base, part, _ := strings.Cut(resource, "/")
 	sar := obj{"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": obj{
 		"user":               "system:serviceaccount:" + ns + ":" + account,
 		"groups":             []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:" + ns},
-		"resourceAttributes": obj{"namespace": target, "verb": verb, "group": group, "resource": resource},
+		"resourceAttributes": obj{"namespace": target, "verb": verb, "group": group, "resource": base, "subresource": part, "name": name},
 	}}
 	b, err := a.run(t.Context(), encode(t, sar), "create", "--raw=/apis/authorization.k8s.io/v1/subjectaccessreviews", "-f", "-")
 	must(t, err)
@@ -225,7 +253,7 @@ func (a localAPI) checkAccess(t *testing.T, ns, account, target, verb, group, re
 	must(t, json.Unmarshal(b, &result))
 	if result["kind"] != "SubjectAccessReview" || result["apiVersion"] != sar["apiVersion"] ||
 		field(result, "status", "evaluationError") != "" || child(result, "status")["allowed"] != want {
-		t.Fatalf("%s/%s must have allowed=%v for %s on %s/%s", ns, account, want, verb, target, resource)
+		t.Fatalf("%s/%s must have allowed=%v for %s on %s/%s/%s", ns, account, want, verb, target, resource, name)
 	}
 }
 

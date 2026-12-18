@@ -51,11 +51,12 @@ CGO_ENABLED=0 GOPROXY=off GOENV=off GOTOOLCHAIN=local GOWORK=off go test -buildv
     -c -tags localapi -o "$tools/check" ./integrations/flux/delivery
 
 # No host network, home, sockets, config, disk state or writable host mount.
-# The fixture is the public example already used by the delivery unit tests.
+# Both fixtures are public synthetic resources shipped with the product.
 bwrap --unshare-user --unshare-net --unshare-pid --unshare-ipc --unshare-uts \
     --unshare-cgroup-try --disable-userns --assert-userns-disabled --cap-drop ALL \
     --uid 1000 --gid 1000 --hostname chomage-local-api --new-session --die-with-parent \
     --clearenv --setenv PATH /bin --setenv HOME /tmp --setenv GOMAXPROCS 2 \
     --ro-bind "$tools" /bin --ro-bind examples/chomage.yaml /examples/chomage.yaml \
+    --ro-bind applications/dashboard/examples/console.yaml /examples/console.yaml \
     --dev /dev --proc /proc --size 536870912 --tmpfs /tmp --chmod 0700 /tmp \
     --remount-ro / --chdir /tmp /bin/check -test.v -test.run '^TestLocalAPI$' -test.timeout 4m
