@@ -1,0 +1,152 @@
+package installation
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/machines/debian"
+)
+
+var errCancelled = errors.New("installation cancelled, review the last published checkpoint before continuing")
+
+type terminal struct {
+	out  io.Writer
+	line func(context.Context) (string, error)
+}
+
+// Installation consent is interactive and local. Piped stdin, command-line
+// arguments and Git resources cannot supply a confirmation.
+func privateTerminal() (terminal, io.Closer, error) {
+	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return terminal{}, nil, errors.New("a private interactive terminal is required for installation")
+	}
+	if !term.IsTerminal(int(f.Fd())) {
+		f.Close()
+		return terminal{}, nil, errCancelled
+	}
+	r := bufio.NewReaderSize(f, 1024)
+	line := func(ctx context.Context) (string, error) {
+		p := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLIN}}
+		for r.Buffered() == 0 {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			n, err := unix.Poll(p, 250)
+			if err == unix.EINTR {
+				continue
+			}
+			if err != nil || n > 0 && p[0].Revents != unix.POLLIN {
+				return "", errCancelled
+			}
+			if n > 0 {
+				break
+			}
+		}
+		b, err := r.ReadSlice('\n')
+		if err != nil {
+			return "", errCancelled
+		}
+		return strings.TrimSpace(string(b)), ctx.Err()
+	}
+	return terminal{out: f, line: line}, f, nil
+}
+
+func (t terminal) ask(ctx context.Context, question string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if _, err := fmt.Fprint(t.out, question, " "); err != nil {
+		return "", errCancelled
+	}
+	answer, err := t.line(ctx)
+	if err != nil {
+		return "", err
+	}
+	return answer, ctx.Err()
+}
+
+func (t terminal) confirm(ctx context.Context, description, phrase string) error {
+	value, err := t.ask(ctx, fmt.Sprintf("\n%s\nType %q to continue, or press Enter to stop.", description, phrase))
+	if err != nil {
+		return err
+	}
+	if value != phrase {
+		return errCancelled
+	}
+	return nil
+}
+
+// Numeric, direct targets avoid workstation SSH aliases and DNS changes.
+func parseAddress(raw string) (string, uint16, error) {
+	host, port := raw, "22"
+	if strings.Contains(raw, ":") {
+		var err error
+		host, port, err = net.SplitHostPort(raw)
+		if err != nil {
+			return "", 0, debian.ErrInvalidTarget
+		}
+	}
+	ip, err := netip.ParseAddr(host)
+	n, e := strconv.ParseUint(port, 10, 16)
+	if err != nil || !ip.Is4() || !intent.Address(host) || e != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+		return "", 0, debian.ErrInvalidTarget
+	}
+	return host, uint16(n), nil
+}
+
+type hostVerification func(context.Context, string, uint16, string) (string, error)
+
+func (t terminal) enrollment(ctx context.Context, verify hostVerification) (string, debian.Target, error) {
+	var candidate debian.Target
+	name, err := t.ask(ctx, "First control plane name [beacon]")
+	if err != nil {
+		return "", candidate, err
+	}
+	if name == "" {
+		name = "beacon"
+	}
+	if !intent.Name(name) {
+		return "", candidate, errors.New("choose a short DNS label for the machine")
+	}
+	address, err := t.ask(ctx, "Fresh Debian guest IPv4 address, optionally followed by an SSH port")
+	if err != nil {
+		return "", candidate, err
+	}
+	candidate.Address, candidate.Port, err = parseAddress(address)
+	if err != nil {
+		return "", debian.Target{}, err
+	}
+	user, err := t.ask(ctx, "Account with the machine public key, debian with passwordless sudo or root [debian]")
+	if err != nil {
+		return "", debian.Target{}, err
+	}
+	if user == "" {
+		user = "debian"
+	}
+	if user != "root" && user != "debian" {
+		return "", debian.Target{}, debian.ErrInvalidTarget
+	}
+	candidate.User = user
+	pin, err := t.ask(ctx, fmt.Sprintf("Verify %s at the provider console. Run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\nEnter only its public SHA256 fingerprint, including SHA256:", candidate.Address))
+	if err != nil {
+		return "", debian.Target{}, err
+	}
+	candidate.HostKey, err = verify(ctx, candidate.Address, candidate.Port, pin)
+	if err != nil {
+		return "", debian.Target{}, err
+	}
+	return name, candidate, nil
+}
