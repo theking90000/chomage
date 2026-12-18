@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
-	"sync/atomic"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
@@ -230,28 +229,15 @@ func (i *installer) ramBoot(ctx context.Context, consoleBoot string) error {
 		i.current.Cluster.Talos != req.Version || i.current.Cluster.Trust.Pending != intent.Booting {
 		return debian.ErrIdentity
 	}
-	// A later invocation cannot recover this one-use check from Git. The
-	// helper must already hold its exclusive guard before calling it.
-	reservation := i.git.checkout
-	if reservation.Revision() == previous {
-		return errRevision
-	}
-	var consumed atomic.Bool
-	defer consumed.Store(true) // Invalidate even an unused approval on return.
-	req.VerifyReservation = func(ctx context.Context) error {
-		if !consumed.CompareAndSwap(false, true) || i.git.checkout != reservation ||
-			i.current.Cluster.Trust.Pending != intent.Booting {
-			return errRevision
-		}
-		if err := i.keys.Verify(reservation.Directory(), i.current); err != nil {
-			return err
-		}
-		return i.git.verify(ctx, i.current)
-	}
 	key := i.keys.MachineSSH()
 	defer clear(key)
 	i.debianBoot = f.BootID
-	if err = i.ops.boot(ctx, req, key); err != nil {
+	err = i.withReservation(previous, intent.Booting, func(verify func(context.Context) error) error {
+		// The Debian helper holds the exclusive guard during verification.
+		req.VerifyReservation = verify
+		return i.ops.boot(ctx, req, key)
+	})
+	if err != nil {
 		return errors.Join(err, errors.New("boot checkpoint retained, inspect the provider console before continuing, no automatic second handoff"))
 	}
 	return nil

@@ -33,13 +33,6 @@ func workerPlan(c intent.Config) (string, error) {
 	}
 }
 
-func (i *installer) verifyCheckpoint(ctx context.Context) error {
-	if err := i.keys.Verify(i.git.checkout.Directory(), i.current); err != nil {
-		return err
-	}
-	return i.git.verify(ctx, i.current)
-}
-
 // Enroll one worker using the same discovery and public constraints as
 // the hub. Only the operator can confirm what the hub sees after NAT.
 func (i *installer) enrollWorker(ctx context.Context, name string, m intent.Machine, summary string) error {

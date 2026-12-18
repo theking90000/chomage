@@ -142,7 +142,10 @@ func simulate(t *testing.T) *drill {
 				t.Fatal("incorrect client permissions")
 			}
 		}
-		return proof{boot: installedID, start: func(_ context.Context, c intent.Config) error {
+		return proof{boot: installedID, start: func(ctx context.Context, c intent.Config, check func(context.Context) error) error {
+			if err := check(ctx); err != nil {
+				return err
+			}
 			verify(intent.StartingEtcd)
 			if c.Cluster.Trust.Pending != intent.StartingEtcd {
 				t.Fatal("missing durable transition")
@@ -201,6 +204,23 @@ func TestOneCommandFromEmptyInventory(t *testing.T) {
 	}
 }
 
+func TestEtcdRequiresCurrentGitAtDispatch(t *testing.T) {
+	d := simulate(t)
+	check := d.ops.check
+	d.ops.check = func(ctx context.Context, c intent.Config, dir string) (proof, error) {
+		p, err := check(ctx, c, dir)
+		start := p.start
+		p.start = func(ctx context.Context, c intent.Config, verify func(context.Context) error) error {
+			d.remote.head = strings.Repeat("a", 40)
+			return start(ctx, c, verify)
+		}
+		return p, err
+	}
+	if _, err := d.run(t.Context()); !errors.Is(err, errRevision) || d.current.Cluster.Trust.Pending != intent.StartingEtcd || !reflect.DeepEqual(d.effects, []string{"boot", "disk"}) {
+		t.Fatal("sent etcd request with superseded reservation", err, d.effects)
+	}
+}
+
 func TestUnknownResultsNeverReplayAnOperation(t *testing.T) {
 	d := simulate(t)
 	boot := d.ops.boot
@@ -226,8 +246,8 @@ func TestUnknownResultsNeverReplayAnOperation(t *testing.T) {
 	d.ops.check = func(ctx context.Context, c intent.Config, dir string) (proof, error) {
 		p, e := check(ctx, c, dir)
 		start := p.start
-		p.start = func(ctx context.Context, c intent.Config) error {
-			must(t, start(ctx, c))
+		p.start = func(ctx context.Context, c intent.Config, verify func(context.Context) error) error {
+			must(t, start(ctx, c, verify))
 			return commission.ErrAmbiguous
 		}
 		return p, e

@@ -22,8 +22,9 @@ upgrade, snapshot restore, reset, Git or Flux operation.
    `starting-etcd` under exclusive control of the instance. The only allowed
    intent change is the pending phase. `proof.Recheck` can verify the staged
    target again before final confirmation.
-3. Call `Bootstrap` once. It repeats the checks, consumes the proof across
-   copies, and issues one [single-node bootstrap command](https://github.com/siderolabs/talos/blob/v1.14.8/cmd/talosctl/cmd/talos/bootstrap.go).
+3. Call `Bootstrap` once with a callback to recheck the published reservation.
+   It repeats the checks, consumes the proof across copies, calls the verifier
+   and, if successful, issues one [single-node bootstrap command](https://github.com/siderolabs/talos/blob/v1.14.8/cmd/talosctl/cmd/talos/bootstrap.go).
    A successful return means the API acknowledged the request.
 4. Use only `Ready` after dispatch or when resuming at `starting-etcd`.
    It verifies Talos health, one healthy voting member, the Kubernetes

@@ -11,6 +11,31 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
+func currentReservation(ctx context.Context) error { return ctx.Err() }
+
+func TestProofRequiresCurrentReservation(t *testing.T) {
+	s, f := fixture(t, false)
+	p, err := s.check()
+	must(t, err)
+	if err := s.bootstrap(p, nil); !errors.Is(err, ErrProof) || f.dispatch.Load() != 0 {
+		t.Fatal("missing reservation accepted", err)
+	}
+	before := f.reads.Load()
+	stale := errors.New("stale revision")
+	err = s.bootstrap(p, func(context.Context) error {
+		if f.reads.Load() <= before || f.dispatch.Load() != 0 {
+			t.Fatal("check was outside the dispatch boundary")
+		}
+		return stale
+	})
+	if !errors.Is(err, stale) || f.dispatch.Load() != 0 || p.valid() {
+		t.Fatal("lost or reused a denied reservation", err)
+	}
+	if !errors.Is(s.bootstrap(p, currentReservation), ErrProof) || f.dispatch.Load() != 0 {
+		t.Fatal("denied proof reused")
+	}
+}
+
 func TestConsentAndSingleDispatch(t *testing.T) {
 	s, f := fixture(t, false)
 	p, err := s.check()
@@ -22,10 +47,10 @@ func TestConsentAndSingleDispatch(t *testing.T) {
 		t.Fatal("read-only recheck", err)
 	}
 	cp := *p
-	if err = s.bootstrap(p); err != nil || f.dispatch.Load() != 1 || f.reads.Load() != 3*initial {
+	if err = s.bootstrap(p, currentReservation); err != nil || f.dispatch.Load() != 1 || f.reads.Load() != 3*initial {
 		t.Fatal("fresh recheck before dispatch", err)
 	}
-	if !errors.Is(s.bootstrap(&cp), ErrProof) || !errors.Is(s.recheck(p), ErrProof) || f.dispatch.Load() != 1 {
+	if !errors.Is(s.bootstrap(&cp, currentReservation), ErrProof) || !errors.Is(s.recheck(p), ErrProof) || f.dispatch.Load() != 1 {
 		t.Fatal("proof was reused")
 	}
 	if _, err := s.ready(); !errors.Is(err, ErrPending) || f.dispatch.Load() != 1 {
@@ -51,7 +76,7 @@ func TestConcurrentCopiesCannotRepeat(t *testing.T) {
 	for range 16 {
 		cp := *p
 		wg.Go(func() {
-			err := s.bootstrap(&cp)
+			err := s.bootstrap(&cp, currentReservation)
 			if err == nil {
 				success.Add(1)
 			} else if !errors.Is(err, ErrProof) {
@@ -90,11 +115,11 @@ func TestUnconfirmedDispatch(t *testing.T) {
 					return original(args...)
 				}
 			}
-			err = s.bootstrap(p)
+			err = s.bootstrap(p, currentReservation)
 			if !errors.Is(err, ErrAmbiguous) || errors.Is(err, ErrPending) || strings.Contains(err.Error(), "SECRET") {
 				t.Fatal("incorrect ambiguous failure", err)
 			}
-			if !errors.Is(s.bootstrap(p), ErrProof) || f.dispatch.Load() != 1 {
+			if !errors.Is(s.bootstrap(p, currentReservation), ErrProof) || f.dispatch.Load() != 1 {
 				t.Fatal("uncertain RPC repeated")
 			}
 		})
@@ -144,7 +169,7 @@ func TestRejectMismatchedConsent(t *testing.T) {
 					return b, err
 				}
 			}
-			if err = s.bootstrap(p); err == nil || errors.Is(err, ErrAmbiguous) || f.dispatch.Load() != 0 {
+			if err = s.bootstrap(p, currentReservation); err == nil || errors.Is(err, ErrAmbiguous) || f.dispatch.Load() != 0 {
 				t.Fatal("unsafe consent", err)
 			}
 		})
@@ -163,7 +188,7 @@ func TestPendingCheckpointIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if _, err := Ready(ctx, c, ""); !errors.Is(err, ErrRequest) || !errors.Is(Bootstrap(ctx, c, "", p), ErrRequest) || !errors.Is(p.Recheck(ctx, c, ""), ErrRequest) {
+	if _, err := Ready(ctx, c, ""); !errors.Is(err, ErrRequest) || !errors.Is(Bootstrap(ctx, c, "", p, currentReservation), ErrRequest) || !errors.Is(p.Recheck(ctx, c, ""), ErrRequest) {
 		t.Fatal("installing authorized an action")
 	}
 	c.Cluster.Trust.Pending = intent.StartingEtcd
@@ -173,7 +198,7 @@ func TestPendingCheckpointIsolation(t *testing.T) {
 	if got, err := Check(ctx, c, ""); got != nil || !errors.Is(err, ErrRequest) {
 		t.Fatal("minted a replacement proof")
 	}
-	if !errors.Is(Bootstrap(ctx, c, "", nil), ErrProof) || !errors.Is((*Proof)(nil).Recheck(ctx, c, ""), ErrProof) || (*Proof)(nil).BootID() != "" {
+	if !errors.Is(Bootstrap(ctx, c, "", nil, currentReservation), ErrProof) || !errors.Is((*Proof)(nil).Recheck(ctx, c, ""), ErrProof) || (*Proof)(nil).BootID() != "" {
 		t.Fatal("uninitialized proof accepted")
 	}
 	c.GitOps.Repository = "ssh://git@git.example.org/group/different.git"

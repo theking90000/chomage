@@ -196,16 +196,16 @@ func TestPublicOfflineCommissioning(t *testing.T) {
 	}
 	changed := c
 	changed.Cluster.Trust.KubernetesCA = "sha256:" + strings.Repeat("c", 64)
-	if err := Bootstrap(ctx, changed, dir, p); !errors.Is(err, ErrProfile) {
+	if err := Bootstrap(ctx, changed, dir, p, currentReservation); !errors.Is(err, ErrProfile) {
 		t.Fatal("wrong kube CA accepted", err)
 	}
 	changed = c
 	changed.Cluster.Trust.TalosCA = "sha256:" + strings.Repeat("d", 64)
-	if err := Bootstrap(ctx, changed, dir, p); !errors.Is(err, ErrProfile) {
+	if err := Bootstrap(ctx, changed, dir, p, currentReservation); !errors.Is(err, ErrProfile) {
 		t.Fatal("wrong Talos CA accepted", err)
 	}
-	must(t, Bootstrap(ctx, c, dir, p))
-	if !errors.Is(Bootstrap(ctx, c, dir, p), ErrProof) {
+	must(t, Bootstrap(ctx, c, dir, p, currentReservation))
+	if !errors.Is(Bootstrap(ctx, c, dir, p, currentReservation), ErrProof) {
 		t.Fatal("replay accepted")
 	}
 	_, second := fixture(t, true)

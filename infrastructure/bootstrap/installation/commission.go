@@ -112,10 +112,13 @@ func (i *installer) startEtcd(ctx context.Context) error {
 	if err = i.ui.confirm(ctx, description, "initialize "+c.Cluster.Name); err != nil {
 		return err
 	}
+	previous := i.git.checkout.Revision()
 	if err = i.advance(ctx, intent.StartingEtcd, ""); err != nil {
 		return err
 	}
-	err = p.start(ctx, i.current)
+	err = i.withReservation(previous, intent.StartingEtcd, func(verify func(context.Context) error) error {
+		return p.start(ctx, i.current, verify)
+	})
 	if errors.Is(err, commission.ErrAmbiguous) {
 		fmt.Fprintln(i.ui.out, "The etcd request may have been accepted. Checking readiness without repeating it.")
 		return ctx.Err()

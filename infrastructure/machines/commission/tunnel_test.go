@@ -67,18 +67,18 @@ func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	must(t, p.Recheck(ctx, c, dir))
 	waiting := c.Machines["ahead"]
 	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.13"}
-	if err := Bootstrap(ctx, c, dir, p); !errors.Is(err, ErrProof) {
+	if err := Bootstrap(ctx, c, dir, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a different waiting inventory", err)
 	}
 	c.Machines["ahead"] = waiting
 	changed, other := c, *c.Tunnel
 	other.Endpoint = "203.0.113.9:51920"
 	changed.Tunnel = &other
-	if err := Bootstrap(ctx, changed, dir, p); !errors.Is(err, ErrProof) {
+	if err := Bootstrap(ctx, changed, dir, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a different public endpoint", err)
 	}
-	must(t, Bootstrap(ctx, c, dir, p))
-	if err := Bootstrap(ctx, c, dir, p); !errors.Is(err, ErrProof) {
+	must(t, Bootstrap(ctx, c, dir, p, currentReservation))
+	if err := Bootstrap(ctx, c, dir, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a second dispatch")
 	}
 	_, second := tunnelFixture(t, true)
@@ -124,7 +124,7 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 		if uid, err := Ready(ctx, c, ""); uid != "" || !errors.Is(err, ErrRequest) {
 			t.Fatal("accepted a bound cluster as the initial control plane", tc, err)
 		}
-		if !errors.Is(p.Recheck(ctx, c, ""), ErrRequest) || !errors.Is(Bootstrap(ctx, c, "", p), ErrRequest) || !p.valid() {
+		if !errors.Is(p.Recheck(ctx, c, ""), ErrRequest) || !errors.Is(Bootstrap(ctx, c, "", p, currentReservation), ErrRequest) || !p.valid() {
 			t.Fatal("a bound cluster reached the dispatch path", tc)
 		}
 	}
@@ -175,7 +175,7 @@ func TestTunnelDriftBlocksDispatchAndReadiness(t *testing.T) {
 			p, err := s.check()
 			must(t, err)
 			mutate(t, f.talos, tc.kind, tc.before, tc.after)
-			if err := s.bootstrap(p); err == nil || errors.Is(err, ErrPending) || errors.Is(err, ErrAmbiguous) || strings.Contains(err.Error(), "SECRET") || f.dispatch.Load() != 0 {
+			if err := s.bootstrap(p, currentReservation); err == nil || errors.Is(err, ErrPending) || errors.Is(err, ErrAmbiguous) || strings.Contains(err.Error(), "SECRET") || f.dispatch.Load() != 0 {
 				t.Fatal("contradictory evidence at dispatch", err)
 			}
 			s, f = tunnelFixture(t, true)

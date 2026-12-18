@@ -21,7 +21,7 @@ import (
 // an installation checkpoint.
 type proof struct {
 	boot  string
-	start func(context.Context, intent.Config) error
+	start func(context.Context, intent.Config, func(context.Context) error) error
 }
 
 type operations struct {
@@ -54,8 +54,8 @@ func realOperations() operations {
 			if err != nil {
 				return proof{}, err
 			}
-			return proof{boot: p.BootID(), start: func(ctx context.Context, next intent.Config) error {
-				return commission.Bootstrap(ctx, next, dir, p)
+			return proof{boot: p.BootID(), start: func(ctx context.Context, next intent.Config, verify func(context.Context) error) error {
+				return commission.Bootstrap(ctx, next, dir, p, verify)
 			}}, nil
 		},
 		ready:   commission.Ready,

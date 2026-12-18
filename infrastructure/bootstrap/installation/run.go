@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 
@@ -160,6 +161,32 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		return intent.Config{}, err
 	}
 	return i.current, nil
+}
+
+func (i *installer) verifyCheckpoint(ctx context.Context) error {
+	if err := i.keys.Verify(i.git.checkout.Directory(), i.current); err != nil {
+		return err
+	}
+	return i.git.verify(ctx, i.current)
+}
+
+// Only the process that published this reservation can dispatch its action.
+// After its final remote inspection, the transport must consume verify once
+// and immediately before sending. A later invocation cannot recover consent
+// from Git, even when it sees the same checkpoint.
+func (i *installer) withReservation(previous, phase string, send func(verify func(context.Context) error) error) error {
+	reservation := i.git.checkout
+	if previous == "" || reservation.Revision() == previous || i.current.Cluster.Trust.Pending != phase {
+		return errRevision
+	}
+	var consumed atomic.Bool
+	defer consumed.Store(true)
+	return send(func(ctx context.Context) error {
+		if !consumed.CompareAndSwap(false, true) || i.git.checkout != reservation || i.current.Cluster.Trust.Pending != phase {
+			return errRevision
+		}
+		return i.verifyCheckpoint(ctx)
+	})
 }
 
 func (i *installer) advance(ctx context.Context, stage, uid string) error {

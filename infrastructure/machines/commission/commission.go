@@ -105,8 +105,8 @@ func (s *session) recheck(p *Proof) error {
 // Bootstrap requires explicit authorization and the durable starting-etcd
 // checkpoint. It never retries. A nil error confirms RPC acknowledgement
 // only. Following process loss or a possible dispatch, resume with Ready.
-func Bootstrap(ctx context.Context, c intent.Config, dir string, p *Proof) error {
-	if !p.valid() {
+func Bootstrap(ctx context.Context, c intent.Config, dir string, p *Proof, verify func(context.Context) error) error {
+	if verify == nil || !p.valid() {
 		return ErrProof
 	}
 	s, err := open(ctx, c, dir, intent.StartingEtcd)
@@ -114,15 +114,25 @@ func Bootstrap(ctx context.Context, c intent.Config, dir string, p *Proof) error
 		return err
 	}
 	defer s.close()
-	return s.bootstrap(p)
+	return s.bootstrap(p, verify)
 }
 
-func (s *session) bootstrap(p *Proof) error {
+func (s *session) bootstrap(p *Proof, verify func(context.Context) error) error {
+	if verify == nil {
+		return ErrProof
+	}
 	if err := s.recheck(p); err != nil {
 		return err
 	}
 	if !p.used.CompareAndSwap(false, true) {
 		return ErrProof
+	}
+	// The completed remote checks can outlive the caller's Git revision.
+	if err := verify(s.ctx); err != nil {
+		return err
+	}
+	if err := s.ctx.Err(); err != nil {
+		return err
 	}
 	out, err := s.talos("bootstrap")
 	if err != nil || len(out) != 0 || s.ctx.Err() != nil {
