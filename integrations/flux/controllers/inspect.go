@@ -43,13 +43,19 @@ func checkUID(ctx context.Context, k cluster, systemUID, nsUID string) error {
 }
 
 func list(ctx context.Context, k cluster, path, kind string) ([]object, error) {
+	parts := strings.SplitN(path, "/", 5)
+	var version string
+	switch {
+	case len(parts) >= 4 && parts[0] == "" && parts[1] == "api" && parts[2] != "" && parts[3] != "":
+		version = parts[2]
+	case len(parts) == 5 && parts[0] == "" && parts[1] == "apis" && parts[2] != "" && parts[3] != "" && parts[4] != "":
+		version = parts[2] + "/" + parts[3]
+	default:
+		return nil, errAPI
+	}
 	doc, err := k.get(ctx, path)
 	if err != nil {
 		return nil, err
-	}
-	version := "v1"
-	if strings.HasPrefix(path, "/apis/") {
-		version = strings.Split(path, "/")[2] + "/v1"
 	}
 	items := array(doc, "items")
 	m := child(doc, "metadata")
@@ -115,12 +121,52 @@ func ready(o object) bool {
 	return true
 }
 
+// Select the one served storage version declared by the pinned export.
+// Neither live discovery nor a failed list can select a fallback version.
+func storageVersion(spec object) (string, error) {
+	var version string
+	seen := map[string]bool{}
+	for _, entry := range array(spec, "versions") {
+		v, _ := entry.(object)
+		name := field(v, "name")
+		served, hasServed := v["served"].(bool)
+		storage, hasStorage := v["storage"].(bool)
+		if !intent.Name(name) || seen[name] || !hasServed || !hasStorage {
+			return "", errExport
+		}
+		seen[name] = true
+		if storage {
+			if !served || version != "" {
+				return "", errExport
+			}
+			version = name
+		}
+	}
+	if version == "" {
+		return "", errExport
+	}
+	return version, nil
+}
+
 // Refuse any pre-existing reconciliation on an incomplete installation.
 // Only the fully installed, verified case may already have a Git binding.
 func emptyResources(ctx context.Context, k cluster, crd object) error {
 	spec := child(crd, "spec")
-	kind := field(child(spec, "names"), "kind")
-	path := "/apis/" + field(spec, "group") + "/v1/" + field(child(spec, "names"), "plural")
+	version, err := storageVersion(spec)
+	if err != nil {
+		return err
+	}
+	names := child(spec, "names")
+	group, kind, plural := field(spec, "group"), field(names, "kind"), field(names, "plural")
+	if kind == "" || !intent.Name(plural) {
+		return errExport
+	}
+	for label := range strings.SplitSeq(group, ".") {
+		if !intent.Name(label) {
+			return errExport
+		}
+	}
+	path := "/apis/" + group + "/" + version + "/" + plural
 	items, err := list(ctx, k, path, kind)
 	if err != nil {
 		return err

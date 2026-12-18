@@ -19,8 +19,9 @@ handles Git access and application reconciliation.
   list of creates. No credential grants implicit approval. An already
   verified installation needs no approval or writes.
 - By default, source-controller and kustomize-controller request 64 MiB
-  each and tolerate the control plane taint. Set `Options.Helm` only for
-  an initial installation that also requires helm-controller. It adds
+  each and tolerate the control plane taint. To use helm-controller,
+  configure `Cluster.spec.charts` before the first installation. Bootstrap
+  uses that setting to enable `Options.Helm`. The third controller adds
   another 64 MiB request. The check counts available 64 MiB slots per
   node after existing requests. This estimates scheduling capacity only.
   Each native container has a 1 GiB limit. Actual usage, CPU, other taints
@@ -66,7 +67,16 @@ expected [field ownership](https://kubernetes.io/docs/reference/using-api/server
 The helper checks complete manifests including RBAC subjects, pod templates
 and selected API defaults. It rejects foreign controller sets, partial
 lists, unexpected objects and pre-existing Flux custom resources during
-an incomplete install. Switching Helm mode requires a separate migration.
+an incomplete install. Before granting privileges it lists each established
+resource across all namespaces at the served storage version declared by
+its pinned CRD. Flux v2.10.2 uses `helm.toolkit.fluxcd.io/v2` for HelmRelease
+and `v1` for the other seven resources. A failed list or unexpected API
+version stops installation without falling back to another version.
+
+Switching Helm mode requires a separate migration. A two-controller install
+has a different export fingerprint and both shared ClusterRoleBindings
+would need an additional subject. The create-only installer refuses this
+change before authorization, dry runs or writes.
 
 Kubernetes cannot atomically create this whole set. Concurrent changes or
 admission mutations can leave an interrupted install requiring review.

@@ -24,6 +24,19 @@ func synthetic() intent.Config {
 	}}}
 }
 
+func withCharts(t *testing.T, c intent.Config) intent.Config {
+	t.Helper()
+	c.GitOps = &intent.GitOps{
+		Repository: "ssh://git@example.org/owner/instance.git", Branch: "main",
+		SyncNamespace: "chomage-sync", WorkloadNamespace: "chomage-apps",
+	}
+	c.Charts = "oci://registry.example.org/charts"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 type fake struct {
 	uid              string
 	evidence         reconcile.State
@@ -31,6 +44,8 @@ type fake struct {
 	preview, created []string
 	intercept        func(object, bool) error
 	foreign, partial string
+	helmReads        int
+	helmReply        func(object) (object, error)
 }
 
 func fresh() *fake {
@@ -46,6 +61,8 @@ func fresh() *fake {
 }
 
 func (k *fake) state(context.Context) (reconcile.State, error) { return k.evidence, nil }
+
+const helmPath = "/apis/helm.toolkit.fluxcd.io/v2/helmreleases"
 
 func (k *fake) get(_ context.Context, path string) (object, error) {
 	if path == "/api/v1/namespaces/kube-system" {
@@ -67,24 +84,31 @@ func (k *fake) get(_ context.Context, path string) (object, error) {
 		kind = "Pod"
 	}
 	api := "v1"
-	if strings.HasPrefix(path, "/apis/") {
-		api = strings.Split(path, "/")[2] + "/v1"
+	if kind != "" && strings.HasPrefix(path, "/apis/") {
+		api = strings.Join(strings.Split(path, "/")[2:4], "/")
 	}
-	items := []any{}
+	// The API serves only versions the installed CRD explicitly advertises.
+	// In particular, HelmRelease has no v1 endpoint in this release.
 	for _, o := range k.live {
 		if o["kind"] == "CustomResourceDefinition" {
 			spec := child(o, "spec")
-			if path == "/apis/"+field(spec, "group")+"/v1/"+field(child(spec, "names"), "plural") {
-				kind = field(child(spec, "names"), "kind")
+			for _, entry := range array(spec, "versions") {
+				v := entry.(object)
+				served := field(spec, "group") + "/" + field(v, "name")
+				if v["served"] == true && path == "/apis/"+served+"/"+field(child(spec, "names"), "plural") {
+					kind, api = field(child(spec, "names"), "kind"), served
+				}
 			}
-		}
-		if o["kind"] == kind {
-			api = field(o, "apiVersion")
-			items = append(items, o)
 		}
 	}
 	if kind == "" {
 		return nil, errAPI
+	}
+	items := []any{}
+	for _, o := range k.live {
+		if o["kind"] == kind {
+			items = append(items, o)
+		}
 	}
 	if kind == k.foreign {
 		items = append(items, object{"metadata": object{"name": "unexpected"}})
@@ -93,7 +117,14 @@ func (k *fake) get(_ context.Context, path string) (object, error) {
 	if kind == k.partial {
 		meta["continue"] = "more"
 	}
-	return object{"apiVersion": api, "kind": kind + "List", "metadata": meta, "items": items}, nil
+	reply := object{"apiVersion": api, "kind": kind + "List", "metadata": meta, "items": items}
+	if path == helmPath {
+		k.helmReads++
+		if k.helmReply != nil {
+			return k.helmReply(reply)
+		}
+	}
+	return reply, nil
 }
 
 func (k *fake) create(_ context.Context, want object, preview bool) (object, error) {
@@ -197,13 +228,24 @@ func TestOfflineCreateResumeAndNoop(t *testing.T) {
 	if err != nil || !second.Verified || len(second.Proposed)+len(second.Applied) != 0 || len(k.created) != 22 {
 		t.Fatal("not idempotent", err)
 	}
-	if _, err = install(t.Context(), k, c, Options{Helm: true, Authorize: approve}, resources(t, true)); !errors.Is(err, errForeign) {
-		t.Fatal("upgraded an existing installation", err)
+	// Enabling Helm changes the export identity and the two shared RBAC
+	// bindings. Even with spare capacity it cannot be a create-only resume.
+	k.evidence.Machines["hub"].Memory.RequestedMiB = 900
+	k.evidence.Flux = reconcile.Flux{Observed: true, SourceReady: true, KustomizeReady: true, Version: Version}
+	c = withCharts(t, c)
+	preview := len(k.preview)
+	unexpected := func(intent.Config, []string) bool {
+		t.Fatal("requested authority to upgrade an existing installation")
+		return false
+	}
+	if _, err = install(t.Context(), k, c, Options{Helm: true, Authorize: unexpected}, resources(t, true)); !errors.Is(err, errForeign) ||
+		len(k.created) != 22 || len(k.preview) != preview {
+		t.Fatal("failed to block an existing installation upgrade", err)
 	}
 }
 
 func TestHelmRequiresAnAdditionalSlot(t *testing.T) {
-	c, k := synthetic(), fresh()
+	c, k := withCharts(t, synthetic()), fresh()
 	docs := resources(t, true)
 	opts := Options{Helm: true, Authorize: approve}
 	if _, err := install(t.Context(), k, c, opts, docs); !errors.Is(err, errCapacity) || len(k.created) != 0 {
@@ -211,7 +253,16 @@ func TestHelmRequiresAnAdditionalSlot(t *testing.T) {
 	}
 	k.evidence.Machines["hub"].Memory.RequestedMiB = 1098
 	r, err := install(t.Context(), k, c, opts, docs)
-	if err != nil || !r.Verified || len(k.created) != 25 || k.live["Deployment/helm-controller"] == nil {
+	if err != nil || !r.Verified || len(k.created) != 25 || k.live["Deployment/helm-controller"] == nil || k.helmReads == 0 {
 		t.Fatal("Helm installation failed", err)
+	}
+	if _, err := k.get(t.Context(), "/apis/helm.toolkit.fluxcd.io/v1/helmreleases"); !errors.Is(err, errAPI) {
+		t.Fatal("fake API unexpectedly serves HelmRelease v1")
+	}
+	k.foreign = "HelmRelease"
+	k.evidence.Flux = reconcile.Flux{Observed: true, SourceReady: true, KustomizeReady: true, HelmReady: true, Version: Version}
+	noop, err := install(t.Context(), k, c, Options{Helm: true}, docs)
+	if err != nil || !noop.Verified || len(noop.Proposed)+len(noop.Applied) != 0 || len(k.created) != 25 || len(k.preview) != 25 {
+		t.Fatal("verified Helm installation with existing reconciliations was not a no-op", err)
 	}
 }
