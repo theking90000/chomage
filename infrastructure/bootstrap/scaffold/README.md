@@ -11,17 +11,15 @@ The prompts cover the cluster name, a private repository URL, the recovery metho
 
 ## Start with a remote
 
-Create an empty private repository at your Git host. Check its visibility there. Git can check its advertised refs, but cannot verify that a provider made it private. Configure SSH or a Git credential helper separately. Use a URL without credentials.
+Create an empty private repository on your Git host. Check its visibility there. Git can check its advertised refs but cannot establish a provider's visibility settings. Run `bootstrap init workshop` and paste the clone URL when prompted. For example, `git@forge.example.org:team/workshop.git` becomes `ssh://git@forge.example.org/team/workshop.git` for Flux. An explicit SSH URL can include a nonstandard port. The origin retains its supplied spelling.
 
-```sh
-bootstrap init workshop --non-interactive \
-  --repository https://git.example.org/team/workshop.git \
-  --recovery passphrase --push
-```
+For a custom host supply the server's verified public Ed25519 host key, obtainable from a trusted administrator. GitHub's published Ed25519 key is built in. The interactive flow displays the public user keys for registration. Give Flux read-only access to this repository. Grant the bootstrap publisher repository write access. Only enable the optional dashboard writer if the dashboard should be able to push to the repository. No Git provider token is necessary.
 
-The checkout retains its original transport. Flux receives the matching `ssh://git@git.example.org/team/workshop.git` URL. The initializer checks for an empty remote before creating files and again just before pushing the exact verified commit. It never force-pushes. A changed destination, rewritten push URL, staged files or existing refs stop publication. The command checks the resulting remote commit and configures upstream tracking.
+The first publication checks the empty remote as the Flux reader, sends exactly the generated commit with the publisher key, reads it back using the Flux key, then configures upstream tracking for main. A dashboard dry run checks the receive-pack handshake. Branch protection can still block a later edit. No force pushes, Git provider API or repository settings changes are performed.
 
-Use `--no-push` to skip the publication question. Local initialization works offline, including with a configured URL. `--non-interactive` skips all setup choices and defaults to no recovery and no push. Explicit passphrase recovery still needs a private terminal or the private file descriptor selected by `CHOMAGE_PASSPHRASE_FD`. Keep the passphrase or recovery key outside Git.
+Use `--no-push` to configure the remote offline. Run `bootstrap init --resume` in the unmodified initial checkout to finish after registering keys. Resume reuses the authenticated identities and verifies the initial tree. The alternative `--operator-git` uses preconfigured operator Git credentials for the initial publication and omits the dedicated publisher. An unprotected draft also uses the operator's Git client.
+
+`--non-interactive` skips the setup questions, with recovery and push disabled unless selected. Use `--git-host-key` to provide a verified public key for a custom host. Explicit passphrase recovery still needs a private terminal or the private descriptor selected by `CHOMAGE_PASSPHRASE_FD`.
 
 ## Machine access
 
@@ -29,7 +27,7 @@ With recovery enabled, the initializer creates a separate Ed25519 key for initia
 
 ## Optional dashboard access
 
-Add `--dashboard-writer` to generate a separate SSH key for web edits. This option requires a repository and either key or passphrase recovery. The private key stays in the local profile and the encrypted bundle. Register only the public `dashboard-writer.pub` on your Git host with write access limited to this instance repository. Generation grants no remote permissions. The initial push still uses your existing Git credentials. Flux keeps its own read-only key.
+Add `--dashboard-writer` to generate a separate SSH key for web edits. This option requires a repository and either key or passphrase recovery. The private key stays in the local profile and the encrypted bundle. Register only the public `dashboard-writer.pub` on your Git host with write access limited to this instance repository. Generation grants no remote permissions. The initial push uses the publisher. Flux keeps its own read-only key.
 
 ## Complete the instance
 

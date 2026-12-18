@@ -23,6 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
 
@@ -223,23 +224,13 @@ func privateMarker(b []byte) bool {
 	return bytes.Contains(b, []byte("AGE-SECRET-KEY-")) || bytes.Contains(b, []byte("PRIVATE KEY"))
 }
 
-// Run only writes a new instance. Setup must create the encrypted recovery
-// bundle and public SOPS rule, keeping all private credentials outside dir.
-func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, setup func(context.Context, string, string, string) error) error {
-	var adapter setupFunc
-	if setup != nil {
-		adapter = func(ctx context.Context, dir, name, mode string, _ bool) error {
-			return setup(ctx, dir, name, mode)
-		}
+// Initialize prepares the repository locally. The first remote write happens
+// only after a complete encrypted commit and explicit publication consent.
+func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
+	if len(args) == 1 && args[0] == "--resume" {
+		return resume(ctx, in, out, errOut)
 	}
-	return run(ctx, args, in, out, errOut, adapter, false)
-}
-
-// RunWithWriter additionally offers to generate a dedicated dashboard key.
-// The final callback argument reports explicit consent for local generation.
-// Registering a key with a Git host is a separate operator action.
-func RunWithWriter(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, setup func(context.Context, string, string, string, bool) error) error {
-	return run(ctx, args, in, out, errOut, setup, true)
+	return run(ctx, args, in, out, errOut, nil, true)
 }
 
 type setupFunc func(context.Context, string, string, string, bool) error
@@ -281,11 +272,21 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 			return err
 		}
 	}
-	if err = o.complete(prompt{scanner: bufio.NewScanner(in), out: errOut}, origin, source); err != nil {
+	questions := prompt{scanner: bufio.NewScanner(in), out: errOut}
+	if err = o.complete(questions, origin, source); err != nil {
 		return err
 	}
-	if o.recovery != "none" && setup == nil {
-		return errors.New("recovery setup unavailable")
+	if err = o.gitIdentity(questions); err != nil {
+		return err
+	}
+	if setup == nil {
+		setup = func(ctx context.Context, dir, name, mode string, writer bool) error {
+			err := profile.Initialize(ctx, dir, name, mode, profile.InitialKeys{Publisher: o.managed(), Dashboard: writer, HostKey: o.hostKey})
+			if err != nil {
+				fmt.Fprintln(errOut, err)
+			}
+			return err
+		}
 	}
 	files, err := o.render(source)
 	if err != nil {
@@ -313,7 +314,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	if current, err := destination(o.dir); err != nil || current != cloned {
 		return errors.New("target changed during initialization")
 	}
-	if err = g.prepare(ctx, cloned, origin, o.repository, o.push); err != nil {
+	if err = g.prepare(ctx, cloned, origin, o.repository, o.push && !o.managed()); err != nil {
 		return err
 	}
 	if err = createFiles(root, files); err != nil {
@@ -353,14 +354,23 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	if o.repository != "" {
 		fmt.Fprintln(out, "The deploy/ Kustomization starts with an empty inventory. Add application manifests there.")
 	}
-	if o.writer {
-		fmt.Fprintln(out, "Dashboard key generated. Register dashboard-writer.pub with write access to this repository to enable web edits.")
+	if o.recovery != "none" {
+		profile.Hint(out, o.name, o.recovery)
+		if o.writer {
+			fmt.Fprintln(out, "Keep dashboard-writer.pub separate from the Flux reader.")
+		}
 	}
 	if o.push {
-		if err = g.publish(ctx, o.repository, oid); err != nil {
+		if o.managed() {
+			if err = o.publish(ctx, questions, out, oid); err != nil {
+				return err
+			}
+		} else if err = g.publish(ctx, o.repository, oid); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Verified the initial main commit on origin.")
+	} else if o.managed() {
+		fmt.Fprintln(out, "After adding the Git public keys, run bootstrap init --resume from this checkout to publish.")
 	}
 	if source == nil {
 		fmt.Fprintln(out, "Draft only. Add verified trust anchors and machine resources before running bootstrap.")

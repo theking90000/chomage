@@ -44,7 +44,7 @@ In `deploy/kustomization.yaml`, list `../resources/services` alongside the inven
 
 ## Dashboard access
 
-Keep the read-only Flux key separate from the identity that publishes changes. If you opted into a dashboard writer, register only `dashboard-writer.pub` with write access to this instance repository. Initialization generates and seals the key locally. It never registers keys with the Git host.
+Keep the read-only Flux key separate from the publisher. Protected Git instances normally have a dedicated `git-writer` key sealed in the archive. If you opted into a dashboard writer, register only `dashboard-writer.pub` with write access to this instance repository. Initialization generates and seals the key locally. It never registers keys with the Git host.
 
 ## Recovery
 

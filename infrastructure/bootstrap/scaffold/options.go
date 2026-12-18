@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -16,13 +15,16 @@ import (
 
 const usage = `Usage
   bootstrap init [directory] [options]
+  bootstrap init --resume
   bootstrap init --split
 
 Initialize an empty directory or an empty Git clone and create a local main commit.
 By default there is no remote write. Use an existing empty private repository for --push.
 
   --name NAME          cluster DNS label (defaults to the directory name)
-  --repository URL     ssh://git@host/group/repo.git or https://host/group/repo.git
+  --repository URL     SSH clone URL, git@host:path or corresponding HTTPS URL
+  --git-host-key KEY   verified public ssh-ed25519 host key, required for custom servers
+  --operator-git       use preconfigured operator Git credentials for the initial push
   --recovery MODE      key, passphrase or none
   --dashboard-writer   generate a separate dashboard SSH key and seal it for recovery
   --push               publish the new main branch after verifying an empty remote
@@ -36,6 +38,8 @@ place. Review and commit the resulting files together.
 
 type options struct {
 	dir, name, repository, recovery, from string
+	hostKey                               string
+	operatorGit                           bool
 	push, noPush, batch                   bool
 	writer, writerSet                     bool
 }
@@ -46,6 +50,8 @@ func parseOptions(args []string) (options, error) {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.name, "name", "", "")
 	fs.StringVar(&o.repository, "repository", "", "")
+	fs.StringVar(&o.hostKey, "git-host-key", "", "")
+	fs.BoolVar(&o.operatorGit, "operator-git", false, "")
 	fs.StringVar(&o.recovery, "recovery", "", "")
 	fs.StringVar(&o.from, "from", "", "")
 	fs.BoolVar(&o.push, "push", false, "")
@@ -101,17 +107,11 @@ func parseOptions(args []string) (options, error) {
 
 // The instance stores the repository URL. Reject credentials, query strings,
 // paths to local repositories and URL fragments.
-var repositoryURL = regexp.MustCompile(`^(ssh://git@|https://)([a-z0-9][a-z0-9.-]*[a-z0-9](/[a-zA-Z0-9_-]+)+/[a-zA-Z0-9_.-]+\.git)$`)
-
 func sshURL(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	m := repositoryURL.FindStringSubmatch(raw)
-	if len(m) < 3 || len(raw) > 1024 || strings.Contains(raw, "..") {
-		return "", errors.New("expected a credential-free ssh://git@host/group/repo.git or https://host/group/repo.git URL")
-	}
-	return "ssh://git@" + m[2], nil
+	return intent.SSHRepository(raw)
 }
 
 type prompt struct {
@@ -215,7 +215,7 @@ func (o *options) complete(p prompt, origin string, source *intent.Config) error
 		return errors.New("--dashboard-writer requires a Git repository and key or passphrase recovery")
 	}
 	if !o.writerSet && !o.batch && dest != "" && o.recovery != "none" {
-		o.writer, err = p.confirm("Generate a separate dashboard SSH key for web edits and include it in encrypted recovery? Registration is manual.")
+		o.writer, err = p.confirm("Generate a separate dashboard SSH key for web edits and include it in encrypted recovery?")
 		if err != nil {
 			return err
 		}

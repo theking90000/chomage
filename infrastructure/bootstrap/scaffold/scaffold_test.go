@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,18 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
+
+// Some tests inject an intentionally incomplete setup or simulate a race.
+func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, setup func(context.Context, string, string, string) error) error {
+	var adapter setupFunc
+	if setup != nil {
+		adapter = func(ctx context.Context, dir, name, mode string, _ bool) error { return setup(ctx, dir, name, mode) }
+	}
+	return run(ctx, append(args, "--operator-git"), in, out, errOut, adapter, false)
+}
+func RunWithWriter(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, setup setupFunc) error {
+	return run(ctx, append(args, "--operator-git"), in, out, errOut, setup, true)
+}
 
 const httpsRepo = "https://git.example.org/team/lab.git"
 const sshRepo = "ssh://git@git.example.org/team/lab.git"
@@ -318,7 +331,7 @@ func TestRefuseNonEmptyOrAmbiguous(t *testing.T) {
 }
 func TestNoCredentialEcho(t *testing.T) {
 	f := fresh(t)
-	for _, url := range []string{"https://user:DO-NOT-PRINT@git.example.org/team/lab.git", "ssh://git@git.example.org/team/lab.git?token=DO-NOT-PRINT", "ssh://DO-NOT-PRINT@git.example.org/team/lab.git", "git@git.example.org:team/DO-NOT-PRINT.git", "file:///tmp/DO-NOT-PRINT.git"} {
+	for _, url := range []string{"https://user:DO-NOT-PRINT@git.example.org/team/lab.git", "ssh://git@git.example.org/team/lab.git?token=DO-NOT-PRINT", "ssh://DO-NOT-PRINT@git.example.org/team/lab.git", "git@git.example.org:team/../DO-NOT-PRINT.git", "file:///tmp/DO-NOT-PRINT.git"} {
 		err := f.run(t, "", nil, f.dir, "--name", "lab", "--repository", url)
 		if err == nil || strings.Contains(err.Error()+f.diagnostics.String()+f.out.String(), "DO-NOT-PRINT") {
 			t.Fatal("leaked or accepted an unsafe URL")

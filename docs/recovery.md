@@ -10,7 +10,7 @@ Passphrase mode reads from a private terminal. For automation, pass one long, un
 
 For a protected instance the initializer prints a dedicated Ed25519 public key for Debian. Install that public line using cloud-init or root's authorized_keys when provisioning a new machine. Keep the corresponding private key inside the encrypted archive and the private operational profile. Verify each host key separately using its provider console. The machine key grants no Git rights.
 
-The initializer creates a separate SOPS identity and public policy for `secrets/*.sops.yaml` and JSON. For a GitOps instance it also generates a dedicated read key for Flux. For an optional dashboard writer, use `--dashboard-writer`. Register the public halves with the chosen host. Only public SOPS policy and encrypted recovery data are committed. Provisioning new client profiles or adopting a cluster requires updating the bundle.
+The initializer creates a separate SOPS identity and public policy for `secrets/*.sops.yaml` and JSON. For a GitOps instance it also generates a dedicated read key for Flux and a separate publisher key for bootstrap by default. For an optional dashboard writer, use `--dashboard-writer`. Register the public halves with the chosen host. Only public SOPS policy and encrypted recovery data are committed. Provisioning new client profiles or adopting a cluster requires updating the bundle.
 
 ## Convert an existing key-protected instance
 

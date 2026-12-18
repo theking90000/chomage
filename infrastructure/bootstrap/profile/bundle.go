@@ -218,8 +218,19 @@ func Setup(ctx context.Context, root, name, mode string) error {
 	return SetupWithWriter(ctx, root, name, mode, false)
 }
 
-// The initializer already holds an exclusive lock on the checkout.
 func SetupWithWriter(ctx context.Context, root, name, mode string, writer bool) error {
+	return Initialize(ctx, root, name, mode, InitialKeys{Dashboard: writer})
+}
+
+// InitialKeys selects distinct repository-scoped roles. HostKey is the public
+// Ed25519 host line from a trusted source, without the hostname.
+type InitialKeys struct {
+	Dashboard, Publisher bool
+	HostKey              string
+}
+
+// Initialize runs under the initializer's exclusive checkout lock.
+func Initialize(ctx context.Context, root, name, mode string, auth InitialKeys) error {
 	c, err := config(root)
 	if err != nil || c.Cluster.Name != name {
 		return errors.New("invalid template")
@@ -242,7 +253,24 @@ func SetupWithWriter(ctx context.Context, root, name, mode string, writer bool) 
 	if err = sshPair(files, "ssh"); err != nil {
 		return err
 	}
-	if writer {
+	if auth.HostKey != "" {
+		if c.GitOps == nil {
+			return errors.New("a Git host key requires a repository")
+		}
+		files["known_hosts"] = []byte(c.GitOps.Host() + " " + auth.HostKey + "\n")
+		if !matchHost(c.GitOps.Host(), files["known_hosts"]) {
+			return errors.New("invalid or untrusted Git host key")
+		}
+	}
+	if auth.Publisher {
+		if c.GitOps == nil || (c.GitOps.Host() != "github.com" && files["known_hosts"] == nil) {
+			return errors.New("a pinned SSH Git repository is required for the publisher")
+		}
+		if err = sshPair(files, "git-writer"); err != nil {
+			return err
+		}
+	}
+	if auth.Dashboard {
 		if c.GitOps == nil {
 			return errors.New("a dashboard writer requires GitOps")
 		}
@@ -441,28 +469,32 @@ func check(root string, install, requirePlatform bool) (Summary, error) {
 	return s, nil
 }
 
+// Hint prints canonical public keys only. Never echo a file or its comment.
 func Hint(out io.Writer, name, mode string) {
 	if mode == "key" {
-		p, err := keyPath(name)
-		if err == nil {
+		if p, err := keyPath(name); err == nil {
 			fmt.Fprintf(out, "Keep a separate offline copy of the recovery key at %s\n", p)
 		}
 	}
 	dir, err := Directory(name)
-	if err == nil {
-		// Re-encode the public bytes. Never echo an arbitrary file or comment.
-		if data, e := read(filepath.Join(dir, "ssh.pub"), 4096, true); e == nil {
-			pub, _, opts, rest, e := ssh.ParseAuthorizedKey(data)
-			if e == nil && pub.Type() == ssh.KeyAlgoED25519 && len(opts) == 0 && len(rest) == 0 {
-				fmt.Fprintf(out, "Machine public key for Debian authorized_keys or cloud-init\n%s", ssh.MarshalAuthorizedKey(pub))
-			}
+	if err != nil {
+		return
+	}
+	for _, item := range []struct{ file, description string }{
+		{"ssh", "Debian machines · install in root authorized_keys or cloud-init"},
+		{"flux", "Flux · add to the instance repository with read-only access"},
+		{"git-writer", "Bootstrap publisher · add to the instance repository with write access"},
+		{"dashboard-writer", "Dashboard · add to the instance repository with write access for web edits"},
+	} {
+		data, e := read(filepath.Join(dir, item.file+".pub"), 4096, true)
+		if e != nil {
+			continue
 		}
-		if _, err = os.Stat(filepath.Join(dir, "dashboard-writer.pub")); err == nil {
-			fmt.Fprintf(out, "Dashboard writer public key file %s (registration required)\n", filepath.Join(dir, "dashboard-writer.pub"))
+		key, _, opts, rest, e := ssh.ParseAuthorizedKey(data)
+		if e != nil || key.Type() != ssh.KeyAlgoED25519 || len(opts) > 0 || len(rest) > 0 {
+			continue
 		}
-		if _, err = os.Stat(filepath.Join(dir, "flux.pub")); err == nil {
-			fmt.Fprintf(out, "Flux read-only public key file %s\n", filepath.Join(dir, "flux.pub"))
-		}
+		fmt.Fprintf(out, "\n%s\n%s", item.description, ssh.MarshalAuthorizedKey(key))
 	}
 }
 

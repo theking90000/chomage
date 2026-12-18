@@ -13,16 +13,7 @@ import (
 )
 
 func initialize(ctx context.Context, args []string, out, errOut io.Writer) error {
-	setup := func(ctx context.Context, dir, name, mode string, writer bool) error {
-		err := profile.SetupWithWriter(ctx, dir, name, mode, writer)
-		if err != nil {
-			fmt.Fprintln(errOut, err)
-			return err
-		}
-		profile.Hint(out, name, mode)
-		return nil
-	}
-	return scaffold.RunWithWriter(ctx, args, os.Stdin, out, errOut, setup)
+	return scaffold.Initialize(ctx, args, os.Stdin, out, errOut)
 }
 
 const recoveryHelp = `Usage

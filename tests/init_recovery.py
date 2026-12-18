@@ -53,7 +53,7 @@ def exercise(root):
     original = root / "creator/.config/chomage/instance"
     if (original / "ssh.pub").read_bytes() not in output:
         raise RuntimeError("Missing public machine key")
-    if any((original / role).read_bytes() in output for role in ("ssh", "flux", "dashboard-writer")):
+    if any((original / role).read_bytes() in output for role in ("ssh", "flux", "git-writer", "dashboard-writer")):
         raise RuntimeError("Leaked a private key")
     print("Initialized an empty checkout with a machine public key and separate Git roles.")
     tree = invoke(source, first, "git", "ls-tree", "-r", "--name-only", "main").decode().splitlines()
@@ -69,8 +69,8 @@ def exercise(root):
     if fresh.exists():
         raise RuntimeError("Incorrect password partially restored the profile")
     invoke(clone, second, TOOL, "recovery", "restore", password=password)
-    keys = {"ssh", "ssh.pub", "flux", "flux.pub", "known_hosts", "dashboard-writer", "dashboard-writer.pub", "sops.agekey"}
-    if {p.name for p in fresh.iterdir()} != keys or len({(fresh / role).read_bytes() for role in ("ssh.pub", "flux.pub", "dashboard-writer.pub")}) != 3:
+    keys = {"ssh", "ssh.pub", "flux", "flux.pub", "git-writer", "git-writer.pub", "known_hosts", "dashboard-writer", "dashboard-writer.pub", "sops.agekey"}
+    if {p.name for p in fresh.iterdir()} != keys or len({(fresh / role).read_bytes() for role in ("ssh.pub", "flux.pub", "git-writer.pub", "dashboard-writer.pub")}) != 4:
         raise RuntimeError("Unexpected or shared credentials")
     for item in keys:
         src, dst = original / item, fresh / item
