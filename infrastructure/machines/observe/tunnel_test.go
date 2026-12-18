@@ -14,6 +14,7 @@ import (
 const (
 	observedLinks     = "get links --output json"
 	observedAddresses = "get AddressStatuses.net.talos.dev --output json"
+	observedRoutes    = "get RouteStatuses.net.talos.dev --output json"
 	observedListeners = "get EtcdSpecs.etcd.talos.dev --output json"
 )
 
@@ -33,6 +34,7 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 	if err = c.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	f.ts[observedRoutes] = routeTranscript(c, "beacon", hubIP)
 	res := func(id, spec string) string {
 		return fmt.Sprintf(`{"node":"192.0.2.10","metadata":{"id":%q},"spec":%s}`+"\n", id, spec)
 	}

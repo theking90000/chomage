@@ -78,11 +78,12 @@ type status struct {
 }
 type service struct{ Healthy, Running, Unknown bool }
 type talosNode struct {
-	machine       reconcile.Machine
-	etcdHealthy   bool
-	name          string
-	starting      bool
-	previousPeers bool
+	machine        reconcile.Machine
+	etcdHealthy    bool
+	name           string
+	starting       bool
+	previousPeers  bool
+	previousRoutes bool
 }
 
 func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (talosNode, string) {
@@ -127,15 +128,12 @@ func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, b
 		return out, "the expected MAC must identify exactly one active interface"
 	}
 	if c.Tunnel != nil {
-		a.Tunnel, err = checkTunnel(ctx, r, ip, c, name, links, baseline)
-		if errors.Is(err, errPreviousPeers) {
-			out.previousPeers = true
-		} else if err != nil {
+		if err = out.checkTunnel(ctx, r, ip, c, name, links, baseline); err != nil {
 			out.starting = errors.Is(err, networking.ErrLinkPending)
 			if errors.Is(err, networking.ErrLinkMismatch) {
 				a.Phase = reconcile.Mismatch
 			}
-			return out, "incomplete or conflicting WireGuard link, peer or address evidence"
+			return out, "incomplete or conflicting WireGuard link, address, peer or route evidence"
 		}
 	}
 	sd, err := one[struct{ DevPath string }](ctx, r, ip, "systemdisk")

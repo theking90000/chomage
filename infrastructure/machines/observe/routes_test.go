@@ -1,0 +1,152 @@
+package observe
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+)
+
+func routeRecord(ip, id, fields string) string {
+	return fmt.Sprintf(`{"node":%q,"metadata":{"type":"RouteStatuses.net.talos.dev","namespace":"network","phase":"running","id":%q},"spec":{%s}}`+"\n", ip, id, fields)
+}
+
+func peerRoute(ip, src, peer string) string {
+	return routeRecord(ip, "inet4//"+peer+"/32/1024",
+		fmt.Sprintf(`"family":"inet4","dst":"%s/32","src":%q,"gateway":"","outLinkIndex":7,"outLinkName":"wg0","table":"main","priority":1024,"scope":"link","type":"unicast","protocol":"static","flags":""`, peer, src))
+}
+
+func routeTranscript(c intent.Config, name, ip string) string {
+	own := c.NodeAddress(name)
+	var out strings.Builder
+	for _, peer := range c.Names() {
+		if peer != name {
+			out.WriteString(peerRoute(ip, own, c.NodeAddress(peer)))
+		}
+	}
+	out.WriteString(routeRecord(ip, "local/inet4//"+own+"/32/0",
+		fmt.Sprintf(`"family":"inet4","dst":"%s/32","src":%q,"gateway":"","outLinkIndex":7,"outLinkName":"wg0","table":"local","priority":0,"scope":"host","type":"local","protocol":"kernel","flags":""`, own, own)))
+	out.WriteString(routeRecord(ip, "inet4/192.0.2.1//1024", `"family":"inet4","dst":"","gateway":"192.0.2.1","outLinkIndex":2,"outLinkName":"ens3","table":"main","priority":1024,"scope":"global","type":"unicast","protocol":"dhcp"`))
+	out.WriteString(routeRecord(ip, "inet4/10.244.1.0/10.244.1.0/24/0", `"family":"inet4","dst":"10.244.1.0/24","gateway":"10.244.1.0","outLinkName":"flannel.1","outLinkIndex":8,"table":"main","type":"unicast","scope":"global"`))
+	out.WriteString(routeRecord(ip, "ens3/inet6//fe80::/64/256", `"family":"inet6","dst":"fe80::/64","outLinkName":"ens3","outLinkIndex":2,"table":"main","priority":256,"type":"unicast","scope":"global"`))
+	return out.String()
+}
+
+func TestRouteAndPeerUpdatesConvergeIndependently(t *testing.T) {
+	c := memberIntent(t, intent.Prepared)
+	prior, desired := memberViews(t, c)
+	for name, ip := range map[string]string{"beacon": hubIP, "east": eastIP} {
+		for _, slow := range []string{observedLinks, observedRoutes} {
+			f := memberTranscript(t, prior)
+			old := f.talosData[ip][slow]
+			f.setPeers(desired, name)
+			current := f.talosData[ip][slow]
+			f.talosData[ip][slow] = old
+			check := buildCheck(t, c, map[string]bool{name: true})
+			if boot, err := check.observe(t.Context(), f); boot != "" || !errors.Is(err, ErrJoinPending) {
+				t.Fatal(name, slow, "expected a pending read", err)
+			}
+			// A stale status cannot hide a separate identity mismatch.
+			id := f.kubeData[systemPath]
+			replaceMember(t, f.kubeData, systemPath, c.Cluster.Trust.SystemUID, westBoot)
+			requireMemberFailure(t, check, f)
+			f.kubeData[systemPath] = id
+			requireMemberFailure(t, buildCheck(t, c, nil), f)
+			f.talosData[ip][slow] = current
+			if _, err := check.observe(t.Context(), f); err != nil {
+				t.Fatal(name, slow, err)
+			}
+		}
+	}
+}
+
+func TestTrialRejectsConflictingRoutesEvenWhilePeersLag(t *testing.T) {
+	c := memberIntent(t, intent.Booting)
+	prior, desired := memberViews(t, c)
+	check := buildCheck(t, c, map[string]bool{"beacon": true})
+	routes := routeTranscript(desired, "beacon", hubIP)
+	own := c.NodeAddress("beacon")
+	for _, tc := range []struct{ name, before, after string }{
+		{"missing existing peer", peerRoute(hubIP, own, eastIP), ""},
+		{"duplicate route", "", peerRoute(hubIP, own, eastIP)},
+		{"unassigned address", "", peerRoute(hubIP, own, "10.68.0.9")},
+		{"other uplink", `"outLinkName":"wg0"`, `"outLinkName":"ens3"`},
+		{"wrong index", `"outLinkIndex":7`, `"outLinkIndex":2`},
+		{"absent source", `"src":"10.68.0.1",`, ""},
+		{"wrong source", `"src":"10.68.0.1"`, `"src":"192.0.2.10"`},
+		{"gateway", `"gateway":""`, `"gateway":"192.0.2.1"`},
+		{"multipath", `"gateway":""`, `"nextHops":[{"outLinkName":"wg0"}]`},
+		{"blackhole", `"type":"unicast"`, `"type":"blackhole"`},
+		{"broader", `"dst":"10.68.0.2/32"`, `"dst":"10.68.0.0/24"`},
+		{"wrong table", `"table":"main"`, `"table":"default"`},
+		{"wrong protocol", `"protocol":"static"`, `"protocol":"dhcp"`},
+		{"wrong metric", `"priority":1024`, `"priority":1`},
+		{"wrong scope", `"scope":"link"`, `"scope":"global"`},
+		{"wrong ID", `"id":"inet4//`, `"id":"UNPRINTABLE`},
+		{"missing phase", `"phase":"running",`, ""},
+		{"missing destination", `"dst":"10.68.0.2/32",`, ""},
+		{"wrong family", `"family":"inet4"`, `"family":"inet6"`},
+		{"unexpected flags", `"flags":""`, `"flags":"trap"`},
+		{"wrong local type", `"type":"local"`, `"type":"unicast"`},
+		{"wrong namespace", `"namespace":"network"`, `"namespace":"network-config"`},
+		{"wrong kind", "RouteStatuses", "RouteSpecs"},
+		{"deleted", `"phase":"running"`, `"phase":"tearingDown"`},
+		{"wrong target", hubIP, eastIP},
+		{"duplicate field", `"src":`, `"Src":"UNPRINTABLE","src":`},
+		{"competing physical route", "", routeRecord(hubIP, "inet4//10.68.0.2/32/5", `"family":"inet4","dst":"10.68.0.2/32","outLinkName":"ens3","outLinkIndex":2,"priority":5`)},
+		{"competing aggregate", "", routeRecord(hubIP, "inet4//10.68.0.0/24/5", `"family":"inet4","dst":"10.68.0.0/24","outLinkName":"ens3","outLinkIndex":2,"priority":5`)},
+		{"tunnel default", "", routeRecord(hubIP, "inet4///9", `"family":"inet4","dst":"0.0.0.0/0","outLinkName":"wg0","outLinkIndex":7`)},
+		{"hidden nexthop", "", routeRecord(hubIP, "inet4///9", `"family":"inet4","dst":"","nextHops":[{"outLinkName":"wg0"}]`)},
+		{"IPv6 default", "", routeRecord(hubIP, "wg0/inet6///9", `"family":"inet6","dst":"::/0","outLinkName":"wg0","outLinkIndex":7`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := memberTranscript(t, prior)
+			f.talosData[hubIP][observedRoutes] = routes
+			replaceMember(t, f.talosData[hubIP], observedRoutes, tc.before, tc.after)
+			requireMemberFailure(t, check, f)
+		})
+	}
+}
+
+func TestInstalledSpokeNeedsSiblingRoute(t *testing.T) {
+	c := memberIntent(t, intent.Installing)
+	_, desired := memberViews(t, c)
+	f := memberTranscript(t, desired)
+	replaceMember(t, f.talosData[westIP], observedRoutes, peerRoute(westIP, westIP, eastIP), "")
+	requireMemberFailure(t, buildCheck(t, c, nil), f)
+	requireMemberFailure(t, buildCheck(t, desired, nil), f)
+	node, issue := probeTalos(t.Context(), f, desired, "west")
+	if node.machine.Phase != reconcile.Mismatch || issue == "" || node.machine.Tunnel != nil {
+		t.Fatal("ordinary observation accepted missing sibling route")
+	}
+}
+
+func TestPeerlessHubPermitsOnlyLocalKernelRoutes(t *testing.T) {
+	c, f := tunnelReady(t)
+	multicast := routeRecord(hubIP, "local/wg0/inet6//ff00::/8/256", `"family":"inet6","dst":"ff00::/8","outLinkName":"wg0","outLinkIndex":7,"protocol":"kernel","table":"local","scope":"global","type":"multicast","priority":256`)
+	for _, local := range []bool{false, true} {
+		routes := routeTranscript(c, "beacon", hubIP)
+		if local {
+			routes = strings.Replace(routes, `"src":"10.68.0.1",`, "", 1) + multicast
+		} else {
+			_, routes, _ = strings.Cut(routes, "\n")
+		}
+		f.ts[observedRoutes] = routes
+		if _, issue := probeTalos(t.Context(), f, c, "beacon"); issue != "" {
+			t.Fatal("valid peerless hub", issue)
+		}
+	}
+	routes := f.ts[observedRoutes]
+	for _, raw := range []string{"", " ", "{}", routes + peerRoute(hubIP, c.NodeAddress("beacon"), eastIP),
+		strings.Replace(routes, `"type":"multicast"`, `"type":"unicast"`, 1),
+		strings.Replace(routes, `"type":"local"`, `"type":"local","src":"10.68.0.2"`, 1),
+	} {
+		f.ts[observedRoutes] = raw
+		if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
+			t.Fatal("unverified routes accepted")
+		}
+	}
+}

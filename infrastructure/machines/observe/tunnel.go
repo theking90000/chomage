@@ -2,7 +2,6 @@ package observe
 
 import (
 	"context"
-	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -12,14 +11,12 @@ import (
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
-var errPreviousPeers = errors.New("the previous WireGuard peer set is still reported")
-
-// Collect only public link status, never the WireGuard configuration.
-func checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.Tunnel) (*reconcile.TunnelEvidence, error) {
+// Collect only public network status, never the WireGuard configuration.
+func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.Tunnel) error {
 	t := c.Tunnel
 	ep, err := netip.ParseAddrPort(t.Endpoint)
 	if err != nil {
-		return nil, errShape
+		return errShape
 	}
 	ifaces := make(map[string]networking.LinkStatus, len(links))
 	m := c.Machines[name]
@@ -28,17 +25,17 @@ func checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name
 		ifaces[link.Metadata.ID] = link.Spec
 		if strings.ToLower(link.Spec.HardwareAddr) == m.Identity.MAC {
 			if physical != "" || link.Spec.OperationalState != "up" || link.Metadata.ID == "wg0" {
-				return nil, networking.ErrLinkMismatch
+				return networking.ErrLinkMismatch
 			}
 			physical = link.Metadata.ID
 		}
 	}
 	if physical == "" || m.Provisioning != nil && m.Provisioning.Link != physical {
-		return nil, networking.ErrLinkMismatch
+		return networking.ErrLinkMismatch
 	}
 	raw, err := get[networking.AddressStatus](ctx, r, ip, "AddressStatuses.net.talos.dev")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	addresses := make(map[string]networking.AddressStatus, len(raw))
 	physicalIP := false
@@ -46,32 +43,45 @@ func checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name
 		addresses[a.Metadata.ID] = a.Spec
 		p := a.Spec.Address
 		if !p.IsValid() || a.Spec.LinkName == "" {
-			return nil, errShape
+			return errShape
 		}
 		if p.Addr().String() == m.Address {
 			if physicalIP || a.Spec.LinkName != physical || a.Metadata.ID != physical+"/"+a.Spec.Address.String() {
-				return nil, networking.ErrLinkMismatch
+				return networking.ErrLinkMismatch
 			}
 			physicalIP = true
 		}
 	}
 	if !physicalIP {
-		return nil, networking.ErrLinkMismatch
+		return networking.ErrLinkMismatch
 	}
 	if err = networking.CheckLink(t.Peers[name], ep.Port(), ifaces, addresses); err != nil {
-		return nil, err
+		return err
 	}
 	wg := ifaces["wg0"].Wireguard
-	evidence := &reconcile.TunnelEvidence{Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}
+	// The link and route controllers publish independently. During the
+	// approved extension only, each snapshot can match either complete
+	// topology. A mixed pair still requires another verified observation.
+	extending := previous != nil && previous != t
 	if err = networking.CheckPeers(t, name, wg.Peers); err != nil {
-		// Compare the very same observation. A second read could hide a
-		// conflicting topology seen during the first one.
-		if previous != nil && previous != t && networking.CheckPeers(previous, name, wg.Peers) == nil {
-			return evidence, errPreviousPeers
+		if !extending || networking.CheckPeers(previous, name, wg.Peers) != nil {
+			return err
 		}
-		return nil, err
+		node.previousPeers = true
 	}
-	return evidence, nil
+	routes, err := kernelRoutes(ctx, r, ip)
+	if err != nil {
+		return err
+	}
+	index := ifaces["wg0"].Index
+	if !routesMatch(t, name, index, routes) {
+		if !extending || !routesMatch(previous, name, index, routes) {
+			return networking.ErrLinkMismatch
+		}
+		node.previousRoutes = true
+	}
+	node.machine.Tunnel = &reconcile.TunnelEvidence{Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}
+	return nil
 }
 
 func checkListeners(ctx context.Context, r reader, management, node, hostname string) bool {

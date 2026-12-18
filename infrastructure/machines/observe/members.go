@@ -73,15 +73,17 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 	d := Discovery{State: reconcile.State{Machines: map[string]reconcile.Machine{}}}
 	s := &d.State
 	hosts, boots := map[string]string{}, map[string]string{}
-	previousPeers := false
+	pendingNetwork := false
 	probe := func(name string, registered node) error {
 		t, boot, err := check.probe(ctx, r, name, registered)
 		if err != nil {
 			return fmt.Errorf("%s, %w", name, err)
 		}
 		s.Machines[name], hosts[name], boots[name] = t.machine, t.name, boot
+		if t.previousPeers || t.previousRoutes {
+			pendingNetwork = true
+		}
 		if t.previousPeers {
-			previousPeers = true
 			check.members = check.members.Previous(name)
 		}
 		return nil
@@ -164,7 +166,7 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if previousPeers {
+	if pendingNetwork {
 		return "", ErrJoinPending
 	}
 	return boots[check.joining], nil

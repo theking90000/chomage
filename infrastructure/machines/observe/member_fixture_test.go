@@ -191,6 +191,7 @@ func (f *memberFake) setPeers(c intent.Config, name string) {
 		}
 		peers = append(peers, p)
 	}
+	f.talosData[ip][observedRoutes] = routeTranscript(c, name, ip)
 	// Omit the private material field entirely, as in Talos LinkStatus.
 	encoded, err := json.Marshal(peers)
 	mustMember(f.t, err)
