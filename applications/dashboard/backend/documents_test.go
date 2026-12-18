@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -45,6 +47,38 @@ func TestProtectedBoundaries(t *testing.T) {
 	}
 	if err = s.validate(editRequest{Path: "new.yaml", Content: strings.ReplaceAll(strings.Replace(string(files[appFile]), "name: welcome", "name: other", 1), "package: http", "package: foreign")}, true); err == nil {
 		t.Fatal("created an application with an unapproved package")
+	}
+}
+
+func TestTunnelRetainsAuthorityInMixedStream(t *testing.T) {
+	files := sample(t)
+	k, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(files[appFile]) + "---\n" + `apiVersion: chomage.dev/v1
+kind: Tunnel
+metadata: {name: backbone}
+spec:
+  hub: beacon
+  endpoint: 192.0.2.99:51820
+  subnet: 10.68.0.0/24
+  peers:
+    beacon:
+      address: 10.68.0.1
+      publicKey: ` + base64.StdEncoding.EncodeToString(k.PublicKey().Bytes()) + "\n"
+	files[appFile] = []byte(body)
+	s, err := readSnapshot(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.validate(editRequest{Path: appFile, Content: strings.Replace(body, "Example", "Another message", 1)}, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{{"192.0.2.99", "192.0.2.98"}, {"10.68.0.1", "10.68.0.2"}, {"backbone", "renamed"}} {
+		if err := s.validate(editRequest{Path: appFile, Content: strings.Replace(body, change[0], change[1], 1)}, true); !errors.Is(err, errLocked) {
+			t.Fatal("allowed network change", err)
+		}
 	}
 }
 
