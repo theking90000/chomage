@@ -1,0 +1,6 @@
+kind: Service
+name: welcome
+spec:
+  kind: http
+  machine: beacon
+  message: Hello from the private service

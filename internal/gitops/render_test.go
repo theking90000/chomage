@@ -70,7 +70,7 @@ func TestScopeAndCredentials(t *testing.T) {
 }
 func TestRejectAmbiguousServices(t *testing.T) {
 	for _, edit := range []func(*intent.Config){
-		func(c *intent.Config) { c.GitOps.Branch = "main" },
+		func(c *intent.Config) { c.GitOps.Branch = "HEAD" },
 		func(c *intent.Config) { c.GitOps.WorkloadNamespace = "kube-system" },
 		func(c *intent.Config) { c.GitOps.Repository = "https://bad:bad@example.org/a.git" },
 		func(c *intent.Config) { c.Services = nil },

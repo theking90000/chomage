@@ -1,0 +1,2 @@
+*.age binary
+*.yaml text eol=lf

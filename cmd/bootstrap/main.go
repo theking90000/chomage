@@ -17,6 +17,7 @@ import (
 	"github.com/theking90000/chomage/internal/gitops"
 	"github.com/theking90000/chomage/internal/intent"
 	"github.com/theking90000/chomage/internal/observe"
+	"github.com/theking90000/chomage/internal/profile"
 	"github.com/theking90000/chomage/internal/reconcile"
 )
 
@@ -36,8 +37,25 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, "Verified typed resource layout. Review the change and commit the root and resources together.")
 		return 0
 	}
+	if len(args) > 0 && (args[0] == "init" || args[0] == "recovery") {
+		var err error
+		if args[0] == "init" {
+			err = initialize(ctx, args[1:], out, errOut)
+		} else {
+			err = recoverProfile(ctx, args[1:], out)
+		}
+		if err != nil {
+			fmt.Fprintln(errOut, "Stopped,", err)
+			return 1
+		}
+		return 0
+	}
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	fs.SetOutput(errOut)
+	fs.Usage = func() {
+		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore>\n\nRun from an instance checkout. Use init --help or recovery --help for details.")
+		fs.PrintDefaults()
+	}
 	path := fs.String("config", "chomage.yaml", "instance configuration file")
 	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
@@ -54,7 +72,21 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "incompatible options or unexpected argument")
 		return 1
 	}
-	c, err := intent.Load(*path)
+	files, err := intent.ReadFiles(*path)
+	var c intent.Config
+	if err == nil {
+		c, err = files.Compile()
+	}
+	if err != nil && *validate && files != nil {
+		if draft, e := files.Draft(); e == nil {
+			if *machineReadable {
+				fmt.Fprintln(out, `{"valid":true,"draft":true,"ready":false}`)
+			} else {
+				fmt.Fprintf(out, "Valid draft · %d machine(s) · trust anchors required before adoption\n", len(draft.Machines))
+			}
+			return 0
+		}
+	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
 		return 1
@@ -86,7 +118,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		mode = "offline simulation"
 		d.State, err = offline(*fixture)
 	} else {
-		d, err = observe.Live(ctx, c)
+		if err = profile.Activate(*path, c, !*planOnly); err == nil {
+			d, err = observe.Live(ctx, c)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Stopped before reconciliation,", err)

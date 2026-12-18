@@ -27,6 +27,9 @@ var repoRE = regexp.MustCompile(`^ssh://git@([a-z0-9][a-z0-9.-]*[a-z0-9])/([A-Za
 var branchRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9/_-]{0,80}$`)
 var imageRE = regexp.MustCompile(`^[a-z0-9][-a-z0-9.]*[a-z0-9](:[1-9][0-9]{0,4})?(/[a-z0-9][a-z0-9._-]*)+@sha256:[a-f0-9]{64}$`)
 
+// SingleBranch keeps the reviewed source and derived application tree on main.
+// Other branch names identify older, separate generated trees.
+func (g GitOps) SingleBranch() bool { return g.Branch == "main" }
 func (g GitOps) Host() string {
 	host, _, _ := strings.Cut(strings.TrimPrefix(g.Repository, "ssh://git@"), "/")
 	return host
@@ -36,8 +39,8 @@ func (g GitOps) validate() error {
 	if !repoRE.MatchString(g.Repository) || strings.Contains(g.Repository, "..") {
 		return errors.New("gitops.repository must be an SSH URL for git with an explicit repository path ending in .git")
 	}
-	if !branchRE.MatchString(g.Branch) || strings.Contains(g.Branch, "//") || strings.HasSuffix(g.Branch, "/") || g.Branch == "main" || g.Branch == "master" || g.Branch == "HEAD" {
-		return errors.New("gitops.branch must be a dedicated generated branch")
+	if !branchRE.MatchString(g.Branch) || strings.Contains(g.Branch, "//") || strings.HasSuffix(g.Branch, "/") || g.Branch == "master" || g.Branch == "HEAD" {
+		return errors.New("gitops.branch must be main or a valid dedicated delivery branch")
 	}
 	if g.SyncNamespace == g.WorkloadNamespace {
 		return errors.New("isolate sync credentials from the workload namespace")

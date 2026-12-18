@@ -5,6 +5,7 @@ BUILD = $(GO) build -trimpath -buildvcs=false -ldflags="-s -w"
 .PHONY: build check test cross arm-test
 build:
 	$(BUILD) -o bin/bootstrap ./cmd/bootstrap
+	ln -sfn bootstrap bin/chomage
 
 test:
 	$(GO) test -count=1 ./...
