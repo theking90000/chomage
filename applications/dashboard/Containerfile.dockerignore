@@ -1,12 +1,13 @@
-# Repository-root context. Only reviewed build inputs may leave the workstation.
+# build_image.py stages only these exact paths from the Git index. No globs.
 **
+!applications/dashboard/Containerfile.amd64.sha256
+!applications/dashboard/Containerfile.arm64.sha256
 !go.mod
 !go.sum
 !configuration/intent/files.go
 !configuration/intent/intent.go
 !configuration/intent/resources.go
 !configuration/intent/services.go
-!integrations/gitaccess/remote.go
 !integrations/gitaccess/ssh.go
 !applications/dashboard/backend/access.go
 !applications/dashboard/backend/documents.go

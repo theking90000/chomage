@@ -1,29 +1,49 @@
-# Build from the repository root with Containerfile.dockerignore.
-# Each pin is an OCI index including Linux amd64 and arm64.
-FROM docker.io/library/node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web
+# build_image.py supplies the native build platform and pinned Alpine target.
+# All RUN steps use native binaries. The target root is only copied as data.
+ARG BUILDPLATFORM
+ARG TARGET_BASE
+FROM --platform=${BUILDPLATFORM} docker.io/library/node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web
 WORKDIR /src
 COPY applications/dashboard/frontend/package.json applications/dashboard/frontend/package-lock.json ./
-RUN npm ci --ignore-scripts --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --fetch-retries=1 --fetch-retry-mintimeout=1000
 COPY applications/dashboard/frontend/index.html applications/dashboard/frontend/tsconfig.json ./
 COPY applications/dashboard/frontend/src/ ./src/
-RUN npm run build
+RUN --network=none npm run build
 
-FROM docker.io/library/golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS server
+FROM --platform=${BUILDPLATFORM} docker.io/library/golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS server
 WORKDIR /src
-ENV GOTOOLCHAIN=local CGO_ENABLED=0
+ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=https://proxy.golang.org
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY configuration/intent/ ./configuration/intent/
 COPY integrations/gitaccess/ ./integrations/gitaccess/
 COPY applications/dashboard/backend/ ./applications/dashboard/backend/
-RUN GOPROXY=off go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" \
+ARG TARGETARCH
+RUN --network=none GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" \
     -o /out/dashboard ./applications/dashboard/backend
 
-FROM docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
-RUN apk add --no-cache git openssh-client-default \
-    && addgroup -S -g 65532 dashboard \
-    && adduser -S -D -H -u 65532 -G dashboard -s /sbin/nologin dashboard \
-    && test -x /usr/bin/git && test -x /usr/bin/ssh
+FROM ${TARGET_BASE} AS target
+FROM --platform=${BUILDPLATFORM} docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
+COPY --from=target / /rootfs/
+COPY applications/dashboard/Containerfile.*.sha256 /locked/
+WORKDIR /deps
+ARG TARGETARCH
+# Use the target's trusted signing keys, then match the full dependency set.
+RUN set -eu; \
+    case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac; \
+    test "$(cat /rootfs/etc/apk/arch)" = "$arch"; \
+    apk --root /rootfs --arch "$arch" --repositories-file /dev/null \
+        -X https://cdn.alpinelinux.org/v3.25/main --no-cache fetch --recursive git openssh-client-default; \
+    sha256sum *.apk | cmp - "/locked/Containerfile.$TARGETARCH.sha256"
+RUN --network=none set -eu; \
+    apk --root /rootfs --arch "$(cat /rootfs/etc/apk/arch)" --repositories-file /dev/null \
+        --no-network --no-scripts --no-commit-hooks --no-logfile add /deps/*.apk; \
+    echo 'dashboard:x:65532:' >> /rootfs/etc/group; \
+    echo 'dashboard:x:65532:65532:dashboard:/nonexistent:/sbin/nologin' >> /rootfs/etc/passwd; \
+    test -x /rootfs/usr/bin/git && test -x /rootfs/usr/bin/ssh
+
+FROM scratch
+COPY --from=runtime /rootfs/ /
 COPY --from=server /out/dashboard /usr/local/bin/dashboard
 COPY --from=web /src/dist/ /opt/chomage/web/
 USER 65532:65532

@@ -15,16 +15,26 @@ The [platform](chart/README.md#platform-contract) provisions access in an isolat
 
 ## Build the image
 
-Run these commands from the product repository root. The [Containerfile](Containerfile) pins multi-architecture indexes for Node, Go and Alpine. The runtime contains the compiled server, static assets, Git and the OpenSSH client. Alpine packages resolve at build time. Pin the resulting image digest in each instance. No Node runtime is required in the pod.
+From a reviewed product checkout, run [build_image.py](build_image.py) with Linux, Git, Python 3.11+, rootless Podman 5 and a static QEMU executable for the other architecture. An AMD64 workstation needs `qemu-aarch64-static`. An ARM64 workstation needs `qemu-x86_64-static`. Choose a new output directory. The command creates local tags under `localhost/chomage-dashboard:packaging-…` and a portable OCI layout containing a single named `dashboard` index for Linux AMD64 and ARM64. It never publishes images.
 
 ```sh
-podman build \
-  --ignorefile applications/dashboard/Containerfile.dockerignore \
-  --file applications/dashboard/Containerfile \
-  --tag localhost/chomage-dashboard:development .
+mkdir -p .cache
+python3 applications/dashboard/build_image.py .cache/dashboard.oci
 ```
 
-The [build context allowlist](Containerfile.dockerignore) excludes Git metadata, caches, local profiles, installed dependencies and unrelated applications. Keep it in sync when adding source files. For an architecture-specific build, add `--platform linux/amd64` or `--platform linux/arm64` on a native or emulation-enabled builder. The command creates a local image only.
+The [allowlist](Containerfile.dockerignore) selects regular files from the **Git index** into a private staging directory. Review staged edits first. Unstaged edits, untracked files, Git metadata, local dependencies and credential directories stay outside the build context. Add exact paths to the allowlist when adding source files.
+
+The [Containerfile](Containerfile) runs Node and Go natively and cross-compiles the Go server. All base images are pinned by digest. The first build reads public dependencies from Docker Hub, npm, the Go module proxy and Alpine. Each Alpine target supplies its own trusted package keys. The complete [AMD64](Containerfile.amd64.sha256) and [ARM64](Containerfile.arm64.sha256) package sets must match their SHA-256 locks. If the Alpine repository changes, review the new signed packages and refresh both locks before rebuilding. `--offline` requires warmed Podman layers. `--no-cache` rebuilds every stage to check reproducibility on the same toolchain.
+
+Both images must pass the loopback health probe, page and asset retrieval, temporary Git initialization and SSH startup as UID 65532 with a read-only root, no capabilities and no external network. Only the foreign smoke test mounts a private copy of QEMU. The build requires no binfmt registration. User-mode emulation checks individual binaries but cannot exercise nested foreign process launches on a host without binfmt. The smoke tests use no cluster credentials or Git remote.
+
+Keep the printed **Index** digest separately. It identifies the compressed multi-architecture image, which can differ from Podman's local IDs. To check a transferred layout offline, supply that trusted digest to [audit_image.py](audit_image.py).
+
+```sh
+python3 applications/dashboard/audit_image.py .cache/dashboard.oci "$INDEX_DIGEST"
+```
+
+The audit verifies all descriptors and layer hashes, both executable architectures, the entrypoint and the runtime user without running the image. An independent check is `skopeo inspect --raw oci:.cache/dashboard.oci:dashboard | sha256sum`. Before using the digest in an Application, confirm the registry serves the same index.
 
 ## Test locally
 
