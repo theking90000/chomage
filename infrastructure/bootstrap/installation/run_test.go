@@ -166,7 +166,7 @@ func (d *drill) restart(t *testing.T, ui terminal) {
 	must(t, err)
 	c, err := f.Draft()
 	must(t, err)
-	s, err := profile.Open(dir, c)
+	s, err := profile.OpenInstallation(t.Context(), dir, c, nil)
 	must(t, err)
 	t.Cleanup(s.Close)
 	d.installer = &installer{current: c, keys: s, git: d.git, ui: ui, ops: d.ops}

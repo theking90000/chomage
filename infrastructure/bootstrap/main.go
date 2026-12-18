@@ -133,7 +133,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		if err == nil && ring != nil {
 			if draft {
-				session, err = profile.Open(*path, c)
+				session, err = profile.OpenInstallation(ctx, *path, c, renewalApproval(c, *planOnly))
 			} else {
 				session, err = profile.OpenRuntime(ctx, *path, c, renewalApproval(c, *planOnly))
 			}
@@ -261,11 +261,21 @@ func askRenewal(in io.Reader, out io.Writer, c intent.Config, r profile.Reissued
 	if r.Kubernetes {
 		clients = append(clients, "Kubernetes")
 	}
-	if len(clients) == 0 || !intent.Name(c.Cluster.Name) || !intent.UUID(c.Cluster.Trust.SystemUID) || r.Expires.IsZero() {
+	if len(clients) == 0 || c.ValidateCredentials() != nil || r.Expires.IsZero() {
 		return false
 	}
-	_, err := fmt.Fprintf(out, "Review cluster %s · %s\nExpired administrative clients · %s\nUse the pinned signers to issue temporary credentials with the original roles for this run.\nMaximum lifetime 24 hours · first client expiration %s\nThe Keyring stays unchanged. This grants no permission to change Git or the platform.\nType renew %s to proceed, or press Enter to cancel. ",
-		c.Cluster.Name, c.Cluster.Trust.SystemUID, strings.Join(clients, ", "), r.Expires.UTC().Format(time.RFC3339), c.Cluster.Name)
+	trust := c.Cluster.Trust
+	identity := trust.SystemUID
+	retention := "The Keyring stays unchanged."
+	if c.NeedsInstallation() {
+		if identity == "" {
+			identity = "initial binding pending"
+		}
+		identity += fmt.Sprintf("\nInstalling %s · Talos CA %s · Kubernetes CA %s", c.InstallTarget(), trust.TalosCA, trust.KubernetesCA)
+		retention = "Use these credentials now and include them in the encrypted Keyring at the next separately approved installation checkpoint."
+	}
+	_, err := fmt.Fprintf(out, "Review cluster %s · %s\nExpired administrative clients · %s\nUse the pinned signers to issue temporary credentials with the original roles.\nMaximum lifetime 24 hours · first client expiration %s\n%s This grants no permission to change Git or the platform.\nType renew %s to proceed, or press Enter to cancel. ",
+		c.Cluster.Name, identity, strings.Join(clients, ", "), r.Expires.UTC().Format(time.RFC3339), retention, c.Cluster.Name)
 	if err != nil {
 		return false
 	}
