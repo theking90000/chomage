@@ -133,6 +133,38 @@ anti-spoofing and block plain cluster traffic on public links upstream.
 Keep mutual TLS enabled. Verify first-boot connectivity, the actual source
 addresses, lease renewal, tunnel forwarding, MTU and API access separately.
 
+## Adding a worker to an existing Tunnel
+
+Call `PlanPeerChange(ctx, c, name, private, secrets)` for each already
+enrolled host at the authenticated `Prepared` worker checkpoint. Supply
+that host's WireGuard key and the original cluster signing export. The
+planner rejects the joining machine and waiting declarations. It uses
+`JoinNetworks` to regenerate the two inventories offline, checks the
+Talos and Kubernetes CA pins, and runs native validation on both results.
+
+Every existing host gains the new worker's /32 route and VXLAN source.
+The hub gains a peer, trustd and Kubernetes API sources, and a WireGuard
+source only when the NAT egress is new. Existing workers add the /32 to
+the allowed IPs of their existing hub peer. The planner subtracts exactly
+those additions from the new documents and checks every remaining field
+against the previous documents.
+
+`PeerChange.Payload` is the full **private** desired configuration.
+Clear it after use. The caller owns authorization, live identity checks,
+active and persistent readbacks, dispatch and postconditions. Use
+`ConfigDigest` on each complete raw machine YAML stream after removing
+the transport envelope. Compare with `Previous` and `Desired`. Stop on
+unrecognized drift, incomplete or redacted data, or ambiguous state.
+The planner never takes live data as a generation input.
+
+`ConfigDigest` accepts up to 1 MiB and 96 documents with one v1alpha1
+machine root and unique kind/name identities. It hashes the sorted-key
+JSON representation of those documents with SHA-256. Comments and
+document or mapping order may vary. Sequence order, scalar types and
+all values must match. Ambiguous scalar forms, duplicate keys, aliases,
+directives and explicit document end markers are rejected. Only the
+generator validates the native schema.
+
 ## Offline checks
 
 `go test -count=1 -v ./infrastructure/bootstrap/talosconfig` uses synthetic

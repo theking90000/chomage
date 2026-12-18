@@ -166,7 +166,7 @@ func verifyMachine(raw []byte, r Request, s *secrets) bool {
 		return false
 	}
 	if r.Role == "worker" {
-		if r.workerTrust.Joining != "" && !verifyWorkerDocuments(docs, r, r.workerTrust) {
+		if r.workerTrust.TalosCA != "" && !verifyWorkerDocuments(docs, r, r.workerTrust) {
 			return false
 		}
 		cas := list(docs["KubeAPIServerCAConfig"], "acceptedCAs")

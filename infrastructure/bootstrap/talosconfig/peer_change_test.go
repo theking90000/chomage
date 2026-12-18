@@ -1,0 +1,209 @@
+package talosconfig
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"strings"
+	"testing"
+
+	"github.com/theking90000/chomage/configuration/intent"
+)
+
+func peerFixture(t *testing.T) (*joinFixture, []byte) {
+	t.Helper()
+	f := queued(t)
+	s := synthetic(t)
+	trust, tc, kc, err := InitialClients(t.Context(), s)
+	must(t, err)
+	clear(tc)
+	clear(kc)
+	trust.Pending = intent.Prepared
+	f.c.Cluster.Trust = trust
+	return f, s.Secrets
+}
+
+func initialPayload(t *testing.T, f *joinFixture, secrets []byte) []byte {
+	t.Helper()
+	var r Request
+	var err error
+	if name := f.c.Cluster.Trust.Joining; name == "" {
+		r, err = InstallationRequest(f.c, f.keys["beacon"])
+	} else {
+		r, err = WorkerRequest(f.c, f.keys[name])
+	}
+	must(t, err)
+	defer clear(r.NetworkPatch)
+	r.Secrets = secrets
+	raw, err := Generate(t.Context(), r)
+	must(t, err)
+	t.Cleanup(func() { clear(raw) })
+	return raw
+}
+
+func checkedPeerPlan(t *testing.T, f *joinFixture, name string, secrets, original []byte) PeerChange {
+	t.Helper()
+	before, err := ConfigDigest(original)
+	must(t, err)
+	keyHash, exportHash := sha256.Sum256(f.keys[name]), sha256.Sum256(secrets)
+	change, err := PlanPeerChange(t.Context(), f.c, name, f.keys[name], secrets)
+	must(t, err)
+	t.Cleanup(func() { clear(change.Payload) })
+	if keyHash != sha256.Sum256(f.keys[name]) || exportHash != sha256.Sum256(secrets) {
+		t.Fatal("planner modified caller-owned inputs")
+	}
+	after, err := ConfigDigest(change.Payload)
+	must(t, err)
+	if before == after || before != change.Previous || after != change.Desired {
+		t.Fatal("peer plan did not continue the original native configuration")
+	}
+	return change
+}
+
+func TestNativePeerChanges(t *testing.T) {
+	f, secrets := peerFixture(t)
+	hub := initialPayload(t, f, secrets)
+	f.enroll(t, "west", "198.51.100.9")
+	first := checkedPeerPlan(t, f, "beacon", secrets, hub)
+	repeat := checkedPeerPlan(t, f, "beacon", secrets, hub)
+	if first.Desired != repeat.Desired || !bytes.Equal(first.Payload, repeat.Payload) {
+		t.Fatal("native configuration is not reproducible")
+	}
+	west := initialPayload(t, f, secrets)
+	f.enroll(t, "east", "198.51.100.9")
+	second := checkedPeerPlan(t, f, "beacon", secrets, first.Payload)
+	prior := checkedPeerPlan(t, f, "west", secrets, west)
+	hubDocs, err := configDocuments(second.Payload)
+	must(t, err)
+	spokeDocs, err := configDocuments(prior.Payload)
+	must(t, err)
+	ex, err := parseSecrets(secrets)
+	must(t, err)
+	transport := "NetworkRuleConfig/chomage-wireguard"
+	if len(list(hubDocs[transport], "ingress")) != 1 || len(members(hubDocs["WireguardConfig/wg0"], "peers")) != 2 ||
+		!ex.excludesSigners(prior.Payload) || !bytes.Contains(second.Payload, []byte(ex.Certs.OS.Key)) {
+		t.Fatal("wrong hub transport sources, peer count or role key custody")
+	}
+	peers := members(spokeDocs["WireguardConfig/wg0"], "peers")
+	if len(peers) != 1 || peers[0]["publicKey"] != f.c.Tunnel.Peers["beacon"].PublicKey ||
+		!stringsMatch(list(peers[0], "allowedIPs"), []string{f.c.NodeAddress("beacon") + "/32", f.c.NodeAddress("east") + "/32"}) {
+		t.Fatal("the previous worker must route exactly the hub and new peer through the hub")
+	}
+	peer := f.c.Tunnel.Peers["east"]
+	peer.Source = "198.51.100.10"
+	f.c.Tunnel.Peers["east"] = peer
+	distinct := checkedPeerPlan(t, f, "beacon", secrets, first.Payload)
+	more, err := configDocuments(distinct.Payload)
+	must(t, err)
+	if distinct.Desired == second.Desired || len(list(more[transport], "ingress")) != 2 {
+		t.Fatal("distinct peer source did not receive an exact transport rule")
+	}
+}
+
+func TestPeerPlanRefusals(t *testing.T) {
+	f, secrets := peerFixture(t)
+	valid := f.c
+	key := f.keys["beacon"]
+	refuse := func(ctx context.Context, c intent.Config, name string, private, export []byte) {
+		t.Helper()
+		result, err := PlanPeerChange(ctx, c, name, private, export)
+		if err == nil || strings.Contains(err.Error(), marker) || result.Payload != nil ||
+			result.Previous != [32]byte{} || result.Desired != [32]byte{} {
+			t.Fatal("unsafe or partial peer plan returned")
+		}
+	}
+	refuse(t.Context(), valid, "beacon", key, secrets)
+	f.enroll(t, "west", "198.51.100.9")
+	valid = f.c
+	for _, name := range []string{"", "west", "ahead", "missing"} {
+		refuse(t.Context(), valid, name, f.keys[name], secrets)
+	}
+	for _, stage := range []string{"", intent.Booting, intent.Installing, intent.StartingEtcd} {
+		c := valid
+		c.Cluster.Trust.Pending = stage
+		refuse(t.Context(), c, "beacon", key, secrets)
+	}
+	for _, change := range []func(*intent.Config){
+		func(c *intent.Config) { c.Tunnel = nil },
+		func(c *intent.Config) { c.Cluster.Trust.SystemUID = "" },
+		func(c *intent.Config) { c.Cluster.Trust.TalosCA = "sha256:" + strings.Repeat("a", 64) },
+		func(c *intent.Config) { c.Cluster.Trust.KubernetesCA = "sha256:" + strings.Repeat("b", 64) },
+		func(c *intent.Config) { c.Cluster.Talos = "v1.14.9" },
+	} {
+		c := valid
+		change(&c)
+		refuse(t.Context(), c, "beacon", key, secrets)
+	}
+	refuse(t.Context(), valid, "beacon", f.keys["west"], secrets)
+	refuse(t.Context(), valid, "beacon", key, []byte(marker))
+	refuse(t.Context(), valid, "beacon", key, synthetic(t).Secrets)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	refuse(ctx, valid, "beacon", key, secrets)
+}
+
+func TestPeerDeltaRejectsOtherEdits(t *testing.T) {
+	f, secrets := peerFixture(t)
+	hub := initialPayload(t, f, secrets)
+	f.enroll(t, "west", "198.51.100.9")
+	first := checkedPeerPlan(t, f, "beacon", secrets, hub)
+	type edit struct {
+		id     string
+		change func(object)
+	}
+	check := func(target string, previous, desired []byte, cases map[string]edit) {
+		t.Helper()
+		view, _, err := f.c.JoinNetworks()
+		must(t, err)
+		mesh, err := TunnelMesh(view)
+		must(t, err)
+		// Isolate semantic edits from harmless reserialization.
+		_, err = verifyPeerChange(previous, altered(t, desired, "", func(object) {}), f.c, target, mesh)
+		must(t, err)
+		reject := func(t *testing.T, data []byte) {
+			t.Helper()
+			got, err := verifyPeerChange(previous, data, f.c, target, mesh)
+			if err == nil || got.Payload != nil || strings.Contains(err.Error(), marker) {
+				t.Fatal("unapproved delta was accepted or error exposed input")
+			}
+		}
+		reject(t, previous)
+		reject(t, nil)
+		for name, tc := range cases {
+			t.Run(name, func(t *testing.T) { reject(t, altered(t, desired, tc.id, tc.change)) })
+		}
+	}
+	const wg = "WireguardConfig/wg0"
+	const rule = "NetworkRuleConfig/chomage-"
+	check("beacon", hub, first.Payload, map[string]edit{
+		"signing key":       {"", func(d object) { at(d, "machine", "ca").(object)["key"] = marker }},
+		"join credential":   {"", func(d object) { d["cluster"].(object)["token"] = marker }},
+		"etcd":              {"", func(d object) { delete(d["cluster"].(object), "etcd") }},
+		"disk":              {"UnattendedInstallConfig", func(d object) { d["provisioning"].(object)["wipe"] = true }},
+		"identity":          {"HostnameConfig", func(d object) { d["hostname"] = "west" }},
+		"uplink":            {"LinkConfig/ens3", func(d object) { d["up"] = false }},
+		"mtu":               {wg, func(d object) { d["mtu"] = 1500 }},
+		"private key":       {wg, func(d object) { d["privateKey"] = marker }},
+		"peer key":          {wg, func(d object) { members(d, "peers")[0]["publicKey"] = marker }},
+		"extra peer":        {wg, func(d object) { d["peers"] = append(list(d, "peers"), list(d, "peers")[0]) }},
+		"route source":      {wg, func(d object) { members(d, "routes")[0]["source"] = "192.0.2.10" }},
+		"route destination": {wg, func(d object) { members(d, "routes")[0]["destination"] = "0.0.0.0/0" }},
+		"admin":             {rule + "apid", func(d object) { members(d, "ingress")[0]["subnet"] = "0.0.0.0/0" }},
+		"extra grant":       {rule + "trustd", func(d object) { d["other"] = true }},
+		"broad UDP":         {rule + "wireguard", func(d object) { members(d, "ingress")[0]["subnet"] = "198.51.100.0/24" }},
+		"extra port":        {rule + "overlay", func(d object) { d["portSelector"].(object)["ports"] = []int{4789, 50000} }},
+		"missing ingress":   {rule + "kube-api", func(d object) { delete(d, "ingress") }},
+	})
+	west := initialPayload(t, f, secrets)
+	f.enroll(t, "east", "198.51.100.9")
+	prior := checkedPeerPlan(t, f, "west", secrets, west)
+	check("west", west, prior.Payload, map[string]edit{
+		"endpoint swap": {wg, func(d object) { members(d, "peers")[0]["endpoint"] = "192.0.2.11:51820" }},
+		"hub key":       {wg, func(d object) { members(d, "peers")[0]["publicKey"] = f.c.Tunnel.Peers["east"].PublicKey }},
+		"extra address": {wg, func(d object) {
+			p := members(d, "peers")[0]
+			p["allowedIPs"] = append(list(p, "allowedIPs"), "0.0.0.0/0")
+		}},
+		"worker admin": {rule + "apid", func(d object) { members(d, "ingress")[0]["subnet"] = f.c.NodeAddress("east") + "/32" }},
+	})
+}

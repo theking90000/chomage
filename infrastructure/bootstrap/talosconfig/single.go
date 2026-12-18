@@ -94,32 +94,40 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 	default:
 		return Request{}, mesh, errRequest
 	}
+	r, err := enrolledRequest(c, name, mesh)
+	return r, mesh, err
+}
+
+// enrolledRequest takes a validated projection, never the waiting inventory.
+// The installation and peer-change gates authorize their targets separately.
+func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Request, error) {
+	m := c.Machines[name]
 	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
 	if err != nil || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" || m.Arch == "amd64" && m.Firmware != "bios" ||
 		m.Provisioning == nil || m.Address+"/32" == m.Provisioning.AdminIPv4 {
-		return Request{}, mesh, errRequest
+		return Request{}, errRequest
 	}
 	r := Request{
 		Name: c.Cluster.Name, Role: m.Role, Hostname: m.Hostname, Disk: m.Identity.Disk, Installer: release.Installer,
 		TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
 		Endpoint: netip.MustParseAddr(m.Address), NodeCount: len(c.Machines),
 	}
-	if role == "controlplane" {
+	if m.Role == "controlplane" {
 		r.AdminIPv4 = netip.MustParsePrefix(m.Provisioning.AdminIPv4)
 	} else {
-		r.workerTrust = trust
+		r.workerTrust = c.Cluster.Trust
 	}
 	if c.Tunnel != nil {
 		r.AdditionalSANs = []netip.Addr{r.Endpoint}
 		r.MeshIP = mesh.Nodes[name].Tunnel
 		r.Endpoint = mesh.Nodes[mesh.Hub].Tunnel
-		return r, mesh, nil
+		return r, nil
 	}
 	r.Link = m.Provisioning.Link
 	if !r.validTarget() {
-		return Request{}, mesh, errRequest
+		return Request{}, errRequest
 	}
-	return r, mesh, nil
+	return r, nil
 }
 
 // InstallationRequest binds a private key to the enrolled public identity.
@@ -140,8 +148,13 @@ func installationRequest(c intent.Config, role string, private []byte) (Request,
 	if err != nil {
 		return Request{}, err
 	}
-	if c.Tunnel != nil {
-		r.NetworkPatch, err = mesh.Render(c.InstallTarget(), private)
+	return r.withNetwork(mesh, c.InstallTarget(), private)
+}
+
+func (r Request) withNetwork(mesh networking.Mesh, name string, private []byte) (Request, error) {
+	if r.MeshIP.IsValid() {
+		var err error
+		r.NetworkPatch, err = mesh.Render(name, private)
 		if err != nil {
 			return Request{}, err
 		}
