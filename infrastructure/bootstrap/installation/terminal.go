@@ -89,6 +89,8 @@ func (t terminal) confirm(ctx context.Context, description, phrase string) error
 	return nil
 }
 
+var errAddress = errors.New("enter an IPv4 address like 192.0.2.10 or 192.0.2.10:2222")
+
 // Numeric, direct targets avoid workstation SSH aliases and DNS changes.
 func parseAddress(raw string) (string, uint16, error) {
 	host, port := raw, "22"
@@ -96,26 +98,30 @@ func parseAddress(raw string) (string, uint16, error) {
 		var err error
 		host, port, err = net.SplitHostPort(raw)
 		if err != nil {
-			return "", 0, debian.ErrInvalidTarget
+			return "", 0, errAddress
 		}
 	}
 	ip, err := netip.ParseAddr(host)
 	n, e := strconv.ParseUint(port, 10, 16)
 	if err != nil || !ip.Is4() || !intent.Address(host) || e != nil || n == 0 || strconv.FormatUint(n, 10) != port {
-		return "", 0, debian.ErrInvalidTarget
+		return "", 0, errAddress
 	}
 	return host, uint16(n), nil
 }
 
 type hostVerification func(context.Context, string, uint16, string) (string, error)
 
-func (t terminal) enrollment(ctx context.Context, verify hostVerification) (string, debian.Target, error) {
+func (t terminal) machine(ctx context.Context, first bool) (string, debian.Target, error) {
 	var candidate debian.Target
-	name, err := t.ask(ctx, "First control plane name [beacon]")
+	question := "Worker name"
+	if first {
+		question = "First control plane name [beacon]"
+	}
+	name, err := t.ask(ctx, question)
 	if err != nil {
 		return "", candidate, err
 	}
-	if name == "" {
+	if first && name == "" {
 		name = "beacon"
 	}
 	if !intent.Name(name) {
@@ -129,11 +135,11 @@ func (t terminal) enrollment(ctx context.Context, verify hostVerification) (stri
 	if err != nil {
 		return "", debian.Target{}, err
 	}
-	candidate, err = t.verifyCandidate(ctx, verify, candidate)
+	candidate, err = t.account(ctx, candidate)
 	return name, candidate, err
 }
 
-func (t terminal) verifyCandidate(ctx context.Context, verify hostVerification, candidate debian.Target) (debian.Target, error) {
+func (t terminal) account(ctx context.Context, candidate debian.Target) (debian.Target, error) {
 	if candidate.Port == 0 {
 		candidate.Port = 22
 	}
@@ -148,7 +154,15 @@ func (t terminal) verifyCandidate(ctx context.Context, verify hostVerification, 
 		candidate.User = user
 	}
 	if candidate.User != "debian" && candidate.User != "root" {
-		return debian.Target{}, debian.ErrInvalidTarget
+		return debian.Target{}, errors.New("use the debian or root account")
+	}
+	return candidate, nil
+}
+
+func (t terminal) verifyCandidate(ctx context.Context, verify hostVerification, candidate debian.Target) (debian.Target, error) {
+	candidate, err := t.account(ctx, candidate)
+	if err != nil {
+		return debian.Target{}, err
 	}
 	const prompt = "Paste the SHA256 fingerprint, its bare digest or the Ed25519 output line. Press Enter to stop."
 	question := fmt.Sprintf("Verify %s at the provider console. Run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n%s", candidate.Address, prompt)

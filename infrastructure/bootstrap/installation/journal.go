@@ -78,7 +78,7 @@ var errCheckpoint = errors.New("checkpoint would change unrelated resources or i
 
 // Derive the only allowed inventory change from the prior document set:
 // fill one declaration, append one public peer, retain all other machines.
-// Only the initial hub may be declared interactively.
+// Enrollment cannot introduce a Machine absent from the reviewed draft.
 func recordEnrollment(next intent.Files, allowed *intent.Config, after intent.Config) error {
 	name := after.InstallTarget()
 	initial := allowed.Cluster.Trust == (intent.Trust{})
@@ -93,23 +93,16 @@ func recordEnrollment(next intent.Files, allowed *intent.Config, after intent.Co
 	}
 	actual := after.Machines[name]
 	request, declared := allowed.Machines[name]
-	if declared && name != allowed.InstallTarget() || !declared && len(allowed.Machines) != 0 {
+	if !declared || name != allowed.InstallTarget() {
 		return errCheckpoint
 	}
-	if !declared || !reflect.DeepEqual(request, actual) {
-		if declared && !request.MatchesDiscovery(name, actual) {
+	if !reflect.DeepEqual(request, actual) {
+		if !request.MatchesDiscovery(name, actual) {
 			return errCheckpoint
 		}
 		allowed.Machines = maps.Clone(allowed.Machines)
-		if allowed.Machines == nil {
-			allowed.Machines = make(map[string]intent.Machine)
-		}
 		allowed.Machines[name] = actual
-		path := name + ".yaml"
-		for i := 1; next[path] != nil; i++ {
-			path = fmt.Sprintf("%s-%d.yaml", name, i)
-		}
-		if err := next.Put("Machine", name, path, actual); err != nil {
+		if err := next.Put("Machine", name, "", actual); err != nil {
 			return err
 		}
 	}

@@ -2,7 +2,7 @@
 
 ## Read-only inspection
 
-If the provider console displays an OpenSSH fingerprint, first use `VerifyHost(ctx, address, port, fingerprint)` with the independently verified Ed25519 host fingerprint. Use exactly `SHA256:` followed by the [unpadded base64 SHA-256 digest](https://pkg.go.dev/golang.org/x/crypto/ssh#FingerprintSHA256). This lookup accepts a single canonical IPv4 address. It checks the signed host key, stops the SSH exchange before client authentication, and returns the canonical public key only on a match. It has a 12-second overall limit. The Talos maintenance API uses a separate certificate fingerprint.
+If the provider console displays an OpenSSH fingerprint, first use `VerifyHost(ctx, address, port, fingerprint)` with the independently verified Ed25519 host fingerprint. Use the `SHA256:` token, its [unpadded base64 SHA-256 digest](https://pkg.go.dev/golang.org/x/crypto/ssh#FingerprintSHA256), or the Ed25519 `ssh-keygen -lf` line. Only invalid syntax prompts for a correction. A host mismatch stops the operation. This lookup accepts a single canonical IPv4 address. It checks the signed host key, stops the SSH exchange before client authentication, and returns the canonical public key only on a match. It has a 12-second overall limit. The Talos maintenance API uses a separate certificate fingerprint.
 
 `Discover` and `Inspect` accept a canonical IP address, port (default 22), independently verified Ed25519 host public key and unencrypted SSH identity supplied in memory. Use the canonical OpenSSH public line without a comment or trailing newline. The caller owns the credential buffer.
 

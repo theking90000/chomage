@@ -72,7 +72,7 @@ func TestBootRecoveryRequiresConsoleAndFreshApproval(t *testing.T) {
 			}
 			if err := d.install(t.Context()); !errors.Is(err, tt.want) || reads != tt.reads ||
 				d.remote.head != original || d.git.checkout.Revision() != original ||
-				d.remote.writes != 2 || len(d.effects) != 0 {
+				d.remote.writes != 3 || len(d.effects) != 0 {
 				t.Fatal("unsafe or unexpected recovery", err, reads)
 			}
 		})
@@ -89,7 +89,7 @@ func TestMaintenanceFailureCannotTriggerBootRecovery(t *testing.T) {
 		t.Fatal("automatic SSH fallback")
 		return debian.Facts{}, nil
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, maintenance.ErrIdentity) || len(d.effects) != 0 || d.remote.writes != 2 {
+	if _, err := d.run(t.Context()); !errors.Is(err, maintenance.ErrIdentity) || len(d.effects) != 0 || d.remote.writes != 3 {
 		t.Fatal("maintenance failure changed the checkpoint", err)
 	}
 }
@@ -102,7 +102,7 @@ func TestUnusedBootApprovalExpiresOnFailure(t *testing.T) {
 		unused = req.VerifyReservation
 		return debian.ErrStaging
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, debian.ErrStaging) || len(d.effects) != 0 || d.remote.writes != 3 {
+	if _, err := d.run(t.Context()); !errors.Is(err, debian.ErrStaging) || len(d.effects) != 0 || d.remote.writes != 4 {
 		t.Fatal("staging failure retried or lost the checkpoint", err)
 	}
 	if unused == nil || !errors.Is(unused(t.Context()), errRevision) {
@@ -143,7 +143,7 @@ func TestBootRecoveryDoesNotReusePublicationOrConsent(t *testing.T) {
 	}
 	if _, err := d.run(t.Context()); !errors.Is(err, errCancelled) || !slices.Equal(d.effects, []string{"boot"}) ||
 		d.current.Cluster.Trust.Pending != intent.Booting || strings.Count(out.String(), checkDebian) != 1 ||
-		!slices.Equal(d.published, []string{intent.Prepared, intent.Booting, intent.Booting, intent.Booting}) {
+		!slices.Equal(d.published, []string{"", intent.Prepared, intent.Booting, intent.Booting, intent.Booting}) {
 		t.Fatal("wrong number of reservations or dispatches", err, d.effects, d.published)
 	}
 	must(t, d.keys.Verify(d.git.checkout.Directory(), d.current))
@@ -167,7 +167,7 @@ func TestBootRecoveryAfterReturnToDebian(t *testing.T) {
 		f.HandoffGuard = "1:42"
 		return f, err
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, debian.ErrPrerequisite) || d.remote.writes != 2 || !slices.Equal(d.effects, []string{"boot"}) {
+	if _, err := d.run(t.Context()); !errors.Is(err, debian.ErrPrerequisite) || d.remote.writes != 3 || !slices.Equal(d.effects, []string{"boot"}) {
 		t.Fatal("replayed an ambiguous write on the same boot", err)
 	}
 	const fresh = "78591405-c5b9-453b-a553-186dc2b343a5"
@@ -181,7 +181,7 @@ func TestBootRecoveryAfterReturnToDebian(t *testing.T) {
 	must(t, err)
 	if c.Cluster.Trust.SystemUID != systemUID || d.debianBoot != fresh ||
 		!slices.Equal(d.effects, []string{"boot", "boot", "disk", "etcd"}) ||
-		!slices.Equal(d.published, []string{intent.Prepared, intent.Booting, intent.Booting, intent.Installing, intent.StartingEtcd, ""}) {
+		!slices.Equal(d.published, []string{"", intent.Prepared, intent.Booting, intent.Booting, intent.Installing, intent.StartingEtcd, ""}) {
 		t.Fatal("unexpected recovery sequence", d.effects, d.published)
 	}
 	if err := d.ramBoot(t.Context(), fresh); !errors.Is(err, errCancelled) {
@@ -213,7 +213,7 @@ func TestCompetingBootReservationStopsStagedHandoff(t *testing.T) {
 		}
 		return boot(ctx, req, key)
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, errRevision) || len(d.effects) != 0 || d.remote.writes != 4 {
+	if _, err := d.run(t.Context()); !errors.Is(err, errRevision) || len(d.effects) != 0 || d.remote.writes != 5 {
 		t.Fatal("dispatched after a competing reservation", err, d.effects)
 	}
 }

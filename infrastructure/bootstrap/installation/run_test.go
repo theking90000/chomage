@@ -30,7 +30,7 @@ const (
 )
 
 func authorized() terminal {
-	return answers("", "192.0.2.10", "", "provider", "enroll beacon", "boot beacon", "console", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic")
+	return answers("", "192.0.2.10", "", "no", "publish synthetic", "provider", "enroll beacon", "boot beacon", "console", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic")
 }
 
 type drill struct {
@@ -181,13 +181,17 @@ func (d *drill) restart(t *testing.T, ui terminal) {
 	d.installer = &installer{current: c, keys: s, git: d.git, ui: ui, ops: d.ops}
 }
 
-func (d *drill) checkResult(t *testing.T) {
+func (d *drill) checkResult(t *testing.T, created bool) {
 	t.Helper()
+	stages := []string{intent.Prepared, intent.Booting, intent.Installing, intent.StartingEtcd, ""}
+	if created {
+		stages = append([]string{""}, stages...)
+	}
 	if !reflect.DeepEqual(d.effects, []string{"boot", "disk", "etcd"}) ||
-		!reflect.DeepEqual(d.published, []string{intent.Prepared, intent.Booting, intent.Installing, intent.StartingEtcd, ""}) {
+		!reflect.DeepEqual(d.published, stages) {
 		t.Fatalf("unexpected effects %v or checkpoints %v", d.effects, d.published)
 	}
-	if d.current.Cluster.Trust.SystemUID != systemUID || d.remote.writes != 5 {
+	if d.current.Cluster.Trust.SystemUID != systemUID || d.remote.writes != len(stages) {
 		t.Fatal("incorrect final binding")
 	}
 	must(t, d.current.Validate())
@@ -204,7 +208,7 @@ func TestOneCommandFromEmptyInventory(t *testing.T) {
 	d.ui.out = &out
 	got, err := d.run(t.Context())
 	must(t, err)
-	d.checkResult(t)
+	d.checkResult(t, true)
 	if got.Cluster.Trust.SystemUID != systemUID || strings.Contains(out.String(), "PRIVATE KEY") || strings.Contains(out.String(), "ENCRYPTED FILE") {
 		t.Fatal("invalid result or secret in transcript")
 	}
@@ -287,7 +291,7 @@ func TestUnknownResultsNeverReplayAnOperation(t *testing.T) {
 	d.ops.ready = ready
 	_, err := d.run(t.Context())
 	must(t, err)
-	d.checkResult(t)
+	d.checkResult(t, true)
 }
 
 func TestNoDisruptiveEffectBeforeReadback(t *testing.T) {
@@ -295,7 +299,7 @@ func TestNoDisruptiveEffectBeforeReadback(t *testing.T) {
 	after := d.remote.after
 	d.remote.after = func() {
 		after()
-		if d.remote.writes == 2 {
+		if d.remote.writes == 3 {
 			d.remote.head = strings.Repeat("a", 40)
 		}
 	}
@@ -323,7 +327,7 @@ func TestNoDiskEffectAfterIdentityDrift(t *testing.T) {
 
 func TestCancellationAndPending(t *testing.T) {
 	d := simulate(t)
-	d.ui = answers("", "192.0.2.10", "", "provider", "")
+	d.ui = answers("", "192.0.2.10", "", "no", "")
 	if _, err := d.run(t.Context()); !errors.Is(err, errCancelled) || d.remote.writes != 0 || len(d.effects) != 0 {
 		t.Fatal("enrollment continued after refusal")
 	}

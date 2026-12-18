@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
@@ -49,57 +50,80 @@ func (i *installer) inspectDebian(ctx context.Context, t debian.Target) (debian.
 	return i.ops.inspect(ctx, t, key)
 }
 
-// An initial machine may be interactive, a short declaration, or fully
-// pinned. All three follow the same independent verification and approval.
+// Capture the same public declarations as the explicit create command.
+// Neither a failed check nor a declined publication loses these inputs.
+func (i *installer) firstMachine(ctx context.Context) error {
+	var err error
+	i.current, err = i.ui.declare(ctx, &i.git.checkout, i.current, "machine")
+	if err != nil {
+		return err
+	}
+	answer, err := i.ui.askDefault(ctx, "Add a WireGuard Tunnel for private networking and workers? (yes, no, stop)", "yes")
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(answer) {
+	case "y", "yes":
+		i.current, err = i.ui.declare(ctx, &i.git.checkout, i.current, "tunnel")
+		if err != nil {
+			return err
+		}
+	case "n", "no":
+	default:
+		return errCancelled
+	}
+	if err = i.keys.Verify(i.git.checkout.Directory(), i.current); err != nil {
+		return err
+	}
+	return i.git.synchronize(ctx, i.current, i.ui)
+}
+
+// Every SSH lookup consumes a declaration already present in Git, whether
+// written by hand, by create, or by this invocation's initial questions.
 func (i *installer) enroll(ctx context.Context) error {
+	if len(i.current.Machines) == 0 {
+		if err := i.firstMachine(ctx); err != nil {
+			return err
+		}
+	}
 	c := i.current
 	if err := i.verifyExisting(ctx); err != nil {
 		return err
 	}
-	var name string
+	name := c.InstallTarget()
+	original, declared := c.Machines[name]
+	if !declared {
+		return errCheckpoint
+	}
 	var t debian.Target
-	var err error
-	if len(c.Machines) == 0 {
-		name, t, err = i.ui.enrollment(ctx, i.ops.host)
+	if original.NeedsDiscovery() {
+		t = debian.Target{Address: original.Address, Arch: original.Arch, Firmware: original.Firmware}
+		if p := original.Provisioning; p != nil {
+			t.User, t.Port = p.User, p.Port
+		}
+		var err error
+		t, err = i.ui.verifyCandidate(ctx, i.ops.host, t)
 		if err != nil {
 			return err
 		}
 	} else {
-		name = c.InstallTarget()
-		m := c.Machines[name]
-		if m.NeedsDiscovery() {
-			t = debian.Target{Address: m.Address, Arch: m.Arch, Firmware: m.Firmware}
-			if p := m.Provisioning; p != nil {
-				t.User, t.Port = p.User, p.Port
-			}
-			t, err = i.ui.verifyCandidate(ctx, i.ops.host, t)
-			if err != nil {
-				return err
-			}
-		} else {
-			t = target(m)
-		}
+		t = target(original)
 	}
 	f, err := i.inspectDebian(ctx, t)
 	if err != nil {
 		return err
 	}
-	original, declared := c.Machines[name]
 	m := original
 	if original.NeedsDiscovery() {
 		host := original.Hostname
 		if host == "" {
 			host = name
 		}
-		role := original.Role
-		if !declared {
-			role = "controlplane"
-		}
 		m = intent.Machine{
-			Role: role, Hostname: host, Address: t.Address, Arch: f.Arch, Firmware: f.Firmware, Identity: f.Identity,
+			Role: original.Role, Hostname: host, Address: t.Address, Arch: f.Arch, Firmware: f.Firmware, Identity: f.Identity,
 			Provisioning: &intent.Provisioning{User: t.User, Port: t.Port, HostKey: t.HostKey, Link: f.Link.Name, AdminIPv4: f.SSHPeerIPv4 + "/32"},
 		}
-		if declared && !original.MatchesDiscovery(name, m) {
+		if !original.MatchesDiscovery(name, m) {
 			return debian.ErrIdentity
 		}
 	}
@@ -114,9 +138,6 @@ func (i *installer) enroll(ctx context.Context) error {
 		return i.enrollWorker(ctx, name, m, summary)
 	}
 	c.Machines = maps.Clone(c.Machines)
-	if c.Machines == nil {
-		c.Machines = make(map[string]intent.Machine)
-	}
 	c.Machines[name] = m
 	if _, err = intent.Split(c); err != nil {
 		return err

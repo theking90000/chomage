@@ -123,12 +123,20 @@ func TestInterruptedPublication(t *testing.T) {
 		t.Skip("requires local talosctl")
 	}
 	c, s, j, remote := fixture(t)
-	before := remote.head
 	target := c
 	target.Machines = map[string]intent.Machine{"beacon": machine(t)}
 	prepared, ring, err := s.Prepare(t.Context(), target)
 	must(t, err)
 	files, err := intent.ReadFiles(j.checkout.Directory())
+	must(t, err)
+	if _, err = resources(files, c, prepared, ring); !errors.Is(err, errCheckpoint) {
+		t.Fatal("enrollment silently introduced a machine")
+	}
+	c, err = answers("beacon", target.Machines["beacon"].Address, "debian").declare(t.Context(), &j.checkout, c, "machine")
+	must(t, err)
+	before := j.checkout.Revision()
+	remote.head = before
+	files, err = intent.ReadFiles(j.checkout.Directory())
 	must(t, err)
 	bad := prepared
 	bad.Machines = maps.Clone(prepared.Machines)
@@ -147,6 +155,10 @@ func TestInterruptedPublication(t *testing.T) {
 	must(t, err)
 	if !reflect.DeepEqual(candidate.Names(), []string{"beacon-1.yaml", "beacon.yaml"}) {
 		t.Fatal("overwrote a colliding resource or lost original names")
+	}
+	delete(candidate, "beacon-1.yaml")
+	if _, err := candidate.Draft(); err == nil || !strings.Contains(err.Error(), "Machine is missing") {
+		t.Fatal("missing Machine did not explain pending Git resources", err)
 	}
 	restored, err := profile.Open(j.checkout.Directory(), prepared)
 	must(t, err)
@@ -179,7 +191,10 @@ func TestTerminalSafety(t *testing.T) {
 		}
 		return key, nil
 	}
-	name, target, err := answers("", "192.0.2.10:2222", "root", "console").enrollment(t.Context(), verify)
+	ui := answers("", "192.0.2.10:2222", "root", "console")
+	name, target, err := ui.machine(t.Context(), true)
+	must(t, err)
+	target, err = ui.verifyCandidate(t.Context(), verify, target)
 	must(t, err)
 	if name != "beacon" || target.HostKey != key || target.User != "root" {
 		t.Fatal("wrong enrollment")

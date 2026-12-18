@@ -4,7 +4,7 @@ A `Machine` declares one server in the [instance resource set](README.md). Put t
 
 ## New machine
 
-For the first server in a fresh instance, replace `192.0.2.10` with the guest's management IPv4 address.
+Run `chomage create machine` for the interactive version. It records the name, address, role, account and SSH port before contacting the guest. The example below uses only the required fields. For the first server in a fresh instance, replace `192.0.2.10` with the guest's management IPv4 address.
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -18,7 +18,7 @@ spec:
 
 With the change committed on `main`, run `bootstrap` from the instance checkout. For a first installation with no declared machines, `bootstrap` can ask for the same information and create the resource. Bootstrap installs one control plane first. A [Tunnel](tunnel.md) lets workers join this hub.
 
-The guest needs the public key in `Keyring.spec.publicKeys.machine` installed for its Debian account. This is the machine **login** key. The server has its own **host** key. Read its fingerprint through the provider console with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Bootstrap checks that fingerprint before using the login key.
+The guest needs the public key in `Keyring.spec.publicKeys.machine` installed for its Debian account. This is the machine **login** key. The server has its own **host** key. Read its fingerprint through the provider console with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Paste the Ed25519 output line, its `SHA256:…` token or just the 43-character digest. Bootstrap checks that fingerprint before using the login key. A failed check leaves your declaration in place.
 
 ## New worker
 

@@ -75,6 +75,18 @@ func Next(c intent.Config) (string, error) {
 	return "", errors.New("unsupported installation checkpoint")
 }
 
+func lockCheckout(root string) (*os.File, error) {
+	lock, err := os.OpenFile(root, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, errors.New("use the instance checkout root")
+	}
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		lock.Close()
+		return nil, errors.New("another operation owns this checkout")
+	}
+	return lock, nil
+}
+
 // Run takes the checkout lock used by recovery and init, then verifies each
 // remote revision independently. Credentials remain owned by the caller so
 // the normal observer can continue with the same session after first boot.
@@ -85,14 +97,11 @@ func Run(ctx context.Context, root string, c intent.Config, keys *profile.Sessio
 	if keys == nil || !keys.HasPublisher() {
 		return intent.Config{}, errors.New("a Keyring with separate machine, publisher and Flux identities is required")
 	}
-	lock, err := os.OpenFile(root, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	lock, err := lockCheckout(root)
 	if err != nil {
-		return intent.Config{}, errors.New("installation requires the instance checkout root")
+		return intent.Config{}, err
 	}
 	defer lock.Close()
-	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
-		return intent.Config{}, errors.New("another operation owns this checkout")
-	}
 	repo, err := gitaccess.OpenCheckout(ctx, root, c)
 	if err != nil {
 		return intent.Config{}, err

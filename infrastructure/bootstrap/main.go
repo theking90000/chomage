@@ -33,11 +33,14 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) int {
-	if len(args) > 0 && (args[0] == "init" || args[0] == "recovery") {
+	if len(args) > 0 && (args[0] == "init" || args[0] == "create" || args[0] == "recovery") {
 		var err error
-		if args[0] == "init" {
+		switch args[0] {
+		case "init":
 			err = initialize(ctx, args[1:], out, errOut)
-		} else {
+		case "create":
+			err = installation.Create(ctx, args[1:], out)
+		case "recovery":
 			err = recoverProfile(ctx, args[1:], out)
 		}
 		if err != nil {
@@ -49,7 +52,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  bootstrap init [directory] [options]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore|password|reissue>\n\nRun from an instance checkout. Use init --help or recovery --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  bootstrap init [directory] [options]\n  bootstrap create [machine|tunnel]\n  bootstrap [options]\n  bootstrap recovery <seal|check|restore|password|reissue>\n\nRun from an instance checkout. Use init --help, create --help or recovery --help for details.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")

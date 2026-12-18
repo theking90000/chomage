@@ -18,6 +18,8 @@ make build
 export PATH="$PWD/bin:$PATH"
 bootstrap init workshop
 cd workshop
+bootstrap create machine
+bootstrap create tunnel
 bootstrap --validate
 bootstrap recovery check
 bootstrap --plan
@@ -26,6 +28,8 @@ bootstrap --plan
 The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an existing empty private repository and defaults to password protection. Install the displayed public keys with their indicated permissions. It can publish the first commit with a dedicated SSH writer. Each new instance begins as a draft.
 
 The [resource reference](docs/resources/) describes all supported kinds and their fields. A protected instance starts with a `Cluster` and an encrypted `Keyring`. Rename, regroup or move them freely. Commit ordinary `*.yaml` files anywhere in the repository. You can group several resources in a file with `---` and include an optional root README. The resource kind and name define its identity. See the [combined example](examples/chomage.yaml).
+
+Use `chomage` or `bootstrap` for the same CLI. The interactive `create` command saves each declaration in a local commit, without unlocking the Keyring or contacting the network. A Tunnel is optional for standalone hosts. Run the normal command to review publication and enrollment.
 
 **Adding a machine?** See the [Machine example and field reference](docs/resources/machine.md#new-machine). For a new control plane, declare the name, role and address. Bootstrap discovers and records the hardware after you verify the guest's identity. For a private cluster network, declare one [Tunnel](docs/resources/tunnel.md) before enrollment. To add a [worker](docs/resources/machine.md#new-worker), declare another Machine.
 

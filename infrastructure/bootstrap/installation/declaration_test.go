@@ -80,7 +80,7 @@ func TestDocumentedMachineFromCommittedStream(t *testing.T) {
 		d.ui.out = &transcript
 		_, err = d.run(t.Context())
 		must(t, err)
-		d.checkResult(t)
+		d.checkResult(t, false)
 		f, err := intent.ReadFiles(d.git.checkout.Directory())
 		must(t, err)
 		path, err := f.Lookup("Machine", "beacon")

@@ -66,8 +66,11 @@ func (c Config) validateTarget() error {
 	t := c.Cluster.Trust
 	name := c.InstallTarget()
 	m, ok := c.Machines[name]
-	if !ok || m.Provisioning == nil || m.Hostname == "" || m.NeedsDiscovery() {
-		return errors.New("installation checkpoint needs an enrolled target")
+	if !ok {
+		return errors.New("Cluster has a pending installation but its Machine is missing, restore the matching Machine, Cluster and Keyring together from Git")
+	}
+	if m.Provisioning == nil || m.Hostname == "" || m.NeedsDiscovery() {
+		return errors.New("pending installation needs the original enrolled Machine with its verified identity, restore it from the matching Git revision")
 	}
 	if t.Joining == "" {
 		if t.SystemUID != "" || len(c.Enrolled().Machines) != 1 || m.Role != "controlplane" {

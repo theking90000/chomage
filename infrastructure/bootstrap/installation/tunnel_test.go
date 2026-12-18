@@ -45,7 +45,7 @@ func TestTunnelEnrollmentAndRestart(t *testing.T) {
 	d.restart(t, answers("boot beacon", "console", "erase beacon /dev/vda", "initialize synthetic", "bind synthetic"))
 	_, err := d.run(t.Context())
 	must(t, err)
-	d.checkResult(t)
+	d.checkResult(t, false)
 	files, err := intent.ReadFiles(d.git.checkout.Directory())
 	must(t, err)
 	path, err := files.Lookup("Tunnel", "backbone")

@@ -206,7 +206,7 @@ func TestAddWorkerLaterAndRecover(t *testing.T) {
 	d.ui = answers(hubAnswers()...)
 	_, err := d.run(t.Context())
 	must(t, err)
-	d.checkResult(t)
+	d.checkResult(t, false)
 	trust := d.current.Cluster.Trust
 	j := d.git
 	files, err := intent.ReadFiles(j.checkout.Directory())

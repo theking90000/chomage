@@ -246,6 +246,35 @@ func (f Files) Lookup(kind, name string) (string, error) {
 	return "", nil
 }
 
+// Declare creates a new, editable resource without replacing an existing
+// identity, path or neighboring document. A rejected draft leaves f untouched.
+func (f Files) Declare(kind, name string, spec any) (string, error) {
+	if f == nil || !Name(name) {
+		return "", errors.New("expected a short DNS label for the resource name")
+	}
+	if path, err := f.Lookup(kind, name); err != nil {
+		return "", err
+	} else if path != "" {
+		return "", fmt.Errorf("%s %s already exists", kind, name)
+	}
+	stem := name
+	if !ResourcePath(stem + ".yaml") {
+		stem += "-1"
+	}
+	path := stem + ".yaml"
+	for n := 1; f[path] != nil; n++ {
+		path = fmt.Sprintf("%s-%d.yaml", stem, n)
+	}
+	if err := f.Put(kind, name, path, spec); err != nil {
+		return "", err
+	}
+	if _, err := f.Draft(); err != nil {
+		delete(f, path)
+		return "", err
+	}
+	return path, nil
+}
+
 // Put edits one resource by identity, keeping its current path and any
 // neighboring documents. The default destination is used only on creation.
 func (f Files) Put(kind, name, preferred string, spec any) error {

@@ -26,7 +26,9 @@ func TestEnrollmentRepeatsOnlyMalformedHostPin(t *testing.T) {
 		}
 		return "", debian.ErrHostFingerprint
 	}
-	name, target, err := ui.enrollment(t.Context(), verify)
+	name, target, err := ui.machine(t.Context(), true)
+	must(t, err)
+	target, err = ui.verifyCandidate(t.Context(), verify, target)
 	if err != nil || name != "beacon" || target.HostKey != key || target.User != "root" || calls != 3 {
 		t.Fatal("fingerprint correction failed", err)
 	}

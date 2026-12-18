@@ -37,7 +37,7 @@ func TestDebianDriftBeforeReservation(t *testing.T) {
 				return f, err
 			}
 			err := d.boot(t.Context())
-			if err == nil || reads != 2 || d.remote.writes != 1 || d.current.Cluster.Trust.Pending != intent.Prepared || len(d.effects) != 0 {
+			if err == nil || reads != 2 || d.remote.writes != 2 || d.current.Cluster.Trust.Pending != intent.Prepared || len(d.effects) != 0 {
 				t.Fatal("reserved boot despite inventory drift", err)
 			}
 		})
@@ -58,7 +58,7 @@ func TestApprovedRequestSurvivesReservation(t *testing.T) {
 		f.Link.PrefixLength = 23
 		return req.Preflight(f)
 	}
-	if _, err := d.run(t.Context()); !errors.Is(err, debian.ErrIdentity) || calls != 1 || d.remote.writes != 2 ||
+	if _, err := d.run(t.Context()); !errors.Is(err, debian.ErrIdentity) || calls != 1 || d.remote.writes != 3 ||
 		d.current.Cluster.Trust.Pending != intent.Booting || len(d.effects) != 0 {
 		t.Fatal("lost the authorized network or retried a reserved handoff", err)
 	}

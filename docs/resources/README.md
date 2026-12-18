@@ -12,6 +12,20 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 | [RepositoryApplication](#repositoryapplication) | An application requesting access to the instance repository | You request access. Bootstrap asks for separate approval. |
 | [RetiredMachine](#retiredmachine) | The identity of a withdrawn machine | You record the old name and UUID. |
 
+## Interactive creation
+
+From a clean instance checkout on `main`, run `chomage create` to choose a kind, or use these commands.
+
+```sh
+chomage create machine
+chomage create tunnel
+chomage --validate
+```
+
+The first Machine is the control plane. A Tunnel is optional for a standalone machine. Create it before enrollment to support workers. Run `chomage create machine` again for each worker. The wizard saves each resource as editable YAML in its own local commit. If a filename is taken, the wizard selects a free filename. Existing resources keep their paths. Creation requires no master password and makes no network requests.
+
+Review the most recent declaration with `git show --stat` and read its YAML. You may move or edit a declaration and commit your changes. Run `chomage` to review publication and enrollment. The same rules apply to handwritten YAML.
+
 ## Machine
 
 The [Machine reference](machine.md#new-machine) includes the first server, a [LAN worker](machine.md#new-worker), SSH settings, hardware checks and supported roles.
