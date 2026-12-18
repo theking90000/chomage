@@ -88,7 +88,8 @@ func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
 		must(t, e)
 		defer wipe(keys)
 		id := c.Machines["cp"].Identity.UUID
-		if !bytes.Equal(keys[id], hubKeys[id]) || len(keys) != 2 {
+		if !bytes.Equal(keys[id], hubKeys[id]) || len(keys) != 3 || c.Tunnel.Operator == nil || bound.Tunnel.Operator == nil ||
+			!bytes.Equal(keys[operatorSlot], hubKeys[operatorSlot]) || *c.Tunnel.Operator != *bound.Tunnel.Operator {
 			t.Fatal("lost tunnel identity")
 		}
 		for _, key := range keys {
@@ -115,6 +116,9 @@ func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
 		change, e := s.PeerChange(ctx, c, "cp")
 		if stage == intent.Prepared {
 			must(t, e)
+			if bytes.Contains(change.Payload, []byte(base64.StdEncoding.EncodeToString(keys[operatorSlot]))) {
+				t.Fatal("operator private key reached the hub")
+			}
 			got, e := talosconfig.ConfigDigest(change.Payload)
 			clear(change.Payload)
 			if e != nil || got != change.Desired || got == change.Previous {
@@ -135,7 +139,9 @@ func recoverWorker(t *testing.T, bound intent.Config, s *Session, pass string) {
 			rel, e := artifacts.Select(c.Cluster.Talos, worker.Arch)
 			must(t, e)
 			must(t, talosconfig.VerifyWorker(c, rel.Installer, cfg))
-			if bytes.Contains(cfg, []byte(base64.StdEncoding.EncodeToString(keys[id]))) || !bytes.Contains(cfg, []byte(base64.StdEncoding.EncodeToString(keys[worker.Identity.UUID]))) {
+			if bytes.Contains(cfg, []byte(base64.StdEncoding.EncodeToString(keys[id]))) ||
+				bytes.Contains(cfg, []byte(base64.StdEncoding.EncodeToString(keys[operatorSlot]))) ||
+				!bytes.Contains(cfg, []byte(base64.StdEncoding.EncodeToString(keys[worker.Identity.UUID]))) {
 				t.Fatal("mixed private network identities")
 			}
 			clear(cfg)

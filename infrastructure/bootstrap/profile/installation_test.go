@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"maps"
 	"os/exec"
 	"path/filepath"
@@ -52,10 +53,14 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 	draft := c
 	c, ring, err := s.Prepare(t.Context(), c)
 	must(t, err)
+	var operator []byte
 	if tunnel {
-		if draft.Tunnel.Peers != nil || c.NodeAddress("cp") != "10.68.0.1" || len(s.files[tunnelFile]) == 0 {
+		if draft.Tunnel.Peers != nil || draft.Tunnel.Operator != nil || c.NodeAddress("cp") != "10.68.0.1" || len(s.files[tunnelFile]) == 0 {
 			t.Fatal("broken tunnel assignment")
 		}
+		operator, err = s.OperatorKey(c)
+		must(t, err)
+		defer clear(operator)
 		if _, ok := privateProfile(s.files)[tunnelFile]; ok {
 			t.Fatal("tunnel private keys leaked into profile")
 		}
@@ -116,6 +121,12 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 			}
 		}
 		if tunnel {
+			key, err := s.OperatorKey(c)
+			must(t, err)
+			if !bytes.Equal(key, operator) || bytes.Contains(stream.Bytes(), []byte(base64.StdEncoding.EncodeToString(operator))) {
+				t.Fatal("operator key lost or exposed in public checkout")
+			}
+			clear(key)
 			if err := checkTunnel(c, s.files); err != nil || c.NodeAddress("cp") != "10.68.0.1" {
 				t.Fatal("missing or changed WG identity", err)
 			}
@@ -173,6 +184,9 @@ func recoverInstallation(t *testing.T, tunnel bool) {
 			must(t, err)
 			must(t, talosconfig.VerifySingle(c, r.Installer, data))
 			if tunnel {
+				if bytes.Contains(data, []byte(base64.StdEncoding.EncodeToString(operator))) {
+					t.Fatal("operator private key reached the control plane installer")
+				}
 				for _, key := range []string{"10.68.0.1", "kind: WireguardConfig", "192.0.2.10", "backendType: vxlan", "listenPort: 51820"} {
 					if !bytes.Contains(data, []byte(key)) {
 						t.Fatal("missing generated assertion", key)

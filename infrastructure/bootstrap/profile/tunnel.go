@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 
@@ -13,7 +14,12 @@ import (
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
-const tunnelFile = "wireguard.json"
+const (
+	tunnelFile = "wireguard.json"
+	// Machine entries are always valid hardware UUIDs. This reserved
+	// map key can never be selected by the guest configuration generator.
+	operatorSlot = "operator"
+)
 
 var errTunnel = errors.New("tunnel membership or keys differ from the encrypted Keyring, recover the matching revision before continuing")
 
@@ -22,14 +28,51 @@ var errTunnel = errors.New("tunnel membership or keys differ from the encrypted 
 // encrypted archive as the signers, never in the restored client profile.
 func enrollHub(c intent.Config) (*intent.Tunnel, []byte, error) {
 	t := c.Tunnel
-	if t == nil || t.Peers != nil || c.Cluster.Trust != (intent.Trust{}) || len(c.Enrolled().Machines) != 1 {
+	if t == nil || t.Peers != nil || t.Operator != nil || c.Cluster.Trust != (intent.Trust{}) || len(c.Enrolled().Machines) != 1 {
 		return nil, nil, errTunnel
 	}
 	m := c.Machines[t.Hub]
 	if m.Role != "controlplane" || !intent.UUID(m.Identity.UUID) {
 		return nil, nil, errTunnel
 	}
-	return addPeer(t, t.Hub, m.Identity.UUID, "", map[string][]byte{})
+	// Validate the full draft, including address space for queued workers
+	// and the extra operator, before allocating either private key.
+	if _, err := intent.Split(c); err != nil {
+		return nil, nil, err
+	}
+	address, err := t.OperatorAddress()
+	if err != nil {
+		return nil, nil, err
+	}
+	raw, public, err := newTunnelKey()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer clear(raw)
+	hub, data, err := addPeer(t, t.Hub, m.Identity.UUID, "", map[string][]byte{operatorSlot: raw})
+	if err != nil {
+		return nil, nil, err
+	}
+	if peer := hub.Peers[t.Hub]; peer.PublicKey == public || peer.Address == address {
+		clear(data)
+		return nil, nil, errTunnel
+	}
+	hub.Operator = &intent.TunnelPeer{Address: address, PublicKey: public}
+	return hub, data, nil
+}
+
+func newTunnelKey() ([]byte, string, error) {
+	private, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, "", err
+	}
+	raw := private.Bytes()
+	public, err := networking.PublicKey(raw)
+	if err != nil {
+		clear(raw)
+		return nil, "", err
+	}
+	return raw, public, nil
 }
 
 // addPeer appends one random key. Existing peer keys and host addresses
@@ -38,16 +81,11 @@ func addPeer(t *intent.Tunnel, name, uuid, source string, keys map[string][]byte
 	if keys == nil || !intent.UUID(uuid) || keys[uuid] != nil {
 		return nil, nil, errTunnel
 	}
-	private, err := ecdh.X25519().GenerateKey(rand.Reader)
+	raw, public, err := newTunnelKey()
 	if err != nil {
 		return nil, nil, err
 	}
-	raw := private.Bytes()
 	defer clear(raw)
-	public, err := networking.PublicKey(raw)
-	if err != nil {
-		return nil, nil, err
-	}
 	updated, err := t.WithPeer(name, public, source)
 	if err != nil {
 		return nil, nil, err
@@ -66,13 +104,18 @@ func addPeer(t *intent.Tunnel, name, uuid, source string, keys map[string][]byte
 func tunnelKeys(c intent.Config, files map[string][]byte) (map[string][]byte, error) {
 	raw, present := files[tunnelFile]
 	if c.Tunnel == nil || c.Cluster.Trust == (intent.Trust{}) {
-		if present {
+		if present || c.Tunnel != nil && (c.Tunnel.Operator != nil || c.Tunnel.Peers != nil) {
 			return nil, errTunnel
 		}
 		return nil, nil
 	}
+	operator := c.Tunnel.Operator
+	count := len(c.Tunnel.Peers)
+	if operator != nil {
+		count++
+	}
 	var keys map[string][]byte
-	if !present || len(c.Tunnel.Peers) == 0 || json.Unmarshal(raw, &keys) != nil || len(keys) != len(c.Tunnel.Peers) {
+	if !present || len(c.Tunnel.Peers) == 0 || json.Unmarshal(raw, &keys) != nil || len(keys) != count {
 		wipe(keys)
 		return nil, errTunnel
 	}
@@ -82,15 +125,50 @@ func tunnelKeys(c intent.Config, files map[string][]byte) (map[string][]byte, er
 		wipe(keys)
 		return nil, errTunnel
 	}
+	if operator != nil {
+		address, addrErr := c.Tunnel.OperatorAddress()
+		private := keys[operatorSlot]
+		pub, keyErr := networking.PublicKey(private)
+		if addrErr != nil || keyErr != nil || operator.Address != address || operator.PublicKey != pub || operator.Source != "" {
+			wipe(keys)
+			return nil, errTunnel
+		}
+		// Reject copies in operational files or guest provisioning inputs,
+		// even when all WireGuard key pairs themselves are valid.
+		encoded := base64.StdEncoding.AppendEncode(nil, private)
+		defer clear(encoded)
+		for filename, data := range files {
+			if filename != tunnelFile && (bytes.Contains(data, private) || bytes.Contains(data, encoded)) {
+				wipe(keys)
+				return nil, errTunnel
+			}
+		}
+	}
 	for name, p := range c.Tunnel.Peers {
 		uuid := c.Machines[name].Identity.UUID
 		pub, err := networking.PublicKey(keys[uuid])
-		if !intent.UUID(uuid) || err != nil || pub != p.PublicKey {
+		if !intent.UUID(uuid) || err != nil || pub != p.PublicKey ||
+			operator != nil && (p.Address == operator.Address || p.PublicKey == operator.PublicKey) {
 			wipe(keys)
 			return nil, errTunnel
 		}
 	}
 	return keys, nil
+}
+
+// OperatorKey returns the portable operator's private WireGuard scalar.
+// The caller must clear the returned bytes. Never put them into a machine
+// configuration, a projected client profile, or an unencrypted file.
+func (s *Session) OperatorKey(c intent.Config) ([]byte, error) {
+	if c.Tunnel == nil || c.Tunnel.Operator == nil || !s.matchesAuthority(c) || c.ValidateCredentials() != nil {
+		return nil, errTunnel
+	}
+	keys, err := tunnelKeys(c, s.files)
+	if err != nil {
+		return nil, err
+	}
+	defer wipe(keys)
+	return bytes.Clone(keys[operatorSlot]), nil
 }
 
 func checkTunnel(c intent.Config, files map[string][]byte) error {

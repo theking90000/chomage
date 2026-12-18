@@ -330,6 +330,8 @@ func TestInstallationNativeExpiry(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	before := capture(t, home, f.profile)
 	root := f.root
+	var operator []byte
+	defer func() { clear(operator) }()
 	// Advance this test's clock to require fresh approval independently
 	// at each phase, including between the hub and a new worker.
 	synctest.Test(t, func(t *testing.T) {
@@ -356,6 +358,15 @@ func TestInstallationNativeExpiry(t *testing.T) {
 			if calls != 1 || s.temp != "" || len(s.pending) != 2 {
 				t.Fatal("wrong consent count or implicit installation")
 			}
+			current, err := s.OperatorKey(c)
+			must(t, err)
+			if operator == nil {
+				operator = bytes.Clone(current)
+			}
+			if len(current) != 32 || !bytes.Equal(current, operator) {
+				t.Fatal("operator identity changed across expired installation checkpoints")
+			}
+			clear(current)
 			must(t, s.Verify(root, c))
 			assertSame(t, original, root)
 			next := maps.Clone(s.pending)
@@ -434,6 +445,16 @@ func TestInstallationNativeExpiry(t *testing.T) {
 		bound, err := Open(root, c)
 		must(t, err)
 		bound.Close()
+		supplyPassword(t, password)
+		runtime, err := OpenRuntime(t.Context(), root, c, nil)
+		must(t, err)
+		key, err := runtime.OperatorKey(c)
+		must(t, err)
+		runtime.Close()
+		if !bytes.Equal(key, operator) {
+			t.Fatal("bound runtime did not recover an independent operator key copy")
+		}
+		clear(key)
 		if session, err := OpenInstallation(t.Context(), root, c, nil); session != nil || err == nil {
 			t.Fatal("fully bound cluster entered installation renewal")
 		}

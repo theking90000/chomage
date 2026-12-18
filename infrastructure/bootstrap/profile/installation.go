@@ -20,7 +20,11 @@ func (s *Session) MachineSSH() []byte {
 }
 
 func (s *Session) matches(c intent.Config) bool {
-	return s.cluster == c.Cluster.Name && bytes.Equal(s.files["authority.json"], authority(c)) && checkTunnel(c, s.files) == nil
+	return s.matchesAuthority(c) && checkTunnel(c, s.files) == nil
+}
+
+func (s *Session) matchesAuthority(c intent.Config) bool {
+	return s != nil && s.cluster == c.Cluster.Name && bytes.Equal(s.files["authority.json"], authority(c))
 }
 
 // Prepare creates a new authority only for the first enrolled control plane.

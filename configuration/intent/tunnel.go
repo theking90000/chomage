@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,13 +12,16 @@ import (
 )
 
 // Tunnel is an optional cluster network. It never changes the address used
-// to authenticate the initial SSH connection or the management endpoint.
+// to authenticate the initial SSH connection.
 type Tunnel struct {
 	Name     string                `yaml:"-"`
 	Hub      string                `yaml:"hub"`
 	Endpoint string                `yaml:"endpoint"`
 	Subnet   string                `yaml:"subnet"`
 	Peers    map[string]TunnelPeer `yaml:"peers,omitempty"`
+	// Operator is independent of the machine inventory. Omission preserves
+	// the authenticated JSON encoding of previously enrolled Tunnels.
+	Operator *TunnelPeer `yaml:"operator,omitempty" json:",omitempty"`
 }
 
 // Peer assignments are written once by enrollment. They are public facts
@@ -82,6 +86,23 @@ func (t Tunnel) subnet() (netip.Prefix, error) {
 	return p, nil
 }
 
+// OperatorAddress previews the highest usable IPv4 host address. Only
+// first enrollment assigns this address, never an update to a legacy hub.
+func (t Tunnel) OperatorAddress() (string, error) {
+	p, err := t.subnet()
+	if err != nil {
+		return "", err
+	}
+	return highestHost(p).String(), nil
+}
+
+func highestHost(p netip.Prefix) netip.Addr {
+	raw := p.Addr().As4()
+	hosts := uint32(1) << (32 - p.Bits())
+	binary.BigEndian.PutUint32(raw[:], binary.BigEndian.Uint32(raw[:])+hosts-2)
+	return netip.AddrFrom4(raw)
+}
+
 // TunnelUDPPort excludes Talos Host DNS and DHCPv4 client sockets.
 // The WireGuard and overlay listeners must also use distinct ports.
 func TunnelUDPPort(port int) bool {
@@ -117,8 +138,13 @@ func (t Tunnel) validate(c Config, draft bool) error {
 	if err != nil {
 		return err
 	}
-	if len(c.Machines) > 256 || len(c.Machines) > (1<<(32-p.Bits()))-2 {
-		return errors.New("Tunnel has insufficient space for the declared machines")
+	fresh := c.Cluster.Trust == (Trust{})
+	need := len(c.Machines)
+	if fresh || t.Operator != nil {
+		need++ // Existing Tunnels without an operator keep their full pool.
+	}
+	if len(c.Machines) > 256 || need > (1<<(32-p.Bits()))-2 {
+		return errors.New("Tunnel has insufficient space for the declared machines and reserved addresses")
 	}
 	for name, m := range c.Machines {
 		host, err := netip.ParseAddr(m.Address)
@@ -135,9 +161,9 @@ func (t Tunnel) validate(c Config, draft bool) error {
 			}
 		}
 	}
-	if c.Cluster.Trust == (Trust{}) {
-		if t.Peers != nil {
-			return errors.New("omit Tunnel peers before verified enrollment")
+	if fresh {
+		if t.Peers != nil || t.Operator != nil {
+			return errors.New("omit Tunnel peers and operator before verified enrollment")
 		}
 		return nil
 	}
@@ -147,6 +173,13 @@ func (t Tunnel) validate(c Config, draft bool) error {
 		}
 	}
 	addresses, keys := map[netip.Addr]bool{}, map[string]bool{}
+	if operator := t.Operator; operator != nil {
+		ip := highestHost(p)
+		if operator.Address != ip.String() || operator.Source != "" || !TunnelKey(operator.PublicKey) {
+			return errors.New("the enrolled Tunnel operator needs the highest usable host address, an independent public key and no source")
+		}
+		addresses[ip], keys[operator.PublicKey] = true, true
+	}
 	for name, peer := range t.Peers {
 		ip, err := netip.ParseAddr(peer.Address)
 		_, exists := c.Machines[name]
@@ -165,11 +198,18 @@ func (t Tunnel) validate(c Config, draft bool) error {
 // WithPeer allocates a stable host address without reordering earlier
 // assignments. It never mutates the inventory reviewed before an approval.
 func (t Tunnel) WithPeer(name, publicKey, source string) (*Tunnel, error) {
-	if name == t.Hub && (source != "" || t.Peers != nil) || name != t.Hub && (!TransportSource(source) || t.Peers[t.Hub].Address == "") {
+	if name == t.Hub && (source != "" || t.Peers != nil || t.Operator != nil) || name != t.Hub && (!TransportSource(source) || t.Peers[t.Hub].Address == "") {
 		return nil, errors.New("enroll the hub first and confirm a public source IPv4 for each worker")
 	}
 	if _, ok := t.Peers[name]; ok || !Name(name) || !TunnelKey(publicKey) || len(t.Peers) >= 256 {
 		return nil, errors.New("invalid or already enrolled tunnel peer")
+	}
+	if t.Operator != nil {
+		if t.Operator.PublicKey == publicKey {
+			return nil, errors.New("Tunnel peers cannot reuse the operator key")
+		}
+		operator := *t.Operator
+		t.Operator = &operator
 	}
 	for _, v := range t.Peers {
 		if v.PublicKey == publicKey {
@@ -196,6 +236,9 @@ func (t Tunnel) NextAddress() (string, error) {
 		return "", err
 	}
 	taken := map[string]bool{}
+	if t.Operator != nil {
+		taken[t.Operator.Address] = true
+	}
 	for _, v := range t.Peers {
 		taken[v.Address] = true
 	}
