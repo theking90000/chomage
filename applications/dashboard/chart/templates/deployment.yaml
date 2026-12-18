@@ -1,0 +1,106 @@
+{{- include "dashboard.validate" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "dashboard.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "dashboard.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dashboard.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Release.Name | quote }}
+      automountServiceAccountToken: {{ .Values.telemetry.enabled }}
+      enableServiceLinks: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dashboard
+          image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/dashboard"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: CHOMAGE_REPOSITORY
+              value: {{ .Values.git.repository | quote }}
+            - name: CHOMAGE_GIT_DIR
+              value: /var/run/chomage/git
+            - name: CHOMAGE_ALLOW_EDITS
+              value: {{ .Values.git.allowEdits | quote }}
+            - name: CHOMAGE_OBSERVE
+              value: {{ .Values.telemetry.enabled | quote }}
+            {{- if .Values.telemetry.enabled }}
+            - name: CHOMAGE_SYNC_NAMESPACE
+              value: {{ .Values.telemetry.syncNamespace | quote }}
+            - name: CHOMAGE_WORKLOAD_NAMESPACE
+              value: {{ .Values.telemetry.workloadNamespace | quote }}
+            - name: CHOMAGE_FLUX_NAME
+              value: {{ .Values.telemetry.fluxName | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          startupProbe:
+            exec:
+              command: ["/usr/local/bin/dashboard", "health"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            exec:
+              command: ["/usr/local/bin/dashboard", "health"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["/usr/local/bin/dashboard", "health"]
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 5
+          volumeMounts:
+            - name: git
+              mountPath: /var/run/chomage/git
+              readOnly: true
+            - name: scratch
+              mountPath: /tmp
+      volumes:
+        - name: git
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ .Values.git.existingSecret | quote }}
+                  optional: false
+                  items:
+                    - key: identity
+                      path: identity
+                    - key: known_hosts
+                      path: known_hosts
+        - name: scratch
+          emptyDir:
+            sizeLimit: {{ .Values.scratchSize | quote }}

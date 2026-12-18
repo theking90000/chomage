@@ -1,0 +1,6 @@
+apiVersion: v2
+name: chomage-dashboard
+description: Git-backed Chomage dashboard for local access through Kubernetes port forwarding
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

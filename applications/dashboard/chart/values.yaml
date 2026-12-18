@@ -1,0 +1,34 @@
+# Supply a registry path without tag and the immutable OCI image digest.
+image:
+  repository: ""
+  digest: ""
+  pullSecrets: []
+
+git:
+  # SSH clone URL of the instance repository.
+  repository: ""
+  # An existing Secret in the release namespace containing identity and known_hosts.
+  existingSecret: ""
+  allowEdits: false
+
+telemetry:
+  enabled: false
+  # Set false if a separate administrator supplies the runtime RoleBindings.
+  createRBAC: true
+  syncNamespace: ""
+  workloadNamespace: ""
+  fluxName: chomage
+  includeHelmReleases: false
+
+# CPU uses millicores. Memory and local storage use mebibytes.
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+    ephemeral-storage: 64Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+    ephemeral-storage: 256Mi
+
+scratchSize: 128Mi
