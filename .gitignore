@@ -12,6 +12,7 @@
 .env.*
 **/kubeconfig
 **/talosconfig
+!infrastructure/bootstrap/talosconfig/
 **/controlplane.yaml
 **/worker.yaml
 **/secrets.yaml

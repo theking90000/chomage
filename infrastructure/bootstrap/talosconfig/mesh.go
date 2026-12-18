@@ -1,0 +1,275 @@
+package talosconfig
+
+import (
+	"encoding/base64"
+	"net/netip"
+	"slices"
+
+	"github.com/theking90000/chomage/infrastructure/networking"
+)
+
+func only(o object, fields ...string) bool {
+	for key := range o {
+		if !slices.Contains(fields, key) {
+			return false
+		}
+	}
+	return true
+}
+func members(o object, field string) []object {
+	var items []object
+	for _, v := range list(o, field) {
+		child, ok := v.(object)
+		if !ok {
+			return nil
+		}
+		items = append(items, child)
+	}
+	return items
+}
+func samePaths(a, b []string) bool {
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
+}
+
+// Mesh.Render emits at most one address per family and an optional
+// off-prefix gateway host route immediately before each default route.
+func uplink(link object, dhcp4 bool) bool {
+	addresses, routes := members(link, "addresses"), members(link, "routes")
+	if len(addresses) == 0 {
+		return dhcp4 && len(link) == 4
+	}
+	configured := map[bool]bool{true: dhcp4}
+	for _, entry := range addresses {
+		p, err := netip.ParsePrefix(text(entry, "address"))
+		if err != nil || len(entry) != 1 || p.Bits() == 0 || !hostAddress(p.Addr()) || p.Overlaps(pods) ||
+			p.Overlaps(services) || configured[p.Addr().Is4()] || len(routes) == 0 {
+			return false
+		}
+		configured[p.Addr().Is4()] = true
+		destination := text(routes[0], "destination")
+		if destination != "" {
+			if len(routes[0]) != 1 || len(routes) < 2 {
+				return false
+			}
+			routes = routes[1:]
+		}
+		gw, err := netip.ParseAddr(text(routes[0], "gateway"))
+		if err != nil || len(routes[0]) != 1 || gw.Is4() != p.Addr().Is4() || gw == p.Addr() ||
+			gw.Zone() != "" || !hostAddress(gw) && !gw.IsLinkLocalUnicast() {
+			return false
+		}
+		if p.Contains(gw) != (destination == "") || destination != "" && destination != netip.PrefixFrom(gw, gw.BitLen()).String() {
+			return false
+		}
+		routes = routes[1:]
+	}
+	return configured[true] && len(routes) == 0
+}
+
+func tunnel(r Request, w object) ([]string, bool) {
+	if text(w, "name") != "wg0" || w["up"] != true || number(w, "mtu") < 1280 || number(w, "mtu") > 1420 ||
+		number(w, "listenPort") < 1 || number(w, "listenPort") > 65535 ||
+		!only(w, "apiVersion", "kind", "name", "up", "mtu", "addresses", "routes", "privateKey", "listenPort", "peers") {
+		return nil, false
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(text(w, "privateKey"))
+	defer clear(key)
+	if err != nil {
+		return nil, false
+	}
+	public, err := networking.PublicKey(key)
+	if err != nil {
+		return nil, false
+	}
+	addresses := members(w, "addresses")
+	own := r.MeshIP.String() + "/32"
+	if len(addresses) != 1 || len(addresses[0]) != 1 || text(addresses[0], "address") != own {
+		return nil, false
+	}
+	var ips, allowed []string
+	for _, route := range members(w, "routes") {
+		p, err := netip.ParsePrefix(text(route, "destination"))
+		if err != nil || !p.Addr().Is4() || !p.Addr().IsPrivate() || !hostAddress(p.Addr()) || p.Bits() != 32 || p.String() == own || slices.Contains(ips, p.String()) ||
+			text(route, "source") != r.MeshIP.String() || !only(route, "destination", "source") {
+			return nil, false
+		}
+		ips = append(ips, p.String())
+	}
+	if len(ips) != r.NodeCount-1 {
+		return nil, false
+	}
+	peers := members(w, "peers")
+	seen := map[string]bool{public: true}
+	for _, peer := range peers {
+		k := text(peer, "publicKey")
+		if !random32(k) || seen[k] || !only(peer, "publicKey", "allowedIPs", "endpoint", "persistentKeepaliveInterval") {
+			return nil, false
+		}
+		seen[k] = true
+		ranges := list(peer, "allowedIPs")
+		if endpoint := text(peer, "endpoint"); endpoint != "" {
+			ep, err := netip.ParseAddrPort(endpoint)
+			if err != nil || len(peers) != 1 || !ep.Addr().IsGlobalUnicast() || ep.Addr().IsPrivate() || int(ep.Port()) != number(w, "listenPort") ||
+				text(peer, "persistentKeepaliveInterval") != "25s" {
+				return nil, false
+			}
+		} else if len(ranges) != 1 || len(peers) != len(ips) || peer["persistentKeepaliveInterval"] != nil {
+			return nil, false
+		}
+		for _, v := range ranges {
+			ip, _ := v.(string)
+			allowed = append(allowed, ip)
+		}
+	}
+	return ips, samePaths(ips, allowed)
+}
+
+// Validate the narrow patch surface before giving it to the native merger.
+// Only the networking package owns the topology and public key inventory.
+// A network patch never gets to mutate installation, PKI or Kubernetes docs.
+func mesh(r Request, docs []object) (int, int, bool) {
+	var link, dhcp, wg object
+	rules := map[string]object{}
+	block, resolver := false, false
+	for _, doc := range docs {
+		if text(doc, "apiVersion") != "v1alpha1" {
+			return 0, 0, false
+		}
+		switch text(doc, "kind") {
+		case "LinkConfig":
+			if link != nil || !validLink(text(doc, "name")) || doc["up"] != true || !only(doc, "apiVersion", "kind", "name", "up", "addresses", "routes") {
+				return 0, 0, false
+			}
+			link = doc
+		case "DHCPv4Config":
+			if dhcp != nil || text(doc, "clientIdentifier") != "mac" || !only(doc, "apiVersion", "kind", "name", "clientIdentifier") {
+				return 0, 0, false
+			}
+			dhcp = doc
+		case "ResolverConfig":
+			resolvers := members(doc, "nameservers")
+			if resolver || len(resolvers) == 0 || len(resolvers) > 8 || !only(doc, "apiVersion", "kind", "nameservers") {
+				return 0, 0, false
+			}
+			for _, entry := range resolvers {
+				ip, err := netip.ParseAddr(text(entry, "address"))
+				if err != nil || len(entry) != 1 || !hostAddress(ip) {
+					return 0, 0, false
+				}
+			}
+			resolver = true
+		case "WireguardConfig":
+			if wg != nil {
+				return 0, 0, false
+			}
+			wg = doc
+		case "NetworkDefaultActionConfig":
+			if block || text(doc, "ingress") != "block" || !only(doc, "apiVersion", "kind", "ingress") {
+				return 0, 0, false
+			}
+			block = true
+		case "NetworkRuleConfig":
+			name := text(doc, "name")
+			if rules[name] != nil || !only(doc, "apiVersion", "kind", "name", "portSelector", "ingress") {
+				return 0, 0, false
+			}
+			rules[name] = doc
+		default:
+			return 0, 0, false
+		}
+	}
+	if !block || link == nil || wg == nil || dhcp != nil && text(dhcp, "name") != text(link, "name") || !uplink(link, dhcp != nil) {
+		return 0, 0, false
+	}
+	ips, ok := tunnel(r, wg)
+	if !ok {
+		return 0, 0, false
+	}
+	port := number(wg, "listenPort")
+	overlay := 0
+	control := r.Role == "controlplane"
+	for name, rule := range rules {
+		ports := list(rule, "portSelector", "ports")
+		selector, _ := rule["portSelector"].(object)
+		policy := members(rule, "ingress")
+		if len(selector) != 2 || len(ports) == 0 || len(policy) == 0 {
+			return 0, 0, false
+		}
+		var sources []string
+		for _, entry := range policy {
+			p, err := netip.ParsePrefix(text(entry, "subnet"))
+			if err != nil || len(entry) != 1 || p != p.Masked() || p.Bits() == 0 || !p.Addr().IsGlobalUnicast() || p.Addr().Is4In6() ||
+				p.Overlaps(services) || p.Overlaps(pods) && (p != pods || name != "chomage-kube-api") {
+				return 0, 0, false
+			}
+			known := slices.Contains(ips, p.String())
+			private := p.Addr().IsPrivate() && p.Bits() >= privateBits(p.Addr())
+			switch name {
+			case "chomage-wireguard":
+			case "chomage-apid":
+				if !control && !known || !private && !p.IsSingleIP() {
+					return 0, 0, false
+				}
+			case "chomage-kube-api":
+				if !control || !private {
+					return 0, 0, false
+				}
+			default:
+				if !known {
+					return 0, 0, false
+				}
+			}
+			sources = append(sources, p.String())
+		}
+		protocol := text(rule, "portSelector", "protocol")
+		switch name {
+		case "chomage-wireguard":
+			ok = protocol == "udp" && len(ports) == 1 && ports[0] == port
+		case "chomage-overlay":
+			overlay, _ = ports[0].(int)
+			ok = protocol == "udp" && len(ports) == 1 && overlay > 0 && overlay <= 65535 && overlay != port && samePaths(sources, ips)
+		case "chomage-etcd":
+			ok = control && protocol == "tcp" && len(ports) == 2 && ports[0] == 2379 && ports[1] == 2380
+		case "chomage-trustd":
+			ok = control && protocol == "tcp" && len(ports) == 1 && ports[0] == 50001 && samePaths(sources, ips)
+		case "chomage-kubelet":
+			ok = protocol == "tcp" && len(ports) == 1 && ports[0] == 10250
+		case "chomage-apid":
+			ok = protocol == "tcp" && len(ports) == 1 && ports[0] == 50000
+		case "chomage-kube-api":
+			ok = control && protocol == "tcp" && len(ports) == 1 && ports[0] == 6443 && slices.Contains(sources, podSubnet)
+			for _, ip := range ips {
+				ok = ok && slices.Contains(sources, ip)
+			}
+		default:
+			return 0, 0, false
+		}
+		if !ok {
+			return 0, 0, false
+		}
+	}
+	ok = overlay != 0 && rules["chomage-wireguard"] != nil && rules["chomage-apid"] != nil
+	if control {
+		ok = ok && rules["chomage-kube-api"] != nil && rules["chomage-trustd"] != nil
+	} else {
+		ok = ok && rules["chomage-kubelet"] != nil
+	}
+	return number(wg, "mtu"), overlay, ok
+}
+
+func privateBits(a netip.Addr) int {
+	if a.Is6() {
+		return 7
+	}
+	switch a.As4()[0] {
+	case 10:
+		return 8
+	case 172:
+		return 12
+	default:
+		return 16
+	}
+}

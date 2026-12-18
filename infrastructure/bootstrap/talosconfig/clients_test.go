@@ -1,0 +1,105 @@
+package talosconfig
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
+	"slices"
+	"testing"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
+)
+
+func TestInitialClientsBeforeBootstrap(t *testing.T) {
+	r := synthetic(t)
+	timeBefore := time.Now().UTC().Truncate(time.Second)
+	pins, talos, kube, err := InitialClients(t.Context(), r)
+	must(t, err)
+	defer clear(talos)
+	defer clear(kube)
+	if pins.SystemUID != "" || !intent.Digest(pins.KubernetesCA) || !intent.Digest(pins.TalosCA) || pins.KubernetesCA == pins.TalosCA {
+		t.Fatal("invalid initial trust")
+	}
+	s, err := parseSecrets(r.Secrets)
+	must(t, err)
+	if !s.excludesSigners(talos) || !s.excludesSigners(kube) {
+		t.Fatal("operator credentials contain signing material")
+	}
+	pins.SystemUID = "12345678-9abc-4def-b012-3456789abcde"
+	c := intent.Config{
+		Schema: intent.Schema, Cluster: intent.Cluster{
+			Name: r.Name, Talos: r.TalosVersion, Kubernetes: r.KubernetesVersion, Flux: "v2.7.1", Trust: pins,
+		},
+		Machines: map[string]intent.Machine{r.Hostname: {
+			Role: r.Role, Address: r.Endpoint.String(), Arch: "amd64", Firmware: "uefi",
+			Identity: intent.Identity{
+				UUID: "11111111-2222-4333-8444-555555555555", MAC: "02:00:00:00:00:11", Disk: r.Disk, Bytes: 16 << 30,
+			},
+		}},
+	}
+	must(t, observe.CheckProfiles(c, talos, kube))
+	c.Cluster.Trust.TalosCA, c.Cluster.Trust.KubernetesCA = pins.KubernetesCA, pins.TalosCA
+	if observe.CheckProfiles(c, talos, kube) == nil {
+		t.Fatal("crossed trust pins verified")
+	}
+	c.Cluster.Trust = pins
+	if observe.CheckProfiles(c, talos, bytes.ReplaceAll(kube, []byte(r.Endpoint.String()), []byte("192.0.2.11"))) == nil {
+		t.Fatal("kubeconfig with foreign endpoint verified")
+	}
+	doc := documents(kube)[0]
+	if doc["current-context"] != "admin@synthetic" || text(members(doc, "contexts")[0], "context", "namespace") != "default" {
+		t.Fatal("unexpected Kubernetes context")
+	}
+	user := members(doc, "users")[0]
+	leaf := (ca{text(user, "user", "client-certificate-data"), text(user, "user", "client-key-data")}).pair()
+	root := s.Certs.K8s.pair()
+	if leaf == nil || leaf.CheckSignatureFrom(root) != nil || leaf.IsCA || leaf.Subject.CommonName != "admin" ||
+		!slices.Equal(leaf.Subject.Organization, []string{"system:masters"}) ||
+		leaf.KeyUsage != x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment ||
+		!slices.Equal(leaf.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}) ||
+		leaf.NotBefore.Before(timeBefore.Add(-10*time.Second)) || leaf.NotBefore.Before(root.NotBefore) ||
+		leaf.NotAfter.After(root.NotAfter) || leaf.NotAfter.Before(timeBefore.Add(365*24*time.Hour)) ||
+		leaf.NotAfter.After(time.Now().Add(365*24*time.Hour)) {
+		t.Fatal("unexpected Kubernetes administrator certificate")
+	}
+	pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		t.Fatal("unexpected administrator key type")
+	}
+	if observe.CheckProfilesAt(c, talos, kube, time.Time{}, leaf.NotAfter.Add(time.Second)) == nil {
+		t.Fatal("expired Kubernetes administrator still accepted")
+	}
+}
+
+func TestRejectInvalidAdminInputs(t *testing.T) {
+	r := synthetic(t)
+	base, err := parseSecrets(r.Secrets)
+	must(t, err)
+	for name, change := range map[string]func(*Request, *secrets){
+		"worker":             func(r *Request, _ *secrets) { r.Role = "worker" },
+		"identity mismatch":  func(_ *Request, s *secrets) { s.Certs.K8s.Key = s.Certs.Etcd.Key },
+		"shared CA":          func(_ *Request, s *secrets) { s.Certs.K8s = s.Certs.OS },
+		"shared account key": func(_ *Request, s *secrets) { s.Certs.K8sServiceAccount.Key = s.Certs.K8s.Key },
+		"missing key":        func(_ *Request, s *secrets) { s.Certs.OS.Key = "" },
+		"missing token":      func(_ *Request, s *secrets) { s.TrustdInfo.Token = "" },
+		"unsafe endpoint":    func(r *Request, _ *secrets) { r.Endpoint = ip("10.96.0.2") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			req, s := r, *base
+			change(&req, &s)
+			raw, err := yaml.Marshal(s)
+			must(t, err)
+			defer clear(raw)
+			req.Secrets = raw
+			pins, talos, kube, err := InitialClients(t.Context(), req)
+			if err == nil || pins != (intent.Trust{}) || talos != nil || kube != nil {
+				t.Fatal("invalid request produced initial credentials")
+			}
+		})
+	}
+}
