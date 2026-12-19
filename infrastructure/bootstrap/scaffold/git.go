@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -26,17 +25,7 @@ type gitRepo struct {
 
 var objectID = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 
-func gitEnv() []string {
-	var env []string
-	for _, item := range os.Environ() {
-		k, _, _ := strings.Cut(item, "=")
-		if strings.HasPrefix(k, "GIT_") && !slices.Contains([]string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"}, k) {
-			continue
-		}
-		env = append(env, item)
-	}
-	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1")
-}
+func gitEnv() []string { return gitaccess.Environment(os.Environ()) }
 
 func (g gitRepo) run(ctx context.Context, in []byte, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)

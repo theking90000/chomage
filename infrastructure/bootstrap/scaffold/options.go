@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,22 +16,23 @@ import (
 )
 
 const usage = `Usage
-  bootstrap init [directory] [options]
-  bootstrap init --resume
+  chomage init [directory] [options]
+  chomage init --resume
 
 Initialize an empty directory or an empty Git clone and create a local main commit.
 Review the exact Git diff before committing. Managed instances with a remote
 offer to publish to the empty private repository in the same review.
+Set CHOMAGE_PASSPHRASE to supply the master passphrase without typing it.
 
   --name NAME          cluster DNS label (defaults to the directory name)
   --repository URL     SSH clone URL, git@host:path or corresponding HTTPS URL
   --git-host-key KEY   verified public ssh-ed25519 host key, required for custom servers
   --operator-git       use preconfigured operator Git credentials for the initial push
-  --recovery MODE      key, passphrase or none
+  --recovery MODE      passphrase (default), key or none
   --dashboard-writer   generate a separate dashboard SSH key and seal it for recovery
   --push               publish the new main branch after verifying an empty remote
   --no-push            review and commit locally without publishing
-  --non-interactive    skip prompts (defaults to no recovery setup and no push)
+  --non-interactive    skip prompts (defaults to no push, no recovery unless supplied)
 `
 
 type options struct {
@@ -38,7 +40,7 @@ type options struct {
 	hostKey                         string
 	operatorGit                     bool
 	push, noPush, batch, resuming   bool
-	writer, writerSet               bool
+	writer                          bool
 }
 
 func parseOptions(args []string) (options, error) {
@@ -75,9 +77,6 @@ func parseOptions(args []string) (options, error) {
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "push" && !o.push {
 			o.noPush = true
-		}
-		if f.Name == "dashboard-writer" {
-			o.writerSet = true
 		}
 	})
 	target := "."
@@ -132,35 +131,9 @@ func (p prompt) ask(label, def string) (string, error) {
 	return value, nil
 }
 
-func (p prompt) confirm(label string) (bool, error) {
-	choice, err := p.ask(label+" (yes/no)", "no")
-	if err != nil {
-		return false, err
-	}
-	switch strings.ToLower(choice) {
-	case "yes", "y":
-		return true, nil
-	case "no", "n":
-		return false, nil
-	default:
-		return false, errors.New("expected yes or no")
-	}
-}
-
 func (o *options) complete(p prompt, origin string) error {
 	if o.name == "" {
-		def := strings.ToLower(filepath.Base(o.dir))
-		if !intent.Name(def) {
-			def = ""
-		}
-		o.name = def
-		if !o.batch {
-			value, err := p.ask("Cluster name", def)
-			if err != nil {
-				return err
-			}
-			o.name = value
-		}
+		o.name = strings.ToLower(filepath.Base(o.dir))
 	}
 	if !intent.Name(o.name) {
 		return errors.New("provide a valid short lowercase DNS label with --name")
@@ -188,12 +161,8 @@ func (o *options) complete(p prompt, origin string) error {
 	}
 	if o.recovery == "" {
 		o.recovery = "none"
-		if !o.batch {
-			mode, err := p.ask("Recovery method (passphrase, key, none)", "passphrase")
-			if err != nil {
-				return err
-			}
-			o.recovery = mode
+		if !o.batch || os.Getenv("CHOMAGE_PASSPHRASE") != "" || os.Getenv("CHOMAGE_PASSPHRASE_FD") != "" {
+			o.recovery = "passphrase"
 		}
 	}
 	switch o.recovery {
@@ -206,12 +175,6 @@ func (o *options) complete(p prompt, origin string) error {
 	}
 	if o.writer && (dest == "" || o.recovery == "none") {
 		return errors.New("--dashboard-writer requires a Git repository and key or passphrase recovery")
-	}
-	if !o.writerSet && !o.batch && dest != "" && o.recovery != "none" {
-		o.writer, err = p.confirm("Generate a separate dashboard SSH key for web edits and include it in encrypted recovery?")
-		if err != nil {
-			return err
-		}
 	}
 	if !o.noPush && !o.batch && o.managed() {
 		o.push = true

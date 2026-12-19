@@ -13,6 +13,9 @@ func Environment(from []string) []string {
 	var env []string
 	for _, entry := range from {
 		k, _, _ := strings.Cut(entry, "=")
+		if k == "CHOMAGE_PASSPHRASE" || k == "CHOMAGE_PASSPHRASE_FD" {
+			continue
+		}
 		if strings.HasPrefix(k, "GIT_") {
 			switch k {
 			case "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM":

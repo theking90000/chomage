@@ -39,6 +39,9 @@ def environment(home):
 
 def invoke(cwd, env, *args, password=None, expect=0):
     options = dict(cwd=cwd, env=env.copy(), capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+    if args[1:2] == ("init",):
+        options.pop("stdin")
+        options["input"] = b"y\n"
     if password is not None:
         read_fd, write_fd = os.pipe()
         with os.fdopen(write_fd, "wb") as stream:
@@ -66,10 +69,13 @@ def exercise(root):
     stale = root / "creator/.config/chomage/instance"
     stale.mkdir(mode=0o700, parents=True)
     (stale / "ssh").write_bytes(b"old key must never be used")
-    args = ("init", "--no-push", "--name", "instance", "--repository",
-            "https://github.com/example/instance.git", "--recovery",
+    remote = "https://github.com/example/instance.git"
+    args = ("init", "--no-push", "--name", "instance", "--repository", remote, "--recovery",
             "passphrase", "--dashboard-writer")
-    output = invoke(source, first, TOOL, *args, password=password)
+    output = invoke(source, {**first, "CHOMAGE_PASSPHRASE": password.decode()}, TOOL, "init",
+                    "--no-push", "--repository", remote, "--dashboard-writer")
+    if password in output:
+        raise RuntimeError("Passphrase in initialization output")
     identities = invoke(source, first, "git", "log", "-1", "--format=%an <%ae>%n%cn <%ce>", "main")
     if identities != b"Chomage bootstrap <bootstrap@chomage.invalid>\n" * 2:
         raise RuntimeError("Unexpected initial identity in a fresh home")
@@ -81,7 +87,7 @@ def exercise(root):
     if invoke(source, first, "git", "config", "--get", "branch.main.merge") != b"refs/heads/main\n":
         raise RuntimeError("No upstream for offline init")
     preview = json.loads(invoke(source, first, TOOL, "--plan", "--json", expect=2))
-    if preview.get("checkpoint") != "unbound" or preview.get("observed") is not False:
+    if "checkpoint" in preview or not preview.get("next") or preview.get("observed") is not False:
         raise RuntimeError("The initial plan must explain enrollment without network or credentials")
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Planning changed the instance")
@@ -153,7 +159,9 @@ def exercise(root):
     if any(address in redacted for address in (b"192.168.10.11", b"192.0.2.10", b"203.0.113.31", b"10.68.0.")):
         raise RuntimeError("Private topology in the machine-readable plan")
     print("The documented hub and LAN worker passed offline planning together.")
-    invoke(clone, second, TOOL, "recovery", "check", password=password)
+    checked = invoke(clone, {**second, "CHOMAGE_PASSPHRASE": password.decode()}, TOOL, "recovery", "check")
+    if password in checked:
+        raise RuntimeError("Passphrase in recovery output")
     if fresh.exists():
         raise RuntimeError("Read-only verification materialized credentials")
     invoke(clone, second, TOOL, "recovery", "restore", password=password)

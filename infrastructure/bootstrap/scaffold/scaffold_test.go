@@ -340,7 +340,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	f := fresh(t)
 	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(f.root, "operator"))
-	err := f.run(t, "\nhttps://github.com/example/workshop.git\nkey\nyes\ny\n", f.dir, "--no-push")
+	err := f.run(t, "https://github.com/example/workshop.git\ny\n", f.dir, "--recovery", "key", "--dashboard-writer", "--no-push")
 	if err != nil {
 		t.Fatal(err)
 	}

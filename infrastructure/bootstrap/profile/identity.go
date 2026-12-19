@@ -137,10 +137,20 @@ func exclusive(path string, data []byte) error {
 	return nil
 }
 
-// A file descriptor (not a password in an environment variable or argv) is
-// the only noninteractive passphrase channel.
+// Explicit inputs work for both initialization and unlock. Only interactive
+// creation asks for a second entry.
 func password(confirm bool) ([]byte, error) {
-	if number := os.Getenv("CHOMAGE_PASSPHRASE_FD"); number != "" {
+	number := os.Getenv("CHOMAGE_PASSPHRASE_FD")
+	if pass, ok := os.LookupEnv("CHOMAGE_PASSPHRASE"); ok {
+		if number != "" {
+			return nil, errors.New("set only one of CHOMAGE_PASSPHRASE and CHOMAGE_PASSPHRASE_FD")
+		}
+		if pass == "" {
+			return nil, errors.New("CHOMAGE_PASSPHRASE is empty")
+		}
+		return []byte(pass), nil
+	}
+	if number != "" {
 		fd, err := strconv.Atoi(number)
 		if err != nil || fd < 3 || fd > 65535 {
 			return nil, errors.New("invalid passphrase descriptor")
@@ -159,7 +169,7 @@ func password(confirm bool) ([]byte, error) {
 	}
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return nil, errors.New("use a private terminal or CHOMAGE_PASSPHRASE_FD for the master passphrase")
+		return nil, errors.New("use a terminal, CHOMAGE_PASSPHRASE or CHOMAGE_PASSPHRASE_FD")
 	}
 	defer tty.Close()
 	prompt := func(question string) ([]byte, error) {

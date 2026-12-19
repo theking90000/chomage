@@ -6,7 +6,7 @@ Run `bootstrap init workshop` from the directory in which you want to create a c
 
 The initial commit uses your configured Git author and committer. If either identity is missing, bootstrap uses `Chomage bootstrap <bootstrap@chomage.invalid>` for that role on this commit only. Your Git identity settings stay unchanged.
 
-The CLI asks for a name, existing private Git remote, recovery method, optional dashboard writer and first publication. Passphrase protection is the interactive default. Use a unique passphrase of at least 16 characters, entered only at the private terminal prompt. The Git host, account access and initial clone remain external prerequisites.
+The directory name sets the cluster name unless you pass `--name`. Supply the existing private remote at the prompt or with `--repository`. Use a unique passphrase of at least 16 characters, or select `--recovery key` explicitly. The optional writer for web edits requires `--dashboard-writer`.
 
 For a protected instance the initial commit contains two YAML files with one or more resources each.
 
@@ -34,7 +34,7 @@ The Git origin keeps its supplied URL. The initializer sets the upstream of `mai
 
 The managed first push checks that the remote is empty and that the required keys work. If the optional dashboard writer was requested, it also checks the receive-pack handshake. An interrupted or deferred publication can resume with `bootstrap init --resume` in the unchanged initial checkout. No force pushes, provider API calls or remote permission changes are made. Git cannot establish a host's privacy settings.
 
-`--operator-git` uses preconfigured operator Git credentials for the initial push and omits the dedicated publisher. `--non-interactive` skips questions and defaults to no recovery or publication unless selected. Password input still requires a private terminal or the private descriptor selected by `CHOMAGE_PASSPHRASE_FD`. The unprotected mode is a draft for evaluation and has no Key resources.
+`--operator-git` uses preconfigured operator Git credentials for the initial push and omits the dedicated publisher. `--non-interactive` skips questions and defaults to no recovery or publication unless selected. Passphrase mode accepts `CHOMAGE_PASSPHRASE`, `CHOMAGE_PASSPHRASE_FD` or terminal input. The unprotected mode is a draft for evaluation and has no Key resources.
 
 ## Check the result
 
