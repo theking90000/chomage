@@ -53,8 +53,8 @@ metadata:
   name: chomage
 spec:
   package: chomage
-  version: 1.3.0
-  digest: sha256:6ee0181bbce6bd520e7034a8e3d076ca7f680ddbe121f8de6b83b266f0fd182a
+  version: 1.4.0
+  digest: sha256:3123b628d1f74f01a8a5306c4846697a80f6c099d8cf80ddc0aae7dca5ec989c
 ```
 
 The version identifies the published release for readers. **The digest selects the bytes.** Update both fields together. Changing the version alone never moves the pin. The CLI checks the version format without consulting a tag or a built-in release catalog. The [defaults](../../configuration/intent/platform.go) only seed new instances.
