@@ -62,6 +62,22 @@ After checking live peers, routes and Flux delivery, the CLI records a fingerpri
 chomage kubectl -n chomage-apps describe networks.chomage.dev backbone
 ```
 
+### Why WireGuard changes stay outside Kubernetes
+
+**Pushing a NetworkMember updates the declaration. Run `chomage` from the updated checkout to change the hub.** This applies to removals too. If you delete the laptop from Git, its existing key may still work until the CLI removes the peer and verifies the result.
+
+Talos owns `wg0`. Editing the kernel interface directly would compete with Talos reconciliation. On an installed machine, Talos 1.14.8 [requires `os:admin` for `ApplyConfiguration`](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/system/services/machined.go#L50-L60). Kubernetes RBAC cannot limit that certificate to WireGuard edits. A compromised controller could change the entire machine configuration. We keep this authority on the trusted workstation.
+
+### Options for automatic peer updates
+
+Neither option is implemented. An always-on trusted host outside Kubernetes could follow the approved Git branch and run just the [external peer reconciliation](../../infrastructure/bootstrap/network.go) when the revision changes. This keeps Talos administration outside the cluster.
+
+To move that responsibility into Kubernetes later, prefer a peer-only Talos permission if one becomes available. With Talos 1.14.8, the following design would still give the controller full Talos administration rights.
+
+1. Isolate the Network controller in a bootstrap-owned namespace. Pin its executable independently of the self-updating Application controller. Only bootstrap should be able to replace its code, change its permissions or mount its credentials.
+2. Use [`KubeTalosAPIAccessConfig`](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/machinery/config/types/k8s/talos_api_access.go) and a dedicated [`TalosServiceAccount`](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/kubeaccess/serviceaccount/crd_controller.go) for a renewable client certificate. Provide private connectivity to Talos. Derive peer public keys from the encrypted Keys using the operator age identity, or supply only the public keys through a trusted component. Keep the master identity and signing keys out of the Pod.
+3. Wait for Flux to apply a complete revision before interpreting a missing member as removal. Reuse the CLI's [peer and route checks](../../infrastructure/bootstrap/talosconfig/external.go), preserve node and recovery access, and verify live state before reporting success. Periodically check for drift even when Git is unchanged.
+
 ## ClusterMember
 
 ```yaml

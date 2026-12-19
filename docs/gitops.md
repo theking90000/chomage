@@ -15,7 +15,7 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
 | Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` by default |
 | Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
-| Chomage Network controller | [Network](resources/network.md#network-status) and referenced declarations against the last CLI verification | Network status. Only the CLI changes Talos WireGuard configuration. |
+| Chomage Network controller | [Network](resources/network.md#network-status) and referenced declarations against the last CLI verification | Network status. [Only the CLI changes Talos WireGuard configuration](resources/network.md#why-wireguard-changes-stay-outside-kubernetes). |
 | Flux `helm-controller` | Chart and values against the installed Helm release, then rendered manifests against live resources | The Helm release and the Kubernetes objects it manages |
 | Kubernetes Deployment controller | The Pod template and desired replica count against existing ReplicaSets | Which ReplicaSets run and how many replicas each should have |
 
