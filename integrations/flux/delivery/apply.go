@@ -9,16 +9,32 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 var errConcurrent = errors.New("resource changed concurrently, rerun bootstrap")
 
+var errOperatorPending = errors.New("waiting for Flux to apply the selected Git revision before updating the operator")
+
+func (a action) operatorRollout() bool {
+	o := a.object
+	return a.grantsSelfUpdate() || o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator && (o.Kind == "OCIRepository" || o.Kind == "HelmRelease")
+}
+
 // Only wait on reads. A new HTTP repository index and a just-published
 // Git revision can take a reconciliation interval to become available.
 func (k client) awaitSources(ctx context.Context, a action) error {
+	dependency := "HelmRepository"
+	if a.operatorRollout() {
+		dependency = "Kustomization"
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+	}
 	for {
-		if !k.permitted(a) {
+		if a.upgrade && !k.permitted(a) {
 			return errRole
 		}
 		if err := k.approval.valid(k.config); err != nil {
@@ -29,7 +45,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 		}
 		wait := false
 		for _, o := range k.desired() {
-			if o.Kind != "HelmRepository" && o.Kind != "GitRepository" {
+			if o.Kind != dependency && o.Kind != "GitRepository" {
 				continue
 			}
 			live, err := k.stable(ctx, o)
@@ -46,6 +62,9 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 		}
 		select {
 		case <-ctx.Done():
+			if a.operatorRollout() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return errOperatorPending
+			}
 			return ctx.Err()
 		case <-time.After(5 * time.Second):
 		}
@@ -77,7 +96,8 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	}
 	var dependencies []kubernetes.Object
 	for _, o := range k.desired() {
-		if a.grantsSelfUpdate() && o.Kind == "Kustomization" {
+		// The operator consumes the declarations applied by this binding.
+		if (a.object.Kind == "Kustomization" || a.upgrade) && (action{object: o}).operatorRollout() {
 			continue
 		}
 		if target, ok := targets[key(o)]; ok {
@@ -196,6 +216,16 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	next, err := k.review(a.object, live)
 	if err != nil {
 		return err
+	}
+	if a.operatorRollout() && !a.create && a.object.Kind == "HelmRelease" {
+		// While we waited, the operator may have applied the same digest, or
+		// Helm may have updated only status. Keep the fresh preconditions.
+		if next == nil {
+			return nil
+		}
+		if next.uid == a.uid && reflect.DeepEqual(next.patch[2:], a.patch[2:]) {
+			a = *next
+		}
 	}
 	if next == nil || !reflect.DeepEqual(a, *next) {
 		return errConcurrent

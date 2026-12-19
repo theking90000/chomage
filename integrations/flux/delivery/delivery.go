@@ -189,8 +189,8 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if len(changes) > 0 {
 		step(fmt.Sprintf("Reconciling %d GitOps resources", len(changes)))
 		if err = k.applyChanges(ctx, changes, options.Detail, &out); err != nil {
-			if errors.Is(err, errSourcePending) {
-				out.Pending = errSourcePending.Error()
+			if errors.Is(err, errSourcePending) || errors.Is(err, errOperatorPending) {
+				out.Pending = err.Error()
 				return out, nil
 			}
 			return out, err
@@ -261,10 +261,10 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 }
 
 // Every group finishes and verifies its writes before dependents start.
-// Helm access expansion remains last and requires fresh source evidence.
+// Flux must apply the selected revision before the operator can act on it.
 func (k client) applyChanges(ctx context.Context, changes []action, detail func(string), out *Result) error {
-	order := []string{"Namespace", "CustomResourceDefinition", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "ServiceAccount", "Role", "RoleBinding", "Secret", "GitRepository", "HelmRepository", "OCIRepository", "HelmRelease", "GrantSelfUpdate", "Kustomization"}
-	groups := make([][]action, len(order)+1)
+	order := []string{"Namespace", "CustomResourceDefinition", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "ServiceAccount", "Role", "RoleBinding", "Secret", "GitRepository", "HelmRepository", "Kustomization", "ApplicationAccess", "OCIRepository", "HelmRelease", "GrantSelfUpdate"}
+	groups := make([][]action, len(order))
 	for _, a := range changes {
 		rank := slices.Index(order, a.object.Kind)
 		if rank < 0 {
@@ -274,7 +274,7 @@ func (k client) applyChanges(ctx context.Context, changes []action, detail func(
 			rank = slices.Index(order, "GrantSelfUpdate")
 		}
 		if a.upgrade {
-			rank = len(order)
+			rank = slices.Index(order, "ApplicationAccess")
 		}
 		groups[rank] = append(groups[rank], a)
 	}
@@ -282,7 +282,10 @@ func (k client) applyChanges(ctx context.Context, changes []action, detail func(
 		if len(group) == 0 {
 			continue
 		}
-		if group[0].upgrade {
+		if group[0].operatorRollout() && detail != nil {
+			detail("Checking the Flux revision before " + group[0].object.Kind + " reconciliation")
+		}
+		if group[0].upgrade || group[0].operatorRollout() {
 			if err := k.awaitSources(ctx, group[0]); err != nil {
 				return err
 			}

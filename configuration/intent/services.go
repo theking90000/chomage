@@ -214,7 +214,7 @@ const (
 	OperatorNamespace          = "chomage-system"
 	operatorVersion            = "1.1.0"
 	OperatorChartDigest        = "sha256:e21592f4dcdd14e74e2d329362a27bc9249e787ced0927c60abfe937ca57485d"
-	defaultOperatorImageDigest = "sha256:02f0c27e96ed1a900dfa976ca16546fb37c8296da038cf6d4c26a5e5b57a3bdb"
+	defaultOperatorImageDigest = "sha256:384e38746ec9fa4ee037bfb1458295a6984a07061fe709b46e5a32dafbe92fea"
 )
 
 func DefaultOperator() Application {

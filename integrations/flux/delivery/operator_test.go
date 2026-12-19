@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 func TestOperatorDelegation(t *testing.T) {
@@ -69,7 +71,35 @@ func TestOperatorDelegation(t *testing.T) {
 	if len(changes) != 1 || key(changes[0].object) != id || !reflect.DeepEqual(changes[0].patch, want) {
 		t.Fatal("expected a conditional digest-only repair with self-update enabled")
 	}
+	// The source has fetched the new revision but the Application still
+	// belongs to the preceding Kustomization. No release write is safe.
+	status := child(api.live[kustomization], "status")
+	status["lastAppliedRevision"] = "old"
+	writes := len(api.writes)
+	request := k.request
+	stale, cancel := context.WithCancel(ctx)
+	defer cancel()
+	k.request = func(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+		data, e := request(ctx, method, path, body)
+		if strings.Contains(path, "/kustomizations/") {
+			cancel()
+		}
+		return data, e
+	}
+	if e := k.applyChanges(stale, changes, nil, &Result{}); !errors.Is(e, context.Canceled) || len(api.writes) != writes {
+		t.Fatal("did not wait for Flux before patching the operator", e)
+	}
+	k.request = request
+	status["lastAppliedRevision"] = revision
+	// An intervening Helm status update advances the resource version.
+	m["resourceVersion"] = "472"
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
+	// A second reconciler with the same plan must observe the completed
+	// update and leave the release alone.
+	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
+	if len(api.writes) != writes+1 {
+		t.Fatal("duplicate operator update")
+	}
 	if again, err := k.inspectAll(ctx, k.desired()); err != nil || len(again) != 0 {
 		t.Fatal("repeated image update", err)
 	}
@@ -143,7 +173,9 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if len(out.Applied) != len(changes) || checks == 0 || checks >= len(changes) {
 		t.Fatalf("applied %d of %d changes with %d revision checks", len(out.Applied), len(changes), checks)
 	}
-	if !strings.HasPrefix(api.writes[0], "create Namespace/") || !strings.HasPrefix(api.writes[len(api.writes)-1], "create Kustomization/") {
+	syncIndex := slices.Index(api.writes, "create "+kustomization)
+	chartIndex := slices.Index(api.writes, "create OCIRepository/chomage-system/chomage-operator")
+	if !strings.HasPrefix(api.writes[0], "create Namespace/") || !strings.HasPrefix(api.writes[len(api.writes)-1], "create HelmRelease/") || syncIndex < 0 || syncIndex >= chartIndex {
 		t.Fatal("dependency order", api.writes)
 	}
 	if field(api.live["Secret/sync/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
@@ -177,6 +209,33 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	}
 }
 
+func TestNewControllerInExistingRelease(t *testing.T) {
+	k, api := fixture(t, "complete", false, oci)
+	k.config.Registry = "packages"
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
+	for _, o := range k.desired() {
+		api.expected[key(o)] = o
+		if o.Metadata.Name != flux.NetworkController {
+			api.live[key(o)] = serverObject(t, o)
+		}
+	}
+	deployment := kubernetes.Resource("apps/v1", "Deployment", intent.OperatorNamespace, flux.Operator+"-network", nil)
+	api.expected[key(deployment)] = deployment
+	api.live[key(deployment)] = serverObject(t, deployment)
+	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
+		t.Fatal("granted an existing workload missing permissions")
+	}
+	delete(api.live, key(deployment))
+	changes, err := k.inspectAll(t.Context(), k.desired())
+	must(t, err)
+	if len(changes) != 3 {
+		t.Fatal("expected only network account, role and binding", len(changes))
+	}
+	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.applyChanges(t.Context(), changes, nil, &Result{}))
+}
+
 func TestOperatorBootstrap(t *testing.T) {
 	k, api := fixture(t, "core", false, oci)
 	k.config.Registry = "packages"
@@ -189,9 +248,7 @@ func TestOperatorBootstrap(t *testing.T) {
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
 	must(t, k.authorize(false, changes, nil, agree))
-	for _, a := range changes {
-		must(t, k.apply(ctx, a))
-	}
+	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
 	id := "HelmRelease/chomage-system/chomage-operator"
 	release := api.live[id]
 	if field(release, "spec", "serviceAccountName") != "chomage-operator-install" || field(release, "spec", "values", "workloadNamespace") != "applications" ||

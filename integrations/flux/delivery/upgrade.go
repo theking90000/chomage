@@ -186,14 +186,16 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 	for _, pair := range []struct{ account, roles, name, consumer string }{
 		{syncNS, apps, flux.Reconciler, "Kustomization/" + syncNS + "/" + flux.Binding},
 		{apps, apps, releaseAccount, "HelmRepository/" + apps + "/" + flux.Binding},
-		{intent.OperatorNamespace, apps, flux.NetworkController, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
+		// The network controller is a separate Deployment in the same release.
+		// Its service account is checked against that workload below.
+		{intent.OperatorNamespace, apps, flux.NetworkController, ""},
 		{intent.OperatorNamespace, apps, flux.Operator, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
 		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
 	} {
 		role := k.uids["Role/"+pair.roles+"/"+pair.name] != ""
 		bound := k.uids["RoleBinding/"+pair.roles+"/"+pair.name] != ""
 		account := k.uids["ServiceAccount/"+pair.account+"/"+pair.name] != ""
-		if bound && !role || role && !account || !bound && k.uids[pair.consumer] != "" {
+		if bound && !role || role && !account || !bound && pair.consumer != "" && k.uids[pair.consumer] != "" {
 			return nil, fmt.Errorf("%w, incomplete permissions for %s", errRole, pair.name)
 		}
 	}
@@ -338,6 +340,12 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 				principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller})
 			}
 			if fresh || k.uids["RoleBinding/"+apps+"/"+flux.NetworkController] == "" {
+				if !fresh {
+					deployment := kubernetes.Resource("apps/v1", "Deployment", intent.OperatorNamespace, flux.Operator+"-network", nil)
+					if live, err := k.get(ctx, deployment); err != nil || live != nil {
+						return errors.New("cannot grant network access to an existing or unverifiable Deployment")
+					}
+				}
 				principals = append(principals, [2]string{intent.OperatorNamespace, flux.NetworkController})
 			}
 		}

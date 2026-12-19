@@ -24,7 +24,7 @@ publication always requires confirmation.
 
 ## Platform release
 
-The [operator Application](../../../docs/gitops.md#operator) is mirrored by Flux. Bootstrap provisions the installer and runtime accounts, their roles and bindings, and the digest-pinned OCIRepository and HelmRelease. The HelmRelease is independent of the mirrored Application's lifetime. Readiness requires the expected chart version and digest at the current generation.
+The [operator Application](../../../docs/gitops.md#operator) is mirrored by Flux. Bootstrap provisions the installer and runtime accounts, their roles and bindings, and the digest-pinned OCIRepository and HelmRelease. The HelmRelease is independent of the mirrored Application's lifetime. Bootstrap waits for the GitRepository artifact and Kustomization's applied revision to match the checkout before changing the operator chart, release or self-update grant. Revocation can proceed immediately. Readiness requires the expected chart version and digest at the current generation.
 
 ## Enabling Helm on a core binding
 
@@ -44,7 +44,7 @@ Secrets in the workload namespace. The helper checks the namespaced
 looks for pods using the dedicated accounts and rejects existing HelmReleases
 before granting access.
 
-The permission change comes last. It waits for the intended Git revision
+The permission change precedes the operator rollout. It waits for the intended Git revision
 and trusted HTTP index when applicable. It appends a single rule granting
 get, list, watch, create, patch, update and delete on Applications. Only the dedicated controller manages ordinary HelmReleases. The
 JSON patch tests object UID, resource version and exact prior rules.

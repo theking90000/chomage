@@ -101,7 +101,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
 		}
 	}
-	// Activate direct reconciliation last, after all APIs and accounts exist.
+	// Delivery activates this binding after the APIs and accounts exist, before the operator rollout.
 	objects = append(objects, kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", syncNS, Binding, kubernetes.Fields{
 		"spec": fluxSpec(kustomizev1.KustomizationSpec{
 			Interval: metav1.Duration{Duration: time.Minute}, Timeout: &metav1.Duration{Duration: 2 * time.Minute}, Path: "./", Prune: true, DeletionPolicy: "Orphan",
