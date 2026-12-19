@@ -51,35 +51,38 @@ func (r *RelayTraffic) Probe(m intent.Topology, local, via string, ping func(str
 
 func (r RelayTraffic) Forwarding(via string) bool { return r.paths[via] }
 
-// Trial returns a new relay only if a change is needed. A partial switch
-// can resume towards a verified path, but must never displace a working
-// pair. Independent watchers use common windows when no path is working.
+// Trial keeps a common working path even when individual peers are silent.
+// Independent watchers use common windows when no path is working.
 func (r RelayTraffic) Trial(relays []string, now time.Time, reachable func(string) (bool, error)) (next, status string, err error) {
 	var missing string
 	if len(r.missed) > 0 {
 		missing = ", no reply from " + strings.Join(r.missed, ", ")
 	}
 	var working []string
-	for via, up := range r.paths {
-		if up {
+	for _, via := range relays {
+		if r.Forwarding(via) {
 			working = append(working, via)
 		}
 	}
 	if len(working) > 0 {
-		slices.Sort(working)
 		via := strings.Join(working, ", ")
-		status = "verified bidirectional traffic through " + via
-		if missing != "" {
-			status = "partial connectivity through " + via + missing
+		if len(r.paths) == 1 && missing == "" {
+			return "", "verified bidirectional traffic through " + via, nil
 		}
-		if len(working) == 1 && len(r.paths) > 1 {
-			// Only the peers on an unverified path need to move.
-			up, err := reachable(working[0])
+		status = "partial connectivity through " + via + missing
+		if len(r.paths) == 1 {
+			return "", status, nil
+		}
+		// Different observed next hops partition the managed peers even
+		// when each group gets replies. Reunite them in topology order
+		// using only relays that carried traffic on this pass.
+		for _, ip := range working {
+			up, err := reachable(ip)
 			if err != nil {
 				return "", "", err
 			}
 			if up {
-				return working[0], status + ", trying this relay for the remaining peers", nil
+				return ip, status + ", trying " + ip + " for all managed peers pending traffic checks", nil
 			}
 		}
 		return "", status, nil

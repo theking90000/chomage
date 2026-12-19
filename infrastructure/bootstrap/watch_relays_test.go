@@ -155,8 +155,8 @@ func TestSleepingPeerDoesNotDisplaceWorkingRelay(t *testing.T) {
 	}
 }
 
-// An interrupted change may leave two groups on different relays. Keep
-// both while each is forwarding, and move only the group that loses traffic.
+// A failed switch left two workers on each relay. Once the primary
+// recovers both pairs can communicate internally, but not with each other.
 func TestPartialRelaySwitch(t *testing.T) {
 	const primary, backup = "10.0.0.1", "10.0.0.2"
 	tun := &intent.Tunnel{
@@ -166,23 +166,64 @@ func TestPartialRelaySwitch(t *testing.T) {
 			backup:  {Address: backup, Endpoint: "192.0.2.2:51820", Relay: true},
 		},
 	}
-	var targets []relayTarget
-	via := map[string]string{"10.0.0.3": backup, "10.0.0.4": backup, "10.0.0.5": primary, "10.0.0.6": primary}
-	for ip, hop := range via {
+	for _, ip := range []string{"10.0.0.3", "10.0.0.4", "10.0.0.5", "10.0.0.6"} {
 		tun.Members[ip] = intent.NetworkMember{Address: ip}
 		tun.Peers[ip] = intent.TunnelPeer{Address: ip}
-		targets = append(targets, relayTarget{name: ip, from: hop})
 	}
-	for _, primaryUp := range []bool{true, false} {
-		var next string
-		status, err := runTrial(tun, targets, time.Unix(120, 0), func(src, dst string) (bool, error) {
-			return via[src] == via[dst] && (via[src] == backup || primaryUp), nil
-		}, func(ip string) (bool, error) { return true, nil }, func(selected string) error {
-			next = selected
-			return nil
+	for _, tc := range []struct {
+		name                              string
+		primaryForwards, primaryReachable bool
+		want                              string
+	}{
+		{"both forwarding", true, true, primary},
+		{"primary still drops traffic", false, true, backup},
+		{"primary management unreachable", true, false, backup},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			via := map[string]string{"10.0.0.3": backup, "10.0.0.4": backup, "10.0.0.5": primary, "10.0.0.6": primary}
+			for pass := 0; pass < 3; pass++ {
+				var targets []relayTarget
+				for ip, hop := range via {
+					targets = append(targets, relayTarget{name: ip, from: hop})
+				}
+				replies := map[[2]string]bool{}
+				changes := 0
+				status, err := runTrial(tun, targets, time.Unix(int64(pass+1)*60, 0), func(src, dst string) (bool, error) {
+					ok := via[src] == via[dst] && (via[src] == backup || tc.primaryForwards)
+					replies[[2]string{src, dst}] = ok
+					return ok, nil
+				}, func(ip string) (bool, error) {
+					return ip == backup || tc.primaryReachable, nil
+				}, func(selected string) error {
+					if pass != 0 || selected != tc.want {
+						t.Fatal("unexpected relay change", pass, selected)
+					}
+					for ip, hop := range via {
+						if hop != selected {
+							via[ip] = selected
+							changes++
+						}
+					}
+					return nil
+				})
+				if err != nil || len(replies) != 12 {
+					t.Fatal("incomplete observations", pass, replies, err)
+				}
+				if pass == 0 {
+					if changes != 2 || !strings.Contains(status, "partial") {
+						t.Fatal("split did not trigger a trial", changes, status)
+					}
+					continue
+				}
+				for pair, ok := range replies {
+					if !ok {
+						t.Fatal("unreachable after switch", pass, pair)
+					}
+				}
+				if !strings.Contains(status, "verified bidirectional traffic through "+tc.want) {
+					t.Fatal("recovery not confirmed", pass, status)
+				}
+			}
 		})
-		if err != nil || !strings.Contains(status, "partial") || primaryUp && next != "" || !primaryUp && next != backup {
-			t.Fatal("lost a working group", status, next, err)
-		}
 	}
 }

@@ -252,7 +252,7 @@ func livePeers(t *testing.T, m networking.Mesh, dev *device.Device) []networking
 
 func TestRelayFailover(t *testing.T) {
 	isolated(t)
-	m, keys := topology(t, "backup", "laptop")
+	m, keys := topology(t, "backup", "laptop", "third", "fourth")
 	// The laptop has a valid grant but no running WireGuard device.
 	laptop := m.Nodes["laptop"]
 	delete(m.Nodes, "laptop")
@@ -268,7 +268,8 @@ func TestRelayFailover(t *testing.T) {
 	}
 	host := map[string]*tuntest.ChannelTUN{}
 	peer := map[string]*device.Device{}
-	for _, name := range []string{"hub", "backup", "first", "second"} {
+	workers := []string{"first", "second", "third", "fourth"}
+	for _, name := range append([]string{"hub", "backup"}, workers...) {
 		host[name], peer[name] = start(t, m, name, keys[name])
 	}
 	ping := func(a, b string) []byte { return tuntest.Ping(m.Nodes[b].Tunnel, m.Nodes[a].Tunnel) }
@@ -288,7 +289,6 @@ func TestRelayFailover(t *testing.T) {
 			t.Fatal("delivery timeout", a, b)
 		}
 	}
-	workers := []string{"first", "second"}
 	direct := func() {
 		for _, w := range workers {
 			for _, r := range []string{"hub", "backup"} {
@@ -297,55 +297,68 @@ func TestRelayFailover(t *testing.T) {
 			}
 		}
 	}
-	direct()
 	relays := m.Members.Relays()
-	trial := func(relay string, forward bool, minute int64) string {
+	trial := func(minute int64, primaryUp bool, wantDelivered int) string {
 		t.Helper()
+		// Check direct traffic and read the actual next hops and exact grants.
+		direct()
+		via := map[string]string{}
+		for _, w := range workers {
+			active, err := networking.ActiveRelay(tun, w, livePeers(t, m, peer[w]))
+			if err != nil {
+				t.Fatal("invalid WireGuard layout", w, err)
+			}
+			via[w] = active
+		}
 		var traffic networking.RelayTraffic
-		via := tun.Peers[relay].Address
-		for i, src := range workers {
-			dst := workers[1-i]
-			err := traffic.Probe(m.Members, tun.Peers[src].Address, via, func(ip string) (bool, error) {
+		delivered := 0
+		for _, src := range workers {
+			relay := m.Members[via[src]].Machine
+			err := traffic.Probe(m.Members, tun.Peers[src].Address, via[src], func(ip string) (bool, error) {
 				if ip == sleeping {
 					hop(src, relay, tuntest.Ping(laptop.Tunnel, m.Nodes[src].Tunnel))
 					return false, nil
 				}
-				if ip != tun.Peers[dst].Address {
-					t.Fatal("unexpected indirect destination", ip)
-				}
+				dst := m.Members[ip].Machine
 				p := ping(src, dst)
 				hop(src, relay, p)
-				if forward {
-					hop(relay, dst, p)
-				} else {
+				if relay == "hub" && !primaryUp {
+					return false, nil // primary drops transit traffic
+				}
+				if via[src] != via[dst] {
+					// Forward normally. The receiver only accepts this source
+					// through its own selected relay.
+					select {
+					case host[relay].Outbound <- p:
+					case <-time.After(time.Second):
+						t.Fatal("forwarding timeout", relay)
+					}
 					select {
 					case <-host[dst].Inbound:
-						t.Fatal("packet bypassed failed relay")
+						t.Fatal("accepted a source through the wrong relay", src, dst)
 					case <-time.After(50 * time.Millisecond):
 					}
+					return false, nil
 				}
-				return forward, nil
+				hop(relay, dst, p)
+				delivered++
+				return true, nil
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
-		// Both relays continue to answer direct traffic even when dropping transit.
-		direct()
+		if delivered != wantDelivered {
+			t.Fatalf("minute %d delivered %d directions, want %d", minute, delivered, wantDelivered)
+		}
 		next, status, err := traffic.Trial(relays, time.Unix(minute*60, 0), func(string) (bool, error) { return true, nil })
-		if err != nil || !strings.Contains(status, sleeping) || forward && !strings.Contains(status, "partial") {
+		if err != nil || !strings.Contains(status, sleeping) || delivered > 0 && !strings.Contains(status, "partial") {
 			t.Fatal("missing peer not reported", status, err)
 		}
 		return next
 	}
-	if next := trial("hub", true, 0); next != "" {
-		t.Fatal("unrelated laptop changed a healthy route")
-	}
-	next := trial("hub", false, 1)
-	if next != relays[1] {
-		t.Fatal("no backup trial")
-	}
-	for _, w := range workers {
+	move := func(w, next string) {
+		t.Helper()
 		links, err := m.Members.LinksVia(tun.Peers[w].Address, next)
 		if err != nil {
 			t.Fatal(err)
@@ -363,7 +376,37 @@ func TestRelayFailover(t *testing.T) {
 			}
 		}
 	}
-	if trial("backup", true, 2) != "" {
+	if trial(0, true, 12) != "" {
+		t.Fatal("unrelated laptop changed a healthy route")
+	}
+	next := trial(1, false, 0)
+	if next != relays[1] {
+		t.Fatal("no backup trial")
+	}
+	// The watcher stops halfway through the switch. The primary recovers
+	// before restart. Only the two pairs on matching relays can communicate.
+	for _, w := range workers[:2] {
+		move(w, next)
+	}
+	common := trial(2, true, 4)
+	if common != relays[0] {
+		t.Fatal("no common relay selected after restart", common)
+	}
+	for _, w := range workers[:2] {
+		move(w, common)
+	}
+	if trial(3, true, 12) != "" || trial(4, true, 12) != "" {
+		t.Fatal("another change after recovering all four workers")
+	}
+	// Repeat the failure without interruption and leave the laptop asleep.
+	next = trial(5, false, 0)
+	if next != relays[1] {
+		t.Fatal("no backup trial")
+	}
+	for _, w := range workers {
+		move(w, next)
+	}
+	if trial(6, false, 12) != "" {
 		t.Fatal("working backup displaced by the sleeping laptop")
 	}
 	for _, w := range workers {
@@ -378,8 +421,8 @@ func TestRelayFailover(t *testing.T) {
 	}
 	// The original relay remains reachable. The window would prefer it
 	// on every even minute. Verify packets, direct peers and grants each time.
-	for minute := int64(3); minute <= 6; minute++ {
-		if trial("backup", true, minute) != "" {
+	for minute := int64(7); minute <= 10; minute++ {
+		if trial(minute, true, 12) != "" {
 			t.Fatal("unexpected failback", minute)
 		}
 		for _, w := range workers {
