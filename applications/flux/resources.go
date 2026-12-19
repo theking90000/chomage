@@ -1,105 +1,78 @@
 package flux
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-// Each kind accepted by the instance reader has one namespaced API. The same
-// list defines the exact resources Flux may reconcile, excluding /status.
-type resourceDefinition struct {
-	kind string
-	spec kubernetes.Fields
+const (
+	CRDs           = intent.CRDNamespace
+	CRDInstaller   = "chomage-crds-install"
+	CRDChartDigest = "sha256:a059af4259653b6f36a47fe7dcde3afde5ae6b704ddfadd82591965de468a82a"
+)
+
+// The chart owns schemas. This is the instance reconciler's permission list.
+// Applications have their own grant because they delegate workload creation.
+var instanceResources = []string{
+	"clusters", "registries", "machines", "retiredmachines", "clustermembers", "clusteraccesses",
+	"networks", "networkmembers", "tunnels", "keys", "repositoryapplications",
 }
 
-func (r resourceDefinition) plural() string {
-	if r.kind == "ClusterAccess" {
-		return "clusteraccesses"
-	}
-	if r.kind == "Registry" {
-		return "registries"
-	}
-	return strings.ToLower(r.kind) + "s"
-}
-
-func (r resourceDefinition) crd() kubernetes.Object {
+func crdResources(c intent.Config, verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	schema := fields{"type": "object", "required": []string{"spec"}, "properties": fields{
-		"spec":   r.spec,
-		"status": fields{"type": "object", "x-kubernetes-preserve-unknown-fields": true},
-	}}
-	return kubernetes.Resource("apiextensions.k8s.io/v1", "CustomResourceDefinition", "", r.plural()+".chomage.dev", fields{
-		"spec": fields{
-			"group": "chomage.dev", "scope": "Namespaced",
-			"names":      fields{"kind": r.kind, "plural": r.plural(), "singular": strings.ToLower(r.kind), "listKind": r.kind + "List"},
-			"conversion": fields{"strategy": "None"},
-			"versions": []fields{{"name": "v1", "served": true, "storage": true,
-				"schema": fields{"openAPIV3Schema": schema}, "subresources": fields{"status": fields{}},
-			}},
-		},
-	})
-}
-
-func definitions() []resourceDefinition {
-	type fields = kubernetes.Fields
-	text := fields{"type": "string"}
-	object := func(required string, properties fields) fields {
-		obj := fields{"type": "object", "properties": properties}
-		if required != "" {
-			obj["required"] = strings.Fields(required)
-		}
-		return obj
+	const rbac = "rbac.authorization.k8s.io/v1"
+	const admission = "admissionregistration.k8s.io/v1"
+	const group = "apiextensions.k8s.io"
+	const sa = "system:serviceaccount:" + CRDs + ":" + CRDInstaller
+	subjects := []fields{{"kind": "ServiceAccount", "name": CRDInstaller, "namespace": CRDs}}
+	binding := func(kind string) fields {
+		return fields{"subjects": subjects, "roleRef": fields{"apiGroup": "rbac.authorization.k8s.io", "kind": kind, "name": CRDInstaller}}
 	}
-	peer := object("address publicKey", fields{"address": text, "publicKey": text, "source": text})
-	application := func(repository bool) fields {
-		properties := fields{
-			"package": fields{"type": "string", "pattern": "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"},
-			"version": fields{"type": "string", "maxLength": 128, "pattern": "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9a-zA-Z.-]+)?$"},
-			"values":  fields{"type": "object", "x-kubernetes-preserve-unknown-fields": true},
-		}
-		if repository {
-			properties["access"] = fields{"type": "string", "enum": []string{"read", "write"}}
-			properties["chartDigest"] = fields{"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"}
-			return object("package version access chartDigest", properties)
-		}
-		return object("package version", properties)
+	names := []string{"applications.chomage.dev"}
+	for _, resource := range instanceResources {
+		names = append(names, resource+".chomage.dev")
 	}
-	return []resourceDefinition{
-		{"Cluster", object("talos kubernetes flux", fields{
-			"network": text, "talos": text, "kubernetes": text, "flux": text, "repository": text, "charts": text, "registry": text,
-			"operator":      object("", fields{"selfUpdate": fields{"type": "boolean"}}),
-			"syncNamespace": text, "workloadNamespace": text,
-			"trust": object("", fields{"talosCA": text, "kubernetesCA": text, "systemUID": text, "pending": text, "joining": text}),
-		})},
-		{"Registry", object("repository", fields{"repository": text, "credential": text})},
-		{"Machine", object("address", fields{
-			"address": text, "hostname": text, "role": text, "arch": text, "firmware": text,
-			"identity":     object("uuid mac disk bytes", fields{"uuid": text, "mac": text, "disk": text, "bytes": fields{"type": "integer", "format": "int64"}}),
-			"provisioning": object("", fields{"user": text, "port": fields{"type": "integer", "minimum": 1, "maximum": 65535}, "hostKey": text, "link": text, "adminIPv4": text}),
-		})},
-		{"RetiredMachine", object("uuid", fields{"uuid": text})},
-		{"ClusterMember", object("cluster machine role", fields{"cluster": text, "machine": text, "role": text})},
-		{"ClusterAccess", object("cluster networkMember apis", fields{
-			"cluster": text, "networkMember": text,
-			"apis": fields{
-				"type": "array", "minItems": 1, "x-kubernetes-list-type": "set",
-				"items": fields{"type": "string", "enum": []string{intent.KubernetesAPI, intent.TalosAPI}},
-			},
-		})},
-		{"Network", object("subnet", fields{"subnet": text})},
-		{"NetworkMember", object("network address key", fields{
-			"network": text, "machine": text, "address": text, "endpoint": text, "key": text, "relay": fields{"type": "boolean"}, "routes": fields{"type": "array", "items": text},
-		})},
-		{"Tunnel", object("hub endpoint subnet", fields{"hub": text, "endpoint": text, "subnet": text,
-			"operator": peer, "peers": fields{"type": "object", "additionalProperties": peer},
-		})},
-		{"Key", object("type encrypted", fields{
-			"type":      fields{"type": "string", "enum": []string{"age", "registry", "ssh", "known-hosts", "wireguard", "talos"}},
-			"encrypted": fields{"type": "string", "pattern": "^YWdlLWVuY3J5cHRpb24ub3JnL3Yx[A-Za-z0-9+/]+={0,2}$"},
-		})},
-		{"RepositoryApplication", application(true)},
-		{"Application", application(false)},
+	// RBAC cannot limit CREATE by name. Admission also prevents taking over
+	// unrelated definitions during the transition from bootstrap to Helm.
+	allowed := fmt.Sprintf(`object.metadata.name in ['%s'] &&
+ object.spec.group == 'chomage.dev' && object.spec.scope == 'Namespaced' &&
+ (!has(object.spec.conversion) || object.spec.conversion.strategy == 'None') &&
+ (oldObject == null ||
+  (oldObject.metadata.labels[?'chomage.dev/owner'].orValue('') == 'bootstrap' &&
+   oldObject.metadata.labels[?'chomage.dev/instance'].orValue('') == '%s') ||
+  (oldObject.metadata.labels[?'helm.toolkit.fluxcd.io/name'].orValue('') == '%s' &&
+   oldObject.metadata.labels[?'helm.toolkit.fluxcd.io/namespace'].orValue('') == '%s'))`,
+		strings.Join(names, "', '"), c.Cluster.Trust.SystemUID, CRDs, CRDs)
+	release := pinnedRelease(CRDs, CRDInstaller, CRDs, nil)
+	delete(release, "values")
+	for _, phase := range []string{"install", "upgrade"} {
+		release[phase] = fields{"crds": "CreateReplace", "strategy": fields{"name": "RetryOnFailure", "retryInterval": "1m"}}
+	}
+	return []kubernetes.Object{
+		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", CRDInstaller, fields{"spec": fields{
+			"failurePolicy": "Fail",
+			"matchConstraints": fields{"matchPolicy": "Equivalent", "objectSelector": fields{}, "namespaceSelector": fields{},
+				"resourceRules": []fields{{"apiGroups": []string{group}, "apiVersions": []string{"v1"}, "resources": []string{"customresourcedefinitions"}, "operations": []string{"CREATE", "UPDATE"}, "scope": "Cluster"}}},
+			"matchConditions": []fields{{"name": "installer", "expression": "request.userInfo.username == '" + sa + "'"}},
+			"validations":     []fields{{"expression": allowed, "reason": "Forbidden", "message": "Only the dedicated Chomage API definitions may be installed"}},
+		}}),
+		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", CRDInstaller, fields{"spec": fields{
+			"policyName": CRDInstaller, "validationActions": []string{"Deny"},
+		}}),
+		kubernetes.Resource("v1", "ServiceAccount", CRDs, CRDInstaller, fields{"automountServiceAccountToken": false}),
+		kubernetes.Resource(rbac, "Role", CRDs, CRDInstaller, fields{"rules": []fields{
+			{"apiGroups": []string{""}, "resources": []string{"secrets"}, "verbs": verbs},
+		}}),
+		kubernetes.Resource(rbac, "RoleBinding", CRDs, CRDInstaller, binding("Role")),
+		kubernetes.Resource(rbac, "ClusterRole", "", CRDInstaller, fields{"rules": []fields{
+			{"apiGroups": []string{group}, "resources": []string{"customresourcedefinitions"}, "verbs": []string{"create", "list", "watch"}},
+			{"apiGroups": []string{group}, "resources": []string{"customresourcedefinitions"}, "resourceNames": names, "verbs": []string{"get", "patch", "update"}},
+		}}),
+		kubernetes.Resource(rbac, "ClusterRoleBinding", "", CRDInstaller, binding("ClusterRole")),
+		chartSource(c, CRDs, CRDs, CRDs, CRDChartDigest),
+		kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", CRDs, CRDs, fields{"spec": release}),
 	}
 }

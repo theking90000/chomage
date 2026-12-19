@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -40,7 +39,7 @@ func collection(o kubernetes.Object) string {
 		prefix += "/namespaces/" + o.Metadata.Namespace
 	}
 	return prefix + "/" + map[string]string{
-		"CustomResourceDefinition":  "customresourcedefinitions",
+		"ClusterRole": "clusterroles", "ClusterRoleBinding": "clusterrolebindings",
 		"ValidatingAdmissionPolicy": "validatingadmissionpolicies", "ValidatingAdmissionPolicyBinding": "validatingadmissionpolicybindings",
 		"Deployment": "deployments", "Namespace": "namespaces", "ServiceAccount": "serviceaccounts", "Secret": "secrets", "Role": "roles", "RoleBinding": "rolebindings",
 		"GitRepository": "gitrepositories", "Kustomization": "kustomizations", "HelmRepository": "helmrepositories", "OCIRepository": "ocirepositories", "HelmRelease": "helmreleases",
@@ -58,10 +57,6 @@ func (k client) call(ctx context.Context, method, path string, body []byte) ([]b
 		return nil, observe.ErrProfile
 	}
 	limit := int64(4 << 20)
-	if method == "GET" && strings.HasSuffix(path, "/customresourcedefinitions") {
-		// Match the Flux controller inventory limit for full CRD schemas.
-		limit = 16 << 20
-	}
 	data, err := k.access.Kubernetes(ctx, method, path, body, limit)
 	// Only an ambiguous create can justify re-observing and retrying.
 	// A 429 is an explicit rejection. Reads have their own bounded backoff.
@@ -81,7 +76,7 @@ func (k client) readAll(ctx context.Context, objects []kubernetes.Object) ([]kub
 	byPath := make(map[string]int)
 	for i, o := range objects {
 		switch o.Kind {
-		case "Namespace", "CustomResourceDefinition", "ServiceAccount", "Role", "RoleBinding":
+		case "Namespace", "ServiceAccount", "Role", "RoleBinding":
 			path := collection(o)
 			if n, ok := byPath[path]; ok {
 				groups[n] = append(groups[n], i)

@@ -89,7 +89,7 @@ func (k client) desired() []kubernetes.Object {
 	if len(k.registryAuth) > 0 {
 		secrets = append(secrets, flux.PullSecret(g.WorkloadNamespace, k.registryAuth))
 		if k.config.OperatorImageRef() != "" {
-			secrets = append(secrets, flux.PullSecret(intent.OperatorNamespace, k.registryAuth))
+			secrets = append(secrets, flux.PullSecret(intent.OperatorNamespace, k.registryAuth), flux.PullSecret(flux.CRDs, k.registryAuth))
 		}
 	}
 	for i := range secrets {
@@ -142,7 +142,8 @@ func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, er
 }
 
 func releaseObject(o kubernetes.Object) bool {
-	return o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret ||
+	return o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs || o.Kind == "Namespace" && o.Metadata.Name == flux.CRDs ||
+		o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret ||
 		o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
 		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace ||
 		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
@@ -190,6 +191,7 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 		// Its service account is checked against that workload below.
 		{intent.OperatorNamespace, apps, flux.NetworkController, ""},
 		{intent.OperatorNamespace, apps, flux.Operator, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
+		{flux.CRDs, flux.CRDs, flux.CRDInstaller, "HelmRelease/" + flux.CRDs + "/" + flux.CRDs},
 		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
 	} {
 		role := k.uids["Role/"+pair.roles+"/"+pair.name] != ""
@@ -197,6 +199,13 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 		account := k.uids["ServiceAccount/"+pair.account+"/"+pair.name] != ""
 		if bound && !role || role && !account || !bound && pair.consumer != "" && k.uids[pair.consumer] != "" {
 			return nil, fmt.Errorf("%w, incomplete permissions for %s", errRole, pair.name)
+		}
+	}
+	if k.uids["ClusterRoleBinding//"+flux.CRDInstaller] != "" {
+		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + flux.CRDs + "/"} {
+			if k.uids[dependency+flux.CRDInstaller] == "" {
+				return nil, fmt.Errorf("%w, incomplete CRD installer boundary", errRole)
+			}
 		}
 	}
 	if k.uids["RoleBinding/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] != "" && k.uids["Role/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] == "" {
@@ -236,8 +245,24 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			}
 		}
 	}
+	// A dormant ClusterRoleBinding could silently grant a different
+	// principal access as soon as the new installer role is created.
+	if slices.ContainsFunc(changes, func(a action) bool { return a.create && a.object.Kind == "ClusterRole" }) {
+		bindings, err := k.list(ctx, rbac, "ClusterRoleBinding", "/apis/"+rbac+"/clusterrolebindings")
+		if err != nil {
+			return err
+		}
+		for _, b := range bindings {
+			if field(b, "roleRef", "name") == flux.CRDInstaller {
+				return errRole
+			}
+		}
+	}
 	// A waiting HelmRelease or binding must not inherit the installer identity.
-	if k.uids["Namespace//"+intent.OperatorNamespace] != "" {
+	for _, space := range []string{intent.OperatorNamespace, flux.CRDs} {
+		if k.uids["Namespace//"+space] == "" {
+			continue
+		}
 		objects := k.desired()
 		for _, kind := range []string{"Role", "RoleBinding", "HelmRelease"} {
 			approved := map[string]string{}
@@ -246,14 +271,14 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 				api = "helm.toolkit.fluxcd.io/v2"
 			}
 			for _, o := range objects {
-				if o.Kind == kind && o.Metadata.Namespace == intent.OperatorNamespace {
+				if o.Kind == kind && o.Metadata.Namespace == space {
 					if uid := k.uids[key(o)]; uid != "" {
 						approved[o.Metadata.Name] = uid
 					}
 				}
 			}
-			if err := k.checkInventory(ctx, intent.OperatorNamespace, api, kind, approved); err != nil {
-				return fmt.Errorf("cannot verify dedicated %s inventory in %s", kind, intent.OperatorNamespace)
+			if err := k.checkInventory(ctx, space, api, kind, approved); err != nil {
+				return fmt.Errorf("cannot verify dedicated %s inventory in %s", kind, space)
 			}
 		}
 	}
@@ -261,7 +286,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {flux.CRDs, flux.CRDInstaller}}
 	if name, _, ok := k.config.RepositoryClient(); ok {
 		accounts = append(accounts, [2]string{g.SyncNamespace, flux.RepositoryBinding}, [2]string{flux.RepositoryNamespace, flux.RepositoryInstaller}, [2]string{flux.RepositoryNamespace, name})
 	}
@@ -325,6 +350,17 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 	}
 	if slices.ContainsFunc(changes, func(a action) bool {
+		return a.create && a.object.Metadata.Name == flux.CRDInstaller && k.uids["Namespace//"+flux.CRDs] != ""
+	}) {
+		pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+flux.CRDs+"/pods?fieldSelector=spec.serviceAccountName%3D"+flux.CRDInstaller+"&limit=1")
+		if err != nil || len(pods) != 0 {
+			return errors.New("cannot grant the CRD installer identity to an existing or unverifiable pod")
+		}
+	}
+	if slices.ContainsFunc(changes, func(a action) bool {
+		if a.object.Metadata.Name == flux.CRDInstaller {
+			return false
+		}
 		// Restoring the isolated chart source or release grants no new permissions.
 		if a.object.Kind == "HelmRelease" || a.object.Kind == "OCIRepository" || a.object.Metadata.Name == flux.SelfUpdate {
 			return false

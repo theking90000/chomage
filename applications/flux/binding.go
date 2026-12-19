@@ -62,15 +62,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	verbs := []string{"get", "list", "watch", "create", "patch", "update", "delete"}
 	const rbac = "rbac.authorization.k8s.io"
-	var resources []string
-	var crds []kubernetes.Object
-	for _, definition := range definitions() {
-		crds = append(crds, definition.crd())
-		if definition.kind != "Application" {
-			resources = append(resources, definition.plural())
-		}
-	}
-	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": resources, "verbs": verbs}}
+	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": instanceResources, "verbs": verbs}}
 	if c.Charts != "" {
 		rules = append(rules, kubernetes.Fields{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": verbs})
 	}
@@ -92,11 +84,11 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			"spec": fluxSpec(sourcev1.GitRepositorySpec{URL: g.Repository, Ignore: new(ignore), Interval: metav1.Duration{Duration: time.Minute}, Reference: &sourcev1.GitRepositoryRef{Branch: g.Branch}, SecretRef: &meta.LocalObjectReference{Name: KeySecret}}),
 		}),
 	}
-	objects = append(objects, crds...)
 	if c.Charts != "" {
 		objects = append(objects, charts(apps, c.Charts, verbs, c.PullRegistry().Credential != "")...)
 		if c.OperatorImageRef() != "" {
-			objects = slices.Insert(objects, 2, namespace(intent.OperatorNamespace))
+			objects = slices.Insert(objects, 2, namespace(CRDs), namespace(intent.OperatorNamespace))
+			objects = append(objects, crdResources(c, verbs)...)
 			objects = append(objects, operatorResources(c, verbs)...)
 			objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
 		}

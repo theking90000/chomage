@@ -25,7 +25,7 @@ const (
 
 // The bootstrap CLI owns the platform release, including its initial installation.
 func BootstrapApplication(name, pkg string) bool {
-	return name == OperatorName || pkg == OperatorPackage
+	return name == OperatorName || pkg == OperatorPackage || pkg == CRDNamespace
 }
 
 // Application selects one packaged chart. Chart-specific values belong to the
@@ -174,6 +174,9 @@ func (g GitOps) validate() error {
 	if !g.SingleBranch() {
 		return errors.New("the instance must use main")
 	}
+	if g.SyncNamespace == CRDNamespace || g.WorkloadNamespace == CRDNamespace {
+		return errors.New("chomage-crds is reserved for the schema installer")
+	}
 	if g.SyncNamespace == OperatorNamespace || g.WorkloadNamespace == OperatorNamespace {
 		return errors.New("chomage-system is reserved for bootstrap")
 	}
@@ -211,6 +214,7 @@ func (c Config) DeliveryPrerequisites() error {
 
 // Bootstrap pins the chart. The image default only seeds the Application at init.
 const (
+	CRDNamespace               = "chomage-crds"
 	OperatorNamespace          = "chomage-system"
 	operatorVersion            = "1.1.0"
 	OperatorChartDigest        = "sha256:e21592f4dcdd14e74e2d329362a27bc9249e787ced0927c60abfe937ca57485d"
@@ -261,6 +265,9 @@ func (c Config) validateApplications() error {
 	hasClient := false
 	for _, name := range c.ApplicationNames() {
 		a := c.Applications[name]
+		if a.Package == CRDNamespace {
+			return errors.New("the chomage-crds chart belongs to bootstrap")
+		}
 		if BootstrapApplication(name, a.Package) && (name != OperatorName || c.OperatorImageRef() == "") {
 			return errors.New("reserve package operator for Application chomage-operator with a Registry and values.image.digest only")
 		}

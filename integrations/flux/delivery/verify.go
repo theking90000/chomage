@@ -11,17 +11,6 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-func established(live kubernetes.Fields) bool {
-	conditions, _ := child(live, "status")["conditions"].([]any)
-	for _, item := range conditions {
-		condition, _ := item.(map[string]any)
-		if condition["type"] == "Established" && condition["status"] == "True" {
-			return true
-		}
-	}
-	return false
-}
-
 func current(live kubernetes.Fields, kind, revision string) bool {
 	status := child(live, "status")
 	// Flux does not publish an index for an OCI HelmRepository. The pinned
@@ -131,10 +120,11 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 		if change != nil {
 			return "", fmt.Errorf("binding changed during verification, inspect %s", o.Kind)
 		}
-		if pending == "" && o.Kind == "CustomResourceDefinition" && !established(live) {
-			pending = "waiting for " + o.Metadata.Name
-		}
-		if o.Kind == "HelmRelease" && pending == "" {
+		if o.Kind == "HelmRelease" && o.Metadata.Namespace == flux.CRDs && pending == "" {
+			if !current(live, o.Kind, flux.CRDChartDigest) {
+				pending = crdPending
+			}
+		} else if o.Kind == "HelmRelease" && pending == "" {
 			if !current(live, o.Kind, intent.OperatorChartDigest) {
 				pending = operatorPending
 				conditions, _ := child(live, "status")["conditions"].([]any)
@@ -152,6 +142,9 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 		}
 		if pending == "" && fluxKind(o.Kind) && !current(live, o.Kind, revision) {
 			pending = "waiting for " + o.Kind + " at the published revision"
+			if o.Kind == "OCIRepository" {
+				pending = "waiting for chart " + o.Metadata.Name + " at its pinned digest"
+			}
 			if o.Kind == "HelmRepository" {
 				pending = "waiting for the trusted Helm repository index"
 			}
@@ -163,6 +156,7 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 	return pending, nil
 }
 
+const crdPending = "waiting for the Chomage CRD HelmRelease in " + flux.CRDs
 const operatorStalled = "Flux exhausted retries for the Chomage operator HelmRelease, inspect the release before requesting a retry"
 const operatorPending = "waiting for the Chomage operator HelmRelease"
 

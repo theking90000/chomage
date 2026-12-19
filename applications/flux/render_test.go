@@ -30,7 +30,7 @@ func TestScopeAndCredentials(t *testing.T) {
 		c := config(t)
 		c.Charts = repo
 		objs := BindingResources(c, []byte("synthetic"), []byte("host"))
-		want := 20
+		want := 8
 		if repo != "" {
 			want += 4
 		}

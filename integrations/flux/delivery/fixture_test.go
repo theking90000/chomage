@@ -67,11 +67,11 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 		raw["spec"] = obj{"finalizers": []any{"kubernetes"}}
 		raw["status"] = obj{"phase": "Active"}
 	}
-	if o.Kind == "CustomResourceDefinition" {
-		raw["status"] = obj{"conditions": []any{obj{"type": "Established", "status": "True"}}}
-	}
 	if o.Kind == "HelmRelease" {
 		m["generation"] = float64(1)
+		if o.Metadata.Namespace == flux.CRDs {
+			raw["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": flux.CRDChartDigest}
+		}
 	}
 	if fluxKind(o.Kind) {
 		m["generation"] = float64(2)
@@ -186,9 +186,11 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 		var items []any
 		var api, kind string
 		switch path {
-		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
+		case "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/api/v1/namespaces", "/apis/apiextensions.k8s.io/v1/customresourcedefinitions",
+		case "/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/roles",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/rolebindings",
+			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-crds/helmreleases",
 			"/api/v1/namespaces/chomage-system/serviceaccounts",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/applications/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-system/roles",

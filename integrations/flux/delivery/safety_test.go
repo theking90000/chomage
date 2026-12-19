@@ -180,32 +180,3 @@ func TestRecoveredProfileCannotWrite(t *testing.T) {
 		t.Fatal("write accepted")
 	}
 }
-
-func TestAddNetworkFieldsToOwnedSchema(t *testing.T) {
-	missing := map[string]string{"clusters.chomage.dev": "network", "networkmembers.chomage.dev": "routes"}
-	for _, o := range flux.BindingResources(demo(t), nil, nil) {
-		name, ok := missing[o.Metadata.Name]
-		if !ok {
-			continue
-		}
-		live := serverObject(t, o)
-		props := child(crdSpec(live), "properties")
-		delete(props, name)
-		a, err := inspect(o, live)
-		if err != nil || a == nil || len(a.patch) != 3 || a.patch[2]["op"] != "add" || a.patch[2]["path"] != "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/"+name {
-			t.Fatal("missing conditional schema addition", err)
-		}
-		props[name] = a.patch[2]["value"]
-		if a, err = inspect(o, live); err != nil || a != nil {
-			t.Fatal("repeated schema edit", err)
-		}
-		props[name] = obj{"type": "boolean"}
-		if _, err = inspect(o, live); err == nil {
-			t.Fatal("replaced incompatible field")
-		}
-		delete(missing, o.Metadata.Name)
-	}
-	if len(missing) > 0 {
-		t.Fatal("missing CRDs")
-	}
-}

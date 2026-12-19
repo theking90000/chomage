@@ -189,7 +189,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if len(changes) > 0 {
 		step(fmt.Sprintf("Reconciling %d GitOps resources", len(changes)))
 		if err = k.applyChanges(ctx, changes, options.Detail, &out); err != nil {
-			if errors.Is(err, errSourcePending) || errors.Is(err, errOperatorPending) {
+			if errors.Is(err, errSourcePending) || errors.Is(err, errOperatorPending) || errors.Is(err, errCRDPending) {
 				out.Pending = err.Error()
 				return out, nil
 			}
@@ -263,12 +263,20 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 // Every group finishes and verifies its writes before dependents start.
 // Flux must apply the selected revision before the operator can act on it.
 func (k client) applyChanges(ctx context.Context, changes []action, detail func(string), out *Result) error {
-	order := []string{"Namespace", "CustomResourceDefinition", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "ServiceAccount", "Role", "RoleBinding", "Secret", "GitRepository", "HelmRepository", "Kustomization", "ApplicationAccess", "OCIRepository", "HelmRelease", "GrantSelfUpdate"}
+	order := []string{"Namespace", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "Secret", "GitRepository", "HelmRepository", "CRDSource", "CRDRelease", "Kustomization", "ApplicationAccess", "OCIRepository", "HelmRelease", "GrantSelfUpdate"}
 	groups := make([][]action, len(order))
 	for _, a := range changes {
 		rank := slices.Index(order, a.object.Kind)
 		if rank < 0 {
 			return fmt.Errorf("unknown GitOps dependency for %s", a.object.Kind)
+		}
+		if a.object.Metadata.Namespace == flux.CRDs {
+			switch a.object.Kind {
+			case "OCIRepository":
+				rank = slices.Index(order, "CRDSource")
+			case "HelmRelease":
+				rank = slices.Index(order, "CRDRelease")
+			}
 		}
 		if a.grantsSelfUpdate() {
 			rank = slices.Index(order, "GrantSelfUpdate")
@@ -285,7 +293,7 @@ func (k client) applyChanges(ctx context.Context, changes []action, detail func(
 		if group[0].operatorRollout() && detail != nil {
 			detail("Checking the Flux revision before " + group[0].object.Kind + " reconciliation")
 		}
-		if group[0].upgrade || group[0].operatorRollout() {
+		if group[0].upgrade || group[0].operatorRollout() || group[0].object.Kind == "Kustomization" {
 			if err := k.awaitSources(ctx, group[0]); err != nil {
 				return err
 			}

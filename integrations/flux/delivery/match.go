@@ -11,7 +11,6 @@ import (
 	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -45,10 +44,10 @@ func (a action) description() string {
 			return "revoke operator image updates"
 		}
 	}
-	if !a.create && a.object.Kind == "OCIRepository" && name == intent.OperatorNamespace+"/"+flux.Operator {
+	if !a.create && a.object.Kind == "OCIRepository" {
 		for _, op := range a.patch {
 			if op["path"] == "/spec/ref/digest" {
-				return "pin the operator chart to " + intent.OperatorChartDigest
+				return "pin the chart " + name + " to " + fmt.Sprint(op["value"])
 			}
 		}
 	}
@@ -171,14 +170,6 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 		delete(got, "status")
-	case "CustomResourceDefinition":
-		if !owned(live, "spec") {
-			return nil, foreign
-		}
-		if controllers.MatchesSpec(o.Kind, child(want, "spec"), child(live, "spec")) {
-			got["spec"] = want["spec"]
-		}
-		delete(got, "status")
 	case "GitRepository", "HelmRepository", "OCIRepository", "Kustomization", "HelmRelease":
 		generation, ok := child(live, "metadata")["generation"].(float64)
 		if !ok || generation < 1 || generation != float64(int64(generation)) {
@@ -200,7 +191,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		}
 		got["spec"] = spec
 		delete(got, "status")
-	case "Secret", "Role", "RoleBinding", "ServiceAccount":
+	case "Secret", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "ServiceAccount":
 		for key := range o.Fields {
 			if o.Kind == "RoleBinding" && o.Metadata.Name == flux.SelfUpdate && key == "subjects" && live[key] == nil {
 				continue
@@ -224,15 +215,6 @@ func conditional(o kubernetes.Object, live kubernetes.Fields) *action {
 		{"op": "test", "path": "/metadata/resourceVersion", "value": a.resourceVersion},
 	}
 	return a
-}
-
-func crdSpec(resource kubernetes.Fields) kubernetes.Fields {
-	versions, _ := child(resource, "spec")["versions"].([]any)
-	if len(versions) != 1 {
-		return nil
-	}
-	v, _ := versions[0].(kubernetes.Fields)
-	return child(child(child(child(v, "schema"), "openAPIV3Schema"), "properties"), "spec")
 }
 
 func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
@@ -280,27 +262,6 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 			kubernetes.Fields{"op": "test", "path": "/rules", "value": live["rules"]},
 			kubernetes.Fields{"op": "replace", "path": "/rules/0/resources", "value": resources})
 		return a, nil
-	}
-	if o.Kind == "CustomResourceDefinition" {
-		// Add only missing optional fields on an owned schema. Compare
-		// everything else, including all existing field types, exactly.
-		a := conditional(o, live)
-		schema := crdSpec(want)
-		props, existing := child(schema, "properties"), child(crdSpec(live), "properties")
-		required, _ := schema["required"].([]any)
-		for _, name := range slices.Sorted(maps.Keys(props)) {
-			if _, present := existing[name]; present || slices.Contains(required, any(name)) {
-				continue
-			}
-			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/" + name, "value": props[name]})
-			delete(props, name)
-		}
-		if len(a.patch) > 2 && controllers.MatchesSpec(o.Kind, child(want, "spec"), child(live, "spec")) {
-			got["spec"] = want["spec"]
-			if reflect.DeepEqual(want, got) {
-				return a, nil
-			}
-		}
 	}
 	if o.Kind == "RoleBinding" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}
@@ -362,14 +323,17 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	}
 	a := conditional(o, live)
 	spec := child(got, "spec")
-	// Only bootstrap may move the operator chart pin. The registry,
+	// Only bootstrap may move a platform chart pin. The registry,
 	// credentials, layer and all other source fields must still match.
-	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator && field(want, "spec", "ref", "digest") == intent.OperatorChartDigest {
+	if o.Kind == "OCIRepository" {
+		pin := field(want, "spec", "ref", "digest")
+		platform := o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator && pin == intent.OperatorChartDigest ||
+			o.Metadata.Namespace == flux.CRDs && o.Metadata.Name == flux.CRDs && pin == flux.CRDChartDigest
 		ref := maps.Clone(child(spec, "ref"))
-		if old := field(ref, "digest"); intent.Digest(old) && old != intent.OperatorChartDigest {
-			ref["digest"] = intent.OperatorChartDigest
+		if old := field(ref, "digest"); platform && intent.Digest(old) && old != pin {
+			ref["digest"] = pin
 			spec["ref"] = ref
-			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/spec/ref/digest", "value": intent.OperatorChartDigest})
+			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/spec/ref/digest", "value": pin})
 		}
 	}
 	for _, key := range []string{"interval", "timeout"} {

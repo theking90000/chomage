@@ -16,6 +16,7 @@ import (
 
 var errConcurrent = errors.New("resource changed concurrently, rerun bootstrap")
 
+var errCRDPending = errors.New(crdPending)
 var errOperatorPending = errors.New("waiting for Flux to apply the selected Git revision before updating the operator")
 
 func (a action) operatorRollout() bool {
@@ -27,7 +28,8 @@ func (a action) operatorRollout() bool {
 // Git revision can take a reconciliation interval to become available.
 func (k client) awaitSources(ctx context.Context, a action) error {
 	dependency := "HelmRepository"
-	if a.operatorRollout() {
+	schemas := a.object.Kind == "Kustomization"
+	if schemas || a.operatorRollout() {
 		dependency = "Kustomization"
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
@@ -45,7 +47,8 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 		}
 		wait := false
 		for _, o := range k.desired() {
-			if o.Kind != dependency && o.Kind != "GitRepository" {
+			schemaRelease := o.Kind == "HelmRelease" && o.Metadata.Namespace == flux.CRDs
+			if !schemaRelease && (schemas || o.Kind != dependency && o.Kind != "GitRepository") {
 				continue
 			}
 			live, err := k.stable(ctx, o)
@@ -55,13 +58,20 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 			if remaining, err := k.inspect(o, live); err != nil || remaining != nil {
 				return errConcurrent
 			}
-			wait = wait || !current(live, o.Kind, k.fluxRevision(k.revision))
+			revision := k.fluxRevision(k.revision)
+			if schemaRelease {
+				revision = flux.CRDChartDigest
+			}
+			wait = wait || !current(live, o.Kind, revision)
 		}
 		if !wait {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
+			if schemas && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return errCRDPending
+			}
 			if a.operatorRollout() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return errOperatorPending
 			}
@@ -108,7 +118,9 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			continue
 		}
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
-		if !a.upgrade && !a.grantsSelfUpdate() && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
+		installer := a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "HelmRelease" && a.object.Metadata.Namespace == flux.CRDs
+		required := installer && (o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs && o.Kind != "HelmRelease" && a.object.Kind == "HelmRelease")
+		if !required && !a.upgrade && !a.grantsSelfUpdate() && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
 			continue
 		}
 		dependencies = append(dependencies, o)
@@ -128,17 +140,6 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if live == nil && a.object.Kind == "Namespace" {
 			continue
 		}
-		for o.Kind == "CustomResourceDefinition" && live != nil && !established(live) {
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("waiting for %s to be established, %w", o.Metadata.Name, ctx.Err())
-			case <-time.After(time.Second):
-			}
-			live, err = k.stable(ctx, o)
-			if err != nil {
-				return err
-			}
-		}
 		if remaining, err := k.inspect(o, live); err != nil || remaining != nil {
 			return errConcurrent
 		}
@@ -151,7 +152,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			return err
 		}
 	}
-	if a.grantsSelfUpdate() || a.upgrade || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
+	if a.grantsSelfUpdate() || a.upgrade || a.object.Kind == "ClusterRole" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
 		return k.guardBindings(ctx, group)
 	}
 	return nil

@@ -174,6 +174,10 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 		t.Fatalf("applied %d of %d changes with %d revision checks", len(out.Applied), len(changes), checks)
 	}
 	syncIndex := slices.Index(api.writes, "create "+kustomization)
+	schemaIndex := slices.Index(api.writes, "create HelmRelease/chomage-crds/chomage-crds")
+	if schemaIndex < 0 || schemaIndex >= syncIndex {
+		t.Fatal("schema release must precede Git sync", api.writes)
+	}
 	chartIndex := slices.Index(api.writes, "create OCIRepository/chomage-system/chomage-operator")
 	if !strings.HasPrefix(api.writes[0], "create Namespace/") || !strings.HasPrefix(api.writes[len(api.writes)-1], "create HelmRelease/") || syncIndex < 0 || syncIndex >= chartIndex {
 		t.Fatal("dependency order", api.writes)
@@ -184,6 +188,20 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if field(api.live["HelmRepository/applications/chomage"], "spec", "secretRef", "name") != "chomage-registry" {
 		t.Fatal("missing chart credential")
 	}
+	crdSource := api.live["OCIRepository/chomage-crds/chomage-crds"]
+	if field(crdSource, "spec", "ref", "digest") != flux.CRDChartDigest || field(crdSource, "spec", "secretRef", "name") != flux.RegistrySecret {
+		t.Fatal("missing private schema chart pin or pull credential")
+	}
+	schema := api.live["HelmRelease/chomage-crds/chomage-crds"]
+	if field(schema, "spec", "serviceAccountName") != flux.CRDInstaller || field(schema, "spec", "install", "crds") != "CreateReplace" || field(schema, "spec", "upgrade", "crds") != "CreateReplace" {
+		t.Fatal("unsafe CRD release")
+	}
+	status := child(schema, "status")
+	status["lastAttemptedRevisionDigest"] = intent.OperatorChartDigest
+	if pending, e := k.postconditions(ctx, oid); e != nil || pending != crdPending {
+		t.Fatal("stale CRD release must block readiness", pending, e)
+	}
+	status["lastAttemptedRevisionDigest"] = flux.CRDChartDigest
 	source := api.live["OCIRepository/chomage-system/chomage-operator"]
 	if field(source, "spec", "secretRef", "name") != "chomage-registry" {
 		t.Fatal("missing private operator chart credential")
@@ -193,7 +211,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if len(pulls) != 1 || pulls[0] != "chomage-registry" {
 		t.Fatal("missing private operator image credential")
 	}
-	for _, ns := range []string{"chomage-system", "applications"} {
+	for _, ns := range []string{"chomage-system", "applications", "chomage-crds"} {
 		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth) {
 			t.Fatal("registry projection", ns)
 		}
