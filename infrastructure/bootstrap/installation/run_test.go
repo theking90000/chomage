@@ -34,21 +34,20 @@ func installedPlatform(t *testing.T) intent.Config {
 	c.Registry = "packages"
 	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	c.Applications = map[string]intent.Application{}
-	app := intent.DefaultPlatform()
-	app.Version = "9.0.0"
+	app := intent.Application{Package: intent.PlatformName, Version: "9.0.0", Digest: "sha256:" + strings.Repeat("b", 64)}
 	for _, enabled := range []bool{false, true} {
 		c.Cluster.Operator.SelfUpdate = enabled
-		app.Digest = "sha256:" + strings.Repeat("b", 64)
 		c.Applications[intent.PlatformName] = app
 		must(t, c.DeliveryPrerequisites())
-		app.Digest = "latest"
-		c.Applications[intent.PlatformName] = app
+		invalid := app
+		invalid.Digest = "latest"
+		c.Applications[intent.PlatformName] = invalid
 		if c.DeliveryPrerequisites() == nil {
 			t.Fatal("accepted a mutable platform release")
 		}
 	}
 	c.Cluster.Operator.SelfUpdate = false
-	c.Applications[intent.PlatformName] = intent.DefaultPlatform()
+	c.Applications[intent.PlatformName] = app
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""
 	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Address: m.Address}}

@@ -26,6 +26,10 @@ const revision = "main@sha1:" + oid
 const oci = "oci://registry.example.org/product"
 const marker = "SYNTHETIC-PRIVATE"
 
+func testPlatform() intent.Application {
+	return intent.Application{Package: intent.PlatformName, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}
+}
+
 type obj = kubernetes.Fields
 
 func must(t *testing.T, err error) {
@@ -99,8 +103,8 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 			status["lastAppliedRevision"] = revision
 			status["lastAttemptedRevision"] = revision
 			if o.Metadata.Name == intent.PlatformSource {
-				status["lastAppliedRevision"] = intent.PlatformDigest
-				status["lastAttemptedRevision"] = intent.PlatformDigest
+				status["lastAppliedRevision"] = testPlatform().Digest
+				status["lastAttemptedRevision"] = testPlatform().Digest
 			}
 		}
 	}

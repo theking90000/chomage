@@ -13,13 +13,14 @@ See the [ownership matrix](docs/ownership.md) for what needs a CLI run and what 
 
 ## Start
 
-Build on Linux with Go 1.26.5 or later and Make. Put `bin/` on your PATH. Initialization and reconciliation use the built-in Talos and Kubernetes clients and embedded Flux manifests. Only the optional `chomage kubectl` and `chomage talosctl` commands require their respective executables. Use an existing empty private Git remote and a fresh Debian 13 guest. [Installation prerequisites](infrastructure/bootstrap/installation/README.md) include the additional tools used for installation.
+Build on Linux with Go 1.26.5 or later and Make. Put `bin/` on your PATH. Initialization and reconciliation use the built-in Talos and Kubernetes clients and embedded Flux manifests. Only the optional `chomage kubectl` and `chomage talosctl` commands require their respective executables. Start with an empty private Git remote. You can select a release before preparing a Debian 13 guest. [Installation prerequisites](infrastructure/bootstrap/installation/README.md) include the additional tools used for installation.
 
 ```sh
 make build
 export PATH="$PWD/bin:$PATH"
 chomage init workshop
 cd workshop
+chomage create registry
 chomage create machine
 chomage create network
 chomage create networkmember
@@ -28,7 +29,7 @@ chomage --plan
 chomage
 ```
 
-The initial Registry points to `ghcr.io/theking90000/chomage` and uses anonymous pulls. Init places [Application/chomage](docs/resources/application.md#reserved-application) alongside the Cluster in `cluster.yaml`. One digest pins the OCI bundle containing both chart sources and the CRD and operator HelmReleases, each with a separate installer. For private packages, [configure a pull credential](docs/gitops.md#registry) before installation.
+For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. Review the encrypted Key and [Application/chomage](docs/resources/application.md#reserved-application) together. The manifest digest pins the bundle containing both chart sources and the CRD and operator HelmReleases. See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
 
 Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
 

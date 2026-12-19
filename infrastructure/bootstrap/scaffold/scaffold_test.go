@@ -219,14 +219,13 @@ func TestEmptyClone(t *testing.T) {
 		t.Fatal("origin missing from template")
 	}
 	if c.Registry != "chomage" || c.PullRegistry() != (intent.Registry{Repository: intent.DefaultRegistry}) ||
-		c.Charts != "oci://"+intent.DefaultRegistry+"/charts" || c.DeliveryPrerequisites() != nil ||
-		c.PlatformRef() != intent.DefaultRegistry+"/releases/chomage@"+intent.PlatformDigest {
-		t.Fatal("initial instance must install the Application controller from anonymous GHCR")
+		c.Charts != "oci://"+intent.DefaultRegistry+"/charts" || c.DeliveryPrerequisites() == nil ||
+		c.PlatformRef() != "" || len(c.Applications) != 0 || bytes.Contains(files[intent.RootFile], []byte("---")) {
+		t.Fatal("expected a selected Registry without an initial release")
 	}
-	app := c.Applications[intent.PlatformName]
-	if len(c.Applications) != 1 || app.Package != intent.PlatformName || app.Version != intent.PlatformVersion || len(app.Values) != 0 ||
-		!bytes.Contains(files[intent.RootFile], []byte("\n---\napiVersion: chomage.dev/v1\nkind: Application\n")) {
-		t.Fatal("expected the single platform Application after Cluster")
+	if c.Cluster.Talos != "v1.14.8" || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" ||
+		!strings.Contains(f.out.String(), "chomage create registry and select chomage") {
+		t.Fatal("missing infrastructure defaults or registry guidance")
 	}
 	if git(t, f.dir, "ls-files") != "cluster.yaml\nkeys.yaml\nregistry-chomage.yaml" {
 		t.Fatal("unexpected initial resources")

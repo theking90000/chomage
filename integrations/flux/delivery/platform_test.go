@@ -69,7 +69,7 @@ func (f *fakeAPI) platformChildren(k *client) {
 func TestApplicationHealth(t *testing.T) {
 	k, f := fixture(t, "empty", oci)
 	k.config.Applications = map[string]intent.Application{
-		intent.PlatformName: intent.DefaultPlatform(),
+		intent.PlatformName: testPlatform(),
 		"console":           {Repository: &intent.RepositoryGrant{}},
 	}
 	for _, name := range []string{"ready", "failed", "stale", "changed"} {
@@ -110,7 +110,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 			k, f := fixture(t, "empty", oci)
 			k.config.Registry = "packages"
 			k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-			k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+			k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 			k.config.Cluster.Operator.SelfUpdate = true
 			objects := k.desired()
 			for _, o := range objects {
@@ -203,7 +203,7 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 	k, f := fixture(t, "empty", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.config.Cluster.Operator.SelfUpdate = true
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o

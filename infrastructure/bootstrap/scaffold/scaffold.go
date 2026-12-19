@@ -26,7 +26,6 @@ func (o options) cluster() (intent.Config, error) {
 	}
 	c := intent.Config{Cluster: intent.Cluster{Name: o.name, Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"}}
 	c.Registry = "chomage"
-	c.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
 	c.Registries = map[string]intent.Registry{c.Registry: {Repository: intent.DefaultRegistry}}
 	c.GitOps = &intent.GitOps{Repository: repo, Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}
 	return c, nil
@@ -238,5 +237,6 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	} else {
 		fmt.Fprintln(out, "After adding the Git public keys, run chomage init --resume from this checkout to publish.")
 	}
+	fmt.Fprintf(out, "After publication, run chomage create registry and select %s to pin the first platform release.\n", c.Registry)
 	return nil
 }

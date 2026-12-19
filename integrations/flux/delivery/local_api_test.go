@@ -413,7 +413,7 @@ func (a localAPI) controllerAccess(t *testing.T) {
 	k := a.binding(t, "controllers")
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.config.Cluster.Operator.SelfUpdate = true
 	ctx := t.Context()
 	var grant kubernetes.Object
@@ -465,7 +465,7 @@ func (a localAPI) installerHandoff(t *testing.T) {
 	k := a.binding(t, "handoff")
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	must(t, k.bindScope())
 	k.uids = map[string]string{}
 	var policy kubernetes.Object

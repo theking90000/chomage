@@ -97,6 +97,11 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 			fmt.Fprintln(errOut, "Use the complete private instance directory for live access.")
 			return 1
 		}
+		if desired.GitOps != nil {
+			if err := desired.DeliveryPrerequisites(); err != nil {
+				return printNeed(out, cmd.json, err.Error(), false)
+			}
+		}
 		if draft {
 			return draftPlan(keys, out, errOut, cmd.json)
 		}

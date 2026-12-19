@@ -250,5 +250,6 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "Verified the initial main commit on origin.")
+	fmt.Fprintf(out, "After publication, run chomage create registry and select %s to pin the first platform release.\n", c.Registry)
 	return nil
 }

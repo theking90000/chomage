@@ -37,29 +37,50 @@ func (s *Session) AddRegistryCredential(files intent.Files, name string, r inten
 }
 
 func validLogin(c intent.Config, name string, raw []byte) bool {
+	_, token, ok := decodeLogin(c, name, raw)
+	clear(token)
+	return ok
+}
+
+// PullLogin is restricted to the selected Registry in the unlocked checkout.
+// The editor can retry discovery before any machine or runtime profile exists.
+func (s *Session) PullLogin() (string, []byte, error) {
+	if s.desired == nil || s.desired.PullRegistry().Credential == "" {
+		return "", nil, errOwner
+	}
+	name := s.desired.PullRegistry().Credential
+	user, token, ok := decodeLogin(*s.desired, name, s.files["registry/"+name])
+	if !ok {
+		return "", nil, errOwner
+	}
+	return user, token, nil
+}
+
+func decodeLogin(c intent.Config, name string, raw []byte) (string, []byte, bool) {
 	var config dockerConfig
 	if json.Unmarshal(raw, &config) != nil || len(config.Auths) != 1 {
-		return false
+		return "", nil, false
 	}
 	canonical, err := json.Marshal(config)
 	defer clear(canonical)
 	if err != nil || !bytes.Equal(raw, canonical) {
-		return false
+		return "", nil, false
 	}
 	for host, login := range config.Auths {
 		b, err := base64.StdEncoding.Strict().DecodeString(login.Auth)
 		defer clear(b)
 		user, token, ok := bytes.Cut(b, []byte(":"))
 		if err != nil || !ok || len(user) == 0 || len(token) == 0 || bytes.ContainsAny(b, "\r\n\x00") {
-			return false
+			return "", nil, false
 		}
 		for _, r := range c.Registries {
 			if r.Credential == name && host != r.Host() {
-				return false
+				return "", nil, false
 			}
 		}
+		return string(user), bytes.Clone(token), true
 	}
-	return true
+	return "", nil, false
 }
 
 func (s *Session) RegistryAuth(c intent.Config) ([]byte, error) {

@@ -9,8 +9,75 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/integrations/flux/release"
 )
+
+func (t form) registry(ctx context.Context, files intent.Files, c intent.Config, keys *profile.Session) error {
+	label, def := "Registry name", "private"
+	if c.Registry != "" {
+		label, def = "Registry name (default selected by Cluster)", c.Registry
+	}
+	name, err := t.askDefault(ctx, label, def)
+	if err != nil {
+		return err
+	}
+	r, existing := c.Registries[name]
+	if !existing {
+		r.Repository, err = t.askDefault(ctx, "Registry repository prefix", intent.DefaultRegistry)
+		if err != nil {
+			return err
+		}
+	}
+	if !r.Valid() || !intent.Name(name) {
+		return errors.New("invalid Registry name or repository prefix")
+	}
+	_, pinned := c.Applications[intent.PlatformName]
+	selectRelease := name == c.Registry && !pinned
+	fmt.Fprintln(t.Out, "Registry repository", r.Repository)
+	var user string
+	var token []byte
+	if r.Credential != "" {
+		if !selectRelease {
+			return nil
+		}
+		user, token, err = keys.PullLogin()
+	} else {
+		user, token, err = t.registryLogin(ctx, r.Host())
+	}
+	defer clear(token)
+	if err != nil {
+		return err
+	}
+	if user == "" {
+		if selectRelease {
+			fmt.Fprintln(t.Out, c.DeliveryPrerequisites())
+		}
+		if existing {
+			return nil
+		}
+		_, err = files.Declare("Registry", name, r)
+		return err
+	}
+	if r.Credential == "" {
+		r.Credential = name + "-pull"
+		if err = keys.AddRegistryCredential(files, name, r, user, token); err != nil {
+			return err
+		}
+	}
+	if !selectRelease {
+		return nil
+	}
+	fmt.Fprintln(t.Out, "Looking for the first Chomage release in", r.Repository+"/releases/chomage")
+	app, err := release.Discover(ctx, r, user, token)
+	if err != nil {
+		return err
+	}
+	_, err = files.Declare("Application", intent.PlatformName, app)
+	return err
+}
 
 func (t form) registryLogin(ctx context.Context, host string) (string, []byte, error) {
 	if host == "ghcr.io" && github.Available() {

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 )
@@ -18,7 +17,8 @@ const createUsage = `Usage
   chomage create machine|network|networkmember|clustermember|clusteraccess|registry
 
 Review one diff, commit and push. A NetworkMember includes a new WireGuard Key.
-A private Registry includes its encrypted pull credential.
+A private Registry includes its encrypted pull credential. For the selected
+Registry, also propose the first platform release if it is missing.
 For ghcr.io, gh can help set up a read-only token.
 `
 
@@ -94,43 +94,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 	var err error
 	switch kind {
 	case "registry":
-		kind = "Registry"
-		label, def := "Registry name", "private"
-		if active := c.PullRegistry(); c.Registry != "" && active.Credential == "" && active.Host() == "ghcr.io" && github.Available() {
-			label, def = "Registry name (keep the current name to add a pull credential)", c.Registry
-		}
-		name, err = t.askDefault(ctx, label, def)
-		if err != nil {
-			return err
-		}
-		r, existing := c.Registries[name]
-		if existing {
-			if r.Credential != "" {
-				return errors.New("this Registry already has a credential")
-			}
-			fmt.Fprintln(t.Out, "Adding a pull credential to", r.Repository)
-		} else {
-			r.Repository, err = t.askDefault(ctx, "Registry repository prefix", intent.DefaultRegistry)
-			if err != nil {
-				return err
-			}
-		}
-		if !r.Valid() || !intent.Name(name) {
-			return errors.New("invalid Registry name or repository prefix")
-		}
-		user, token, e := t.registryLogin(ctx, r.Host())
-		if e != nil {
-			return e
-		}
-		defer clear(token)
-		if user != "" {
-			r.Credential = name + "-pull"
-			return keys.AddRegistryCredential(files, name, r, user, token)
-		}
-		if existing {
-			return nil
-		}
-		spec = r
+		return t.registry(ctx, files, c, keys)
 	case "machine":
 		kind = "Machine"
 		name, spec, err = t.machine(ctx)

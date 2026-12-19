@@ -21,7 +21,7 @@ func TestOperatorDelegation(t *testing.T) {
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	declared := "sha256:" + strings.Repeat("a", 64)
-	app := intent.DefaultPlatform()
+	app := testPlatform()
 	app.Digest = declared
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: app}
 	k.config.Cluster.Operator.SelfUpdate = true
@@ -130,7 +130,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	k, api := fixture(t, "empty", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage", Credential: "pull"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.clusterWriter = []byte("fixture writer")
 	k.registryAuth = []byte(`{"auths":{"registry.example.org":{"auth":"dTpw"}}}`)
 	ctx := t.Context()
@@ -186,7 +186,7 @@ func TestNewControllerInExistingRelease(t *testing.T) {
 	k, api := fixture(t, "complete", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 		if o.Metadata.Name != flux.NetworkController {
@@ -213,7 +213,7 @@ func TestOperatorBootstrap(t *testing.T) {
 	k, api := fixture(t, "core", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 	}
@@ -232,7 +232,7 @@ func TestOperatorBootstrap(t *testing.T) {
 	}
 	if field(sync, "spec", "serviceAccountName") != intent.PlatformSource || field(sync, "spec", "sourceRef", "name") != intent.PlatformSource ||
 		child(sync, "spec")["wait"] != true || child(sync, "spec")["prune"] != true || child(sync, "spec")["patches"] != nil ||
-		field(source, "spec", "ref", "digest") != intent.PlatformDigest || field(source, "spec", "url") != "oci://registry.example.org/chomage/releases/chomage" {
+		field(source, "spec", "ref", "digest") != testPlatform().Digest || field(source, "spec", "url") != "oci://registry.example.org/chomage/releases/chomage" {
 		t.Fatal("missing isolated platform source or sync")
 	}
 	api.platformChildren(k)
@@ -243,11 +243,11 @@ func TestOperatorBootstrap(t *testing.T) {
 	if pending, e := k.postconditions(ctx, oid); e != nil || !strings.Contains(pending, platformSync) {
 		t.Fatal("accepted old revision", pending, e)
 	}
-	child(sync, "status")["lastAppliedRevision"] = intent.PlatformDigest
+	child(sync, "status")["lastAppliedRevision"] = testPlatform().Digest
 	ref := child(child(source, "spec"), "ref")
 	ref["digest"] = "sha256:" + strings.Repeat("a", 64)
 	pin, err := k.inspect(api.expected[sourceID], source)
-	if err != nil || pin == nil || len(pin.patch) != 3 || pin.patch[2]["path"] != "/spec/ref/digest" || pin.patch[2]["value"] != intent.PlatformDigest {
+	if err != nil || pin == nil || len(pin.patch) != 3 || pin.patch[2]["path"] != "/spec/ref/digest" || pin.patch[2]["value"] != testPlatform().Digest {
 		t.Fatal("unprotected source patch", err)
 	}
 	child(source, "spec")["url"] = "oci://another/repo"
@@ -260,7 +260,7 @@ func TestControllerObservationUpgrade(t *testing.T) {
 	k, api := fixture(t, "complete", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 		if o.Metadata.Name != flux.OperatorSync {

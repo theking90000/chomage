@@ -16,6 +16,7 @@ Start in a protected instance checkout. Run `chomage` or its equivalent `bootstr
 ```sh
 chomage init workshop
 cd workshop
+chomage create registry
 chomage create machine
 chomage create network
 chomage create networkmember
@@ -24,7 +25,7 @@ chomage --plan
 chomage
 ```
 
-1. Register the public keys shown during init. Create a [Machine](../../../docs/resources/machine.md), a Network and a NetworkMember. Set the member's private IP and a reachable UDP endpoint. Choose the `controlplane` role on the ClusterMember.
+1. Register the public keys shown during init. [Select the platform release](../../../docs/gitops.md#registry) on the selected Registry or commit a reviewed version and digest yourself. Until then, `chomage --plan` and `chomage` report the missing pin before contacting any machine. Create a [Machine](../../../docs/resources/machine.md), a Network and a NetworkMember. Set the member's private IP and a reachable UDP endpoint. Choose the `controlplane` role on the ClusterMember.
 2. Each edit shows the exact patch for approval, including the encrypted WireGuard key when adding a member. Handwritten YAML works anywhere in the repository. Commit and push your edits before reconciliation.
 3. Run `chomage` from a clean checkout matching remote `main`. Git access is read-only. Chomage checks Talos and Kubernetes. A fresh Debian install requires a successful SSH inspection. Compare the displayed SSH fingerprint with an independent source, especially on first use. Check the target address and disk. **Answering yes erases that disk.**
 4. Chomage verifies Talos after boot, initializes etcd only on a verified empty control plane, then reconciles Flux against the same revision.

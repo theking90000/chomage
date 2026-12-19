@@ -4,12 +4,15 @@ Clone a trusted copy of the private instance and install the [bootstrap prerequi
 
 ```sh
 cd workshop
+chomage --validate
 chomage recovery check
 chomage --plan
 chomage
 chomage kubectl get nodes
 chomage talosctl --nodes 10.68.0.1 version
 ```
+
+The first two checks work offline before and after release selection. If the plan requests `Application/chomage`, run `chomage create registry` and keep the selected Registry to [choose a release](gitops.md#registry). An existing pin remains valid during a registry outage. Restore registry access before attempting installation.
 
 Use the control plane's private IP. Each command accepts the master password from a private terminal, `CHOMAGE_PASSPHRASE` or `CHOMAGE_PASSPHRASE_FD` pointing to an inherited descriptor. Use one method at a time. Never place the password in Git.
 
