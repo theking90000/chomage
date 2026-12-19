@@ -1,5 +1,5 @@
 apiVersion: v2
 name: operator
-description: Reconcile Chomage Applications into Flux HelmReleases
+description: Reconcile Chomage Applications and Networks
 type: application
-version: 1.0.0
+version: 1.1.0

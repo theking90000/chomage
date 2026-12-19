@@ -1,100 +1,88 @@
-// The Application controller only speaks to the two namespaced Kubernetes APIs.
-// Flux owns the Application spec and Helm owns the release lifecycle.
 package main
 
 import (
 	"context"
 	"errors"
 	"log"
+	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic"
+	"github.com/go-logr/logr"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/cache"
-	"k8s.io/client-go/util/workqueue"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
-var (
-	applications = schema.GroupVersionResource{Group: "chomage.dev", Version: "v1", Resource: "applications"}
-	releases     = schema.GroupVersionResource{Group: "helm.toolkit.fluxcd.io", Version: "v2", Resource: "helmreleases"}
-)
+func resource(kind string) *object {
+	obj := &object{}
+	obj.SetAPIVersion(intent.LocalAPIVersion)
+	if kind == "HelmRelease" {
+		obj.SetAPIVersion("helm.toolkit.fluxcd.io/v2")
+	}
+	obj.SetKind(kind)
+	return obj
+}
 
-type controller struct {
-	apps, helm, system dynamic.ResourceInterface
+// Returning an error lets the work queue back off. API errors can include
+// submitted values, so never give controller-runtime their raw text.
+func runOnce(fn func(context.Context, client.ObjectKey) error) reconcile.Func {
+	return func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := fn(ctx, req.NamespacedName); err != nil {
+			return ctrl.Result{}, errors.New("resource reconciliation failed, retrying")
+		}
+		return ctrl.Result{}, nil
+	}
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := run(ctx); err != nil {
+	ctrl.SetLogger(logr.FromSlogHandler(slog.Default().Handler()))
+	if err := run(ctrl.SetupSignalHandler()); err != nil {
 		log.Fatal(err)
 	}
 }
 
 func run(ctx context.Context) error {
-	if len(os.Args) != 2 || os.Args[1] == "" {
-		return errors.New("expected the workload namespace")
+	if len(os.Args) != 3 || os.Args[2] == "" {
+		return errors.New("expected controller name and workload namespace")
 	}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		return errors.New("in-cluster configuration unavailable")
 	}
-	client, err := dynamic.NewForConfig(cfg)
+	period := 10 * time.Minute
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Cache:                  cache.Options{DefaultNamespaces: map[string]cache.Config{os.Args[2]: {}}, SyncPeriod: &period, ReaderFailOnMissingInformer: true},
+		Client:                 client.Options{Cache: &client.CacheOptions{Unstructured: true}},
+		Metrics:                server.Options{BindAddress: "0"},
+		HealthProbeBindAddress: "0",
+	})
 	if err != nil {
-		return errors.New("cannot initialize Kubernetes client")
+		return err
 	}
-	c := controller{
-		apps:   client.Resource(applications).Namespace(os.Args[1]),
-		helm:   client.Resource(releases).Namespace(os.Args[1]),
-		system: client.Resource(releases).Namespace(intent.OperatorNamespace),
-	}
-	q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
-	defer q.ShutDown()
-	enqueue := func(obj any) {
-		if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
-			obj = tombstone.Obj
-		}
-		if o, ok := obj.(*unstructured.Unstructured); ok {
-			q.Add(o.GetName())
-		}
-	}
-	for _, api := range []dynamic.ResourceInterface{c.apps, c.helm} {
-		informer := cache.NewSharedInformer(&cache.ListWatch{
-			ListWithContextFunc:  func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) { return api.List(ctx, opts) },
-			WatchFuncWithContext: api.Watch,
-		}, &unstructured.Unstructured{}, 10*time.Minute)
-		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-			AddFunc: enqueue, UpdateFunc: func(_, obj any) { enqueue(obj) }, DeleteFunc: enqueue,
-		}); err != nil {
+	switch os.Args[1] {
+	case "network":
+		if err := setupNetwork(ctx, mgr); err != nil {
 			return err
 		}
-		go informer.Run(ctx.Done())
-	}
-	context.AfterFunc(ctx, q.ShutDown)
-	for {
-		name, done := q.Get()
-		if done {
-			return nil
+	case "application":
+		c := controller{Client: mgr.GetClient(), system: mgr.GetAPIReader()}
+		// Requeue by name even when an existing release loses its owner reference.
+		if err := ctrl.NewControllerManagedBy(mgr).Named("application").For(resource("Application")).
+			Watches(resource("HelmRelease"), &handler.EnqueueRequestForObject{}).
+			Complete(runOnce(c.reconcile)); err != nil {
+			return err
 		}
-		attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := c.reconcile(attempt, name)
-		cancel()
-		if err != nil {
-			// API errors can include the submitted values.
-			log.Printf("Application %s reconciliation failed, retrying", name)
-			q.AddRateLimited(name)
-		} else {
-			q.Forget(name)
-		}
-		q.Done(name)
+	default:
+		return errors.New("unknown controller")
 	}
+	return mgr.Start(ctx)
 }

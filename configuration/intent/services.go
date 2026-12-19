@@ -209,7 +209,7 @@ func (c Config) DeliveryPrerequisites() error {
 // Bootstrap pins the chart. The image default only seeds the Application at init.
 const (
 	OperatorNamespace          = "chomage-system"
-	operatorVersion            = "1.0.0"
+	operatorVersion            = "1.1.0"
 	OperatorChartDigest        = "sha256:3550c19b785d85726a7bf1af71d05840f6f4ce31127750cd6f3fbe6ea25f34fe"
 	defaultOperatorImageDigest = "sha256:c2ce99061b5f02567de6f55f524187201360f04f0b07c8a892f8d922f38feada"
 )

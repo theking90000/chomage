@@ -9,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -16,6 +17,12 @@ import (
 
 type fields = map[string]any
 type object = unstructured.Unstructured
+
+type controller struct {
+	client.Client
+	// The reserved system release has only a named GET permission, never LIST.
+	system client.Reader
+}
 
 func releaseFor(app *object) *object {
 	spec, _, _ := unstructured.NestedMap(app.Object, "spec")
@@ -44,25 +51,27 @@ func releaseFor(app *object) *object {
 	return release
 }
 
-func (c controller) reconcile(ctx context.Context, name string) error {
-	app, err := c.apps.Get(ctx, name, metav1.GetOptions{})
+func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
+	app := resource("Application")
+	err := c.Get(ctx, key, app)
 	if apierrors.IsNotFound(err) {
 		return nil
 	} // Kubernetes collects the dependent.
 	if err != nil || app.GetDeletionTimestamp() != nil {
 		return err
 	}
-	if name == intent.OperatorName {
+	if key.Name == intent.OperatorName {
 		return c.reconcileImage(ctx, app)
 	}
 	desired := releaseFor(app)
 	if desired == nil {
 		return c.status(ctx, app, "False", "InvalidApplication")
 	}
-	current, err := c.helm.Get(ctx, name, metav1.GetOptions{})
+	current := resource("HelmRelease")
+	err = c.Get(ctx, key, current)
 	switch {
 	case apierrors.IsNotFound(err):
-		_, err = c.helm.Create(ctx, desired, metav1.CreateOptions{FieldManager: "chomage-operator"})
+		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
 	case err != nil:
 		return err
 	case current.GetDeletionTimestamp() != nil:
@@ -72,7 +81,7 @@ func (c controller) reconcile(ctx context.Context, name string) error {
 	case !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]):
 		// Preserve Flux finalizers and use the observed resourceVersion for concurrency.
 		current.Object["spec"] = desired.Object["spec"]
-		_, err = c.helm.Update(ctx, current, metav1.UpdateOptions{FieldManager: "chomage-operator"})
+		err = c.Update(ctx, current, client.FieldOwner(intent.OperatorName))
 	default:
 		conditions, _, _ := unstructured.NestedSlice(current.Object, "status", "conditions")
 		for _, item := range conditions {
@@ -102,7 +111,8 @@ func (c controller) reconcileImage(ctx context.Context, app *object) error {
 	if digest == "" {
 		return nil
 	}
-	hr, err := c.system.Get(ctx, intent.OperatorName, metav1.GetOptions{})
+	hr := resource("HelmRelease")
+	err := c.system.Get(ctx, client.ObjectKey{Namespace: intent.OperatorNamespace, Name: intent.OperatorName}, hr)
 	if apierrors.IsForbidden(err) || apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -125,17 +135,20 @@ func (c controller) reconcileImage(ctx context.Context, app *object) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.system.Patch(ctx, intent.OperatorName, types.JSONPatchType, patch, metav1.PatchOptions{FieldManager: "chomage-operator"})
-	return err
+	return c.Patch(ctx, hr, client.RawPatch(types.JSONPatchType, patch), client.FieldOwner(intent.OperatorName))
 }
 
 func (c controller) status(ctx context.Context, app *object, state, reason string) error {
+	return ready(ctx, c.Client, app, state, reason, "")
+}
+
+func ready(ctx context.Context, api client.Client, app *object, state, reason, message string) error {
 	conditions, _, _ := unstructured.NestedSlice(app.Object, "status", "conditions")
 	changed := metav1.Now().UTC().Format("2006-01-02T15:04:05Z")
 	if len(conditions) == 1 {
 		prev, _ := conditions[0].(fields)
 		if prev["status"] == state {
-			if prev["reason"] == reason && prev["observedGeneration"] == app.GetGeneration() {
+			if prev["reason"] == reason && prev["message"] == message && prev["observedGeneration"] == app.GetGeneration() {
 				return nil
 			}
 			if t, ok := prev["lastTransitionTime"].(string); ok {
@@ -143,9 +156,14 @@ func (c controller) status(ctx context.Context, app *object, state, reason strin
 			}
 		}
 	}
-	app.Object["status"] = fields{"observedGeneration": app.GetGeneration(), "conditions": []any{fields{
-		"type": "Ready", "status": state, "reason": reason, "observedGeneration": app.GetGeneration(), "lastTransitionTime": changed, "message": "",
-	}}}
-	_, err := c.apps.UpdateStatus(ctx, app, metav1.UpdateOptions{FieldManager: "chomage-operator"})
-	return err
+	status, _ := app.Object["status"].(fields)
+	if status == nil {
+		status = fields{}
+		app.Object["status"] = status
+	}
+	status["observedGeneration"] = app.GetGeneration()
+	status["conditions"] = []any{fields{
+		"type": "Ready", "status": state, "reason": reason, "observedGeneration": app.GetGeneration(), "lastTransitionTime": changed, "message": message,
+	}}
+	return api.Status().Update(ctx, app, client.FieldOwner(intent.OperatorName))
 }

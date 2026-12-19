@@ -1,0 +1,94 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"testing"
+
+	"filippo.io/age"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/theking90000/chomage/configuration/intent"
+)
+
+func TestNetworkDependenciesAndRotation(t *testing.T) {
+	ctx := t.Context()
+	doc := func(kind, name string, spec fields) *object {
+		obj := resource(kind)
+		obj.SetName(name)
+		obj.SetNamespace("apps")
+		obj.Object["spec"] = spec
+		return obj
+	}
+	encrypted := func() string {
+		id, err := age.GenerateX25519Identity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		w, err := age.Encrypt(&buf, id.Recipient())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.Write(make([]byte, 32)); err != nil {
+			t.Fatal(err)
+		}
+		if err = w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(buf.Bytes())
+	}
+	net := doc("Network", "backbone", fields{"subnet": "10.68.0.0/24"})
+	machine := doc("Machine", "one", fields{"address": "192.0.2.1"})
+	member := doc("NetworkMember", "one-backbone", fields{"machine": "one", "network": "backbone", "address": "10.68.0.1", "endpoint": "192.0.2.1:51820", "key": "wg"})
+	key := doc("Key", "wg", fields{"type": "wireguard", "encrypted": encrypted()})
+	builder := fake.NewClientBuilder().WithStatusSubresource(net).WithObjects(net, machine, member)
+	for _, field := range []string{"network", "key"} {
+		builder.WithIndex(resource("NetworkMember"), field, func(o client.Object) []string { return []string{specString(o, field)} })
+	}
+	n := networkController{builder.Build()}
+	name := client.ObjectKeyFromObject(net)
+	check := func(want string) {
+		t.Helper()
+		if err := n.reconcile(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Get(ctx, name, net); err != nil {
+			t.Fatal(err)
+		}
+		cond, _, _ := unstructured.NestedSlice(net.Object, "status", "conditions")
+		if len(cond) != 1 || cond[0].(fields)["reason"] != want {
+			t.Fatalf("expected %s, got %v", want, cond)
+		}
+	}
+	check("DependencyNotReady")
+	if err := n.Create(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if requests := n.referencing("key")(ctx, key); len(requests) != 1 || requests[0].NamespacedName != name {
+		t.Fatal("key event lost")
+	}
+	check("BootstrapRequired")
+	c := intent.Config{Networks: map[string]intent.Network{"backbone": {Subnet: "10.68.0.0/24"}}, Machines: map[string]intent.Machine{"one": {Address: "192.0.2.1"}}, NetworkMembers: map[string]intent.NetworkMember{"one-backbone": {Machine: "one", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.1:51820", Key: "wg"}}}
+	plan, err := c.PlanNetwork("backbone", intent.KeySet{"wg": {Type: "wireguard", Encrypted: specString(key, "encrypted")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	net.Object["status"].(fields)["verifiedPlan"] = plan.Fingerprint
+	if err := n.Status().Update(ctx, net); err != nil {
+		t.Fatal(err)
+	}
+	check("VerifiedByBootstrap")
+	version := net.GetResourceVersion()
+	check("VerifiedByBootstrap")
+	if net.GetResourceVersion() != version {
+		t.Fatal("unchanged status written")
+	}
+	key.Object["spec"].(fields)["encrypted"] = encrypted()
+	if err := n.Update(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	check("BootstrapRequired")
+}

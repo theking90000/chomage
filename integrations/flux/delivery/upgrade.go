@@ -143,7 +143,7 @@ func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, er
 
 func releaseObject(o kubernetes.Object) bool {
 	return o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret ||
-		o.Metadata.Name == flux.Operator || o.Kind == "HelmRepository" ||
+		o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
 		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace ||
 		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
 }
@@ -186,6 +186,7 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 	for _, pair := range []struct{ account, roles, name, consumer string }{
 		{syncNS, apps, flux.Reconciler, "Kustomization/" + syncNS + "/" + flux.Binding},
 		{apps, apps, releaseAccount, "HelmRepository/" + apps + "/" + flux.Binding},
+		{intent.OperatorNamespace, apps, flux.NetworkController, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
 		{intent.OperatorNamespace, apps, flux.Operator, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
 		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
 	} {
@@ -258,7 +259,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.OperatorInstaller}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}}
 	if name, _, ok := k.config.RepositoryClient(); ok {
 		accounts = append(accounts, [2]string{g.SyncNamespace, flux.RepositoryBinding}, [2]string{flux.RepositoryNamespace, flux.RepositoryInstaller}, [2]string{flux.RepositoryNamespace, name})
 	}
@@ -272,7 +273,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errRole
 		}
 		seen[name] = true
-		if name == flux.Reconciler || name == releaseAccount || name == flux.Operator {
+		if name == flux.Reconciler || name == releaseAccount || name == flux.Operator || name == flux.NetworkController {
 			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !intent.UUID(field(m, "uid")) {
 				return errRole
 			}
@@ -290,7 +291,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			continue
 		}
 		role := field(o, "roleRef", "name")
-		if field(o, "roleRef", "kind") == "Role" && (role == flux.Reconciler || role == releaseAccount || role == flux.Operator) {
+		if field(o, "roleRef", "kind") == "Role" && (role == flux.Reconciler || role == releaseAccount || role == flux.Operator || role == flux.NetworkController) {
 			return errRole
 		}
 		subjects, ok := o["subjects"].([]any)
@@ -316,7 +317,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			}
 		}
 	}
-	for _, name := range []string{flux.Reconciler, releaseAccount, flux.Operator} {
+	for _, name := range []string{flux.Reconciler, releaseAccount, flux.Operator, flux.NetworkController} {
 		if seen[name] != (k.uids["RoleBinding/"+apps+"/"+name] != "") {
 			return errRole
 		}
@@ -332,7 +333,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		// a workload. A pod can request a token even when automount is off.
 		principals := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}}
 		if k.config.OperatorImageRef() != "" && k.uids["HelmRelease/"+intent.OperatorNamespace+"/"+flux.Operator] == "" {
-			principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller})
+			principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.NetworkController}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller})
 		}
 		for _, pair := range principals {
 			ns, sa := pair[0], pair[1]

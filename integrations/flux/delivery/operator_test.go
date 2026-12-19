@@ -236,7 +236,7 @@ func TestOperatorBootstrap(t *testing.T) {
 		t.Fatal("stale failure blocked the new HelmRelease generation", pending, err)
 	}
 	child(release, "metadata")["generation"] = float64(1)
-	release["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.OperatorChartDigest, "lastAttemptedRevision": "1.0.0+3550c19b785d"}
+	release["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.OperatorChartDigest, "lastAttemptedRevision": intent.DefaultOperator().Version + "+" + strings.TrimPrefix(intent.OperatorChartDigest, "sha256:")[:12]}
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
 		t.Fatal("controller failed verification", pending, err)
 	}

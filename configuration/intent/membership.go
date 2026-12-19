@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
-	"slices"
 )
 
 type Network struct {
@@ -53,6 +52,10 @@ func (c Config) bind(keys KeySet, draft bool) error {
 		m.Role = member.Role
 		c.Machines[member.Machine] = m
 	}
+	return c.validateNetworks(keys)
+}
+
+func (c Config) validateNetworks(keys KeySet) error {
 	pools := map[string]netip.Prefix{}
 	for name, n := range c.Networks {
 		p, err := (Tunnel{Subnet: n.Subnet}).subnet()
@@ -98,7 +101,7 @@ func (c Config) bind(keys KeySet, draft bool) error {
 // Bootstrap selects only cluster members. The native installer currently
 // supports a single management network. Never downgrade a partial network
 // declaration to public API access.
-func (c Config) Bootstrap(public map[string]string) (Config, error) {
+func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error) {
 	c.Machines = maps.Clone(c.Machines)
 	maps.DeleteFunc(c.Machines, func(_ string, m Machine) bool { return m.Role == "" })
 	planes := c.ControlPlanes()
@@ -119,22 +122,18 @@ func (c Config) Bootstrap(public map[string]string) (Config, error) {
 	if network == "" {
 		return Config{}, errors.New("private bootstrap requires a NetworkMember for the control plane with a reachable WireGuard endpoint")
 	}
-	t := &Tunnel{Name: network, Hub: plane, Subnet: c.Networks[network].Subnet, Peers: map[string]TunnelPeer{}}
-	for _, name := range slices.Sorted(maps.Keys(c.NetworkMembers)) {
-		m := c.NetworkMembers[name]
-		if m.Network != network {
+	plan, err := c.PlanNetwork(network, keys)
+	if err != nil {
+		return Config{}, err
+	}
+	if plan.Hub != plane {
+		return Config{}, errors.New("the management network endpoint must belong to the control plane")
+	}
+	t := &Tunnel{Name: network, Hub: plane, Subnet: c.Networks[network].Subnet, Endpoint: plan.Endpoint, Peers: map[string]TunnelPeer{}, External: map[string]string{}}
+	for _, m := range plan.Members {
+		if m.Machine == "" {
+			t.External[m.Address] = public[m.Key]
 			continue
-		}
-		if _, ok := c.Machines[m.Machine]; !ok {
-			return Config{}, fmt.Errorf("bootstrap cannot configure external member %s on the management network yet", name)
-		}
-		if m.Machine == plane {
-			if m.Endpoint == "" || len(c.Machines) > 2 && !m.Relay {
-				return Config{}, errors.New("bootstrap needs a reachable control plane and explicit relay permission for forwarding between workers")
-			}
-			t.Endpoint = m.Endpoint
-		} else if m.Endpoint != "" || m.Relay {
-			return Config{}, errors.New("bootstrap does not yet support multiple endpoints or worker relays")
 		}
 		t.Peers[m.Machine] = TunnelPeer{Address: m.Address, PublicKey: public[m.Key]}
 	}

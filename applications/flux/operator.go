@@ -9,10 +9,11 @@ import (
 
 const (
 	Operator          = intent.OperatorName
+	NetworkController = "chomage-network"
 	OperatorInstaller = "chomage-operator-install"
 )
 
-// The chart owns only the Deployment. Neither the Helm installer nor the
+// The chart owns only the two Deployments. Neither the Helm installer nor the
 // runtime account can modify the bootstrap-owned roles and bindings.
 func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
@@ -46,6 +47,12 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
 		}}),
 		binding(apps, Operator),
+		kubernetes.Resource("v1", "ServiceAccount", ns, NetworkController, fields{"automountServiceAccountToken": true}),
+		kubernetes.Resource(group+"/v1", "Role", apps, NetworkController, fields{"rules": []fields{
+			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"networks", "networkmembers", "machines", "keys"}, "verbs": read},
+			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"networks/status"}, "verbs": []string{"update"}},
+		}}),
+		binding(apps, NetworkController),
 		kubernetes.Resource("v1", "ServiceAccount", ns, OperatorInstaller, fields{"automountServiceAccountToken": false}),
 		kubernetes.Resource(group+"/v1", "Role", ns, OperatorInstaller, fields{"rules": []fields{
 			{"apiGroups": []string{""}, "resources": []string{"secrets"}, "verbs": verbs},

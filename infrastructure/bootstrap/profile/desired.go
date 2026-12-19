@@ -89,7 +89,7 @@ func (s *Session) CheckProposal(files intent.Files, c intent.Config) error {
 // Issue temporary clients from the signers and the current private endpoint.
 // No generated client, CA fingerprint or runtime projection is written to Git.
 func (s *Session) Bootstrap(ctx context.Context) (intent.Config, error) {
-	c, err := s.desired.Bootstrap(s.public)
+	c, err := s.desired.Bootstrap(s.public, s.ring)
 	if err != nil {
 		return intent.Config{}, err
 	}

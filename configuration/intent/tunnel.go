@@ -19,6 +19,8 @@ type Tunnel struct {
 	Endpoint string                `yaml:"endpoint"`
 	Subnet   string                `yaml:"subnet"`
 	Peers    map[string]TunnelPeer `yaml:"peers,omitempty"`
+	// Derived hub-only addresses and public keys. External peers are never nodes.
+	External map[string]string `yaml:"-" json:"-"`
 	// Operator is independent of the machine inventory. Omission preserves
 	// the authenticated JSON encoding of previously enrolled Tunnels.
 	Operator *TunnelPeer `yaml:"operator,omitempty" json:",omitempty"`
@@ -138,7 +140,7 @@ func (t Tunnel) validate(c Config, draft bool) error {
 		return err
 	}
 	fresh := c.Cluster.Trust == (Trust{}) && len(t.Peers) == 0
-	need := len(c.Machines)
+	need := len(c.Machines) + len(t.External)
 	if fresh || t.Operator != nil {
 		need++ // Existing Tunnels without an operator keep their full pool.
 	}
@@ -178,6 +180,13 @@ func (t Tunnel) validate(c Config, draft bool) error {
 			return errors.New("the enrolled Tunnel operator needs the highest usable host address, an independent public key and no source")
 		}
 		addresses[ip], keys[operator.PublicKey] = true, true
+	}
+	for address, key := range t.External {
+		ip, err := netip.ParseAddr(address)
+		if err != nil || !p.Contains(ip) || ip == p.Addr() || !p.Contains(ip.Next()) || addresses[ip] || keys[key] || !TunnelKey(key) {
+			return errors.New("invalid or duplicate external WireGuard peer")
+		}
+		addresses[ip], keys[key] = true, true
 	}
 	for name, peer := range t.Peers {
 		ip, err := netip.ParseAddr(peer.Address)
