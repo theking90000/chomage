@@ -71,8 +71,8 @@ func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
 }
 
 // A bad reference never authorizes a change to the last owned release.
-func (c controller) machineReady(ctx context.Context, app *object) (bool, error) {
-	name, valid := fluxsource.Application(app.Object).MachineReference()
+func (c controller) machineReady(ctx context.Context, app *object, declaration intent.Application) (bool, error) {
+	name, valid := declaration.MachineReference()
 	if !valid {
 		return false, c.status(ctx, app, "False", "InvalidMachineReference")
 	}

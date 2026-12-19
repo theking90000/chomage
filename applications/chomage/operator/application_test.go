@@ -20,8 +20,8 @@ import (
 
 func TestBootstrapOwnsOperator(t *testing.T) {
 	for name, pkg := range map[string]string{"chomage-operator": "http", "another": "operator", "chomage": "http", "other": "chomage", "third": "chomage-crds"} {
-		app := &object{Object: fields{"metadata": fields{"name": name, "uid": "example"}, "spec": fields{"package": pkg, "version": "1.0.0"}}}
-		if releaseFor(app) != nil {
+		app := &metav1.ObjectMeta{Name: name, UID: "example"}
+		if releaseFor(app, intent.Application{Package: pkg, Version: "1.0.0"}) != nil {
 			t.Fatal("reserved release reached ordinary reconciliation")
 		}
 	}
