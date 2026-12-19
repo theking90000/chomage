@@ -10,6 +10,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 func memberResource[T any](ctx context.Context, r reader, ip, kind, namespace, id string) (T, error) {
@@ -116,7 +117,7 @@ func joiningError(err error) error {
 	return err
 }
 
-func (check memberCheck) probe(ctx context.Context, r *memberReader, name string, registered node) (talosNode, string, error) {
+func (check *memberCheck) probe(ctx context.Context, r *memberReader, name string, registered node) (talosNode, string, error) {
 	c := check.members.Expected(name)
 	m := c.Machines[name]
 	ip := talosTarget(c, name)
@@ -136,7 +137,32 @@ func (check memberCheck) probe(ctx context.Context, r *memberReader, name string
 	if err != nil {
 		return talosNode{}, "", err
 	}
-	t, issue := probeNetwork(ctx, r, c, name, check.members.Current().Tunnel)
+	baseline := check.members.Current().Tunnel
+	var routes map[string]networking.RouteStatus
+	if check.networks != nil {
+		routes, err = kernelRoutes(ctx, r, ip)
+		if err != nil {
+			return talosNode{}, "", err
+		}
+		// A node /32 has a different metric from an external peer or LAN.
+		// This is a hint only. The full peer, route and stored config checks
+		// below must independently agree before any edit.
+		for worker, peer := range check.declared.Peers {
+			if _, present := c.Machines[worker]; present {
+				continue
+			}
+			if _, ok := routes["inet4//"+peer.Address+"/32/1024"]; !ok {
+				continue
+			}
+			if err := check.members.Retain(name, worker, check.declared); err != nil {
+				return talosNode{}, "", err
+			}
+			check.networks[name] = HostNetwork{Prepared: worker}
+		}
+		c = check.members.Expected(name)
+		baseline = c.Tunnel
+	}
+	t, issue := probeWithRoutes(ctx, r, c, name, baseline, routes)
 	a := t.machine
 	if a.Phase == reconcile.Mismatch || a.Talos != "" && a.Talos != c.Cluster.Talos ||
 		t.name != "" && (m.Hostname != "" && m.Hostname != t.name || registered.Metadata.UID != "" && registered.Metadata.Name != t.name) {

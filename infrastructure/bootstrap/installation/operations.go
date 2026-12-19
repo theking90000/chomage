@@ -25,6 +25,7 @@ type proof struct {
 }
 
 type operations struct {
+	beforeJoin func(context.Context, *installer, intent.Config) (string, error)
 	machine    func(context.Context, intent.Config, string, string) (intent.Machine, error)
 	membership func(context.Context, intent.Config, string) (observe.Membership, error)
 	probe      hostProbe
@@ -41,7 +42,8 @@ type operations struct {
 
 func realOperations() operations {
 	return operations{
-		machine: observe.InspectMachine, membership: observe.InspectMembership,
+		beforeJoin: beforeJoin,
+		machine:    observe.InspectMachine, membership: observe.InspectMembership,
 		probe: debian.HostFingerprint,
 		host:  debian.VerifyHost,
 		inspect: func(ctx context.Context, t debian.Target, key []byte) (debian.Facts, error) {

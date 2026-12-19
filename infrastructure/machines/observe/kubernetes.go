@@ -222,8 +222,8 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		return d
 	}
 	s.Kubernetes = kubeVersion(ctx, r)
-	nodes, ok := list[node](ctx, r, "/api/v1/nodes")
-	if !ok {
+	inventory, ok := readList[node](ctx, r, "/api/v1/nodes")
+	if !ok || inventory.Metadata.RemainingItemCount != 0 {
 		d.warn("cluster", "incomplete node list")
 		return d
 	}
@@ -231,7 +231,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	if !podsOK {
 		d.warn("cluster", "memory requests unavailable")
 	}
-	d.matchNodes(c, talosNames, nodes, pods, podsOK)
+	d.matchNodes(c, talosNames, inventory.Items, pods, podsOK)
 	// Reuse the capacity inventory. Only consider the control plane's
 	// own static pods, never a similarly named application container.
 	d.ControlPlaneMemory = make(map[string]string)
@@ -267,11 +267,6 @@ func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, no
 				continue
 			}
 			external := n.Metadata.Name
-			for retired, uuid := range c.Retired {
-				if uuid == id {
-					external = retired
-				}
-			}
 			if _, exists := s.Machines[external]; exists {
 				d.warn("cluster", "conflicting name for an unknown UUID")
 				continue

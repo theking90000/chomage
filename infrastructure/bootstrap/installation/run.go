@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
-	"slices"
 	"sync/atomic"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -34,8 +32,8 @@ func (o Options) step(label string) {
 }
 
 type installer struct {
-	// desired is never replaced with an observation. The source verifier
-	// checks this exact declaration and its encrypted keys before each write.
+	// desired is the immutable bootstrap projection. Source separately
+	// verifies the complete checkout and its encrypted keys.
 	desired intent.Config
 	verify  func(context.Context) error
 	keys    *profile.Session
@@ -46,7 +44,7 @@ type installer struct {
 }
 
 func supported(c intent.Config) error {
-	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.ControlPlanes()) != 1 || len(c.Retired) > 0 ||
+	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.ControlPlanes()) != 1 ||
 		c.Cluster.Talos != talosconfig.Version || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" {
 		return errors.New("automatic installation requires one control plane, supported component versions and a private main branch")
 	}
@@ -93,26 +91,6 @@ func (s Source) Resolve(ctx context.Context, c intent.Config, dir string, keys *
 	return i.run(ctx)
 }
 
-// Scope the native installer to verified members and at most one joining
-// guest. Network assignments for other declarations are not yet active.
-func (i *installer) view(nodes map[string]intent.Machine, uid string) intent.Config {
-	c := i.desired
-	c.Cluster.Trust.SystemUID = uid
-	c.Cluster.Trust.Pending, c.Cluster.Trust.Joining = "", ""
-	c.Machines = maps.Clone(nodes)
-	if c.Tunnel != nil {
-		t := *c.Tunnel
-		t.Peers = maps.Clone(t.Peers)
-		for n := range t.Peers {
-			if _, ok := nodes[n]; !ok {
-				delete(t.Peers, n)
-			}
-		}
-		c.Tunnel = &t
-	}
-	return c
-}
-
 // Need is a plan finding. It never grants permission to contact Debian or
 // execute a write, and never transitions directly to a destructive operation.
 type Need struct{ Description string }
@@ -128,7 +106,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		return intent.Config{}, err
 	}
 	hub := c.ControlPlanes()[0]
-	seen := map[string]intent.Machine{}
+	state := intent.Installation{Machines: map[string]intent.Machine{}}
 	// Prove the hub before querying spokes through its API. Even if Talos
 	// cannot be reached, an existing Kubernetes identity bars a hub install.
 	i.opts.step("Verifying the Talos control plane")
@@ -138,8 +116,11 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	}
 	i.opts.step("Reading Kubernetes cluster membership")
 	live, kubeErr := i.ops.membership(ctx, c, i.dir)
+	if len(c.Retired) > 0 && errors.Is(kubeErr, observe.ErrKubernetesUnavailable) {
+		return intent.Config{}, fmt.Errorf("retired identities require a complete authenticated Kubernetes node list, %w", kubeErr)
+	}
 	if kubeErr != nil && !errors.Is(kubeErr, observe.ErrKubernetesUnavailable) {
-		return intent.Config{}, kubeErr
+		return intent.Config{}, fmt.Errorf("cannot verify Kubernetes membership, %w", kubeErr)
 	}
 	if machineErr != nil {
 		if kubeErr == nil || c.Cluster.Trust.SystemUID != "" {
@@ -155,11 +136,11 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			return intent.Config{}, err
 		}
 	}
-	seen[hub] = primary
+	state.Machines[hub] = primary
 	if kubeErr != nil {
 		var err error
 		i.opts.step("Checking control plane initialization")
-		live, err = i.commission(ctx, i.view(seen, ""), machineErr != nil)
+		live, err = i.commission(ctx, state, machineErr != nil)
 		if err != nil {
 			return intent.Config{}, err
 		}
@@ -167,7 +148,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		// The API is answering but the kubelet may still be registering.
 		initialUID := live.UID
 		var err error
-		live, err = i.waitControlPlane(ctx, i.view(seen, ""))
+		live, err = i.waitControlPlane(ctx, state)
 		if err != nil {
 			return intent.Config{}, err
 		}
@@ -190,34 +171,27 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		if err != nil || m.Identity.UUID != uuid {
 			return intent.Config{}, fmt.Errorf("cannot verify registered worker %s, refusing replacement", name)
 		}
-		seen[name] = m
+		state.Machines[name] = m
 	}
-	// Enroll reachable relays before any clients that depend on them.
-	pending := c.Names()
-	if t := c.Tunnel; t != nil {
-		slices.SortStableFunc(pending, func(a, b string) int {
-			left, right := t.Members[t.Peers[a].Address].Relay, t.Members[t.Peers[b].Address].Relay
-			if left == right {
-				return 0
-			}
-			if left {
-				return -1
-			}
-			return 1
-		})
-	}
-	for _, name := range pending {
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		if i.opts.PlanOnly {
-			return intent.Config{}, Need{"Check and join worker " + name}
-		}
-		if err := i.join(ctx, seen, live.UID, name); err != nil {
+	state.SystemUID = live.UID
+	if len(state.Machines) != len(c.Machines) {
+		i.opts.step("Checking existing networks and API ingress before worker admission")
+		prepared, err := i.ops.beforeJoin(ctx, i, state.View(c))
+		if err != nil {
 			return intent.Config{}, err
 		}
+		state.Joining = prepared
+		// Every successful join verifies the entire extended membership.
+		// The next target starts from that evidence, never a saved stage.
+		for _, name := range state.Workers(c) {
+			state.Joining = name
+			if err := i.join(ctx, state); err != nil {
+				return intent.Config{}, err
+			}
+		}
+		state.Joining = ""
 	}
-	resolved := i.view(seen, live.UID)
+	resolved := state.View(c)
 	if err := resolved.Validate(); err != nil {
 		return intent.Config{}, err
 	}

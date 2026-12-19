@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"maps"
 	"net/netip"
 	"reflect"
 
@@ -20,12 +19,12 @@ func (s *Session) MachineSSH() []byte {
 }
 
 func (s *Session) matches(c intent.Config) bool {
-	return s != nil && s.runtime != nil && s.runtimeSubset(*s.runtime, c)
+	return s != nil && s.runtime != nil && runtimeSubset(*s.runtime, c)
 }
 
 // A runtime projection can resolve unknown hardware and omit waiting
 // workers. It cannot change a reviewed constraint, endpoint or key.
-func (s *Session) runtimeSubset(full, c intent.Config) bool {
+func runtimeSubset(full, c intent.Config) bool {
 	pins := full.Cluster.Trust
 	t := c.Cluster.Trust
 	if t.TalosCA != pins.TalosCA || t.KubernetesCA != pins.KubernetesCA ||
@@ -38,20 +37,8 @@ func (s *Session) runtimeSubset(full, c intent.Config) bool {
 			return false
 		}
 	}
-	if c.Tunnel != nil {
-		tunnel := *full.Tunnel
-		tunnel.Peers = maps.Clone(full.Tunnel.Peers)
-		for name := range tunnel.Peers {
-			if _, keep := c.Machines[name]; !keep {
-				delete(tunnel.Peers, name)
-			}
-		}
-		if !reflect.DeepEqual(&tunnel, c.Tunnel) {
-			return false
-		}
-	}
-	c.Cluster.Trust, c.Machines, c.Tunnel = full.Cluster.Trust, full.Machines, full.Tunnel
-	return reflect.DeepEqual(c, full)
+	state := intent.Installation{Machines: c.Machines, SystemUID: t.SystemUID, Joining: t.Joining, Pending: t.Pending}
+	return reflect.DeepEqual(c, state.View(full))
 }
 
 func matchesMachine(name string, want, got intent.Machine) bool {

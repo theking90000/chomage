@@ -177,8 +177,9 @@ func (c Config) managementNetwork() string {
 // Only the selected network supplies Kubernetes addresses and recovery access.
 func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error) {
 	all := c
-	c.Machines = maps.Clone(c.Machines)
+	c = Installation{Machines: all.Machines}.View(all)
 	maps.DeleteFunc(c.Machines, func(_ string, m Machine) bool { return m.Role == "" })
+	c.declaredMachines = all.Machines
 	planes := c.ControlPlanes()
 	if len(planes) != 1 {
 		return Config{}, errors.New("bootstrap requires one ClusterMember with role controlplane")

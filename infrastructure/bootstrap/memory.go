@@ -4,16 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
-	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
-	talos "github.com/siderolabs/talos/pkg/machinery/client"
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -23,125 +20,110 @@ func needsControlPlaneRequests(d observe.Discovery) bool {
 	return m["kube-apiserver"] == "512Mi" || m["kube-controller-manager"] == "256Mi" || m["kube-scheduler"] == "64Mi"
 }
 
-// Fresh installs already have these requests. Only read an existing node's
-// private machine configuration when the static pods still use Talos defaults.
-func updateControlPlane(ctx context.Context, c intent.Config, a observe.Access) error {
-	return editMachine(ctx, c, a, c.ControlPlanes()[0], func(raw []byte) ([]byte, error) {
-		return talosconfig.WithControlPlaneRequests(raw, c.Machines[c.ControlPlanes()[0]].Hostname)
-	})
-}
-
-func editMachine(ctx context.Context, c intent.Config, a observe.Access, node string, edit func([]byte) ([]byte, error)) error {
-	endpoint := c.ClientAddress(node)
-	raw, name, err := a.TalosClient()
-	defer clear(raw)
-	if err != nil || name != c.Cluster.Name {
-		return observe.ErrProfile
-	}
-	api, err := clients.NewTalos(ctx, raw, name, c.ClientAddress(c.ControlPlanes()[0]))
-	if err != nil {
-		return err
-	}
-	defer api.Close()
-	const kind = "MachineConfigs.config.talos.dev"
-	read := func() ([]byte, error) {
-		b, err := api.Resources(ctx, endpoint, "config", kind)
-		defer clear(b)
-		if err != nil {
-			return nil, err
-		}
-		configs, ok := clients.Resources[string](b, endpoint, "config", kind)
-		active := configs["v1alpha1"]
-		if !ok || active == "" || !(len(configs) == 1 || len(configs) == 2 && configs["persistent"] == active) {
-			return nil, errors.New("ambiguous active or staged Talos configuration")
-		}
-		return []byte(active), nil
-	}
-	current, err := read()
-	defer clear(current)
-	if err != nil {
-		return err
-	}
-	payload, err := edit(current)
-	defer clear(payload)
-	if err != nil || payload == nil {
-		return err
-	}
-	before, err := talosconfig.ConfigDigest(current)
-	if err != nil {
-		return err
-	}
-	after, err := talosconfig.ConfigDigest(payload)
-	if err != nil || before == after {
-		return err
-	}
-	for _, preview := range []bool{true, false} {
-		if !preview {
-			live, err := read()
-			defer clear(live)
-			sum, e := talosconfig.ConfigDigest(live)
-			if err != nil || e != nil || sum != before {
-				return errors.New("Talos configuration changed during preview")
-			}
-		}
-		req := &machine.ApplyConfigurationRequest{Mode: machine.ApplyConfigurationRequest_NO_REBOOT, DryRun: preview, Data: payload}
-		resp, err := api.ApplyConfiguration(talos.WithNode(ctx, endpoint), req)
-		if err != nil || len(resp.GetMessages()) != 1 || !clients.ValidNode(resp.Messages[0].GetMetadata(), endpoint) ||
-			resp.Messages[0].GetMode() != req.Mode || len(resp.Messages[0].GetWarnings()) != 0 {
-			return fmt.Errorf("Talos no-reboot request unconfirmed (dry run %t), recheck before retrying", preview)
-		}
-	}
-	// Peer status cannot confirm a firewall-only edit. Read back the
-	// active configuration after Talos accepted the no-reboot request.
-	live, err := read()
-	defer clear(live)
-	sum, e := talosconfig.ConfigDigest(live)
-	if err != nil || e != nil || sum != after {
-		return errors.New("Talos configuration update unconfirmed on " + node + ", rerun chomage to inspect the active configuration")
-	}
-	return nil
-}
-
 // Talos 1.14 exposes only image and enabled for CoreDNS. Guard the stock
 // Deployment by its manager and version before replacing one request.
 const dnsPath = "/apis/apps/v1/namespaces/kube-system/deployments/coredns"
 
-func dnsPatch(ctx context.Context, a observe.Access) ([]byte, error) {
-	b, err := a.Kubernetes(ctx, "GET", dnsPath, nil, 1<<20)
+var errDNSRollout = errors.New("CoreDNS rollout exceeded its progress deadline, inspect kube-system pods")
+
+type dnsRequest func(context.Context, string, string, []byte, int64) ([]byte, error)
+
+type dnsState struct {
+	uid, version, memory string
+	generation           int64
+	ready, failed        bool
+}
+
+func readDNS(ctx context.Context, request dnsRequest) (dnsState, error) {
+	b, err := request(ctx, "GET", dnsPath, nil, 1<<20)
 	if err != nil {
-		return nil, err
+		return dnsState{}, err
 	}
-	var d struct {
-		Metadata metav1.ObjectMeta
-		Spec     struct {
-			Template struct {
-				Spec struct {
-					ServiceAccountName string
-					Containers         []struct {
-						Name      string
-						Resources struct{ Requests map[string]string }
-					}
-				}
-			}
-		}
-	}
-	if json.Unmarshal(b, &d) != nil || d.Metadata.Name != "coredns" || d.Metadata.Namespace != "kube-system" ||
-		d.Metadata.DeletionTimestamp != nil || d.Metadata.ResourceVersion == "" || !intent.UUID(string(d.Metadata.UID)) {
-		return nil, errors.New("cannot verify CoreDNS deployment")
+	var d appsv1.Deployment
+	if !clients.UniqueStream(b) || json.Unmarshal(b, &d) != nil || d.APIVersion != "apps/v1" || d.Kind != "Deployment" ||
+		d.Name != "coredns" || d.Namespace != "kube-system" || d.DeletionTimestamp != nil ||
+		d.ResourceVersion == "" || d.Generation < 1 || !intent.UUID(string(d.UID)) {
+		return dnsState{}, errors.New("cannot verify CoreDNS deployment")
 	}
 	spec := d.Spec.Template.Spec
 	if len(spec.Containers) != 1 || spec.ServiceAccountName != "coredns" || spec.Containers[0].Name != "coredns" ||
-		spec.Containers[0].Resources.Requests["memory"] != "70Mi" || d.Metadata.Labels["k8s-app"] != "kube-dns" ||
-		!slices.ContainsFunc(d.Metadata.ManagedFields, func(f metav1.ManagedFieldsEntry) bool { return f.Manager == "talos" }) {
-		return nil, nil
+		d.Labels["k8s-app"] != "kube-dns" ||
+		!slices.ContainsFunc(d.ManagedFields, func(f metav1.ManagedFieldsEntry) bool { return f.Manager == "talos" }) {
+		return dnsState{}, nil
 	}
-	const path = "/spec/template/spec/containers/0/resources/requests/memory"
-	return json.Marshal([]map[string]string{
-		{"op": "test", "path": "/metadata/uid", "value": string(d.Metadata.UID)},
-		{"op": "test", "path": "/metadata/resourceVersion", "value": d.Metadata.ResourceVersion},
-		{"op": "test", "path": path, "value": "70Mi"},
-		{"op": "replace", "path": path, "value": "32Mi"},
-	})
+	state := dnsState{uid: string(d.UID), version: d.ResourceVersion, generation: d.Generation, memory: spec.Containers[0].Resources.Requests.Memory().String()}
+	if state.memory == "32Mi" || state.memory == "70Mi" {
+		s := d.Status
+		if d.Spec.Replicas == nil || *d.Spec.Replicas < 1 || s.ObservedGeneration > state.generation {
+			return dnsState{}, errors.New("cannot verify CoreDNS replicas or generation")
+		}
+		if s.ObservedGeneration == state.generation {
+			replicas := *d.Spec.Replicas
+			state.failed = slices.ContainsFunc(s.Conditions, func(c appsv1.DeploymentCondition) bool {
+				return c.Type == "Progressing" && c.Status == "False" && c.Reason == "ProgressDeadlineExceeded"
+			})
+			state.ready = !state.failed && s.Replicas == replicas && s.UpdatedReplicas == replicas && s.ReadyReplicas == replicas && s.AvailableReplicas == replicas && s.UnavailableReplicas == 0
+		}
+	}
+	return state, nil
+}
+
+func (d dnsState) action() string {
+	if d.memory == "70Mi" {
+		return "Set CoreDNS memory request to 32Mi per replica"
+	}
+	if d.memory == "32Mi" && !d.ready {
+		return "Verify CoreDNS rollout at 32Mi per replica"
+	}
+	return ""
+}
+
+// A timed-out PATCH may already have advanced the Deployment. Only a
+// separate GET can prove the target generation and completed rollout.
+func (d dnsState) reconcile(ctx context.Context, request dnsRequest, verify func(context.Context) error) error {
+	if d.action() == "" {
+		return nil
+	}
+	if d.failed && d.memory == "32Mi" {
+		return errDNSRollout
+	}
+	var writeErr error
+	if d.memory == "70Mi" {
+		const path = "/spec/template/spec/containers/0/resources/requests/memory"
+		patch, err := json.Marshal([]map[string]string{
+			{"op": "test", "path": "/metadata/uid", "value": d.uid},
+			{"op": "test", "path": "/metadata/resourceVersion", "value": d.version},
+			{"op": "test", "path": path, "value": "70Mi"},
+			{"op": "replace", "path": path, "value": "32Mi"},
+		})
+		if err != nil {
+			return err
+		}
+		if err = verify(ctx); err != nil {
+			return err
+		}
+		_, writeErr = request(ctx, "PATCH", dnsPath+"?fieldManager=chomage-bootstrap", patch, 1<<20)
+		d.generation++
+	}
+	wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	for {
+		live, err := readDNS(wait, request)
+		if err != nil || live.uid != d.uid || live.generation != d.generation || live.memory != "32Mi" {
+			return errors.Join(errors.New("CoreDNS update unconfirmed, check the Deployment identity, generation and request before retrying"), writeErr, err)
+		}
+		if live.failed {
+			return errDNSRollout
+		}
+		if live.ready {
+			return nil
+		}
+		select {
+		case <-wait.Done():
+			return errors.New("CoreDNS rollout unconfirmed, inspect kube-system pods and rerun chomage")
+		case <-time.After(3 * time.Second):
+		}
+	}
 }
 
 func waitForControlPlane(ctx context.Context, c intent.Config, a observe.Access) (observe.Discovery, error) {

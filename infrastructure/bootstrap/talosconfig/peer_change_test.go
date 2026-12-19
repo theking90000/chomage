@@ -47,7 +47,7 @@ func checkedPeerPlan(t *testing.T, f *joinFixture, name string, secrets, origina
 	before, err := ConfigDigest(original)
 	must(t, err)
 	keyHash, exportHash := sha256.Sum256(f.keys[name]), sha256.Sum256(secrets)
-	change, err := PlanPeerChange(t.Context(), f.c, name, f.keys[name], secrets, nil)
+	change, err := PlanPeerChange(t.Context(), f.c, name, original, f.keys[name], secrets, nil)
 	must(t, err)
 	t.Cleanup(func() { clear(change.Payload) })
 	if keyHash != sha256.Sum256(f.keys[name]) || exportHash != sha256.Sum256(secrets) {
@@ -103,11 +103,12 @@ func TestNativePeerChanges(t *testing.T) {
 
 func TestPeerPlanRefusals(t *testing.T) {
 	f, secrets := peerFixture(t)
+	original := initialPayload(t, f, secrets)
 	valid := f.c
 	key := f.keys["beacon"]
 	refuse := func(ctx context.Context, c intent.Config, name string, private, export []byte) {
 		t.Helper()
-		result, err := PlanPeerChange(ctx, c, name, private, export, nil)
+		result, err := PlanPeerChange(ctx, c, name, original, private, export, nil)
 		if err == nil || strings.Contains(err.Error(), marker) || result.Payload != nil ||
 			result.Previous != [32]byte{} || result.Desired != [32]byte{} {
 			t.Fatal("unsafe or partial peer plan returned")
@@ -154,20 +155,19 @@ func TestPeerDeltaRejectsOtherEdits(t *testing.T) {
 	}
 	check := func(target string, previous, desired []byte, cases map[string]edit) {
 		t.Helper()
-		view, _, err := f.c.JoinNetworks()
-		must(t, err)
-		mesh, err := TunnelMesh(view)
+		view, next, err := f.c.JoinNetworks()
 		must(t, err)
 		// Isolate semantic edits from harmless reserialization.
-		_, err = verifyPeerChange(previous, altered(t, desired, "", func(object) {}), f.c, target, mesh)
+		_, err = verifyPeerChange(previous, altered(t, desired, "", func(object) {}), view, next, target, f.c.Cluster.Trust.Joining, nil)
 		must(t, err)
 		reject := func(t *testing.T, data []byte) {
 			t.Helper()
-			got, err := verifyPeerChange(previous, data, f.c, target, mesh)
+			got, err := verifyPeerChange(previous, data, view, next, target, f.c.Cluster.Trust.Joining, nil)
 			if err == nil || got.Payload != nil || strings.Contains(err.Error(), marker) {
 				t.Fatal("unapproved delta was accepted or error exposed input")
 			}
 		}
+
 		reject(t, previous)
 		reject(t, nil)
 		for name, tc := range cases {
@@ -268,5 +268,92 @@ func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
 	must(t, err)
 	if number(docs[wgID], "listenPort") != 51999 || len(list(docs[wgID], "peers")) != 2 || text(members(docs[udpID], "ingress")[0], "subnet") != "0.0.0.0/0" {
 		t.Fatal("worker does not listen on its own UDP port")
+	}
+}
+
+// A single revision introduces a worker, an independent peer and a grant.
+// Restart first after the ordinary edit, then after persisting the hub alone.
+func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
+	f, secrets := peerFixture(t)
+	tunnel := f.c.Tunnel
+	operator, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
+	must(t, err)
+	tunnel.Operator = &intent.TunnelPeer{PublicKey: operator, Address: "10.68.0.254"}
+	tunnel.Members = intent.Topology{
+		"10.68.0.1": {Address: "10.68.0.1", Endpoint: tunnel.Endpoint, Relay: true},
+		"10.68.0.2": {Address: "10.68.0.2"},
+	}
+	hub := initialPayload(t, f, secrets)
+	f.enroll(t, "west", "")
+	f.c.Networks = map[string]intent.Network{"backbone": {Subnet: tunnel.Subnet}}
+	f.c.NetworkMembers = map[string]intent.NetworkMember{
+		"laptop": {Network: "backbone", Address: "10.68.0.42"},
+		"west":   {Network: "backbone", Address: "10.68.0.2", Machine: "west"},
+	}
+	f.c.ClusterAccess = map[string]intent.ClusterAccess{
+		"laptop": {Cluster: f.c.Cluster.Name, NetworkMember: "laptop", APIs: []string{"kubernetes"}},
+		"west":   {Cluster: f.c.Cluster.Name, NetworkMember: "west", APIs: []string{"talos"}},
+	}
+	laptop, err := networking.PublicKey(bytes.Repeat([]byte{52}, 32))
+	must(t, err)
+	f.c.Tunnel.External = map[string]string{"10.68.0.42": laptop}
+	f.c.Tunnel.Members["10.68.0.42"] = f.c.NetworkMembers["laptop"]
+	current, extended, err := f.c.JoinNetworks()
+	must(t, err)
+	old := *current.Tunnel
+	old.External = nil
+	observed, err := networking.Plan(&old, "beacon")
+	must(t, err)
+	plan := func(raw []byte) (PeerChange, error) {
+		return PlanPeerChange(t.Context(), f.c, "beacon", raw, f.keys["beacon"], secrets, nil)
+	}
+	if _, err := plan(hub); err == nil {
+		t.Fatal("mixed an unrelated grant into a trial")
+	}
+	independent, err := WithNetworks(hub, current, "beacon", &observed, nil)
+	must(t, err)
+	defer clear(independent)
+	if !bytes.Contains(independent, []byte(laptop)) || !bytes.Contains(independent, []byte("chomage-access-kubernetes")) ||
+		bytes.Contains(independent, []byte("chomage-access-talos")) || bytes.Contains(independent, []byte(f.c.Tunnel.Peers["west"].PublicKey)) {
+		t.Fatal("independent network edit changed node permissions")
+	}
+	noop, err := WithNetworks(independent, current, "beacon", nil, nil)
+	must(t, err)
+	if noop != nil {
+		t.Fatal("replayed independent changes")
+	}
+	foreign := altered(t, independent, "", func(d object) { d["cluster"].(object)["token"] = marker })
+	defer clear(foreign)
+	if _, err := plan(foreign); err == nil {
+		t.Fatal("accepted an unrelated credential change")
+	}
+	join, err := plan(independent)
+	must(t, err)
+	defer clear(join.Payload)
+	if !bytes.Contains(join.Payload, []byte("chomage-access-talos")) {
+		t.Fatal("missing worker grant")
+	}
+	worker := extended.Tunnel.Peers["west"]
+	again, err := ExistingNetworks(join.Payload, current, "beacon", nil, nil, "west", worker)
+	must(t, err)
+	if again != nil {
+		t.Fatal("tried to shrink a prepared network")
+	}
+	done, err := plan(join.Payload)
+	must(t, err)
+	if done.Previous != join.Desired || done.Desired != join.Desired || done.Payload != nil {
+		t.Fatal("replayed worker admission")
+	}
+	delete(f.c.ClusterAccess, "laptop")
+	revoked, err := ExistingNetworks(join.Payload, current, "beacon", nil, nil, "west", worker)
+	must(t, err)
+	defer clear(revoked)
+	if bytes.Contains(revoked, []byte("chomage-access-kubernetes")) || !bytes.Contains(revoked, []byte(worker.PublicKey)) || !bytes.Contains(revoked, []byte("chomage-access-talos")) {
+		t.Fatal("revocation damaged prepared worker")
+	}
+	done, err = plan(revoked)
+	must(t, err)
+	if done.Payload != nil {
+		t.Fatal("prepared worker needed another trial after grant removal")
 	}
 }

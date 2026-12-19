@@ -82,7 +82,8 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 				}
 				return []byte(data), ctx.Err()
 			}}
-			got, err := cl.inspect(t.Context(), host)
+			got, raw, err := cl.inspect(t.Context(), host)
+			defer clear(raw)
 			if test == "hub" || test == "edge" || test == "operator-hub" || test == "operator-edge" {
 				if err != nil || got.boot != bootID || got.active != sum(t, content(host, "after")) || got.persistent != sum(t, content(host, "before")) || boots != 2 || reads != 1 {
 					t.Fatal("could not authenticate both views", err)

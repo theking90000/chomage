@@ -11,7 +11,7 @@ import (
 )
 
 // Collect only public network status, never the WireGuard configuration.
-func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.Tunnel) error {
+func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.Tunnel, routes map[string]networking.RouteStatus) error {
 	t := c.Tunnel
 	plan, err := networking.Plan(t, name)
 	if err != nil {
@@ -76,7 +76,9 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 		t.Operator != nil && *t.Operator != *previous.Operator) {
 		return networking.ErrLinkMismatch
 	}
-	routes, err := kernelRoutes(ctx, r, ip)
+	if routes == nil {
+		routes, err = kernelRoutes(ctx, r, ip)
+	}
 	if err != nil {
 		return err
 	}

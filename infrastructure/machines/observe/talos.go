@@ -130,6 +130,10 @@ func talosTarget(c intent.Config, name string) string {
 // A baseline is supplied only during the strict member checks. Ordinary
 // discovery reports role drift through the existing reconciliation plan.
 func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.Tunnel) (talosNode, string) {
+	return probeWithRoutes(ctx, r, c, name, baseline, nil)
+}
+
+func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.Tunnel, routes map[string]networking.RouteStatus) (talosNode, string) {
 	m := c.Machines[name]
 	ip := talosTarget(c, name)
 	out := talosNode{machine: reconcile.Machine{Phase: reconcile.Partial}}
@@ -162,7 +166,7 @@ func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, b
 		return out, "the expected MAC must identify exactly one active interface"
 	}
 	if c.Tunnel != nil {
-		if err = out.checkTunnel(ctx, r, ip, c, name, links, baseline); err != nil {
+		if err = out.checkTunnel(ctx, r, ip, c, name, links, baseline, routes); err != nil {
 			out.starting = errors.Is(err, networking.ErrLinkPending)
 			if errors.Is(err, networking.ErrLinkMismatch) {
 				a.Phase = reconcile.Mismatch

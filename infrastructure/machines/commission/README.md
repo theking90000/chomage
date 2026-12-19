@@ -4,10 +4,9 @@ This package implements one transition from an installed Talos v1.14.8
 control plane to a Kubernetes v1.37.1 cluster with a verified system UID.
 It accepts one enrolled metal machine with one management IPv4 address
 and an optional first WireGuard hub.
-Unassigned worker declarations can wait in the inventory during initial
-commissioning. The consent proof covers the complete inventory, so editing
-any waiting declaration invalidates it. A cluster with a system UID or a
-worker join checkpoint cannot enter this flow or dispatch etcd bootstrap.
+Waiting worker declarations remain outside the first control plane's
+installation view. The CLI rechecks the full published revision before
+dispatch. A bound cluster or worker join cannot initialize etcd.
 The caller supplies a private temporary directory containing the two initial
 clients. The helper validates both CA pins, certificates, roles and endpoints
 and builds the native Talos and Kubernetes clients from the verified bytes. It has no install,
@@ -15,30 +14,11 @@ upgrade, snapshot restore, reset, Git or Flux operation.
 
 ## Caller contract
 
-1. While the durable checkpoint is `installing`, call `Check` to read the
-   installed system. Compare `proof.BootID()` with the original Debian
-   boot ID when available. They must differ.
-2. Keep the proof in process, obtain explicit consent and durably checkpoint
-   `starting-etcd` under exclusive control of the instance. The only allowed
-   intent change is the pending phase. `proof.Recheck` can verify the staged
-   target again before final confirmation.
-3. Call `Bootstrap` once with a callback to recheck the published reservation.
-   It repeats the checks, consumes the proof across copies, calls the verifier
-   and, if successful, issues one [single-node bootstrap command](https://github.com/siderolabs/talos/blob/v1.14.8/cmd/talosctl/cmd/talos/bootstrap.go).
-   A successful return means the API acknowledged the request.
-4. Use only `Ready` after dispatch or when resuming at `starting-etcd`.
-   It verifies Talos health, one healthy voting member, the Kubernetes
-   [readiness endpoint](https://kubernetes.io/docs/reference/using-api/health-checks/),
-   release, node identity, matching Linux boot ID, control plane taint and
-   node health. It returns the same active `kube-system` UID observed before
-   and after reading the node. The caller must commit that UID before
-   ordinary reconciliation.
+1. Call `Check` on the installed system. Compare `proof.BootID()` with the original Debian boot ID when available. They must differ. If etcd is already active, proceed directly to readiness checks.
+2. Keep the proof in process under exclusive administration. Call `Bootstrap` once with a callback that verifies the published revision. It repeats the checks, consumes the proof across copies and issues one [single-node bootstrap command](https://github.com/siderolabs/talos/blob/v1.14.8/cmd/talosctl/cmd/talos/bootstrap.go).
+3. After dispatch, including a lost reply, poll only `Ready` under a deadline. It verifies Talos health, one healthy voting member, the Kubernetes [readiness endpoint](https://kubernetes.io/docs/reference/using-api/health-checks/), release, node identity, matching Linux boot ID, control plane taint and node health. It returns the same active `kube-system` UID observed before and after reading the node.
 
-Bound the read-only polling loop with a context and check `errors.Is` for
-`ErrPending`. A TLS or connectivity failure can also keep a read pending.
-Never loop over `Bootstrap`. `ErrAmbiguous` includes a lost reply and an
-interrupted command. Keep the checkpoint and investigate through read-only
-observations if the cluster never becomes ready.
+The installer holds this UID and the current operation in memory. A new invocation starts with authenticated discovery. Missing Kubernetes connectivity alone never proves that etcd is empty.
 
 ## Management and node addresses
 
@@ -103,8 +83,8 @@ follows a symlink at the root.
 The checks establish current observable state. They cannot establish disk
 history after erasure, detect every alternate writer, or make independent
 reads atomic with an RPC. The caller must prevent concurrent installation,
-rollback to an earlier checkpoint and reuse of the initial signing roots.
-A lost proof cannot be rebuilt from `starting-etcd`. Unsupported layouts,
+conflicting administration and reuse of the initial signing roots.
+A lost proof requires fresh evidence of an empty system. Unsupported layouts,
 missing evidence and unexpected API responses stop the transition.
 
 Tests use synthetic keys and API transcripts. The real client binaries only

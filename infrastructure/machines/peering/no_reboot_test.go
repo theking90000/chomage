@@ -1,0 +1,135 @@
+package peering
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
+
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
+)
+
+func TestNoRebootConditionalUpdates(t *testing.T) {
+	for _, test := range []string{"apply", "plan", "staged", "boot", "stale", "source", "lost-reply", "missing-persistent", "kernel-only"} {
+		t.Run(test, func(t *testing.T) {
+			r := setup(t)
+			hosts := map[string]observe.HostNetwork{}
+			configs := map[string]string{}
+			for name := range r.prior.Machines {
+				hosts[name] = observe.HostNetwork{Boot: bootID, Evidence: &reconcile.TunnelEvidence{}}
+				configs[name] = "before"
+			}
+			ipName := map[string]string{"192.0.2.10": "hub", "10.68.0.2": "edge"}
+			var events []string
+			boot := bootID
+			readsAfterWrite := 0
+			cl := client{prior: r.prior}
+			cl.list = func(ctx context.Context, ip, ns, kind string) ([]byte, error) {
+				name := ipName[ip]
+				if name == "" {
+					t.Fatal("unapproved target")
+				}
+				switch kind {
+				case bootKind:
+					return []byte(resource(t, ip, ns, kind, "boot-id", map[string]string{"bootID": boot})), nil
+				case hardwareKind:
+					return []byte(resource(t, ip, ns, kind, "systeminformation", map[string]string{"uuid": bootID})), nil
+				case configKind:
+					active := string(content(name, configs[name]))
+					if configs[name] == "after" {
+						readsAfterWrite++
+					}
+					saved := active
+					if name == "hub" && test == "staged" {
+						saved = string(content(name, "other"))
+					}
+					data := resource(t, ip, ns, kind, "v1alpha1", active)
+					if test != "missing-persistent" {
+						data += resource(t, ip, ns, kind, "persistent", saved)
+					}
+					return []byte(data), nil
+				}
+				t.Fatal("unexpected read")
+				return nil, nil
+			}
+			cl.applyConfig = func(ctx context.Context, ip string, req *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error) {
+				name := ipName[ip]
+				if req.Mode != machine.ApplyConfigurationRequest_NO_REBOOT || !bytes.Equal(req.Data, content(name, "after")) {
+					t.Fatal("unexpected mode or data")
+				}
+				if req.DryRun {
+					events = append(events, name+"/preview")
+					if test == "boot" {
+						boot = "2b6847c2-1108-4efb-82b8-c35fc0d368ae"
+					}
+					if test == "stale" {
+						configs[name] = "other"
+					}
+				} else {
+					events = append(events, name+"/write")
+					configs[name] = "after"
+					if test == "lost-reply" {
+						return nil, context.DeadlineExceeded
+					}
+				}
+				return &machine.ApplyConfigurationResponse{Messages: []*machine.ApplyConfiguration{{Mode: req.Mode}}}, nil
+			}
+			edit := func(name string, raw []byte, host observe.HostNetwork) ([]byte, error) {
+				if bytes.Equal(raw, content(name, "after")) || test == "kernel-only" {
+					return nil, nil
+				}
+				return content(name, "after"), nil
+			}
+			authorize := func(ctx context.Context, _ string) error {
+				if test == "source" {
+					return errors.New("unpublished")
+				}
+				return ctx.Err()
+			}
+			if test == "plan" {
+				authorize = nil
+			}
+			if test == "kernel-only" {
+				hosts["edge"].Evidence.AdditionalDrift = true
+			}
+			changes, err := cl.networks(t.Context(), hosts, edit, authorize)
+			switch test {
+			case "apply", "lost-reply":
+				if test == "apply" && (err != nil || !slices.Equal(events, []string{"edge/preview", "edge/write", "hub/preview", "hub/write"})) {
+					t.Fatal(events, err)
+				}
+				if test == "lost-reply" && (!errors.Is(err, errUnconfirmed) || len(events) != 2 || readsAfterWrite != 1) {
+					t.Fatal(events, err)
+				}
+				events = nil
+				_, err = cl.networks(t.Context(), hosts, edit, authorize)
+				if test == "lost-reply" {
+					if !slices.Equal(events, []string{"hub/preview", "hub/write"}) {
+						t.Fatal("replayed write on restart", events)
+					}
+					events = nil
+					_, err = cl.networks(t.Context(), hosts, edit, authorize)
+				}
+				if err != nil || len(events) != 0 {
+					t.Fatal("non-empty second pass", events, err)
+				}
+			case "plan":
+				if err != nil || len(events) != 0 || len(changes) != 2 {
+					t.Fatal("plan dispatched a request or suppressed drift", events, err)
+				}
+			case "source", "boot", "stale":
+				if err == nil || !slices.Equal(events, []string{"edge/preview"}) {
+					t.Fatal("unsafe apply", events, err)
+				}
+			default:
+				if err == nil || len(events) > 0 {
+					t.Fatal("failed preflight", events, err)
+				}
+			}
+		})
+	}
+}

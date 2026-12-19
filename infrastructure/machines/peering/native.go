@@ -2,7 +2,6 @@ package peering
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -84,25 +83,6 @@ func read[T any](ctx context.Context, cl client, name, ns, kind string) (map[str
 	return values, nil
 }
 
-// The Talos spec is the complete, sensitive multi-document YAML. Reduce
-// it immediately to a digest. It must never enter a plan, log or file.
-type configHash [32]byte
-
-func (h *configHash) UnmarshalJSON(b []byte) error {
-	var text string
-	if len(b) > 2<<20 || json.Unmarshal(b, &text) != nil || len(text) == 0 {
-		return errObservation
-	}
-	data := []byte(text)
-	defer clear(data)
-	sum, err := talosconfig.ConfigDigest(data)
-	if err != nil {
-		return errObservation
-	}
-	*h = sum
-	return nil
-}
-
 func (cl client) boot(ctx context.Context, name string) (string, error) {
 	record, err := read[struct{ BootID string }](ctx, cl, name, "runtime", bootKind)
 	if err != nil {
@@ -115,34 +95,56 @@ func (cl client) boot(ctx context.Context, name string) (string, error) {
 	return id, nil
 }
 
-func (cl client) inspect(ctx context.Context, name string) (snapshot, error) {
+// readConfig reads both views between boot checks. The caller must clear
+// the private configuration immediately after comparison. Admission requires
+// an independent persistent record, even on a previously prepared host.
+func (cl client) readConfig(ctx context.Context, name string, requirePersistent bool) (snapshot, []byte, error) {
 	boot, err := cl.boot(ctx, name)
 	if err != nil {
-		return snapshot{}, err
+		return snapshot{}, nil, err
 	}
 	hosts, err := read[struct{ UUID string }](ctx, cl, name, "hardware", hardwareKind)
 	if err != nil {
-		return snapshot{}, err
+		return snapshot{}, nil, err
 	}
 	if len(hosts) != 1 || strings.ToLower(hosts["systeminformation"].UUID) != cl.prior.Machines[name].Identity.UUID {
-		return snapshot{}, errIdentity
+		return snapshot{}, nil, errIdentity
 	}
-	configs, err := read[configHash](ctx, cl, name, "config", configKind)
+	configs, err := read[string](ctx, cl, name, "config", configKind)
 	if err != nil {
-		return snapshot{}, err
+		return snapshot{}, nil, err
 	}
 	active, saved := configs["v1alpha1"], configs["persistent"]
-	if len(configs) != 2 || active == (configHash{}) || saved == (configHash{}) {
-		return snapshot{}, errObservation
+	if !requirePersistent && len(configs) == 1 && active != "" {
+		saved = active
+	} else if len(configs) != 2 || active == "" || saved == "" {
+		return snapshot{}, nil, errObservation
 	}
 	after, err := cl.boot(ctx, name)
 	if err != nil {
-		return snapshot{}, err
+		return snapshot{}, nil, err
 	}
 	if boot != after {
-		return snapshot{}, errIdentity
+		return snapshot{}, nil, errIdentity
 	}
-	return snapshot{boot: boot, active: active, persistent: saved}, nil
+	raw := []byte(active)
+	now := snapshot{boot: boot}
+	now.active, err = talosconfig.ConfigDigest(raw)
+	now.persistent = now.active
+	if err == nil && active != saved {
+		persistent := []byte(saved)
+		now.persistent, err = talosconfig.ConfigDigest(persistent)
+		clear(persistent)
+	}
+	if err != nil {
+		clear(raw)
+		return snapshot{}, nil, errObservation
+	}
+	return now, raw, nil
+}
+
+func (cl client) inspect(ctx context.Context, name string) (snapshot, []byte, error) {
+	return cl.readConfig(ctx, name, true)
 }
 
 type mode uint8
@@ -151,6 +153,7 @@ const (
 	preview mode = iota
 	trial
 	persist
+	previewNoReboot
 )
 
 // An RPC that returned an error may already have taken effect. Never
@@ -166,7 +169,8 @@ func (cl client) apply(ctx context.Context, name string, payload []byte, step mo
 		req.Mode = machine.ApplyConfigurationRequest_TRY
 		req.TryModeTimeout = durationpb.New(rollback)
 		req.DryRun = step == preview
-	case persist:
+	case persist, previewNoReboot:
+		req.DryRun = step == previewNoReboot
 		req.Mode = machine.ApplyConfigurationRequest_NO_REBOOT
 	default:
 		return errRequest

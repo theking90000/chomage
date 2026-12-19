@@ -55,14 +55,18 @@ func setup(t *testing.T) *rig {
 		return ctx.Err()
 	}
 	r.Verify = func(ctx context.Context) error { return errors.Join(ctx.Err(), r.gitErr) }
-	r.Plan = func(ctx context.Context, host string) (talosconfig.PeerChange, error) {
-		return talosconfig.PeerChange{Previous: sum(t, content(host, "before")), Desired: sum(t, content(host, "after")), Payload: content(host, "after")}, ctx.Err()
+	r.Plan = func(ctx context.Context, host string, raw []byte) (talosconfig.PeerChange, error) {
+		return talosconfig.PeerChange{Previous: sum(t, raw), Desired: sum(t, content(host, "after")), Payload: content(host, "after")}, ctx.Err()
 	}
-	r.inspect = func(ctx context.Context, host string) (snapshot, error) {
+	r.inspect = func(ctx context.Context, host string) (snapshot, []byte, error) {
 		if _, ok := r.nodes[host]; !ok {
 			t.Fatal("touched new worker")
 		}
-		return r.nodes[host], ctx.Err()
+		raw := content(host, "before")
+		if r.nodes[host].active == sum(t, content(host, "after")) {
+			raw = content(host, "after")
+		}
+		return r.nodes[host], raw, ctx.Err()
 	}
 	r.apply = func(ctx context.Context, host string, payload []byte, step mode) error {
 		n := r.nodes[host]
@@ -134,9 +138,9 @@ func TestStopBeforeChangingAnyMember(t *testing.T) {
 				r.nodes["edge"] = n
 			case "preflight":
 				old := r.inspect
-				r.inspect = func(ctx context.Context, h string) (snapshot, error) {
+				r.inspect = func(ctx context.Context, h string) (snapshot, []byte, error) {
 					if h == "edge" {
-						return snapshot{}, errObservation
+						return snapshot{}, nil, errObservation
 					}
 					return old(ctx, h)
 				}
@@ -144,8 +148,8 @@ func TestStopBeforeChangingAnyMember(t *testing.T) {
 				r.healthErr = errIdentity
 			case "bad-payload":
 				old := r.Plan
-				r.Plan = func(ctx context.Context, h string) (talosconfig.PeerChange, error) {
-					p, e := old(ctx, h)
+				r.Plan = func(ctx context.Context, h string, raw []byte) (talosconfig.PeerChange, error) {
+					p, e := old(ctx, h, raw)
 					p.Payload = content("wrong", "after")
 					return p, e
 				}

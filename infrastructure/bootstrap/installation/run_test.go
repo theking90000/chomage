@@ -11,6 +11,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 const (
@@ -19,7 +20,8 @@ const (
 	systemUID   = "78591404-c5b9-453b-a553-186dc2b343a5"
 )
 
-func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
+func installedPlatform(t *testing.T) intent.Config {
+	t.Helper()
 	c, err := intent.Load("../../../examples/chomage.yaml")
 	must(t, err)
 	c.GitOps = &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads, Branch: "main"}
@@ -48,11 +50,18 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""
 	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Address: m.Address}}
+	return c
+}
+
+func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
+	c := installedPlatform(t)
+	m := machine(t)
 	i := installer{desired: c}
 	i.ops.machine = func(context.Context, intent.Config, string, string) (intent.Machine, error) { return m, nil }
 	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
 		return observe.Membership{UID: systemUID, Nodes: map[string]string{"beacon": m.Identity.UUID}}, nil
 	}
+	i.desired.Retired = map[string]string{"former": debianID}
 	got, err := i.run(t.Context())
 	must(t, err)
 	if got.Cluster.Trust.SystemUID != systemUID || c.Cluster.Trust.SystemUID != "" || !c.Machines["beacon"].NeedsDiscovery() {
@@ -68,6 +77,10 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
 		return observe.Membership{}, observe.ErrKubernetesUnavailable
 	}
+	if _, err = i.run(t.Context()); !errors.Is(err, observe.ErrKubernetesUnavailable) {
+		t.Fatal("unobserved retirement allowed commissioning", err)
+	}
+	i.desired.Retired = nil
 	i.ops.check = func(context.Context, intent.Config, string) (proof, error) { return proof{}, commission.ErrUnsafe }
 	if _, err = i.run(t.Context()); !errors.Is(err, commission.ErrUnsafe) {
 		t.Fatal("missing Kubernetes API authorized etcd initialization")
@@ -103,7 +116,7 @@ func TestExistingEtcdOnlyWaitsForKubernetes(t *testing.T) {
 		i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
 			return observe.Membership{UID: systemUID}, nil
 		}
-		got, err := i.commission(t.Context(), intent.Config{}, false)
+		got, err := i.commission(t.Context(), intent.Installation{}, false)
 		if err != nil || got.UID != systemUID || checks != 2 {
 			t.Fatal("expected readiness without a bootstrap proof", err)
 		}
@@ -116,5 +129,79 @@ func TestRemoteDispatchRequiresCurrentGitOnce(t *testing.T) {
 	check := i.once()
 	if !errors.Is(check(t.Context()), errRevision) || !errors.Is(check(t.Context()), errRevision) || n != 1 {
 		t.Fatal("replayed a stale operation")
+	}
+}
+
+func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T) {
+	c := installedPlatform(t)
+	c.Retired = map[string]string{"former": debianID}
+	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.168.10.11"}
+	pub := func(b byte) string {
+		k, err := networking.PublicKey(bytes.Repeat([]byte{b}, 32))
+		must(t, err)
+		return k
+	}
+	c.Tunnel = &intent.Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24",
+		Operator: &intent.TunnelPeer{PublicKey: pub(1), Address: "10.68.0.254"},
+		External: map[string]string{"10.68.0.42": pub(2)},
+		Peers:    map[string]intent.TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: pub(3)}, "west": {Address: "10.68.0.2", PublicKey: pub(4)}}}
+	hub := machine(t)
+	worker := hub
+	worker.Hostname, worker.Role, worker.Address = "west", "worker", c.Machines["west"].Address
+	worker.Identity.UUID, worker.Identity.MAC = installedID, "02:00:00:00:00:11"
+	worker.Provisioning, worker.ObservedLink = nil, "eth0"
+	nodes := map[string]string{"beacon": hub.Identity.UUID}
+	var events []string
+	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
+	i.ops.machine = func(_ context.Context, _ intent.Config, _, name string) (intent.Machine, error) {
+		events = append(events, name)
+		if name == "beacon" {
+			return hub, nil
+		}
+		return worker, nil
+	}
+	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+		return observe.Membership{UID: systemUID, Nodes: nodes}, nil
+	}
+	interrupted := true
+	i.ops.beforeJoin = func(_ context.Context, _ *installer, prior intent.Config) (string, error) {
+		events = append(events, "network")
+		if prior.Validate() != nil || prior.NodeAddress("west") != "" || len(prior.Tunnel.External) != 1 {
+			t.Fatal("invalid current network")
+		}
+		if interrupted {
+			return "", context.Canceled
+		}
+		return "west", nil
+	}
+	i.ops.joined = func(_ context.Context, view intent.Config, _ string) (string, error) {
+		events = append(events, "joined")
+		if view.ValidateCredentials() != nil || view.Cluster.Trust.Joining != "west" || view.NodeAddress("west") == "" {
+			t.Fatal("invalid join view")
+		}
+		nodes["west"] = worker.Identity.UUID
+		return systemUID, nil
+	}
+	if _, err := i.run(t.Context()); !errors.Is(err, context.Canceled) || strings.Join(events, ",") != "beacon,network" {
+		t.Fatal("worker reached before verified network", err, events)
+	}
+	interrupted, events = false, nil
+	i.opts.PlanOnly = true
+	var need Need
+	if _, err := i.run(t.Context()); !errors.As(err, &need) || strings.Join(events, ",") != "beacon,network,west" {
+		t.Fatal("plan advanced join", err, events)
+	}
+	i.opts.PlanOnly = false
+	events = nil
+	_, err := i.run(t.Context())
+	must(t, err)
+	if strings.Join(events, ",") != "beacon,network,west,joined" {
+		t.Fatal(events)
+	}
+	events = nil
+	_, err = i.run(t.Context())
+	must(t, err)
+	if strings.Join(events, ",") != "beacon,west" || c.Cluster.Trust.SystemUID != "" || !c.Machines["west"].NeedsDiscovery() {
+		t.Fatal("replayed join or changed intent", events)
 	}
 }

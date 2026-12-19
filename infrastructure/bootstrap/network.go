@@ -32,49 +32,27 @@ func reconcileNetwork(ctx context.Context, c intent.Config, source installation.
 	if !controllerCandidate(c, d, checked) {
 		return d, p, nil
 	}
-	// Keep the control plane's private proxy reachable while editing workers.
-	targets := c.Names()
-	if i := slices.Index(targets, t.Hub); i >= 0 {
-		targets[i], targets[len(targets)-1] = targets[len(targets)-1], targets[i]
+	hosts := map[string]observe.HostNetwork{}
+	for name, m := range d.State.Machines {
+		hosts[name] = observe.HostNetwork{Evidence: m.Tunnel}
 	}
-	changed := false
-	for _, name := range targets {
-		before := d.State.Machines[name].Tunnel
-		// A deleted grant leaves no desired resource to trigger a check.
-		// Always compare the control plane's active API ingress rules.
-		if before == nil || (before.Previous == nil && !before.Additional && c.Machines[name].Role != "controlplane") {
-			continue
-		}
-		err := editMachine(ctx, c, access, name, func(raw []byte) ([]byte, error) {
-			out, err := session.WithNetworks(raw, c, name, before.Previous)
-			if err != nil {
-				return nil, err
+	changes, err := installation.Networks(ctx, c, access, hosts, session, source.Verify, installation.Options{PlanOnly: planOnly, Step: step})
+	if err != nil {
+		return d, p, err
+	}
+	if planOnly {
+		for _, name := range changes {
+			before := hosts[name].Evidence
+			if before.Previous == nil && !before.AdditionalDrift {
+				p.Change(name, "network", "Reconcile managed network and API ingress rules")
 			}
-			if out == nil {
-				if before.AdditionalDrift || before.Previous != nil {
-					return nil, errors.New("live WireGuard state differs from the stored Talos configuration on " + name)
-				}
-				return nil, nil
-			}
-			if planOnly {
-				clear(out)
-				if before.Previous == nil && !before.AdditionalDrift {
-					p.Change(name, "network", "Reconcile managed network and API ingress rules")
-				}
-				return nil, nil
-			}
-			step("Reconciling network and API ingress rules on " + name)
-			changed = true
-			return out, source.Verify(ctx)
-		})
-		if err != nil {
-			return d, p, err
 		}
 	}
-	if !changed {
+	if planOnly || len(changes) == 0 {
 		return d, p, nil
 	}
-	var err error
+	targets := c.Names()
+
 	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	for {

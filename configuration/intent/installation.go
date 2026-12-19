@@ -3,7 +3,59 @@ package intent
 import (
 	"errors"
 	"maps"
+	"slices"
 )
+
+// Installation is invocation-local evidence and the one operation being
+// checked. View adapts it to the native clients without changing declarations.
+type Installation struct {
+	Machines                    map[string]Machine
+	SystemUID, Joining, Pending string
+}
+
+func (s Installation) View(c Config) Config {
+	c.Machines = maps.Clone(s.Machines)
+	c.Cluster.Trust.SystemUID, c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = s.SystemUID, s.Joining, s.Pending
+	if c.Tunnel != nil {
+		t := *c.Tunnel
+		t.Peers = maps.Clone(t.Peers)
+		maps.DeleteFunc(t.Peers, func(name string, _ TunnelPeer) bool {
+			_, present := s.Machines[name]
+			return !present
+		})
+		c.Tunnel = &t
+	}
+	// Secondary VPNs and external peers are independent of node admission.
+	return c
+}
+
+// WithPreparedPeer adds only a network assignment to a host's target
+// topology. The worker is still outside the authenticated machine set.
+func (t Tunnel) WithPreparedPeer(name string, peer TunnelPeer) *Tunnel {
+	t.Peers = maps.Clone(t.Peers)
+	t.Peers[name] = peer
+	return &t
+}
+
+// Workers orders only unregistered targets. Reachable relays precede the
+// outbound clients that need them. A partially prepared join resumes first.
+func (s Installation) Workers(c Config) []string {
+	names := slices.DeleteFunc(c.Names(), func(n string) bool {
+		_, installed := s.Machines[n]
+		return installed || c.Machines[n].Role != "worker"
+	})
+	rank := func(n string) int {
+		if n == s.Joining {
+			return 0
+		}
+		if t := c.Tunnel; t != nil && t.Members[t.Peers[n].Address].Relay {
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(names, func(a, b string) int { return rank(a) - rank(b) })
+	return names
+}
 
 // A waiting worker is a declaration, not a member. Dropping the peer of
 // an already identified machine must never turn it into an install target.
@@ -48,19 +100,15 @@ func (c Config) NeedsInstallation() bool {
 	return t.SystemUID == "" || t.Pending != "" || c.InstallTarget() != ""
 }
 
-// Enrolled omits waiting worker declarations from the installation view.
-// The active target and its checkpoint are retained. Git and the encrypted
-// authority always use the complete inventory.
-func (c Config) Enrolled() Config {
-	inventory := c.Machines
-	c.Machines = maps.Clone(inventory)
-	for name := range inventory {
-		if c.waiting(name) {
-			delete(c.Machines, name)
-		}
-	}
-	return c
+func (c Config) enrollment() Installation {
+	t := c.Cluster.Trust
+	nodes := maps.Clone(c.Machines)
+	maps.DeleteFunc(nodes, func(n string, _ Machine) bool { return c.waiting(n) })
+	return Installation{Machines: nodes, SystemUID: t.SystemUID, Joining: t.Joining, Pending: t.Pending}
 }
+
+// Enrolled keeps the active installation target, excluding waiting declarations.
+func (c Config) Enrolled() Config { return c.enrollment().View(c) }
 
 func (c Config) validateTarget() error {
 	t := c.Cluster.Trust
@@ -73,7 +121,7 @@ func (c Config) validateTarget() error {
 		return errors.New("pending installation needs the original enrolled Machine with its verified identity, restore it from the matching Git revision")
 	}
 	if t.Joining == "" {
-		if t.SystemUID != "" || len(c.Enrolled().Machines) != 1 || m.Role != "controlplane" {
+		if t.SystemUID != "" || len(c.enrollment().Machines) != 1 || m.Role != "controlplane" {
 			return errors.New("only the first control plane may initialize a cluster")
 		}
 		return nil
@@ -132,24 +180,18 @@ func (t Trust) CanAdvance(next Trust) bool {
 	return false
 }
 
-// JoinNetworks derives the two exact sets of participants in an approved
-// change. These views are for rendering and checking live evidence only.
-// They intentionally exclude unrelated waiting declarations. Never write
-// either view back to Git in place of the full authenticated checkpoint.
+// JoinNetworks selects the registered and extended memberships for health
+// checks. Neither view is evidence of a machine's previous configuration.
 func (c Config) JoinNetworks() (before, after Config, err error) {
 	name := c.Cluster.Trust.Joining
 	if name == "" || c.ValidateCredentials() != nil {
-		return Config{}, Config{}, errors.New("expected an authenticated worker checkpoint")
+		return Config{}, Config{}, errors.New("expected one verified worker installation target")
 	}
-	after = c.Enrolled()
-	after.Cluster.Trust.Joining, after.Cluster.Trust.Pending = "", ""
-	before = after
-	before.Machines = maps.Clone(after.Machines)
-	delete(before.Machines, name)
-	tunnel := *after.Tunnel
-	tunnel.Peers = maps.Clone(tunnel.Peers)
-	delete(tunnel.Peers, name)
-	before.Tunnel = &tunnel
+	s := c.enrollment()
+	s.Joining, s.Pending = "", ""
+	after = s.View(c)
+	delete(s.Machines, name)
+	before = s.View(c)
 	if before.Validate() != nil || after.Validate() != nil {
 		return Config{}, Config{}, errors.New("invalid enrolled machines before or after a worker join")
 	}

@@ -53,7 +53,7 @@ the current disk identity, size and intended use against fresh machine
 inventory and obtain authorization before any installation. This package
 cannot check physical devices, fetch images or infer permission.
 
-### Enrollment checkpoints
+### In-memory installation views
 
 `TunnelMesh(c)` validates the full inventory and builds the network for
 enrolled machines, including a pending join. Waiting declarations get no
@@ -61,7 +61,7 @@ routes or permissions. The operator peer has its own private /32 for hub API acc
 
 Use `InstallationRequest(c, private)` for the first control plane and
 `WorkerRequest(c, private)` for the worker named by `trust.joining`.
-The worker requires an existing system UID and a `prepared` or `installing` checkpoint. Supply only that target's WireGuard private
+The installer derives the worker target, current operation and observed system UID in memory. Those values never enter the instance YAML. Supply only that target's WireGuard private
 key. Set the returned request's `Secrets` to the authenticated cluster
 export, call `Generate` and clear the private patch promptly. Never
 initialize etcd during a worker join.
@@ -72,7 +72,7 @@ and check the target's public key before comparing the generated documents.
 The worker verifier checks both CA fingerprints, the worker's own addresses,
 the installer and disk, and the limited worker configuration. The public
 inventory has no digest of the private join tokens. Verify the encrypted
-Key resources and checkpoint before generation and pass the resulting bytes
+Key resources and installation target before generation and pass the resulting bytes
 to the in-memory Talos embedded configuration builder. Authenticate the live system UID separately.
 
 ## Network modes
@@ -126,27 +126,11 @@ addresses, lease renewal, tunnel forwarding, MTU and API access separately.
 
 ## Adding a worker to an existing Tunnel
 
-Call `PlanPeerChange(ctx, c, name, private, secrets)` for each already
-enrolled host at the authenticated `Prepared` worker checkpoint. Supply
-that host's WireGuard key and the original cluster signing export. The
-planner rejects the joining machine and waiting declarations. It uses
-`JoinNetworks` to regenerate the two inventories offline, checks the
-Talos and Kubernetes CA pins, and runs native validation on both results.
+[Installation](../installation/README.md#adding-workers-and-peers-together) verifies the existing membership and reconciles independent network changes first. `JoinNetworks` derives the two memberships used for admission checks. Only authenticated Talos reads establish the previous host configuration.
 
-Every existing host gains the new worker's /32 route and VXLAN source.
-The hub gains a peer and the required trustd and Kubernetes API sources.
-The portable UDP listener remains unchanged. Existing workers add the /32 to
-the allowed IPs of their existing hub peer. The planner subtracts exactly
-those additions from the new documents and checks every remaining field
-against the previous documents.
+`PlanPeerChange` receives the active configuration of one verified host, its WireGuard key, the original signing export and the private keys for additional networks. It checks both CA pins and generates the native desired configuration. The same `networkEdit` calculation as an ordinary no-reboot edit verifies the stored interface, peers, routes, UDP rules, additional networks and explicit API grants. Admission also checks the exact new VXLAN, trustd and Kubernetes sources. Every other field must match. A fully prepared host needs no payload.
 
-`PeerChange.Payload` is the full **private** desired configuration.
-Clear it after use. The caller owns authorization, live identity checks,
-active and persistent readbacks, dispatch and postconditions. Use
-`ConfigDigest` on each complete raw machine YAML stream after removing
-the transport envelope. Compare with `Previous` and `Desired`. Stop on
-unrecognized drift, incomplete or redacted data, or ambiguous state.
-The planner never takes live data as a generation input.
+The [peering client](../../machines/peering/) checks boot identity and both active and persistent configuration digests. It dispatches only the generated **private** payload during admission. Clear the observation and payload after use. Stop on unrecognized drift, incomplete or redacted data, or ambiguous state.
 
 `ConfigDigest` accepts up to 1 MiB and 96 documents with one v1alpha1
 machine root and unique kind/name identities. It hashes the sorted-key

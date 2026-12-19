@@ -31,4 +31,14 @@ chomage
 
 After interruption, run `chomage` again. The CLI rediscovers the machine and cluster. If it cannot establish identity or verify a safe operation, it stops. An unreachable machine does not authorize an install. Git stores declarations and encrypted keys. Installation progress stays out of the repository.
 
+## Adding workers and peers together
+
+You can commit a worker, a laptop NetworkMember and the laptop's ClusterAccess grant together. Run `chomage --plan` to see the next required work. It checks existing hosts without contacting Debian or sending Talos configuration requests. If changes are needed before a join, the plan reports that dependency. Run `chomage` to reconcile the revision.
+
+1. The CLI authenticates the control plane and registered workers. It compares their live peers, routes and stored configurations with the declared network for those hosts. It applies supported independent edits, including grant removals, without rebooting and verifies the result before checking the new worker.
+2. A host may already have the pending worker's route and peer configuration. The CLI preserves that assignment on that host and resumes the same worker first. Otherwise, reachable relays precede outbound clients. Conflicting identities, unrecognized routes or differing active and persistent records stop admission.
+3. For a fresh Debian worker the CLI requests disk approval. It prepares only the remaining hosts, one at a time, using a five-minute Talos trial. It verifies network and cluster health on the same boot before persisting each edit. It checks the entire membership again before the disk handoff and verifies the worker's new boot and registration afterward.
+
+If interrupted during a trial, allow Talos to roll back before rerunning. If the disk handoff lost its reply, the CLI checks Talos. A new destructive request always requires a fresh inspection and approval. Independent network changes can already be in effect if you decline the installation.
+
 On a new computer, clone the private repository and supply the same passphrase. Use `chomage recovery check` to verify credentials offline. No restore step is needed for normal use.

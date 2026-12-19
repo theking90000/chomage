@@ -8,6 +8,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/machines/peering"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
 )
 
@@ -64,29 +65,27 @@ func observePlatform(ctx context.Context, c intent.Config, source installation.S
 	if !controllerCandidate(c, d, p) {
 		return d, p, nil, nil
 	}
-	dns, err := dnsPatch(ctx, access)
+	dns, err := readDNS(ctx, access.Kubernetes)
 	if err != nil {
 		return d, p, nil, err
 	}
 	control := needsControlPlaneRequests(d)
-	if control || dns != nil {
+	if control || dns.action() != "" {
 		const controlChange = "Set Talos memory requests to 384Mi for API server, 128Mi for controller manager and 48Mi for scheduler"
-		const dnsChange = "Set CoreDNS memory request to 32Mi per replica"
 		if planOnly {
 			if control {
 				p.Change("controlplane", "memory", controlChange)
 			}
-			if dns != nil {
-				p.Change("coredns", "memory", dnsChange)
+			if dns.failed && dns.memory == "32Mi" {
+				p.Block("coredns", "rollout", errDNSRollout.Error())
+			} else if dns.action() != "" {
+				p.Change("coredns", "memory", dns.action())
 			}
 			return d, p, nil, nil
 		}
-		if err = source.Verify(ctx); err != nil {
-			return d, p, nil, err
-		}
 		if control {
 			step(controlChange)
-			if err = updateControlPlane(ctx, c, access); err != nil {
+			if err = peering.ControlPlaneRequests(ctx, c, access, source.Verify); err != nil {
 				return d, p, nil, err
 			}
 			step("Waiting for the control plane to recover")
@@ -95,15 +94,24 @@ func observePlatform(ctx context.Context, c intent.Config, source installation.S
 				return d, p, nil, err
 			}
 			p = compare(c, d)
-			dns, err = dnsPatch(ctx, access)
+			dns, err = readDNS(ctx, access.Kubernetes)
 			if err != nil {
 				return d, p, nil, err
 			}
 		}
-		if dns != nil {
-			step(dnsChange)
-			if _, err = access.Kubernetes(ctx, "PATCH", dnsPath+"?fieldManager=chomage-bootstrap", dns, 1<<20); err != nil {
+		if dns.action() != "" {
+			step(dns.action())
+			if err = dns.reconcile(ctx, access.Kubernetes, source.Verify); err != nil {
 				return d, p, nil, err
+			}
+			// Delivery capacity and health must reflect the new replicas.
+			d, err = access.Live(ctx, c)
+			if err != nil {
+				return d, p, nil, err
+			}
+			p = compare(c, d)
+			if !controllerCandidate(c, d, p) {
+				return d, p, nil, nil
 			}
 		}
 	}

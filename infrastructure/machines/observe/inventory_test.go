@@ -2,6 +2,7 @@ package observe
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -51,5 +52,33 @@ func TestPartialTalosEvidenceNeverSuggestsDebian(t *testing.T) {
 		if _, err := inspectMachine(t.Context(), f, c, "beacon"); err == nil || errors.Is(err, ErrTalosUnavailable) != (step == bootQuery) {
 			t.Fatalf("unsafe fallback for %s, %v", step, err)
 		}
+	}
+}
+
+func TestRetirementRequiresCompleteMembership(t *testing.T) {
+	for _, test := range []string{"absent", "renamed", "conflicting-name", "unavailable", "truncated"} {
+		t.Run(test, func(t *testing.T) {
+			c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+			f := memberTranscript(t, c)
+			const former = "78591404-c5b9-453b-a553-186dc2b343a5"
+			c.Retired = map[string]string{"former": former}
+			switch test {
+			case "renamed":
+				f.kubeData[nodesPath] = strings.Replace(f.kubeData[nodesPath], c.Machines["east"].Identity.UUID, former, 1)
+			case "conflicting-name":
+				f.kubeData[nodesPath] = strings.Replace(f.kubeData[nodesPath], c.Machines["east"].Hostname, "former", 1)
+			case "unavailable":
+				f.kubeData[nodesPath] = ""
+			case "truncated":
+				f.kubeData[nodesPath] = strings.Replace(f.kubeData[nodesPath], `"items":`, `"metadata":{"continue":"next"},"items":`, 1)
+			}
+			got, err := membership(t.Context(), f, c)
+			if (test == "absent") != (err == nil) || err != nil && got.UID != "" {
+				t.Fatal("unsafe retirement observation", err)
+			}
+			if test == "renamed" && !strings.Contains(err.Error(), "retired identity") || test == "conflicting-name" && !strings.Contains(err.Error(), "different identity") {
+				t.Fatal("missing retirement diagnostic", err)
+			}
+		})
 	}
 }

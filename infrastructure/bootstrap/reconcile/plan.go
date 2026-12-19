@@ -125,6 +125,20 @@ func SafeToStop(voters, healthy int, stoppingHealthy bool) bool {
 	return healthy >= voters/2+1
 }
 
+// Retirement checks both the former name and the hardware identity. Only
+// a complete authenticated membership list can establish absence.
+func Retirement(retired map[string]string, name, uuid string) *Finding {
+	if id, ok := retired[name]; ok && id != uuid {
+		return &Finding{name, "identity-mismatch", "retired name has a different identity, verify the node and retain all data"}
+	}
+	for former, id := range retired {
+		if id == uuid {
+			return &Finding{former, "retired", "retired identity still present, verify data, drain, membership and quorum before proceeding"}
+		}
+	}
+	return nil
+}
+
 func Compare(c intent.Config, s State) Plan {
 	return compare(c, s, nil)
 }
@@ -160,16 +174,25 @@ func compare(c intent.Config, s State, members *Members) Plan {
 		if _, active := c.Machines[n]; active {
 			continue
 		}
-		id, retire := c.Retired[n]
+		observed := s.Machines[n]
 		if !intent.Name(n) {
 			p.Block("cluster", "unknown", "unidentified machine")
 			continue
 		}
-		if !retire || id != s.Machines[n].Identity.UUID {
-			p.Block(n, "orphan", "machine outside inventory, retain data and verify identity")
-			continue
+		if id, retired := c.Retired[n]; retired {
+			if observed.Phase == Absent && (observed.Identity.UUID == "" || observed.Identity.UUID == id) {
+				continue
+			}
+			if observed.Phase == Unreachable || observed.Identity.UUID == "" {
+				p.Block(n, "unknown", "cannot verify retired identity, inspect cluster membership")
+				continue
+			}
 		}
-		p.Block(n, "retired", "retirement declared, verify data, drain, membership and quorum before proceeding")
+		if finding := Retirement(c.Retired, n, observed.Identity.UUID); finding != nil {
+			p.Blockers = append(p.Blockers, *finding)
+		} else {
+			p.Block(n, "orphan", "machine outside inventory, retain data and verify identity")
+		}
 	}
 	if s.SystemUID == "" {
 		p.Block("cluster", "unknown", "Kubernetes identity unknown, never reinitialize etcd")

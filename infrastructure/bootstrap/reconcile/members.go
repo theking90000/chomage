@@ -67,3 +67,18 @@ func (m Members) Previous(name string) Members {
 // Compare checks every machine and cluster invariant. Flux installation
 // can follow machine enrollment, so its state is outside this check.
 func (m Members) Compare(s State) Plan { return compare(m.current, s, &m) }
+
+// Retain includes a declared worker only on a host that already routes to
+// it. It grants no membership or permission to contact the pending machine.
+func (m *Members) Retain(host, worker string, declared *intent.Tunnel) error {
+	if m.desired.Tunnel == nil {
+		m.desired = m.current
+		m.desired.Tunnel = m.current.Tunnel.WithPreparedPeer(worker, declared.Peers[worker])
+		m.extended = map[string]bool{}
+	}
+	if _, ok := m.desired.Tunnel.Peers[worker]; !ok {
+		return errors.New("conflicting prepared workers, inspect WireGuard peers before joining")
+	}
+	m.extended[host] = true
+	return nil
+}

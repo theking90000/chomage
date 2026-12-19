@@ -93,16 +93,16 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	defer step("Finished")
 	step("Reading and validating YAML resources")
 	files, err := intent.ReadFiles(*path)
-	var c intent.Config
+	var desired intent.Config
 	if err == nil {
 		if *fixture != "" {
-			c, err = files.Compile()
+			desired, err = files.Compile()
 		} else {
-			c, err = files.Draft()
+			desired, err = files.Draft()
 		}
 	}
 	if err == nil {
-		err = flux.CheckRepositoryClient(c)
+		err = flux.CheckRepositoryClient(desired)
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
@@ -113,7 +113,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "Invalid Key resources,", err)
 		return 1
 	}
-	draft := c.GitOps != nil && len(c.ControlPlanes()) == 0
+	draft := desired.GitOps != nil && len(desired.ControlPlanes()) == 0
 	if *validate {
 		if *machineReadable {
 			if draft {
@@ -122,7 +122,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 				fmt.Fprintln(out, `{"valid":true}`)
 			}
 		} else {
-			fmt.Fprintf(out, "Valid configuration · %d machine(s)\n", len(c.Machines))
+			fmt.Fprintf(out, "Valid configuration · %d machine(s)\n", len(desired.Machines))
 		}
 		return 0
 	}
@@ -137,7 +137,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return draftPlan(keys, out, errOut, *machineReadable)
 	}
 	timeout := 15 * time.Minute
-	if !*planOnly && c.GitOps != nil {
+	if !*planOnly && desired.GitOps != nil {
 		timeout = time.Hour
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -154,25 +154,29 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	var session *profile.Session
 	var access observe.Access
 	var source installation.Source
+	// The source remains bound to the validated declarations. Native clients
+	// receive only the separate projection of authenticated members.
+	var c intent.Config
 	mode := "read only"
 	if *fixture != "" {
+		c = desired
 		mode = "offline simulation"
 		step("Comparing offline observations")
 		d.State, err = offline(*fixture)
 		p = compare(c, d)
 	} else {
-		if keys == nil || c.GitOps == nil {
+		if keys == nil || desired.GitOps == nil {
 			fmt.Fprintln(errOut, "Missing the encrypted Key resources. Use the complete private checkout.")
 			return 1
 		}
 		detail("Checking the local Git checkout")
-		repo, e := gitaccess.OpenCheckout(ctx, *path, c)
+		repo, e := gitaccess.OpenCheckout(ctx, *path, desired)
 		if e != nil {
 			fmt.Fprintln(errOut, "Reconciliation requires a clean main checkout. Commit and push your edits.", e)
 			return 1
 		}
 		step("Unlocking and verifying encrypted keys")
-		session, err = profile.OpenDesired(ctx, *path, c)
+		session, err = profile.OpenDesired(ctx, *path, desired)
 		if err != nil {
 			fmt.Fprintln(errOut, "Cannot unlock the instance,", err)
 			return 1
@@ -180,8 +184,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		defer session.Close()
 		opts := installation.Options{PlanOnly: *planOnly, Progress: errOut, Step: step}
 		detail("Preparing Talos and Kubernetes credentials")
-		desired := c
-		c, err = session.Bootstrap(ctx)
+		var base intent.Config
+		base, err = session.Bootstrap(ctx)
 		if err == nil {
 			dir, err = session.Runtime()
 		}
@@ -191,13 +195,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		source = installation.FromCheckout(repo, desired, dir)
 		var stop func()
-		if c.Tunnel != nil {
+		if base.Tunnel != nil {
 			detail("Opening the WireGuard transport")
 		}
-		ctx, stop, err = operator.Open(ctx, c, session)
+		ctx, stop, err = operator.Open(ctx, base, session)
 		if err == nil {
 			defer stop()
-			c, err = source.Resolve(ctx, c, dir, session, opts)
+			c, err = source.Resolve(ctx, base, dir, session, opts)
 			var need installation.Need
 			if errors.As(err, &need) && *planOnly {
 				return printNeed(out, *machineReadable, need.Description, true)

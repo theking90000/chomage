@@ -177,3 +177,16 @@ func TestQuorum(t *testing.T) {
 		}
 	}
 }
+
+func TestRetiredMachineAbsence(t *testing.T) {
+	c, s := sample(t)
+	const former = "a77389ac-b9e3-4368-b731-b326b21008ad"
+	c.Retired = map[string]string{"former": former}
+	for _, phase := range []Phase{Absent, Unreachable, Installed} {
+		s.Machines["former"] = Machine{Identity: intent.Identity{UUID: former}, Phase: phase}
+		plan := Compare(c, s)
+		if plan.Converged() != (phase == Absent) || len(plan.Changes) > 0 {
+			t.Fatal(phase, plan)
+		}
+	}
+}

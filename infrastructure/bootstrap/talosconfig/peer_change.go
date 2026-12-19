@@ -16,11 +16,9 @@ type PeerChange struct {
 	Payload           []byte
 }
 
-// PlanPeerChange regenerates both sides of one prepared worker enrollment
-// offline. The caller authenticates the checkpoint, private key and secrets,
-// authorizes dispatch, and compares both live and persistent readbacks using
-// ConfigDigest. No live configuration is used to construct the payload.
-func PlanPeerChange(ctx context.Context, c intent.Config, name string, private, secrets []byte, keys map[string][]byte) (PeerChange, error) {
+// PlanPeerChange binds a native desired payload to the authenticated
+// configuration on this boot. The observed bytes are comparison input only.
+func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, private, secrets []byte, keys map[string][]byte) (PeerChange, error) {
 	if err := ctx.Err(); err != nil {
 		return PeerChange{}, err
 	}
@@ -31,10 +29,6 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, private, 
 	before, after, err := c.JoinNetworks()
 	if err != nil || before.Machines[name].Role == "" {
 		return PeerChange{}, errRequest
-	}
-	previousMesh, err := TunnelMesh(before)
-	if err != nil {
-		return PeerChange{}, err
 	}
 	desiredMesh, err := TunnelMesh(after)
 	if err != nil {
@@ -50,32 +44,24 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, private, 
 	if !workerCA(os, trust.TalosCA) || !workerCA(kube, trust.KubernetesCA) {
 		return PeerChange{}, errInput
 	}
-	render := func(view intent.Config, mesh networking.Mesh) ([]byte, error) {
-		r, err := enrolledRequest(view, name, mesh)
-		if err != nil {
-			return nil, err
-		}
-		r, err = r.withNetwork(mesh, name, private)
-		if err != nil {
-			return nil, err
-		}
-		defer clear(r.NetworkPatch)
-		if err := r.AttachNetworks(view, name, keys); err != nil {
-			return nil, err
-		}
-		r.Secrets = secrets
-		return Generate(ctx, r)
-	}
-	previous, err := render(before, previousMesh)
+	r, err := enrolledRequest(after, name, desiredMesh)
 	if err != nil {
 		return PeerChange{}, err
 	}
-	defer clear(previous)
-	desired, err := render(after, desiredMesh)
+	r, err = r.withNetwork(desiredMesh, name, private)
 	if err != nil {
 		return PeerChange{}, err
 	}
-	change, err := verifyPeerChange(previous, desired, c, name, previousMesh)
+	defer clear(r.NetworkPatch)
+	if err := r.AttachNetworks(after, name, keys); err != nil {
+		return PeerChange{}, err
+	}
+	r.Secrets = secrets
+	desired, err := Generate(ctx, r)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	change, err := verifyPeerChange(current, desired, before, after, name, trust.Joining, keys)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -83,11 +69,14 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, private, 
 		clear(desired)
 		return PeerChange{}, err
 	}
+	if change.Previous == change.Desired {
+		clear(desired)
+	}
 	return change, nil
 }
 
-func verifyPeerChange(previous, desired []byte, c intent.Config, name string, mesh networking.Mesh) (PeerChange, error) {
-	oldDocs, err := configDocuments(previous)
+func verifyPeerChange(previous, desired []byte, prior, next intent.Config, name, joining string, keys map[string][]byte) (PeerChange, error) {
+	oldHash, err := ConfigDigest(previous)
 	if err != nil {
 		return PeerChange{}, err
 	}
@@ -95,63 +84,44 @@ func verifyPeerChange(previous, desired []byte, c intent.Config, name string, me
 	if err != nil {
 		return PeerChange{}, err
 	}
-	oldHash, err := digestDocuments(oldDocs)
-	if err != nil {
-		return PeerChange{}, err
-	}
 	newHash, err := digestDocuments(newDocs)
 	if err != nil {
 		return PeerChange{}, err
 	}
-	// A joining endpoint can replace a relay for existing destinations.
-	// Verify both complete route sets before comparing unrelated fields.
-	before, err := mesh.WireGuard(name)
-	if err != nil {
-		return PeerChange{}, err
-	}
-	after, err := networking.Plan(c.Tunnel, name)
-	if err != nil {
-		return PeerChange{}, err
-	}
-	strip := func(docs map[string]object, plan networking.WireGuard) bool {
-		wg := docs[wgID]
-		if !matchesWireGuard(wg, plan) {
-			return false
-		}
-		delete(wg, "peers")
-		delete(wg, "routes")
-		if mesh.Operator != nil {
-			if !reflect.DeepEqual(docs[udpID], wireRule(plan)) {
-				return false
-			}
-			delete(docs, udpID)
-		}
-		return true
-	}
-	// An explicit grant can become active when its worker joins. Only
-	// subtract the exact expected documents from each side of the diff.
-	if len(c.ClusterAccess) != 0 {
-		old, next, e := c.JoinNetworks()
-		if e != nil || !stripAccess(oldDocs, old, name) || !stripAccess(newDocs, next, name) {
+	if oldHash == newHash {
+		// Only a fully prepared configuration may be a no-op.
+		out, err := networkEdit(previous, next, name, nil, keys)
+		defer clear(out)
+		if err != nil || out != nil {
 			return PeerChange{}, errVerify
 		}
+		return PeerChange{Previous: oldHash, Desired: newHash}, nil
 	}
-	joining := c.Tunnel.Peers[c.Cluster.Trust.Joining]
-	if oldHash == newHash || !strip(oldDocs, before) || !strip(newDocs, after) || !subtractNodeRules(newDocs, mesh, name, joining) || !reflect.DeepEqual(oldDocs, newDocs) {
+	// Ordinary edits must already have converged. Do not mix unrelated
+	// policy changes into the rollback window for admission.
+	pending, err := networkEdit(previous, prior, name, nil, keys)
+	defer clear(pending)
+	if err != nil || pending != nil {
+		return PeerChange{}, errVerify
+	}
+	mesh, err := TunnelMesh(prior)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	observed, err := mesh.WireGuard(name)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	updated, err := networkEdit(previous, next, name, &observed, keys)
+	defer clear(updated)
+	if err != nil || updated == nil {
+		return PeerChange{}, errVerify
+	}
+	expected, err := configDocuments(updated)
+	if err != nil || !subtractNodeRules(newDocs, mesh, name, next.Tunnel.Peers[joining]) || !reflect.DeepEqual(expected, newDocs) {
 		return PeerChange{}, errVerify
 	}
 	return PeerChange{Previous: oldHash, Desired: newHash, Payload: desired}, nil
-}
-
-func stripAccess(docs map[string]object, c intent.Config, name string) bool {
-	for _, rule := range clusterAccessRules(c, name) {
-		id := documentID(rule)
-		if !reflect.DeepEqual(docs[id], rule) {
-			return false
-		}
-		delete(docs, id)
-	}
-	return true
 }
 
 func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join intent.TunnelPeer) bool {

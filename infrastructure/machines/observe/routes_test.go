@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 func routeRecord(ip, id, fields string) string {
@@ -217,5 +219,32 @@ func TestPeerlessHubPermitsOnlyLocalKernelRoutes(t *testing.T) {
 		if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
 			t.Fatal("unverified routes accepted")
 		}
+	}
+}
+
+func TestObserveIndependentChangesAcrossPartialAdmission(t *testing.T) {
+	c := memberIntent(t, intent.Prepared)
+	c.Tunnel.Operator = testOperator(t)
+	prior, extended := memberViews(t, c)
+	transcript := memberTranscript(t, prior)
+	// The hub persisted the new worker, but the registered spoke has not.
+	transcript.setPeers(extended, "beacon")
+	laptop, err := networking.PublicKey(bytes.Repeat([]byte{91}, 32))
+	mustMember(t, err)
+	prior.Tunnel.External = map[string]string{"10.68.0.42": laptop}
+	check := buildCheck(t, prior, nil)
+	check.networks = map[string]HostNetwork{}
+	check.declared = extended.Tunnel
+	_, err = check.observe(t.Context(), transcript)
+	mustMember(t, err)
+	if len(check.networks) != 2 || check.networks["beacon"].Prepared != "west" || check.networks["east"].Prepared != "" ||
+		check.networks["beacon"].Evidence.Previous == nil || check.networks["east"].Evidence.Previous == nil ||
+		check.networks["beacon"].Boot == "" || prior.NodeAddress("west") != "" {
+		t.Fatal("did not preserve per-host worker preparation while detecting independent peer drift")
+	}
+	// The route alone cannot authorize a different worker identity.
+	replaceMember(t, transcript.talosData[hubNodeIP], observedLinks, extended.Tunnel.Peers["west"].PublicKey, laptop)
+	if _, err = check.observe(t.Context(), transcript); err == nil {
+		t.Fatal("accepted a substituted worker key")
 	}
 }

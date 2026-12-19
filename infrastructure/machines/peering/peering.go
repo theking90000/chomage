@@ -1,7 +1,5 @@
-// Package peering adds one authenticated worker to an existing WireGuard
-// network. It only updates previously enrolled machines, before booting the
-// worker. The instance checkpoint and active/persistent Talos records suffice
-// for recovery on another workstation.
+// Package peering reconciles network policy on enrolled Talos machines.
+// Worker admission additionally uses a trial with automatic rollback.
 package peering
 
 import (
@@ -34,7 +32,7 @@ var (
 type Review struct {
 	Verify  func(context.Context) error
 	Confirm func(context.Context, string, string) error
-	Plan    func(context.Context, string) (talosconfig.PeerChange, error)
+	Plan    func(context.Context, string, []byte) (talosconfig.PeerChange, error)
 }
 
 type snapshot struct {
@@ -42,9 +40,19 @@ type snapshot struct {
 	active, persistent [32]byte
 }
 
+func (s snapshot) check(want snapshot) error {
+	if s.boot != want.boot {
+		return errIdentity
+	}
+	if s != want {
+		return errConflict
+	}
+	return nil
+}
+
 type rollout struct {
 	Review
-	inspect func(context.Context, string) (snapshot, error)
+	inspect func(context.Context, string) (snapshot, []byte, error)
 	apply   func(context.Context, string, []byte, mode) error
 	health  func(context.Context, map[string]bool) error
 }
@@ -90,19 +98,21 @@ func (r rollout) run(ctx context.Context, c, prior intent.Config) error {
 	start, finish := map[string]snapshot{}, map[string]snapshot{}
 	extended := map[string]bool{}
 	for _, host := range names {
-		now, err := r.inspect(ctx, host)
+		now, raw, err := r.inspect(ctx, host)
 		if err != nil {
 			return fmt.Errorf("%s, %w", host, err)
 		}
 		if now.active != now.persistent || !intent.UUID(now.boot) {
+			clear(raw)
 			return fmt.Errorf("%s, %w", host, errConflict)
 		}
-		plan, err := r.Plan(ctx, host)
+		plan, err := r.Plan(ctx, host, raw)
+		clear(raw)
 		clear(plan.Payload)
 		if err != nil {
 			return err
 		}
-		if plan.Previous == plan.Desired || (now.active != plan.Previous && now.active != plan.Desired) {
+		if now.active != plan.Previous || plan.Desired == ([32]byte{}) {
 			return fmt.Errorf("%s, %w", host, errConflict)
 		}
 		start[host] = now
@@ -129,17 +139,12 @@ func (r rollout) run(ctx context.Context, c, prior intent.Config) error {
 }
 
 func (r rollout) same(ctx context.Context, host string, want snapshot) error {
-	got, err := r.inspect(ctx, host)
+	got, raw, err := r.inspect(ctx, host)
+	clear(raw)
 	if err != nil {
 		return err
 	}
-	if got.boot != want.boot {
-		return errIdentity
-	}
-	if got != want {
-		return errConflict
-	}
-	return nil
+	return got.check(want)
 }
 
 func reviewText(c intent.Config, host string) string {
@@ -158,7 +163,16 @@ func reviewText(c intent.Config, host string) string {
 // A verified trial authorizes only the same payload on the same boot.
 // Stop well before automatic rollback to leave time for the final RPC.
 func (r rollout) update(ctx context.Context, c intent.Config, host string, start, saved snapshot, extended map[string]bool) error {
-	plan, err := r.Plan(ctx, host)
+	now, raw, err := r.inspect(ctx, host)
+	if err != nil {
+		return err
+	}
+	if now != start {
+		clear(raw)
+		return errConflict
+	}
+	plan, err := r.Plan(ctx, host, raw)
+	clear(raw)
 	defer clear(plan.Payload)
 	if err != nil {
 		return err
@@ -194,10 +208,10 @@ func (r rollout) update(ctx context.Context, c intent.Config, host string, start
 
 	window, cancel := context.WithTimeout(ctx, rollback-time.Minute)
 	defer cancel()
-	if err = r.apply(window, host, plan.Payload, trial); err != nil {
-		return errors.Join(errTrial, err)
-	}
 	testing := snapshot{start.boot, plan.Desired, plan.Previous}
+	if err = r.apply(window, host, plan.Payload, trial); err != nil {
+		return errors.Join(errTrial, err, r.same(ctx, host, testing))
+	}
 	if err = r.same(window, host, testing); err != nil {
 		return errors.Join(errTrial, err)
 	}
@@ -215,7 +229,7 @@ func (r rollout) update(ctx context.Context, c intent.Config, host string, start
 		return errors.Join(errTrial, context.DeadlineExceeded)
 	}
 	if err = r.apply(window, host, plan.Payload, persist); err != nil {
-		return err
+		return errors.Join(err, r.same(ctx, host, saved))
 	}
 	if err = r.same(ctx, host, saved); err != nil {
 		return errors.Join(errUnconfirmed, err)

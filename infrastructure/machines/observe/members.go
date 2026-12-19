@@ -17,6 +17,28 @@ var (
 	errMembers     = errors.New("cluster membership or health differs from the enrolled platform")
 )
 
+// HostNetwork binds a public observation to the verified Talos and
+// Kubernetes boot. Prepared is a retained peer, never an install decision.
+type HostNetwork struct {
+	Boot, Prepared string
+	Evidence       *reconcile.TunnelEvidence
+}
+
+// ExistingNetworks verifies registered members before enrollment. Only
+// supported network drift may remain. Flux need not yet be installed.
+func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, declared *intent.Tunnel) (map[string]HostNetwork, error) {
+	m, err := reconcile.NewMembers(current, nil)
+	if err != nil || declared == nil {
+		return nil, errMembers
+	}
+	networks := map[string]HostNetwork{}
+	_, err = a.checkMembership(ctx, current, memberCheck{members: m, declared: declared, networks: networks})
+	if err != nil {
+		return nil, err
+	}
+	return networks, nil
+}
+
 // CheckMembers verifies the current Tunnel platform without requiring Flux.
 // For a prepared or installing worker, extended marks the existing machines
 // that must already have the new peer set. The joining worker is never read.
@@ -48,8 +70,10 @@ func (a Access) Joined(ctx context.Context, c intent.Config) (string, error) {
 }
 
 type memberCheck struct {
-	members reconcile.Members
-	joining string
+	members  reconcile.Members
+	joining  string
+	declared *intent.Tunnel
+	networks map[string]HostNetwork
 }
 
 func (a Access) checkMembership(ctx context.Context, prior intent.Config, check memberCheck) (string, error) {
@@ -150,7 +174,20 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 		ordered = append(ordered, nodes[name])
 	}
 	d.matchNodes(c, hosts, ordered, pods, true)
-	if len(d.Issues) != 0 || !check.members.Compare(*s).Converged() {
+	plan := check.members.Compare(*s)
+	if check.networks != nil {
+		for _, change := range plan.Changes {
+			if change.Code != "wireguard" {
+				return "", errMembers
+			}
+		}
+		for name, a := range s.Machines {
+			network := check.networks[name]
+			network.Boot, network.Evidence = boots[name], a.Tunnel
+			check.networks[name] = network
+		}
+	}
+	if len(d.Issues) != 0 || len(plan.Blockers) != 0 || check.networks == nil && !plan.Converged() {
 		return "", errMembers
 	}
 	if ns, err := systemNamespace(ctx, r); err != nil || !activeSystem(ns, c) {

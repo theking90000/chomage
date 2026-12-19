@@ -25,6 +25,10 @@ const MaxDocument = 1 << 20
 // Config is the public state derived from resource streams. Use Files.Compile
 // or Files.Draft to read them and Split to create a new set of resources.
 type Config struct {
+	// Bootstrap projections retain a read-only reference to the original
+	// declaration map for references outside the enrolled machine set.
+	declaredMachines map[string]Machine
+
 	Cluster        Cluster
 	Tunnel         *Tunnel
 	Additional     map[string]*Tunnel `json:"-" yaml:"-"` // Other resolved networks on managed machines.
@@ -356,7 +360,7 @@ func (c Config) validate(draft bool) error {
 	} else if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA {
 		return errors.New("cluster.trust requires two different SHA-256 fingerprints")
 	} else if t.Pending != "" {
-		if !draft || c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 ||
+		if !draft || c.GitOps == nil || !c.GitOps.SingleBranch() || (len(c.Retired) > 0 && t.SystemUID == "") ||
 			!slices.Contains([]string{Prepared, Installing, StartingEtcd}, t.Pending) {
 			return errors.New("installation checkpoint cannot authorize ordinary cluster access")
 		}

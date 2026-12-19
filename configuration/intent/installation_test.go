@@ -120,3 +120,49 @@ func TestWorkerCheckpointPreservesClusterIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
+	c := enrollment(t)
+	pins := c.Cluster.Trust
+	c.Cluster.Trust = Trust{}
+	c.Machines["west"] = Machine{Role: "worker", Address: "192.168.10.11"}
+	c.Machines["arm"] = Machine{Role: "worker", Address: "192.168.10.12"}
+	c.Networks = map[string]Network{"backbone": {Subnet: "10.68.0.0/24"}}
+	c.NetworkMembers = map[string]NetworkMember{
+		"beacon": {Machine: "beacon", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.10:51820", Key: "hub"},
+		"west":   {Machine: "west", Network: "backbone", Address: "10.68.0.2", Endpoint: "192.0.2.20:51820", Relay: true, Key: "west"},
+		"arm":    {Machine: "arm", Network: "backbone", Address: "10.68.0.3", Key: "arm"},
+		"laptop": {Network: "backbone", Address: "10.68.0.4", Key: "laptop"},
+	}
+	c.Applications = map[string]Application{"app": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "west"}}}
+	public := map[string]string{}
+	keys := KeySet{}
+	for i, name := range []string{"hub", "west", "arm", "laptop", "recovery-wireguard"} {
+		public[name] = testTunnelKey(t, byte(i+1))
+		keys[name] = testKeys(t)["private-data"]
+	}
+	base, err := c.Bootstrap(public, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Cluster.Trust = pins
+	state := Installation{Machines: map[string]Machine{"beacon": c.Machines["beacon"]}, SystemUID: pins.SystemUID}
+	view := state.View(base)
+	if err := view.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(base.Tunnel.Peers) != 3 || len(view.Tunnel.Peers) != 1 || view.Tunnel.External["10.68.0.4"] != public["laptop"] || c.Tunnel != nil || c.Cluster.Trust != (Trust{}) {
+		t.Fatal("incorrect projection or mutated intent")
+	}
+	if state.Workers(base)[0] != "west" {
+		t.Fatal("relay must precede clients")
+	}
+	state.Joining = "arm"
+	if state.Workers(base)[0] != "arm" {
+		t.Fatal("prepared join must resume first")
+	}
+	view.Applications = map[string]Application{"app": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "missing"}}}
+	if view.Validate() == nil {
+		t.Fatal("accepted a reference absent from the declaration")
+	}
+}

@@ -13,18 +13,19 @@ import (
 // A missing Kubernetes response is never permission to bootstrap etcd.
 // The native commissioning check independently verifies the installed boot,
 // empty data directory, service state and absence of an existing member.
-func (i *installer) commission(ctx context.Context, c intent.Config, fresh bool) (observe.Membership, error) {
+func (i *installer) commission(ctx context.Context, state intent.Installation, fresh bool) (observe.Membership, error) {
 	var none observe.Membership
 	var boot string
 	if fresh {
-		c.Cluster.Trust.Pending = intent.Prepared
+		state.Pending = intent.Prepared
 		var err error
-		boot, err = i.install(ctx, c)
+		boot, err = i.install(ctx, state)
 		if err != nil {
 			return none, err
 		}
 	}
-	c.Cluster.Trust.Pending = intent.Installing
+	state.Pending = intent.Installing
+	c := state.View(i.desired)
 	i.opts.step("Checking the installed boot and etcd state")
 	check := func(ctx context.Context) (proof, error) { return i.ops.check(ctx, c, i.dir) }
 	var p proof
@@ -38,7 +39,7 @@ func (i *installer) commission(ctx context.Context, c intent.Config, fresh bool)
 		p, err = observeUntilReady(ctx, i.opts, check)
 	}
 	if errors.Is(err, commission.ErrEtcdActive) {
-		return i.waitControlPlane(ctx, c)
+		return i.waitControlPlane(ctx, state)
 	}
 	if err != nil {
 		return none, fmt.Errorf("etcd initialization withheld, %w", err)
@@ -52,20 +53,21 @@ func (i *installer) commission(ctx context.Context, c intent.Config, fresh bool)
 	if err = i.verify(ctx); err != nil {
 		return none, err
 	}
-	c.Cluster.Trust.Pending = intent.StartingEtcd
+	state.Pending = intent.StartingEtcd
 	fmt.Fprintln(i.ui.out, "Starting the control plane…")
-	if err = p.start(ctx, c, i.once()); err != nil && !errors.Is(err, commission.ErrAmbiguous) && !errors.Is(err, commission.ErrEtcdActive) {
+	if err = p.start(ctx, state.View(i.desired), i.once()); err != nil && !errors.Is(err, commission.ErrAmbiguous) && !errors.Is(err, commission.ErrEtcdActive) {
 		return none, err
 	}
-	return i.waitControlPlane(ctx, c)
+	return i.waitControlPlane(ctx, state)
 }
 
-func (i *installer) waitControlPlane(ctx context.Context, c intent.Config) (observe.Membership, error) {
+func (i *installer) waitControlPlane(ctx context.Context, state intent.Installation) (observe.Membership, error) {
 	var none observe.Membership
 	if i.opts.PlanOnly {
 		return none, Need{"Wait for existing etcd and Kubernetes to become ready"}
 	}
-	c.Cluster.Trust.Pending = intent.StartingEtcd
+	state.Pending = intent.StartingEtcd
+	c := state.View(i.desired)
 	i.opts.step("Waiting for etcd and Kubernetes readiness")
 	uid, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.ready(ctx, c, i.dir) })
 	if err != nil {
@@ -74,9 +76,8 @@ func (i *installer) waitControlPlane(ctx context.Context, c intent.Config) (obse
 	if !intent.UUID(uid) {
 		return none, commission.ErrIdentity
 	}
-	c.Cluster.Trust.Pending = ""
-	c.Cluster.Trust.SystemUID = uid
-	live, err := i.ops.membership(ctx, c, i.dir)
+	state.Pending, state.SystemUID = "", uid
+	live, err := i.ops.membership(ctx, state.View(i.desired), i.dir)
 	if err != nil {
 		return none, err
 	}

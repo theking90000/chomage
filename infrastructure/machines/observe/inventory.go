@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -205,6 +206,9 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 	seen := map[string]bool{}
 	for _, n := range nodes.Items {
 		id := strings.ToLower(n.Status.NodeInfo.SystemUUID)
+		if f := reconcile.Retirement(c.Retired, n.Metadata.Name, id); f != nil {
+			return Membership{}, fmt.Errorf("%s, %s", f.Target, f.Reason)
+		}
 		name := byHost[n.Metadata.Name]
 		if name == "" || result.Nodes[name] != "" || !intent.UUID(n.Metadata.UID) || n.Metadata.DeletionTimestamp != "" || !intent.UUID(id) || seen[id] {
 			return Membership{}, errMembers

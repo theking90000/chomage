@@ -95,7 +95,8 @@ func (i *installer) wipe(ctx context.Context, name string, m intent.Machine) err
 
 // Approving a disk is local to this invocation and exact observed boot. All
 // machine and source checks run again before the irreversible handoff.
-func (i *installer) install(ctx context.Context, c intent.Config) (string, error) {
+func (i *installer) install(ctx context.Context, state intent.Installation) (string, error) {
+	c := state.View(i.desired)
 	name := c.InstallTarget()
 	m := c.Machines[name]
 	if i.opts.PlanOnly || m.Provisioning == nil || c.Cluster.Trust.Pending != intent.Prepared {
@@ -122,8 +123,8 @@ func (i *installer) install(ctx context.Context, c intent.Config) (string, error
 	if err != nil {
 		return "", err
 	}
-	installing := c
-	installing.Cluster.Trust.Pending = intent.Installing
+	state.Pending = intent.Installing
+	installing := state.View(i.desired)
 	material, err := i.keys.MachineConfig(ctx, installing)
 	if err != nil {
 		return "", err

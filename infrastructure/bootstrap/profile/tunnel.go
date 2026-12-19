@@ -142,8 +142,18 @@ func (s *Session) WithNetworks(raw []byte, c intent.Config, host string, observe
 	return talosconfig.WithNetworks(raw, c, host, observed, s.wire)
 }
 
+func (s *Session) ExistingNetworks(raw []byte, c intent.Config, host, prepared string, observed *networking.WireGuard) ([]byte, error) {
+	if prepared == "" {
+		return s.WithNetworks(raw, c, host, observed)
+	}
+	if !s.matches(c) || s.runtime.Tunnel == nil {
+		return nil, errDesired
+	}
+	return talosconfig.ExistingNetworks(raw, c, host, observed, s.wire, prepared, s.runtime.Tunnel.Peers[prepared])
+}
+
 // PeerChange uses the verified in-memory subset. The caller clears Payload.
-func (s *Session) PeerChange(ctx context.Context, c intent.Config, host string) (talosconfig.PeerChange, error) {
+func (s *Session) PeerChange(ctx context.Context, c intent.Config, host string, current []byte) (talosconfig.PeerChange, error) {
 	if c.Cluster.Trust.Pending != intent.Prepared || c.Cluster.Trust.Joining == "" || c.Cluster.Trust.Joining == host ||
 		c.Tunnel == nil || c.Tunnel.Peers[host].Address == "" || !s.installationMatches(c) {
 		return talosconfig.PeerChange{}, errDesired
@@ -153,5 +163,5 @@ func (s *Session) PeerChange(ctx context.Context, c intent.Config, host string) 
 		return talosconfig.PeerChange{}, err
 	}
 	defer clear(key)
-	return talosconfig.PlanPeerChange(ctx, c, host, key, s.files["talos-secrets.yaml"], s.wire)
+	return talosconfig.PlanPeerChange(ctx, c, host, current, key, s.files["talos-secrets.yaml"], s.wire)
 }

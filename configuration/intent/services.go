@@ -236,7 +236,11 @@ func (c Config) validateApplications() error {
 		}
 		if raw, ok := a.Values["machine"]; ok {
 			n, ok := raw.(string)
-			if _, exists := c.Machines[n]; !ok || !exists {
+			declarations := c.Machines
+			if c.declaredMachines != nil {
+				declarations = c.declaredMachines
+			}
+			if _, exists := declarations[n]; !ok || !exists {
 				return fmt.Errorf("application %s references an unknown machine", name)
 			}
 		}

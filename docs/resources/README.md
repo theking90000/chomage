@@ -81,7 +81,7 @@ spec:
   uuid: 1e4dcdd2-5c0b-46c1-8d85-deb5f670c475
 ```
 
-Use the former name and hardware UUID. Both must be absent from the active inventory. If bootstrap still sees this node, it blocks and reports that data, drain, membership and quorum need review. The declaration grants no permission to erase a disk or remove a voter.
+Use the former name and hardware UUID. Both must be absent from the active inventory. A complete authenticated Kubernetes node list without the name or UUID requires no retirement work. A surviving UUID, a reused name or incomplete evidence blocks reconciliation. Verify the node identities, data, drain, membership and quorum before proceeding. The declaration grants no permission to erase a disk or remove a voter.
 
 ## Editing and validation
 

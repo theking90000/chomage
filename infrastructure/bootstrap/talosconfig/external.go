@@ -90,7 +90,8 @@ func verifiedMachine(raw []byte, c intent.Config, name string) (map[string]objec
 	private, err := base64.StdEncoding.Strict().DecodeString(text(wg, "privateKey"))
 	defer clear(private)
 	public, e := networking.PublicKey(private)
-	if err != nil || e != nil || public != node.PublicKey || !reflect.DeepEqual(list(wg, "addresses"), []any{object{"address": node.Address + "/32"}}) {
+	if err != nil || e != nil || public != node.PublicKey || wg["up"] != true || number(wg, "mtu") != networking.WireGuardMTU ||
+		!only(wg, "apiVersion", "kind", "name", "up", "mtu", "addresses", "routes", "privateKey", "listenPort", "peers") || !reflect.DeepEqual(list(wg, "addresses"), []any{object{"address": node.Address + "/32"}}) {
 		return nil, errExternal
 	}
 	return before, nil
@@ -99,9 +100,31 @@ func verifiedMachine(raw []byte, c intent.Config, name string) (map[string]objec
 // WithNetworks makes a single verified edit for all interfaces. Only the
 // peer, route and UDP fields may change on the management interface.
 func WithNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
-	before, err := verifiedMachine(raw, c, name)
-	if err != nil || c.Tunnel.Operator == nil || c.Validate() != nil {
+	return ExistingNetworks(raw, c, name, observed, keys, "", intent.TunnelPeer{})
+}
+
+// ExistingNetworks preserves a previously admitted peer on this host. The
+// caller authenticates its assignment from the full, unlocked inventory.
+func ExistingNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte, prepared string, peer intent.TunnelPeer) ([]byte, error) {
+	if c.Tunnel == nil || c.Tunnel.Operator == nil || c.Validate() != nil {
 		return nil, errExternal
+	}
+	if prepared != "" {
+		if _, ok := c.Machines[prepared]; ok || peer.Address == "" || !intent.TunnelKey(peer.PublicKey) {
+			return nil, errExternal
+		}
+		c.Tunnel = c.Tunnel.WithPreparedPeer(prepared, peer)
+	}
+	return networkEdit(raw, c, name, observed, keys)
+}
+
+// networkEdit is the shared ownership check and difference calculation.
+// Admission separately verifies the inferred node rules and every unowned
+// field against the newly generated native payload.
+func networkEdit(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
+	before, err := verifiedMachine(raw, c, name)
+	if err != nil {
+		return nil, err
 	}
 	desired, err := networking.Plan(c.Tunnel, name)
 	if err != nil {
@@ -111,7 +134,7 @@ func WithNetworks(raw []byte, c intent.Config, name string, observed *networking
 		observed = &desired
 	}
 	wg := before[wgID]
-	if !matchesWireGuard(wg, *observed) || !reflect.DeepEqual(before[udpID], wireRule(*observed)) {
+	if !matchesWireGuard(wg, *observed) || c.Tunnel.Operator != nil && !reflect.DeepEqual(before[udpID], wireRule(*observed)) {
 		return nil, errExternal
 	}
 
@@ -131,13 +154,15 @@ func WithNetworks(raw []byte, c intent.Config, name string, observed *networking
 		}
 		same = same && reflect.DeepEqual(before[id], doc)
 	}
-	if !matchesWireGuard(wg, desired) || !reflect.DeepEqual(before[udpID], wireRule(desired)) {
+	if !matchesWireGuard(wg, desired) || c.Tunnel.Operator != nil && !reflect.DeepEqual(before[udpID], wireRule(desired)) {
 		fields := wireFields(desired)
 		if fields == nil {
 			return nil, errExternal
 		}
 		maps.Copy(wg, fields)
-		before[udpID] = wireRule(desired)
+		if c.Tunnel.Operator != nil {
+			before[udpID] = wireRule(desired)
+		}
 	} else if same {
 		return nil, nil
 	}
