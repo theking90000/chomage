@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -163,7 +164,7 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 }
 
 const operatorStalled = "Flux exhausted retries for the Chomage operator HelmRelease, inspect the release before requesting a retry"
-const operatorPending = "waiting for the Chomage Application controller HelmRelease"
+const operatorPending = "waiting for the Chomage operator HelmRelease"
 
 // Report only known scheduler conditions, never raw messages or pod specs.
 func (k client) operatorWait(ctx context.Context) string {
@@ -172,7 +173,8 @@ func (k client) operatorWait(ctx context.Context) string {
 		return operatorPending
 	}
 	for _, pod := range pods {
-		if field(pod, "spec", "serviceAccountName") != intent.OperatorName {
+		account := field(pod, "spec", "serviceAccountName")
+		if account != intent.OperatorName && account != flux.NetworkController {
 			continue
 		}
 		conditions, _ := child(pod, "status")["conditions"].([]any)

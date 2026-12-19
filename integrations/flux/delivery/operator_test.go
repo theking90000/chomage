@@ -198,6 +198,20 @@ func TestOperatorBootstrap(t *testing.T) {
 		field(release, "spec", "chartRef", "kind") != "OCIRepository" || field(api.live["OCIRepository/chomage-system/chomage-operator"], "spec", "ref", "digest") != intent.OperatorChartDigest {
 		t.Fatal("missing isolated bootstrap release")
 	}
+	const sourceID = "OCIRepository/chomage-system/chomage-operator"
+	source := api.live[sourceID]
+	ref := child(child(source, "spec"), "ref")
+	ref["digest"] = "sha256:" + strings.Repeat("a", 64)
+	pin, err := k.inspect(api.expected[sourceID], source)
+	if err != nil || pin == nil || len(pin.patch) != 3 || pin.patch[2]["path"] != "/spec/ref/digest" || pin.patch[2]["value"] != intent.OperatorChartDigest {
+		t.Fatal("expected conditional chart pin", err)
+	}
+	ref["tag"] = "latest"
+	if _, err = k.inspect(api.expected[sourceID], source); err == nil {
+		t.Fatal("ambiguous operator source accepted")
+	}
+	delete(ref, "tag")
+	ref["digest"] = intent.OperatorChartDigest
 	for _, o := range k.desired() {
 		if o.Kind == "Deployment" {
 			t.Fatal("deployment must be owned by Helm")

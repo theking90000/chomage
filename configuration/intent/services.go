@@ -210,8 +210,8 @@ func (c Config) DeliveryPrerequisites() error {
 const (
 	OperatorNamespace          = "chomage-system"
 	operatorVersion            = "1.1.0"
-	OperatorChartDigest        = "sha256:3550c19b785d85726a7bf1af71d05840f6f4ce31127750cd6f3fbe6ea25f34fe"
-	defaultOperatorImageDigest = "sha256:c2ce99061b5f02567de6f55f524187201360f04f0b07c8a892f8d922f38feada"
+	OperatorChartDigest        = "sha256:e21592f4dcdd14e74e2d329362a27bc9249e787ced0927c60abfe937ca57485d"
+	defaultOperatorImageDigest = "sha256:02f0c27e96ed1a900dfa976ca16546fb37c8296da038cf6d4c26a5e5b57a3bdb"
 )
 
 func DefaultOperator() Application {

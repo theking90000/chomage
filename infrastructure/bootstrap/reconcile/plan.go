@@ -41,13 +41,14 @@ type Machine struct {
 // Only the hub records a verified operator identity. Never retain its endpoint.
 // The separate InternalIP comes from Kubernetes.
 type TunnelEvidence struct {
-	Address         string `json:"address"`
-	PublicKey       string `json:"publicKey"`
-	ListenPort      uint16 `json:"listenPort"`
-	PeerCount       int    `json:"peerCount"`
-	InternalIP      string `json:"internalIP"`
-	OperatorKey     string `json:"operatorKey,omitempty"`
-	OperatorAddress string `json:"operatorAddress,omitempty"`
+	External        map[string]string `json:"external,omitempty"`
+	Address         string            `json:"address"`
+	PublicKey       string            `json:"publicKey"`
+	ListenPort      uint16            `json:"listenPort"`
+	PeerCount       int               `json:"peerCount"`
+	InternalIP      string            `json:"internalIP"`
+	OperatorKey     string            `json:"operatorKey,omitempty"`
+	OperatorAddress string            `json:"operatorAddress,omitempty"`
 }
 
 func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool {
@@ -59,7 +60,10 @@ func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool 
 	count := 1
 	var operatorKey, operatorAddress string
 	if name == c.Tunnel.Hub {
-		count = len(c.Tunnel.Peers) - 1
+		if observed == nil || !maps.Equal(c.Tunnel.External, observed.External) {
+			return false
+		}
+		count = len(c.Tunnel.Peers) - 1 + len(c.Tunnel.External)
 		if op := c.Tunnel.Operator; op != nil {
 			count++
 			operatorKey, operatorAddress = op.PublicKey, op.Address

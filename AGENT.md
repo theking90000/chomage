@@ -27,7 +27,7 @@ This repository contains the reusable product. Keep code, charts, container buil
 | What a command does | [CLI entry point](infrastructure/bootstrap/main.go) and [Git access](integrations/gitaccess/) |
 | How a host joins or recovers | [Installation](infrastructure/bootstrap/installation/), [machine APIs](infrastructure/machines/) and [networking](infrastructure/networking/) |
 | What bootstrap puts in Kubernetes | [Resource definitions](applications/flux/) and [comparison, apply and verification](integrations/flux/delivery/) |
-| What runs continuously | [Application controller](applications/operator/) and [Flux ownership](docs/gitops.md#ownership) |
+| What runs continuously | [Application and Network controllers](applications/operator/) and [Flux ownership](docs/gitops.md#ownership) |
 
 An instance document has `apiVersion: chomage.dev/v1`, `kind`, `metadata.name` and `spec`. Its identity is **kind plus name**. Discover `*.yaml` recursively and support multiple documents separated by `---`. File paths, ordering and wizard history carry no meaning. Handwritten resources must work.
 
@@ -56,7 +56,9 @@ Git → Flux → Chomage Application → Chomage controller → HelmRelease
 
 Events tell controllers when to look. Differences determine what to change. Find the first layer that has fallen behind. Check the fetched Git revision, applied revision, live resource, HelmRelease generation and rollout in order. A healthy Flux controller can coexist with a failed release.
 
-**Share the decision logic wherever responsibilities overlap.** The CLI and operator use the [same digest comparison](applications/operator/reconcile/image.go). The CLI always reconciles the operator image declared in Git, including initial installation and recovery. The built-in digest only seeds `init`. `Cluster.spec.operator.selfUpdate` controls whether the running operator may also patch its own digest. Bootstrap owns its chart, service accounts, RBAC and admission checks. Keep the grant scoped to the named release and the permitted field. Treat the ability to select an executable image as authority to run code with that workload's privileges.
+**Share the decision logic wherever responsibilities overlap.** The CLI and Network controller use the [same network plan](configuration/intent/network_plan.go). The controller watches referenced declarations and updates Network status. Only the CLI verifies and changes the Talos interface. Keep Talos admin credentials out of the cluster.
+
+The CLI and operator use the [same digest comparison](applications/operator/reconcile/image.go). The CLI always reconciles the operator image declared in Git, including initial installation and recovery. The built-in digest only seeds `init`. `Cluster.spec.operator.selfUpdate` controls whether the running operator may also patch its own digest. Bootstrap owns its chart, service accounts, RBAC and admission checks. Keep the grant scoped to the named release and the permitted field. Treat the ability to select an executable image as authority to run code with that workload's privileges.
 
 Keep the dashboard an optional in-cluster application. It can show observations and edit the same Git resources. Recovery must work without it. Add a dedicated controller or sidecar only for a concrete responsibility that existing controllers cannot handle, such as application-specific account provisioning.
 

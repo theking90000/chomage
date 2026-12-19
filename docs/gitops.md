@@ -15,6 +15,7 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
 | Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` by default |
 | Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
+| Chomage Network controller | [Network](resources/network.md#network-status) and referenced declarations against the last CLI verification | Network status. Only the CLI changes Talos WireGuard configuration. |
 | Flux `helm-controller` | Chart and values against the installed Helm release, then rendered manifests against live resources | The Helm release and the Kubernetes objects it manages |
 | Kubernetes Deployment controller | The Pod template and desired replica count against existing ReplicaSets | Which ReplicaSets run and how many replicas each should have |
 
@@ -24,7 +25,7 @@ For a Deployment, the ReplicaSet controller maintains the Pods. The scheduler as
 
 The Git source polls `main` every minute. A push just after a poll can wait almost a minute for discovery. The interval sets the polling frequency. Scheduling and image pulls can take longer. A [new source revision](https://fluxcd.io/flux/components/kustomize/kustomizations/#interval) triggers the Kustomization without waiting for its next periodic check.
 
-The [Chomage controller](../applications/operator/main.go) watches both Applications and HelmReleases in the workload namespace. It queues the affected name on creation, update or deletion and resynchronizes every ten minutes. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
+The [controllers](../applications/operator/main.go) use controller-runtime with separate work queues and namespace-scoped caches. Kubernetes watches enqueue changes and failed reconciliations retry with backoff. The Application controller watches both Applications and HelmReleases in the workload namespace. It queues the affected name on creation, update or deletion and resynchronizes every ten minutes. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
 
 ### Where to look for drift
 

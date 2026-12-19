@@ -143,6 +143,36 @@ func operatorAlias(op intent.TunnelPeer, links map[string]LinkStatus, addresses 
 	return false
 }
 
+// ExternalMetric distinguishes dedicated external /32 routes from node
+// and recovery routes. Unrecognized routes must block reconciliation.
+const ExternalMetric = 2048
+
+// ObservedHub resolves the existing external peers from public evidence.
+// CheckPeers and RoutesMatch still have to verify the whole snapshot.
+func ObservedHub(c intent.Config, peers []PeerStatus, routes map[string]RouteStatus) (*intent.Tunnel, error) {
+	t := *c.Tunnel
+	t.External = map[string]string{}
+	for _, p := range peers {
+		if len(p.AllowedIPs) != 1 {
+			continue
+		}
+		dst := p.AllowedIPs[0]
+		if _, ok := routes[fmt.Sprintf("inet4//%s/%d", dst, ExternalMetric)]; !ok {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(dst)
+		if err != nil || prefix.Bits() != 32 {
+			return nil, ErrLinkMismatch
+		}
+		t.External[prefix.Addr().String()] = p.PublicKey
+	}
+	c.Tunnel = &t
+	if len(t.External) > 0 && c.ValidateAccess() != nil {
+		return nil, ErrLinkMismatch
+	}
+	return &t, nil
+}
+
 // CheckPeers compares exact peer keys and allowed IP sets. A spoke has one
 // configured destination. The hub learns the authenticated transport address
 // of each NATed spoke at runtime. Honor explicit source pins while allowing
@@ -161,6 +191,9 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 		}
 		if name == t.Hub {
 			want[op.PublicKey] = []string{op.Address + "/32"}
+			for ip, public := range t.External {
+				want[public] = []string{ip + "/32"}
+			}
 		}
 	}
 	for id, peer := range t.Peers {
@@ -276,6 +309,9 @@ func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]
 	want := make(map[string]bool, len(t.Peers))
 	if name == t.Hub && t.Operator != nil {
 		want[t.Operator.Address+"/32"] = true
+		for ip := range t.External {
+			want[ip+"/32"] = true
+		}
 	}
 	for other, peer := range t.Peers {
 		if other != name {
@@ -306,8 +342,12 @@ func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]
 			local[dst] = true
 			continue
 		}
+		metric := uint32(1024)
+		if name == t.Hub && t.External[r.Dst.Addr().String()] != "" {
+			metric = ExternalMetric
+		}
 		if !want[dst] || r.Table != "main" || r.Type != "unicast" || r.Scope != "link" || r.Protocol != "static" ||
-			r.Src.String() != own || r.Flags != "" || r.Priority != 1024 || id != "inet4//"+dst+"/1024" {
+			r.Src.String() != own || r.Flags != "" || r.Priority != metric || id != fmt.Sprintf("inet4//%s/%d", dst, metric) {
 			return false
 		}
 		delete(want, dst)

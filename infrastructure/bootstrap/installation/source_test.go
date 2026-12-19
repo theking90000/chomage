@@ -147,9 +147,9 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	must(t, err)
 	next, c, err = proposal(ctx, answers("", "controlplane"), next, c, keys, "clustermember")
 	must(t, err)
-	_, external, err := proposal(ctx, answers("", "-", "laptop", "10.68.0.42", "", ""), next, c, keys, "networkmember")
+	next, c, err = proposal(ctx, answers("", "-", "laptop", "10.68.0.42", "", ""), next, c, keys, "networkmember")
 	must(t, err)
-	if peer, ok := external.NetworkMembers["laptop"]; !ok || peer.Machine != "" || peer.Network != "backbone" {
+	if peer, ok := c.NetworkMembers["laptop"]; !ok || peer.Machine != "" || peer.Network != "backbone" {
 		t.Fatal("expected an external peer on the default network")
 	}
 	next, c, err = proposal(ctx, answers("", "", "", "10.68.0.1", "192.0.2.10:51820", "yes"), next, c, keys, "networkmember")
@@ -186,6 +186,9 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	defer recovered.Close()
 	runtime, e := recovered.Bootstrap(ctx)
 	must(t, e)
+	if !intent.TunnelKey(runtime.Tunnel.External["10.68.0.42"]) || len(runtime.Tunnel.Peers) != 1 {
+		t.Fatal("expected the recovered external peer on the hub only")
+	}
 	if runtime.ClientAddress("beacon") != "10.68.0.1" || runtime.Tunnel.Operator.Address != "10.68.0.254" {
 		t.Fatal("wrong private management endpoint")
 	}

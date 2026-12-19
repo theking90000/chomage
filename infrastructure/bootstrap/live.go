@@ -56,6 +56,10 @@ func observePlatform(ctx context.Context, c intent.Config, source installation.S
 		return d, reconcile.Plan{}, nil, err
 	}
 	p := compare(c, d)
+	d, p, err = reconcileExternal(ctx, c, source, access, d, p, planOnly, step)
+	if err != nil {
+		return d, p, nil, err
+	}
 	if !controllerCandidate(c, d, p) {
 		return d, p, nil, nil
 	}

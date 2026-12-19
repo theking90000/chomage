@@ -68,15 +68,21 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 		t.Operator != nil && *t.Operator != *previous.Operator) {
 		return networking.ErrLinkMismatch
 	}
+	routes, err := kernelRoutes(ctx, r, ip)
+	if err != nil {
+		return err
+	}
+	if name == t.Hub && t.Operator != nil && !extending {
+		t, err = networking.ObservedHub(c, wg.Peers, routes)
+		if err != nil {
+			return err
+		}
+	}
 	if err = networking.CheckPeers(t, name, wg.Peers); err != nil {
 		if !extending || networking.CheckPeers(previous, name, wg.Peers) != nil {
 			return err
 		}
 		node.previousPeers = true
-	}
-	routes, err := kernelRoutes(ctx, r, ip)
-	if err != nil {
-		return err
 	}
 	index := ifaces["wg0"].Index
 	if !networking.RoutesMatch(t, name, index, routes) {
@@ -87,6 +93,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	}
 	node.machine.Tunnel = &reconcile.TunnelEvidence{Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}
 	if name == t.Hub && t.Operator != nil {
+		node.machine.Tunnel.External = t.External
 		node.machine.Tunnel.OperatorKey = t.Operator.PublicKey
 		node.machine.Tunnel.OperatorAddress = t.Operator.Address
 	}

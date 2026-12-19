@@ -332,8 +332,14 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
 		principals := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}}
-		if k.config.OperatorImageRef() != "" && k.uids["HelmRelease/"+intent.OperatorNamespace+"/"+flux.Operator] == "" {
-			principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.NetworkController}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller})
+		if k.config.OperatorImageRef() != "" {
+			fresh := k.uids["HelmRelease/"+intent.OperatorNamespace+"/"+flux.Operator] == ""
+			if fresh {
+				principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller})
+			}
+			if fresh || k.uids["RoleBinding/"+apps+"/"+flux.NetworkController] == "" {
+				principals = append(principals, [2]string{intent.OperatorNamespace, flux.NetworkController})
+			}
 		}
 		for _, pair := range principals {
 			ns, sa := pair[0], pair[1]

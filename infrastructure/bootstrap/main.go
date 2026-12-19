@@ -257,6 +257,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 				if result.Pending != "" {
 					p.Change("gitops", "pending", result.Pending)
 				}
+			case c.Tunnel != nil:
+				if err := recordNetworkVerification(ctx, access, source.Desired, keys, c.Tunnel.Name, *planOnly, &p); err != nil {
+					p.Block(c.Tunnel.Name, "verification", err.Error())
+				}
 			}
 		}
 	}

@@ -44,6 +44,13 @@ func (a action) description() string {
 			return "revoke operator image updates"
 		}
 	}
+	if !a.create && a.object.Kind == "OCIRepository" && name == intent.OperatorNamespace+"/"+flux.Operator {
+		for _, op := range a.patch {
+			if op["path"] == "/spec/ref/digest" {
+				return "pin the operator chart to " + intent.OperatorChartDigest
+			}
+		}
+	}
 	if !a.create && a.object.Kind == "HelmRelease" {
 		for _, op := range a.patch {
 			if op["path"] == reconcile.ImagePath {
@@ -299,6 +306,16 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	}
 	a := conditional(o, live)
 	spec := child(got, "spec")
+	// Only bootstrap may move the operator chart pin. The registry,
+	// credentials, layer and all other source fields must still match.
+	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator && field(want, "spec", "ref", "digest") == intent.OperatorChartDigest {
+		ref := maps.Clone(child(spec, "ref"))
+		if old := field(ref, "digest"); intent.Digest(old) && old != intent.OperatorChartDigest {
+			ref["digest"] = intent.OperatorChartDigest
+			spec["ref"] = ref
+			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/spec/ref/digest", "value": intent.OperatorChartDigest})
+		}
+	}
 	for _, key := range []string{"interval", "timeout"} {
 		desired, ok := child(want, "spec")[key]
 		if !ok || desired == spec[key] {
