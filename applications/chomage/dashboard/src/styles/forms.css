@@ -1,0 +1,720 @@
+/* Catalog and deployment */
+.addMobile {
+  display: none;
+}
+.appHead {
+  flex-shrink: 0;
+}
+.addDesktop {
+  height: 38px;
+}
+.draftEntry,
+.deployed {
+  padding: 14px 18px;
+  font-size: var(--action-size);
+  margin: 0 0 16px;
+}
+.draftEntry small,
+.deployed small {
+  display: block;
+  margin-top: 3px;
+}
+.storeHeading {
+  margin: 2px 0 24px;
+}
+.storeHeading h1,
+.setupTitle h1 {
+  font-size: 1.55rem;
+}
+.storeHeading p {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: var(--action-size);
+}
+.storeHeading b {
+  color: #d5cafa;
+  font-weight: 510;
+}
+.storeFilters {
+  margin-bottom: 20px;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.storeFilters .find {
+  flex: 1;
+  min-width: 220px;
+  max-width: 330px;
+}
+.storeFilters input {
+  width: 100%;
+  height: 39px;
+}
+.storeGroups {
+  display: flex;
+  gap: 5px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.storeGroups button {
+  font-size: 0.82rem;
+  padding: 9px 13px;
+  color: var(--muted);
+  border-radius: var(--control-radius);
+}
+.storeGroups button:hover {
+  background: #1b1b22;
+  color: white;
+}
+.storeGroups button.chosen {
+  color: #d1baff;
+  background: #302744;
+}
+.storeCard {
+  white-space: normal;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-4);
+  padding: 21px;
+  position: relative;
+  text-align: left;
+}
+.storeCard:hover {
+  background: #201f2a;
+  border-color: #685288;
+  transform: translateY(-1px);
+}
+.storeCard .row {
+  gap: 13px;
+}
+.storeCard .logo,
+.setupTitle .logo {
+  width: 46px;
+  height: 46px;
+  border-radius: var(--panel-radius);
+  background: color-mix(in srgb, currentColor 12%, #15151b);
+}
+.storeCard .logo :is(svg, .brandIcon),
+.setupTitle .logo :is(svg, .brandIcon) {
+  width: 27px;
+  height: 27px;
+}
+.storeCard h3 {
+  margin-bottom: 4px;
+  font-size: 1.025rem;
+}
+.storeCard p {
+  font-size: var(--action-size);
+  font-weight: 405;
+  color: #b5b5c5;
+  line-height: 1.55;
+  flex: 1;
+}
+.caps {
+  display: flex;
+  align-items: center;
+  gap: 9px 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+  flex-wrap: wrap;
+}
+.caps span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 460;
+  font-size: 0.77rem;
+  color: #c3c4d2;
+}
+.caps svg {
+  color: #a593d7;
+}
+.setupTitle {
+  margin-bottom: 22px;
+}
+.setupTitle .row {
+  gap: 13px;
+}
+.setupTitle .logo {
+  width: 50px;
+  height: 50px;
+}
+.setupTitle small {
+  display: block;
+  margin-top: 4px;
+}
+.setupLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.setupBox {
+  padding: 0 21px 20px;
+  overflow: visible;
+}
+.setupBox > .row:first-child,
+.plan > .spread {
+  padding: 18px 0;
+}
+.setupBox h2,
+.plan h2 {
+  font-size: 1.035rem;
+}
+.inputPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.inputPair + .inputPair {
+  margin-top: 16px;
+}
+.setupInput {
+  display: flex;
+  min-width: 0;
+  gap: 7px;
+  flex-direction: column;
+  color: #cbcbd8;
+  font-size: 0.835rem;
+  font-weight: 480;
+}
+.setupInput input,
+.setupInput select {
+  width: 100%;
+  min-width: 0;
+  background-color: #101016;
+  border: 1px solid #353540;
+  min-height: 40px;
+  height: auto;
+  font-weight: 420;
+  font-size: var(--action-size);
+}
+.setupInput input:disabled,
+.setupInput select:disabled {
+  opacity: 0.68;
+}
+.setupBox .controlRow {
+  padding: 16px 0 0;
+  margin-top: 16px;
+  cursor: pointer;
+}
+.setupBox .controlRow + .inputPair,
+.setupBox .controlRow + .routing,
+.setupBox .controlRow + .locked {
+  margin-top: 15px;
+}
+.setupBox > .row:first-child + .controlRow {
+  margin-top: 0;
+  border: none;
+  padding-top: 0;
+}
+.providerLine,
+.locked,
+.caution {
+  color: #b6b5c9;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.83rem;
+  padding: 13px;
+  background: #1e1e27;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.providerLine {
+  margin-top: 16px;
+  color: #d9d8e6;
+  font-weight: 530;
+}
+.providerLine > svg,
+.locked > svg {
+  color: #b8a2f9;
+}
+.providerLine small {
+  display: block;
+  font-weight: 430;
+  margin-top: 2px;
+}
+.providerLine .status {
+  margin-left: auto;
+}
+.caution {
+  margin: 13px 0 0;
+  color: #ffbe7b;
+}
+.plan {
+  position: sticky;
+  top: 86px;
+  padding: 0 20px 16px;
+  max-height: calc(100dvh - 106px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.planBody {
+  border-block: 1px solid var(--edge);
+  padding: 5px 0;
+}
+.planLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 8px 0;
+  font-size: 0.845rem;
+  overflow-wrap: anywhere;
+}
+.planLine small {
+  display: block;
+  margin-bottom: 1px;
+  font-size: 0.775rem;
+}
+.planLine svg {
+  color: var(--violet);
+}
+.planEnd {
+  padding-top: 15px;
+  display: grid;
+  gap: 9px;
+}
+.planFile {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: #b5a2e3;
+  overflow-wrap: anywhere;
+}
+.planFile code {
+  font-size: 0.775rem;
+}
+.planEnd .btn {
+  width: 100%;
+  height: 42px;
+}
+.planEnd small {
+  font-size: 0.775rem;
+  text-align: center;
+}
+.planEnd .status {
+  margin: 4px 0;
+}
+.fileTools {
+  padding: 11px 15px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 18px;
+  border-top: 1px solid var(--edge);
+}
+.fileTools .link:last-child {
+  color: #e0adbc;
+}
+.netNav {
+  margin: 16px 0 20px;
+}
+.netNav button {
+  padding: 10px 0 12px;
+  color: #afafbd;
+  border-bottom: 2px solid transparent;
+}
+.netNav button.chosen {
+  color: #c6a9ff;
+  border-color: #b396ff;
+}
+dialog.netDialog {
+  width: min(670px, 96vw);
+  max-height: 94dvh;
+}
+.netDialog .dialogBody {
+  padding: 20px 23px;
+}
+.netDialog .dialogFoot {
+  flex-shrink: 0;
+}
+.netInner,
+.routing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.routing .inputPair + .inputPair {
+  margin-top: 0;
+}
+.routeLabel {
+  font-size: 0.9rem;
+  letter-spacing: -0.02em;
+  padding-top: 15px;
+  border-top: 1px solid var(--edge);
+}
+.routeLabel .link {
+  font-size: 0.79rem;
+}
+.flowPreview {
+  padding: 15px 17px;
+  border-radius: 10px;
+  border: 1px solid #323040;
+  background: #101018;
+}
+.flowPreview > .spread {
+  margin-bottom: 12px;
+  font-size: 0.865rem;
+}
+.flowPreview .hop {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 14px;
+  line-height: 1.5;
+  padding: 7px 0;
+}
+.hop:before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: -25%;
+  bottom: 75%;
+  border-left: 1px dashed #6a5a8e;
+}
+.hop:nth-child(2):before {
+  display: none;
+}
+.hop svg {
+  color: #c7acff;
+}
+.hop b,
+.hop small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.hop b {
+  font-size: 0.86rem;
+  font-weight: 535;
+}
+.hop small {
+  font-size: 0.78rem;
+}
+.targetChoices {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.targetChoice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--edge);
+  background: #121219;
+  border-radius: 9px;
+  padding: 10px 12px;
+  cursor: pointer;
+  font-size: 0.83rem;
+  flex: 1;
+}
+.targetChoice:has(:checked) {
+  background: #262038;
+  border-color: #79639c;
+}
+.targetChoice small {
+  font-size: 0.735rem;
+  display: block;
+}
+.targetChoice input {
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  accent-color: #b597ff;
+}
+.deleteNet {
+  margin-right: auto;
+  color: #ff99a2;
+}
+.deleteNet svg {
+  color: inherit;
+}
+@media (max-width: 1150px) {
+  .setupLayout {
+    grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr);
+    gap: 14px;
+  }
+  .setupBox,
+  .plan {
+    padding-inline: 16px;
+  }
+  .inputPair {
+    gap: var(--space-3);
+  }
+  .planLine {
+    gap: var(--space-2);
+  }
+  .planLine small {
+    font-size: 0.74rem;
+  }
+  .catalogHead:has(.addDesktop) {
+    flex-wrap: wrap;
+  }
+  .storeCard {
+    padding: 17px;
+  }
+}
+@media (max-width: 880px) {
+  .setupLayout {
+    grid-template-columns: 1fr;
+  }
+  .plan {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .setupLayout .planBody {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 12px;
+  }
+  .addMobile {
+    display: flex;
+  }
+  .addDesktop {
+    display: none;
+  }
+  .adding .searchbox,
+  .adding .bell {
+    display: none;
+  }
+  .appHead {
+    flex: 1;
+  }
+  .catalogHead .right {
+    flex-wrap: wrap;
+  }
+  .storeHeading {
+    margin-bottom: 16px;
+  }
+  .setupTitle h1,
+  .storeHeading h1 {
+    font-size: 1.3rem;
+  }
+  .setupTitle .logo {
+    width: 42px;
+    height: 42px;
+  }
+  .planEnd .primary {
+    position: static;
+  }
+}
+@media (max-width: 700px) {
+  .catalogHead .right {
+    display: grid;
+  }
+  .storeFilters .find {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .storeGroups button {
+    padding: 8px 11px;
+  }
+  .storeFilters {
+    gap: 10px;
+    margin-bottom: 13px;
+  }
+  .storeCard {
+    gap: var(--space-3);
+  }
+  .caps {
+    padding-top: 12px;
+  }
+  .setupTitle {
+    margin-bottom: 15px;
+  }
+  .setupInput input,
+  .setupInput select {
+    font-size: 1rem;
+    height: 42px;
+  }
+  .planLine {
+    font-size: 0.82rem;
+  }
+  .setupTitle h1 {
+    font-size: 1.2rem;
+  }
+  .setupTitle small {
+    font-size: var(--caption-size);
+  }
+  .setupBox > .row:first-child,
+  .plan > .spread {
+    padding: 16px 0;
+  }
+  .setupBox {
+    padding: 0 15px 15px;
+  }
+  .netDialog .dialogBody {
+    padding: 14px;
+  }
+  .netDialog .dialogFoot {
+    gap: 7px;
+    padding-inline: 12px;
+  }
+  .netDialog .dialogFoot .btn {
+    padding-inline: 10px;
+    font-size: 0.81rem;
+  }
+  .netDialog .dialogFoot svg {
+    display: none;
+  }
+  .netNav {
+    display: flex;
+    overflow: auto;
+    gap: 17px;
+    margin: 12px 0 16px;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--edge);
+    border-radius: 0;
+  }
+  .netNav button {
+    font-size: 0.81rem;
+  }
+}
+@media (max-width: 550px) {
+  .inputPair {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+  .setupLayout .planBody {
+    grid-template-columns: 1fr;
+  }
+  .planLine > div {
+    display: block;
+    flex: 1;
+  }
+  .planLine small {
+    margin: 0;
+  }
+  .planLine {
+    padding: 6px 0;
+  }
+  .flowPreview {
+    padding: 13px;
+  }
+  .flowPreview .status {
+    font-size: 0.74rem;
+  }
+  .routeLabel .link {
+    font-size: 0.76rem;
+  }
+  .reviewDialog .patchButtons .btn {
+    font-size: 0.8rem;
+    padding: 0 6px;
+  }
+  .storeCard h3 {
+    font-size: 1rem;
+  }
+  dialog.netDialog {
+    width: 100vw;
+  }
+}
+
+.providerLine .status {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.planShortcut {
+  display: none;
+}
+#setupPlan {
+  scroll-margin-top: 78px;
+}
+.exposure {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  gap: var(--space-1);
+  background: #101016;
+  border: 1px solid var(--edge);
+  border-radius: 11px;
+  margin-bottom: 16px;
+}
+.exposure button {
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: 7px;
+  min-height: 38px;
+  color: #b9b9c9;
+  font-weight: 510;
+  font-size: 0.86rem;
+}
+.exposure button[aria-pressed='true'] {
+  background: #2c2442;
+  border-color: #554675;
+  color: #d4beff;
+}
+.exposure button:hover {
+  color: white;
+}
+.zoneInfo {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: -6px;
+}
+@media (max-width: 880px) {
+  .planShortcut {
+    display: flex;
+    margin: -5px 0 12px;
+  }
+  .planShortcut button {
+    padding: 5px 0;
+    font-size: 0.86rem;
+  }
+}
+@media (max-width: 460px) {
+  .providerLine {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 5px 9px;
+    align-items: start;
+  }
+  .providerLine .status {
+    grid-column: 2;
+    margin: 0;
+  }
+  .exposure button {
+    padding-inline: 3px;
+  }
+}
+.moreDomains {
+  margin-top: 16px;
+  font-size: 0.88rem;
+}
+.moreDomains .link {
+  font-size: 0.82rem;
+}
+.extraRow {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  margin-top: 9px;
+  padding: 12px;
+  gap: var(--space-3);
+  border: 1px solid var(--edge);
+  border-radius: var(--control-radius);
+  background: #1f1f29;
+}
+.extraRow span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.extraRow small {
+  display: block;
+  color: var(--dim);
+  margin-top: 4px;
+}
+.extraRow svg {
+  color: var(--violet);
+}
+.extraRow:hover {
+  border-color: var(--violet);
+}
