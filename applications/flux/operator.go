@@ -33,6 +33,11 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 		image["pullSecrets"] = []string{RegistrySecret}
 	}
 	values := fields{"workloadNamespace": apps, "image": image}
+	release := pinnedRelease(Operator, OperatorInstaller, Operator, values)
+	// Let Flux resume when capacity returns, keeping the Deployment in place.
+	for _, phase := range []string{"install", "upgrade"} {
+		release[phase].(fields)["strategy"] = fields{"name": "RetryOnFailure", "retryInterval": "1m"}
+	}
 	return []kubernetes.Object{
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(group+"/v1", "Role", apps, Operator, fields{"rules": []fields{
@@ -50,6 +55,6 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 		}}),
 		binding(ns, OperatorInstaller),
 		chartSource(c, ns, Operator, app.Package, intent.OperatorChartDigest),
-		kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", ns, Operator, fields{"spec": pinnedRelease(Operator, OperatorInstaller, Operator, values)}),
+		kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", ns, Operator, fields{"spec": release}),
 	}
 }

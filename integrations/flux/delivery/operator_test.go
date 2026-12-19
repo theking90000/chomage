@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"encoding/base64"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -145,16 +146,50 @@ func TestOperatorBootstrap(t *testing.T) {
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending == "" {
 		t.Fatal("unobserved HelmRelease was accepted", err)
 	}
-	release["status"] = obj{"conditions": []any{obj{"type": "Stalled", "status": "True", "reason": "RetriesExceeded"}}}
+	release["status"] = obj{"conditions": []any{obj{"type": "Stalled", "status": "True", "reason": "RetriesExceeded", "observedGeneration": float64(1)}}}
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending != operatorStalled {
 		t.Fatal("exhausted Helm retries should stop the wait", pending, err)
 	}
+	child(release, "metadata")["generation"] = float64(2)
+	if pending, err := k.postconditions(ctx, oid); err != nil || pending != operatorPending {
+		t.Fatal("stale failure blocked the new HelmRelease generation", pending, err)
+	}
+	child(release, "metadata")["generation"] = float64(1)
 	release["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.OperatorChartDigest, "lastAttemptedRevision": "1.0.0+3550c19b785d"}
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
 		t.Fatal("controller failed verification", pending, err)
 	}
 	if changes, err := k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("controller installation was not idempotent", err)
+	}
+	// Upgrade a previously installed operator without replacing its release.
+	spec := child(release, "spec")
+	retry := obj{"name": "RetryOnFailure", "retryInterval": "1m"}
+	for _, phase := range []string{"install", "upgrade"} {
+		if !reflect.DeepEqual(spec[phase], obj{"crds": "Skip", "strategy": retry}) {
+			t.Fatal("missing operator retry strategy", phase)
+		}
+		delete(child(spec, phase), "strategy")
+	}
+	child(spec, "install")["strategy"] = obj{"name": "RemediateOnFailure"}
+	if _, err := k.inspectAll(ctx, k.desired()); err == nil {
+		t.Fatal("overwrote a custom strategy")
+	}
+	delete(child(spec, "install"), "strategy")
+	changes, err = k.inspectAll(ctx, k.desired())
+	must(t, err)
+	if len(changes) != 1 || changes[0].create || key(changes[0].object) != id {
+		t.Fatal("expected only the operator policy patch")
+	}
+	patch := append(conditional(api.expected[id], release).patch,
+		obj{"op": "add", "path": "/spec/install/strategy", "value": retry},
+		obj{"op": "add", "path": "/spec/upgrade/strategy", "value": retry})
+	if !reflect.DeepEqual(changes[0].patch, patch) {
+		t.Fatal("unexpected operator repair scope")
+	}
+	must(t, k.apply(ctx, changes[0]))
+	if again, err := k.inspectAll(ctx, k.desired()); err != nil || len(again) != 0 {
+		t.Fatal("operator retry patch repeated", err)
 	}
 	delete(api.live, id)
 	api.releases = []any{obj{"metadata": obj{"name": "existing-app"}}}

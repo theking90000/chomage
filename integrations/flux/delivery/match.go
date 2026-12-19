@@ -35,6 +35,9 @@ func (a action) description() string {
 	if a.upgrade {
 		return "extend Role " + name + " to manage Applications in this namespace"
 	}
+	if !a.create && a.object.Kind == "HelmRelease" {
+		return "enable Flux install and upgrade retries every minute for HelmRelease " + name
+	}
 	if a.object.Kind == "HelmRepository" {
 		name += " for " + field(a.object.Fields, "spec", "url")
 	}
@@ -182,7 +185,8 @@ func conditional(o kubernetes.Object, live kubernetes.Fields) *action {
 	return a
 }
 
-// Repairs are restricted to owned pull credentials and Flux timing fields.
+// Repairs are restricted to owned pull credentials, Flux timing fields
+// and missing retry strategies on the bootstrap operator.
 func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	if live == nil {
 		return &action{object: o, create: true}, nil
@@ -203,6 +207,26 @@ func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
 			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/data", "value": want["data"]})
+			return a, nil
+		}
+	}
+	if o.Kind == "HelmRelease" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator {
+		// Only add missing strategies. The entire remaining release must
+		// already match, including the installer, chart, values and CRD policy.
+		a := conditional(o, live)
+		spec := child(got, "spec")
+		for _, phase := range []string{"install", "upgrade"} {
+			current := child(spec, phase)
+			strategy := child(child(want, "spec"), phase)["strategy"]
+			if _, present := current["strategy"]; present || current == nil || strategy == nil {
+				continue
+			}
+			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/spec/" + phase + "/strategy", "value": strategy})
+			updated := maps.Clone(current)
+			updated["strategy"] = strategy
+			spec[phase] = updated
+		}
+		if reflect.DeepEqual(want, got) {
 			return a, nil
 		}
 	}

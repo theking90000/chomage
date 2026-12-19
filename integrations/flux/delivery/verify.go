@@ -139,7 +139,9 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 				conditions, _ := child(live, "status")["conditions"].([]any)
 				for _, item := range conditions {
 					condition, _ := item.(kubernetes.Fields)
-					if condition["type"] == "Stalled" && condition["status"] == "True" && condition["reason"] == "RetriesExceeded" {
+					// A strategy update advances generation before Flux clears the old failure.
+					if condition["observedGeneration"] == child(live, "metadata")["generation"] &&
+						condition["type"] == "Stalled" && condition["status"] == "True" && condition["reason"] == "RetriesExceeded" {
 						pending = operatorStalled
 					}
 				}
