@@ -108,16 +108,9 @@ func (c Config) validateNetworks(keys KeySet) error {
 	machines := map[[2]string]bool{}
 	endpoints := map[string]bool{}
 	ports := map[string]bool{}
-	// A Kubernetes member without an endpoint listens on the control plane's port.
-	var recoveryPort uint16
+	network := c.managementNetwork()
+	ep, _ := netip.ParseAddrPort(c.managementEndpoint(network).Endpoint)
 	names := slices.Sorted(maps.Keys(c.NetworkMembers))
-	for _, name := range names {
-		m := c.NetworkMembers[name]
-		if m.Network == c.Cluster.Network && c.Machines[m.Machine].Role == "controlplane" {
-			ep, _ := netip.ParseAddrPort(m.Endpoint)
-			recoveryPort = ep.Port()
-		}
-	}
 	for _, name := range names {
 		m := c.NetworkMembers[name]
 		p := pools[m.Network]
@@ -152,8 +145,8 @@ func (c Config) validateNetworks(keys KeySet) error {
 				return fmt.Errorf("NetworkMember %s needs a public IPv4:UDP-port endpoint", name)
 			}
 			port = ep.Port()
-		} else if m.Network == c.Cluster.Network {
-			port = recoveryPort
+		} else if m.Network == network {
+			port = ep.Port()
 		}
 		if m.Machine != "" && port != 0 {
 			socket := fmt.Sprintf("%s:%d", m.Machine, port)
@@ -195,17 +188,31 @@ func (c Config) managementNetwork() string {
 	return c.Cluster.Network
 }
 
+// Choose a stable default socket for client profiles and outbound peers.
+// This preference conveys no authority to initialize or replace a member.
+func (c Config) managementEndpoint(network string) NetworkMember {
+	var best NetworkMember
+	var lowest netip.Addr
+	for _, m := range c.NetworkMembers {
+		if m.Network != network || m.Endpoint == "" || c.Machines[m.Machine].Role != "controlplane" {
+			continue
+		}
+		if ip, err := netip.ParseAddr(m.Address); err == nil && (!lowest.IsValid() || ip.Less(lowest)) {
+			best, lowest = m, ip
+		}
+	}
+	return best
+}
+
 // Only the selected network supplies Kubernetes addresses and recovery access.
 func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error) {
 	all := c
 	c = Installation{Machines: all.Machines}.View(all)
 	maps.DeleteFunc(c.Machines, func(_ string, m Machine) bool { return m.Role == "" })
 	c.declaredMachines = all.Machines
-	planes := c.ControlPlanes()
-	if len(planes) != 1 {
-		return Config{}, errors.New("bootstrap requires one ClusterMember with role controlplane")
+	if len(c.ControlPlanes()) == 0 {
+		return Config{}, errors.New("bootstrap requires at least one control plane")
 	}
-	plane := planes[0]
 	network := c.managementNetwork()
 	if network == "" {
 		return Config{}, errors.New("private bootstrap requires a Network selected by Cluster.spec.network")
@@ -235,8 +242,8 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 			t.Peers[m.Machine] = TunnelPeer{Address: m.Address, PublicKey: key}
 		}
 		if id == network {
-			t.Hub = plane
-			t.Endpoint = t.Members[t.Peers[plane].Address].Endpoint
+			preferred := c.managementEndpoint(network)
+			t.Hub, t.Endpoint = preferred.Machine, preferred.Endpoint
 			c.Tunnel = t
 		} else {
 			c.Additional[id] = t

@@ -65,11 +65,10 @@ func matchesMachine(name string, want, got intent.Machine) bool {
 // Client profiles combine the declared endpoint with credentials issued by
 // the existing signers. These profiles live only for this invocation.
 func issueClients(ctx context.Context, c *intent.Config, signers []byte, dst map[string][]byte) error {
-	planes := c.ControlPlanes()
-	if len(planes) != 1 || len(signers) == 0 {
+	if !c.Tunnel.HasManagementPeer() || len(signers) == 0 {
 		return errOwner
 	}
-	endpoint, err := netip.ParseAddr(c.ClientAddress(planes[0]))
+	endpoint, err := netip.ParseAddr(c.ClientAddress(c.Tunnel.Hub))
 	if err != nil || !endpoint.Is4() {
 		return errOwner
 	}

@@ -402,8 +402,8 @@ func (c Config) validate(draft bool) error {
 			seen[id] = true
 		}
 	}
-	if cp%2 == 0 && !(draft && t == (Trust{}) && assigned == 0) {
-		return errors.New("expected a positive odd number of control planes")
+	if cp == 0 && !(draft && t == (Trust{}) && assigned == 0) {
+		return errors.New("expected at least one control plane")
 	}
 	for name, id := range c.Retired {
 		_, active := c.Machines[name]

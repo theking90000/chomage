@@ -151,8 +151,8 @@ func TransportSource(raw string) bool {
 }
 
 func (t Tunnel) validate(c Config, draft bool) error {
-	if !Name(t.Name) || c.GitOps == nil || c.Machines[t.Hub].Role != "controlplane" || len(c.ControlPlanes()) != 1 {
-		return errors.New("Tunnel requires one named control plane and an instance repository")
+	if !Name(t.Name) || c.GitOps == nil || c.Machines[t.Hub].Role != "controlplane" || t.Members == nil && len(c.ControlPlanes()) != 1 {
+		return errors.New("Tunnel requires a named control plane and an instance repository")
 	}
 	ep, err := netip.ParseAddrPort(t.Endpoint)
 	if err != nil || !TransportSource(ep.Addr().String()) || !TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 || ep.String() != t.Endpoint {
@@ -176,7 +176,7 @@ func (t Tunnel) validate(c Config, draft bool) error {
 			return fmt.Errorf("machine %s needs a management IPv4 address outside the cluster networks", name)
 		}
 		if name != t.Hub && host == ep.Addr() {
-			return fmt.Errorf("worker %s would send WireGuard traffic to its own address", name)
+			return fmt.Errorf("machine %s would send WireGuard traffic to its own address", name)
 		}
 		if m.Provisioning != nil && m.Provisioning.AdminIPv4 != "" {
 			source, e := netip.ParsePrefix(m.Provisioning.AdminIPv4)

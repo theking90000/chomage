@@ -150,3 +150,28 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 		t.Fatal("accepted a reference absent from the declaration")
 	}
 }
+
+func TestManagementEndpointFollowsPrivateAddress(t *testing.T) {
+	c := enrollment(t)
+	c.Cluster.Trust = Trust{}
+	c.Networks = map[string]Network{"backbone": {Subnet: "10.68.0.0/24"}}
+	c.NetworkMembers = map[string]NetworkMember{}
+	public, keys := map[string]string{"recovery-wireguard": testTunnelKey(t, 9)}, KeySet{}
+	for i, name := range []string{"beacon", "east", "arm", "west"} {
+		role := "controlplane"
+		if name == "west" {
+			role = "worker"
+		}
+		c.Machines[name] = Machine{Role: role, Address: []string{"192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"}[i]}
+		member := NetworkMember{Network: "backbone", Machine: name, Key: name, Address: []string{"10.68.0.10", "10.68.0.2", "10.68.0.1", "10.68.0.3"}[i]}
+		if name != "arm" {
+			member.Endpoint = c.Machines[name].Address + ":51820"
+		}
+		c.NetworkMembers[name] = member
+		keys[name], public[name] = testKeys(t)["private-data"], testTunnelKey(t, byte(i+1))
+	}
+	base, err := c.Bootstrap(public, keys)
+	if err != nil || len(base.ControlPlanes()) != 3 || base.Tunnel.Hub != "east" || len(base.Tunnel.Peers) != 4 {
+		t.Fatal("expected the lowest addressed listening control plane and all members", err)
+	}
+}

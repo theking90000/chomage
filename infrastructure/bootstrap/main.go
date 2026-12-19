@@ -93,6 +93,9 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 		return cmd.printValidation(desired, draft)
 	}
 	if cmd.fixture == "" {
+		if len(desired.ControlPlanes()) > 1 {
+			return cmd.stopped(errors.New("multiple control planes are valid declarations, but this installer supports only one control plane"))
+		}
 		info, err := os.Stat(cmd.path)
 		if err != nil || !info.IsDir() {
 			fmt.Fprintln(errOut, "Use the complete private instance directory for live access.")
