@@ -8,7 +8,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/theking90000/chomage/applications/flux"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 

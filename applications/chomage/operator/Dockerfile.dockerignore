@@ -1,0 +1,7 @@
+**
+!go.mod
+!go.sum
+!configuration/intent/*.go
+!applications/chomage/operator/*.go
+!integrations/flux/source/*.go
+**/*_test.go

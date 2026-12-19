@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/applications/flux"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
 const (

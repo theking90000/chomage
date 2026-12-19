@@ -12,13 +12,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/editor"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
 func main() {

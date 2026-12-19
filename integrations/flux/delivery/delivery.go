@@ -8,10 +8,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 

@@ -2,9 +2,10 @@ FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.11-alpine3.24@sha25
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY configuration/intent/ ./configuration/intent/
-COPY applications/operator/ ./applications/operator/
+COPY integrations/flux/source/ ./integrations/flux/source/
+COPY applications/chomage/operator/ ./applications/chomage/operator/
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o /operator ./applications/operator
+RUN CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o /operator ./applications/chomage/operator
 
 FROM scratch
 COPY --from=build --chmod=0555 /operator /operator

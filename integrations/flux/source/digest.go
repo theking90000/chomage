@@ -1,5 +1,5 @@
-// Package reconcile contains the platform source logic shared by both reconcilers.
-package reconcile
+// Package source shares Flux source, delegation and status checks between bootstrap and the operator.
+package source
 
 import (
 	"errors"

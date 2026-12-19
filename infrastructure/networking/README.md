@@ -8,7 +8,7 @@ no deployment, credential storage, remote calls or live network checks.
 
 Ordinary peers use the [NetworkMember routing rules](../../docs/resources/network.md#how-members-reach-each-other). The bootstrap control plane is the recovery API gateway. Its `wg0` keeps a separate route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. The recovery credential grants no ordinary member routes.
 
-The [operator](operator/operator.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private hub at TCP 50000 or 6443. Mutual TLS remains between the native clients and the hub. No host interface or persistent route is created. The operator cannot route to a worker directly. The hub proxies authenticated Talos requests to enrolled peers.
+The [workstation management transport](management/management.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private hub at TCP 50000 or 6443. Mutual TLS remains between the native clients and the hub. No host interface or persistent route is created. The workstation cannot route to a worker directly. The hub proxies authenticated Talos requests to enrolled peers.
 
 Live bootstrap requires an explicit management topology and recovery peer. Every active peer must have a matching NetworkMember. Only the offline format and lower-level meshes without a topology use the single hub as an implicit relay. Meshes without an operator retain explicit transport source ranges when spokes are present. Never discard such restrictions during a migration.
 

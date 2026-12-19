@@ -1,4 +1,4 @@
-package flux
+package resources
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ func repoFixture(t *testing.T, access string) (intent.Config, []kubernetes.Objec
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile("../dashboard/examples/console.yaml")
+	b, err := os.ReadFile("../../../applications/dashboard/examples/console.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

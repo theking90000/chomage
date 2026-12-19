@@ -18,7 +18,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/theking90000/chomage/infrastructure/networking/operator"
+	"github.com/theking90000/chomage/infrastructure/networking/management"
 )
 
 type Kubernetes struct{ api *rest.RESTClient }
@@ -29,7 +29,7 @@ func NewKubernetes(raw []byte) (*Kubernetes, error) {
 	if err != nil || len(cfg.CAData) == 0 || len(cfg.CertData) == 0 || len(cfg.KeyData) == 0 || cfg.Insecure || cfg.ExecProvider != nil || cfg.AuthProvider != nil {
 		return nil, errors.New("invalid Kubernetes client profile")
 	}
-	cfg.Dial = operator.DialContext
+	cfg.Dial = management.DialContext
 	cfg.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 	cfg.NegotiatedSerializer = unstructuredscheme.NewUnstructuredNegotiatedSerializer()
 	cfg.ContentType = "application/json"

@@ -1,6 +1,6 @@
 # From a resource to a release
 
-The private repository contains [Chomage resources](resources/README.md). Flux installs their [custom resource definitions](../applications/chomage-crds/chart/crds/) from a separate chart. Flux applies the YAML on `main` directly to the workload namespace using the `chomage-reconcile` account, which can write only Chomage resources. The instance needs no generated branch, rewrite rules or Kustomize files.
+The private repository contains [Chomage resources](resources/README.md). Flux installs their [custom resource definitions](../applications/chomage/crds/chart/crds/) from a separate chart. Flux applies the YAML on `main` directly to the workload namespace using the `chomage-reconcile` account, which can write only Chomage resources. The instance needs no generated branch, rewrite rules or Kustomize files.
 
 ## Chomage API definitions
 
@@ -42,7 +42,7 @@ For a Deployment, the ReplicaSet controller maintains the Pods. The scheduler as
 
 The Git source polls `main` every minute. A push just after a poll can wait almost a minute for discovery. The interval sets the polling frequency. Scheduling and image pulls can take longer. A [new source revision](https://fluxcd.io/flux/components/kustomize/kustomizations/#interval) triggers the Kustomization without waiting for its next periodic check.
 
-The [controllers](../applications/operator/main.go) use controller-runtime with separate work queues and namespace-scoped caches. Kubernetes watches enqueue changes and failed reconciliations retry with backoff. The Application controller watches Applications, their HelmReleases and referenced Machines in the workload namespace. Cluster changes enqueue `Application/chomage`. The general cache resync interval is ten minutes. The platform Application also requeues after 30 seconds to check the grant and correct delegated source drift. The operator has only named get access to the instance Kustomization and, while delegated, named get and patch access to the platform OCIRepository. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
+The [controllers](../applications/chomage/operator/main.go) use controller-runtime with separate work queues and namespace-scoped caches. Kubernetes watches enqueue changes and failed reconciliations retry with backoff. The Application controller watches Applications, their HelmReleases and referenced Machines in the workload namespace. Cluster changes enqueue `Application/chomage`. The general cache resync interval is ten minutes. The platform Application also requeues after 30 seconds to check the grant and correct delegated source drift. The operator has only named get access to the instance Kustomization and, while delegated, named get and patch access to the platform OCIRepository. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
 
 ### Where to look for drift
 

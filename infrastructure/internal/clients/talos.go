@@ -20,7 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/theking90000/chomage/infrastructure/networking/operator"
+	"github.com/theking90000/chomage/infrastructure/networking/management"
 )
 
 var ErrTalos = errors.New("Talos API request failed")
@@ -45,7 +45,7 @@ func NewTalos(ctx context.Context, raw []byte, name, endpoint string) (*Talos, e
 	}
 	// gRPC creates its own connection context. Carry the scoped dialer into it.
 	dial := func(wait context.Context, address string) (net.Conn, error) {
-		return operator.Dial(ctx, wait, address)
+		return management.Dial(ctx, wait, address)
 	}
 	c, err := client.New(ctx, client.WithConfig(cfg), client.WithContextName(name), client.WithEndpoints(endpoint),
 		client.WithGRPCDialOptions(grpc.WithNoProxy(), grpc.WithDisableRetry(), grpc.WithContextDialer(dial)))

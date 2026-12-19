@@ -1,4 +1,4 @@
-package flux
+package resources
 
 import (
 	"archive/tar"

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -18,7 +18,7 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 	if kind == "HelmRepository" && field(live, "spec", "type") == "oci" {
 		return live["status"] == nil || status != nil && (len(status) == 0 || len(status) == 1 && status["observedGeneration"] == float64(-1))
 	}
-	if !reconcile.CurrentGeneration(live) {
+	if !fluxsource.CurrentGeneration(live) {
 		return false
 	}
 	switch kind {

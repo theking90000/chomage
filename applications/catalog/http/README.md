@@ -19,7 +19,7 @@ If a Machine name and hostname differ, leave `machine` unset. The chart has no s
 With Helm and PyYAML installed, run the following command from the product repository root.
 
 ```sh
-python3 applications/http/chart-tests/check.py
+python3 applications/catalog/http/chart-tests/check.py
 ```
 
 The test lints and packages the chart, renders the example’s public values and checks scheduling, rollout behavior, isolation and schema validation. It does not contact a cluster.

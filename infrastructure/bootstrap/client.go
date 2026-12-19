@@ -12,7 +12,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
-	"github.com/theking90000/chomage/infrastructure/networking/operator"
+	"github.com/theking90000/chomage/infrastructure/networking/management"
 )
 
 // This is an explicit operator command. It never invokes installation,
@@ -45,7 +45,7 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 		return fail(err)
 	}
 	defer credential.Close()
-	ctx, stop, err := operator.Open(ctx, c, session)
+	ctx, stop, err := management.Open(ctx, c, session)
 	if err != nil {
 		return fail(err)
 	}
@@ -65,7 +65,7 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, errOut
 	cmd.ExtraFiles = []*os.File{credential}
 	cmd.WaitDelay = 2 * time.Second
-	cmd.Env = operator.Environment(ctx, []string{
+	cmd.Env = management.Environment(ctx, []string{
 		"HOME=" + home, "TMPDIR=" + home, "PATH=/usr/bin:/bin", "LC_ALL=C", "TERM=" + os.Getenv("TERM"), variable + "=/proc/self/fd/3",
 	})
 	if err = cmd.Run(); err != nil {

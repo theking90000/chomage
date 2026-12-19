@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/theking90000/chomage/applications/flux"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
 func (d *delegation) foreign(ns, kind string) {

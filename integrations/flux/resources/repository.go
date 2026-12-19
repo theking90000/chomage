@@ -1,4 +1,4 @@
-package flux
+package resources
 
 import (
 	"encoding/base64"

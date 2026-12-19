@@ -34,7 +34,7 @@ Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), 
 
 A [Machine](docs/resources/machine.md) declares the SSH target. A [NetworkMember](docs/resources/network.md) declares a fixed private address and optional public WireGuard endpoint. Use a reachable IPv4 endpoint such as `192.0.2.10:51820` for the first control plane. A [ClusterMember](docs/resources/network.md#clustermember) assigns its role. Edit ordinary YAML anywhere in the repository. You can group documents with `---` and commit and push them yourself. The network member editor generates its encrypted key in the same commit.
 
-**Running `chomage` only reads Git.** It checks the clean checkout against remote `main`, observes the platform and reconciles it. The [installer](infrastructure/bootstrap/installation/) currently supports one control plane with a private management network. **Approving disk erasure replaces Debian and can destroy the selected disk.** Flux applies Chomage resources directly. The [Application controller](applications/operator/) watches ordinary [Applications](docs/resources/application.md) and manages their HelmReleases. See [GitOps setup](docs/gitops.md) for image publication and chart delivery.
+**Running `chomage` only reads Git.** It checks the clean checkout against remote `main`, observes the platform and reconciles it. The [installer](infrastructure/bootstrap/installation/) currently supports one control plane with a private management network. **Approving disk erasure replaces Debian and can destroy the selected disk.** Flux applies Chomage resources directly. The [Application controller](applications/chomage/operator/) watches ordinary [Applications](docs/resources/application.md) and manages their HelmReleases. See [GitOps setup](docs/gitops.md) for image publication and chart delivery.
 
 On a new workstation, clone the private instance and run `chomage recovery check`. The [encrypted keys](docs/resources/key.md) and master password supply all bootstrap credentials. Set `CHOMAGE_PASSPHRASE` to skip interactive password input. See [recovery](docs/recovery.md) for native client commands.
 
@@ -42,9 +42,9 @@ On a new workstation, clone the private instance and run `chomage recovery check
 
 | Area | Contents |
 |---|---|
-| [Applications](applications/) | [Dashboard](applications/dashboard/), [Flux binding](applications/flux/), [Chomage CRDs](applications/chomage-crds/chart/), [HTTP test](applications/http/) and their deployment definitions |
+| [Applications](applications/) | [Chomage operator](applications/chomage/operator/), [CRDs](applications/chomage/crds/chart/), [release bundle](applications/chomage/release/), [HTTP catalog example](applications/catalog/http/) and [Dashboard](applications/dashboard/) |
 | [Infrastructure](infrastructure/) | [Bootstrap](infrastructure/bootstrap/), [machine discovery](infrastructure/machines/) and [pre-cluster networking](infrastructure/networking/) |
-| [Integrations](integrations/) | Git, Kubernetes, Flux reconciliation and encrypted recovery |
+| [Integrations](integrations/) | Git, Kubernetes, [Flux resources](integrations/flux/resources/), [delivery](integrations/flux/delivery/) and encrypted recovery |
 | [Configuration](configuration/intent/) | Shared, strict parser for instance documents |
 
 ## Develop offline
@@ -54,7 +54,7 @@ bin/bootstrap --config examples/chomage.yaml --offline examples/observed.json
 make check
 python3 tests/init_recovery.py
 python3 applications/dashboard/chart-tests/check.py
-python3 applications/http/chart-tests/check.py
+python3 applications/catalog/http/chart-tests/check.py
 make cross
 make arm-test
 ```

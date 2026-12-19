@@ -8,9 +8,9 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/theking90000/chomage/applications/flux"
-	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -23,7 +23,7 @@ func (a action) grantsSelfUpdate() bool {
 func (k client) verifySourceGuard(ctx context.Context) error {
 	release := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", intent.OperatorNamespace, intent.PlatformSource, nil)
 	path := collection(release) + "/" + intent.PlatformSource + "?dryRun=All&fieldManager=" + manager
-	patch := []kubernetes.Fields{{"op": "replace", "path": reconcile.DigestPath, "value": flux.ProbeDigest}}
+	patch := []kubernetes.Fields{{"op": "replace", "path": fluxsource.DigestPath, "value": flux.ProbeDigest}}
 	allow, _ := json.Marshal(patch)
 	deny, _ := json.Marshal(append(patch, kubernetes.Fields{"op": "replace", "path": "/spec/interval", "value": "9m"}))
 	for range 10 {

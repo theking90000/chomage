@@ -5,9 +5,9 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/theking90000/chomage/applications/flux"
-	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -23,10 +23,10 @@ func (k client) liveDeclarations(ctx context.Context) (kubernetes.Fields, delive
 	if err != nil {
 		return nil, deliveryState{}, errors.New("cannot observe the live Cluster for platform delegation")
 	}
-	if len(clusters) != 1 || !sameObject(cluster, clusters[0]) || !reconcile.SyncedBy(clusters[0], flux.Binding, g.SyncNamespace) {
+	if len(clusters) != 1 || !sameObject(cluster, clusters[0]) || !fluxsource.SyncedBy(clusters[0], flux.Binding, g.SyncNamespace) {
 		return nil, deliveryState{"expected one active Git-managed Cluster, check the instance Kustomization", true}, nil
 	}
-	syncNS, enabled, valid := reconcile.Delegation(clusters[0])
+	syncNS, enabled, valid := fluxsource.Delegation(clusters[0])
 	if !valid || syncNS != g.SyncNamespace || enabled != k.config.Cluster.Operator.SelfUpdate {
 		return nil, deliveryState{"stale Cluster self-update delegation, check the applied Git revision", true}, nil
 	}
@@ -35,8 +35,8 @@ func (k client) liveDeclarations(ctx context.Context) (kubernetes.Fields, delive
 		return nil, deliveryState{}, errors.New("cannot observe the live platform Application")
 	}
 	want := k.config.Applications[intent.PlatformName]
-	got := reconcile.Application(app)
-	if !reconcile.SyncedBy(app, flux.Binding, g.SyncNamespace) || !got.ValidPlatform() || got.Digest != want.Digest || got.Version != want.Version {
+	got := fluxsource.Application(app)
+	if !fluxsource.SyncedBy(app, flux.Binding, g.SyncNamespace) || !got.ValidPlatform() || got.Digest != want.Digest || got.Version != want.Version {
 		return nil, deliveryState{pending: "waiting for Git to publish the declared Application/chomage in Kubernetes"}, nil
 	}
 	return app, deliveryState{}, nil
@@ -63,7 +63,7 @@ func (k client) delegatedStatus(ctx context.Context, app kubernetes.Fields, sele
 	case "BootstrapManaged", "AwaitingDelegation":
 		return deliveryState{pending: "self-update delegation unavailable, check the operator RoleBinding and admission policy" + recovery}, nil
 	case "SourceReconciled":
-		if selected && ready["status"] == "True" && reconcile.CurrentGeneration(app) {
+		if selected && ready["status"] == "True" && fluxsource.CurrentGeneration(app) {
 			return deliveryState{}, nil
 		}
 	case "InvalidApplication", "InvalidCluster", "OwnershipConflict", "ReleaseNameConflict", "InvalidSource":
@@ -109,7 +109,7 @@ func (k client) bundleStatus(ctx context.Context, source, sync kubernetes.Fields
 		if chart == nil && !applied {
 			return deliveryState{pending: "waiting for " + platformSync}, nil
 		}
-		if chart != nil && !reconcile.SyncedBy(chart, intent.PlatformSource, ns) {
+		if chart != nil && !fluxsource.SyncedBy(chart, intent.PlatformSource, ns) {
 			return deliveryState{"unverified Flux ownership of OCIRepository/" + name, true}, nil
 		}
 		if !current(chart, "OCIRepository", "") || child(chart, "spec")["suspend"] == true {
@@ -117,7 +117,7 @@ func (k client) bundleStatus(ctx context.Context, source, sync kubernetes.Fields
 		}
 		pin := field(chart, "spec", "ref", "digest")
 		ref := child(child(release, "spec"), "chartRef")
-		if release != nil && (!reconcile.SyncedBy(release, intent.PlatformSource, ns) || field(release, "spec", "serviceAccountName") != component.installer ||
+		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || field(release, "spec", "serviceAccountName") != component.installer ||
 			ref["kind"] != "OCIRepository" || ref["name"] != name || ref["namespace"] != nil && ref["namespace"] != space) {
 			return deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + name, true}, nil
 		}

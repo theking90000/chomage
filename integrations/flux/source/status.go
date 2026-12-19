@@ -1,4 +1,4 @@
-package reconcile
+package source
 
 import "github.com/theking90000/chomage/configuration/intent"
 

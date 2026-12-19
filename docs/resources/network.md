@@ -113,7 +113,7 @@ Export works offline with the checkout and master passphrase. It derives the pub
 
 ### Network status
 
-The [Network controller](../../applications/operator/network.go) watches Networks and NetworkMembers. Changes to a Machine, ClusterMember or encrypted Key enqueue each affected network. A Cluster change rechecks membership across the namespace. The CLI and controller [resolve the same inputs](../../configuration/intent/network_plan.go). The controller reads the encrypted declarations without access to Kubernetes Secrets or Talos credentials.
+The [Network controller](../../applications/chomage/operator/network.go) watches Networks and NetworkMembers. Changes to a Machine, ClusterMember or encrypted Key enqueue each affected network. A Cluster change rechecks membership across the namespace. The CLI and controller [resolve the same inputs](../../configuration/intent/network_plan.go). The controller reads the encrypted declarations without access to Kubernetes Secrets or Talos credentials.
 
 | Ready reason | Meaning |
 |---|---|

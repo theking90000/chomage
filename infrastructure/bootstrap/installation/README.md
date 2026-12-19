@@ -29,7 +29,11 @@ chomage
 3. Run `chomage` from a clean checkout matching remote `main`. Git access is read-only. Chomage checks Talos and Kubernetes. A fresh Debian install requires a successful SSH inspection. Compare the displayed SSH fingerprint with an independent source, especially on first use. Check the target address and disk. **Answering yes erases that disk.**
 4. Chomage verifies Talos after boot, initializes etcd only on a verified empty control plane, then reconciles Flux against the same revision.
 
-After interruption, run `chomage` again. The CLI rediscovers the machine and cluster. If it cannot establish identity or verify a safe operation, it stops. An unreachable machine does not authorize an install. Git stores declarations and encrypted keys. Installation progress stays out of the repository.
+## Recovery after interruption
+
+If SSH disconnected during the disk handoff, check the guest console and allow time for Talos to start. The CLI checks Talos without repeating the disk request. An unresolved Debian handoff guard blocks a new attempt. Leave it in place and verify the boot and disk independently. A new disk handoff requires fresh inspection and approval.
+
+Run `chomage` again to observe the current state. The CLI rediscovers the machine and cluster. If it cannot establish identity or verify a safe operation, it stops. An unreachable machine does not authorize an install. Git stores declarations and encrypted keys. Installation progress stays out of the repository.
 
 ## Adding workers and peers together
 

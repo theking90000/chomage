@@ -9,8 +9,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
-	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
 // The loader requires exactly one Cluster. Never select one by list order,
@@ -33,7 +33,7 @@ func platformRequest(_ context.Context, o client.Object) []ctrl.Request {
 }
 
 func applicationMachines(o client.Object) []string {
-	if name, ok := reconcile.Application(o.(*object).Object).MachineReference(); ok && name != "" {
+	if name, ok := fluxsource.Application(o.(*object).Object).MachineReference(); ok && name != "" {
 		return []string{name}
 	}
 	return nil
@@ -72,7 +72,7 @@ func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
 
 // A bad reference never authorizes a change to the last owned release.
 func (c controller) machineReady(ctx context.Context, app *object) (bool, error) {
-	name, valid := reconcile.Application(app.Object).MachineReference()
+	name, valid := fluxsource.Application(app.Object).MachineReference()
 	if !valid {
 		return false, c.status(ctx, app, "False", "InvalidMachineReference")
 	}

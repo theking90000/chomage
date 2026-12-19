@@ -1,4 +1,4 @@
-package flux
+package resources
 
 import (
 	"os"
@@ -34,7 +34,7 @@ func TestSchemaInstaller(t *testing.T) {
 			t.Fatal("bootstrap must not install schemas directly")
 		}
 	}
-	files, err := filepath.Glob("../chomage-crds/chart/crds/*.yaml")
+	files, err := filepath.Glob("../../../applications/chomage/crds/chart/crds/*.yaml")
 	if err != nil || len(files) == 0 || len(names) != len(files) {
 		t.Fatal("chart and installer grants disagree", err)
 	}

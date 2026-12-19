@@ -8,7 +8,7 @@ build:
 	ln -sfn bootstrap bin/chomage
 
 operator:
-	$(BUILD) -o bin/chomage-operator ./applications/operator
+	$(BUILD) -o bin/chomage-operator ./applications/chomage/operator
 
 test:
 	$(GO) test -count=1 ./...

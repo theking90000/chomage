@@ -1,5 +1,5 @@
-// Package flux provides the initial Git trust binding for Flux.
-package flux
+// Package resources defines the bootstrap-owned Kubernetes objects for Flux.
+package resources
 
 import (
 	"encoding/base64"

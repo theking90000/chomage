@@ -8,9 +8,9 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/theking90000/chomage/applications/flux"
-	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -297,7 +297,7 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == intent.PlatformSource {
 		ref := maps.Clone(child(spec, "ref"))
 		pin := field(want, "spec", "ref", "digest")
-		change, err := reconcile.DigestChange(field(ref, "digest"), pin)
+		change, err := fluxsource.DigestChange(field(ref, "digest"), pin)
 		if err != nil {
 			return nil, err
 		}

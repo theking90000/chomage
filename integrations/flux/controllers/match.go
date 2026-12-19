@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
 func bind(o object, nsUID string) object {

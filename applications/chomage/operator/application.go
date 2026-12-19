@@ -9,8 +9,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
 type fields = map[string]any
@@ -23,7 +23,7 @@ type controller struct {
 }
 
 func releaseFor(app *object) *object {
-	a := reconcile.Application(app.Object)
+	a := fluxsource.Application(app.Object)
 	pkg, version, values := a.Package, a.Version, a.Values
 	spec, _ := app.Object["spec"].(fields)
 	if spec["digest"] != nil || intent.BootstrapApplication(app.GetName(), pkg) || app.GetUID() == "" || !intent.ValidApplication(app.GetName(), pkg, version) {
@@ -59,7 +59,7 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 	}
 	desired := releaseFor(app)
 	platform := app.GetName() == intent.PlatformName
-	if desired == nil && (!platform || !reconcile.Application(app.Object).ValidPlatform()) {
+	if desired == nil && (!platform || !fluxsource.Application(app.Object).ValidPlatform()) {
 		return c.status(ctx, app, "False", "InvalidApplication")
 	}
 	if desired != nil {

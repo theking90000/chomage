@@ -7,7 +7,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
-	"github.com/theking90000/chomage/infrastructure/networking/operator"
+	"github.com/theking90000/chomage/infrastructure/networking/management"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
@@ -55,7 +55,7 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: desired.GitOps.Repository}
 	live := liveSession{source: repo.Source(desired, remote.Head), profile: session, dir: dir, keys: keys}
 	cmd.detail("Opening the WireGuard transport")
-	ctx, stop, err := operator.Open(ctx, base, session)
+	ctx, stop, err := management.Open(ctx, base, session)
 	if err != nil {
 		return cmd.stopped(err)
 	}

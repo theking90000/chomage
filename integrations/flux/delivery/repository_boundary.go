@@ -6,7 +6,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/theking90000/chomage/applications/flux"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 

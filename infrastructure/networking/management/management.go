@@ -1,7 +1,7 @@
-// Package operator connects platform clients to one private hub. WireGuard
+// Package management connects platform clients to one private hub. WireGuard
 // and its IP stack live inside this process. No host configuration, routes,
 // DNS, administrator permissions or persistent key files are involved.
-package operator
+package management
 
 import (
 	"bytes"

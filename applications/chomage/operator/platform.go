@@ -12,8 +12,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
 // The named OCI grant deliberately cannot list or watch sources. Only this
@@ -35,7 +35,7 @@ func (c controller) reconcileSource(ctx context.Context, app *object) error {
 	if cluster == nil {
 		return ready(ctx, c.Client, app, "Unknown", "ClusterNotReady", "Expected one active Cluster in the workload namespace")
 	}
-	syncNS, enabled, valid := reconcile.Delegation(cluster.Object)
+	syncNS, enabled, valid := fluxsource.Delegation(cluster.Object)
 	if !valid {
 		return c.status(ctx, app, "False", "InvalidCluster")
 	}
@@ -54,12 +54,12 @@ func (c controller) reconcileSource(ctx context.Context, app *object) error {
 		_ = c.status(ctx, app, "Unknown", "SourceReadFailed")
 		return sourceErr
 	}
-	if !reconcile.SyncedBy(app.Object, intent.PlatformName, syncNS) ||
-		!reconcile.SyncedBy(cluster.Object, intent.PlatformName, syncNS) || !managedSource(source) {
+	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, syncNS) ||
+		!fluxsource.SyncedBy(cluster.Object, intent.PlatformName, syncNS) || !managedSource(source) {
 		return c.status(ctx, app, "False", "OwnershipConflict")
 	}
-	a := reconcile.Application(app.Object)
-	change, err := reconcile.DigestChange(sourceDigest(source), a.Digest)
+	a := fluxsource.Application(app.Object)
+	change, err := fluxsource.DigestChange(sourceDigest(source), a.Digest)
 	if err != nil {
 		return c.status(ctx, app, "False", "InvalidSource")
 	}
@@ -173,5 +173,5 @@ func completedSync(sync *object, workload, instance string) bool {
 	return err == nil && !suspended && sync.GetDeletionTimestamp() == nil && sync.GetResourceVersion() != "" &&
 		sync.GetLabels()["chomage.dev/owner"] == "bootstrap" && sync.GetLabels()["chomage.dev/instance"] == instance &&
 		ref["kind"] == "GitRepository" && ref["name"] == intent.PlatformName && ref["namespace"] == nil &&
-		specString(sync, "targetNamespace") == workload && applied != "" && applied == attempted && reconcile.CurrentGeneration(sync.Object)
+		specString(sync, "targetNamespace") == workload && applied != "" && applied == attempted && fluxsource.CurrentGeneration(sync.Object)
 }

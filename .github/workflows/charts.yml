@@ -4,7 +4,7 @@ on:
     branches: [main]
     tags: ['v*']
     paths:
-      - applications/*/chart/**
+      - applications/**/chart/**
       - .github/workflows/charts.yml
   workflow_dispatch:
     inputs:
@@ -32,7 +32,9 @@ jobs:
           CHART: ${{ inputs.chart || 'all' }}
         run: |
           mkdir packages
-          for name in http dashboard operator chomage-crds; do
+          for chart in applications/catalog/http/chart applications/dashboard/chart \
+                       applications/chomage/operator/chart applications/chomage/crds/chart; do
+            name=$(awk '/^name:/{print $2}' "$chart/Chart.yaml")
             [[ "$CHART" == all || "$CHART" == "$name" ]] || continue
             args=()
             if [[ "$name" == operator || "$name" == dashboard ]]; then
@@ -44,8 +46,8 @@ jobs:
             elif [[ "$name" == dashboard ]]; then
               args+=(--set binding=chomage-sync/chomage --set git.readerSecret=git-reader)
             fi
-            helm lint "applications/$name/chart" "${args[@]}"
-            helm package "applications/$name/chart" -d packages
+            helm lint "$chart" "${args[@]}"
+            helm package "$chart" -d packages
           done
       - name: Publish new chart versions
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')

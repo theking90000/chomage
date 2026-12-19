@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
 func synthetic() intent.Config {

@@ -1,4 +1,4 @@
-package flux
+package resources
 
 import (
 	"github.com/theking90000/chomage/configuration/intent"
