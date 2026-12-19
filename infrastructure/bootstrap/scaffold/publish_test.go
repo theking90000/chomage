@@ -46,7 +46,7 @@ while [ "$#" -gt 2 ]; do
     *) exit 70 ;;
   esac
 done
-test "$1" = git@forge.example.org
+test "$1" = git@forge.example.org || test "$1" = git@github.com
 printf '%s %s\n' "$role" "$2" >> "$HOME/traffic"
 case "$role:$2" in
   "git-reader:git-upload-pack '/team/lab.git'") exec git-upload-pack "$HOME/server.git" ;;
@@ -67,6 +67,44 @@ esac
 	}
 	args := []string{f.dir, "--repository", "ssh://git@forge.example.org:2222/team/lab.git", "--git-host-key", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))}
 	return f, args
+}
+
+func TestGitHubDeployKeyOptIn(t *testing.T) {
+	for _, answer := range []string{"n", "y"} {
+		t.Run(answer, func(t *testing.T) {
+			f, _ := dedicatedRemote(t)
+			script := `#!/bin/sh
+set -eu
+case "$*" in
+ "repo view https://github.com/team/lab "*) echo '{"nameWithOwner":"team/lab","isEmpty":true,"isPrivate":true}' ;;
+ *"--paginate --slurp") echo '[[]]' ;;
+ *"--method POST "*)
+  printf '%s %s\n' "$8" "${12}" >> "$HOME/registered"
+  key=${10#key=}
+  test "${key%% *}" = ssh-ed25519
+  printf '{"key":"%s","read_only":%s}\n' "$key" "${12#read_only=}" ;;
+ *) exit 1 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(f.root, "gh"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.run(t, "y\n"+answer+"\n", f.dir, "--repository", httpsRepo); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(f.diagnostics.String(), "Use gh to register deploy keys on github.com/team/lab") {
+				t.Fatal("missing explicit consent")
+			}
+			got, err := os.ReadFile(filepath.Join(f.root, "registered"))
+			if answer == "n" {
+				if !os.IsNotExist(err) {
+					t.Fatal("unexpected key registration")
+				}
+			} else if err != nil || string(got) != "title=Chomage git-reader read_only=true\ntitle=Chomage git-bootstrap read_only=false\ntitle=Chomage git-writer read_only=false\n" {
+				t.Fatal("unexpected deploy keys", err)
+			}
+		})
+	}
 }
 
 func TestFirstPushWithDedicatedSSHKeys(t *testing.T) {

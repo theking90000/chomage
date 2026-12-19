@@ -20,6 +20,7 @@ const usage = `Usage
 
 Initialize an empty directory or an empty Git clone and create a local main commit.
 Review the exact Git diff and publish to an empty private Git repository.
+If gh is installed, GitHub repositories offer optional deploy key registration.
 A master password protects the recovery identity.
 Set CHOMAGE_PASSPHRASE to supply the master passphrase without typing it.
 

@@ -126,6 +126,15 @@ func (s *Session) HasPublisher() bool {
 	return s.files["git-bootstrap"] != nil && s.files["git-reader"] != nil && s.files["known_hosts"] != nil
 }
 
+// GitPublicKeys returns only deployable public keys. Machine access remains separate.
+func (s *Session) GitPublicKeys() map[string]string {
+	return map[string]string{
+		"git-reader":    s.public["git-reader"],
+		"git-bootstrap": s.public["git-bootstrap"],
+		"git-writer":    s.public["git-writer"],
+	}
+}
+
 func (s *Session) Hint(out io.Writer) {
 	public := s.public
 	for _, item := range []struct{ role, description string }{

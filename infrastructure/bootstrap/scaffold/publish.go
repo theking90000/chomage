@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/integrations/gitaccess"
@@ -57,7 +58,11 @@ func (o options) review(ctx context.Context, p prompt, out io.Writer, patch []by
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(&details, "\nRegister the public Git keys git-bootstrap and git-reader in the empty private repository before continuing.")
+		if github.Repository(url) != "" && github.Available() {
+			fmt.Fprintln(&details, "\nAfter approval you can use gh to register all three deploy keys. For manual setup, add git-bootstrap and git-reader before the push.")
+		} else {
+			fmt.Fprintln(&details, "\nRegister the public Git keys git-bootstrap and git-reader in the empty private repository before continuing.")
+		}
 		question = "Commit and push main to " + url + "?"
 		if o.resuming {
 			question = "Push main to " + url + "?"
@@ -104,6 +109,18 @@ func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid strin
 			if err := o.review(ctx, p, out, patch, session); err != nil {
 				return err
 			}
+		}
+	}
+	if repo := github.Repository(url); !published && repo != "" && github.Available() {
+		answer, e := p.ask("Use gh to register deploy keys on github.com/"+repo+" (git-reader read-only, git-bootstrap and git-writer read/write)?", "y/N")
+		if e != nil {
+			return e
+		}
+		if strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes") {
+			if err = github.Register(ctx, repo, session.GitPublicKeys()); err != nil {
+				return fmt.Errorf("%w. Existing keys were left in place. Check registration and run chomage init --resume from this checkout", err)
+			}
+			fmt.Fprintln(out, "Verified GitHub deploy keys on "+repo+".")
 		}
 	}
 	origin, err := g.origin(ctx)

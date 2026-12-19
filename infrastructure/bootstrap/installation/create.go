@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
-	"golang.org/x/term"
-
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 )
 
@@ -19,6 +17,7 @@ const createUsage = `Usage
 
 Review one diff, commit and push. A NetworkMember includes a new WireGuard Key.
 A private Registry includes its encrypted pull credential.
+For ghcr.io, gh can help set up a read-only token.
 `
 
 func Edit(ctx context.Context, args []string, out io.Writer) error {
@@ -69,39 +68,45 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 	switch kind {
 	case "registry":
 		kind = "Registry"
-		name, err = t.askDefault(ctx, "Registry name", "private")
+		label, def := "Registry name", "private"
+		if active := c.PullRegistry(); c.Registry != "" && active.Credential == "" && active.Host() == "ghcr.io" && github.Available() {
+			label, def = "Registry name (keep the current name to add a pull credential)", c.Registry
+		}
+		name, err = t.askDefault(ctx, label, def)
 		if err != nil {
 			return err
 		}
-		repo, e := t.askDefault(ctx, "Registry repository prefix", intent.DefaultRegistry)
-		if e != nil {
-			return e
+		r, existing := c.Registries[name]
+		if existing {
+			if r.Credential != "" {
+				return errors.New("this Registry already has a credential")
+			}
+			fmt.Fprintln(t.out, "Adding a pull credential to", r.Repository)
+		} else {
+			r.Repository, err = t.askDefault(ctx, "Registry repository prefix", intent.DefaultRegistry)
+			if err != nil {
+				return err
+			}
 		}
-		r := intent.Registry{Repository: repo}
 		if !r.Valid() || !intent.Name(name) {
 			return errors.New("invalid Registry name or repository prefix")
 		}
-		user, e := t.ask(ctx, "Pull username (blank for public packages)")
+		user, token, e := t.registryLogin(ctx, r.Host())
 		if e != nil {
 			return e
 		}
+		defer clear(token)
 		if user != "" {
 			r.Credential = name + "-pull"
-			tty, e := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-			if e != nil {
-				return errors.New("a private terminal is required to read the pull token")
-			}
-			defer tty.Close()
-			fmt.Fprint(tty, "Read-only registry token or password ")
-			token, e := term.ReadPassword(int(tty.Fd()))
-			fmt.Fprintln(tty)
-			defer clear(token)
-			if e != nil {
-				return errors.New("private registry input interrupted")
-			}
 			if e = keys.AddRegistryKey(files, r, user, token); e != nil {
 				return e
 			}
+		}
+		if existing {
+			if user == "" {
+				return nil
+			}
+			return files.Put("Registry", name, "", r)
 		}
 		spec = r
 	case "machine":
