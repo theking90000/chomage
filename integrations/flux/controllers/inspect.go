@@ -218,8 +218,8 @@ func inspectInitial(ctx context.Context, k cluster, live map[string]object, docs
 		if o == nil {
 			break
 		}
-		if !equivalent(bind(doc, s.namespaceUID()), o, field(doc, "kind")) {
-			return s, fmt.Errorf("%s, %w", id(doc), errForeign)
+		if diff := mismatch(bind(doc, s.namespaceUID()), o, field(doc, "kind")); diff != "" {
+			return s, fmt.Errorf("%s differs at %q, %w", id(doc), diff, errForeign)
 		}
 		s.uids = append(s.uids, field(child(o, "metadata"), "uid"))
 		if !ready(o) && s.pending == "" {

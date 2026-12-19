@@ -135,7 +135,13 @@ func submit(ctx context.Context, k cluster, systemUID, nsUID string, o object, g
 		if err != nil {
 			return "", err
 		}
-		if !equivalent(want, got, field(o, "kind")) || !preview && !owns(got) {
+		if diff := mismatch(want, got, field(o, "kind")); diff != "" {
+			if preview {
+				return "", fmt.Errorf("server dry run differs at %q, %w", diff, errForeign)
+			}
+			return "", fmt.Errorf("created object differs at %q, %w", diff, errForeign)
+		}
+		if !preview && !owns(got) {
 			return "", errForeign
 		}
 		uid = field(child(got, "metadata"), "uid")

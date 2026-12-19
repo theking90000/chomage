@@ -46,45 +46,51 @@ func owns(o object) bool {
 // templates. Only admit specific API defaults and server metadata. A
 // matching label alone never establishes that an object is ours.
 func equivalent(want, got any, path string) bool {
+	return mismatch(want, got, path) == ""
+}
+
+// Report the field alone, never the contents of the admission response.
+func mismatch(want, got any, path string) string {
 	switch w := want.(type) {
 	case object:
 		g, ok := got.(object)
 		if !ok {
-			return false
+			return path
 		}
 		for key, v := range w {
-			if !equivalent(v, g[key], path+"/"+key) {
-				return false
+			if diff := mismatch(v, g[key], path+"/"+key); diff != "" {
+				return diff
 			}
 		}
 		for key, v := range g {
 			if _, found := w[key]; !found && !admitted(path, key, v, g) {
-				return false
+				return path + "/" + key
 			}
 		}
-		return true
 	case []any:
 		g, ok := got.([]any)
 		if !ok || len(w) != len(g) {
-			return false
+			return path
 		}
 		for i := range w {
-			if !equivalent(w[i], g[i], path+"/*") {
-				return false
+			if diff := mismatch(w[i], g[i], path+"/*"); diff != "" {
+				return diff
 			}
 		}
-		return true
 	default:
 		// Kubernetes serializes resource.Quantity using its largest exact
 		// suffix. Keep these exceptions local to the pinned export fields.
 		if path == "ResourceQuota/spec/hard/pods" && w == "1000" && got == "1k" {
-			return true
+			return ""
 		}
 		if path == containerPath+"/resources/limits/cpu" && w == "1000m" && got == "1" {
-			return true
+			return ""
 		}
-		return reflect.DeepEqual(want, got)
+		if !reflect.DeepEqual(want, got) {
+			return path
+		}
 	}
+	return ""
 }
 
 const podPath = "Deployment/spec/template/spec"
@@ -146,7 +152,9 @@ func admitted(path, key string, value any, parent object) bool {
 	case containerPath + "/env/*/valueFrom/fieldRef":
 		return key == "apiVersion" && value == "v1"
 	case containerPath + "/env/*/valueFrom/resourceFieldRef":
-		return key == "divisor" && value == "1"
+		// Kubernetes 1.37 serializes the omitted divisor as "0" in a
+		// Deployment template. Explicit divisors still require an exact match.
+		return key == "divisor" && (value == "0" || value == "1")
 	case containerPath + "/livenessProbe/httpGet", containerPath + "/readinessProbe/httpGet":
 		return key == "scheme" && value == "HTTP"
 	case containerPath + "/livenessProbe", containerPath + "/readinessProbe":

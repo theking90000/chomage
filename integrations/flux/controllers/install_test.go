@@ -179,6 +179,11 @@ func (k *fake) create(_ context.Context, want object, preview bool) (object, err
 		pod["schedulerName"] = "default-scheduler"
 		pod["dnsPolicy"] = "ClusterFirst"
 		container := array(pod, "containers")[0].(object)
+		for _, env := range array(container, "env") {
+			if ref := child(env.(object), "valueFrom", "resourceFieldRef"); ref != nil && ref["divisor"] == nil {
+				ref["divisor"] = "0"
+			}
+		}
 		child(container, "resources", "limits")["cpu"] = "1"
 		container["terminationMessagePath"] = "/dev/termination-log"
 		container["terminationMessagePolicy"] = "File"
@@ -201,6 +206,32 @@ func (k *fake) create(_ context.Context, want object, preview bool) (object, err
 }
 
 func approve(intent.Config, []string) bool { return true }
+
+func TestResumeAfterRejectedDeploymentPreview(t *testing.T) {
+	docs := resources(t, false)
+	c, k := synthetic(), fresh()
+	k.intercept = func(o object, dry bool) error {
+		if dry && id(o) == "Deployment/source-controller" {
+			container := array(child(o, "spec", "template", "spec"), "containers")[0].(object)
+			for _, env := range array(container, "env") {
+				if ref := child(env.(object), "valueFrom", "resourceFieldRef"); ref != nil {
+					ref["divisor"] = "2"
+				}
+			}
+		}
+		return nil
+	}
+	opts := Options{Authorize: approve}
+	_, err := install(t.Context(), k, c, opts, docs)
+	if !errors.Is(err, errForeign) || !strings.Contains(err.Error(), "resourceFieldRef/divisor") || len(k.created) != len(docs)-2 {
+		t.Fatal("unexpected divisor must block the dry run before either deployment", err)
+	}
+	k.intercept = nil
+	result, err := install(t.Context(), k, c, opts, docs)
+	if err != nil || !result.Verified || !slices.Equal(result.Applied, []string{"create Deployment/source-controller", "create Deployment/kustomize-controller"}) {
+		t.Fatal("expected only the two missing controllers", err, result)
+	}
+}
 
 func TestOfflineCreateResumeAndNoop(t *testing.T) {
 	docs := resources(t, false)
