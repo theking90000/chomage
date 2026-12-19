@@ -246,12 +246,12 @@ func TestOperatorBootstrap(t *testing.T) {
 	child(sync, "status")["lastAppliedRevision"] = testPlatform().Digest
 	ref := child(child(source, "spec"), "ref")
 	ref["digest"] = "sha256:" + strings.Repeat("a", 64)
-	pin, err := k.inspect(api.expected[sourceID], source)
+	pin, err := compareObject(k.config, api.expected[sourceID], source)
 	if err != nil || pin == nil || len(pin.patch) != 3 || pin.patch[2]["path"] != "/spec/ref/digest" || pin.patch[2]["value"] != testPlatform().Digest {
 		t.Fatal("unprotected source patch", err)
 	}
 	child(source, "spec")["url"] = "oci://another/repo"
-	if _, err = k.inspect(api.expected[sourceID], source); err == nil {
+	if _, err = compareObject(k.config, api.expected[sourceID], source); err == nil {
 		t.Fatal("authorized another source")
 	}
 }

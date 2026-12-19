@@ -141,7 +141,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if live == nil && a.object.Kind == "Namespace" {
 			continue
 		}
-		if remaining, err := k.inspect(o, live); err != nil || remaining != nil {
+		if remaining, err := compareObject(k.config, o, live); err != nil || remaining != nil {
 			return errConcurrent
 		}
 		grantSource := a.grantsSelfUpdate() && (o.Kind == "GitRepository" || o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding)
@@ -227,7 +227,7 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	if err != nil {
 		return err
 	}
-	next, err := k.review(a.object, live)
+	next, err := review(k.config, a.object, live)
 	if err != nil {
 		return err
 	}
@@ -304,7 +304,7 @@ func (k client) write(ctx context.Context, a action) error {
 	if !a.create && uid != a.uid {
 		return errConcurrent
 	}
-	if changed, err := k.inspect(a.object, receipt); err != nil || changed != nil {
+	if changed, err := compareObject(k.config, a.object, receipt); err != nil || changed != nil {
 		return fmt.Errorf("unconfirmed %s write, inspect before retrying", a.object.Kind)
 	}
 	k.uids[key(a.object)] = uid
@@ -312,7 +312,7 @@ func (k client) write(ctx context.Context, a action) error {
 	if err != nil {
 		return err
 	}
-	remaining, err := k.inspect(a.object, actual)
+	remaining, err := compareObject(k.config, a.object, actual)
 	if err != nil {
 		return err
 	}

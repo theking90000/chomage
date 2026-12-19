@@ -56,13 +56,13 @@ func key(o kubernetes.Object) string {
 
 // Compare against the actual core renderer. Pin the sole allowed rule
 // separately so a future renderer change cannot broaden this transition.
-func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
-	a, err := k.inspect(o, live)
-	if err == nil || k.config.Charts == "" || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
-		o.APIVersion != rbac || o.Metadata.Namespace != k.config.GitOps.WorkloadNamespace {
+func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
+	a, err := compareObject(c, o, live)
+	if err == nil || c.Charts == "" || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
+		o.APIVersion != rbac || o.Metadata.Namespace != c.GitOps.WorkloadNamespace {
 		return a, err
 	}
-	base := k.config
+	base := c
 	base.Charts = ""
 	base.Applications = nil
 	for _, original := range flux.BindingResources(base, nil, nil) {
@@ -99,18 +99,27 @@ func releaseObject(o kubernetes.Object) bool {
 		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
 }
 
-func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields) ([]action, error) {
-	k.uids = map[string]string{}
+type inventoryPlan struct {
+	changes []action
+	uids    map[string]string
+}
+
+// compareAll uses only the supplied snapshot. A nil entry is a confirmed absence.
+func compareAll(c intent.Config, objects []kubernetes.Object, observed []kubernetes.Fields) (inventoryPlan, error) {
+	if c.GitOps == nil || len(objects) != len(observed) {
+		return inventoryPlan{}, errors.New("incomplete GitOps inventory")
+	}
+	uids := make(map[string]string, len(objects))
 	var changes []action
 	var upgrade *action
 	for i, o := range objects {
 		live := observed[i]
-		a, err := k.review(o, live)
+		a, err := review(c, o, live)
 		if err != nil {
-			return nil, err
+			return inventoryPlan{}, err
 		}
 		if live != nil {
-			k.uids[key(o)] = field(live, "metadata", "uid")
+			uids[key(o)] = field(live, "metadata", "uid")
 		}
 		if a == nil {
 			continue
@@ -123,7 +132,7 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 	}
 	// Never recreate a principal or Role under a standing grant. A missing
 	// core Role must not turn a permission expansion into an ordinary create.
-	apps, syncNS := k.config.GitOps.WorkloadNamespace, k.config.GitOps.SyncNamespace
+	apps, syncNS := c.GitOps.WorkloadNamespace, c.GitOps.SyncNamespace
 	const platformSync = "Kustomization/" + intent.OperatorNamespace + "/" + intent.PlatformSource
 	for _, pair := range []struct{ account, roles, name, consumer string }{
 		{syncNS, apps, flux.Reconciler, "Kustomization/" + syncNS + "/" + flux.Binding},
@@ -137,41 +146,54 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 		{flux.CRDs, flux.CRDs, flux.CRDInstaller, platformSync},
 		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, platformSync},
 	} {
-		role := k.uids["Role/"+pair.roles+"/"+pair.name] != ""
-		bound := k.uids["RoleBinding/"+pair.roles+"/"+pair.name] != ""
-		account := k.uids["ServiceAccount/"+pair.account+"/"+pair.name] != ""
-		if bound && !role || role && !account || !bound && pair.consumer != "" && k.uids[pair.consumer] != "" {
-			return nil, fmt.Errorf("%w, incomplete permissions for %s", errRole, pair.name)
+		role := uids["Role/"+pair.roles+"/"+pair.name] != ""
+		bound := uids["RoleBinding/"+pair.roles+"/"+pair.name] != ""
+		account := uids["ServiceAccount/"+pair.account+"/"+pair.name] != ""
+		if bound && !role || role && !account || !bound && pair.consumer != "" && uids[pair.consumer] != "" {
+			return inventoryPlan{}, fmt.Errorf("%w, incomplete permissions for %s", errRole, pair.name)
 		}
 	}
-	if k.uids["ClusterRoleBinding//"+flux.CRDInstaller] != "" {
+	if uids["ClusterRoleBinding//"+flux.CRDInstaller] != "" {
 		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + flux.CRDs + "/"} {
-			if k.uids[dependency+flux.CRDInstaller] == "" {
-				return nil, fmt.Errorf("%w, incomplete CRD installer boundary", errRole)
+			if uids[dependency+flux.CRDInstaller] == "" {
+				return inventoryPlan{}, fmt.Errorf("%w, incomplete CRD installer boundary", errRole)
 			}
 		}
 	}
-	if k.uids["RoleBinding/"+syncNS+"/"+flux.OperatorSync] != "" && k.uids["Role/"+syncNS+"/"+flux.OperatorSync] == "" {
-		return nil, errRole
+	if uids["RoleBinding/"+syncNS+"/"+flux.OperatorSync] != "" && uids["Role/"+syncNS+"/"+flux.OperatorSync] == "" {
+		return inventoryPlan{}, errRole
 	}
-	if k.uids["RoleBinding/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] != "" && k.uids["Role/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] == "" {
-		return nil, errRole
+	if uids["RoleBinding/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] != "" && uids["Role/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] == "" {
+		return inventoryPlan{}, errRole
 	}
 	if upgrade != nil {
 		if slices.ContainsFunc(changes, func(a action) bool { return !a.create || !releaseObject(a.object) }) {
-			return nil, errRole
+			return inventoryPlan{}, errRole
 		}
 		changes = append(changes, *upgrade)
 	}
-	if slices.ContainsFunc(changes, action.restrictsCRDs) {
-		if err := k.checkCRDOwners(ctx); err != nil {
+	return inventoryPlan{changes: changes, uids: uids}, nil
+}
+
+// Check live permissions even when nothing needs repair. Only a verified
+// inventory supplies the identities for subsequent writes and verification.
+func (k *client) planInventory(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields) ([]action, error) {
+	plan, err := compareAll(k.config, objects, observed)
+	if err != nil {
+		return nil, err
+	}
+	candidate := *k
+	candidate.uids = plan.uids
+	if slices.ContainsFunc(plan.changes, action.restrictsCRDs) {
+		if err := candidate.checkCRDOwners(ctx); err != nil {
 			return nil, err
 		}
 	}
-	if err := k.guardBindings(ctx, changes); err != nil {
+	if err := candidate.guardBindings(ctx, plan.changes); err != nil {
 		return nil, err
 	}
-	return changes, nil
+	k.uids = plan.uids
+	return plan.changes, nil
 }
 
 // Namespaced Roles can be granted by any RoleBinding in the same namespace.

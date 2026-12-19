@@ -218,13 +218,13 @@ func conditional(o kubernetes.Object, live kubernetes.Fields) *action {
 }
 
 func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
-	return client{}.inspect(o, live)
+	return compareObject(intent.Config{}, o, live)
 }
 
-func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
+func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	if live == nil {
 		// Check for an existing grant to revoke, without creating dormant RBAC.
-		if o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.SelfUpdate && !k.config.Cluster.Operator.SelfUpdate {
+		if o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.SelfUpdate && !c.Cluster.Operator.SelfUpdate {
 			return nil, nil
 		}
 		return &action{object: o, create: true}, nil
@@ -243,7 +243,7 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	if o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == flux.CRDInstaller {
 		return restrictCRDs(o, want, got, live)
 	}
-	if o.Kind == "Role" && k.config.GitOps != nil && o.Metadata.Namespace == k.config.GitOps.WorkloadNamespace {
+	if o.Kind == "Role" && c.GitOps != nil && o.Metadata.Namespace == c.GitOps.WorkloadNamespace {
 		// A bootstrap-owned Role can gain only the missing declaration
 		// resources. All verbs, existing resources and other rules must match.
 		var additions []any
@@ -312,7 +312,7 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 			spec["ref"] = ref
 			// While delegated, only the controller advances an existing pin.
 			// Bootstrap still checks the entire source and observes convergence.
-			if !k.config.Cluster.Operator.SelfUpdate {
+			if !c.Cluster.Operator.SelfUpdate {
 				a.patch = append(a.patch, change)
 			} else if reflect.DeepEqual(want, got) {
 				return nil, nil

@@ -103,7 +103,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	if err != nil {
 		return out, err
 	}
-	changes, err := k.compareAll(ctx, objects, observed)
+	changes, err := k.planInventory(ctx, objects, observed)
 	if err != nil {
 		return out, err
 	}
