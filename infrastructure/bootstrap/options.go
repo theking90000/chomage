@@ -24,7 +24,7 @@ func (cmd *command) parse(args []string) error {
 	fs := flag.NewFlagSet("chomage", flag.ContinueOnError)
 	fs.SetOutput(cmd.errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(cmd.errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember|clusteraccess|registry\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage export wireguard <member>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
+		fmt.Fprintln(cmd.errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember|clusteraccess|registry\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage export wireguard <member>\n  chomage watch relays <network>\n  chomage watch wireguard <interface> <export-file>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
 		fs.PrintDefaults()
 	}
 	fs.StringVar(&cmd.path, "config", ".", "instance directory or individual YAML stream for offline use")

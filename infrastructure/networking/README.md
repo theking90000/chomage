@@ -37,6 +37,18 @@ the inner traffic and is a single point of failure. Verify forwarding,
 reverse-path filtering, MTU and provider reachability before relying on
 this path. The patch sets no forwarding sysctls or forwarding policy.
 
+## Watching an external Linux peer
+
+An outbound-only peer with multiple authorized relays and indirect routes gets a public policy comment in its [wg-quick export](../../docs/resources/network.md#export-a-client-configuration). Keep the entire file private (mode 0600). Bring up the exported interface and run the watcher on each external outbound peer, for example as a service after wg-quick starts.
+
+```sh
+chomage watch wireguard wg0 /etc/wireguard/wg0.conf
+```
+
+The watcher needs permission to configure that interface, Linux wireguard-tools and iputils. Relays must answer ICMP echo on their tunnel addresses. Every ten seconds it probes the declared relays through the interface in ascending address order and checks for a recent WireGuard handshake. Both peers must be able to reach the same preferred relay. When the preferred path changes, the watcher moves only indirect prefixes between authorized keys and reads back the result. It reports an outage if all relays fail and keeps watching for recovery.
+
+Single-relay configurations and direct links work without this process. Restart the interface and watcher with a fresh export after changing keys, routes or relay permissions. The watcher stops if the live keys or allowed IPs differ from every authorized configuration.
+
 ## API and custody
 
 - Give `PublicKey` exactly 32 raw WireGuard private key bytes from a

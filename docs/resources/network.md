@@ -41,7 +41,16 @@ Chomage derives the same routes for Talos and exported clients. Each remote memb
 
 For example, suppose `beacon` at `.1` and `west` at `.2` both advertise endpoints, and only `west` relays. A laptop at `.253` and an outbound worker at `.3` each connect directly to **both** endpoints. The laptop assigns `.1/32` to beacon and `.2/32, .3/32` to west. The worker assigns `.253/32` to west for the return path.
 
-A relay can read and forward inner packets. Enable it only on a trusted host that forwards IPv4 traffic between WireGuard peers. Additional endpoints give independent direct paths to their own addresses. Relay selection is static. If the chosen relay fails, its indirect routes stop working until the declarations and affected hosts are updated. Chomage does not probe reachability or configure forwarding on external devices.
+A relay can read and forward inner packets. Enable it only on a trusted host that forwards IPv4 traffic between WireGuard peers. Additional endpoints give independent direct paths to their own addresses. Single-relay networks retain the same static configuration.
+
+### Automatic relay failover
+
+Enable `relay: true` on at least two reachable members. Apply the network before starting the watchers. The lowest private IP is preferred. Each watcher keeps direct connections and moves only indirect addresses and LAN routes between authorized relay keys. When no relay answers, the watcher reports unavailable connectivity, preserves the encrypted routes and keeps checking for recovery.
+
+- For Talos peers, run `chomage watch relays backbone` from the trusted checkout on an always-on host outside Kubernetes. Replace `backbone` with the network name. All relays on that network must be managed machines. The watcher verifies authenticated Talos reachability, private peer layouts and registered hardware. It checks the published revision before applying conditional no-reboot updates and verifies the kernel on the next pass. It needs a surviving management path and Kubernetes API. A relay that answers Talos but drops forwarded packets needs separate investigation.
+- For each outbound external Linux peer, re-export its configuration and run [the WireGuard watcher](../../infrastructure/networking/README.md) beside the interface. It checks relays through the tunnel with ICMP and authenticated handshake timestamps. Configure forwarding and allow tunnel ICMP on those relays.
+
+Keep the relevant watchers running. The normal `chomage` command still reconciles once. Restart the watchers after changing declarations or rotating credentials. A network with asymmetric outages can have different paths visible at the two ends. Connectivity requires a common reachable relay.
 
 ### Multiple networks and LAN routes
 

@@ -6,6 +6,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -63,6 +64,16 @@ func (s *Session) tunnelKey(c intent.Config, name string) ([]byte, error) {
 	return nil, errTunnel
 }
 
+// RelayPolicy is a public projection for an external peer. A listening
+// member's Key is its public key. An indirect peer needs no key here.
+type RelayPolicy struct {
+	Local     string
+	PublicKey string
+	Members   intent.Topology
+}
+
+const RelayComment = "# Chomage relays "
+
 // WireGuardConfig derives only the local and direct peer keys offline.
 // The caller must clear the returned wg-quick file.
 func WireGuardConfig(root, name string) ([]byte, error) {
@@ -99,6 +110,10 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 		return nil, errTunnel
 	}
 	seen := map[string]bool{local: true}
+	policy := RelayPolicy{Local: member.Address, PublicKey: local, Members: intent.Topology{}}
+	for ip, m := range plan.Members {
+		policy.Members[ip] = intent.NetworkMember{Address: ip, Endpoint: m.Endpoint, Relay: m.Relay, Routes: m.Routes}
+	}
 	var peers strings.Builder
 	for _, link := range links {
 		raw, err := decrypt(ring[link.Peer.Key], master, 2)
@@ -108,6 +123,9 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 			return nil, errTunnel
 		}
 		seen[public] = true
+		remote := policy.Members[link.Peer.Address]
+		remote.Key = public
+		policy.Members[remote.Address] = remote
 		fmt.Fprintf(&peers, "\n[Peer]\nPublicKey = %s\n", public)
 		if link.Peer.Endpoint != "" {
 			fmt.Fprintf(&peers, "Endpoint = %s\n", link.Peer.Endpoint)
@@ -117,7 +135,16 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 			peers.WriteString("PersistentKeepalive = 25\n")
 		}
 	}
-	cfg := fmt.Appendf(make([]byte, 0, 256+peers.Len()), "[Interface]\nAddress = %s/32\n", member.Address)
+	var header []byte
+	if member.Endpoint == "" && len(plan.Members.Relays()) > 1 && len(links)+1 < len(plan.Members) {
+		data, err := json.Marshal(policy)
+		if err != nil {
+			return nil, errTunnel
+		}
+		header = fmt.Appendf(nil, "%s%s\n", RelayComment, data)
+	}
+	cfg := make([]byte, 0, len(header)+256+peers.Len())
+	cfg = fmt.Appendf(append(cfg, header...), "[Interface]\nAddress = %s/32\n", member.Address)
 	if member.Endpoint != "" {
 		cfg = fmt.Appendf(cfg, "ListenPort = %d\n", netip.MustParseAddrPort(member.Endpoint).Port())
 	}

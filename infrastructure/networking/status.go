@@ -193,6 +193,10 @@ func publicPeers(t *intent.Tunnel, status []PeerStatus) ([]peer, error) {
 
 // CheckPeers compares every key, endpoint and exact set of allowed hosts.
 func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
+	return CheckPeersVia(t, name, status, "")
+}
+
+func CheckPeersVia(t *intent.Tunnel, name string, status []PeerStatus, relay string) error {
 	if t == nil || t.Peers[name].PublicKey == "" || t.Hub != "" && t.Peers[t.Hub].PublicKey == "" {
 		return ErrLinkMismatch
 	}
@@ -202,7 +206,7 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 			return ErrLinkMismatch
 		}
 	}
-	want, err := Plan(t, name)
+	want, err := PlanVia(t, name, relay)
 	if err != nil {
 		return err
 	}
