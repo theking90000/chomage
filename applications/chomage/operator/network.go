@@ -82,14 +82,14 @@ func (n networkController) referencing(field string) handler.MapFunc {
 func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) error {
 	net := resource("Network")
 	if err := n.Get(ctx, key, net); err != nil {
-		return client.IgnoreNotFound(err)
+		return diagnostic("read-network", client.IgnoreNotFound(err))
 	}
 	if net.GetDeletionTimestamp() != nil {
 		return nil
 	}
 	members, err := n.members(ctx, key.Namespace, "network", key.Name)
 	if err != nil {
-		return err
+		return diagnostic("list-networkmembers", err)
 	}
 	c := intent.Config{Networks: map[string]intent.Network{key.Name: {Subnet: specString(net, "subnet")}}, Machines: map[string]intent.Machine{}, NetworkMembers: map[string]intent.NetworkMember{}}
 	keys := intent.KeySet{}
@@ -112,7 +112,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 			dep := resource(kind)
 			if err := n.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: name}, dep); err != nil {
 				if client.IgnoreNotFound(err) != nil {
-					return err
+					return diagnostic("read-network-dependency", err)
 				}
 				continue
 			}
@@ -141,7 +141,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 		var roles unstructured.UnstructuredList
 		roles.SetGroupVersionKind(resource("ClusterMemberList").GroupVersionKind())
 		if err := n.List(ctx, &roles, client.InNamespace(key.Namespace)); err != nil {
-			return err
+			return diagnostic("list-clustermembers", err)
 		}
 		for i := range roles.Items {
 			o := &roles.Items[i]

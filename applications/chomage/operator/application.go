@@ -55,7 +55,7 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 		return nil
 	} // Kubernetes collects the dependent.
 	if err != nil || app.GetDeletionTimestamp() != nil {
-		return err
+		return diagnostic("read-application", err)
 	}
 	desired := releaseFor(app)
 	platform := app.GetName() == intent.PlatformName
@@ -78,7 +78,7 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
 	case err != nil:
 		_ = c.status(ctx, app, "Unknown", "ReleaseReadFailed")
-		return err
+		return diagnostic("read-helmrelease", err)
 	case current.GetDeletionTimestamp() != nil:
 		return c.status(ctx, app, "Unknown", "Terminating")
 	case !ownedRelease(current, app):
@@ -114,7 +114,7 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 		} else {
 			_ = c.status(ctx, app, "Unknown", "ReleaseWriteUnconfirmed")
 		}
-		return err
+		return diagnostic("write-helmrelease", err)
 	}
 	return c.status(ctx, app, "Unknown", "WaitingForHelm")
 }

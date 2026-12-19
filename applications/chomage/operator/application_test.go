@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -17,6 +19,21 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
+
+func TestRetryDiagnostics(t *testing.T) {
+	var log strings.Builder
+	logger := logr.FromSlogHandler(slog.NewTextHandler(&log, nil))
+	apiErr := &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonForbidden, Message: "raw-response"}}
+	logger.Error(diagnostic("read-helmrelease", apiErr), "Reconciler error")
+	apiErr.ErrStatus.Reason = "raw-reason"
+	_, err := runOnce(func(context.Context, client.ObjectKey) error { return apiErr })(t.Context(), ctrl.Request{})
+	logger.Error(err, "Reconciler error")
+	got := log.String()
+	if err == nil || strings.Contains(got, "raw-") || strings.Contains(err.Error(), "raw-") ||
+		!strings.Contains(got, "err.operation=read-helmrelease") || !strings.Contains(got, "err.reason=Forbidden") || !strings.Contains(got, "err.reason=Unknown") {
+		t.Fatal("unsafe or missing retry diagnostics")
+	}
+}
 
 func TestBootstrapOwnsOperator(t *testing.T) {
 	for name, pkg := range map[string]string{"chomage-operator": "http", "another": "operator", "chomage": "http", "other": "chomage", "third": "chomage-crds"} {

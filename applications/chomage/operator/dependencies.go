@@ -19,7 +19,7 @@ func instanceCluster(ctx context.Context, reader client.Reader, ns string) (*obj
 	var list unstructured.UnstructuredList
 	list.SetGroupVersionKind(resource("ClusterList").GroupVersionKind())
 	if err := reader.List(ctx, &list, client.InNamespace(ns)); err != nil {
-		return nil, err
+		return nil, diagnostic("list-clusters", err)
 	}
 	if len(list.Items) != 1 || list.GetContinue() != "" || list.Items[0].GetDeletionTimestamp() != nil ||
 		!intent.Name(list.Items[0].GetName()) {
@@ -86,7 +86,7 @@ func (c controller) machineReady(ctx context.Context, app *object) (bool, error)
 		return false, c.status(ctx, app, "Unknown", "MachineNotFound")
 	case err != nil:
 		_ = c.status(ctx, app, "Unknown", "MachineReadFailed")
-		return false, err
+		return false, diagnostic("read-machine", err)
 	case machine.GetDeletionTimestamp() != nil:
 		return false, c.status(ctx, app, "Unknown", "MachineTerminating")
 	case !intent.Address(specString(machine, "address")):
