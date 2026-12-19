@@ -306,7 +306,7 @@ func TestPlatformTransition(t *testing.T) {
 			app.SetNamespace("apps")
 			app.SetName(intent.PlatformName)
 			app.SetUID("app")
-			app.Object["spec"] = fields{"package": "chomage", "digest": intent.PlatformDigest, "version": "1.0.0"}
+			app.Object["spec"] = fields{"package": "chomage", "digest": "sha256:" + strings.Repeat("d", 64), "version": "1.0.0"}
 			source := resource("OCIRepository")
 			source.SetNamespace(intent.OperatorNamespace)
 			source.SetName(intent.PlatformSource)

@@ -2,8 +2,10 @@ package editor
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -24,6 +26,13 @@ kind: Network
 metadata: {name: extra}
 spec: {subnet: 10.77.0.0/24}`
 	files[path] = append(files[path], neighbor...)
+	const pin = "other/handwritten.yaml"
+	files[pin] = []byte(`# Keep this reviewed release
+apiVersion: chomage.dev/v1
+kind: Application
+metadata: {name: chomage}
+spec: {package: chomage, version: 1.0.0, digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+`)
 	c, err = files.Draft()
 	must(t, err)
 	dir := t.TempDir()
@@ -47,7 +56,7 @@ esac`
 	if next.PullRegistry().Credential != "chomage-pull" || ring["chomage-pull"].Type != "registry" || c.PullRegistry().Credential != "" {
 		t.Fatal("missing encrypted registry attachment")
 	}
-	if len(result) != len(files) || !bytes.Contains(result[path], []byte(neighbor+"\n---\napiVersion: chomage.dev/v1\nkind: Key\n")) {
+	if !bytes.Equal(result[pin], files[pin]) || len(result) != len(files) || !bytes.Contains(result[path], []byte(neighbor+"\n---\napiVersion: chomage.dev/v1\nkind: Key\n")) {
 		t.Fatal("expected the Key appended after the existing documents in the Registry file")
 	}
 	for _, data := range [][]byte{out.Bytes(), result[path]} {
@@ -64,5 +73,29 @@ esac`
 		if err != nil || user != "" || token != nil {
 			t.Fatal("anonymous access failed")
 		}
+	}
+}
+
+func TestRegistryWithoutSelection(t *testing.T) {
+	c, s, source, _ := fixture(t)
+	files, err := intent.ReadFiles(source.checkout.Directory())
+	must(t, err)
+	c.Registry = "mirror"
+	must(t, files.Put("Cluster", c.Cluster.Name, "", c.ClusterResource()))
+	must(t, files.Put("Registry", "mirror", "nested/r.yaml", intent.Registry{Repository: "mirror.example.org/team"}))
+	c, err = files.Draft()
+	must(t, err)
+	var out bytes.Buffer
+	ui := answers("", "")
+	ui.Out = &out
+	result, _, err := proposal(t.Context(), ui, files, c, s, "registry")
+	must(t, err)
+	if !maps.EqualFunc(result, files, bytes.Equal) || !strings.Contains(out.String(), "chomage create registry and select mirror") {
+		t.Fatal("expected deferral with guidance and no edit")
+	}
+	result, next, err := proposal(t.Context(), answers("other", "registry.example.org/foo", ""), files, c, s, "registry")
+	must(t, err)
+	if next.Registry != "mirror" || !next.Registries["other"].Valid() || len(next.Applications) != 0 || !bytes.Equal(result["nested/r.yaml"], files["nested/r.yaml"]) {
+		t.Fatal("unrelated registry changed platform selection")
 	}
 }

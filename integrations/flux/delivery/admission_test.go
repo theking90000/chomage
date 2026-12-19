@@ -31,7 +31,7 @@ func handoff(t *testing.T) (*client, *fakeAPI) {
 	k, f := fixture(t, "empty", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	must(t, k.bindScope())
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o

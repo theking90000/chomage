@@ -69,7 +69,7 @@ func (f *fakeAPI) platformChildren(k *client) {
 func TestApplicationHealth(t *testing.T) {
 	k, f := fixture(t, "empty", oci)
 	k.config.Applications = map[string]intent.Application{
-		intent.PlatformName: intent.DefaultPlatform(),
+		intent.PlatformName: testPlatform(),
 		"console":           {Repository: &intent.RepositoryGrant{}},
 	}
 	for _, name := range []string{"ready", "failed", "stale", "changed"} {
@@ -97,6 +97,8 @@ func TestPlatformDiagnostics(t *testing.T) {
 	}{
 		{"healthy", "", ""}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
 		{"declaration", "Application/chomage", ""}, {"cluster", "stale Cluster", blocked},
+		{"local chart", "", ""}, {"foreign namespace", "chart for HelmRelease", blocked},
+		{"suspended source", "chomage-crds chart artifact", ""}, {"suspended release", "HelmRelease/chomage-operator", ""},
 		{"foreign chart", "unverified Flux ownership", blocked}, {"wrong chart", "chart for HelmRelease", blocked},
 		{"observation", "operator to observe", ""}, {"grant", "delegation unavailable", ""},
 		{"operator down", "operator unavailable", blocked}, {"artifact", "Chomage OCI artifact", ""},
@@ -110,7 +112,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 			k, f := fixture(t, "empty", oci)
 			k.config.Registry = "packages"
 			k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-			k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+			k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 			k.config.Cluster.Operator.SelfUpdate = true
 			objects := k.desired()
 			for _, o := range objects {
@@ -134,6 +136,14 @@ func TestPlatformDiagnostics(t *testing.T) {
 			case "declaration":
 				old()
 				delete(f.live, platformApp)
+			case "local chart":
+				child(child(f.live[operatorRelease], "spec"), "chartRef")["namespace"] = intent.OperatorNamespace
+			case "foreign namespace":
+				child(child(f.live[operatorRelease], "spec"), "chartRef")["namespace"] = "unrelated"
+			case "suspended source":
+				child(f.live["OCIRepository/chomage-crds/chomage-crds"], "spec")["suspend"] = true
+			case "suspended release":
+				child(f.live[operatorRelease], "spec")["suspend"] = true
 			case "foreign chart":
 				delete(child(f.live["OCIRepository/chomage-crds/chomage-crds"], "metadata"), "labels")
 			case "wrong chart":
@@ -203,7 +213,7 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 	k, f := fixture(t, "empty", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.config.Cluster.Operator.SelfUpdate = true
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o

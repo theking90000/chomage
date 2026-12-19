@@ -1,6 +1,9 @@
 package intent
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 const (
 	PlatformName      = "chomage"
@@ -10,16 +13,6 @@ const (
 	OperatorNamespace = "chomage-system"
 	CRDNamespace      = "chomage-crds"
 )
-
-// Only init uses these defaults. Any compatible pinned release can be selected in Git.
-const (
-	PlatformVersion = "1.4.0"
-	PlatformDigest  = "sha256:3123b628d1f74f01a8a5306c4846697a80f6c099d8cf80ddc0aae7dca5ec989c"
-)
-
-func DefaultPlatform() Application {
-	return Application{Package: PlatformName, Version: PlatformVersion, Digest: PlatformDigest}
-}
 
 func BootstrapApplication(name, pkg string) bool {
 	return name == PlatformName || name == OperatorName || name == CRDNamespace ||
@@ -40,6 +33,12 @@ func (c Config) PlatformRef() string {
 }
 
 func (c Config) DeliveryPrerequisites() error {
+	if _, present := c.Applications[PlatformName]; !present {
+		if !c.PullRegistry().Valid() {
+			return errors.New("installation requires Application/chomage. Select a Registry with Cluster.spec.registry and run chomage create registry to choose a release")
+		}
+		return fmt.Errorf("installation requires Application/chomage. Run chomage create registry and select %s with a pull credential, or declare the release version and digest in Git", c.Registry)
+	}
 	if c.PlatformRef() == "" {
 		return errors.New("bootstrap requires a Registry and Application chomage with package chomage, an exact version, a release digest and no values")
 	}

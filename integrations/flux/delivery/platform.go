@@ -120,16 +120,16 @@ func (k client) bundleStatus(ctx context.Context, source, sync kubernetes.Fields
 		if chart != nil && !fluxsource.SyncedBy(chart, intent.PlatformSource, ns) {
 			return deliveryState{"unverified Flux ownership of OCIRepository/" + name, blocked}, nil
 		}
-		if !current(chart, "OCIRepository", "") || child(chart, "spec")["suspend"] == true {
+		if !current(chart, "OCIRepository", "") || !fluxsource.ReconciliationEnabled(child(chart, "spec")) {
 			return fluxWait(chart, name+" chart artifact"), nil
 		}
 		pin := field(chart, "spec", "ref", "digest")
-		ref := child(child(release, "spec"), "chartRef")
-		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || field(release, "spec", "serviceAccountName") != component.installer ||
-			ref["kind"] != "OCIRepository" || ref["name"] != name || ref["namespace"] != nil && ref["namespace"] != space) {
+		spec := child(release, "spec")
+		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || spec["serviceAccountName"] != component.installer ||
+			!fluxsource.PlatformChartRef(spec, name, space)) {
 			return deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + name, blocked}, nil
 		}
-		if child(release, "spec")["suspend"] == true || !current(release, "HelmRelease", pin) {
+		if !fluxsource.ReconciliationEnabled(spec) || !current(release, "HelmRelease", pin) {
 			state := fluxWait(release, "HelmRelease/"+name+" at the selected chart digest")
 			if name == flux.Operator && state.stop == "" {
 				state = k.scheduling(ctx, state)

@@ -32,11 +32,13 @@ func (f Files) PutRegistryCredential(name string, r Registry, key Key) error {
 	if err != nil {
 		return err
 	}
+	next := maps.Clone(f)
 	if path == "" {
 		path = f.unusedPath(name)
-	}
-	next := maps.Clone(f)
-	if err := next.Put("Registry", name, path, r); err != nil {
+		if err := next.Put("Registry", name, path, r); err != nil {
+			return err
+		}
+	} else if err := next.insertSpecField("Registry", name, "credential", r.Credential); err != nil {
 		return err
 	}
 	next[path], err = appendKey(next[path], NewResource("Key", r.Credential, key))

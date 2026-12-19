@@ -80,28 +80,28 @@ def exercise(root):
         raise RuntimeError("Unexpected initial identity in a fresh home")
     tree = invoke(source, first, "git", "ls-tree", "-r", "--name-only", "main").decode().splitlines()
     if tree != ["cluster.yaml", "keys.yaml", "registry-chomage.yaml"]:
-        raise RuntimeError("Expected the Cluster and platform, encrypted Keys and default Registry")
-    cluster, platform = yaml.safe_load_all((source / "cluster.yaml").read_bytes())
+        raise RuntimeError("Expected the Cluster, encrypted Keys and default Registry")
+    cluster = yaml.safe_load((source / "cluster.yaml").read_bytes())
     registry = yaml.safe_load((source / "registry-chomage.yaml").read_bytes())
     if (cluster["kind"] != "Cluster" or "trust" in cluster["spec"]
-            or registry["kind"] != "Registry" or cluster["spec"]["registry"] != registry["metadata"]["name"]
-            or platform["kind"] != "Application" or platform["metadata"]["name"] != "chomage"
-            or platform["spec"]["package"] != "chomage" or not platform["spec"]["digest"].startswith("sha256:")):
+            or registry["kind"] != "Registry" or cluster["spec"]["registry"] != registry["metadata"]["name"]):
         raise RuntimeError("Unexpected initial platform resources")
-    invoke(source, first, TOOL, "--validate")
+    validation = json.loads(invoke(source, first, TOOL, "--validate", "--json"))
+    if validation != {"valid": True, "draft": True, "ready": False}:
+        raise RuntimeError("The initial instance must validate before it is ready to install")
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Initialization left changes")
     if invoke(source, first, "git", "config", "--get", "branch.main.merge") != b"refs/heads/main\n":
         raise RuntimeError("No upstream for offline init")
     preview = json.loads(invoke(source, first, TOOL, "--plan", "--json", expect=2))
-    if "checkpoint" in preview or not preview.get("next") or preview.get("observed") is not False:
-        raise RuntimeError("The initial plan must explain enrollment without network or credentials")
+    if "checkpoint" in preview or "chomage create registry" not in preview.get("next", "") or preview.get("observed") is not False:
+        raise RuntimeError("The initial plan must explain release selection without network or credentials")
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Planning changed the instance")
     initial = invoke(source, first, "git", "rev-parse", "HEAD")
     empty_run = invoke(source, first, TOOL, expect=2)
-    if b"Machine" not in empty_run or b"diff --git" in empty_run:
-        raise RuntimeError("Reconciliation tried to author a Machine")
+    if b"Application/chomage" not in empty_run or b"diff --git" in empty_run:
+        raise RuntimeError("Reconciliation must request a release without proposing a Git edit")
     if invoke(source, first, "git", "rev-parse", "HEAD") != initial or invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Reconciliation changed the initial checkout")
     keyfile = source / "keys.yaml"

@@ -283,7 +283,8 @@ func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (stri
 		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
 			return "", fmt.Errorf("%s %s already exists", kind, name)
 		}
-		if r.doc.Kind == parentKind && r.doc.Metadata.Name == parentName {
+		if (r.doc.Kind == parentKind && r.doc.Metadata.Name == parentName) ||
+			(kind == "Application" && name == PlatformName && r.doc.Kind == "Cluster") {
 			path = r.file
 		}
 	}
@@ -342,23 +343,30 @@ func (f Files) unusedPath(name string) string {
 // Pin the previously implicit choice without reformatting the Cluster
 // or losing comments when an editor adds the second Network.
 func (f Files) SelectNetwork(name string) error {
+	return f.insertSpecField("Cluster", "", "network", name)
+}
+
+func (f Files) insertSpecField(kind, name, key, value string) error {
 	rr, err := f.resources()
 	if err != nil {
 		return err
 	}
 	for _, r := range rr {
-		if r.doc.Kind != "Cluster" {
+		if r.doc.Kind != kind || (name != "" && r.doc.Metadata.Name != name) {
 			continue
+		}
+		if r.hasSpecField(key) {
+			return fmt.Errorf("%s.spec.%s already exists, review it before adding a reference", kind, key)
 		}
 		spec := r.doc.Spec
 		b := f[r.file]
 		lines := bytes.SplitAfterN(b, []byte("\n"), spec.Line)
 		offset := len(b) - len(lines[len(lines)-1])
-		value, err := Encode(name)
+		encoded, err := Encode(value)
 		if err != nil {
 			return err
 		}
-		field := append([]byte("network: "), value...)
+		field := append([]byte(key+": "), encoded...)
 		if spec.Style&yaml.FlowStyle != 0 {
 			offset += len(string([]rune(string(b[offset:]))[:spec.Column]))
 			field = append(bytes.TrimSpace(field), ',', ' ')
@@ -368,7 +376,7 @@ func (f Files) SelectNetwork(name string) error {
 		f[r.file] = slices.Concat(b[:offset], field, b[offset:])
 		return nil
 	}
-	return errors.New("missing Cluster")
+	return fmt.Errorf("missing %s", kind)
 }
 
 // Put edits one resource by identity, keeping its current path and any

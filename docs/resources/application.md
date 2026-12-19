@@ -46,7 +46,7 @@ A successful Git sync only confirms that Kubernetes accepted the declaration. Se
 
 ## Reserved Application
 
-`chomage init` places this document after the Cluster in `cluster.yaml`, separated by `---`. It can live in any resource file.
+A valid instance can omit this document until installation. [Registry setup](../gitops.md#registry) proposes the first private release alongside the Cluster when possible. For anonymous pulls, declare the exact published version and top-level manifest digest yourself. The document can live in any resource file. For example
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -59,7 +59,7 @@ spec:
   digest: sha256:3123b628d1f74f01a8a5306c4846697a80f6c099d8cf80ddc0aae7dca5ec989c
 ```
 
-The version identifies the published release for readers. **The digest selects the bytes.** Update both fields together. Changing the version alone never moves the pin. The CLI checks the version format without consulting a tag or a built-in release catalog. The [defaults](../../configuration/intent/platform.go) only seed new instances.
+The version identifies the published release for readers. **The digest selects the bytes.** Update both fields together. Changing the version alone never moves the pin. Offline validation checks the declaration and references without consulting the registry. A subsequent registry edit preserves the existing pin.
 
 The [Registry](registry.md) supplies the address. Flux fetches `<registry>/releases/chomage` by digest. The [bundle](../../applications/chomage/release/) contains two OCIRepositories pinned to chart digests and two HelmReleases. The operator image digest is part of the bundle. This Application accepts no component values.
 
@@ -77,7 +77,7 @@ Bootstrap seeds the source directly from the checkout. The platform Kustomizatio
 | `false` (default) | Run `chomage` after pushing. Bootstrap revokes any previous delegation before patching the source. |
 | `true` | Run `chomage` to grant access after Flux applies the revision. The operator checks the live Cluster and Application and can patch only `spec.ref.digest` on `chomage-system/chomage-platform`. Bootstrap observes this field while delegated. |
 
-The Git pin is trusted. Review it like executable code. A release can change the platform within its installer permissions. The registry URL, service accounts and admission policy remain under bootstrap control. There is no automatic version selection.
+The Git pin is trusted. Review it like executable code. A release can change the platform within its installer permissions. The registry URL, service accounts and admission policy remain under bootstrap control. Updates require an explicit Git edit.
 
 The operator requires one active Cluster and the platform Application owned by the instance sync. Flux marks that Kustomization as reconciling before applying the objects. The operator reads both declarations directly between two reads of the same completed Kustomization revision and resource version. A partial apply, failed sync or concurrent change blocks the patch. This covers either order when one commit disables self-update and changes the digest. The patch also tests the source UID and resource version. A fresh read must confirm the new pin.
 
