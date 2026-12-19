@@ -53,15 +53,12 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 		return cmd.stopped(err)
 	}
 	defer stop()
-	// Expansion always starts from a running cluster. A new Talos node
-	// can answer on 50000 before it has joined etcd and Kubernetes.
-	gateway, err := management.Select(ctx, base, 6443)
-	apiErr := err
+	gateway, apiErr := management.SelectForEnrollment(ctx, base)
 	if apiErr != nil {
 		// Loss of Kubernetes alone says nothing about etcd quorum.
 		gateway, err = management.Select(ctx, base, 50000)
 		if err != nil {
-			return cmd.stopped(fmt.Errorf("insufficient evidence for quorum, %w", err))
+			return cmd.stopped(fmt.Errorf("insufficient evidence for quorum, %w. %w", err, apiErr))
 		}
 	}
 	base, err = session.SelectGateway(ctx, gateway)

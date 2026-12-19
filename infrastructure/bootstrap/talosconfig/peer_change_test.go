@@ -375,7 +375,8 @@ func TestControlPlaneAdmission(t *testing.T) {
 	f.enroll(t, "ahead", "")
 	existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
 	worker := initialPayload(t, f, secrets)
-	f.c.Cluster.Trust.ServiceAccountIssuer = "https://10.68.0.1:6443"
+	const issuer = "https://10.68.0.1:6443"
+	f.c.Cluster.Trust.ServiceAccountIssuer = issuer
 	survivors := map[string][]byte{}
 	for _, name := range []string{"west", "east"} {
 		f.enroll(t, name, "")
@@ -415,6 +416,16 @@ func TestControlPlaneAdmission(t *testing.T) {
 		must(t, err)
 		if change, err := WithNetworks(worker, after, "ahead", nil, nil); err != nil || change != nil {
 			t.Fatal("unexpected second pass on worker", err)
+		}
+		for _, data := range [][]byte{existing, survivors["west"], raw} {
+			if data == nil {
+				continue
+			}
+			docs, err := configDocuments(data)
+			must(t, err)
+			if text(docs["KubeServiceAccountConfig"], "issuer", "issuerURL") != issuer {
+				t.Fatal("gateway selection changed the service account issuer", name)
+			}
 		}
 		survivors[name] = raw
 		// Moving the management client must leave existing hosts' persistent
