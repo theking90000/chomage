@@ -357,3 +357,46 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 		t.Fatal("prepared worker needed another trial after grant removal")
 	}
 }
+
+func TestControlPlaneAdmission(t *testing.T) {
+	f, secrets := peerFixture(t)
+	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
+	must(t, err)
+	tun := f.c.Tunnel
+	tun.Operator = &intent.TunnelPeer{PublicKey: op, Address: "10.68.0.254"}
+	tun.Members = intent.Topology{
+		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint},
+		"10.68.0.2": {Address: "10.68.0.2", Machine: "west", Endpoint: "192.0.2.20:51999"},
+		"10.68.0.3": {Address: "10.68.0.3", Machine: "east", Endpoint: "192.0.2.30:51820"},
+	}
+	tun.ControlPlanes = map[string]bool{"beacon": true, "west": true, "east": true}
+	existing := initialPayload(t, f, secrets)
+	var second []byte
+	for _, name := range []string{"west", "east"} {
+		f.enroll(t, name, "")
+		m := f.c.Machines[name]
+		m.Role = "controlplane"
+		f.c.Machines[name] = m
+		existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
+		if second != nil {
+			checkedPeerPlan(t, f, "west", secrets, second)
+		}
+		f.c.Cluster.Trust.Pending = intent.Installing
+		r, err := InstallationRequest(f.c, f.keys[name])
+		must(t, err)
+		defer clear(r.NetworkPatch)
+		r.Secrets = secrets
+		raw, err := Generate(t.Context(), r)
+		must(t, err)
+		defer clear(raw)
+		must(t, VerifySingle(f.c, r.Installer, raw))
+		if VerifyWorker(f.c, r.Installer, raw) == nil || r.Endpoint.String() != f.c.NodeAddress(f.c.Tunnel.Hub) || r.Endpoint == r.MeshIP {
+			t.Fatal("joined control plane lost its distinct identity or cluster endpoint")
+		}
+		second = raw
+		// Moving the management client must leave existing hosts' persistent
+		// Kubernetes endpoint unchanged during the next admission.
+		f.c.Tunnel.Hub = name
+		f.c.Tunnel.Endpoint = tun.Members[r.MeshIP.String()].Endpoint
+	}
+}

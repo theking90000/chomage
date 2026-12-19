@@ -53,19 +53,24 @@ type installer struct {
 }
 
 func supported(c intent.Config) error {
-	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.ControlPlanes()) != 1 ||
+	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.ControlPlanes()) == 0 ||
 		c.Cluster.Talos != talosconfig.Version || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" {
-		return errors.New("automatic installation requires one control plane, supported component versions and a private main branch")
+		return errors.New("automatic installation requires a control plane, supported component versions and a private main branch")
 	}
 	if !c.Tunnel.HasManagementPeer() {
 		return errors.New("installation requires a management Network with a private recovery peer")
+	}
+	for _, name := range c.ControlPlanes() {
+		if !c.Tunnel.RecoveryEndpoint(name) {
+			return fmt.Errorf("control plane %s needs a WireGuard endpoint for private recovery before enrollment", name)
+		}
 	}
 	return c.DeliveryPrerequisites()
 }
 
 // Reconcile verifies membership and returns the authenticated runtime view.
 // PlanOnly reports the next unmet need. Apply can provision hosts and join
-// workers after verifying the target and obtaining any required disk approval.
+// members after verifying the target and obtaining any required disk approval.
 func Reconcile(ctx context.Context, s gitaccess.Source, c intent.Config, dir string, keys Credentials, opts Options) (intent.Config, error) {
 	lock, err := gitaccess.LockCheckout(s.Directory())
 	if err != nil {
@@ -97,7 +102,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	if err := c.ValidateAccess(); err != nil {
 		return intent.Config{}, err
 	}
-	hub := c.ControlPlanes()[0]
+	hub := c.Tunnel.Hub
 	state := intent.Installation{Machines: map[string]intent.Machine{}}
 	// Prove the hub before querying spokes through its API. Even if Talos
 	// cannot be reached, an existing Kubernetes identity bars a hub install.
@@ -108,6 +113,9 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	}
 	i.opts.step("Reading Kubernetes cluster membership")
 	live, kubeErr := i.ops.membership(ctx, c, i.dir)
+	if len(c.ControlPlanes()) > 1 && (machineErr != nil || kubeErr != nil || len(live.Nodes) == 0) {
+		return intent.Config{}, errors.New("control plane expansion requires a verified running cluster, check private Talos and Kubernetes access and quorum. Initialize a new cluster with one control plane first")
+	}
 	if len(c.Retired) > 0 && errors.Is(kubeErr, observe.ErrKubernetesUnavailable) {
 		return intent.Config{}, fmt.Errorf("retired identities require a complete authenticated Kubernetes node list, %w", kubeErr)
 	}
@@ -158,23 +166,46 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		if !ok || name == hub {
 			continue
 		}
-		i.opts.step("Verifying registered Talos worker " + name)
+		i.opts.step("Verifying registered Talos member " + name)
 		m, err := i.ops.machine(ctx, c, i.dir, name)
 		if err != nil || m.Identity.UUID != uuid {
-			return intent.Config{}, fmt.Errorf("cannot verify registered worker %s, refusing replacement", name)
+			return intent.Config{}, fmt.Errorf("cannot verify registered member %s, refusing replacement", name)
 		}
 		state.Machines[name] = m
 	}
 	state.SystemUID = live.UID
+	// An approved member may already be voting before its kubelet
+	// registers. Only observe that boot. Never replay a disk handoff or
+	// change peers while the existing voter set is uncertain.
+	for _, name := range c.ControlPlanes() {
+		if _, ok := state.Machines[name]; ok {
+			continue
+		}
+		m, err := i.ops.machine(ctx, c, i.dir, name)
+		if errors.Is(err, observe.ErrTalosUnavailable) {
+			continue
+		}
+		if err != nil {
+			return intent.Config{}, err
+		}
+		state.Joining = name
+		if i.opts.PlanOnly {
+			return intent.Config{}, Need{"Wait for existing control plane " + name + " to join etcd and register"}
+		}
+		if err := i.finishJoin(ctx, state, m, ""); err != nil {
+			return intent.Config{}, err
+		}
+		state.Joining = ""
+	}
 	if len(state.Machines) != len(c.Machines) {
-		i.opts.step("Checking existing networks and API ingress before worker admission")
+		i.opts.step("Checking existing networks and API ingress before member admission")
 		prepared, err := i.ops.beforeJoin(ctx, i, state.View(c))
 		if err != nil {
 			return intent.Config{}, err
 		}
 		// Every successful join verifies the entire extended membership.
 		// The next target starts from that evidence, never a saved stage.
-		for _, name := range workerOrder(c, state.Machines, prepared) {
+		for _, name := range memberOrder(c, state.Machines, prepared) {
 			state.Joining = name
 			if err := i.join(ctx, state); err != nil {
 				return intent.Config{}, err

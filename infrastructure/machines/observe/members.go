@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -13,7 +14,7 @@ import (
 var (
 	// ErrJoinPending permits another read of CheckMembers or Joined. It
 	// never authorizes an installation, configuration change or bootstrap.
-	ErrJoinPending = errors.New("waiting for the approved worker or peer update")
+	ErrJoinPending = errors.New("waiting for the approved member or peer update")
 	errMembers     = errors.New("cluster membership or health differs from the enrolled platform")
 )
 
@@ -40,8 +41,8 @@ func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, dec
 }
 
 // CheckMembers verifies the current Tunnel platform without requiring Flux.
-// For a prepared or installing worker, extended marks the existing machines
-// that must already have the new peer set. The joining worker is never read.
+// For a prepared or installing member, extended marks the existing machines
+// that must already have the new peer set. The joining member is never read.
 func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[string]bool) error {
 	m, err := reconcile.NewMembers(c, extended)
 	if err != nil {
@@ -51,8 +52,8 @@ func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[
 	return err
 }
 
-// Joined returns the installed worker's boot ID only after the entire new
-// membership is healthy. Validate the worker projection and open Access against
+// Joined returns the installed member's boot ID only after the entire new
+// membership is healthy. Validate the member projection and open Access against
 // the prior membership. The caller must compare the earlier Debian boot.
 func (a Access) Joined(ctx context.Context, c intent.Config) (string, error) {
 	if c.Cluster.Trust.Pending != intent.Installing {
@@ -100,10 +101,23 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 	s := &d.State
 	hosts, boots := map[string]string{}, map[string]string{}
 	pendingNetwork := false
+	var voters map[string]uint64
 	probe := func(name string, registered node) error {
 		t, boot, err := check.probe(ctx, r, name, registered)
 		if err != nil {
 			return fmt.Errorf("%s, %w", name, err)
+		}
+		if t.machine.Role == "controlplane" {
+			ids, err := memberVoters(ctx, r, c, name, t.name, check.joining)
+			if err != nil {
+				return fmt.Errorf("%s, cannot verify local etcd ID and voting membership, %w", name, err)
+			}
+			if voters != nil && !maps.Equal(voters, ids) {
+				return fmt.Errorf("%w, control planes disagree on etcd identities", errMembers)
+			}
+			voters = ids
+			s.Voters = len(voters)
+			s.HealthyVoters++ // probe required a healthy local etcd service and volume
 		}
 		s.Machines[name], hosts[name], boots[name] = t.machine, t.name, boot
 		if t.previousPeers || t.previousRoutes {
@@ -114,13 +128,9 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 		}
 		return nil
 	}
-	// Establish the hub and the only voter before trusting the proxy.
+	// Establish the hub and exact voter list before trusting the proxy.
 	if err := probe(hub, node{}); err != nil {
 		return "", err
-	}
-	s.Voters, s.HealthyVoters = memberVoters(ctx, r, c, hosts[hub])
-	if s.Voters != 1 || s.HealthyVoters != 1 {
-		return "", fmt.Errorf("%w, etcd voter", errMembers)
 	}
 	ns, nsErr := systemNamespace(ctx, r)
 	if nsErr != nil || !activeSystem(ns, c) {
@@ -162,7 +172,7 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 		}
 		nodes = again
 	}
-	if check.joining != "" && !nodes[check.joining].ready("worker") {
+	if check.joining != "" && !nodes[check.joining].ready(c.Machines[check.joining].Role) {
 		return "", ErrJoinPending
 	}
 	pods, ok := list[pod](ctx, r, "/api/v1/pods")
@@ -199,7 +209,7 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 			return "", joiningError(err)
 		}
 		if again != boots[name] {
-			return "", fmt.Errorf("%w, worker boot changed", errMembers)
+			return "", fmt.Errorf("%w, member boot changed", errMembers)
 		}
 	}
 	if err := ctx.Err(); err != nil {

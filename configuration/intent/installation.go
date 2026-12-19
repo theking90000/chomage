@@ -50,7 +50,7 @@ func (c Config) waiting(name string) bool {
 	return !assigned
 }
 
-// InstallTarget reports the initial control plane or the worker selected
+// InstallTarget reports the initial control plane or the member selected
 // by the installer. Waiting declarations alone identify no active target.
 func (c Config) InstallTarget() string {
 	t := c.Cluster.Trust
@@ -107,8 +107,9 @@ func (c Config) validateTarget() error {
 		}
 		return nil
 	}
-	if !UUID(t.SystemUID) || name != t.Joining || c.Tunnel == nil || m.Role != "worker" || t.Pending == StartingEtcd {
-		return errors.New("worker join needs a bound cluster and cannot initialize etcd")
+	if !UUID(t.SystemUID) || name != t.Joining || c.Tunnel == nil || name == c.Tunnel.Hub || t.Pending == StartingEtcd ||
+		m.Role != "worker" && (m.Role != "controlplane" || !c.Tunnel.RecoveryEndpoint(name)) {
+		return errors.New("member join needs a bound cluster and a distinct gateway and cannot initialize etcd")
 	}
 	return nil
 }
@@ -142,7 +143,7 @@ func (request Machine) MatchesDiscovery(name string, actual Machine) bool {
 func (c Config) JoinNetworks() (before, after Config, err error) {
 	name := c.Cluster.Trust.Joining
 	if name == "" || c.ValidateCredentials() != nil {
-		return Config{}, Config{}, errors.New("expected one verified worker installation target")
+		return Config{}, Config{}, errors.New("expected one verified member installation target")
 	}
 	s := c.enrollment()
 	s.Joining, s.Pending = "", ""
@@ -150,7 +151,7 @@ func (c Config) JoinNetworks() (before, after Config, err error) {
 	delete(s.Machines, name)
 	before = s.View(c)
 	if before.Validate() != nil || after.Validate() != nil {
-		return Config{}, Config{}, errors.New("invalid enrolled machines before or after a worker join")
+		return Config{}, Config{}, errors.New("invalid enrolled machines before or after a member join")
 	}
 	return before, after, nil
 }

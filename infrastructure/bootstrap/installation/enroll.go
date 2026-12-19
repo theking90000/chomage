@@ -160,7 +160,7 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 	}
 	defer clear(material)
 	check := talosconfig.VerifySingle
-	if c.Cluster.Trust.Joining != "" {
+	if m.Role == "worker" {
 		check = talosconfig.VerifyWorker
 	}
 	if err = check(installing, release.Installer, material); err != nil {

@@ -176,7 +176,7 @@ metadata: {name: west-workshop}
 spec: {cluster: workshop, machine: west, role: controlplane}
 ```
 
-All members share the Cluster's signers. Document order has no effect on trust or role. The lowest private control plane IP with an endpoint supplies the default client address. You can validate the complete collection offline with `chomage --validate`. Live installation currently requires a single control plane.
+All members share the Cluster's signers. Document order has no effect on trust or role. The lowest private control plane IP with an endpoint supplies the default client address. You can validate the complete collection offline with `chomage --validate`. For a new cluster, install one control plane first. Then declare the other two, each with a WireGuard endpoint, and [run Chomage again](../../infrastructure/bootstrap/installation/README.md#adding-control-planes).
 
 Use `worker` for a worker. A standalone Machine can be declared before deciding whether it will join the cluster. Each machine can have one cluster role. Bootstrap infers the necessary firewall rules directly from membership. Workers can reach the Kubernetes API. Control planes can also reach the Talos API on other nodes. These rules and recovery access are independent of explicit grants.
 

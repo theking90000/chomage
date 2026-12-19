@@ -1,5 +1,5 @@
 // Package peering reconciles network policy on enrolled Talos machines.
-// Worker admission additionally uses a trial with automatic rollback.
+// Member admission additionally uses a trial with automatic rollback.
 package peering
 
 import (
@@ -18,7 +18,7 @@ import (
 const rollback = 5 * time.Minute
 
 var (
-	errRequest     = errors.New("peer review requires one prepared worker and an authenticated cluster")
+	errRequest     = errors.New("peer review requires one prepared member and an authenticated cluster")
 	errIdentity    = errors.New("existing machine identity or boot changed, review before continuing")
 	errObservation = errors.New("cannot establish the live and persistent Talos configuration on the verified boot")
 	errConflict    = errors.New("unexpected or staged Talos configuration, check for a pending automatic rollback or independent changes")
@@ -86,7 +86,7 @@ func (r rollout) run(ctx context.Context, c, prior intent.Config) error {
 	if err := r.Verify(ctx); err != nil {
 		return err
 	}
-	desc := fmt.Sprintf("Prepare %s for worker %s. Verify exclusive administration and console recovery for %s.\nRead their sensitive active and persistent Talos configurations in memory, compare with the encrypted Git inventory and request a server dry run where needed. Each write needs a separate confirmation.", c.Tunnel.Name, name, strings.Join(names, ", "))
+	desc := fmt.Sprintf("Prepare %s for member %s. Verify exclusive administration and console recovery for %s.\nRead their sensitive active and persistent Talos configurations in memory, compare with the encrypted Git inventory and request a server dry run where needed. Each write needs a separate confirmation.", c.Tunnel.Name, name, strings.Join(names, ", "))
 	if err := r.Confirm(ctx, desc, "review peers "+name); err != nil {
 		return err
 	}

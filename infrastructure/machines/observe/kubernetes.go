@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -205,7 +206,34 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		d.warn("cluster", "no authenticated and verified Talos control plane")
 		return d
 	}
-	s.Voters, s.HealthyVoters = voters(ctx, r, leaderIP, health, expected)
+	var ids map[string]uint64
+	var err error
+	if planes := c.ControlPlanes(); len(planes) > 1 {
+		for _, name := range planes {
+			if talosNames[name] == "" {
+				err = errMembers
+				break
+			}
+			local, e := memberVoters(ctx, r, c, name, talosNames[name], "")
+			if e != nil || ids != nil && !maps.Equal(ids, local) {
+				err = errMembers
+				break
+			}
+			ids = local
+		}
+	} else {
+		ids, err = voterIDs(ctx, r, leaderIP, expected, "")
+	}
+	if err != nil {
+		d.warn("etcd", "cannot verify the same voting identities on every control plane")
+	} else {
+		s.Voters = len(ids)
+		for host := range ids {
+			if health[host] {
+				s.HealthyVoters++
+			}
+		}
+	}
 	ns, nsErr := systemNamespace(ctx, r)
 	if nsErr != nil {
 		d.warn("cluster", "cannot verify kube-system identity")

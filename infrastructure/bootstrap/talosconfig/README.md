@@ -108,7 +108,9 @@ anti-spoofing and block plain cluster traffic on public links upstream.
 Keep mutual TLS enabled. Verify first-boot connectivity, the actual source
 addresses, lease renewal, tunnel forwarding, MTU and API access separately.
 
-## Adding a worker to a management network
+## Adding a member to a management network
+
+A joining control plane uses the existing Cluster signers, an installed private endpoint and its own private etcd peer address. Its management peer and node rules include the other control planes. A worker never receives the signing keys. Every admission preserves the installed hosts’ existing verified Kubernetes endpoints.
 
 [Installation](../installation/README.md#adding-workers-and-peers-together) verifies the existing membership and reconciles independent network changes first. `JoinNetworks` derives the two memberships used for admission checks. Only authenticated Talos reads establish the previous host configuration.
 

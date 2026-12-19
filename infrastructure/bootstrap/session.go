@@ -53,7 +53,9 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 		return cmd.stopped(err)
 	}
 	defer stop()
-	gateway, err := management.Select(ctx, base, 50000)
+	// Expansion always starts from a running cluster. A new Talos node
+	// can answer on 50000 before it has joined etcd and Kubernetes.
+	gateway, err := management.Select(ctx, base, 6443)
 	if err != nil {
 		return cmd.stopped(err)
 	}

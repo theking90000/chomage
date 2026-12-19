@@ -36,6 +36,14 @@ If SSH disconnected during the disk handoff, check the guest console and allow t
 
 Run `chomage` again to observe the current state. The CLI rediscovers the machine and cluster. If it cannot establish identity or verify a safe operation, it stops. An unreachable machine does not authorize an install. Git stores declarations and encrypted keys. Installation progress stays out of the repository.
 
+## Adding control planes
+
+Start with a running control plane. Add two [ClusterMembers](../../../docs/resources/network.md#clustermember) with role `controlplane`, separate Machines, and separate management NetworkMembers, each with a WireGuard endpoint. Keep the existing Cluster and its Keys. Commit and push, then run `chomage --plan` and `chomage`. Check the identity and disk of each Debian guest before approving erasure.
+
+The installer compares Kubernetes registration with Talos hardware, the local etcd IDs and the voting list. It prepares the existing hosts for one member at a time. Talos joins using the existing cluster credentials. Only the original single-node installation can initialize etcd. During the two-voter transition both machines must stay healthy. Wait for all three voters before taking any host down.
+
+After an interruption run the same command again. A verified Talos installation awaiting registration goes through the read-only join checks. If membership, identity or quorum cannot be confirmed, restore connectivity and inspect `chomage talosctl etcd members` before proceeding.
+
 ## Adding workers and peers together
 
 You can commit a worker, a laptop NetworkMember and the laptop's ClusterAccess grant together. Run `chomage --plan` to see the next required work. It checks existing hosts without contacting Debian or sending Talos configuration requests. If changes are needed before a join, the plan reports that dependency. Run `chomage` to reconcile the revision.

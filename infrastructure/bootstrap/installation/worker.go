@@ -12,24 +12,26 @@ import (
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
 )
 
-// workerOrder uses the same verified membership for planning and joining.
-// Names is sorted, so workers within each priority keep lexical order.
-func workerOrder(desired intent.Config, registered map[string]intent.Machine, prepared string) []string {
-	var resume, relays, others []string
+// memberOrder uses the same verified membership for planning and joining.
+// Resume an existing transition first, then grow the voting set one node at a time.
+func memberOrder(desired intent.Config, registered map[string]intent.Machine, prepared string) []string {
+	var resume, planes, relays, others []string
 	for _, name := range desired.Names() {
-		if _, ok := registered[name]; ok || desired.Machines[name].Role != "worker" {
+		if _, ok := registered[name]; ok || desired.Machines[name].Role == "" {
 			continue
 		}
 		switch {
 		case name == prepared:
 			resume = append(resume, name)
+		case desired.Machines[name].Role == "controlplane":
+			planes = append(planes, name)
 		case desired.Tunnel != nil && desired.Tunnel.Members[desired.NodeAddress(name)].Relay:
 			relays = append(relays, name)
 		default:
 			others = append(others, name)
 		}
 	}
-	return slices.Concat(resume, relays, others)
+	return slices.Concat(resume, planes, relays, others)
 }
 
 func (i *installer) join(ctx context.Context, state intent.Installation) error {
@@ -38,12 +40,12 @@ func (i *installer) join(ctx context.Context, state intent.Installation) error {
 	fresh := errors.Is(err, observe.ErrTalosUnavailable)
 	if i.opts.PlanOnly {
 		if fresh {
-			return Need{"Verify Debian and request disk approval before preparing peers and joining worker " + name}
+			return Need{"Verify Debian and request disk approval before preparing peers and joining " + i.desired.Machines[name].Role + " " + name}
 		}
 		if err != nil {
 			return err
 		}
-		return Need{"Verify the existing Talos boot and wait for worker " + name + " to register"}
+		return Need{"Verify the existing Talos boot and wait for " + name + " to register"}
 	}
 	if fresh {
 		m, err = i.discoverDebian(ctx, name)
@@ -51,17 +53,25 @@ func (i *installer) join(ctx context.Context, state intent.Installation) error {
 	if err != nil {
 		return err
 	}
-	registered := state.Machines
-	state.Machines = maps.Clone(registered)
-	state.Machines[name] = m
 	var boot string
 	if fresh {
-		state.Pending = intent.Prepared
-		boot, err = i.install(ctx, state)
+		target := state
+		target.Machines = maps.Clone(state.Machines)
+		target.Machines[name] = m
+		target.Pending = intent.Prepared
+		boot, err = i.install(ctx, target)
 		if err != nil {
 			return err
 		}
 	}
+	return i.finishJoin(ctx, state, m, boot)
+}
+
+func (i *installer) finishJoin(ctx context.Context, state intent.Installation, m intent.Machine, boot string) error {
+	name := state.Joining
+	registered := state.Machines
+	state.Machines = maps.Clone(registered)
+	state.Machines[name] = m
 	state.Pending = intent.Installing
 	c := state.View(i.desired)
 	installed, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, i.dir) })
@@ -69,7 +79,7 @@ func (i *installer) join(ctx context.Context, state intent.Installation) error {
 		return err
 	}
 	if installed == boot || !intent.UUID(installed) {
-		return errors.New("unverified worker boot")
+		return errors.New("unverified member boot")
 	}
 	if err := i.verify(ctx); err != nil {
 		return err
@@ -89,7 +99,7 @@ func (i *installer) preparePeers(ctx context.Context, c intent.Config) error {
 }
 
 // Before interrupting Debian or sending an installer, those members must
-// already have the exact public peer sets that will admit this worker.
+// already have the exact public peer sets that will admit this member.
 func checkExisting(ctx context.Context, c intent.Config, dir string) error {
 	existing, _, err := c.JoinNetworks()
 	if err != nil {
