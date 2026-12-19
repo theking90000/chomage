@@ -5,6 +5,7 @@ on:
     tags: ['v*']
     paths:
       - applications/**/chart/**
+      - '!applications/dashboard/chart/**'
       - .github/workflows/charts.yml
       - .github/workflows/ci.yml
   workflow_dispatch:
@@ -36,6 +37,8 @@ jobs:
           for chart in applications/catalog/http/chart applications/dashboard/chart \
                        applications/chomage/operator/chart applications/chomage/crds/chart; do
             name=$(awk '/^name:/{print $2}' "$chart/Chart.yaml")
+            # The dashboard is paused unless explicitly selected by a manual dispatch.
+            [[ "$name" != dashboard || "$CHART" == dashboard ]] || continue
             [[ "$CHART" == all || "$CHART" == "$name" ||
                ( "$CHART" == platform && ( "$name" == operator || "$name" == chomage-crds ) ) ]] || continue
             args=()
