@@ -6,13 +6,13 @@ no deployment, credential storage, remote calls or live network checks.
 
 ## Starting with one control plane
 
-For a new [management network](../../docs/resources/network.md), bootstrap constructs the mesh with the single hub, an independent operator peer, a public UDP endpoint and private node addresses. The hub's `wg0` keeps a route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. `TransportCIDRs` is empty. The firewall permits WireGuard UDP from any IPv4 address. A valid peer key is still required.
+Ordinary peers use the [NetworkMember routing rules](../../docs/resources/network.md#how-members-reach-each-other). The bootstrap control plane is the recovery API gateway. Its `wg0` keeps a separate route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. The recovery credential grants no ordinary member routes.
 
 The [operator](operator/operator.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private hub at TCP 50000 or 6443. Mutual TLS remains between the native clients and the hub. No host interface or persistent route is created. The operator cannot route to a worker directly. The hub proxies authenticated Talos requests to enrolled peers.
 
 Lower-level meshes without an operator use explicit transport source ranges when spokes are present. Their administrator CIDRs and transport rules have no role in the portable enrollment flow.
 
-## Packet path
+## Example with a single reachable relay
 
 The synthetic example in [mesh_test.go](mesh_test.go) uses a public hub and
 two spokes. Each address on `wg0` is a private IPv4 /32.
@@ -72,8 +72,8 @@ explicit exceptions. Peer addresses always use individual tunnel /32s.
 
 | Destination | Protocol and port | Allowed sources |
 | --- | --- | --- |
-| Hub transport | UDP endpoint port | All IPv4 for a portable operator, otherwise explicit transport sources |
-| Spoke transport | UDP endpoint port | Hub endpoint host only |
+| WireGuard with roaming peers | UDP listener port | All IPv4 for portable recovery or roaming peers, subject to explicit source constraints |
+| WireGuard with fixed peers only | UDP listener port | Direct peers’ endpoint IPv4 addresses |
 | CNI encapsulation | UDP `OverlayPort` | Other nodes |
 | Kubelet | TCP 10250 | Other control planes |
 | Talos API on workers | TCP 50000 | Control planes |

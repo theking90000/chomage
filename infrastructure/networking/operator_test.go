@@ -42,8 +42,8 @@ func checkOperatorHub(t *testing.T, m Mesh, docs map[string]document, rules map[
 		want["tcp/50001"] = "[10.68.0.2/32 10.68.0.3/32]"
 		want["tcp/6443"] = "[10.244.0.0/16 10.68.0.2/32 10.68.0.254/32 10.68.0.3/32]"
 		identities = append(identities,
-			peer{PublicKey: m.Nodes["metal"].PublicKey, AllowedIPs: []string{"10.68.0.3/32"}},
 			peer{PublicKey: m.Nodes["nat"].PublicKey, AllowedIPs: []string{"10.68.0.2/32"}},
+			peer{PublicKey: m.Nodes["metal"].PublicKey, AllowedIPs: []string{"10.68.0.3/32"}},
 		)
 	}
 	identities = append(identities, peer{PublicKey: m.Operator.PublicKey, AllowedIPs: []string{"10.68.0.254/32"}})

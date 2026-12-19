@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
 	"sync/atomic"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -191,7 +192,21 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		}
 		seen[name] = m
 	}
-	for _, name := range c.Names() {
+	// Enroll reachable relays before any clients that depend on them.
+	pending := c.Names()
+	if t := c.Tunnel; t != nil {
+		slices.SortStableFunc(pending, func(a, b string) int {
+			left, right := t.Members[t.Peers[a].Address].Relay, t.Members[t.Peers[b].Address].Relay
+			if left == right {
+				return 0
+			}
+			if left {
+				return -1
+			}
+			return 1
+		})
+	}
+	for _, name := range pending {
 		if _, ok := seen[name]; ok {
 			continue
 		}

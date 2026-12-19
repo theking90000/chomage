@@ -65,6 +65,9 @@ type Request struct {
 	workerTrust                     intent.Trust
 	// Only a verified hub request can authorize a roaming operator.
 	operatorKey string
+	meshHash    [32]byte
+	nodeIPs     []string
+	wireIngress object
 }
 
 func hostAddress(a netip.Addr) bool {

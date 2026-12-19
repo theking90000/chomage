@@ -184,7 +184,7 @@ func TestHubFirewallAndRoutes(t *testing.T) {
 		!slices.Equal(wg.Addresses, []address{{"10.68.0.1/32"}}) || len(wg.Peers) != 2 || len(wg.Routes) != 2 {
 		t.Fatal("invalid WireGuard hub")
 	}
-	for i, other := range []string{"metal", "nat"} {
+	for i, other := range []string{"nat", "metal"} {
 		p := wg.Peers[i]
 		ip := m.Nodes[other].Tunnel.String() + "/32"
 		if p.PublicKey != m.Nodes[other].PublicKey || p.Keepalive != "" || p.Endpoint != "" || !slices.Equal(p.AllowedIPs, []string{ip}) ||

@@ -2,7 +2,6 @@ package observe
 
 import (
 	"context"
-	"net/netip"
 	"slices"
 	"strings"
 
@@ -14,7 +13,7 @@ import (
 // Collect only public network status, never the WireGuard configuration.
 func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.Tunnel) error {
 	t := c.Tunnel
-	ep, err := netip.ParseAddrPort(t.Endpoint)
+	plan, err := networking.Plan(t, name)
 	if err != nil {
 		return errShape
 	}
@@ -55,7 +54,16 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	if !physicalIP {
 		return networking.ErrLinkMismatch
 	}
-	if err = networking.CheckLink(t, name, ep.Port(), ifaces, addresses); err != nil {
+	// The recovery socket must already be reachable. For an enrolled
+	// worker, verify the live port against stored config before editing it.
+	port := plan.ListenPort
+	if live := ifaces["wg0"].Wireguard; live != nil && name != t.Hub && t.Operator != nil && (previous == nil || previous == t) {
+		if !intent.TunnelUDPPort(int(live.ListenPort)) || live.ListenPort == 4789 {
+			return networking.ErrLinkMismatch
+		}
+		port = live.ListenPort
+	}
+	if err = networking.CheckLink(t, name, port, ifaces, addresses); err != nil {
 		return err
 	}
 	wg := ifaces["wg0"].Wireguard
@@ -72,28 +80,27 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	if err != nil {
 		return err
 	}
-	if name == t.Hub && t.Operator != nil && !extending {
-		t, err = networking.ObservedHub(c, wg.Peers, routes)
+	var drift *networking.WireGuard
+	if err = networking.CheckPeers(t, name, wg.Peers); (err != nil || port != plan.ListenPort) && !extending && t.Operator != nil {
+		drift, err = networking.ObservedWireGuard(t, name, ifaces["wg0"], routes)
 		if err != nil {
 			return err
 		}
-	}
-	if err = networking.CheckPeers(t, name, wg.Peers); err != nil {
+	} else if err != nil {
 		if !extending || networking.CheckPeers(previous, name, wg.Peers) != nil {
 			return err
 		}
 		node.previousPeers = true
 	}
 	index := ifaces["wg0"].Index
-	if !networking.RoutesMatch(t, name, index, routes) {
+	if drift == nil && !networking.RoutesMatch(t, name, index, routes) {
 		if !extending || !networking.RoutesMatch(previous, name, index, routes) {
 			return networking.ErrLinkMismatch
 		}
 		node.previousRoutes = true
 	}
-	node.machine.Tunnel = &reconcile.TunnelEvidence{Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}
+	node.machine.Tunnel = &reconcile.TunnelEvidence{Previous: drift, Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}
 	if name == t.Hub && t.Operator != nil {
-		node.machine.Tunnel.External = t.External
 		node.machine.Tunnel.OperatorKey = t.Operator.PublicKey
 		node.machine.Tunnel.OperatorAddress = t.Operator.Address
 	}

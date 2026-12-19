@@ -1,8 +1,5 @@
-// Package networking renders a Talos v1.14 strategic merge patch for a
-// single WireGuard hub and NAT-capable spokes. A spoke reaches another
-// spoke through the hub. Each endpoint has a host route and a single /32
-// source identity at the hub. Forwarding and upstream anti-spoofing must
-// be verified separately. Rendered patches contain one private key.
+// Package networking renders Talos network patches and verifies public
+// WireGuard state. Each rendered patch contains one private key.
 package networking
 
 import (
@@ -48,16 +45,11 @@ type Node struct {
 	ControlPlane       bool
 }
 
-// Mesh has a single public UDP endpoint. AdminCIDRs authorize Talos
-// management on control planes. AdminAPI also grants these hosts Kubernetes
-// API access and requires individual /32 or /128 addresses. APICIDRs add
-// private Kubernetes API sources. PodCIDRs grant only API access.
-// Without Operator, TransportCIDRs enumerate sources seen by the hub after
-// NAT and must be empty until the first spoke. With a portable Operator,
-// only the hub's WireGuard UDP port accepts all IPv4 sources. The operator
-// has a dedicated /32 for the two APIs and is never a node or a spoke route.
-// Zero OverlayPort and MTU select 4789 and 1420.
+// Mesh keeps management permissions separate from peer reachability.
+// Hub identifies the recovery API target. Only nodes receive cluster rules.
 type Mesh struct {
+	Members                                        intent.Topology
+	External                                       map[string]string
 	Hub                                            string
 	Endpoint                                       netip.AddrPort
 	Nodes                                          map[string]Node

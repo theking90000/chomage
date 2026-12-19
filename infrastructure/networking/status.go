@@ -147,105 +147,145 @@ func operatorAlias(op intent.TunnelPeer, links map[string]LinkStatus, addresses 
 // and recovery routes. Unrecognized routes must block reconciliation.
 const ExternalMetric = 2048
 
-// ObservedHub resolves the existing external peers from public evidence.
-// CheckPeers and RoutesMatch still have to verify the whole snapshot.
-func ObservedHub(c intent.Config, peers []PeerStatus, routes map[string]RouteStatus) (*intent.Tunnel, error) {
-	t := *c.Tunnel
-	t.External = map[string]string{}
-	for _, p := range peers {
-		if len(p.AllowedIPs) != 1 {
-			continue
-		}
-		dst := p.AllowedIPs[0]
-		if _, ok := routes[fmt.Sprintf("inet4//%s/%d", dst, ExternalMetric)]; !ok {
-			continue
-		}
-		prefix, err := netip.ParsePrefix(dst)
-		if err != nil || prefix.Bits() != 32 {
-			return nil, ErrLinkMismatch
-		}
-		t.External[prefix.Addr().String()] = p.PublicKey
-	}
-	c.Tunnel = &t
-	if len(t.External) > 0 && c.ValidateAccess() != nil {
+// Strip learned roaming endpoints. Only configured destinations have
+// keepalives. Never retain client transport addresses in observations.
+func publicPeers(t *intent.Tunnel, status []PeerStatus) ([]peer, error) {
+	if status == nil {
 		return nil, ErrLinkMismatch
 	}
-	return &t, nil
+	sources := map[string]string{}
+	for _, node := range t.Peers {
+		sources[node.PublicKey] = node.Source
+	}
+	seen := map[string]bool{}
+	var peers []peer
+	for _, got := range status {
+		if got.PresharedKey != nil || got.PresharedKeyConfigured || seen[got.PublicKey] || !intent.TunnelKey(got.PublicKey) || len(got.AllowedIPs) == 0 {
+			return nil, ErrLinkMismatch
+		}
+		seen[got.PublicKey] = true
+		p := peer{PublicKey: got.PublicKey, AllowedIPs: slices.Clone(got.AllowedIPs)}
+		slices.Sort(p.AllowedIPs)
+		ep, err := netip.ParseAddrPort(got.Endpoint)
+		if got.Endpoint != "" && (err != nil || !ep.Addr().Is4() || ep.Port() == 0 || ep.String() != got.Endpoint) {
+			return nil, ErrLinkMismatch
+		}
+		switch got.PersistentKeepaliveInterval {
+		case "0s":
+			source := sources[got.PublicKey]
+			if got.Endpoint != "" && (t.Operator == nil || source != "") && (ep.Addr().String() != source || !intent.TransportSource(source)) {
+				return nil, ErrLinkMismatch
+			}
+		case "25s":
+			if err != nil || !intent.TransportSource(ep.Addr().String()) {
+				return nil, ErrLinkMismatch
+			}
+			p.Endpoint, p.Keepalive = got.Endpoint, "25s"
+		default:
+			return nil, ErrLinkMismatch
+		}
+		peers = append(peers, p)
+	}
+	return peers, nil
 }
 
-// CheckPeers compares exact peer keys and allowed IP sets. A spoke has one
-// configured destination. The hub learns the authenticated transport address
-// of each NATed spoke at runtime. Honor explicit source pins while allowing
-// authenticated roaming on public UDP listeners. LinkStatus alone cannot attest to a handshake.
+// CheckPeers compares every key, endpoint and exact set of allowed hosts.
 func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
-	if t == nil || status == nil || t.Peers[name].PublicKey == "" || t.Peers[t.Hub].PublicKey == "" {
+	if t == nil || t.Peers[name].PublicKey == "" || t.Peers[t.Hub].PublicKey == "" {
 		return ErrLinkMismatch
 	}
-	want := map[string][]string{}
-	sources := map[string]string{}
-	op := t.Operator
-	if op != nil {
+	if op := t.Operator; op != nil {
 		addr, err := t.OperatorAddress()
 		if err != nil || op.Address != addr || op.Source != "" || !intent.TunnelKey(op.PublicKey) {
 			return ErrLinkMismatch
 		}
-		if name == t.Hub {
-			want[op.PublicKey] = []string{op.Address + "/32"}
-			for ip, public := range t.External {
-				want[public] = []string{ip + "/32"}
-			}
-		}
 	}
-	for id, peer := range t.Peers {
-		if op != nil && (peer.PublicKey == op.PublicKey || peer.Address == op.Address) {
-			return ErrLinkMismatch
-		}
-		if id == name {
-			continue
-		}
-		key := peer.PublicKey
-		if name != t.Hub {
-			key = t.Peers[t.Hub].PublicKey
-		}
-		if name == t.Hub {
-			sources[key] = peer.Source
-		}
-		want[key] = append(want[key], peer.Address+"/32")
+	want, err := Plan(t, name)
+	if err != nil {
+		return err
 	}
-	if len(status) != len(want) {
+	got, err := publicPeers(t, status)
+	if err != nil || len(got) != len(want.Peers) {
 		return ErrLinkMismatch
 	}
-	for _, got := range status {
-		allow, ok := want[got.PublicKey]
-		if !ok || got.PresharedKey != nil || got.PresharedKeyConfigured {
+	byKey := map[string]peer{}
+	for _, p := range got {
+		byKey[p.PublicKey] = p
+	}
+	for _, p := range want.Peers {
+		actual := byKey[p.PublicKey]
+		if actual.Endpoint != p.Endpoint || actual.Keepalive != p.Keepalive || !slices.Equal(actual.AllowedIPs, p.AllowedIPs) {
 			return ErrLinkMismatch
 		}
-		slices.Sort(allow)
-		actual := slices.Clone(got.AllowedIPs)
-		slices.Sort(actual)
-		if !slices.Equal(actual, allow) {
-			return ErrLinkMismatch
-		}
-		if name == t.Hub {
-			if got.PersistentKeepaliveInterval != "0s" {
-				return ErrLinkMismatch
-			}
-			if got.Endpoint != "" {
-				endpoint, e := netip.ParseAddrPort(got.Endpoint)
-				if e != nil || !endpoint.Addr().Is4() || endpoint.Port() == 0 || endpoint.String() != got.Endpoint {
-					return ErrLinkMismatch
-				}
-				source := sources[got.PublicKey]
-				if (op == nil || source != "") && (endpoint.Addr().String() != source || !intent.TransportSource(source)) {
-					return ErrLinkMismatch
-				}
-			}
-		} else if got.Endpoint != t.Endpoint || got.PersistentKeepaliveInterval != "25s" {
-			return ErrLinkMismatch
-		}
-		delete(want, got.PublicKey)
 	}
 	return nil
+}
+
+// ObservedWireGuard admits a change only from an identifiable managed
+// layout. All node routes and the isolated recovery pair must still exist.
+// External hosts are distinguished by a dedicated kernel route metric.
+func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes map[string]RouteStatus) (*WireGuard, error) {
+	op := t.Operator
+	if op == nil || link.Wireguard == nil {
+		return nil, ErrLinkMismatch
+	}
+	peers, err := publicPeers(t, link.Wireguard.Peers)
+	pool, e := netip.ParsePrefix(t.Subnet)
+	if err != nil || e != nil {
+		return nil, ErrLinkMismatch
+	}
+	own := t.Peers[name]
+	current := *t
+	current.External = map[string]string{}
+	out := &WireGuard{ListenPort: link.Wireguard.ListenPort, Peers: peers}
+	nodes := map[string]string{}
+	for _, n := range t.Peers {
+		nodes[n.PublicKey] = n.Address
+	}
+	seen := map[string]bool{own.Address: true}
+	for _, p := range peers {
+		node := nodes[p.PublicKey]
+		if node != "" && !slices.Contains(p.AllowedIPs, node+"/32") {
+			return nil, ErrLinkMismatch
+		}
+		if p.PublicKey == op.PublicKey && (name != t.Hub || p.Endpoint != "" || !slices.Equal(p.AllowedIPs, []string{op.Address + "/32"})) {
+			return nil, ErrLinkMismatch
+		}
+		hasExternal := false
+		for _, dst := range p.AllowedIPs {
+			prefix, e := netip.ParsePrefix(dst)
+			ip := prefix.Addr().String()
+			if e != nil || prefix.Bits() != 32 || !pool.Contains(prefix.Addr()) || prefix.Addr() == pool.Addr() || !pool.Contains(prefix.Addr().Next()) || seen[ip] {
+				return nil, ErrLinkMismatch
+			}
+			seen[ip] = true
+			r := route{Source: own.Address, Destination: dst}
+			if _, ok := routes[fmt.Sprintf("inet4//%s/%d", dst, ExternalMetric)]; ok {
+				current.External[ip] = p.PublicKey
+				hasExternal = true
+				r.Metric = ExternalMetric
+			} else if ip == op.Address {
+				if p.PublicKey != op.PublicKey {
+					return nil, ErrLinkMismatch
+				}
+			} else if node != ip && (name == t.Hub || ip == t.Peers[t.Hub].Address || p.Endpoint == "") {
+				return nil, ErrLinkMismatch
+			}
+			out.Routes = append(out.Routes, r)
+		}
+		if node == "" && p.PublicKey != op.PublicKey && !hasExternal {
+			return nil, ErrLinkMismatch
+		}
+	}
+	for _, ip := range nodes {
+		if !seen[ip] || current.External[ip] != "" {
+			return nil, ErrLinkMismatch
+		}
+	}
+	if seen[op.Address] != (name == t.Hub) || current.External[op.Address] != "" || !RoutesMatch(&current, name, link.Index, routes) {
+		return nil, ErrLinkMismatch
+	}
+	return out, nil
 }
 
 // RouteStatus is kernel evidence. WireGuard's allowed IPs alone cannot tell
@@ -309,9 +349,9 @@ func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]
 	want := make(map[string]bool, len(t.Peers))
 	if name == t.Hub && t.Operator != nil {
 		want[t.Operator.Address+"/32"] = true
-		for ip := range t.External {
-			want[ip+"/32"] = true
-		}
+	}
+	for ip := range t.External {
+		want[ip+"/32"] = true
 	}
 	for other, peer := range t.Peers {
 		if other != name {
@@ -343,7 +383,7 @@ func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]
 			continue
 		}
 		metric := uint32(1024)
-		if name == t.Hub && t.External[r.Dst.Addr().String()] != "" {
+		if t.External[r.Dst.Addr().String()] != "" {
 			metric = ExternalMetric
 		}
 		if !want[dst] || r.Table != "main" || r.Type != "unicast" || r.Scope != "link" || r.Protocol != "static" ||

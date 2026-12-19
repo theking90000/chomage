@@ -179,16 +179,18 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 		if err != nil {
 			return err
 		}
-		relay, e := t.askDefault(ctx, "Allow forwarding between peers (yes/no)", "no")
-		if e != nil {
-			return e
-		}
-		switch strings.ToLower(relay) {
-		case "yes", "y":
-			member.Relay = true
-		case "no", "n":
-		default:
-			return errors.New("expected yes or no")
+		if member.Endpoint != "" {
+			relay, e := t.askDefault(ctx, "Allow forwarding between peers (yes/no)", "no")
+			if e != nil {
+				return e
+			}
+			switch strings.ToLower(relay) {
+			case "yes", "y":
+				member.Relay = true
+			case "no", "n":
+			default:
+				return errors.New("expected yes or no")
+			}
 		}
 		member.Key = name + "-wireguard"
 		key, e := keys.NewWireKey(member.Key)

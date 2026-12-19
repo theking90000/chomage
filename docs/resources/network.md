@@ -29,7 +29,21 @@ spec:
 
 `endpoint` identifies an inbound public WireGuard UDP socket. Omit it for an outbound member. `relay` defaults to false. Omit `machine` to declare an external peer. A Machine may join separate networks independently.
 
-The current bootstrap path needs one management network, a reachable control plane and one address per cluster machine. Workers initiate outbound connections. Forwarding between workers requires explicit relay permission. Multiple endpoints and independent relays are unsupported. The CLI never falls back to public admin APIs.
+### How members reach each other
+
+Chomage derives the same routes for Talos and exported clients. Each remote member has exactly one private `/32` in `AllowedIPs`. The network subnet defines the address pool. It never gives one peer the entire subnet.
+
+| Pair | Path |
+|---|---|
+| Both advertise an endpoint | Direct in both directions. Each knows where to send the first packet. |
+| One advertises an endpoint | Direct. The outbound member initiates and the listener learns its return endpoint. |
+| Neither advertises an endpoint | Both use the reachable member with `relay: true` and the lowest private IPv4 address. Without one, the plan is rejected. |
+
+For example, suppose `beacon` at `.1` and `west` at `.2` both advertise endpoints, and only `west` relays. A laptop at `.253` and an outbound worker at `.3` each connect directly to **both** endpoints. The laptop assigns `.1/32` to beacon and `.2/32, .3/32` to west. The worker assigns `.253/32` to west for the return path.
+
+A relay can read and forward inner packets. Enable it only on a trusted host that forwards IPv4 traffic between WireGuard peers. Additional endpoints give independent direct paths to their own addresses. Relay selection is static. If the chosen relay fails, its indirect routes stop working until the declarations and affected hosts are updated. Chomage does not probe reachability or configure forwarding on external devices.
+
+Bootstrap still needs one management network, a reachable control plane and one address per cluster machine. The reserved recovery peer connects only to the control plane. That control plane need not relay ordinary network traffic.
 
 ### External peers
 
@@ -43,7 +57,9 @@ spec:
   key: laptop-wireguard
 ```
 
-The laptop initiates the connection. Omit `machine`, `endpoint` and `relay`. The referenced WireGuard Key must exist. Running `chomage` adds, rotates or removes the hub's peer and matching host route. It preserves node and recovery peers, firewall rules and API permissions. The CLI recognizes external routes by their exact /32, source, interface and metric 2048. Conflicting routes or a disagreement between kernel and stored configuration stop the edit. The laptop itself still needs its client configuration.
+This laptop initiates connections to every declared endpoint. A reachable external member can also declare its own `endpoint`. Arrange UDP forwarding to the declared port if necessary.
+
+Running `chomage` reconciles peer keys, host routes and WireGuard UDP rules on the managed nodes. An external peer gets no cluster firewall permissions. The CLI recognizes external routes by their exact /32, source, interface and metric 2048. Conflicting routes or a disagreement between kernel and stored configuration stop the edit.
 
 ### Export a client configuration
 
@@ -53,7 +69,7 @@ From the instance checkout, run `chomage export wireguard <member>` with the ext
 (umask 077; set -C; chomage export wireguard laptop > "$HOME/laptop.conf")
 ```
 
-Export works offline with the checkout and master passphrase. It decrypts the member and hub keys, derives the hub public key, and uses the declared endpoint. Only the hub's private /32 goes through the tunnel. Export grants no Talos or Kubernetes privileges and makes no changes to the hub. Run `chomage` to apply new or rotated peers.
+Export works offline with the checkout and master passphrase. It derives the public keys of direct peers and outputs only the selected member's private key. A member with an endpoint gets a matching `ListenPort`. The export grants no Talos or Kubernetes privileges. After topology or key changes, run `chomage` and re-export the configurations of affected external devices.
 
 ### Network status
 
@@ -74,7 +90,7 @@ chomage kubectl -n chomage-apps describe networks.chomage.dev backbone
 
 ### Why WireGuard changes stay outside Kubernetes
 
-**Pushing a NetworkMember updates the declaration. Run `chomage` from the updated checkout to change the hub.** This applies to removals too. If you delete the laptop from Git, its existing key may still work until the CLI removes the peer and verifies the result.
+**Pushing a NetworkMember updates the declaration. Run `chomage` from the updated checkout to update the Talos nodes.** This applies to removals too. If you delete the laptop from Git, its existing key may still work until the CLI removes the peer from every affected node and verifies the result.
 
 Talos owns `wg0`. Editing the kernel interface directly would compete with Talos reconciliation. On an installed machine, Talos 1.14.8 [requires `os:admin` for `ApplyConfiguration`](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/system/services/machined.go#L50-L60). Kubernetes RBAC cannot limit that certificate to WireGuard edits. A compromised controller could change the entire machine configuration. We keep this authority on the trusted workstation.
 

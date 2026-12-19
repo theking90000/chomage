@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 func peerFixture(t *testing.T) (*joinFixture, []byte) {
@@ -206,4 +207,60 @@ func TestPeerDeltaRejectsOtherEdits(t *testing.T) {
 		}},
 		"worker admin": {rule + "apid", func(d object) { members(d, "ingress")[0]["subnet"] = f.c.NodeAddress("east") + "/32" }},
 	})
+}
+
+func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
+	f, secrets := peerFixture(t)
+	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
+	must(t, err)
+	laptop, err := networking.PublicKey(bytes.Repeat([]byte{52}, 32))
+	must(t, err)
+	tun := f.c.Tunnel
+	tun.Operator = &intent.TunnelPeer{PublicKey: op, Address: "10.68.0.254"}
+	tun.External = map[string]string{"10.68.0.42": laptop}
+	tun.Members = intent.Topology{
+		"10.68.0.1":  {Address: "10.68.0.1", Endpoint: tun.Endpoint},
+		"10.68.0.2":  {Address: "10.68.0.2", Endpoint: "192.0.2.20:51999", Relay: true},
+		"10.68.0.3":  {Address: "10.68.0.3"},
+		"10.68.0.42": {Address: "10.68.0.42"},
+	}
+	first := initialPayload(t, f, secrets)
+	f.enroll(t, "west", "")
+	plane := checkedPeerPlan(t, f, "beacon", secrets, first)
+	west := initialPayload(t, f, secrets)
+	f.enroll(t, "east", "")
+	checkedPeerPlan(t, f, "beacon", secrets, plane.Payload)
+	checkedPeerPlan(t, f, "west", secrets, west)
+	east := initialPayload(t, f, secrets)
+	docs, err := configDocuments(east)
+	must(t, err)
+	peers := members(docs[wgID], "peers")
+	if len(peers) != 2 || text(peers[1], "endpoint") != "192.0.2.20:51999" || !stringsMatch(list(peers[1], "allowedIPs"), []string{"10.68.0.2/32", "10.68.0.42/32"}) {
+		t.Fatal("expected a direct path to both endpoints and laptop return route through west")
+	}
+	if len(list(docs[udpID], "ingress")) != 2 || len(list(docs["NetworkRuleConfig/chomage-overlay"], "ingress")) != 2 {
+		t.Fatal("unexpected cluster ingress")
+	}
+	// Removing the external client must also remove its indirect route
+	// from east, preserving the direct path to both reachable nodes.
+	_, active, err := f.c.JoinNetworks()
+	must(t, err)
+	prior, err := networking.Plan(active.Tunnel, "east")
+	must(t, err)
+	next := *active.Tunnel
+	next.External = nil
+	active.Tunnel = &next
+	updated, err := WithWireGuard(east, active, "east", prior)
+	must(t, err)
+	defer clear(updated)
+	check, err := configDocuments(updated)
+	must(t, err)
+	if len(list(check[wgID], "routes")) != 2 || len(list(check[wgID], "peers")) != 2 || !stringsMatch(list(members(check[wgID], "peers")[1], "allowedIPs"), []string{"10.68.0.2/32"}) {
+		t.Fatal("removing a client changed the direct paths")
+	}
+	docs, err = configDocuments(west)
+	must(t, err)
+	if number(docs[wgID], "listenPort") != 51999 || len(list(docs[wgID], "peers")) != 2 || text(members(docs[udpID], "ingress")[0], "subnet") != "0.0.0.0/0" {
+		t.Fatal("worker does not listen on its own UDP port")
+	}
 }

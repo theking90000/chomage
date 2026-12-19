@@ -26,20 +26,19 @@ func needsControlPlaneRequests(d observe.Discovery) bool {
 // Fresh installs already have these requests. Only read an existing node's
 // private machine configuration when the static pods still use Talos defaults.
 func updateControlPlane(ctx context.Context, c intent.Config, a observe.Access) error {
-	return editControlPlane(ctx, c, a, func(raw []byte) ([]byte, error) {
+	return editMachine(ctx, c, a, c.ControlPlanes()[0], func(raw []byte) ([]byte, error) {
 		return talosconfig.WithControlPlaneRequests(raw, c.Machines[c.ControlPlanes()[0]].Hostname)
 	})
 }
 
-func editControlPlane(ctx context.Context, c intent.Config, a observe.Access, edit func([]byte) ([]byte, error)) error {
-	node := c.ControlPlanes()[0]
+func editMachine(ctx context.Context, c intent.Config, a observe.Access, node string, edit func([]byte) ([]byte, error)) error {
 	endpoint := c.ClientAddress(node)
 	raw, name, err := a.TalosClient()
 	defer clear(raw)
 	if err != nil || name != c.Cluster.Name {
 		return observe.ErrProfile
 	}
-	api, err := clients.NewTalos(ctx, raw, name, endpoint)
+	api, err := clients.NewTalos(ctx, raw, name, c.ClientAddress(c.ControlPlanes()[0]))
 	if err != nil {
 		return err
 	}
@@ -65,7 +64,7 @@ func editControlPlane(ctx context.Context, c intent.Config, a observe.Access, ed
 	}
 	payload, err := edit(current)
 	defer clear(payload)
-	if err != nil {
+	if err != nil || payload == nil {
 		return err
 	}
 	before, err := talosconfig.ConfigDigest(current)

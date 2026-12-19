@@ -7,6 +7,9 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -15,6 +18,7 @@ type address struct {
 	Address string `yaml:"address"`
 }
 type route struct {
+	Metric      int    `yaml:"metric,omitempty"`
 	Destination string `yaml:"destination,omitempty"`
 	Gateway     string `yaml:"gateway,omitempty"`
 	Source      string `yaml:"source,omitempty"`
@@ -84,38 +88,93 @@ func (n Node) uplink() []document {
 	return docs
 }
 
-func (m Mesh) tunnel(name string, privateKey []byte, others []string) document {
-	n := m.Nodes[name]
-	wg := document{Kind: "WireguardConfig", Name: tunnelLink, Up: true, MTU: m.mtu(),
-		PrivateKey: base64.StdEncoding.EncodeToString(privateKey), ListenPort: m.Endpoint.Port(),
-		Addresses: []address{{host(n.Tunnel).String()}},
-	}
-	var routes []string
-	for _, other := range others {
-		node := m.Nodes[other]
-		prefix := host(node.Tunnel).String()
-		wg.Routes = append(wg.Routes, route{Destination: prefix, Source: n.Tunnel.String()})
-		if name == m.Hub {
-			// The listening hub learns the NATed endpoint from the peer's
-			// authenticated handshake. Each spoke may source only its own IP.
-			wg.Peers = append(wg.Peers, peer{PublicKey: node.PublicKey, AllowedIPs: []string{prefix}})
-		} else {
-			routes = append(routes, prefix)
-		}
-	}
-	if name != m.Hub {
-		wg.Peers = []peer{{PublicKey: m.Nodes[m.Hub].PublicKey, Endpoint: m.Endpoint.String(), Keepalive: "25s", AllowedIPs: routes}}
-	} else if m.Operator != nil {
-		// The operator initiates the handshake and may roam. Only the hub
-		// learns its endpoint or has a route to its private address.
-		prefix := m.AdminCIDRs[0].String()
-		wg.Peers = append(wg.Peers, peer{PublicKey: m.Operator.PublicKey, AllowedIPs: []string{prefix}})
-		wg.Routes = append(wg.Routes, route{Destination: prefix, Source: n.Tunnel.String()})
-	}
-	return wg
+// WireGuard contains only the public portion of a single node's wg0.
+type WireGuard struct {
+	ListenPort uint16  `yaml:"listenPort"`
+	Peers      []peer  `yaml:"peers"`
+	Routes     []route `yaml:"routes"`
 }
 
-func (m Mesh) firewall(name string, others []string) []document {
+// Plan uses only enrolled machines and the external members in this view.
+// The recovery peer is a separate route on the API gateway alone.
+func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
+	var wg WireGuard
+	own := t.Peers[name].Address
+	keys := maps.Clone(t.External)
+	if keys == nil {
+		keys = map[string]string{}
+	}
+	for _, node := range t.Peers {
+		keys[node.Address] = node.PublicKey
+	}
+	active := intent.Topology{}
+	for ip := range keys {
+		m := t.Members[ip]
+		m.Address = ip
+		if t.Members == nil && ip == t.Peers[t.Hub].Address {
+			m.Endpoint, m.Relay = t.Endpoint, true
+		}
+		active[ip] = m
+	}
+	links, err := active.Links(own)
+	if err != nil {
+		return wg, err
+	}
+	listen := active[own].Endpoint
+	if listen == "" {
+		listen = t.Endpoint
+	}
+	ep, err := netip.ParseAddrPort(listen)
+	if err != nil {
+		return wg, err
+	}
+	wg.ListenPort = ep.Port()
+	for _, link := range links {
+		p := peer{PublicKey: keys[link.Peer.Address], Endpoint: link.Peer.Endpoint, AllowedIPs: link.AllowedIPs}
+		if p.Endpoint != "" {
+			p.Keepalive = "25s"
+		}
+		wg.Peers = append(wg.Peers, p)
+	}
+	if name == t.Hub && t.Operator != nil {
+		wg.Peers = append(wg.Peers, peer{PublicKey: t.Operator.PublicKey, AllowedIPs: []string{t.Operator.Address + "/32"}})
+	}
+	for _, p := range wg.Peers {
+		for _, dst := range p.AllowedIPs {
+			r := route{Source: own, Destination: dst}
+			if _, external := t.External[strings.TrimSuffix(dst, "/32")]; external {
+				r.Metric = ExternalMetric
+			}
+			wg.Routes = append(wg.Routes, r)
+		}
+	}
+	return wg, nil
+}
+
+func (m Mesh) WireGuard(name string) (WireGuard, error) {
+	t := intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), Operator: m.Operator, Members: m.Members, External: m.External, Peers: map[string]intent.TunnelPeer{}}
+	for id, n := range m.Nodes {
+		t.Peers[id] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
+	}
+	return Plan(&t, name)
+}
+
+// Sources limits UDP ingress to direct endpoints unless an authenticated
+// peer needs to initiate from an unknown address (including recovery).
+func (wg WireGuard) Sources() []netip.Prefix {
+	var sources []netip.Prefix
+	for _, p := range wg.Peers {
+		if p.Endpoint == "" {
+			return []netip.Prefix{netip.PrefixFrom(netip.IPv4Unspecified(), 0)}
+		}
+		if ep, err := netip.ParseAddrPort(p.Endpoint); err == nil {
+			sources = append(sources, host(ep.Addr()))
+		}
+	}
+	return sources
+}
+
+func (m Mesh) firewall(name string, others []string, wg WireGuard) []document {
 	docs := []document{{Kind: "NetworkDefaultActionConfig", Ingress: "block"}}
 	allow := func(label, proto string, numbers []uint16, groups ...[]netip.Prefix) {
 		var ranges []string
@@ -144,12 +203,10 @@ func (m Mesh) firewall(name string, others []string) []document {
 	}
 	if len(others) > 0 || m.Operator != nil {
 		transport := m.TransportCIDRs
-		if name != m.Hub {
-			transport = []netip.Prefix{host(m.Endpoint.Addr())}
-		} else if m.Operator != nil {
-			transport = []netip.Prefix{netip.PrefixFrom(netip.IPv4Unspecified(), 0)}
+		if m.Operator != nil || name != m.Hub {
+			transport = wg.Sources()
 		}
-		allow("wireguard", "udp", []uint16{m.Endpoint.Port()}, transport)
+		allow("wireguard", "udp", []uint16{wg.ListenPort}, transport)
 		allow("overlay", "udp", []uint16{m.overlay()}, nodes)
 		allow("kubelet", "tcp", []uint16{10250}, control)
 	}
@@ -186,8 +243,14 @@ func (m Mesh) Render(name string, privateKey []byte) ([]byte, error) {
 	others := slices.Sorted(maps.Keys(m.Nodes))
 	others = slices.DeleteFunc(others, func(s string) bool { return s == name })
 	docs := n.uplink()
-	docs = append(docs, m.tunnel(name, privateKey, others))
-	docs = append(docs, m.firewall(name, others)...)
+	wg, err := m.WireGuard(name)
+	if err != nil {
+		return nil, err
+	}
+	docs = append(docs, document{Kind: "WireguardConfig", Name: tunnelLink, Up: true, MTU: m.mtu(),
+		PrivateKey: base64.StdEncoding.EncodeToString(privateKey), ListenPort: wg.ListenPort,
+		Addresses: []address{{host(n.Tunnel).String()}}, Peers: wg.Peers, Routes: wg.Routes})
+	docs = append(docs, m.firewall(name, others, wg)...)
 	var buf bytes.Buffer
 	buf.WriteString("---\n")
 	w := yaml.NewEncoder(&buf)

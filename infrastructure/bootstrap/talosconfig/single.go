@@ -30,10 +30,11 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 	c = c.Enrolled()
 	t := c.Tunnel
 	mesh := networking.Mesh{
-		Hub: t.Hub, Endpoint: netip.MustParseAddrPort(t.Endpoint),
+		Members: t.Members, Hub: t.Hub, Endpoint: netip.MustParseAddrPort(t.Endpoint),
 		Nodes:    make(map[string]networking.Node, len(c.Machines)),
 		AdminAPI: true, PodCIDRs: []netip.Prefix{pods},
 	}
+	mesh.External = t.External
 	if t.Operator != nil {
 		operator := *t.Operator
 		mesh.Operator = &operator
@@ -170,6 +171,20 @@ func (r Request) withNetwork(mesh networking.Mesh, name string, private []byte) 
 		r.NetworkPatch, err = mesh.Render(name, private)
 		if err != nil {
 			return Request{}, err
+		}
+		if mesh.Members != nil {
+			r.meshHash = sha256.Sum256(r.NetworkPatch)
+			for id, n := range mesh.Nodes {
+				if id != name {
+					r.nodeIPs = append(r.nodeIPs, n.Tunnel.String()+"/32")
+				}
+			}
+			plan, err := mesh.WireGuard(name)
+			if err != nil {
+				clear(r.NetworkPatch)
+				return Request{}, err
+			}
+			r.wireIngress = wireRule(plan)
 		}
 	} else if len(private) != 0 {
 		return Request{}, errNetwork

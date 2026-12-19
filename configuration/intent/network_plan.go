@@ -117,9 +117,14 @@ func (m Topology) Links(local string) ([]Link, error) {
 	if !ok {
 		return nil, errors.New("missing local WireGuard member")
 	}
-	relay, err := m.relay()
-	if err != nil {
-		return nil, err
+	// A listener needs no relay, even while other machines are joining.
+	var relay string
+	if own.Endpoint == "" {
+		var err error
+		relay, err = m.relay()
+		if err != nil {
+			return nil, err
+		}
 	}
 	routes := map[string][]string{}
 	for _, ip := range slices.Sorted(maps.Keys(m)) {

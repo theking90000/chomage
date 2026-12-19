@@ -213,9 +213,8 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 		// Freeze the public identities used during remote checks.
 		m.tunnel = &tunnel{Tunnel: *c.Tunnel, listenPort: endpoint.Port()}
 		m.tunnel.Peers = maps.Clone(c.Tunnel.Peers)
-		// Initial boot installs only management access. External peers are
-		// reconciled once the control plane has an authenticated cluster UID.
-		m.tunnel.External = nil
+		m.tunnel.External = maps.Clone(c.Tunnel.External)
+		m.tunnel.Members = maps.Clone(c.Tunnel.Members)
 		if c.Tunnel.Operator != nil {
 			op := *c.Tunnel.Operator
 			m.tunnel.Operator = &op

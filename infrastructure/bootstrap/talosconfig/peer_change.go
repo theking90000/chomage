@@ -100,37 +100,50 @@ func verifyPeerChange(previous, desired []byte, c intent.Config, name string, me
 	if err != nil {
 		return PeerChange{}, err
 	}
-	// Generate verified both configurations against their own full
-	// inventories. Independently subtract only the exact additions to the
-	// new documents and require equality everywhere else.
+	// A joining endpoint can replace a relay for existing destinations.
+	// Verify both complete route sets before comparing unrelated fields.
+	before, err := mesh.WireGuard(name)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	after, err := networking.Plan(c.Tunnel, name)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	strip := func(docs map[string]object, plan networking.WireGuard) bool {
+		wg := docs[wgID]
+		if !matchesWireGuard(wg, plan) {
+			return false
+		}
+		delete(wg, "peers")
+		delete(wg, "routes")
+		if mesh.Operator != nil {
+			if !reflect.DeepEqual(docs[udpID], wireRule(plan)) {
+				return false
+			}
+			delete(docs, udpID)
+		}
+		return true
+	}
 	joining := c.Tunnel.Peers[c.Cluster.Trust.Joining]
-	if oldHash == newHash || !subtractPeer(newDocs, mesh, name, joining) || !reflect.DeepEqual(oldDocs, newDocs) {
+	if oldHash == newHash || !strip(oldDocs, before) || !strip(newDocs, after) || !subtractNodeRules(newDocs, mesh, name, joining) || !reflect.DeepEqual(oldDocs, newDocs) {
 		return PeerChange{}, errVerify
 	}
 	return PeerChange{Previous: oldHash, Desired: newHash, Payload: desired}, nil
 }
 
-func subtractPeer(docs map[string]object, previous networking.Mesh, name string, join intent.TunnelPeer) bool {
-	wg := docs["WireguardConfig/wg0"]
+func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join intent.TunnelPeer) bool {
 	host := join.Address + "/32"
-	route := object{"destination": host, "source": previous.Nodes[name].Tunnel.String()}
-	if !subtractOne(wg, "routes", route) || !subtractIngress(docs, "overlay", "udp", hubOverlayPort, host) {
+	if !subtractIngress(docs, "overlay", "udp", hubOverlayPort, host) {
 		return false
 	}
 	if name != previous.Hub {
-		// Spokes route other workers through their single existing hub.
-		peers := members(wg, "peers")
-		return len(peers) == 1 && peers[0]["publicKey"] == previous.Nodes[previous.Hub].PublicKey &&
-			subtractOne(peers[0], "allowedIPs", host)
+		return true
 	}
-	if !subtractOne(wg, "peers", object{"publicKey": join.PublicKey, "allowedIPs": []any{host}}) ||
-		!subtractIngress(docs, "trustd", "tcp", 50001, host) ||
-		!subtractIngress(docs, "kube-api", "tcp", 6443, host) {
+	if !subtractIngress(docs, "trustd", "tcp", 50001, host) || !subtractIngress(docs, "kube-api", "tcp", 6443, host) {
 		return false
 	}
 	if previous.Operator != nil {
-		// Roaming operators already require the UDP listener. Its rule
-		// must survive adding a worker byte for byte.
 		return true
 	}
 	for _, source := range previous.TransportCIDRs {

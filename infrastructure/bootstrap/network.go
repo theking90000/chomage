@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
+	"slices"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,36 +16,41 @@ import (
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
-func reconcileExternal(ctx context.Context, c intent.Config, source installation.Source, access observe.Access, d observe.Discovery, p reconcile.Plan, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, error) {
+func reconcileNetwork(ctx context.Context, c intent.Config, source installation.Source, access observe.Access, d observe.Discovery, p reconcile.Plan, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, error) {
 	t := c.Tunnel
 	if t == nil || t.Operator == nil {
 		return d, p, nil
 	}
-	hub := d.State.Machines[t.Hub].Tunnel
-	if hub == nil || maps.Equal(hub.External, t.External) {
+	// Verify all other platform checks before dispatching any peer edits.
+	checked := p
+	checked.Changes = nil
+	var targets []string
+	for _, f := range p.Changes {
+		if f.Code == "wireguard" {
+			targets = append(targets, f.Target)
+		} else {
+			checked.Changes = append(checked.Changes, f)
+		}
+	}
+	if len(targets) == 0 || planOnly || !controllerCandidate(c, d, checked) {
 		return d, p, nil
 	}
-	// All other platform checks must pass against the actual peer set.
-	prior, actual := c, *t
-	actual.External = hub.External
-	prior.Tunnel = &actual
-	checked := compare(prior, d)
-	if prior.Validate() != nil || !controllerCandidate(prior, d, checked) {
-		return d, p, nil
+	// Keep the control plane's private proxy reachable while editing workers.
+	if i := slices.Index(targets, t.Hub); i >= 0 {
+		targets[i], targets[len(targets)-1] = targets[len(targets)-1], targets[i]
 	}
-	const action = "Reconcile external WireGuard peers and their host routes"
-	if planOnly {
-		checked.Change(t.Hub, "wireguard", action)
-		return d, checked, nil
+	for _, name := range targets {
+		step("Reconciling WireGuard peers on " + name)
+		if err := source.Verify(ctx); err != nil {
+			return d, p, err
+		}
+		before := d.State.Machines[name].Tunnel.Previous
+		err := editMachine(ctx, c, access, name, func(raw []byte) ([]byte, error) { return talosconfig.WithWireGuard(raw, c, name, *before) })
+		if err != nil {
+			return d, p, err
+		}
 	}
-	step(action)
-	if err := source.Verify(ctx); err != nil {
-		return d, p, err
-	}
-	err := editControlPlane(ctx, c, access, func(raw []byte) ([]byte, error) { return talosconfig.WithExternalPeers(raw, c, hub.External) })
-	if err != nil {
-		return d, p, err
-	}
+	var err error
 	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	for {
@@ -59,7 +64,10 @@ func reconcileExternal(ctx context.Context, c intent.Config, source installation
 			return d, p, err
 		}
 		p = compare(c, d)
-		if after := d.State.Machines[t.Hub].Tunnel; after != nil && maps.Equal(after.External, t.External) {
+		if !slices.ContainsFunc(targets, func(name string) bool {
+			after := d.State.Machines[name].Tunnel
+			return after == nil || after.Previous != nil
+		}) {
 			break
 		}
 	}

@@ -4,9 +4,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"maps"
-	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -14,78 +16,113 @@ import (
 
 var errExternal = errors.New("wg0 configuration differs from verified WireGuard peers or routes, refusing to modify it")
 
-// WithExternalPeers changes only paired roaming peers and their dedicated
-// host routes. Both the running kernel and the stored config must agree.
-func WithExternalPeers(raw []byte, c intent.Config, observed map[string]string) ([]byte, error) {
+const (
+	wgID  = "WireguardConfig/wg0"
+	udpID = "NetworkRuleConfig/chomage-wireguard"
+)
+
+// Use the same Talos field encoding as initial generation. The kernel
+// reports peers and routes in arbitrary order.
+func wireFields(plan networking.WireGuard) object {
+	var fields object
+	raw, err := yaml.Marshal(plan)
+	if err != nil || yaml.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	return fields
+}
+
+func matchesWireGuard(wg object, plan networking.WireGuard) bool {
+	fields := wireFields(plan)
+	if fields == nil || number(wg, "listenPort") != int(plan.ListenPort) {
+		return false
+	}
+	for _, field := range []string{"peers", "routes"} {
+		if wg[field] == nil && len(list(fields, field)) == 0 {
+			continue
+		}
+		if len(list(wg, field)) == 0 || len(list(wg, field)) != len(list(fields, field)) {
+			return false
+		}
+		for _, entry := range members(wg, field) {
+			if field == "peers" {
+				entry = maps.Clone(entry)
+				ips := slices.Clone(list(entry, "allowedIPs"))
+				slices.SortFunc(ips, func(a, b any) int {
+					x, _ := a.(string)
+					y, _ := b.(string)
+					return strings.Compare(x, y)
+				})
+				entry["allowedIPs"] = ips
+			}
+			if !subtractOne(fields, field, entry) {
+				return false
+			}
+		}
+		if fields[field] != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func wireRule(plan networking.WireGuard) object {
+	var sources []string
+	for _, p := range plan.Sources() {
+		sources = append(sources, p.String())
+	}
+	slices.Sort(sources)
+	var ingress []any
+	for _, s := range slices.Compact(sources) {
+		ingress = append(ingress, object{"subnet": s})
+	}
+	return kind("NetworkRuleConfig", object{"name": "chomage-wireguard",
+		"portSelector": object{"protocol": "udp", "ports": []any{int(plan.ListenPort)}}, "ingress": ingress})
+}
+
+// WithWireGuard changes only the public routing fields and the wg0 UDP
+// rule. Keep the local identity, recovery key and cluster policies intact.
+func WithWireGuard(raw []byte, c intent.Config, name string, observed networking.WireGuard) ([]byte, error) {
 	t := c.Tunnel
 	if t == nil || t.Operator == nil || c.Validate() != nil {
 		return nil, errExternal
 	}
-	prior := *t
-	prior.External = observed
-	c.Tunnel = &prior
-	if c.Validate() != nil {
+	node, ok := t.Peers[name]
+	desired, err := networking.Plan(t, name)
+	if !ok || err != nil {
 		return nil, errExternal
-	}
-	if maps.Equal(observed, t.External) {
-		return nil, nil
 	}
 	before, err := configDocuments(raw)
-	if err != nil || text(before[""], "machine", "type") != "controlplane" || text(before["HostnameConfig"], "hostname") != c.Machines[t.Hub].Hostname {
+	if err != nil || text(before[""], "machine", "type") != c.Machines[name].Role || text(before["HostnameConfig"], "hostname") != c.Machines[name].Hostname {
 		return nil, errExternal
 	}
-	const id = "WireguardConfig/wg0"
-	wg := before[id]
-	hub := t.Peers[t.Hub]
+	wg := before[wgID]
 	private, err := base64.StdEncoding.Strict().DecodeString(text(wg, "privateKey"))
 	defer clear(private)
 	public, e := networking.PublicKey(private)
-	ep, epErr := netip.ParseAddrPort(t.Endpoint)
-	if err != nil || e != nil || public != hub.PublicKey || epErr != nil || number(wg, "listenPort") != int(ep.Port()) || !reflect.DeepEqual(list(wg, "addresses"), []any{object{"address": hub.Address + "/32"}}) {
+	if err != nil || e != nil || public != node.PublicKey || !reflect.DeepEqual(list(wg, "addresses"), []any{object{"address": node.Address + "/32"}}) || !matchesWireGuard(wg, observed) {
 		return nil, errExternal
 	}
-
-	pair := func(ip, key string, external bool) (object, object) {
-		dst := ip + "/32"
-		peer := object{"publicKey": key, "allowedIPs": []any{dst}}
-		route := object{"destination": dst, "source": hub.Address}
-		if external {
-			route["metric"] = networking.ExternalMetric
-		}
-		return peer, route
-	}
-	for ip, key := range observed {
-		peer, route := pair(ip, key, true)
-		if !subtractOne(wg, "peers", peer) || !subtractOne(wg, "routes", route) {
-			return nil, errExternal
-		}
-	}
-	// Preserve the original ordering of all node and recovery entries.
-	check := object{"peers": slices.Clone(list(wg, "peers")), "routes": slices.Clone(list(wg, "routes"))}
-	match := func(member intent.TunnelPeer) bool {
-		peer, route := pair(member.Address, member.PublicKey, false)
-		return subtractOne(check, "peers", peer) && subtractOne(check, "routes", route)
-	}
-	if !match(*t.Operator) {
+	rule := before[udpID]
+	if !reflect.DeepEqual(rule, wireRule(observed)) {
 		return nil, errExternal
 	}
-	for name, m := range t.Peers {
-		if name != t.Hub && !match(m) {
-			return nil, errExternal
-		}
+	next := wireRule(desired)
+	if matchesWireGuard(wg, desired) && reflect.DeepEqual(rule, next) {
+		return nil, nil
 	}
-	if len(check) != 0 {
+	fields := wireFields(desired)
+	if fields == nil {
 		return nil, errExternal
 	}
-	for _, ip := range slices.Sorted(maps.Keys(t.External)) {
-		peer, route := pair(ip, t.External[ip], true)
-		wg["peers"] = append(list(wg, "peers"), peer)
-		wg["routes"] = append(list(wg, "routes"), route)
+	for k, v := range fields {
+		wg[k] = v
 	}
+	before[udpID] = next
 	docs := documents(raw)
-	for _, doc := range docs {
-		if documentID(doc) == id {
-			doc["peers"], doc["routes"] = wg["peers"], wg["routes"]
+	for i, doc := range docs {
+		if id := documentID(doc); id == wgID || id == udpID {
+			docs[i] = before[id]
 		}
 	}
 	out, err := encode(docs)

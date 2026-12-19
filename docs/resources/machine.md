@@ -32,7 +32,7 @@ spec:
   address: 192.168.10.11
 ```
 
-The name is arbitrary. Bootstrap discovers the architecture. Each guest needs the machine login key and a provider recovery route. A worker with no public endpoint initiates the connection. For forwarding between workers, explicitly allow the reachable control plane to relay.
+The name is arbitrary. Bootstrap discovers the architecture. Each guest needs the machine login key and a provider recovery route. A worker with no public endpoint initiates the connection. Two outbound-only members need a [reachable relay](network.md#how-members-reach-each-other).
 
 ## Fields you choose
 

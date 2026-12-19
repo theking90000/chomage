@@ -1,6 +1,7 @@
 package talosconfig
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"maps"
 	"net/netip"
@@ -98,6 +99,11 @@ func tunnel(r Request, w object) ([]string, bool) {
 	own := r.MeshIP.String() + "/32"
 	if len(addresses) != 1 || len(addresses[0]) != 1 || text(addresses[0], "address") != own {
 		return nil, false
+	}
+	// The generated patch is bound to the exact enrolled keys, routes and
+	// endpoints. Only machine addresses may enter cluster firewall rules.
+	if r.meshHash != ([32]byte{}) {
+		return r.nodeIPs, sha256.Sum256(r.NetworkPatch) == r.meshHash && len(r.nodeIPs) == r.NodeCount-1
 	}
 	if r.operatorKey != "" {
 		// Remove only the exact operator pair from the node view. The
@@ -249,17 +255,17 @@ func mesh(r Request, docs []object) (int, int, bool) {
 	admin := r.AdminIPv4.String()
 	portable := r.operatorKey != ""
 	expected := 2
-	if portable {
-		// The only public transport exception is exactly this IPv4 UDP
-		// rule. No catch-all is permitted in the general source parser.
-		expected++
-		wireguard := kind("NetworkRuleConfig", object{
+	wireguard := r.wireIngress
+	if portable && wireguard == nil {
+		wireguard = kind("NetworkRuleConfig", object{
 			"name":         "chomage-wireguard",
 			"portSelector": object{"protocol": "udp", "ports": []any{port}},
 			"ingress":      []any{object{"subnet": "0.0.0.0/0"}},
 		})
-		if !reflect.DeepEqual(rules["chomage-wireguard"], wireguard) ||
-			rules["chomage-etcd"] != nil || rules["chomage-kubelet"] != nil {
+	}
+	if wireguard != nil {
+		expected++
+		if !reflect.DeepEqual(rules["chomage-wireguard"], wireguard) || portable && (rules["chomage-etcd"] != nil || rules["chomage-kubelet"] != nil) {
 			return 0, 0, false
 		}
 	}
@@ -267,7 +273,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 		return 0, 0, false
 	}
 	for name, rule := range rules {
-		if portable && name == "chomage-wireguard" {
+		if wireguard != nil && name == "chomage-wireguard" {
 			continue
 		}
 		ports := list(rule, "portSelector", "ports")

@@ -4,10 +4,10 @@ package reconcile
 import (
 	"fmt"
 	"maps"
-	"net/netip"
 	"slices"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 type Phase string
@@ -41,14 +41,14 @@ type Machine struct {
 // Only the hub records a verified operator identity. Never retain its endpoint.
 // The separate InternalIP comes from Kubernetes.
 type TunnelEvidence struct {
-	External        map[string]string `json:"external,omitempty"`
-	Address         string            `json:"address"`
-	PublicKey       string            `json:"publicKey"`
-	ListenPort      uint16            `json:"listenPort"`
-	PeerCount       int               `json:"peerCount"`
-	InternalIP      string            `json:"internalIP"`
-	OperatorKey     string            `json:"operatorKey,omitempty"`
-	OperatorAddress string            `json:"operatorAddress,omitempty"`
+	Previous        *networking.WireGuard `json:"-"`
+	Address         string                `json:"address"`
+	PublicKey       string                `json:"publicKey"`
+	ListenPort      uint16                `json:"listenPort"`
+	PeerCount       int                   `json:"peerCount"`
+	InternalIP      string                `json:"internalIP"`
+	OperatorKey     string                `json:"operatorKey,omitempty"`
+	OperatorAddress string                `json:"operatorAddress,omitempty"`
 }
 
 func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool {
@@ -56,22 +56,20 @@ func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool 
 		return observed == nil
 	}
 	peer := c.Tunnel.Peers[name]
-	ep, err := netip.ParseAddrPort(c.Tunnel.Endpoint)
-	count := 1
-	var operatorKey, operatorAddress string
-	if name == c.Tunnel.Hub {
-		if observed == nil || !maps.Equal(c.Tunnel.External, observed.External) {
-			return false
-		}
-		count = len(c.Tunnel.Peers) - 1 + len(c.Tunnel.External)
-		if op := c.Tunnel.Operator; op != nil {
-			count++
-			operatorKey, operatorAddress = op.PublicKey, op.Address
-		}
+	plan, err := networking.Plan(c.Tunnel, name)
+	if err != nil || observed == nil {
+		return false
 	}
-	return err == nil && observed != nil && observed.Address == peer.Address && observed.InternalIP == peer.Address &&
+	if observed.Previous != nil {
+		plan = *observed.Previous
+	}
+	var operatorKey, operatorAddress string
+	if op := c.Tunnel.Operator; name == c.Tunnel.Hub && op != nil {
+		operatorKey, operatorAddress = op.PublicKey, op.Address
+	}
+	return observed.Address == peer.Address && observed.InternalIP == peer.Address &&
 		observed.OperatorKey == operatorKey && observed.OperatorAddress == operatorAddress &&
-		observed.PublicKey == peer.PublicKey && observed.ListenPort == ep.Port() && observed.PeerCount == count
+		observed.PublicKey == peer.PublicKey && observed.ListenPort == plan.ListenPort && observed.PeerCount == len(plan.Peers)
 }
 
 type Capacity struct {
@@ -152,6 +150,8 @@ func compare(c intent.Config, s State, members *Members) Plan {
 		}
 		if a.Phase == Installed && !matchesTunnel(want, n, a.Tunnel) {
 			p.Block(n, "tunnel", "unverified WireGuard identity, membership or Kubernetes node address")
+		} else if a.Tunnel != nil && a.Tunnel.Previous != nil {
+			p.Change(n, "wireguard", "Reconcile WireGuard peers and host routes")
 		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(s.Machines)) {
