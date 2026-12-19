@@ -6,11 +6,14 @@ import type { Change } from '@/data/draft'
 import type { Session } from '@/data/source'
 import { Button, Confirm, Dialog, Empty } from '@/ui'
 import { validateNetwork } from '@/features/network/routing'
+import { appPath } from '@/features/resources/navigation'
 import { editor } from './editor'
 import { Patch } from './Patch'
 
 function suggestion(changes: Change[]) {
-  const installation = changes.find((c) => c.after?.kind === 'Application' && c.after.installation)
+  const installation = changes.find(
+    (c) => !c.before && c.after?.kind === 'Application' && c.after.installation,
+  )
   return installation
     ? 'Deploy ' + installation.resource.id
     : 'Update ' + changes.map((c) => c.resource.id).join(', ')
@@ -20,20 +23,29 @@ export function Review({ workspace, session }: { workspace: Workspace; session: 
   const { draft, feedback, undo, submit, rebase, busy, accepted, open, data } = workspace
   const { snapshot, canEdit, resources, refreshing } = data
   const changes = Array.from(draft.changes.values())
-  const [message, setMessage] = useState(() => suggestion(changes))
+  const [custom, setMessage] = useState<string>()
+  const message = custom ?? suggestion(changes)
   const [discard, setDiscard] = useState<Change>()
-  const errors = validateNetwork(resources, snapshot.pods)
+  const errors = validateNetwork(resources, snapshot)
+  const orphanedSSO = resources
+    .filter((r) => r.kind === 'Application')
+    .filter(
+      (app) =>
+        app.installation &&
+        app.sso &&
+        !resources.some((r) => r.kind === 'HTTPRoute' && r.appId === app.id),
+    )
   const stale = snapshot.revision !== draft.base || feedback?.status === 'conflict'
   const close = () => {
     if (!busy) open(undefined)
   }
   const footer =
-    !changes.length || accepted ? (
+    !changes.length || accepted || feedback?.status === 'unknown' ? (
       <Button onClick={close}>Done</Button>
     ) : (
       <>
         <label className="msgLabel">
-          Commit message
+          Commit message <small className="mobile">Demo only</small>
           <input value={message} onChange={(event) => setMessage(event.target.value)} disabled={busy} />
         </label>
         <div className="patchButtons row wrap">
@@ -50,7 +62,9 @@ export function Review({ workspace, session }: { workspace: Workspace; session: 
               variant="primary"
               icon={GitCommitHorizontal}
               onClick={() => submit(message)}
-              disabled={!!errors.length || !message.trim() || !canEdit}
+              disabled={
+                refreshing || !!orphanedSSO.length || !!errors.length || !message.trim() || !canEdit
+              }
             >
               {busy ? 'Submitting…' : 'Commit & deploy'}
             </Button>
@@ -76,6 +90,22 @@ export function Review({ workspace, session }: { workspace: Workspace; session: 
       }
       footer={footer}
     >
+      {orphanedSSO.map(({ id, installation }) => (
+        <div key={id} role="alert" className="banner error">
+          {id} needs a gateway route for single sign-on.
+          <Link
+            className="link"
+            to={
+              snapshot.apps.some((a) => a.id === id)
+                ? appPath(id, 'integrations')
+                : '/applications/add/' + installation?.templateId
+            }
+            onClick={close}
+          >
+            Restore routing or disable single sign-on
+          </Link>
+        </div>
+      ))}
       {errors.map((error, i) => (
         <div className="banner error" role="alert" key={i}>
           {error}
@@ -84,7 +114,7 @@ export function Review({ workspace, session }: { workspace: Workspace; session: 
           </Link>
         </div>
       ))}
-      {feedback && (feedback.status === 'conflict' || feedback.status === 'rejected') ? (
+      {feedback && feedback.status !== 'sending' && feedback.status !== 'accepted' ? (
         <div className="banner error" role="alert">
           {feedback.message}
         </div>
@@ -99,16 +129,25 @@ export function Review({ workspace, session }: { workspace: Workspace; session: 
         <Patch
           raw={preview.raw}
           controls={(path) => {
-            const change = preview.owners.get(path)
-            if (!change || !canEdit) return
+            const file = preview.owners.get(path)
+            if (!file || !canEdit) return
+            const { change, fields } = file
+            const referenced =
+              !change.before &&
+              change.resource.kind === 'DNSZone' &&
+              resources.some((r) => r.kind === 'HTTPRoute' && r.zoneId === change.resource.id)
             return {
+              fields,
               undo: change.before && change.after ? (field) => undo(change, field) : undefined,
               actions: (
-                <div className="patchLinks row">
-                  <Link className="link" to={editor(change.resource)} onClick={close}>
-                    Edit resource
-                  </Link>
-                  <button className="link" onClick={() => setDiscard(change)}>
+                <div className="fileTools wrap">
+                  {change.after && (
+                    <Link className="link" to={editor(file, data.apps)} onClick={close}>
+                      Edit resource
+                    </Link>
+                  )}
+                  {referenced && <small>Reassign or discard dependent routes first.</small>}
+                  <button className="link" disabled={referenced} onClick={() => setDiscard(change)}>
                     <RotateCcw size={14} />
                     Discard
                   </button>
@@ -132,7 +171,7 @@ export function Review({ workspace, session }: { workspace: Workspace; session: 
         >
           <p>
             Discard all changes for {discard.resource.kind} {discard.resource.id}
-            {discard.resource.kind === 'Application' && discard.resource.installation
+            {!discard.before && discard.resource.kind === 'Application' && discard.resource.installation
               ? ' and its new routes'
               : ''}
             ?

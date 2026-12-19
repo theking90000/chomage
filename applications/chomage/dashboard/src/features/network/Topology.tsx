@@ -41,6 +41,7 @@ export function Topology({ view, open, canRoute }: TopologyProps) {
     )
     .map((route) => view.resolve(route))
   const trace = paths.find((path) => path.route.id === params.get('trace'))?.route.id
+  const missingFilter = (params.has('zone') && !filter) || (params.has('trace') && !trace)
   const index = Math.max(
     0,
     paths.findIndex((path) => path.route.id === trace),
@@ -66,6 +67,14 @@ export function Topology({ view, open, canRoute }: TopologyProps) {
   const action = canEdit ? 'edit' : 'inspect'
   return (
     <>
+      {missingFilter && (
+        <div role="status" className="banner">
+          The requested zone or route is unavailable in this view.
+          <button type="button" className="link" onClick={() => setFilter()}>
+            Clear filters
+          </button>
+        </div>
+      )}
       <Panel className="mapPanel">
         <div className="mapBar">
           <div className="row mapTitle">

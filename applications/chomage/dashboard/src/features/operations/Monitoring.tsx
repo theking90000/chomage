@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { Archive, Box, Check, Database, Server, TriangleAlert } from 'lucide-react'
-import { useData, type Snapshot } from '@/data'
+import { useData } from '@/data'
 import { Button, Dialog, Empty, Item, Logo, Panel, Search, Status } from '@/ui'
 
 export function Storage() {
   const { snapshot } = useData()
-  const [selected, select] = useState<Snapshot['volumes'][number]>()
+  const [selectedId, select] = useState<string>()
+  const selected = snapshot.volumes.find((v) => v.appId === selectedId)
   const selectedApp = snapshot.apps.find((a) => a.id === selected?.appId)
   const apps = new Map(snapshot.apps.map((a) => [a.id, a]))
   return (
@@ -25,7 +26,7 @@ export function Storage() {
               title={app?.name ?? volume.appId}
               subtitle={latest ? 'Last snapshot · ' + latest.date : 'No snapshots'}
               end={latest ? <Status>Backed up</Status> : <Status tone="muted">Unknown</Status>}
-              onClick={() => select(volume)}
+              onClick={() => select(volume.appId)}
             />
           )
         })}
@@ -47,7 +48,11 @@ export function Storage() {
             </Link>
           }
         >
-          <Panel title="Restic snapshots">
+          <Panel
+            title={
+              (snapshot.providers.find((p) => p.type === 'backups')?.name ?? 'Volume') + ' snapshots'
+            }
+          >
             {selected.snapshots.map((backup, i) => (
               <Item
                 key={backup.date}

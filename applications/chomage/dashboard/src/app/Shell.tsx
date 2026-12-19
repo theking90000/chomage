@@ -30,7 +30,7 @@ function Breadcrumb() {
   const { pathname } = useLocation()
   const { apps } = useData()
   const [, section, id, sub] = pathname.split('/')
-  const page = pages.find((page) => page.path === '/' + section)
+  const page = pages.find((page) => page.path === '/' + (section || 'overview'))
   const arrow = <ChevronRight size={15} className="dim desktop" />
   const label = page?.label ?? 'Not found'
   if (id && (section === 'applications' || section === 'nodes')) {
@@ -72,15 +72,15 @@ function Breadcrumb() {
 }
 
 function ReviewButton() {
-  const { count, history, review, snapshot } = useData()
+  const { count, history, review, snapshot, submitted } = useData()
   return count ? (
     <button
       className="btn primary changeBtn"
       onClick={review}
-      aria-label={'Review ' + count + ' changes'}
+      aria-label={submitted ? 'View submission' : 'Review ' + count + ' changes'}
     >
       <GitCompare size={16} />
-      <span className="desktop">Review changes</span>
+      <span className="desktop">{submitted ? 'View submission' : 'Review changes'}</span>
       <strong>{count}</strong>
     </button>
   ) : (
@@ -97,7 +97,7 @@ function ReviewButton() {
 }
 
 function Sidebar({ alerts, account }: { alerts: number; account: () => void }) {
-  const { name, role } = useData().snapshot.account
+  const { name, role, initials } = useData().snapshot.account
   return (
     <>
       <Brand />
@@ -123,7 +123,7 @@ function Sidebar({ alerts, account }: { alerts: number; account: () => void }) {
           Settings
         </NavLink>
         <button className="account" onClick={account}>
-          <div className="avatar">{name.slice(0, 2).toUpperCase()}</div>
+          <div className="avatar">{initials}</div>
           <span className="cut">
             {name}
             <small>{role}</small>

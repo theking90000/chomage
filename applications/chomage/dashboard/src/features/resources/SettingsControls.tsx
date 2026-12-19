@@ -24,16 +24,23 @@ function Setting({ label, hint, modified, children }: { children: ReactNode } & 
 
 export function Toggle({
   checked,
+  disabled,
   onChange,
   ...description
 }: Description & {
   checked: boolean
+  disabled?: boolean
   onChange: (value: boolean) => void
 }) {
   const { canEdit } = useData()
   return (
     <Setting {...description}>
-      <Switch label={description.label} checked={checked} disabled={!canEdit} onChange={onChange} />
+      <Switch
+        label={description.label}
+        checked={checked}
+        disabled={!canEdit || disabled}
+        onChange={onChange}
+      />
     </Setting>
   )
 }

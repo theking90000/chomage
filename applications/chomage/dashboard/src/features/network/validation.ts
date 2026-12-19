@@ -10,7 +10,7 @@ export function isDomain(value: string) {
 
 export function zoneError(zone: DNSZone, zones: DNSZone[]) {
   if (!isDomain(zone.domain)) return 'Enter a valid DNS zone, such as apps.example.org.'
-  if (zones.some((other) => other.domain === zone.domain && other !== zone))
+  if (zones.some((other) => (other.domain === zone.domain || other.id === zone.id) && other !== zone))
     return 'This zone is already connected.'
   if (!zone.provider) return 'Select a DNS provider.'
   if (!/^[a-z][a-z0-9-]{0,62}$/.test(zone.credentialRef))

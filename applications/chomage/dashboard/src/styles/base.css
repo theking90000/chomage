@@ -96,8 +96,7 @@ h3 {
 }
 code,
 pre,
-textarea,
-.mono {
+textarea {
   font:
     400 var(--small-size)/1.65 ui-monospace,
     SFMono-Regular,
@@ -116,7 +115,6 @@ pre {
 .row,
 .spread,
 .stack,
-.line,
 .group,
 .nav,
 .brand,
@@ -213,8 +211,7 @@ select:hover {
 }
 .icon:hover,
 .account:hover,
-.nav:hover,
-.plain:hover {
+.nav:hover {
   color: white;
   background: var(--hover);
 }

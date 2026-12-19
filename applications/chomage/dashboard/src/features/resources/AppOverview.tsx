@@ -8,7 +8,7 @@ import { recordIcon } from './recordIcons'
 import { DraftMark } from './Identity'
 import { connections } from './integrations'
 import { appPath, recordTab } from './navigation'
-import { readyCount, type AppView } from './model'
+import { differsFromGit, readyCount, type AppView } from './model'
 
 function DeploymentStatus({ view }: { view: AppView }) {
   const phase = view.app.actual?.phase
@@ -23,7 +23,14 @@ function Deployment({ view, providers }: { view: AppView; providers: string[] })
   const { app, modified } = view
   const sidecar = app.actual && app.sidecar
   const revision = app.actual?.revision
-  const applied = view.base && revision === snapshot.revision
+  const applied =
+    view.base &&
+    revision === snapshot.revision &&
+    app.actual?.phase === 'ready' &&
+    !differsFromGit(view)
+  let description = revision ? 'Runtime revision · ' + revision : 'No applied revision'
+  if (applied) description = 'Applied revision'
+  if (modified) description = view.submitted ? 'Awaiting observation' : 'Changes in review'
   return (
     <Panel
       title="Deployment"
@@ -44,22 +51,14 @@ function Deployment({ view, providers }: { view: AppView; providers: string[] })
       />
       <Item
         icon={Plug}
-        title="Integrations"
-        subtitle={view.effective ? providers.join(' · ') || 'None enabled' : 'No declaration'}
+        title="Configured integrations"
+        subtitle={view.effective ? providers.join(' · ') || 'None configured' : 'No declaration'}
         to={appPath(app.id, 'integrations')}
       />
       <Item
         icon={GitBranch}
         title={snapshot.branch + ' · ' + snapshot.revision}
-        subtitle={
-          modified
-            ? 'Changes in review'
-            : applied
-              ? 'Applied revision'
-              : revision
-                ? 'Runtime revision · ' + revision
-                : 'No applied revision'
-        }
+        subtitle={description}
         end={
           modified ? <DraftMark /> : applied ? <CircleCheck size={17} className="good" /> : undefined
         }
@@ -116,16 +115,17 @@ export function AppOverview({ view }: { view: AppView }) {
         </Link>
       </div>
 
-      {base?.metrics === false ? (
+      {base?.metrics === false && (
         <div className="pending spread wrap">
-          Metric collection is off.
+          Metric collection is disabled in Git.
           <Link className="link" to={appPath(app.id, 'integrations')}>
             Manage integrations
           </Link>
         </div>
-      ) : (
-        app.actual && <Metrics title="Performance" scope={'app:' + app.id} />
       )}
+      {snapshot.metrics['app:' + app.id]?.length || (app.actual && base?.metrics !== false) ? (
+        <Metrics title="Performance" scope={'app:' + app.id} />
+      ) : null}
 
       <div className={path ? 'columns' : 'standaloneDeployment'}>
         {path && (

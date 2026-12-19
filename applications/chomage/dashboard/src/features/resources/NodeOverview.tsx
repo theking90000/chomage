@@ -30,14 +30,15 @@ export function NodeOverview({ view }: { view: NodeView }) {
           </div>
         ))}
       </div>
-      {base?.metric === false ? (
+      {base?.metric === false && (
         <div className="pending spread wrap">
-          Metric collection is off.
+          Metric collection is disabled in Git.
           <Link className="link" to={nodePath(node.id, 'settings')}>
             Settings
           </Link>
         </div>
-      ) : (
+      )}
+      {(base?.metric !== false || Boolean(snapshot.metrics['node:' + node.id]?.length)) && (
         <Metrics title="Resource usage" scope={'node:' + node.id} />
       )}
       <div className="columns">
@@ -49,27 +50,31 @@ export function NodeOverview({ view }: { view: NodeView }) {
             </Link>
           }
         >
-          <div className="inset stack">
-            <Meter
-              label={'Memory requested · ' + node.requestedGiB + ' GiB'}
-              value={view.requestPercent}
-              tone={view.requestPercent > 90 ? 'orange' : 'violet'}
-            />
-            <Meter
-              label={'Memory in use · ' + node.usedGiB + ' GiB'}
-              value={view.memoryPercent}
-              tone="green"
-            />
-            <p>
-              {available >= 0
-                ? available + ' MiB available for new pod requests.'
-                : 'Requests exceed capacity by ' + -available + ' MiB.'}
-            </p>
-          </div>
+          {view.requestPercent === undefined || view.memoryPercent === undefined ? (
+            <p className="inset">Memory capacity unavailable.</p>
+          ) : (
+            <div className="inset stack">
+              <Meter
+                label={'Memory requested · ' + node.requestedGiB + ' GiB'}
+                value={view.requestPercent}
+                tone={view.requestPercent > 90 ? 'orange' : 'violet'}
+              />
+              <Meter
+                label={'Memory in use · ' + node.usedGiB + ' GiB'}
+                value={view.memoryPercent}
+                tone="green"
+              />
+              <p>
+                {available >= 0
+                  ? available + ' MiB available for new pod requests.'
+                  : 'Requests exceed capacity by ' + -available + ' MiB.'}
+              </p>
+            </div>
+          )}
           {base && (
             <Item
               icon={Boxes}
-              title={base.schedule ? 'Accepting workloads' : 'No new workloads'}
+              title={base.schedule ? 'Allow new workloads' : 'No new workloads'}
               subtitle={base.pool + ' pool · Declared'}
               to={nodePath(node.id, 'settings')}
             />
@@ -79,7 +84,12 @@ export function NodeOverview({ view }: { view: NodeView }) {
           <Item
             icon={Server}
             title="Talos Linux"
-            subtitle={snapshot.cluster.talos}
+            subtitle={[
+              node.talos || 'Version unknown',
+              node.talos !== snapshot.cluster.talos && 'Desired ' + snapshot.cluster.talos,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             end={<NodeStatus view={view} />}
             to="/settings"
           />

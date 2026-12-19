@@ -370,12 +370,6 @@
   .tile {
     padding: 15px;
   }
-  .grid {
-    grid-template-columns: 1fr;
-  }
-  .duo {
-    gap: 9px;
-  }
   .item .symbol {
     width: 28px;
     height: 28px;
@@ -386,8 +380,7 @@
   .item select {
     max-width: 134px;
   }
-  dialog,
-  dialog.wide {
+  dialog {
     margin: auto 0 0;
     width: 100vw;
     border-radius: 16px 16px 0 0;
@@ -402,12 +395,6 @@
   .dialogFoot button {
     min-height: 42px;
   }
-  .tabs {
-    gap: var(--space-4);
-  }
-  .tabs button {
-    font-size: var(--small-size);
-  }
   .result {
     padding: 12px 4px;
     white-space: normal;
@@ -419,7 +406,6 @@
     font-size: 1rem;
   }
   .title select,
-  .filebar select,
   .item select {
     font-size: var(--small-size);
   }
@@ -448,9 +434,6 @@
   }
   .hero {
     padding: 16px 13px;
-  }
-  .tabs {
-    gap: 10px;
   }
   .appgrid {
     padding: 0 10px;

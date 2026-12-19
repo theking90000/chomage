@@ -149,8 +149,7 @@ select:hover {
   background-color: #26262f;
 }
 .charts,
-.columns,
-.grid {
+.columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--gap);
@@ -322,7 +321,6 @@ a.appgrid:hover,
 .symbol svg {
   width: 17px;
 }
-.hide,
 .mobile,
 .bottom,
 .scrim {

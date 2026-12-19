@@ -11,7 +11,13 @@ export const operations: Pick<
     { type: 'metrics', name: 'Prometheus', description: 'Metrics', to: '/applications/prometheus' },
     { type: 'sso', name: 'Kanidm', description: 'Single sign-on', to: '/applications/kanidm' },
     { type: 'routes', name: 'Gateway', description: 'Ingress', to: '/network' },
-    { type: 'backups', name: 'Restic', description: 'Backups', to: '/storage' },
+    {
+      type: 'backups',
+      name: 'Restic',
+      schedule: 'Daily at 02:00',
+      description: 'Backups',
+      to: '/storage',
+    },
   ],
   groups: [
     { name: 'cluster-admins', role: 'Administrator', description: 'Full cluster access · Git write' },

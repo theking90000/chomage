@@ -21,8 +21,8 @@ function SetupEditor({ template }: { template: Template }) {
   const previous = data.resources
     .filter((r) => r.kind === 'Application')
     .find((r) => r.installation?.templateId === id)
-  const setup = drafts.get(id) ?? start(template, data.resources, previous)
-  const app = proposed(template, setup)
+  const setup = drafts.get(id) ?? start(template, data.resources, data.snapshot, previous)
+  const app = previous ?? proposed(template, setup)
   const routes = setup.gateway ? setup.routes : []
   function clear() {
     if (previous) data.discard(previous)
@@ -59,7 +59,13 @@ function SetupEditor({ template }: { template: Template }) {
             <h1>Set up {template.name}</h1>
             <small>
               {data.snapshot.cluster.id} ·{' '}
-              {previous ? 'In review' : drafts.has(id) ? 'Draft saved in this tab' : 'New application'}
+              {previous && data.submitted
+                ? 'Submitted'
+                : previous
+                  ? 'In review'
+                  : drafts.has(id)
+                    ? 'Draft saved in this tab'
+                    : 'New application'}
             </small>
           </div>
         </div>

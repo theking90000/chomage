@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useData, type Application, type Resource, type Snapshot } from '@/data'
 import { Button, Status } from '@/ui'
+import { plannedSidecars } from '@/features/resources/integrations'
 import { validImageTag } from '@/features/resources/deployment'
 import { distributions, type HTTPRoute } from '@/features/network/model'
 import { resolveRoute, validateNetwork } from '@/features/network/routing'
@@ -64,18 +65,21 @@ interface Props {
   onStage: () => void
 }
 export function Plan({ app, routes, previous, onStage }: Props) {
-  const { snapshot, resources, canEdit, count, previewPath } = useData()
+  const { snapshot, resources, canEdit, count, previewPath, submitted, review } = useData()
   const config = app.installation
   if (!config) return null
   const others = previous
     ? resources.filter((r) => r !== previous && !(r.kind === 'HTTPRoute' && r.appId === previous.id))
     : resources
   const projected = [...others, app, ...routes]
-  const issue = problem(app, snapshot, others) ?? validateNetwork(projected, snapshot.pods)[0]
-  const sidecars = [
-    config.exporter,
-    app.sso && config.access === 'Proxy' ? 'oauth2-proxy' : undefined,
-  ].filter(Boolean)
+  const issue =
+    problem(app, snapshot, others) ??
+    (config && app.sso && !routes.length
+      ? 'Restore the gateway route or disable single sign-on.'
+      : validateNetwork(projected, snapshot)[0])
+  const sidecars = plannedSidecars(app)
+  const providerName = (type: Snapshot['providers'][number]['type']) =>
+    snapshot.providers.find((p) => p.type === type)?.name ?? 'Unavailable'
   return (
     <section className="panel plan" id="setupPlan" tabIndex={-1}>
       <div className="spread">
@@ -117,13 +121,17 @@ export function Plan({ app, routes, previous, onStage }: Props) {
           <Row
             icon={ShieldCheck}
             label="Access"
-            value={app.sso ? 'Kanidm · ' + config.group : 'App authentication'}
+            value={app.sso ? providerName('sso') + ' · ' + config.group : 'App authentication'}
           />
         )}
         {config.database && (
           <Row icon={Database} label="Database" value={config.database + ' · ' + app.id} />
         )}
-        <Row icon={Activity} label="Metrics" value={app.metrics ? 'Prometheus' : 'Disabled'} />
+        <Row
+          icon={Activity}
+          label="Metrics"
+          value={app.metrics ? providerName('metrics') : 'Disabled'}
+        />
         {!!sidecars.length && <Row icon={Layers} label="Sidecars" value={sidecars.join(', ')} />}
       </div>
       <div className="planEnd">
@@ -133,23 +141,25 @@ export function Plan({ app, routes, previous, onStage }: Props) {
             <code>{previewPath(r)}</code>
           </div>
         ))}
-        {issue ? (
+        {submitted && previous ? (
+          <Status>Submitted · Awaiting refresh</Status>
+        ) : issue ? (
           <div className="error" role="alert">
             {issue}
           </div>
         ) : (
-          <Status>Ready for review</Status>
+          <Status>{canEdit ? 'Ready for review' : 'Read-only'}</Status>
         )}
-        {count > (previous ? routes.length + 1 : 0) && (
+        {!submitted && count > (previous ? routes.length + 1 : 0) && (
           <small>Includes your other pending changes.</small>
         )}
         <Button
           variant="primary"
           icon={GitCompare}
-          disabled={Boolean(issue) || !canEdit}
-          onClick={onStage}
+          disabled={!submitted && (Boolean(issue) || !canEdit)}
+          onClick={submitted ? review : onStage}
         >
-          Review changes
+          {submitted ? 'View submission' : 'Review changes'}
         </Button>
         <small>Demo only. No deployment will run.</small>
       </div>

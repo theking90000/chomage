@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef } from 'react'
+import { type ReactNode, useLayoutEffect, useId, useRef } from 'react'
 import { X } from 'lucide-react'
 import { Button, IconButton } from './controls'
 
@@ -13,7 +13,7 @@ interface DialogProps {
 export function Dialog({ title, children, onClose, footer, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog) return
     dialog.showModal()

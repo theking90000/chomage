@@ -7,6 +7,7 @@ import type { HTTPRoute } from './model'
 import type { Stop, TrafficPath } from './traffic'
 
 type Open = (target: EditorTarget) => void
+type Highlight = { column: number; key: string }
 
 function lighting(routes: HTTPRoute[], highlight: Set<string>) {
   if (!highlight.size) return {}
@@ -20,8 +21,8 @@ interface StopProps {
   open: Open
   position?: CSSProperties
   highlight?: Set<string>
-  hover?: (routes?: HTTPRoute[]) => void
-  focus?: (routes?: HTTPRoute[]) => void
+  hover?: (highlight?: Highlight) => void
+  focus?: (highlight?: Highlight) => void
 }
 
 function StopCard({ stop, routes, column, open, position, highlight, hover, focus }: StopProps) {
@@ -48,10 +49,10 @@ function StopCard({ stop, routes, column, open, position, highlight, hover, focu
       aria-label={'Inspect ' + label}
       onClick={select}
       onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch') hover?.(routes)
+        if (event.pointerType !== 'touch') hover?.({ column, key: stop.key })
       }}
       onPointerLeave={() => hover?.()}
-      onFocus={() => focus?.(routes)}
+      onFocus={() => focus?.({ column, key: stop.key })}
       onBlur={() => focus?.()}
       {...(highlight && lighting(routes, highlight))}
     >
@@ -81,10 +82,12 @@ export function TrafficDiagram({
   open: Open
 }) {
   const { height, lanes, wires } = diagram
-  const [hover, setHover] = useState<HTTPRoute[]>()
-  const [focus, setFocus] = useState<HTTPRoute[]>()
+  const [hover, setHover] = useState<Highlight>()
+  const [focus, setFocus] = useState<Highlight>()
   const active = hover ?? focus
-  const highlight = new Set(active ? active.map((route) => route.id) : trace ? [trace] : [])
+  const card =
+    active && lanes[active.column]?.cards.find((candidate) => candidate.stop.key === active.key)
+  const highlight = new Set(card ? card.routes.map((route) => route.id) : trace ? [trace] : [])
   return (
     <div className="graphScroll" tabIndex={0} role="region" aria-label="Traffic topology">
       <div className="graphSpace">

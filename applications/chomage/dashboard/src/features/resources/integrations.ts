@@ -4,6 +4,15 @@ import type { Application, Resource, Snapshot } from '@/data'
 type Providers = Snapshot['providers']
 const icons = { metrics: Activity, sso: ShieldCheck, routes: Globe, backups: Database }
 
+export function plannedSidecars(app: Application): string[] {
+  const config = app.installation
+  if (!config) return []
+  const names: string[] = []
+  if (app.metrics && config.exporter) names.push(config.exporter)
+  if (app.sso && config.access === 'Proxy') names.push('oauth2-proxy')
+  return names
+}
+
 export function iconForProvider(type: Providers[number]['type']) {
   return icons[type]
 }

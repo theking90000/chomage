@@ -1,6 +1,10 @@
-import type { Application, Pod, Resource } from '@/data'
+import type { Application, Pod, Resource, Snapshot } from '@/data'
 import type { DNSZone, HTTPRoute, IngressEndpoint, Scope } from './model'
 import { addressError, isDomain, isPort, zoneError } from './validation'
+
+export function hasGatewayProvider(snapshot: Snapshot) {
+  return snapshot.providers.some(({ type }) => type === 'routes')
+}
 
 export function issuers(scope: Scope) {
   return [
@@ -157,8 +161,8 @@ export function resolveRoute(route: HTTPRoute, resources: Resource[], pods: Pod[
   return networkView(resources, pods).resolve(route, estimate)
 }
 
-export function validateNetwork(resources: Resource[], pods: Pod[]): string[] {
-  const { endpoints, gateways, zones, routes, resolve } = networkView(resources, pods)
+export function validateNetwork(resources: Resource[], snapshot: Snapshot): string[] {
+  const { endpoints, gateways, zones, routes, resolve } = networkView(resources, snapshot.pods)
   const errors: string[] = []
   const addresses = [...endpoints, ...gateways]
   for (const item of addresses) {
@@ -169,6 +173,7 @@ export function validateNetwork(resources: Resource[], pods: Pod[]): string[] {
     const error = zoneError(zone, zones)
     if (error) errors.push(zone.domain + ' · ' + error)
   }
+  if (routes.length && !hasGatewayProvider(snapshot)) errors.push('No gateway provider is available.')
   const routeIds = new Set<string>()
   for (const route of routes) {
     if (routeIds.has(route.id)) errors.push('Duplicate route ID ' + route.id + '.')

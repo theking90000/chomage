@@ -4,6 +4,7 @@ import { Boxes, Plug, Plus } from 'lucide-react'
 import { useData, type Application } from '@/data'
 import { maxReplicas, maxTagLength, validImageTag } from '@/features/resources/deployment'
 import { Field, Logo } from '@/ui'
+import { hasGatewayProvider } from './routing'
 import { EditorFrame } from './EditorFrame'
 
 export function AppEditor({
@@ -19,7 +20,7 @@ export function AppEditor({
   addRoute: () => void
   related: ReactNode
 }) {
-  const { apps, canEdit } = useData()
+  const { apps, canEdit, snapshot, resources } = useData()
   const detail = apps.find((app) => app.id === original.id)
   const [version, setVersion] = useState(original.version)
   const [count, setCount] = useState(String(original.replicas))
@@ -48,12 +49,15 @@ export function AppEditor({
               <Plug size={16} />
               App integrations
             </Link>
-            {canEdit && (
-              <button className="link" type="button" onClick={addRoute}>
-                <Plus size={16} />
-                Add route
-              </button>
-            )}
+            {canEdit &&
+              hasGatewayProvider(snapshot) &&
+              original.installation?.access !== 'Internal' &&
+              resources.some((r) => r.kind === 'DNSZone') && (
+                <button className="link" type="button" onClick={addRoute}>
+                  <Plus size={16} />
+                  Add route
+                </button>
+              )}
           </div>
         </>
       }

@@ -177,11 +177,6 @@
   font-weight: 480;
   color: #cecedd;
 }
-.empty {
-  padding: 28px 20px;
-  text-align: center;
-  color: var(--muted);
-}
 .workspaceTop {
   margin: 4px 0 20px;
 }
@@ -666,9 +661,6 @@
   }
   .crumb {
     font-size: 0.865rem;
-  }
-  .tabs button {
-    min-height: 42px;
   }
   .recordValue {
     max-width: 36%;

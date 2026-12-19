@@ -1,3 +1,4 @@
+import { needsSidecar } from './model'
 import type { App, Resource, Snapshot } from './model'
 
 // Each change remembers its preimage even if newer observations arrive.
@@ -31,7 +32,8 @@ export function amend(
   const base = new Map(snapshot.desired.map((r) => [keyOf(r), r]))
   function update(resource: Resource, after?: Resource) {
     const key = keyOf(resource)
-    const before = changes.get(key)?.before ?? base.get(key)
+    const edit = changes.get(key)
+    const before = edit ? edit.before : base.get(key)
     if (before && after ? normalize(before) === normalize(after) : !before && !after)
       changes.delete(key)
     else changes.set(key, { before, after, resource })
@@ -52,8 +54,9 @@ export function project(snapshot: Snapshot, draft: Draft) {
 
 export function discard(draft: Draft, resource: Resource): Draft {
   const changes = new Map(draft.changes)
+  const created = !changes.get(keyOf(resource))?.before
   changes.delete(keyOf(resource))
-  if (resource.kind === 'Application' && resource.installation) {
+  if (created && resource.kind === 'Application' && resource.installation) {
     for (const [key, change] of changes) {
       if (!change.before && change.after?.kind === 'HTTPRoute' && change.after.appId === resource.id)
         changes.delete(key)
@@ -62,12 +65,49 @@ export function discard(draft: Draft, resource: Resource): Draft {
   return { ...draft, changes }
 }
 
-export function rollbackField(change: Change, field: string) {
-  const { before, after } = change
+// Restore dependent values only when the selector that owns them changed.
+// Other choices stay in the patch. Validation reports any remaining mismatch.
+function rollbackGroup(before: Resource, after: Resource, field: string) {
+  const groups: string[][] = []
+  if (before.kind === 'HTTPRoute' && after.kind === 'HTTPRoute') {
+    if (before.targets !== after.targets) groups.push(['targets', 'endpointIds'])
+    if (before.distribution !== after.distribution)
+      groups.push(['distribution', 'balancerId', 'algorithm'])
+  }
+  if (before.kind === 'DNSZone' && after.kind === 'DNSZone' && before.provider !== after.provider)
+    groups.push(['provider', 'credentialRef'])
+  if (before.kind === 'Application' && after.kind === 'Application' && after.installation) {
+    if (before.metrics !== after.metrics) groups.push(['metrics', 'installation.exporter'])
+    if (before.sso !== after.sso) groups.push(['sso', 'installation.group'])
+    if (before.backups !== after.backups) groups.push(['backups', 'installation.retentionDays'])
+  }
+  return groups.find((group) => group.includes(field)) ?? [field]
+}
+
+export function rollbackField({ before, after }: Change, field: string) {
   if (!before || !after) return
-  const reverted = { ...after }
-  if (Object.hasOwn(before, field)) Object.assign(reverted, { [field]: Reflect.get(before, field) })
-  else Reflect.deleteProperty(reverted, field)
+  const reverted = structuredClone(after)
+  for (const key of rollbackGroup(before, after, field)) {
+    if (before.kind === 'Application' && reverted.kind === 'Application') {
+      if (key.startsWith('overrides.')) {
+        const id = key.slice('overrides.'.length)
+        const value = before.overrides[id]
+        if (value === undefined) delete reverted.overrides[id]
+        else reverted.overrides[id] = value
+        continue
+      }
+      if (key.startsWith('installation.') && reverted.installation && before.installation) {
+        const property = key.slice('installation.'.length)
+        Reflect.set(reverted.installation, property, Reflect.get(before.installation, property))
+        continue
+      }
+    }
+    if (Object.hasOwn(before, key)) Reflect.set(reverted, key, Reflect.get(before, key))
+    else Reflect.deleteProperty(reverted, key)
+  }
+  if (reverted.kind === 'Application' && reverted.installation) {
+    reverted.sidecar = needsSidecar(reverted)
+  }
   return reverted
 }
 

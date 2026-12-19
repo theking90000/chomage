@@ -12,19 +12,24 @@ function Choice<T extends string>({
   onChange,
 }: {
   label: string
-  value: T
+  value: T | undefined
   labels: Record<T, string>
   onChange: (value: T) => void
 }) {
   return (
     <Field label={label}>
       <select
-        value={value}
+        value={value ?? ''}
         onChange={(event) => {
           const key = event.currentTarget.value
           if (isChoice(labels, key)) onChange(key)
         }}
       >
+        {!value && (
+          <option value="" disabled>
+            Choose an option
+          </option>
+        )}
         {Object.keys(labels).map((key) => (
           <option key={key} value={key}>
             {isChoice(labels, key) && labels[key]}
@@ -83,6 +88,7 @@ interface RouteFieldsProps {
 
 export function RouteFields({ view, path, onChange, action }: RouteFieldsProps) {
   const { zone, route } = path
+  const zoneIssuers = issuers(zone?.scope ?? 'public')
   const gateways = view.gateways.filter((gateway) => gateway.scope === zone?.scope)
   const patch = (delta: Partial<HTTPRoute>) => onChange({ ...route, ...delta })
   function chooseDistribution(distribution: HTTPRoute['distribution']) {
@@ -156,7 +162,12 @@ export function RouteFields({ view, path, onChange, action }: RouteFieldsProps) 
             value={route.issuer}
             onChange={(event) => patch({ issuer: event.currentTarget.value })}
           >
-            {issuers(zone?.scope ?? 'public').map((name) => (
+            {!zoneIssuers.includes(route.issuer) && (
+              <option value={route.issuer} disabled>
+                Choose an issuer
+              </option>
+            )}
+            {zoneIssuers.map((name) => (
               <option key={name}>{name}</option>
             ))}
           </select>
@@ -214,7 +225,7 @@ export function RouteFields({ view, path, onChange, action }: RouteFieldsProps) 
         {route.distribution === 'balancer' && (
           <Choice
             label="Balancing algorithm"
-            value={route.algorithm ?? 'roundRobin'}
+            value={route.algorithm}
             labels={algorithms}
             onChange={(algorithm) => patch({ algorithm })}
           />

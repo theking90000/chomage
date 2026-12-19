@@ -16,6 +16,7 @@ export interface DashboardData {
   notify: (message: string) => void
   refresh: () => void
   refreshing: boolean
+  submitted: boolean
   count: number
 }
 

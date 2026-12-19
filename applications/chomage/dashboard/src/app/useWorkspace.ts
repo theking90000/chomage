@@ -1,3 +1,4 @@
+import { useSnapshot } from './useSnapshot'
 import { useEffect, useMemo, useState } from 'react'
 import type { Session, Submission } from '@/data/source'
 import {
@@ -10,21 +11,22 @@ import {
   rollbackField,
   type Change,
 } from '@/data/draft'
-import type { Resource } from '@/data'
+import type { Resource, Snapshot } from '@/data'
 import type { DashboardData } from '@/data/context'
 
 type Overlay = { type: 'review' } | { type: 'account' } | { type: 'history'; id?: string }
 
-export function useWorkspace(session: Session) {
-  const [snapshot, setSnapshot] = useState(session.initial)
+export function useWorkspace(session: Session, initial: Snapshot) {
+  const { snapshot, refreshing, error, refresh } = useSnapshot(session, initial)
   const [draft, setDraft] = useState(() => session.initialDraft ?? blank(snapshot.revision))
   const [overlay, open] = useState<Overlay>()
   const [notice, notify] = useState('')
-  const [refreshing, setRefreshing] = useState(false)
-  const [feedback, feedbackFor] = useState<Submission | { status: 'sending' }>()
+  const [feedback, feedbackFor] = useState<Submission | { status: 'sending' } | undefined>(
+    session.initialSubmission,
+  )
   const busy = feedback?.status === 'sending'
   const accepted = feedback?.status === 'accepted'
-  const canEdit = snapshot.account.canEdit && !busy && !accepted
+  const canEdit = snapshot.account.canEdit && !busy && !accepted && feedback?.status !== 'unknown'
   const resources = useMemo(() => project(snapshot, draft), [snapshot, draft])
   const apps = useMemo(() => projectedApps(snapshot, resources), [snapshot, resources])
   useEffect(() => {
@@ -32,24 +34,19 @@ export function useWorkspace(session: Session) {
     const timer = window.setTimeout(() => notify(''), 2700)
     return () => window.clearTimeout(timer)
   }, [notice])
+
   useEffect(() => {
-    if (!refreshing) return
-    let active = true
-    session
-      .refresh()
-      .then((next) => {
-        if (active) setSnapshot(next)
-      })
-      .catch(() => {
-        if (active) notify('Could not refresh. Previous observations remain visible.')
-      })
-      .finally(() => {
-        if (active) setRefreshing(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [session, refreshing])
+    // Only the accepted revision acknowledges the read-only submitted draft.
+    if (feedback?.status !== 'accepted' || snapshot.revision !== feedback.revision) return
+    setDraft(blank(snapshot.revision))
+    feedbackFor(undefined)
+    notify('Observed desired revision ' + snapshot.revision)
+  }, [snapshot.revision, feedback])
+  useEffect(() => {
+    if (!draft.changes.size && (feedback?.status === 'rejected' || feedback?.status === 'conflict'))
+      feedbackFor(undefined)
+  }, [draft.changes.size, feedback])
+
   function edit(replacements: Resource[], deletions: Resource[] = []) {
     if (!canEdit) return
     setDraft((previous) => amend(previous, snapshot, replacements, deletions))
@@ -62,14 +59,29 @@ export function useWorkspace(session: Session) {
     else setDraft((previous) => discard(previous, change.resource))
   }
   async function submit(message: string) {
-    if (!canEdit || !message.trim() || draft.base !== snapshot.revision || !draft.changes.size) return
+    if (
+      !canEdit ||
+      refreshing ||
+      !message.trim() ||
+      draft.base !== snapshot.revision ||
+      !draft.changes.size
+    )
+      return
     feedbackFor({ status: 'sending' })
-    const result = await session.submit(draft, message)
+    const result = await session.submit(draft, message).catch((): Submission => ({
+      status: 'unknown',
+      message:
+        'Submission outcome unknown. Check the branch before trying again. This session cannot safely retry.',
+    }))
     feedbackFor(result)
     if (result.status === 'accepted') open(undefined)
-    if (result.status === 'conflict') setRefreshing(true)
+    if (result.status === 'conflict') refresh()
   }
   function rebase() {
+    if (snapshot.revision === draft.base && feedback?.status === 'conflict') {
+      refresh()
+      return
+    }
     // Explicitly re-review only when every edited preimage still matches.
     const current = new Map(snapshot.desired.map((resource) => [keyOf(resource), resource]))
     for (const [key, { before }] of draft.changes) {
@@ -101,9 +113,10 @@ export function useWorkspace(session: Session) {
     history: (id) => open({ type: 'history', id }),
     review: () => open({ type: 'review' }),
     notify,
-    refresh: () => setRefreshing(true),
+    refresh,
+    submitted: accepted,
   }
-  return { data, overlay, open, notice, draft, undo, feedback, submit, rebase, busy, accepted }
+  return { data, overlay, open, notice, error, draft, undo, feedback, submit, rebase, busy, accepted }
 }
 
 export type Workspace = ReturnType<typeof useWorkspace>

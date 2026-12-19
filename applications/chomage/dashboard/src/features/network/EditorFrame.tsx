@@ -64,7 +64,7 @@ export function EditorFrame({
             : 'Read only · Editing requires write access.'}
         </small>
       )}
-      <fieldset className="netInner" disabled={!canEdit}>
+      <fieldset className="netInner" disabled={!canEdit || stale}>
         {children}
       </fieldset>
       {related}

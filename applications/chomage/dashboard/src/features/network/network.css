@@ -88,6 +88,9 @@ fieldset.netInner {
 }
 
 @media (max-width: 760px) {
+  .subnav.netNav {
+    scrollbar-width: none;
+  }
   .subnav.netNav a {
     flex-shrink: 0;
     font-size: 0.81rem;

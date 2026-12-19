@@ -5,7 +5,7 @@ import { Choice, Toggle } from '@/features/resources/SettingsControls'
 import { ReviewStrip } from '@/features/review/ReviewStrip'
 import { Empty, Item, Panel, Status } from '@/ui'
 import { distributions, type HTTPRoute } from './model'
-import type { Path } from './routing'
+import { hasGatewayProvider, type Path } from './routing'
 import { useEditor } from './useEditor'
 
 export function RouteRows({ paths, onOpen }: { paths: Path[]; onOpen: (item: HTTPRoute) => void }) {
@@ -35,10 +35,12 @@ export function RouteRows({ paths, onOpen }: { paths: Path[]; onOpen: (item: HTT
 }
 
 export function AppRoutes({ appId }: { appId: string }) {
-  const { canEdit } = useData()
+  const { canEdit, snapshot } = useData()
   const { view, open, editor } = useEditor(true)
   const paths = view.routes.filter((route) => route.appId === appId).map((route) => view.resolve(route))
-  const action = !canEdit ? undefined : view.zones.length ? (
+  const action = !canEdit ? undefined : !hasGatewayProvider(snapshot) ? (
+    <small>Gateway provider unavailable</small>
+  ) : view.zones.length ? (
     <button type="button" className="link" onClick={() => open({ kind: 'NewRoute', appId })}>
       <Plus size={16} />
       Add route

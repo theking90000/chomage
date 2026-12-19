@@ -96,7 +96,9 @@ export function RecordRows({ view, rows }: { view: AppView; rows: RecordInfo[] }
   if (!app.records.length && !selected) {
     return (
       <Empty>
-        {app.actual && !app.health ? (
+        {!app.actual ? (
+          'No deployment observations yet.'
+        ) : !app.health ? (
           <>
             Observations unavailable.{' '}
             <button className="link" disabled={refreshing} onClick={refresh}>

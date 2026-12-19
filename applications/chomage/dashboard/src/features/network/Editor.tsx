@@ -29,7 +29,7 @@ export function Editor({
   onClose: () => void
   lockApp?: boolean
 }) {
-  const { stage, remove, dirty, notify, resources } = useData()
+  const { stage, remove, dirty, notify, resources, snapshot } = useData()
 
   function save(item: Application | NetworkResource) {
     stage(item)
@@ -40,7 +40,8 @@ export function Editor({
   function discard(item: NetworkResource) {
     remove(item)
     onClose()
-    notify('Removal staged')
+    const existing = snapshot.desired.some((entry) => entry.kind === item.kind && entry.id === item.id)
+    notify(existing ? 'Removal staged' : 'Draft creation discarded')
   }
 
   function related(routes: HTTPRoute[], zone = false) {

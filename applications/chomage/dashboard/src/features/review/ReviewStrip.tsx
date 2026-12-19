@@ -3,10 +3,17 @@ import { useData } from '@/data'
 import { Button } from '@/ui'
 
 export function ReviewStrip() {
-  const { count, history, review } = useData()
+  const { count, history, review, submitted } = useData()
   return (
     <div className="reviewStrip spread" aria-live="polite">
-      {count ? (
+      {submitted ? (
+        <>
+          <span>Awaiting observation</span>
+          <Button icon={GitCompare} onClick={review}>
+            View submission
+          </Button>
+        </>
+      ) : count ? (
         <>
           <span>
             {count} pending change{count !== 1 ? 's' : ''}

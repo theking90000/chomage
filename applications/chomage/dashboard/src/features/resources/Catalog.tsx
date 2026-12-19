@@ -138,7 +138,7 @@ export function Nodes() {
     role: (view) => view.node.role,
     pods: (view) => view.pods.length,
     cpu: (view) => view.node.cpuPercent,
-    memory: (view) => view.memoryPercent,
+    memory: (view) => view.memoryPercent ?? -1,
     status: (view) => Number(view.node.ready),
   })
   const { visible, pagination } = usePage(sorted, 24)

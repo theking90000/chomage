@@ -1,4 +1,4 @@
-import type { NetworkResource } from '@/features/network/model'
+import type { NetworkResource, DNSProvider } from '@/features/network/model'
 
 export interface Application {
   kind: 'Application'
@@ -23,6 +23,12 @@ export interface Application {
     database?: string
     exporter?: string
   }
+}
+
+export function needsSidecar(app: Application) {
+  return Boolean(
+    (app.metrics && app.installation?.exporter) || (app.sso && app.installation?.access === 'Proxy'),
+  )
 }
 
 export interface ClusterMember {
@@ -98,6 +104,7 @@ export interface NodeInfo {
   id: string
   ip: string
   role: string
+  talos?: string
   vendor: string
   architecture: string
   cpuCores: number
@@ -139,7 +146,7 @@ export interface Snapshot {
   repository: string
   branch: string
   appliedRevision?: string
-  account: { name: string; role: string; canEdit: boolean }
+  account: { name: string; initials: string; role: string; canEdit: boolean }
   desired: Resource[]
   cluster: Cluster
   apps: App[]
@@ -148,13 +155,14 @@ export interface Snapshot {
   logs?: LogEntry[]
   metrics: Record<string, Metric[]>
   templates: Template[]
-  dnsProviders: { name: string; credentialRef: string; scope: 'public' | 'private' }[]
+  dnsProviders: DNSProvider[]
   events: Activity[]
   alerts: { title: string; node: string; age: string; description: string }[]
   providers: {
     type: 'metrics' | 'sso' | 'routes' | 'backups'
     name: string
     description: string
+    schedule?: string
     to: string
   }[]
   volumes: { appId: string; snapshots: { date: string; size: string }[] }[]
@@ -167,5 +175,7 @@ export interface Snapshot {
     patch: string
     resourceIds: string[]
   }[]
+  age: string
+  platformOptions: Record<'kube' | 'talos' | 'sync', string[]>
   freshness: 'current' | 'stale' | 'partial'
 }

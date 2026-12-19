@@ -6,6 +6,7 @@ import { ReviewStrip } from '@/features/review/ReviewStrip'
 import { Button, Empty, Item, Panel, Search } from '@/ui'
 import { gatewayName } from './model'
 import { RouteRows, WireGuard } from './ResourceRoutes'
+import { hasGatewayProvider } from './routing'
 import { Topology } from './Topology'
 import { useEditor } from './useEditor'
 
@@ -130,11 +131,12 @@ function Ingress({ view, open }: EditorProps) {
 }
 
 function NetworkTab({ tab }: { tab: string }) {
-  const { canEdit } = useData()
+  const { canEdit, snapshot } = useData()
   const { view, open, editor } = useEditor()
   const [params] = useSearchParams()
   const canExpose = view.applications.some((app) => app.installation?.access !== 'Internal')
-  const canRoute = canEdit && canExpose && view.zones.length > 0
+  const gateway = hasGatewayProvider(snapshot)
+  const canRoute = canEdit && gateway && canExpose && view.zones.length > 0
   const showActions = tab === 'topology' || tab === 'routes'
   const zoneId = tab === 'topology' ? (params.get('zone') ?? undefined) : undefined
   let body: ReactNode
@@ -203,7 +205,9 @@ function NetworkTab({ tab }: { tab: string }) {
       <div className="stack">
         {canEdit && showActions && !canRoute && (
           <div className="banner">
-            {!canExpose ? (
+            {!gateway ? (
+              'No gateway provider is available.'
+            ) : !canExpose ? (
               <>
                 A route needs an application with HTTP access.{' '}
                 <Link to="/applications/add" className="link">

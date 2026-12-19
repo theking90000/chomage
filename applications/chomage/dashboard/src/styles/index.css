@@ -49,9 +49,6 @@ dialog {
 dialog .head > h2 {
   overflow-wrap: anywhere;
 }
-.subnav {
-  scrollbar-width: thin;
-}
 .item .grow {
   overflow-wrap: anywhere;
 }
@@ -106,11 +103,6 @@ dialog .head > h2 {
   padding: 4px 8px;
   pointer-events: none;
   font-size: var(--caption-size);
-}
-.patchLinks {
-  padding: 10px 16px;
-  justify-content: space-between;
-  border-top: 1px solid var(--edge);
 }
 .searchResults input {
   margin-bottom: 10px;

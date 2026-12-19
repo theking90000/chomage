@@ -46,6 +46,7 @@ function value(line: Line, rows: Line[]) {
 
 export interface FileControls {
   actions: ReactNode
+  fields: Map<string, string>
   undo?: (key: string) => void
 }
 
@@ -57,7 +58,7 @@ export function Patch({
   controls?: (path: string) => FileControls | undefined
 }) {
   const [format, setFormat] = useState<'Unified' | 'Raw'>('Unified')
-  const [copy, setCopy] = useState('')
+  const [copy, setCopy] = useState<{ raw: string; label: string }>()
   const files = parsePatch(raw).map((file) => ({
     path:
       (file.newFileName === '/dev/null' ? file.oldFileName : file.newFileName)?.replace(
@@ -75,9 +76,9 @@ export function Patch({
   async function copyPatch() {
     try {
       await navigator.clipboard.writeText(raw)
-      setCopy('Copied')
+      setCopy({ raw, label: 'Copied' })
     } catch {
-      setCopy('Select and copy the raw patch.')
+      setCopy({ raw, label: 'Select and copy the raw patch.' })
       setFormat('Raw')
     }
   }
@@ -99,7 +100,7 @@ export function Patch({
             ))}
           </div>
           <IconButton icon={Copy} className="btn square" label="Copy patch" onClick={copyPatch} />
-          {copy && <small role="status">{copy}</small>}
+          {copy?.raw === raw && <small role="status">{copy.label}</small>}
         </div>
       </div>
       <pre id="raw" hidden={format !== 'Raw'}>
@@ -124,10 +125,9 @@ export function Patch({
                     {hunk.newLines ? hunk.newStart : 0},{hunk.newLines} @@
                   </div>
                   {rows.map((row, i) => {
-                    const field =
-                      row.sign === '+' && edit?.undo
-                        ? row.content.match(/^ {2}([a-zA-Z]+):/)?.[1]
-                        : undefined
+                    const field = edit?.fields.get(
+                      row.sign + String(row.sign === '+' ? row.next : row.old),
+                    )
                     return (
                       <div
                         key={i}

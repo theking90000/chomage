@@ -1,6 +1,6 @@
 import type { App, NodeInfo, Pod, Application, ClusterMember, useData } from '@/data'
 
-type Dashboard = Pick<ReturnType<typeof useData>, 'snapshot' | 'resources' | 'dirty'>
+type Dashboard = Pick<ReturnType<typeof useData>, 'snapshot' | 'resources' | 'dirty' | 'submitted'>
 
 function byId<T extends { id: string }>(items: T[]) {
   return new Map(items.map((item) => [item.id, item]))
@@ -26,9 +26,13 @@ export interface AppView {
   ready: number
   ingress: boolean
   modified: boolean
+  submitted: boolean
 }
 
-export function applicationViews({ snapshot, resources, dirty }: Dashboard, apps: App[]): AppView[] {
+export function applicationViews(
+  { snapshot, resources, dirty, submitted }: Dashboard,
+  apps: App[],
+): AppView[] {
   const desired = byId(snapshot.desired.filter((r) => r.kind === 'Application'))
   const projected = byId(resources.filter((r) => r.kind === 'Application'))
   const routes = resources.filter((r) => r.kind === 'HTTPRoute')
@@ -48,6 +52,7 @@ export function applicationViews({ snapshot, resources, dirty }: Dashboard, apps
       ready: pods.filter((pod) => pod.ready).length,
       ingress: exposed.has(app.id),
       modified: (!!effective && dirty(effective)) || changedRoutes.has(app.id),
+      submitted,
     }
   })
 }
@@ -59,8 +64,8 @@ export interface NodeView {
   effective?: ClusterMember
   pods: Pod[]
   modified: boolean
-  memoryPercent: number
-  requestPercent: number
+  memoryPercent?: number
+  requestPercent?: number
 }
 
 export function nodeViews({ snapshot, resources, dirty }: Dashboard): NodeView[] {
@@ -76,8 +81,9 @@ export function nodeViews({ snapshot, resources, dirty }: Dashboard): NodeView[]
       effective,
       pods: byNode.get(node.id) ?? [],
       modified: !!effective && dirty(effective),
-      memoryPercent: Math.round((100 * node.usedGiB) / node.memoryGiB),
-      requestPercent: Math.round((100 * node.requestedGiB) / node.memoryGiB),
+      memoryPercent: node.memoryGiB > 0 ? Math.round((100 * node.usedGiB) / node.memoryGiB) : undefined,
+      requestPercent:
+        node.memoryGiB > 0 ? Math.round((100 * node.requestedGiB) / node.memoryGiB) : undefined,
     }
   })
 }
@@ -92,7 +98,7 @@ export function differsFromGit({ app, base, ready }: AppView) {
 
 export function appStatus(view: AppView) {
   const { app, base, effective } = view
-  if (!base && effective) return 'Staged'
+  if (!base && effective) return view.submitted ? 'Submitted' : 'Staged'
   if (!base) return 'Unmanaged'
   if (!app.actual) return 'Unobserved'
   if (app.actual.phase === 'failed') return 'Failed'

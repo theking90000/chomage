@@ -78,7 +78,9 @@ export function Workloads({ view }: { view: AppView | NodeView }) {
         }
       >
         {!visible.length ? (
-          <Empty>No pods observed.</Empty>
+          <Empty>
+            {'app' in view && !view.app.actual ? 'Pod observations unavailable.' : 'No pods observed.'}
+          </Empty>
         ) : (
           visible.map((pod) => (
             <Placement

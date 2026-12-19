@@ -1,6 +1,7 @@
-import type { Application, Resource, Template } from '@/data'
+import { needsSidecar } from '@/data/model'
+import type { Application, Resource, Template, Snapshot } from '@/data'
 import type { HTTPRoute } from '@/features/network/model'
-import { newRoute } from '@/features/network/routing'
+import { hasGatewayProvider, newRoute } from '@/features/network/routing'
 
 export interface Setup {
   name: string
@@ -20,13 +21,22 @@ export interface Setup {
   routes: HTTPRoute[]
 }
 
-export function start(template: Template, resources: Resource[], staged?: Application): Setup {
+export function start(
+  template: Template,
+  resources: Resource[],
+  snapshot: Snapshot,
+  staged?: Application,
+): Setup {
   const existing = staged?.installation
   const name = staged?.id ?? template.id
   const routes = staged
     ? resources.filter((r) => r.kind === 'HTTPRoute').filter((route) => route.appId === name)
     : []
-  const gateway = staged ? routes.length > 0 : template.access !== 'Internal'
+  const enabled = (type: Snapshot['providers'][number]['type']) =>
+    snapshot.providers.some((item) => item.type === type)
+  const gateway = staged
+    ? routes.length > 0
+    : template.access !== 'Internal' && hasGatewayProvider(snapshot)
   return {
     name,
     replicas: staged?.replicas ?? 1,
@@ -36,13 +46,17 @@ export function start(template: Template, resources: Resource[], staged?: Applic
     feature: staged?.feature ?? true,
     size: String(existing?.sizeGiB ?? template.sizeGiB),
     storageClass: existing?.storageClass ?? 'Replicated',
-    backups: staged?.backups ?? true,
+    backups: staged?.backups ?? enabled('backups'),
     retention: existing?.retentionDays ?? 14,
     gateway,
     routes: routes.length ? routes : [newRoute(name, resources)],
-    sso: staged?.sso ?? gateway,
-    group: existing?.group ?? 'operators',
-    metrics: staged?.metrics ?? true,
+    sso: staged?.sso ?? (gateway && enabled('sso')),
+    group:
+      existing?.group ??
+      snapshot.groups.find((g) => g.role === 'Operator')?.name ??
+      snapshot.groups[0]?.name ??
+      '',
+    metrics: staged?.metrics ?? enabled('metrics'),
   }
 }
 
@@ -62,7 +76,7 @@ export function proposed(template: Template, setup: Setup): Application {
     retention,
   } = setup
   const sso = gateway && setup.sso
-  return {
+  const app: Application = {
     kind: 'Application',
     id: name,
     version,
@@ -72,7 +86,7 @@ export function proposed(template: Template, setup: Setup): Application {
     backups,
     sso,
     metrics,
-    sidecar: Boolean((metrics && template.exporter) || (sso && template.access === 'Proxy')),
+    sidecar: false,
     overrides: {},
     installation: {
       templateId: template.id,
@@ -86,4 +100,6 @@ export function proposed(template: Template, setup: Setup): Application {
       exporter: metrics ? template.exporter : undefined,
     },
   }
+  app.sidecar = needsSidecar(app)
+  return app
 }

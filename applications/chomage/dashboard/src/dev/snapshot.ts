@@ -28,6 +28,7 @@ export function fixture(scenario: string): Snapshot {
     ? []
     : seed.nodes.map((node, i) => ({
         ...node,
+        talos: cluster.talos,
         cpuPercent: [23, 42, 36][i] ?? 0,
         latency: [12, 18, 6][i] ?? 0,
         ready: true,
@@ -135,6 +136,7 @@ export function fixture(scenario: string): Snapshot {
     ...(bare ? { events: [], volumes: [], providers: [], history: [], groups: [], alerts: [] } : {}),
     account: {
       name: 'theking90000',
+      initials: 'TK',
       role: scenario === 'viewer' ? 'Viewer' : 'Administrator',
       canEdit: scenario !== 'viewer',
     },
@@ -158,6 +160,12 @@ export function fixture(scenario: string): Snapshot {
       ? []
       : logSamples(['Flux', 'Scheduler', 'Gateway', 'WireGuard', 'Restic', 'Kubernetes'], 'cluster'),
     metrics: missingMetrics ? {} : usage(nodes, apps),
+    age: scenario === 'stale' ? '20 minutes ago' : 'Just now',
+    platformOptions: {
+      kube: ['v1.35.0', 'v1.35.1', 'v1.35.2'],
+      talos: ['v1.12.0', 'v1.12.1', 'v1.12.2'],
+      sync: ['1 minute', '5 minutes', '15 minutes'],
+    },
     freshness: scenario === 'stale' ? 'stale' : partial || missingMetrics ? 'partial' : 'current',
   }
 }

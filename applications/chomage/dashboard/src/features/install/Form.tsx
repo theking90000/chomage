@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { Field, Status, Switch } from '@/ui'
 import { useData, type Application, type Template } from '@/data'
+import { hasGatewayProvider } from '@/features/network/routing'
 import { SetupRoutes } from '@/features/network/SetupRoutes'
 import { maxTagLength } from '@/features/resources/deployment'
 import type { Setup } from './setup'
@@ -43,14 +44,28 @@ interface FormProps {
 }
 export function Form({ template: t, setup: s, app, update }: FormProps) {
   const { canEdit, snapshot } = useData()
-  function toggle(key: 'feature' | 'backups' | 'sso' | 'metrics', label: string, hint?: string) {
+  const backups = snapshot.providers.find((p) => p.type === 'backups')
+  const sso = snapshot.providers.find((p) => p.type === 'sso')
+  const metrics = snapshot.providers.find((p) => p.type === 'metrics')
+  const hasGateway = hasGatewayProvider(snapshot)
+  function toggle(
+    key: 'feature' | 'backups' | 'sso' | 'metrics',
+    label: string,
+    hint?: string,
+    disabled = false,
+  ) {
     return (
       <label className="controlRow">
         <span className="grow">
           {label}
           {hint && <small>{hint}</small>}
         </span>
-        <Switch label={label} checked={s[key]} onChange={(value) => update({ [key]: value })} />
+        <Switch
+          disabled={disabled}
+          label={label}
+          checked={s[key]}
+          onChange={(value) => update({ [key]: value })}
+        />
       </label>
     )
   }
@@ -131,7 +146,14 @@ export function Form({ template: t, setup: s, app, update }: FormProps) {
             </select>
           </Field>
         </div>
-        {toggle('backups', 'Scheduled backups', 'Restic · Daily at 02:00')}
+        {toggle(
+          'backups',
+          'Scheduled backups',
+          backups
+            ? [backups.name, backups.schedule].filter(Boolean).join(' · ')
+            : 'Backup provider unavailable',
+          !backups,
+        )}
         {s.backups && (
           <div className="inputPair">
             <Field label="Keep snapshots for">
@@ -156,7 +178,12 @@ export function Form({ template: t, setup: s, app, update }: FormProps) {
               <Lock size={16} />
               Cluster only
             </button>
-            <button type="button" aria-pressed={s.gateway} onClick={() => update({ gateway: true })}>
+            <button
+              type="button"
+              disabled={!hasGateway}
+              aria-pressed={s.gateway}
+              onClick={() => update({ gateway: true })}
+            >
               <Globe size={16} />
               Gateway
             </button>
@@ -168,9 +195,13 @@ export function Form({ template: t, setup: s, app, update }: FormProps) {
             {toggle(
               'sso',
               'Single sign-on',
-              t.access === 'Proxy'
-                ? 'Kanidm via an OAuth2 Proxy sidecar'
-                : 'Kanidm · Native OpenID Connect',
+              !sso
+                ? 'Identity provider unavailable'
+                : sso.name +
+                    (t.access === 'Proxy'
+                      ? ' via an OAuth2 Proxy sidecar'
+                      : ' · Native OpenID Connect'),
+              !sso,
             )}
             {s.sso ? (
               <div className="inputPair">
@@ -187,10 +218,18 @@ export function Form({ template: t, setup: s, app, update }: FormProps) {
               <p className="caution">The gateway will rely on the app’s own authentication.</p>
             )}
           </>
+        ) : app.sso ? (
+          <div className="banner error" role="alert">
+            Single sign-on needs a gateway route. Restore Gateway above or
+            <button type="button" className="link" onClick={() => update({ sso: false })}>
+              Disable single sign-on
+            </button>
+          </div>
         ) : (
           <p className="locked">
             <Lock size={17} />
-            Only workloads inside this cluster can reach the service.
+            Only workloads inside this cluster can reach the service.{' '}
+            {!hasGateway && t.access !== 'Internal' && 'No gateway provider is available.'}
           </p>
         )}
       </Section>
@@ -198,9 +237,11 @@ export function Form({ template: t, setup: s, app, update }: FormProps) {
         {toggle(
           'metrics',
           'Collect metrics',
-          t.exporter
-            ? 'Prometheus · Adds the ' + t.exporter + ' sidecar'
-            : 'Prometheus · Native metrics endpoint',
+          !metrics
+            ? 'Metrics provider unavailable'
+            : metrics.name +
+                (t.exporter ? ' · Adds the ' + t.exporter + ' sidecar' : ' · Native metrics endpoint'),
+          !metrics,
         )}
         {s.metrics && t.exporter && (
           <div className="providerLine">

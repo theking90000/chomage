@@ -2,7 +2,6 @@ import { HardDrive } from 'lucide-react'
 import { Link } from 'react-router'
 import { useData } from '@/data'
 import { Empty, Item, Panel } from '@/ui'
-import { AppRoutes } from '@/features/network/ResourceRoutes'
 import { ReviewStrip } from '@/features/review/ReviewStrip'
 import { Choice, ImageVersion, Replicas, Toggle } from './SettingsControls'
 import type { AppView } from './model'
@@ -44,8 +43,10 @@ export function SetupLink({ templateId }: { templateId: string }) {
   )
 }
 
-function EditUnavailable({ view }: { view: AppView }) {
+export function EditUnavailable({ view }: { view: AppView }) {
   const setup = view.effective?.installation
+  if (setup && view.submitted)
+    return <Empty>Settings will be available when the new declaration is observed.</Empty>
   return (
     <Empty>
       {setup ? (
@@ -102,84 +103,6 @@ export function AppSettings({ view }: { view: AppView }) {
             title={storage.sizeGiB + ' GiB · ' + storage.storageClass}
             subtitle="Persistent volume"
             icon={HardDrive}
-          />
-        </Panel>
-      )}
-      <ReviewStrip />
-    </div>
-  )
-}
-
-function Services({ view }: { view: AppView }) {
-  const { stage, snapshot } = useData()
-  const { base, effective } = view
-  if (!base || !effective) return null
-  const installation = effective.installation
-  const services = snapshot.providers.filter(
-    (service) =>
-      service.type !== 'routes' && (service.type !== 'sso' || installation?.access !== 'Internal'),
-  )
-  if (!services.length) return null
-
-  return (
-    <Panel title="Connected services">
-      {services.map(
-        ({ type, description, name }) =>
-          type !== 'routes' && (
-            <Toggle
-              key={type}
-              label={description}
-              hint={name}
-              checked={effective[type]}
-              modified={base[type] !== effective[type]}
-              onChange={(enabled) => stage({ ...effective, [type]: enabled })}
-            />
-          ),
-      )}
-      {installation && effective.backups && installation.retentionDays !== undefined && (
-        <Choice
-          label="Snapshot retention"
-          value={installation.retentionDays + ' days'}
-          options={['7 days', '14 days', '30 days', '90 days']}
-          modified={base.installation?.retentionDays !== installation.retentionDays}
-          onChange={(value) =>
-            stage({
-              ...effective,
-              installation: { ...installation, retentionDays: parseInt(value, 10) },
-            })
-          }
-        />
-      )}
-      {installation && effective.sso && installation.group && (
-        <Choice
-          label="Allowed group"
-          value={installation.group}
-          options={snapshot.groups.map((group) => group.name)}
-          modified={base.installation?.group !== installation.group}
-          onChange={(group) => stage({ ...effective, installation: { ...installation, group } })}
-        />
-      )}
-    </Panel>
-  )
-}
-
-export function AppIntegrations({ view }: { view: AppView }) {
-  const { stage } = useData()
-  const { app, effective, base } = view
-  if (!effective) return <EditUnavailable view={view} />
-
-  return (
-    <div className="stack config">
-      {effective.installation?.access !== 'Internal' && <AppRoutes appId={app.id} />}
-      {base ? <Services view={view} /> : <EditUnavailable view={view} />}
-      {base && app.sidecar && (
-        <Panel title="Sidecars">
-          <Toggle
-            label={app.sidecar}
-            hint="Run the companion container alongside each replica."
-            checked={effective.sidecar}
-            modified={base.sidecar !== effective.sidecar}
-            onChange={(sidecar) => stage({ ...effective, sidecar })}
           />
         </Panel>
       )}

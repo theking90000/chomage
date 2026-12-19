@@ -6,7 +6,7 @@ import { Field } from '@/ui'
 import { EditorFrame } from './EditorFrame'
 import { RouteFields } from './RouteFields'
 import type { HTTPRoute } from './model'
-import { newRoute, type NetworkView } from './routing'
+import { hasGatewayProvider, newRoute, type NetworkView } from './routing'
 
 interface RouteEditorProps {
   initial: HTTPRoute
@@ -29,12 +29,16 @@ export function RouteEditor({
   lockApp,
   setup,
 }: RouteEditorProps) {
-  const { resources } = useData()
+  const { resources, snapshot } = useData()
   const [route, setRoute] = useState(initial)
   const path = view.resolve(route, setup)
   const options = view.applications.filter((app) => app.installation?.access !== 'Internal')
   const duplicate = !editing && view.routes.some((item) => item.id === route.id)
-  const error = duplicate ? 'This route name is already in use.' : path.error
+  const error = !hasGatewayProvider(snapshot)
+    ? 'No gateway provider is available.'
+    : duplicate
+      ? 'This route name is already in use.'
+      : path.error
 
   function selectApp(appId: string) {
     if (editing) return setRoute({ ...route, appId })

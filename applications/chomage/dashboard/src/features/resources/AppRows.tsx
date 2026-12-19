@@ -35,7 +35,7 @@ export function AppTable({ views, sortable = false }: { views: AppView[]; sortab
             <span className="cut" title={view.app.name}>
               {view.app.name}
             </span>
-            {view.modified && <DraftMark />}
+            {view.modified && view.base && <DraftMark />}
           </span>
           <AppStatus view={view} />
           <span>{readyCount(view)}</span>

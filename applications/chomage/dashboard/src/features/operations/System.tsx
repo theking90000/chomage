@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router'
 import { useState } from 'react'
 import {
   Clock,
@@ -40,7 +41,7 @@ export function Integrations() {
               provider.description +
               ' · ' +
               items.filter((i) => i.connections.includes(provider)).length +
-              ' apps'
+              ' configured apps'
             }
             to={provider.to}
             end={<Status>Connected</Status>}
@@ -51,13 +52,13 @@ export function Integrations() {
       <div className="title">
         <h2>Applications</h2>
       </div>
-      <Panel title="Connected services">
+      <Panel title="Configured services">
         {items.map(({ app, connections }) => (
           <Item
             key={app.id}
             leading={<Logo app={app} />}
             title={app.name}
-            subtitle={connections.map((provider) => provider.name).join(' · ') || 'None enabled'}
+            subtitle={connections.map((provider) => provider.name).join(' · ') || 'None configured'}
             end={<Cog size={16} className="dim" />}
             to={appPath(app.id, 'integrations')}
           />
@@ -122,7 +123,7 @@ export function Access({ signOut }: { signOut: () => void }) {
               leading={app && <Logo app={app} />}
               title={app?.name ?? id}
               subtitle={'Client · ' + id}
-              end={<Status>Enabled</Status>}
+              end={<Status tone="muted">Declared</Status>}
               to={appPath(id, 'integrations')}
             />
           )
@@ -201,9 +202,9 @@ function Platform({ close }: { close: () => void }) {
       }
     >
       <Panel title="Platform">
-        {control('kube', 'Kubernetes version', ['v1.35.0', 'v1.35.1', 'v1.35.2'])}
-        {control('talos', 'Talos version', ['v1.12.0', 'v1.12.1', 'v1.12.2'])}
-        {control('sync', 'Reconciliation interval', ['1 minute', '5 minutes', '15 minutes'])}
+        {control('kube', 'Kubernetes version', snapshot.platformOptions.kube)}
+        {control('talos', 'Talos version', snapshot.platformOptions.talos)}
+        {control('sync', 'Reconciliation interval', snapshot.platformOptions.sync)}
       </Panel>
       <small>Platform edits are illustrative and stay in this tab.</small>
     </Dialog>
@@ -212,7 +213,9 @@ function Platform({ close }: { close: () => void }) {
 
 export function Settings({ account }: { account: () => void }) {
   const { snapshot } = useData()
-  const [open, setOpen] = useState(false)
+  const [query, update] = useSearchParams()
+  const open = query.has('platform')
+  const setOpen = (show: boolean) => update(show ? { platform: '1' } : {})
   const [minutes, setMinutes] = useState(defaultRange)
   return (
     <>

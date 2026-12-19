@@ -43,7 +43,8 @@ export function usePage<T>(items: T[], size: number) {
   const { query, update } = useFilters()
   const requested = Number(query.get('page'))
   const pages = Math.ceil(items.length / size)
-  const page = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, pages) : 1
+  const page =
+    pages && Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, pages) : 1
   const start = (page - 1) * size
   const go = (n: number) => {
     update({ page: n > 1 ? String(n) : undefined })

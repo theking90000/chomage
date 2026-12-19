@@ -1,4 +1,5 @@
 import { Server } from 'lucide-react'
+import { useData } from '@/data'
 import { Status, type Tone } from '@/ui'
 import { appStatus, type AppView, type NodeView } from './model'
 
@@ -9,6 +10,7 @@ const tones: Record<ReturnType<typeof appStatus>, Tone> = {
   Unknown: 'muted',
   Unmanaged: 'muted',
   Staged: 'violet',
+  Submitted: 'violet',
   Pending: 'orange',
   Drift: 'orange',
   Unobserved: 'muted',
@@ -32,5 +34,6 @@ export function NodeLogo({ view }: { view: NodeView }) {
 }
 
 export function DraftMark() {
-  return <span className="draftMark">Draft</span>
+  const { submitted } = useData()
+  return <span className="draftMark">{submitted ? 'Submitted' : 'Draft'}</span>
 }

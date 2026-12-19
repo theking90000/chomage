@@ -39,9 +39,22 @@ export function NodeTable({ views }: { views: NodeView[] }) {
             </span>
           </span>
           <span>{view.node.role}</span>
-          <span>{view.pods.length}</span>
-          <Meter label="" value={view.node.cpuPercent} />
-          <Meter label="" value={view.memoryPercent} tone="green" />
+          <span>
+            {view.pods.length}
+            <span className="resourceLabel"> pods</span>
+          </span>
+          <div>
+            <span className="resourceLabel">CPU used</span>
+            <Meter label="" value={view.node.cpuPercent} />
+          </div>
+          <div>
+            <span className="resourceLabel">Memory used</span>
+            {view.memoryPercent !== undefined ? (
+              <Meter label="" value={view.memoryPercent} tone="green" />
+            ) : (
+              '—'
+            )}
+          </div>
           <span className="stack nodeFlags">
             <NodeStatus view={view} />
             {view.modified && <DraftMark />}
@@ -73,7 +86,11 @@ export function NodeCard({ view }: { view: NodeView }) {
         {node.vendor} · {node.architecture} · {node.cpuCores} vCPU
       </small>
       <Meter label="CPU usage" value={node.cpuPercent} />
-      <Meter label="Memory used" value={view.memoryPercent} tone="green" />
+      {view.memoryPercent === undefined ? (
+        <small>Memory usage unavailable.</small>
+      ) : (
+        <Meter label="Memory used" value={view.memoryPercent} tone="green" />
+      )}
       <div className="spread tileFoot">
         <span>{view.pods.length} pods</span>
         <span>{node.ip}</span>
