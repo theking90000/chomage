@@ -1,0 +1,62 @@
+.loading span,
+.loading .heroPlaceholder {
+  display: block;
+  background: linear-gradient(100deg, var(--control) 15%, var(--edge), var(--control) 75%);
+  border-radius: var(--control-radius);
+  background-size: 300% 100%;
+  animation: sheen 1.8s infinite;
+  height: 16px;
+  max-width: 100%;
+  width: 40%;
+}
+.loading > .spread {
+  height: 55px;
+}
+.loading > .spread span:first-child {
+  height: 30px;
+}
+.loading .heroPlaceholder {
+  min-height: clamp(186px, 14vw, 232px);
+  width: 100%;
+}
+.loading .metric span + span {
+  margin-top: 14px;
+  height: 36px;
+  width: 62%;
+}
+.loading .metric .chart {
+  width: 100%;
+  height: clamp(65px, 5.25vw, 100px);
+}
+.loading .placeholders div {
+  padding: 20px;
+  gap: 12%;
+  border-top: 1px solid var(--edge);
+}
+.loading .inset {
+  min-height: 190px;
+}
+.loading .mapPlaceholder {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  padding: 30px;
+  gap: 25px 3%;
+}
+.loading .mapPlaceholder span {
+  height: 80px;
+  width: 100%;
+}
+@keyframes sheen {
+  to {
+    background-position: 150% 0;
+  }
+}
+@media (max-width: 650px) {
+  .loading .mapPlaceholder {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .loading .metric .chart {
+    width: 40%;
+    margin: 0;
+  }
+}

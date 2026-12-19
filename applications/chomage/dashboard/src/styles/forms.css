@@ -718,3 +718,9 @@ dialog.netDialog {
 .extraRow:hover {
   border-color: var(--violet);
 }
+.setupFields {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
