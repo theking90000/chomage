@@ -181,3 +181,24 @@ func capacity(n node, pods []pod) (*reconcile.Capacity, error) {
 	}
 	return &reconcile.Capacity{AllocatableMiB: alloc / mib, RequestedMiB: req}, nil
 }
+
+// Use the corroborated Kubernetes hostname to find the static Pods, then
+// keep each observation under the corresponding Machine for Talos writes.
+func (d *Discovery) controlPlaneRequests(name, host string, pods []pod) {
+	requests := map[string]string{}
+	for _, p := range pods {
+		if p.Spec.NodeName != host || p.Metadata.Namespace != "kube-system" || len(p.Spec.Containers) != 1 {
+			continue
+		}
+		container := p.Spec.Containers[0]
+		if p.Metadata.Name != container.Name+"-"+host {
+			continue
+		}
+		if _, exists := requests[container.Name]; exists {
+			d.warn(name, "ambiguous control plane memory requests")
+			return
+		}
+		requests[container.Name] = container.Resources.Requests["memory"]
+	}
+	d.ControlPlaneMemory[name] = requests
+}

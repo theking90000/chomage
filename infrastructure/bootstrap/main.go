@@ -151,10 +151,11 @@ func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.
 		if err != nil {
 			return cmd.stopped(err)
 		}
+		targets := memoryTargets(c, d)
 		if cmd.planOnly {
-			planMemory(&p, d, dns)
-		} else if needsControlPlaneRequests(d) || dns.action() != "" {
-			d, err = live.applyMemory(ctx, c, access, d, dns, cmd.step)
+			planMemory(&p, targets, dns)
+		} else if len(targets) > 0 || dns.action() != "" {
+			d, err = live.applyMemory(ctx, c, access, d, targets, dns, cmd.step)
 			if err != nil {
 				return cmd.stopped(err)
 			}
