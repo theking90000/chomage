@@ -154,8 +154,9 @@ func (n node) internalIP() (string, bool) {
 
 // Discovery returns only normalized evidence and static, non-sensitive diagnostics.
 type Discovery struct {
-	State  reconcile.State
-	Issues []reconcile.Finding
+	ControlPlaneMemory map[string]string
+	State              reconcile.State
+	Issues             []reconcile.Finding
 }
 
 func (d *Discovery) warn(n, reason string) {
@@ -231,6 +232,19 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		d.warn("cluster", "memory requests unavailable")
 	}
 	d.matchNodes(c, talosNames, nodes, pods, podsOK)
+	// Reuse the capacity inventory. Only consider the control plane's
+	// own static pods, never a similarly named application container.
+	d.ControlPlaneMemory = make(map[string]string)
+	for _, pod := range pods {
+		name := pod.Spec.NodeName
+		if pod.Metadata.Namespace != "kube-system" || c.Machines[name].Role != "controlplane" || len(pod.Spec.Containers) != 1 {
+			continue
+		}
+		container := pod.Spec.Containers[0]
+		if pod.Metadata.Name == container.Name+"-"+name {
+			d.ControlPlaneMemory[container.Name] = container.Resources.Requests["memory"]
+		}
+	}
 	s.Flux = observeFlux(ctx, r)
 	return d
 }

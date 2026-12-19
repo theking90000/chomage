@@ -150,6 +150,13 @@ func single(r Request) []object {
 	return docs
 }
 
+// Keep the pinned Talos CPU defaults when supplying explicit requests.
+var controlPlaneRequests = map[string]object{
+	"KubeAPIServerConfig":         {"cpu": "200m", "memory": "384Mi"},
+	"KubeControllerManagerConfig": {"cpu": "50m", "memory": "128Mi"},
+	"KubeSchedulerConfig":         {"cpu": "10m", "memory": "48Mi"},
+}
+
 func patches(r Request) ([]byte, []byte, error) {
 	// Native generation sets HostnameConfig.auto and a default VXLAN port.
 	// Delete those documents before setting the exact static replacements.
@@ -177,7 +184,11 @@ func patches(r Request) ([]byte, []byte, error) {
 	}
 	if r.Role == "controlplane" {
 		remove = append(remove, kind("KubeFlannelCNIConfig", object{"$patch": "delete"}))
-		docs = append(docs, api, flannel)
+		for _, doc := range []object{api, kind("KubeControllerManagerConfig", object{}), kind("KubeSchedulerConfig", object{})} {
+			doc["resources"] = object{"requests": controlPlaneRequests[text(doc, "kind")]}
+			docs = append(docs, doc)
+		}
+		docs = append(docs, flannel)
 	}
 	first, err := encode(remove)
 	if err != nil {

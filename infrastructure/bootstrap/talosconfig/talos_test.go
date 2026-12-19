@@ -105,11 +105,42 @@ func TestGenerateMetal(t *testing.T) {
 				if bytes.Contains(cfg, []byte("PRIVATE KEY")) {
 					t.Fatal("worker received a private signer")
 				}
+			} else if !bytes.Contains(cfg, []byte("384Mi")) || !bytes.Contains(cfg, []byte("128Mi")) || !bytes.Contains(cfg, []byte("48Mi")) {
+				t.Fatal("missing control plane memory requests")
 			} else if !bytes.Contains(cfg, []byte("NoSchedule")) {
 				t.Fatal("control plane is schedulable")
 			}
 		})
 	}
+	t.Run("existing control plane", func(t *testing.T) {
+		cfg, err := Generate(t.Context(), hub)
+		must(t, err)
+		defer clear(cfg)
+		docs := documents(cfg)
+		for _, doc := range docs {
+			if controlPlaneRequests[documentID(doc)] != nil {
+				delete(doc, "resources")
+			}
+		}
+		old, err := encode(docs)
+		must(t, err)
+		defer clear(old)
+		updated, err := WithControlPlaneRequests(old, hub.Hostname)
+		must(t, err)
+		defer clear(updated)
+		got, err := ConfigDigest(updated)
+		must(t, err)
+		want, err := ConfigDigest(cfg)
+		must(t, err)
+		if got != want {
+			t.Fatal("live update differs from fresh control plane")
+		}
+		custom := bytes.Replace(cfg, []byte("384Mi"), []byte("400Mi"), 1)
+		defer clear(custom)
+		if _, err := WithControlPlaneRequests(custom, hub.Hostname); err == nil {
+			t.Fatal("overwrote custom requests")
+		}
+	})
 	t.Run("bootstrap-client", func(t *testing.T) {
 		b, err := TalosClient(t.Context(), r)
 		must(t, err)

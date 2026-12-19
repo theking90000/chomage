@@ -59,6 +59,49 @@ func observePlatform(ctx context.Context, c intent.Config, source installation.S
 	if !controllerCandidate(c, d, p) {
 		return d, p, nil, nil
 	}
+	dns, err := dnsPatch(ctx, access)
+	if err != nil {
+		return d, p, nil, err
+	}
+	control := needsControlPlaneRequests(d)
+	if control || dns != nil {
+		const controlChange = "Set Talos memory requests to 384Mi for API server, 128Mi for controller manager and 48Mi for scheduler"
+		const dnsChange = "Set CoreDNS memory request to 32Mi per replica"
+		if planOnly {
+			if control {
+				p.Change("controlplane", "memory", controlChange)
+			}
+			if dns != nil {
+				p.Change("coredns", "memory", dnsChange)
+			}
+			return d, p, nil, nil
+		}
+		if err = source.Verify(ctx); err != nil {
+			return d, p, nil, err
+		}
+		if control {
+			step(controlChange)
+			if err = updateControlPlane(ctx, c, access); err != nil {
+				return d, p, nil, err
+			}
+			step("Waiting for the control plane to recover")
+			d, err = waitForControlPlane(ctx, c, access)
+			if err != nil {
+				return d, p, nil, err
+			}
+			p = compare(c, d)
+			dns, err = dnsPatch(ctx, access)
+			if err != nil {
+				return d, p, nil, err
+			}
+		}
+		if dns != nil {
+			step(dnsChange)
+			if _, err = access.Kubernetes(ctx, "PATCH", dnsPath+"?fieldManager=chomage-bootstrap", dns, 1<<20); err != nil {
+				return d, p, nil, err
+			}
+		}
+	}
 	step("Checking Flux controller installation")
 	result, err := ensureControllers(ctx, c, access, source, planOnly, step, detail)
 	switch {

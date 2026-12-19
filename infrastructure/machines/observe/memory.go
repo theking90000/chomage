@@ -13,11 +13,13 @@ import (
 
 type resources struct{ Requests map[string]string }
 type container struct {
+	Name          string
 	Resources     resources
 	RestartPolicy string
 }
 type pod struct {
-	Spec struct {
+	Metadata struct{ Name, Namespace string }
+	Spec     struct {
 		NodeName                   string
 		Containers, InitContainers []container
 		Resources                  resources

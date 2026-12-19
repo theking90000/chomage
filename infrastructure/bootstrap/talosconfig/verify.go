@@ -196,6 +196,11 @@ func verifyMachine(raw []byte, r Request, s *secrets) bool {
 // verifyControlPlaneNetwork runs after targetDocuments, both for the
 // generation check and the independent installation transport check.
 func verifyControlPlaneNetwork(docs map[string]object, r Request) bool {
+	for id, requests := range controlPlaneRequests {
+		if !reflect.DeepEqual(docs[id]["resources"], object{"requests": requests}) {
+			return false
+		}
+	}
 	api, flannel := docs["KubeAPIServerConfig"], docs["KubeFlannelCNIConfig"]
 	if r.Role != "controlplane" || !stringsMatch(list(api, "certExtraSANs"), r.sans()) ||
 		!strings.HasSuffix(text(api, "image"), ":"+r.KubernetesVersion) ||
@@ -217,7 +222,7 @@ func verifyControlPlaneNetwork(docs map[string]object, r Request) bool {
 	etcd, _ := at(docs[""], "cluster", "etcd").(object)
 	return only(etcd, "ca", "advertisedSubnets", "listenSubnets") &&
 		stringsMatch(list(etcd, "advertisedSubnets"), subnet) && stringsMatch(list(etcd, "listenSubnets"), subnet) &&
-		only(api, "apiVersion", "kind", "image", "certExtraSANs", "extraArgs") &&
+		only(api, "apiVersion", "kind", "image", "certExtraSANs", "extraArgs", "resources") &&
 		reflect.DeepEqual(api["extraArgs"], object{"advertise-address": r.MeshIP.String()}) &&
 		reflect.DeepEqual(flannel, kind("KubeFlannelCNIConfig", object{"backendType": "vxlan", "backendPort": overlay,
 			"backendMTU": number(docs["WireguardConfig/wg0"], "mtu"), "extraArgs": []any{"--iface=wg0"}}))
