@@ -58,6 +58,7 @@ jobs:
         run: |
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           repo="oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts"
+          mkdir verified
           for file in packages/*.tgz; do
             name=$(helm show chart "$file" | awk '/^name:/{print $2}')
             version=$(helm show chart "$file" | awk '/^version:/{print $2}')
@@ -66,4 +67,6 @@ jobs:
               continue
             fi
             helm push "$file" "$repo"
+            helm pull "$repo/$name" --version "$version" --destination verified
+            cmp "$file" "verified/${file##*/}"
           done
