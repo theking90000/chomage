@@ -15,6 +15,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
+	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 const controlChange = "Set Talos memory requests to 384Mi for API server, 128Mi for controller manager and 48Mi for scheduler"
@@ -100,13 +101,7 @@ func readDNS(ctx context.Context, request dnsRequest) (dnsState, error) {
 		if d.Spec.Replicas == nil || *d.Spec.Replicas < 1 || s.ObservedGeneration > state.generation {
 			return dnsState{}, errors.New("cannot verify CoreDNS replicas or generation")
 		}
-		if s.ObservedGeneration == state.generation {
-			replicas := *d.Spec.Replicas
-			state.failed = slices.ContainsFunc(s.Conditions, func(c appsv1.DeploymentCondition) bool {
-				return c.Type == "Progressing" && c.Status == "False" && c.Reason == "ProgressDeadlineExceeded"
-			})
-			state.ready = !state.failed && s.Replicas == replicas && s.UpdatedReplicas == replicas && s.ReadyReplicas == replicas && s.AvailableReplicas == replicas && s.UnavailableReplicas == 0
-		}
+		state.ready, state.failed = kubernetes.DeploymentRollout(&d)
 	}
 	return state, nil
 }

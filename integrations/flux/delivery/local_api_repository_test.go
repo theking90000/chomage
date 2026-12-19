@@ -100,6 +100,13 @@ func (a localAPI) repository(t *testing.T) {
 	a.repositoryPermissions(t, k.config)
 	a.dryRunDeployment(t, &k)
 	a.repositoryEvidence(t, &k, p)
+
+	// A pending GitRepository repair must not hide a withdrawn writer grant.
+	delete(k.config.Applications, name)
+	a.intervalDrift(t, &k)
+	if _, err := k.planRepository(ctx, nil, state); err == nil || !strings.Contains(err.Error(), "revoke") {
+		t.Fatal("planning missed the retained repository grant", err)
+	}
 }
 
 func (a localAPI) repositoryPermissions(t *testing.T, c intent.Config) {

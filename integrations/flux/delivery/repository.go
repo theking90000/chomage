@@ -32,7 +32,9 @@ func (k client) planRepository(ctx context.Context, writer []byte, state reconci
 		if len(writer) != 0 {
 			return p, errBoundary
 		}
-		return p, nil
+		// A plan with unrelated drift may return before final verification.
+		// Report a retained grant before accepting any proposed writes.
+		return p, k.checkRetainedAccess(ctx)
 	}
 	if len(writer) > 0 && bytes.Equal(writer, k.credentials.identity) {
 		return p, errBoundary

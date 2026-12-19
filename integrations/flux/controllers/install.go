@@ -68,22 +68,8 @@ func preflight(ctx context.Context, k cluster, c intent.Config, remaining []obje
 }
 
 func checkPlatform(c intent.Config, state reconcile.State, remaining []object) error {
-	if state.SystemUID != c.Cluster.Trust.SystemUID || state.Flux.Version != "" && state.Flux.Version != Version ||
-		len(state.Machines) != len(c.Machines) {
+	if !reconcile.Compare(c, state).AllowsFlux(c, state) {
 		return errPlatform
-	}
-	for name := range c.Machines {
-		if state.Machines[name].Phase != reconcile.Installed {
-			return errPlatform
-		}
-	}
-	plan := reconcile.Compare(c, state)
-	for _, f := range append(plan.Blockers, plan.Changes...) {
-		// Before installation there cannot be complete Flux evidence.
-		// All other observations still have to be healthy.
-		if f.Target != "flux" || f.Code != "unknown" && f.Code != "repair-flux" {
-			return errPlatform
-		}
 	}
 	var need int64
 	for _, o := range remaining {

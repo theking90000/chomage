@@ -59,9 +59,14 @@ func (f *fakeAPI) platformChildren(k *client) {
 		child(hr, "status")["lastAttemptedRevisionDigest"] = pin
 	}
 	repo := "registry.example.org/images/operator"
-	child(f.live[operatorRelease], "spec")["values"] = obj{"image": obj{"repository": repo, "digest": pin}}
+	child(f.live[operatorRelease], "spec")["values"] = obj{"workloadNamespace": g.WorkloadNamespace, "image": obj{"repository": repo, "digest": pin}}
 	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController} {
-		deploy := live("apps/v1", "Deployment", ns, name, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": account, "containers": []any{obj{"name": "operator", "image": repo + "@" + pin}}}}})
+		mode := "application"
+		if account == flux.NetworkController {
+			mode = "network"
+		}
+		container := obj{"name": "operator", "image": repo + "@" + pin, "args": []any{mode, g.WorkloadNamespace}}
+		deploy := live("apps/v1", "Deployment", ns, name, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": account, "containers": []any{container}}}})
 		deploy["status"] = obj{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
 	}
 }
@@ -104,6 +109,8 @@ func TestPlatformDiagnostics(t *testing.T) {
 		{"operator down", "operator unavailable", blocked}, {"artifact", "Chomage OCI artifact", ""},
 		{"sync", "platform Kustomization", ""}, {"schema", "HelmRelease/chomage-crds", failed},
 		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chomage-crds chart artifact", ""},
+		{"wrong mode", "unexpected controller", blocked}, {"wrong namespace", "unexpected controller", blocked},
+		{"release namespace", "unexpected workload namespace", blocked},
 		{"rollout", "Deployment/chomage-operator-network", ""}, {"failure", "rollout failed", failed},
 		{"scheduling", "insufficient schedulable memory", blocked}, {"read", "could not confirm", unknown},
 	} {
@@ -176,6 +183,16 @@ func TestPlatformDiagnostics(t *testing.T) {
 				child(f.live[operatorRelease], "status")["lastAttemptedRevisionDigest"] = "older"
 			case "chart":
 				child(f.live["OCIRepository/chomage-crds/chomage-crds"], "metadata")["generation"] = 2
+			case "release namespace":
+				child(child(f.live[operatorRelease], "spec"), "values")["workloadNamespace"] = "other"
+			case "wrong mode", "wrong namespace":
+				pod := child(child(child(f.live[operatorDeployment+"-network"], "spec"), "template"), "spec")
+				args := pod["containers"].([]any)[0].(obj)["args"].([]any)
+				if test.name == "wrong mode" {
+					args[0] = "application"
+				} else {
+					args[1] = "other"
+				}
 			case "rollout":
 				child(f.live[operatorDeployment+"-network"], "metadata")["generation"] = 2
 			case "failure":

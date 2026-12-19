@@ -119,7 +119,7 @@ func newFake(t *testing.T) (intent.Config, *fake) {
 	f.ks["/api/v1/nodes"] = `{"items":[{"metadata":{"name":"talos-alpha","labels":{"node-role.kubernetes.io/control-plane":""}},"status":{"allocatable":{"memory":"1321076Ki"},"nodeInfo":{"architecture":"amd64","systemUUID":"59e927e5-2450-46c9-8682-07af5d6e0fd8"},"conditions":[{"type":"Ready","status":"True"},{"type":"MemoryPressure","status":"False"},{"type":"DiskPressure","status":"False"},{"type":"PIDPressure","status":"False"}]}}]}`
 	f.ks["/api/v1/pods"] = `{"items":[{"spec":{"nodeName":"talos-alpha","containers":[{"resources":{"requests":{"memory":"1200Mi"}}}]}}]}`
 	deployment := func(name string) string {
-		return fmt.Sprintf(`{"metadata":{"name":%q,"generation":2,"labels":{"app.kubernetes.io/version":"v2.10.2"}},"spec":{"replicas":1},"status":{"observedGeneration":2,"availableReplicas":1,"updatedReplicas":1,"readyReplicas":1}}`, name)
+		return fmt.Sprintf(`{"metadata":{"name":%q,"generation":2,"labels":{"app.kubernetes.io/version":"v2.10.2"}},"spec":{"replicas":1},"status":{"observedGeneration":2,"replicas":1,"availableReplicas":1,"updatedReplicas":1,"readyReplicas":1}}`, name)
 	}
 	f.ks["/apis/apps/v1/namespaces/flux-system/deployments"] = `{"items":[` + deployment("source-controller") + "," + deployment("kustomize-controller") + "]}"
 	f.ks["/apis/source.toolkit.fluxcd.io/v1/gitrepositories"] = `{"items":[]}`
@@ -219,5 +219,21 @@ func TestAccessRefusesDefaults(t *testing.T) {
 	}
 	if _, err := credential(path); err == nil {
 		t.Fatal("permissions too broad")
+	}
+}
+
+func TestFluxNeedsCompletedRollout(t *testing.T) {
+	_, f := newFake(t)
+	const path = "/apis/apps/v1/namespaces/flux-system/deployments"
+	healthy := f.ks[path]
+	for _, replacement := range []string{
+		`"observedGeneration":1`,
+		`"observedGeneration":2,"unavailableReplicas":1`,
+		`"observedGeneration":2,"conditions":[{"type":"Progressing","status":"False","reason":"ProgressDeadlineExceeded"}]`,
+	} {
+		f.ks[path] = strings.Replace(healthy, `"observedGeneration":2`, replacement, 1)
+		if got := observeFlux(t.Context(), f); !got.Observed || got.SourceReady || !got.KustomizeReady {
+			t.Fatal("expected only the source controller to be unready", got)
+		}
 	}
 }

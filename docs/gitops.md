@@ -65,7 +65,9 @@ chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
 
 With [self-update delegated](resources/application.md#updating-chomage), the CLI checks the fetched and applied Git revisions, Cluster delegation, live Application and operator availability when the source has yet to select the requested pin. Only bootstrap can seed a missing source. An unavailable operator cannot trigger an automatic takeover.
 
-Once the source selects the pin, check the OCI artifact and platform Kustomization. During installation, the instance sync may itself be waiting for CRDs. During a bundle health check, the platform Kustomization may have attempted the new revision while still reporting the previous applied revision. The CLI checks the CRD chart and release first, then the operator chart and release. It compares current generations and chart digests, then verifies both controller Deployments against the operator image pin and replica counts.
+Once the source selects the pin, check the OCI artifact and platform Kustomization. During installation, the instance sync may itself be waiting for CRDs. During a bundle health check, the platform Kustomization may have attempted the new revision while still reporting the previous applied revision. The CLI checks the CRD chart and release first, then the operator chart and release. It compares current generations and chart digests, then verifies the image pin, service account, controller mode and workload namespace for each operator Deployment.
+
+For both Flux and Chomage controllers, the CLI checks that the Deployment has observed its current generation and completed its rollout. All desired replicas must be updated, ready and available, with no extra or unavailable replicas. An old Pod can still serve traffic while its replacement is failing.
 
 Inspect the rollout with
 

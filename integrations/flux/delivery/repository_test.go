@@ -327,7 +327,16 @@ func TestRepositoryWithdrawal(t *testing.T) {
 	d := delegated(t, "read")
 	d.seed(len(d.objects))
 	delete(d.k.config.Applications, "console")
+	child(d.live[gitRepo], "spec")["interval"] = "2m0s"
+	changes, err := d.k.inspectAll(t.Context(), d.k.desired())
+	must(t, err)
+	if len(changes) != 1 || key(changes[0].object) != gitRepo {
+		t.Fatal("expected unrelated GitRepository drift")
+	}
 	for _, retained := range []string{clientTarget, "Namespace//" + clientNS} {
+		if _, err := d.k.planRepository(t.Context(), nil, d.state); err == nil || !strings.Contains(err.Error(), "revoke") {
+			t.Fatal("ignored retained access while planning repairs", err)
+		}
 		if err := d.k.deliverRepository(t.Context(), repositoryPlan{}, false, &Result{}); err == nil || !strings.Contains(err.Error(), "revoke") {
 			t.Fatal("ignored retained access")
 		}

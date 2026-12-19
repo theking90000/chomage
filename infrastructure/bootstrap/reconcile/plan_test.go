@@ -30,6 +30,30 @@ func has(findings []Finding, code string) bool {
 	return slices.ContainsFunc(findings, func(f Finding) bool { return f.Code == code })
 }
 
+func TestAllowsFlux(t *testing.T) {
+	c, s := sample(t)
+	for _, f := range []Flux{s.Flux, {}, {Observed: true}} {
+		s.Flux = f
+		p := Compare(c, s)
+		if !p.AllowsFlux(c, s) {
+			t.Fatal("blocked a healthy platform", p)
+		}
+		p.Change("coredns", "memory", "pending")
+		if p.AllowsFlux(c, s) {
+			t.Fatal("ignored pending memory change")
+		}
+	}
+	s.Flux.Version = "v0.0.1"
+	if Compare(c, s).AllowsFlux(c, s) {
+		t.Fatal("ignored Flux version mismatch")
+	}
+	s.Flux = Flux{}
+	s.HealthyVoters = 0
+	if Compare(c, s).AllowsFlux(c, s) {
+		t.Fatal("ignored missing quorum")
+	}
+}
+
 func TestNoop(t *testing.T) {
 	c, s := sample(t)
 	before, err := json.Marshal(s)

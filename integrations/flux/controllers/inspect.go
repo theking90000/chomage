@@ -7,7 +7,11 @@ import (
 	"slices"
 	"strings"
 
+	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 var (
@@ -100,23 +104,32 @@ func relevant(o object) bool {
 	}
 }
 
-func ready(o object) bool {
-	status := child(o, "status")
+func established(o object) bool {
+	for _, condition := range array(child(o, "status"), "conditions") {
+		c, _ := condition.(object)
+		if c["type"] == "Established" && c["status"] == "True" {
+			return true
+		}
+	}
+	return false
+}
+
+func ready(o object) (bool, error) {
 	switch o["kind"] {
 	case "CustomResourceDefinition":
-		for _, condition := range array(status, "conditions") {
-			c, _ := condition.(object)
-			if c["type"] == "Established" && c["status"] == "True" {
-				return true
-			}
-		}
-		return false
+		return established(o), nil
 	case "Deployment":
-		generation, _ := child(o, "metadata")["generation"].(float64)
-		return generation > 0 && status["observedGeneration"] == generation &&
-			status["readyReplicas"] == float64(1) && status["updatedReplicas"] == float64(1) && status["availableReplicas"] == float64(1)
+		var d appsv1.Deployment
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o, &d); err != nil {
+			return false, errAPI
+		}
+		complete, failed := kubernetes.DeploymentRollout(&d)
+		if failed {
+			return false, fmt.Errorf("%s rollout exceeded its progress deadline", id(o))
+		}
+		return complete, nil
 	}
-	return true
+	return true, nil
 }
 
 // Select the one served storage version declared by the pinned export.
@@ -213,7 +226,11 @@ func inspectInitial(ctx context.Context, k cluster, c intent.Config, live map[st
 			return s, fmt.Errorf("%s differs at %q, %w", id(doc), diff, errForeign)
 		}
 		s.uids[id(doc)] = field(child(o, "metadata"), "uid")
-		if !ready(o) && (s.pending == "" || doc["kind"] == "CustomResourceDefinition") {
+		complete, err := ready(o)
+		if err != nil {
+			return s, err
+		}
+		if !complete && (s.pending == "" || doc["kind"] == "CustomResourceDefinition") {
 			s.pending = "waiting for " + id(doc)
 			s.schemaPending = o["kind"] == "CustomResourceDefinition"
 		}
@@ -229,7 +246,7 @@ func inspectInitial(ctx context.Context, k cluster, c intent.Config, live map[st
 			return s, err
 		}
 		for _, doc := range docs {
-			if doc["kind"] != "CustomResourceDefinition" || live[id(doc)] == nil || !ready(live[id(doc)]) {
+			if doc["kind"] != "CustomResourceDefinition" || !established(live[id(doc)]) {
 				continue
 			}
 			items, err := resourcesFor(ctx, k, doc)

@@ -202,23 +202,29 @@ func TestLocalAPI(t *testing.T) {
 		api.verify(t, &k)
 		// Exercise the real optimistic repair patch on an object that has
 		// already acquired its controller finalizer and a Ready status.
-		_, err := api.run(t.Context(), encode(t, obj{"spec": obj{"interval": "9m0s"}}),
-			"patch", "gitrepository.source.toolkit.fluxcd.io", flux.Binding, "-n", k.config.GitOps.SyncNamespace,
-			"--type=merge", "--patch-file=/dev/stdin", "--field-manager="+manager)
-		must(t, err)
-		changes, err := k.inspectAll(t.Context(), k.desired())
-		must(t, err)
-		if len(changes) != 1 || changes[0].create || changes[0].upgrade || changes[0].object.Kind != "GitRepository" {
-			t.Fatal("expected a single approved interval repair")
-		}
+		change := api.intervalDrift(t, &k)
 		must(t, k.bindScope())
-		must(t, k.apply(t.Context(), changes[0]))
+		must(t, k.apply(t.Context(), change))
 		api.verify(t, &k)
 	})
 	t.Run("core-to-helm", api.transition)
 	t.Run("repository", api.repository)
 	t.Run("controller-access", api.controllerAccess)
 	t.Run("installer-handoff", api.installerHandoff)
+}
+
+func (a localAPI) intervalDrift(t *testing.T, k *client) action {
+	t.Helper()
+	_, err := a.run(t.Context(), encode(t, obj{"spec": obj{"interval": "9m0s"}}),
+		"patch", "gitrepository.source.toolkit.fluxcd.io", flux.Binding, "-n", k.config.GitOps.SyncNamespace,
+		"--type=merge", "--patch-file=/dev/stdin", "--field-manager="+manager)
+	must(t, err)
+	changes, err := k.inspectAll(t.Context(), k.desired())
+	must(t, err)
+	if len(changes) != 1 || changes[0].create || changes[0].upgrade || changes[0].object.Kind != "GitRepository" {
+		t.Fatal("expected a single approved interval repair")
+	}
+	return changes[0]
 }
 
 func assertLocalDefaults(t *testing.T, kind string, actual obj) {

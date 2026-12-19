@@ -15,28 +15,8 @@ func compare(c intent.Config, d observe.Discovery) reconcile.Plan {
 	return p
 }
 
-// Controller installation is only a possible next step when the entire
-// underlying platform is healthy. An incomplete read never implies absence.
-// The controller installer independently inventories each prospective object.
 func controllerCandidate(c intent.Config, d observe.Discovery, p reconcile.Plan) bool {
-	// Healthy Deployments alone do not prove the Services, CRDs and RBAC still exist.
-	if c.GitOps == nil || len(d.Issues) > 0 || d.State.SystemUID != c.Cluster.Trust.SystemUID ||
-		len(d.State.Machines) != len(c.Machines) || (d.State.Flux.Version != "" && d.State.Flux.Version != c.Cluster.Flux) {
-		return false
-	}
-	for name := range c.Machines {
-		if d.State.Machines[name].Phase != reconcile.Installed {
-			return false
-		}
-	}
-	for _, group := range [][]reconcile.Finding{p.Blockers, p.Changes} {
-		for _, f := range group {
-			if f.Target != "flux" || f.Code != "unknown" && f.Code != "repair-flux" {
-				return false
-			}
-		}
-	}
-	return true
+	return c.GitOps != nil && len(d.Issues) == 0 && p.AllowsFlux(c, d.State)
 }
 
 func (live liveSession) reconcileControllers(ctx context.Context, cmd command, c intent.Config, access observe.Access, d observe.Discovery, p reconcile.Plan) (observe.Discovery, reconcile.Plan, *controllers.Result) {

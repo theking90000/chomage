@@ -3,7 +3,11 @@ package delivery
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+
+	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -145,7 +149,12 @@ func (k client) bundleStatus(ctx context.Context, source, sync kubernetes.Fields
 }
 
 func (k client) rollout(ctx context.Context, release kubernetes.Fields) (deliveryState, error) {
-	image := child(child(child(release, "spec"), "values"), "image")
+	values := child(child(release, "spec"), "values")
+	workload := k.config.GitOps.WorkloadNamespace
+	if workload == "" || field(values, "workloadNamespace") != workload {
+		return deliveryState{"operator HelmRelease targets an unexpected workload namespace", blocked}, nil
+	}
+	image := child(values, "image")
 	digest := field(image, "digest")
 	want := field(image, "repository") + "@" + digest
 	objects := []kubernetes.Object{
@@ -156,29 +165,29 @@ func (k client) rollout(ctx context.Context, release kubernetes.Fields) (deliver
 	if err != nil {
 		return deliveryState{}, err
 	}
-	for i, account := range []string{flux.Operator, flux.NetworkController} {
+	for i, controller := range []struct{ mode, account string }{
+		{"application", flux.Operator},
+		{"network", flux.NetworkController},
+	} {
 		name, deployment := objects[i].Metadata.Name, deployments[i]
 		if deployment == nil {
 			return deliveryState{"operator unavailable, missing Deployment/" + name + recovery, blocked}, nil
 		}
-		spec, status := child(deployment, "spec"), child(deployment, "status")
-		pod := child(child(spec, "template"), "spec")
-		containers, _ := pod["containers"].([]any)
-		var container kubernetes.Fields
-		if len(containers) == 1 {
-			container, _ = containers[0].(kubernetes.Fields)
+		var d appsv1.Deployment
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(deployment, &d); err != nil {
+			return deliveryState{}, fmt.Errorf("cannot verify Deployment/%s, %w", name, observe.ErrRead)
 		}
-		gen, _ := child(deployment, "metadata")["generation"].(float64)
-		replicas, _ := spec["replicas"].(float64)
-		progress := condition(deployment, "Progressing")
-		if gen > 0 && status["observedGeneration"] == gen && progress["status"] == "False" && progress["reason"] == "ProgressDeadlineExceeded" {
+		complete, expired := kubernetes.DeploymentRollout(&d)
+		if expired {
 			return deliveryState{"Deployment/" + name + " rollout failed, progress deadline exceeded" + recovery, failed}, nil
 		}
-		if gen < 1 || status["observedGeneration"] != gen || pod["serviceAccountName"] != account || !intent.Digest(digest) ||
-			container["name"] != "operator" || container["image"] != want || replicas < 1 || status["replicas"] != replicas ||
-			status["readyReplicas"] != replicas || status["updatedReplicas"] != replicas || status["availableReplicas"] != replicas ||
-			status["unavailableReplicas"] != nil && status["unavailableReplicas"] != float64(0) {
+		pod := d.Spec.Template.Spec
+		if !complete || pod.ServiceAccountName != controller.account || !intent.Digest(digest) ||
+			len(pod.Containers) != 1 || pod.Containers[0].Name != "operator" || pod.Containers[0].Image != want {
 			return k.scheduling(ctx, deliveryState{message: "waiting for Deployment/" + name + " rollout at the selected image"}), nil
+		}
+		if !slices.Equal(pod.Containers[0].Args, []string{controller.mode, workload}) {
+			return deliveryState{"Deployment/" + name + " has unexpected controller or workload namespace arguments", blocked}, nil
 		}
 	}
 	return deliveryState{}, nil

@@ -113,6 +113,28 @@ func (p Plan) Converged() bool             { return len(p.Blockers) == 0 && len(
 func (p *Plan) Block(t, code, why string)  { p.Blockers = append(p.Blockers, Finding{t, code, why}) }
 func (p *Plan) Change(t, code, why string) { p.Changes = append(p.Changes, Finding{t, code, why}) }
 
+// AllowsFlux checks the platform before installing or repairing Flux.
+// Flux itself may be absent or unhealthy. Every other finding blocks work.
+func (p Plan) AllowsFlux(c intent.Config, state State) bool {
+	if state.SystemUID == "" || state.SystemUID != c.Cluster.Trust.SystemUID || len(state.Machines) != len(c.Machines) ||
+		state.Flux.Version != "" && state.Flux.Version != c.Cluster.Flux {
+		return false
+	}
+	for name := range c.Machines {
+		if state.Machines[name].Phase != Installed {
+			return false
+		}
+	}
+	for _, findings := range [][]Finding{p.Blockers, p.Changes} {
+		for _, f := range findings {
+			if f.Target != "flux" || f.Code != "unknown" && f.Code != "repair-flux" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // SafeToStop checks the current voting set before an interruption.
 // A membership change needs an additional check of the resulting set.
 func SafeToStop(voters, healthy int, stoppingHealthy bool) bool {

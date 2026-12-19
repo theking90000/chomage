@@ -6,8 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	appsv1 "k8s.io/api/apps/v1"
+
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 type meta struct {
@@ -26,15 +29,6 @@ type node struct {
 		Allocatable map[string]string
 	}
 }
-type deployment struct {
-	Metadata meta
-	Spec     struct{ Replicas int }
-	Status   struct {
-		ObservedGeneration                                int64
-		AvailableReplicas, UpdatedReplicas, ReadyReplicas int
-	}
-}
-
 type apiList[T any] struct {
 	APIVersion, Kind string
 	Metadata         struct {
@@ -87,22 +81,22 @@ func kubeVersion(ctx context.Context, r reader) string {
 
 func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 	var f reconcile.Flux
-	deployments, ok := list[deployment](ctx, r, "/apis/apps/v1/namespaces/flux-system/deployments")
+	deployments, ok := list[appsv1.Deployment](ctx, r, "/apis/apps/v1/namespaces/flux-system/deployments")
 	if !ok {
 		return f
 	}
-	for _, d := range deployments {
-		n := d.Metadata.Name
+	for i := range deployments {
+		d := &deployments[i]
+		n := d.Name
 		if n != "source-controller" && n != "kustomize-controller" && n != "helm-controller" {
 			continue
 		}
-		version := d.Metadata.Labels["app.kubernetes.io/version"]
+		version := d.Labels["app.kubernetes.io/version"]
 		if !intent.Version(version) || f.Version != "" && f.Version != version {
 			return reconcile.Flux{}
 		}
 		f.Version = version
-		want := d.Spec.Replicas
-		ready := want > 0 && d.Metadata.DeletionTimestamp == "" && d.Metadata.Generation > 0 && d.Status.ObservedGeneration == d.Metadata.Generation && d.Status.UpdatedReplicas == want && d.Status.ReadyReplicas == want && d.Status.AvailableReplicas == want
+		ready, _ := kubernetes.DeploymentRollout(d)
 		switch n {
 		case "source-controller":
 			f.SourceReady = ready

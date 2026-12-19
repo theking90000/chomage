@@ -78,3 +78,20 @@ func TestNetworkSelectionAndRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestStableOverlapDiagnostic(t *testing.T) {
+	c := Config{
+		Networks: map[string]Network{"backbone": {Subnet: "10.68.0.0/24"}},
+		NetworkMembers: map[string]NetworkMember{
+			"a": {Network: "backbone", Address: "10.68.0.1", Key: "a", Routes: []string{"192.168.1.0/24"}},
+			"b": {Network: "backbone", Address: "10.68.0.2", Key: "b", Routes: []string{"192.168.2.0/24"}},
+			"c": {Network: "backbone", Address: "10.68.0.3", Key: "c", Routes: []string{"192.168.0.0/16"}},
+		},
+	}
+	keys := KeySet{"a": {Type: "wireguard"}, "b": {Type: "wireguard"}, "c": {Type: "wireguard"}}
+	for range 32 {
+		if err := c.validateNetworks(keys); err == nil || err.Error() != "NetworkMember c prefix 192.168.0.0/16 overlaps NetworkMember a prefix 192.168.1.0/24" {
+			t.Fatal(err)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"slices"
 )
 
 type Network struct {
@@ -40,8 +41,8 @@ func decodeNamed[T any](r location, dst *map[string]T) error {
 // Resolve references only after reading every document. A Machine alone
 // never authorizes provisioning or grants membership in a network.
 func (c Config) bind(keys KeySet) error {
-	for name, m := range c.Machines {
-		if m.Role != "" && len(c.ClusterMembers) > 0 {
+	for _, name := range c.Names() {
+		if c.Machines[name].Role != "" && len(c.ClusterMembers) > 0 {
 			return fmt.Errorf("Machine %s specifies a role, move it to ClusterMember", name)
 		}
 	}
@@ -61,7 +62,10 @@ func (c Config) bind(keys KeySet) error {
 // BindClusterMembers assigns the declared roles to a fresh Machine inventory.
 // Network observers can limit both collections to the referenced machines.
 func (c Config) BindClusterMembers() error {
-	for name, member := range c.ClusterMembers {
+	// Validation errors become Network condition messages. Pick the same
+	// conflicting declaration on every reconciliation.
+	for _, name := range slices.Sorted(maps.Keys(c.ClusterMembers)) {
+		member := c.ClusterMembers[name]
 		m, ok := c.Machines[member.Machine]
 		if !ok || member.Cluster != c.Cluster.Name || m.Role != "" || member.Role != "controlplane" && member.Role != "worker" {
 			return fmt.Errorf("ClusterMember %s needs an existing cluster, a unique machine and role controlplane or worker", name)
@@ -74,17 +78,22 @@ func (c Config) BindClusterMembers() error {
 
 func (c Config) validateNetworks(keys KeySet) error {
 	pools := map[string]netip.Prefix{}
-	used := map[netip.Prefix]string{}
+	type reservation struct {
+		prefix netip.Prefix
+		owner  string
+	}
+	var used []reservation
 	reserve := func(p netip.Prefix, owner string) error {
-		for other, prior := range used {
-			if p.Overlaps(other) {
-				return fmt.Errorf("%s prefix %s overlaps %s prefix %s", owner, p, prior, other)
+		for _, prior := range used {
+			if p.Overlaps(prior.prefix) {
+				return fmt.Errorf("%s prefix %s overlaps %s prefix %s", owner, p, prior.owner, prior.prefix)
 			}
 		}
-		used[p] = owner
+		used = append(used, reservation{p, owner})
 		return nil
 	}
-	for name, n := range c.Networks {
+	for _, name := range slices.Sorted(maps.Keys(c.Networks)) {
+		n := c.Networks[name]
 		p, err := (Tunnel{Subnet: n.Subnet}).subnet()
 		if err != nil {
 			return fmt.Errorf("Network %s needs a private IPv4 subnet outside pod and service ranges", name)
@@ -101,13 +110,16 @@ func (c Config) validateNetworks(keys KeySet) error {
 	ports := map[string]bool{}
 	// A Kubernetes member without an endpoint listens on the control plane's port.
 	var recoveryPort uint16
-	for _, m := range c.NetworkMembers {
+	names := slices.Sorted(maps.Keys(c.NetworkMembers))
+	for _, name := range names {
+		m := c.NetworkMembers[name]
 		if m.Network == c.Cluster.Network && c.Machines[m.Machine].Role == "controlplane" {
 			ep, _ := netip.ParseAddrPort(m.Endpoint)
 			recoveryPort = ep.Port()
 		}
 	}
-	for name, m := range c.NetworkMembers {
+	for _, name := range names {
+		m := c.NetworkMembers[name]
 		p := pools[m.Network]
 		ip, err := netip.ParseAddr(m.Address)
 		if !p.IsValid() || err != nil || !p.Contains(ip) || ip == p.Addr() || !p.Contains(ip.Next()) || ip == highestHost(p) {

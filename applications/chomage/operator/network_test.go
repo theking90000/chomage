@@ -107,6 +107,22 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	if net.GetResourceVersion() != version {
 		t.Fatal("unchanged status written")
 	}
+	duplicate := doc("ClusterMember", "node-copy", fields{"machine": "one", "cluster": "workshop", "role": "worker"})
+	if err := n.Create(ctx, duplicate); err != nil {
+		t.Fatal(err)
+	}
+	check("InvalidMembership")
+	version = net.GetResourceVersion()
+	for range 32 {
+		check("InvalidMembership")
+		if net.GetResourceVersion() != version {
+			t.Fatal("rewrote unchanged membership conflict")
+		}
+	}
+	if err := n.Delete(ctx, duplicate); err != nil {
+		t.Fatal(err)
+	}
+	check("VerifiedByBootstrap")
 	assignment.Object["spec"].(fields)["role"] = "controlplane"
 	if err := n.Update(ctx, assignment); err != nil {
 		t.Fatal(err)

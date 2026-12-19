@@ -170,7 +170,7 @@ func (k *fake) create(_ context.Context, want object, preview bool) (object, err
 	case "Deployment":
 		m["generation"] = float64(1)
 		child(m, "annotations")["deployment.kubernetes.io/revision"] = "1"
-		got["status"] = object{"observedGeneration": float64(1), "readyReplicas": float64(1), "updatedReplicas": float64(1), "availableReplicas": float64(1)}
+		got["status"] = object{"observedGeneration": float64(1), "replicas": float64(1), "readyReplicas": float64(1), "updatedReplicas": float64(1), "availableReplicas": float64(1)}
 		spec := child(got, "spec")
 		spec["revisionHistoryLimit"] = float64(10)
 		spec["progressDeadlineSeconds"] = float64(600)
@@ -324,5 +324,20 @@ func TestHelmRequiresAnAdditionalSlot(t *testing.T) {
 	noop, err := install(t.Context(), k, c, Options{Helm: true}, docs)
 	if err != nil || !noop.Verified || len(noop.Proposed)+len(noop.Applied) != 0 || len(k.created) != 25 || len(k.preview) != 25 {
 		t.Fatal("verified Helm installation with existing reconciliations was not a no-op", err)
+	}
+}
+
+func TestRolloutWithOldReplica(t *testing.T) {
+	c, docs := synthetic(), resources(t, false)
+	k := ownedBase(t, c, docs, false)
+	status := child(k.live["Deployment/kustomize-controller"], "status")
+	status["replicas"] = float64(2)
+	plan, err := install(t.Context(), k, c, Options{PlanOnly: true}, docs)
+	if err != nil || plan.Verified || plan.Pending != "waiting for Deployment/kustomize-controller" {
+		t.Fatal("accepted an old replica during rollout", plan, err)
+	}
+	status["conditions"] = []any{object{"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded"}}
+	if _, err := install(t.Context(), k, c, Options{}, docs); err == nil || !strings.Contains(err.Error(), "progress deadline") || len(k.created) != 0 {
+		t.Fatal("did not stop after a failed rollout", err)
 	}
 }

@@ -62,7 +62,11 @@ func (e enrollment) check(ctx context.Context, k cluster, c intent.Config, live 
 			}
 			s.versions[key] = field(child(o, "metadata"), "resourceVersion")
 		}
-		if !ready(o) {
+		complete, err := ready(o)
+		if err != nil {
+			return s, err
+		}
+		if !complete {
 			if key != helmDeployment && !(key == helmCRD && s.done == 1) {
 				return s, errPlatform
 			}
@@ -92,7 +96,7 @@ func (e enrollment) check(ctx context.Context, k cluster, c intent.Config, live 
 	// The existing Git pair can stay active. No other reconciliations,
 	// especially a waiting HelmRelease, may inherit newly installed powers.
 	for key, doc := range expected {
-		if doc["kind"] != "CustomResourceDefinition" || !ready(live[key]) {
+		if doc["kind"] != "CustomResourceDefinition" || !established(live[key]) {
 			continue
 		}
 		items, err := resourcesFor(ctx, k, doc)
