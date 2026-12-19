@@ -63,11 +63,11 @@ func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
 		return err
 	}
 	// Requeue by name even when an existing release loses its owner reference.
-	return ctrl.NewControllerManagedBy(mgr).Named("application").For(resource("Application")).
-		Watches(resource("HelmRelease"), &handler.EnqueueRequestForObject{}).
-		Watches(resource("Machine"), handler.EnqueueRequestsFromMapFunc(c.referencingMachine)).
-		Watches(resource("Cluster"), handler.EnqueueRequestsFromMapFunc(platformRequest)).
-		Complete(c)
+	return setupController(ctx, mgr, "Application", c, map[string]handler.EventHandler{
+		"HelmRelease": &handler.EnqueueRequestForObject{},
+		"Machine":     handler.EnqueueRequestsFromMapFunc(c.referencingMachine),
+		"Cluster":     handler.EnqueueRequestsFromMapFunc(platformRequest),
+	})
 }
 
 // A bad reference never authorizes a change to the last owned release.

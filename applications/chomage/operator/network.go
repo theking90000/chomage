@@ -31,15 +31,15 @@ func setupNetwork(ctx context.Context, mgr ctrl.Manager) error {
 			return err
 		}
 	}
-	return ctrl.NewControllerManagedBy(mgr).Named("network").For(resource("Network")).
-		Watches(resource("NetworkMember"), handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []ctrl.Request { return networkOf(o) })).
-		Watches(resource("Cluster"), handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
+	return setupController(ctx, mgr, "Network", runOnce(n.reconcile), map[string]handler.EventHandler{
+		"NetworkMember": handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []ctrl.Request { return networkOf(o) }),
+		"Cluster": handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
 			return requestsFor(ctx, n.Client, "Network", o.GetNamespace())
-		})).
-		Watches(resource("ClusterMember"), handler.EnqueueRequestsFromMapFunc(n.referencing("machine"))).
-		Watches(resource("Machine"), handler.EnqueueRequestsFromMapFunc(n.referencing("machine"))).
-		Watches(resource("Key"), handler.EnqueueRequestsFromMapFunc(n.referencing("key"))).
-		Complete(runOnce(n.reconcile))
+		}),
+		"ClusterMember": handler.EnqueueRequestsFromMapFunc(n.referencing("machine")),
+		"Machine":       handler.EnqueueRequestsFromMapFunc(n.referencing("machine")),
+		"Key":           handler.EnqueueRequestsFromMapFunc(n.referencing("key")),
+	})
 }
 
 func networkOf(o client.Object) []ctrl.Request {
