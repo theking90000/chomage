@@ -12,14 +12,6 @@ import (
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
-// SingleRequest resolves only the public target, including the node's
-// private network address when a Tunnel is present. Generation requires
-// InstallationRequest to also attach the authenticated private network patch.
-func SingleRequest(c intent.Config) (Request, error) {
-	r, _, err := installationTarget(c, "controlplane")
-	return r, err
-}
-
 // TunnelMesh reconstructs only the members with authenticated assignments.
 // Validate the full inventory first so a suspended or malformed assignment
 // cannot be hidden by projecting the currently enrolled machines.
@@ -204,7 +196,7 @@ func VerifySingle(c intent.Config, installer string, raw []byte) error {
 }
 
 // VerifyWorker checks the generated payload against a bound worker
-// checkpoint. The caller must separately authenticate the Key resources because
+// target. The caller must separately authenticate the Key resources because
 // the public inventory contains no copy or digest of the join tokens.
 func VerifyWorker(c intent.Config, installer string, raw []byte) error {
 	return verifyInstallation(c, installer, raw, "worker")

@@ -85,8 +85,7 @@ func memberIntent(t *testing.T, phase string) intent.Config {
 			m.Identity.MAC = fmt.Sprintf("02:00:00:00:00:%d", 10+i)
 			key, err := networking.PublicKey(bytes.Repeat([]byte{byte(0x60 + i)}, 32))
 			mustMember(t, err)
-			c.Tunnel, err = c.Tunnel.WithPeer(name, key, fmt.Sprintf("203.0.113.%d", 10+i))
-			mustMember(t, err)
+			c.Tunnel.Peers[name] = intent.TunnelPeer{Address: fmt.Sprintf("10.68.0.%d", i+1), PublicKey: key, Source: fmt.Sprintf("203.0.113.%d", 10+i)}
 		}
 		c.Machines[name] = m
 	}

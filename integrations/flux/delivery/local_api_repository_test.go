@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -51,18 +50,19 @@ func (a localAPI) repository(t *testing.T) {
 	if p.first != 0 || len(p.objects) != 11 || len(p.summary) == 0 {
 		t.Fatal("unexpected protected installation plan")
 	}
-	must(t, k.authorize(false, changes, nil, func(intent.Config, string, []string) bool { return true }))
+	must(t, k.bindScope())
 	for _, change := range changes {
 		must(t, k.apply(ctx, change))
 	}
 	a.verify(t, &k)
 	var out Result
-	if err := k.deliverRepository(ctx, p, nil, false, &out); err == nil || len(out.Applied) > 0 {
+	k.verifySource = nil
+	if err := k.deliverRepository(ctx, p, false, &out); err == nil || len(out.Applied) > 0 {
 		t.Fatal("core approval granted repository access")
 	}
 
 	// Emulate only the controller writes after successful real admissions.
-	// The full scan, UID, consent, readiness and boundary checks stay active.
+	// The full scan, UID, source, readiness and boundary checks stay active.
 	observer := k
 	k.request = func(ctx context.Context, method, path string, data []byte) ([]byte, error) {
 		b, err := a.request(ctx, method, path, data)
@@ -86,14 +86,10 @@ func (a localAPI) repository(t *testing.T) {
 		}
 		return b, nil
 	}
-	prompts := 0
-	confirm := func(c intent.Config, rev string, summary []string) bool {
-		prompts++
-		return c.Cluster == k.config.Cluster && rev == k.revision && reflect.DeepEqual(summary, p.summary)
-	}
-	must(t, k.deliverRepository(ctx, p, confirm, false, &out))
+	k.verifySource = context.Context.Err
+	must(t, k.deliverRepository(ctx, p, false, &out))
 	k.request = a.request
-	if prompts != 1 || len(out.Applied) != len(p.objects) || out.Pending != "" {
+	if len(out.Applied) != len(p.objects) || out.Pending != "" {
 		t.Fatal("incomplete or unapproved protected installation")
 	}
 	resumed, err := k.planRepository(ctx, writer, state)

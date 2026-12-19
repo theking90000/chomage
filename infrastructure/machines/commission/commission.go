@@ -1,6 +1,6 @@
 // Package commission checks the first installed control plane, dispatches
 // one explicitly authorized etcd bootstrap and reads back the new system UID.
-// The caller owns exclusive access, durable Git checkpoints and consent.
+// The caller owns exclusive access, revision verification and disk approval.
 package commission
 
 import (
@@ -19,13 +19,13 @@ import (
 const kubernetes = "v1.37.1"
 
 var (
-	// ErrPending allows polling Check, Recheck or Ready. Never poll Bootstrap.
+	// ErrPending allows polling Check or Ready. Never poll Bootstrap.
 	ErrPending = errors.New("commissioning evidence is not ready")
 	// ErrEtcdActive directs the caller to read readiness only. It never grants a proof.
 	ErrEtcdActive = errors.New("Talos reports a running etcd service or an existing member")
 	// ErrAmbiguous means the RPC may have reached Talos. Only use Ready.
 	ErrAmbiguous = errors.New("etcd bootstrap outcome unknown, do not repeat it")
-	ErrRequest   = errors.New("invalid commissioning target or checkpoint")
+	ErrRequest   = errors.New("invalid commissioning target or operation")
 	ErrProof     = errors.New("missing, changed or consumed commissioning proof")
 	ErrProfile   = errors.New("expected private, pinned installation clients")
 	ErrIdentity  = errors.New("installed system differs from the enrolled control plane")
@@ -70,20 +70,6 @@ func (s *session) check() (*Proof, error) {
 		return nil, err
 	}
 	return &Proof{binding: s.binding, bootID: id, used: new(atomic.Bool)}, nil
-}
-
-// Recheck is read-only. Revalidate the consent target after checkpointing
-// starting-etcd. Bootstrap always repeats this observation immediately.
-func (p *Proof) Recheck(ctx context.Context, c intent.Config, dir string) error {
-	if !p.valid() {
-		return ErrProof
-	}
-	s, err := open(ctx, c, dir, intent.StartingEtcd)
-	if err != nil {
-		return err
-	}
-	defer s.close()
-	return s.recheck(p)
 }
 
 func (p *Proof) valid() bool {

@@ -34,7 +34,7 @@ func queued(t *testing.T) *joinFixture {
 			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Prepared}},
 		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main",
 			SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads},
-		Tunnel: &intent.Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24"},
+		Tunnel: &intent.Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Peers: map[string]intent.TunnelPeer{}},
 		Machines: map[string]intent.Machine{
 			"beacon": {Role: "controlplane", Address: "192.0.2.10"},
 			"west":   {Role: "worker", Address: "192.168.10.11"},
@@ -54,8 +54,8 @@ func (f *joinFixture) enroll(t *testing.T, name, source string) {
 	f.keys[name] = k
 	key, err := networking.PublicKey(k)
 	must(t, err)
-	f.c.Tunnel, err = f.c.Tunnel.WithPeer(name, key, source)
-	must(t, err)
+	address := map[string]string{"beacon": "10.68.0.1", "west": "10.68.0.2", "east": "10.68.0.3", "ahead": "10.68.0.4"}[name]
+	f.c.Tunnel = f.c.Tunnel.WithPreparedPeer(name, intent.TunnelPeer{Address: address, PublicKey: key, Source: source})
 	host, _, err := ed25519.GenerateKey(nil)
 	must(t, err)
 	public, err := ssh.NewPublicKey(host)
@@ -100,7 +100,8 @@ func TestTunnelMeshEnrolledMembers(t *testing.T) {
 		}
 	}
 	verify(1)
-	first, err := SingleRequest(f.c)
+	first, err := InstallationRequest(f.c, f.keys["beacon"])
+	clear(first.NetworkPatch)
 	must(t, err)
 	if first.Role != "controlplane" || first.Hostname != "beacon" || first.NodeCount != 1 || first.Endpoint != ip("10.68.0.1") {
 		t.Fatal("waiting declarations displaced the hub")
@@ -117,7 +118,7 @@ func TestTunnelMeshEnrolledMembers(t *testing.T) {
 	verify(4, cidr("198.51.100.9/32"), cidr("198.51.100.100/32"))
 }
 
-func TestWorkerRequestCheckpoints(t *testing.T) {
+func TestWorkerRequestTargets(t *testing.T) {
 	f := queued(t)
 	f.enroll(t, "west", "198.51.100.7")
 	for _, stage := range []string{intent.Prepared, intent.Installing} {
@@ -125,11 +126,8 @@ func TestWorkerRequestCheckpoints(t *testing.T) {
 		r, err := WorkerRequest(f.c, f.keys["west"])
 		must(t, err)
 		clear(r.NetworkPatch)
-		if _, err := SingleRequest(f.c); err == nil {
-			t.Fatal("joining worker reached the initial control plane gate")
-		}
 		if _, err := InstallationRequest(f.c, f.keys["beacon"]); err == nil {
-			t.Fatal("worker checkpoint reissued a hub configuration")
+			t.Fatal("worker request reissued a hub configuration")
 		}
 	}
 	for _, key := range [][]byte{nil, f.keys["beacon"], f.keys["west"][:31]} {
@@ -203,7 +201,7 @@ func TestNativeWorkerEnrollment(t *testing.T) {
 			}
 		}
 		if VerifyWorker(f.c, r.Installer, raw) == nil {
-			t.Fatal("prepared checkpoint authorized dispatch")
+			t.Fatal("preparation authorized dispatch")
 		}
 		f.c.Cluster.Trust.Pending = intent.Installing
 		must(t, VerifyWorker(f.c, r.Installer, raw))

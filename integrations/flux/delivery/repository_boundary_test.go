@@ -5,10 +5,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/theking90000/chomage/applications/flux"
-	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func (d *delegation) foreign(ns, kind string) {
@@ -21,7 +21,7 @@ func (d *delegation) foreign(ns, kind string) {
 func TestRepositoryRejectsUnreviewedAuthority(t *testing.T) {
 	for _, kind := range []string{"Role", "RoleBinding", "Pod", "Deployment", "ReplicaSet", "StatefulSet", "DaemonSet", "Job", "CronJob", "ReplicationController", "HelmRelease"} {
 		t.Run(kind, func(t *testing.T) {
-			d := delegated(t, "write", true)
+			d := delegated(t, "write")
 			d.seed(len(d.objects) - 3) // Grant created, no workload credentials yet.
 			d.foreign(clientNS, kind)
 			if _, err := d.plan(); !errors.Is(err, errBoundary) || len(d.writes) > 0 {
@@ -31,7 +31,7 @@ func TestRepositoryRejectsUnreviewedAuthority(t *testing.T) {
 	}
 	for _, kind := range []string{"Role", "RoleBinding", "Pod", "Kustomization"} {
 		t.Run("sync-"+kind, func(t *testing.T) {
-			d := delegated(t, "read", true)
+			d := delegated(t, "read")
 			d.seed(len(d.objects))
 			d.foreign("sync", kind)
 			if _, err := d.plan(); !errors.Is(err, errBoundary) {
@@ -47,7 +47,7 @@ func TestRepositoryRejectsUnreviewedAuthority(t *testing.T) {
 		{"kind": "Group", "name": "system:serviceaccounts:" + clientNS},
 	} {
 		t.Run("alias-"+field(subject, "name"), func(t *testing.T) {
-			d := delegated(t, "write", true)
+			d := delegated(t, "write")
 			d.bindings = []any{obj{
 				"metadata": obj{"namespace": "applications", "name": "alternate"},
 				"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"},
@@ -63,7 +63,7 @@ func TestRepositoryRejectsUnreviewedAuthority(t *testing.T) {
 func TestRepositoryRejectsUnverifiedState(t *testing.T) {
 	for _, mode := range []string{"gap", "reader-gone", "extra-writer", "credential", "owner", "subject", "digest", "image", "chart-url", "source", "redirect", "managed", "pagination"} {
 		t.Run(mode, func(t *testing.T) {
-			d := delegated(t, "read", true)
+			d := delegated(t, "read")
 			d.seed(len(d.objects))
 			switch mode {
 			case "gap":
@@ -106,7 +106,7 @@ func TestRepositoryRejectsUnverifiedState(t *testing.T) {
 }
 
 func TestRepositoryRejectsDormantGrantBeforeCreatingRole(t *testing.T) {
-	d := delegated(t, "write", true)
+	d := delegated(t, "write")
 	p, err := d.plan()
 	must(t, err)
 	d.k.request = func(ctx context.Context, method, path string, data []byte) ([]byte, error) {
@@ -120,7 +120,7 @@ func TestRepositoryRejectsDormantGrantBeforeCreatingRole(t *testing.T) {
 		}
 		return reply, err
 	}
-	err = d.k.deliverRepository(t.Context(), p, agree, false, &Result{})
+	err = d.k.deliverRepository(t.Context(), p, false, &Result{})
 	if !errors.Is(err, errBoundary) || d.live["foreign"] == nil || d.live["Role/"+clientNS+"/"+flux.RepositoryInstaller] != nil {
 		t.Fatal("foreign binding inherited the new installer Role")
 	}
@@ -129,7 +129,7 @@ func TestRepositoryRejectsDormantGrantBeforeCreatingRole(t *testing.T) {
 func TestRepositoryRechecksBeforeWriter(t *testing.T) {
 	for _, mode := range []string{"pending-controller", "pending-pod", "identity", "chart", "binding", "git", "caller"} {
 		t.Run(mode, func(t *testing.T) {
-			d := delegated(t, "write", true)
+			d := delegated(t, "write")
 			d.seed(len(d.objects) - 2)
 			p, err := d.plan()
 			must(t, err)
@@ -143,7 +143,7 @@ func TestRepositoryRechecksBeforeWriter(t *testing.T) {
 				}
 				return nil
 			}
-			confirm := func(intent.Config, string, []string) bool {
+			d.k.verifySource = func(context.Context) error {
 				switch mode {
 				case "pending-controller":
 					d.foreign("sync", "Kustomization")
@@ -160,9 +160,9 @@ func TestRepositoryRechecksBeforeWriter(t *testing.T) {
 				case "caller":
 					moved = true
 				}
-				return true
+				return nil
 			}
-			if err := d.k.deliverRepository(t.Context(), p, confirm, false, &Result{}); err == nil || len(d.writes) != 0 || d.live[clientWriter] != nil {
+			if err := d.k.deliverRepository(t.Context(), p, false, &Result{}); err == nil || len(d.writes) != 0 || d.live[clientWriter] != nil {
 				t.Fatal("writer issued after evidence changed")
 			}
 		})
@@ -172,7 +172,7 @@ func TestRepositoryRechecksBeforeWriter(t *testing.T) {
 func TestRepositoryReadyRequiresBothPinsAndCurrentRevision(t *testing.T) {
 	for _, mode := range []string{"artifact", "git", "git-redirect", "missing", "image", "label", "cross-cluster", "version", "generation", "digest"} {
 		t.Run(mode, func(t *testing.T) {
-			d := delegated(t, "write", true)
+			d := delegated(t, "write")
 			d.seed(len(d.objects))
 			p, err := d.plan()
 			must(t, err)
@@ -181,9 +181,13 @@ func TestRepositoryReadyRequiresBothPinsAndCurrentRevision(t *testing.T) {
 			switch mode {
 			case "artifact":
 				child(child(d.live[clientChart], "status"), "artifact")["revision"] = "sha256:" + strings.Repeat("e", 64)
-				if d.k.awaitChart(t.Context(), d.expected[clientChart], time.Time{}) == nil {
-					t.Fatal("approved a different chart digest")
-				}
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+					defer cancel()
+					if !errors.Is(d.k.awaitChart(ctx, d.expected[clientChart]), context.DeadlineExceeded) {
+						t.Fatal("accepted a different chart digest")
+					}
+				})
 			case "git":
 				child(d.live["Kustomization/sync/chomage"], "status")["lastAppliedRevision"] = "old"
 			case "git-redirect":

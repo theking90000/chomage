@@ -204,7 +204,7 @@ func TestAccessRefusesDefaults(t *testing.T) {
 	c, _ := newFake(t)
 	t.Setenv("TALOSCONFIG", "")
 	t.Setenv("KUBECONFIG", "")
-	if _, err := Credentials(c); err == nil {
+	if _, err := InDirectory(c, ""); err == nil {
 		t.Fatal("accepted implicit profiles")
 	}
 	path := filepath.Join(t.TempDir(), "kubeconfig")

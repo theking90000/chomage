@@ -33,6 +33,9 @@ func (s Installation) View(c Config) Config {
 // topology. The worker is still outside the authenticated machine set.
 func (t Tunnel) WithPreparedPeer(name string, peer TunnelPeer) *Tunnel {
 	t.Peers = maps.Clone(t.Peers)
+	if t.Peers == nil {
+		t.Peers = map[string]TunnelPeer{}
+	}
 	t.Peers[name] = peer
 	return &t
 }
@@ -115,10 +118,10 @@ func (c Config) validateTarget() error {
 	name := c.InstallTarget()
 	m, ok := c.Machines[name]
 	if !ok {
-		return errors.New("Cluster has a pending installation but its Machine is missing, restore the matching Machine, Cluster and Key resources together from Git")
+		return errors.New("installation target is missing from the verified Machine inventory")
 	}
 	if m.Uplink() == "" || m.Hostname == "" || m.NeedsDiscovery() {
-		return errors.New("pending installation needs the original enrolled Machine with its verified identity, restore it from the matching Git revision")
+		return errors.New("installation requires a verified Machine identity, hostname and uplink")
 	}
 	if t.Joining == "" {
 		if t.SystemUID != "" || len(c.enrollment().Machines) != 1 || m.Role != "controlplane" {
@@ -133,7 +136,7 @@ func (c Config) validateTarget() error {
 }
 
 // MatchesDiscovery is checked both on discovery and immediately before
-// writing the new resource. Supplied facts are constraints, never suggestions.
+// preparing installation. Supplied facts are constraints, never suggestions.
 func (request Machine) MatchesDiscovery(name string, actual Machine) bool {
 	if !request.NeedsDiscovery() || actual.NeedsDiscovery() || actual.Provisioning == nil || request.Role != actual.Role || request.Address != actual.Address {
 		return false
@@ -154,30 +157,6 @@ func (request Machine) MatchesDiscovery(name string, actual Machine) bool {
 		}
 	}
 	return actual.Provisioning.Port == 22
-}
-
-// CanAdvance permits only one checkpoint transition. Publication and the
-// protected archive each check the edge separately. A boot retry renews
-// only the ciphertext and is checked by its own reservation path.
-func (t Trust) CanAdvance(next Trust) bool {
-	if t.TalosCA != next.TalosCA || t.KubernetesCA != next.KubernetesCA {
-		return false
-	}
-	switch t.Pending {
-	case Prepared:
-		t.Pending = Installing
-		return t == next
-	case Installing:
-		if t.Joining == "" {
-			t.Pending = StartingEtcd
-			return t.SystemUID == "" && t == next
-		}
-		t.Pending, t.Joining = "", ""
-		return UUID(t.SystemUID) && t == next
-	case StartingEtcd:
-		return t.Joining == "" && t.SystemUID == "" && UUID(next.SystemUID) && next.Joining == "" && next.Pending == ""
-	}
-	return false
 }
 
 // JoinNetworks selects the registered and extended memberships for health

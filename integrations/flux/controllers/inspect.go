@@ -166,18 +166,6 @@ func resourcesFor(ctx context.Context, k cluster, crd object) ([]object, error) 
 	return list(ctx, k, path, kind)
 }
 
-// A fresh installation cannot already have a Git binding.
-func emptyResources(ctx context.Context, k cluster, crd object) error {
-	items, err := resourcesFor(ctx, k, crd)
-	if err != nil {
-		return err
-	}
-	if len(items) != 0 {
-		return errForeign
-	}
-	return nil
-}
-
 func inventory(ctx context.Context, k cluster, uid string) (map[string]object, error) {
 	if !intent.UUID(uid) || checkUID(ctx, k, uid, "") != nil {
 		return nil, errIdentity

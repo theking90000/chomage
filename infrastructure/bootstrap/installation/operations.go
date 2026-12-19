@@ -18,7 +18,7 @@ import (
 
 // Only authenticated reads are repeatable. A proof is minted by an observation
 // of one installed boot. Its one-shot capability cannot be reconstructed from
-// an installation checkpoint.
+// Git.
 type proof struct {
 	boot  string
 	start func(context.Context, intent.Config, func(context.Context) error) error

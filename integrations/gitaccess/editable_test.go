@@ -106,8 +106,8 @@ func TestDeclinePreservesEntireCheckout(t *testing.T) {
 	}
 	before := index()
 	marker := filepath.Join(t.TempDir(), "committed")
-	t.Setenv("CHECKPOINT_MARKER", marker)
-	beforeGit(t, "commit-tree", "touch \"$CHECKPOINT_MARKER\"")
+	t.Setenv("COMMIT_MARKER", marker)
+	beforeGit(t, "commit-tree", "touch \"$COMMIT_MARKER\"")
 	declined := errors.New("declined")
 	if _, err := r.Commit(ctx, c, files, files, "Review my YAML", func(context.Context, []byte) error { return declined }); !errors.Is(err, declined) {
 		t.Fatal("expected decline", err)

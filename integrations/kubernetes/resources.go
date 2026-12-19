@@ -1,13 +1,7 @@
 // Package kubernetes encodes native resources without a cluster dependency.
 package kubernetes
 
-import (
-	"bytes"
-	"encoding/json"
-	"errors"
-
-	"go.yaml.in/yaml/v3"
-)
+import "encoding/json"
 
 type Fields = map[string]any
 type Object struct {
@@ -33,19 +27,4 @@ func (o Object) Map() Fields {
 func (o Object) MarshalJSON() ([]byte, error) { return json.Marshal(o.Map()) }
 func Resource(api, kind, namespace, name string, fields Fields) Object {
 	return Object{APIVersion: api, Kind: kind, Metadata: Metadata{Name: name, Namespace: namespace}, Fields: fields}
-}
-
-func YAML(objects []Object) ([]byte, error) {
-	var buf bytes.Buffer
-	e := yaml.NewEncoder(&buf)
-	e.SetIndent(2)
-	for _, o := range objects {
-		if err := e.Encode(o); err != nil {
-			return nil, errors.New("cannot serialize generated resource")
-		}
-	}
-	if err := e.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }

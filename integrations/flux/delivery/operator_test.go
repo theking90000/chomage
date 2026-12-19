@@ -17,7 +17,7 @@ import (
 
 func TestOperatorDelegation(t *testing.T) {
 	ctx := t.Context()
-	k, api := fixture(t, "empty", false, oci)
+	k, api := fixture(t, "empty", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	declared := "sha256:" + strings.Repeat("a", 64)
@@ -50,7 +50,7 @@ func TestOperatorDelegation(t *testing.T) {
 	}
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
-	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.bindScope())
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
 	if checks != 2 || api.live[grant]["subjects"] == nil {
 		t.Fatal("missing admission checks or delegation")
@@ -80,6 +80,7 @@ func TestOperatorDelegation(t *testing.T) {
 	if len(changes) != 2 {
 		t.Fatalf("expected revoke and restore, got %d changes", len(changes))
 	}
+	must(t, k.bindScope())
 	for _, change := range changes {
 		if change.object.Kind == "OCIRepository" {
 			before := len(api.writes)
@@ -98,7 +99,7 @@ func TestOperatorDelegation(t *testing.T) {
 }
 
 func TestOperatorSecret(t *testing.T) {
-	k, api := fixture(t, "complete", false, "")
+	k, api := fixture(t, "complete", "")
 	k.operatorIdentity = []byte("synthetic operator identity")
 	desired := k.desired()
 	for _, obj := range desired {
@@ -113,7 +114,7 @@ func TestOperatorSecret(t *testing.T) {
 	if key(obj) != "Secret/sync/chomage-operator-age" || obj.Fields["immutable"] != true || field(obj.Fields, "data", "identity") != base64.StdEncoding.EncodeToString(k.operatorIdentity) {
 		t.Fatal("wrong identity or namespace")
 	}
-	must(t, k.authorize(false, changes, []string{changes[0].description()}, agree))
+	must(t, k.bindScope())
 	must(t, k.apply(t.Context(), changes[0]))
 	live := api.live[key(obj)]
 	if action, err := inspect(obj, live); err != nil || action != nil {
@@ -126,7 +127,7 @@ func TestOperatorSecret(t *testing.T) {
 }
 
 func TestPrivateRegistryAndWriter(t *testing.T) {
-	k, api := fixture(t, "empty", false, oci)
+	k, api := fixture(t, "empty", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage", Credential: "pull"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
@@ -139,7 +140,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	}
 	changes, err := k.inspectAll(ctx, desired)
 	must(t, err)
-	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.bindScope())
 	slices.Reverse(changes) // Input order must not dictate dependency order.
 	checks := 0
 	k.verifyRevision = func(ctx context.Context) error { checks++; return ctx.Err() }
@@ -182,7 +183,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 }
 
 func TestNewControllerInExistingRelease(t *testing.T) {
-	k, api := fixture(t, "complete", false, oci)
+	k, api := fixture(t, "complete", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
@@ -204,12 +205,12 @@ func TestNewControllerInExistingRelease(t *testing.T) {
 	if len(changes) != 3 {
 		t.Fatal("expected only network account, role and binding", len(changes))
 	}
-	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.bindScope())
 	must(t, k.applyChanges(t.Context(), changes, nil, &Result{}))
 }
 
 func TestOperatorBootstrap(t *testing.T) {
-	k, api := fixture(t, "core", false, oci)
+	k, api := fixture(t, "core", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
@@ -219,7 +220,7 @@ func TestOperatorBootstrap(t *testing.T) {
 	ctx := t.Context()
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
-	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.bindScope())
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
 	const sourceID = "OCIRepository/chomage-system/chomage-platform"
 	const syncID = "Kustomization/chomage-system/chomage-platform"
@@ -256,7 +257,7 @@ func TestOperatorBootstrap(t *testing.T) {
 }
 
 func TestControllerObservationUpgrade(t *testing.T) {
-	k, api := fixture(t, "complete", false, oci)
+	k, api := fixture(t, "complete", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
@@ -282,7 +283,7 @@ func TestControllerObservationUpgrade(t *testing.T) {
 	if len(changes) != 4 {
 		t.Fatal("expected scoped controller reads", len(changes))
 	}
-	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.bindScope())
 	must(t, k.applyChanges(t.Context(), changes, nil, &Result{}))
 	if changes, err = k.inspectAll(t.Context(), k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("unstable observer permissions", err)

@@ -7,7 +7,7 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 | Change or responsibility | Owner | Who acts |
 | --- | --- | --- |
 | Recover credentials from a private checkout and master password | Bootstrap only | The [profile code](../infrastructure/bootstrap/profile/) decrypts identities, derives public keys and prepares temporary clients. Master material stays outside Kubernetes. |
-| Verify the checkout, remote revision, machine identity, cluster identity and trust anchors before privileged writes | Bootstrap only | The CLI stops on inconsistent or ambiguous evidence. |
+| Verify the checkout, remote revision, machine identity, cluster identity and trust anchors before privileged writes | Bootstrap only | The CLI binds [delivery](../integrations/flux/delivery/) to the master session and exact published revision. It stops on inconsistent or ambiguous evidence. Reopen the trusted checkout and observe again after interruption. |
 | `Machine` discovery and Debian handoff | Bootstrap only | The [installer](../infrastructure/bootstrap/installation/) verifies SSH and hardware, prepares Talos and requires approval before disk erasure. |
 | `Cluster` and `ClusterMember` provisioning | Bootstrap only | Install the first control plane, initialize an observed empty etcd once and join declared workers. Version declarations constrain installation and verification. They do not schedule automatic upgrades. |
 | `RetiredMachine` | Bootstrap only | Check both former name and hardware UUID against authenticated Kubernetes membership. Stop for review on a match or incomplete evidence. No automatic drain, voter removal or wipe. |
@@ -19,7 +19,7 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 | Git, operator age and `Registry` credentials | Bootstrap only | Project scoped Secrets for the Git reader, separate writer, operator identity and private package pulls. Project repository application credentials only under their explicit grant. |
 | Platform trust and sync | Bootstrap only | Seed the GitRepository, both Kustomizations, HelmRepository and platform OCIRepository. Lock the platform source URL and grant only scoped installer access. The digest handoff is described below. |
 | Platform chart sources and both HelmReleases | Cluster only | Flux kustomize-controller applies the [pinned bundle](../applications/chomage/release/), checks health and prunes obsolete resources within its permissions. |
-| `RepositoryApplication` authorization | Bootstrap only | Check isolation, capacity, chart and Git access before seeding the protected release in `chomage-repository`. Removing the declaration requires explicit review of retained access. |
+| `RepositoryApplication` authorization | Bootstrap only | Revalidate the committed access grant, isolation, capacity, chart and Git revision before seeding the protected release in `chomage-repository`. Removing the declaration requires explicit review of retained access. |
 | Git and OCI artifact retrieval | Cluster only | Flux source-controller fetches the configured revision or digest and publishes artifact status. |
 | Chomage **CRD objects** | Cluster only | Flux helm-controller installs and upgrades the [schema chart](../applications/chomage-crds/chart/crds/) using the dedicated installer. |
 | Chomage **resource instances** | Cluster only | Flux kustomize-controller applies and prunes declarations from `main` in the workload namespace. This includes encrypted `Key` objects. |
@@ -44,6 +44,6 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 
 `chomage init`, `chomage create`, manual Git edits and an authorized dashboard are explicit editors. They can propose changes to Git. Reconciliation never commits them. `--validate`, `--plan`, `recovery check` and WireGuard export are inspection or recovery tools. The `kubectl` and `talosctl` wrappers run the user's requested client commands.
 
-The chart also carries the `Tunnel` schema. New encrypted instances declare `Network` and `NetworkMember`. Bootstrap derives the runtime tunnel. No separate Tunnel controller runs.
+The chart retains [historical fields and the Tunnel API](resources/README.md#historical-inputs) for inspection. Bootstrap derives a runtime tunnel from `Network` and `NetworkMember` declarations. No controller migrates or deletes historical assignments on schema upgrade.
 
 Git hosting, registry availability, provider lifecycle, external devices and application backups remain external responsibilities. Product workflows publish artifacts separately. No controller currently selects newer OCI versions and writes them back to Git.

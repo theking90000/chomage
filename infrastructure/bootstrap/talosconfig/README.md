@@ -4,27 +4,9 @@ This package generates and validates configuration in memory using the Talos v1.
 
 ## API and custody
 
-1. For a **new cluster**, call `NewSecrets(ctx, Version)` once. Protect the
-   native export in the instance's encrypted recovery archive before using
-   it. For subsequent runs and recovery, supply the existing export. A new
-   export creates a different cluster identity.
-2. Call `Generate(ctx, Request)` for each node. Set `Name`, `Hostname`,
-   `Role` (`controlplane` or `worker`), `NodeCount`, `Endpoint` (an IP for the
-   Kubernetes API on TCP 6443), `TalosVersion`, `KubernetesVersion`, `Disk`,
-   `Installer`, `Secrets` and the network fields below. `AdditionalSANs` adds
-   management IPs to the machine certificate and, on control planes, the API
-   certificate. Each call returns one strictly validated machine configuration.
-3. Use `InitialClients(ctx, Request)` once for the installing operator.
-   It returns `intent.Trust` with the two certificate fingerprints, a Talos
-   client and a Kubernetes client. The system UID remains empty until the
-   caller authenticates the new cluster and binds the real `kube-system` UID.
-   This call uses the cluster name, control plane role, versions, secrets
-   and endpoint. Supply a verified control plane IP serving both APIs.
-   For an operator Tunnel, use the private hub IPv4 for both the
-   client endpoint and the machine's Kubernetes endpoint.
-   A Kubernetes-only load balancer will not work. Preserve each client
-   in its own encrypted Key resource for retries. `TalosClient(ctx,
-   Request)` issues just the Talos credential when needed separately.
+1. During init, [the profile package](../profile/bundle.go) calls `NewSecrets` once and `SplitSecrets` separates the long-lived credentials into individually encrypted [Keys](../../../docs/resources/key.md). Recovery reconstructs the native export from those same keys. Generating new roots would create a different cluster identity.
+2. Each unlocked session calls `InitialClients` with that export, the cluster name, control plane role, versions and verified private control plane IP serving both APIs. The result includes both CA fingerprints, a Talos client and a Kubernetes client. The clients live in the temporary session. The installer observes the `kube-system` UID through the authenticated Kubernetes API. Neither the clients nor this observation belongs in Git.
+3. Build the target request using the [installation view](#in-memory-installation-views). Supply the original export, node identity and role, versions, count, API endpoint, disk, digest-pinned installer and network configuration. `Generate(ctx, Request)` returns one strictly validated machine configuration. `AdditionalSANs` adds management IPs to the machine certificate and, on control planes, the API certificate.
 
 The Talos client has the `os:admin` role. The Kubernetes profile follows
 the [Talos 1.14.8 generator](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/kubeconfig/generate.go)
@@ -34,7 +16,7 @@ P-256 client certificate valid for up to 365 days from issuance, capped by
 the CA expiry. Clock skew allowance is at most 10 seconds. These credentials
 grant full administrative power. Never issue them to a workload or dashboard.
 
-All three results and the mesh patch are **private**. Control plane
+The export, client credentials, machine configuration and mesh patch are **private**. Control plane
 configurations include cluster signers. Workers get public trust roots,
 join credentials and their own WireGuard key. Keep all of these materials
 out of logs, command arguments, unencrypted Git files and dashboards.
@@ -60,7 +42,7 @@ enrolled machines, including a pending join. Waiting declarations get no
 routes or permissions. The operator peer has its own private /32 for hub API access. Workers initiate authenticated UDP sessions through NAT.
 
 Use `InstallationRequest(c, private)` for the first control plane and
-`WorkerRequest(c, private)` for the worker named by `trust.joining`.
+`WorkerRequest(c, private)` for the worker selected in memory.
 The installer derives the worker target, current operation and observed system UID in memory. Those values never enter the instance YAML. Supply only that target's WireGuard private
 key. Set the returned request's `Secrets` to the authenticated cluster
 export, call `Generate` and clear the private patch promptly. Never
@@ -76,6 +58,8 @@ Key resources and installation target before generation and pass the resulting b
 to the in-memory Talos embedded configuration builder. Authenticate the live system UID separately.
 
 ## Network modes
+
+Live installation uses the private management network. The lower-level generator retains standalone rendering for offline validation.
 
 - **Standalone mode** requires one control plane, the physical `Link` and an
   `AdminIPv4` /32. Use DHCP by leaving `IPv4` and `Gateway4` unset or supply
@@ -124,7 +108,7 @@ anti-spoofing and block plain cluster traffic on public links upstream.
 Keep mutual TLS enabled. Verify first-boot connectivity, the actual source
 addresses, lease renewal, tunnel forwarding, MTU and API access separately.
 
-## Adding a worker to an existing Tunnel
+## Adding a worker to a management network
 
 [Installation](../installation/README.md#adding-workers-and-peers-together) verifies the existing membership and reconciles independent network changes first. `JoinNetworks` derives the two memberships used for admission checks. Only authenticated Talos reads establish the previous host configuration.
 

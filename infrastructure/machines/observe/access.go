@@ -154,11 +154,6 @@ func pinned(ca, cert, key, digest string, at time.Time) bool {
 	return err == nil
 }
 
-// Credentials checks an explicitly supplied pair for administrative adoption.
-func Credentials(c intent.Config) (Access, error) {
-	return atPaths(c, os.Getenv("TALOSCONFIG"), os.Getenv("KUBECONFIG"))
-}
-
 // InDirectory uses only this operator session's projected pair.
 func InDirectory(c intent.Config, dir string) (Access, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
@@ -220,7 +215,7 @@ func CheckProfiles(c intent.Config, talos, kube []byte) error {
 }
 
 // CheckProfilesAt checks historical credentials before offline reissue. A zero
-// time selects the current clock. Only Credentials can grant live access.
+// time selects the current clock. Live access requires the projected session pair.
 func CheckProfilesAt(c intent.Config, talos, kube []byte, talosTime, kubeTime time.Time) error {
 	if err := c.ValidateAccess(); err != nil {
 		return err

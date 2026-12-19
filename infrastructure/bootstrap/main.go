@@ -195,9 +195,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		source = installation.FromCheckout(repo, desired, dir)
 		var stop func()
-		if base.Tunnel != nil {
-			detail("Opening the WireGuard transport")
-		}
+		detail("Opening the WireGuard transport")
 		ctx, stop, err = operator.Open(ctx, base, session)
 		if err == nil {
 			defer stop()
@@ -234,11 +232,12 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			detail("Preparing GitOps credentials")
 			operatorIdentity := session.OperatorIdentity()
 			defer clear(operatorIdentity)
-			writer, e := session.ClusterWriter(c)
+			reader, hosts, writer, e := session.DeliveryKeys(c)
 			if e != nil {
 				fmt.Fprintln(errOut, "Reconciliation stopped,", e)
 				return 1
 			}
+			defer clear(reader)
 			defer clear(writer)
 			registryAuth, e := session.RegistryAuth(c)
 			if e != nil {
@@ -246,13 +245,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 				return 1
 			}
 			defer clear(registryAuth)
-			authorized := func(bound intent.Config, revision string, _ []string) bool {
-				return !*planOnly && revision == source.Revision() && bound.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
-			}
-			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{
-				PlanOnly: *planOnly, Confirm: authorized, Profile: dir, Step: step, Detail: detail, Access: &access,
-				ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
-				Desired: &source.Desired, Revision: source.Revision(),
+			result, e := delivery.Reconcile(ctx, c, source, d.State, delivery.Options{
+				PlanOnly: *planOnly, Runtime: dir, Step: step, Detail: detail, Access: access,
+				Reader: reader, KnownHosts: hosts, ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
 			})
 			delivered = &result
 			switch {
@@ -265,7 +260,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 				if result.Pending != "" {
 					p.Change("gitops", "pending", result.Pending)
 				}
-			case c.Tunnel != nil:
+			default:
 				for _, name := range append([]string{c.Tunnel.Name}, slices.Sorted(maps.Keys(c.Additional))...) {
 					if err := recordNetworkVerification(ctx, access, source.Desired, keys, name, *planOnly, &p); err != nil {
 						p.Block(name, "verification", err.Error())

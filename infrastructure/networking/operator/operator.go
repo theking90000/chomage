@@ -31,8 +31,8 @@ var errTransport = errors.New("cannot establish the private operator transport")
 // Its caller must close the transport after the last client exits.
 func Open(ctx context.Context, c intent.Config, source KeySource) (context.Context, func(), error) {
 	t := c.Tunnel
-	if t == nil || t.Operator == nil {
-		return ctx, func() {}, nil
+	if !t.HasManagementPeer() {
+		return ctx, nil, errTransport
 	}
 	if err := ctx.Err(); err != nil {
 		return ctx, nil, err

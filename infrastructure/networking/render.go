@@ -110,10 +110,16 @@ func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
 	}
 	active := intent.Topology{}
 	for ip := range keys {
-		m := t.Members[ip]
-		m.Address = ip
-		if t.Members == nil && ip == t.Peers[t.Hub].Address {
-			m.Endpoint, m.Relay = t.Endpoint, true
+		m, ok := t.Members[ip]
+		if t.Members == nil {
+			// Only unkeyed offline fixtures and low-level meshes use a single
+			// implicit relay. Never synthesize a missing declared member.
+			m.Address = ip
+			if ip == t.Peers[t.Hub].Address {
+				m.Endpoint, m.Relay = t.Endpoint, true
+			}
+		} else if !ok || m.Address != ip {
+			return wg, errors.New("WireGuard peer has no matching NetworkMember")
 		}
 		active[ip] = m
 	}

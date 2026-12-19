@@ -31,7 +31,7 @@ func TestVerifySingle(t *testing.T) {
 	must(t, err)
 	m.Provisioning = &intent.Provisioning{User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: r.Link, AdminIPv4: r.AdminIPv4.String()}
 	c.Machines[r.Hostname] = m
-	s, err := SingleRequest(c)
+	s, err := InstallationRequest(c, nil)
 	must(t, err)
 	s.Secrets = r.Secrets
 	raw, err := Generate(t.Context(), s)

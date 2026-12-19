@@ -79,7 +79,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
-			k, f := fixture(t, "empty", false, oci)
+			k, f := fixture(t, "empty", oci)
 			k.config.Registry = "packages"
 			k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 			k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
@@ -164,7 +164,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 }
 
 func TestGrantRequiresLiveDelegation(t *testing.T) {
-	k, f := fixture(t, "empty", false, oci)
+	k, f := fixture(t, "empty", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
@@ -179,7 +179,7 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 	child(child(f.live["Cluster/applications/"+k.config.Cluster.Name], "spec"), "operator")["selfUpdate"] = false
 	changes, err := k.inspectAll(t.Context(), k.desired())
 	must(t, err)
-	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.bindScope())
 	if len(changes) != 1 || !changes[0].grantsSelfUpdate() {
 		t.Fatal("missing grant plan")
 	}

@@ -118,7 +118,7 @@ func TestSecretAndProcessBoundaries(t *testing.T) {
 		t.Fatal("invalid secrets accepted or reflected in error")
 	}
 	r.Role = "worker"
-	if out, err := TalosClient(t.Context(), r); out != nil || !errors.Is(err, errRequest) {
+	if _, out, kube, err := InitialClients(t.Context(), r); out != nil || kube != nil || !errors.Is(err, errRequest) {
 		t.Fatal("worker requested admin client")
 	}
 	if out, err := NewSecrets(t.Context(), "v1.14.7"); out != nil || !errors.Is(err, errTool) {

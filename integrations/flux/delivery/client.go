@@ -19,7 +19,9 @@ type client struct {
 	clusterWriter    []byte
 	access           observe.Access
 	config           intent.Config
-	approval         approval
+	credentials      credentials
+	bound            deliveryScope
+	verifySource     func(context.Context) error
 	uids             map[string]string
 	revision         string
 	verifyRevision   func(context.Context) error

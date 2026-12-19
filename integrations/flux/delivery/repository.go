@@ -34,11 +34,11 @@ func (k client) planRepository(ctx context.Context, writer []byte, state reconci
 		}
 		return p, nil
 	}
-	if len(writer) > 0 && bytes.Equal(writer, k.approval.identity) {
+	if len(writer) > 0 && bytes.Equal(writer, k.credentials.identity) {
 		return p, errBoundary
 	}
 	var err error
-	p.objects, err = flux.RepositoryResources(k.config, k.approval.identity, writer, k.approval.knownHosts, k.registryAuth)
+	p.objects, err = flux.RepositoryResources(k.config, k.credentials.identity, writer, k.credentials.knownHosts, k.registryAuth)
 	if err != nil {
 		return p, err
 	}
@@ -127,9 +127,9 @@ func (k client) scanRepository(ctx context.Context, objects []kubernetes.Object,
 	return count, nil
 }
 
-// Permission for the regular Git binding, even a persistent grant, can
-// never authorize the creation of a repository-capable workload.
-func (k client) deliverRepository(ctx context.Context, p repositoryPlan, confirm Confirm, planOnly bool, out *Result) error {
+// Revalidate the exact source independently after core delivery. The
+// repository client can only receive the access declared in this revision.
+func (k client) deliverRepository(ctx context.Context, p repositoryPlan, planOnly bool, out *Result) error {
 	if len(p.objects) == 0 {
 		return k.checkRetainedAccess(ctx)
 	}
@@ -138,23 +138,12 @@ func (k client) deliverRepository(ctx context.Context, p repositoryPlan, confirm
 		if planOnly {
 			return nil
 		}
-		if confirm == nil || !confirm(k.config, k.revision, slices.Clone(p.summary)) {
-			return errors.New("separate consent is required to delegate repository access")
-		}
-		var err error
-		if k.approval.readOnly || k.approval.oneRun {
-			k.approval, err = k.approval.authorizedOnce(k.config)
-		}
-		if err != nil {
+		if err := k.checkSource(ctx); err != nil {
 			return err
 		}
-		// A standing delivery grant cannot extend this separate decision.
-		// Cap the local copy checked again at dispatch after Git and API reads.
-		expires := time.Now().Add(5 * time.Minute)
-		if k.approval.grant.Expires.Before(expires) {
-			expires = k.approval.grant.Expires
-		}
-		k.approval.grant.Expires = expires
+		// Bound the entire delegation, including a stalled OCI fetch.
+		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
 		chart := slices.IndexFunc(p.objects, func(o kubernetes.Object) bool { return o.Kind == "OCIRepository" })
 		if chart < 0 {
 			return errBoundary
@@ -162,14 +151,14 @@ func (k client) deliverRepository(ctx context.Context, p repositoryPlan, confirm
 		for index := p.first; index < len(p.objects); index++ {
 			o := p.objects[index]
 			if index > chart {
-				if err = k.awaitChart(ctx, p.objects[chart], expires); err != nil {
+				if err := k.awaitChart(writeCtx, p.objects[chart]); err != nil {
 					return err
 				}
 			}
-			if err = k.checkRepositoryStep(ctx, p, index, expires); err != nil {
+			if err := k.checkRepositoryStep(writeCtx, p, index); err != nil {
 				return err
 			}
-			if err = k.submit(ctx, action{object: o, create: true}); err != nil {
+			if err := k.submit(writeCtx, action{object: o, create: true}); err != nil {
 				return err
 			}
 			out.Applied = append(out.Applied, "verified "+(action{object: o, create: true}).description())
@@ -192,7 +181,8 @@ func (k client) deliverRepository(ctx context.Context, p repositoryPlan, confirm
 	}
 }
 
-func (k client) awaitChart(ctx context.Context, source kubernetes.Object, expires time.Time) error {
+func (k client) awaitChart(ctx context.Context, source kubernetes.Object) error {
+	waited := false
 	for {
 		live, err := k.stable(ctx, source)
 		if err != nil {
@@ -202,21 +192,22 @@ func (k client) awaitChart(ctx context.Context, source kubernetes.Object, expire
 			return errRepositoryChanged
 		}
 		if current(live, source.Kind, "") {
+			if waited {
+				return k.checkSource(ctx)
+			}
 			return nil
-		}
-		if !time.Now().Before(expires) {
-			return errors.New("OCI chart digest unavailable, check publication and registry access before retrying")
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("repository chart digest unconfirmed before delegation, %w", ctx.Err())
 		case <-time.After(5 * time.Second):
+			waited = true
 		}
 	}
 }
 
-func (k client) checkRepositoryStep(ctx context.Context, p repositoryPlan, index int, expires time.Time) error {
-	if err := k.approval.valid(k.config); err != nil {
+func (k client) checkRepositoryStep(ctx context.Context, p repositoryPlan, index int) error {
+	if err := k.checkScope(); err != nil {
 		return err
 	}
 	if err := k.checkUID(ctx); err != nil {
@@ -238,10 +229,7 @@ func (k client) checkRepositoryStep(ctx context.Context, p repositoryPlan, index
 	if e != nil || pending != "" {
 		return errors.New("the active Git delivery binding changed before repository delegation")
 	}
-	if !time.Now().Before(expires) {
-		return errors.New("repository access approval expired")
-	}
-	return nil
+	return ctx.Err()
 }
 
 // An existing, approved client continues to be managed by the Helm controller.

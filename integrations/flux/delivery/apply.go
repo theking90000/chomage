@@ -22,9 +22,13 @@ var errOperatorPending = errors.New("self-update grant withheld")
 // Git revision can take a reconciliation interval to become available.
 func (k client) awaitSources(ctx context.Context, a action) error {
 	grant := a.grantsSelfUpdate()
-	if grant {
+	if grant || a.upgrade {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		limit := 5 * time.Minute
+		if grant {
+			limit = 2 * time.Minute
+		}
+		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
 	var sources []kubernetes.Object
@@ -35,10 +39,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 		}
 	}
 	for {
-		if a.upgrade && !k.permitted(a) {
-			return errRole
-		}
-		if err := k.approval.valid(k.config); err != nil {
+		if err := k.checkScope(); err != nil {
 			return err
 		}
 		if err := k.checkUID(ctx); err != nil {
@@ -159,17 +160,14 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	return nil
 }
 
-func (k client) apply(ctx context.Context, a action) error {
-	return k.applyGroup(ctx, []action{a})
-}
-
 func (k client) applyGroup(ctx context.Context, group []action) error {
-	if err := k.approval.valid(k.config); err != nil {
+	if err := k.checkScope(); err != nil {
 		return err
 	}
-	for _, a := range group {
-		if a.upgrade && !k.permitted(a) {
-			return errRole
+	// Recheck remote main after waiting for Flux and before expanding access.
+	if group[0].upgrade || group[0].grantsSelfUpdate() {
+		if err := k.checkSource(ctx); err != nil {
+			return err
 		}
 	}
 	if err := k.dependencies(ctx, group); err != nil {
@@ -235,7 +233,7 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 }
 
 func (k client) checkDispatch(ctx context.Context) error {
-	if k.verifyRevision == nil {
+	if k.verifyRevision == nil || k.verifySource == nil {
 		return errConcurrent
 	}
 	if err := k.verifyRevision(ctx); err != nil {
@@ -265,11 +263,8 @@ func (k client) write(ctx context.Context, a action) error {
 	}
 	defer clear(payload)
 	path += "?fieldManager=" + manager + "&fieldValidation=Strict"
-	if err := k.approval.valid(k.config); err != nil {
+	if err := k.checkScope(); err != nil {
 		return err
-	}
-	if a.upgrade && !k.permitted(a) {
-		return errRole
 	}
 	b, err := k.call(ctx, method, path, payload)
 	if err != nil {

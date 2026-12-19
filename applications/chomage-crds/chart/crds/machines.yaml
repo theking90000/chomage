@@ -60,7 +60,11 @@ spec:
                       type: string
                   type: object
                 role:
+                  description: Reserved for reading historical objects only.
                   type: string
+              x-kubernetes-validations:
+                - rule: "!has(self.role)"
+                  message: Move spec.role to a ClusterMember.
               required:
                 - address
               type: object

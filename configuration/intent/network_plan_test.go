@@ -67,13 +67,13 @@ func TestNetworkSelectionAndRoutes(t *testing.T) {
 		}
 	}
 	c := Config{Networks: map[string]Network{"home": {Subnet: "10.69.0.0/24"}, "backbone": {Subnet: "10.68.0.0/24"}}}
-	if c.bind(nil, true) == nil {
+	if c.bind(nil) == nil {
 		t.Fatal("ambiguous Kubernetes network accepted")
 	}
 	c.Cluster.Network = "backbone"
 	for _, route := range []string{"10.68.0.0/24", "10.244.0.0/24", "0.0.0.0/0", "192.168.1.1/24", "192.168.1.0/24"} {
 		c.NetworkMembers = map[string]NetworkMember{"pi": {Network: "home", Address: "10.69.0.1", Key: "pi", Routes: []string{route}}}
-		if err := c.bind(KeySet{"pi": {Type: "wireguard"}}, true); (err == nil) != (route == "192.168.1.0/24") {
+		if err := c.bind(KeySet{"pi": {Type: "wireguard"}}); (err == nil) != (route == "192.168.1.0/24") {
 			t.Fatal(route, err)
 		}
 	}

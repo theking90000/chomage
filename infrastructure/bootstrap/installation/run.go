@@ -48,8 +48,8 @@ func supported(c intent.Config) error {
 		c.Cluster.Talos != talosconfig.Version || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" {
 		return errors.New("automatic installation requires one control plane, supported component versions and a private main branch")
 	}
-	if len(c.Machines) > 1 && c.Tunnel == nil {
-		return errors.New("workers need a Tunnel")
+	if !c.Tunnel.HasManagementPeer() {
+		return errors.New("installation requires a management Network with a private recovery peer")
 	}
 	return c.DeliveryPrerequisites()
 }

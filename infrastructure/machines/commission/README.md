@@ -3,7 +3,7 @@
 This package implements one transition from an installed Talos v1.14.8
 control plane to a Kubernetes v1.37.1 cluster with a verified system UID.
 It accepts one enrolled metal machine with one management IPv4 address
-and an optional first WireGuard hub.
+and, for live bootstrap, a derived WireGuard management interface.
 Waiting worker declarations remain outside the first control plane's
 installation view. The CLI rechecks the full published revision before
 dispatch. A bound cluster or worker join cannot initialize etcd.
@@ -18,26 +18,26 @@ upgrade, snapshot restore, reset, Git or Flux operation.
 2. Keep the proof in process under exclusive administration. Call `Bootstrap` once with a callback that verifies the published revision. It repeats the checks, consumes the proof across copies and issues one [single-node bootstrap command](https://github.com/siderolabs/talos/blob/v1.14.8/cmd/talosctl/cmd/talos/bootstrap.go).
 3. After dispatch, including a lost reply, poll only `Ready` under a deadline. It verifies Talos health, one healthy voting member, the Kubernetes [readiness endpoint](https://kubernetes.io/docs/reference/using-api/health-checks/), release, node identity, matching Linux boot ID, control plane taint and node health. It returns the same active `kube-system` UID observed before and after reading the node.
 
-The installer holds this UID and the current operation in memory. A new invocation starts with authenticated discovery. Missing Kubernetes connectivity alone never proves that etcd is empty.
+The installer keeps the UID and current operation in memory. Commissioning writes no progress or trust to Git. A new invocation starts with authenticated discovery. Missing Kubernetes connectivity alone never proves that etcd is empty.
 
 ## Management and node addresses
 
 The physical uplink and the initial SSH connection use `Machine.spec.address`. After
 installation, Talos and Kubernetes clients use `Config.ClientAddress`.
-When the hub has an enrolled operator this must be the hub's private
-WireGuard address. Otherwise it remains the management address. Talos RPC
-metadata, etcd status and directory listings must identify the same client
-target. In either Tunnel mode `Config.NodeAddress` selects the private hub
-address for etcd and Kubernetes node identity. The public UDP endpoint
-supplies the WireGuard listener port and may have a different IP behind NAT.
+Live commissioning addresses both APIs through the private control
+plane peer. The lower-level offline checks also support a management
+address without an operator. Talos RPC metadata, etcd status and directory
+listings must identify the same client target. With WireGuard,
+`Config.NodeAddress` selects the private hub address for etcd and Kubernetes
+node identity. The public UDP endpoint supplies the WireGuard listener
+port and may have a different IP behind NAT.
 
 Commissioning checks the observed [LinkStatus](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/machinery/resources/network/link_status.go)
 of `wg0` against the enrolled key, configured port, MTU 1420 and zero firewall
-mark. A hub without an operator must report an explicit empty peer list.
-With an operator, the hub must report exactly its public key, its single
-allowed /32 and the matching static kernel route through `wg0` sourced
-from the hub address. The operator endpoint can be unknown or roam across
-IPv4 addresses and ports. No persistent keepalive is allowed on the hub.
+mark. The observed peers must match the [network plan](../../networking/render.go),
+including enrolled external peers. Live bootstrap also verifies the recovery
+peer's public key and allowed /32 and the routes through `wg0`. The operator
+endpoint can be unknown or roam across IPv4 addresses and ports.
 Commissioning requires the kernel interface
 flags `UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP`. The
 [Talos node address controller](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/network/node_address.go)
@@ -87,6 +87,5 @@ conflicting administration and reuse of the initial signing roots.
 A lost proof requires fresh evidence of an empty system. Unsupported layouts,
 missing evidence and unexpected API responses stop the transition.
 
-Tests use synthetic keys and API transcripts. The real client binaries only
-generate or read local configuration and print client versions. The full
-dispatch and readiness drill uses local command substitutes.
+Tests use synthetic keys and API transcripts. They exercise the one-shot
+proof and readiness checks without dispatching a real bootstrap request.

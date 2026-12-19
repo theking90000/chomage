@@ -39,7 +39,7 @@ func enrollment(t *testing.T) Config {
 	return c
 }
 
-func TestDraftAndCheckpoints(t *testing.T) {
+func TestOfflineInstallationProjections(t *testing.T) {
 	unbound := enrollment(t)
 	unbound.Cluster.Trust = Trust{}
 	unbound.Machines = nil
@@ -57,30 +57,28 @@ func TestDraftAndCheckpoints(t *testing.T) {
 	for _, phase := range []string{Prepared, Installing, StartingEtcd} {
 		t.Run(phase, func(t *testing.T) {
 			c := enrollment(t)
-			c.Cluster.Trust.SystemUID = ""
-			c.Cluster.Trust.Pending = phase
 			f, err := Split(c)
 			if err != nil {
 				t.Fatal(err)
 			}
+			c.Cluster.Trust.SystemUID = ""
+			c.Cluster.Trust.Pending = phase
+			if _, err := Split(c); err == nil {
+				t.Fatal("serialized an installation operation")
+			}
+			// Old unkeyed test data remains readable as an offline draft.
+			if err := f.Put("Cluster", c.Cluster.Name, RootFile, offlineCluster{c.ClusterResource(), c.Cluster.Trust}); err != nil {
+				t.Fatal(err)
+			}
 			got, err := f.Draft()
 			if err != nil || !reflect.DeepEqual(got, c) || got.ValidateCredentials() != nil {
-				t.Fatal("checkpoint lost required pins", err)
+				t.Fatal("offline projection lost required pins", err)
 			}
 			if got.Validate() == nil {
 				t.Fatal("pending state authorized normal reconciliation")
 			}
 			if live, err := f.Compile(); err == nil || !reflect.DeepEqual(live, Config{}) {
 				t.Fatal("pending state compiled for ordinary use")
-			}
-			c.Cluster.Trust.Pending = ""
-			c.Cluster.Trust.SystemUID = "9d1c26df-b04f-4e16-adf5-5bcfaf045d1f"
-			if err := f.Put("Cluster", c.Cluster.Name, "ignored.yaml", c.ClusterResource()); err != nil {
-				t.Fatal(err)
-			}
-			live, err := f.Compile()
-			if err != nil || !reflect.DeepEqual(live, c) {
-				t.Fatal("completed enrollment lost configuration", err)
 			}
 		})
 	}
@@ -89,6 +87,10 @@ func TestDraftAndCheckpoints(t *testing.T) {
 func TestRejectAggregateConfig(t *testing.T) {
 	for _, pending := range []string{"", Prepared} {
 		c := enrollment(t)
+		f, err := Split(c)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if pending != "" {
 			c.Cluster.Trust.SystemUID, c.Cluster.Trust.Pending = "", pending
 		}
@@ -104,16 +106,12 @@ func TestRejectAggregateConfig(t *testing.T) {
 		}
 		reject(t, Files{"input.yaml": legacy})
 		reject(t, Files{"input.yaml": append([]byte("layout: files\n"), legacy...)})
-		f, err := Split(c)
-		if err != nil {
-			t.Fatal(err)
-		}
 		f["other.yaml"] = legacy
 		reject(t, f)
 	}
 }
 
-func TestUnsafeCheckpoints(t *testing.T) {
+func TestUnsafeInstallationProjections(t *testing.T) {
 	for name, edit := range map[string]func(*Config){
 		"unknown":          func(c *Config) { c.Cluster.Trust.Pending = "UNPRINTABLE" },
 		"already-bound":    func(c *Config) { c.Cluster.Trust.SystemUID = "9d1c26df-b04f-4e16-adf5-5bcfaf045d1f" },
@@ -242,8 +240,45 @@ func keyDoc(t *testing.T, name string, k Key) []byte {
 	return data
 }
 
+func declarations(t *testing.T) (Config, Files) {
+	t.Helper()
+	c := enrollment(t)
+	c.Cluster.Trust = Trust{}
+	c.ClusterMembers = map[string]ClusterMember{"primary": {Cluster: c.Cluster.Name, Machine: "beacon", Role: "controlplane"}}
+	f, err := Split(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, f
+}
+
+func TestEncryptedInstancesRejectOfflineFields(t *testing.T) {
+	c, f := declarations(t)
+	if err := f.PutKeys(testKeys(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ path, field string }{
+		{RootFile, "trust: {}"}, {RootFile, "trust: {pending: installing}"}, {"machine-beacon.yaml", "role: ''"}, {"machine-beacon.yaml", "role: controlplane"},
+	} {
+		edited := maps.Clone(f)
+		edited[test.path] = bytes.Replace(edited[test.path], []byte("spec:\n"), []byte("spec:\n  "+test.field+"\n"), 1)
+		reject(t, edited)
+	}
+	var err error
+	f["extra.yaml"], err = Encode(NewResource("Tunnel", "backbone", Tunnel{Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject(t, f)
+	c.Cluster.Trust = enrollment(t).Cluster.Trust
+	doc, err := Encode(NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
+	if err != nil || bytes.Contains(doc, []byte("trust:")) {
+		t.Fatal("exported runtime trust", err)
+	}
+}
+
 func TestKeysAreIndependentOfPublicConfig(t *testing.T) {
-	want, f := splitFixture(t)
+	want, f := declarations(t)
 	if got, err := f.Keys(); err != nil || got != nil {
 		t.Fatal("unexpected keys", err)
 	}
@@ -254,7 +289,7 @@ func TestKeysAreIndependentOfPublicConfig(t *testing.T) {
 	if got, err := f.Keys(); err != nil || !maps.Equal(got, keys) {
 		t.Fatal("incomplete Key set", err)
 	}
-	if got, err := f.Compile(); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := f.Draft(); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("public config must omit Key material", err)
 	}
 	data := f[KeysFile]
@@ -301,7 +336,7 @@ func TestPutKeysPreservesAdjacentResources(t *testing.T) {
 }
 
 func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
-	want, f := splitFixture(t)
+	want, f := declarations(t)
 	first := bytes.TrimSuffix(f[RootFile], []byte("\n"))
 	f[KeysFile] = first
 	delete(f, RootFile)
@@ -309,7 +344,7 @@ func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
 	if err := f.PutKeys(keys); err != nil || !bytes.HasPrefix(f[KeysFile], first) {
 		t.Fatal("lost the Cluster already in keys.yaml", err)
 	}
-	if got, err := f.Compile(); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := f.Draft(); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("existing cluster changed", err)
 	}
 	before := maps.Clone(f)

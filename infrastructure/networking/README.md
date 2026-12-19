@@ -10,7 +10,7 @@ Ordinary peers use the [NetworkMember routing rules](../../docs/resources/networ
 
 The [operator](operator/operator.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private hub at TCP 50000 or 6443. Mutual TLS remains between the native clients and the hub. No host interface or persistent route is created. The operator cannot route to a worker directly. The hub proxies authenticated Talos requests to enrolled peers.
 
-Lower-level meshes without an operator use explicit transport source ranges when spokes are present. Their administrator CIDRs and transport rules have no role in the portable enrollment flow.
+Live bootstrap requires an explicit management topology and recovery peer. Every active peer must have a matching NetworkMember. Only the offline format and lower-level meshes without a topology use the single hub as an implicit relay. Meshes without an operator retain explicit transport source ranges when spokes are present. Never discard such restrictions during a migration.
 
 ## Example with a single reachable relay
 

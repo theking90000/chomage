@@ -10,11 +10,8 @@ func waitingWorkers(t *testing.T) Config {
 	t.Helper()
 	c := enrollment(t)
 	n := Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24"}
-	var err error
-	c.Tunnel, err = n.WithPeer("beacon", testTunnelKey(t, 1), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	n.Peers = map[string]TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: testTunnelKey(t, 1)}}
+	c.Tunnel = &n
 	c.Machines["west"] = Machine{Role: "worker", Address: "192.168.10.11"}
 	c.Machines["arm"] = Machine{Role: "worker", Address: "192.168.10.12"}
 	return c
@@ -61,7 +58,7 @@ func TestWaitingWorkersAreNotMembers(t *testing.T) {
 	}
 }
 
-func TestWorkerCheckpointPreservesClusterIdentity(t *testing.T) {
+func TestWorkerProjectionPreservesClusterIdentity(t *testing.T) {
 	c := waitingWorkers(t)
 	m := c.Machines["beacon"]
 	m.Role, m.Hostname, m.Address = "worker", "west", c.Machines["west"].Address
@@ -70,11 +67,7 @@ func TestWorkerCheckpointPreservesClusterIdentity(t *testing.T) {
 	if _, err := Split(c); err == nil {
 		t.Fatal("lost worker peer was treated as a fresh declaration")
 	}
-	var err error
-	c.Tunnel, err = c.Tunnel.WithPeer("west", testTunnelKey(t, 2), "203.0.113.11")
-	if err != nil {
-		t.Fatal(err)
-	}
+	c.Tunnel.Peers["west"] = TunnelPeer{Address: "10.68.0.2", PublicKey: testTunnelKey(t, 2), Source: "203.0.113.11"}
 	c.Cluster.Trust.Joining = "west"
 	for _, stage := range []string{Prepared, Installing} {
 		c.Cluster.Trust.Pending = stage
@@ -85,12 +78,7 @@ func TestWorkerCheckpointPreservesClusterIdentity(t *testing.T) {
 		if e != nil || len(a.Machines) != 1 || len(b.Machines) != 2 || a.NodeAddress("west") != "" || b.NodeAddress("west") != "10.68.0.2" || a.Cluster.Trust != b.Cluster.Trust || b.Cluster.Trust.SystemUID != c.Cluster.Trust.SystemUID {
 			t.Fatal("inconsistent old or new membership", e)
 		}
-		if ip, err := a.Tunnel.NextAddress(); err != nil || ip != b.NodeAddress("west") {
-			t.Fatal("preview and allocation differ")
-		}
-		if c.Cluster.Trust.CanAdvance(Trust{Pending: StartingEtcd}) || c.Cluster.Trust.CanAdvance(a.Cluster.Trust) != (stage == Installing) {
-			t.Fatal("wrong worker transition")
-		}
+
 	}
 	for _, alter := range []func(*Config){
 		func(x *Config) { x.Cluster.Trust.Joining = "beacon" },
@@ -104,7 +92,7 @@ func TestWorkerCheckpointPreservesClusterIdentity(t *testing.T) {
 		x := c
 		alter(&x)
 		if _, e := Split(x); e == nil || x.ValidateCredentials() == nil {
-			t.Fatal("accepted a mismatched checkpoint")
+			t.Fatal("accepted a mismatched worker projection")
 		}
 	}
 	for _, ip := range []string{"", "10.0.0.4", "::1", "100.64.0.2", "203.0.113.1/32", "0.1.1.1", "255.255.255.255", "240.0.0.2"} {
@@ -146,6 +134,9 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 		t.Fatal(err)
 	}
 	base.Cluster.Trust = pins
+	if _, err := Split(base); err == nil {
+		t.Fatal("serialized a resolved runtime configuration")
+	}
 	state := Installation{Machines: map[string]Machine{"beacon": c.Machines["beacon"]}, SystemUID: pins.SystemUID}
 	view := state.View(base)
 	if err := view.Validate(); err != nil {

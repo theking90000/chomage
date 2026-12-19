@@ -18,6 +18,10 @@ spec:
         openAPIV3Schema:
           properties:
             spec:
+              description: Historical peer assignments retained for inspection.
+              x-kubernetes-validations:
+                - rule: "false"
+                  message: Declare Network and NetworkMember resources with explicit addresses.
               properties:
                 endpoint:
                   type: string

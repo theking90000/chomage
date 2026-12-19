@@ -39,9 +39,9 @@ func decodeNamed[T any](r location, dst *map[string]T) error {
 
 // Resolve references only after reading every document. A Machine alone
 // never authorizes provisioning or grants membership in a network.
-func (c Config) bind(keys KeySet, draft bool) error {
+func (c Config) bind(keys KeySet) error {
 	for name, m := range c.Machines {
-		if m.Role != "" && (draft && keys != nil || len(c.ClusterMembers) > 0) {
+		if m.Role != "" && len(c.ClusterMembers) > 0 {
 			return fmt.Errorf("Machine %s specifies a role, move it to ClusterMember", name)
 		}
 	}

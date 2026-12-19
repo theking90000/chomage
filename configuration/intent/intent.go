@@ -56,7 +56,7 @@ type Cluster struct {
 	Talos      string         `yaml:"talos"`
 	Kubernetes string         `yaml:"kubernetes"`
 	Flux       string         `yaml:"flux"`
-	Trust      Trust          `yaml:"trust,omitempty"`
+	Trust      Trust          `yaml:"-"`
 }
 
 type Trust struct {
@@ -362,7 +362,7 @@ func (c Config) validate(draft bool) error {
 	} else if t.Pending != "" {
 		if !draft || c.GitOps == nil || !c.GitOps.SingleBranch() || (len(c.Retired) > 0 && t.SystemUID == "") ||
 			!slices.Contains([]string{Prepared, Installing, StartingEtcd}, t.Pending) {
-			return errors.New("installation checkpoint cannot authorize ordinary cluster access")
+			return errors.New("installation targets cannot authorize ordinary cluster access")
 		}
 		if err := c.validateTarget(); err != nil {
 			return err

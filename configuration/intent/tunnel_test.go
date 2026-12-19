@@ -41,10 +41,7 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 		t.Fatal("changed the direct transport")
 	}
 	draft.Tunnel.Endpoint = "203.0.113.32:51821"
-	hub, err := draft.Tunnel.WithPeer("beacon", testTunnelKey(t, 1), "")
-	if err != nil || draft.Tunnel.Peers != nil {
-		t.Fatal("assigned before approval", err)
-	}
+	hub := draft.Tunnel.WithPreparedPeer("beacon", TunnelPeer{Address: "10.68.0.1", PublicKey: testTunnelKey(t, 1)})
 	c.Tunnel = hub
 	c.Cluster.Trust = ready
 	if err := c.Validate(); err != nil || c.NodeAddress("beacon") != "10.68.0.1" || c.Machines["beacon"].Address != "192.0.2.10" {
@@ -57,9 +54,9 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 	a.Identity.MAC = "02:00:00:00:00:11"
 	a.Identity.UUID = "59e927e5-2450-46c9-8682-07af5d6e0fd9"
 	c.Machines["localvm"] = a
-	t2, err := hub.WithPeer("localvm", testTunnelKey(t, 2), "203.0.113.47")
-	if err != nil || len(hub.Peers) != 1 || hub.Peers["beacon"] != t2.Peers["beacon"] {
-		t.Fatal("existing lease moved", err)
+	t2 := hub.WithPreparedPeer("localvm", TunnelPeer{Address: "10.68.0.2", PublicKey: testTunnelKey(t, 2), Source: "203.0.113.47"})
+	if len(hub.Peers) != 1 || hub.Peers["beacon"] != t2.Peers["beacon"] {
+		t.Fatal("existing assignment moved")
 	}
 	c.Tunnel = t2
 	if err := c.Validate(); err != nil || c.NodeAddress("localvm") != "10.68.0.2" || a.Address == c.NodeAddress("localvm") {
@@ -78,15 +75,16 @@ func TestTunnelIndependentOfMachineAddress(t *testing.T) {
 			t.Fatal("tunnel field on Machine", field)
 		}
 	}
-	for _, name := range []string{"beacon", "localvm", "else"} {
-		if _, err := t2.WithPeer(name, testTunnelKey(t, 2), "203.0.113.47"); err == nil {
-			t.Fatal("reused peer identity", name)
+	for _, peer := range []TunnelPeer{
+		{Address: "10.68.0.3", PublicKey: testTunnelKey(t, 1), Source: "203.0.113.47"},
+		{Address: "10.68.0.1", PublicKey: testTunnelKey(t, 2), Source: "203.0.113.47"},
+	} {
+		c.Tunnel = t2.WithPreparedPeer("localvm", peer)
+		if c.Validate() == nil {
+			t.Fatal("duplicate key or address accepted")
 		}
 	}
-	t2.Subnet = "10.68.0.0/30"
-	if _, err := t2.WithPeer("other", testTunnelKey(t, 3), "203.0.113.47"); err == nil {
-		t.Fatal("allocated broadcast address")
-	}
+
 }
 
 func TestWorkerCannotDialItself(t *testing.T) {
@@ -106,10 +104,7 @@ func TestWorkerCannotDialItself(t *testing.T) {
 func TestTunnelInvalid(t *testing.T) {
 	c := enrollment(t)
 	base := Tunnel{Name: "backbone", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	hub, e := base.WithPeer("beacon", testTunnelKey(t, 1), "")
-	if e != nil {
-		t.Fatal(e)
-	}
+	hub := base.WithPreparedPeer("beacon", TunnelPeer{Address: "10.68.0.1", PublicKey: testTunnelKey(t, 1)})
 	c.Tunnel = hub
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
@@ -141,7 +136,7 @@ func TestTunnelInvalid(t *testing.T) {
 		reject(t, n)
 	}
 	for _, key := range []string{"", "?", base64.StdEncoding.EncodeToString(make([]byte, 32)), testTunnelKey(t, 1) + "\n"} {
-		if _, err := base.WithPeer("beacon", key, ""); err == nil {
+		if TunnelKey(key) {
 			t.Fatal("accepted invalid key")
 		}
 	}

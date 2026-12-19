@@ -18,7 +18,7 @@ type Members struct {
 var errMembers = errors.New("expected a bound Tunnel or a verified worker network transition")
 
 // NewMembers accepts a complete bound inventory or an authenticated worker
-// checkpoint before installation. Only current members can be extended.
+// projection before installation. Only current members can be extended.
 func NewMembers(c intent.Config, extended map[string]bool) (Members, error) {
 	if c.Tunnel == nil {
 		return Members{}, errMembers

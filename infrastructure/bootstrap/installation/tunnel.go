@@ -14,7 +14,7 @@ var errOverlap = errors.New("observed uplink or route conflicts with the Tunnel,
 
 func verifyUplink(c intent.Config, address string, bits int, gateway string, routes []debian.Route) error {
 	if c.Tunnel == nil {
-		return nil
+		return errors.New("missing management Network")
 	}
 	ip, err := netip.ParseAddr(address)
 	gw, e := netip.ParseAddr(gateway)
@@ -42,7 +42,7 @@ func verifyUplink(c intent.Config, address string, bits int, gateway string, rou
 }
 
 func verifyDebianUplink(c intent.Config, link debian.Link) error {
-	if c.Tunnel != nil && link.MTU < networking.MinimumIPv4MTU {
+	if link.MTU < networking.MinimumIPv4MTU {
 		return fmt.Errorf("Tunnel requires a management link MTU of at least %d, observed %d", networking.MinimumIPv4MTU, link.MTU)
 	}
 	return verifyUplink(c, link.Address, link.PrefixLength, link.Gateway, link.Routes)

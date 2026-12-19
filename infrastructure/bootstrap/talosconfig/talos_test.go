@@ -142,7 +142,8 @@ func TestGenerateMetal(t *testing.T) {
 		}
 	})
 	t.Run("bootstrap-client", func(t *testing.T) {
-		b, err := TalosClient(t.Context(), r)
+		_, b, kube, err := InitialClients(t.Context(), r)
+		defer clear(kube)
 		must(t, err)
 		defer clear(b)
 		var d client

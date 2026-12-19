@@ -171,7 +171,7 @@ func TestRejectMismatchedConsent(t *testing.T) {
 	}
 }
 
-func TestPendingCheckpointIsolation(t *testing.T) {
+func TestCommissioningTargetIsolation(t *testing.T) {
 	c := inventory(t)
 	_, hash, err := target(c, intent.Installing)
 	if err != nil {
@@ -183,17 +183,17 @@ func TestPendingCheckpointIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if _, err := Ready(ctx, c, ""); !errors.Is(err, ErrRequest) || !errors.Is(Bootstrap(ctx, c, "", p, currentReservation), ErrRequest) || !errors.Is(p.Recheck(ctx, c, ""), ErrRequest) {
+	if _, err := Ready(ctx, c, ""); !errors.Is(err, ErrRequest) || !errors.Is(Bootstrap(ctx, c, "", p, currentReservation), ErrRequest) {
 		t.Fatal("installing authorized an action")
 	}
 	c.Cluster.Trust.Pending = intent.StartingEtcd
 	if _, hash2, err := target(c, intent.StartingEtcd); err != nil || hash2 != hash {
-		t.Fatal("legitimate checkpoint changed binding")
+		t.Fatal("valid operation changed binding")
 	}
 	if got, err := Check(ctx, c, ""); got != nil || !errors.Is(err, ErrRequest) {
 		t.Fatal("minted a replacement proof")
 	}
-	if !errors.Is(Bootstrap(ctx, c, "", nil, currentReservation), ErrProof) || !errors.Is((*Proof)(nil).Recheck(ctx, c, ""), ErrProof) || (*Proof)(nil).BootID() != "" {
+	if !errors.Is(Bootstrap(ctx, c, "", nil, currentReservation), ErrProof) || (*Proof)(nil).BootID() != "" {
 		t.Fatal("uninitialized proof accepted")
 	}
 	c.GitOps.Repository = "ssh://git@git.example.org/group/different.git"

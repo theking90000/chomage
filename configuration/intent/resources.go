@@ -17,7 +17,6 @@ type ClusterSpec struct {
 	Talos             string         `yaml:"talos"`
 	Kubernetes        string         `yaml:"kubernetes"`
 	Flux              string         `yaml:"flux"`
-	Trust             Trust          `yaml:"trust,omitempty"`
 	SyncNamespace     string         `yaml:"syncNamespace,omitempty"`
 	WorkloadNamespace string         `yaml:"workloadNamespace,omitempty"`
 }
@@ -29,7 +28,7 @@ const (
 
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
-	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts}
+	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Charts: c.Charts}
 	if c.Registry != "" {
 		s.Registry = c.Registry
 		s.Charts = ""
@@ -46,8 +45,24 @@ func (c Config) ClusterResource() ClusterSpec {
 	return s
 }
 
+// Unkeyed offline fixtures can include synthetic trust. A live Cluster
+// declaration cannot supply or export these observations.
+type offlineCluster struct {
+	ClusterSpec `yaml:",inline"`
+	Trust       Trust `yaml:"trust,omitempty"`
+}
+
 type retiredSpec struct {
 	UUID string `yaml:"uuid"`
+}
+
+func (r location) hasSpecField(name string) bool {
+	for i := 0; i < len(r.doc.Spec.Content); i += 2 {
+		if r.doc.Spec.Content[i].Value == name {
+			return true
+		}
+	}
+	return false
 }
 
 func content(r location, out any) error {
@@ -91,9 +106,12 @@ func (f Files) compile(draft bool) (Config, error) {
 			if c.Cluster.Name != "" {
 				return Config{}, errors.New("only one Cluster is allowed per instance")
 			}
-			var s ClusterSpec
+			var s offlineCluster
 			if err := content(r, &s); err != nil {
 				return Config{}, err
+			}
+			if keys != nil && r.hasSpecField("trust") {
+				return Config{}, errors.New("omit Cluster.spec.trust, bootstrap derives CA pins and observes the cluster identity")
 			}
 			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			c.Charts = s.Charts
@@ -130,6 +148,9 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, err
 			}
 		case "Tunnel":
+			if keys != nil {
+				return Config{}, errors.New("Tunnel is only supported offline, declare Network and NetworkMember resources with explicit addresses")
+			}
 			if c.Tunnel != nil {
 				return Config{}, errors.New("only one Tunnel is allowed per instance")
 			}
@@ -144,12 +165,11 @@ func (f Files) compile(draft bool) (Config, error) {
 			if err := content(r, &m); err != nil {
 				return Config{}, err
 			}
-			if m.NeedsDiscovery() {
-				for i, k := range r.doc.Spec.Content {
-					if i%2 == 0 && k.Value == "identity" {
-						return Config{}, errors.New("omit identity for discovery or supply every hardware pin")
-					}
-				}
+			if keys != nil && r.hasSpecField("role") {
+				return Config{}, fmt.Errorf("Machine %s specifies a role, move it to ClusterMember", name)
+			}
+			if m.NeedsDiscovery() && r.hasSpecField("identity") {
+				return Config{}, errors.New("omit identity for discovery or supply every hardware pin")
 			}
 			c.Machines[name] = m
 		case "RetiredMachine":
@@ -185,16 +205,16 @@ func (f Files) compile(draft bool) (Config, error) {
 	if c.Cluster.Name == "" {
 		return Config{}, errors.New("one Cluster resource is required")
 	}
-	if draft && keys != nil && c.GitOps == nil {
+	if keys != nil && c.GitOps == nil {
 		return Config{}, errors.New("an encrypted instance requires a Cluster repository")
 	}
-	if draft && keys != nil && (c.Tunnel != nil || c.Cluster.Trust != (Trust{})) {
-		return Config{}, errors.New("declare Network and NetworkMember resources and omit runtime trust")
+	if c.Tunnel != nil && len(c.Networks) > 0 {
+		return Config{}, errors.New("cannot combine an offline Tunnel with Network declarations")
 	}
 	if err := c.resolveRegistry(keys); err != nil {
 		return Config{}, err
 	}
-	if err := c.bind(keys, draft); err != nil {
+	if err := c.bind(keys); err != nil {
 		return Config{}, err
 	}
 	if _, a, ok := c.RepositoryClient(); ok && keys != nil && (keys["git-reader"].Type != "ssh" || a.Repository.Access == "write" && keys["git-writer"].Type != "ssh") {
@@ -208,6 +228,10 @@ func (f Files) compile(draft bool) (Config, error) {
 
 // Split chooses convenient names for new files. Reading never assumes them.
 func Split(c Config) (Files, error) {
+	if c.Cluster.Trust.Pending != "" || c.Cluster.Trust.Joining != "" || c.declaredMachines != nil ||
+		c.Additional != nil || c.Tunnel != nil && (c.Tunnel.Members != nil || c.Tunnel.External != nil) {
+		return nil, errors.New("cannot serialize a runtime projection, use the original declarations")
+	}
 	if e := c.validate(true); e != nil {
 		return nil, e
 	}
@@ -222,7 +246,7 @@ func Split(c Config) (Files, error) {
 		}
 		return e
 	}
-	if e := add("Cluster", c.Cluster.Name, RootFile, c.ClusterResource()); e != nil {
+	if e := add("Cluster", c.Cluster.Name, RootFile, offlineCluster{c.ClusterResource(), c.Cluster.Trust}); e != nil {
 		return nil, e
 	}
 	if t := c.Tunnel; t != nil {

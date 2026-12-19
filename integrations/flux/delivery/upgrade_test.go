@@ -8,10 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/theking90000/chomage/applications/flux"
-	"github.com/theking90000/chomage/configuration/intent"
 )
 
 const (
@@ -26,10 +24,8 @@ const (
 	secret         = "Secret/sync/git-reader"
 )
 
-func agree(intent.Config, string, []string) bool { return true }
-
 func TestExtendFluxRoleForClusterAccess(t *testing.T) {
-	k, f := fixture(t, "complete", false, oci)
+	k, f := fixture(t, "complete", oci)
 	rule := f.live[baseRole]["rules"].([]any)[0].(obj)
 	resources := rule["resources"].([]any)
 	i := slices.Index(resources, any("clusteraccesses"))
@@ -60,7 +56,7 @@ func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 		{"no op", "complete", oci, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			k, f := fixture(t, test.mode, false, test.source)
+			k, f := fixture(t, test.mode, test.source)
 			ctx := t.Context()
 			changes, err := k.inspectAll(ctx, k.desired())
 			must(t, err)
@@ -74,7 +70,7 @@ func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 			if test.source != "" && test.writes != 0 && !strings.Contains(strings.Join(proposed, " "), test.source) {
 				t.Fatal("missing chart target")
 			}
-			must(t, k.authorize(false, changes, proposed, agree))
+			must(t, k.bindScope())
 			for _, change := range changes {
 				must(t, k.apply(ctx, change))
 			}
@@ -141,7 +137,7 @@ func TestUpgradeOnlyIntactCore(t *testing.T) {
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
-			k, f := fixture(t, "core", true, oci)
+			k, f := fixture(t, "core", oci)
 			edit(f)
 			if _, err := k.inspectAll(t.Context(), k.desired()); err == nil || len(f.writes) != 0 {
 				t.Fatal("unsafe upgrade candidate")
@@ -152,7 +148,7 @@ func TestUpgradeOnlyIntactCore(t *testing.T) {
 
 func staged(t *testing.T) (*client, *fakeAPI, action) {
 	t.Helper()
-	k, f := fixture(t, "core", true, "https://charts.example.org/chomage")
+	k, f := fixture(t, "core", "https://charts.example.org/chomage")
 	for _, id := range []string{releaseSA, releaseRole, releaseBinding, helmRepo} {
 		f.live[id] = serverObject(t, f.expected[id])
 	}
@@ -161,17 +157,17 @@ func staged(t *testing.T) (*client, *fakeAPI, action) {
 	if len(changes) != 1 || !changes[0].upgrade {
 		t.Fatal("interrupted extension was not resumable")
 	}
-	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.bindScope())
 	return k, f, changes[0]
 }
 
 func TestUpgradeRechecksAllEvidence(t *testing.T) {
-	for _, test := range []string{"expired", "revision", "version", "uid", "base binding", "release binding", "release role", "source", "chart", "alias", "latent", "namespace", "different cluster", "wrong rule", "redirect"} {
+	for _, test := range []string{"unbound", "revision", "version", "uid", "base binding", "release binding", "release role", "source", "chart", "alias", "latent", "namespace", "different cluster", "wrong rule", "redirect"} {
 		t.Run(test, func(t *testing.T) {
 			k, f, a := staged(t)
 			switch test {
-			case "expired":
-				k.approval.upgrade.expires = time.Time{}
+			case "unbound":
+				k.bound = deliveryScope{}
 			case "revision":
 				k.revision = "other"
 			case "version":
@@ -253,7 +249,7 @@ func TestWriteReceiptAndReadback(t *testing.T) {
 func TestPostconditionsVerifyFullBinding(t *testing.T) {
 	for _, id := range []string{releaseSA, releaseRole, releaseBinding, baseRole, baseBinding, secret, helmRepo, gitRepo, kustomization} {
 		t.Run(id, func(t *testing.T) {
-			k, f := fixture(t, "complete", true, "https://charts.example.org/chomage")
+			k, f := fixture(t, "complete", "https://charts.example.org/chomage")
 			changes, err := k.inspectAll(t.Context(), k.desired())
 			must(t, err)
 			if len(changes) != 0 {
@@ -266,7 +262,7 @@ func TestPostconditionsVerifyFullBinding(t *testing.T) {
 		})
 	}
 	for _, id := range []string{gitRepo, kustomization, helmRepo} {
-		k, f := fixture(t, "complete", true, "https://charts.example.org/chomage")
+		k, f := fixture(t, "complete", "https://charts.example.org/chomage")
 		_, err := k.inspectAll(t.Context(), k.desired())
 		must(t, err)
 		st := child(f.live[id], "status")
@@ -282,7 +278,7 @@ func TestPostconditionsVerifyFullBinding(t *testing.T) {
 }
 
 func TestOnlyKindSpecificDefaults(t *testing.T) {
-	_, f := fixture(t, "complete", true, oci)
+	_, f := fixture(t, "complete", oci)
 	for id, o := range f.expected {
 		if id == "Namespace//kube-system" {
 			continue

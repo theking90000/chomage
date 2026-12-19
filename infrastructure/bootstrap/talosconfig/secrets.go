@@ -145,17 +145,6 @@ func clientSecrets(ctx context.Context, r Request) (*secrets, error) {
 	return parseSecrets(r.Secrets)
 }
 
-// TalosClient issues a fresh administrative client for a control plane from
-// the supplied cluster export. It does not configure talosctl or save a file.
-// Endpoint must be the verified control plane address, not a TCP-only API VIP.
-func TalosClient(ctx context.Context, r Request) ([]byte, error) {
-	s, err := clientSecrets(ctx, r)
-	if err != nil {
-		return nil, err
-	}
-	return s.talosClient(ctx, r)
-}
-
 func (s *secrets) talosClient(ctx context.Context, r Request) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

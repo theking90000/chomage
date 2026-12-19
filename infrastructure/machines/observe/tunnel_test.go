@@ -26,10 +26,8 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 		t.Fatal(err)
 	}
 	network := intent.Tunnel{Name: "backbone", Endpoint: "203.0.113.31:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	c.Tunnel, err = network.WithPeer("beacon", key, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	network.Peers = map[string]intent.TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: key}}
+	c.Tunnel = &network
 	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "apps"}
 	if err = c.Validate(); err != nil {
 		t.Fatal(err)

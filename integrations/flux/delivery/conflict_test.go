@@ -13,7 +13,7 @@ import (
 )
 
 func TestReadAllUsesOneCompleteList(t *testing.T) {
-	_, f := fixture(t, "complete", false, "")
+	_, f := fixture(t, "complete", "")
 	objects := []kubernetes.Object{f.expected["Namespace//sync"], f.expected["Namespace//applications"]}
 	first, second := f.live[key(objects[0])], f.live[key(objects[1])]
 	delete(first, "apiVersion")
@@ -51,7 +51,7 @@ func TestRoleCreateReobservesBeforeRetry(t *testing.T) {
 		{"throttled", 1, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			k, f := fixture(t, "empty", true, "")
+			k, f := fixture(t, "empty", "")
 			for _, o := range k.desired() {
 				if o.Kind == "Namespace" || o.Kind == "ServiceAccount" {
 					f.live[key(o)] = serverObject(t, o)
@@ -136,7 +136,7 @@ func TestFinalGitAndClusterChecks(t *testing.T) {
 
 func TestCoreModeCannotForgetAuthority(t *testing.T) {
 	for _, id := range []string{releaseSA, releaseRole, releaseBinding, helmRepo} {
-		k, f := fixture(t, "core", true, "")
+		k, f := fixture(t, "core", "")
 		f.live[id] = serverObject(t, f.expected[id])
 		if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
 			t.Fatal("ignored Helm object", id)
@@ -146,10 +146,10 @@ func TestCoreModeCannotForgetAuthority(t *testing.T) {
 
 func TestRejectGrantOfChangedRole(t *testing.T) {
 	for _, id := range []string{releaseRole, releaseSA} {
-		k, f := fixture(t, "core", true, oci)
+		k, f := fixture(t, "core", oci)
 		changes, err := k.inspectAll(t.Context(), k.desired())
 		must(t, err)
-		must(t, k.authorize(false, changes, nil, agree))
+		must(t, k.bindScope())
 		for _, a := range changes[:2] {
 			must(t, k.apply(t.Context(), a))
 		}
@@ -161,7 +161,7 @@ func TestRejectGrantOfChangedRole(t *testing.T) {
 }
 
 func TestRefuseChangedCreateEvenAfterConsent(t *testing.T) {
-	k, f := fixture(t, "empty", true, oci)
+	k, f := fixture(t, "empty", oci)
 	changes, err := k.inspectAll(t.Context(), k.desired())
 	must(t, err)
 	forged := changes[0]
@@ -179,7 +179,7 @@ func TestRefuseChangedCreateEvenAfterConsent(t *testing.T) {
 }
 
 func TestOwnedTimingPatchRemainsNarrow(t *testing.T) {
-	k, f := fixture(t, "complete", true, oci)
+	k, f := fixture(t, "complete", oci)
 	child(f.live[kustomization], "spec")["interval"] = "2m0s"
 	changes, err := k.inspectAll(t.Context(), k.desired())
 	must(t, err)
@@ -193,7 +193,7 @@ func TestOwnedTimingPatchRemainsNarrow(t *testing.T) {
 }
 
 func TestUntrustedReadOrWriteResponse(t *testing.T) {
-	k, f := fixture(t, "complete", true, oci)
+	k, f := fixture(t, "complete", oci)
 	child(f.live[helmRepo], "spec")["type"] = "default"
 	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
 		t.Fatal("wrong provider")

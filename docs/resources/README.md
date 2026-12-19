@@ -68,7 +68,7 @@ An [Application](application.md) selects a package, version and optional values.
 
 One protected application can use Git. The [dashboard example](../../applications/dashboard/examples/console.yaml) adds `spec.access` (`read` or `write`) and `spec.chartDigest`. Replace the example digests with actual OCI chart and image digests. Pin the image with `spec.values.image.repository` and `digest`. Set an explicit `values.resources.requests.memory` in Mi. Optional values are `scratchSize` and `tolerateControlPlane`. A worker is required unless you explicitly tolerate the control plane. Choose a name of at most 48 characters, unique across both application kinds.
 
-Bootstrap requires separate approval before creating the digest-pinned release in `chomage-repository`. Removing this declaration leaves the protected release and its Git grant in place. Bootstrap reports retained access for explicit cleanup.
+Treat the committed access level as an explicit grant. During a master session bootstrap [rechecks the revision, chart and isolation](../../integrations/flux/delivery/) before creating the digest-pinned release in `chomage-repository`. There is no additional prompt. Removing this declaration leaves the protected release and its Git grant in place. Bootstrap reports retained access for explicit cleanup.
 
 ## RetiredMachine
 
@@ -90,3 +90,13 @@ The optional `chomage create` editors for `machine`, `network`, `networkmember`,
 Run `chomage --validate` from the instance directory. It checks all resource documents together and requires no password. Run `chomage recovery check` to verify the encrypted contents. Use `chomage --plan` for a read-only preview. Commit reviewed changes before running `chomage`.
 
 Keep an optional `README.md` at the root. Use ordinary paths and the exact `.yaml` extension for files only. A directory ending in `.yaml` can cause Flux to include every file beneath it, so choose a different directory name. Put each `---` separator on a line of its own. Hidden paths, symbolic links, Kustomize files, source filters and Kubernetes manifests do not belong in the instance. The product owns those deployment details. Names use lowercase letters, digits and hyphens, starting with a letter and ending with a letter or digit.
+
+## Historical inputs
+
+Encrypted instances require a Cluster repository. Omit `Cluster.spec.trust`, including empty mappings, and put each role on a [ClusterMember](network.md#clustermember). Declare [NetworkMembers](network.md) with explicit addresses and keys. Live installation and recovery require a management Network with a reachable control plane endpoint and a private recovery peer. Bootstrap derives the WireGuard interfaces in memory.
+
+The [schema chart](../../applications/chomage-crds/chart/crds/) reserves the old trust and inline Machine role fields and retains the Tunnel API so an upgrade preserves stored data. Validation rejects new declarations using them, including requests from clients that allow unknown fields to be pruned. These rules take effect in Kubernetes when the corresponding chart is installed. A CLI upgrade alone leaves the running API unchanged.
+
+Before upgrading a historical instance, preserve a trusted copy of its resources and encrypted credentials. Verify the signing roots, machine identities, peer keys, addresses, endpoints, routes and source restrictions. Review the equivalent declarations and firewall policy before changing Git or allowing Flux to prune obsolete objects. If the identities or access restrictions cannot be preserved, stop for manual review. There is no automatic conversion, credential rotation or lease allocation.
+
+The unkeyed [offline fixture](../../examples/chomage.yaml) can still carry synthetic trust and inline roles. The offline loader can also read a single historical Tunnel with explicit peers, separate from Network declarations. These formats provide no live authority.

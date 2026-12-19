@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -108,22 +107,18 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 	return raw
 }
 
-func policyFiles(t *testing.T, c intent.Config, persistent bool) (string, Grant) {
+func sessionFiles(t *testing.T, c intent.Config) credentials {
 	t.Helper()
-	d := t.TempDir()
-	must(t, os.Chmod(d, 0700))
+	dir := t.TempDir()
+	must(t, os.Chmod(dir, 0700))
 	hosts := []byte("git.example.org ssh-ed25519 synthetic\n")
-	must(t, os.WriteFile(filepath.Join(d, "known_hosts"), hosts, 0600))
-	must(t, os.WriteFile(filepath.Join(d, "git-reader"), []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n"+marker), 0600))
-	g := Grant{
-		Expires: time.Now().Add(time.Hour), SystemUID: c.Cluster.Trust.SystemUID, Repository: c.GitOps.Repository, Branch: c.GitOps.Branch,
-		Charts: c.Charts, SyncNamespace: c.GitOps.SyncNamespace, WorkloadNamespace: c.GitOps.WorkloadNamespace,
-		HostKeysSHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(hosts)), MachineUUID: c.Machines["beacon"].Identity.UUID,
-	}
-	if persistent {
-		must(t, os.WriteFile(filepath.Join(d, "delivery.json"), encode(t, g), 0600))
-	}
-	return d, g
+	reader := []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n" + marker)
+	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), hosts, 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "git-reader"), reader, 0600))
+	a, err := lockCredentials(c, dir, reader, hosts)
+	must(t, err)
+	t.Cleanup(a.close)
+	return a
 }
 
 type fakeAPI struct {
@@ -136,19 +131,17 @@ type fakeAPI struct {
 	incomplete               bool
 }
 
-func fixture(t *testing.T, mode string, persistent bool, charts string) (*client, *fakeAPI) {
+func fixture(t *testing.T, mode string, charts string) (*client, *fakeAPI) {
 	t.Helper()
 	c := demo(t)
 	c.Charts = charts
 	if charts == "" {
 		c.Applications = nil
 	}
-	dir, _ := policyFiles(t, c, persistent)
-	a, err := loadApproval(c, dir)
-	must(t, err)
-	t.Cleanup(a.close)
+	a := sessionFiles(t, c)
 	f := &fakeAPI{t: t, live: map[string]obj{}, expected: map[string]kubernetes.Object{}, bindings: []any{}, releases: []any{}}
-	k := &client{config: c, approval: a, revision: oid, request: f.run, verifyRevision: func(context.Context) error { return nil }}
+	k := &client{config: c, credentials: a, revision: oid, request: f.run, verifyRevision: context.Context.Err, verifySource: context.Context.Err}
+	must(t, k.bindScope())
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
 	}
@@ -293,4 +286,18 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 		}
 	}
 	return nil, errors.New("unexpected command")
+}
+
+func (k client) apply(ctx context.Context, a action) error {
+	return k.applyGroup(ctx, []action{a})
+}
+
+// Initial inspection reads every object before proposing a single write.
+// Validate the observed dependencies independently of manifest order.
+func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([]action, error) {
+	live, err := k.readAll(ctx, objects)
+	if err != nil {
+		return nil, err
+	}
+	return k.compareAll(ctx, objects, live)
 }

@@ -34,9 +34,9 @@ type delegation struct {
 	buffers [][]byte
 }
 
-func delegated(t *testing.T, access string, persistent bool) *delegation {
+func delegated(t *testing.T, access string) *delegation {
 	t.Helper()
-	k, f := fixture(t, "complete", persistent, oci)
+	k, f := fixture(t, "complete", oci)
 	d := &delegation{fakeAPI: f, k: k}
 	if access == "write" {
 		d.writer = []byte("-----BEGIN OPENSSH PRIVATE KEY-----\nSYNTHETIC-WRITER")
@@ -54,7 +54,7 @@ func delegated(t *testing.T, access string, persistent bool) *delegation {
 		Ready: true, Healthy: true, Memory: &reconcile.Capacity{AllocatableMiB: 1024, RequestedMiB: 992},
 	}}
 	var err error
-	d.objects, err = flux.RepositoryResources(k.config, k.approval.identity, d.writer, k.approval.knownHosts, k.registryAuth)
+	d.objects, err = flux.RepositoryResources(k.config, k.credentials.identity, d.writer, k.credentials.knownHosts, k.registryAuth)
 	must(t, err)
 	for _, o := range d.objects {
 		f.expected[key(o)] = o
@@ -173,7 +173,7 @@ func (d *delegation) public(text string) {
 	if strings.Contains(text, marker) || strings.Contains(text, "SYNTHETIC-WRITER") || strings.Contains(text, "BEGIN OPENSSH PRIVATE KEY") {
 		d.t.Fatal("private key in diagnostics or command arguments")
 	}
-	for _, raw := range [][]byte{d.k.approval.identity, d.writer, d.k.approval.knownHosts} {
+	for _, raw := range [][]byte{d.k.credentials.identity, d.writer, d.k.credentials.knownHosts} {
 		if len(raw) != 0 && (strings.Contains(text, string(raw)) || strings.Contains(text, base64.StdEncoding.EncodeToString(raw))) {
 			d.t.Fatal("credentials in diagnostics or command arguments")
 		}

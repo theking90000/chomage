@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -88,12 +89,16 @@ func (a localAPI) binding(t *testing.T, name string) client {
 	must(t, err)
 	host, err := ssh.NewPublicKey(pub)
 	must(t, err)
-	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), append([]byte(c.GitOps.Host()+" "), ssh.MarshalAuthorizedKey(host)...), 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "git-reader"), localSSHKey(t), 0600))
+	hosts := append([]byte(c.GitOps.Host()+" "), ssh.MarshalAuthorizedKey(host)...)
+	reader := localSSHKey(t)
+	t.Cleanup(func() { clear(reader) })
+	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), hosts, 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "git-reader"), reader, 0600))
 	k.config = c
-	k.approval, err = loadApproval(c, dir)
+	k.verifySource = context.Context.Err
+	k.credentials, err = lockCredentials(c, dir, reader, hosts)
 	must(t, err)
-	t.Cleanup(k.approval.close)
+	t.Cleanup(k.credentials.close)
 	return k
 }
 
@@ -106,9 +111,75 @@ func localSSHKey(t *testing.T) []byte {
 	return pem.EncodeToMemory(key)
 }
 
+// Even non-strict clients must see a refusal instead of silent pruning.
+func (a localAPI) instanceSchemas(t *testing.T) {
+	ctx := t.Context()
+	// Seed historical data under permissive definitions in this disposable
+	// API. Applying the chart must leave all previously stored fields readable.
+	legacy := map[string]obj{
+		"clusters": {"talos": "v1.14.8", "kubernetes": "v1.37.1", "flux": "v2.10.2", "trust": obj{"systemUID": "old", "joining": "west", "pending": "installing"}},
+		"machines": {"address": "192.0.2.10", "role": "controlplane"},
+		"tunnels":  {"hub": "example", "endpoint": "192.0.2.10:51820", "subnet": "10.68.0.0/24", "peers": obj{"example": obj{"address": "10.68.0.1", "publicKey": "synthetic"}}},
+	}
+	for _, name := range []string{"clusters", "machines", "clustermembers", "tunnels"} {
+		raw, err := os.ReadFile("/crds/" + name + ".yaml")
+		must(t, err)
+		var schema obj
+		must(t, yaml.Unmarshal(raw, &schema))
+		version := child(schema, "spec")["versions"].([]any)[0].(obj)
+		spec := child(child(child(child(version, "schema"), "openAPIV3Schema"), "properties"), "spec")
+		delete(spec, "x-kubernetes-validations")
+		if name == "clusters" {
+			spec["required"] = []string{"talos", "kubernetes", "flux"}
+		}
+		apply := func(b []byte) {
+			t.Helper()
+			_, err := a.run(ctx, b, "apply", "--server-side", "--validate=strict", "-f", "-")
+			must(t, err)
+		}
+		apply(encode(t, schema))
+		_, err = a.run(ctx, nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/"+name+".chomage.dev")
+		must(t, err)
+		if stored := legacy[name]; stored != nil {
+			kind := child(child(schema, "spec"), "names")["kind"]
+			apply(encode(t, obj{"apiVersion": "chomage.dev/v1", "kind": kind, "metadata": obj{"name": "old", "namespace": "default"}, "spec": stored}))
+			apply(raw)
+			data, err := a.run(ctx, nil, "get", name+".chomage.dev/old", "-n", "default", "-o", "json")
+			must(t, err)
+			var got obj
+			must(t, json.Unmarshal(data, &got))
+			if !reflect.DeepEqual(got["spec"], stored) {
+				t.Fatal("lost historical data after schema update", name)
+			}
+		}
+	}
+	check := func(kind string, spec obj, valid bool) {
+		t.Helper()
+		o := obj{"kind": kind, "apiVersion": "chomage.dev/v1", "metadata": obj{"name": "example", "namespace": "default"}, "spec": spec}
+		_, err := a.run(ctx, encode(t, o), "create", "--dry-run=server", "--validate=ignore", "-f", "-")
+		if (err == nil) != valid {
+			t.Fatalf("unexpected %s admission, want valid=%t, err=%v", kind, valid, err)
+		}
+	}
+	cluster := obj{"repository": "ssh://git@git.example.org/group/platform.git", "talos": "v1.14.8", "kubernetes": "v1.37.1", "flux": "v2.10.2"}
+	check("Cluster", cluster, true)
+	check("Cluster", obj{"talos": "v1.14.8", "kubernetes": "v1.37.1", "flux": "v2.10.2"}, false)
+	for _, trust := range []obj{{}, {"systemUID": "untrusted"}, {"pending": "installing", "joining": "west"}} {
+		cluster["trust"] = trust
+		check("Cluster", cluster, false)
+	}
+	check("Machine", obj{"address": "192.0.2.10"}, true)
+	check("Machine", obj{"address": "192.0.2.10", "role": "controlplane"}, false)
+	for _, role := range []string{"controlplane", "worker", "other"} {
+		check("ClusterMember", obj{"machine": "example", "cluster": "example", "role": role}, role != "other")
+	}
+	check("Tunnel", obj{"hub": "example", "endpoint": "192.0.2.10:51820", "subnet": "10.68.0.0/24"}, false)
+}
+
 func TestLocalAPI(t *testing.T) {
 	api := startLocalAPI(t)
 	api.installSchemas(t)
+	t.Run("instance schemas", api.instanceSchemas)
 	t.Run("admission", func(t *testing.T) {
 		k := api.binding(t, "fresh")
 		for _, o := range k.desired() {
@@ -140,7 +211,7 @@ func TestLocalAPI(t *testing.T) {
 		if len(changes) != 1 || changes[0].create || changes[0].upgrade || changes[0].object.Kind != "GitRepository" {
 			t.Fatal("expected a single approved interval repair")
 		}
-		must(t, k.authorize(false, changes, nil, func(intent.Config, string, []string) bool { return true }))
+		must(t, k.bindScope())
 		must(t, k.apply(t.Context(), changes[0]))
 		api.verify(t, &k)
 	})
@@ -262,17 +333,15 @@ func (a localAPI) namedAccess(t *testing.T, ns, account, target, verb, group, re
 func (a localAPI) transition(t *testing.T) {
 	ctx := t.Context()
 	k := a.binding(t, "upgrade")
-	original := k.approval
 	k.config.Charts, k.config.Applications = "", nil
 	g := k.config.GitOps
 	syncNS, apps := g.SyncNamespace, g.WorkloadNamespace
-	approve := func(intent.Config, string, []string) bool { return true }
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
 	if len(changes) != 8 {
 		t.Fatal("wrong core binding plan")
 	}
-	must(t, k.authorize(false, changes, nil, approve))
+	must(t, k.bindScope())
 	for _, change := range changes {
 		must(t, k.apply(ctx, change))
 	}
@@ -281,20 +350,15 @@ func (a localAPI) transition(t *testing.T) {
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "", "configmaps", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
 	k.config.Charts, k.revision = oci, strings.Repeat("b", 40)
-	if k.approval.valid(k.config) == nil {
+	if k.checkScope() == nil {
 		t.Fatal("core grant authorized a new chart source")
 	}
-	k.approval = original
 	changes, err = k.inspectAll(ctx, k.desired())
 	must(t, err)
 	if len(changes) != 5 || !changes[4].upgrade {
 		t.Fatal("unexpected upgrade plan")
 	}
-	prompts := 0
-	must(t, k.authorize(false, changes, nil, func(intent.Config, string, []string) bool { prompts++; return true }))
-	if prompts != 2 {
-		t.Fatal("missing separate authorization")
-	}
+	must(t, k.bindScope())
 	for _, change := range changes[:4] {
 		must(t, k.apply(ctx, change))
 	}

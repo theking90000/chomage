@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"time"
 
 	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -23,57 +22,8 @@ var (
 	errSourcePending = errors.New("waiting for the approved source before granting Application access")
 )
 
-// A standing policy never expands a Role. This capability exists only for
-// the reviewed revision, object identity, current rules and chart source.
-type roleConsent struct {
-	uid, version, charts, revision string
-	expires                        time.Time
-}
-
-func (k *client) authorize(ahead bool, changes []action, proposed []string, confirm Confirm) error {
-	a := k.approval
-	if ahead || len(changes) > 0 && a.readOnly {
-		if confirm == nil || !confirm(k.config, k.revision, slices.Clone(proposed)) {
-			return errors.New("changes require interactive approval or publication by the operator")
-		}
-		if len(changes) > 0 && a.readOnly {
-			var err error
-			a, err = a.authorizedOnce(k.config)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	for _, change := range changes {
-		if !change.upgrade {
-			continue
-		}
-		if err := a.valid(k.config); err != nil {
-			return err
-		}
-		detail := []string{
-			change.description(),
-			"Grant get, list, watch, create, patch, update and delete on applications.chomage.dev",
-			"Service account " + k.config.GitOps.SyncNamespace + "/" + flux.Reconciler + " can publish Application resources for " + k.config.Charts,
-			"The release account can manage workloads and Helm storage Secrets in " + k.config.GitOps.WorkloadNamespace,
-		}
-		if a.upgrade != nil || k.revision == "" || confirm == nil || !confirm(k.config, k.revision, detail) {
-			return errors.New("Application permission expansion requires separate confirmation")
-		}
-		a.upgrade = &roleConsent{change.uid, change.resourceVersion, k.config.Charts, k.revision, time.Now().Add(5 * time.Minute)}
-	}
-	k.approval = a
-	return nil
-}
-
-func (k client) permitted(a action) bool {
-	p := k.approval.upgrade
-	return p != nil && p.uid == a.uid && p.version == a.resourceVersion && p.charts == k.config.Charts &&
-		p.revision == k.revision && time.Now().Before(p.expires)
-}
-
 func (k client) desired() []kubernetes.Object {
-	objects := flux.BindingResources(k.config, k.approval.identity, k.approval.knownHosts)
+	objects := flux.BindingResources(k.config, k.credentials.identity, k.credentials.knownHosts)
 	g := k.config.GitOps
 	var secrets []kubernetes.Object
 	encode := base64.StdEncoding.EncodeToString
@@ -81,7 +31,7 @@ func (k client) desired() []kubernetes.Object {
 		secrets = append(secrets, kubernetes.Resource("v1", "Secret", g.SyncNamespace, name, kubernetes.Fields{"type": "Opaque", "immutable": true, "data": data}))
 	}
 	if len(k.clusterWriter) > 0 {
-		add(flux.WriterSecret, kubernetes.Fields{"identity": encode(k.clusterWriter), "known_hosts": encode(k.approval.knownHosts), "repository": encode([]byte(g.Repository))})
+		add(flux.WriterSecret, kubernetes.Fields{"identity": encode(k.clusterWriter), "known_hosts": encode(k.credentials.knownHosts), "repository": encode([]byte(g.Repository))})
 	}
 	if len(k.operatorIdentity) > 0 {
 		add("chomage-operator-age", kubernetes.Fields{"identity": encode(k.operatorIdentity)})
@@ -147,16 +97,6 @@ func releaseObject(o kubernetes.Object) bool {
 		o.Metadata.Name == flux.OperatorSync || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
 		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace ||
 		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
-}
-
-// Initial inspection reads every object before proposing a single write.
-// Validate the observed dependencies independently of manifest order.
-func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([]action, error) {
-	live, err := k.readAll(ctx, objects)
-	if err != nil {
-		return nil, err
-	}
-	return k.compareAll(ctx, objects, live)
 }
 
 func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields) ([]action, error) {

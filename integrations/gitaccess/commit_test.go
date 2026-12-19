@@ -33,7 +33,7 @@ func checkoutFiles(t *testing.T, r Checkout) intent.Files {
 	return files
 }
 
-func TestCheckpointMergedStreams(t *testing.T) {
+func TestCommitMergedStreams(t *testing.T) {
 	r, c := local(t)
 	const group = "nodes #1, apps.yaml"
 	app := c.Applications["welcome"]
@@ -82,15 +82,15 @@ func TestCheckpointMergedStreams(t *testing.T) {
 	if err := next.Put("Application", "new", "arbitrary path/hello, world.yaml", app); err != nil {
 		t.Fatal(err)
 	}
-	out, err := r.Commit(t.Context(), c, checkoutFiles(t, r), next, "Record recovery state", accept)
+	out, err := r.Commit(t.Context(), c, checkoutFiles(t, r), next, "Update applications", accept)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := gitText(t, out, "log", "-1", "--format=%P %ae %ce %s"); got != r.commit+" bootstrap@chomage.invalid bootstrap@chomage.invalid Record recovery state" {
-		t.Fatalf("unexpected checkpoint %s", got)
+	if got := gitText(t, out, "log", "-1", "--format=%P %ae %ce %s"); got != r.commit+" bootstrap@chomage.invalid bootstrap@chomage.invalid Update applications" {
+		t.Fatalf("unexpected commit %s", got)
 	}
 	if got := checkoutFiles(t, out); !maps.EqualFunc(got, next, bytes.Equal) || !bytes.HasSuffix(got[group], neighbor) {
-		t.Fatal("checkpoint changed a neighboring document or unrelated file")
+		t.Fatal("commit changed a neighboring document or unrelated file")
 	}
 	if b, err := os.ReadFile(filepath.Join(r.dir, "README.md")); err != nil || !bytes.Equal(b, readme) ||
 		gitText(t, out, "rev-parse", "HEAD:README.md") != gitText(t, out, "rev-parse", "HEAD^:README.md") {
@@ -104,20 +104,20 @@ func TestCheckpointMergedStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	if again, err := out.Commit(t.Context(), target, next, next, "Already current", nil); err != nil || again != out {
-		t.Fatal("identical checkpoint created a commit", err)
+		t.Fatal("identical commit created a commit", err)
 	}
 	if _, err := r.Commit(t.Context(), target, next, next, "Stale checkout", accept); err == nil {
 		t.Fatal("stale revision accepted")
 	}
 }
 
-func TestCheckpointRefusesUnsafeInput(t *testing.T) {
+func TestCommitRefusesUnsafeInput(t *testing.T) {
 	r, c := local(t)
 	before := checkoutFiles(t, r)
 	for _, test := range []string{"invalid", "delete", "rename", "redirect", "readme", "path", "collision", "cancelled", "empty"} {
 		t.Run(test, func(t *testing.T) {
 			next := maps.Clone(before)
-			message := "Checkpoint"
+			message := "Update resources"
 			ctx := t.Context()
 			switch test {
 			case "invalid":
@@ -139,7 +139,7 @@ func TestCheckpointRefusesUnsafeInput(t *testing.T) {
 				message = "  "
 			}
 			if _, err := r.Commit(ctx, c, before, next, message, accept); err == nil {
-				t.Fatal("unsafe checkpoint accepted")
+				t.Fatal("unsafe commit accepted")
 			}
 			if err := r.Clean(t.Context(), c); err != nil {
 				t.Fatal("refusal changed checkout", err)
@@ -164,7 +164,7 @@ func beforeGit(t *testing.T, command, action string) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 }
 
-func TestCheckpointPreservesConcurrentEdits(t *testing.T) {
+func TestCommitPreservesConcurrentEdits(t *testing.T) {
 	for _, when := range []string{"staged", "commit-tree", "read-tree -u"} {
 		t.Run(when, func(t *testing.T) {
 			r, c := local(t)
@@ -182,7 +182,7 @@ func TestCheckpointPreservesConcurrentEdits(t *testing.T) {
 				// immediately after the final clean check. No timing assumptions.
 				beforeGit(t, when, "echo 'operator edit' > "+file)
 			}
-			if _, err := r.Commit(t.Context(), c, checkoutFiles(t, r), next, "Checkpoint", accept); err == nil {
+			if _, err := r.Commit(t.Context(), c, checkoutFiles(t, r), next, "Update resources", accept); err == nil {
 				t.Fatal("concurrent change accepted")
 			}
 			if b, err := os.ReadFile(filepath.Join(r.dir, file)); err != nil || string(b) != "operator edit\n" ||
@@ -204,8 +204,8 @@ func TestTrackVerifiedPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := checkoutFiles(t, r)
-	next[intent.RootFile] = append(next[intent.RootFile], []byte("# checkpoint\n")...)
-	out, err := r.Commit(ctx, c, checkoutFiles(t, r), next, "Checkpoint", accept)
+	next[intent.RootFile] = append(next[intent.RootFile], []byte("# commit\n")...)
+	out, err := r.Commit(ctx, c, checkoutFiles(t, r), next, "Update resources", accept)
 	if err != nil {
 		t.Fatal(err)
 	}

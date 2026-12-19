@@ -162,7 +162,7 @@ func TestPutPreservesNeighbors(t *testing.T) {
 		spec       any
 	}{
 		{"Application", "welcome", Application{Package: "http", Version: "2.0.0"}},
-		{"Cluster", "workshop", ClusterSpec{Repository: repository, Talos: "v1.14.9", Kubernetes: c.Cluster.Kubernetes, Flux: c.Cluster.Flux, Trust: c.Cluster.Trust}},
+		{"Cluster", "workshop", offlineCluster{ClusterSpec{Repository: repository, Talos: "v1.14.9", Kubernetes: c.Cluster.Kubernetes, Flux: c.Cluster.Flux}, c.Cluster.Trust}},
 		{"Machine", "beacon", machine},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {

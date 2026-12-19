@@ -19,8 +19,8 @@ func withTunnel(t *testing.T, c intent.Config) intent.Config {
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
 	must(t, err)
 	network := intent.Tunnel{Name: "backbone", Hub: "first", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24"}
-	c.Tunnel, err = network.WithPeer("first", key, "")
-	must(t, err)
+	network.Peers = map[string]intent.TunnelPeer{"first": {Address: "10.68.0.1", PublicKey: key}}
+	c.Tunnel = &network
 	must(t, c.ValidateCredentials())
 	return c
 }
@@ -190,8 +190,7 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 	c.Machines["west"] = w
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))
 	must(t, err)
-	c.Tunnel, err = c.Tunnel.WithPeer("west", key, "203.0.113.11")
-	must(t, err)
+	c.Tunnel.Peers["west"] = intent.TunnelPeer{Address: "10.68.0.2", PublicKey: key, Source: "203.0.113.11"}
 	c.Cluster.Trust.SystemUID, c.Cluster.Trust.Joining = namespaceID, "west"
 	must(t, c.ValidateCredentials())
 
@@ -212,7 +211,7 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 		if uid, err := Ready(ctx, c, ""); uid != "" || !errors.Is(err, ErrRequest) {
 			t.Fatal("accepted a bound cluster as the initial control plane", tc, err)
 		}
-		if !errors.Is(p.Recheck(ctx, c, ""), ErrRequest) || !errors.Is(Bootstrap(ctx, c, "", p, currentReservation), ErrRequest) || !p.valid() {
+		if !errors.Is(Bootstrap(ctx, c, "", p, currentReservation), ErrRequest) || !p.valid() {
 			t.Fatal("a bound cluster reached the dispatch path", tc)
 		}
 	}

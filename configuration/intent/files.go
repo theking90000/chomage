@@ -414,6 +414,8 @@ func (r location) withMarker(b, fresh []byte) []byte {
 	return fresh
 }
 
+// Load compiles a complete offline inventory. Live bootstrap starts with
+// a draft and obtains trust and membership from the authenticated session.
 func Load(path string) (Config, error) {
 	f, err := ReadFiles(path)
 	if err != nil {

@@ -20,10 +20,8 @@ func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T)
 		t.Fatal(err)
 	}
 	network := intent.Tunnel{Name: "backbone", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	c.Tunnel, err = network.WithPeer("beacon", hubKey, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	network.Peers = map[string]intent.TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: hubKey}}
+	c.Tunnel = &network
 	observed := s.Machines["beacon"]
 	observed.Tunnel = &TunnelEvidence{PublicKey: hubKey, Address: "10.68.0.1", InternalIP: "10.68.0.1", ListenPort: 51920}
 	s.Machines["beacon"] = observed
@@ -45,10 +43,7 @@ func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Tunnel, err = c.Tunnel.WithPeer("west", key, "203.0.113.11")
-	if err != nil {
-		t.Fatal(err)
-	}
+	c.Tunnel.Peers["west"] = intent.TunnelPeer{Address: "10.68.0.2", PublicKey: key, Source: "203.0.113.11"}
 	c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = "west", intent.Prepared
 	selected := map[string]bool{"beacon": true}
 	updated, err := NewMembers(c, selected)

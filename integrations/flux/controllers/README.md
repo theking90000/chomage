@@ -8,20 +8,20 @@ or add Helm to its own healthy two-controller installation. The separate
 ## Calling the helper
 
 - Supply fully validated inventory, both CA fingerprints, the actual
-  `kube-system` UID and Flux `v2.10.2`. Set dedicated `TALOSCONFIG` and
-  `KUBECONFIG` files for the verified operator profile. The helper uses
+  `kube-system` UID and Flux `v2.10.2`. Supply `Options.Access` from the verified
+  session’s temporary Talos and Kubernetes clients. The helper uses
   [observe](../../../infrastructure/machines/observe) for fresh platform
   evidence, identity and capacity. Unknown Flux state is expected before
   the initial CRDs exist. Other blockers still stop installation.
 - Use `Options.PlanOnly` to read current evidence and inspect `Result.Proposed`.
   This mode sends only reads, without server-side dry runs. A real change
   requires `Options.Authorize`, a callback receiving the config and exact
-  list of proposed changes. No credential grants implicit approval. An already
-  verified installation needs no approval or writes.
+  list of proposed changes. Bootstrap checks the session trust and the
+  published revision in this callback. A verified installation needs no writes.
 - By default, source-controller and kustomize-controller request 64 MiB
   each and tolerate the control plane taint. To use helm-controller,
-  configure `Cluster.spec.charts` on the instance. Bootstrap
-  uses that setting to enable `Options.Helm`. The third controller adds
+  select a Registry or set `Cluster.spec.charts`. Bootstrap
+  uses the resolved chart URL to enable `Options.Helm`. The third controller adds
   another 64 MiB request. The check counts available 64 MiB slots per
   node after existing requests. This estimates scheduling capacity only.
   Each native container has a 1 GiB limit. Actual usage, CPU, other taints

@@ -50,7 +50,32 @@ func installedPlatform(t *testing.T) intent.Config {
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""
 	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Address: m.Address}}
+	pub := func(b byte) string {
+		k, err := networking.PublicKey(bytes.Repeat([]byte{b}, 32))
+		must(t, err)
+		return k
+	}
+	c.Tunnel = &intent.Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24",
+		Operator: &intent.TunnelPeer{PublicKey: pub(1), Address: "10.68.0.254"},
+		Members:  intent.Topology{"10.68.0.1": {Address: "10.68.0.1", Endpoint: "192.0.2.10:51820", Relay: true}},
+		Peers:    map[string]intent.TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: pub(3)}}}
 	return c
+}
+
+func TestInstallationRequiresManagementNetwork(t *testing.T) {
+	for _, remove := range []func(*intent.Config){
+		func(c *intent.Config) { c.Tunnel = nil },
+		func(c *intent.Config) { c.Tunnel.Operator = nil },
+		func(c *intent.Config) { c.Tunnel.Members = nil },
+		func(c *intent.Config) { c.Tunnel.Members = intent.Topology{} },
+		func(c *intent.Config) { c.Tunnel.Endpoint = "192.0.2.11:51820" },
+	} {
+		c := installedPlatform(t)
+		remove(&c)
+		if supported(c) == nil {
+			t.Fatal("accepted a public or incomplete management path")
+		}
+	}
 }
 
 func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
@@ -136,15 +161,15 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 	c := installedPlatform(t)
 	c.Retired = map[string]string{"former": debianID}
 	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.168.10.11"}
-	pub := func(b byte) string {
-		k, err := networking.PublicKey(bytes.Repeat([]byte{b}, 32))
-		must(t, err)
-		return k
+	workerKey, err := networking.PublicKey(bytes.Repeat([]byte{4}, 32))
+	must(t, err)
+	external, err := networking.PublicKey(bytes.Repeat([]byte{2}, 32))
+	must(t, err)
+	c.Tunnel.Peers["west"] = intent.TunnelPeer{Address: "10.68.0.2", PublicKey: workerKey}
+	c.Tunnel.External = map[string]string{"10.68.0.42": external}
+	for _, ip := range []string{"10.68.0.2", "10.68.0.42"} {
+		c.Tunnel.Members[ip] = intent.NetworkMember{Address: ip}
 	}
-	c.Tunnel = &intent.Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24",
-		Operator: &intent.TunnelPeer{PublicKey: pub(1), Address: "10.68.0.254"},
-		External: map[string]string{"10.68.0.42": pub(2)},
-		Peers:    map[string]intent.TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: pub(3)}, "west": {Address: "10.68.0.2", PublicKey: pub(4)}}}
 	hub := machine(t)
 	worker := hub
 	worker.Hostname, worker.Role, worker.Address = "west", "worker", c.Machines["west"].Address
@@ -193,7 +218,7 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 	}
 	i.opts.PlanOnly = false
 	events = nil
-	_, err := i.run(t.Context())
+	_, err = i.run(t.Context())
 	must(t, err)
 	if strings.Join(events, ",") != "beacon,network,west,joined" {
 		t.Fatal(events)

@@ -114,12 +114,13 @@ func (s *Session) project(dir string, names ...string) (string, error) {
 	return path, nil
 }
 
-// ClusterWriter never projects the CLI publisher into Kubernetes.
-func (s *Session) ClusterWriter(c intent.Config) ([]byte, error) {
+// DeliveryKeys returns only the identities projected into the cluster.
+// The CLI publisher stays in the master session.
+func (s *Session) DeliveryKeys(c intent.Config) (reader, hosts, writer []byte, err error) {
 	if !s.matches(c) || c.Validate() != nil {
-		return nil, errDesired
+		return nil, nil, nil, errDesired
 	}
-	return bytes.Clone(s.files["git-writer"]), nil
+	return bytes.Clone(s.files["git-reader"]), bytes.Clone(s.files["known_hosts"]), bytes.Clone(s.files["git-writer"]), nil
 }
 
 func (s *Session) HasPublisher() bool {

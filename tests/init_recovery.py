@@ -71,16 +71,24 @@ def exercise(root):
     stale.mkdir(mode=0o700, parents=True)
     (stale / "ssh").write_bytes(b"old key must never be used")
     remote = "https://github.com/example/instance.git"
-    output = invoke(source, {**first, "CHOMAGE_PASSPHRASE": password.decode()}, TOOL, "init",
-                    "--no-push", "--repository", remote, "--dashboard-writer")
+    output = invoke(source, first, TOOL, "init",
+                    "--no-push", "--repository", remote, password=password)
     if password in output:
         raise RuntimeError("Passphrase in initialization output")
     identities = invoke(source, first, "git", "log", "-1", "--format=%an <%ae>%n%cn <%ce>", "main")
     if identities != b"Chomage bootstrap <bootstrap@chomage.invalid>\n" * 2:
         raise RuntimeError("Unexpected initial identity in a fresh home")
     tree = invoke(source, first, "git", "ls-tree", "-r", "--name-only", "main").decode().splitlines()
-    if tree != ["cluster.yaml", "keys.yaml"]:
-        raise RuntimeError("The initial commit must contain exactly two YAML files")
+    if tree != ["cluster.yaml", "keys.yaml", "registry-chomage.yaml"]:
+        raise RuntimeError("Expected the Cluster and platform, encrypted Keys and default Registry")
+    cluster, platform = yaml.safe_load_all((source / "cluster.yaml").read_bytes())
+    registry = yaml.safe_load((source / "registry-chomage.yaml").read_bytes())
+    if (cluster["kind"] != "Cluster" or "trust" in cluster["spec"]
+            or registry["kind"] != "Registry" or cluster["spec"]["registry"] != registry["metadata"]["name"]
+            or platform["kind"] != "Application" or platform["metadata"]["name"] != "chomage"
+            or platform["spec"]["package"] != "chomage" or not platform["spec"]["digest"].startswith("sha256:")):
+        raise RuntimeError("Unexpected initial platform resources")
+    invoke(source, first, TOOL, "--validate")
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Initialization left changes")
     if invoke(source, first, "git", "config", "--get", "branch.main.merge") != b"refs/heads/main\n":
@@ -99,7 +107,9 @@ def exercise(root):
     keyfile = source / "keys.yaml"
     keys = list(yaml.safe_load_all(keyfile.read_bytes()))
     by_name = {d["metadata"]["name"]: d["spec"] for d in keys if d["kind"] == "Key"}
-    if len(keys) != len(by_name) or not {"master", "operator", "talos-ca", "kubernetes-ca", "etcd-ca", "recovery-wireguard"} <= by_name.keys():
+    required = {"master", "operator", "talos-ca", "kubernetes-ca", "etcd-ca", "recovery-wireguard",
+                "machine", "git-reader", "git-bootstrap", "git-writer", "git-host"}
+    if len(keys) != len(by_name) or not required <= by_name.keys():
         raise RuntimeError("Missing or repeated key resources")
     for spec in by_name.values():
         if set(spec) != {"type", "encrypted"} or not base64.b64decode(spec["encrypted"], validate=True).startswith(b"age-encryption.org/v1\n"):
@@ -117,10 +127,13 @@ def exercise(root):
 
     keyfile = clone / "keys.yaml"
     original = keyfile.read_bytes()
-    machine, flux = by_name["machine"], by_name["flux"]
-    machine["encrypted"], flux["encrypted"] = flux["encrypted"], machine["encrypted"]
-    keyfile.write_text(yaml.safe_dump_all(keys))
-    invoke(clone, second, TOOL, "recovery", "check", password=password, expect=1)
+    # Each pair has identical recipients. The SSH role itself must be verified.
+    for left, right in [("machine", "git-bootstrap"), ("git-reader", "git-writer")]:
+        a, b = by_name[left], by_name[right]
+        a["encrypted"], b["encrypted"] = b["encrypted"], a["encrypted"]
+        keyfile.write_text(yaml.safe_dump_all(keys))
+        invoke(clone, second, TOOL, "recovery", "check", password=password, expect=1)
+        a["encrypted"], b["encrypted"] = b["encrypted"], a["encrypted"]
     mixed = clone / "anywhere" / "mixed.yaml"
     mixed.parent.mkdir()
     mixed.write_bytes(b"---\n".join([original, example("machine"), (clone / "cluster.yaml").read_bytes()]))

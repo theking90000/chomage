@@ -12,7 +12,6 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
-	"github.com/theking90000/chomage/integrations/gitaccess"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -24,40 +23,30 @@ type Result struct {
 	Verified bool     `json:"verified"`
 }
 
-// Confirm revalidates the authorization for this exact revision and
-// platform. The CLI supplies the verified Git source, without a second UI.
-type Confirm func(config intent.Config, revision string, changes []string) bool
-
-// Run reconciles the initial Flux binding. Application Health and rollout
-// policies belong to Flux and the applications themselves.
-func Run(ctx context.Context, c intent.Config, path string, state reconcile.State, planOnly bool, confirm Confirm) (Result, error) {
-	return RunWithProfile(ctx, c, path, state, planOnly, confirm, "")
-}
-
-func RunWithProfile(ctx context.Context, c intent.Config, path string, state reconcile.State, planOnly bool, confirm Confirm, dir string) (Result, error) {
-	return Reconcile(ctx, c, path, state, Options{PlanOnly: planOnly, Confirm: confirm, Profile: dir})
+// Source binds this session to the checkout already verified before discovery.
+// Clean rechecks local files and HEAD. Verify also checks remote main.
+type Source interface {
+	Revision() string
+	Clean(context.Context) error
+	Verify(context.Context) error
 }
 
 // Credential projections are supplied by the unlocked instance in memory.
 // The CLI's own Git publisher stays outside the delivery layer.
 type Options struct {
-	// Desired is the exact Git resource set. The resolved Config also has
-	// ephemeral API and hardware observations which never belong in Git.
-	Desired          *intent.Config
-	Revision         string
-	Profile          string
-	Confirm          Confirm
-	PlanOnly         bool
-	Step             func(string)
-	Detail           func(string)
-	Access           *observe.Access
-	ClusterWriter    []byte
-	RegistryAuth     []byte
-	OperatorIdentity []byte
+	Runtime            string
+	Reader, KnownHosts []byte
+	PlanOnly           bool
+	Step               func(string)
+	Detail             func(string)
+	Access             observe.Access
+	ClusterWriter      []byte
+	RegistryAuth       []byte
+	OperatorIdentity   []byte
 }
 
-func Reconcile(ctx context.Context, c intent.Config, path string, state reconcile.State, options Options) (Result, error) {
-	dir, planOnly, confirm := options.Profile, options.PlanOnly, options.Confirm
+func Reconcile(ctx context.Context, c intent.Config, source Source, state reconcile.State, options Options) (Result, error) {
+	planOnly := options.PlanOnly
 	step := options.Step
 	if step == nil {
 		step = func(string) {}
@@ -75,75 +64,32 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if !validScope(c) {
 		return out, errors.New("invalid or noncanonical delivery scope")
 	}
-	var a approval
-	var err error
-	if dir != "" {
-		a, err = loadApproval(c, dir)
-	} else {
-		a, err = acquire(c)
+	if source == nil || source.Revision() == "" {
+		return out, errors.New("verified instance revision required")
 	}
-	if err != nil {
-		return out, err
-	}
-	defer a.close()
-	if options.Desired != nil && (len(options.ClusterWriter) == 0 || bytes.Equal(options.ClusterWriter, a.identity)) {
-		return out, errors.New("a distinct cluster Git writer is required")
+	if len(options.ClusterWriter) == 0 || bytes.Equal(options.ClusterWriter, options.Reader) || len(options.OperatorIdentity) == 0 {
+		return out, errors.New("a distinct cluster Git writer and operator identity are required")
 	}
 	if (c.PullRegistry().Credential != "") != (len(options.RegistryAuth) > 0) {
 		return out, errors.New("registry login does not match the selected Registry")
 	}
-	var access observe.Access
-	if options.Access != nil {
-		access = *options.Access
-		err = access.Recheck(c)
-	} else if dir != "" {
-		access, err = observe.InDirectory(c, dir)
-	} else {
-		access, err = observe.Credentials(c)
+	if err := options.Access.Recheck(c); err != nil {
+		return out, err
 	}
+	creds, err := lockCredentials(c, options.Runtime, options.Reader, options.KnownHosts)
 	if err != nil {
 		return out, err
 	}
-	k := client{operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: access, config: c, approval: a}
-	desired := c
-	if options.Desired != nil {
-		desired = *options.Desired
-	}
-	repo, err := gitaccess.OpenCheckout(ctx, path, desired)
-	if err != nil {
+	defer creds.close()
+	out.Revision = source.Revision()
+	k := client{operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
+		revision: out.Revision, verifyRevision: source.Clean, verifySource: source.Verify}
+	if err := k.bindScope(); err != nil {
 		return out, err
 	}
-	if options.Desired != nil && repo.Revision() != options.Revision {
-		return out, errors.New("source revision changed before reconciliation")
+	if err := k.verifyRevision(ctx); err != nil {
+		return out, err
 	}
-	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: a.configDir, URL: c.GitOps.Repository}
-	head := repo.Revision()
-	checkRemote := func(ctx context.Context) error {
-		if options.Detail != nil {
-			options.Detail("Checking remote main")
-		}
-		current, err := remote.Head(ctx)
-		if err != nil {
-			return err
-		}
-		if current != head {
-			if current == "" {
-				return errors.New("remote main is missing")
-			}
-			return fmt.Errorf("expected main %.12s, remote main is %.12s, synchronize the checkout", head, current)
-		}
-		return nil
-	}
-	// The CLI verified this exact revision before discovery. Standalone
-	// callers still need the initial check. Work against this snapshot until
-	// the final remote check. Local edits invalidate each write group.
-	if options.Desired == nil {
-		if err := checkRemote(ctx); err != nil {
-			return out, err
-		}
-	}
-	out.Revision = repo.Revision()
-	k.revision = out.Revision
 	step("Comparing GitOps resources with Kubernetes")
 	if err = k.checkUID(ctx); err != nil {
 		return out, err
@@ -177,16 +123,10 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			return out, nil
 		}
 	}
-	if err = k.authorize(false, changes, out.Proposed, confirm); err != nil {
-		return out, err
-	}
-	k.verifyRevision = func(ctx context.Context) error {
-		if err := repo.Clean(ctx, desired); err != nil {
-			return err
-		}
-		return k.approval.checkFiles()
-	}
 	if len(changes) > 0 {
+		if err = k.checkSource(ctx); err != nil {
+			return out, err
+		}
 		step(fmt.Sprintf("Reconciling %d GitOps resources", len(changes)))
 		if err = k.applyChanges(ctx, changes, options.Detail, &out); err != nil {
 			if errors.Is(err, errSourcePending) || errors.Is(err, errOperatorPending) {
@@ -212,13 +152,10 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			if len(isolated.objects) > 0 {
 				step("Checking repository application delivery")
 			}
-			if err = k.deliverRepository(ctx, isolated, confirm, planOnly, &out); err != nil || out.Pending != "" {
+			if err = k.deliverRepository(ctx, isolated, planOnly, &out); err != nil || out.Pending != "" {
 				return out, err
 			}
-			if err = k.verifyRevision(ctx); err != nil {
-				return out, err
-			}
-			if err = checkRemote(ctx); err != nil {
+			if err = k.checkSource(ctx); err != nil {
 				return out, err
 			}
 			out.Verified = true

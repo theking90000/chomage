@@ -52,7 +52,7 @@ func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[
 }
 
 // Joined returns the installed worker's boot ID only after the entire new
-// membership is healthy. Authenticate the checkpoint and open Access against
+// membership is healthy. Validate the worker projection and open Access against
 // the prior membership. The caller must compare the earlier Debian boot.
 func (a Access) Joined(ctx context.Context, c intent.Config) (string, error) {
 	if c.Cluster.Trust.Pending != intent.Installing {

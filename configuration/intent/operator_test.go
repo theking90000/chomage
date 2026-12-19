@@ -27,7 +27,7 @@ func TestOperatorAddress(t *testing.T) {
 	}
 }
 
-func TestOperatorCapacityAndLegacyLeases(t *testing.T) {
+func TestOperatorCapacityWithExplicitAddresses(t *testing.T) {
 	c := enrollment(t)
 	trust := c.Cluster.Trust
 	c.Cluster.Trust = Trust{}
@@ -47,37 +47,20 @@ func TestOperatorCapacityAndLegacyLeases(t *testing.T) {
 	if _, err := Split(c); err == nil {
 		t.Fatal("preseeded operator")
 	}
-	if _, err := n.WithPeer("beacon", testTunnelKey(t, 1), ""); err == nil {
-		t.Fatal("enrolled hub with an unverified operator")
-	}
-	n.Operator = nil
-	hub, err := n.WithPeer("beacon", testTunnelKey(t, 1), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Cluster.Trust, c.Tunnel = trust, hub
-	hub.Operator = &op
+	n.Peers = map[string]TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: testTunnelKey(t, 1)}}
+	c.Cluster.Trust = trust
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := hub.NextAddress(); err == nil {
-		t.Fatal("offered the reserved address")
-	}
-	if _, err := hub.WithPeer("west", testTunnelKey(t, 2), "203.0.113.12"); err == nil {
-		t.Fatal("allocated the reserved address")
 	}
 	c.Machines["west"] = worker
 	if c.ValidateCredentials() == nil {
 		t.Fatal("queued worker overcommitted enrolled Tunnel")
 	}
-	hub.Operator = nil
+	n.Operator = nil
 	if err := c.ValidateCredentials(); err != nil {
 		t.Fatal("legacy /30 lost its second machine slot", err)
 	}
-	next, err := hub.WithPeer("west", testTunnelKey(t, 2), "203.0.113.12")
-	if err != nil || next.Operator != nil || next.Peers["west"].Address != op.Address {
-		t.Fatal("legacy allocation changed", err)
-	}
+
 }
 
 func TestTunnelOperatorIsSeparateAndStable(t *testing.T) {
@@ -96,13 +79,9 @@ func TestTunnelOperatorIsSeparateAndStable(t *testing.T) {
 	if !bytes.Contains(docs["tunnel.yaml"], []byte("operator:")) || bytes.Contains(docs["machine-beacon.yaml"], []byte(op.PublicKey)) {
 		t.Fatal("operator declared in wrong resource")
 	}
-	if _, err := c.Tunnel.WithPeer("west", op.PublicKey, "203.0.113.12"); err == nil {
+	reused := c.Tunnel.WithPreparedPeer("west", TunnelPeer{Address: "10.68.0.2", PublicKey: op.PublicKey})
+	if reused.validate(c, true) == nil {
 		t.Fatal("worker reused the operator key")
-	}
-	next, err := c.Tunnel.WithPeer("west", testTunnelKey(t, 2), "203.0.113.12")
-	if err != nil || next.Operator == nil || *next.Operator != op || next.Operator == c.Tunnel.Operator ||
-		next.Peers["west"].Address != "10.68.0.2" || next.Peers["west"].Source != "203.0.113.12" {
-		t.Fatal("worker enrollment changed operator or source handling", err)
 	}
 	for _, bad := range []TunnelPeer{
 		{}, {Address: op.Address, PublicKey: "invalid"}, {Address: op.Address, PublicKey: c.Tunnel.Peers["beacon"].PublicKey},

@@ -47,7 +47,7 @@ func TestEmptyResourcesUsesPinnedStorageVersion(t *testing.T) {
 		},
 	}
 	k.live["CustomResourceDefinition/examples.demo.example.org"] = crd
-	if err := emptyResources(t.Context(), k, crd); err != nil {
+	if items, err := resourcesFor(t.Context(), k, crd); err != nil || len(items) != 0 {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/apis/", "/apis/demo.example.org/v3beta1", "/api//pods"} {
@@ -57,7 +57,7 @@ func TestEmptyResourcesUsesPinnedStorageVersion(t *testing.T) {
 	}
 	for _, group := range []string{"", "demo.example.org/../other", "demo..org"} {
 		child(crd, "spec")["group"] = group
-		if err := emptyResources(t.Context(), k, crd); !errors.Is(err, errExport) {
+		if _, err := resourcesFor(t.Context(), k, crd); !errors.Is(err, errExport) {
 			t.Fatal("accepted invalid CRD group")
 		}
 	}

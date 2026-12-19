@@ -13,12 +13,11 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/flux"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 )
 
-func TestRepositoryFreshPlatformUsesTwoReviews(t *testing.T) {
-	d := delegated(t, "write", false)
+func TestRepositoryFreshPlatformRechecksSource(t *testing.T) {
+	d := delegated(t, "write")
 	k, ctx := d.k, t.Context()
 	for _, o := range k.desired() {
 		delete(d.live, key(o))
@@ -27,60 +26,75 @@ func TestRepositoryFreshPlatformUsesTwoReviews(t *testing.T) {
 	must(t, err)
 	p, err := k.planRepository(ctx, d.writer, d.state)
 	must(t, err)
-	var base []string
-	for _, a := range changes {
-		base = append(base, a.description())
-	}
-	reviews := 0
-	confirm := func(_ intent.Config, revision string, summary []string) bool {
-		reviews++
-		return revision == oid && (reviews == 1 && slices.Equal(summary, base) ||
-			reviews == 2 && slices.Equal(summary, p.summary))
-	}
-	must(t, k.authorize(false, changes, base, confirm))
+	checks := 0
+	k.verifySource = func(ctx context.Context) error { checks++; return ctx.Err() }
+	must(t, k.checkSource(ctx))
 	for _, a := range changes {
 		must(t, k.apply(ctx, a))
 	}
-	if reviews != 1 || d.live[clientReader] != nil || d.live[clientWriter] != nil {
+	if checks != 1 || d.live[clientReader] != nil || d.live[clientWriter] != nil {
 		t.Fatal("ordinary binding included repository delegation")
 	}
-	must(t, k.deliverRepository(ctx, p, confirm, false, &Result{}))
-	if reviews != 2 || len(d.writes) != len(base)+len(d.objects) {
-		t.Fatal("missing separate review on first installation")
+	must(t, k.deliverRepository(ctx, p, false, &Result{}))
+	if checks != 2 || len(d.writes) != len(changes)+len(d.objects) {
+		t.Fatal("missing Git recheck on first installation")
 	}
 }
 
 func TestRepositoryUnavailableChart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := delegated(t, "write", true)
+		d := delegated(t, "write")
 		d.seed(2) // Namespace and OCI source only.
 		delete(d.live[clientChart], "status")
 		p, err := d.plan()
 		must(t, err)
 		start := time.Now()
-		err = d.k.deliverRepository(t.Context(), p, agree, false, &Result{})
+		err = d.k.deliverRepository(t.Context(), p, false, &Result{})
 		if err == nil || time.Since(start) != 5*time.Minute || len(d.writes) != 0 {
-			t.Fatal("chart wait did not enforce the consent deadline before delegation")
+			t.Fatal("chart wait did not enforce the write deadline before delegation")
 		}
 	})
 }
 
-func TestRepositoryConsentExpiresBeforeDispatch(t *testing.T) {
+func TestRepositoryChecksRemoteAfterChartWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := delegated(t, "write", true)
+		d := delegated(t, "write")
+		d.seed(2)
+		status := d.live[clientChart]["status"]
+		delete(d.live[clientChart], "status")
+		p, err := d.plan()
+		must(t, err)
+		moved := errors.New("main advanced while fetching chart")
+		d.k.verifySource = func(ctx context.Context) error {
+			if d.live[clientChart]["status"] != nil {
+				return moved
+			}
+			return ctx.Err()
+		}
+		time.AfterFunc(time.Second, func() { d.live[clientChart]["status"] = status })
+		err = d.k.deliverRepository(t.Context(), p, false, &Result{})
+		if !errors.Is(err, moved) || len(d.writes) > 0 {
+			t.Fatal("delegation continued with stale Git revision", err)
+		}
+	})
+}
+
+func TestRepositoryDeadlineBeforeDispatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := delegated(t, "write")
 		d.seed(len(d.objects) - 2)
 		p, err := d.plan()
 		must(t, err)
 		rechecked := false
 		d.k.verifyRevision = func(context.Context) error {
-			// A longer-lived delivery.json does not prolong delegation consent.
+			// A blocked local check must not outlive the delegation deadline.
 			time.Sleep(5 * time.Minute)
 			rechecked = true
 			return nil
 		}
-		err = d.k.deliverRepository(t.Context(), p, agree, false, &Result{})
+		err = d.k.deliverRepository(t.Context(), p, false, &Result{})
 		if !rechecked || err == nil || len(d.writes) > 0 || d.live[clientWriter] != nil {
-			t.Fatal("dispatched a writer after approval expired during the final Git check")
+			t.Fatal("dispatched a writer after timeout during the final Git check")
 		}
 	})
 }
@@ -88,45 +102,36 @@ func TestRepositoryConsentExpiresBeforeDispatch(t *testing.T) {
 func TestRepositoryDelegation(t *testing.T) {
 	for _, access := range []string{"read", "write"} {
 		t.Run(access, func(t *testing.T) {
-			d := delegated(t, access, access == "read")
+			d := delegated(t, access)
 			ctx := t.Context()
 			p, err := d.plan()
 			must(t, err)
 			var plan Result
-			never := func(intent.Config, string, []string) bool {
-				t.Fatal("unexpected confirmation")
-				return false
-			}
-			must(t, d.k.deliverRepository(ctx, p, never, true, &plan))
+			saved := d.k.verifySource
+			d.k.verifySource = nil
+			must(t, d.k.deliverRepository(ctx, p, true, &plan))
 			if p.first != 0 || !slices.Equal(p.summary, plan.Proposed) || len(d.writes) != 0 {
 				t.Fatal("review must precede all changes")
 			}
-			approved := 0
-			confirm := func(c intent.Config, head string, details []string) bool {
-				approved++
-				if head != oid || c.GitOps.Repository != d.k.config.GitOps.Repository || !slices.Equal(details, plan.Proposed) {
-					t.Fatal("review scope changed")
+			d.k.verifySource = saved
+			c := d.k.config
+			summary := strings.Join(plan.Proposed, "\n")
+			d.public(summary)
+			app := c.Applications["console"]
+			image, _ := app.RepositoryImage()
+			for _, item := range []string{clientNS, access + " access", app.Package, app.Version, app.Repository.ChartDigest, image, "control plane"} {
+				if !strings.Contains(summary, item) {
+					t.Fatal("missing plan detail", item)
 				}
-				summary := strings.Join(details, "\n")
-				d.public(summary)
-				app := c.Applications["console"]
-				image, _ := app.RepositoryImage()
-				for _, item := range []string{clientNS, access + " access", app.Package, app.Version, app.Repository.ChartDigest, image, "control plane"} {
-					if !strings.Contains(summary, item) {
-						t.Fatal("missing approval detail", item)
-					}
-				}
-				if strings.Contains(summary, "dashboard writer") != (access == "write") {
-					t.Fatal("wrong write access in approval")
-				}
-				details[0] = "altered"
-				return true
+			}
+			if strings.Contains(summary, "dashboard writer") != (access == "write") {
+				t.Fatal("wrong write access in plan")
 			}
 			var out Result
-			must(t, d.k.deliverRepository(ctx, p, confirm, false, &out))
+			must(t, d.k.deliverRepository(ctx, p, false, &out))
 			d.public(string(encode(t, out)))
-			if approved != 1 || out.Pending != "" || !slices.Equal(out.Proposed, plan.Proposed) || len(out.Applied) != len(p.objects) || len(d.writes) != len(p.objects) {
-				t.Fatal("unexpected approval or execution")
+			if out.Pending != "" || !slices.Equal(out.Proposed, plan.Proposed) || len(out.Applied) != len(p.objects) || len(d.writes) != len(p.objects) {
+				t.Fatal("unexpected plan or execution")
 			}
 			for i, o := range p.objects {
 				if d.writes[i] != "create "+key(o) {
@@ -136,7 +141,7 @@ func TestRepositoryDelegation(t *testing.T) {
 					d.public(string(encode(t, o)))
 				}
 			}
-			for key, expected := range map[string][]byte{clientReader: d.k.approval.identity, clientWriter: d.writer} {
+			for key, expected := range map[string][]byte{clientReader: d.k.credentials.identity, clientWriter: d.writer} {
 				live := d.live[key]
 				if len(expected) == 0 {
 					if live != nil {
@@ -147,7 +152,7 @@ func TestRepositoryDelegation(t *testing.T) {
 				enc := base64.StdEncoding.EncodeToString
 				if live["immutable"] != true || len(child(live, "data")) != 3 ||
 					field(live, "data", "repository") != enc([]byte(d.k.config.GitOps.Repository)) ||
-					field(live, "data", "identity") != enc(expected) || field(live, "data", "known_hosts") != enc(d.k.approval.knownHosts) {
+					field(live, "data", "identity") != enc(expected) || field(live, "data", "known_hosts") != enc(d.k.credentials.knownHosts) {
 					t.Fatal("wrong credential or repository pin")
 				}
 			}
@@ -157,7 +162,8 @@ func TestRepositoryDelegation(t *testing.T) {
 			next, err := d.plan()
 			must(t, err)
 			var again Result
-			must(t, d.k.deliverRepository(ctx, next, never, false, &again))
+			d.k.verifySource = nil
+			must(t, d.k.deliverRepository(ctx, next, false, &again))
 			if next.first != len(p.objects) || len(d.writes) != len(p.objects) || again.Pending != "" || len(again.Proposed)+len(again.Applied) != 0 {
 				t.Fatal("second run was not a no-op")
 			}
@@ -165,40 +171,35 @@ func TestRepositoryDelegation(t *testing.T) {
 	}
 }
 
-func TestRepositoryRequiresSeparateLiveConsent(t *testing.T) {
-	for _, mode := range []string{"nil", "refused", "earlier-consent", "canceled", "revoked", "host", "git", "cluster"} {
+func TestRepositoryRequiresFreshEvidence(t *testing.T) {
+	for _, mode := range []string{"missing", "remote", "canceled", "reader", "host", "git", "cluster"} {
 		t.Run(mode, func(t *testing.T) {
-			d := delegated(t, "write", mode != "earlier-consent")
+			d := delegated(t, "write")
 			k := d.k
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			p, err := d.plan()
 			must(t, err)
-			confirm := Confirm(agree)
 			switch mode {
-			case "nil":
-				confirm = nil
-			case "refused", "earlier-consent":
-				if mode == "earlier-consent" {
-					k.approval, err = k.approval.authorizedOnce(k.config)
-					must(t, err)
-				}
-				confirm = func(intent.Config, string, []string) bool { return false }
+			case "missing":
+				k.verifySource = nil
+			case "remote":
+				k.verifySource = func(context.Context) error { return errors.New("remote moved") }
 			case "canceled":
-				confirm = func(intent.Config, string, []string) bool { cancel(); return true }
-			case "revoked":
-				must(t, os.WriteFile(filepath.Join(k.approval.configDir, "delivery.json"), []byte("{}"), 0600))
+				cancel()
+			case "reader":
+				must(t, os.WriteFile(filepath.Join(k.credentials.configDir, "git-reader"), []byte("changed"), 0600))
 			case "host":
-				must(t, os.WriteFile(filepath.Join(k.approval.configDir, "known_hosts"), []byte("changed"), 0600))
+				must(t, os.WriteFile(filepath.Join(k.credentials.configDir, "known_hosts"), []byte("changed"), 0600))
 			case "git":
 				k.verifyRevision = func(context.Context) error { return errors.New("Git moved") }
 			case "cluster":
 				child(d.live["Namespace//kube-system"], "metadata")["uid"] = "11111111-1234-1234-1234-222222222222"
 			}
 			var result Result
-			err = k.deliverRepository(ctx, p, confirm, false, &result)
+			err = k.deliverRepository(ctx, p, false, &result)
 			if err == nil || len(d.writes) != 0 {
-				t.Fatal("delegation proceeded without current approval")
+				t.Fatal("delegation proceeded without a verified source")
 			}
 			d.public(err.Error())
 			d.public(string(encode(t, result)))
@@ -209,7 +210,7 @@ func TestRepositoryRequiresSeparateLiveConsent(t *testing.T) {
 func TestRepositoryInterruptedWritesResumeFromVerifiedPrefix(t *testing.T) {
 	for _, lost := range []string{"Namespace//" + clientNS, clientChart, clientGrant, clientReader, clientWriter} {
 		t.Run(lost, func(t *testing.T) {
-			d := delegated(t, "write", true)
+			d := delegated(t, "write")
 			ctx := t.Context()
 			p, err := d.plan()
 			must(t, err)
@@ -221,7 +222,7 @@ func TestRepositoryInterruptedWritesResumeFromVerifiedPrefix(t *testing.T) {
 				return reply, err
 			}
 			var out Result
-			err = d.k.deliverRepository(ctx, p, agree, false, &out)
+			err = d.k.deliverRepository(ctx, p, false, &out)
 			if err == nil || len(d.writes) != len(out.Applied)+1 || d.writes[len(d.writes)-1] != "create "+lost {
 				t.Fatal("unconfirmed change retried or treated as verified")
 			}
@@ -236,11 +237,13 @@ func TestRepositoryInterruptedWritesResumeFromVerifiedPrefix(t *testing.T) {
 			remaining := len(p.objects) - next.first
 			var resumed Result
 			if remaining > 0 {
-				if d.k.deliverRepository(ctx, next, nil, false, &Result{}) == nil || len(d.writes) != next.first {
-					t.Fatal("resume reused an old approval")
+				d.k.verifySource = nil
+				if d.k.deliverRepository(ctx, next, false, &Result{}) == nil || len(d.writes) != next.first {
+					t.Fatal("resume reused stale evidence")
 				}
 			}
-			must(t, d.k.deliverRepository(ctx, next, agree, false, &resumed))
+			d.k.verifySource = context.Context.Err
+			must(t, d.k.deliverRepository(ctx, next, false, &resumed))
 			if len(resumed.Applied) != remaining || len(d.writes) != len(p.objects) || resumed.Pending != "" {
 				t.Fatal("incomplete resume")
 			}
@@ -251,12 +254,12 @@ func TestRepositoryInterruptedWritesResumeFromVerifiedPrefix(t *testing.T) {
 func TestRepositoryRequiresDedicatedKey(t *testing.T) {
 	for _, mode := range []string{"missing", "same-as-reader", "read-with-writer", "absent-with-writer"} {
 		t.Run(mode, func(t *testing.T) {
-			d := delegated(t, "write", true)
+			d := delegated(t, "write")
 			switch mode {
 			case "missing":
 				d.writer = nil
 			case "same-as-reader":
-				d.writer = slices.Clone(d.k.approval.identity)
+				d.writer = slices.Clone(d.k.credentials.identity)
 			case "read-with-writer":
 				d.k.config.Applications["console"].Repository.Access = "read"
 			case "absent-with-writer":
@@ -272,7 +275,7 @@ func TestRepositoryRequiresDedicatedKey(t *testing.T) {
 func TestRepositoryPlacement(t *testing.T) {
 	for _, mode := range []string{"no-toleration", "unready", "unhealthy", "unknown", "negative", "full", "wrong-units", "ambiguous", "zero"} {
 		t.Run(mode, func(t *testing.T) {
-			d := delegated(t, "read", false)
+			d := delegated(t, "read")
 			node := d.state.Machines["beacon"]
 			values := d.k.config.Applications["console"].Values
 			switch mode {
@@ -302,11 +305,11 @@ func TestRepositoryPlacement(t *testing.T) {
 }
 
 func TestRepositoryWithdrawal(t *testing.T) {
-	d := delegated(t, "read", true)
+	d := delegated(t, "read")
 	d.seed(len(d.objects))
 	delete(d.k.config.Applications, "console")
 	for _, retained := range []string{clientTarget, "Namespace//" + clientNS} {
-		if err := d.k.deliverRepository(t.Context(), repositoryPlan{}, nil, false, &Result{}); err == nil || !strings.Contains(err.Error(), "revoke") {
+		if err := d.k.deliverRepository(t.Context(), repositoryPlan{}, false, &Result{}); err == nil || !strings.Contains(err.Error(), "revoke") {
 			t.Fatal("ignored retained access")
 		}
 		delete(d.live, retained)

@@ -77,7 +77,7 @@ func TestDirectResources(t *testing.T) {
 	c := config(t)
 	c.Charts = "oci://registry.example.org/team"
 	objs := BindingResources(c, nil, nil)
-	rendered, err := kubernetes.YAML(objs[len(objs)-1:])
+	rendered, err := yaml.Marshal(objs[len(objs)-1])
 	if err != nil {
 		t.Fatal(err)
 	}

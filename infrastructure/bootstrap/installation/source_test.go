@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -125,6 +126,24 @@ func answers(values ...string) terminal {
 	}}
 }
 
+func TestRevisionRevalidation(t *testing.T) {
+	_, _, s, remote := fixture(t)
+	ctx := t.Context()
+	must(t, s.Verify(ctx))
+	for _, changed := range []string{"", strings.Repeat("a", 40)} {
+		remote.head = changed
+		must(t, s.Clean(ctx))
+		if !errors.Is(s.Verify(ctx), errRevision) {
+			t.Fatal("accepted changed or missing remote main")
+		}
+	}
+	remote.head = s.Revision()
+	must(t, os.WriteFile(filepath.Join(s.checkout.Directory(), "README.md"), []byte("changed"), 0600))
+	if s.Clean(ctx) == nil || s.Verify(ctx) == nil {
+		t.Fatal("accepted local changes")
+	}
+}
+
 func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	ctx := t.Context()
 	_, initial, s, remote := fixture(t)
@@ -224,7 +243,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if runtime.ClientAddress("beacon") != "10.68.0.1" || runtime.Tunnel.Operator.Address != "10.68.0.254" {
 		t.Fatal("wrong private management endpoint")
 	}
-	_, e = recovered.Runtime()
+	dir, e := recovered.Runtime()
 	must(t, e)
 	key, e := recovered.OperatorKey(runtime)
 	clear(key)
@@ -237,11 +256,31 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if !bytes.Contains(cfg, []byte("RoutingRuleConfig")) || bytes.Count(cfg, []byte("kind: WireguardConfig")) != 2 {
 		t.Fatal("missing isolated secondary interface")
 	}
-	request, e := talosconfig.SingleRequest(runtime)
+	release, e := artifacts.Select(runtime.Cluster.Talos, runtime.Machines["beacon"].Arch)
 	must(t, e)
-	must(t, talosconfig.VerifySingle(runtime, request.Installer, cfg))
+	must(t, talosconfig.VerifySingle(runtime, release.Installer, cfg))
 	runtime.Cluster.Trust.Pending = ""
 	runtime.Cluster.Trust.SystemUID = systemUID
+	reader, hosts, writer, e := recovered.DeliveryKeys(runtime)
+	must(t, e)
+	defer clear(reader)
+	defer clear(writer)
+	if len(writer) == 0 || bytes.Equal(writer, reader) {
+		t.Fatal("expected a dedicated repository writer")
+	}
+	for name, want := range map[string][]byte{"git-reader": reader, "known_hosts": hosts} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		must(t, err)
+		defer clear(got)
+		if len(want) == 0 || !bytes.Equal(got, want) {
+			t.Fatal("session projection mismatch", name)
+		}
+	}
+	other := runtime
+	other.Cluster.Name = "other"
+	if _, _, _, err := recovered.DeliveryKeys(other); err == nil {
+		t.Fatal("issued Git credentials for another cluster")
+	}
 	unchanged, e := recovered.WithNetworks(cfg, runtime, "beacon", nil)
 	must(t, e)
 	if unchanged != nil {

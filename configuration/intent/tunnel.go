@@ -8,13 +8,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"maps"
 	"net/netip"
 	"regexp"
 )
 
-// Tunnel is an optional cluster network. It never changes the address used
-// to authenticate the initial SSH connection.
+// Tunnel is the resolved WireGuard interface for one network. The unkeyed
+// offline format can also supply explicit peer addresses and a single hub.
 type Tunnel struct {
 	Name     string                `yaml:"-"`
 	Hub      string                `yaml:"hub"`
@@ -29,6 +28,17 @@ type Tunnel struct {
 	// Operator is independent of the machine inventory. Omission preserves
 	// the authenticated JSON encoding of previously enrolled Tunnels.
 	Operator *TunnelPeer `yaml:"operator,omitempty" json:",omitempty"`
+}
+
+// HasManagementPeer requires both the recovery identity and the declared
+// control plane endpoint. A serialized offline hub cannot authorize live access.
+func (t *Tunnel) HasManagementPeer() bool {
+	if t == nil || t.Operator == nil || t.Endpoint == "" {
+		return false
+	}
+	address := t.Peers[t.Hub].Address
+	m := t.Members[address]
+	return address != "" && m.Address == address && m.Endpoint == t.Endpoint
 }
 
 // The Kubernetes interface stays wg0. Other names are stable across
@@ -102,8 +112,7 @@ func (t Tunnel) subnet() (netip.Prefix, error) {
 	return p, nil
 }
 
-// OperatorAddress previews the highest usable IPv4 host address. Only
-// first enrollment assigns this address, never an update to a legacy hub.
+// OperatorAddress reserves the highest usable host for private recovery.
 func (t Tunnel) OperatorAddress() (string, error) {
 	p, err := t.subnet()
 	if err != nil {
@@ -221,59 +230,4 @@ func (t Tunnel) validate(c Config, draft bool) error {
 // source. Workers behind NAT can roam just like the operator.
 func (t Tunnel) validSource(source string) bool {
 	return t.Operator != nil && source == "" || TransportSource(source)
-}
-
-// WithPeer allocates a stable host address without reordering earlier
-// assignments. It never mutates the inventory reviewed before an approval.
-func (t Tunnel) WithPeer(name, publicKey, source string) (*Tunnel, error) {
-	if name == t.Hub && (source != "" || t.Peers != nil || t.Operator != nil) || name != t.Hub && (!t.validSource(source) || t.Peers[t.Hub].Address == "") {
-		return nil, errors.New("enroll the hub before workers and check the WireGuard source policy")
-	}
-	if _, ok := t.Peers[name]; ok || !Name(name) || !TunnelKey(publicKey) || len(t.Peers) >= 256 {
-		return nil, errors.New("invalid or already enrolled tunnel peer")
-	}
-	if t.Operator != nil {
-		if t.Operator.PublicKey == publicKey {
-			return nil, errors.New("Tunnel peers cannot reuse the operator key")
-		}
-		operator := *t.Operator
-		t.Operator = &operator
-	}
-	for _, v := range t.Peers {
-		if v.PublicKey == publicKey {
-			return nil, errors.New("Tunnel peers require distinct keys")
-		}
-	}
-	ip, err := t.NextAddress()
-	if err != nil {
-		return nil, err
-	}
-	t.Peers = maps.Clone(t.Peers)
-	if t.Peers == nil {
-		t.Peers = make(map[string]TunnelPeer)
-	}
-	t.Peers[name] = TunnelPeer{Address: ip, PublicKey: publicKey, Source: source}
-	return &t, nil
-}
-
-// NextAddress previews the same lease WithPeer would assign without
-// allocating keys or changing the Tunnel.
-func (t Tunnel) NextAddress() (string, error) {
-	p, err := t.subnet()
-	if err != nil {
-		return "", err
-	}
-	taken := map[string]bool{}
-	if t.Operator != nil {
-		taken[t.Operator.Address] = true
-	}
-	for _, v := range t.Peers {
-		taken[v.Address] = true
-	}
-	for ip := p.Addr().Next(); p.Contains(ip.Next()); ip = ip.Next() {
-		if !taken[ip.String()] {
-			return ip.String(), nil
-		}
-	}
-	return "", errors.New("Tunnel has no free address")
 }

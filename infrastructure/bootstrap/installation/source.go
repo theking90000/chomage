@@ -28,8 +28,13 @@ func (s Source) Revision() string { return s.checkout.Revision() }
 
 var errRevision = errors.New("local and remote main differ, synchronize the checkout with git pull or git push")
 
+// Clean checks the exact local snapshot without contacting the remote.
+func (s Source) Clean(ctx context.Context) error {
+	return s.checkout.Clean(ctx, s.Desired)
+}
+
 func (s Source) Verify(ctx context.Context) error {
-	if err := s.checkout.Clean(ctx, s.Desired); err != nil {
+	if err := s.Clean(ctx); err != nil {
 		return err
 	}
 	head, err := s.head(ctx)

@@ -73,7 +73,7 @@ Leave these fields absent for discovery. A normal run keeps observed hardware in
 
 Leave `identity`, `hostKey`, `link` and `adminIPv4` absent for discovery. A fully pre-enrolled first server needs the complete hardware identity, hostname, platform and provisioning details. A partial identity is rejected. A changed identity stops reconciliation. Never remove recorded pins to authorize a replacement.
 
-The [combined example](../../examples/chomage.yaml) describes an already installed machine for offline observation. Its example trust values are synthetic. Keep the Cluster and Key resources from your own instance.
+The [historical offline fixture](../../examples/chomage.yaml) describes an already installed machine. Its inline role and synthetic trust are [offline inputs](README.md#historical-inputs) only. Keep the Cluster and Key resources from your own instance.
 
 ## What the resource authorizes
 

@@ -25,6 +25,9 @@ spec:
                   type: string
                 role:
                   type: string
+                  enum:
+                    - controlplane
+                    - worker
               required:
                 - cluster
                 - machine

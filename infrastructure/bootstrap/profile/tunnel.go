@@ -53,7 +53,7 @@ func (s *Session) NewWireKey(name string) (intent.Resource[intent.Key], error) {
 
 func (s *Session) tunnelKey(c intent.Config, name string) ([]byte, error) {
 	if c.Tunnel == nil {
-		return nil, nil
+		return nil, errTunnel
 	}
 	for _, member := range c.NetworkMembers {
 		if member.Machine == name && member.Network == c.Tunnel.Name && s.public[member.Key] == c.Tunnel.Peers[name].PublicKey {
