@@ -303,5 +303,5 @@ func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([
 	if err != nil {
 		return nil, err
 	}
-	return k.compareAll(ctx, objects, live)
+	return k.planInventory(ctx, objects, live)
 }

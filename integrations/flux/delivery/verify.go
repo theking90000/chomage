@@ -126,7 +126,7 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 		if k.uids[key(o)] != field(live, "metadata", "uid") {
 			return deliveryState{}, errConcurrent
 		}
-		change, err := k.inspect(o, live)
+		change, err := compareObject(k.config, o, live)
 		if err != nil {
 			return deliveryState{}, err
 		}

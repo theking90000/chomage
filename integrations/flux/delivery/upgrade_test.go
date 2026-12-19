@@ -24,6 +24,61 @@ const (
 	secret         = "Secret/sync/git-reader"
 )
 
+func TestCompareAll(t *testing.T) {
+	c := demo(t)
+	objects := flux.BindingResources(c, nil, nil)
+	observed := make([]obj, len(objects))
+	index := map[string]int{}
+	for i, o := range objects {
+		observed[i] = serverObject(t, o)
+		index[key(o)] = i
+	}
+	plan, err := compareAll(c, objects, observed)
+	must(t, err)
+	if len(plan.changes) != 0 || len(plan.uids) != len(objects) {
+		t.Fatal("expected a converged inventory")
+	}
+
+	child(observed[index[gitRepo]], "spec")["interval"] = "2m0s"
+	want, live := encode(t, objects), encode(t, observed)
+	plan, err = compareAll(c, objects, observed)
+	must(t, err)
+	if len(plan.changes) != 1 || key(plan.changes[0].object) != gitRepo || len(plan.changes[0].patch) != 3 {
+		t.Fatal("expected one guarded interval repair")
+	}
+	again, err := compareAll(c, objects, observed)
+	must(t, err)
+	if !reflect.DeepEqual(plan, again) || !slices.Equal(want, encode(t, objects)) || !slices.Equal(live, encode(t, observed)) {
+		t.Fatal("comparison changed the inventory or produced a different plan")
+	}
+
+	observed[index[baseRole]] = nil
+	if plan, err := compareAll(c, objects, observed); !errors.Is(err, errRole) || len(plan.changes) != 0 || plan.uids != nil {
+		t.Fatal("expected refusal with no partial plan for a missing Role under an existing binding")
+	}
+}
+
+func TestForeignBindingBlocksConvergenceAndRoleCreation(t *testing.T) {
+	foreign := obj{
+		"metadata": obj{"namespace": "applications", "name": "rogue"},
+		"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": releaseAccount},
+	}
+	k, f := fixture(t, "complete", oci)
+	f.bindings = []any{foreign}
+	if _, err := k.inspectAll(t.Context(), k.desired()); !errors.Is(err, errRole) || k.uids != nil {
+		t.Fatal("accepted a foreign binding alongside a converged inventory")
+	}
+
+	k, f = fixture(t, "core", oci)
+	f.live[releaseSA] = serverObject(t, f.expected[releaseSA])
+	changes, err := k.inspectAll(t.Context(), k.desired())
+	must(t, err)
+	f.bindings = []any{foreign}
+	if err := k.applyChanges(t.Context(), changes, nil, &Result{}); !errors.Is(err, errRole) || len(f.writes) != 0 {
+		t.Fatal("a foreign binding introduced after planning could inherit the release Role")
+	}
+}
+
 func TestExtendFluxRoleForClusterAccess(t *testing.T) {
 	k, f := fixture(t, "complete", oci)
 	rule := f.live[baseRole]["rules"].([]any)[0].(obj)

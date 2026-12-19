@@ -425,7 +425,7 @@ func (a localAPI) controllerAccess(t *testing.T) {
 		}
 		live, err := k.get(ctx, o)
 		must(t, err)
-		if change, err := k.inspect(o, live); err != nil || change != nil {
+		if change, err := compareObject(k.config, o, live); err != nil || change != nil {
 			t.Fatalf("unrecognized admitted %s: %v", key(o), err)
 		}
 	}
@@ -494,7 +494,7 @@ func (a localAPI) installerHandoff(t *testing.T) {
 	}
 	live, err := k.stable(ctx, policy)
 	must(t, err)
-	change, err := k.review(policy, live)
+	change, err := review(k.config, policy, live)
 	must(t, err)
 	if change == nil || !change.restrictsCRDs() {
 		t.Fatal("missing installer transition")
@@ -502,7 +502,7 @@ func (a localAPI) installerHandoff(t *testing.T) {
 	must(t, k.applyOnce(ctx, *change))
 	live, err = k.stable(ctx, policy)
 	must(t, err)
-	if again, err := k.review(policy, live); err != nil || again != nil {
+	if again, err := review(k.config, policy, live); err != nil || again != nil {
 		t.Fatal("installer did not converge", err)
 	}
 }
