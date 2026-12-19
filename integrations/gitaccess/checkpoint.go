@@ -14,80 +14,152 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
-// Checkpoint records a complete set of instance YAML on local main. Publishing
-// and verifying the resulting revision are separate operations.
-func (r Checkout) Checkpoint(ctx context.Context, current intent.Config, next intent.Files, message string) (Checkout, error) {
+// Commit reviews one complete change from main to next. Original is the
+// exact workspace read by the caller, including any manual additions,
+// moves or deletions. Generated changes cannot remove a file from it.
+func (r Checkout) Commit(ctx context.Context, current intent.Config, original, next intent.Files, message string, review func(context.Context, []byte) error) (Checkout, error) {
 	if err := ctx.Err(); err != nil {
 		return Checkout{}, err
 	}
-	if !gitOID.MatchString(r.commit) || r.dir == "" || strings.TrimSpace(message) == "" ||
-		!utf8.ValidString(message) || strings.ContainsRune(message, 0) {
-		return Checkout{}, errors.New("expected an open checkout and a checkpoint message")
+	if !gitOID.MatchString(r.commit) || r.dir == "" || strings.TrimSpace(message) == "" || !utf8.ValidString(message) || strings.ContainsRune(message, 0) {
+		return Checkout{}, errors.New("expected an open checkout and a commit message")
 	}
 	target, err := next.Draft()
-	if err != nil || target.Cluster.Name != current.Cluster.Name || target.GitOps == nil ||
-		current.GitOps == nil || target.GitOps.Repository != current.GitOps.Repository {
-		return Checkout{}, errors.New("checkpoint must be a valid draft for the same cluster and repository")
+	if err != nil || target.Cluster.Name != current.Cluster.Name || target.GitOps == nil || current.GitOps == nil || target.GitOps.Repository != current.GitOps.Repository {
+		return Checkout{}, errors.New("the proposed change must be a valid draft for the same cluster and repository")
 	}
+	for name := range original {
+		if next[name] == nil {
+			return Checkout{}, errors.New("a generated change cannot remove an existing resource file")
+		}
+	}
+	approved := fingerprint(next)
 	verify := func() error {
-		base, err := OpenCheckout(ctx, r.dir, current)
-		if err != nil {
-			return err
+		if r.files != fingerprint(original) || approved != fingerprint(next) {
+			return errors.New("source or proposed files changed, rerun bootstrap")
 		}
-		if base != r {
-			return errors.New("local main changed, rerun bootstrap")
-		}
-		return nil
+		return r.verify(ctx, current, next)
 	}
-	if err := verify(); err != nil {
+	if err = verify(); err != nil {
 		return Checkout{}, err
 	}
-	candidate, err := r.candidate(ctx, next, message)
+	user, tree, err := r.candidates(ctx, original, next)
 	if err != nil {
 		return Checkout{}, err
 	}
-	if err := verify(); err != nil {
+	patch, err := Diff(ctx, r.dir, r.commit, tree)
+	if err != nil {
 		return Checkout{}, err
 	}
-	if err := ctx.Err(); err != nil {
+	if err = verify(); err != nil {
 		return Checkout{}, err
 	}
-	if candidate == r.commit {
+	if len(patch) == 0 {
+		if err = r.Clean(ctx, target); err != nil {
+			return Checkout{}, err
+		}
 		return r, nil
 	}
-	// Once Git starts updating the worktree, finish and verify it even if the
-	// caller cancels. Never reset, stash or discard a concurrent local edit.
-	finish := context.WithoutCancel(ctx)
-	if _, err := r.git(finish, nil, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore",
-		"--no-gpg-sign", "--no-edit", "--no-stat", candidate); err != nil {
+	if review == nil {
+		return Checkout{}, errors.New("Git changes require review")
+	}
+	if err = review(ctx, patch); err != nil {
 		return Checkout{}, err
 	}
-	installed, err := OpenCheckout(finish, r.dir, target)
-	if err != nil || installed.commit != candidate {
-		return Checkout{}, errors.New("cannot verify checkpoint, inspect main and local changes before retrying")
+	if err = verify(); err != nil {
+		return Checkout{}, err
+	}
+	oid, err := r.git(ctx, []byte(strings.TrimRight(message, "\n")+"\n"), "commit-tree", tree, "-p", r.commit, "--no-gpg-sign", "-F", "-")
+	commit := strings.TrimSpace(string(oid))
+	if err != nil || !gitOID.MatchString(commit) {
+		return Checkout{}, errors.New("cannot create the approved commit")
+	}
+	shape, err := r.text(ctx, "log", "-1", "--format=%T %P", commit)
+	if err != nil || shape != tree+" "+r.commit {
+		return Checkout{}, errors.New("unexpected commit tree or parent")
+	}
+	if err = verify(); err != nil {
+		return Checkout{}, err
+	}
+	if err = ctx.Err(); err != nil {
+		return Checkout{}, err
+	}
+	return r.install(context.WithoutCancel(ctx), current, target, next, user, tree, commit)
+}
+
+// Reopen the repository at each authorization boundary. Comparing the handle
+// also detects staging and formatting changes that preserve the same Config.
+func (r Checkout) verify(ctx context.Context, c intent.Config, next intent.Files) error {
+	actual, err := OpenEditable(ctx, r.dir, c)
+	if err != nil {
+		return err
+	}
+	if actual != r {
+		return errors.New("local Git checkout changed, rerun bootstrap")
+	}
+	_, err = r.writable(ctx, next)
+	return err
+}
+
+// Once an approved index update starts, finish and verify it independently
+// of cancellation. Never force a checkout or undo a concurrent edit.
+func (r Checkout) install(ctx context.Context, current, target intent.Config, next intent.Files, user, tree, commit string) (Checkout, error) {
+	original, err := r.text(ctx, "rev-parse", "--verify", r.commit+"^{tree}")
+	if err != nil || !gitOID.MatchString(original) {
+		return Checkout{}, errors.New("missing initial Git tree")
+	}
+	if user != original && !r.staged {
+		// Synchronize only the index with the approved user files. The
+		// working tree already contains these bytes, even after a rename.
+		if _, err = r.git(ctx, nil, "read-tree", "-i", "-m", "--no-sparse-checkout", original, user); err != nil {
+			return Checkout{}, err
+		}
+		r.staged = true
+		if err = r.verify(ctx, current, next); err != nil {
+			return Checkout{}, err
+		}
+		// An index-only merge has no stat data for the newly staged
+		// paths. Verify and refresh it before Git checks for conflicts.
+		if _, err = r.git(ctx, nil, "update-index", "--refresh"); err != nil {
+			return Checkout{}, err
+		}
+	}
+	if user != tree {
+		// A two-tree merge refuses staged conflicts, untracked collisions
+		// and edits made after the last inspection.
+		if _, err = r.git(ctx, nil, "read-tree", "-u", "-m", "--no-sparse-checkout", user, tree); err != nil {
+			return Checkout{}, err
+		}
+	}
+	r.files, r.staged = fingerprint(next), true
+	if err = r.verify(ctx, target, next); err != nil {
+		return Checkout{}, err
+	}
+	if _, err = r.git(ctx, nil, "update-ref", "--no-deref", "refs/heads/main", commit, r.commit); err != nil {
+		return Checkout{}, err
+	}
+	installed, err := OpenCheckout(ctx, r.dir, target)
+	if err != nil || installed.commit != commit || installed.files != r.files {
+		return Checkout{}, errors.New("cannot verify commit, inspect main and local changes before retrying")
 	}
 	return installed, nil
 }
 
-// candidate creates only private index entries and Git objects. Keep the
-// original tree as the baseline, including any README byte for byte.
-func (r Checkout) candidate(ctx context.Context, next intent.Files, message string) (string, error) {
-	expected, err := r.tree(ctx, r.commit)
+// Build the exact user and proposed trees in a disposable index. Only the
+// optional README comes from HEAD. A file already deleted by the operator
+// stays deleted even if its location is now occupied by a new directory.
+func (r Checkout) candidates(ctx context.Context, original, next intent.Files) (string, string, error) {
+	tracked, err := r.tree(ctx, r.commit)
 	if err != nil {
-		return "", err
-	}
-	for name := range expected {
-		if name != "README.md" && next[name] == nil {
-			return "", errors.New("a checkpoint cannot remove tracked resources")
-		}
+		return "", "", err
 	}
 	meta, err := r.text(ctx, "rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	dir, err := os.MkdirTemp(meta, "chomage-checkpoint-")
+	dir, err := os.MkdirTemp(meta, "chomage-review-")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer os.RemoveAll(dir)
 	index := filepath.Join(dir, "index")
@@ -102,35 +174,51 @@ func (r Checkout) candidate(ctx context.Context, next intent.Files, message stri
 		}
 		return oid, nil
 	}
-	if _, err := r.gitIndex(ctx, index, nil, "read-tree", r.commit); err != nil {
-		return "", err
-	}
+	expected := map[string]string{}
 	var updates bytes.Buffer
-	for _, name := range next.Names() {
-		oid, err := object(next[name], "hash-object", "-w", "--no-filters", "--stdin")
+	add := func(name, oid string) {
+		fmt.Fprintf(&updates, "100644 %s\t%s\x00", oid, name)
+		expected[name] = oid
+	}
+	if oid := tracked["README.md"]; oid != "" {
+		add("README.md", oid)
+	}
+	write := func(files, prior intent.Files) (string, error) {
+		for _, name := range files.Names() {
+			if bytes.Equal(files[name], prior[name]) {
+				continue
+			}
+			oid, err := object(files[name], "hash-object", "-w", "--no-filters", "--stdin")
+			if err != nil {
+				return "", err
+			}
+			add(name, oid)
+		}
+		if updates.Len() != 0 {
+			if _, err := r.gitIndex(ctx, index, updates.Bytes(), "update-index", "--add", "-z", "--index-info"); err != nil {
+				return "", err
+			}
+			updates.Reset()
+		}
+		tree, err := object(nil, "write-tree")
 		if err != nil {
 			return "", err
 		}
-		if oid != expected[name] {
-			fmt.Fprintf(&updates, "100644 %s\t%s\x00", oid, name)
-			expected[name] = oid
+		actual, err := r.tree(ctx, tree)
+		if err != nil || !maps.Equal(actual, expected) {
+			return "", errors.New("the proposed edit would replace or omit a file")
 		}
+		return tree, nil
 	}
-	if updates.Len() == 0 {
-		return r.commit, nil
-	}
-	if _, err := r.gitIndex(ctx, index, updates.Bytes(), "update-index", "--add", "-z", "--index-info"); err != nil {
-		return "", err
-	}
-	tree, err := object(nil, "write-tree")
+	user, err := write(original, nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	actual, err := r.tree(ctx, tree)
-	if err != nil || !maps.Equal(actual, expected) {
-		return "", errors.New("checkpoint would replace or omit a tracked file")
+	if maps.EqualFunc(original, next, bytes.Equal) {
+		return user, user, nil
 	}
-	return object([]byte(strings.TrimRight(message, "\n")+"\n"), "commit-tree", tree, "-p", r.commit, "--no-gpg-sign", "-F", "-")
+	tree, err := write(next, original)
+	return user, tree, err
 }
 
 // ResumePublication handles a previous push whose acknowledgement was

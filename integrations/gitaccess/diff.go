@@ -9,6 +9,13 @@ import (
 	"unicode/utf8"
 )
 
+// Refuse recognizable private credential material even in comments or a
+// previously committed change. Encrypted age armor and public keys are safe.
+func ContainsPrivateKey(b []byte) bool {
+	return bytes.Contains(b, []byte("AGE-SECRET-KEY-")) || bytes.Contains(b, []byte("PRIVATE KEY-----")) ||
+		bytes.Contains(b, []byte("client-key-data:"))
+}
+
 // Diff renders the complete patch between immutable Git trees or commits.
 // An empty base means the initial tree. Never invoke a configured diff driver,
 // text conversion or pager and never read patch contents from the worktree.
@@ -28,6 +35,9 @@ func Diff(ctx context.Context, dir, from, to string) ([]byte, error) {
 		"--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "--text", "--unified=3", from, to, "--")
 	if err != nil {
 		return nil, err
+	}
+	if ContainsPrivateKey(patch) {
+		return nil, errors.New("private credential in Git changes, remove it before review")
 	}
 	// A patch is displayed verbatim. Reject control sequences, including
 	// carriage returns outside CRLF, instead of hiding or rewriting bytes.

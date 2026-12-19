@@ -171,10 +171,13 @@ func InspectMembership(ctx context.Context, c intent.Config, dir string) (Member
 }
 
 func membership(ctx context.Context, r reader, c intent.Config) (Membership, error) {
-	ns, ok := systemNamespace(ctx, r)
-	if !ok {
+	ns, err := systemNamespace(ctx, r)
+	if err != nil {
 		if ctx.Err() != nil {
 			return Membership{}, ctx.Err()
+		}
+		if !errors.Is(err, ErrRead) {
+			return Membership{}, errMembers
 		}
 		return Membership{}, ErrKubernetesUnavailable
 	}
@@ -207,8 +210,8 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 		seen[id] = true
 		result.Nodes[name] = id
 	}
-	check, ok := systemNamespace(ctx, r)
-	if !ok || check.Metadata.UID != result.UID || check.Metadata.DeletionTimestamp != "" || check.Status.Phase != "Active" {
+	check, err := systemNamespace(ctx, r)
+	if err != nil || check.Metadata.UID != result.UID || check.Metadata.DeletionTimestamp != "" || check.Status.Phase != "Active" {
 		return Membership{}, errMembers
 	}
 	return result, nil

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -53,10 +51,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		return 0
 	}
-	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
+	fs := flag.NewFlagSet("chomage", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  bootstrap init [directory] [options]\n  bootstrap create [machine|tunnel]\n  bootstrap [options]\n  bootstrap kubectl <args...>\n  bootstrap talosctl <args...>\n  bootstrap recovery <seal|check|restore|password|reissue>\n\nRun from an instance checkout. Use init --help, create --help or recovery --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create [machine|tunnel]\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage recovery <seal|check|restore|password|reissue>\n\nRun from an instance checkout. Set CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help, create --help or recovery --help for details.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")
@@ -90,18 +88,21 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
 		return 1
 	}
-	draft := c.NeedsInstallation()
+	keys, err := files.Keys()
+	if err != nil {
+		fmt.Fprintln(errOut, "Invalid Key resources,", err)
+		return 1
+	}
+	draft := c.GitOps != nil && (len(c.Machines) == 0 || keys["talos-client"].Encrypted == "" || keys["kubernetes-client"].Encrypted == "" ||
+		c.Tunnel != nil && len(c.Tunnel.Peers) != len(c.Machines))
 	if *validate {
-		switch {
-		case draft && *machineReadable:
-			fmt.Fprintln(out, `{"valid":true,"draft":true,"ready":false}`)
-		case draft && c.Cluster.Trust.SystemUID != "":
-			fmt.Fprintf(out, "Valid draft · %d machine(s) · worker enrollment pending\n", len(c.Machines))
-		case draft:
-			fmt.Fprintf(out, "Valid draft · %d machine(s) · platform binding pending\n", len(c.Machines))
-		case *machineReadable:
-			fmt.Fprintln(out, `{"valid":true}`)
-		default:
+		if *machineReadable {
+			if draft {
+				fmt.Fprintln(out, `{"valid":true,"draft":true,"ready":false}`)
+			} else {
+				fmt.Fprintln(out, `{"valid":true}`)
+			}
+		} else {
 			fmt.Fprintf(out, "Valid configuration · %d machine(s)\n", len(c.Machines))
 		}
 		return 0
@@ -117,7 +118,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return draftPlan(files, c, out, errOut, *machineReadable)
 	}
 	timeout := 15 * time.Minute
-	if draft {
+	if !*planOnly && c.GitOps != nil {
 		timeout = time.Hour
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -127,39 +128,49 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	var installed *controllers.Result
 	var dir string
 	var session *profile.Session
+	var source installation.Source
 	mode := "read only"
 	if *fixture != "" {
 		mode = "offline simulation"
 		d.State, err = offline(*fixture)
 		p = compare(c, d)
 	} else {
-		var ring intent.KeySet
-		ring, err = files.Keys()
-		if err == nil && ring == nil && (draft || c.GitOps != nil) {
-			err = errors.New("expected the instance Key resources, check the complete checkout or initialize a protected instance")
+		if keys == nil && c.GitOps != nil {
+			fmt.Fprintln(errOut, "Missing the encrypted Key resources. Use the complete private checkout.")
+			return 1
 		}
-		if err == nil && ring != nil {
-			if draft {
-				session, err = profile.OpenInstallation(ctx, *path, c, renewalApproval(c, *planOnly))
-			} else {
-				session, err = profile.OpenRuntime(ctx, *path, c, renewalApproval(c, *planOnly))
+		if keys != nil {
+			session, err = profile.OpenDesired(ctx, *path, c)
+			if err != nil {
+				fmt.Fprintln(errOut, "Cannot unlock the instance,", err)
+				return 1
+			}
+			defer session.Close()
+			opts := installation.Options{PlanOnly: *planOnly, Progress: errOut}
+			source, err = installation.Prepare(ctx, *path, c, session, opts)
+			if err != nil {
+				fmt.Fprintln(errOut, "Stopped,", err)
+				return 1
+			}
+			c = source.Desired
+			if c.Cluster.Trust == (intent.Trust{}) {
+				c.Cluster.Trust, err = session.Pins(c)
 			}
 			if err == nil {
-				defer session.Close()
-				if draft {
-					c, err = installation.Run(ctx, *path, c, session)
-					if err != nil {
-						fmt.Fprintln(errOut, "Installation stopped,", err)
-						return 3
-					}
-				}
 				dir, err = session.Runtime()
+			}
+			if err == nil {
+				var stop func()
+				ctx, stop, err = operator.Open(ctx, c, session)
 				if err == nil {
-					var stop func()
-					ctx, stop, err = operator.Open(ctx, c, session)
-					if err == nil {
-						defer stop()
-					}
+					defer stop()
+				}
+			}
+			if err == nil {
+				c, err = source.Resolve(ctx, c, dir, session, opts)
+				var need installation.Need
+				if errors.As(err, &need) && *planOnly {
+					return printNeed(out, *machineReadable, need.Description, true)
 				}
 			}
 		}
@@ -169,7 +180,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			} else if c.GitOps != nil {
 				mode = "reconcile"
 			}
-			d, p, installed, err = observePlatform(ctx, c, *path, dir, *planOnly)
+			d, p, installed, err = observePlatform(ctx, c, source, dir, *planOnly)
 		}
 	}
 	if err != nil {
@@ -177,7 +188,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return 1
 	}
 	if ctx.Err() != nil {
-		p.Block("instance", "interrupted", "observation interrupted, run bootstrap again")
+		p.Block("instance", "interrupted", "observation interrupted, run chomage again")
 	}
 	var delivered *delivery.Result
 	if c.GitOps != nil && p.Converged() {
@@ -190,7 +201,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 				return 1
 			}
 			defer clear(writer)
-			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{PlanOnly: *planOnly, Confirm: confirmDelivery, Profile: dir, RepositoryWriter: writer})
+			authorized := func(bound intent.Config, revision string, _ []string) bool {
+				return !*planOnly && revision == source.Revision() && bound.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
+			}
+			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{PlanOnly: *planOnly, Confirm: authorized, Profile: dir, RepositoryWriter: writer, Desired: &source.Desired, Revision: source.Revision()})
 			delivered = &result
 			switch {
 			case e != nil:
@@ -221,99 +235,33 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 }
 
 func draftPlan(files intent.Files, c intent.Config, out, errOut io.Writer, asJSON bool) int {
-	next, err := installation.Next(c)
-	k, e := files.Keys()
-	if err == nil && (e != nil || k == nil || k["publisher"].PublicKey == "" || k["flux"].PublicKey == "") {
-		err = errors.New("installation requires encrypted publisher and Flux keys")
-	}
-	if err != nil {
-		fmt.Fprintln(errOut, "Installation blocked,", err)
+	keys, err := files.Keys()
+	if err != nil || keys["publisher"].PublicKey == "" || keys["flux"].PublicKey == "" {
+		fmt.Fprintln(errOut, "Installation requires the encrypted Git writer and Flux reader.")
 		return 3
 	}
-	stage := c.Cluster.Trust.Pending
-	if stage == "" {
-		stage = "unbound"
-		if c.Cluster.Trust.SystemUID != "" {
-			stage = "worker-declared"
-		}
+	next := "Declare the first control plane"
+	if planes := c.ControlPlanes(); len(planes) > 0 {
+		next = "Review the credentials for " + planes[0] + " before live discovery"
 	}
-	if asJSON {
-		if json.NewEncoder(out).Encode(map[string]any{"mode": "installation plan", "converged": false, "checkpoint": stage, "next": next, "observed": false}) != nil {
-			return 1
-		}
-	} else {
-		fmt.Fprintf(out, "Installation plan · %s · offline\n%s\n", stage, next)
+	if !asJSON {
 		if message := installation.TunnelPlan(c); message != "" {
 			fmt.Fprintln(out, message)
 		}
-		fmt.Fprintln(out, "No machine contacted or changed. Run bootstrap to verify live state and review each operation.")
+	}
+	return printNeed(out, asJSON, next, false)
+}
+
+func printNeed(out io.Writer, asJSON bool, description string, observed bool) int {
+	if asJSON {
+		if json.NewEncoder(out).Encode(map[string]any{"mode": "installation plan", "converged": false, "next": description, "observed": observed}) != nil {
+			return 1
+		}
+	} else {
+		fmt.Fprintln(out, description)
+		fmt.Fprintln(out, "No changes applied")
 	}
 	return 2
-}
-
-// A plan may read existing credentials but never mints a new certificate.
-// Renewal is independent of every Git or platform write approval.
-func renewalApproval(c intent.Config, planOnly bool) func(profile.Reissued) bool {
-	if planOnly {
-		return nil
-	}
-	return func(r profile.Reissued) bool {
-		tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-		if err != nil {
-			return false
-		}
-		defer tty.Close()
-		return askRenewal(tty, tty, c, r)
-	}
-}
-
-func askRenewal(in io.Reader, out io.Writer, c intent.Config, r profile.Reissued) bool {
-	var clients []string
-	if r.Talos {
-		clients = append(clients, "Talos")
-	}
-	if r.Kubernetes {
-		clients = append(clients, "Kubernetes")
-	}
-	if len(clients) == 0 || c.ValidateCredentials() != nil || r.Expires.IsZero() {
-		return false
-	}
-	trust := c.Cluster.Trust
-	identity := trust.SystemUID
-	retention := "The Key resources stay unchanged."
-	if c.NeedsInstallation() {
-		if identity == "" {
-			identity = "initial binding pending"
-		}
-		identity += fmt.Sprintf("\nInstalling %s · Talos CA %s · Kubernetes CA %s", c.InstallTarget(), trust.TalosCA, trust.KubernetesCA)
-		retention = "Use these credentials now and include them in the encrypted Key resources at the next separately approved installation checkpoint."
-	}
-	_, err := fmt.Fprintf(out, "Review cluster %s · %s\nExpired administrative clients · %s\nUse the pinned signers to issue temporary credentials with the original roles.\nMaximum lifetime 24 hours · first client expiration %s\n%s This grants no permission to change Git or the platform.\nType renew %s to proceed, or press Enter to cancel. ",
-		c.Cluster.Name, identity, strings.Join(clients, ", "), r.Expires.UTC().Format(time.RFC3339), retention, c.Cluster.Name)
-	if err != nil {
-		return false
-	}
-	answer, err := bufio.NewReader(io.LimitReader(in, 128)).ReadString('\n')
-	return err == nil && strings.TrimSpace(answer) == "renew "+c.Cluster.Name
-}
-
-func confirmDelivery(c intent.Config, revision string, changes []string) bool {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return false
-	}
-	defer tty.Close()
-	g := c.GitOps
-	fmt.Fprintf(tty, "Review cluster %s · %s\nGit %s · main %s\nNamespaces %s and %s\n", c.Cluster.Name, c.Cluster.Trust.SystemUID, g.Repository, revision, g.SyncNamespace, g.WorkloadNamespace)
-	if c.Charts != "" {
-		fmt.Fprintln(tty, "Chart repository", c.Charts)
-	}
-	for _, change := range changes {
-		fmt.Fprintln(tty, "  ", change)
-	}
-	fmt.Fprintf(tty, "The full committed revision will be used. Type %s to authorize this run only, or press Enter to cancel. ", c.Cluster.Name)
-	answer, err := bufio.NewReader(tty).ReadString('\n')
-	return err == nil && strings.TrimSpace(answer) == c.Cluster.Name
 }
 
 func offline(path string) (reconcile.State, error) {
@@ -382,6 +330,10 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
 	}
+	if r.Mode == "reconcile" && r.Converged && r.Delivery != nil && r.Delivery.Verified {
+		_, err := fmt.Fprintf(w, "Ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision)
+		return err
+	}
 	fmt.Fprintf(w, "Chomage · %s\n", r.Mode)
 	for _, n := range r.Nodes {
 		fmt.Fprintf(w, "%s · %s %s · ready %t · healthy %t\n", n.Name, n.Phase, n.Talos, n.Ready, n.Healthy)
@@ -395,17 +347,9 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 	} else {
 		fmt.Fprintln(w, "Flux state unknown")
 	}
-	if installed := r.Controllers; installed != nil {
-		for _, op := range installed.Applied {
-			fmt.Fprintln(w, "DONE    ", op)
-		}
-	}
 	if d := r.Delivery; d != nil {
-		for _, op := range d.Applied {
-			fmt.Fprintln(w, "DONE    ", op)
-		}
 		if d.Verified {
-			fmt.Fprintln(w, "Flux applied the verified Git revision", d.Revision)
+			fmt.Fprintf(w, "Git main %.12s · verified\n", d.Revision)
 		}
 		if d.Pending != "" {
 			fmt.Fprintln(w, "PENDING ", d.Pending)
@@ -415,6 +359,9 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		fmt.Fprintf(w, "BLOCKED  %s · %s\n", b.Target, b.Reason)
 	}
 	for _, ch := range r.Plan.Changes {
+		if r.Mode == "reconcile" && (ch.Target == "flux" || ch.Target == "gitops") {
+			continue
+		}
 		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
 	}
 	if r.Converged {

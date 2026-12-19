@@ -34,6 +34,15 @@ func TestRediscoverWithoutGitInventory(t *testing.T) {
 	}
 }
 
+func TestInvalidNamespaceIsNotAnAbsentAPI(t *testing.T) {
+	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	f := memberTranscript(t, c)
+	f.kubeData["/api/v1/namespaces/kube-system"] = "{}"
+	if _, err := membership(t.Context(), f, c); !errors.Is(err, errMembers) {
+		t.Fatal("invalid cluster identity accepted for installation", err)
+	}
+}
+
 func TestPartialTalosEvidenceNeverSuggestsDebian(t *testing.T) {
 	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
 	for _, step := range []string{bootQuery, "get hostname --output json", "get systemdisk --output json", observedAddresses} {

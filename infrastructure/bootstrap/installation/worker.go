@@ -3,7 +3,6 @@ package installation
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -11,58 +10,42 @@ import (
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
 )
 
-func workerPlan(c intent.Config) (string, error) {
-	name := c.InstallTarget()
-	if c.Tunnel == nil || !intent.Name(name) || c.Machines[name].Role != "worker" {
-		return "", errors.New("a new worker needs a declared Tunnel and a bound hub")
+// Retain the existing one-at-a-time worker checks for declared guests.
+func (i *installer) join(ctx context.Context, seen map[string]intent.Machine, uid, name string) error {
+	m, err := i.ops.machine(ctx, i.desired, i.dir, name)
+	fresh := errors.Is(err, observe.ErrTalosUnavailable)
+	if fresh {
+		m, err = i.discoverDebian(ctx, name)
 	}
-	if _, err := talosconfig.TunnelMesh(c); err != nil {
-		return "", err
-	}
-	switch c.Cluster.Trust.Pending {
-	case "":
-		return "Verify the existing cluster, discover Debian worker " + name + " and verify the private network", nil
-	case intent.Prepared:
-		return "Check existing members and review peer changes before authorizing installation on " + name, nil
-	case intent.Installing:
-		return "Observe worker " + name + " through the hub and verify its registered Kubernetes identity without repeating installation", nil
-	default:
-		return "", errCheckpoint
-	}
-}
-
-// Enroll one worker using the same discovery and public constraints as
-// the hub. Only the operator can confirm what the hub sees after NAT.
-func (i *installer) enrollWorker(ctx context.Context, name string, m intent.Machine, summary string) error {
-	c := i.current
-	if c.Tunnel == nil || name != c.InstallTarget() || !c.Machines[name].MatchesDiscovery(name, m) || m.Role != "worker" {
-		return errCheckpoint
-	}
-	if c.Tunnel.Operator == nil {
-		return errors.New("worker enrollment requires a Tunnel with an operator identity")
-	}
-	summary += fmt.Sprintf("\nThe worker must reach %s over UDP. The hub learns its source after WireGuard authentication.\nPublish the verified hardware, private address and encrypted peer key. This step leaves Debian running.", c.Tunnel.Endpoint)
-	if err := i.ui.confirm(ctx, describeGuest(c, name, m)+summary, "enroll "+name); err != nil {
-		return err
-	}
-	if err := i.verifyExisting(ctx); err != nil {
-		return err
-	}
-	after, ring, err := i.keys.PrepareWorker(ctx, c, m, "")
 	if err != nil {
 		return err
 	}
-	return i.save(ctx, after, ring)
-}
-
-func (i *installer) preparePeers(ctx context.Context) error {
-	c := i.current
-	dir, err := i.keys.Runtime()
+	seen[name] = m
+	c := i.view(seen, uid)
+	c.Cluster.Trust.Joining = name
+	var boot string
+	if fresh {
+		c.Cluster.Trust.Pending = intent.Prepared
+		boot, err = i.install(ctx, c)
+		if err != nil {
+			return err
+		}
+	}
+	c.Cluster.Trust.Pending = intent.Installing
+	installed, err := observeUntilReady(ctx, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, i.dir) })
 	if err != nil {
 		return err
 	}
-	return i.ops.peers(ctx, c, dir, peering.Review{
-		Verify: i.verifyCheckpoint, Confirm: i.ui.confirm,
+	if installed == boot || !intent.UUID(installed) {
+		return errors.New("unverified worker boot")
+	}
+	return i.verify(ctx)
+}
+
+func (i *installer) preparePeers(ctx context.Context, c intent.Config) error {
+	return i.ops.peers(ctx, c, i.dir, peering.Review{
+		Verify:  i.verify,
+		Confirm: func(ctx context.Context, _, _ string) error { return i.verify(ctx) },
 		Plan: func(ctx context.Context, host string) (talosconfig.PeerChange, error) {
 			return i.keys.PeerChange(ctx, c, host)
 		},
@@ -74,7 +57,7 @@ func (i *installer) preparePeers(ctx context.Context) error {
 // already have the exact public peer sets that will admit this worker.
 func checkExisting(ctx context.Context, c intent.Config, dir string) error {
 	if c.ValidateCredentials() != nil || c.Tunnel == nil || !intent.UUID(c.Cluster.Trust.SystemUID) {
-		return errCheckpoint
+		return errors.New("cannot establish the existing cluster identity")
 	}
 	existing := c.Enrolled()
 	expected := existing
@@ -98,23 +81,6 @@ func checkExisting(ctx context.Context, c intent.Config, dir string) error {
 	return a.CheckMembers(ctx, expected, extended)
 }
 
-func (i *installer) verifyExisting(ctx context.Context) error {
-	if i.current.Cluster.Trust.SystemUID == "" {
-		return nil
-	}
-	if err := i.verifyCheckpoint(ctx); err != nil {
-		return err
-	}
-	dir, err := i.keys.Runtime()
-	if err != nil {
-		return err
-	}
-	if err = i.ops.members(ctx, i.current, dir); err != nil {
-		return fmt.Errorf("existing members could not be verified, %w", err)
-	}
-	return i.verifyCheckpoint(ctx)
-}
-
 func joined(ctx context.Context, c intent.Config, dir string) (string, error) {
 	prior, _, err := c.JoinNetworks()
 	if err != nil {
@@ -125,41 +91,4 @@ func joined(ctx context.Context, c intent.Config, dir string) (string, error) {
 		return "", err
 	}
 	return a.Joined(ctx, c)
-}
-
-// Only read access to an authenticated worker is permitted on resume from
-// installing. Even an ambiguous response cannot trigger an etcd bootstrap.
-func (i *installer) finishWorker(ctx context.Context) error {
-	c := i.current
-	t := c.Cluster.Trust
-	if t.Joining == "" || t.Pending != intent.Installing || c.ValidateCredentials() != nil {
-		return errCheckpoint
-	}
-	dir, err := i.keys.Runtime()
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(i.ui.out, "Waiting for the installed worker to register on its private address and the existing cluster to report healthy membership.")
-	boot, err := observeUntilReady(ctx, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, dir) })
-	if err != nil {
-		return fmt.Errorf("worker not confirmed, rerun bootstrap to check membership again, %w", err)
-	}
-	if !intent.UUID(boot) || boot == i.debianBoot {
-		return errCheckpoint
-	}
-	description := describe(c) + "\nVerified worker boot " + boot + " on cluster " + t.SystemUID + ". Publish its completed enrollment on main."
-	if err = i.ui.confirm(ctx, description, "bind "+t.Joining); err != nil {
-		return err
-	}
-	if err = i.verifyCheckpoint(ctx); err != nil {
-		return err
-	}
-	recheck, err := i.ops.joined(ctx, c, dir)
-	if err != nil {
-		return err
-	}
-	if recheck != boot {
-		return errCheckpoint
-	}
-	return i.advance(ctx, "", t.SystemUID)
 }

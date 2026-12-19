@@ -1,78 +1,53 @@
+// Package installation compares declared machines with authenticated
+// Talos, Kubernetes and Debian evidence. No progress is written to Git.
 package installation
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"sync/atomic"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
-	"github.com/theking90000/chomage/infrastructure/networking/operator"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/gitaccess"
+	"golang.org/x/sys/unix"
 )
 
-type installer struct {
-	current    intent.Config
-	keys       *profile.Session
-	git        *journal
-	ui         terminal
-	ops        operations
-	connect    func(context.Context, intent.Config, operator.KeySource) (context.Context, func(), error)
-	debianBoot string
+type Options struct {
+	PlanOnly bool
+	Progress io.Writer
 }
 
-// Next describes the only allowed continuation for this declaration. This function is offline and
-// cannot establish whether an earlier external operation succeeded.
-func Next(c intent.Config) (string, error) {
-	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.Retired) > 0 || !c.NeedsInstallation() ||
+type installer struct {
+	// desired is never replaced with an observation. The source verifier
+	// checks this exact declaration and its encrypted keys before each write.
+	desired intent.Config
+	verify  func(context.Context) error
+	keys    *profile.Session
+	dir     string
+	ui      terminal
+	ops     operations
+	opts    Options
+}
+
+func supported(c intent.Config) error {
+	if c.GitOps == nil || !c.GitOps.SingleBranch() || len(c.ControlPlanes()) != 1 || len(c.Retired) > 0 ||
 		c.Cluster.Talos != talosconfig.Version || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" {
-		return "", errors.New("installation requires a new control plane or a queued worker, the supported platform versions and a private Git repository")
+		return errors.New("automatic installation requires one control plane, supported component versions and a private main branch")
+	}
+	if len(c.Machines) > 1 && c.Tunnel == nil {
+		return errors.New("workers need a Tunnel")
 	}
 	if len(c.Applications) > 0 && c.Charts == "" {
-		return "", errors.New("set the trusted chart repository for the configured applications before installing")
+		return errors.New("set the trusted chart repository for the configured applications")
 	}
-	if _, err := intent.Split(c); err != nil {
-		return "", err
-	}
-	if c.Cluster.Trust.SystemUID != "" {
-		return workerPlan(c)
-	}
-	if len(c.Enrolled().Machines) > 1 {
-		return "", errors.New("declare one new control plane first, additional workers need a Tunnel and must omit enrollment pins")
-	}
-	if c.Cluster.Trust == (intent.Trust{}) {
-		if len(c.Machines) == 0 {
-			return "Enroll a fresh Debian 13 guest using the machine public key and its verified host fingerprint", nil
-		}
-		m := c.Machines[c.InstallTarget()]
-		if m.Role != "controlplane" {
-			return "", errors.New("the first Machine must be a controlplane")
-		}
-		if m.NeedsDiscovery() {
-			return "Verify the SSH fingerprint and discover the hardware for the declared Debian machine " + c.InstallTarget(), nil
-		}
-		if m.Provisioning == nil || m.Hostname == "" {
-			return "", errors.New("a pinned first Machine requires its hostname and complete provisioning details")
-		}
-		return "Check the declared Debian machine and publish the encrypted platform identities", nil
-	}
-	if _, err := talosconfig.SingleRequest(c); err != nil {
-		return "", err
-	}
-	switch c.Cluster.Trust.Pending {
-	case intent.Prepared:
-		return "Review the enrolled Debian host and approve replacing its disk with Talos", nil
-	case intent.Installing:
-		return "Observe the installed system and check for a fresh etcd directory without repeating the disk request", nil
-	case intent.StartingEtcd:
-		return "Observe readiness and bind the authenticated system UID without repeating etcd initialization", nil
-	}
-	return "", errors.New("unsupported installation checkpoint")
+	return nil
 }
 
 func lockCheckout(root string) (*os.File, error) {
@@ -87,149 +62,153 @@ func lockCheckout(root string) (*os.File, error) {
 	return lock, nil
 }
 
-// Run takes the checkout lock used by recovery and init, then verifies each
-// remote revision independently. Credentials remain owned by the caller so
-// the normal observer can continue with the same session after first boot.
-func Run(ctx context.Context, root string, c intent.Config, keys *profile.Session) (intent.Config, error) {
-	if _, err := Next(c); err != nil {
-		return intent.Config{}, err
+// Prepare is the only authoring step of the normal command. After it returns,
+// the installer and controllers only receive a read-only revision verifier.
+func Prepare(ctx context.Context, root string, c intent.Config, keys *profile.Session, opts Options) (Source, error) {
+	if c.GitOps == nil || keys == nil {
+		return Source{}, errors.New("a protected instance and private Git repository are required")
 	}
-	if keys == nil || !keys.HasPublisher() {
-		return intent.Config{}, errors.New("installation requires separate machine, publisher and Flux keys")
+	if !opts.PlanOnly {
+		return prepare(ctx, root, c, keys, terminal{out: opts.Progress}, "")
 	}
-	lock, err := lockCheckout(root)
+	repo, err := gitaccess.OpenCheckout(ctx, root, c)
+	if err != nil {
+		return Source{}, err
+	}
+	dir, err := keys.Runtime()
+	if err != nil {
+		return Source{}, err
+	}
+	return Source{Desired: c, checkout: repo, remote: gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}}, nil
+}
+
+// Resolve returns an in-memory view for the platform reconciler. API addresses
+// and CA pins were authenticated before opening the operator transport.
+func (s Source) Resolve(ctx context.Context, c intent.Config, dir string, keys *profile.Session, opts Options) (intent.Config, error) {
+	lock, err := lockCheckout(s.checkout.Directory())
 	if err != nil {
 		return intent.Config{}, err
 	}
 	defer lock.Close()
-	repo, err := gitaccess.OpenCheckout(ctx, root, c)
-	if err != nil {
+	if err = keys.Verify(s.checkout.Directory(), s.Desired); err != nil {
 		return intent.Config{}, err
 	}
-	if err = keys.Verify(root, c); err != nil {
+	if err = s.checkout.Clean(ctx, s.Desired); err != nil {
 		return intent.Config{}, err
 	}
-	dir, err := keys.Runtime()
-	if err != nil {
-		return intent.Config{}, err
-	}
-	ui, tty, err := privateTerminal()
-	if err != nil {
-		return intent.Config{}, err
-	}
-	defer tty.Close()
-	git := &journal{checkout: repo, remote: gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}}
-	i := installer{current: c, keys: keys, git: git, ui: ui, ops: realOperations(), connect: operator.Open}
+	i := installer{desired: c, keys: keys, dir: dir, verify: s.Verify, ops: realOperations(), ui: terminal{out: opts.Progress}, opts: opts}
 	return i.run(ctx)
 }
 
-func (i *installer) run(ctx context.Context) (intent.Config, error) {
-	if _, err := Next(i.current); err != nil {
-		return intent.Config{}, err
-	}
-	if err := i.git.synchronize(ctx, i.current, i.ui); err != nil {
-		return intent.Config{}, err
-	}
-	connected := false
-	for i.current.NeedsInstallation() {
-		if _, err := Next(i.current); err != nil {
-			return intent.Config{}, err
+// Scope the native installer to verified members and at most one joining
+// guest. Network assignments for other declarations are not yet active.
+func (i *installer) view(nodes map[string]intent.Machine, uid string) intent.Config {
+	c := i.desired
+	c.Cluster.Trust.SystemUID = uid
+	c.Cluster.Trust.Pending, c.Cluster.Trust.Joining = "", ""
+	c.Machines = maps.Clone(nodes)
+	if c.Tunnel != nil {
+		t := *c.Tunnel
+		t.Peers = maps.Clone(t.Peers)
+		for n := range t.Peers {
+			if _, ok := nodes[n]; !ok {
+				delete(t.Peers, n)
+			}
 		}
-		if err := ctx.Err(); err != nil {
-			return intent.Config{}, err
+		c.Tunnel = &t
+	}
+	return c
+}
+
+// Need is a plan finding. It never grants permission to contact Debian or
+// execute a write, and never transitions directly to a destructive operation.
+type Need struct{ Description string }
+
+func (n Need) Error() string { return n.Description }
+
+func (i *installer) run(ctx context.Context) (intent.Config, error) {
+	c := i.desired
+	if err := supported(c); err != nil {
+		return intent.Config{}, err
+	}
+	if err := c.ValidateAccess(); err != nil {
+		return intent.Config{}, err
+	}
+	hub := c.ControlPlanes()[0]
+	seen := map[string]intent.Machine{}
+	// Prove the hub before querying spokes through its API. Even if Talos
+	// cannot be reached, an existing Kubernetes identity bars a hub install.
+	primary, machineErr := i.ops.machine(ctx, c, i.dir, hub)
+	if machineErr != nil && !errors.Is(machineErr, observe.ErrTalosUnavailable) {
+		return intent.Config{}, machineErr
+	}
+	live, kubeErr := i.ops.membership(ctx, c, i.dir)
+	if kubeErr != nil && !errors.Is(kubeErr, observe.ErrKubernetesUnavailable) {
+		return intent.Config{}, kubeErr
+	}
+	if machineErr != nil {
+		if kubeErr == nil || c.Cluster.Trust.SystemUID != "" {
+			return intent.Config{}, fmt.Errorf("%s is an existing control plane, refusing replacement while Talos is unavailable", hub)
+		}
+		if i.opts.PlanOnly {
+			return intent.Config{}, Need{"Verify Debian on " + hub + " before planning disk installation"}
 		}
 		var err error
-		trust := i.current.Cluster.Trust
-		if !connected && i.connect != nil && (trust.SystemUID != "" || trust.Pending == intent.Installing || trust.Pending == intent.StartingEtcd) {
-			var stop func()
-			ctx, stop, err = i.connect(ctx, i.current, i.keys)
-			if err != nil {
-				return intent.Config{}, err
-			}
-			defer stop()
-			connected = true
-		}
-		switch trust.Pending {
-		case "":
-			err = i.enroll(ctx)
-		case intent.Prepared:
-			err = i.boot(ctx)
-		case intent.Installing:
-			if err = i.resume(ctx); err != nil {
-				return intent.Config{}, err
-			}
-			if i.current.Cluster.Trust.Joining != "" {
-				err = i.finishWorker(ctx)
-			} else {
-				err = i.startEtcd(ctx)
-			}
-		case intent.StartingEtcd:
-			err = i.bind(ctx)
-		default:
-			return intent.Config{}, errors.New("unknown checkpoint")
-		}
+		primary, err = i.discoverDebian(ctx, hub)
 		if err != nil {
 			return intent.Config{}, err
 		}
-		if i.current.Cluster.Trust.Pending == "" && i.current.NeedsInstallation() {
-			i.debianBoot = ""
+	}
+	seen[hub] = primary
+	if kubeErr != nil {
+		var err error
+		live, err = i.commission(ctx, i.view(seen, ""), machineErr != nil)
+		if err != nil {
+			return intent.Config{}, err
 		}
 	}
-	if err := i.current.Validate(); err != nil {
+	if !intent.UUID(live.UID) || live.Nodes[hub] != primary.Identity.UUID {
+		return intent.Config{}, errors.New("Kubernetes does not confirm the Talos control plane identity")
+	}
+	// First verify every registered member. No failed read of an existing
+	// node can put it on the installation path.
+	for _, name := range c.Names() {
+		uuid, ok := live.Nodes[name]
+		if !ok || name == hub {
+			continue
+		}
+		m, err := i.ops.machine(ctx, c, i.dir, name)
+		if err != nil || m.Identity.UUID != uuid {
+			return intent.Config{}, fmt.Errorf("cannot verify registered worker %s, refusing replacement", name)
+		}
+		seen[name] = m
+	}
+	for _, name := range c.Names() {
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		if i.opts.PlanOnly {
+			return intent.Config{}, Need{"Check and join worker " + name}
+		}
+		if err := i.join(ctx, seen, live.UID, name); err != nil {
+			return intent.Config{}, err
+		}
+	}
+	resolved := i.view(seen, live.UID)
+	if err := resolved.Validate(); err != nil {
 		return intent.Config{}, err
 	}
-	if err := i.git.verify(ctx, i.current); err != nil {
-		return intent.Config{}, err
-	}
-	return i.current, nil
+	return resolved, ctx.Err()
 }
 
-func (i *installer) verifyCheckpoint(ctx context.Context) error {
-	if err := i.keys.Verify(i.git.checkout.Directory(), i.current); err != nil {
-		return err
-	}
-	return i.git.verify(ctx, i.current)
-}
-
-// Only the process that published this reservation can dispatch its action.
-// After its final remote inspection, the transport must consume verify once
-// and immediately before sending. A later invocation cannot recover consent
-// from Git, even when it sees the same checkpoint.
-func (i *installer) withReservation(previous, phase string, send func(verify func(context.Context) error) error) error {
-	reservation := i.git.checkout
-	if previous == "" || reservation.Revision() == previous || i.current.Cluster.Trust.Pending != phase {
-		return errRevision
-	}
-	var consumed atomic.Bool
-	defer consumed.Store(true)
-	return send(func(ctx context.Context) error {
-		if !consumed.CompareAndSwap(false, true) || i.git.checkout != reservation || i.current.Cluster.Trust.Pending != phase {
+// One final source check per remote dispatch. An ambiguous response is
+// followed only by readback. A later run starts with live discovery.
+func (i *installer) once() func(context.Context) error {
+	var used atomic.Bool
+	return func(ctx context.Context) error {
+		if i.opts.PlanOnly || !used.CompareAndSwap(false, true) {
 			return errRevision
 		}
-		return i.verifyCheckpoint(ctx)
-	})
-}
-
-func (i *installer) advance(ctx context.Context, stage, uid string) error {
-	after, ring, err := i.keys.Advance(i.current, stage, uid)
-	if err != nil {
-		return err
+		return i.verify(ctx)
 	}
-	return i.save(ctx, after, ring)
-}
-
-func (i *installer) save(ctx context.Context, after intent.Config, ring intent.KeySet) error {
-	if err := i.git.record(ctx, i.current, after, ring); err != nil {
-		return err
-	}
-	i.current = after
-	stage := after.Cluster.Trust.Pending
-	if stage == "" {
-		stage = "ready"
-		if after.NeedsInstallation() {
-			stage = "next worker " + after.InstallTarget()
-		}
-	}
-	fmt.Fprintf(i.ui.out, "Verified main %s · %s\n", i.git.checkout.Revision(), stage)
-	return ctx.Err()
 }

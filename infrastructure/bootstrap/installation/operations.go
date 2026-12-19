@@ -24,20 +24,23 @@ type proof struct {
 }
 
 type operations struct {
-	probe   hostProbe
-	host    hostVerification
-	inspect func(context.Context, debian.Target, []byte) (debian.Facts, error)
-	fetch   func(context.Context, artifacts.Release) (string, error)
-	boot    func(context.Context, debian.RAMBootRequest, []byte) error
-	check   func(context.Context, intent.Config, string) (proof, error)
-	ready   func(context.Context, intent.Config, string) (string, error)
-	members func(context.Context, intent.Config, string) error
-	joined  func(context.Context, intent.Config, string) (string, error)
-	peers   func(context.Context, intent.Config, string, peering.Review) error
+	machine    func(context.Context, intent.Config, string, string) (intent.Machine, error)
+	membership func(context.Context, intent.Config, string) (observe.Membership, error)
+	probe      hostProbe
+	host       hostVerification
+	inspect    func(context.Context, debian.Target, []byte) (debian.Facts, error)
+	fetch      func(context.Context, artifacts.Release) (string, error)
+	boot       func(context.Context, debian.RAMBootRequest, []byte) error
+	check      func(context.Context, intent.Config, string) (proof, error)
+	ready      func(context.Context, intent.Config, string) (string, error)
+	members    func(context.Context, intent.Config, string) error
+	joined     func(context.Context, intent.Config, string) (string, error)
+	peers      func(context.Context, intent.Config, string, peering.Review) error
 }
 
 func realOperations() operations {
 	return operations{
+		machine: observe.InspectMachine, membership: observe.InspectMembership,
 		probe: debian.HostFingerprint,
 		host:  debian.VerifyHost,
 		inspect: func(ctx context.Context, t debian.Target, key []byte) (debian.Facts, error) {

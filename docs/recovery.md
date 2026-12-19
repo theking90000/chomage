@@ -6,13 +6,13 @@ The default is a trusted instance checkout and one master password. On a clean w
 
 `bootstrap init workshop` creates the source checkout. The interactive default is a passphrase. You can also choose a new age key or a configuration-only draft. Key mode creates a dedicated private file at `$XDG_CONFIG_HOME/chomage/.recovery-keys/workshop.agekey`. The usual base directory is `~/.config`. Preserve the file independently. To use an existing dedicated native age or unencrypted OpenSSH Ed25519 identity, set `CHOMAGE_RECOVERY_IDENTITY` to an absolute file outside Git, owned by you and mode 0600 or 0400.
 
-Passphrase mode reads from a private terminal. For automation, pass one long, unique passphrase through a private file descriptor numbered 3 or higher. Set `CHOMAGE_PASSPHRASE_FD` to its number. Avoid shell history, process arguments, exported secret values and command tracing. No passphrase reset is possible once all copies are lost.
+Set `CHOMAGE_PASSPHRASE` to supply the master passphrase for initialization, reconciliation and recovery. Alternatively use `CHOMAGE_PASSPHRASE_FD` with an open descriptor numbered 3 or higher. If neither is set, Chomage prompts in the terminal. Use only one input. An exported value is inherited by commands in that shell, so unset it when finished. There is no password reset without a working recovery secret.
 
 Install the `machine` public key printed by init on fresh Debian as `debian` with passwordless sudo or as `root`. Give the dedicated publisher write access to this private instance and the Flux key read access. Provider and Git account recovery stay external.
 
 Protected init generates separate [Key resources](resources/key.md) for SSH, SOPS, the cluster signers and native secrets. Each private credential has its own age ciphertext. One encrypted recovery Key authenticates the instance, its trust pins and each named ciphertext. An ordinary edit can move a whole document without resealing. Keep every Key from the same commit together.
 
-The first enrollment issues platform clients for the chosen endpoint. Each [Tunnel](resources/tunnel.md) machine has its own private key bound to its hardware UUID. The separate operator key provides portable access to the private hub. Bootstrap sends each guest only its own configuration. Flux receives the reader key and approved application grants. Neither a Git reader nor a dashboard pod receives the master password or decrypted recovery index.
+The first declaration of a control plane determines the endpoint for its platform clients. Each [Tunnel](resources/tunnel.md) machine receives a separate peer key. The separate operator key provides portable access to the private hub. Bootstrap sends each guest only its own configuration. Flux receives the reader key and approved application grants. Neither a Git reader nor a dashboard pod receives the master password or decrypted recovery index.
 
 ## Convert an existing key-protected instance
 
@@ -68,9 +68,7 @@ The live check covers Talos, Kubernetes, etcd health, repository access and the 
 
 ## If the client certificates have expired
 
-Run `bootstrap` as usual. If a client has expired, bootstrap verifies the historical signatures, endpoint pins and original roles and asks for separate approval to issue temporary administrative credentials. Type `renew` followed by the cluster name in the private terminal. Only expired clients change. Temporary credentials last for at most 24 hours and the session removes their private directory on exit. On a fully enrolled platform the encrypted Key stays unchanged, so a later run may ask again. `bootstrap --plan` cannot issue certificates.
-
-For a queued worker or an interrupted installation, bootstrap also verifies the original pair of client identities at a time when both were valid. Before the first Kubernetes binding, review the target and both CA fingerprints. Approval permits use during the session and includes the replacements in the **next separately approved installation checkpoint**. Unlocking alone writes nothing to Git. Stopping before that checkpoint leaves the previous archive intact. The signing authorities, machine identities and pending operation are preserved.
+Run `chomage` as usual. The CLI verifies the original clients and their signing authorities before issuing a temporary replacement for an expired client. Temporary credentials last at most 24 hours. Normal use leaves the archived keys and their ciphertext unchanged.
 
 For external tools, use `bootstrap recovery reissue /absolute/new-profile-directory` with an absent destination outside Git. The command requires valid pinned CAs, a complete signing export and both original client credentials. It verifies the original clients at their historical validity times before issuing temporary replacements with the same signed subject and groups. Only expired certificates are replaced and the lifetime is at most 24 hours. Point the external Talos and Kubernetes clients at the two new files. Verify access and arrange long-term renewal. This cannot renew an expired CA or repair lost signers.
 

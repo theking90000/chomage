@@ -4,9 +4,9 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 
 | Kind | Purpose | Who writes it |
 |---|---|---|
-| [Machine](machine.md) | One server, its role and verified identity | You declare it. Bootstrap records discovered facts after approval. |
+| [Machine](machine.md) | One server, its role and address | You declare it. Bootstrap checks identity at runtime. |
 | [Tunnel](tunnel.md) | Optional WireGuard network for the cluster | You select a hub, endpoint and subnet. Bootstrap assigns addresses and generates keys. |
-| [Cluster](#cluster) | One platform, its Git source and version pins | Init creates it. Bootstrap records trust. |
+| [Cluster](#cluster) | One platform, its Git source and version pins | Init creates it. |
 | [Key](key.md) | One encrypted identity and its public key where applicable | Init and bootstrap |
 | [Application](#application) | A package to deploy from the chart source | You or the dashboard |
 | [RepositoryApplication](#repositoryapplication) | An application requesting access to the instance repository | You request access. Bootstrap asks for separate approval. |
@@ -14,17 +14,7 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 
 ## Interactive creation
 
-From a clean instance checkout on `main`, run `chomage create` to choose a kind, or use these commands.
-
-```sh
-chomage create machine
-chomage create tunnel
-chomage --validate
-```
-
-The first Machine is the control plane. A Tunnel is optional for a standalone machine. Create it before enrollment to support workers. Run `chomage create machine` again for each worker. The wizard saves each resource as editable YAML in its own local commit. If a filename is taken, the wizard selects a free filename. Existing resources keep their paths. Creation requires no master password and makes no network requests.
-
-Review the most recent declaration with `git show --stat` and read its YAML. You may move or edit a declaration and commit your changes. Run `chomage` to review publication and enrollment. The same rules apply to handwritten YAML.
+Run `chomage create machine` to publish a declaration and its credentials without installing the machine. The first Machine is the control plane. Choose its optional Tunnel before issuing client certificates. You can also write the YAML by hand. Run `chomage` to review any outstanding changes and apply the configuration.
 
 ## Machine
 
@@ -56,7 +46,8 @@ spec:
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
 | `charts` | Optional trusted `oci://` or `https://` source. Set it before enabling chart delivery. Keep registry credentials out of the URL. |
 | `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-repository` for the protected client. |
-| `trust` | Bootstrap records both CA fingerprints, the pending installation stage and eventually the verified Kubernetes system UID. While adding a worker, `joining` names the active machine and `pending` records the stage. Leave `trust` out of new declarations. |
+
+CA fingerprints come from the encrypted signers. Chomage reads the cluster identity from the authenticated Kubernetes API.
 
 ## Key
 

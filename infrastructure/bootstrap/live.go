@@ -5,10 +5,10 @@ import (
 	"errors"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
-	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
 func compare(c intent.Config, d observe.Discovery) reconcile.Plan {
@@ -40,32 +40,16 @@ func controllerCandidate(c intent.Config, d observe.Discovery, p reconcile.Plan)
 	return true
 }
 
-func ensureControllers(ctx context.Context, c intent.Config, access observe.Access, path, dir string, planOnly bool) (controllers.Result, error) {
-	repo, err := gitaccess.OpenCheckout(ctx, path, c)
-	if err != nil {
-		return controllers.Result{}, err
-	}
-	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}
-	head, err := remote.Head(ctx)
-	if err != nil {
-		return controllers.Result{}, err
-	}
-	if _, err = repo.Ahead(ctx, head); err != nil {
-		return controllers.Result{}, err
-	}
-	authorize := func(config intent.Config, ops []string) bool {
-		if !confirmDelivery(config, repo.Revision(), ops) {
-			return false
-		}
-		current, e := remote.Head(ctx)
-		return e == nil && current == head && repo.Clean(ctx, c) == nil
+func ensureControllers(ctx context.Context, c intent.Config, access observe.Access, source installation.Source, planOnly bool) (controllers.Result, error) {
+	authorize := func(config intent.Config, _ []string) bool {
+		return !planOnly && config.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
 	}
 	return controllers.Run(ctx, c, controllers.Options{
 		Access: access, Helm: c.Charts != "", PlanOnly: planOnly, Authorize: authorize,
 	})
 }
 
-func observePlatform(ctx context.Context, c intent.Config, path, dir string, planOnly bool) (observe.Discovery, reconcile.Plan, *controllers.Result, error) {
+func observePlatform(ctx context.Context, c intent.Config, source installation.Source, dir string, planOnly bool) (observe.Discovery, reconcile.Plan, *controllers.Result, error) {
 	var access observe.Access
 	var err error
 	if dir != "" {
@@ -88,7 +72,7 @@ func observePlatform(ctx context.Context, c intent.Config, path, dir string, pla
 	if !controllerCandidate(c, d, p) {
 		return d, p, nil, nil
 	}
-	result, err := ensureControllers(ctx, c, access, path, dir, planOnly)
+	result, err := ensureControllers(ctx, c, access, source, planOnly)
 	switch {
 	case err != nil:
 		p.Block("flux", "installation", err.Error())

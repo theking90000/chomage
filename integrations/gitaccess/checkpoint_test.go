@@ -13,6 +13,8 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
+func accept(ctx context.Context, patch []byte) error { return ctx.Err() }
+
 func gitText(t *testing.T, r Checkout, args ...string) string {
 	t.Helper()
 	v, err := r.text(t.Context(), args...)
@@ -80,7 +82,7 @@ func TestCheckpointMergedStreams(t *testing.T) {
 	if err := next.Put("Application", "new", "arbitrary path/hello, world.yaml", app); err != nil {
 		t.Fatal(err)
 	}
-	out, err := r.Checkpoint(t.Context(), c, next, "Record recovery state")
+	out, err := r.Commit(t.Context(), c, checkoutFiles(t, r), next, "Record recovery state", accept)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,10 +103,10 @@ func TestCheckpointMergedStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := out.Checkpoint(t.Context(), target, next, "Already current"); err != nil || again != out {
+	if again, err := out.Commit(t.Context(), target, next, next, "Already current", nil); err != nil || again != out {
 		t.Fatal("identical checkpoint created a commit", err)
 	}
-	if _, err := r.Checkpoint(t.Context(), target, next, "Stale checkout"); err == nil {
+	if _, err := r.Commit(t.Context(), target, next, next, "Stale checkout", accept); err == nil {
 		t.Fatal("stale revision accepted")
 	}
 }
@@ -136,7 +138,7 @@ func TestCheckpointRefusesUnsafeInput(t *testing.T) {
 			case "empty":
 				message = "  "
 			}
-			if _, err := r.Checkpoint(ctx, c, next, message); err == nil {
+			if _, err := r.Commit(ctx, c, before, next, message, accept); err == nil {
 				t.Fatal("unsafe checkpoint accepted")
 			}
 			if err := r.Clean(t.Context(), c); err != nil {
@@ -163,7 +165,7 @@ func beforeGit(t *testing.T, command, action string) {
 }
 
 func TestCheckpointPreservesConcurrentEdits(t *testing.T) {
-	for _, when := range []string{"staged", "commit-tree", "merge"} {
+	for _, when := range []string{"staged", "commit-tree", "read-tree -u"} {
 		t.Run(when, func(t *testing.T) {
 			r, c := local(t)
 			next := checkoutFiles(t, r)
@@ -180,7 +182,7 @@ func TestCheckpointPreservesConcurrentEdits(t *testing.T) {
 				// immediately after the final clean check. No timing assumptions.
 				beforeGit(t, when, "echo 'operator edit' > "+file)
 			}
-			if _, err := r.Checkpoint(t.Context(), c, next, "Checkpoint"); err == nil {
+			if _, err := r.Commit(t.Context(), c, checkoutFiles(t, r), next, "Checkpoint", accept); err == nil {
 				t.Fatal("concurrent change accepted")
 			}
 			if b, err := os.ReadFile(filepath.Join(r.dir, file)); err != nil || string(b) != "operator edit\n" ||
@@ -203,7 +205,7 @@ func TestTrackVerifiedPublication(t *testing.T) {
 	}
 	next := checkoutFiles(t, r)
 	next[intent.RootFile] = append(next[intent.RootFile], []byte("# checkpoint\n")...)
-	out, err := r.Checkpoint(ctx, c, next, "Checkpoint")
+	out, err := r.Commit(ctx, c, checkoutFiles(t, r), next, "Checkpoint", accept)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +247,7 @@ func TestResumePublicationOnlyFastForwardsTracking(t *testing.T) {
 	step := func(previous Checkout) Checkout {
 		files := checkoutFiles(t, previous)
 		files[intent.RootFile] = append(files[intent.RootFile], []byte("# stage\n")...)
-		next, err := previous.Checkpoint(ctx, c, files, "Continue installation")
+		next, err := previous.Commit(ctx, c, checkoutFiles(t, previous), files, "Continue installation", accept)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -20,9 +20,8 @@ type Result struct {
 	Verified bool     `json:"verified"`
 }
 
-// Confirm is a one-run prompt for an ungranted binding or a local Git
-// publication. Extending an existing Role always triggers a separate call,
-// including when a matching persistent policy covers ordinary creation.
+// Confirm revalidates the authorization for this exact revision and
+// platform. The CLI supplies the verified Git source, without a second UI.
 type Confirm func(config intent.Config, revision string, changes []string) bool
 
 // Run reconciles the initial Flux binding. Application Health and rollout
@@ -38,6 +37,10 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 // Options carries an optional dedicated writer in memory. It must come
 // from the unlocked instance, never from a publisher credential or Git.
 type Options struct {
+	// Desired is the exact Git resource set. The resolved Config also has
+	// ephemeral API and hardware observations which never belong in Git.
+	Desired          *intent.Config
+	Revision         string
 	Profile          string
 	Confirm          Confirm
 	PlanOnly         bool
@@ -80,9 +83,16 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		return out, err
 	}
 	k := client{access: access, config: c, approval: a}
-	repo, err := gitaccess.OpenCheckout(ctx, path, c)
+	desired := c
+	if options.Desired != nil {
+		desired = *options.Desired
+	}
+	repo, err := gitaccess.OpenCheckout(ctx, path, desired)
 	if err != nil {
 		return out, err
+	}
+	if options.Desired != nil && repo.Revision() != options.Revision {
+		return out, errors.New("source revision changed before reconciliation")
 	}
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: a.configDir, URL: c.GitOps.Repository}
 	previous, err := remote.Head(ctx)
@@ -119,32 +129,18 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			return out, nil
 		}
 	}
-	if err = k.authorize(ahead, changes, out.Proposed, confirm); err != nil {
-		return out, err
-	}
-	if err = repo.Clean(ctx, c); err != nil {
-		return out, err
-	}
 	if ahead {
-		if err = k.approval.checkFiles(); err != nil {
-			return out, err
-		}
-		if len(changes) > 0 {
-			if err = k.approval.valid(c); err != nil {
-				return out, err
-			}
-		}
-		if err = k.checkUID(ctx); err != nil {
-			return out, err
-		}
-		if err = remote.Publish(ctx, previous, repo.Revision(), false); err != nil {
-			return out, err
-		}
-		out.Applied = append(out.Applied, "published main with the bootstrap writer")
+		return out, errors.New("publish main through the Git diff review before applying the binding")
+	}
+	if err = k.authorize(false, changes, out.Proposed, confirm); err != nil {
+		return out, err
+	}
+	if err = repo.Clean(ctx, desired); err != nil {
+		return out, err
 	}
 	head := repo.Revision()
 	k.verifyRevision = func(ctx context.Context) error {
-		if err := repo.Clean(ctx, c); err != nil {
+		if err := repo.Clean(ctx, desired); err != nil {
 			return err
 		}
 		if err := k.approval.checkFiles(); err != nil {

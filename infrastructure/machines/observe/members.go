@@ -96,8 +96,8 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 	if s.Voters != 1 || s.HealthyVoters != 1 {
 		return "", fmt.Errorf("%w, etcd voter", errMembers)
 	}
-	ns, ok := systemNamespace(ctx, r)
-	if !ok || !activeSystem(ns, c) {
+	ns, nsErr := systemNamespace(ctx, r)
+	if nsErr != nil || !activeSystem(ns, c) {
 		return "", fmt.Errorf("%w, kube-system", errMembers)
 	}
 	s.SystemUID = ns.Metadata.UID
@@ -151,7 +151,7 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 	if len(d.Issues) != 0 || !check.members.Compare(*s).Converged() {
 		return "", errMembers
 	}
-	if ns, ok := systemNamespace(ctx, r); !ok || !activeSystem(ns, c) {
+	if ns, err := systemNamespace(ctx, r); err != nil || !activeSystem(ns, c) {
 		return "", fmt.Errorf("%w, kube-system changed", errMembers)
 	}
 	if name := check.joining; name != "" {

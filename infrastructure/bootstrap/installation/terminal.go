@@ -17,18 +17,18 @@ import (
 	"golang.org/x/term"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
 )
 
-var errCancelled = errors.New("installation cancelled, review the last published checkpoint before continuing")
+var errCancelled = review.ErrDeclined
 
 type terminal struct {
 	out  io.Writer
 	line func(context.Context) (string, error)
 }
 
-// Installation consent is interactive and local. Piped stdin, command-line
-// arguments and Git resources cannot supply a confirmation.
+// Prompts always go to the operator's terminal, even in JSON mode.
 func privateTerminal() (terminal, io.Closer, error) {
 	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
@@ -79,15 +79,24 @@ func (t terminal) ask(ctx context.Context, question string) (string, error) {
 	return answer, ctx.Err()
 }
 
-func (t terminal) confirm(ctx context.Context, description, phrase string) error {
-	value, err := t.ask(ctx, fmt.Sprintf("\n%s\nType %q to continue, or press Enter to stop.", description, phrase))
+// A matching deployment needs neither an interactive terminal nor an
+// approval. Open a terminal only when actual input is missing.
+func (t terminal) interactive(fn func(terminal) error) error {
+	if t.line != nil {
+		return fn(t)
+	}
+	session, f, err := privateTerminal()
 	if err != nil {
 		return err
 	}
-	if value != phrase {
-		return errCancelled
-	}
-	return nil
+	defer f.Close()
+	return fn(session)
+}
+
+func (t terminal) git(ctx context.Context, patch []byte, question string) error {
+	return t.interactive(func(t terminal) error {
+		return review.Git(ctx, t.out, t.line, patch, question)
+	})
 }
 
 var errAddress = errors.New("enter an IPv4 address like 192.0.2.10 or 192.0.2.10:2222")
@@ -161,42 +170,28 @@ func (t terminal) account(ctx context.Context, candidate debian.Target) (debian.
 	return candidate, nil
 }
 
-func (t terminal) verifyCandidate(ctx context.Context, probe hostProbe, verify hostVerification, candidate debian.Target) (debian.Target, error) {
-	candidate, err := t.account(ctx, candidate)
-	if err != nil {
-		return debian.Target{}, err
+// A declared SSH host key is a constraint. Otherwise compare two signed
+// handshakes and show the fingerprint at the disk decision. The SSH client
+// never sends a machine configuration before that decision.
+func verifyCandidate(ctx context.Context, probe hostProbe, verify hostVerification, candidate debian.Target) (debian.Target, error) {
+	if candidate.User == "" {
+		candidate.User = "debian"
+	}
+	if candidate.Port == 0 {
+		candidate.Port = 22
 	}
 	offered, err := probe(ctx, candidate.Address, candidate.Port)
 	if err != nil {
 		return debian.Target{}, err
 	}
-	const prompt = "Trust this key on first use? [y/N] Or paste an independent SHA256 fingerprint, bare digest or Ed25519 line."
-	question := fmt.Sprintf("SSH host %s:%d presented this unverified Ed25519 fingerprint\n%s\nFor an independent check, run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the guest console.\n%s", candidate.Address, candidate.Port, offered, prompt)
-	for {
-		pin, err := t.ask(ctx, question)
-		if err != nil {
-			return debian.Target{}, err
-		}
-		switch strings.ToLower(strings.TrimSpace(pin)) {
-		case "", "n", "no", "stop":
-			return debian.Target{}, errCancelled
-		case "y", "yes":
-			pin = offered
-		}
-		// VerifyHost performs another signed exchange before any client key
-		// is used. Even an independent pin cannot approve a changed host.
-		candidate.HostKey, err = verify(ctx, candidate.Address, candidate.Port, pin)
-		if err == debian.ErrHostFingerprint {
-			question = "Invalid fingerprint. Replace <digest> with 43 unpadded base64 characters.\n256 SHA256:<digest> root@host (ED25519)\n" + prompt
-			continue
-		}
-		if err != nil {
-			return debian.Target{}, err
-		}
-		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(candidate.HostKey))
-		if err != nil || key.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(key)) != candidate.HostKey+"\n" || ssh.FingerprintSHA256(key) != offered {
-			return debian.Target{}, debian.ErrIdentity
-		}
-		return candidate, nil
+	line, err := verify(ctx, candidate.Address, candidate.Port, offered)
+	if err != nil {
+		return debian.Target{}, err
 	}
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil || key.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(key)) != line+"\n" || ssh.FingerprintSHA256(key) != offered || candidate.HostKey != "" && candidate.HostKey != line {
+		return debian.Target{}, debian.ErrIdentity
+	}
+	candidate.HostKey = line
+	return candidate, nil
 }

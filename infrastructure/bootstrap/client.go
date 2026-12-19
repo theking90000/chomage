@@ -31,18 +31,17 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 	if err != nil {
 		return fail(err)
 	}
-	if c.Cluster.Trust == (intent.Trust{}) {
-		return fail(errors.New("enroll the first control plane to issue platform clients"))
-	}
-	open := profile.OpenRuntime
-	if c.NeedsInstallation() {
-		open = profile.OpenInstallation
-	}
-	session, err := open(ctx, ".", c, renewalApproval(c, false))
+	session, err := profile.OpenDesired(ctx, ".", c)
 	if err != nil {
 		return fail(err)
 	}
 	defer session.Close()
+	if c.Cluster.Trust == (intent.Trust{}) {
+		c.Cluster.Trust, err = session.Pins(c)
+		if err != nil {
+			return fail(err)
+		}
+	}
 	credential, err := session.ClientFile(c, tool)
 	if err != nil {
 		return fail(err)

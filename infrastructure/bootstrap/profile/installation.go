@@ -100,7 +100,7 @@ func (s *Session) Intent(ctx context.Context, c intent.Config) (intent.Config, i
 	if err := ctx.Err(); err != nil {
 		return intent.Config{}, nil, err
 	}
-	if s == nil || s.desired == nil || s.box.recipient == nil || !s.matches(*s.desired) || !canDeclare(*s.desired, c) {
+	if s == nil || s.desired == nil || s.box.recipient == nil || !s.matches(*s.desired) || !canDeclare(*s.desired, c, s.files["talosconfig"] == nil) {
 		return intent.Config{}, nil, errDesired
 	}
 	if _, err := intent.Split(c); err != nil {
@@ -165,16 +165,22 @@ func (s *Session) Intent(ctx context.Context, c intent.Config) (intent.Config, i
 	return c, ring, nil
 }
 
-// An interactive first run adds declarations to an empty checkout. Never
-// let in-memory discovery replace a previously verified declaration.
-func canDeclare(before, next intent.Config) bool {
+// The editor may add machines, but must preserve every existing declaration.
+// A tunnel determines the client endpoints and must precede client issuance.
+func canDeclare(before, next intent.Config, beforeClients bool) bool {
 	for _, m := range next.Machines {
 		if m.ObservedLink != "" {
 			return false
 		}
 	}
-	if len(before.Machines) == 0 && before.Tunnel == nil && before.Cluster.Trust == (intent.Trust{}) {
-		next.Machines, next.Tunnel = before.Machines, nil
+	for name, original := range before.Machines {
+		if !reflect.DeepEqual(original, next.Machines[name]) {
+			return false
+		}
+	}
+	next.Machines = before.Machines
+	if beforeClients && before.Tunnel == nil {
+		next.Tunnel = nil
 	}
 	return reflect.DeepEqual(before, next)
 }

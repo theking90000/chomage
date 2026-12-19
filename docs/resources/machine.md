@@ -1,6 +1,6 @@
 # Machine
 
-A `Machine` declares one server in the [instance resource set](README.md). Put the resource in **any tracked `*.yaml` file** in the instance repository, at the root or in an ordinary subdirectory. A file can contain several resources separated by `---`. The identity is `Machine` plus `metadata.name`. Moving the document preserves that identity.
+A `Machine` declares one server in the [instance resource set](README.md). Put the resource in **any `*.yaml` file** in the instance repository, at the root or in an ordinary subdirectory. A file can contain several resources separated by `---`. The identity is `Machine` plus `metadata.name`. Moving the document preserves that identity.
 
 ## New machine
 
@@ -16,9 +16,9 @@ spec:
   address: 192.0.2.10
 ```
 
-With the change committed on `main`, run `bootstrap` from the instance checkout. For a first installation with no declared machines, `bootstrap` can ask for the same information and create the resource. Bootstrap installs one control plane first. A [Tunnel](tunnel.md) lets workers join this hub.
+Run `chomage` from the checkout. The command reviews unpublished changes and any new credentials together. With no Machine declared, it offers to create one. Declare a [Tunnel](tunnel.md) before client issuance if you want private administration or workers.
 
-Register the public line from [Key](key.md) `machine`, field `spec.publicKey`, on the Debian account. This is the machine **login** key. The server has its own **host** key. The wizard fetches and displays the server's signed Ed25519 fingerprint before authentication. An independent pin can be a full `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` line, the `SHA256:…` token or just the digest. A failed check leaves your declaration in place.
+Register the public line from [Key](key.md) `machine`, field `spec.publicKey`, on the Debian account. This is the machine **login** key. The server has its own **host** key. The disk prompt displays its Ed25519 fingerprint. Verify this against an independently trusted source before accepting first use.
 
 ## New worker
 
@@ -34,7 +34,7 @@ spec:
   address: 192.168.10.11
 ```
 
-The name is arbitrary. Bootstrap discovers the architecture. Each guest needs the machine login key and a provider recovery route. Leave identity and peer assignments to bootstrap. The hub comes first, then workers in name order. An interrupted enrollment keeps its target.
+The name is arbitrary. Bootstrap discovers the architecture. Each guest needs the machine login key and a provider recovery route. Leave identity and peer assignments to bootstrap. The hub comes first, then workers in name order.
 
 The worker initiates its WireGuard connection to the hub. A LAN address works for the SSH handoff when the workstation can reach it. Review the [peer change and recovery steps](tunnel.md#adding-workers) before approving any interruption.
 
@@ -48,7 +48,7 @@ The worker initiates its WireGuard connection to the hub. A LAN address works fo
 | `spec.role` | `controlplane` or `worker`. The first machine must be a `controlplane`. A populated inventory needs a positive odd number of control planes. |
 | `spec.address` | Unique management IP reachable from the workstation. Use a LAN address for a reachable local guest or a public address for a VPS. Fresh enrollment uses IPv4, without a port or SSH alias. The [Tunnel](tunnel.md) owns private node addresses and the UDP endpoint. |
 | `spec.hostname` | Optional node hostname. Defaults to the resource name during discovery. |
-| `spec.provisioning.user` | Optional SSH account, `debian` with passwordless sudo or `root`. If omitted, bootstrap asks and offers `debian`. |
+| `spec.provisioning.user` | Optional SSH account, `debian` with passwordless sudo or `root`. Defaults to `debian`. |
 | `spec.provisioning.port` | Optional numeric SSH port. Defaults to 22. |
 | `spec.arch` | Optional hardware constraint. Set `amd64` or `arm64` to require a match. |
 | `spec.firmware` | Optional boot constraint. First installation supports amd64 with `bios` and arm64 with `uefi`, subject to [the preflight checks](../../infrastructure/machines/debian/README.md). |
@@ -61,9 +61,9 @@ For a nonstandard SSH port or a preselected account, add this block inside `spec
     port: 2222
 ```
 
-## Fields bootstrap records
+## Optional identity constraints
 
-After a verified, read-only inspection, the `enroll` approval records the discovered facts **in the original document**. Neighboring resources keep their paths. Bootstrap updates the Cluster and encrypted Key resources together with the machine and verifies publication. Debian keeps running at this point.
+Leave these fields absent for discovery. A normal run keeps observed hardware in memory. Explicit constraints must match the guest.
 
 | Field | Meaning |
 |---|---|
@@ -82,8 +82,6 @@ The [combined example](../../examples/chomage.yaml) describes an already install
 
 ## What the resource authorizes
 
-`bootstrap --validate` checks the resource set locally. For a new instance, a queued worker or an interrupted installation, `bootstrap --plan` reports the next step offline. The first SSH connection displays the presented Ed25519 fingerprint before authentication. Compare against an independently trusted fingerprint if available. Choosing `y` accepts the risk of first-use trust. Subsequent connections must present the exact same key.
+`chomage --validate` checks the resources locally. `chomage --plan` reports missing declarations or credentials offline and uses live reads when the required credentials exist.
 
-**Stop before `erase` to leave Debian online.** That approval covers the RAM handoff and the disk installation. The separate `initialize` approval creates the first etcd cluster. Changes you approved on existing peers may already be active.
-
-Flux excludes Machine resources from application deployment. Deleting a Machine from Git never authorizes disk erasure or voter removal. See [first installation](../../infrastructure/bootstrap/installation/README.md) for checkpoints and recovery.
+**Decline disk erasure to keep Debian online.** A positive answer covers the RAM handoff and disk installation on the displayed guest. Deleting a Machine from Git never authorizes disk erasure or voter removal. See [first installation](../../infrastructure/bootstrap/installation/README.md).

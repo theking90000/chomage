@@ -41,7 +41,7 @@ spec:
 | `cluster-id`, `cluster-secret`, `bootstrap-token`, `trustd-token`, `secretbox-encryption-secret` or `aescbc-encryption-secret` | Remaining native Talos cluster secrets | Init |
 | `talos-client`, `kubernetes-client` | Client certificate, private key, trust chain and endpoint for each native tool | First enrollment |
 | `wireguard-operator` | Portable administrative peer, independent of the guests | Tunnel enrollment |
-| `wireguard-<uuid>` | The peer bound to one machine's hardware UUID | Each Tunnel member's enrollment |
+| `wireguard-<uuid>` | Private peer identity assigned to one declared machine | Each Tunnel member's enrollment |
 
 Only SSH, SOPS and WireGuard identities expose `spec.publicKey`. Copy the complete SSH public line to the indicated service. Keep the private instance repository access-controlled. A reader can see public inventory and attempt offline password guesses.
 

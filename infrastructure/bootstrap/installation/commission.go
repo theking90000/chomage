@@ -7,71 +7,64 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
-func (i *installer) startEtcd(ctx context.Context) error {
-	c := i.current
-	if c.Cluster.Trust.SystemUID != "" || c.Cluster.Trust.Joining != "" {
-		return errCheckpoint
+// A missing Kubernetes response is never permission to bootstrap etcd.
+// The native commissioning check independently verifies the installed boot,
+// empty data directory, service state and absence of an existing member.
+func (i *installer) commission(ctx context.Context, c intent.Config, fresh bool) (observe.Membership, error) {
+	var none observe.Membership
+	var boot string
+	if fresh {
+		c.Cluster.Trust.Pending = intent.Prepared
+		var err error
+		boot, err = i.install(ctx, c)
+		if err != nil {
+			return none, err
+		}
 	}
-	dir, err := i.keys.Runtime()
+	c.Cluster.Trust.Pending = intent.Installing
+	check := func(ctx context.Context) (proof, error) { return i.ops.check(ctx, c, i.dir) }
+	var p proof
+	var err error
+	if fresh {
+		p, err = observeUntilReady(ctx, check)
+	} else {
+		p, err = check(ctx)
+	}
 	if err != nil {
-		return err
+		return none, fmt.Errorf("cannot prove this control plane has empty etcd, no initialization attempted. Check Talos and Kubernetes readiness and rerun chomage, %w", err)
 	}
-	fmt.Fprintln(i.ui.out, "Waiting for a new authenticated Talos boot and positive evidence of an empty etcd directory.")
-	p, err := observeUntilReady(ctx, func(ctx context.Context) (proof, error) { return i.ops.check(ctx, c, dir) })
+	if !intent.UUID(p.boot) || p.boot == boot || p.start == nil {
+		return none, commission.ErrProof
+	}
+	if i.opts.PlanOnly {
+		return none, Need{"Initialize the verified empty control plane"}
+	}
+	if err = i.verify(ctx); err != nil {
+		return none, err
+	}
+	c.Cluster.Trust.Pending = intent.StartingEtcd
+	fmt.Fprintln(i.ui.out, "Starting the control plane…")
+	if err = p.start(ctx, c, i.once()); err != nil && !errors.Is(err, commission.ErrAmbiguous) {
+		return none, err
+	}
+	uid, err := observeUntilReady(ctx, func(ctx context.Context) (string, error) { return i.ops.ready(ctx, c, i.dir) })
 	if err != nil {
-		return fmt.Errorf("installed system unconfirmed, rerun bootstrap to check progress without repeating the disk request, %w", err)
-	}
-	if !intent.UUID(p.boot) || p.boot == i.debianBoot || p.start == nil {
-		return commission.ErrProof
-	}
-	description := describe(c) + "\nVerified installed boot " + p.boot + ". This machine will be the sole etcd voter.\nConfirm that no earlier cluster or snapshot must be recovered. Publish the next checkpoint and initialize etcd once."
-	if err = i.ui.confirm(ctx, description, "initialize "+c.Cluster.Name); err != nil {
-		return err
-	}
-	previous := i.git.checkout.Revision()
-	if err = i.advance(ctx, intent.StartingEtcd, ""); err != nil {
-		return err
-	}
-	err = i.withReservation(previous, intent.StartingEtcd, func(verify func(context.Context) error) error {
-		return p.start(ctx, i.current, verify)
-	})
-	if errors.Is(err, commission.ErrAmbiguous) {
-		fmt.Fprintln(i.ui.out, "The etcd request may have been accepted. Checking readiness without repeating it.")
-		return ctx.Err()
-	}
-	return err
-}
-
-func (i *installer) bind(ctx context.Context) error {
-	c := i.current
-	if c.Cluster.Trust.SystemUID != "" || c.Cluster.Trust.Joining != "" {
-		return errCheckpoint
-	}
-	dir, err := i.keys.Runtime()
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(i.ui.out, "Waiting for Talos health, one healthy voter, Kubernetes readiness and an authenticated system identity.")
-	uid, err := observeUntilReady(ctx, func(ctx context.Context) (string, error) { return i.ops.ready(ctx, c, dir) })
-	if err != nil {
-		return fmt.Errorf("readiness unconfirmed, resume by running bootstrap again, never repeat etcd initialization, %w", err)
+		return none, fmt.Errorf("Kubernetes readiness unconfirmed, rerun chomage to inspect the cluster, %w", err)
 	}
 	if !intent.UUID(uid) {
-		return commission.ErrIdentity
+		return none, commission.ErrIdentity
 	}
-	// A restart at starting-etcd authorizes observations only. Even after a
-	// proven successful boot, publication needs fresh operator authorization.
-	if err = i.ui.confirm(ctx, describe(c)+"\nKubernetes is ready. Bind the verified kube-system UID "+uid+" and publish the completed Key resources to main.", "bind "+c.Cluster.Name); err != nil {
-		return err
-	}
-	verified, err := i.ops.ready(ctx, c, dir)
+	c.Cluster.Trust.Pending = ""
+	c.Cluster.Trust.SystemUID = uid
+	live, err := i.ops.membership(ctx, c, i.dir)
 	if err != nil {
-		return err
+		return none, err
 	}
-	if uid != verified {
-		return commission.ErrIdentity
+	if live.UID != uid {
+		return none, commission.ErrIdentity
 	}
-	return i.advance(ctx, "", uid)
+	return live, nil
 }

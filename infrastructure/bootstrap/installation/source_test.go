@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -81,7 +80,7 @@ func (r *upstreamStub) Publish(_ context.Context, before, after string, checkDas
 	return nil
 }
 
-func fixture(t *testing.T) (intent.Config, *profile.Session, *journal, *upstreamStub) {
+func fixture(t *testing.T) (intent.Config, *profile.Session, *Source, *upstreamStub) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
@@ -117,7 +116,7 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *journal, *upstream
 	repo, err := gitaccess.OpenCheckout(t.Context(), dir, c)
 	must(t, err)
 	remote := &upstreamStub{head: repo.Revision()}
-	return c, s, &journal{checkout: repo, remote: remote}, remote
+	return c, s, &Source{Desired: c, checkout: repo, remote: remote}, remote
 }
 
 func answers(values ...string) terminal {
@@ -131,63 +130,71 @@ func answers(values ...string) terminal {
 	}}
 }
 
-func TestInterruptedPublication(t *testing.T) {
+func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if _, err := exec.LookPath("talosctl"); err != nil {
 		t.Skip("requires local talosctl")
 	}
-	c, s, j, remote := fixture(t)
-	target := c
-	target.Machines = map[string]intent.Machine{"beacon": machine(t)}
-	prepared, ring, err := s.Prepare(t.Context(), target)
-	must(t, err)
-	files, err := intent.ReadFiles(j.checkout.Directory())
-	must(t, err)
-	if _, err = resources(files, c, prepared, ring); !errors.Is(err, errCheckpoint) {
-		t.Fatal("enrollment silently introduced a machine")
-	}
-	c, err = answers("beacon", target.Machines["beacon"].Address, "debian").declare(t.Context(), &j.checkout, c, "machine")
-	must(t, err)
-	before := j.checkout.Revision()
-	remote.head = before
-	files, err = intent.ReadFiles(j.checkout.Directory())
-	must(t, err)
-	bad := prepared
-	bad.Machines = maps.Clone(prepared.Machines)
-	bad.Cluster.Name = "other"
-	if _, err = resources(files, c, bad, ring); err == nil {
-		t.Fatal("retargeted checkpoint")
-	}
-	remote.fail = true
-	if err = j.record(t.Context(), c, prepared, ring); err == nil || remote.head != before || j.checkout.Revision() == before {
-		t.Fatal("interruption lost local state or reported publication")
-	}
-	if err = j.verify(t.Context(), prepared); !errors.Is(err, errRevision) {
-		t.Fatal("fresh local commit allowed a machine operation")
-	}
-	candidate, err := intent.ReadFiles(j.checkout.Directory())
-	must(t, err)
-	if !reflect.DeepEqual(candidate.Names(), []string{"beacon-1.yaml", "beacon.yaml"}) {
-		t.Fatal("overwrote a colliding resource or lost original names")
-	}
-	delete(candidate, "beacon-1.yaml")
-	if _, err := candidate.Draft(); err == nil || !strings.Contains(err.Error(), "Machine is missing") {
-		t.Fatal("missing Machine did not explain pending Git resources", err)
-	}
-	restored, err := profile.Open(j.checkout.Directory(), prepared)
-	must(t, err)
-	restored.Close()
-	remote.fail = false
-	if err = j.synchronize(t.Context(), prepared, answers("")); !errors.Is(err, errCancelled) || remote.writes != 1 {
-		t.Fatal("published without approval")
-	}
-	must(t, j.synchronize(t.Context(), prepared, answers("publish synthetic")))
-	must(t, j.synchronize(t.Context(), prepared, answers()))
-	if remote.writes != 2 || remote.head != j.checkout.Revision() {
-		t.Fatal("unexpected push count")
-	}
-	remote.head = before
-	if err = j.verify(t.Context(), prepared); !errors.Is(err, errRevision) {
-		t.Fatal("accepted a remote rollback")
+	ctx := t.Context()
+	_, initial, s, remote := fixture(t)
+	initial.Close()
+	root := s.checkout.Directory()
+	// A resource supplied by hand, in a location never chosen by the CLI.
+	path := filepath.Join(root, declaredPath)
+	must(t, os.MkdirAll(filepath.Dir(path), 0700))
+	must(t, os.WriteFile(path, declaration(t, ""), 0600))
+	var published intent.Files
+	for _, answer := range []string{"n", "y", ""} {
+		original, err := intent.ReadFiles(root)
+		must(t, err)
+		c, err := original.Draft()
+		must(t, err)
+		session, err := profile.OpenDesired(ctx, root, c)
+		must(t, err)
+		defer session.Close()
+		s.Desired = c
+		s.checkout, err = gitaccess.OpenEditable(ctx, root, c)
+		must(t, err)
+		var out bytes.Buffer
+		ui := answers(answer)
+		ui.out = &out
+		next, desired, err := proposal(ctx, ui, original, c, session, "")
+		must(t, err)
+		if !bytes.Equal(next[declaredPath], original[declaredPath]) || desired.Cluster.Trust != (intent.Trust{}) || !desired.Machines["beacon"].NeedsDiscovery() {
+			t.Fatal("observations in desired state")
+		}
+		previous := s.Revision()
+		err = s.publish(ctx, ui, original, next, desired)
+		after, e := intent.ReadFiles(root)
+		must(t, e)
+		if answer == "n" {
+			if !errors.Is(err, errCancelled) || previous != s.Revision() || remote.writes != 0 || !maps.EqualFunc(original, after, bytes.Equal) {
+				t.Fatal("rejection changed the instance", err)
+			}
+			continue
+		}
+		must(t, err)
+		must(t, session.Verify(root, desired))
+		if remote.writes != 1 || remote.head != s.Revision() {
+			t.Fatal("incorrect publication count")
+		}
+		if answer == "y" {
+			patch, e := gitaccess.Diff(ctx, root, previous, s.Revision())
+			must(t, e)
+			if !bytes.HasPrefix(out.Bytes(), patch) || strings.Count(out.String(), "[y/N]") != 1 || !bytes.Contains(patch, []byte("kind: Machine")) || bytes.Contains(patch, []byte("PRIVATE KEY")) {
+				t.Fatal("incomplete or unsafe Git review")
+			}
+			runtime := desired
+			runtime.Cluster.Trust, e = session.Pins(desired)
+			must(t, e)
+			runtime.Cluster.Trust.Pending = intent.Installing
+			runtime.Machines = map[string]intent.Machine{"beacon": machine(t)}
+			cfg, e := session.MachineConfig(ctx, runtime)
+			clear(cfg)
+			must(t, e)
+			published = after
+		} else if out.Len() != 0 || previous != s.Revision() || !maps.EqualFunc(published, after, bytes.Equal) {
+			t.Fatal("converged instance requested changes")
+		}
 	}
 }
 
@@ -197,27 +204,20 @@ func TestTerminalSafety(t *testing.T) {
 			t.Fatal("accepted invalid direct target")
 		}
 	}
+
 	key := hostKey(t)
-	verify := func(_ context.Context, ip string, port uint16, pin string) (string, error) {
-		if ip != "192.0.2.10" || port != 2222 || pin != "console" {
-			t.Fatal("changed the operator input")
-		}
-		return key, nil
-	}
-	ui := answers("", "192.0.2.10:2222", "root", "console")
+	probe := offeredHost(t, "192.0.2.10", 2222, key)
+	verify := func(context.Context, string, uint16, string) (string, error) { return key, nil }
+	ui := answers("", "192.0.2.10:2222", "root")
 	name, target, err := ui.machine(t.Context(), true)
 	must(t, err)
-	target, err = ui.verifyCandidate(t.Context(), offeredHost(t, "192.0.2.10", 2222, key), verify, target)
+	target, err = verifyCandidate(t.Context(), probe, verify, target)
 	must(t, err)
 	if name != "beacon" || target.HostKey != key || target.User != "root" {
-		t.Fatal("wrong enrollment")
+		t.Fatal("wrong guest")
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err = answers("erase beacon").confirm(ctx, "disk", "erase beacon"); !errors.Is(err, context.Canceled) {
-		t.Fatal("ignored cancellation")
-	}
-	if err = answers("yes").confirm(t.Context(), "disk", "erase beacon"); !errors.Is(err, errCancelled) {
-		t.Fatal("accepted generic consent")
+	target.HostKey = hostKey(t)
+	if _, err = verifyCandidate(t.Context(), probe, verify, target); err == nil {
+		t.Fatal("accepted a changed SSH key")
 	}
 }

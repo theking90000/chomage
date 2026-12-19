@@ -64,11 +64,16 @@ type namespace struct {
 	Status           struct{ Phase string }
 }
 
-func systemNamespace(ctx context.Context, r reader) (namespace, bool) {
+func systemNamespace(ctx context.Context, r reader) (namespace, error) {
 	var ns namespace
 	b, err := r.kube(ctx, "/api/v1/namespaces/kube-system")
-	ok := err == nil && json.Unmarshal(b, &ns) == nil && ns.Metadata.Name == "kube-system" && intent.UUID(ns.Metadata.UID)
-	return ns, ok
+	if err != nil {
+		return ns, err
+	}
+	if json.Unmarshal(b, &ns) != nil || ns.Metadata.Name != "kube-system" || !intent.UUID(ns.Metadata.UID) {
+		return ns, errShape
+	}
+	return ns, nil
 }
 
 func kubeVersion(ctx context.Context, r reader) string {
@@ -204,8 +209,8 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		return d
 	}
 	s.Voters, s.HealthyVoters = voters(ctx, r, leaderIP, health, expected)
-	ns, ok := systemNamespace(ctx, r)
-	if !ok {
+	ns, nsErr := systemNamespace(ctx, r)
+	if nsErr != nil {
 		d.warn("cluster", "cannot verify kube-system identity")
 		return d
 	}

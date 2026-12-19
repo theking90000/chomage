@@ -11,7 +11,7 @@ Chomage manages a Talos and Kubernetes platform from a private Git instance. Thi
 
 ## Start
 
-Build on Linux with Go 1.26 and Make. Put `bin/` on your PATH. For protected initialization install `talosctl` v1.14.8 first. Use an existing empty private Git remote and a fresh Debian 13 guest. [Installation prerequisites and checkpoints](infrastructure/bootstrap/installation/README.md) include the additional tools used for installation.
+Build on Linux with Go 1.26 and Make. Put `bin/` on your PATH. For protected initialization install `talosctl` v1.14.8 first. Use an existing empty private Git remote and a fresh Debian 13 guest. [Installation prerequisites](infrastructure/bootstrap/installation/README.md) include the additional tools used for installation.
 
 ```sh
 make build
@@ -25,15 +25,15 @@ The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an exi
 
 The [resource reference](docs/resources/) describes all supported kinds and their fields. A protected instance starts with a `Cluster` and [one encrypted Key per identity](docs/resources/key.md). Rename, regroup or move them freely. Commit ordinary `*.yaml` files anywhere in the repository. You can group several resources in a file with `---` and include an optional root README. The resource kind and name define its identity. See the [combined example](examples/chomage.yaml).
 
-Use `chomage` or `bootstrap` for the same CLI. The interactive `create` command saves each declaration in a local commit, without unlocking the keys or contacting the network. A Tunnel is optional for standalone hosts. Run the normal command to review publication and enrollment.
+Use `chomage create machine` to review, commit and push without touching the guest. Alternatively write a Machine in any YAML file and run `chomage`. It combines edits and missing credentials in one Git review. Declining preserves your changes. Set `CHOMAGE_PASSPHRASE` to supply the master passphrase for the session.
 
-**Adding a machine?** See the [Machine example and field reference](docs/resources/machine.md#new-machine). For a new control plane, declare the name, role and address. Bootstrap discovers and records the hardware after you verify the guest's identity. For a private cluster network, declare one [Tunnel](docs/resources/tunnel.md) before enrollment. To add a [worker](docs/resources/machine.md#new-worker), declare another Machine.
+**Adding a machine?** See the [Machine example and field reference](docs/resources/machine.md#new-machine). For a new control plane, declare the name, role and address. Chomage discovers hardware on each run. For a private cluster network, declare one [Tunnel](docs/resources/tunnel.md) before enrollment. To add a [worker](docs/resources/machine.md#new-worker), declare another Machine.
 
 Run `bootstrap` from the instance for platform reconciliation. Use `bootstrap --plan` for a read-only comparison. [Changes to applications](docs/gitops.md) go directly to `main`. Flux translates the resources in the cluster. The product owns all deployment instructions, controller configuration and Helm charts.
 
 For a new workstation, clone the private instance and run `chomage` with the master password. [Recovery](docs/recovery.md) explains what Git protects and what remains external. To use the clients directly, run `chomage kubectl get nodes` or `chomage talosctl --nodes <hub-ip> version`.
 
-**Current scope.** The [first installation](infrastructure/bootstrap/installation/README.md) supports a single control plane and sequential worker enrollment with a Tunnel. Debian receives a verified boot image and private machine configuration over SSH. **Approving `erase` replaces Debian and can destroy the selected disk.** The [verification record](docs/progress.md) distinguishes offline checks from outstanding lab trials.
+**Current scope.** The [first installation](infrastructure/bootstrap/installation/README.md) supports a single control plane and sequential worker enrollment with a Tunnel. Debian receives a verified boot image and private machine configuration over SSH. **Approving disk erasure replaces Debian and can destroy the selected disk.** The [verification record](docs/progress.md) distinguishes offline checks from outstanding lab trials.
 
 ## Product map
 
