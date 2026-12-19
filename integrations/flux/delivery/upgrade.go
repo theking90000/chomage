@@ -149,13 +149,11 @@ func releaseObject(o kubernetes.Object) bool {
 }
 
 // Initial inspection reads every object before proposing a single write.
-// The only supported expansion starts with an intact core and an optional
-// prefix of individually verified release resources from an interrupted run.
+// Validate the observed dependencies independently of manifest order.
 func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([]action, error) {
 	k.uids = map[string]string{}
 	var changes []action
 	var upgrade *action
-	gap, missingRole, missingPrincipal := false, false, false
 	for _, o := range objects {
 		live, err := k.get(ctx, o)
 		if err != nil {
@@ -166,23 +164,7 @@ func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([
 			return nil, err
 		}
 		if live != nil {
-			// A deleted Role must not turn a privilege expansion into an
-			// ordinary create under a standing grant.
-			if missingRole || missingPrincipal && (o.Kind == "Role" || o.Kind == "RoleBinding") {
-				return nil, errRole
-			}
 			k.uids[key(o)] = field(live, "metadata", "uid")
-		}
-		if live == nil && o.Metadata.Name == flux.Reconciler {
-			missingRole = missingRole || o.Kind == "Role"
-			missingPrincipal = missingPrincipal || o.Kind == "ServiceAccount"
-		}
-		if releaseObject(o) && o.Kind != "OCIRepository" && o.Kind != "HelmRelease" {
-			if live == nil {
-				gap = true
-			} else if gap {
-				return nil, errRole
-			}
 		}
 		if a == nil {
 			continue
@@ -192,6 +174,22 @@ func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([
 			continue
 		}
 		changes = append(changes, *a)
+	}
+	// Never recreate a principal or Role under a standing grant. A missing
+	// core Role must not turn a permission expansion into an ordinary create.
+	apps, syncNS := k.config.GitOps.WorkloadNamespace, k.config.GitOps.SyncNamespace
+	for _, pair := range []struct{ account, roles, name, consumer string }{
+		{syncNS, apps, flux.Reconciler, "Kustomization/" + syncNS + "/" + flux.Binding},
+		{apps, apps, releaseAccount, "HelmRepository/" + apps + "/" + flux.Binding},
+		{intent.OperatorNamespace, apps, flux.Operator, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
+		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
+	} {
+		role := k.uids["Role/"+pair.roles+"/"+pair.name] != ""
+		bound := k.uids["RoleBinding/"+pair.roles+"/"+pair.name] != ""
+		account := k.uids["ServiceAccount/"+pair.account+"/"+pair.name] != ""
+		if bound && !role || role && !account || !bound && k.uids[pair.consumer] != "" {
+			return nil, fmt.Errorf("%w, incomplete permissions for %s", errRole, pair.name)
+		}
 	}
 	if upgrade != nil {
 		if slices.ContainsFunc(changes, func(a action) bool { return !a.create || !releaseObject(a.object) }) {

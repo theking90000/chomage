@@ -63,13 +63,15 @@ profile through `client-go`, strict field validation and a
 [server-side dry run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
 before the real POST. Fresh installation is create-only.
 
-Only a contiguous prefix of the expected objects is eligible for resumption.
-Each must carry the cluster UID, export fingerprint, namespace binding and
+Chomage compares the full inventory by kind and name, then creates missing
+objects in dependency order. Each surviving object must carry the cluster
+UID, export fingerprint, namespace binding and
 expected [field ownership](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 The helper checks complete manifests including RBAC subjects, pod templates
 and selected API defaults. It rejects foreign controller sets, partial
-lists, unexpected objects and pre-existing Flux custom resources during
-an incomplete install. Before granting privileges it lists each established
+lists and unexpected objects. During repair, existing Flux custom resources
+must match the bootstrap-owned bindings for this instance. Before granting
+privileges it lists each established
 resource across all namespaces at the served storage version declared by
 its pinned CRD. Flux v2.10.2 uses `helm.toolkit.fluxcd.io/v2` for HelmRelease
 and `v1` for the other seven resources. A failed list or unexpected API

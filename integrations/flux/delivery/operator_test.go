@@ -76,6 +76,12 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("second reconciliation", err)
 	}
+	const pull = "Secret/applications/chomage-registry"
+	delete(api.live, pull)
+	changes, err = k.inspectAll(ctx, k.desired())
+	if err != nil || len(changes) != 1 || key(changes[0].object) != pull {
+		t.Fatal("expected only the missing pull credential", err)
+	}
 }
 
 func TestOperatorBootstrap(t *testing.T) {

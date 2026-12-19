@@ -279,6 +279,27 @@ func TestOfflineCreateResumeAndNoop(t *testing.T) {
 	}
 }
 
+func TestRepairMissingResourcesWithActiveBinding(t *testing.T) {
+	c := withCharts(t, synthetic())
+	docs := resources(t, false)
+	k := ownedBase(t, c, docs, true)
+	delete(k.live, "Service/source-controller")
+	delete(k.live, "Deployment/source-controller")
+	want := []string{"create Service/source-controller", "create Deployment/source-controller"}
+	plan, err := install(t.Context(), k, c, Options{PlanOnly: true}, docs)
+	if err != nil || !slices.Equal(plan.Proposed, want) || len(k.created) != 0 {
+		t.Fatal("repair plan", plan, err)
+	}
+	result, err := install(t.Context(), k, c, Options{Authorize: approve}, docs)
+	if err != nil || !result.Verified || !slices.Equal(result.Applied, want) {
+		t.Fatal("repair", result, err)
+	}
+	again, err := install(t.Context(), k, c, Options{}, docs)
+	if err != nil || !again.Verified || len(again.Proposed) != 0 || len(k.created) != 2 {
+		t.Fatal("expected a no-op after repair", again, err)
+	}
+}
+
 func TestHelmRequiresAnAdditionalSlot(t *testing.T) {
 	c, k := withCharts(t, synthetic()), fresh()
 	docs := resources(t, true)

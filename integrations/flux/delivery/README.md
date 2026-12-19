@@ -36,8 +36,8 @@ Application permission through `Confirm`, even with a standing policy.
 The callback can therefore be called twice in one invocation.
 
 The helper verifies the release account, Role, RoleBinding and source,
-creating missing resources in that order. A matching prefix may resume
-after interruption. The Git reader and reconciler remain separate from
+creating missing resources in that order. Recovery checks the dependencies
+of each surviving grant before planning writes. The Git reader and reconciler remain separate from
 the workload account, which can manage workload resources and Helm storage
 Secrets in the workload namespace. The helper checks the namespaced
 [RoleBinding inventory](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#rolebinding-and-clusterrolebinding),

@@ -103,7 +103,7 @@ func (e enrollment) check(ctx context.Context, k cluster, c intent.Config, live 
 			continue
 		}
 		kind := field(child(doc, "spec", "names"), "kind")
-		if len(items) != 1 || !matchesGit(e.git[kind], items[0]) {
+		if len(items) != 1 || !matchesBinding(e.git[kind], items[0]) {
 			return s, errForeign
 		}
 		s.git[kind] = field(child(items[0], "metadata"), "uid")
@@ -117,9 +117,19 @@ func (e enrollment) check(ctx context.Context, k cluster, c intent.Config, live 
 // Generate the two non-secret bindings using the actual product translation.
 // No credentials are loaded and no Secret is read or serialized.
 func expectedGit(c intent.Config) (map[string]object, error) {
-	git := map[string]object{}
+	all, err := expectedBindings(c)
+	if err != nil || all["GitRepository"] == nil || all["Kustomization"] == nil {
+		return nil, errExport
+	}
+	return map[string]object{"GitRepository": all["GitRepository"], "Kustomization": all["Kustomization"]}, nil
+}
+
+func expectedBindings(c intent.Config) (map[string]object, error) {
+	bindings := map[string]object{}
 	for _, resource := range flux.BindingResources(c, nil, nil) {
-		if resource.Kind != "GitRepository" && resource.Kind != "Kustomization" {
+		switch resource.Kind {
+		case "GitRepository", "Kustomization", "HelmRepository", "OCIRepository", "HelmRelease":
+		default:
 			continue
 		}
 		raw, err := json.Marshal(resource)
@@ -127,15 +137,15 @@ func expectedGit(c intent.Config) (map[string]object, error) {
 		if err != nil || json.Unmarshal(raw, &doc) != nil {
 			return nil, errExport
 		}
-		git[resource.Kind] = doc
+		if bindings[resource.Kind] != nil {
+			return nil, errExport
+		}
+		bindings[resource.Kind] = doc
 	}
-	if len(git) != 2 {
-		return nil, errExport
-	}
-	return git, nil
+	return bindings, nil
 }
 
-func matchesGit(want, got object) bool {
+func matchesBinding(want, got object) bool {
 	m := child(got, "metadata")
 	if want == nil || !intent.UUID(field(m, "uid")) || field(m, "resourceVersion") == "" || m["deletionTimestamp"] != nil {
 		return false
@@ -171,6 +181,9 @@ func matchesGit(want, got object) bool {
 	}
 	if got["kind"] == "Kustomization" && spec["force"] == false {
 		delete(spec, "force")
+	}
+	if got["kind"] == "HelmRepository" && spec["provider"] == "generic" {
+		delete(spec, "provider")
 	}
 	copy["metadata"], copy["spec"] = meta, spec
 	return owned && equivalent(want, copy, field(want, "kind"))

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ var (
 )
 
 // Run validates the dedicated profile, checks live platform evidence and
-// installs only the missing suffix of the initial or Helm enrollment plan.
+// creates missing resources in dependency order.
 // A callback approves a single plan. PlanOnly sends only read requests.
 func Run(ctx context.Context, c intent.Config, opts Options) (Result, error) {
 	if c.Validate() != nil || !intent.UUID(c.Cluster.Trust.SystemUID) || c.Cluster.Flux != Version {
@@ -99,7 +100,7 @@ func checkPlatform(c intent.Config, state reconcile.State, remaining []object) e
 		need -= min(need, (mem.AllocatableMiB-mem.RequestedMiB)/64)
 	}
 	if need > 0 {
-		return errCapacity
+		return fmt.Errorf("%w, short by %d controller slot(s) of 64 MiB", errCapacity, need)
 	}
 	return nil
 }
@@ -149,17 +150,17 @@ func submit(ctx context.Context, k cluster, systemUID, nsUID string, o object, g
 	return uid, nil
 }
 
-func refresh(ctx context.Context, k cluster, uid string, docs []object, previous snapshot) (snapshot, error) {
+func refresh(ctx context.Context, k cluster, c intent.Config, docs []object, previous snapshot) (snapshot, error) {
 	for {
-		live, err := inventory(ctx, k, uid)
+		live, err := inventory(ctx, k, c.Cluster.Trust.SystemUID)
 		if err != nil {
 			return snapshot{}, err
 		}
-		s, err := inspectInitial(ctx, k, live, docs)
+		s, err := inspectInitial(ctx, k, c, live, docs)
 		if err != nil {
 			return s, err
 		}
-		if !slices.Equal(s.uids, previous.uids) {
+		if !maps.Equal(s.uids, previous.uids) {
 			return s, errChanged
 		}
 		if s.pending == "" || len(s.uids) < len(docs) && !s.schemaPending {
@@ -188,11 +189,11 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 		}
 		return enroll(ctx, k, c, opts, base, docs, live)
 	}
-	s, err := inspectInitial(ctx, k, live, docs)
+	s, err := inspectInitial(ctx, k, c, live, docs)
 	if err != nil {
 		return out, err
 	}
-	remaining := docs[len(s.uids):]
+	remaining := s.missing
 	if err = preflight(ctx, k, c, remaining); err != nil {
 		return out, err
 	}
@@ -200,7 +201,7 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 		out.Proposed = append(out.Proposed, describe(o))
 	}
 	out.Pending = s.pending
-	if opts.PlanOnly {
+	if opts.PlanOnly || len(remaining) == 0 && s.pending == "" {
 		out.Verified = len(remaining) == 0 && s.pending == ""
 		return out, nil
 	}
@@ -213,10 +214,10 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 		}
 	}
 	for i, o := range remaining {
-		// Recheck the approved prefix after interaction and before any
+		// Recheck the observed identities after interaction and before any
 		// cluster-wide privilege grant or new running controller.
 		if i == 0 || o["kind"] == "ClusterRoleBinding" || o["kind"] == "Deployment" {
-			s, err = refresh(ctx, k, uid, docs, s)
+			s, err = refresh(ctx, k, c, docs, s)
 			out.Pending = s.pending
 			if err != nil {
 				return out, err
@@ -226,10 +227,10 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 		if err != nil {
 			return out, fmt.Errorf("cannot confirm creation of %s, %w", id(o), err)
 		}
-		s.uids = append(s.uids, created)
+		s.uids[id(o)] = created
 		out.Applied = append(out.Applied, describe(o))
 	}
-	s, err = refresh(ctx, k, uid, docs, s)
+	s, err = refresh(ctx, k, c, docs, s)
 	out.Pending = s.pending
 	if err != nil {
 		return out, err

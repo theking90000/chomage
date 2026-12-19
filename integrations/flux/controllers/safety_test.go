@@ -83,7 +83,7 @@ func TestRefuseForeignOrAlteredPartialInstall(t *testing.T) {
 		"deleting": func(k *fake) {
 			child(k.live["Namespace/flux-system"], "metadata")["deletionTimestamp"] = "2030-01-01T00:00:00Z"
 		},
-		"hole": func(k *fake) { delete(k.live, "Service/source-controller") },
+		"missing namespace": func(k *fake) { delete(k.live, "Namespace/flux-system") },
 		"extra subject": func(k *fake) {
 			o := k.live["ClusterRoleBinding/cluster-reconciler-flux-system"]
 			o["subjects"] = append(array(o, "subjects"), object{"kind": "User", "name": "rogue"})

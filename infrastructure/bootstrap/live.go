@@ -21,7 +21,8 @@ func compare(c intent.Config, d observe.Discovery) reconcile.Plan {
 // underlying platform is healthy. An incomplete read never implies absence.
 // The controller installer independently inventories each prospective object.
 func controllerCandidate(c intent.Config, d observe.Discovery, p reconcile.Plan) bool {
-	if c.GitOps == nil || p.Converged() || len(d.Issues) > 0 || d.State.SystemUID != c.Cluster.Trust.SystemUID ||
+	// Healthy Deployments alone do not prove the Services, CRDs and RBAC still exist.
+	if c.GitOps == nil || len(d.Issues) > 0 || d.State.SystemUID != c.Cluster.Trust.SystemUID ||
 		len(d.State.Machines) != len(c.Machines) || (d.State.Flux.Version != "" && d.State.Flux.Version != c.Cluster.Flux) {
 		return false
 	}
@@ -78,6 +79,8 @@ func observePlatform(ctx context.Context, c intent.Config, source installation.S
 	switch {
 	case err != nil:
 		p.Block("flux", "installation", err.Error())
+	case result.Verified && len(result.Applied) == 0 && p.Converged():
+		return d, p, nil, nil
 	case !result.Verified:
 		p = reconcile.Plan{Changes: []reconcile.Finding{}, Blockers: []reconcile.Finding{}}
 		for _, op := range result.Proposed {

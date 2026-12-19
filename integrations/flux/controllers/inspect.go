@@ -11,21 +11,19 @@ import (
 )
 
 var (
-	errForeign  = errors.New("foreign, changed or out-of-order Flux resources, refusing to adopt or upgrade")
+	errForeign  = errors.New("foreign or changed Flux resources, refusing to adopt or upgrade")
 	errIdentity = errors.New("cluster or Flux namespace identity changed or unavailable")
 )
 
 type snapshot struct {
-	uids          []string
+	uids          map[string]string
+	missing       []object
 	pending       string
 	schemaPending bool
 }
 
 func (s snapshot) namespaceUID() string {
-	if len(s.uids) > 0 {
-		return s.uids[0]
-	}
-	return ""
+	return s.uids["Namespace/"+namespace]
 }
 
 func checkUID(ctx context.Context, k cluster, systemUID, nsUID string) error {
@@ -203,7 +201,7 @@ func inventory(ctx context.Context, k cluster, uid string) (map[string]object, e
 				continue
 			}
 			if live[id(o)] != nil || !owns(o) {
-				return nil, errForeign
+				return nil, fmt.Errorf("%s is duplicated or lacks verified ownership, %w", id(o), errForeign)
 			}
 			live[id(o)] = o
 		}
@@ -211,31 +209,48 @@ func inventory(ctx context.Context, k cluster, uid string) (map[string]object, e
 	return live, nil
 }
 
-func inspectInitial(ctx context.Context, k cluster, live map[string]object, docs []object) (snapshot, error) {
-	var s snapshot
+func inspectInitial(ctx context.Context, k cluster, c intent.Config, live map[string]object, docs []object) (snapshot, error) {
+	s := snapshot{uids: make(map[string]string)}
+	if len(live) > 0 && live["Namespace/"+namespace] == nil {
+		return s, fmt.Errorf("missing Flux namespace for surviving resources, %w", errForeign)
+	}
+	nsUID := field(child(live["Namespace/"+namespace], "metadata"), "uid")
 	for _, doc := range docs {
 		o := live[id(doc)]
 		if o == nil {
-			break
+			s.missing = append(s.missing, doc)
+			continue
 		}
-		if diff := mismatch(bind(doc, s.namespaceUID()), o, field(doc, "kind")); diff != "" {
+		if diff := mismatch(bind(doc, nsUID), o, field(doc, "kind")); diff != "" {
 			return s, fmt.Errorf("%s differs at %q, %w", id(doc), diff, errForeign)
 		}
-		s.uids = append(s.uids, field(child(o, "metadata"), "uid"))
-		if !ready(o) && s.pending == "" {
+		s.uids[id(doc)] = field(child(o, "metadata"), "uid")
+		if !ready(o) && (s.pending == "" || doc["kind"] == "CustomResourceDefinition") {
 			s.pending = "waiting for " + id(doc)
 			s.schemaPending = o["kind"] == "CustomResourceDefinition"
 		}
 	}
 	if len(live) != len(s.uids) {
-		return s, errForeign
+		return s, fmt.Errorf("expected %d matching Flux resources, found %d, %w", len(s.uids), len(live), errForeign)
 	}
-	if len(live) != 0 && len(live) < len(docs) {
-		for _, doc := range docs[:len(live)] {
-			if doc["kind"] == "CustomResourceDefinition" && ready(live[id(doc)]) {
-				if err := emptyResources(ctx, k, doc); err != nil {
-					return s, err
-				}
+	if len(live) != 0 && len(s.missing) != 0 {
+		// A repair may encounter the Git and operator bindings we installed.
+		// Never activate a controller over an unknown reconciliation.
+		expected, err := expectedBindings(c)
+		if err != nil {
+			return s, err
+		}
+		for _, doc := range docs {
+			if doc["kind"] != "CustomResourceDefinition" || live[id(doc)] == nil || !ready(live[id(doc)]) {
+				continue
+			}
+			items, err := resourcesFor(ctx, k, doc)
+			if err != nil {
+				return s, err
+			}
+			kind := field(child(doc, "spec", "names"), "kind")
+			if len(items) > 1 || len(items) == 1 && !matchesBinding(expected[kind], items[0]) {
+				return s, fmt.Errorf("unexpected %s reconciliation during Flux repair, %w", kind, errForeign)
 			}
 		}
 		return s, checkPods(ctx, k, live)
