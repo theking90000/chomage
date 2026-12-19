@@ -77,7 +77,9 @@ function ReviewButton() {
     <button
       className="btn primary changeBtn"
       onClick={review}
-      aria-label={submitted ? 'View submission' : 'Review ' + count + ' changes'}
+      aria-label={
+        submitted ? 'View submission' : 'Review ' + count + (count === 1 ? ' change' : ' changes')
+      }
     >
       <GitCompare size={16} />
       <span className="desktop">{submitted ? 'View submission' : 'Review changes'}</span>

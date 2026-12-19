@@ -29,7 +29,7 @@ export function Editor({
   onClose: () => void
   lockApp?: boolean
 }) {
-  const { stage, remove, dirty, notify, resources, snapshot } = useData()
+  const { stage, remove, dirty, submitted, notify, resources, snapshot } = useData()
 
   function save(item: Application | NetworkResource) {
     stage(item)
@@ -58,7 +58,7 @@ export function Editor({
                 ? view.resolve(route).records.join(' · ')
                 : distributions[route.distribution] + ' · ' + route.appId
             }
-            end={dirty(route) && <span className="count">Draft</span>}
+            end={dirty(route) && <span className="count">{submitted ? 'Submitted' : 'Draft'}</span>}
             onClick={() => onOpen(route)}
           />
         ))}

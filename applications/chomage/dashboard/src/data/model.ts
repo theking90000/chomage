@@ -157,7 +157,7 @@ export interface Snapshot {
   templates: Template[]
   dnsProviders: DNSProvider[]
   events: Activity[]
-  alerts: { title: string; node: string; age: string; description: string }[]
+  alerts: { id: string; title: string; node: string; age: string; description: string }[]
   providers: {
     type: 'metrics' | 'sso' | 'routes' | 'backups'
     name: string

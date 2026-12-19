@@ -35,6 +35,7 @@ export const operations: Pick<
     })),
   alerts: [
     {
+      id: 'memory-requests-ovh1',
       title: 'High memory requests',
       node: 'ovh1',
       age: '32m ago',

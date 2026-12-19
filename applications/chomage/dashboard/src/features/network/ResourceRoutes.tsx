@@ -9,7 +9,8 @@ import { hasGatewayProvider, type Path } from './routing'
 import { useEditor } from './useEditor'
 
 export function RouteRows({ paths, onOpen }: { paths: Path[]; onOpen: (item: HTTPRoute) => void }) {
-  const { dirty } = useData()
+  const { dirty, submitted } = useData()
+  const label = submitted ? 'Submitted' : 'Draft'
   return paths.map(({ route, nodes, zone, error }) => (
     <Item
       key={route.id}
@@ -25,7 +26,7 @@ export function RouteRows({ paths, onOpen }: { paths: Path[]; onOpen: (item: HTT
           <Status tone="pink">Conflict</Status>
         ) : (
           <span className="count">
-            {dirty(route) ? 'Draft' : zone?.scope === 'private' ? 'Private' : 'Public'}
+            {dirty(route) ? label : zone?.scope === 'private' ? 'Private' : 'Public'}
           </span>
         )
       }

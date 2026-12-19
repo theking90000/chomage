@@ -1,3 +1,4 @@
+import { useAcknowledgements } from '@/features/operations/useAcknowledgements'
 import { useState, lazy, Suspense, use } from 'react'
 import { Fingerprint } from 'lucide-react'
 import type { Session } from '@/data/source'
@@ -20,13 +21,7 @@ function Workspace({ session, initial }: { session: Session; initial: Snapshot }
   const { data, open, overlay, notice } = workspace
   const { snapshot } = data
   const [out, setOut] = useState(false)
-  const [ack, setAck] = useState(new Set<string>())
-  function toggle(id: string) {
-    const next = new Set(ack)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    setAck(next)
-  }
+  const { acknowledged, toggle } = useAcknowledgements(snapshot.alerts)
   const close = () => open(undefined)
   const account = () => open({ type: 'account' })
   const signOut = () => setOut(true)
@@ -47,9 +42,9 @@ function Workspace({ session, initial }: { session: Session; initial: Snapshot }
           </div>
         ) : (
           <>
-            <Shell alerts={snapshot.alerts.length - ack.size} account={account}>
+            <Shell alerts={snapshot.alerts.length - acknowledged.size} account={account}>
               <Updates workspace={workspace} />
-              <Pages ack={ack} toggle={toggle} signOut={signOut} account={account} />
+              <Pages ack={acknowledged} toggle={toggle} signOut={signOut} account={account} />
             </Shell>
             <Suspense fallback={null}>
               {overlay?.type === 'history' && <History id={overlay.id} close={close} />}

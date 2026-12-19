@@ -52,11 +52,45 @@
   }
 }
 @media (max-width: 650px) {
-  .loading .mapPlaceholder {
-    grid-template-columns: repeat(2, 1fr);
-  }
   .loading .metric .chart {
-    width: 40%;
+    width: 100%;
     margin: 0;
+  }
+}
+.loading .properties .spread {
+  gap: var(--gap);
+}
+.loading .properties .spread:not(:first-child) span:first-child {
+  height: 36px;
+  width: 52%;
+}
+.loading .properties .spread:not(:first-child) span:last-child {
+  height: var(--control-height);
+  width: min(120px, 30%);
+}
+.loading .placeholderStats {
+  display: flex;
+  padding: 20px;
+  gap: 8%;
+}
+.loading .placeholderStats span {
+  height: 55px;
+}
+@media (max-width: 650px) {
+  .loading .mapPlaceholder {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 16px;
+  }
+  .loading .mapPlaceholder span:nth-child(n + 7) {
+    display: none;
+  }
+  .loading .placeholderStats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--gap);
+  }
+  .loading .placeholderStats span {
+    width: 86%;
   }
 }

@@ -87,12 +87,12 @@ export function Alerts({
       </div>
       <div className="stack">
         {snapshot.alerts.map((alert) => {
-          const ack = acknowledged.has(alert.title)
+          const ack = acknowledged.has(alert.id)
           const node = snapshot.nodes.find((n) => n.id === alert.node)
           const path = '/nodes/' + encodeURIComponent(alert.node)
           return (
             <Panel
-              key={alert.title}
+              key={alert.id}
               title={snapshot.providers.find((p) => p.type === 'metrics')?.name ?? 'Monitoring'}
             >
               <Item
@@ -120,7 +120,7 @@ export function Alerts({
                     icon={Check}
                     disabled={!snapshot.account.canEdit}
                     onClick={() => {
-                      toggle(alert.title)
+                      toggle(alert.id)
                       notify(ack ? 'Reopened locally' : 'Acknowledged for this session')
                     }}
                   >

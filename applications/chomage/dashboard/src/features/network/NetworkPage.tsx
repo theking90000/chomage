@@ -51,7 +51,8 @@ function Routes({ view, open }: EditorProps) {
 }
 
 function Zones({ view, open }: EditorProps) {
-  const { dirty } = useData()
+  const { dirty, submitted } = useData()
+  const label = submitted ? 'Submitted' : 'Draft'
   return (
     <Panel title="Managed zones">
       {!view.zones.length && <Empty>No DNS zones configured.</Empty>}
@@ -70,7 +71,7 @@ function Zones({ view, open }: EditorProps) {
               zone.ttl +
               's'
             }
-            end={<span className="count">{dirty(zone) ? 'Draft' : routeCount(total)}</span>}
+            end={<span className="count">{dirty(zone) ? label : routeCount(total)}</span>}
             onClick={() => open(zone)}
           />
         )
@@ -84,7 +85,8 @@ function routeCount(total: number) {
 }
 
 function Ingress({ view, open }: EditorProps) {
-  const { dirty } = useData()
+  const { dirty, submitted } = useData()
+  const label = submitted ? 'Submitted' : 'Draft'
   const paths = view.routes.map((route) => view.resolve(route))
   return (
     <>
@@ -99,7 +101,7 @@ function Ingress({ view, open }: EditorProps) {
             end={
               <span className="count">
                 {dirty(node)
-                  ? 'Draft'
+                  ? label
                   : routeCount(paths.filter((path) => path.nodes.includes(node)).length)}
               </span>
             }
@@ -118,9 +120,7 @@ function Ingress({ view, open }: EditorProps) {
             onClick={() => open(item)}
             end={
               <span className="count">
-                {dirty(item)
-                  ? 'Draft'
-                  : routeCount(paths.filter((path) => path.gateway === item).length)}
+                {dirty(item) ? label : routeCount(paths.filter((path) => path.gateway === item).length)}
               </span>
             }
           />

@@ -5,7 +5,7 @@ import { Empty, Logo, Search, Status } from '@/ui'
 import { useSetups } from './context'
 
 function Card({ template }: { template: Template }) {
-  const { snapshot, resources } = useData()
+  const { snapshot, resources, submitted } = useData()
   const { drafts } = useSetups()
   const selected = resources.find(
     (r) => r.kind === 'Application' && r.installation?.templateId === template.id,
@@ -27,7 +27,7 @@ function Card({ template }: { template: Template }) {
         {installed ? (
           <Status tone="blue">Declared</Status>
         ) : selected || drafts.has(template.id) ? (
-          <span className="count">{selected ? 'In review' : 'Draft'}</span>
+          <span className="count">{selected ? (submitted ? 'Submitted' : 'In review') : 'Draft'}</span>
         ) : (
           <ChevronRight size={18} className="dim" />
         )}

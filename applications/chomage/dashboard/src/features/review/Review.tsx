@@ -35,7 +35,8 @@ export function Review({ workspace, session }: { workspace: Workspace; session: 
         app.sso &&
         !resources.some((r) => r.kind === 'HTTPRoute' && r.appId === app.id),
     )
-  const stale = snapshot.revision !== draft.base || feedback?.status === 'conflict'
+  const stale =
+    changes.length > 0 && (snapshot.revision !== draft.base || feedback?.status === 'conflict')
   const close = () => {
     if (!busy) open(undefined)
   }
@@ -114,7 +115,10 @@ export function Review({ workspace, session }: { workspace: Workspace; session: 
           </Link>
         </div>
       ))}
-      {feedback && feedback.status !== 'sending' && feedback.status !== 'accepted' ? (
+      {changes.length > 0 &&
+      feedback &&
+      feedback.status !== 'sending' &&
+      feedback.status !== 'accepted' ? (
         <div className="banner error" role="alert">
           {feedback.message}
         </div>

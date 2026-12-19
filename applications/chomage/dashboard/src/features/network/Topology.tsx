@@ -24,7 +24,7 @@ interface TopologyProps {
 }
 
 export function Topology({ view, open, canRoute }: TopologyProps) {
-  const { apps, dirty, canEdit, count } = useData()
+  const { apps, dirty, canEdit, count, submitted } = useData()
   const [params, setParams] = useSearchParams()
   const [fullMap, setFullMap] = useState(false)
   const isNarrow = useSyncExternalStore(subscribe, () => narrow.matches)
@@ -175,7 +175,7 @@ export function Topology({ view, open, canRoute }: TopologyProps) {
                 <span className="mapLegend">
                   <span>Public</span>
                   <span>Private</span>
-                  {count > 0 && <span>Draft</span>}
+                  {count > 0 && <span>{submitted ? 'Submitted' : 'Draft'}</span>}
                 </span>
               ))}
           </div>

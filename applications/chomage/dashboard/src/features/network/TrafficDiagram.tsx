@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 import { ChevronLeft, ChevronRight, Pencil } from 'lucide-react'
+import { useData } from '@/data'
 import { IconButton, Logo } from '@/ui'
 import { type layout, canvasWidth, columns, linkShape } from './layout'
 import type { EditorTarget } from './Editor'
@@ -27,7 +28,8 @@ interface StopProps {
 
 function StopCard({ stop, routes, column, open, position, highlight, hover, focus }: StopProps) {
   const { brand, icon: Icon, draft, error } = stop
-  const label = [stop.detail, error, draft ? 'Draft' : ''].filter(Boolean).join(' · ')
+  const changeLabel = useData().submitted ? 'Submitted' : 'Draft'
+  const label = [stop.detail, error, draft ? changeLabel : ''].filter(Boolean).join(' · ')
   const ports = position
     ? (column ? ' inPort' : '') + (column < columns.length - 1 ? ' outPort' : '')
     : ''
@@ -61,7 +63,7 @@ function StopCard({ stop, routes, column, open, position, highlight, hover, focu
         <b>{record ? first?.hostname : stop.title}</b>
         <small>{record ? stop.recordAnswers : stop.subtitle}</small>
       </span>
-      {(error || draft) && <i className="mapMark" title={error ? 'Conflict' : 'Draft'} />}
+      {(error || draft) && <i className="mapMark" title={error ? 'Conflict' : changeLabel} />}
       {!position && <Pencil size={15} className="dim" />}
     </button>
   )
