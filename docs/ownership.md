@@ -17,7 +17,7 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 | Flux installation and Flux's **own** CRDs | Bootstrap only | Install the [pinned Flux controllers and prerequisites](../integrations/flux/controllers/) needed before a HelmRelease can exist. |
 | Trust boundaries | Bootstrap only | Own platform namespaces, service accounts, RBAC, admission policies and the operator self-update grant. |
 | Git, operator age and `Registry` credentials | Bootstrap only | Project scoped Secrets for the Git reader, separate writer, operator identity and private package pulls. Project repository application credentials only under their explicit grant. |
-| Platform source and release specifications | Bootstrap only | Seed the GitRepository, Kustomization, HelmRepository, pinned platform OCIRepositories and privileged HelmReleases. Verify supported repairs. The operator image field is covered below. |
+| Platform source and release specifications | Bootstrap only | Seed the GitRepository, Kustomization and HelmRepository. Resolve [Application/chomage](resources/application.md#reserved-application) into two pinned OCIRepositories and two HelmReleases with separate installers. The operator image field is covered below. |
 | `RepositoryApplication` authorization | Bootstrap only | Check isolation, capacity, chart and Git access before seeding the protected release in `chomage-repository`. Removing the declaration requires explicit review of retained access. |
 | Git and OCI artifact retrieval | Cluster only | Flux source-controller fetches the configured revision or digest and publishes artifact status. |
 | Chomage **CRD objects** | Cluster only | Flux helm-controller installs and upgrades the [schema chart](../applications/chomage-crds/chart/crds/) using the dedicated installer. |
@@ -29,14 +29,14 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 | Platform recovery | Both | Bootstrap re-establishes the trusted foundation on verified machines. Flux and the controllers repopulate declarations and workloads from Git. Application data requires its own recovery source. |
 | Chomage API availability | Both | Bootstrap pins the CRD source and HelmRelease. Flux installs the definitions. Bootstrap checks the release digest and readiness before activating instance sync. |
 | Network verification and status | Both | The CLI verifies live networking and records `Network.status.verifiedPlan`. The [Network controller](../applications/operator/network.go) compares the declared inputs with that fingerprint and publishes conditions. A matching fingerprint describes the last verification. |
-| Operator image digest | Both | Bootstrap reconciles the Git digest on every run. When `Cluster.spec.operator.selfUpdate` is enabled and granted, the controller can patch the same field on its own HelmRelease. Flux performs the rollout. |
+| Operator image digest | Both | Bootstrap reconciles the platform version’s default image or its explicit Git override on every run. When `Cluster.spec.operator.selfUpdate` is enabled and granted, the controller can patch the same field on its own HelmRelease. Flux performs the rollout. |
 | Health and convergence | Both | Controllers publish status and conditions. The CLI compares live Talos, Kubernetes, etcd, Flux and release observations with the trusted checkout. |
 
 ## When to run the CLI
 
 - **An ordinary application changes.** Commit and push. The running controllers handle it.
 - **A laptop gains cluster access.** Commit and push, then run `chomage`. The object can appear in Kubernetes before the firewall changes.
-- **A new Chomage API ships.** Run the updated CLI once. The [CRD release](gitops.md#chomage-api-definitions) can install even when an unknown kind has blocked the instance revision. No platform YAML belongs in the instance.
+- **A new Chomage API ships.** Commit the matching platform version and run the updated CLI once. The [CRD release](gitops.md#chomage-api-definitions) can install even when an unknown kind has blocked the instance revision. The instance needs only the platform Application for both charts.
 - **The cluster is gone.** Recover the [private instance](recovery.md), restore access to external dependencies and run `chomage` against verified replacement machines.
 
 ## Outside the reconciliation loop

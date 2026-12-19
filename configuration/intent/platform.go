@@ -26,7 +26,7 @@ const (
 	CRDChartDigest       = "sha256:a059af4259653b6f36a47fe7dcde3afde5ae6b704ddfadd82591965de468a82a"
 	OperatorChartVersion = "1.1.0"
 	OperatorChartDigest  = "sha256:e21592f4dcdd14e74e2d329362a27bc9249e787ced0927c60abfe937ca57485d"
-	OperatorImageDigest  = "sha256:dc093c47e466eb4b592b7fa8832e2e577f1238cf99e83dc7c1f5fa96f17fbc46"
+	OperatorImageDigest  = "sha256:b1fdb0d19db8ee4de9493b5e3c4bfec3c058d7034009d60cf47216e422e1079f"
 )
 
 func DefaultPlatform() Application {

@@ -4,7 +4,7 @@ The private repository contains [Chomage resources](resources/README.md). Flux i
 
 ## Chomage API definitions
 
-Bootstrap first installs Flux and the APIs Flux needs to run. It then seeds an independent OCIRepository and HelmRelease, both named `chomage-crds` in the `chomage-crds` namespace. The source uses the selected Registry and a digest [pinned in the product](../applications/flux/resources.go). The release needs no Application, Git artifact or running Chomage operator.
+Bootstrap first installs Flux and the APIs Flux needs to run. It then seeds an independent OCIRepository and HelmRelease, both named `chomage-crds` in the `chomage-crds` namespace. Bootstrap reads `Application/chomage` from the verified checkout and resolves its version to [pinned artifacts](../configuration/intent/platform.go) in the selected Registry. This works before the Application CRD, Flux Git artifact or operator exists.
 
 Flux uses `chomage-crds-install` for this release. Its namespaced Role covers Helm storage Secrets. Its ClusterRole permits CRD creation, listing and watching, with get and update operations limited to the approved names. An admission policy restricts writes to the approved namespaced `chomage.dev` definitions and checks ownership on updates. The installer cannot delete CRDs, deploy workloads or grant permissions. Ordinary releases keep their own accounts and skip CRD installation.
 
@@ -57,9 +57,10 @@ chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
 
 ## Operator
 
-The [reserved operator Application](resources/application.md#reserved-application) is visible in the workload namespace. Bootstrap owns its HelmRelease in `chomage-system` and reconciles the image digest on every run. `Cluster.spec.operator.selfUpdate` allows the running operator to do this too. Inspect the release there to check rollout status.
+Flux applies [Application/chomage](resources/application.md#reserved-application) in the workload namespace. Bootstrap owns the two system HelmReleases and waits for Git synchronization before rolling out the operator. Flux also checks the operator release's `dependsOn` reference to the CRD release. Bootstrap reconciles the image on every run. With `Cluster.spec.operator.selfUpdate` enabled, the controller can also change just that digest. Check both releases for rollout status.
 
 ```sh
+chomage kubectl -n chomage-crds get helmreleases
 chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
 ```
 

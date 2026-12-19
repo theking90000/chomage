@@ -62,7 +62,7 @@ Init writes [Key resources](key.md) in a single YAML stream. Use `chomage recove
 
 ## Application
 
-An [Application](application.md) selects a chart, version and values. The [reserved operator Application](application.md#reserved-application) has a separate bootstrap owner.
+An [Application](application.md) selects a package, version and optional values. Bootstrap resolves [Application/chomage](application.md#reserved-application) into separate CRD and operator HelmReleases.
 
 ## RepositoryApplication
 

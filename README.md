@@ -28,7 +28,7 @@ chomage --plan
 chomage
 ```
 
-The initial Registry points to `ghcr.io/theking90000/chomage` and uses anonymous pulls. Init declares the [operator Application](docs/resources/application.md#reserved-application). Bootstrap owns its accounts, permissions and HelmRelease in `chomage-system`. For private packages, [configure a pull credential](docs/gitops.md#registry) before installation.
+The initial Registry points to `ghcr.io/theking90000/chomage` and uses anonymous pulls. Init places [Application/chomage](docs/resources/application.md#reserved-application) alongside the Cluster in `cluster.yaml`. One version selects the CRD and operator HelmReleases, each with a separate installer. For private packages, [configure a pull credential](docs/gitops.md#registry) before installation.
 
 Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
 

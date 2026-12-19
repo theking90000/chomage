@@ -6,4 +6,4 @@ For a `github.com` remote with `gh` installed, approve the Git diff and choose w
 
 `--no-push` keeps setup local. Run `chomage init --resume` in the checkout to finish publication. A retry reuses matching deploy keys. It never removes keys or changes their permissions. If registration stops midway, keys already added remain registered.
 
-Init includes [Application/chomage-operator](../../../docs/gitops.md#operator) in the same commit. The initial [Registry](../../../docs/gitops.md#registry) uses anonymous GHCR pulls. No registry login is requested during initialization. See [first installation](../installation/README.md).
+Init appends [Application/chomage](../../../docs/resources/application.md#reserved-application) after the Cluster in `cluster.yaml` using `---`. The two documents can be moved independently. The initial [Registry](../../../docs/gitops.md#registry) uses anonymous GHCR pulls. No registry login is requested during initialization. See [first installation](../installation/README.md).
