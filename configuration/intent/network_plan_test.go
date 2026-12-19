@@ -47,6 +47,22 @@ func TestDirectAndRelayedPaths(t *testing.T) {
 			t.Fatalf("%s routes %v, want %v", local, got, want)
 		}
 	}
+	for _, local := range []string{"10.68.0.42", "10.68.0.43"} {
+		links, err := m.LinksVia(local, "10.68.0.10")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range links {
+			for _, prefix := range link.AllowedIPs {
+				if prefix != link.Peer.Address+"/32" && link.Peer.Address != "10.68.0.10" {
+					t.Fatal("failover left an indirect route on the wrong peer", prefix)
+				}
+			}
+		}
+		if _, err := m.LinksVia(local, "10.68.0.1"); err == nil {
+			t.Fatal("a direct endpoint without relay permission accepted transit")
+		}
+	}
 	delete(m, "10.68.0.2")
 	delete(m, "10.68.0.10")
 	if _, err := m.Links("10.68.0.42"); err == nil {

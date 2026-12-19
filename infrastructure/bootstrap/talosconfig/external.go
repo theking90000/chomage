@@ -130,10 +130,13 @@ func networkEdit(raw []byte, c intent.Config, name string, observed *networking.
 	if err != nil {
 		return nil, err
 	}
+	wg := before[wgID]
+	if active, ok := storedRelay(c.Tunnel, name, wg); ok {
+		desired = active
+	}
 	if observed == nil {
 		observed = &desired
 	}
-	wg := before[wgID]
 	if !matchesWireGuard(wg, *observed) || c.Tunnel.Operator != nil && !reflect.DeepEqual(before[udpID], wireRule(*observed)) {
 		return nil, errExternal
 	}
@@ -141,6 +144,21 @@ func networkEdit(raw []byte, c intent.Config, name string, observed *networking.
 	want, err := additionalNetworks(c, name, keys)
 	if err != nil {
 		return nil, err
+	}
+	// WithRelay changes peer ownership only. Keep the existing route order
+	// when all source addresses, destinations, metrics and peers match.
+	for _, t := range c.Additional {
+		if _, ok := t.Peers[name]; !ok {
+			continue
+		}
+		id := "WireguardConfig/" + t.LinkName()
+		if _, ok := storedRelay(t, name, before[id]); ok {
+			for _, doc := range want {
+				if documentID(doc) == id {
+					doc["peers"], doc["routes"] = before[id]["peers"], before[id]["routes"]
+				}
+			}
+		}
 	}
 	owned, err := additionalDocuments(before)
 	if err != nil {

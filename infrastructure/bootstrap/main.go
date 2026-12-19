@@ -44,6 +44,15 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		err = editor.Edit(ctx, args[1:], out)
 	case "export":
 		err = exportWireGuard(ctx, args[1:], out)
+	case "watch":
+		switch {
+		case len(args) == 5 && args[1] == "relays" && args[3] == "--probe-namespace" && intent.Name(args[4]):
+			err = watchRelays(ctx, args[2], args[4], out)
+		case len(args) >= 2 && args[1] == "wireguard":
+			err = watchWireGuard(ctx, args[2:], out)
+		default:
+			err = errors.New("use chomage watch relays <network> --probe-namespace <namespace> or chomage watch wireguard <interface> <export-file>")
+		}
 	case "recovery":
 		err = recoverProfile(ctx, args[1:], out)
 	default:

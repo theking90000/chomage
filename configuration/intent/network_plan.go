@@ -80,34 +80,40 @@ type Topology map[string]NetworkMember
 // Both ends of an outbound-only pair must select the same next hop.
 // A stable address breaks ties independently of file and map order.
 func (m Topology) relay() (string, error) {
-	var best netip.Addr
 	outbound := 0
-	for ip, member := range m {
+	for _, member := range m {
 		if member.Endpoint == "" {
 			if member.Relay {
 				return "", errors.New("a WireGuard relay needs a reachable endpoint")
 			}
 			outbound++
-		} else if member.Relay {
-			addr, err := netip.ParseAddr(ip)
-			if err != nil {
-				return "", err
-			}
-			if !best.IsValid() || addr.Less(best) {
-				best = addr
-			}
 		}
 	}
 	if len(m) == outbound {
 		return "", fmt.Errorf("%w: expected a reachable WireGuard endpoint", ErrNetworkDependency)
 	}
-	if outbound > 1 && !best.IsValid() {
+	relays := m.Relays()
+	if outbound > 1 && len(relays) == 0 {
 		return "", errors.New("two outbound-only members need a reachable NetworkMember with relay enabled")
 	}
-	if !best.IsValid() {
+	if len(relays) == 0 {
 		return "", nil
 	}
-	return best.String(), nil
+	return relays[0], nil
+}
+
+// Relays lists authorized next hops in the same order on every peer.
+func (m Topology) Relays() []string {
+	var relays []string
+	for ip, member := range m {
+		if addr, err := netip.ParseAddr(ip); err == nil && addr.Is4() && member.Relay && member.Endpoint != "" {
+			relays = append(relays, ip)
+		}
+	}
+	slices.SortFunc(relays, func(a, b string) int {
+		return netip.MustParseAddr(a).Compare(netip.MustParseAddr(b))
+	})
+	return relays
 }
 
 type Link struct {
@@ -118,6 +124,12 @@ type Link struct {
 // Links assigns each destination to exactly one peer. A single advertised
 // endpoint suffices for a direct, bidirectional WireGuard connection.
 func (m Topology) Links(local string) ([]Link, error) {
+	return m.LinksVia(local, "")
+}
+
+// LinksVia can move only indirect destinations to an authorized relay.
+// A listener always talks directly, including to outbound peers.
+func (m Topology) LinksVia(local, selected string) ([]Link, error) {
 	own, ok := m[local]
 	if !ok {
 		return nil, errors.New("missing local WireGuard member")
@@ -130,6 +142,12 @@ func (m Topology) Links(local string) ([]Link, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if selected != "" {
+		if !slices.Contains(m.Relays(), selected) {
+			return nil, errors.New("unapproved WireGuard relay")
+		}
+		relay = selected
 	}
 	routes := map[string][]string{}
 	for _, ip := range slices.Sorted(maps.Keys(m)) {

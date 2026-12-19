@@ -41,7 +41,18 @@ Chomage derives the same routes for Talos and exported clients. Each remote memb
 
 For example, suppose `beacon` at `.1` and `west` at `.2` both advertise endpoints, and only `west` relays. A laptop at `.253` and an outbound worker at `.3` each connect directly to **both** endpoints. The laptop assigns `.1/32` to beacon and `.2/32, .3/32` to west. The worker assigns `.253/32` to west for the return path.
 
-A relay can read and forward inner packets. Enable it only on a trusted host that forwards IPv4 traffic between WireGuard peers. Additional endpoints give independent direct paths to their own addresses. Relay selection is static. If the chosen relay fails, its indirect routes stop working until the declarations and affected hosts are updated. Chomage does not probe reachability or configure forwarding on external devices.
+A relay can read and forward inner packets. Enable it only on a trusted host that forwards IPv4 traffic between WireGuard peers. Additional endpoints give independent direct paths to their own addresses. Single-relay networks retain the same static configuration.
+
+### Automatic relay failover
+
+Enable `relay: true` on at least two reachable members and apply the network before starting the watchers. The lowest private IP is the initial relay. Each watcher checks traffic between outbound peers through the actual tunnel. A relay answering its own API or ping can still drop forwarded packets.
+
+- For managed outbound peers, use the [trusted workstation watcher and probe DaemonSet](../../infrastructure/networking/README.md#watching-managed-peers). The watcher requires managed relays, a surviving private management path, Kubernetes API access and Git verification before edits. If the failed relay cuts off one of these dependencies, affected checks report unknown and writes stop. Restore the dependency independently. If an interrupted switch leaves groups on different relays, the watcher reunites them on a relay that forwarded traffic, even when each group can still communicate internally. It checks every direction again before reporting recovery.
+- For outbound external Linux peers, re-export their configurations and run the [WireGuard watcher](../../infrastructure/networking/README.md#watching-an-external-linux-peer) beside each interface.
+
+Keep clocks synchronized and allow ICMP echo between outbound members. If a laptop sleeps while two workers can still reach each other, the watchers keep the working relay and report partial connectivity with the unanswered addresses. When no indirect peer replies, the watchers try authorized candidates in common one-minute windows. During a trial they move only indirect addresses and LAN routes between authorized keys. They report unavailable until end-to-end traffic resumes. A working alternate stays selected even when the primary returns. Ordinary reconciliation accepts any complete authorized layout. It still checks direct routes, keys and exact grants.
+
+Keep the relevant watchers running. The normal `chomage` command still reconciles once. Restart the watchers after changing declarations or rotating credentials. Connectivity requires a common reachable relay. Probes check member addresses, so LAN reachability beyond a member still needs independent verification.
 
 ### Multiple networks and LAN routes
 

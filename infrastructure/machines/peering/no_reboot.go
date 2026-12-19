@@ -169,3 +169,28 @@ func (cl client) controlPlaneRequests(ctx context.Context, name string, verify f
 	}
 	return cl.noReboot(ctx, name, now, sum, out, false, func(ctx context.Context, _ string) error { return verify(ctx) })
 }
+
+// SwitchRelay uses the same conditional protocol as a normal network edit.
+// The caller has verified the target hardware and current WireGuard layout.
+func SwitchRelay(ctx context.Context, c intent.Config, a observe.Access, name string, t *intent.Tunnel, from, to string, verify func(context.Context) error) error {
+	cl, closeClient, err := open(ctx, c, a)
+	if err != nil {
+		return err
+	}
+	defer closeClient()
+	start, raw, err := cl.readConfig(ctx, name, false)
+	defer clear(raw)
+	if err != nil {
+		return err
+	}
+	out, err := talosconfig.WithRelay(raw, c, name, t, from, to)
+	defer clear(out)
+	if err != nil || out == nil {
+		return err
+	}
+	sum, err := talosconfig.ConfigDigest(out)
+	if err != nil {
+		return err
+	}
+	return cl.noReboot(ctx, name, start, sum, out, false, func(ctx context.Context, _ string) error { return verify(ctx) })
+}

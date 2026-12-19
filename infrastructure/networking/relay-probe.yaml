@@ -1,0 +1,28 @@
+# Optional, administrator-installed probe in a dedicated trusted namespace.
+# Select only outbound nodes where this capability has been approved.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: chomage-relay-probe
+spec:
+  selector:
+    matchLabels: {app: chomage-relay-probe}
+  template:
+    metadata:
+      labels: {app: chomage-relay-probe}
+    spec:
+      nodeSelector: {chomage.dev/relay-probe: "true"}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostNetwork: true
+      containers:
+        - name: probe
+          image: docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+          command: [/bin/busybox, sleep, "2147483647"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            seccompProfile: {type: RuntimeDefault}
+            capabilities:
+              drop: [ALL]
+              add: [NET_RAW]

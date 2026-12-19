@@ -99,6 +99,10 @@ type WireGuard struct {
 // Plan uses only enrolled machines and the external members in this view.
 // Each listening control plane has its own direct recovery route.
 func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
+	return PlanVia(t, name, "")
+}
+
+func PlanVia(t *intent.Tunnel, name, relay string) (WireGuard, error) {
 	var wg WireGuard
 	own := t.Peers[name].Address
 	keys := maps.Clone(t.External)
@@ -123,7 +127,7 @@ func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
 		}
 		active[ip] = m
 	}
-	links, err := active.Links(own)
+	links, err := active.LinksVia(own, relay)
 	if err != nil {
 		return wg, err
 	}
