@@ -1,0 +1,62 @@
+package editor
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
+)
+
+var errAddress = errors.New("enter an IPv4 address like 192.0.2.10 or 192.0.2.10:2222")
+
+// Numeric, direct targets avoid workstation SSH aliases and DNS changes.
+func parseAddress(raw string) (string, uint16, error) {
+	host, port := raw, "22"
+	if strings.Contains(raw, ":") {
+		var err error
+		host, port, err = net.SplitHostPort(raw)
+		if err != nil {
+			return "", 0, errAddress
+		}
+	}
+	ip, err := netip.ParseAddr(host)
+	n, e := strconv.ParseUint(port, 10, 16)
+	if err != nil || !ip.Is4() || !intent.Address(host) || e != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+		return "", 0, errAddress
+	}
+	return host, uint16(n), nil
+}
+
+func (t form) machine(ctx context.Context) (string, intent.Machine, error) {
+	name, err := t.askDefault(ctx, "Machine name", "beacon")
+	if err != nil {
+		return "", intent.Machine{}, err
+	}
+	if !intent.Name(name) {
+		return "", intent.Machine{}, errors.New("choose a short DNS label for the machine")
+	}
+	address, err := t.ask(ctx, "Fresh Debian guest IPv4 address, optionally followed by an SSH port")
+	if err != nil {
+		return "", intent.Machine{}, err
+	}
+	host, port, err := parseAddress(address)
+	if err != nil {
+		return "", intent.Machine{}, err
+	}
+	user, err := t.askDefault(ctx, "Account with the machine public key, debian with passwordless sudo or root", "debian")
+	if err != nil {
+		return "", intent.Machine{}, err
+	}
+	if user != "debian" && user != "root" {
+		return "", intent.Machine{}, errors.New("use the debian or root account")
+	}
+	m := intent.Machine{Address: host}
+	if user != "debian" || port != 22 {
+		m.Provisioning = &intent.Provisioning{User: user, Port: port}
+	}
+	return name, m, nil
+}

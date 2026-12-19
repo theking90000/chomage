@@ -1,4 +1,4 @@
-package installation
+package editor
 
 import (
 	"bytes"
@@ -19,6 +19,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -40,18 +41,6 @@ func hostKey(t *testing.T) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 }
 
-func offeredHost(t *testing.T, address string, port uint16, line string) hostProbe {
-	t.Helper()
-	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
-	must(t, err)
-	return func(ctx context.Context, ip string, p uint16) (string, error) {
-		if ip != address || p != port {
-			t.Fatal("wrong SSH probe endpoint")
-		}
-		return ssh.FingerprintSHA256(key), ctx.Err()
-	}
-}
-
 func machine(t *testing.T) intent.Machine {
 	c, err := intent.Load("../../../examples/chomage.yaml")
 	must(t, err)
@@ -69,14 +58,14 @@ type upstreamStub struct {
 func (r *upstreamStub) Head(context.Context) (string, error) { return r.head, nil }
 func (r *upstreamStub) Publish(_ context.Context, before, after string) error {
 	if r.head != before || before == after {
-		return errRevision
+		return gitaccess.ErrRevision
 	}
 	r.writes++
 	r.head = after
 	return nil
 }
 
-func fixture(t *testing.T) (intent.Config, *profile.Session, *Source, *upstreamStub) {
+func fixture(t *testing.T) (intent.Config, *profile.Session, *transaction, *upstreamStub) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
@@ -112,11 +101,11 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *Source, *upstreamS
 	repo, err := gitaccess.OpenCheckout(t.Context(), dir, c)
 	must(t, err)
 	remote := &upstreamStub{head: repo.Revision()}
-	return c, s, &Source{Desired: c, checkout: repo, head: remote.Head}, remote
+	return c, s, &transaction{current: c, checkout: repo, remote: remote}, remote
 }
 
-func answers(values ...string) terminal {
-	return terminal{out: io.Discard, line: func(context.Context) (string, error) {
+func answers(values ...string) review.Terminal {
+	return review.Terminal{Out: io.Discard, Line: func(context.Context) (string, error) {
 		if len(values) == 0 {
 			return "", io.EOF
 		}
@@ -124,24 +113,6 @@ func answers(values ...string) terminal {
 		values = values[1:]
 		return first, nil
 	}}
-}
-
-func TestRevisionRevalidation(t *testing.T) {
-	_, _, s, remote := fixture(t)
-	ctx := t.Context()
-	must(t, s.Verify(ctx))
-	for _, changed := range []string{"", strings.Repeat("a", 40)} {
-		remote.head = changed
-		must(t, s.Clean(ctx))
-		if !errors.Is(s.Verify(ctx), errRevision) {
-			t.Fatal("accepted changed or missing remote main")
-		}
-	}
-	remote.head = s.Revision()
-	must(t, os.WriteFile(filepath.Join(s.checkout.Directory(), "README.md"), []byte("changed"), 0600))
-	if s.Clean(ctx) == nil || s.Verify(ctx) == nil {
-		t.Fatal("accepted local changes")
-	}
 }
 
 func TestReviewedMachineAndCleanRerun(t *testing.T) {
@@ -161,7 +132,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	}
 	s.checkout, err = gitaccess.OpenEditable(ctx, root, c)
 	must(t, err)
-	s.Desired = c
+	s.current = c
 	keys, err := profile.OpenDesired(ctx, root, c)
 	must(t, err)
 	defer keys.Close()
@@ -215,18 +186,18 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if dest != "laptop.yaml" || c.ClusterAccess["laptop"].NetworkMember != "laptop" {
 		t.Fatal("expected the grant alongside the laptop")
 	}
-	prev := s.Revision()
-	err = publish(ctx, s, remote, answers("n"), original, next, c)
+	prev := s.checkout.Revision()
+	err = s.publish(ctx, answers("n"), original, next, c)
 	after, e := intent.ReadFiles(root)
 	must(t, e)
-	if !errors.Is(err, errCancelled) || prev != s.Revision() || remote.writes != 0 || !maps.EqualFunc(original, after, bytes.Equal) {
+	if !errors.Is(err, review.ErrDeclined) || prev != s.checkout.Revision() || remote.writes != 0 || !maps.EqualFunc(original, after, bytes.Equal) {
 		t.Fatal("rejection changed the instance", err)
 	}
 	var out bytes.Buffer
 	ui := answers("y")
-	ui.out = &out
-	must(t, publish(ctx, s, remote, ui, original, next, c))
-	patch, e := gitaccess.Diff(ctx, root, prev, s.Revision())
+	ui.Out = &out
+	must(t, s.publish(ctx, ui, original, next, c))
+	patch, e := gitaccess.Diff(ctx, root, prev, s.checkout.Revision())
 	must(t, e)
 	if !bytes.HasPrefix(out.Bytes(), patch) || strings.Count(out.String(), "[y/N]") != 1 || !bytes.Contains(patch, []byte("kind: NetworkMember")) || !bytes.Contains(patch, []byte("kind: Key")) || bytes.Contains(patch, []byte("PRIVATE KEY")) {
 		t.Fatal("unsafe or incomplete diff")
@@ -260,7 +231,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	must(t, e)
 	must(t, talosconfig.VerifySingle(runtime, release.Installer, cfg))
 	runtime.Cluster.Trust.Pending = ""
-	runtime.Cluster.Trust.SystemUID = systemUID
+	runtime.Cluster.Trust.SystemUID = "78591404-c5b9-453b-a553-186dc2b343a5"
 	reader, hosts, writer, e := recovered.DeliveryKeys(runtime)
 	must(t, e)
 	defer clear(reader)
@@ -318,8 +289,8 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	}
 	checkExternalExport(t, root, runtime.Tunnel)
 	must(t, recovered.Verify(root, c))
-	must(t, publish(ctx, s, remote, answers(), next, next, c))
-	if remote.writes != 1 || remote.head != s.Revision() {
+	must(t, s.publish(ctx, answers(), next, next, c))
+	if remote.writes != 1 || remote.head != s.checkout.Revision() {
 		t.Fatal("unexpected repeat publication")
 	}
 }
@@ -405,19 +376,9 @@ func TestTerminalSafety(t *testing.T) {
 		}
 	}
 
-	key := hostKey(t)
-	probe := offeredHost(t, "192.0.2.10", 2222, key)
-	verify := func(context.Context, string, uint16, string) (string, error) { return key, nil }
-	ui := answers("", "192.0.2.10:2222", "root")
-	name, target, err := ui.machine(t.Context())
+	name, m, err := (form{answers("", "192.0.2.10:2222", "root")}).machine(t.Context())
 	must(t, err)
-	target, err = verifyCandidate(t.Context(), probe, verify, target)
-	must(t, err)
-	if name != "beacon" || target.HostKey != key || target.User != "root" {
+	if name != "beacon" || m.Address != "192.0.2.10" || m.Provisioning == nil || m.Provisioning.Port != 2222 || m.Provisioning.User != "root" {
 		t.Fatal("wrong guest")
-	}
-	target.HostKey = hostKey(t)
-	if _, err = verifyCandidate(t.Context(), probe, verify, target); err == nil {
-		t.Fatal("accepted a changed SSH key")
 	}
 }

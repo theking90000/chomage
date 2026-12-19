@@ -1,6 +1,6 @@
 # Architecture and ownership
 
-An instance is a set of [resources](resources/README.md) on one Git branch. The [loader](../configuration/intent/) checks identities, references and YAML structure together. Editors use source locations to preserve nearby documents. Reconciliation reads Git and observes the running infrastructure.
+An instance is a set of [resources](resources/README.md) on one Git branch. The [loader](../configuration/intent/) checks identities, references and YAML structure together. The [editor](../infrastructure/bootstrap/editor/) uses source locations to preserve nearby documents, validates the proposed collection and publishes one approved diff. The [live session](../infrastructure/bootstrap/session.go) binds installation and delivery to the same read-only Git revision. [Offline comparisons](../infrastructure/bootstrap/offline.go) use synthetic observations without opening a session.
 
 ## Ownership
 

@@ -7,16 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sync/atomic"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/networking"
 	"github.com/theking90000/chomage/integrations/gitaccess"
-	"golang.org/x/sys/unix"
 )
 
 type Options struct {
@@ -31,14 +30,24 @@ func (o Options) step(label string) {
 	}
 }
 
+// Credentials limits installation to verification and host configuration.
+// Only explicit editors need a Git publishing identity.
+type Credentials interface {
+	Verify(root string, desired intent.Config) error
+	MachineSSH() []byte
+	MachineConfig(context.Context, intent.Config) ([]byte, error)
+	PeerChange(context.Context, intent.Config, string, []byte) (talosconfig.PeerChange, error)
+	ExistingNetworks([]byte, intent.Config, string, string, *networking.WireGuard) ([]byte, error)
+}
+
 type installer struct {
 	// desired is the immutable bootstrap projection. Source separately
 	// verifies the complete checkout and its encrypted keys.
 	desired intent.Config
 	verify  func(context.Context) error
-	keys    *profile.Session
+	keys    Credentials
 	dir     string
-	ui      terminal
+	ui      review.Terminal
 	ops     operations
 	opts    Options
 }
@@ -54,40 +63,22 @@ func supported(c intent.Config) error {
 	return c.DeliveryPrerequisites()
 }
 
-func lockCheckout(root string) (*os.File, error) {
-	lock, err := os.OpenFile(root, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
-	if err != nil {
-		return nil, errors.New("use the instance checkout root")
-	}
-	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
-		lock.Close()
-		return nil, errors.New("another operation owns this checkout")
-	}
-	return lock, nil
-}
-
-// FromCheckout binds the clean checkout to the read-only Flux identity.
-func FromCheckout(repo gitaccess.Checkout, c intent.Config, dir string) Source {
-	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}
-	return Source{Desired: c, checkout: repo, head: remote.Head}
-}
-
 // Resolve returns an in-memory view for the platform reconciler. API addresses
 // and CA pins were authenticated before opening the operator transport.
-func (s Source) Resolve(ctx context.Context, c intent.Config, dir string, keys *profile.Session, opts Options) (intent.Config, error) {
-	lock, err := lockCheckout(s.checkout.Directory())
+func Resolve(ctx context.Context, s gitaccess.Source, c intent.Config, dir string, keys Credentials, opts Options) (intent.Config, error) {
+	lock, err := gitaccess.LockCheckout(s.Directory())
 	if err != nil {
 		return intent.Config{}, err
 	}
 	defer lock.Close()
 	opts.step("Verifying local credentials and remote main")
-	if err = keys.Verify(s.checkout.Directory(), s.Desired); err != nil {
+	if err = keys.Verify(s.Directory(), s.Desired); err != nil {
 		return intent.Config{}, err
 	}
 	if err = s.Verify(ctx); err != nil {
 		return intent.Config{}, err
 	}
-	i := installer{desired: c, keys: keys, dir: dir, verify: s.Verify, ops: realOperations(), ui: terminal{out: opts.Progress}, opts: opts}
+	i := installer{desired: c, keys: keys, dir: dir, verify: s.Verify, ops: realOperations(), ui: review.Terminal{Out: opts.Progress}, opts: opts}
 	return i.run(ctx)
 }
 
@@ -204,7 +195,7 @@ func (i *installer) once() func(context.Context) error {
 	var used atomic.Bool
 	return func(ctx context.Context) error {
 		if i.opts.PlanOnly || !used.CompareAndSwap(false, true) {
-			return errRevision
+			return gitaccess.ErrRevision
 		}
 		return i.verify(ctx)
 	}

@@ -7,14 +7,13 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
 )
 
 // Networks applies the same ordinary host edits with or without a pending
 // worker. Missing authorization is an inspection, never a dry-run RPC.
-func Networks(ctx context.Context, c intent.Config, a observe.Access, hosts map[string]observe.HostNetwork, keys *profile.Session, verify func(context.Context) error, opts Options) ([]string, error) {
+func Networks(ctx context.Context, c intent.Config, a observe.Access, hosts map[string]observe.HostNetwork, keys Credentials, verify func(context.Context) error, opts Options) ([]string, error) {
 	var authorize func(context.Context, string) error
 	if !opts.PlanOnly {
 		authorize = func(ctx context.Context, host string) error {

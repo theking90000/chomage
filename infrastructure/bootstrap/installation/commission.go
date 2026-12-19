@@ -54,7 +54,7 @@ func (i *installer) commission(ctx context.Context, state intent.Installation, f
 		return none, err
 	}
 	state.Pending = intent.StartingEtcd
-	fmt.Fprintln(i.ui.out, "Starting the control plane…")
+	fmt.Fprintln(i.ui.Out, "Starting the control plane…")
 	if err = p.start(ctx, state.View(i.desired), i.once()); err != nil && !errors.Is(err, commission.ErrAmbiguous) && !errors.Is(err, commission.ErrEtcdActive) {
 		return none, err
 	}

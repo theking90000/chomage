@@ -4,12 +4,12 @@ import (
 	"context"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
+	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
 func compare(c intent.Config, d observe.Discovery) reconcile.Plan {
@@ -42,7 +42,7 @@ func controllerCandidate(c intent.Config, d observe.Discovery, p reconcile.Plan)
 	return true
 }
 
-func ensureControllers(ctx context.Context, c intent.Config, access observe.Access, source installation.Source, planOnly bool, step, detail func(string)) (controllers.Result, error) {
+func ensureControllers(ctx context.Context, c intent.Config, access observe.Access, source gitaccess.Source, planOnly bool, step, detail func(string)) (controllers.Result, error) {
 	authorize := func(config intent.Config, _ []string) bool {
 		return !planOnly && config.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
 	}
@@ -51,7 +51,7 @@ func ensureControllers(ctx context.Context, c intent.Config, access observe.Acce
 	})
 }
 
-func observePlatform(ctx context.Context, c intent.Config, source installation.Source, session *profile.Session, access observe.Access, planOnly bool, step, detail func(string)) (observe.Discovery, reconcile.Plan, *controllers.Result, error) {
+func observePlatform(ctx context.Context, c intent.Config, source gitaccess.Source, session *profile.Session, access observe.Access, planOnly bool, step, detail func(string)) (observe.Discovery, reconcile.Plan, *controllers.Result, error) {
 	step("Checking Talos, etcd, Kubernetes and Flux health")
 	d, err := access.Live(ctx, c)
 	if err != nil {

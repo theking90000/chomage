@@ -1,0 +1,64 @@
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/networking/operator"
+	"github.com/theking90000/chomage/integrations/gitaccess"
+)
+
+type liveSession struct {
+	source  gitaccess.Source
+	profile *profile.Session
+	dir     string
+	keys    intent.KeySet
+}
+
+func (cmd command) runLive(ctx context.Context, desired intent.Config, keys intent.KeySet) int {
+	if cmd.debug {
+		var counts observe.HTTPCounts
+		ctx = counts.WithContext(ctx)
+		defer func() { cmd.detail(counts.String()) }()
+	}
+	if keys == nil || desired.GitOps == nil {
+		fmt.Fprintln(cmd.errOut, "Missing the encrypted Key resources. Use the complete private checkout.")
+		return 1
+	}
+	cmd.detail("Checking the local Git checkout")
+	repo, err := gitaccess.OpenCheckout(ctx, cmd.path, desired)
+	if err != nil {
+		fmt.Fprintln(cmd.errOut, "Reconciliation requires a clean main checkout. Commit and push your edits.", err)
+		return 1
+	}
+	cmd.step("Unlocking and verifying encrypted keys")
+	session, err := profile.OpenDesired(ctx, cmd.path, desired)
+	if err != nil {
+		fmt.Fprintln(cmd.errOut, "Cannot unlock the instance,", err)
+		return 1
+	}
+	defer session.Close()
+	cmd.detail("Preparing Talos and Kubernetes credentials")
+	base, err := session.Bootstrap(ctx)
+	if err != nil {
+		fmt.Fprintln(cmd.errOut, "Stopped,", err)
+		return 1
+	}
+	dir, err := session.Runtime()
+	if err != nil {
+		fmt.Fprintln(cmd.errOut, "Stopped,", err)
+		return 1
+	}
+	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: desired.GitOps.Repository}
+	live := liveSession{source: repo.Source(desired, remote.Head), profile: session, dir: dir, keys: keys}
+	cmd.detail("Opening the WireGuard transport")
+	ctx, stop, err := operator.Open(ctx, base, session)
+	if err != nil {
+		return cmd.stopped(err)
+	}
+	defer stop()
+	return cmd.reconcile(ctx, live, base)
+}

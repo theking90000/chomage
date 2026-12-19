@@ -9,9 +9,11 @@ import (
 	"testing/synctest"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/networking"
+	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
 const (
@@ -116,8 +118,7 @@ func TestWipeRequiresExplicitConsent(t *testing.T) {
 	m := machine(t)
 	for _, answer := range []string{"", "no", "garbage", "y", "yes"} {
 		var out bytes.Buffer
-		ui := answers(answer)
-		ui.out = &out
+		ui := review.Terminal{Out: &out, Line: func(context.Context) (string, error) { return answer, nil }}
 		i := installer{ui: ui}
 		err := i.wipe(t.Context(), "beacon", m)
 		if (err == nil) != (answer == "yes" || answer == "y") || !strings.Contains(out.String(), m.Identity.Disk) || !strings.Contains(out.String(), m.Address) || !strings.Contains(out.String(), "SHA256:") {
@@ -150,9 +151,9 @@ func TestExistingEtcdOnlyWaitsForKubernetes(t *testing.T) {
 
 func TestRemoteDispatchRequiresCurrentGitOnce(t *testing.T) {
 	n := 0
-	i := installer{verify: func(context.Context) error { n++; return errRevision }}
+	i := installer{verify: func(context.Context) error { n++; return gitaccess.ErrRevision }}
 	check := i.once()
-	if !errors.Is(check(t.Context()), errRevision) || !errors.Is(check(t.Context()), errRevision) || n != 1 {
+	if !errors.Is(check(t.Context()), gitaccess.ErrRevision) || !errors.Is(check(t.Context()), gitaccess.ErrRevision) || n != 1 {
 		t.Fatal("replayed a stale operation")
 	}
 }

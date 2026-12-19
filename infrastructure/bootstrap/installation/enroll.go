@@ -13,6 +13,35 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+type hostProbe func(context.Context, string, uint16) (string, error)
+type hostVerification func(context.Context, string, uint16, string) (string, error)
+
+// A declared SSH host key is a constraint. Otherwise compare two signed
+// handshakes and show the fingerprint at the disk decision. The SSH client
+// never sends a machine configuration before that decision.
+func verifyCandidate(ctx context.Context, probe hostProbe, verify hostVerification, candidate debian.Target) (debian.Target, error) {
+	if candidate.User == "" {
+		candidate.User = "debian"
+	}
+	if candidate.Port == 0 {
+		candidate.Port = 22
+	}
+	offered, err := probe(ctx, candidate.Address, candidate.Port)
+	if err != nil {
+		return debian.Target{}, err
+	}
+	line, err := verify(ctx, candidate.Address, candidate.Port, offered)
+	if err != nil {
+		return debian.Target{}, err
+	}
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil || key.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(key)) != line+"\n" || ssh.FingerprintSHA256(key) != offered || candidate.HostKey != "" && candidate.HostKey != line {
+		return debian.Target{}, debian.ErrIdentity
+	}
+	candidate.HostKey = line
+	return candidate, nil
+}
+
 func target(m intent.Machine) debian.Target {
 	p := m.Provisioning
 	return debian.Target{
@@ -34,7 +63,7 @@ func (i *installer) inspectDebian(ctx context.Context, t debian.Target) (debian.
 
 func (i *installer) discoverDebian(ctx context.Context, name string) (intent.Machine, error) {
 	if i.opts.PlanOnly {
-		return intent.Machine{}, errCancelled
+		return intent.Machine{}, review.ErrDeclined
 	}
 	if err := i.verify(ctx); err != nil {
 		return intent.Machine{}, err
@@ -77,7 +106,7 @@ func (i *installer) discoverDebian(ctx context.Context, name string) (intent.Mac
 func (i *installer) wipe(ctx context.Context, name string, m intent.Machine) error {
 	p := m.Provisioning
 	if p == nil || i.opts.PlanOnly {
-		return errCancelled
+		return review.ErrDeclined
 	}
 	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(p.HostKey))
 	if err != nil {
@@ -90,7 +119,7 @@ func (i *installer) wipe(ctx context.Context, name string, m intent.Machine) err
 	}
 	question := fmt.Sprintf("%s · %s · SSH %s (%s)\nErase all data on %s (%.1f GiB) and install Talos?", name, m.Address, ssh.FingerprintSHA256(key), trust, m.Identity.Disk, float64(m.Identity.Bytes)/(1<<30))
 
-	return i.ui.interactive(func(t terminal) error { return review.Ask(ctx, t.out, t.line, question) })
+	return i.ui.Interactive(func(t review.Terminal) error { return review.Ask(ctx, t.Out, t.Line, question) })
 }
 
 // Approving a disk is local to this invocation and exact observed boot. All
@@ -100,7 +129,7 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 	name := c.InstallTarget()
 	m := c.Machines[name]
 	if i.opts.PlanOnly || m.Provisioning == nil || c.Cluster.Trust.Pending != intent.Prepared {
-		return "", errCancelled
+		return "", review.ErrDeclined
 	}
 	if err := c.ValidateCredentials(); err != nil {
 		return "", err
@@ -169,10 +198,10 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 	req.VerifyReservation = i.once()
 	key := i.keys.MachineSSH()
 	defer clear(key)
-	fmt.Fprintf(i.ui.out, "Installing Talos on %s…\n", name)
+	fmt.Fprintf(i.ui.Out, "Installing Talos on %s…\n", name)
 	err = i.ops.boot(ctx, req, key)
 	if errors.Is(err, debian.ErrHandoffUnconfirmed) {
-		fmt.Fprintln(i.ui.out, "SSH disconnected. Checking Talos without repeating the disk request.")
+		fmt.Fprintln(i.ui.Out, "SSH disconnected. Checking Talos without repeating the disk request.")
 		return f.BootID, ctx.Err()
 	}
 	if err != nil {

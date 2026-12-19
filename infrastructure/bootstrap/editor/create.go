@@ -1,4 +1,5 @@
-package installation
+// Package editor validates and publishes explicitly requested resource edits.
+package editor
 
 import (
 	"context"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 )
 
@@ -47,10 +49,26 @@ func Edit(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer keys.Close()
-	return prepare(ctx, ".", c, keys, terminal{out: out}, kind)
+	return prepare(ctx, ".", c, keys, review.Terminal{Out: out}, kind)
 }
 
-func (t terminal) askDefault(ctx context.Context, label, fallback string) (string, error) {
+type form struct{ review.Terminal }
+
+func (t form) ask(ctx context.Context, question string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if _, err := fmt.Fprint(t.Out, question, " "); err != nil {
+		return "", review.ErrDeclined
+	}
+	answer, err := t.Line(ctx)
+	if err != nil {
+		return "", err
+	}
+	return answer, ctx.Err()
+}
+
+func (t form) askDefault(ctx context.Context, label, fallback string) (string, error) {
 	if fallback != "" {
 		label += " [" + fallback + "]"
 	}
@@ -70,7 +88,7 @@ func soleName[T any](resources map[string]T) string {
 	return ""
 }
 
-func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Config, keys *profile.Session, kind string) error {
+func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, keys *profile.Session, kind string) error {
 	var name string
 	var spec any
 	var err error
@@ -90,7 +108,7 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 			if r.Credential != "" {
 				return errors.New("this Registry already has a credential")
 			}
-			fmt.Fprintln(t.out, "Adding a pull credential to", r.Repository)
+			fmt.Fprintln(t.Out, "Adding a pull credential to", r.Repository)
 		} else {
 			r.Repository, err = t.askDefault(ctx, "Registry repository prefix", intent.DefaultRegistry)
 			if err != nil {
@@ -115,16 +133,10 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 		spec = r
 	case "machine":
 		kind = "Machine"
-		id, target, e := t.machine(ctx)
-		if e != nil {
-			return e
+		name, spec, err = t.machine(ctx)
+		if err != nil {
+			return err
 		}
-		name = id
-		m := intent.Machine{Address: target.Address}
-		if target.User != "debian" || target.Port != 22 {
-			m.Provisioning = &intent.Provisioning{User: target.User, Port: target.Port}
-		}
-		spec = m
 	case "network":
 		kind = "Network"
 		defaultName, defaultSubnet := "", ""

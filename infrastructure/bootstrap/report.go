@@ -1,0 +1,167 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/integrations/flux/controllers"
+	"github.com/theking90000/chomage/integrations/flux/delivery"
+)
+
+func (cmd command) stopped(err error) int {
+	fmt.Fprintln(cmd.errOut, "Reconciliation stopped,", err)
+	return 1
+}
+
+func (cmd command) printValidation(desired intent.Config, draft bool) int {
+	if cmd.json {
+		if draft {
+			fmt.Fprintln(cmd.out, `{"valid":true,"draft":true,"ready":false}`)
+		} else {
+			fmt.Fprintln(cmd.out, `{"valid":true}`)
+		}
+	} else {
+		fmt.Fprintf(cmd.out, "Valid configuration · %d machine(s)\n", len(desired.Machines))
+	}
+	return 0
+}
+
+func (cmd command) report(r summary) int {
+	if err := r.print(cmd.out, cmd.json); err != nil {
+		return 1
+	}
+	if len(r.Plan.Blockers) > 0 {
+		return 3
+	}
+	if len(r.Plan.Changes) > 0 {
+		return 2
+	}
+	return 0
+}
+
+func draftPlan(keys intent.KeySet, out, errOut io.Writer, asJSON bool) int {
+	if keys["git-reader"].Type != "ssh" {
+		fmt.Fprintln(errOut, "The instance requires its encrypted Flux reader.")
+		return 3
+	}
+	next := "Declare a Machine, Network, NetworkMember and controlplane ClusterMember before bootstrap"
+	return printNeed(out, asJSON, next, false)
+}
+
+func printNeed(out io.Writer, asJSON bool, description string, observed bool) int {
+	if asJSON {
+		if json.NewEncoder(out).Encode(map[string]any{"mode": "installation plan", "converged": false, "next": description, "observed": observed}) != nil {
+			return 1
+		}
+	} else {
+		fmt.Fprintln(out, description)
+		fmt.Fprintln(out, "No changes applied")
+	}
+	return 2
+}
+
+type summary struct {
+	Mode          string              `json:"mode"`
+	Nodes         []nodeSummary       `json:"nodes"`
+	Kubernetes    string              `json:"kubernetes,omitempty"`
+	Voters        int                 `json:"voters"`
+	HealthyVoters int                 `json:"healthyVoters"`
+	Flux          reconcile.Flux      `json:"flux"`
+	Plan          reconcile.Plan      `json:"plan"`
+	Converged     bool                `json:"converged"`
+	Controllers   *controllers.Result `json:"controllers,omitempty"`
+	Delivery      *delivery.Result    `json:"delivery,omitempty"`
+}
+
+type nodeSummary struct {
+	Name    string              `json:"name"`
+	Phase   reconcile.Phase     `json:"phase"`
+	Talos   string              `json:"talos,omitempty"`
+	Ready   bool                `json:"ready"`
+	Healthy bool                `json:"healthy"`
+	Memory  *reconcile.Capacity `json:"memory,omitempty"`
+}
+
+func validVersion(v string) string {
+	if intent.Version(v) {
+		return v
+	}
+	return ""
+}
+
+func summarize(c intent.Config, s reconcile.State, p reconcile.Plan, mode string) summary {
+	r := summary{Mode: mode, Kubernetes: validVersion(s.Kubernetes), Voters: s.Voters, HealthyVoters: s.HealthyVoters, Flux: s.Flux, Plan: p, Converged: p.Converged()}
+	r.Flux.Version = validVersion(r.Flux.Version)
+	for _, n := range c.Names() {
+		a := s.Machines[n]
+		switch a.Phase {
+		case reconcile.Absent, reconcile.Unreachable, reconcile.Debian, reconcile.Maintenance, reconcile.Installed, reconcile.Partial, reconcile.Repair, reconcile.Foreign, reconcile.Mismatch:
+		default:
+			a.Phase = "unknown"
+		}
+		r.Nodes = append(r.Nodes, nodeSummary{n, a.Phase, validVersion(a.Talos), a.Ready, a.Healthy, a.Memory})
+	}
+	return r
+}
+
+func (r summary) print(w io.Writer, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	if r.Mode == "reconcile" && r.Converged && r.Delivery != nil && r.Delivery.Verified {
+		_, err := fmt.Fprintf(w, "Ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision)
+		return err
+	}
+	fmt.Fprintf(w, "Chomage · %s\n", r.Mode)
+	for _, n := range r.Nodes {
+		fmt.Fprintf(w, "%s · %s %s · ready %t · healthy %t\n", n.Name, n.Phase, n.Talos, n.Ready, n.Healthy)
+		if m := n.Memory; m != nil {
+			fmt.Fprintf(w, "  Memory requests %d / %d MiB allocatable\n", m.RequestedMiB, m.AllocatableMiB)
+		}
+	}
+	fmt.Fprintf(w, "Kubernetes %s · etcd %d/%d healthy voter(s)\n", r.Kubernetes, r.HealthyVoters, r.Voters)
+	if f := r.Flux; f.Observed {
+		fmt.Fprintf(w, "Flux %s · source %t · kustomize %t · %d Git source(s) · %d Kustomization(s)\n", f.Version, f.SourceReady, f.KustomizeReady, f.Sources, f.Reconcilers)
+	} else {
+		fmt.Fprintln(w, "Flux state unknown")
+	}
+	if d := r.Delivery; d != nil {
+		if d.Verified {
+			fmt.Fprintf(w, "Git main %.12s · verified\n", d.Revision)
+		}
+		if d.Pending != "" {
+			fmt.Fprintln(w, "PENDING ", d.Pending)
+		}
+	}
+	for _, b := range r.Plan.Blockers {
+		fmt.Fprintf(w, "BLOCKED  %s · %s\n", b.Target, b.Reason)
+	}
+	for _, ch := range r.Plan.Changes {
+		if r.Delivery != nil && ch.Target == "gitops" && ch.Reason == r.Delivery.Pending {
+			continue
+		}
+		if r.Mode == "reconcile" && (ch.Target == "flux" || ch.Target == "gitops") {
+			continue
+		}
+		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
+	}
+	if r.Converged {
+		if r.Controllers != nil && len(r.Controllers.Applied) > 0 || r.Delivery != nil && len(r.Delivery.Applied) > 0 {
+			_, err := fmt.Fprintln(w, "Changes applied and verified")
+			return err
+		}
+		_, err := fmt.Fprintln(w, "All observed checks passed · no changes")
+		return err
+	}
+	if (r.Delivery != nil || r.Controllers != nil) && r.Mode == "reconcile" {
+		_, err := fmt.Fprintln(w, "Convergence unconfirmed · inspect the current state before retrying")
+		return err
+	}
+	_, err := fmt.Fprintln(w, "No changes applied")
+	return err
+}

@@ -1,4 +1,4 @@
-package installation
+package editor
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
 )
 
-func (t terminal) registryLogin(ctx context.Context, host string) (string, []byte, error) {
+func (t form) registryLogin(ctx context.Context, host string) (string, []byte, error) {
 	if host == "ghcr.io" && github.Available() {
 		answer, err := t.ask(ctx, "Use gh to create an encrypted GHCR pull credential for the cluster? Only a classic token limited to read:packages can be reused. [y/N]")
 		if err != nil {
@@ -25,12 +25,12 @@ func (t terminal) registryLogin(ctx context.Context, host string) (string, []byt
 				return "", nil, ctx.Err()
 			}
 			if err != nil {
-				fmt.Fprintln(t.out, "GitHub login unavailable. Run gh auth login later or continue manually.")
+				fmt.Fprintln(t.Out, "GitHub login unavailable. Run gh auth login later or continue manually.")
 			} else if len(token) > 0 {
-				fmt.Fprintln(t.out, "Using the read-only GHCR credential for "+user+".")
+				fmt.Fprintln(t.Out, "Using the read-only GHCR credential for "+user+".")
 				return user, token, nil
 			} else {
-				fmt.Fprintln(t.out, "No dedicated pull token available for "+user+". Create one with only read:packages at", github.TokenURL)
+				fmt.Fprintln(t.Out, "No dedicated pull token available for "+user+". Create one with only read:packages at", github.TokenURL)
 				token, err = readPullToken()
 				if err != nil {
 					return "", nil, err

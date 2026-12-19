@@ -1,4 +1,4 @@
-package installation
+package editor
 
 import (
 	"bytes"
@@ -39,7 +39,7 @@ esac`
 	t.Setenv("PATH", dir)
 	ui := answers("", "y")
 	var out bytes.Buffer
-	ui.out = &out
+	ui.Out = &out
 	result, next, err := proposal(t.Context(), ui, files, c, s, "registry")
 	must(t, err)
 	ring, err := result.Keys()
@@ -60,7 +60,7 @@ esac`
 		if host == "ghcr.io" {
 			inputs = []string{"n", ""}
 		}
-		user, token, err := answers(inputs...).registryLogin(t.Context(), host)
+		user, token, err := (form{answers(inputs...)}).registryLogin(t.Context(), host)
 		if err != nil || user != "" || token != nil {
 			t.Fatal("anonymous access failed")
 		}

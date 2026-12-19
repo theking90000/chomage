@@ -1,0 +1,58 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"time"
+)
+
+type command struct {
+	out, errOut io.Writer
+	start       time.Time
+	path        string
+	fixture     string
+	validate    bool
+	planOnly    bool
+	verbose     bool
+	debug       bool
+	json        bool
+}
+
+func (cmd *command) parse(args []string) error {
+	fs := flag.NewFlagSet("chomage", flag.ContinueOnError)
+	fs.SetOutput(cmd.errOut)
+	fs.Usage = func() {
+		fmt.Fprintln(cmd.errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember|clusteraccess|registry\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage export wireguard <member>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
+		fs.PrintDefaults()
+	}
+	fs.StringVar(&cmd.path, "config", ".", "instance directory or individual YAML stream for offline use")
+	fs.StringVar(&cmd.fixture, "offline", "", "synthetic JSON observation, no network or writes")
+	fs.BoolVar(&cmd.validate, "validate", false, "validate without credentials or network access")
+	fs.BoolVar(&cmd.planOnly, "plan", false, "observe and plan without publishing or applying changes")
+	fs.BoolVar(&cmd.verbose, "v", false, "show reconciliation steps and elapsed time on stderr")
+	fs.BoolVar(&cmd.debug, "vv", false, "also show individual resources, verification steps and Kubernetes HTTP counts")
+	fs.BoolVar(&cmd.json, "json", false, "JSON report without hardware identifiers")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || cmd.validate && cmd.fixture != "" || cmd.planOnly && (cmd.validate || cmd.fixture != "") {
+		err := errors.New("incompatible options or unexpected argument")
+		fmt.Fprintln(cmd.errOut, err)
+		return err
+	}
+	return nil
+}
+
+func (cmd command) step(label string) {
+	if cmd.verbose || cmd.debug {
+		fmt.Fprintf(cmd.errOut, "[%8.3fs] %s\n", time.Since(cmd.start).Seconds(), label)
+	}
+}
+
+func (cmd command) detail(label string) {
+	if cmd.debug {
+		cmd.step(label)
+	}
+}

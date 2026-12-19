@@ -14,9 +14,10 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
-func reconcileNetwork(ctx context.Context, c intent.Config, source installation.Source, session *profile.Session, access observe.Access, d observe.Discovery, p reconcile.Plan, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, error) {
+func reconcileNetwork(ctx context.Context, c intent.Config, source gitaccess.Source, session *profile.Session, access observe.Access, d observe.Discovery, p reconcile.Plan, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, error) {
 	t := c.Tunnel
 	if t == nil || t.Operator == nil {
 		return d, p, nil

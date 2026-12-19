@@ -1,4 +1,4 @@
-package installation
+package editor
 
 import (
 	"bytes"

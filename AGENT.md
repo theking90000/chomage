@@ -24,7 +24,7 @@ This repository contains the reusable product. Keep code, charts, container buil
 | If the question is about… | Start here |
 |---|---|
 | What the user can declare | [Resource reference](docs/resources/README.md) and [shared loader](configuration/intent/) |
-| What a command does | [CLI entry point](infrastructure/bootstrap/main.go) and [Git access](integrations/gitaccess/) |
+| What a command does | [CLI entry point](infrastructure/bootstrap/main.go), [explicit editors](infrastructure/bootstrap/editor/) and [Git access](integrations/gitaccess/) |
 | How a host joins or recovers | [Installation](infrastructure/bootstrap/installation/), [machine APIs](infrastructure/machines/) and [networking](infrastructure/networking/) |
 | What bootstrap puts in Kubernetes | [Resource definitions](applications/flux/) and [comparison, apply and verification](integrations/flux/delivery/) |
 | What runs continuously | [Application and Network controllers](applications/operator/) and [Flux ownership](docs/gitops.md#ownership) |

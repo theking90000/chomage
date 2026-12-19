@@ -42,7 +42,7 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 
 ## Outside the reconciliation loop
 
-`chomage init`, `chomage create`, manual Git edits and an authorized dashboard are explicit editors. They can propose changes to Git. Reconciliation never commits them. `--validate`, `--plan`, `recovery check` and WireGuard export are inspection or recovery tools. The `kubectl` and `talosctl` wrappers run the user's requested client commands.
+[`chomage init`](../infrastructure/bootstrap/scaffold/), [`chomage create`](../infrastructure/bootstrap/editor/), manual Git edits and an authorized dashboard are explicit editors. They can propose changes to Git. Installation and delivery share a [read-only source](../integrations/gitaccess/source.go) that verifies the checkout and remote revision. `--validate`, `--plan`, `recovery check` and WireGuard export are inspection or recovery tools. The `kubectl` and `talosctl` wrappers run the user's requested client commands.
 
 The chart retains [historical fields and the Tunnel API](resources/README.md#historical-inputs) for inspection. Bootstrap derives a runtime tunnel from `Network` and `NetworkMember` declarations. No controller migrates or deletes historical assignments on schema upgrade.
 
