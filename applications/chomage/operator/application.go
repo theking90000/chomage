@@ -124,33 +124,3 @@ func fieldAccount(hr *object) string {
 	s, _, _ := unstructured.NestedString(hr.Object, "spec", "serviceAccountName")
 	return s
 }
-
-func (c controller) status(ctx context.Context, app *object, state, reason string) error {
-	return ready(ctx, c.Client, app, state, reason, "")
-}
-
-func ready(ctx context.Context, api client.Client, app *object, state, reason, message string) error {
-	status, _ := app.Object["status"].(fields)
-	conditions, _, _ := unstructured.NestedSlice(app.Object, "status", "conditions")
-	changed := metav1.Now().UTC().Format("2006-01-02T15:04:05Z")
-	if len(conditions) == 1 {
-		prev, _ := conditions[0].(fields)
-		if prev["type"] == "Ready" && prev["status"] == state {
-			if prev["reason"] == reason && prev["message"] == message && prev["observedGeneration"] == app.GetGeneration() && status["observedGeneration"] == app.GetGeneration() {
-				return nil
-			}
-			if t, ok := prev["lastTransitionTime"].(string); ok {
-				changed = t
-			}
-		}
-	}
-	if status == nil {
-		status = fields{}
-		app.Object["status"] = status
-	}
-	status["observedGeneration"] = app.GetGeneration()
-	status["conditions"] = []any{fields{
-		"type": "Ready", "status": state, "reason": reason, "observedGeneration": app.GetGeneration(), "lastTransitionTime": changed, "message": message,
-	}}
-	return api.Status().Update(ctx, app, client.FieldOwner(intent.OperatorName))
-}
