@@ -15,9 +15,9 @@ type Members struct {
 	extended         map[string]bool
 }
 
-var errMembers = errors.New("expected a bound Tunnel or a verified worker network transition")
+var errMembers = errors.New("expected a bound Tunnel or a verified member network transition")
 
-// NewMembers accepts a complete bound inventory or an authenticated worker
+// NewMembers accepts a complete bound inventory or an authenticated member
 // projection before installation. Only current members can be extended.
 func NewMembers(c intent.Config, extended map[string]bool) (Members, error) {
 	if c.Tunnel == nil {
@@ -68,7 +68,7 @@ func (m Members) Previous(name string) Members {
 // can follow machine enrollment, so its state is outside this check.
 func (m Members) Compare(s State) Plan { return compare(m.current, s, &m) }
 
-// Retain includes a declared worker only on a host that already routes to
+// Retain includes a declared member only on a host that already routes to
 // it. It grants no membership or permission to contact the pending machine.
 func (m *Members) Retain(host, worker string, declared *intent.Tunnel) error {
 	if m.desired.Tunnel == nil {
@@ -77,7 +77,7 @@ func (m *Members) Retain(host, worker string, declared *intent.Tunnel) error {
 		m.extended = map[string]bool{}
 	}
 	if _, ok := m.desired.Tunnel.Peers[worker]; !ok {
-		return errors.New("conflicting prepared workers, inspect WireGuard peers before joining")
+		return errors.New("conflicting prepared members, inspect WireGuard peers before joining")
 	}
 	m.extended[host] = true
 	return nil

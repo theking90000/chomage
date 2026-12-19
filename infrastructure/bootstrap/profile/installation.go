@@ -38,6 +38,7 @@ func runtimeSubset(full, c intent.Config) bool {
 		}
 	}
 	state := intent.Installation{Machines: c.Machines, SystemUID: t.SystemUID, Joining: t.Joining, Pending: t.Pending}
+	full.Cluster.Trust.ServiceAccountIssuer = t.ServiceAccountIssuer
 	return reflect.DeepEqual(c, state.View(full))
 }
 
@@ -100,7 +101,7 @@ func (s *Session) MachineConfig(ctx context.Context, c intent.Config) ([]byte, e
 	}
 	defer clear(key)
 	build := talosconfig.InstallationRequest
-	if c.Cluster.Trust.Joining != "" {
+	if c.Machines[c.InstallTarget()].Role == "worker" {
 		build = talosconfig.WorkerRequest
 	}
 	r, err := build(c, key)

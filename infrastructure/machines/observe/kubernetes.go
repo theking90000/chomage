@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -148,7 +149,7 @@ func (n node) internalIP() (string, bool) {
 
 // Discovery returns only normalized evidence and static, non-sensitive diagnostics.
 type Discovery struct {
-	ControlPlaneMemory map[string]string
+	ControlPlaneMemory map[string]map[string]string // Machine name, then static pod component
 	State              reconcile.State
 	Issues             []reconcile.Finding
 }
@@ -205,7 +206,34 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		d.warn("cluster", "no authenticated and verified Talos control plane")
 		return d
 	}
-	s.Voters, s.HealthyVoters = voters(ctx, r, leaderIP, health, expected)
+	var ids map[string]uint64
+	var err error
+	if planes := c.ControlPlanes(); len(planes) > 1 {
+		for _, name := range planes {
+			if talosNames[name] == "" {
+				err = errMembers
+				break
+			}
+			local, e := memberVoters(ctx, r, c, name, talosNames[name], "")
+			if e != nil || ids != nil && !maps.Equal(ids, local) {
+				err = errMembers
+				break
+			}
+			ids = local
+		}
+	} else {
+		ids, err = voterIDs(ctx, r, leaderIP, expected, "")
+	}
+	if err != nil {
+		d.warn("etcd", "cannot verify the same voting identities on every control plane")
+	} else {
+		s.Voters = len(ids)
+		for host := range ids {
+			if health[host] {
+				s.HealthyVoters++
+			}
+		}
+	}
 	ns, nsErr := systemNamespace(ctx, r)
 	if nsErr != nil {
 		d.warn("cluster", "cannot verify kube-system identity")
@@ -226,19 +254,6 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		d.warn("cluster", "memory requests unavailable")
 	}
 	d.matchNodes(c, talosNames, inventory.Items, pods, podsOK)
-	// Reuse the capacity inventory. Only consider the control plane's
-	// own static pods, never a similarly named application container.
-	d.ControlPlaneMemory = make(map[string]string)
-	for _, pod := range pods {
-		name := pod.Spec.NodeName
-		if pod.Metadata.Namespace != "kube-system" || c.Machines[name].Role != "controlplane" || len(pod.Spec.Containers) != 1 {
-			continue
-		}
-		container := pod.Spec.Containers[0]
-		if pod.Metadata.Name == container.Name+"-"+name {
-			d.ControlPlaneMemory[container.Name] = container.Resources.Requests["memory"]
-		}
-	}
 	s.Flux = observeFlux(ctx, r)
 	return d
 }
@@ -246,6 +261,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, nodes []node, pods []pod, podsOK bool) {
 	s := &d.State
 	matched := map[string]bool{}
+	d.ControlPlaneMemory = make(map[string]map[string]string)
 	for _, n := range nodes {
 		id := strings.ToLower(n.Status.NodeInfo.SystemUUID)
 		name := ""
@@ -297,6 +313,9 @@ func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, no
 			a.Memory, err = capacity(n, pods)
 			if err != nil {
 				d.warn(name, "unknown memory capacity")
+			}
+			if a.Role == "controlplane" {
+				d.controlPlaneRequests(name, n.Metadata.Name, pods)
 			}
 		}
 		s.Machines[name] = a

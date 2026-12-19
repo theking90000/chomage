@@ -158,7 +158,7 @@ func TestRemoteDispatchRequiresCurrentGitOnce(t *testing.T) {
 	}
 }
 
-func TestWorkerOrder(t *testing.T) {
+func TestMemberOrder(t *testing.T) {
 	worker := intent.Machine{Role: "worker"}
 	c := intent.Config{
 		Machines: map[string]intent.Machine{
@@ -173,14 +173,14 @@ func TestWorkerOrder(t *testing.T) {
 			},
 		},
 	}
-	registered := map[string]intent.Machine{"done": worker}
-	if got := workerOrder(c, registered, ""); !slices.Equal(got, []string{"east", "west", "arm", "beta"}) {
+	registered := map[string]intent.Machine{"done": worker, "hub": c.Machines["hub"]}
+	if got := memberOrder(c, registered, ""); !slices.Equal(got, []string{"east", "west", "arm", "beta"}) {
 		t.Fatal(got)
 	}
-	if got := workerOrder(c, registered, "beta"); !slices.Equal(got, []string{"beta", "east", "west", "arm"}) {
+	if got := memberOrder(c, registered, "beta"); !slices.Equal(got, []string{"beta", "east", "west", "arm"}) {
 		t.Fatal(got)
 	}
-	if got := workerOrder(c, c.Machines, "beta"); len(got) != 0 {
+	if got := memberOrder(c, c.Machines, "beta"); len(got) != 0 {
 		t.Fatal(got)
 	}
 }
@@ -256,5 +256,53 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 	must(t, err)
 	if strings.Join(events, ",") != "beacon,west" || c.Cluster.Trust.SystemUID != "" || !c.Machines["west"].NeedsDiscovery() {
 		t.Fatal("replayed join or changed intent", events)
+	}
+}
+
+func TestResumeControlPlaneBeforeNodeRegistration(t *testing.T) {
+	c := installedPlatform(t)
+	hub := machine(t)
+	next := hub
+	next.Hostname, next.Address = "east", "192.0.2.11"
+	next.Identity.UUID, next.Identity.MAC = installedID, "02:00:00:00:00:11"
+	c.Machines["east"] = intent.Machine{Role: "controlplane", Address: next.Address}
+	public, err := networking.PublicKey(bytes.Repeat([]byte{7}, 32))
+	must(t, err)
+	c.Tunnel.ControlPlanes = map[string]bool{"beacon": true, "east": true}
+	c.Tunnel.Peers["east"] = intent.TunnelPeer{PublicKey: public, Address: "10.68.0.2"}
+	c.Tunnel.Members["10.68.0.2"] = intent.NetworkMember{Machine: "east", Address: "10.68.0.2", Endpoint: "192.0.2.11:51820"}
+	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
+	i.ops.machine = func(_ context.Context, _ intent.Config, _, name string) (intent.Machine, error) {
+		if name == "east" {
+			return next, nil
+		}
+		return hub, nil
+	}
+	nodes := map[string]string{"beacon": hub.Identity.UUID}
+	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+		return observe.Membership{UID: systemUID, Nodes: nodes}, nil
+	}
+	checks := 0
+	i.ops.joined = func(_ context.Context, view intent.Config, _ string) (string, error) {
+		before, after, err := view.JoinNetworks()
+		if err != nil || len(before.ControlPlanes()) != 1 || len(after.ControlPlanes()) != 2 || after.Cluster.Trust.SystemUID != systemUID {
+			t.Fatal("join changed the cluster identity or selected the wrong members", err)
+		}
+		checks++
+		nodes["east"] = installedID
+		return installedID, nil
+	}
+	for range 2 {
+		_, err := i.run(t.Context())
+		must(t, err)
+	}
+	if checks != 1 {
+		t.Fatal("join repeated", checks)
+	}
+	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+		return observe.Membership{}, observe.ErrKubernetesUnavailable
+	}
+	if _, err := i.run(t.Context()); err == nil {
+		t.Fatal("missing cluster evidence allowed commissioning")
 	}
 }

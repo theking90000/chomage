@@ -83,18 +83,20 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 	if m.Role != role {
 		return Request{}, mesh, errRequest
 	}
-	switch role {
-	case "controlplane":
-		if len(c.Machines) != 1 || trust.Joining != "" || trust.SystemUID != "" {
+	if trust.Joining == "" {
+		if role != "controlplane" || len(c.Machines) != 1 || trust.SystemUID != "" {
 			return Request{}, mesh, errRequest
 		}
-	case "worker":
-		if c.Tunnel == nil || !intent.UUID(trust.SystemUID) || trust.Joining != name ||
+	} else {
+		if c.Tunnel == nil || !intent.UUID(trust.SystemUID) || trust.Joining != name || name == mesh.Hub ||
 			!slices.Contains([]string{intent.Prepared, intent.Installing}, trust.Pending) {
 			return Request{}, mesh, errRequest
 		}
-	default:
-		return Request{}, mesh, errRequest
+		// Additional signers must have their own recovery socket and join
+		// via a different, registered control plane in this cluster.
+		if role == "controlplane" && (!c.Tunnel.RecoveryEndpoint(name) || !c.Tunnel.HasManagementPeer()) {
+			return Request{}, mesh, errRequest
+		}
 	}
 	r, err := enrolledRequest(c, name, mesh)
 	return r, mesh, err
@@ -127,6 +129,12 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		r.AdditionalSANs = []netip.Addr{r.Endpoint}
 		r.MeshIP = mesh.Nodes[name].Tunnel
 		r.Endpoint = mesh.Nodes[mesh.Hub].Tunnel
+		if m.Role == "controlplane" && len(c.ControlPlanes()) > 1 {
+			r.serviceAccountIssuer = c.Cluster.Trust.ServiceAccountIssuer
+			if r.serviceAccountIssuer == "" {
+				return Request{}, errRequest
+			}
+		}
 		return r, nil
 	}
 	r.Link = m.Provisioning.Link
@@ -136,7 +144,7 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 	return r, nil
 }
 
-// InstallationRequest binds a private key to the enrolled public identity.
+// InstallationRequest binds an initial or joining control plane to its own key.
 // The caller supplies Secrets, then clears the returned NetworkPatch.
 func InstallationRequest(c intent.Config, private []byte) (Request, error) {
 	return installationRequest(c, "controlplane", private)
@@ -192,7 +200,7 @@ func (r Request) withNetwork(mesh networking.Mesh, name string, private []byte) 
 	return r, nil
 }
 
-// VerifySingle rechecks the installation target at the transport boundary.
+// VerifySingle rechecks one control plane target at the transport boundary.
 // It accepts only fresh Generate output. It does not import arbitrary Talos
 // configuration or replace Generate's signer and native schema checks.
 func VerifySingle(c intent.Config, installer string, raw []byte) error {

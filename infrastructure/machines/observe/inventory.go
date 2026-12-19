@@ -2,8 +2,10 @@ package observe
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"path/filepath"
 	"strings"
 
@@ -160,8 +162,9 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 // Membership is evidence for one invocation. The UID binds subsequent writes
 // to this Kubernetes API. A missing or malformed list cannot authorize a join.
 type Membership struct {
-	UID   string
-	Nodes map[string]string // Machine name to live system UUID
+	UID                  string
+	ServiceAccountIssuer string
+	Nodes                map[string]string // Machine name to live system UUID
 }
 
 func InspectMembership(ctx context.Context, c intent.Config, dir string) (Membership, error) {
@@ -192,6 +195,20 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 		return Membership{}, errMembers
 	}
 	result := Membership{UID: ns.Metadata.UID, Nodes: map[string]string{}}
+	if len(c.ControlPlanes()) > 1 {
+		// Changing the private API endpoint must not change token identity.
+		// The issuer URL is an identifier only. Never fetch anything from it.
+		var discovery struct{ Issuer string }
+		body, err := r.kube(ctx, "/.well-known/openid-configuration")
+		if err != nil || json.Unmarshal(body, &discovery) != nil {
+			return Membership{}, errors.New("cannot verify the Kubernetes service account issuer")
+		}
+		issuer, err := netip.ParseAddrPort(strings.TrimPrefix(discovery.Issuer, "https://"))
+		if err != nil || issuer.Port() != 6443 || !issuer.Addr().Is4() || !issuer.Addr().IsPrivate() || discovery.Issuer != "https://"+issuer.String() {
+			return Membership{}, errors.New("expected the original private control plane URL as service account issuer")
+		}
+		result.ServiceAccountIssuer = discovery.Issuer
+	}
 	byHost := map[string]string{}
 	for name, m := range c.Machines {
 		host := m.Hostname

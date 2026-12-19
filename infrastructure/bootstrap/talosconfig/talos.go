@@ -64,11 +64,12 @@ type Request struct {
 	Resolvers                       []netip.Addr
 	workerTrust                     intent.Trust
 	// Only a verified control plane request can authorize a roaming operator.
-	operatorKey         string
-	meshHash            [32]byte
-	nodeIPs, controlIPs []string
-	wireIngress         object
-	additional          []object
+	operatorKey          string
+	meshHash             [32]byte
+	nodeIPs, controlIPs  []string
+	wireIngress          object
+	additional           []object
+	serviceAccountIssuer string
 }
 
 func hostAddress(a netip.Addr) bool {
@@ -116,12 +117,12 @@ func (r Request) validTarget() bool {
 
 func (r Request) sans() []string {
 	var out []string
-	// A worker's trustd CSR is for its own Talos API, never the hub.
-	if r.Role == "controlplane" {
-		out = append(out, r.Endpoint.String())
-	}
+	// Each Talos API identifies its own host, even when it joins via
+	// another control plane's private Kubernetes endpoint.
 	if r.MeshIP.IsValid() {
 		out = append(out, r.MeshIP.String())
+	} else {
+		out = append(out, r.Endpoint.String())
 	}
 	for _, a := range r.AdditionalSANs {
 		out = append(out, a.String())

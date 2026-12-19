@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -264,35 +263,48 @@ func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string
 	return out, ""
 }
 
-// Fail closed if a new CLI changes the table schema. Never infer membership
-// just from Kubernetes nodes or the desired number of control planes.
-func voters(ctx context.Context, r reader, ip string, health map[string]bool, expected map[string]string) (int, int) {
-	return matchingVoters(ctx, r, ip, health, expected, "")
-}
-
-func matchingVoters(ctx context.Context, r reader, ip string, health map[string]bool, expected map[string]string, onlyID string) (int, int) {
+// A roster is evidence only when every ID, hostname and private URL is
+// unambiguous. The new member alone may be absent or still a learner while
+// waiting for a previously approved join. Neither state permits a write.
+func voterIDs(ctx context.Context, r reader, ip string, expected map[string]string, joining string) (map[string]uint64, error) {
 	b, err := r.talos(ctx, ip, membersQuery)
 	var members []*machine.EtcdMember
-	if err != nil || json.Unmarshal(b, &members) != nil {
-		return 0, 0
+	if err != nil || !clients.UniqueStream(b) || json.Unmarshal(b, &members) != nil || len(members) == 0 {
+		return nil, errMembers
 	}
 	seen := map[uint64]bool{}
-	names := map[string]bool{}
-	healthy := 0
+	ids := map[string]uint64{}
+	learner := false
 	for _, m := range members {
-		if m == nil || m.Id == 0 || m.Hostname == "" || m.IsLearner || seen[m.Id] || names[m.Hostname] || onlyID != "" && fmt.Sprintf("%016x", m.Id) != onlyID {
-			return 0, 0
+		if m == nil || m.Id == 0 || seen[m.Id] {
+			return nil, errMembers
+		}
+		seen[m.Id] = true
+		if m.IsLearner {
+			if joining == "" || learner || m.Hostname != "" && m.Hostname != joining ||
+				!slices.Equal(m.PeerUrls, []string{"https://" + expected[joining] + ":2380"}) ||
+				len(m.ClientUrls) != 0 && !slices.Equal(m.ClientUrls, []string{"https://" + expected[joining] + ":2379"}) {
+				return nil, errMembers
+			}
+			learner = true
+			continue
+		}
+		if m.Hostname == "" || ids[m.Hostname] != 0 {
+			return nil, errMembers
 		}
 		if len(expected) > 0 {
 			addr, ok := expected[m.Hostname]
 			if !ok || !slices.Equal(m.PeerUrls, []string{"https://" + addr + ":2380"}) || !slices.Equal(m.ClientUrls, []string{"https://" + addr + ":2379"}) {
-				return 0, 0
+				return nil, errMembers
 			}
 		}
-		seen[m.Id], names[m.Hostname] = true, true
-		if health[m.Hostname] {
-			healthy++
-		}
+		ids[m.Hostname] = m.Id
 	}
-	return len(seen), healthy
+	if joining != "" && ids[joining] == 0 && len(ids) == len(expected)-1 {
+		return ids, ErrJoinPending
+	}
+	if learner || len(expected) > 0 && len(ids) != len(expected) {
+		return nil, errMembers
+	}
+	return ids, nil
 }

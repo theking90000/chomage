@@ -53,7 +53,7 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 		return cmd.stopped(err)
 	}
 	defer stop()
-	gateway, err := management.Select(ctx, base, 50000)
+	gateway, err := management.SelectForEnrollment(ctx, base)
 	if err != nil {
 		return cmd.stopped(err)
 	}

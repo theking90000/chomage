@@ -48,6 +48,22 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 	if err != nil {
 		return PeerChange{}, err
 	}
+	// The CLI may be using a different gateway today. Admission can
+	// preserve an existing private endpoint, never silently change one.
+	docs, err := configDocuments(current)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	stored := text(docs["KubeClusterConfig"], "endpoint")
+	for _, id := range before.ControlPlanes() {
+		r.Endpoint = desiredMesh.Nodes[id].Tunnel
+		if stored == r.clusterEndpoint() {
+			break
+		}
+	}
+	if stored != r.clusterEndpoint() {
+		return PeerChange{}, errVerify
+	}
 	r, err = r.withNetwork(desiredMesh, name, private)
 	if err != nil {
 		return PeerChange{}, err

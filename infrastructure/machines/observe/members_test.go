@@ -276,3 +276,29 @@ func TestJoinedWaitsOnlyForTheNewWorker(t *testing.T) {
 		}
 	}
 }
+
+func TestControlPlaneAdmissionRequiresExactVoters(t *testing.T) {
+	_, f := newFake(t)
+	expected := map[string]string{"alpha": hubNodeIP, "east": eastIP, "west": westIP}
+	const current = "NODE ID HOSTNAME PEER URLS CLIENT URLS LEARNER\n" +
+		hubIP + " 1 alpha https://10.68.0.1:2380 https://10.68.0.1:2379 false\n" +
+		hubIP + " 2 east https://10.68.0.2:2380 https://10.68.0.2:2379 false\n"
+	const last = hubIP + " 3 west https://10.68.0.3:2380 https://10.68.0.3:2379 false\n"
+	for _, tc := range []struct {
+		row  string
+		want error
+	}{
+		{last, nil},
+		{"", ErrJoinPending},
+		{strings.Replace(last, "false", "true", 1), ErrJoinPending},
+		{strings.Replace(last, " 3 ", " 2 ", 1), errMembers},
+		{strings.Replace(last, "west", "other", 1), errMembers},
+		{strings.Replace(last, westIP, eastIP, 1), errMembers},
+	} {
+		f.ts["etcd members"] = current + tc.row
+		ids, err := voterIDs(t.Context(), f, hubIP, expected, "west")
+		if !errors.Is(err, tc.want) || err == nil && (len(ids) != 3 || ids["west"] != 3) {
+			t.Fatal("wrong voting membership decision", tc.row, ids, err)
+		}
+	}
+}

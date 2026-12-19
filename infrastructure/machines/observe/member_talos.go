@@ -40,20 +40,39 @@ func memberBoot(ctx context.Context, r reader, ip string) (string, error) {
 	return v.BootID, nil
 }
 
-func memberVoters(ctx context.Context, r reader, c intent.Config, hostname string) (int, int) {
-	hub := c.Tunnel.Hub
-	ip := c.ClientAddress(hub)
+func memberVoters(ctx context.Context, r reader, c intent.Config, name, hostname, joining string) (map[string]uint64, error) {
+	ip := talosTarget(c, name)
 	v, err := memberResource[struct{ MemberID string }](ctx, r, ip, "EtcdMembers.etcd.talos.dev", "etcd", "local")
 	if err != nil {
-		return 0, 0
+		return nil, errMembers
 	}
 	id, err := strconv.ParseUint(v.MemberID, 16, 64)
 	if err != nil || id == 0 || fmt.Sprintf("%016x", id) != v.MemberID {
-		return 0, 0
+		return nil, errMembers
 	}
-	health := map[string]bool{hostname: true} // etcd health checked in probe
-	expected := map[string]string{hostname: c.NodeAddress(hub)}
-	return matchingVoters(ctx, r, ip, health, expected, v.MemberID)
+	expected := map[string]string{}
+	var pending string
+	for _, plane := range c.ControlPlanes() {
+		host := c.Machines[plane].Hostname
+		if host == "" {
+			host = plane
+		}
+		if plane == name {
+			host = hostname
+		}
+		if expected[host] != "" {
+			return nil, errMembers
+		}
+		expected[host] = c.NodeAddress(plane)
+		if plane == joining {
+			pending = host
+		}
+	}
+	ids, err := voterIDs(ctx, r, ip, expected, pending)
+	if ids[hostname] != id {
+		return nil, errMembers
+	}
+	return ids, err
 }
 
 func memberVersion(ctx context.Context, r reader, ip, arch, version string) error {
@@ -90,7 +109,7 @@ func platformArch(ctx context.Context, r reader, ip, version string) (string, er
 	return server.Version.Arch, nil
 }
 
-func installedWorker(ctx context.Context, r reader, ip, arch, version string) error {
+func installedMember(ctx context.Context, r reader, ip, arch, version string) error {
 	s, err := memberResource[struct{ Phase, Image, Error string }](ctx, r, ip,
 		"UnattendedInstallStatuses.runtime.talos.dev", "runtime", "unattended-install")
 	if err != nil {
@@ -98,7 +117,7 @@ func installedWorker(ctx context.Context, r reader, ip, arch, version string) er
 	}
 	release, err := artifacts.Select(version, arch)
 	if err != nil || s.Image != release.Installer || s.Error != "" {
-		return fmt.Errorf("%w, worker installer", errMembers)
+		return fmt.Errorf("%w, member installer", errMembers)
 	}
 	switch s.Phase {
 	case "pending", "installing", "waiting-for-reboot":
@@ -130,7 +149,7 @@ func (check *memberCheck) probe(ctx context.Context, r *memberReader, name strin
 	}
 	if name == check.joining {
 		if err == nil {
-			err = installedWorker(ctx, r, ip, m.Arch, c.Cluster.Talos)
+			err = installedMember(ctx, r, ip, m.Arch, c.Cluster.Talos)
 		}
 		err = joiningError(err)
 	}

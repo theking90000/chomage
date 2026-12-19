@@ -48,9 +48,9 @@ func beforeJoin(ctx context.Context, i *installer, current intent.Config) (strin
 		return prepared, err
 	}
 	if i.opts.PlanOnly {
-		workers := workerOrder(i.desired, current.Machines, prepared)
+		members := memberOrder(i.desired, current.Machines, prepared)
 		return "", Need{"Reconcile network and API ingress on " + strings.Join(changes, ", ") +
-			" before checking worker admission for " + strings.Join(workers, ", ")}
+			" before checking member admission for " + strings.Join(members, ", ")}
 	}
 	i.opts.step("Verifying existing hosts after network changes")
 	wait, cancel := context.WithTimeout(ctx, time.Minute)
@@ -64,7 +64,7 @@ func beforeJoin(ctx context.Context, i *installer, current intent.Config) (strin
 		for name, prior := range hosts {
 			now := after[name]
 			if prior.Boot != now.Boot || prior.Prepared != now.Prepared || now.Evidence == nil {
-				return "", errors.New("existing boot or worker peer changed during network reconciliation")
+				return "", errors.New("existing boot or member peer changed during network reconciliation")
 			}
 			if now.Evidence.Previous != nil || now.Evidence.AdditionalDrift {
 				ready = false
@@ -75,7 +75,7 @@ func beforeJoin(ctx context.Context, i *installer, current intent.Config) (strin
 		}
 		select {
 		case <-wait.Done():
-			return "", errors.New("network changes unconfirmed, check existing hosts before worker admission")
+			return "", errors.New("network changes unconfirmed, check existing hosts before member admission")
 		case <-time.After(time.Second):
 		}
 	}

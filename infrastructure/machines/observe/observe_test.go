@@ -237,3 +237,42 @@ func TestFluxNeedsCompletedRollout(t *testing.T) {
 		}
 	}
 }
+
+func TestControlPlaneMemoryByMachine(t *testing.T) {
+	c := intent.Config{Machines: map[string]intent.Machine{}}
+	d := Discovery{State: reconcile.State{Machines: map[string]reconcile.Machine{}}}
+	hosts := map[string]string{"a": "cp-one", "b": "cp-two", "c": "cp-three"}
+	var nodes []node
+	var pods []pod
+	for i, name := range []string{"a", "b", "c"} {
+		id := fmt.Sprintf("59e927e5-2450-46c9-8682-07af5d6e0fd%d", i)
+		c.Machines[name] = intent.Machine{Identity: intent.Identity{UUID: id}, Role: "controlplane"}
+		d.State.Machines[name] = reconcile.Machine{Phase: reconcile.Installed, Role: "controlplane"}
+		var n node
+		n.Metadata.Name = hosts[name]
+		n.Status.NodeInfo.SystemUUID = id
+		n.Status.Allocatable = map[string]string{"memory": "1Gi"}
+		nodes = append(nodes, n)
+
+		var p pod
+		p.Metadata.Namespace, p.Metadata.Name = "kube-system", "kube-apiserver-"+hosts[name]
+		p.Spec.NodeName = hosts[name]
+		request := "384Mi"
+		if name == "b" {
+			request = "512Mi"
+		}
+		p.Spec.Containers = []container{{Name: "kube-apiserver", Resources: resources{Requests: map[string]string{"memory": request}}}}
+		pods = append(pods, p)
+	}
+	for _, order := range [][]pod{{pods[1], pods[0], pods[2]}, {pods[2], pods[0], pods[1]}} {
+		d.matchNodes(c, hosts, nodes, order, true)
+		m := d.ControlPlaneMemory
+		if len(d.Issues) > 0 || len(m) != 3 || m["a"]["kube-apiserver"] != "384Mi" || m["b"]["kube-apiserver"] != "512Mi" || m["c"]["kube-apiserver"] != "384Mi" {
+			t.Fatal("misattributed memory observations", m, d.Issues)
+		}
+	}
+	d.matchNodes(c, hosts, nodes, append(pods, pods[1]), true)
+	if len(d.Issues) != 1 || d.Issues[0].Target != "b" || d.ControlPlaneMemory["b"] != nil {
+		t.Fatal("accepted duplicate component evidence")
+	}
+}

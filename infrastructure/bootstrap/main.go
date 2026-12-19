@@ -93,9 +93,6 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 		return cmd.printValidation(desired, draft)
 	}
 	if cmd.fixture == "" {
-		if len(desired.ControlPlanes()) > 1 {
-			return cmd.stopped(errors.New("multiple control planes are valid declarations, but this installer supports only one control plane"))
-		}
 		info, err := os.Stat(cmd.path)
 		if err != nil || !info.IsDir() {
 			fmt.Fprintln(errOut, "Use the complete private instance directory for live access.")
@@ -154,10 +151,11 @@ func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.
 		if err != nil {
 			return cmd.stopped(err)
 		}
+		targets := memoryTargets(c, d)
 		if cmd.planOnly {
-			planMemory(&p, d, dns)
-		} else if needsControlPlaneRequests(d) || dns.action() != "" {
-			d, err = live.applyMemory(ctx, c, access, d, dns, cmd.step)
+			planMemory(&p, targets, dns)
+		} else if len(targets) > 0 || dns.action() != "" {
+			d, err = live.applyMemory(ctx, c, access, d, targets, dns, cmd.step)
 			if err != nil {
 				return cmd.stopped(err)
 			}
