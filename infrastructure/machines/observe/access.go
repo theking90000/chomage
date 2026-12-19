@@ -50,8 +50,9 @@ type kubeFile struct {
 	Clusters []struct {
 		Name    string `yaml:"name"`
 		Cluster struct {
-			CA     string `yaml:"certificate-authority-data"`
-			Server string `yaml:"server"`
+			CA         string `yaml:"certificate-authority-data"`
+			Server     string `yaml:"server"`
+			ServerName string `yaml:"tls-server-name,omitempty"`
 		} `yaml:"cluster"`
 	} `yaml:"clusters"`
 	Users []struct {
@@ -266,6 +267,9 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 	ctx, cl, user := k.Contexts[0], k.Clusters[0], k.Users[0]
 	if k.Current == "" || strings.HasPrefix(k.Current, "-") || ctx.Name != k.Current || cl.Name != c.Cluster.Name || ctx.Context.Cluster != cl.Name || user.Name == "" || ctx.Context.User != user.Name {
 		return Access{}, errors.New("Kubernetes context does not match the instance")
+	}
+	if server := cl.Cluster.ServerName; server != "" && (server != intent.KubernetesServerName || !c.Tunnel.HasManagementPeer()) {
+		return Access{}, errors.New("unexpected Kubernetes TLS identity")
 	}
 	u, err := url.Parse(cl.Cluster.Server)
 	if err != nil || u.Scheme != "https" || !endpoint(u.Hostname()) || u.Port() != "6443" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {

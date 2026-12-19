@@ -1,5 +1,9 @@
 package intent
 
+// KubernetesServerName is the service identity shared by the API servers.
+// It is used only for TLS verification. The transport dials private IPs.
+const KubernetesServerName = "kubernetes.default.svc"
+
 // ClientAddress selects the installed Talos and Kubernetes API address.
 // An enrolled operator must use the private node address, even when a
 // missing assignment makes it unavailable. The pinned SSH transfer uses the

@@ -368,9 +368,14 @@ func TestControlPlaneAdmission(t *testing.T) {
 		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint},
 		"10.68.0.2": {Address: "10.68.0.2", Machine: "west", Endpoint: "192.0.2.20:51999"},
 		"10.68.0.3": {Address: "10.68.0.3", Machine: "east", Endpoint: "192.0.2.30:51820"},
+		"10.68.0.4": {Address: "10.68.0.4", Machine: "ahead"},
 	}
 	tun.ControlPlanes = map[string]bool{"beacon": true, "west": true, "east": true}
 	existing := initialPayload(t, f, secrets)
+	f.enroll(t, "ahead", "")
+	existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
+	worker := initialPayload(t, f, secrets)
+	f.c.Cluster.Trust.ServiceAccountIssuer = "https://10.68.0.1:6443"
 	var second []byte
 	for _, name := range []string{"west", "east"} {
 		f.enroll(t, name, "")
@@ -378,6 +383,7 @@ func TestControlPlaneAdmission(t *testing.T) {
 		m.Role = "controlplane"
 		f.c.Machines[name] = m
 		existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
+		worker = checkedPeerPlan(t, f, "ahead", secrets, worker).Payload
 		if second != nil {
 			checkedPeerPlan(t, f, "west", secrets, second)
 		}
@@ -393,9 +399,27 @@ func TestControlPlaneAdmission(t *testing.T) {
 		if VerifyWorker(f.c, r.Installer, raw) == nil || r.Endpoint.String() != f.c.NodeAddress(f.c.Tunnel.Hub) || r.Endpoint == r.MeshIP {
 			t.Fatal("joined control plane lost its distinct identity or cluster endpoint")
 		}
+		for _, data := range [][]byte{raw, existing, worker} {
+			docs, err := configDocuments(data)
+			must(t, err)
+			if text(docs["KubeClusterConfig"], "endpoint") != privateAPIURL || docs["StaticHostConfig/10.68.0.4"] != nil {
+				t.Fatal("expected only control plane backends")
+			}
+			for _, id := range f.c.ControlPlanes() {
+				if !stringsMatch(list(docs["StaticHostConfig/"+f.c.NodeAddress(id)], "hostnames"), []string{privateAPIHost}) {
+					t.Fatal("missing private API backend", id)
+				}
+			}
+		}
+		_, after, err := f.c.JoinNetworks()
+		must(t, err)
+		if change, err := WithNetworks(worker, after, "ahead", nil, nil); err != nil || change != nil {
+			t.Fatal("unexpected second pass on worker", err)
+		}
 		second = raw
 		// Moving the management client must leave existing hosts' persistent
 		// Kubernetes endpoint unchanged during the next admission.
+		f.c.Tunnel.DefaultEndpoint = tun.Endpoint
 		f.c.Tunnel.Hub = name
 		f.c.Tunnel.Endpoint = tun.Members[r.MeshIP.String()].Endpoint
 	}

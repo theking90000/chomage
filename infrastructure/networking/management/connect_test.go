@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -76,8 +78,8 @@ func TestCancelStalledTunnel(t *testing.T) {
 	}
 }
 
-func TestSelectSurvivingControlPlane(t *testing.T) {
-	c := intent.Config{
+func gatewayFixture() intent.Config {
+	return intent.Config{
 		Machines: map[string]intent.Machine{"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "worker": {Role: "worker"}},
 		Tunnel: &intent.Tunnel{
 			Operator: &intent.TunnelPeer{Address: "10.68.0.254"},
@@ -90,6 +92,10 @@ func TestSelectSurvivingControlPlane(t *testing.T) {
 			},
 		},
 	}
+}
+
+func TestSelectSurvivingControlPlane(t *testing.T) {
+	c := gatewayFixture()
 	ctx := context.WithValue(t.Context(), directKey{}, dialer(func(_ context.Context, address netip.AddrPort) (net.Conn, error) {
 		if address.Addr().String() == "10.68.0.3" {
 			t.Error("attempted management through worker")
@@ -106,5 +112,36 @@ func TestSelectSurvivingControlPlane(t *testing.T) {
 	}
 	if _, err := Select(ctx, c, 6443); err == nil {
 		t.Fatal("selected an unavailable API")
+	}
+}
+
+func TestKubernetesReconnect(t *testing.T) {
+	c := gatewayFixture()
+	a, b := netip.MustParseAddrPort("10.68.0.1:6443"), netip.MustParseAddrPort("10.68.0.2:6443")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/readyz" {
+			t.Error("unexpected probe")
+		}
+		io.WriteString(w, "ok")
+	}))
+	defer server.Close()
+	client := server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	client.ServerName = "127.0.0.1"
+	for _, want := range []netip.AddrPort{a, b, a} {
+		ready := apiReadiness(client, destinations{a.Addr(): true, b.Addr(): true}, func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
+			if dst != want {
+				return nil, io.EOF
+			}
+			return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+		})
+		var got netip.AddrPort
+		dial := routeAPI(c, ready, func(_ context.Context, dst netip.AddrPort) (net.Conn, error) {
+			got = dst
+			return nil, io.EOF
+		})
+		dial(t.Context(), a)
+		if got != want {
+			t.Fatalf("reconnect chose %v, want %v", got, want)
+		}
 	}
 }

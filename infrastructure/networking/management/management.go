@@ -6,6 +6,7 @@ package management
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 
 type KeySource interface {
 	OperatorKey(intent.Config) ([]byte, error)
+	KubernetesTLS(intent.Config) (*tls.Config, error)
 }
 
 var errTransport = errors.New("cannot establish the private operator transport")
@@ -71,6 +73,16 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 	}
 	dial := func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
 		return stack.DialContextTCPAddrPort(ctx, dst)
+	}
+	if len(c.ControlPlanes()) > 1 {
+		client, err := source.KubernetesTLS(c)
+		if err != nil {
+			wg.Close()
+			return ctx, nil, err
+		}
+		ready := apiReadiness(client, targets, dial)
+		ctx = context.WithValue(ctx, readinessKey{}, ready)
+		dial = routeAPI(c, ready, dial)
 	}
 	out, stop, err := listen(ctx, targets, dial)
 	if err != nil {
@@ -140,10 +152,33 @@ func Select(ctx context.Context, c intent.Config, port uint16) (string, error) {
 		// The initial installation may precede the first listener.
 		return t.Hub, nil
 	}
+	if port == 6443 {
+		ready, ok := ctx.Value(readinessKey{}).(readiness)
+		if !ok {
+			return "", errTransport
+		}
+		return selectEndpoint(ctx, c, port, ready, true)
+	}
 	dial, ok := ctx.Value(directKey{}).(dialer)
 	if !ok {
 		return "", errTransport
 	}
+	return selectEndpoint(ctx, c, port, func(ctx context.Context, dst netip.AddrPort) bool {
+		conn, err := dial(ctx, dst)
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
+	}, true)
+}
+
+type readiness func(context.Context, netip.AddrPort) bool
+type readinessKey struct{}
+
+func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready readiness, preferHub bool) (string, error) {
+	t := c.Tunnel
+	planes := c.ControlPlanes()
 	wait, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	type probe struct {
@@ -159,18 +194,14 @@ func Select(ctx context.Context, c intent.Config, port uint16) (string, error) {
 		}
 		pending++
 		go func() {
-			conn, err := dial(wait, netip.AddrPortFrom(ip, port))
-			if err == nil {
-				conn.Close()
-			}
-			results <- probe{name, err == nil}
+			results <- probe{name, ready(wait, netip.AddrPortFrom(ip, port))}
 		}()
 	}
 	var candidate string
 	for range pending {
 		result := <-results
 		if result.up {
-			if result.name == t.Hub {
+			if !preferHub || result.name == t.Hub {
 				return result.name, nil
 			}
 			if candidate == "" || result.name < candidate {
@@ -182,7 +213,7 @@ func Select(ctx context.Context, c intent.Config, port uint16) (string, error) {
 		return "", err
 	}
 	if candidate == "" {
-		return "", fmt.Errorf("control plane state unknown, no private API answered on TCP %d, verify the declared WireGuard endpoints and recovery access", port)
+		return "", fmt.Errorf("control plane state unknown, no private API ready on TCP %d, verify the declared WireGuard endpoints and recovery access", port)
 	}
 	return candidate, nil
 }

@@ -49,7 +49,8 @@ func matchesNetwork(docs map[string]object, r Request) bool {
 		}
 	}
 	expected := map[string]object{"ResolverConfig": kind("ResolverConfig", object{})}
-	for _, doc := range append(network, r.additional...) {
+	network = append(network, r.additional...)
+	for _, doc := range append(network, r.apiHosts...) {
 		expected[documentID(doc)] = doc
 	}
 	expected["ResolverConfig"]["hostDNS"] = object{"enabled": true, "forwardKubeDNSToHost": true}
@@ -196,6 +197,9 @@ func verifyMachine(raw []byte, r Request, s *secrets) bool {
 // verifyControlPlaneNetwork runs after targetDocuments, both for the
 // generation check and the independent installation transport check.
 func verifyControlPlaneNetwork(docs map[string]object, r Request) bool {
+	if r.serviceAccountIssuer != "" && text(docs["KubeServiceAccountConfig"], "issuer", "issuerURL") != r.serviceAccountIssuer {
+		return false
+	}
 	for id, requests := range controlPlaneRequests {
 		if !reflect.DeepEqual(docs[id]["resources"], object{"requests": requests}) {
 			return false

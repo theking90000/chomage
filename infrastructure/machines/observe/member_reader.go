@@ -29,7 +29,7 @@ func (r *memberReader) talos(ctx context.Context, address string, kind string) (
 
 func (r *memberReader) kube(ctx context.Context, path string) ([]byte, error) {
 	b, err := r.reader.kube(ctx, path)
-	if err == nil && (path == "/api/v1/nodes" || path == "/api/v1/namespaces/kube-system" || path == "/version") && !clients.UniqueStream(b) {
+	if err == nil && (path == "/api/v1/nodes" || path == "/api/v1/namespaces/kube-system" || path == "/version" || path == "/.well-known/openid-configuration") && !clients.UniqueStream(b) {
 		return nil, errShape
 	}
 	return b, err

@@ -64,11 +64,13 @@ type Request struct {
 	Resolvers                       []netip.Addr
 	workerTrust                     intent.Trust
 	// Only a verified control plane request can authorize a roaming operator.
-	operatorKey         string
-	meshHash            [32]byte
-	nodeIPs, controlIPs []string
-	wireIngress         object
-	additional          []object
+	operatorKey          string
+	meshHash             [32]byte
+	nodeIPs, controlIPs  []string
+	wireIngress          object
+	additional           []object
+	apiHosts             []object
+	serviceAccountIssuer string
 }
 
 func hostAddress(a netip.Addr) bool {
@@ -158,6 +160,9 @@ func NewSecrets(ctx context.Context, talosVersion string) ([]byte, error) {
 }
 
 func (r Request) clusterEndpoint() string {
+	if len(r.apiHosts) != 0 {
+		return privateAPIURL
+	}
 	return "https://" + netip.AddrPortFrom(r.Endpoint, 6443).String()
 }
 

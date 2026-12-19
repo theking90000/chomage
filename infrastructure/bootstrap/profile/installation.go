@@ -3,9 +3,13 @@ package profile
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/netip"
 	"reflect"
+
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -38,6 +42,7 @@ func runtimeSubset(full, c intent.Config) bool {
 		}
 	}
 	state := intent.Installation{Machines: c.Machines, SystemUID: t.SystemUID, Joining: t.Joining, Pending: t.Pending}
+	full.Cluster.Trust.ServiceAccountIssuer = t.ServiceAccountIssuer
 	return reflect.DeepEqual(c, state.View(full))
 }
 
@@ -74,7 +79,7 @@ func issueClients(ctx context.Context, c *intent.Config, signers []byte, dst map
 	}
 	pins, tc, kc, err := talosconfig.InitialClients(ctx, talosconfig.Request{
 		Name: c.Cluster.Name, TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
-		Role: "controlplane", Endpoint: endpoint, Secrets: signers,
+		Role: "controlplane", Endpoint: endpoint, NodeCount: len(c.ControlPlanes()), Secrets: signers,
 	})
 	if err != nil {
 		return err
@@ -82,6 +87,23 @@ func issueClients(ctx context.Context, c *intent.Config, signers []byte, dst map
 	c.Cluster.Trust = pins
 	dst["talosconfig"], dst["kubeconfig"] = tc, kc
 	return nil
+}
+
+// KubernetesTLS supplies only the verified invocation's client credential
+// for private API readiness checks. No signing key leaves the profile.
+func (s *Session) KubernetesTLS(c intent.Config) (*tls.Config, error) {
+	if !s.matches(c) {
+		return nil, errDesired
+	}
+	cfg, err := clientcmd.RESTConfigFromKubeConfig(s.files["kubeconfig"])
+	if err != nil || cfg.Insecure || cfg.ServerName != intent.KubernetesServerName || len(cfg.CAData) == 0 || len(cfg.CertData) == 0 || len(cfg.KeyData) == 0 {
+		return nil, errDesired
+	}
+	t, err := rest.TLSConfigFor(cfg)
+	if err != nil {
+		return nil, errDesired
+	}
+	return t, nil
 }
 
 func (s *Session) installationMatches(c intent.Config) bool {

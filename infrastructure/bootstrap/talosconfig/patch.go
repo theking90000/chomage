@@ -176,12 +176,18 @@ func patches(r Request) ([]byte, []byte, error) {
 		subnets := []string{r.MeshIP.String() + "/32"}
 		docs = append(docs, kind("KubeNodeConfig", object{"nodeIP": object{"validSubnets": subnets}}))
 		if r.Role == "controlplane" {
+			// Talos defaults the service account issuer to the cluster URL.
+			// Preserve the existing issuer when introducing a new endpoint.
+			if r.serviceAccountIssuer != "" {
+				docs = append(docs, kind("KubeServiceAccountConfig", object{"issuer": object{"issuerURL": r.serviceAccountIssuer}}))
+			}
 			main["cluster"] = object{"etcd": object{"advertisedSubnets": subnets, "listenSubnets": subnets}}
 			api["extraArgs"] = object{"advertise-address": r.MeshIP.String()}
 			flannel = kind("KubeFlannelCNIConfig", object{"backendType": "vxlan", "backendPort": port, "backendMTU": mtu, "extraArgs": []string{"--iface=wg0"}})
 		}
 		docs = append(docs, network...)
 		docs = append(docs, r.additional...)
+		docs = append(docs, r.apiHosts...)
 	}
 	if r.Role == "controlplane" {
 		remove = append(remove, kind("KubeFlannelCNIConfig", object{"$patch": "delete"}))

@@ -180,6 +180,12 @@ All members share the Cluster's signers. Document order has no effect on trust o
 
 Use `worker` for a worker. A standalone Machine can be declared before deciding whether it will join the cluster. Each machine can have one cluster role. Bootstrap infers the necessary firewall rules directly from membership. Workers can reach the Kubernetes API. Control planes can also reach the Talos API on other nodes. These rules and recovery access are independent of explicit grants.
 
+### Kubernetes API availability
+
+With multiple control planes, bootstrap configures each node's Kubernetes endpoint as `https://api.chomage.invalid:6443`. Each [Talos static host entry](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/network/static_host.go) binds that local name to one control plane's private WireGuard address. [KubePrism](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/k8s/kubeprism_endpoints.go) uses the configured endpoint on workers and also has a local API server on control planes. A new connection can try the other addresses when a server goes offline. The host list stays in place for returning servers. This works independently of public discovery, CoreDNS and the administrator's workstation.
+
+Run `chomage` with all nodes healthy to install the private endpoint on an existing cluster. The CLI verifies the service account issuer against Kubernetes and preserves it when updating the endpoint, even if its URL contains an older member's address. The issuer identifies tokens and does not determine where a node sends API requests. A custom cluster URL or conflicting host alias stops the edit.
+
 ## ClusterAccess
 
 ```yaml
