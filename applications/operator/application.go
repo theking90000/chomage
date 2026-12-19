@@ -19,7 +19,7 @@ func releaseFor(app *object) *object {
 	pkg, _ := spec["package"].(string)
 	version, _ := spec["version"].(string)
 	values, _ := spec["values"].(fields)
-	if app.GetUID() == "" || !intent.ValidApplication(app.GetName(), pkg, version) {
+	if intent.BootstrapApplication(app.GetName(), pkg) || app.GetUID() == "" || !intent.ValidApplication(app.GetName(), pkg, version) {
 		return nil
 	}
 	release := &object{Object: fields{
@@ -42,6 +42,10 @@ func releaseFor(app *object) *object {
 }
 
 func (c controller) reconcile(ctx context.Context, name string) error {
+	// Bootstrap alone owns our release. Even status updates would imply ownership.
+	if name == intent.OperatorName {
+		return nil
+	}
 	app, err := c.apps.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil

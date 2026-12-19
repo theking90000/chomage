@@ -18,6 +18,16 @@ type GitOps struct {
 	WorkloadNamespace string `yaml:"workloadNamespace"`
 }
 
+const (
+	OperatorName    = "chomage-operator"
+	OperatorPackage = "operator"
+)
+
+// The bootstrap CLI owns the platform release, including its initial installation.
+func BootstrapApplication(name, pkg string) bool {
+	return name == OperatorName || pkg == OperatorPackage
+}
+
 // Application selects one packaged chart. Chart-specific values belong to the
 // chart schema, never to the platform binary.
 type Application struct {

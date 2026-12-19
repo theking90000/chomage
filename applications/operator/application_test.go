@@ -9,6 +9,20 @@ import (
 	"k8s.io/client-go/dynamic/fake"
 )
 
+func TestBootstrapOwnsOperator(t *testing.T) {
+	api := fake.NewSimpleDynamicClient(runtime.NewScheme())
+	c := controller{api.Resource(applications).Namespace("apps"), api.Resource(releases).Namespace("apps")}
+	if err := c.reconcile(t.Context(), "chomage-operator"); err != nil || len(api.Actions()) != 0 {
+		t.Fatal("controller tried to reconcile itself")
+	}
+	for name, pkg := range map[string]string{"chomage-operator": "http", "another": "operator"} {
+		app := &object{Object: fields{"metadata": fields{"name": name, "uid": "example"}, "spec": fields{"package": pkg, "version": "1.0.0"}}}
+		if releaseFor(app) != nil {
+			t.Fatal("reserved release reached ordinary reconciliation")
+		}
+	}
+}
+
 func TestApplication(t *testing.T) {
 	ctx := t.Context()
 	api := fake.NewSimpleDynamicClient(runtime.NewScheme())

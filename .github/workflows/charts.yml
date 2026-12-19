@@ -10,7 +10,7 @@ on:
     inputs:
       chart:
         type: choice
-        options: [all, http, dashboard]
+        options: [all, http, dashboard, operator]
         default: all
 
 permissions:
@@ -32,13 +32,17 @@ jobs:
           CHART: ${{ inputs.chart || 'all' }}
         run: |
           mkdir packages
-          for name in http dashboard; do
+          for name in http dashboard operator; do
             [[ "$CHART" == all || "$CHART" == "$name" ]] || continue
             args=()
-            if [[ "$name" == dashboard ]]; then
-              args+=(--set image.repository=ghcr.io/example/chomage/images/dashboard
-                     --set image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-                     --set binding=chomage-sync/chomage --set git.readerSecret=git-reader)
+            if [[ "$name" == operator || "$name" == dashboard ]]; then
+              args+=(--set image.repository="ghcr.io/example/chomage/images/$name"
+                     --set image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+            fi
+            if [[ "$name" == operator ]]; then
+              args+=(--set workloadNamespace=chomage-apps)
+            elif [[ "$name" == dashboard ]]; then
+              args+=(--set binding=chomage-sync/chomage --set git.readerSecret=git-reader)
             fi
             helm lint "applications/$name/chart" "${args[@]}"
             helm package "applications/$name/chart" -d packages
