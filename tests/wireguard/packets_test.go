@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/netip"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"go.yaml.in/yaml/v3"
 	"golang.zx2c4.com/wireguard/conn"
@@ -21,7 +23,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 )
 
-func topology(t *testing.T) (networking.Mesh, map[string][]byte) {
+func topology(t *testing.T, extra ...string) (networking.Mesh, map[string][]byte) {
 	t.Helper()
 	m := networking.Mesh{
 		Hub: "hub", Endpoint: netip.MustParseAddrPort("192.0.2.10:51820"),
@@ -32,7 +34,7 @@ func topology(t *testing.T) (networking.Mesh, map[string][]byte) {
 	}
 	keys := map[string][]byte{}
 	ip := netip.MustParseAddr("10.68.0.1")
-	for _, name := range []string{"hub", "first", "second"} {
+	for _, name := range append([]string{"hub", "first", "second"}, extra...) {
 		key := make([]byte, 32)
 		rand.Read(key)
 		keys[name] = key
@@ -110,16 +112,17 @@ func start(t *testing.T, m networking.Mesh, name string, key []byte) (*tuntest.C
 	var u strings.Builder
 	fmt.Fprintf(&u, "private_key=%x\n", decode(wg.PrivateKey))
 	// Ephemeral UDP ports on the worker side stand in for NAT source ports.
-	if name == m.Hub {
+	if name == m.Hub || m.Members[m.Nodes[name].Tunnel.String()].Endpoint != "" {
 		fmt.Fprintf(&u, "listen_port=%d\n", wg.ListenPort)
 	}
 	for _, p := range wg.Peers {
 		fmt.Fprintf(&u, "public_key=%x\n", decode(p.PublicKey))
 		if p.Endpoint != "" {
-			if p.Endpoint != m.Endpoint.String() || p.Keepalive != "25s" {
+			ep, err := netip.ParseAddrPort(p.Endpoint)
+			if err != nil || m.Members == nil && ep != m.Endpoint || p.Keepalive != "25s" {
 				t.Fatal("bad egress")
 			}
-			fmt.Fprintf(&u, "endpoint=127.0.0.1:%d\npersistent_keepalive_interval=25\n", m.Endpoint.Port())
+			fmt.Fprintf(&u, "endpoint=127.0.0.1:%d\npersistent_keepalive_interval=25\n", ep.Port())
 		}
 		for _, cidr := range p.AllowedIPs {
 			fmt.Fprintf(&u, "allowed_ip=%s\n", cidr)
@@ -146,11 +149,16 @@ func rebind(t *testing.T, dev *device.Device) {
 	t.Fatal("the socket kept its original port")
 }
 
-func TestTunnelLoop(t *testing.T) {
+func isolated(t *testing.T) {
+	t.Helper()
 	links, err := net.Interfaces()
 	if err != nil || len(links) != 1 || links[0].Flags&net.FlagLoopback == 0 {
 		t.Fatal("requires an isolated loopback namespace")
 	}
+}
+
+func TestTunnelLoop(t *testing.T) {
+	isolated(t)
 	m, keys := topology(t)
 	host := map[string]*tuntest.ChannelTUN{}
 	peer := map[string]*device.Device{}
@@ -205,4 +213,148 @@ func TestTunnelLoop(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	t.Log("The hub accepted only the assigned private source per peer.")
+}
+
+// Resolve the loopback transport back to its fixture endpoint, retaining
+// the real WireGuard public keys and installed allowed prefixes.
+func livePeers(t *testing.T, m networking.Mesh, dev *device.Device) []networking.PeerStatus {
+	t.Helper()
+	raw, err := dev.IpcGet()
+	if err != nil {
+		t.Fatal("reading test interface")
+	}
+	var peers []networking.PeerStatus
+	for line := range strings.SplitSeq(raw, "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		switch key {
+		case "public_key":
+			data, err := hex.DecodeString(value)
+			if err != nil {
+				t.Fatal("invalid public key")
+			}
+			peers = append(peers, networking.PeerStatus{PublicKey: base64.StdEncoding.EncodeToString(data)})
+		case "endpoint":
+			ep := netip.MustParseAddrPort(value)
+			for _, relay := range m.Members {
+				if relay.Endpoint != "" && ep.Port() == netip.MustParseAddrPort(relay.Endpoint).Port() {
+					peers[len(peers)-1].Endpoint = relay.Endpoint
+				}
+			}
+		case "allowed_ip":
+			p := &peers[len(peers)-1]
+			p.AllowedIPs = append(p.AllowedIPs, value)
+		case "persistent_keepalive_interval":
+			peers[len(peers)-1].PersistentKeepaliveInterval = value + "s"
+		}
+	}
+	return peers
+}
+
+func TestRelayFailover(t *testing.T) {
+	isolated(t)
+	m, keys := topology(t, "backup")
+	m.Members = intent.Topology{}
+	tun := &intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), Members: m.Members, Peers: map[string]intent.TunnelPeer{}}
+	for name, n := range m.Nodes {
+		ip := n.Tunnel.String()
+		endpoint := map[string]string{"hub": m.Endpoint.String(), "backup": "192.0.2.11:51821"}[name]
+		m.Members[ip] = intent.NetworkMember{Address: ip, Machine: name, Endpoint: endpoint, Relay: endpoint != ""}
+		tun.Peers[name] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: ip}
+	}
+	host := map[string]*tuntest.ChannelTUN{}
+	peer := map[string]*device.Device{}
+	for _, name := range []string{"hub", "backup", "first", "second"} {
+		host[name], peer[name] = start(t, m, name, keys[name])
+	}
+	ping := func(a, b string) []byte { return tuntest.Ping(m.Nodes[b].Tunnel, m.Nodes[a].Tunnel) }
+	hop := func(a, b string, p []byte) {
+		t.Helper()
+		select {
+		case host[a].Outbound <- p:
+		case <-time.After(time.Second):
+			t.Fatal("send timeout", a)
+		}
+		select {
+		case got := <-host[b].Inbound:
+			if !bytes.Equal(got, p) {
+				t.Fatal("unexpected packet", a, b)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("delivery timeout", a, b)
+		}
+	}
+	workers := []string{"first", "second"}
+	direct := func() {
+		for _, w := range workers {
+			for _, r := range []string{"hub", "backup"} {
+				hop(w, r, ping(w, r))
+				hop(r, w, ping(r, w))
+			}
+		}
+	}
+	direct()
+	through := func(relay string, forward bool) bool {
+		for i, src := range workers {
+			dst := workers[1-i]
+			p := ping(src, dst)
+			hop(src, relay, p)
+			if forward {
+				hop(relay, dst, p)
+			} else {
+				select {
+				case <-host[dst].Inbound:
+					t.Fatal("packet bypassed failed relay")
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+		}
+		return forward
+	}
+	through("hub", true)
+	ok := through("hub", false) // drop forwarded traffic, keep both direct tunnels up
+	direct()
+	relays := m.Members.Relays()
+	reachable := func(string) (bool, error) { return true, nil }
+	next, err := networking.RelayTrial(relays, relays[0], ok, time.Unix(60, 0), reachable)
+	if err != nil || next != relays[1] {
+		t.Fatal("no backup trial")
+	}
+	for _, w := range workers {
+		links, err := m.Members.LinksVia(tun.Peers[w].Address, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range links {
+			if link.Peer.Address == next {
+				key, _ := base64.StdEncoding.DecodeString(tun.Peers[link.Peer.Machine].PublicKey)
+				u := fmt.Sprintf("public_key=%x\nreplace_allowed_ips=true\n", key)
+				for _, prefix := range link.AllowedIPs {
+					u += "allowed_ip=" + prefix + "\n"
+				}
+				if peer[w].IpcSet(u) != nil {
+					t.Fatal("failed to move indirect routes")
+				}
+			}
+		}
+	}
+	ok = through("backup", true)
+	for _, w := range workers {
+		got := livePeers(t, m, peer[w])
+		if networking.CheckPeers(tun, w, got) != nil {
+			t.Fatal("normal reconciliation rejected the backup")
+		}
+		got[0].AllowedIPs = append(got[0].AllowedIPs, "0.0.0.0/0")
+		if networking.CheckPeers(tun, w, got) == nil {
+			t.Fatal("accepted expanded access")
+		}
+	}
+	through("backup", true)
+	// The preferred relay can answer again. Leave the verified path in
+	// service instead of disrupting both ends to test the former route.
+	active, err := networking.RelayTrial(relays, next, ok, time.Unix(120, 0), reachable)
+	if err != nil || active != next {
+		t.Fatal("unexpected failback")
+	}
+	direct()
+	through("backup", true)
 }

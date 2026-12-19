@@ -20,6 +20,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 var errRelayPolicy = errors.New("expected a private, multi-relay wg-quick export for this outbound peer")
@@ -117,32 +118,57 @@ func activeRelay(ctx context.Context, dev string, p profile.RelayPolicy) (string
 	return "", errRelayDrift
 }
 
-func probeRelay(ctx context.Context, dev string, p profile.RelayPolicy) (string, error) {
-	for _, relay := range p.Members.Relays() {
-		err := exec.CommandContext(ctx, "/usr/bin/ping", "-4", "-n", "-c", "1", "-W", "2", "-I", dev, relay).Run()
-		if err != nil {
-			var exit *exec.ExitError
-			if errors.As(err, &exit) && exit.ExitCode() == 1 {
-				continue
-			}
-			return "", errors.New("cannot probe WireGuard relays, check ping and interface permissions")
-		}
-		raw, err := wg(ctx, "show", dev, "latest-handshakes")
-		if err != nil {
-			return "", err
-		}
-		for line := range strings.SplitSeq(raw, "\n") {
-			fields := strings.Fields(line)
-			if len(fields) != 2 || fields[0] != p.Members[relay].Key {
-				continue
-			}
+func pingPeer(ctx context.Context, dev, ip string) (bool, error) {
+	err := exec.CommandContext(ctx, "/usr/bin/ping", "-4", "-n", "-c", "2", "-W", "2", "-I", dev, ip).Run()
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, errors.New("cannot probe WireGuard peers, check ping and interface permissions")
+}
+
+func relayHandshake(ctx context.Context, dev, key string) (bool, error) {
+	raw, err := wg(ctx, "show", dev, "latest-handshakes")
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.SplitSeq(raw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == key {
 			ts, err := strconv.ParseInt(fields[1], 10, 64)
-			if age := time.Since(time.Unix(ts, 0)); err == nil && age >= 0 && age <= 3*time.Minute {
-				return relay, nil
+			if err == nil {
+				age := time.Since(time.Unix(ts, 0))
+				return age >= 0 && age <= 3*time.Minute, nil
 			}
 		}
 	}
-	return "", ctx.Err()
+	return false, errRelayDrift
+}
+
+func externalTrial(ctx context.Context, dev string, p profile.RelayPolicy, active string) (string, bool, error) {
+	ok, err := checkDestinations(p.Members, p.Local, func(ip string) (bool, error) {
+		return pingPeer(ctx, dev, ip)
+	})
+	if err != nil {
+		return "", false, err
+	}
+	if ok {
+		recent, err := relayHandshake(ctx, dev, p.Members[active].Key)
+		if err != nil || !recent {
+			return "", false, errors.New("cannot confirm the active WireGuard handshake")
+		}
+	}
+	selected, err := networking.RelayTrial(p.Members.Relays(), active, ok, time.Now(), func(ip string) (bool, error) {
+		up, err := pingPeer(ctx, dev, ip)
+		if err != nil || !up {
+			return false, err
+		}
+		return relayHandshake(ctx, dev, p.Members[ip].Key)
+	})
+	return selected, ok, err
 }
 
 func watchWireGuard(ctx context.Context, args []string, out io.Writer) error {
@@ -160,10 +186,7 @@ func watchWireGuard(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		next, err := probeRelay(ctx, dev, p)
-		if err != nil {
-			return err
-		}
+		next, verified, probeErr := externalTrial(ctx, dev, p, active)
 		if next != "" && active != next {
 			if current, err := readRelayPolicy(path); err != nil || !reflect.DeepEqual(current, p) {
 				return errors.New("relay policy changed, restart the watcher with the current export")
@@ -188,8 +211,13 @@ func watchWireGuard(ctx context.Context, args []string, out io.Writer) error {
 			}
 		}
 		status := "indirect connectivity unavailable"
-		if next != "" {
-			status = "using relay " + next
+		switch {
+		case probeErr != nil:
+			status = "indirect connectivity unknown, " + probeErr.Error()
+		case verified:
+			status = "verified bidirectional traffic through " + active
+		case next != "" && active != next:
+			status += ", trying " + next + " pending traffic checks"
 		}
 		if last != status {
 			fmt.Fprintln(out, dev, status)

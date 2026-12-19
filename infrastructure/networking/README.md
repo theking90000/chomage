@@ -37,6 +37,20 @@ the inner traffic and is a single point of failure. Verify forwarding,
 reverse-path filtering, MTU and provider reachability before relying on
 this path. The patch sets no forwarding sysctls or forwarding policy.
 
+## Watching managed peers
+
+Run the watcher on a trusted host outside Kubernetes with the private checkout, master password and `kubectl-1.37`. All relays must be enrolled. The workstation verifies Talos hardware, enrolled Nodes and WireGuard layouts. Only the workstation can apply a conditional, no-reboot Talos edit. Each trial requires a fresh check of the published revision. A kernel readback and new traffic probes precede a recovery report.
+
+The optional [probe DaemonSet](relay-probe.yaml) runs a pinned BusyBox image on outbound machines with the label `chomage.dev/relay-probe=true`. Review it before installation. It needs host networking and `NET_RAW` for ICMP, which lets processes in that container create raw packets. Restrict its namespace and Pod execution rights to trusted administrators. It receives no Kubernetes token, Talos credentials, permissions to change routes or service port. Chomage does not install the probes, label machines or change admission or firewall policy.
+
+Install the DaemonSet in a dedicated, trusted namespace that permits those settings. Select every managed outbound node on that network. Verify that ICMP echo works over the WireGuard interfaces in both directions. Then start the watcher from the private checkout, for example with a network named `backbone` and namespace named `relay-monitor`.
+
+```sh
+chomage watch relays backbone --probe-namespace relay-monitor
+```
+
+The watcher checks the DaemonSet and Pod ownership before running `ping` bound to the exact interface from every participating node to every indirect peer. A completed probe showing total packet loss permits a relay trial. If the watcher loses the Kubernetes API, management access, the probe or the ability to verify a pending edit against Git, it reports unknown and stops dispatching changes. It keeps checking after the dependency recovers. With the watcher offline there is no automated switching. Keep an independent route for management and Git.
+
 ## Watching an external Linux peer
 
 An outbound-only peer with multiple authorized relays and indirect routes gets a public policy comment in its [wg-quick export](../../docs/resources/network.md#export-a-client-configuration). Keep the entire file private (mode 0600). Bring up the exported interface and run the watcher on each external outbound peer, for example as a service after wg-quick starts.
@@ -45,7 +59,7 @@ An outbound-only peer with multiple authorized relays and indirect routes gets a
 chomage watch wireguard wg0 /etc/wireguard/wg0.conf
 ```
 
-The watcher needs permission to configure that interface, Linux wireguard-tools and iputils. Relays must answer ICMP echo on their tunnel addresses. Every ten seconds it probes the declared relays through the interface in ascending address order and checks for a recent WireGuard handshake. Both peers must be able to reach the same preferred relay. When the preferred path changes, the watcher moves only indirect prefixes between authorized keys and reads back the result. It reports an outage if all relays fail and keeps watching for recovery.
+The watcher needs permission to configure that interface, Linux wireguard-tools and iputils. Relays and outbound peers must answer ICMP echo on their tunnel addresses. The watcher checks indirect traffic through that interface and verifies a recent WireGuard handshake. After loss it also checks a candidate relay directly before moving only indirect prefixes between authorized keys. It reads back the new layout and waits for traffic to resume before reporting recovery. Both watchers use common one-minute trial windows. Keep clocks synchronized and make sure both peers can reach a common relay.
 
 Single-relay configurations and direct links work without this process. Restart the interface and watcher with a fresh export after changing keys, routes or relay permissions. The watcher stops if the live keys or allowed IPs differ from every authorized configuration.
 

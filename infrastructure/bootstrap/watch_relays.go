@@ -5,19 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
+	"github.com/theking90000/chomage/infrastructure/networking"
 	"github.com/theking90000/chomage/infrastructure/networking/management"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
 // Run on a trusted host outside Kubernetes. Retain only temporary clients,
 // the private recovery tunnel and read-only Git access between observations.
-func watchRelays(ctx context.Context, network string, out io.Writer) error {
+func watchRelays(ctx context.Context, network, ns string, out io.Writer) error {
 	files, err := intent.ReadFiles(".")
 	if err != nil {
 		return err
@@ -72,18 +75,15 @@ func watchRelays(ctx context.Context, network string, out io.Writer) error {
 	}
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dirs[base.Tunnel.Hub], URL: c.GitOps.Repository}
 	source := repo.Source(c, remote.Head)
-	if err := source.Verify(ctx); err != nil {
-		return err
-	}
 	var uid, last string
 	for ctx.Err() == nil {
 		gateway, err := management.Select(ctx, base, 50000)
 		var status string
 		if err == nil {
-			status, err = reconcileRelays(ctx, source, configs[gateway], dirs[gateway], network, &uid)
+			status, err = reconcileRelays(ctx, source, configs[gateway], dirs[gateway], network, ns, &uid)
 		}
 		if err != nil {
-			status = "indirect connectivity unverified, " + err.Error()
+			status = "indirect connectivity unknown, " + err.Error()
 		}
 		if status != last {
 			fmt.Fprintln(out, network, status)
@@ -98,13 +98,17 @@ func watchRelays(ctx context.Context, network string, out io.Writer) error {
 	return nil
 }
 
-func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Config, dir, network string, uid *string) (string, error) {
+func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Config, dir, network, ns string, uid *string) (string, error) {
 	lock, err := gitaccess.LockCheckout(source.Directory())
 	if err != nil {
 		return "", err
 	}
 	defer lock.Close()
-	if err := source.Clean(ctx); err != nil {
+	verify := source.Clean
+	if *uid == "" {
+		verify = source.Verify
+	}
+	if err := verify(ctx); err != nil {
 		return "", err
 	}
 	live, err := observe.InspectMembership(ctx, c, dir)
@@ -120,35 +124,7 @@ func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Conf
 	if network == c.Tunnel.Name {
 		t = c.Tunnel
 	}
-	// The selected Talos proxy reaches every managed relay directly.
-	// An API response alone is insufficient. Verify the enrolled host,
-	// network identity and direct peer configuration before selecting it.
-	var selected string
-	for _, ip := range t.Members.Relays() {
-		name := t.Members[ip].Machine
-		wait, cancel := context.WithTimeout(ctx, 6*time.Second)
-		m, _, _, err := observe.InspectRelayPeer(wait, c, dir, name, t)
-		cancel()
-		if err == nil && live.Nodes[name] == m.Identity.UUID {
-			selected = ip
-			break
-		}
-		if err != nil && !errors.Is(err, observe.ErrTalosUnavailable) && !errors.Is(err, context.DeadlineExceeded) {
-			return "", fmt.Errorf("relay %s, %w", name, err)
-		}
-		if err == nil {
-			return "", errors.New("relay hardware differs from the enrolled node")
-		}
-	}
-	if selected == "" {
-		return "indirect connectivity unavailable, no verified relay is reachable", nil
-	}
-
-	type target struct {
-		name, from string
-		access     observe.Access
-	}
-	var changes []target
+	var targets []relayTarget
 	state := intent.Installation{SystemUID: live.UID, Machines: c.Machines}
 	c = state.View(c)
 	for _, name := range c.Names() {
@@ -164,17 +140,106 @@ func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Conf
 			return "", errors.New("outbound peer hardware differs from the enrolled node")
 		}
 		c.Machines[name] = m
-		if from != selected {
-			changes = append(changes, target{name, from, a})
-		}
+		targets = append(targets, relayTarget{name, from, a})
 	}
-	for _, change := range changes {
-		if err := peering.SwitchRelay(ctx, c, change.access, change.name, t, change.from, selected, source.Verify); err != nil {
+	if len(targets) == 0 {
+		return "", errProbe
+	}
+	a := targets[0].access
+	pods, err := probePods(ctx, a, ns)
+	if err != nil {
+		return "", err
+	}
+	return runTrial(t, targets, time.Now(), func(name, ip string) (bool, error) {
+		return probeForwarding(ctx, a, ns, pods[c.Machines[name].Hostname], t.LinkName(), ip)
+	}, func(ip string) (bool, error) {
+		name := t.Members[ip].Machine
+		wait, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		m, _, _, err := observe.InspectRelayPeer(wait, c, dir, name, t)
+		if errors.Is(err, observe.ErrTalosUnavailable) || errors.Is(err, context.DeadlineExceeded) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("relay %s, %w", name, err)
+		}
+		if live.Nodes[name] != m.Identity.UUID {
+			return false, errors.New("relay hardware differs from the enrolled node")
+		}
+		return true, nil
+	}, func(selected string) error {
+		if err := source.Verify(ctx); err != nil {
+			return err
+		}
+		for _, change := range targets {
+			if change.from != selected {
+				if err := peering.SwitchRelay(ctx, c, change.access, change.name, t, change.from, selected, source.Verify); err != nil {
+					return err
+				}
+			}
+		}
+
+		return nil
+	})
+}
+
+type relayTarget struct {
+	name, from string
+	access     observe.Access
+}
+
+func runTrial(t *intent.Tunnel, targets []relayTarget, now time.Time, probe func(string, string) (bool, error), reachable func(string) (bool, error), change func(string) error) (string, error) {
+	// Probe each ordered pair. An unavailable monitoring dependency must
+	// never become a failure vote against a functioning network.
+	active := targets[0].from
+	forwarding := true
+	for _, src := range targets {
+		if src.from != active {
+			active = "" // interrupted switch
+		}
+		ok, err := checkDestinations(t.Members, t.Peers[src.name].Address, func(ip string) (bool, error) {
+			return probe(src.name, ip)
+		})
+		if err != nil {
 			return "", err
 		}
+		forwarding = forwarding && ok
 	}
-	if len(changes) > 0 {
-		return "switched indirect routes to " + selected + ", awaiting kernel verification", nil
+	// Reachability only qualifies a candidate for a trial. Never report
+	// recovery until the next kernel read and fresh end-to-end probes.
+	selected, err := networking.RelayTrial(t.Members.Relays(), active, forwarding, now, reachable)
+
+	if err != nil {
+		return "", err
 	}
-	return "verified indirect routes through " + selected, nil
+	if forwarding && active != "" && active == selected {
+		return "verified bidirectional traffic through " + active, nil
+	}
+	if selected == "" || selected == active {
+		return "indirect connectivity unavailable, no verified forwarding path", nil
+	}
+	if err := change(selected); err != nil {
+		return "", err
+	}
+	return "indirect connectivity unavailable, trying " + selected + " pending kernel and traffic checks", nil
+}
+
+// Always probe indirect destinations, never the relay as a stand-in. Keep
+// checking after loss so a later execution error can still veto a change.
+func checkDestinations(t intent.Topology, local string, probe func(string) (bool, error)) (bool, error) {
+	all, found := true, false
+	for _, ip := range slices.Sorted(maps.Keys(t)) {
+		if ip == local || t[ip].Endpoint != "" {
+			continue
+		}
+		ok, err := probe(ip)
+		if err != nil {
+			return false, err
+		}
+		found, all = true, all && ok
+	}
+	if !found {
+		return false, errProbe
+	}
+	return all, nil
 }

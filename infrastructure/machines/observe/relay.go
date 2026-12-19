@@ -2,7 +2,6 @@ package observe
 
 import (
 	"context"
-	"errors"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -46,10 +45,9 @@ func InspectRelayPeer(ctx context.Context, c intent.Config, dir, name string, t 
 		!networking.RoutesMatch(t, name, link.Index, routes) {
 		return zero, Access{}, "", networking.ErrLinkMismatch
 	}
-	for _, relay := range t.Members.Relays() {
-		if networking.CheckPeersVia(t, name, link.Wireguard.Peers, relay) == nil {
-			return m, r.Access, relay, nil
-		}
+	relay, err := networking.ActiveRelay(t, name, link.Wireguard.Peers)
+	if err != nil || relay == "" {
+		return zero, Access{}, "", networking.ErrLinkMismatch
 	}
-	return zero, Access{}, "", errors.New("live WireGuard peers differ from all authorized relay paths")
+	return m, r.Access, relay, nil
 }
