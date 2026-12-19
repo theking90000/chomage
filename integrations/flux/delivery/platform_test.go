@@ -69,13 +69,17 @@ func (f *fakeAPI) platformChildren(k *client) {
 func TestPlatformDiagnostics(t *testing.T) {
 	for _, test := range []struct {
 		name, want string
+		stop       stopCode
 	}{
-		{"healthy", ""}, {"fetch", "GitRepository"}, {"apply", "instance Kustomization"}, {"declaration", "Application/chomage"},
-		{"cluster", "stale Cluster"}, {"foreign chart", "unverified Flux ownership"}, {"wrong chart", "chart for HelmRelease"}, {"observation", "operator to observe"}, {"grant", "delegation unavailable"},
-		{"operator down", "operator unavailable"}, {"artifact", "Chomage OCI artifact"}, {"sync", "platform Kustomization"},
-		{"schema", "HelmRelease/chomage-crds"}, {"digest", "HelmRelease/chomage-operator"},
-		{"chart", "chomage-crds chart artifact"}, {"rollout", "Deployment/chomage-operator-network"},
-		{"failure", "rollout failed"}, {"scheduling", "insufficient schedulable memory"},
+		{"healthy", "", ""}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
+		{"declaration", "Application/chomage", ""}, {"cluster", "stale Cluster", blocked},
+		{"foreign chart", "unverified Flux ownership", blocked}, {"wrong chart", "chart for HelmRelease", blocked},
+		{"observation", "operator to observe", ""}, {"grant", "delegation unavailable", ""},
+		{"operator down", "operator unavailable", blocked}, {"artifact", "Chomage OCI artifact", ""},
+		{"sync", "platform Kustomization", ""}, {"schema", "HelmRelease/chomage-crds", failed},
+		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chomage-crds chart artifact", ""},
+		{"rollout", "Deployment/chomage-operator-network", ""}, {"failure", "rollout failed", failed},
+		{"scheduling", "insufficient schedulable memory", blocked}, {"read", "could not confirm", unknown},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -118,6 +122,9 @@ func TestPlatformDiagnostics(t *testing.T) {
 			case "grant":
 				old()
 				condition(app, "Ready")["reason"] = "AwaitingDelegation"
+			case "read":
+				condition(app, "Ready")["status"] = "Unknown"
+				condition(app, "Ready")["reason"] = "SourceReadFailed"
 			case "operator down":
 				old()
 				delete(f.live, operatorDeployment)
@@ -153,11 +160,16 @@ func TestPlatformDiagnostics(t *testing.T) {
 			must(t, err)
 			state, err := k.verifyObserved(ctx, objects, live)
 			must(t, err)
-			if !strings.Contains(state.pending, test.want) || (test.want == "") != (state.pending == "") || strings.Contains(state.pending, marker) || len(f.writes) != 0 {
+			if !strings.Contains(state.message, test.want) || (test.want == "") != (state.message == "") || strings.Contains(state.message, marker) || len(f.writes) != 0 {
 				t.Fatal("wrong or unsafe diagnostic", state)
 			}
-			if (test.name == "operator down" || test.name == "schema" || test.name == "failure" || test.name == "scheduling") && !state.stop {
-				t.Fatal("waiting past actionable failure")
+			pending, err := state.progress()
+			if test.stop == "" {
+				if err != nil || pending != state.message {
+					t.Fatal("unexpected blocker", pending, err)
+				}
+			} else if err == nil || pending != "" || BlockerCode(err) != string(test.stop) {
+				t.Fatal("wrong delivery outcome", test.stop, pending, err)
 			}
 		})
 	}
@@ -183,7 +195,7 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 	if len(changes) != 1 || !changes[0].grantsSelfUpdate() {
 		t.Fatal("missing grant plan")
 	}
-	if err := k.applyChanges(t.Context(), changes, nil, &Result{}); err == nil || !strings.Contains(err.Error(), "stale Cluster") || len(f.writes) != 0 {
+	if err := k.applyChanges(t.Context(), changes, nil, &Result{}); err == nil || BlockerCode(err) != "blocked" || !strings.Contains(err.Error(), "stale Cluster") || len(f.writes) != 0 {
 		t.Fatal("granted stale delegation", err)
 	}
 }
