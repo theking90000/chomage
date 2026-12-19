@@ -150,25 +150,55 @@ func Select(ctx context.Context, c intent.Config, port uint16) (string, error) {
 		// The initial installation may precede the first listener.
 		return t.Hub, nil
 	}
-	if port == 50000 {
-		ready, ok := ctx.Value(talosKey{}).(readiness)
-		if !ok {
-			return "", errTransport
-		}
-		return selectEndpoint(ctx, c, port, ready, true)
-	}
-	dial, ok := ctx.Value(directKey{}).(dialer)
+	ready, ok := endpointCheck(ctx, port)
 	if !ok {
 		return "", errTransport
 	}
-	return selectEndpoint(ctx, c, port, func(ctx context.Context, address netip.AddrPort) (bool, error) {
+	return selectEndpoint(ctx, c, port, ready, true)
+}
+
+// SelectForEnrollment also requires a working Talos proxy. An incoming
+// member can answer Talos before Kubernetes has joined, and a working
+// Kubernetes listener alone cannot establish that Talos is responsive.
+func SelectForEnrollment(ctx context.Context, c intent.Config) (string, error) {
+	if len(c.ControlPlanes()) <= 1 {
+		return Select(ctx, c, 6443)
+	}
+	api, ok := endpointCheck(ctx, 6443)
+	talos, authorized := endpointCheck(ctx, 50000)
+	if !ok || !authorized || !c.Tunnel.HasManagementPeer() {
+		return "", errTransport
+	}
+	check := func(ctx context.Context, dst netip.AddrPort) (bool, error) {
+		if up, err := api(ctx, dst); err != nil || !up {
+			return false, err
+		}
+		return talos(ctx, netip.AddrPortFrom(dst.Addr(), 50000))
+	}
+	name, err := selectEndpoint(ctx, c, 6443, check, true)
+	if err != nil {
+		return "", fmt.Errorf("enrollment needs a private control plane serving both Kubernetes and authenticated Talos, %w", err)
+	}
+	return name, nil
+}
+
+func endpointCheck(ctx context.Context, port uint16) (readiness, bool) {
+	if port == 50000 {
+		ready, ok := ctx.Value(talosKey{}).(readiness)
+		return ready, ok
+	}
+	dial, ok := ctx.Value(directKey{}).(dialer)
+	if !ok {
+		return nil, false
+	}
+	return func(ctx context.Context, address netip.AddrPort) (bool, error) {
 		conn, err := dial(ctx, address)
 		if err != nil {
 			return false, nil
 		}
 		conn.Close()
 		return true, nil
-	}, true)
+	}, true
 }
 
 type readiness func(context.Context, netip.AddrPort) (bool, error)
@@ -219,7 +249,7 @@ func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready rea
 		if port == 50000 {
 			return "", errors.New("control plane state unknown, no authenticated Talos version read succeeded on private port 50000, verify WireGuard endpoints and recovery access")
 		}
-		return "", fmt.Errorf("control plane state unknown, no private API answered on TCP %d, verify the declared WireGuard endpoints and recovery access", port)
+		return "", errors.New("control plane state unknown, no candidate passed the required API checks, verify the declared WireGuard endpoints and recovery access")
 	}
 	return candidate, nil
 }
