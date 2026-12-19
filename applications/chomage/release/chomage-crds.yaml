@@ -1,0 +1,38 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: chomage-crds
+  namespace: chomage-crds
+spec:
+  interval: 10m
+  url: oci://${registry}/charts/chomage-crds
+  ref:
+    digest: sha256:acd5108545286945c9cc4e4fefdc9fac8392ba2f550eb4e6e1095ed019d18bbb
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: chomage-crds
+  namespace: chomage-crds
+spec:
+  interval: 10m
+  releaseName: chomage-crds
+  serviceAccountName: chomage-crds-install
+  chartRef:
+    kind: OCIRepository
+    name: chomage-crds
+  driftDetection:
+    mode: enabled
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 1m
+  upgrade:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 1m
