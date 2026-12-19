@@ -143,12 +143,11 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	last := ""
 	for {
 		state, err := k.verifyObserved(ctx, objects, observed)
-		out.Pending = state.pending
 		observed = nil
 		if err != nil {
 			return out, err
 		}
-		if out.Pending == "" {
+		if state.message == "" {
 			if len(isolated.objects) > 0 {
 				step("Checking repository application delivery")
 			}
@@ -169,17 +168,18 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 				chain = append(chain, o)
 			}
 		}
-		for out.Pending != "" {
-			if planOnly || state.stop {
-				return out, nil
+		for state.message != "" {
+			if planOnly || state.stop != "" {
+				out.Pending, err = state.progress()
+				return out, err
 			}
-			if out.Pending != last {
-				step(out.Pending)
-				last = out.Pending
+			if state.message != last {
+				step(state.message)
+				last = state.message
 			}
 			select {
 			case <-ctx.Done():
-				return out, fmt.Errorf("convergence interrupted while %s, rerun chomage", out.Pending)
+				return out, deliveryState{"convergence interrupted while " + state.message + ", rerun chomage", unknown}
 			case <-time.After(5 * time.Second):
 			}
 			live, err := k.readAll(ctx, chain)
@@ -190,7 +190,6 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			if err != nil {
 				return out, err
 			}
-			out.Pending = state.pending
 		}
 	}
 }

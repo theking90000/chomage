@@ -169,13 +169,13 @@ func (k client) deliverRepository(ctx context.Context, p repositoryPlan, planOnl
 		if err != nil {
 			return err
 		}
-		out.Pending = pending
 		if pending == "" || planOnly {
+			out.Pending = pending
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("repository application readiness unconfirmed, check the selected chart and rollout")
+			return deliveryState{"repository application readiness unconfirmed, check the selected chart and rollout", unknown}
 		case <-time.After(5 * time.Second):
 		}
 	}
@@ -196,6 +196,9 @@ func (k client) awaitChart(ctx context.Context, source kubernetes.Object) error 
 				return k.checkSource(ctx)
 			}
 			return nil
+		}
+		if state := fluxWait(live, "repository application chart"); state.stop != "" {
+			return state
 		}
 		select {
 		case <-ctx.Done():
@@ -225,8 +228,11 @@ func (k client) checkRepositoryStep(ctx context.Context, p repositoryPlan, index
 	if err = k.repositoryBoundary(ctx, p.objects, index); err != nil {
 		return err
 	}
-	pending, e := k.postconditions(ctx, k.revision)
-	if e != nil || pending != "" {
+	pending, err := k.postconditions(ctx, k.revision)
+	if err != nil {
+		return err
+	}
+	if pending != "" {
 		return errors.New("the active Git delivery binding changed before repository delegation")
 	}
 	return ctx.Err()
@@ -252,7 +258,7 @@ func (k client) repositoryReady(ctx context.Context, p repositoryPlan) (string, 
 			release = live
 		}
 		if fluxKind(o.Kind) && !current(live, o.Kind, revision) {
-			return "waiting for repository application " + o.Kind, nil
+			return fluxWait(live, "repository application "+o.Kind).progress()
 		}
 	}
 	if err := k.repositoryBoundary(ctx, p.objects, len(p.objects)); err != nil {
@@ -261,7 +267,7 @@ func (k client) repositoryReady(ctx context.Context, p repositoryPlan) (string, 
 	_, a, _ := k.config.RepositoryClient()
 	digest := a.Repository.ChartDigest
 	if !current(release, "HelmRelease", digest) {
-		return "waiting for the pinned repository application release", nil
+		return fluxWait(release, "the pinned repository application release").progress()
 	}
 	if !chartVersionMatches(release, a.Version, digest) {
 		return "", fmt.Errorf("published OCI chart differs from version %s and its reviewed digest", a.Version)

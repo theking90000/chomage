@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -130,19 +131,19 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 	} else {
 		fmt.Fprintln(w, "Flux state unknown")
 	}
-	if d := r.Delivery; d != nil {
-		if d.Verified {
-			fmt.Fprintf(w, "Git main %.12s · verified\n", d.Revision)
-		}
-		if d.Pending != "" {
-			fmt.Fprintln(w, "PENDING ", d.Pending)
-		}
+	if d := r.Delivery; d != nil && d.Verified {
+		fmt.Fprintf(w, "Git main %.12s · verified\n", d.Revision)
 	}
 	for _, b := range r.Plan.Blockers {
-		fmt.Fprintf(w, "BLOCKED  %s · %s\n", b.Target, b.Reason)
+		label := "BLOCKED"
+		if b.Code == "failed" || b.Code == "unknown" {
+			label = strings.ToUpper(b.Code)
+		}
+		fmt.Fprintf(w, "%-8s %s · %s\n", label, b.Target, b.Reason)
 	}
 	for _, ch := range r.Plan.Changes {
-		if r.Delivery != nil && ch.Target == "gitops" && ch.Reason == r.Delivery.Pending {
+		if ch.Code == "pending" {
+			fmt.Fprintf(w, "PENDING  %s · %s\n", ch.Target, ch.Reason)
 			continue
 		}
 		if r.Mode == "reconcile" && (ch.Target == "flux" || ch.Target == "gitops") {

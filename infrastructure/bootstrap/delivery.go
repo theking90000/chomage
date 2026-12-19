@@ -35,10 +35,10 @@ func (live liveSession) deliver(ctx context.Context, cmd command, c intent.Confi
 
 	switch {
 	case e != nil:
-		p.Block("gitops", "delivery", e.Error())
+		p.Block("gitops", delivery.BlockerCode(e), e.Error())
 	case !result.Verified:
 		for _, op := range result.Proposed {
-			p.Change("gitops", "delivery", op)
+			p.Change("gitops", "drift", op)
 		}
 		if result.Pending != "" {
 			p.Change("gitops", "pending", result.Pending)

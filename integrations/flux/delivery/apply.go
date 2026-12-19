@@ -50,16 +50,16 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 			return err
 		}
 		state, err := k.readiness(ctx, sources, live, grant)
-		if err != nil || state.pending == "" {
+		if err != nil || state.message == "" {
 			return err
 		}
-		if grant && state.stop {
-			return fmt.Errorf("%w, %s", errOperatorPending, state.pending)
+		if state.stop != "" {
+			return state
 		}
 		select {
 		case <-ctx.Done():
 			if grant && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return fmt.Errorf("%w, %s", errOperatorPending, state.pending)
+				return fmt.Errorf("%w, %s", errOperatorPending, state.message)
 			}
 			return ctx.Err()
 		case <-time.After(5 * time.Second):
@@ -142,18 +142,25 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if remaining, err := k.inspect(o, live); err != nil || remaining != nil {
 			return errConcurrent
 		}
-		if a.grantsSelfUpdate() && (o.Kind == "GitRepository" || o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding) && !current(live, o.Kind, k.fluxRevision(k.revision)) {
-			return fmt.Errorf("%w, %s no longer observes the published revision", errOperatorPending, o.Kind)
-		}
-		if a.upgrade && (o.Kind == "HelmRepository" || o.Kind == "GitRepository") && !current(live, o.Kind, k.fluxRevision(k.revision)) {
+		grantSource := a.grantsSelfUpdate() && (o.Kind == "GitRepository" || o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding)
+		upgradeSource := a.upgrade && (o.Kind == "HelmRepository" || o.Kind == "GitRepository")
+		if (grantSource || upgradeSource) && !current(live, o.Kind, k.fluxRevision(k.revision)) {
+			if state := fluxWait(live, o.Kind); state.stop != "" {
+				return state
+			}
+			if grantSource {
+				return fmt.Errorf("%w, %s no longer observes the published revision", errOperatorPending, o.Kind)
+			}
 			return errSourcePending
 		}
 	}
 	if a.grantsSelfUpdate() {
 		if _, state, err := k.liveDeclarations(ctx); err != nil {
 			return err
-		} else if state.pending != "" {
-			return fmt.Errorf("%w, %s", errOperatorPending, state.pending)
+		} else if state.stop != "" {
+			return state
+		} else if state.message != "" {
+			return fmt.Errorf("%w, %s", errOperatorPending, state.message)
 		}
 		if err := k.verifySourceGuard(ctx); err != nil {
 			return err

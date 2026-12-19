@@ -2,6 +2,8 @@
 
 Bootstrap calls `Reconcile` after authenticating the platform and checking the [Flux controllers](../controllers/). It supplies the same read-only Git source used for machine reconciliation, authenticated API access and credentials from the unlocked master session. `--plan` compares the bindings without writing. Delivery has no Git publication capability.
 
+With `--json`, look for `gitops` in the plan. A proposed correction (`drift`) or a dependency still progressing (`pending`) appears in `plan.changes` and gives exit 2. A current failure (`failed`), a refusal requiring intervention (`blocked`) or an unavailable observation (`unknown`) appears in `plan.blockers` and gives exit 3. Only progress can populate `delivery.pending`.
+
 ## Authority for one invocation
 
 A reviewed commit on the instance's `main` branch declares what to reconcile. The CLI unlocks the encrypted identities, verifies the checkout and authenticates remote `main`. Standalone delivery, persistent profile approvals and per-binding confirmation callbacks have been retired. An old `delivery.json` is ignored and left untouched. Recovery needs the trusted checkout and master password. [Explicit edits and destructive machine operations](../../../docs/ownership.md) retain their separate approvals.
