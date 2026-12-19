@@ -14,7 +14,7 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 
 ## Interactive creation
 
-Run `chomage create machine` to publish a declaration and its credentials without installing the machine. The first Machine is the control plane. Choose its optional Tunnel before issuing client certificates. You can also write the YAML by hand. Run `chomage` to review any outstanding changes and apply the configuration.
+Run `chomage create machine` to publish a declaration and its credentials without installing the machine. The first Machine is the control plane. Choose its optional Tunnel before issuing client certificates. You can also write the YAML by hand. Commit and push by hand or use `chomage publish` to review and publish. Run `chomage` to reconcile the committed revision.
 
 ## Machine
 

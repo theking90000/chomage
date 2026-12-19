@@ -19,22 +19,22 @@ type upstream interface {
 }
 
 // Source is the exact public intent and revision selected for this run.
-// Observations belong to a separate copy. Only prepare can publish changes.
+// An installer can read remote main but cannot publish through this handle.
 type Source struct {
 	Desired  intent.Config
 	checkout gitaccess.Checkout
-	remote   upstream
+	head     func(context.Context) (string, error)
 }
 
 func (s Source) Revision() string { return s.checkout.Revision() }
 
-var errRevision = errors.New("main changed, synchronize the checkout and rerun chomage")
+var errRevision = errors.New("local and remote main differ, synchronize the checkout or run chomage publish for local commits")
 
 func (s Source) Verify(ctx context.Context) error {
 	if err := s.checkout.Clean(ctx, s.Desired); err != nil {
 		return err
 	}
-	head, err := s.remote.Head(ctx)
+	head, err := s.head(ctx)
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func proposal(ctx context.Context, ui terminal, original intent.Files, c intent.
 	files := maps.Clone(original)
 	var err error
 	switch {
-	case len(c.Machines) == 0 && kind != "tunnel":
+	case len(c.Machines) == 0 && kind == "machine":
 		c, err = ui.firstMachine(ctx, files, c)
 	case kind != "":
 		err = ui.interactive(func(t terminal) error {
@@ -102,8 +102,8 @@ func proposal(ctx context.Context, ui terminal, original intent.Files, c intent.
 
 // Review both already committed work and the proposed staging tree. Re-read
 // the branch before creating a commit and again when publishing its exact ID.
-func (s *Source) publish(ctx context.Context, ui terminal, original, next intent.Files, desired intent.Config) error {
-	previous, err := s.remote.Head(ctx)
+func publish(ctx context.Context, s *Source, remote upstream, ui terminal, original, next intent.Files, desired intent.Config) error {
+	previous, err := s.head(ctx)
 	if err != nil {
 		return err
 	}
@@ -126,7 +126,7 @@ func (s *Source) publish(ctx context.Context, ui terminal, original, next intent
 		if err := ui.git(ctx, patch, question+" "+desired.GitOps.Repository+"?"); err != nil {
 			return err
 		}
-		if current, err := s.remote.Head(ctx); err != nil || current != previous {
+		if current, err := s.head(ctx); err != nil || current != previous {
 			return errRevision
 		}
 		return ctx.Err()
@@ -151,8 +151,8 @@ func (s *Source) publish(ctx context.Context, ui terminal, original, next intent
 		if err = repo.Clean(ctx, desired); err != nil {
 			return err
 		}
-		if err = s.remote.Publish(ctx, previous, repo.Revision(), false); err != nil {
-			return fmt.Errorf("local commit saved, rerun chomage to review publication, %w", err)
+		if err = remote.Publish(ctx, previous, repo.Revision(), false); err != nil {
+			return fmt.Errorf("local commit saved, rerun chomage publish to review publication, %w", err)
 		}
 		if err = repo.Track(ctx, previous); err != nil {
 			return err
@@ -184,12 +184,13 @@ func prepare(ctx context.Context, root string, c intent.Config, keys *profile.Se
 	if err != nil {
 		return s, err
 	}
-	dir, err := keys.Runtime()
+	dir, err := keys.Publisher()
 	if err != nil {
 		return s, err
 	}
-	s = Source{Desired: c, checkout: repo, remote: gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}}
-	if err = s.publish(ctx, ui, original, next, desired); err != nil {
+	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}
+	s = Source{Desired: c, checkout: repo, head: remote.Head}
+	if err = publish(ctx, &s, remote, ui, original, next, desired); err != nil {
 		return s, err
 	}
 	return s, keys.Verify(root, desired)

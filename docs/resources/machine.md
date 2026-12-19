@@ -16,7 +16,7 @@ spec:
   address: 192.0.2.10
 ```
 
-Run `chomage` from the checkout. The command reviews unpublished changes and any new credentials together. With no Machine declared, it offers to create one. Declare a [Tunnel](tunnel.md) before client issuance if you want private administration or workers.
+Commit the YAML and push to `main`, then run `chomage` from a clean checkout. It reads Git without making edits. A standalone Machine can use temporary client profiles issued from the signers created at init. For a [Tunnel](tunnel.md), declare it alongside the Machine and run `chomage publish` to review the peers and encrypted keys in one commit.
 
 Register the public line from [Key](key.md) `machine`, field `spec.publicKey`, on the Debian account. This is the machine **login** key. The server has its own **host** key. The disk prompt displays its Ed25519 fingerprint. Verify this against an independently trusted source before accepting first use.
 

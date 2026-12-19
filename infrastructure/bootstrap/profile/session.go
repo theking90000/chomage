@@ -111,7 +111,7 @@ func (s *Session) Close() {
 // ClientFile passes only the selected client profile to a native tool.
 // No Git, machine or signer identity is projected into the child's home.
 func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
-	if !s.matches(c) || s.files["talosconfig"] == nil {
+	if !s.matches(c) {
 		return nil, errDesired
 	}
 	var name string
@@ -142,7 +142,15 @@ func (s *Session) Runtime() (string, error) {
 	if err := s.activeClients(); err != nil {
 		return "", err
 	}
-	return s.project(false)
+	return s.project("platform", "known_hosts", "flux", "kubeconfig", "talosconfig")
+}
+
+// Publisher exposes the instance writer only to explicit Git editing commands.
+func (s *Session) Publisher() (string, error) {
+	if !s.HasPublisher() {
+		return "", errors.New("publication requires the Git writer and Flux reader")
+	}
+	return s.project("publisher", "known_hosts", "flux", "git-writer")
 }
 
 // Publication is restricted to the first push. It projects the optional
@@ -151,7 +159,7 @@ func (s *Session) Publication() (string, error) {
 	if !s.HasPublisher() || s.files["talosconfig"] != nil {
 		return "", errors.New("initial publication requires the original Git identities")
 	}
-	return s.project(true)
+	return s.project("first-push", "known_hosts", "flux", "git-writer", "dashboard-writer")
 }
 
 // Scratch is a private tmpfs directory scoped to the current session.
@@ -175,17 +183,11 @@ func (s *Session) Scratch() (string, error) {
 	return s.temp, nil
 }
 
-func (s *Session) project(publication bool) (string, error) {
+func (s *Session) project(dir string, names ...string) (string, error) {
 	if _, err := s.Scratch(); err != nil {
 		return "", err
 	}
 	material := map[string][]byte{}
-	names := []string{"known_hosts", "flux", "git-writer"}
-	if publication {
-		names = append(names, "dashboard-writer")
-	} else {
-		names = append(names, "kubeconfig", "talosconfig")
-	}
 	for _, name := range names {
 		b := s.files[name]
 		if next := s.pending[name]; next != nil {
@@ -194,13 +196,6 @@ func (s *Session) project(publication bool) (string, error) {
 		if len(b) > 0 {
 			material[name] = b
 		}
-	}
-	// No partial upgrade to a profile which external programs might be using.
-	dir := "git"
-	if publication {
-		dir = "first-push"
-	} else if material["talosconfig"] != nil {
-		dir = "platform"
 	}
 	path := filepath.Join(s.temp, dir)
 	if err := recovery.Install(path, material); err != nil {

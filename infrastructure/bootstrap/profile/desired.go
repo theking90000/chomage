@@ -101,7 +101,7 @@ func archivedAccess(c intent.Config, files map[string][]byte) error {
 // Pins returns only the fingerprints of the authenticated signing pairs.
 // No UID, phase, or hardware observations are imported from the checkout.
 func (s *Session) Pins(c intent.Config) (intent.Trust, error) {
-	if !s.matches(c) || s.files["talosconfig"] == nil || s.files["kubeconfig"] == nil {
+	if !s.matches(c) {
 		return intent.Trust{}, errOwner
 	}
 	full := s.inventory(c)
@@ -119,17 +119,26 @@ func (s *Session) Pins(c intent.Config) (intent.Trust, error) {
 // Only actual client use may mint an ephemeral replacement. Keep the
 // originally authenticated bytes for Verify and every future proposal.
 func (s *Session) activeClients() error {
-	if s.desired == nil || s.files["talosconfig"] == nil {
+	if s.desired == nil || len(s.desired.Machines) == 0 {
 		return nil
 	}
 	c, err := accessConfig(*s.desired, s.files)
 	if err != nil {
 		return err
 	}
+	// A hand-written first Machine can use the signers from init directly.
+	// An incomplete or tampered archive is rejected during OpenDesired.
+	if s.files["talosconfig"] == nil && s.files["kubeconfig"] == nil && s.pending == nil {
+		pair := map[string][]byte{}
+		if err := issueClients(context.Background(), c, s.files["talos-secrets.yaml"], pair); err != nil {
+			return err
+		}
+		s.pending = pair
+	}
 	active := maps.Clone(s.files)
 	maps.Copy(active, s.pending)
-	if validateClients(c, active) == nil {
-		return nil
+	if err = validateClients(c, active); err == nil || s.files["talosconfig"] == nil {
+		return err
 	}
 	replacements := map[string][]byte{}
 	if _, err := stageClients(context.Background(), c, s.files, replacements, func(Reissued) bool { return true }); err != nil {

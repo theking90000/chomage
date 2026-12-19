@@ -12,22 +12,28 @@ import (
 
 const createUsage = `Usage
   chomage create [machine|tunnel]
+  chomage publish
 
-Review, commit and push a resource and its keys without applying infrastructure
-changes. Run chomage in the instance checkout when ready to apply.
+Create a resource interactively or publish existing YAML edits. Both commands
+review the exact diff, commit and push without applying infrastructure changes.
 `
 
-func Create(ctx context.Context, args []string, out io.Writer) error {
+func Edit(ctx context.Context, command string, args []string, out io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, err := io.WriteString(out, createUsage)
 		return err
 	}
-	kind := "machine"
-	if len(args) == 1 {
-		kind = strings.ToLower(args[0])
-	}
-	if len(args) > 1 || kind != "machine" && kind != "tunnel" {
-		return errors.New("use chomage create [machine|tunnel]")
+	var kind string
+	if command == "create" {
+		kind = "machine"
+		if len(args) == 1 {
+			kind = strings.ToLower(args[0])
+		}
+		if len(args) > 1 || kind != "machine" && kind != "tunnel" {
+			return errors.New("use chomage create [machine|tunnel]")
+		}
+	} else if command != "publish" || len(args) != 0 {
+		return errors.New("use chomage publish")
 	}
 	files, err := intent.ReadFiles(".")
 	if err != nil {

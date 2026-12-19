@@ -39,7 +39,7 @@ spec:
 | `sops` | Public age recipient and its encrypted private identity | Init |
 | `talos-ca`, `etcd-ca`, `kubernetes-ca`, `kubernetes-aggregator-ca`, `kubernetes-service-account` | Native certificate issuers and service account signing key | Init |
 | `cluster-id`, `cluster-secret`, `bootstrap-token`, `trustd-token`, `secretbox-encryption-secret` or `aescbc-encryption-secret` | Remaining native Talos cluster secrets | Init |
-| `talos-client`, `kubernetes-client` | Client certificate, private key, trust chain and endpoint for each native tool | First enrollment |
+| `talos-client`, `kubernetes-client` | Client certificate, private key, trust chain and endpoint for each native tool | Explicit creation or publication. For a handwritten standalone Machine, session clients can be issued in memory. |
 | `wireguard-operator` | Portable administrative peer, independent of the guests | Tunnel enrollment |
 | `wireguard-<uuid>` | Private peer identity assigned to one declared machine | Each Tunnel member's enrollment |
 

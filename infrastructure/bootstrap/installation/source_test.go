@@ -116,7 +116,7 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *Source, *upstreamS
 	repo, err := gitaccess.OpenCheckout(t.Context(), dir, c)
 	must(t, err)
 	remote := &upstreamStub{head: repo.Revision()}
-	return c, s, &Source{Desired: c, checkout: repo, remote: remote}, remote
+	return c, s, &Source{Desired: c, checkout: repo, head: remote.Head}, remote
 }
 
 func answers(values ...string) terminal {
@@ -151,6 +151,20 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 		session, err := profile.OpenDesired(ctx, root, c)
 		must(t, err)
 		defer session.Close()
+		if answer == "n" {
+			// A handwritten Machine is usable from the original signers.
+			// Reconciliation does not need, or receive, a Git writer.
+			dir, e := session.Runtime()
+			must(t, e)
+			for _, name := range []string{"talosconfig", "kubeconfig", "flux"} {
+				_, e = os.Stat(filepath.Join(dir, name))
+				must(t, e)
+			}
+			if _, e = os.Stat(filepath.Join(dir, "git-writer")); !errors.Is(e, os.ErrNotExist) {
+				t.Fatal("publisher present in reconciliation profile")
+			}
+			must(t, session.Verify(root, c))
+		}
 		s.Desired = c
 		s.checkout, err = gitaccess.OpenEditable(ctx, root, c)
 		must(t, err)
@@ -163,7 +177,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 			t.Fatal("observations in desired state")
 		}
 		previous := s.Revision()
-		err = s.publish(ctx, ui, original, next, desired)
+		err = publish(ctx, s, remote, ui, original, next, desired)
 		after, e := intent.ReadFiles(root)
 		must(t, e)
 		if answer == "n" {

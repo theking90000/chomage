@@ -54,7 +54,7 @@ def invoke(cwd, env, *args, password=None, expect=0):
         if password is not None:
             os.close(read_fd)
     if result.returncode != expect:
-        raise RuntimeError(f"Unexpected exit {result.returncode} for {args[1]}")
+        raise RuntimeError(f"Unexpected exit {result.returncode} for {args[1] if len(args) > 1 else 'reconcile'}")
     if password and password in result.stdout + result.stderr:
         raise RuntimeError("Credential disclosed in command output")
     return result.stdout
@@ -91,6 +91,12 @@ def exercise(root):
         raise RuntimeError("The initial plan must explain enrollment without network or credentials")
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Planning changed the instance")
+    initial = invoke(source, first, "git", "rev-parse", "HEAD")
+    empty_run = invoke(source, first, TOOL, expect=2)
+    if b"chomage create machine" not in empty_run or b"diff --git" in empty_run:
+        raise RuntimeError("Reconciliation tried to author a Machine")
+    if invoke(source, first, "git", "rev-parse", "HEAD") != initial or invoke(source, first, "git", "status", "--porcelain"):
+        raise RuntimeError("Reconciliation changed the initial checkout")
     keyfile = source / "keys.yaml"
     keys = list(yaml.safe_load_all(keyfile.read_bytes()))
     by_name = {d["metadata"]["name"]: d["spec"] for d in keys if d["kind"] == "Key"}
@@ -132,6 +138,12 @@ def exercise(root):
     keyfile.unlink()
     (clone / "cluster.yaml").unlink()
     before = merged.read_bytes()
+    index = (clone / ".git/index").read_bytes()
+    rejected = subprocess.run([TOOL], cwd=clone, env=second, capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
+    if (rejected.returncode != 1 or b"clean main checkout" not in rejected.stderr
+            or b"diff --git" in rejected.stdout + rejected.stderr
+            or (clone / ".git/index").read_bytes() != index or merged.read_bytes() != before):
+        raise RuntimeError("Uncommitted edits must stop reconciliation without touching Git")
     invoke(clone, second, TOOL, "--validate")
     preview = json.loads(invoke(clone, second, TOOL, "--plan", "--json", expect=2))
     if preview.get("observed") is not False or "beacon" not in preview.get("next", ""):

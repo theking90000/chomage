@@ -16,12 +16,13 @@ Start in a protected instance checkout. Run `chomage` or its equivalent `bootstr
 ```sh
 chomage init workshop
 cd workshop
+chomage create machine
 chomage
 ```
 
-1. Register the public keys shown during init. Write a [Machine](../../../docs/resources/machine.md) in any YAML file. For private administration, include a [Tunnel](../../../docs/resources/tunnel.md) before the first client certificates are issued. If no Machine exists, the CLI offers to create both.
-2. Run `chomage`. Review the complete diff of declarations and encrypted credentials. Answering yes commits and pushes to `main`. Declining preserves local edits. When Git already matches, there is no review.
-3. Chomage checks Talos and Kubernetes. A fresh Debian install requires a successful SSH inspection. Compare the displayed SSH fingerprint with an independent source, especially on first use. Check the target address and disk. **Answering yes erases that disk.**
+1. Register the public keys shown during init. Use `chomage create machine` for a guided [Machine](../../../docs/resources/machine.md) declaration. Choose the optional [Tunnel](../../../docs/resources/tunnel.md) at the same time. Review the diff before approving the commit and push.
+2. Alternatively, write a Machine in any YAML file and commit and push it yourself. A standalone Machine can use the existing signers to issue temporary clients. For new Tunnel peers use `chomage publish` to generate and publish their encrypted keys with the YAML. A missing or mismatched key from an existing set is an error.
+3. Run `chomage` from a clean checkout matching remote `main`. Git access is read-only. Chomage checks Talos and Kubernetes. A fresh Debian install requires a successful SSH inspection. Compare the displayed SSH fingerprint with an independent source, especially on first use. Check the target address and disk. **Answering yes erases that disk.**
 4. Chomage verifies Talos after boot, initializes etcd only on a verified empty control plane, then reconciles Flux against the same revision.
 
 After interruption, run `chomage` again. The CLI rediscovers the machine and cluster. If it cannot establish identity or verify a safe operation, it stops. An unreachable machine does not authorize an install. Git stores declarations and encrypted keys. Installation progress stays out of the repository.

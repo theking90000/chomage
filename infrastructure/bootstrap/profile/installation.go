@@ -93,6 +93,28 @@ func matchesMachine(name string, want, got intent.Machine) bool {
 		(a.AdminIPv4 == "" || a.AdminIPv4 == b.AdminIPv4)
 }
 
+// Client profiles combine the declared endpoint with credentials issued by
+// the existing signers. Only the editor may put the result in Key resources.
+func issueClients(ctx context.Context, c intent.Config, signers []byte, dst map[string][]byte) error {
+	planes := c.ControlPlanes()
+	if len(planes) != 1 || len(signers) == 0 {
+		return errOwner
+	}
+	endpoint, err := netip.ParseAddr(c.ClientAddress(planes[0]))
+	if err != nil || !endpoint.Is4() {
+		return errOwner
+	}
+	_, tc, kc, err := talosconfig.InitialClients(ctx, talosconfig.Request{
+		Name: c.Cluster.Name, TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
+		Role: "controlplane", Endpoint: endpoint, Secrets: signers,
+	})
+	if err != nil {
+		return err
+	}
+	dst["talosconfig"], dst["kubeconfig"] = tc, kc
+	return nil
+}
+
 // Intent proposes only declared topology and durable credentials. It neither
 // inspects machines nor publishes files. The caller reviews and publishes the
 // complete return value, then calls Verify against the resulting checkout.
@@ -121,22 +143,9 @@ func (s *Session) Intent(ctx context.Context, c intent.Config) (intent.Config, i
 	c.Cluster.Trust = intent.Trust{}
 	c.Tunnel = network
 	if len(c.Machines) != 0 && s.files["talosconfig"] == nil {
-		if len(c.ControlPlanes()) != 1 {
-			return intent.Config{}, nil, errOwner
-		}
-		hub := c.ControlPlanes()[0]
-		endpoint, err := netip.ParseAddr(c.ClientAddress(hub))
-		if err != nil || !endpoint.Is4() {
-			return intent.Config{}, nil, errOwner
-		}
-		_, tc, kc, err := talosconfig.InitialClients(ctx, talosconfig.Request{
-			Name: c.Cluster.Name, TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
-			Role: "controlplane", Endpoint: endpoint, Secrets: s.files["talos-secrets.yaml"],
-		})
-		if err != nil {
+		if err = issueClients(ctx, c, s.files["talos-secrets.yaml"], generated); err != nil {
 			return intent.Config{}, nil, err
 		}
-		generated["talosconfig"], generated["kubeconfig"] = tc, kc
 	}
 	candidate := maps.Clone(s.files)
 	maps.Copy(candidate, generated)
@@ -187,7 +196,8 @@ func canDeclare(before, next intent.Config, beforeClients bool) bool {
 
 func (s *Session) installationMatches(c intent.Config) bool {
 	return s.matches(c) && s.box.recipient != nil && c.ValidateCredentials() == nil && s.files["talos-secrets.yaml"] != nil &&
-		s.files["talosconfig"] != nil && s.files["kubeconfig"] != nil
+		((s.files["talosconfig"] != nil && s.files["kubeconfig"] != nil) ||
+			(s.pending["talosconfig"] != nil && s.pending["kubeconfig"] != nil))
 }
 
 // MachineConfig renders only for a caller-verified in-memory installation

@@ -62,24 +62,10 @@ func lockCheckout(root string) (*os.File, error) {
 	return lock, nil
 }
 
-// Prepare is the only authoring step of the normal command. After it returns,
-// the installer and controllers only receive a read-only revision verifier.
-func Prepare(ctx context.Context, root string, c intent.Config, keys *profile.Session, opts Options) (Source, error) {
-	if c.GitOps == nil || keys == nil {
-		return Source{}, errors.New("a protected instance and private Git repository are required")
-	}
-	if !opts.PlanOnly {
-		return prepare(ctx, root, c, keys, terminal{out: opts.Progress}, "")
-	}
-	repo, err := gitaccess.OpenCheckout(ctx, root, c)
-	if err != nil {
-		return Source{}, err
-	}
-	dir, err := keys.Runtime()
-	if err != nil {
-		return Source{}, err
-	}
-	return Source{Desired: c, checkout: repo, remote: gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}}, nil
+// FromCheckout binds the clean checkout to the read-only Flux identity.
+func FromCheckout(repo gitaccess.Checkout, c intent.Config, dir string) Source {
+	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}
+	return Source{Desired: c, checkout: repo, head: remote.Head}
 }
 
 // Resolve returns an in-memory view for the platform reconciler. API addresses
@@ -93,7 +79,7 @@ func (s Source) Resolve(ctx context.Context, c intent.Config, dir string, keys *
 	if err = keys.Verify(s.checkout.Directory(), s.Desired); err != nil {
 		return intent.Config{}, err
 	}
-	if err = s.checkout.Clean(ctx, s.Desired); err != nil {
+	if err = s.Verify(ctx); err != nil {
 		return intent.Config{}, err
 	}
 	i := installer{desired: c, keys: keys, dir: dir, verify: s.Verify, ops: realOperations(), ui: terminal{out: opts.Progress}, opts: opts}

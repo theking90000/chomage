@@ -89,6 +89,7 @@ spec:
 	dir, err := s.Runtime()
 	must(t, err)
 	absent(t, filepath.Join(dir, "dashboard-writer"))
+	absent(t, filepath.Join(dir, "git-writer"))
 	s.Close()
 	refuse(s, c)
 	absent(t, dir)

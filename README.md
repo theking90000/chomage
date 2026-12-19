@@ -18,6 +18,7 @@ make build
 export PATH="$PWD/bin:$PATH"
 chomage init workshop
 cd workshop
+chomage create machine
 chomage
 ```
 
@@ -25,7 +26,7 @@ The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an exi
 
 The [resource reference](docs/resources/) describes all supported kinds and their fields. A protected instance starts with a `Cluster` and [one encrypted Key per identity](docs/resources/key.md). Rename, regroup or move them freely. Commit ordinary `*.yaml` files anywhere in the repository. You can group several resources in a file with `---` and include an optional root README. The resource kind and name define its identity. See the [combined example](examples/chomage.yaml).
 
-Use `chomage create machine` to review, commit and push without touching the guest. Alternatively write a Machine in any YAML file and run `chomage`. It combines edits and missing credentials in one Git review. Declining preserves your changes. Set `CHOMAGE_PASSPHRASE` to supply the master passphrase for the session.
+**Running `chomage` only reads Git.** It checks that the checkout is clean and matches remote `main`, then reconciles the infrastructure. Use `chomage create machine` for guided authoring. For handwritten YAML, commit and push directly or run `chomage publish` to review the diff and publish related keys together. Only the explicit authoring commands use the publisher. Set `CHOMAGE_PASSPHRASE` to supply the master passphrase for the session.
 
 **Adding a machine?** See the [Machine example and field reference](docs/resources/machine.md#new-machine). For a new control plane, declare the name, role and address. Chomage discovers hardware on each run. For a private cluster network, declare one [Tunnel](docs/resources/tunnel.md) before enrollment. To add a [worker](docs/resources/machine.md#new-worker), declare another Machine.
 
