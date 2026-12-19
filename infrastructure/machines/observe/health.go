@@ -20,11 +20,11 @@ import (
 // Health is one authenticated observation, indexed by Machine name. A missing
 // entry never proves a machine is gone or authorizes a membership change.
 type Health struct {
-	Voters               map[string]uint64
-	UUIDs                map[string]string
-	Healthy, Reachable   map[string]bool
-	Leader               uint64
-	leaderless, declared int
+	Voters             map[string]uint64
+	UUIDs              map[string]string
+	Healthy, Reachable map[string]bool
+	Leader             uint64
+	leaderless         []string
 }
 
 func (h Health) Quorum() bool {
@@ -39,10 +39,10 @@ func (h Health) Quorum() bool {
 }
 
 func (h Health) String() string {
-	if h.Leader == 0 && h.declared > 0 && h.leaderless > h.declared/2 {
-		return fmt.Sprintf("confirmed quorum loss, %d control planes repeatedly report no etcd leader. Restore the original voters before changing membership", h.leaderless)
-	}
 	if !h.Quorum() {
+		if len(h.leaderless) > 0 {
+			return fmt.Sprintf("no etcd leader observed on %s, insufficient evidence for quorum. Allow an election to finish and verify the voting roster before changing membership", strings.Join(h.leaderless, ", "))
+		}
 		return "insufficient evidence for quorum, verify private Talos access, the voting roster and a common etcd leader before changing membership"
 	}
 	var missing []string
@@ -55,6 +55,9 @@ func (h Health) String() string {
 		slices.Sort(missing)
 		return fmt.Sprintf("degraded, %d of %d etcd voters healthy, quorum remains. Check %s for recovery before considering replacement", len(h.Voters)-len(missing), len(h.Voters), strings.Join(missing, ", "))
 	}
+	if len(h.Voters) == 1 {
+		return "1 healthy etcd voter, quorum verified"
+	}
 	return fmt.Sprintf("%d healthy etcd voters, quorum verified", len(h.Voters))
 }
 
@@ -62,7 +65,6 @@ type voterReport struct {
 	uuid                string
 	local, leader, term uint64
 	voters              map[string]uint64
-	leaderless          bool
 	err                 error
 }
 
@@ -95,7 +97,7 @@ func ControlPlaneHealth(ctx context.Context, c intent.Config, dir string) (Healt
 }
 
 func combineVoters(names []string, reports []voterReport) (Health, error) {
-	h := Health{UUIDs: map[string]string{}, Healthy: map[string]bool{}, Reachable: map[string]bool{}, declared: len(names)}
+	h := Health{UUIDs: map[string]string{}, Healthy: map[string]bool{}, Reachable: map[string]bool{}}
 	var term uint64
 	seenIDs, seenUUIDs := map[uint64]bool{}, map[string]bool{}
 	for i, name := range names {
@@ -111,8 +113,8 @@ func combineVoters(names []string, reports []voterReport) (Health, error) {
 		}
 		seenUUIDs[v.uuid], seenIDs[v.local] = true, true
 		h.Reachable[name], h.UUIDs[name] = true, v.uuid
-		if v.leaderless {
-			h.leaderless++
+		if v.local != 0 && v.leader == 0 {
+			h.leaderless = append(h.leaderless, name)
 		}
 		if v.voters == nil {
 			continue
@@ -129,9 +131,6 @@ func combineVoters(names []string, reports []voterReport) (Health, error) {
 		h.Healthy[name] = true
 	}
 	for i, name := range names {
-		if h.leaderless > h.declared/2 && reports[i].leader != 0 {
-			return Health{}, errors.New("conflicting reports of a live etcd leader")
-		}
 		if local := reports[i].local; h.Voters != nil && local != 0 && h.Voters[name] != local {
 			return Health{}, fmt.Errorf("%s, local etcd ID differs from voting membership", name)
 		}
@@ -162,38 +161,23 @@ func voterHealth(ctx context.Context, a Access, c intent.Config, name string) (v
 	if err != nil {
 		return v, err
 	}
-	// Talos queries local etcd status without requiring a leader. Membership
-	// reads require a leader, so missing lists alone cannot prove quorum loss.
+	// Local status can report zero during an election. Neither sampling it
+	// repeatedly nor counting declarations establishes the voting roster.
 	local := client.WithNode(ctx, ip)
-	for attempt := 0; attempt < 2; attempt++ {
-		resp, err := t.EtcdStatus(local)
-		if err != nil {
-			return v, nil
-		}
-		if len(resp.Messages) != 1 || !clients.ValidNode(resp.Messages[0].GetMetadata(), ip) {
-			return v, errShape
-		}
-		st := resp.Messages[0].GetMemberStatus()
-		if st == nil || st.MemberId == 0 || st.IsLearner || st.RaftTerm == 0 || v.local != 0 && v.local != st.MemberId {
-			return v, errors.New("invalid or changing local etcd voter identity")
-		}
-		v.local, v.leader, v.term = st.MemberId, st.Leader, st.RaftTerm
-		if st.Leader == 0 {
-			if attempt == 1 {
-				v.leaderless = true
-				return v, nil
-			}
-			select {
-			case <-ctx.Done():
-				return v, nil
-			case <-time.After(3 * time.Second):
-				continue
-			}
-		}
-		if len(st.Errors) != 0 || st.RaftAppliedIndex == 0 || st.RaftAppliedIndex > st.RaftIndex {
-			return v, nil
-		}
-		break
+	resp, err := t.EtcdStatus(local)
+	if err != nil {
+		return v, nil
+	}
+	if len(resp.Messages) != 1 || !clients.ValidNode(resp.Messages[0].GetMetadata(), ip) {
+		return v, errShape
+	}
+	st := resp.Messages[0].GetMemberStatus()
+	if st == nil || st.MemberId == 0 || st.IsLearner || st.RaftTerm == 0 {
+		return v, errors.New("invalid local etcd voter identity")
+	}
+	v.local, v.leader, v.term = st.MemberId, st.Leader, st.RaftTerm
+	if st.Leader == 0 || len(st.Errors) != 0 || st.RaftAppliedIndex == 0 || st.RaftAppliedIndex > st.RaftIndex {
+		return v, nil
 	}
 	id, err := localEtcdID(ctx, r, ip)
 	if err != nil || id != v.local {

@@ -17,19 +17,31 @@ func TestControlPlaneHealth(t *testing.T) {
 	check := func(x, y voterReport, quorum bool, text string) {
 		t.Helper()
 		h, err := combineVoters(names, []voterReport{x, y, {}})
-		if err != nil || h.Quorum() != quorum || !strings.Contains(h.String(), text) || h.Reachable["c"] {
+		if err != nil || h.Quorum() != quorum || !strings.Contains(h.String(), text) || strings.Contains(h.String(), "confirmed quorum loss") || h.Reachable["c"] {
 			t.Fatal(h, err)
 		}
 	}
 	check(a, b, true, "degraded, 2 of 3")
 	check(a, voterReport{}, false, "insufficient evidence")
-	noLeader := voterReport{uuid: "host-a", local: 1, leaderless: true}
-	check(noLeader, voterReport{}, false, "insufficient evidence")
-	check(noLeader, voterReport{uuid: "host-b", local: 2, leaderless: true}, false, "confirmed quorum loss")
-	b.local = 3
-	if _, err := combineVoters(names, []voterReport{a, b, {}}); err == nil {
+	bad := b
+	bad.local = 3
+	if _, err := combineVoters(names, []voterReport{a, bad, {}}); err == nil {
 		t.Fatal("accepted a different local member ID")
 	}
+	// Repeated leaderless samples can be a transient election.
+	for range 2 {
+		check(voterReport{uuid: "host-a", local: 1, term: 4}, voterReport{uuid: "host-b", local: 2, term: 4}, false, "no etcd leader observed")
+	}
+	a.leader, b.leader, a.term, b.term = 2, 2, 5, 5
+	check(a, b, true, "degraded, 2 of 3")
+	// The declarations can be ahead of enrollment or a replacement.
+	// Only the observed membership determines the required majority.
+	a.voters = map[string]uint64{"a": 1, "b": 2}
+	b.voters = a.voters
+	check(a, b, true, "2 healthy etcd voters")
+	check(voterReport{}, b, false, "insufficient evidence")
+	a.voters, a.leader = map[string]uint64{"a": 1}, 1
+	check(a, voterReport{}, true, "1 healthy etcd voter")
 }
 
 func TestPostRemovalVoters(t *testing.T) {

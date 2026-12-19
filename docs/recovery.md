@@ -26,7 +26,7 @@ Git recovers declared infrastructure and credentials. Application data, provider
 
 ## Replace a failed control plane
 
-With one control plane offline, run `chomage --plan`. A three-voter cluster needs two healthy voters. A temporary outage can clear on its own. Restore connectivity first. A failed request alone cannot establish quorum loss. If Chomage reports insufficient evidence or no quorum, restore access to the original members and confirm the leader and membership before making changes. Never bootstrap another cluster to repair this one.
+With one control plane offline, run `chomage --plan`. A three-voter cluster needs two healthy voters. A temporary outage can clear on its own. Restore connectivity first. Chomage counts the actual voting members when checking quorum. A missing leader can mean an election is in progress, even across repeated observations. Neither that observation nor a failed request confirms quorum loss. If the evidence is insufficient, restore access to the original members and confirm the leader and voting roster before making changes. Never bootstrap another cluster to repair this one.
 
 Use this procedure only for **permanent hardware failure in a three-voter cluster**. It reuses the logical Machine, private IP and trusted keys. It is unsafe if the old host could return or its credentials were compromised.
 

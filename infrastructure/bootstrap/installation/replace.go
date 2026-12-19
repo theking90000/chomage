@@ -28,14 +28,11 @@ type replacement struct {
 
 // A two-voter observation is valid only for resuming after removal. Both
 // survivors must agree on membership and remain healthy in either case.
-func (r replacement) safe(c intent.Config, name string) error {
+func (r replacement) survivors(c intent.Config, name string) error {
 	h := r.health
 	if len(c.ControlPlanes()) != 3 || name == c.Tunnel.Hub || c.Machines[name].Role != "controlplane" ||
 		!intent.UUID(r.live.UID) || !h.Quorum() || h.Leader == 0 || h.Reachable[name] || h.Healthy[name] {
 		return errors.New("replacement requires a fenced, unavailable control plane and two healthy voters with a leader")
-	}
-	if !intent.UUID(r.node.UID) || r.node.Revision == "" || !intent.UUID(r.node.UUID) || r.node.UUID != r.live.Nodes[name] {
-		return errors.New("missing failed Node identity, verify membership and use ordinary enrollment after confirmed removal")
 	}
 	count := 2
 	if h.Voters[name] != 0 {
@@ -60,14 +57,26 @@ func (r replacement) safe(c intent.Config, name string) error {
 	return nil
 }
 
-func (i *installer) replacementEvidence(ctx context.Context, c intent.Config, name string) (replacement, error) {
+func (r replacement) safe(c intent.Config, name string) error {
+	if !intent.UUID(r.node.UID) || r.node.Revision == "" || !intent.UUID(r.node.UUID) || r.node.UUID != r.live.Nodes[name] {
+		return errors.New("missing failed Node identity, verify membership and use ordinary enrollment after confirmed removal")
+	}
+	return r.survivors(c, name)
+}
+
+func inspectReplacement(ctx context.Context, c intent.Config, dir, name string) (replacement, error) {
 	var r replacement
 	var err error
-	r.live, r.node, r.access, err = observe.ReplacementInventory(ctx, c, i.dir, name)
+	r.live, r.node, r.access, err = observe.ReplacementInventory(ctx, c, dir, name)
 	if err != nil {
 		return r, err
 	}
-	r.health, err = observe.ControlPlaneHealth(ctx, c, i.dir)
+	r.health, err = observe.ControlPlaneHealth(ctx, c, dir)
+	return r, err
+}
+
+func (i *installer) replacementEvidence(ctx context.Context, c intent.Config, name string) (replacement, error) {
+	r, err := i.ops.replacement(ctx, c, i.dir, name)
 	if err != nil {
 		return r, err
 	}
@@ -145,7 +154,7 @@ func (i *installer) replaceControlPlane(ctx context.Context, name string) error 
 		if err := i.verify(ctx); err != nil {
 			return err
 		}
-		writeErr := removeVoter(ctx, c, check.access, oldID)
+		writeErr := i.ops.removeVoter(ctx, c, check.access, oldID)
 		after, readErr := i.replacementEvidence(ctx, c, name)
 		want := maps.Clone(check.health.Voters)
 		delete(want, name)
@@ -162,11 +171,15 @@ func (i *installer) replaceControlPlane(ctx context.Context, name string) error 
 	if err != nil {
 		return err
 	}
-	_, writeErr := check.access.Kubernetes(ctx, "DELETE", "/api/v1/nodes/"+check.node.Host, body, 1<<20)
-	live, readErr := i.ops.membership(ctx, c, i.dir)
+	writeErr := i.ops.deleteNode(ctx, check.access, check.node.Host, body)
+	after, readErr := i.ops.replacement(ctx, c, i.dir, name)
+	if readErr == nil {
+		readErr = after.survivors(c, name)
+	}
 	want := maps.Clone(check.live.Nodes)
 	delete(want, name)
-	if readErr != nil || live.UID != r.live.UID || !maps.Equal(want, live.Nodes) {
+	if readErr != nil || after.live.UID != r.live.UID || after.live.ServiceAccountIssuer != r.live.ServiceAccountIssuer ||
+		!maps.Equal(check.health.Voters, after.health.Voters) || !maps.Equal(want, after.live.Nodes) {
 		return errors.Join(errors.New("Node retirement unconfirmed, inspect the registration before resuming"), readErr, writeErr)
 	}
 	// The ordinary join path rechecks both voters, the pre-staged peer,
