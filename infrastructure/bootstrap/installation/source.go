@@ -37,7 +37,10 @@ func (s Source) Verify(ctx context.Context) error {
 		return err
 	}
 	if head != s.Revision() {
-		return errRevision
+		if head == "" {
+			return fmt.Errorf("remote main is missing, %w", errRevision)
+		}
+		return fmt.Errorf("local %.12s, remote %.12s, %w", s.Revision(), head, errRevision)
 	}
 	return ctx.Err()
 }

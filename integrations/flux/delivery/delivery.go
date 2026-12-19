@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/theking90000/chomage/applications/flux"
@@ -109,13 +110,28 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		return out, errors.New("source revision changed before reconciliation")
 	}
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: a.configDir, URL: c.GitOps.Repository}
-	step("Checking remote main before GitOps delivery")
-	previous, err := remote.Head(ctx)
-	if err != nil {
-		return out, err
+	head := repo.Revision()
+	checkRemote := func(ctx context.Context) error {
+		step("Rechecking remote main")
+		current, err := remote.Head(ctx)
+		if err != nil {
+			return err
+		}
+		if current != head {
+			if current == "" {
+				return errors.New("remote main is missing")
+			}
+			return fmt.Errorf("expected main %.12s, remote main is %.12s, synchronize the checkout", head, current)
+		}
+		return nil
 	}
-	if previous != repo.Revision() {
-		return out, errors.New("synchronize main before reconciliation")
+	// The CLI verified this exact revision before discovery. Standalone
+	// callers still need the initial check. Every write and final success
+	// independently verify the remote, even after a long readiness wait.
+	if options.Desired == nil {
+		if err := checkRemote(ctx); err != nil {
+			return out, err
+		}
 	}
 	out.Revision = repo.Revision()
 	k.revision = out.Revision
@@ -151,7 +167,6 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if err = repo.Clean(ctx, desired); err != nil {
 		return out, err
 	}
-	head := repo.Revision()
 	k.verifyRevision = func(ctx context.Context) error {
 		if err := repo.Clean(ctx, desired); err != nil {
 			return err
@@ -159,11 +174,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		if err := k.approval.checkFiles(); err != nil {
 			return err
 		}
-		step("Rechecking remote main")
-		if current, e := remote.Head(ctx); e != nil || current != head {
-			return errors.New("remote revision changed before binding, rerun bootstrap")
-		}
-		return nil
+		return checkRemote(ctx)
 	}
 	for _, ch := range changes {
 		step("Reconciling " + ch.object.Kind)
@@ -181,8 +192,10 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		}
 		out.Applied = append(out.Applied, "verified "+ch.description())
 	}
-	if err = k.verifyRevision(ctx); err != nil {
-		return out, err
+	if len(changes) > 0 {
+		if err = k.verifyRevision(ctx); err != nil {
+			return out, err
+		}
 	}
 	// Do not annotate Flux objects to trigger reconciliation. Verify the commit
 	// observed by the controllers without assuming anything about the workloads.
@@ -193,9 +206,6 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			return out, err
 		}
 		if out.Pending == "" {
-			if err = k.verifyRevision(ctx); err != nil {
-				return out, err
-			}
 			step("Checking repository application delivery")
 			if err = k.deliverRepository(ctx, isolated, confirm, planOnly, &out); err != nil || out.Pending != "" {
 				return out, err
