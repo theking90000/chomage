@@ -7,6 +7,7 @@ import (
 
 const (
 	PlatformName      = "chomage"
+	PlatformSource    = "chomage-platform"
 	OperatorName      = "chomage-operator"
 	OperatorPackage   = "operator"
 	OperatorNamespace = "chomage-system"
@@ -82,4 +83,11 @@ func (c Config) DeliveryPrerequisites() error {
 		return errors.New("Application chomage requires package chomage and a Registry, with only an optional values.image.digest")
 	}
 	return nil
+}
+
+// ValidPlatform checks the release selector shared by bootstrap and the controller.
+// Only the signed artifact supplies component versions and values.
+func (a Application) ValidPlatform() bool {
+	return a.Package == PlatformName && ValidApplication(PlatformName, a.Package, a.Version) &&
+		Digest(a.Digest) && len(a.Values) == 0 && a.Repository == nil
 }

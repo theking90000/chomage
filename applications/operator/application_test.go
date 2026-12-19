@@ -25,96 +25,85 @@ func TestBootstrapOwnsOperator(t *testing.T) {
 	}
 }
 
-func TestOperatorImage(t *testing.T) {
+func TestPlatformReconciliation(t *testing.T) {
 	ctx := t.Context()
-	name := intent.PlatformName
+	key := client.ObjectKey{Namespace: "apps", Name: intent.PlatformName}
 	digest := "sha256:" + strings.Repeat("a", 64)
-	app := &object{Object: fields{"apiVersion": "chomage.dev/v1", "kind": "Application", "metadata": fields{"name": name, "namespace": "apps"},
-		"spec": fields{"package": "chomage", "version": "2.3.4", "values": fields{"image": fields{"digest": digest}}}}}
-	hr := &object{Object: fields{"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": fields{"name": intent.OperatorName, "annotations": fields{intent.PlatformVersionAnnotation: "2.3.4", intent.OperatorImageAnnotation: "sha256:" + strings.Repeat("b", 64)}, "namespace": intent.OperatorNamespace, "uid": "example", "resourceVersion": "12"},
-		"status": fields{"history": []any{fields{"chartVersion": "1.1.0+0123456789ab"}}},
-		"spec":   fields{"values": fields{"image": fields{"digest": "sha256:" + strings.Repeat("b", 64), "repository": "original"}}}}}
-	enabled, writes := false, 0
-	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, hr).WithInterceptorFuncs(interceptor.Funcs{
-		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-			if key.Namespace == intent.OperatorNamespace && !enabled {
-				return apierrors.NewForbidden(schema.GroupResource{Resource: "helmreleases"}, name, nil)
+	app := &object{Object: fields{"apiVersion": intent.LocalAPIVersion, "kind": "Application", "metadata": fields{"name": key.Name, "namespace": key.Namespace, "uid": "application"},
+		"spec": fields{"package": "chomage", "version": "9.2.0", "digest": digest}}}
+	source := resource("OCIRepository")
+	source.SetName(intent.PlatformSource)
+	source.SetNamespace(intent.OperatorNamespace)
+	source.SetUID("source")
+	source.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("b", 64)}}
+	for _, tc := range []string{"owned", "foreign", "disabled", "invalid", "unrelated account"} {
+		t.Run(tc, func(t *testing.T) {
+			a := app.DeepCopy()
+			hr := resource("HelmRelease")
+			hr.SetName(key.Name)
+			hr.SetNamespace(key.Namespace)
+			hr.SetUID("release")
+			hr.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: intent.LocalAPIVersion, Kind: "Application", Name: key.Name, UID: a.GetUID(), Controller: new(true)}})
+			hr.Object["spec"] = fields{"serviceAccountName": "chomage-release"}
+			switch tc {
+			case "foreign":
+				hr.SetOwnerReferences(nil)
+			case "unrelated account":
+				hr.Object["spec"] = fields{"serviceAccountName": "other"}
+			case "invalid":
+				a.Object["spec"].(fields)["digest"] = "latest"
 			}
-			return cl.Get(ctx, key, obj, opts...)
-		},
-		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
-			if obj.GetNamespace() != intent.OperatorNamespace || obj.GetName() != intent.OperatorName {
-				t.Fatal("unexpected patch target")
+			deletes, writes := 0, 0
+			api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(a, source.DeepCopy(), hr).WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(ctx context.Context, cl client.WithWatch, k client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+					if k.Namespace == intent.OperatorNamespace && tc == "disabled" {
+						return apierrors.NewForbidden(schema.GroupResource{Resource: "ocirepositories"}, k.Name, nil)
+					}
+					return cl.Get(ctx, k, o, opts...)
+				},
+				Delete: func(ctx context.Context, cl client.WithWatch, o client.Object, opts ...client.DeleteOption) error {
+					pre := (&client.DeleteOptions{}).ApplyOptions(opts).Preconditions
+					if pre == nil || *pre.UID != o.GetUID() || *pre.ResourceVersion != o.GetResourceVersion() || client.ObjectKeyFromObject(o) != key {
+						t.Fatal("unguarded deletion")
+					}
+					deletes++
+					return cl.Delete(ctx, o, opts...)
+				},
+				Patch: func(ctx context.Context, cl client.WithWatch, o client.Object, p client.Patch, opts ...client.PatchOption) error {
+					if client.ObjectKeyFromObject(o) != client.ObjectKeyFromObject(source) {
+						t.Fatal("patched wrong target")
+					}
+					writes++
+					return cl.Patch(ctx, o, p, opts...)
+				},
+			}).Build()
+			c := controller{Client: api, live: api}
+			for range 3 {
+				if err := c.reconcile(ctx, key); err != nil {
+					t.Fatal(err)
+				}
 			}
-			writes++
-			return cl.Patch(ctx, obj, p, opts...)
-		},
-	}).Build()
-	// The informer still returns the previous digest, even after the API
-	// has accepted the newer Application and HelmRelease.
-	stale := app.DeepCopy()
-	if err := unstructured.SetNestedField(stale.Object, "sha256:"+strings.Repeat("c", 64), "spec", "values", "image", "digest"); err != nil {
-		t.Fatal(err)
-	}
-	cached := interceptor.NewClient(api, interceptor.Funcs{Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-		if key.Namespace == "apps" {
-			*obj.(*object) = *stale.DeepCopy()
-			return nil
-		}
-		return cl.Get(ctx, key, obj, opts...)
-	}})
-	c := controller{Client: cached, live: api}
-	for _, want := range []int{0, 1, 0} {
-		writes = 0
-		if err := c.reconcile(ctx, client.ObjectKeyFromObject(app)); err != nil {
-			t.Fatal(err)
-		}
-		if writes != want {
-			t.Fatalf("expected %d patches, got %d", want, writes)
-		}
-		enabled = true
-	}
-	got := resource("HelmRelease")
-	if err := api.Get(ctx, client.ObjectKeyFromObject(hr), got); err != nil {
-		t.Fatal(err)
-	}
-	if v, _, _ := unstructured.NestedString(got.Object, "spec", "values", "image", "digest"); v != digest {
-		t.Fatal("image not changed")
-	}
-	latest := resource("Application")
-	if err := api.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
-		t.Fatal(err)
-	}
-	unstructured.RemoveNestedField(latest.Object, "spec", "values")
-	if err := api.Update(ctx, latest); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.reconcile(ctx, client.ObjectKeyFromObject(app)); err != nil {
-		t.Fatal(err)
-	}
-	if err := api.Get(ctx, client.ObjectKeyFromObject(hr), got); err != nil {
-		t.Fatal(err)
-	}
-	if v, _, _ := unstructured.NestedString(got.Object, "spec", "values", "image", "digest"); writes != 1 || v != hr.GetAnnotations()[intent.OperatorImageAnnotation] {
-		t.Fatal("removing the override must restore the protected default")
-	}
-	writes = 0
-	if err := api.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
-		t.Fatal(err)
-	}
-	latest.Object["spec"] = fields{"package": "chomage", "version": "2.4.0", "values": fields{"image": fields{"digest": "sha256:" + strings.Repeat("d", 64)}}}
-	if err := api.Update(ctx, latest); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.reconcile(ctx, client.ObjectKeyFromObject(app)); err != nil {
-		t.Fatal(err)
-	}
-	if err := api.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
-		t.Fatal(err)
-	}
-	conditions, _, _ := unstructured.NestedSlice(latest.Object, "status", "conditions")
-	if writes != 0 || len(conditions) != 1 || conditions[0].(fields)["reason"] != "BootstrapRequired" {
-		t.Fatal("chart transition must be visible and leave the image untouched")
+			if tc == "owned" || tc == "disabled" {
+				if deletes != 1 || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+					t.Fatal("obsolete release survived")
+				}
+			} else if deletes != 0 {
+				t.Fatal("unsafe deletion")
+			}
+			if tc != "owned" {
+				if writes != 0 {
+					t.Fatal("unexpected write")
+				}
+				return
+			}
+			got := resource("OCIRepository")
+			if err := api.Get(ctx, client.ObjectKeyFromObject(source), got); err != nil {
+				t.Fatal(err)
+			}
+			if v, _, _ := unstructured.NestedString(got.Object, "spec", "ref", "digest"); v != digest || writes != 1 {
+				t.Fatal("source did not converge once")
+			}
+		})
 	}
 }
 

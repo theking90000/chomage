@@ -29,7 +29,7 @@ func releaseFor(app *object) *object {
 	pkg, _ := spec["package"].(string)
 	version, _ := spec["version"].(string)
 	values, _ := spec["values"].(fields)
-	if intent.BootstrapApplication(app.GetName(), pkg) || app.GetUID() == "" || !intent.ValidApplication(app.GetName(), pkg, version) {
+	if spec["digest"] != nil || intent.BootstrapApplication(app.GetName(), pkg) || app.GetUID() == "" || !intent.ValidApplication(app.GetName(), pkg, version) {
 		return nil
 	}
 	release := &object{Object: fields{
@@ -52,11 +52,8 @@ func releaseFor(app *object) *object {
 }
 
 func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
-	if key.Name == intent.PlatformName {
-		return c.reconcileImage(ctx, key)
-	}
 	app := resource("Application")
-	err := c.Get(ctx, key, app)
+	err := c.live.Get(ctx, key, app)
 	if apierrors.IsNotFound(err) {
 		return nil
 	} // Kubernetes collects the dependent.
@@ -64,20 +61,35 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 		return err
 	}
 	desired := releaseFor(app)
-	if desired == nil {
+	platform := app.GetName() == intent.PlatformName
+	if desired == nil && (!platform || !platformDeclaration(app).ValidPlatform()) {
 		return c.status(ctx, app, "False", "InvalidApplication")
 	}
+	// A valid declaration owns either one same-name workload release or none.
+	// An invalid declaration is never evidence that a workload should be removed.
 	current := resource("HelmRelease")
-	err = c.Get(ctx, key, current)
+	err = c.live.Get(ctx, key, current)
 	switch {
+	case apierrors.IsNotFound(err) && desired == nil:
+		return c.reconcileSource(ctx, key)
 	case apierrors.IsNotFound(err):
 		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
 	case err != nil:
 		return err
 	case current.GetDeletionTimestamp() != nil:
 		return c.status(ctx, app, "Unknown", "Terminating")
-	case !metav1.IsControlledBy(current, app):
+	case !ownedRelease(current, app):
 		return c.status(ctx, app, "False", "ReleaseNameConflict")
+	case desired == nil:
+		uid, rv := current.GetUID(), current.GetResourceVersion()
+		if uid == "" || rv == "" || fieldAccount(current) != "chomage-release" {
+			return c.status(ctx, app, "False", "ReleaseNameConflict")
+		}
+		err = client.IgnoreNotFound(c.Delete(ctx, current, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
+		if err != nil {
+			return err
+		}
+		return c.status(ctx, app, "Unknown", "Terminating")
 	case !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]):
 		// Preserve Flux finalizers and use the observed resourceVersion for concurrency.
 		current.Object["spec"] = desired.Object["spec"]
@@ -100,12 +112,31 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 	return c.status(ctx, app, "Unknown", "WaitingForHelm")
 }
 
-// Read the release first, then the live declaration. A delayed informer
-// event cannot supply an obsolete digest. If another writer updates the
-// release after this read, the resourceVersion test rejects our patch.
-func (c controller) reconcileImage(ctx context.Context, key client.ObjectKey) error {
-	hr := resource("HelmRelease")
-	err := c.live.Get(ctx, client.ObjectKey{Namespace: intent.OperatorNamespace, Name: intent.OperatorName}, hr)
+func ownedRelease(hr, app *object) bool {
+	ref := metav1.GetControllerOf(hr)
+	return ref != nil && ref.APIVersion == intent.LocalAPIVersion && ref.Kind == "Application" &&
+		ref.Name == app.GetName() && ref.UID != "" && ref.UID == app.GetUID()
+}
+
+func fieldAccount(hr *object) string {
+	s, _, _ := unstructured.NestedString(hr.Object, "spec", "serviceAccountName")
+	return s
+}
+
+func platformDeclaration(app *object) intent.Application {
+	spec, _ := app.Object["spec"].(fields)
+	pkg, _ := spec["package"].(string)
+	version, _ := spec["version"].(string)
+	digest, _ := spec["digest"].(string)
+	values, _ := spec["values"].(fields)
+	return intent.Application{Package: pkg, Version: version, Digest: digest, Values: values}
+}
+
+// Read the source before re-reading the declaration. An informer event is
+// only a hint, and a concurrent source write must invalidate this patch.
+func (c controller) reconcileSource(ctx context.Context, key client.ObjectKey) error {
+	source := resource("OCIRepository")
+	err := c.live.Get(ctx, client.ObjectKey{Namespace: intent.OperatorNamespace, Name: intent.PlatformSource}, source)
 	managed := apierrors.IsForbidden(err) || apierrors.IsNotFound(err)
 	if err != nil && !managed {
 		return err
@@ -117,46 +148,35 @@ func (c controller) reconcileImage(ctx context.Context, key client.ObjectKey) er
 	if app.GetDeletionTimestamp() != nil {
 		return nil
 	}
-	if managed || hr.GetDeletionTimestamp() != nil {
-		return ready(ctx, c.Client, app, "Unknown", "BootstrapManaged", "Run chomage to install the release or reconcile self-update permissions")
+	a := platformDeclaration(app)
+	if !a.ValidPlatform() {
+		return c.status(ctx, app, "False", "InvalidApplication")
 	}
-	spec, _ := app.Object["spec"].(fields)
-	pkg, _ := spec["package"].(string)
-	version, _ := spec["version"].(string)
-	values, _ := spec["values"].(fields)
-	if pkg != intent.PlatformName || !intent.ValidApplication(key.Name, pkg, version) {
-		return ready(ctx, c.Client, app, "False", "InvalidApplication", "Expected package chomage and an exact platform version")
+	if managed || source.GetDeletionTimestamp() != nil {
+		return ready(ctx, c.Client, app, "Unknown", "BootstrapManaged", "Run chomage to reconcile the platform source and permissions")
 	}
-	defaults := hr.GetAnnotations()
-	if defaults[intent.PlatformVersionAnnotation] != version || !intent.Digest(defaults[intent.OperatorImageAnnotation]) {
-		return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to reconcile the declared platform version")
-	}
-	digest := (intent.Application{Package: pkg, Version: version, Values: values}).OperatorDigest(defaults[intent.OperatorImageAnnotation])
-	if digest == "" {
-		return ready(ctx, c.Client, app, "False", "InvalidApplication", "Expected only an optional values.image.digest override")
-	}
-	current, _, err := unstructured.NestedString(hr.Object, "spec", "values", "image", "digest")
+	current, _, err := unstructured.NestedString(source.Object, "spec", "ref", "digest")
 	if err != nil {
 		return err
 	}
-	change, err := reconcile.ImageChange(current, digest)
+	change, err := reconcile.DigestChange(current, a.Digest)
 	if err != nil {
 		return err
 	}
 	if change != nil {
 		patch, err := json.Marshal([]fields{
-			{"op": "test", "path": "/metadata/uid", "value": hr.GetUID()},
-			{"op": "test", "path": "/metadata/resourceVersion", "value": hr.GetResourceVersion()},
+			{"op": "test", "path": "/metadata/uid", "value": source.GetUID()},
+			{"op": "test", "path": "/metadata/resourceVersion", "value": source.GetResourceVersion()},
 			change,
 		})
 		if err != nil {
 			return err
 		}
-		if err := c.Patch(ctx, hr, client.RawPatch(types.JSONPatchType, patch), client.FieldOwner(intent.OperatorName)); err != nil {
+		if err := c.Patch(ctx, source, client.RawPatch(types.JSONPatchType, patch), client.FieldOwner(intent.OperatorName)); err != nil {
 			return err
 		}
 	}
-	return ready(ctx, c.Client, app, "True", "ImageReconciled", "The system HelmRelease selects the declared image. Check HelmRelease status for rollout health")
+	return ready(ctx, c.Client, app, "True", "SourceReconciled", "The source selects the declared digest. Check the platform Kustomization for rollout health")
 }
 
 func (c controller) status(ctx context.Context, app *object, state, reason string) error {

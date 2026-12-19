@@ -23,6 +23,7 @@ type GitOps struct {
 type Application struct {
 	Package string         `yaml:"package"`
 	Version string         `yaml:"version"`
+	Digest  string         `yaml:"digest,omitempty"`
 	Values  map[string]any `yaml:"values,omitempty"`
 	// Only a separate, explicitly typed resource can request Git access.
 	Repository *RepositoryGrant `yaml:"-"`

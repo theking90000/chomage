@@ -23,6 +23,9 @@ import (
 func resource(kind string) *object {
 	obj := &object{}
 	obj.SetAPIVersion(intent.LocalAPIVersion)
+	if kind == "OCIRepository" {
+		obj.SetAPIVersion("source.toolkit.fluxcd.io/v1")
+	}
 	if kind == "HelmRelease" {
 		obj.SetAPIVersion("helm.toolkit.fluxcd.io/v2")
 	}
