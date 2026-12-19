@@ -21,18 +21,46 @@ import (
 )
 
 func TestRetryDiagnostics(t *testing.T) {
-	var log strings.Builder
-	logger := logr.FromSlogHandler(slog.NewTextHandler(&log, nil))
-	apiErr := &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonForbidden, Message: "raw-response"}}
-	logger.Error(diagnostic("read-helmrelease", apiErr), "Reconciler error")
-	apiErr.ErrStatus.Reason = "raw-reason"
-	_, err := runOnce(func(context.Context, client.ObjectKey) error { return apiErr })(t.Context(), ctrl.Request{})
-	logger.Error(err, "Reconciler error")
-	got := log.String()
-	if err == nil || strings.Contains(got, "raw-") || strings.Contains(err.Error(), "raw-") ||
-		!strings.Contains(got, "err.operation=read-helmrelease") || !strings.Contains(got, "err.reason=Forbidden") || !strings.Contains(got, "err.reason=Unknown") {
-		t.Fatal("unsafe or missing retry diagnostics")
+	app := resource("Application")
+	app.SetName("web")
+	app.SetNamespace("apps")
+	app.SetUID("app")
+	app.SetGeneration(1)
+	app.Object["spec"] = fields{"package": "http", "version": "1.0.0"}
+	var readErr error
+	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+			if readErr != nil && o.GetObjectKind().GroupVersionKind().Kind == "HelmRelease" {
+				return readErr
+			}
+			return cl.Get(ctx, key, o, opts...)
+		},
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
+			return &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonForbidden, Message: "raw-response"}}
+		},
+	}).Build()
+	c := controller{Client: api, live: api}
+	key := client.ObjectKeyFromObject(app)
+	check := func(operation, reason string) {
+		t.Helper()
+		result, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+		if err == nil || !result.IsZero() || strings.Contains(err.Error(), "raw-") {
+			t.Fatal("expected a sanitized error for queue backoff")
+		}
+		var log strings.Builder
+		logr.FromSlogHandler(slog.NewTextHandler(&log, nil)).Error(err, "Reconciler error")
+		got := log.String()
+		if strings.Contains(got, "raw-") || !strings.Contains(got, "err.operation="+operation) || !strings.Contains(got, "err.reason="+reason) {
+			t.Fatalf("expected safe retry diagnostics for %s (%s)", operation, reason)
+		}
 	}
+	check("update-status", "Forbidden")
+	if err := api.Get(t.Context(), key, resource("HelmRelease")); err != nil {
+		t.Fatal(err)
+	}
+	// A failed best-effort status write must not mask the release read error.
+	readErr = &apierrors.StatusError{ErrStatus: metav1.Status{Reason: "raw-reason", Message: "raw-response"}}
+	check("read-helmrelease", "Unknown")
 }
 
 func TestBootstrapOwnsOperator(t *testing.T) {
