@@ -63,7 +63,7 @@ func (k client) delegatedStatus(ctx context.Context, app kubernetes.Fields, sele
 	case "BootstrapManaged", "AwaitingDelegation":
 		return deliveryState{pending: "self-update delegation unavailable, check the operator RoleBinding and admission policy" + recovery}, nil
 	case "SourceReconciled":
-		if selected && ready["status"] == "True" && fluxsource.CurrentGeneration(app) {
+		if selected && fluxsource.Health(app) == fluxsource.Ready {
 			return deliveryState{}, nil
 		}
 	case "InvalidApplication", "InvalidCluster", "OwnershipConflict", "ReleaseNameConflict", "InvalidSource":

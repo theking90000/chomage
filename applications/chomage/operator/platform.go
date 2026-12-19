@@ -173,5 +173,5 @@ func completedSync(sync *object, workload, instance string) bool {
 	return err == nil && !suspended && sync.GetDeletionTimestamp() == nil && sync.GetResourceVersion() != "" &&
 		sync.GetLabels()["chomage.dev/owner"] == "bootstrap" && sync.GetLabels()["chomage.dev/instance"] == instance &&
 		ref["kind"] == "GitRepository" && ref["name"] == intent.PlatformName && ref["namespace"] == nil &&
-		specString(sync, "targetNamespace") == workload && applied != "" && applied == attempted && fluxsource.CurrentGeneration(sync.Object)
+		specString(sync, "targetNamespace") == workload && applied != "" && applied == attempted && fluxsource.Health(sync.Object) == fluxsource.Ready
 }

@@ -97,14 +97,11 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 		current.Object["spec"] = desired.Object["spec"]
 		err = c.Update(ctx, current, client.FieldOwner(intent.OperatorName))
 	default:
-		conditions, _, _ := unstructured.NestedSlice(current.Object, "status", "conditions")
-		for _, item := range conditions {
-			cond, _ := item.(fields)
-			if cond["type"] == "Ready" && cond["observedGeneration"] == current.GetGeneration() {
-				if state, _ := cond["status"].(string); state == "True" || state == "False" {
-					return c.status(ctx, app, state, map[string]string{"True": "ReleaseReady", "False": "ReleaseNotReady"}[state])
-				}
-			}
+		switch fluxsource.Health(current.Object) {
+		case fluxsource.Ready:
+			return c.status(ctx, app, "True", "ReleaseReady")
+		case fluxsource.Failed:
+			return c.status(ctx, app, "False", "ReleaseNotReady")
 		}
 	}
 	if err != nil {
