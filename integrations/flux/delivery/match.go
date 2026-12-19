@@ -232,24 +232,6 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 		return nil, err
 	}
 	got, err := comparable(o, want, live)
-	if err != nil && o.Kind == "CustomResourceDefinition" && o.Metadata.Name == "clusters.chomage.dev" {
-		// Upgrade only a fully owned, exact pre-selfUpdate Cluster schema.
-		versions, _ := child(want, "spec")["versions"].([]any)
-		if len(versions) != 1 {
-			return nil, err
-		}
-		props, _ := versions[0].(kubernetes.Fields)
-		for _, name := range []string{"schema", "openAPIV3Schema", "properties", "spec", "properties"} {
-			props = child(props, name)
-		}
-		operator := props["operator"]
-		delete(props, "operator")
-		if old, e := comparable(o, want, live); e == nil && reflect.DeepEqual(old, want) && operator != nil {
-			a := conditional(o, live)
-			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/operator", "value": operator})
-			return a, nil
-		}
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +269,7 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 		current := field(spec, "values", "image", "digest")
 		seed := field(want, "spec", "values", "image", "digest")
 		if current != seed && intent.Digest(current) {
-			if k.config.Cluster.Operator.SelfUpdate && current != intent.PreviousOperatorDigest {
+			if k.config.Cluster.Operator.SelfUpdate {
 				child(child(child(want, "spec"), "values"), "image")["digest"] = current
 			} else {
 				a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": imagePath, "value": seed})

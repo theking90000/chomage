@@ -36,6 +36,9 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	if c.DeliveryPrerequisites() == nil {
 		t.Fatal("Git writer could replace trusted operator code")
 	}
+	c.Cluster.Operator.SelfUpdate = true
+	must(t, c.DeliveryPrerequisites())
+	c.Cluster.Operator.SelfUpdate = false
 	c.Applications[intent.OperatorName] = intent.DefaultOperator()
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""

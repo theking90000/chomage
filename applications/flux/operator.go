@@ -27,12 +27,9 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 		})
 	}
 	app := c.Applications[Operator]
-	repository, digest, _ := strings.Cut(c.OperatorImageRef(), "@")
-	// Only the running operator can select an unpinned upgrade from Git.
-	if c.Cluster.Operator.SelfUpdate {
-		digest = intent.DefaultOperator().OperatorDigest()
-	}
-	image := fields{"repository": repository, "digest": digest}
+	// Bootstrap always seeds its trusted image. Only the operator applies delegated upgrades.
+	repository, _, _ := strings.Cut(c.OperatorImageRef(), "@")
+	image := fields{"repository": repository, "digest": intent.DefaultOperator().OperatorDigest()}
 	if c.PullRegistry().Credential != "" {
 		image["pullSecrets"] = []string{RegistrySecret}
 	}
