@@ -79,6 +79,25 @@ func TestRepositoryChecksRemoteAfterChartWait(t *testing.T) {
 	})
 }
 
+// Model the instant after the deadline and before Done has been closed.
+type pendingCancellation struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c pendingCancellation) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestDispatchWithPendingCancellation(t *testing.T) {
+	ctx := pendingCancellation{t.Context(), time.Now()}
+	k := client{request: func(context.Context, string, string, []byte) ([]byte, error) {
+		t.Fatal("sent a request after its deadline")
+		return nil, nil
+	}}
+	if _, err := k.call(ctx, "POST", "/test", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}
+
 func TestRepositoryDeadlineBeforeDispatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := delegated(t, "write")
@@ -93,8 +112,8 @@ func TestRepositoryDeadlineBeforeDispatch(t *testing.T) {
 			return nil
 		}
 		err = d.k.deliverRepository(t.Context(), p, false, &Result{})
-		if !rechecked || err == nil || len(d.writes) > 0 || d.live[clientWriter] != nil {
-			t.Fatal("dispatched a writer after timeout during the final Git check")
+		if !rechecked || !errors.Is(err, context.DeadlineExceeded) || len(d.writes) > 0 || d.live[clientWriter] != nil {
+			t.Fatalf("final Git check reached=%t, writes=%d, error=%v", rechecked, len(d.writes), err)
 		}
 	})
 }

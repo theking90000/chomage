@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -53,6 +54,11 @@ func collection(o kubernetes.Object) string {
 func (k client) call(ctx context.Context, method, path string, body []byte) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	// A checkout check can finish at the deadline before the cancellation
+	// timer runs. Never dispatch on the strength of a pending timer.
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return nil, context.DeadlineExceeded
 	}
 	if k.request != nil {
 		return k.request(ctx, method, path, body)
