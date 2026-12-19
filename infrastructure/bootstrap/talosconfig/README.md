@@ -1,10 +1,6 @@
 # Offline Talos machine configuration
 
-This package calls the local [Talos 1.14 CLI](https://docs.siderolabs.com/talos/v1.14/reference/cli)
-on Linux. It requires `talosctl` reporting `v1.14.8`, procfs and sealable
-anonymous memory files. The caller must trust the binary resolved from
-`PATH` and independently verify its provenance. A matching version string
-alone does not authenticate the executable.
+This package generates and validates configuration in memory using the Talos v1.14.8 Go SDK pinned in `go.mod`.
 
 ## API and custody
 
@@ -42,8 +38,7 @@ All three results and the mesh patch are **private**. Control plane
 configurations include cluster signers. Workers get public trust roots,
 join credentials and their own WireGuard key. Keep all of these materials
 out of logs, command arguments, unencrypted Git files and dashboards.
-The package uses anonymous descriptors and pipes, suppresses tool diagnostics
-and creates no named credential files. The caller owns the returned buffers
+The package keeps private data in memory and suppresses SDK diagnostics that could include configuration. The caller owns the returned buffers
 and should clear them promptly. This does not protect against privileged
 process inspection, swap or memory dumps, or guarantee erasure of Go copies.
 
@@ -164,9 +159,8 @@ generator validates the native schema.
 ## Offline checks
 
 `go test -count=1 -v ./infrastructure/bootstrap/talosconfig` uses synthetic
-inputs. Integration tests skip if the CLI is absent. Generation removes
+inputs. Generation removes
 the native automatic hostname and control plane Flannel defaults before
 applying the replacement [strategic merge patch](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/system-configuration/patching).
-It checks the resulting documents and runs
-`talosctl validate --strict --mode metal` before returning bytes. These
+It checks the resulting documents and calls the SDK’s strict local metal validation before returning bytes. These
 checks do not establish that a host will boot or be reachable.

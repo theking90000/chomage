@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
+
+	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -39,11 +40,10 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 				host = "unassigned"
 			}
 			boots, reads := 0, 0
-			cl := client{prior: r.prior, run: func(ctx context.Context, b []byte, args ...string) ([]byte, []byte, error) {
-				if b != nil || len(args) != 14 || args[8] != "get" || !slices.Equal(args[:8], []string{"--talosconfig", "/proc/self/fd/3", "--context", "example", "--endpoints", hub, "--nodes", ip}) || args[10] != "--namespace" || args[12] != "--output" || args[13] != "json" {
-					t.Fatal("unverified client arguments", args)
+			cl := client{prior: r.prior, list: func(ctx context.Context, node, ns, kind string) ([]byte, error) {
+				if node != ip || r.prior.ClientAddress(r.prior.Tunnel.Hub) != hub {
+					t.Fatal("unverified client endpoint")
 				}
-				kind := args[9]
 				var data string
 				switch kind {
 				case bootKind:
@@ -62,7 +62,7 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 				case configKind:
 					reads++
 					if test == "sensitive-error" {
-						return []byte("SECRET"), []byte("SECRET"), errors.New("SECRET")
+						return nil, errors.New("SECRET")
 					}
 					source := ip
 					if test == "wrong-source" {
@@ -80,7 +80,7 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 				default:
 					t.Fatal("unexpected resource", kind)
 				}
-				return []byte(data), nil, ctx.Err()
+				return []byte(data), ctx.Err()
 			}}
 			got, err := cl.inspect(t.Context(), host)
 			if test == "hub" || test == "edge" || test == "operator-hub" || test == "operator-edge" {
@@ -98,54 +98,48 @@ func TestOperatorPeeringCannotFallBackToManagement(t *testing.T) {
 	r := setup(t)
 	r.prior.Tunnel.Operator = &intent.TunnelPeer{Address: "10.68.0.254"}
 	for name, ip := range map[string]string{"hub": "10.68.0.1", "edge": "10.68.0.2"} {
-		cl := client{prior: r.prior, run: func(_ context.Context, _ []byte, args ...string) ([]byte, []byte, error) {
-			if args[5] != "10.68.0.1" || args[7] != ip || args[8] != "apply-config" {
-				t.Fatal("wrong endpoint or node")
+		cl := client{prior: r.prior, applyConfig: func(_ context.Context, node string, req *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error) {
+			if node != ip || req.Mode != machine.ApplyConfigurationRequest_NO_REBOOT {
+				t.Fatal("wrong node or mode")
 			}
-			return nil, []byte("Applied configuration without a reboot\n"), nil
+			return &machine.ApplyConfigurationResponse{Messages: []*machine.ApplyConfiguration{{Mode: req.Mode}}}, nil
 		}}
 		if err := cl.apply(t.Context(), name, []byte("fixture"), persist); err != nil {
-			t.Fatal("operator apply", err)
+			t.Fatal(err)
 		}
 	}
 	delete(r.prior.Tunnel.Peers, "hub")
-	if ip, args, err := (client{prior: r.prior}).target("edge"); ip != "" || args != nil || !errors.Is(err, errRequest) {
+	if ip, err := (client{prior: r.prior}).target("edge"); ip != "" || !errors.Is(err, errRequest) {
 		t.Fatal("missing private hub assignment")
 	}
 }
-
 func TestApplyModeAndAcknowledgment(t *testing.T) {
-	const saved = "Applied configuration without a reboot\n"
-	const tried = saved + "The config is applied in 'try' mode and will be automatically reverted back in 5m0s\n"
-	const dry = "Dry run summary:\nApplied configuration without a reboot (skipped in dry-run).\nConfig diff:\n\n"
 	r := setup(t)
 	body := []byte("synthetic-secret")
 	for index, row := range []struct {
-		step         mode
-		flags, reply string
-		ok           bool
+		step     mode
+		response machine.ApplyConfigurationRequest_Mode
+		details  string
+		ok       bool
 	}{
-		{preview, "--mode try --timeout 5m0s --dry-run", dry + "- a\n+ b\n", true},
-		{preview, "--mode try --timeout 5m0s --dry-run", dry + "No changes.\n", false},
-		{trial, "--mode try --timeout 5m0s", tried, true},
-		{trial, "--mode try --timeout 5m0s", saved, false},
-		{trial, "--mode try --timeout 5m0s", "warning synthetic-secret", false},
-		{persist, "--mode no-reboot", saved, true},
-		{persist, "--mode no-reboot", "", false},
-		{persist, "--mode no-reboot", tried, false},
+		{preview, machine.ApplyConfigurationRequest_TRY, "Config diff:\n- a\n+ b", true},
+		{preview, machine.ApplyConfigurationRequest_TRY, "Config diff:\nNo changes.", false},
+		{trial, machine.ApplyConfigurationRequest_TRY, "", true},
+		{trial, machine.ApplyConfigurationRequest_NO_REBOOT, "", false},
+		{persist, machine.ApplyConfigurationRequest_NO_REBOOT, "", true},
+		{persist, machine.ApplyConfigurationRequest_TRY, "", false},
 	} {
 		t.Run(fmt.Sprint(index), func(t *testing.T) {
 			calls := 0
-			cl := client{prior: r.prior, run: func(ctx context.Context, b []byte, args ...string) ([]byte, []byte, error) {
+			cl := client{prior: r.prior, applyConfig: func(ctx context.Context, node string, req *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error) {
 				calls++
-				if !bytes.Equal(b, body) || strings.Contains(strings.Join(args, " "), string(body)) || strings.Join(args[8:], " ") != "apply-config --file /dev/stdin "+row.flags || args[5] != "192.0.2.10" || args[7] != "10.68.0.2" {
-					t.Fatal("unsafe or unexpected mutation")
+				if node != "10.68.0.2" || !bytes.Equal(body, req.Data) || req.DryRun != (row.step == preview) || row.step != persist && req.TryModeTimeout.AsDuration() != rollback {
+					t.Fatal("wrong parameters")
 				}
-				return nil, []byte(row.reply), nil
+				return &machine.ApplyConfigurationResponse{Messages: []*machine.ApplyConfiguration{{Mode: row.response, ModeDetails: row.details}}}, nil
 			}}
-			e := cl.apply(t.Context(), "edge", body, row.step)
-			if (e == nil) != row.ok || calls != 1 || e != nil && strings.Contains(e.Error(), string(body)) {
-				t.Fatal("unconfirmed or repeated apply", e)
+			if err := cl.apply(t.Context(), "edge", body, row.step); (err == nil) != row.ok || calls != 1 {
+				t.Fatal("unconfirmed or repeated apply", err)
 			}
 		})
 	}

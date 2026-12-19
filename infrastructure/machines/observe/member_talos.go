@@ -67,7 +67,7 @@ func memberVersion(ctx context.Context, r reader, ip, arch, version string) erro
 }
 
 func platformArch(ctx context.Context, r reader, ip, version string) (string, error) {
-	b, err := r.talos(ctx, ip, "version", "--json")
+	b, err := r.talos(ctx, ip, serverQuery)
 	if err != nil {
 		return "", err
 	}

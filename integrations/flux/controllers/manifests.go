@@ -2,14 +2,15 @@ package controllers
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -17,7 +18,7 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-// Version pins both the local CLI and its embedded install manifests.
+// Version pins the embedded Flux install manifests.
 const Version = "v2.10.2"
 
 const (
@@ -29,7 +30,7 @@ const (
 	helmHash            = "808f5c8ccdae6bcddb24aa68df058edd1fe7079c2b96aa76c481d08ec8a0f4fa"
 )
 
-var errExport = errors.New("expected the pinned Flux v2.10.2 CLI and embedded controller manifests")
+var errExport = errors.New("invalid embedded Flux v2.10.2 controller manifests")
 
 type object = kubernetes.Fields
 
@@ -51,20 +52,30 @@ var order = []string{
 	"ServiceAccount", "Service", "ClusterRole", "ClusterRoleBinding", "Deployment",
 }
 
+// Generated with Flux v2.10.2 install --export for source-controller,
+// kustomize-controller and optionally helm-controller, with the control-plane
+// taint tolerated. Verify the original uncompressed exports before use.
+//
+//go:embed base.yaml.gz
+var baseManifest []byte
+
+//go:embed helm.yaml.gz
+var helmManifest []byte
+
 func export(ctx context.Context, uid string, helm bool) ([]object, error) {
-	env := []string{"HOME=/nonexistent", "KUBECONFIG=/dev/null", "LC_ALL=C"}
-	version, err := command(ctx, "flux", env, nil, "--version")
-	if err != nil || strings.TrimSpace(string(version)) != "flux version "+strings.TrimPrefix(Version, "v") {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data := baseManifest
+	if helm {
+		data = helmManifest
+	}
+	r, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
 		return nil, errExport
 	}
-	components := "source-controller,kustomize-controller"
-	if helm {
-		components += ",helm-controller"
-	}
-	// Do not pass --version, which can select a remote download. Never
-	// use the in-place install or upgrade path of the Flux executable.
-	raw, err := command(ctx, "flux", env, nil, "install", "--export",
-		"--components="+components, "--toleration-keys=node-role.kubernetes.io/control-plane")
+	defer r.Close()
+	raw, err := io.ReadAll(r)
 	if err != nil {
 		return nil, errExport
 	}

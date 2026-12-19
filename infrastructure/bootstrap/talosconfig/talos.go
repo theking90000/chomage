@@ -3,18 +3,21 @@
 package talosconfig
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net/netip"
-	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate"
+	bundle "github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/config/machine"
+	"github.com/siderolabs/talos/pkg/machinery/config/validation"
+	yaml "go.yaml.in/yaml/v4"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -27,11 +30,10 @@ const (
 )
 
 var (
-	errTool     = errors.New("expected a matching local talosctl v1.14.8")
+	errTool     = errors.New("unsupported Talos version, expected v1.14.8")
 	errRequest  = errors.New("invalid or incomplete Talos generation request")
 	errInput    = errors.New("invalid, incomplete or expired Talos signing export")
 	errNetwork  = errors.New("expected a scoped Talos network patch matching this node and role")
-	errPrivate  = errors.New("cannot establish private in-memory input")
 	errGenerate = errors.New("offline Talos generation failed")
 	errVerify   = errors.New("generated Talos material failed identity or safety checks")
 	errValidate = errors.New("generated machine configuration failed strict metal validation")
@@ -124,102 +126,25 @@ func (r Request) sans() []string {
 	return slices.Compact(out)
 }
 
-type bounded struct{ bytes.Buffer }
-
-func (b *bounded) Write(p []byte) (int, error) {
-	if len(p) > limit-b.Len() {
-		return 0, errGenerate
-	}
-	return b.Buffer.Write(p)
-}
-
-// Each descriptor holds a single immutable input and is closed after the
-// child exits. No named path or generated credential enters argv.
-func input(data []byte) (*os.File, error) {
-	fd, err := unix.MemfdCreate("talos-input", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
-	if err != nil {
-		return nil, errPrivate
-	}
-	f := os.NewFile(uintptr(fd), "talos-input")
-	if _, err = f.Write(data); err == nil {
-		_, err = f.Seek(0, io.SeekStart)
-	}
-	if err == nil {
-		_, err = unix.FcntlInt(f.Fd(), unix.F_ADD_SEALS, unix.F_SEAL_WRITE|unix.F_SEAL_SHRINK|unix.F_SEAL_GROW|unix.F_SEAL_SEAL)
-	}
-	if err != nil {
-		_ = f.Close()
-		return nil, errPrivate
-	}
-	return f, nil
-}
-
-type tool string
-
-func (binary tool) run(ctx context.Context, stdin []byte, descriptors [][]byte, failure error, args ...string) ([]byte, error) {
+// NewSecrets creates the signing bundle entirely in memory.
+func NewSecrets(ctx context.Context, talosVersion string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, string(binary), args...)
-	cmd.Dir = "/"
-	cmd.Env = []string{"HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "PATH=/usr/bin:/bin", "LC_ALL=C"}
-	cmd.Stdin = bytes.NewReader(stdin)
-	for _, data := range descriptors {
-		f, err := input(data)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		cmd.ExtraFiles = append(cmd.ExtraFiles, f)
+	if talosVersion != Version {
+		return nil, errTool
 	}
-	// Talos parse errors can include the complete input. Never propagate
-	// stdout, stderr or an exec.ExitError to the caller on failure.
-	var out bounded
-	// Hide bytes.Buffer.ReadFrom so io.Copy cannot bypass the write limit.
-	cmd.Stdout = struct{ io.Writer }{&out}
-	cmd.Stderr = io.Discard
-	if err := cmd.Run(); err != nil {
-		clear(out.Bytes())
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, failure
-	}
-	return out.Bytes(), nil
-}
-
-func local(ctx context.Context, version string) (tool, error) {
-	if version != Version {
-		return "", errTool
-	}
-	path, err := exec.LookPath("talosctl")
-	if err != nil || !strings.HasPrefix(path, "/") {
-		return "", errTool
-	}
-	binary := tool(path)
-	info, err := binary.run(ctx, nil, nil, errTool, "version", "--client")
+	contract, err := config.ParseContractFromVersion(Version)
 	if err != nil {
-		return "", err
+		return nil, errTool
 	}
-	for line := range strings.SplitSeq(string(info), "\n") {
-		p := strings.Fields(line)
-		if len(p) == 2 && p[0] == "Tag:" && p[1] == Version {
-			return binary, nil
-		}
-	}
-	return "", errTool
-}
-
-// NewSecrets returns an independent native Talos cluster secrets export.
-// Generate it once for a new cluster. The caller owns custody and zeroization.
-func NewSecrets(ctx context.Context, talosVersion string) ([]byte, error) {
-	binary, err := local(ctx, talosVersion)
+	secrets, err := bundle.NewBundle(bundle.NewFixedClock(time.Now()), contract)
 	if err != nil {
-		return nil, err
+		return nil, errGenerate
 	}
-	out, err := binary.run(ctx, nil, nil, errGenerate, "gen", "secrets", "--talos-version", Version, "--output-file", "-")
-	if err != nil {
-		return nil, err
+	out, err := yaml.Marshal(secrets)
+	if err != nil || len(out) > limit {
+		return nil, errGenerate
 	}
 	if _, err := parseSecrets(out); err != nil {
 		clear(out)
@@ -232,18 +157,28 @@ func (r Request) clusterEndpoint() string {
 	return "https://" + netip.AddrPortFrom(r.Endpoint, 6443).String()
 }
 
-func (r Request) args(role string) []string {
-	args := []string{"gen", "config", r.Name, r.clusterEndpoint(),
-		"--talos-version", Version, "--kubernetes-version", strings.TrimPrefix(r.KubernetesVersion, "v"),
-		"--output-types", role, "--output", "-", "--with-docs=false", "--with-examples=false",
-		"--with-secrets", "/proc/self/fd/3"}
-	if r.MeshIP.IsValid() {
-		// KubePrism and trustd both consume discovered control-plane
-		// addresses, including their physical uplinks. Use the static hub.
-		args = append(args, "--with-cluster-discovery=false")
+func (r Request) generator() (*generate.Input, error) {
+	contract, err := config.ParseContractFromVersion(Version)
+	if err != nil {
+		return nil, errTool
 	}
-	return args
+	secrets := &bundle.Bundle{Clock: bundle.NewClock()}
+	if yaml.Unmarshal(r.Secrets, secrets) != nil || secrets.Validate(contract) != nil {
+		return nil, errInput
+	}
+	in, err := generate.NewInput(r.Name, r.clusterEndpoint(), strings.TrimPrefix(r.KubernetesVersion, "v"), generate.WithVersionContract(contract), generate.WithSecretsBundle(secrets), generate.WithInstallDisk(r.Disk), generate.WithInstallImage(r.Installer), generate.WithClusterDiscovery(!r.MeshIP.IsValid()))
+	if err != nil {
+		return nil, errGenerate
+	}
+	return in, nil
 }
+
+// The SDK accepts the installation platform through validation.RuntimeMode.
+type metal struct{}
+
+func (metal) String() string        { return "metal" }
+func (metal) RequiresInstall() bool { return true }
+func (metal) InContainer() bool     { return false }
 
 // Generate returns one private configuration after strict offline metal
 // validation. Only the control-plane role receives the signing keys.
@@ -263,25 +198,45 @@ func Generate(ctx context.Context, r Request) ([]byte, error) {
 		return nil, err
 	}
 	defer clear(patch)
-	binary, err := local(ctx, r.TalosVersion)
+	in, err := r.generator()
 	if err != nil {
 		return nil, err
 	}
-	args := append(r.args(r.Role), "--install-disk", r.Disk, "--install-image", r.Installer,
-		"--config-patch", "@/proc/self/fd/4", "--config-patch", "@/dev/stdin")
-	out, err := binary.run(ctx, patch, [][]byte{r.Secrets, remove}, errGenerate, args...)
+	role, err := machine.ParseType(r.Role)
 	if err != nil {
-		return nil, err
+		return nil, errRequest
+	}
+	cfg, err := in.Config(role)
+	if err != nil {
+		return nil, errGenerate
+	}
+	var edits []configpatcher.Patch
+	for _, data := range [][]byte{remove, patch} {
+		p, e := configpatcher.LoadPatch(data)
+		if e != nil {
+			return nil, errGenerate
+		}
+		edits = append(edits, p)
+	}
+	result, err := configpatcher.Apply(configpatcher.WithConfig(cfg), edits)
+	if err != nil {
+		return nil, errGenerate
+	}
+	out, err := result.Bytes()
+	if err != nil || len(out) > limit {
+		return nil, errGenerate
 	}
 	if !verifyMachine(out, r, s) {
 		clear(out)
 		return nil, errVerify
 	}
-	status, err := binary.run(ctx, out, nil, errValidate, "validate", "--config", "/dev/stdin", "--strict", "--mode", "metal")
-	clear(status)
+	final, err := result.Config()
+	if err == nil {
+		_, err = final.ValidateAsClient(metal{}, validation.WithLocal(), validation.WithStrict())
+	}
 	if err != nil {
 		clear(out)
-		return nil, err
+		return nil, errValidate
 	}
 	return out, nil
 }

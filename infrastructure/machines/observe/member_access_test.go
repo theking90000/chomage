@@ -3,10 +3,8 @@ package observe
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,45 +14,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
 
-func (f *memberFake) tools(dir, endpoint string) {
-	f.t.Helper()
-	respond := func(body *strings.Builder, key, value string) {
-		if strings.Contains(key+value, "'") {
-			f.t.Fatal("invalid fixture text")
-		}
-		fmt.Fprintf(body, "'%s') printf '%%s' '%s';;\n", key, value)
-	}
-	var talos, kube strings.Builder
-	fmt.Fprintf(&talos, `#!/bin/sh
-set -eu
-[ "$1 $2 $3 $4 $5 $6 $7" = "--talosconfig $TALOSCONFIG --context workshop --endpoints %s --nodes" ] || exit 1
-shift 7
-case "$*" in
-`, endpoint)
-	for ip, responses := range f.talosData {
-		for key, value := range responses {
-			respond(&talos, ip+" "+key, value)
-		}
-	}
-	kube.WriteString(`#!/bin/sh
-set -eu
-[ "$1 $2 $3 $4 $5 $6 $7" = "--kubeconfig $KUBECONFIG --context admin@workshop --request-timeout=10s get --raw" ] || exit 1
-shift 7
-case "$*" in
-`)
-	for key, value := range f.kubeData {
-		respond(&kube, key, value)
-	}
-	for tool, body := range map[string]*strings.Builder{"talosctl": &talos, "kubectl-1.37": &kube} {
-		body.WriteString("*) exit 2;;\nesac\n")
-		mustMember(f.t, os.WriteFile(filepath.Join(dir, tool), []byte(body.String()), 0700))
-	}
-}
-
-func TestPublicMemberObservationUsesOnlyTheVerifiedHub(t *testing.T) {
-	if _, err := exec.LookPath("talosctl"); err != nil || testing.Short() {
-		t.Skip("requires local talosctl v1.14.8 for synthetic credentials")
-	}
+func TestNativeMemberObservationUsesOnlyTheVerifiedHub(t *testing.T) {
 	t.Run("legacy", func(t *testing.T) { checkHubClients(t, hubIP) })
 	t.Run("operator", func(t *testing.T) { checkHubClients(t, hubNodeIP) })
 }
@@ -93,22 +53,24 @@ func checkHubClients(t *testing.T, endpoint string) {
 	if !bytes.Equal(raw, tc) || context != c.Cluster.Name {
 		t.Fatal("returned the wrong Talos client")
 	}
-	bin := t.TempDir()
-	t.Setenv("PATH", bin)
-	t.Setenv("KUBECONFIG", "UNPRINTABLE")
-	t.Setenv("TALOSCONFIG", "UNPRINTABLE")
+	t.Setenv("PATH", t.TempDir())
+	if a.talosHub != endpoint {
+		t.Fatal("incorrect native endpoint")
+	}
+	if _, err := a.native.kubernetes(); err != nil {
+		t.Fatal(err)
+	}
 	f := memberTranscript(t, prior)
-	f.tools(bin, endpoint)
-	mustMember(t, a.CheckMembers(ctx, prior, nil))
-	if err := a.CheckMembers(ctx, c, map[string]bool{"beacon": true}); !errors.Is(err, ErrJoinPending) {
+	_, err = buildCheck(t, prior, nil).observe(ctx, f)
+	mustMember(t, err)
+	check := extensionCheck(t, c, map[string]bool{"beacon": true})
+	if _, err := check.observe(ctx, f); !errors.Is(err, ErrJoinPending) {
 		t.Fatal("previous peers", err)
 	}
 	f.setPeers(desired, "beacon")
-	f.tools(bin, endpoint)
-	mustMember(t, a.CheckMembers(ctx, c, map[string]bool{"beacon": true}))
-	c.Cluster.Trust.Pending = intent.Installing
-	memberTranscript(t, desired).tools(bin, endpoint)
-	if boot, err := a.Joined(ctx, c); err != nil || boot != westBoot {
+	_, err = check.observe(ctx, f)
+	mustMember(t, err)
+	if boot, err := buildCheck(t, c, nil).observe(ctx, memberTranscript(t, desired)); err != nil || boot != westBoot {
 		t.Fatal("joined worker", err)
 	}
 	mustMember(t, os.WriteFile(path, []byte("UNPRINTABLE"), 0600))

@@ -64,7 +64,7 @@ func Decode(data []byte, out any) bool {
 	return utf8.Valid(data) && unique(d, 0) && json.Unmarshal(data, out) == nil
 }
 
-// Resources parses talosctl's stream of separate resource documents. Match
+// Resources parses a stream of COSI resource documents. Match
 // the node, namespace, type, lifecycle and unique object ID on every record.
 func Resources[T any](b []byte, node, ns, kind string) (map[string]T, bool) {
 	d := json.NewDecoder(bytes.NewReader(b))

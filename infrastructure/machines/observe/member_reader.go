@@ -14,14 +14,14 @@ type memberReader struct {
 	lostConnection bool
 }
 
-func (r *memberReader) talos(ctx context.Context, address string, args ...string) ([]byte, error) {
-	b, err := r.reader.talos(ctx, address, args...)
+func (r *memberReader) talos(ctx context.Context, address string, kind string) ([]byte, error) {
+	b, err := r.reader.talos(ctx, address, kind)
 	if err != nil {
 		r.lostConnection = errors.Is(err, ErrRead)
 		return nil, err
 	}
 	// Resource streams are checked in get and clients.Resources.
-	if args[0] == "version" && !clients.UniqueStream(b) {
+	if kind == serverQuery && !clients.UniqueStream(b) {
 		return nil, errShape
 	}
 	return b, nil

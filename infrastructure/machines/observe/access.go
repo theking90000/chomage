@@ -1,4 +1,4 @@
-// Package observe uses dedicated, pinned credentials. It has no write operation.
+// Package observe discovers platform state with dedicated, pinned credentials.
 package observe
 
 import (
@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -62,7 +63,11 @@ type kubeFile struct {
 	} `yaml:"users"`
 }
 
+type connections struct {
+	kubernetes func() (*Kubernetes, error)
+}
 type Access struct {
+	native                    *connections
 	talosPath, kubePath       string
 	talosContext, kubeContext string
 	talosHub                  string
@@ -165,6 +170,7 @@ func InDirectory(c intent.Config, dir string) (Access, error) {
 // Recheck prevents an expired or substituted client from inheriting access.
 func (a Access) Recheck(c intent.Config) error {
 	got, err := atPaths(c, a.talosPath, a.kubePath)
+	got.native = a.native
 	if err != nil || got != a {
 		return ErrProfile
 	}
@@ -192,7 +198,19 @@ func readPair(c intent.Config, talos, kube string) (Access, error) {
 	if err != nil {
 		return Access{}, fmt.Errorf("KUBECONFIG, %w", err)
 	}
-	return verify(c, a, t, k, time.Time{}, time.Time{})
+	a, err = verify(c, a, t, k, time.Time{}, time.Time{})
+	if err != nil {
+		return Access{}, err
+	}
+	a.native = &connections{kubernetes: sync.OnceValues(func() (*Kubernetes, error) {
+		raw, e := credential(kube)
+		defer clear(raw)
+		if e != nil || sha256.Sum256(raw) != a.kubeHash {
+			return nil, ErrProfile
+		}
+		return NewKubernetes(raw)
+	})}
+	return a, nil
 }
 
 // CheckProfiles verifies the pair before any recovered bytes reach disk.
@@ -284,8 +302,7 @@ func (a Access) KubernetesProfile() (path, context string, err error) {
 	return a.kubePath, a.kubeContext, nil
 }
 
-// TalosClient returns the verified bytes themselves so the caller can seal
-// them without reopening the credential path. Clear the bytes after use.
+// TalosClient returns the verified profile bytes. Clear the bytes after use.
 func (a Access) TalosClient() (config []byte, context string, err error) {
 	b, err := credential(a.talosPath)
 	if err != nil || sha256.Sum256(b) != a.talosHash {

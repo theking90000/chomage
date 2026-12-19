@@ -10,7 +10,7 @@ any waiting declaration invalidates it. A cluster with a system UID or a
 worker join checkpoint cannot enter this flow or dispatch etcd bootstrap.
 The caller supplies a private temporary directory containing the two initial
 clients. The helper validates both CA pins, certificates, roles and endpoints
-and passes sealed copies to the pinned local clients. It has no install,
+and builds the native Talos and Kubernetes clients from the verified bytes. It has no install,
 upgrade, snapshot restore, reset, Git or Flux operation.
 
 ## Caller contract
@@ -101,7 +101,7 @@ history after erasure, detect every alternate writer, or make independent
 reads atomic with an RPC. The caller must prevent concurrent installation,
 rollback to an earlier checkpoint and reuse of the initial signing roots.
 A lost proof cannot be rebuilt from `starting-etcd`. Unsupported layouts,
-missing evidence and changed CLI formats stop the transition.
+missing evidence and unexpected API responses stop the transition.
 
 Tests use synthetic keys and API transcripts. The real client binaries only
 generate or read local configuration and print client versions. The full

@@ -16,7 +16,7 @@ import (
 var ErrTalosUnavailable = errors.New("no authenticated Talos response")
 var ErrKubernetesUnavailable = errors.New("Kubernetes has not returned an authenticated identity")
 
-func inventoryReader(c intent.Config, dir string) (reader, error) {
+func inventoryReader(c intent.Config, dir string) (*liveReader, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || c.ValidateAccess() != nil {
 		return nil, ErrProfile
 	}
@@ -24,7 +24,7 @@ func inventoryReader(c intent.Config, dir string) (reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &memberReader{reader: access}, nil
+	return access.reader(), nil
 }
 
 // InspectMachine resolves the machine from the private API on each run.
@@ -34,7 +34,8 @@ func InspectMachine(ctx context.Context, c intent.Config, dir, name string) (int
 	if err != nil {
 		return intent.Machine{}, err
 	}
-	return inspectMachine(ctx, r, c, name)
+	defer r.close()
+	return inspectMachine(ctx, &memberReader{reader: r}, c, name)
 }
 
 func inspectMachine(ctx context.Context, r reader, c intent.Config, name string) (intent.Machine, error) {
@@ -167,7 +168,8 @@ func InspectMembership(ctx context.Context, c intent.Config, dir string) (Member
 	if err != nil {
 		return Membership{}, err
 	}
-	return membership(ctx, r, c)
+	defer r.close()
+	return membership(ctx, &memberReader{reader: r}, c)
 }
 
 func membership(ctx context.Context, r reader, c intent.Config) (Membership, error) {

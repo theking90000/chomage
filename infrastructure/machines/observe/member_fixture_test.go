@@ -53,8 +53,9 @@ func (f *memberFake) read(ip, key string, data map[string]string) ([]byte, error
 	return []byte(v), nil
 }
 
-func (f *memberFake) talos(_ context.Context, ip string, args ...string) ([]byte, error) {
-	return f.read(ip, strings.Join(args, " "), f.talosData[ip])
+func (f *memberFake) talos(_ context.Context, ip string, kind string) ([]byte, error) {
+	b, err := f.read(ip, fixtureKey(kind), f.talosData[ip])
+	return fixtureResponse(ip, kind, b, err)
 }
 
 func (f *memberFake) kube(_ context.Context, path string) ([]byte, error) {
@@ -102,10 +103,17 @@ func memberViews(t *testing.T, c intent.Config) (intent.Config, intent.Config) {
 	return prior, desired
 }
 
+func extensionCheck(t *testing.T, c intent.Config, extended map[string]bool) memberCheck {
+	t.Helper()
+	m, err := reconcile.NewMembers(c, extended)
+	mustMember(t, err)
+	return memberCheck{members: m}
+}
+
 func buildCheck(t *testing.T, c intent.Config, extended map[string]bool) memberCheck {
 	t.Helper()
 	var joining string
-	if c.Cluster.Trust.Pending == intent.Installing {
+	if c.Cluster.Trust.Pending == intent.Installing && extended == nil {
 		joining = c.Cluster.Trust.Joining
 		_, c = memberViews(t, c)
 	}

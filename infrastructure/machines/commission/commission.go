@@ -26,7 +26,6 @@ var (
 	ErrRequest   = errors.New("invalid commissioning target or checkpoint")
 	ErrProof     = errors.New("missing, changed or consumed commissioning proof")
 	ErrProfile   = errors.New("expected private, pinned installation clients")
-	ErrTool      = errors.New("matching local talosctl and kubectl-1.37 required")
 	ErrIdentity  = errors.New("installed system differs from the enrolled control plane")
 	ErrEvidence  = errors.New("incomplete or contradictory commissioning evidence")
 	ErrUnsafe    = errors.New("cannot establish a fresh, uninitialized etcd data directory and service")
@@ -135,8 +134,7 @@ func (s *session) bootstrap(p *Proof, verify func(context.Context) error) error 
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	out, err := s.talos("bootstrap")
-	if err != nil || len(out) != 0 || s.ctx.Err() != nil {
+	if err := s.dispatch(); err != nil || s.ctx.Err() != nil {
 		return errors.Join(ErrAmbiguous, s.ctx.Err())
 	}
 	return nil

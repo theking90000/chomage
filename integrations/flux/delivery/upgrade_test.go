@@ -199,9 +199,9 @@ func TestWriteReceiptAndReadback(t *testing.T) {
 			if test == "changed before write" {
 				f.live[baseRole] = serverObject(t, f.expected[baseRole])
 			}
-			k.command = func(ctx context.Context, b []byte, args ...string) ([]byte, error) {
-				out, err := f.run(ctx, b, args...)
-				if args[0] != "patch" {
+			k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
+				out, err := f.run(ctx, method, path, b)
+				if method != "PATCH" {
 					return out, err
 				}
 				var receipt obj

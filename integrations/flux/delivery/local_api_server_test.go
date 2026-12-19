@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -109,6 +110,15 @@ func localPKI(t *testing.T, dir string) string {
 // The production profile gate intentionally excludes 127.0.0.1. Use the
 // existing command seam to supply only the generated loopback kubeconfig.
 type localAPI string
+
+type bounded struct{ b bytes.Buffer }
+
+func (w *bounded) Write(p []byte) (int, error) {
+	if len(p) > 4<<20-w.b.Len() {
+		return 0, errors.New("excessive test process output")
+	}
+	return w.b.Write(p)
+}
 
 func (a localAPI) run(ctx context.Context, data []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "/bin/kubectl-1.37", append([]string{"--kubeconfig", string(a), "--context", "local", "--request-timeout=12s"}, args...)...)

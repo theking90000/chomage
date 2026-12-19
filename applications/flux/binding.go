@@ -3,6 +3,13 @@ package flux
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"time"
+
+	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
+	"github.com/fluxcd/pkg/apis/meta"
+	sourcev1 "github.com/fluxcd/source-controller/api/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -16,6 +23,19 @@ const (
 	InstanceLabel = "chomage.dev/instance"
 	Owner         = "bootstrap"
 )
+
+// Preserve the SDK's JSON field names and duration encoding in YAML exports too.
+func fluxSpec(spec any) kubernetes.Fields {
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		panic(err)
+	}
+	var result kubernetes.Fields
+	if err = json.Unmarshal(raw, &result); err != nil {
+		panic(err)
+	}
+	return result
+}
 
 // BindingResources contains platform objects only. Never serialize the returned
 // Secret to Git, a file, an apply annotation or a diagnostic.
@@ -50,15 +70,14 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			"type": "Opaque", "immutable": true,
 			"data": kubernetes.Fields{"identity": base64.StdEncoding.EncodeToString(identity), "known_hosts": base64.StdEncoding.EncodeToString(knownHosts)},
 		}),
-		kubernetes.Resource("source.toolkit.fluxcd.io/v1", "GitRepository", syncNS, Binding, kubernetes.Fields{
-			"spec": kubernetes.Fields{"url": g.Repository, "ignore": ignore, "interval": "1m0s", "ref": kubernetes.Fields{"branch": g.Branch}, "secretRef": kubernetes.Fields{"name": KeySecret}},
+		kubernetes.Resource(sourcev1.GroupVersion.String(), "GitRepository", syncNS, Binding, kubernetes.Fields{
+			"spec": fluxSpec(sourcev1.GitRepositorySpec{URL: g.Repository, Ignore: new(ignore), Interval: metav1.Duration{Duration: time.Minute}, Reference: &sourcev1.GitRepositoryRef{Branch: g.Branch}, SecretRef: &meta.LocalObjectReference{Name: KeySecret}}),
 		}),
-		kubernetes.Resource("kustomize.toolkit.fluxcd.io/v1", "Kustomization", syncNS, Binding, kubernetes.Fields{
-			"spec": kubernetes.Fields{
-				"interval": "1m0s", "timeout": "2m0s", "path": "./", "patches": Translation(), "prune": true, "deletionPolicy": "Orphan",
-				"serviceAccountName": Reconciler, "targetNamespace": apps,
-				"sourceRef": kubernetes.Fields{"kind": "GitRepository", "name": Binding},
-			},
+		kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", syncNS, Binding, kubernetes.Fields{
+			"spec": fluxSpec(kustomizev1.KustomizationSpec{
+				Interval: metav1.Duration{Duration: time.Minute}, Timeout: &metav1.Duration{Duration: 2 * time.Minute}, Path: "./", Patches: Translation(), Prune: true, DeletionPolicy: "Orphan",
+				ServiceAccountName: Reconciler, TargetNamespace: apps, SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
+			}),
 		}),
 	}
 	if c.Charts != "" {

@@ -74,5 +74,32 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 		wg.Close()
 		return ctx, nil, errTransport
 	}
+	out = context.WithValue(out, directKey{}, dialer(func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
+		if dst.Addr() != target || (dst.Port() != 50000 && dst.Port() != 6443) {
+			return nil, errTransport
+		}
+		return dial(ctx, dst)
+	}))
 	return out, func() { stop(); wg.Close() }, nil
+}
+
+type directKey struct{}
+
+// DialContext keeps native clients on the same restricted WireGuard route as the CLI.
+func DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if network != "tcp" {
+		return nil, errTransport
+	}
+	return Dial(ctx, ctx, address)
+}
+
+func Dial(scope, ctx context.Context, address string) (net.Conn, error) {
+	if dial, ok := scope.Value(directKey{}).(dialer); ok {
+		dst, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return nil, errTransport
+		}
+		return dial(ctx, dst)
+	}
+	return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 }

@@ -2,12 +2,11 @@ package clients
 
 import (
 	"bytes"
-	"context"
 	"strings"
 	"testing"
 )
 
-func TestPrivateCommand(t *testing.T) {
+func TestSealedClient(t *testing.T) {
 	t.Setenv("CHOMAGE_TEST_AMBIENT", "untrusted")
 	data := []byte("synthetic-profile")
 	profile, err := Seal(data)
@@ -18,28 +17,9 @@ func TestPrivateCommand(t *testing.T) {
 	if _, err = profile.Write([]byte("X")); err == nil {
 		t.Fatal("mutable profile")
 	}
-	cmd := Command{Path: "/bin/sh", Profile: profile, OutputLimit: 32, DiagnosticLimit: 8}
-	out, diag, err := cmd.Run(t.Context(), []byte("input"), "-c", `test -z "$CHOMAGE_TEST_AMBIENT" && cat /proc/self/fd/3 && cat && printf ok >&2`)
-	if err != nil || !bytes.Equal(out, append(data, []byte("input")...)) || string(diag) != "ok" {
-		t.Fatal("unexpected file descriptor, environment or stream", err)
-	}
-	for _, code := range []string{"printf SECRET; exit 1", "printf '%80s' SECRET", "printf '%10s' SECRET >&2"} {
-		out, diag, err := cmd.Run(t.Context(), nil, "-c", code)
-		if err == nil || out != nil || diag != nil || strings.Contains(err.Error(), "SECRET") {
-			t.Fatal("returned untrusted diagnostics")
-		}
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, _, err := cmd.Run(ctx, nil, "-c", "exit 0"); err == nil {
-		t.Fatal("ignored cancellation")
-	}
-	c := capture{limit: 4}
-	if n, err := c.Write([]byte("test")); n != 4 || err != nil {
-		t.Fatal("limit")
-	}
-	if n, err := c.Write([]byte("overflow")); n != 0 || err == nil || c.data.Len() != 4 {
-		t.Fatal("capture overflow")
+	got := make([]byte, len(data))
+	if _, err = profile.ReadAt(got, 0); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("invalid sealed credential")
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"net/netip"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -26,9 +25,7 @@ var (
 
 func synthetic(t *testing.T) Request {
 	t.Helper()
-	if _, err := exec.LookPath("talosctl"); err != nil {
-		t.Skip("requires local talosctl v1.14.8")
-	}
+
 	secret, err := NewSecrets(t.Context(), Version)
 	must(t, err)
 	t.Cleanup(func() { clear(secret) })

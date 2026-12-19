@@ -303,7 +303,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 }
 
 func (k client) list(ctx context.Context, api, kind, path string) ([]kubernetes.Fields, error) {
-	b, err := k.kubectl(ctx, nil, "get", "--raw", path)
+	b, err := k.call(ctx, "GET", path, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -47,7 +47,7 @@ func (s *session) boot() (string, error) {
 }
 
 func (s *session) installed() error {
-	raw, err := s.talos("version", "--json")
+	raw, err := s.talos("version")
 	if err != nil {
 		return err
 	}
@@ -114,11 +114,14 @@ func (s *session) hardware() error {
 	if strings.ToLower(si.UUID) != m.Identity.UUID {
 		return fmt.Errorf("%w, hardware UUID", ErrIdentity)
 	}
-	fw, err := s.talos("ls", "/sys/firmware")
+	fw, err := s.talos("firmware")
 	if err != nil {
 		return err
 	}
-	entries := strings.Fields(string(fw))
+	var entries []string
+	if !decode(fw, &entries) {
+		return ErrEvidence
+	}
 	if len(entries) == 0 || entries[0] != "." || slices.Contains(entries, "efi") != (m.Firmware == "uefi") ||
 		(m.Firmware == "bios" && (!slices.Contains(entries, "dmi") || !slices.Contains(entries, "acpi"))) {
 		return fmt.Errorf("%w, firmware", ErrIdentity)

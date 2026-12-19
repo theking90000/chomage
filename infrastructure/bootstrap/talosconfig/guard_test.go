@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net/netip"
 	"strings"
 	"testing"
@@ -130,19 +129,11 @@ func TestSecretAndProcessBoundaries(t *testing.T) {
 	if out, err := Generate(ctx, r); out != nil || !errors.Is(err, context.Canceled) {
 		t.Fatal("ignored cancelled generation")
 	}
-	fd, err := input([]byte(marker))
+	t.Setenv("PATH", t.TempDir())
+	b, err := NewSecrets(t.Context(), Version)
 	must(t, err)
-	defer fd.Close()
-	if _, err := fd.Write([]byte("changed")); err == nil {
-		t.Fatal("credential descriptor remained writable")
-	}
-	b, err := io.ReadAll(fd)
-	must(t, err)
-	if string(b) != marker {
-		t.Fatal("unexpected descriptor contents")
-	}
-	var out bounded
-	if _, err := out.Write(make([]byte, limit+1)); err == nil || out.Len() != 0 {
-		t.Fatal("unbounded output accepted")
+	defer clear(b)
+	if len(b) == 0 || len(b) > limit {
+		t.Fatal("invalid secret output size")
 	}
 }

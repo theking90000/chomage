@@ -19,7 +19,7 @@ func TestExistingMembersAndApprovedExtensions(t *testing.T) {
 					f.setPeers(desired, name)
 				}
 			}
-			check := buildCheck(t, c, extended)
+			check := extensionCheck(t, c, extended)
 			if boot, err := check.observe(t.Context(), f); err != nil || boot != "" {
 				t.Fatal(phase, extended, "valid transition refused", err, f.calls)
 			}
@@ -71,7 +71,7 @@ func TestFirstWorkerKeepsPeerlessHubUntilExplicitlyExtended(t *testing.T) {
 	delete(c.Tunnel.Peers, "east")
 	prior, desired := memberViews(t, c)
 	f := memberTranscript(t, prior)
-	first := buildCheck(t, c, nil)
+	first := extensionCheck(t, c, nil)
 	if _, err := first.observe(t.Context(), f); err != nil {
 		t.Fatal("previous peerless hub", err)
 	}

@@ -20,7 +20,6 @@ import (
 const rollback = 5 * time.Minute
 
 var (
-	errTool        = errors.New("matching local talosctl required for peer updates")
 	errRequest     = errors.New("peer review requires one prepared worker and an authenticated cluster")
 	errIdentity    = errors.New("existing machine identity or boot changed, review before continuing")
 	errObservation = errors.New("cannot establish the live and persistent Talos configuration on the verified boot")

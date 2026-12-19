@@ -3,12 +3,18 @@ package commission
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
@@ -112,24 +118,29 @@ func fixture(t *testing.T, ready bool) (*session, *transcript) {
 		}
 	}
 	s := &session{ctx: t.Context(), m: m, binding: binding{intent: h},
-		talos: func(args ...string) ([]byte, error) {
-			key := strings.Join(args, " ")
-			if args[0] == "get" {
-				key = args[1]
-				if strings.Join(args[2:], " ") != "--namespace "+namespace(key)+" --output json" {
-					t.Errorf("unexpected get selectors")
-				}
+		talos: func(key string) ([]byte, error) {
+			f.reads.Add(1)
+			if key == "version" {
+				key = "version --json"
 			}
-			if key == "bootstrap" {
-				f.dispatch.Add(1)
-			} else {
-				f.reads.Add(1)
+			if key == "firmware" {
+				key = firmware
 			}
 			raw, ok := f.talos[key]
 			if !ok {
 				return nil, ErrPending
 			}
+			if key == firmware {
+				return json.Marshal(strings.Fields(raw))
+			}
 			return []byte(raw), nil
+		},
+		dispatch: func() error {
+			f.dispatch.Add(1)
+			if raw, ok := f.talos["bootstrap"]; !ok || raw != "" {
+				return ErrAmbiguous
+			}
+			return nil
 		},
 		kube: func(path string) ([]byte, error) {
 			f.reads.Add(1)
@@ -139,5 +150,79 @@ func fixture(t *testing.T, ready bool) (*session, *transcript) {
 			}
 			return []byte(raw), nil
 		}}
+	s.voters = func() ([]*machine.EtcdMember, error) {
+		f.reads.Add(1)
+		fields := strings.Fields(f.talos["etcd members"])
+		if len(fields) != 14 || fields[8] != s.m.clientIP {
+			return nil, ErrIdentity
+		}
+		id, err := strconv.ParseUint(fields[9], 16, 64)
+		return []*machine.EtcdMember{{Id: id, Hostname: fields[10], PeerUrls: []string{fields[11]}, ClientUrls: []string{fields[12]}, IsLearner: fields[13] != "false"}}, err
+	}
+	s.serviceInfo = func() (*machine.ServiceInfo, error) {
+		f.reads.Add(1)
+		raw, ok := f.talos[etcdStatus]
+		if !ok {
+			return nil, ErrPending
+		}
+		lines := strings.Split(strings.TrimSpace(raw), "\n")
+		if len(lines) < 5 || strings.Join(strings.Fields(lines[0]), " ") != "NODE "+s.m.clientIP {
+			return nil, ErrUnsafe
+		}
+		svc := &machine.ServiceInfo{Id: "etcd", State: strings.Fields(lines[2])[1], Health: &machine.ServiceHealth{Unknown: strings.Contains(lines[3], "?")}, Events: &machine.ServiceEvents{}}
+		for _, line := range lines[4:] {
+			state, text, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(line, "EVENTS ")), "["), "]: ")
+			msg, age, _ := strings.Cut(text, " (")
+			if _, e := time.ParseDuration(strings.TrimSuffix(age, " ago)")); !ok || e != nil {
+				return nil, ErrUnsafe
+			}
+			svc.Events.Events = append(svc.Events.Events, &machine.ServiceEvent{State: state, Msg: msg, Ts: timestamppb.Now()})
+		}
+		return svc, nil
+	}
+	s.files = func(root string) ([]*machine.FileInfo, error) {
+		f.reads.Add(1)
+		if root == "/var/lib" {
+			raw, ok := f.talos["ls /var/lib"]
+			if !ok {
+				return nil, ErrPending
+			}
+			var out []*machine.FileInfo
+			for _, name := range strings.Fields(raw) {
+				e := &machine.FileInfo{RelativeName: name}
+				if strings.Contains(f.talos["ls --type d /var/lib"], "\n"+name+"\n") {
+					e.Mode = uint32(os.ModeDir)
+				}
+				out = append(out, e)
+			}
+			return out, nil
+		}
+		raw, ok := f.talos[etcdDir]
+		if !ok {
+			return nil, ErrPending
+		}
+		lines := strings.Split(strings.TrimSpace(raw), "\n")
+		if len(lines) != 2 {
+			return nil, nil
+		}
+		row := strings.Fields(lines[1])
+		if len(row) != 10 || row[0] != s.m.clientIP {
+			return nil, nil
+		}
+		info := &machine.FileInfo{RelativeName: row[9], Xattrs: []*machine.Xattr{{Name: "security.selinux", Data: []byte(row[8])}}}
+		if row[1] == "drwx------" {
+			info.Mode = uint32(os.ModeDir | 0700)
+		}
+		if row[2] == "60" {
+			info.Uid = 60
+		}
+		if row[3] == "60" {
+			info.Gid = 60
+		}
+		if _, e := time.Parse("Jan 2 15:04:05", strings.Join(row[5:8], " ")); e == nil {
+			info.Modified = 1
+		}
+		return []*machine.FileInfo{info}, nil
+	}
 	return s, f
 }

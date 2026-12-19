@@ -1,19 +1,13 @@
 package controllers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"os/exec"
-	"path/filepath"
-	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
-	"github.com/theking90000/chomage/infrastructure/networking/operator"
 )
 
 var errAPI = errors.New("cannot verify Kubernetes response or controller installation request")
@@ -43,35 +37,6 @@ type client struct {
 	access observe.Access
 }
 
-type bounded struct{ buf bytes.Buffer }
-
-func (b *bounded) Write(p []byte) (int, error) {
-	if len(p) > 16<<20-b.buf.Len() {
-		return 0, errAPI
-	}
-	return b.buf.Write(p)
-}
-
-func command(ctx context.Context, tool string, env []string, data []byte, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, tool, args...)
-	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
-		return nil, errAPI
-	}
-	var result bounded
-	cmd.Dir, cmd.Env = "/", env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(data), &result, io.Discard
-	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errAPI
-	}
-	return result.buf.Bytes(), nil
-}
-
 func (k client) state(ctx context.Context) (reconcile.State, error) {
 	d, err := k.access.Live(ctx, k.c)
 	if len(d.Issues) > 0 {
@@ -81,7 +46,7 @@ func (k client) state(ctx context.Context) (reconcile.State, error) {
 }
 
 func (k client) get(ctx context.Context, path string) (object, error) {
-	return k.raw(ctx, nil, "get", "--raw", path)
+	return k.raw(ctx, "GET", path, nil)
 }
 
 func (k client) create(ctx context.Context, doc object, preview bool) (object, error) {
@@ -97,7 +62,7 @@ func (k client) create(ctx context.Context, doc object, preview bool) (object, e
 	if err != nil {
 		return nil, errAPI
 	}
-	return k.raw(ctx, b, "create", "--raw", path, "-f", "-")
+	return k.raw(ctx, "POST", path, b)
 }
 
 // Only the two pinned cluster-wide bindings can receive a JSON Patch.
@@ -109,27 +74,18 @@ func (k client) grant(ctx context.Context, key string, patch []object, preview b
 	if err != nil {
 		return nil, errAPI
 	}
-	args := []string{"patch", "clusterrolebindings.v1.rbac.authorization.k8s.io", key[len("ClusterRoleBinding/"):],
-		"--type=json", "--patch-file=/dev/stdin", "--field-manager=" + manager, "--show-managed-fields=true", "-o=json"}
+	path := collections["ClusterRoleBinding"] + "/" + key[len("ClusterRoleBinding/"):] + "?fieldManager=" + manager + "&fieldValidation=Strict"
 	if preview {
-		args = append(args, "--dry-run=server")
+		path += "&dryRun=All"
 	}
-	return k.raw(ctx, b, args...)
+	return k.raw(ctx, "PATCH", path, b)
 }
 
-func (k client) raw(ctx context.Context, data []byte, args ...string) (object, error) {
-	// Recheck both dedicated files and their certificate lifetimes before
-	// every request. Never fall back to a workstation context.
-	a := k.access
-	if err := a.Recheck(k.c); err != nil {
+func (k client) raw(ctx context.Context, method, path string, data []byte) (object, error) {
+	if err := k.access.Recheck(k.c); err != nil {
 		return nil, observe.ErrProfile
 	}
-	path, name, err := a.KubernetesProfile()
-	if err != nil {
-		return nil, err
-	}
-	flags := []string{"--kubeconfig", path, "--context", name, "--request-timeout=18s"}
-	out, err := command(ctx, "kubectl-1.37", operator.Environment(ctx, []string{"HOME=/nonexistent", "KUBECONFIG=" + path, "LC_ALL=C"}), data, append(flags, args...)...)
+	out, err := k.access.Kubernetes(ctx, method, path, data, 16<<20)
 	if err != nil {
 		return nil, err
 	}

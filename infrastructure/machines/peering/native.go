@@ -1,14 +1,15 @@
 package peering
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
+
+	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	talos "github.com/siderolabs/talos/pkg/machinery/client"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -22,74 +23,58 @@ const (
 	hardwareKind = "SystemInformations.hardware.talos.dev"
 )
 
-type command func(context.Context, []byte, ...string) ([]byte, []byte, error)
-
 type client struct {
-	prior intent.Config
-	run   command
+	prior       intent.Config
+	list        func(context.Context, string, string, string) ([]byte, error)
+	applyConfig func(context.Context, string, *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error)
 }
 
 func open(ctx context.Context, prior intent.Config, a observe.Access) (client, func(), error) {
-	path, err := exec.LookPath("talosctl")
-	if err != nil || !filepath.IsAbs(path) {
-		return client{}, nil, errTool
-	}
-	b, selected, err := a.TalosClient()
-	defer clear(b)
-	if err != nil || selected != prior.Cluster.Name || len(b) == 0 {
+	raw, name, err := a.TalosClient()
+	defer clear(raw)
+	if err != nil || name != prior.Cluster.Name || prior.Tunnel == nil {
 		return client{}, nil, observe.ErrProfile
 	}
-	profile, err := clients.Seal(b)
+	hub := prior.ClientAddress(prior.Tunnel.Hub)
+	if hub == "" {
+		return client{}, nil, errRequest
+	}
+	api, err := clients.NewTalos(ctx, raw, name, hub)
 	if err != nil {
-		return client{}, nil, observe.ErrProfile
+		return client{}, nil, err
 	}
-	cmd := clients.Command{Path: path, Profile: profile, OutputLimit: 4 << 20, DiagnosticLimit: 1 << 20}
-	run := func(ctx context.Context, input []byte, args ...string) ([]byte, []byte, error) {
-		timeout := 15 * time.Second
-		if len(input) > 0 {
-			timeout = 30 * time.Second
-		}
-		child, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		return cmd.Run(child, input, args...)
-	}
-	out, diag, err := run(ctx, nil, "version", "--client", "--short")
-	defer clear(out)
-	defer clear(diag)
-	if err != nil || len(diag) != 0 || string(out) != "Client:\nTalos "+talosconfig.Version+"\n" {
-		profile.Close()
-		return client{}, nil, errTool
-	}
-	return client{prior: prior, run: run}, func() { profile.Close() }, nil
+	cl := client{prior: prior, list: api.Resources, applyConfig: func(ctx context.Context, node string, req *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error) {
+		return api.ApplyConfiguration(talos.WithNode(ctx, node), req)
+	}}
+	return cl, func() { api.Close() }, nil
 }
 
 // The enrolled hub endpoint is the sole proxy. Once installed, spokes
 // are selected only by their authenticated /32.
-func (cl client) target(name string) (string, []string, error) {
+func (cl client) target(name string) (string, error) {
 	c := cl.prior
 	if c.Tunnel == nil || c.Tunnel.Peers[name].Address == "" || c.Machines[name].Address == "" {
-		return "", nil, errRequest
+		return "", errRequest
 	}
 	hub := c.ClientAddress(c.Tunnel.Hub)
 	if hub == "" {
-		return "", nil, errRequest
+		return "", errRequest
 	}
 	ip := c.NodeAddress(name)
 	if name == c.Tunnel.Hub {
 		ip = hub
 	}
-	return ip, []string{"--talosconfig", "/proc/self/fd/3", "--context", c.Cluster.Name, "--endpoints", hub, "--nodes", ip}, nil
+	return ip, nil
 }
 
 func read[T any](ctx context.Context, cl client, name, ns, kind string) (map[string]T, error) {
-	ip, selector, err := cl.target(name)
+	ip, err := cl.target(name)
 	if err != nil {
 		return nil, err
 	}
-	out, diag, err := cl.run(ctx, nil, append(selector, "get", kind, "--namespace", ns, "--output", "json")...)
+	out, err := cl.list(ctx, ip, ns, kind)
 	defer clear(out)
-	defer clear(diag)
-	if err != nil || len(diag) != 0 {
+	if err != nil {
 		return nil, errors.Join(errObservation, ctx.Err())
 	}
 	values, ok := clients.Resources[T](out, ip, ns, kind)
@@ -171,41 +156,36 @@ const (
 // An RPC that returned an error may already have taken effect. Never
 // replay the call. A new review checks both independent config records.
 func (cl client) apply(ctx context.Context, name string, payload []byte, step mode) error {
-	_, selector, err := cl.target(name)
+	node, err := cl.target(name)
 	if err != nil || len(payload) == 0 || len(payload) > intent.MaxDocument {
 		return errRequest
 	}
-	args := append(selector, "apply-config", "--file", "/dev/stdin")
-	const applied = "Applied configuration without a reboot"
-	const diff = "Dry run summary:\n" + applied + " (skipped in dry-run).\nConfig diff:\n\n"
-	want := applied + "\n"
+	req := &machine.ApplyConfigurationRequest{Data: payload}
 	switch step {
-	case preview:
-		args = append(args, "--mode", "try", "--timeout", rollback.String(), "--dry-run")
-	case trial:
-		args = append(args, "--mode", "try", "--timeout", rollback.String())
-		want += "The config is applied in 'try' mode and will be automatically reverted back in " + rollback.String() + "\n"
+	case trial, preview:
+		req.Mode = machine.ApplyConfigurationRequest_TRY
+		req.TryModeTimeout = durationpb.New(rollback)
+		req.DryRun = step == preview
 	case persist:
-		args = append(args, "--mode", "no-reboot")
+		req.Mode = machine.ApplyConfigurationRequest_NO_REBOOT
 	default:
 		return errRequest
 	}
-	out, diag, e := cl.run(ctx, payload, args...)
-	defer clear(out)
-	defer clear(diag)
-	ok := e == nil && ctx.Err() == nil && len(out) == 0
-	if step == preview {
-		if !ok || !bytes.HasPrefix(diag, []byte(diff)) {
-			return errPreview
-		}
-		body := bytes.TrimSpace(diag[len(diff):])
-		if len(body) == 0 || bytes.HasPrefix(body, []byte("No changes.")) {
-			return errPreview
-		}
-		return nil
-	}
-	if !ok || !bytes.Equal(diag, []byte(want)) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	resp, err := cl.applyConfig(ctx, node, req)
+	if err != nil || ctx.Err() != nil || len(resp.GetMessages()) != 1 {
 		return errors.Join(errUnconfirmed, ctx.Err())
+	}
+	result := resp.Messages[0]
+	if result == nil || !clients.ValidNode(result.Metadata, node) || len(result.Warnings) > 0 || result.Mode != req.Mode {
+		return errUnconfirmed
+	}
+	if step == preview {
+		_, diff, found := strings.Cut(result.ModeDetails, "Config diff:\n")
+		if !found || strings.TrimSpace(diff) == "" || strings.HasPrefix(strings.TrimSpace(diff), "No changes.") {
+			return errPreview
+		}
 	}
 	return nil
 }

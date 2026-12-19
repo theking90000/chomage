@@ -6,7 +6,7 @@ Start in a protected instance checkout. Run `chomage` or its equivalent `bootstr
 
 ## Starting conditions
 
-- Linux with Git, OpenSSH, `talosctl` v1.14.8, `kubectl-1.37`, Flux v2.10.2, a private terminal and writable tmpfs at `/dev/shm`. Install `squashfs-tools` with `/usr/bin/mksquashfs` supporting tar, PAX xattrs and Zstandard. The pinned Kubernetes version is v1.37.1.
+- Linux with Git, OpenSSH, a private terminal and writable tmpfs at `/dev/shm`. Install `squashfs-tools` with `/usr/bin/mksquashfs` supporting tar, PAX xattrs and Zstandard. The pinned Kubernetes version is v1.37.1.
 - An [initialized](../scaffold/README.md) private repository on `main`. Register the `publisher` public key for Git writes and `flux` for reads. The Git origin may use SSH or HTTPS. Bootstrap uses pinned SSH for publication and readback.
 - A fresh Debian 13 KVM guest, one plain system disk, amd64 BIOS or arm64 UEFI, working DHCPv4 and a stable SSH path. Register the `machine` public key for `debian` with passwordless sudo or for `root`. See [guest requirements](../../machines/debian/README.md).
 - Access to [verified boot assets](../artifacts/README.md), installer images and component registries. The first [NetworkMember](../../../docs/resources/network.md) needs a reachable public WireGuard UDP endpoint.

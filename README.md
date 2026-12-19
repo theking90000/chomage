@@ -11,7 +11,7 @@ Chomage manages a Talos and Kubernetes platform from a private Git instance. Thi
 
 ## Start
 
-Build on Linux with Go 1.26 and Make. Put `bin/` on your PATH. For protected initialization install `talosctl` v1.14.8 first. Use an existing empty private Git remote and a fresh Debian 13 guest. [Installation prerequisites](infrastructure/bootstrap/installation/README.md) include the additional tools used for installation.
+Build on Linux with Go 1.26.5 or later and Make. Put `bin/` on your PATH. Initialization and reconciliation use the built-in Talos and Kubernetes clients and embedded Flux manifests. Only the optional `chomage kubectl` and `chomage talosctl` commands require their respective executables. Use an existing empty private Git remote and a fresh Debian 13 guest. [Installation prerequisites](infrastructure/bootstrap/installation/README.md) include the additional tools used for installation.
 
 ```sh
 make build

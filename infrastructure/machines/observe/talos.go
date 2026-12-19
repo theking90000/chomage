@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
+
+	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -26,9 +29,9 @@ type resource[T any] struct {
 
 var errShape = errors.New("incomplete or unknown Talos response format")
 
-// talosctl emits a stream of JSON documents, not a JSON list.
+// Decode the bounded COSI resource stream.
 func get[T any](ctx context.Context, r reader, ip, kind string) ([]resource[T], error) {
-	b, err := r.talos(ctx, ip, "get", kind, "--output", "json")
+	b, err := r.talos(ctx, ip, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +96,14 @@ type talosNode struct {
 }
 
 func firmware(ctx context.Context, r reader, ip string) (string, error) {
-	fw, err := r.talos(ctx, ip, "ls", "/sys/firmware")
+	fw, err := r.talos(ctx, ip, firmwareQuery)
 	if err != nil {
 		return "", err
 	}
-	entries := strings.Fields(string(fw))
+	var entries []string
+	if json.Unmarshal(fw, &entries) != nil {
+		return "", errShape
+	}
 	switch {
 	case slices.Contains(entries, "efi"):
 		return "uefi", nil
@@ -261,32 +267,26 @@ func voters(ctx context.Context, r reader, ip string, health map[string]bool, ex
 }
 
 func matchingVoters(ctx context.Context, r reader, ip string, health map[string]bool, expected map[string]string, onlyID string) (int, int) {
-	b, err := r.talos(ctx, ip, "etcd", "members")
-	if err != nil {
+	b, err := r.talos(ctx, ip, membersQuery)
+	var members []*machine.EtcdMember
+	if err != nil || json.Unmarshal(b, &members) != nil {
 		return 0, 0
 	}
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(lines) < 2 || strings.Join(strings.Fields(lines[0]), " ") != "NODE ID HOSTNAME PEER URLS CLIENT URLS LEARNER" {
-		return 0, 0
-	}
-	seen := map[string]bool{}
+	seen := map[uint64]bool{}
 	names := map[string]bool{}
 	healthy := 0
-	for _, row := range lines[1:] {
-		fields := strings.Fields(row)
-		if len(fields) != 6 || fields[0] != ip || fields[5] != "false" || seen[fields[1]] || names[fields[2]] ||
-			onlyID != "" && fields[1] != onlyID {
+	for _, m := range members {
+		if m == nil || m.Id == 0 || m.Hostname == "" || m.IsLearner || seen[m.Id] || names[m.Hostname] || onlyID != "" && fmt.Sprintf("%016x", m.Id) != onlyID {
 			return 0, 0
 		}
 		if len(expected) > 0 {
-			addr, ok := expected[fields[2]]
-			if !ok || fields[3] != "https://"+addr+":2380" || fields[4] != "https://"+addr+":2379" {
+			addr, ok := expected[m.Hostname]
+			if !ok || !slices.Equal(m.PeerUrls, []string{"https://" + addr + ":2380"}) || !slices.Equal(m.ClientUrls, []string{"https://" + addr + ":2379"}) {
 				return 0, 0
 			}
 		}
-		seen[fields[1]] = true
-		names[fields[2]] = true
-		if health[fields[2]] {
+		seen[m.Id], names[m.Hostname] = true, true
+		if health[m.Hostname] {
 			healthy++
 		}
 	}

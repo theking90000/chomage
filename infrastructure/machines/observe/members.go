@@ -56,7 +56,9 @@ func (a Access) checkMembership(ctx context.Context, prior intent.Config, check 
 	if err := a.Recheck(prior); err != nil {
 		return "", err
 	}
-	boot, err := check.observe(ctx, a)
+	r := a.reader()
+	defer r.close()
+	boot, err := check.observe(ctx, r)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}

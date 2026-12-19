@@ -157,13 +157,20 @@ func TalosClient(ctx context.Context, r Request) ([]byte, error) {
 }
 
 func (s *secrets) talosClient(ctx context.Context, r Request) ([]byte, error) {
-	binary, err := local(ctx, r.TalosVersion)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	in, err := r.generator()
 	if err != nil {
 		return nil, err
 	}
-	raw, err := binary.run(ctx, nil, [][]byte{r.Secrets}, errGenerate, r.args("talosconfig")...)
+	cfg, err := in.Talosconfig()
 	if err != nil {
-		return nil, err
+		return nil, errGenerate
+	}
+	raw, err := cfg.Bytes()
+	if err != nil || len(raw) > limit {
+		return nil, errGenerate
 	}
 	defer clear(raw)
 	var doc client

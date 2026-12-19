@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -120,7 +119,7 @@ func TestRefuseForeignOrAlteredPartialInstall(t *testing.T) {
 	}
 }
 
-func TestRunRequiresPinnedCLIAndExplicitProfiles(t *testing.T) {
+func TestEmbeddedExportAndExplicitProfiles(t *testing.T) {
 	c := synthetic()
 	dir := t.TempDir()
 	t.Setenv("KUBECONFIG", filepath.Join(dir, "kubeconfig"))
@@ -132,15 +131,12 @@ func TestRunRequiresPinnedCLIAndExplicitProfiles(t *testing.T) {
 		t.Fatal("accepted unbound inventory")
 	}
 	t.Setenv("PATH", dir)
-	if err := os.WriteFile(filepath.Join(dir, "flux"), []byte("#!/bin/sh\necho 'flux version 2.10.1'\n"), 0700); err != nil {
+	if _, err := export(t.Context(), systemUID, false); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := Run(t.Context(), c, Options{}); !errors.Is(err, errExport) {
-		t.Fatal("accepted wrong CLI")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := command(ctx, "flux", nil, nil, "--version"); !errors.Is(err, context.Canceled) {
+	if _, err := export(ctx, systemUID, false); !errors.Is(err, context.Canceled) {
 		t.Fatal("ignored cancellation")
 	}
 }

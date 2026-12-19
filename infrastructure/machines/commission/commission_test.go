@@ -107,13 +107,8 @@ func TestUnconfirmedDispatch(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				s.ctx = ctx
-				original := s.talos
-				s.talos = func(args ...string) ([]byte, error) {
-					if args[0] == "bootstrap" {
-						cancel()
-					}
-					return original(args...)
-				}
+				original := s.dispatch
+				s.dispatch = func() error { cancel(); return original() }
 			}
 			err = s.bootstrap(p, currentReservation)
 			if !errors.Is(err, ErrAmbiguous) || errors.Is(err, ErrPending) || strings.Contains(err.Error(), "SECRET") {
@@ -158,9 +153,9 @@ func TestRejectMismatchedConsent(t *testing.T) {
 			case "reboot":
 				old := s.talos
 				seen := false
-				s.talos = func(args ...string) ([]byte, error) {
-					b, err := old(args...)
-					if len(args) > 1 && args[1] == boots {
+				s.talos = func(kind string) ([]byte, error) {
+					b, err := old(kind)
+					if kind == boots {
 						if seen {
 							return []byte(strings.ReplaceAll(string(b), bootID, namespaceID)), nil
 						}

@@ -64,9 +64,9 @@ func (a localAPI) repository(t *testing.T) {
 	// Emulate only the controller writes after successful real admissions.
 	// The full scan, UID, consent, readiness and boundary checks stay active.
 	observer := k
-	k.command = func(ctx context.Context, data []byte, args ...string) ([]byte, error) {
-		b, err := a.run(ctx, data, args...)
-		if err != nil || args[0] != "create" {
+	k.request = func(ctx context.Context, method, path string, data []byte) ([]byte, error) {
+		b, err := a.request(ctx, method, path, data)
+		if err != nil || method != "POST" {
 			return b, err
 		}
 		var receipt struct{ Kind string }
@@ -92,7 +92,7 @@ func (a localAPI) repository(t *testing.T) {
 		return c.Cluster == k.config.Cluster && rev == k.revision && reflect.DeepEqual(summary, p.summary)
 	}
 	must(t, k.deliverRepository(ctx, p, confirm, false, &out))
-	k.command = a.run
+	k.request = a.request
 	if prompts != 1 || len(out.Applied) != len(p.objects) || out.Pending != "" {
 		t.Fatal("incomplete or unapproved protected installation")
 	}

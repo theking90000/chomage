@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -14,9 +13,7 @@ const systemUID = "12345678-9abc-4def-b012-3456789abcde"
 
 func resources(t *testing.T, helm bool) []object {
 	t.Helper()
-	if _, err := exec.LookPath("flux"); err != nil {
-		t.Skip("requires Flux CLI v2.10.2")
-	}
+
 	docs, err := export(t.Context(), systemUID, helm)
 	if err != nil {
 		t.Fatal(err)

@@ -166,7 +166,9 @@ func (a Access) Live(ctx context.Context, c intent.Config) (Discovery, error) {
 	if err := a.Recheck(c); err != nil {
 		return Discovery{}, err
 	}
-	return discover(ctx, a, c), nil
+	r := a.reader()
+	defer r.close()
+	return discover(ctx, r, c), nil
 }
 
 func discover(ctx context.Context, r reader, c intent.Config) Discovery {

@@ -63,7 +63,7 @@ func delegated(t *testing.T, access string, persistent bool) *delegation {
 		f.expected[clientWriter] = kubernetes.Resource("v1", "Secret", clientNS, flux.RepositoryWriter, nil)
 	}
 	f.expected[clientHelm] = flux.RepositoryRelease(k.config)
-	k.command = d.run
+	k.request = d.run
 	t.Cleanup(func() {
 		for _, data := range d.buffers {
 			if !bytes.Equal(data, make([]byte, len(data))) {
@@ -106,15 +106,15 @@ func (d *delegation) release() {
 	d.live[clientHelm] = live
 }
 
-func (d *delegation) run(ctx context.Context, data []byte, args ...string) ([]byte, error) {
-	d.public(strings.Join(args, " "))
-	if args[0] == "get" && args[1] == "--raw" {
-		if output := d.inventory(args[2]); output != nil {
+func (d *delegation) run(ctx context.Context, method, path string, data []byte) ([]byte, error) {
+	d.public(method + " " + path)
+	if method == "GET" {
+		if output := d.inventory(path); output != nil {
 			return output, nil
 		}
 	}
-	output, err := d.fakeAPI.run(ctx, data, args...)
-	if err == nil && args[0] == "create" && d.writes[len(d.writes)-1] == "create "+clientTarget {
+	output, err := d.fakeAPI.run(ctx, method, path, data)
+	if err == nil && method == "POST" && d.writes[len(d.writes)-1] == "create "+clientTarget {
 		d.release()
 	}
 	if bytes.Contains(data, []byte(`"kind":"Secret"`)) {

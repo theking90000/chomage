@@ -10,7 +10,7 @@ import (
 const routeKind = "RouteStatuses.net.talos.dev"
 
 func kernelRoutes(ctx context.Context, r reader, ip string) (map[string]networking.RouteStatus, error) {
-	raw, err := r.talos(ctx, ip, "get", routeKind, "--output", "json")
+	raw, err := r.talos(ctx, ip, routeKind)
 	if err != nil {
 		return nil, err
 	}

@@ -213,9 +213,9 @@ func TestRepositoryInterruptedWritesResumeFromVerifiedPrefix(t *testing.T) {
 			ctx := t.Context()
 			p, err := d.plan()
 			must(t, err)
-			d.k.command = func(ctx context.Context, data []byte, args ...string) ([]byte, error) {
-				reply, err := d.run(ctx, data, args...)
-				if args[0] == "create" && d.writes[len(d.writes)-1] == "create "+lost {
+			d.k.request = func(ctx context.Context, method, path string, data []byte) ([]byte, error) {
+				reply, err := d.run(ctx, method, path, data)
+				if method == "POST" && d.writes[len(d.writes)-1] == "create "+lost {
 					reply[0] = '!' // Mutation succeeded. Its receipt was corrupted.
 				}
 				return reply, err
@@ -227,7 +227,7 @@ func TestRepositoryInterruptedWritesResumeFromVerifiedPrefix(t *testing.T) {
 			}
 			d.public(err.Error())
 			d.public(string(encode(t, out)))
-			d.k.command = d.run
+			d.k.request = d.run
 			next, err := d.plan()
 			must(t, err)
 			if next.first != len(d.writes) {

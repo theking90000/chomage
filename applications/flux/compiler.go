@@ -4,7 +4,8 @@ import (
 	_ "embed"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/fluxcd/pkg/apis/kustomize"
+	"sigs.k8s.io/yaml"
 
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -13,8 +14,8 @@ import (
 var transformations []byte
 
 // Translation is part of the installed Flux binding, not a local renderer.
-func Translation() []kubernetes.Fields {
-	var patches []kubernetes.Fields
+func Translation() []kustomize.Patch {
+	var patches []kustomize.Patch
 	if err := yaml.Unmarshal(transformations, &patches); err != nil {
 		panic("invalid embedded Flux translation")
 	}

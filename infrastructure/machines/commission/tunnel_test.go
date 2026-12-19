@@ -3,8 +3,6 @@ package commission
 import (
 	"bytes"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -144,17 +142,20 @@ func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	// A waiting worker sorts before the hub but has no address on wg0.
 	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.11"}
 	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.0.2.12"}
-	bin := t.TempDir()
-	_, first := tunnelFixture(t, false)
-	// Talos v1.14.8 may omit the optional local address in its JSON output.
+	s, first := tunnelFixture(t, false)
 	mutate(t, first.talos, addrs, `"local":"10.68.0.1",`, "")
-	fakeTools(t, bin, first) // Requires physical --endpoints and --nodes.
-	t.Setenv("PATH", bin)
 	ctx := t.Context()
-	p, err := Check(ctx, c, dir)
+	native, err := open(ctx, c, dir, intent.Installing)
+	must(t, err)
+	defer native.close()
+	if native.m.clientIP != ip {
+		t.Fatal("wrong endpoint")
+	}
+	s.binding = native.binding
+	p, err := s.check()
 	must(t, err)
 	c.Cluster.Trust.Pending = intent.StartingEtcd
-	must(t, p.Recheck(ctx, c, dir))
+	must(t, s.recheck(p))
 	waiting := c.Machines["ahead"]
 	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.13"}
 	if err := Bootstrap(ctx, c, dir, p, currentReservation); !errors.Is(err, ErrProof) {
@@ -167,18 +168,15 @@ func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	if err := Bootstrap(ctx, changed, dir, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a different public endpoint", err)
 	}
-	must(t, Bootstrap(ctx, c, dir, p, currentReservation))
+	must(t, s.bootstrap(p, currentReservation))
 	if err := Bootstrap(ctx, c, dir, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a second dispatch")
 	}
-	_, second := tunnelFixture(t, true)
+	ready, second := tunnelFixture(t, true)
 	mutate(t, second.talos, links, `"operationalState":"unknown","linkState":false`, `"operationalState":"up","linkState":true`)
-	fakeTools(t, bin, second)
-	uid, err := Ready(ctx, c, dir)
+	uid, err := ready.ready()
 	must(t, err)
-	marker, err := os.ReadFile(filepath.Join(bin, "dispatch"))
-	must(t, err)
-	if uid != namespaceID || string(marker) != "x" {
+	if uid != namespaceID || first.dispatch.Load() != 1 {
 		t.Fatal("wrong readiness or dispatch count")
 	}
 }

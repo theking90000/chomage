@@ -5,32 +5,35 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"time"
 
+	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/client"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/sys/unix"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
 type session struct {
-	ctx     context.Context
-	m       enrollment
-	binding binding
-	talos   func(...string) ([]byte, error)
-	kube    func(string) ([]byte, error)
-	close   func()
+	ctx         context.Context
+	m           enrollment
+	binding     binding
+	talos       func(string) ([]byte, error)
+	dispatch    func() error
+	voters      func() ([]*machine.EtcdMember, error)
+	serviceInfo func() (*machine.ServiceInfo, error)
+	files       func(string) ([]*machine.FileInfo, error)
+	kube        func(string) ([]byte, error)
+	close       func()
 }
 
 func private(dir string) ([]byte, []byte, error) {
@@ -121,14 +124,6 @@ func profiles(c intent.Config, m enrollment, t, k []byte) bool {
 	return role(tc.Crt, "", "os:admin") && role(kube.Users[0].User.Crt, "admin", "system:masters")
 }
 
-func sealed(b []byte) (*os.File, error) {
-	f, err := clients.Seal(b)
-	if err != nil {
-		return nil, ErrProfile
-	}
-	return f, nil
-}
-
 func open(ctx context.Context, c intent.Config, dir, phase string) (*session, error) {
 	m, h, err := target(c, phase)
 	if err != nil {
@@ -146,55 +141,65 @@ func open(ctx context.Context, c intent.Config, dir, phase string) (*session, er
 	if !profiles(c, m, t, k) {
 		return nil, ErrProfile
 	}
-	tc, err := exec.LookPath("talosctl")
-	if err != nil || !filepath.IsAbs(tc) {
-		return nil, ErrTool
-	}
-	kc, err := exec.LookPath("kubectl-1.37")
-	if err != nil || !filepath.IsAbs(kc) {
-		return nil, ErrTool
-	}
-	out, err := run(ctx, tc, nil, "version", "--client", "--short")
-	if err != nil || string(out) != "Client:\nTalos "+artifacts.Version+"\n" {
-		return nil, errors.Join(ErrTool, ctx.Err())
-	}
-	out, err = run(ctx, kc, nil, "version", "--client", "--output=json")
-	var v struct{ ClientVersion struct{ GitVersion string } }
-	if err != nil || json.Unmarshal(out, &v) != nil || v.ClientVersion.GitVersion != kubernetes {
-		return nil, errors.Join(ErrTool, ctx.Err())
-	}
-	tf, err := sealed(t)
+	node := m.clientIP
+	api, err := observe.NewKubernetes(k)
 	if err != nil {
-		return nil, err
+		return nil, ErrProfile
 	}
-	kf, err := sealed(k)
+	tclient, err := clients.NewTalos(ctx, t, c.Cluster.Name, node)
 	if err != nil {
-		tf.Close()
-		return nil, err
+		return nil, ErrProfile
 	}
-	const path = "/proc/self/fd/3"
 	return &session{
 		ctx: ctx, m: m, binding: binding{h, sha256.Sum256(t), sha256.Sum256(k)},
-		close: func() { tf.Close(); kf.Close() },
-		talos: func(args ...string) ([]byte, error) {
-			flags := []string{"--talosconfig", path, "--context", c.Cluster.Name, "--endpoints", m.clientIP, "--nodes", m.clientIP}
-			return run(ctx, tc, tf, append(flags, args...)...)
+		close: func() { tclient.Close(); api.Close() },
+		talos: func(kind string) ([]byte, error) {
+			var b []byte
+			var e error
+			switch kind {
+			case "version":
+				b, e = tclient.Server(ctx, node)
+			case "firmware":
+				b, e = tclient.Firmware(ctx, node)
+			default:
+				b, e = tclient.Resources(ctx, node, namespace(kind), kind)
+			}
+			if e != nil {
+				return nil, errors.Join(ErrPending, ctx.Err())
+			}
+			return b, nil
+		},
+		voters: func() ([]*machine.EtcdMember, error) {
+			v, e := tclient.Members(ctx, node)
+			if e != nil {
+				return nil, ErrPending
+			}
+			return v, nil
+		},
+		files: func(root string) ([]*machine.FileInfo, error) { return tclient.Files(ctx, node, root) },
+		serviceInfo: func() (*machine.ServiceInfo, error) {
+			wait, cancel := context.WithTimeout(client.WithNode(ctx, node), 15*time.Second)
+			defer cancel()
+			services, e := tclient.ServiceInfo(wait, "etcd")
+			if e != nil {
+				return nil, ErrPending
+			}
+			if len(services) != 1 || !clients.ValidNode(services[0].Metadata, node) {
+				return nil, ErrUnsafe
+			}
+			return services[0].Service, nil
+		},
+		dispatch: func() error {
+			wait, cancel := context.WithTimeout(client.WithNode(ctx, node), 15*time.Second)
+			defer cancel()
+			return tclient.Bootstrap(wait, &machine.BootstrapRequest{})
 		},
 		kube: func(endpoint string) ([]byte, error) {
-			return run(ctx, kc, kf, "--kubeconfig", path, "--context", "admin@"+c.Cluster.Name, "--request-timeout=10s", "get", "--raw", endpoint)
+			b, e := api.Request(ctx, "GET", endpoint, nil, 4<<20)
+			if e != nil {
+				return nil, errors.Join(ErrPending, ctx.Err())
+			}
+			return b, nil
 		},
 	}, nil
-}
-
-func run(ctx context.Context, bin string, profile *os.File, args ...string) ([]byte, error) {
-	child, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	cmd := clients.Command{Path: bin, Profile: profile, OutputLimit: 4 << 20, DiagnosticLimit: 4 << 20}
-	out, diag, err := cmd.Run(child, nil, args...)
-	defer clear(diag)
-	if err != nil || len(diag) != 0 {
-		clear(out)
-		return nil, errors.Join(ErrPending, ctx.Err())
-	}
-	return out, nil
 }

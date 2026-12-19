@@ -25,6 +25,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -70,7 +71,7 @@ func (a localAPI) binding(t *testing.T, name string) client {
 	c := demo(t)
 	c.GitOps.SyncNamespace, c.GitOps.WorkloadNamespace = name+"-sync", name+"-apps"
 	// No Git transport in this test. Only the API server is reachable.
-	k := client{command: a.run, revision: oid, verifyRevision: func(ctx context.Context) error { return ctx.Err() }}
+	k := client{request: a.request, revision: oid, verifyRevision: func(ctx context.Context) error { return ctx.Err() }}
 	system, err := k.get(t.Context(), kubernetes.Resource("v1", "Namespace", "", "kube-system", nil))
 	must(t, err)
 	c.Cluster.Trust.SystemUID = field(system, "metadata", "uid")
@@ -325,4 +326,16 @@ func (a localAPI) transition(t *testing.T) {
 	if _, err := k.inspectAll(ctx, k.desired()); !errors.Is(err, errRole) {
 		t.Fatal("accepted a role with foreign rule ownership", err)
 	}
+}
+
+func (a localAPI) request(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+	raw, err := os.ReadFile(string(a))
+	if err != nil {
+		return nil, err
+	}
+	native, err := observe.NewKubernetes(raw)
+	if err != nil {
+		return nil, err
+	}
+	return native.Request(ctx, method, path, body, 4<<20)
 }

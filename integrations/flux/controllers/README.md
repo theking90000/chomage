@@ -34,13 +34,16 @@ or add Helm to its own healthy two-controller installation. The separate
 
 ## Release and privileges
 
-The local [Flux installer](https://fluxcd.io/flux/cmd/flux_install/) runs
-only in export mode. Its [v2.10.2 implementation](https://github.com/fluxcd/flux2/blob/v2.10.2/cmd/flux/install.go)
-can use embedded manifests without a remote version argument. The helper
-checks the CLI version and the SHA-256 of the entire exported byte stream
-before decoding it. [manifests.go](manifests.go) pins both supported
-exports. The images use upstream version tags. Verify executable and
-registry provenance independently.
+The binary embeds the two Flux v2.10.2 exports as gzip files. To reproduce
+them with the pinned CLI, run these commands from this directory.
+
+```sh
+flux install --export --components=source-controller,kustomize-controller --toleration-keys=node-role.kubernetes.io/control-plane | gzip -n -9 > base.yaml.gz
+flux install --export --components=source-controller,kustomize-controller,helm-controller --toleration-keys=node-role.kubernetes.io/control-plane | gzip -n -9 > helm.yaml.gz
+```
+
+[manifests.go](manifests.go) checks the SHA-256 of each decompressed
+export before decoding it. The images use upstream version tags.
 
 The two-controller export contains 22 resources. The Helm variant contains
 25. The helper removes ClusterRoleBinding subjects for omitted components
@@ -56,7 +59,7 @@ resources accordingly. NetworkPolicy enforcement depends on the active CNI.
 Namespace, policies, schemas, identities and bindings precede deployments.
 The helper checks the live `kube-system` UID and, once known, the
 `flux-system` namespace UID before every create. Requests use the explicit
-profile through `kubectl-1.37`, strict field validation and a
+profile through `client-go`, strict field validation and a
 [server-side dry run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
 before the real POST. Fresh installation is create-only.
 
@@ -120,8 +123,8 @@ plane, prevent conflicting writers and inspect any conflict before retrying.
 
 ## Offline tests
 
-`go test -count=1 -v ./integrations/flux/controllers` checks the real local
-CLI export when available. It exercises installation, interruption,
+`go test -count=1 -v ./integrations/flux/controllers` checks the embedded
+controller exports. It exercises installation, interruption,
 resumption, privilege changes and conflicts with a simulated Kubernetes
 API. It never uses live cluster credentials. Real rollout and admission
 behavior remain to be verified on an authorized cluster.

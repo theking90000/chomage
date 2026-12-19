@@ -2,6 +2,7 @@ package commission
 
 import (
 	"fmt"
+
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
 
@@ -42,11 +43,11 @@ func namespace(kind string) string {
 
 func decode(data []byte, out any) bool { return clients.Decode(data, out) }
 
-// talosctl emits a stream of separate resource documents. Match the node,
+// Verify the COSI resource stream against the expected node,
 // namespace, type, lifecycle and unique object ID on every record.
 func list[T any](s *session, kind string) (map[string]T, error) {
 	ns := namespace(kind)
-	b, err := s.talos("get", kind, "--namespace", ns, "--output", "json")
+	b, err := s.talos(kind)
 	if err != nil {
 		return nil, fmt.Errorf("%w, reading %s", err, kind)
 	}

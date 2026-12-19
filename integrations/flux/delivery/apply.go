@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -143,22 +142,19 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 // caller has already checked the complete binding and operation-specific
 // consent. Never replay a write here without observing the target again.
 func (k client) submit(ctx context.Context, a action) error {
-	payload, err := json.Marshal(a.object)
+	method, path := "POST", collection(a.object)
+	var content any = a.object
+	if !a.create {
+		method = "PATCH"
+		path += "/" + a.object.Metadata.Name
+		content = a.patch
+	}
+	payload, err := json.Marshal(content)
 	if err != nil {
 		return errors.New("invalid platform object")
 	}
-	args := []string{"create", "-f", "-", "--validate=strict"}
-	if !a.create {
-		payload, err = json.Marshal(a.patch)
-		if err != nil {
-			return errors.New("invalid patch")
-		}
-		group, _, _ := strings.Cut(a.object.APIVersion, "/")
-		resource := strings.ToLower(a.object.Kind) + "." + group
-		args = []string{"patch", resource, a.object.Metadata.Name, "--namespace", a.object.Metadata.Namespace, "--type=json", "--patch-file=/dev/stdin"}
-	}
 	defer clear(payload)
-	args = append(args, "--field-manager="+manager, "--output=json", "--show-managed-fields")
+	path += "?fieldManager=" + manager + "&fieldValidation=Strict"
 	if k.verifyRevision == nil {
 		return errConcurrent
 	}
@@ -174,7 +170,7 @@ func (k client) submit(ctx context.Context, a action) error {
 	if a.upgrade && !k.permitted(a) {
 		return errRole
 	}
-	b, err := k.kubectl(ctx, payload, args...)
+	b, err := k.call(ctx, method, path, payload)
 	if err != nil {
 		return fmt.Errorf("unconfirmed %s %s write, %w", a.object.Kind, a.object.Metadata.Name, err)
 	}

@@ -3,17 +3,15 @@ package profile
 import (
 	"bytes"
 	"io"
-	"os/exec"
 	"testing"
 
 	"filippo.io/age"
+
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func TestRecipientBoundaries(t *testing.T) {
-	if _, err := exec.LookPath("talosctl"); err != nil {
-		t.Skip("requires local talosctl")
-	}
+
 	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
 	c := intent.Config{Cluster: intent.Cluster{Name: "example", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
 		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}}

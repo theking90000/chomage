@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -20,11 +23,47 @@ type fake struct {
 	calls  []string
 }
 
-func (f *fake) talos(_ context.Context, ip string, args ...string) ([]byte, error) {
+// Keep the recorded fixtures independent of SDK wire representations.
+func fixtureKey(kind string) string {
+	switch kind {
+	case serverQuery:
+		return "version --json"
+	case firmwareQuery:
+		return "ls /sys/firmware"
+	case membersQuery:
+		return "etcd members"
+	}
+	return "get " + kind + " --output json"
+}
+func fixtureResponse(ip, kind string, b []byte, err error) ([]byte, error) {
+	if err != nil {
+		return nil, err
+	}
+	switch kind {
+	case firmwareQuery:
+		return json.Marshal(strings.Fields(string(b)))
+	case membersQuery:
+		var members []*machine.EtcdMember
+		for _, row := range strings.Split(strings.TrimSpace(string(b)), "\n")[1:] {
+			f := strings.Fields(row)
+			if len(f) != 6 || f[0] != ip {
+				return nil, ErrRead
+			}
+			id, e := strconv.ParseUint(f[1], 16, 64)
+			if e != nil {
+				return nil, e
+			}
+			members = append(members, &machine.EtcdMember{Id: id, Hostname: f[2], PeerUrls: []string{f[3]}, ClientUrls: []string{f[4]}, IsLearner: f[5] != "false"})
+		}
+		return json.Marshal(members)
+	}
+	return b, nil
+}
+func (f *fake) talos(_ context.Context, ip string, kind string) ([]byte, error) {
 	if ip != f.target {
 		f.t.Fatal("unexpected target")
 	}
-	key := strings.Join(args, " ")
+	key := fixtureKey(kind)
 	f.calls = append(f.calls, key)
 	value, found := f.ts[key]
 	if !found {
@@ -33,7 +72,7 @@ func (f *fake) talos(_ context.Context, ip string, args ...string) ([]byte, erro
 	if value == "" {
 		return nil, ErrRead
 	}
-	return []byte(value), nil
+	return fixtureResponse(ip, kind, []byte(value), nil)
 }
 func (f *fake) kube(_ context.Context, path string) ([]byte, error) {
 	f.calls = append(f.calls, path)

@@ -1,67 +1,95 @@
 package observe
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
+	"encoding/json"
 	"errors"
-	"io"
-	"os/exec"
-	"path/filepath"
-	"time"
 
-	"github.com/theking90000/chomage/infrastructure/networking/operator"
+	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
 
-// Queries are assembled from constants and previously validated IP addresses.
 type reader interface {
-	talos(ctx context.Context, address string, args ...string) ([]byte, error)
+	talos(ctx context.Context, address, kind string) ([]byte, error)
 	kube(ctx context.Context, path string) ([]byte, error)
 }
 
 var ErrRead = errors.New("read failed, check credentials and connectivity")
 var ErrProfile = errors.New("credential file changed, stop and verify identities again")
 
-type bounded struct{ bytes.Buffer }
+const (
+	serverQuery   = "server-version"
+	firmwareQuery = "firmware"
+	membersQuery  = "etcd-members"
+)
 
-func (b *bounded) Write(p []byte) (int, error) {
-	if len(p) > 16<<20-b.Len() {
-		return 0, errors.New("response exceeds size limit")
-	}
-	return b.Buffer.Write(p)
+// Reuse a single authenticated connection per endpoint during discovery.
+type liveReader struct {
+	Access
+	endpoints map[string]*clients.Talos
 }
 
-func (a Access) query(ctx context.Context, tool, path string, expected [32]byte, args ...string) ([]byte, error) {
-	b, err := credential(path)
-	defer clear(b)
-	if err != nil || sha256.Sum256(b) != expected {
+func (a Access) reader() *liveReader { return &liveReader{a, make(map[string]*clients.Talos)} }
+func (r *liveReader) close() {
+	for _, c := range r.endpoints {
+		c.Close()
+	}
+}
+
+func (r *liveReader) talos(ctx context.Context, node, kind string) ([]byte, error) {
+	endpoint := node
+	if r.talosHub != "" {
+		endpoint = r.talosHub
+	}
+	raw, name, err := r.TalosClient()
+	defer clear(raw)
+	if err != nil {
 		return nil, ErrProfile
 	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, tool, args...)
-	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
-		return nil, errors.New("local client unavailable")
+	t := r.endpoints[endpoint]
+	if t == nil {
+		t, err = clients.NewTalos(ctx, raw, name, endpoint)
+		if err != nil {
+			return nil, ErrProfile
+		}
+		r.endpoints[endpoint] = t
 	}
-	cmd.Env = operator.Environment(ctx, []string{"LC_ALL=C", "TALOSCONFIG=" + a.talosPath, "KUBECONFIG=" + a.kubePath, "HOME=/nonexistent"})
-	stdout := new(bounded)
-	// Do not expose command output, stderr, credentials or command arguments on failure.
-	cmd.Stdout = struct{ io.Writer }{stdout}
-	cmd.WaitDelay = time.Second
-	if cmd.Run() != nil {
+	var b []byte
+	switch kind {
+	case serverQuery:
+		b, err = t.Server(ctx, node)
+	case firmwareQuery:
+		b, err = t.Firmware(ctx, node)
+	case membersQuery:
+		members, e := t.Members(ctx, node)
+		if e != nil {
+			return nil, ErrRead
+		}
+		b, err = json.Marshal(members)
+	default:
+		b, err = t.Resources(ctx, node, "", kind)
+		if err != nil && !errors.Is(err, clients.ErrUnavailable) {
+			return nil, errShape
+		}
+	}
+	if err != nil {
 		return nil, ErrRead
 	}
-	return stdout.Bytes(), nil
-}
-
-func (a Access) talos(ctx context.Context, address string, args ...string) ([]byte, error) {
-	endpoint := address
-	if a.talosHub != "" {
-		endpoint = a.talosHub
-	}
-	common := []string{"--talosconfig", a.talosPath, "--context", a.talosContext, "--endpoints", endpoint, "--nodes", address}
-	return a.query(ctx, "talosctl", a.talosPath, a.talosHash, append(common, args...)...)
+	return b, nil
 }
 func (a Access) kube(ctx context.Context, path string) ([]byte, error) {
-	return a.query(ctx, "kubectl-1.37", a.kubePath, a.kubeHash, "--kubeconfig", a.kubePath, "--context", a.kubeContext, "--request-timeout=10s", "get", "--raw", path)
+	return a.Kubernetes(ctx, "GET", path, nil, 16<<20)
+}
+
+func (a Access) Kubernetes(ctx context.Context, method, path string, body []byte, limit int64) ([]byte, error) {
+	if a.native == nil {
+		return nil, ErrProfile
+	}
+	if _, _, err := a.KubernetesProfile(); err != nil {
+		return nil, err
+	}
+	client, err := a.native.kubernetes()
+	if err != nil {
+		return nil, err
+	}
+	return client.Request(ctx, method, path, body, limit)
 }

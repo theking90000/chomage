@@ -3,7 +3,6 @@ package delivery
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -40,30 +39,27 @@ func TestRoleCreateReobservesBeforeRetry(t *testing.T) {
 				}
 				return nil
 			}
-			k.command = func(ctx context.Context, b []byte, args ...string) ([]byte, error) {
-				if args[0] != "create" {
-					return f.run(ctx, b, args...)
+			k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
+				if method != "POST" {
+					return f.run(ctx, method, path, b)
 				}
 				posts++
 				switch test.name {
 				case "forbidden":
-					return nil, requestError([]byte("Forbidden sensitive-content"))
+					return nil, errors.New("Forbidden")
 				case "lost response":
-					_, err := f.run(ctx, b, args...)
+					_, err := f.run(ctx, method, path, b)
 					must(t, err)
 				case "disconnected":
 					if posts == 2 {
-						return f.run(ctx, b, args...)
+						return f.run(ctx, method, path, b)
 					}
 				}
-				return nil, requestError([]byte("EOF sensitive-content"))
+				return nil, errRequest
 			}
 			err = k.apply(t.Context(), changes[0])
 			if posts != test.posts || len(f.writes) != test.writes || (err == nil) != (test.name == "disconnected") {
 				t.Fatalf("posts=%d writes=%d error=%v", posts, len(f.writes), err)
-			}
-			if err != nil && strings.Contains(err.Error(), "sensitive-content") {
-				t.Fatal("leaked kubectl stderr")
 			}
 		})
 	}
@@ -75,9 +71,9 @@ func TestUpgradeOnlyWaitsOnReads(t *testing.T) {
 	delete(f.live[helmRepo], "status")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	k.command = func(ctx context.Context, b []byte, args ...string) ([]byte, error) {
-		data, err := f.run(ctx, b, args...)
-		if slices.Contains(args, "helmrepository.source.toolkit.fluxcd.io") {
+	k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
+		data, err := f.run(ctx, method, path, b)
+		if strings.Contains(path, "/helmrepositories/") {
 			cancel()
 		}
 		return data, err
@@ -169,9 +165,5 @@ func TestUntrustedReadOrWriteResponse(t *testing.T) {
 	child(f.live[helmRepo], "spec")["type"] = "default"
 	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
 		t.Fatal("wrong provider")
-	}
-	var buf bounded
-	if _, err := buf.Write(make([]byte, 4<<20+1)); err == nil || buf.b.Len() != 0 {
-		t.Fatal("unbounded output")
 	}
 }

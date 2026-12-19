@@ -3,15 +3,8 @@
 package clients
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"time"
-
-	"github.com/theking90000/chomage/infrastructure/networking/operator"
 
 	"golang.org/x/sys/unix"
 )
@@ -34,51 +27,4 @@ func Seal(b []byte) (*os.File, error) {
 		return nil, errClient
 	}
 	return f, nil
-}
-
-type capture struct {
-	data  bytes.Buffer
-	limit int
-}
-
-func (w *capture) Write(p []byte) (int, error) {
-	if len(p) > w.limit-w.data.Len() {
-		return 0, errClient
-	}
-	return w.data.Write(p)
-}
-
-// Command is always a local executable. Credential and payload contents
-// travel only on the inherited file descriptor and stdin, respectively.
-type Command struct {
-	Path                         string
-	Profile                      *os.File
-	OutputLimit, DiagnosticLimit int
-}
-
-// Run never includes arguments or child output in errors. Callers must
-// check the exact acknowledgment on success and clear sensitive buffers.
-func (c Command) Run(ctx context.Context, input []byte, args ...string) ([]byte, []byte, error) {
-	if !filepath.IsAbs(c.Path) || c.OutputLimit < 1 || c.DiagnosticLimit < 1 || ctx.Err() != nil {
-		return nil, nil, errors.Join(errClient, ctx.Err())
-	}
-	cmd := exec.CommandContext(ctx, c.Path, args...)
-	cmd.Dir = "/"
-	cmd.WaitDelay = time.Second
-	cmd.Env = []string{"HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "TALOSCONFIG=/dev/null", "KUBECONFIG=/dev/null", "PATH=/usr/bin:/bin", "LC_ALL=C"}
-	if c.Profile != nil {
-		cmd.Env = operator.Environment(ctx, cmd.Env)
-		cmd.ExtraFiles = []*os.File{c.Profile}
-	}
-	if input != nil {
-		cmd.Stdin = bytes.NewReader(input)
-	}
-	out, diag := capture{limit: c.OutputLimit}, capture{limit: c.DiagnosticLimit}
-	cmd.Stdout, cmd.Stderr = &out, &diag
-	if cmd.Run() != nil || ctx.Err() != nil {
-		clear(out.data.Bytes())
-		clear(diag.data.Bytes())
-		return nil, nil, errors.Join(errClient, ctx.Err())
-	}
-	return out.data.Bytes(), diag.data.Bytes(), nil
 }

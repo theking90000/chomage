@@ -91,11 +91,11 @@ func TestRepositoryRejectsUnverifiedState(t *testing.T) {
 			case "managed":
 				child(d.live[clientGrant], "metadata")["managedFields"].([]any)[0].(obj)["manager"] = "another"
 			case "pagination":
-				d.k.command = func(ctx context.Context, data []byte, args ...string) ([]byte, error) {
-					if args[1] == "--raw" && strings.HasSuffix(args[2], "/sync/roles") {
+				d.k.request = func(ctx context.Context, method, path string, data []byte) ([]byte, error) {
+					if method == "GET" && strings.HasSuffix(path, "/sync/roles") {
 						return encode(t, obj{"apiVersion": rbac, "kind": "RoleList", "metadata": obj{"continue": "next"}, "items": []any{}}), nil
 					}
-					return d.run(ctx, data, args...)
+					return d.run(ctx, method, path, data)
 				}
 			}
 			if _, err := d.plan(); err == nil || len(d.writes) != 0 {
@@ -109,9 +109,9 @@ func TestRepositoryRejectsDormantGrantBeforeCreatingRole(t *testing.T) {
 	d := delegated(t, "write", true)
 	p, err := d.plan()
 	must(t, err)
-	d.k.command = func(ctx context.Context, data []byte, args ...string) ([]byte, error) {
-		reply, err := d.run(ctx, data, args...)
-		if args[0] == "create" && d.writes[len(d.writes)-1] == "create RoleBinding/sync/"+flux.RepositoryBinding {
+	d.k.request = func(ctx context.Context, method, path string, data []byte) ([]byte, error) {
+		reply, err := d.run(ctx, method, path, data)
+		if method == "POST" && d.writes[len(d.writes)-1] == "create RoleBinding/sync/"+flux.RepositoryBinding {
 			// A binding can reference a Role that doesn't exist yet. Creating it
 			// grants Secrets access immediately, before our own binding is made.
 			d.foreign(clientNS, "RoleBinding")

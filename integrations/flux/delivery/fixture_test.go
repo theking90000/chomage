@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -132,7 +134,7 @@ func fixture(t *testing.T, mode string, persistent bool, charts string) (*client
 	must(t, err)
 	t.Cleanup(a.close)
 	f := &fakeAPI{t: t, live: map[string]obj{}, expected: map[string]kubernetes.Object{}, bindings: []any{}, releases: []any{}}
-	k := &client{config: c, approval: a, revision: oid, command: f.run, verifyRevision: func(context.Context) error { return nil }}
+	k := &client{config: c, approval: a, revision: oid, request: f.run, verifyRevision: func(context.Context) error { return nil }}
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
 	}
@@ -160,12 +162,20 @@ func fixture(t *testing.T, mode string, persistent bool, charts string) (*client
 	return k, f
 }
 
-func (f *fakeAPI) run(_ context.Context, b []byte, args ...string) ([]byte, error) {
+func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte, error) {
 	t := f.t
-	if args[0] == "get" && args[1] == "--raw" {
+	if method == "GET" {
+		for id, o := range f.expected {
+			if path == collection(o)+"/"+o.Metadata.Name {
+				if f.live[id] == nil {
+					return nil, apierrors.NewNotFound(schema.GroupResource{}, o.Metadata.Name)
+				}
+				return encode(t, f.live[id]), nil
+			}
+		}
 		var items []any
 		var api, kind string
-		switch args[2] {
+		switch path {
 		case "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/apis/rbac.authorization.k8s.io/v1/namespaces/applications/rolebindings":
@@ -179,7 +189,7 @@ func (f *fakeAPI) run(_ context.Context, b []byte, args ...string) ([]byte, erro
 		case "/apis/helm.toolkit.fluxcd.io/v2/namespaces/applications/helmreleases?limit=1":
 			items, api, kind = f.releases, "helm.toolkit.fluxcd.io/v2", "HelmReleaseList"
 		default:
-			t.Fatal("unexpected list", args)
+			t.Fatal("unexpected list", path)
 		}
 		meta := obj{}
 		if f.incomplete {
@@ -187,18 +197,16 @@ func (f *fakeAPI) run(_ context.Context, b []byte, args ...string) ([]byte, erro
 		}
 		return encode(t, obj{"items": items, "apiVersion": api, "kind": kind, "metadata": meta}), nil
 	}
-	if !slices.Contains(args, "--show-managed-fields") || !slices.Contains(args, "--output=json") {
-		t.Fatal("missing ownership evidence")
+	path, params, _ := strings.Cut(path, "?")
+	if params != "fieldManager="+manager+"&fieldValidation=Strict" {
+		t.Fatal("missing write safeguards")
 	}
-	if args[0] == "create" {
-		if !slices.Contains(args, "--field-manager="+manager) || !slices.Contains(args, "--validate=strict") {
-			t.Fatal("unverified create")
-		}
+	if method == "POST" {
 		var input obj
 		must(t, json.Unmarshal(b, &input))
 		id := field(input, "kind") + "/" + field(input, "metadata", "namespace") + "/" + field(input, "metadata", "name")
 		o, ok := f.expected[id]
-		if !ok || f.live[id] != nil {
+		if !ok || f.live[id] != nil || path != collection(o) {
 			t.Fatal("foreign create")
 		}
 		declared, err := declared(o)
@@ -210,29 +218,12 @@ func (f *fakeAPI) run(_ context.Context, b []byte, args ...string) ([]byte, erro
 		f.live[id] = serverObject(t, o)
 		return encode(t, f.live[id]), nil
 	}
-	ns := ""
-	if i := slices.Index(args, "--namespace"); i >= 0 {
-		ns = args[i+1]
-	}
 	for id, o := range f.expected {
-		typ := strings.ToLower(o.Kind)
-		if g, _, ok := strings.Cut(o.APIVersion, "/"); ok {
-			typ += "." + g
-		}
-		if args[1] != typ || args[2] != o.Metadata.Name || ns != o.Metadata.Namespace {
+		if path != collection(o)+"/"+o.Metadata.Name {
 			continue
 		}
 		live := f.live[id]
-		switch args[0] {
-		case "get":
-			if live == nil {
-				return nil, nil
-			}
-			return encode(t, live), nil
-		case "patch":
-			if !slices.Contains(args, "--type=json") || !slices.Contains(args, "--patch-file=/dev/stdin") || !slices.Contains(args, "--field-manager="+manager) {
-				t.Fatal("unexpected patch semantics")
-			}
+		if method == "PATCH" {
 			var patch []obj
 			must(t, json.Unmarshal(b, &patch))
 			if len(patch) < 3 || !reflect.DeepEqual(patch[:2], conditional(o, live).patch) {
