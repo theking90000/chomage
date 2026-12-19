@@ -16,11 +16,12 @@ import (
 )
 
 type Result struct {
-	Revision string   `json:"revision,omitempty"`
-	Proposed []string `json:"proposed,omitempty"`
-	Applied  []string `json:"applied,omitempty"`
-	Pending  string   `json:"pending,omitempty"`
-	Verified bool     `json:"verified"`
+	Revision     string             `json:"revision,omitempty"`
+	Proposed     []string           `json:"proposed,omitempty"`
+	Applied      []string           `json:"applied,omitempty"`
+	Pending      string             `json:"pending,omitempty"`
+	Verified     bool               `json:"verified"`
+	Applications *ApplicationHealth `json:"applications,omitempty"`
 }
 
 // Source binds this session to the checkout already verified before discovery.
@@ -158,6 +159,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 				return out, err
 			}
 			out.Verified = true
+			out.Applications = k.applicationHealth(ctx)
 			return out, nil
 		}
 		// Poll only the delivery chain. A final full inventory must still

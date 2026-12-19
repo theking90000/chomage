@@ -66,6 +66,30 @@ func (f *fakeAPI) platformChildren(k *client) {
 	}
 }
 
+func TestApplicationHealth(t *testing.T) {
+	k, f := fixture(t, "empty", oci)
+	k.config.Applications = map[string]intent.Application{
+		intent.PlatformName: intent.DefaultPlatform(),
+		"console":           {Repository: &intent.RepositoryGrant{}},
+	}
+	for _, name := range []string{"ready", "failed", "stale", "changed"} {
+		k.config.Applications[name] = intent.Application{Package: "http", Version: "1.0.0", Values: obj{"count": 2}}
+		o := kubernetes.Resource(intent.LocalAPIVersion, "Application", "applications", name, obj{
+			"spec":   obj{"package": "http", "version": "1.0.0", "values": obj{"count": 2}},
+			"status": obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1}}},
+		})
+		o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": "sync"}
+		f.expected[key(o)], f.live[key(o)] = o, serverObject(t, o)
+		child(f.live[key(o)], "metadata")["generation"] = 1
+	}
+	condition(f.live["Application/applications/failed"], "Ready")["status"] = "False"
+	child(f.live["Application/applications/stale"], "metadata")["generation"] = 2
+	child(f.live["Application/applications/changed"], "spec")["version"] = "2.0.0"
+	if got := k.applicationHealth(t.Context()); got == nil || *got != (ApplicationHealth{Ready: 1, Failed: 1, Unknown: 2}) || len(f.writes) > 0 {
+		t.Fatal("incorrect Application snapshot", got)
+	}
+}
+
 func TestPlatformDiagnostics(t *testing.T) {
 	for _, test := range []struct {
 		name, want string

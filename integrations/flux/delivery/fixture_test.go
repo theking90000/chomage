@@ -189,7 +189,7 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/apis/chomage.dev/v1/namespaces/applications/clusters",
+		case "/apis/chomage.dev/v1/namespaces/applications/clusters", "/apis/chomage.dev/v1/namespaces/applications/applications",
 			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-crds/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-system/kustomizations",
 			"/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/rolebindings",
