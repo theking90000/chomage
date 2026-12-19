@@ -57,7 +57,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	// The recovery socket must already be reachable. For an enrolled
 	// worker, verify the live port against stored config before editing it.
 	port := plan.ListenPort
-	if live := ifaces["wg0"].Wireguard; live != nil && name != t.Hub && t.Operator != nil && (previous == nil || previous == t) {
+	if live := ifaces["wg0"].Wireguard; live != nil && !t.RecoveryEndpoint(name) && t.Operator != nil && (previous == nil || previous == t) {
 		if !intent.TunnelUDPPort(int(live.ListenPort)) || live.ListenPort == 4789 {
 			return networking.ErrLinkMismatch
 		}
@@ -71,7 +71,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	// approved extension only, each snapshot can match either complete
 	// topology. A mixed pair still requires another verified observation.
 	extending := previous != nil && previous != t
-	// A worker extension never enrolls, removes or rotates the operator.
+	// A member extension never enrolls, removes or rotates the operator.
 	if extending && ((t.Operator == nil) != (previous.Operator == nil) ||
 		t.Operator != nil && *t.Operator != *previous.Operator) {
 		return networking.ErrLinkMismatch
@@ -124,7 +124,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 			evidence.Additional, evidence.AdditionalDrift = true, true
 		}
 	}
-	if name == t.Hub && t.Operator != nil {
+	if t.RecoveryEndpoint(name) {
 		node.machine.Tunnel.OperatorKey = t.Operator.PublicKey
 		node.machine.Tunnel.OperatorAddress = t.Operator.Address
 	}

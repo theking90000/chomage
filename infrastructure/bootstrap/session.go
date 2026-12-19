@@ -47,6 +47,20 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 		fmt.Fprintln(cmd.errOut, "Stopped,", err)
 		return 1
 	}
+	cmd.detail("Opening the WireGuard transport")
+	ctx, stop, err := management.Open(ctx, base, session)
+	if err != nil {
+		return cmd.stopped(err)
+	}
+	defer stop()
+	gateway, err := management.Select(ctx, base, 50000)
+	if err != nil {
+		return cmd.stopped(err)
+	}
+	base, err = session.SelectGateway(ctx, gateway)
+	if err != nil {
+		return cmd.stopped(err)
+	}
 	dir, err := session.Runtime()
 	if err != nil {
 		fmt.Fprintln(cmd.errOut, "Stopped,", err)
@@ -54,11 +68,5 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 	}
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: desired.GitOps.Repository}
 	live := liveSession{source: repo.Source(desired, remote.Head), profile: session, dir: dir, keys: keys}
-	cmd.detail("Opening the WireGuard transport")
-	ctx, stop, err := management.Open(ctx, base, session)
-	if err != nil {
-		return cmd.stopped(err)
-	}
-	defer stop()
 	return cmd.reconcile(ctx, live, base)
 }

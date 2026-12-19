@@ -244,6 +244,10 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 		if id == network {
 			preferred := c.managementEndpoint(network)
 			t.Hub, t.Endpoint = preferred.Machine, preferred.Endpoint
+			t.ControlPlanes = map[string]bool{}
+			for _, name := range c.ControlPlanes() {
+				t.ControlPlanes[name] = true
+			}
 			c.Tunnel = t
 		} else {
 			c.Additional[id] = t

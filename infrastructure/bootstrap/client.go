@@ -40,16 +40,28 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 	if err != nil {
 		return fail(err)
 	}
-	credential, err := session.ClientFile(c, tool)
-	if err != nil {
-		return fail(err)
-	}
-	defer credential.Close()
 	ctx, stop, err := management.Open(ctx, c, session)
 	if err != nil {
 		return fail(err)
 	}
 	defer stop()
+	port := uint16(50000)
+	if tool == "kubectl" {
+		port = 6443
+	}
+	gateway, err := management.Select(ctx, c, port)
+	if err != nil {
+		return fail(err)
+	}
+	c, err = session.SelectGateway(ctx, gateway)
+	if err != nil {
+		return fail(err)
+	}
+	credential, err := session.ClientFile(c, tool)
+	if err != nil {
+		return fail(err)
+	}
+	defer credential.Close()
 	executable, variable := "talosctl", "TALOSCONFIG"
 	if tool == "kubectl" {
 		executable, variable = "kubectl-1.37", "KUBECONFIG"

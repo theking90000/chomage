@@ -22,7 +22,7 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 	c = c.Enrolled()
 	t := c.Tunnel
 	mesh := networking.Mesh{
-		Members: t.Members, Hub: t.Hub, Endpoint: netip.MustParseAddrPort(t.Endpoint),
+		Members: t.Members, Hub: t.Hub, Endpoint: netip.MustParseAddrPort(t.Endpoint), DefaultEndpoint: t.DefaultEndpoint,
 		Nodes:    make(map[string]networking.Node, len(c.Machines)),
 		AdminAPI: true, PodCIDRs: []netip.Prefix{pods},
 	}
@@ -41,7 +41,7 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 		peer := t.Peers[name]
 		mesh.Nodes[name] = networking.Node{
 			Link: m.Uplink(), DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address),
-			PublicKey: peer.PublicKey, ControlPlane: name == t.Hub,
+			PublicKey: peer.PublicKey, ControlPlane: m.Role == "controlplane",
 		}
 		if mesh.Operator != nil {
 			continue
@@ -120,7 +120,7 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		r.AdminIPv4 = netip.MustParsePrefix(m.Provisioning.AdminIPv4)
 	}
 	if c.Tunnel != nil {
-		if mesh.Operator != nil && name == mesh.Hub {
+		if c.Tunnel.RecoveryEndpoint(name) {
 			r.AdminIPv4 = mesh.AdminCIDRs[0]
 			r.operatorKey = mesh.Operator.PublicKey
 		}
@@ -168,7 +168,11 @@ func (r Request) withNetwork(mesh networking.Mesh, name string, private []byte) 
 			r.meshHash = sha256.Sum256(r.NetworkPatch)
 			for id, n := range mesh.Nodes {
 				if id != name {
-					r.nodeIPs = append(r.nodeIPs, n.Tunnel.String()+"/32")
+					peer := n.Tunnel.String() + "/32"
+					r.nodeIPs = append(r.nodeIPs, peer)
+					if n.ControlPlane {
+						r.controlIPs = append(r.controlIPs, peer)
+					}
 				}
 			}
 			plan, err := mesh.WireGuard(name)

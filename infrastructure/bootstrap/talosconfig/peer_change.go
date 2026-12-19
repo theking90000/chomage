@@ -118,18 +118,26 @@ func verifyPeerChange(previous, desired []byte, prior, next intent.Config, name,
 		return PeerChange{}, errVerify
 	}
 	expected, err := configDocuments(updated)
-	if err != nil || !subtractNodeRules(newDocs, mesh, name, next.Tunnel.Peers[joining]) || !reflect.DeepEqual(expected, newDocs) {
+	if err != nil || !subtractNodeRules(newDocs, mesh, name, next.Tunnel.Peers[joining], next.Machines[joining].Role == "controlplane") || !reflect.DeepEqual(expected, newDocs) {
 		return PeerChange{}, errVerify
 	}
 	return PeerChange{Previous: oldHash, Desired: newHash, Payload: desired}, nil
 }
 
-func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join intent.TunnelPeer) bool {
+func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join intent.TunnelPeer, controlPlane bool) bool {
 	host := join.Address + "/32"
 	if !subtractIngress(docs, "overlay", "udp", hubOverlayPort, host) {
 		return false
 	}
-	if name != previous.Hub {
+	if controlPlane {
+		if !subtractIngress(docs, "apid", "tcp", 50000, host) || !subtractIngress(docs, "kubelet", "tcp", 10250, host) {
+			return false
+		}
+		if previous.Nodes[name].ControlPlane && !subtractPorts(docs, "etcd", "tcp", []any{2379, 2380}, host) {
+			return false
+		}
+	}
+	if !previous.Nodes[name].ControlPlane {
 		return true
 	}
 	if !subtractIngress(docs, "trustd", "tcp", 50001, host) || !subtractIngress(docs, "kube-api", "tcp", 6443, host) {
@@ -147,10 +155,14 @@ func subtractNodeRules(docs map[string]object, previous networking.Mesh, name st
 }
 
 func subtractIngress(docs map[string]object, label, protocol string, port int, source string) bool {
+	return subtractPorts(docs, label, protocol, []any{port}, source)
+}
+
+func subtractPorts(docs map[string]object, label, protocol string, ports []any, source string) bool {
 	name := "chomage-" + label
 	id := "NetworkRuleConfig/" + name
 	rule := docs[id]
-	selector := object{"protocol": protocol, "ports": []any{port}}
+	selector := object{"protocol": protocol, "ports": ports}
 	if !reflect.DeepEqual(rule["portSelector"], selector) || !subtractOne(rule, "ingress", object{"subnet": source}) {
 		return false
 	}

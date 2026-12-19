@@ -245,7 +245,9 @@ func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes ma
 	out := &WireGuard{ListenPort: link.Wireguard.ListenPort, Peers: peers}
 	nodes := map[string]string{}
 	nodeIPs := map[string]bool{}
-	for _, n := range t.Peers {
+	direct := map[string]bool{}
+	for nodeName, n := range t.Peers {
+		direct[n.Address] = t.RecoveryEndpoint(nodeName)
 		nodes[n.PublicKey] = n.Address
 		nodeIPs[n.Address] = true
 	}
@@ -255,7 +257,7 @@ func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes ma
 		if node != "" && !slices.Contains(p.AllowedIPs, node+"/32") {
 			return nil, ErrLinkMismatch
 		}
-		if p.PublicKey == op.PublicKey && (name != t.Hub || p.Endpoint != "" || !slices.Equal(p.AllowedIPs, []string{op.Address + "/32"})) {
+		if p.PublicKey == op.PublicKey && (!t.RecoveryEndpoint(name) || p.Endpoint != "" || !slices.Equal(p.AllowedIPs, []string{op.Address + "/32"})) {
 			return nil, ErrLinkMismatch
 		}
 		hasExternal := false
@@ -279,7 +281,7 @@ func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes ma
 				if p.PublicKey != op.PublicKey {
 					return nil, ErrLinkMismatch
 				}
-			} else if node != ip && (!nodeIPs[ip] || name == t.Hub || ip == t.Peers[t.Hub].Address || p.Endpoint == "") {
+			} else if node != ip && (!nodeIPs[ip] || t.RecoveryEndpoint(name) || direct[ip] || p.Endpoint == "") {
 				return nil, ErrLinkMismatch
 			}
 			out.Routes = append(out.Routes, r)
@@ -293,7 +295,7 @@ func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes ma
 			return nil, ErrLinkMismatch
 		}
 	}
-	if seen[op.Address] != (name == t.Hub) || current.External[op.Address] != "" || !matchRoutes(&current, name, link.Index, routes, out.Routes) {
+	if seen[op.Address] != t.RecoveryEndpoint(name) || current.External[op.Address] != "" || !matchRoutes(&current, name, link.Index, routes, out.Routes) {
 		return nil, ErrLinkMismatch
 	}
 	return out, nil

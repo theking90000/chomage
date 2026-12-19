@@ -254,6 +254,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 	peerless := r.NodeCount == 1
 	admin := r.AdminIPv4.String()
 	portable := r.operatorKey != ""
+	bound := r.meshHash != ([32]byte{})
 	expected := 2
 	wireguard := r.wireIngress
 	if portable && wireguard == nil {
@@ -265,7 +266,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 	}
 	if wireguard != nil {
 		expected++
-		if !reflect.DeepEqual(rules["chomage-wireguard"], wireguard) || portable && (rules["chomage-etcd"] != nil || rules["chomage-kubelet"] != nil) {
+		if !reflect.DeepEqual(rules["chomage-wireguard"], wireguard) || portable && !bound && (rules["chomage-etcd"] != nil || rules["chomage-kubelet"] != nil) {
 			return 0, 0, false
 		}
 	}
@@ -323,7 +324,13 @@ func mesh(r Request, docs []object) (int, int, bool) {
 			ok = protocol == "tcp" && len(ports) == 1 && ports[0] == 10250
 		case "chomage-apid":
 			ok = protocol == "tcp" && len(ports) == 1 && ports[0] == 50000
-			if r.AdminIPv4.IsValid() {
+			if bound {
+				want := slices.Clone(r.controlIPs)
+				if portable {
+					want = append(want, admin)
+				}
+				ok = ok && samePaths(sources, want)
+			} else if r.AdminIPv4.IsValid() {
 				ok = ok && slices.Contains(sources, admin) && (!(peerless || portable) || len(sources) == 1)
 			}
 		case "chomage-kube-api":
@@ -337,9 +344,15 @@ func mesh(r Request, docs []object) (int, int, bool) {
 		default:
 			return 0, 0, false
 		}
+		if bound && (name == "chomage-etcd" || name == "chomage-kubelet") {
+			ok = ok && samePaths(sources, r.controlIPs)
+		}
 		if !ok {
 			return 0, 0, false
 		}
+	}
+	if bound && len(r.controlIPs) != 0 && (rules["chomage-kubelet"] == nil || control && rules["chomage-etcd"] == nil) {
+		return 0, 0, false
 	}
 	if peerless {
 		return hubMTU, hubOverlayPort, true

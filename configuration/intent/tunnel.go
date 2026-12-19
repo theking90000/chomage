@@ -22,12 +22,21 @@ type Tunnel struct {
 	Peers    map[string]TunnelPeer `yaml:"peers,omitempty"`
 	// Hub and Endpoint identify the private API gateway for recovery.
 	// Ordinary peer routing follows the NetworkMember declarations.
-	Members Topology `yaml:"-" json:"-"`
+	Members       Topology        `yaml:"-" json:"-"`
+	ControlPlanes map[string]bool `yaml:"-" json:"-"`
+	// Keep outbound listen ports stable when using a different API gateway.
+	DefaultEndpoint string `yaml:"-" json:"-"`
 	// External peers never receive node permissions.
 	External map[string]string `yaml:"-" json:"-"`
 	// Operator is independent of the machine inventory. Omission preserves
 	// the authenticated JSON encoding of previously enrolled Tunnels.
 	Operator *TunnelPeer `yaml:"operator,omitempty" json:",omitempty"`
+}
+
+// RecoveryEndpoint reports whether the workstation can dial a node directly.
+func (t *Tunnel) RecoveryEndpoint(name string) bool {
+	return t != nil && t.Operator != nil && (name == t.Hub ||
+		t.ControlPlanes[name] && t.Members[t.Peers[name].Address].Endpoint != "")
 }
 
 // HasManagementPeer requires both the recovery identity and the declared

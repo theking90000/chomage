@@ -176,7 +176,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	names := c.Names()
 	if c.Tunnel != nil {
 		// Verify the hub endpoint before using its Talos proxy.
-		names = append(c.ControlPlanes(), slices.DeleteFunc(names, func(n string) bool { return n == c.Tunnel.Hub })...)
+		names = append([]string{c.Tunnel.Hub}, slices.DeleteFunc(names, func(n string) bool { return n == c.Tunnel.Hub })...)
 	}
 	for _, name := range names {
 		m := c.Machines[name]

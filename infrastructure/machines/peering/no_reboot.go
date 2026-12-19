@@ -44,8 +44,8 @@ func (cl client) networks(ctx context.Context, hosts map[string]observe.HostNetw
 			return snapshot{}, nil, errObservation
 		}
 		// Before a join verify persistence on every existing member.
-		// On regular runs always check for removed grants on the hub.
-		if host.Boot == "" && name != c.Tunnel.Hub && !evidence.Additional && evidence.Previous == nil {
+		// On regular runs always check for removed grants on all control planes.
+		if host.Boot == "" && c.Machines[name].Role != "controlplane" && !evidence.Additional && evidence.Previous == nil {
 			return snapshot{}, nil, nil
 		}
 		now, raw, err := cl.readConfig(ctx, name, host.Boot != "")
