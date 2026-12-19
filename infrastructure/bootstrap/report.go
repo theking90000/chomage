@@ -113,8 +113,13 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
 	}
+	var applications string
+	if r.Delivery != nil && r.Delivery.Applications != nil {
+		a := r.Delivery.Applications
+		applications = fmt.Sprintf("Applications · %d ready · %d failed · %d unknown\n", a.Ready, a.Failed, a.Unknown)
+	}
 	if r.Mode == "reconcile" && r.Converged && r.Delivery != nil && r.Delivery.Verified {
-		_, err := fmt.Fprintf(w, "Ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision)
+		_, err := fmt.Fprintf(w, "Platform ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n%s", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision, applications)
 		return err
 	}
 	fmt.Fprintf(w, "Chomage · %s\n", r.Mode)
@@ -150,12 +155,13 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		}
 		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
 	}
+	fmt.Fprint(w, applications)
 	if r.Converged {
 		if r.Controllers != nil && len(r.Controllers.Applied) > 0 || r.Delivery != nil && len(r.Delivery.Applied) > 0 {
 			_, err := fmt.Fprintln(w, "Changes applied and verified")
 			return err
 		}
-		_, err := fmt.Fprintln(w, "All observed checks passed · no changes")
+		_, err := fmt.Fprintln(w, "Platform checks passed · no changes")
 		return err
 	}
 	if (r.Delivery != nil || r.Controllers != nil) && r.Mode == "reconcile" {

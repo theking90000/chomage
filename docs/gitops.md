@@ -50,6 +50,8 @@ The [controllers](../applications/chomage/operator/main.go) use controller-runti
 
 ### Where to look for drift
 
+After verifying platform delivery, the CLI reports ordinary Application conditions separately. `delivery.applications` in JSON counts ready, failed and unknown declarations. Missing, stale, unreadable or still converging Applications count as unknown. These counts describe the controller's observations of the declared releases. They do not change the platform exit code. The reserved platform and protected repository client have their own delivery checks.
+
 For an ordinary Application, a direct edit to the HelmRelease spec is corrected by Chomage. An edit to the rendered Deployment is corrected by [Flux drift detection](https://fluxcd.io/flux/components/helm/helmreleases/#drift-detection), which compares the stored Helm manifest with live resources using server-side dry-run apply.
 
 Check the first layer that has not caught up. The GitRepository shows the fetched revision, the Kustomization shows the applied revision, and the HelmRelease shows whether the installation or upgrade succeeded. A running Pod and a failed Helm release can coexist if the Pod started after Helm timed out.
