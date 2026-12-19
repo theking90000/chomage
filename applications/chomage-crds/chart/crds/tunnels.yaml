@@ -1,0 +1,68 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: tunnels.chomage.dev
+spec:
+  conversion:
+    strategy: None
+  group: chomage.dev
+  names:
+    kind: Tunnel
+    listKind: TunnelList
+    plural: tunnels
+    singular: tunnel
+  scope: Namespaced
+  versions:
+    - name: v1
+      schema:
+        openAPIV3Schema:
+          properties:
+            spec:
+              properties:
+                endpoint:
+                  type: string
+                hub:
+                  type: string
+                operator:
+                  properties:
+                    address:
+                      type: string
+                    publicKey:
+                      type: string
+                    source:
+                      type: string
+                  required:
+                    - address
+                    - publicKey
+                  type: object
+                peers:
+                  additionalProperties:
+                    properties:
+                      address:
+                        type: string
+                      publicKey:
+                        type: string
+                      source:
+                        type: string
+                    required:
+                      - address
+                      - publicKey
+                    type: object
+                  type: object
+                subnet:
+                  type: string
+              required:
+                - hub
+                - endpoint
+                - subnet
+              type: object
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+          required:
+            - spec
+          type: object
+      served: true
+      storage: true
+      subresources:
+        status: {}

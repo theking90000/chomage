@@ -10,7 +10,7 @@ on:
     inputs:
       chart:
         type: choice
-        options: [all, http, dashboard, operator]
+        options: [all, http, dashboard, operator, chomage-crds]
         default: all
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
           CHART: ${{ inputs.chart || 'all' }}
         run: |
           mkdir packages
-          for name in http dashboard operator; do
+          for name in http dashboard operator chomage-crds; do
             [[ "$CHART" == all || "$CHART" == "$name" ]] || continue
             args=()
             if [[ "$name" == operator || "$name" == dashboard ]]; then

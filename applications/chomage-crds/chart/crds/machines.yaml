@@ -1,0 +1,76 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: machines.chomage.dev
+spec:
+  conversion:
+    strategy: None
+  group: chomage.dev
+  names:
+    kind: Machine
+    listKind: MachineList
+    plural: machines
+    singular: machine
+  scope: Namespaced
+  versions:
+    - name: v1
+      schema:
+        openAPIV3Schema:
+          properties:
+            spec:
+              properties:
+                address:
+                  type: string
+                arch:
+                  type: string
+                firmware:
+                  type: string
+                hostname:
+                  type: string
+                identity:
+                  properties:
+                    bytes:
+                      format: int64
+                      type: integer
+                    disk:
+                      type: string
+                    mac:
+                      type: string
+                    uuid:
+                      type: string
+                  required:
+                    - uuid
+                    - mac
+                    - disk
+                    - bytes
+                  type: object
+                provisioning:
+                  properties:
+                    adminIPv4:
+                      type: string
+                    hostKey:
+                      type: string
+                    link:
+                      type: string
+                    port:
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    user:
+                      type: string
+                  type: object
+                role:
+                  type: string
+              required:
+                - address
+              type: object
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+          required:
+            - spec
+          type: object
+      served: true
+      storage: true
+      subresources:
+        status: {}

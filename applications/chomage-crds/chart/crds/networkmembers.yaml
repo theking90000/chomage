@@ -1,0 +1,52 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: networkmembers.chomage.dev
+spec:
+  conversion:
+    strategy: None
+  group: chomage.dev
+  names:
+    kind: NetworkMember
+    listKind: NetworkMemberList
+    plural: networkmembers
+    singular: networkmember
+  scope: Namespaced
+  versions:
+    - name: v1
+      schema:
+        openAPIV3Schema:
+          properties:
+            spec:
+              properties:
+                address:
+                  type: string
+                endpoint:
+                  type: string
+                key:
+                  type: string
+                machine:
+                  type: string
+                network:
+                  type: string
+                relay:
+                  type: boolean
+                routes:
+                  items:
+                    type: string
+                  type: array
+              required:
+                - network
+                - address
+                - key
+              type: object
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+          required:
+            - spec
+          type: object
+      served: true
+      storage: true
+      subresources:
+        status: {}

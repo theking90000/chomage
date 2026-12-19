@@ -1,0 +1,72 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: clusters.chomage.dev
+spec:
+  conversion:
+    strategy: None
+  group: chomage.dev
+  names:
+    kind: Cluster
+    listKind: ClusterList
+    plural: clusters
+    singular: cluster
+  scope: Namespaced
+  versions:
+    - name: v1
+      schema:
+        openAPIV3Schema:
+          properties:
+            spec:
+              properties:
+                charts:
+                  type: string
+                flux:
+                  type: string
+                kubernetes:
+                  type: string
+                network:
+                  type: string
+                operator:
+                  properties:
+                    selfUpdate:
+                      type: boolean
+                  type: object
+                registry:
+                  type: string
+                repository:
+                  type: string
+                syncNamespace:
+                  type: string
+                talos:
+                  type: string
+                trust:
+                  properties:
+                    joining:
+                      type: string
+                    kubernetesCA:
+                      type: string
+                    pending:
+                      type: string
+                    systemUID:
+                      type: string
+                    talosCA:
+                      type: string
+                  type: object
+                workloadNamespace:
+                  type: string
+              required:
+                - talos
+                - kubernetes
+                - flux
+              type: object
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+          required:
+            - spec
+          type: object
+      served: true
+      storage: true
+      subresources:
+        status: {}
