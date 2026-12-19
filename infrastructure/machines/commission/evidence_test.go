@@ -4,7 +4,48 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+func TestEtcdJoinTimeout(t *testing.T) {
+	s, f := fixture(t, false)
+	mutate(t, f.talos, volumes, `"type":"directory"`, `"type":"directory","mountSpec":{"parentId":"/var/lib","targetPath":"etcd"}`)
+	f.talos[mounts] = resource(mounts, "EPHEMERAL", `{"volumeID":"EPHEMERAL","target":"/var","readOnly":false,"detached":false}`) +
+		resource(mounts, "service/cri-/var/lib", `{"volumeID":"/var/lib","target":"/var/lib","readOnly":false,"detached":false}`)
+	if p, err := s.check(); p != nil || !errors.Is(err, ErrPending) {
+		t.Fatal("missing service mount accepted while Preparing", err)
+	}
+	info := s.serviceInfo
+	failure := joinTimeout
+	s.serviceInfo = func() (*machine.ServiceInfo, error) {
+		svc, err := info()
+		if err != nil {
+			return nil, err
+		}
+		svc.State = "Failed"
+		svc.Events.Events = append(svc.Events.Events, &machine.ServiceEvent{State: "Failed", Msg: failure, Ts: timestamppb.Now()})
+		return svc, nil
+	}
+	p, err := s.check()
+	must(t, err)
+	must(t, s.recheck(p))
+	failure = "unrelated failure"
+	if err := s.recheck(p); !errors.Is(err, ErrUnsafe) {
+		t.Fatal("accepted unrelated failure", err)
+	}
+	failure = joinTimeout
+	mutate(t, f.talos, mounts, `"target":"/var/lib"`, `"target":"/elsewhere"`)
+	if err := s.recheck(p); !errors.Is(err, ErrUnsafe) {
+		t.Fatal("accepted missing parent mount", err)
+	}
+	mutate(t, f.talos, mounts, "/elsewhere", "/var/lib")
+	mutate(t, f.talos, etcdDir, " .\n", " .\nmember\n")
+	if err := s.bootstrap(p, currentReservation); err == nil || f.dispatch.Load() != 0 {
+		t.Fatal("dispatched after etcd data appeared")
+	}
+}
 
 func mutate(t *testing.T, m map[string]string, key, before, after string) {
 	t.Helper()

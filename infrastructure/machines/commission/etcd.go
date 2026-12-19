@@ -53,6 +53,9 @@ func (s *session) etcd(ready bool) error {
 		}
 		return s.virgin()
 	}
+	if err := s.storage(false); err != nil {
+		return err
+	}
 	if !running || !is(etcd.Running, true) || !is(etcd.Healthy, true) || !is(etcd.Unknown, false) || len(member) == 0 {
 		return fmt.Errorf("%w, etcd health", ErrPending)
 	}
@@ -77,6 +80,10 @@ func (s *session) etcd(ready bool) error {
 
 var memberID = regexp.MustCompile("^[0-9a-f]{16}$")
 
+// Talos v1.14.8 stops waiting for an existing cluster after 30 minutes.
+// Only this pre-start failure can follow the normal initial event sequence.
+const joinTimeout = "Failed to run pre stage: failed to build initial etcd cluster: failed to build cluster arguments: 1 error(s) occurred:\n\ttimeout"
+
 func (s *session) virgin() error {
 	svc, err := s.serviceInfo()
 	if err != nil {
@@ -85,17 +92,26 @@ func (s *session) virgin() error {
 	if svc.GetId() != "etcd" {
 		return fmt.Errorf("%w, unexpected service identity", ErrUnsafe)
 	}
+	events := svc.Events.GetEvents()
 	switch svc.State {
 	case "Waiting", "Starting":
 		return fmt.Errorf("%w, etcd startup", ErrPending)
 	case "Preparing":
+	case "Failed":
+		if len(events) == 0 {
+			return ErrUnsafe
+		}
+		last := events[len(events)-1]
+		if last.GetState() != "Failed" || last.GetMsg() != joinTimeout || !last.GetTs().IsValid() {
+			return fmt.Errorf("%w, unexpected etcd failure", ErrUnsafe)
+		}
+		events = events[:len(events)-1]
 	default:
 		return fmt.Errorf("%w, unexpected service state", ErrUnsafe)
 	}
 	if !svc.Health.GetUnknown() || svc.Health.Healthy || svc.Health.LastMessage != "" && svc.Health.LastMessage != "Unknown" {
 		return fmt.Errorf("%w, unexpected service health", ErrUnsafe)
 	}
-	events := svc.Events.GetEvents()
 	if len(events) < 2 || len(events) > 64 {
 		return fmt.Errorf("%w, unexpected service event count", ErrUnsafe)
 	}
@@ -118,6 +134,9 @@ func (s *session) virgin() error {
 				return fmt.Errorf("%w, unexpected waiting event", ErrUnsafe)
 			}
 		}
+	}
+	if err := s.storage(svc.State == "Failed"); err != nil {
+		return err
 	}
 	// The listing root can follow a symlink. Verify the parent entry first.
 	parent, err := s.files("/var/lib")

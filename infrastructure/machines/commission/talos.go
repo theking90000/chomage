@@ -17,7 +17,7 @@ func (s *session) inspect(ready bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, step := range []func() error{s.installed, s.hardware, s.network, s.storage, func() error { return s.status(ready) }, func() error { return s.etcd(ready) }} {
+	for _, step := range []func() error{s.installed, s.hardware, s.network, func() error { return s.status(ready) }, func() error { return s.etcd(ready) }} {
 		if err := step(); err != nil {
 			return "", err
 		}
@@ -134,7 +134,10 @@ type disk struct {
 	Size            int64
 	Readonly, CDROM *bool
 }
-type volume struct{ Type, Phase, Location, ParentLocation, ErrorMessage string }
+type volume struct {
+	Type, Phase, Location, ParentLocation, ErrorMessage string
+	MountSpec                                           struct{ ParentID, TargetPath string }
+}
 type mount struct {
 	VolumeID, Requester, Target string
 	Detached, ReadOnly          *bool
@@ -149,7 +152,7 @@ func partition(disk, path string) bool {
 	return ok && err == nil && n > 0 && n <= 128 && strconv.Itoa(n) == index
 }
 
-func (s *session) storage() error {
+func (s *session) storage(joinTimedOut bool) error {
 	want := s.m.Identity
 	sd, err := one[struct{ DiskID, DevPath string }](s, system, "system-disk")
 	if err != nil {
@@ -199,6 +202,30 @@ func (s *session) storage() error {
 		return err
 	}
 	etcd, ok := ms["service/etcd-ETCD"]
+	if !ok && joinTimedOut {
+		// Talos releases the service mount after a join timeout. Only a
+		// directory on the still-mounted parent is safe to inspect directly.
+		spec := vs["ETCD"].MountSpec
+		parent := ms["EPHEMERAL"]
+		if spec.ParentID != "/var/lib" || spec.TargetPath != "etcd" ||
+			parent.VolumeID != "EPHEMERAL" || parent.Target != "/var" ||
+			!is(parent.ReadOnly, false) || !is(parent.Detached, false) {
+			return fmt.Errorf("%w, cannot verify backing storage for etcd", ErrUnsafe)
+		}
+		mounted := false
+		for _, m := range ms {
+			if m.Target == "/var/lib/etcd" || m.VolumeID == "ETCD" {
+				return fmt.Errorf("%w, unexpected etcd mount", ErrUnsafe)
+			}
+			if m.Target == "/var/lib" && m.VolumeID == "/var/lib" && is(m.ReadOnly, false) && is(m.Detached, false) {
+				mounted = true
+			}
+		}
+		if !mounted {
+			return fmt.Errorf("%w, missing /var/lib mount", ErrUnsafe)
+		}
+		return nil
+	}
 	if !ok {
 		return fmt.Errorf("%w, etcd mount", ErrPending)
 	}
