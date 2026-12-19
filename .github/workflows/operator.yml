@@ -1,0 +1,24 @@
+name: Build operator
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - applications/operator/**
+      - configuration/intent/**
+      - go.mod
+      - go.sum
+      - .github/workflows/operator.yml
+      - .github/workflows/image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    uses: ./.github/workflows/image.yml
+    with:
+      name: operator
+      file: applications/operator/Dockerfile

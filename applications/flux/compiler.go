@@ -14,7 +14,7 @@ const ignore = "*\n!*.yaml\n*.yaml/\n.*\n[Kk]ustomization.yaml\n"
 // The release identity has no privileges outside its own namespace. Helm's
 // release history uses Secrets. The repository reader lives in a separate
 // namespace with a separate service account.
-func charts(namespace, repository string, verbs []string) []kubernetes.Object {
+func charts(namespace, repository string, verbs []string, private bool) []kubernetes.Object {
 	const name = "chomage-release"
 	const group = "rbac.authorization.k8s.io"
 	resource := func(api, kind string, fields kubernetes.Fields) kubernetes.Object {
@@ -23,6 +23,10 @@ func charts(namespace, repository string, verbs []string) []kubernetes.Object {
 	typ := "default"
 	if strings.HasPrefix(repository, "oci://") {
 		typ = "oci"
+	}
+	source := kubernetes.Fields{"type": typ, "url": repository, "interval": "10m0s"}
+	if private {
+		source["secretRef"] = kubernetes.Fields{"name": RegistrySecret}
 	}
 	return []kubernetes.Object{
 		resource("v1", "ServiceAccount", kubernetes.Fields{"automountServiceAccountToken": false}),
@@ -37,6 +41,6 @@ func charts(namespace, repository string, verbs []string) []kubernetes.Object {
 			"subjects": []kubernetes.Fields{{"kind": "ServiceAccount", "name": name, "namespace": namespace}},
 		}),
 		kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", namespace, Binding,
-			kubernetes.Fields{"spec": kubernetes.Fields{"type": typ, "url": repository, "interval": "10m0s"}}),
+			kubernetes.Fields{"spec": source}),
 	}
 }

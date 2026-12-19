@@ -3,17 +3,22 @@ package installation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"strings"
+
+	"golang.org/x/term"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 )
 
 const createUsage = `Usage
-  chomage create machine|network|networkmember|clustermember
+  chomage create machine|network|networkmember|clustermember|registry
 
 Review one diff, commit and push. A NetworkMember includes a new WireGuard Key.
+A private Registry includes its encrypted pull credential.
 `
 
 func Edit(ctx context.Context, args []string, out io.Writer) error {
@@ -26,7 +31,7 @@ func Edit(ctx context.Context, args []string, out io.Writer) error {
 	}
 	kind := strings.ToLower(args[0])
 	switch kind {
-	case "machine", "network", "networkmember", "clustermember":
+	case "machine", "network", "networkmember", "clustermember", "registry":
 	default:
 		return errors.New(createUsage)
 	}
@@ -62,6 +67,43 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 	var spec any
 	var err error
 	switch kind {
+	case "registry":
+		kind = "Registry"
+		name, err = t.askDefault(ctx, "Registry name", "chomage")
+		if err != nil {
+			return err
+		}
+		repo, e := t.askDefault(ctx, "Registry repository prefix", "ghcr.io/theking90000/chomage")
+		if e != nil {
+			return e
+		}
+		r := intent.Registry{Repository: repo}
+		if !r.Valid() || !intent.Name(name) {
+			return errors.New("invalid Registry name or repository prefix")
+		}
+		user, e := t.ask(ctx, "Pull username (blank for public packages)")
+		if e != nil {
+			return e
+		}
+		if user != "" {
+			r.Credential = name + "-pull"
+			tty, e := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+			if e != nil {
+				return errors.New("a private terminal is required to read the pull token")
+			}
+			defer tty.Close()
+			fmt.Fprint(tty, "Read-only registry token or password ")
+			token, e := term.ReadPassword(int(tty.Fd()))
+			fmt.Fprintln(tty)
+			defer clear(token)
+			if e != nil {
+				return errors.New("private registry input interrupted")
+			}
+			if e = keys.AddRegistryKey(files, r, user, token); e != nil {
+				return e
+			}
+		}
+		spec = r
 	case "machine":
 		kind = "Machine"
 		id, target, e := t.machine(ctx)

@@ -13,7 +13,7 @@ import (
 )
 
 type upstream interface {
-	Publish(context.Context, string, string, bool) error
+	Publish(context.Context, string, string) error
 }
 
 // Source is the exact public intent and revision selected for this run.
@@ -90,7 +90,7 @@ func publish(ctx context.Context, s *Source, remote upstream, ui terminal, origi
 	if err = repo.Clean(ctx, desired); err != nil {
 		return err
 	}
-	if err = remote.Publish(ctx, previous, repo.Revision(), false); err != nil {
+	if err = remote.Publish(ctx, previous, repo.Revision()); err != nil {
 		return fmt.Errorf("local commit saved, use git push to publish it, %w", err)
 	}
 	if err = repo.Track(ctx, previous); err != nil {

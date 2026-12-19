@@ -2,21 +2,33 @@
 
 Bootstrap installs the [namespaced CRDs](../applications/flux/resources.go) and configures Flux to apply the instance's `*.yaml` documents on `main` directly into the workload namespace. Keep the existing filenames, directories and multi-document streams. Flux generates its build in memory. The repository needs no Kustomize files, generated branch or rewrite rules.
 
-## Enable the Application controller
+## Publishing
 
-For an existing core installation, run `chomage --plan` and `chomage` with its existing configuration first. This switches the original core binding to the new APIs and lets Flux prune the old version ConfigMap. Bootstrap refuses to adopt previously installed Helm releases.
+The [workflows](../.github/workflows/) build the affected operator or dashboard image and package the charts on relevant pushes to `main`. To publish, run **Build operator**, **Build dashboard** or **Build Helm charts** manually in GitHub Actions. A `v*` tag runs all three publishers. They use the workflow token and leave package visibility unchanged.
 
-Build the operator from the product checkout. Choose a registry location the cluster can pull from. The following example uses Podman and publishes only the operator image.
+Images use `ghcr.io/<owner>/<repo>/images/<name>:sha-<commit>` for Linux amd64 and arm64. Copy the digest from the workflow summary. Charts use `ghcr.io/<owner>/<repo>/charts/<name>`. Bump the version in the chart's `Chart.yaml` before publishing a change. The workflow skips versions it can already pull.
 
-```sh
-make operator
-image=registry.example.org/team/chomage-operator
-podman build --ignorefile applications/operator/Dockerfile.dockerignore -f applications/operator/Dockerfile -t "$image:dev" .
-podman push --digestfile bin/operator.digest "$image:dev"
-printf 'operatorImage: %s@%s\n' "$image" "$(cat bin/operator.digest)"
+## Registry
+
+Run `chomage create registry` in the instance checkout. Leave the username blank for anonymous pulls. For private packages use a read-only account with access to the selected packages. For [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry), enter the username and a classic token with `read:packages` at the hidden prompt. The editor adds the Registry and its encrypted Key together. The credential is bound to the registry host. Omit `credential` for public access.
+
+```yaml
+apiVersion: chomage.dev/v1
+kind: Registry
+metadata: {name: chomage}
+spec:
+  repository: ghcr.io/theking90000/chomage
+  credential: chomage-pull
 ```
 
-Add the resulting `operatorImage` line and `charts` to the existing Cluster spec. Commit and push, then run `chomage` in the instance checkout. Bootstrap installs the controller in the sync namespace with a Role in the workload namespace. The image must be pinned by digest. A core installation without applications needs neither a registry nor the operator.
+Add the following fields to your existing Cluster spec, replacing the example digest. Omit `charts` and `operatorImage` when using this form. A core installation without applications needs neither field nor a Registry.
+
+```yaml
+registry: chomage
+operatorDigest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+```
+
+Commit and push, then run `chomage`. Bootstrap creates pull Secrets for the controller and [Flux chart source](https://fluxcd.io/flux/components/source/helmrepositories/#secret-reference) before starting them. The separately approved repository application also gets a local pull Secret for private charts and same-host images. Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source or replacing an isolated repository grant requires separate review.
 
 ## Example Application
 

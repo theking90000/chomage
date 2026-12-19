@@ -74,23 +74,30 @@ func (k client) permitted(a action) bool {
 
 func (k client) desired() []kubernetes.Object {
 	objects := flux.BindingResources(k.config, k.approval.identity, k.approval.knownHosts)
-	if k.prunePlatform {
-		for i, o := range objects {
-			if o.Kind == "Role" && o.Metadata.Name == flux.Reconciler {
-				objects[i] = withPruneRule(o)
-			}
+	g := k.config.GitOps
+	var secrets []kubernetes.Object
+	encode := base64.StdEncoding.EncodeToString
+	add := func(name string, data kubernetes.Fields) {
+		secrets = append(secrets, kubernetes.Resource("v1", "Secret", g.SyncNamespace, name, kubernetes.Fields{"type": "Opaque", "immutable": true, "data": data}))
+	}
+	if len(k.clusterWriter) > 0 {
+		add(flux.WriterSecret, kubernetes.Fields{"identity": encode(k.clusterWriter), "known_hosts": encode(k.approval.knownHosts), "repository": encode([]byte(g.Repository))})
+	}
+	if len(k.operatorIdentity) > 0 {
+		add("chomage-operator-age", kubernetes.Fields{"identity": encode(k.operatorIdentity)})
+	}
+	if len(k.registryAuth) > 0 {
+		secrets = append(secrets, flux.PullSecret(g.WorkloadNamespace, k.registryAuth))
+		if k.config.OperatorImage != "" {
+			secrets = append(secrets, flux.PullSecret(g.SyncNamespace, k.registryAuth))
 		}
 	}
-	if len(k.operatorIdentity) == 0 {
-		return objects
+	for i := range secrets {
+		secrets[i].Metadata.Labels = map[string]string{flux.OwnerLabel: flux.Owner, flux.InstanceLabel: k.config.Cluster.Trust.SystemUID}
 	}
-	// The workload reconciler has no Secret access in the sync namespace.
-	secret := kubernetes.Resource("v1", "Secret", k.config.GitOps.SyncNamespace, "chomage-operator-age", kubernetes.Fields{
-		"type": "Opaque", "immutable": true, "data": kubernetes.Fields{"identity": base64.StdEncoding.EncodeToString(k.operatorIdentity)},
-	})
-	secret.Metadata.Labels = map[string]string{flux.OwnerLabel: flux.Owner, flux.InstanceLabel: k.config.Cluster.Trust.SystemUID}
-	// Verify the identity before the final Flux Kustomization can be activated.
-	return slices.Insert(objects, len(objects)-1, secret)
+	// Seed credentials only after both namespaces and the reader are verified.
+	index := slices.IndexFunc(objects, func(o kubernetes.Object) bool { return o.Kind == "GitRepository" })
+	return slices.Insert(objects, index, secrets...)
 }
 
 func key(o kubernetes.Object) string {
@@ -101,11 +108,6 @@ func key(o kubernetes.Object) string {
 // separately so a future renderer change cannot broaden this transition.
 func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	a, err := inspect(o, live)
-	if err != nil && k.config.Charts == "" && (o.Kind == "Kustomization" || o.Kind == "Role" && o.Metadata.Name == flux.Reconciler) {
-		if change, e := k.directBinding(o, live); e == nil {
-			return change, nil
-		}
-	}
 	if err == nil || k.config.Charts == "" || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
 		o.APIVersion != rbac || o.Metadata.Namespace != k.config.GitOps.WorkloadNamespace {
 		return a, err
@@ -141,7 +143,9 @@ func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, er
 }
 
 func releaseObject(o kubernetes.Object) bool {
-	return o.Metadata.Name == flux.Operator || o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding") || o.Kind == "HelmRepository"
+	return o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret ||
+		o.Metadata.Name == flux.Operator || o.Kind == "HelmRepository" ||
+		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
 }
 
 // Initial inspection reads every object before proposing a single write.

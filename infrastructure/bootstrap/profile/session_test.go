@@ -15,7 +15,7 @@ func TestRecipientBoundaries(t *testing.T) {
 	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
 	c := intent.Config{Cluster: intent.Cluster{Name: "example", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
 		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}}
-	s, ring, err := New(t.Context(), c, InitialKeys{Dashboard: true})
+	s, ring, err := New(t.Context(), c, InitialKeys{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +30,27 @@ func TestRecipientBoundaries(t *testing.T) {
 	if err = s.AddWireKey(files, "peer"); err != nil {
 		t.Fatal(err)
 	}
+	registry := intent.Registry{Repository: "ghcr.io/example/chomage", Credential: "example-pull"}
+	if err = s.AddRegistryKey(files, registry, "example", []byte("synthetic-token")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = files.Declare("Registry", "packages", registry); err != nil {
+		t.Fatal(err)
+	}
+	c.Registry = "packages"
+	c.OperatorDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	cluster, _ := files.Lookup("Cluster", c.Cluster.Name)
+	files[cluster], err = intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := files.Draft()
+	if err != nil || resolved.Charts != "oci://ghcr.io/example/chomage/charts" || resolved.OperatorImage != "ghcr.io/example/chomage/images/operator@"+c.OperatorDigest || resolved.ClusterResource() != c.ClusterResource() {
+		t.Fatal("registry resolution or round trip", err)
+	}
+	if err = s.CheckProposal(files, resolved); err != nil {
+		t.Fatal(err)
+	}
 	keys, err := files.Keys()
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +63,7 @@ func TestRecipientBoundaries(t *testing.T) {
 		// Exercise the underlying age identities directly, independent of CLI policy.
 		for _, id := range []*age.X25519Identity{s.master, s.operator} {
 			r, e := age.Decrypt(bytes.NewReader(cipher), id)
-			want := id == s.master && name != "master" || name == "dashboard" || name == "peer"
+			want := id == s.master && name != "master" || name == "git-reader" || name == "git-writer" || name == "peer" || name == registry.Credential
 			if (e == nil) != want {
 				t.Fatalf("incorrect recipient for Key %s", name)
 			}
@@ -50,6 +71,16 @@ func TestRecipientBoundaries(t *testing.T) {
 				raw, e := io.ReadAll(r)
 				if e != nil || len(raw) == 0 || name == "peer" && len(raw) != 32 {
 					t.Fatalf("invalid key payload %s", name)
+				}
+				if name == registry.Credential {
+					if !validLogin(resolved, name, raw) {
+						t.Fatal("cannot read registry credential")
+					}
+					other := resolved
+					other.Registries = map[string]intent.Registry{"packages": {Repository: "foreign.example/chomage", Credential: name}}
+					if validLogin(other, name, raw) {
+						t.Fatal("credential usable for a different host")
+					}
 				}
 				clear(raw)
 			}

@@ -9,6 +9,8 @@ import (
 )
 
 type ClusterSpec struct {
+	Registry          string `yaml:"registry,omitempty"`
+	OperatorDigest    string `yaml:"operatorDigest,omitempty"`
 	OperatorImage     string `yaml:"operatorImage,omitempty"`
 	Repository        string `yaml:"repository,omitempty"`
 	Charts            string `yaml:"charts,omitempty"`
@@ -28,6 +30,10 @@ const (
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
 	s := ClusterSpec{Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts, OperatorImage: c.OperatorImage}
+	if c.Registry != "" {
+		s.Registry, s.OperatorDigest = c.Registry, c.OperatorDigest
+		s.OperatorImage, s.Charts = "", ""
+	}
 	if g := c.GitOps; g != nil {
 		s.Repository = g.Repository
 		if g.SyncNamespace != DefaultSync {
@@ -92,6 +98,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			c.Cluster = Cluster{Name: name, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			c.Charts = s.Charts
 			c.OperatorImage = s.OperatorImage
+			c.Registry, c.OperatorDigest = s.Registry, s.OperatorDigest
 			if s.Repository != "" {
 				if s.SyncNamespace == "" {
 					s.SyncNamespace = DefaultSync
@@ -102,6 +109,10 @@ func (f Files) compile(draft bool) (Config, error) {
 				c.GitOps = &GitOps{Repository: s.Repository, Branch: "main", SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace}
 			} else if s.SyncNamespace != "" || s.WorkloadNamespace != "" {
 				return Config{}, errors.New("namespaces require a repository")
+			}
+		case "Registry":
+			if err := decodeNamed(r, &c.Registries); err != nil {
+				return Config{}, err
 			}
 		case "Network":
 			if err := decodeNamed(r, &c.Networks); err != nil {
@@ -177,11 +188,14 @@ func (f Files) compile(draft bool) (Config, error) {
 	if draft && keys != nil && (c.Tunnel != nil || c.Cluster.Trust != (Trust{})) {
 		return Config{}, errors.New("declare Network and NetworkMember resources and omit runtime trust")
 	}
+	if err := c.resolveRegistry(keys); err != nil {
+		return Config{}, err
+	}
 	if err := c.bind(keys, draft); err != nil {
 		return Config{}, err
 	}
-	if _, a, ok := c.RepositoryClient(); ok && keys != nil && (keys["flux"].Type != "ssh" || a.Repository.Access == "write" && keys["dashboard"].Type != "ssh") {
-		return Config{}, errors.New("the repository application requires a Flux reader Key and a dashboard Key for write access")
+	if _, a, ok := c.RepositoryClient(); ok && keys != nil && (keys["git-reader"].Type != "ssh" || a.Repository.Access == "write" && keys["git-writer"].Type != "ssh") {
+		return Config{}, errors.New("the repository application requires git-reader and a dedicated git-writer Key for write access")
 	}
 	if err := c.validate(draft); err != nil {
 		return Config{}, err
@@ -208,6 +222,11 @@ func Split(c Config) (Files, error) {
 	if t := c.Tunnel; t != nil {
 		if e := add("Tunnel", t.Name, "tunnel.yaml", t); e != nil {
 			return nil, e
+		}
+	}
+	for name, r := range c.Registries {
+		if err := add("Registry", name, "registry-"+name+".yaml", r); err != nil {
+			return nil, err
 		}
 	}
 	for name, n := range c.Networks {

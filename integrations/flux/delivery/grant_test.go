@@ -92,7 +92,7 @@ func TestAmbiguousOrRevokedPolicy(t *testing.T) {
 		a.close()
 		t.Fatal("old policy authorized chart additions")
 	}
-	for _, file := range []string{"flux", "known_hosts", "delivery.json"} {
+	for _, file := range []string{"git-reader", "known_hosts", "delivery.json"} {
 		k, _ := fixture(t, "core", false, oci)
 		a, err := k.approval.authorizedOnce(k.config)
 		must(t, err)

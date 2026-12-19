@@ -38,11 +38,10 @@ func wipe(files map[string][]byte) {
 }
 
 type InitialKeys struct {
-	Dashboard bool
-	HostKey   string
+	HostKey string
 }
 
-var sshRoles = map[string]string{"machine": "ssh", "publisher": "git-writer", "flux": "flux", "dashboard": "dashboard-writer"}
+var sshRoles = map[string]string{"machine": "ssh", "git-bootstrap": "git-bootstrap", "git-reader": "git-reader", "git-writer": "git-writer"}
 
 // OpenSSH's native private key comment binds a Git role to this instance.
 // It is encrypted with the key and never appears in the public instructions.
@@ -135,15 +134,12 @@ func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, inte
 		return nil, nil, err
 	}
 	for role := range sshRoles {
-		if role == "dashboard" && !auth.Dashboard {
-			continue
-		}
 		key, err := sshKey(c, role)
 		if err != nil {
 			return nil, nil, err
 		}
 		recipients := []age.Recipient{master.Recipient()}
-		if role == "dashboard" {
+		if role == "git-writer" || role == "git-reader" {
 			recipients = append(recipients, operator.Recipient())
 		}
 		ring[role], err = seal("ssh", key, recipients...)
@@ -200,7 +196,7 @@ func (s *Session) read(c intent.Config) error {
 		if name == "master" || name == "operator" {
 			continue
 		}
-		shared := name == "dashboard" || k.Type == "wireguard" && name != "recovery-wireguard"
+		shared := name == "git-reader" || name == "git-writer" || k.Type == "registry" || k.Type == "wireguard" && name != "recovery-wireguard"
 		count := 1
 		if shared {
 			count = 2
@@ -224,7 +220,6 @@ func (s *Session) read(c intent.Config) error {
 			key, e := ssh.ParsePrivateKey(raw)
 			block, _ := pem.Decode(raw)
 			if !ok || e != nil || key.PublicKey().Type() != ssh.KeyAlgoED25519 || block == nil || !bytes.Contains(block.Bytes, []byte(sshComment(c, name))) {
-
 				clear(raw)
 				return errOwner
 			}
@@ -236,6 +231,12 @@ func (s *Session) read(c intent.Config) error {
 				return errOwner
 			}
 			seen[ssh.FingerprintSHA256(pub)] = true
+		case "registry":
+			if !validLogin(c, name, raw) {
+				clear(raw)
+				return errors.New("registry Key does not match the authorized registry host")
+			}
+			s.files["registry/"+name] = raw
 		case "known-hosts":
 			if name != "git-host" || !matchHost(c.GitOps.Host(), raw) {
 				clear(raw)
@@ -254,7 +255,7 @@ func (s *Session) read(c intent.Config) error {
 			return errOwner
 		}
 	}
-	if !s.HasPublisher() || s.files["ssh"] == nil || s.wire["recovery-wireguard"] == nil {
+	if !s.HasPublisher() || s.files["git-writer"] == nil || s.files["ssh"] == nil || s.wire["recovery-wireguard"] == nil {
 		return errOwner
 	}
 	raw, err := talosconfig.JoinSecrets(parts, seen)

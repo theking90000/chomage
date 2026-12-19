@@ -1,3 +1,6 @@
 **
-!bin/
-!bin/chomage-operator
+!go.mod
+!go.sum
+!configuration/intent/*.go
+!applications/operator/*.go
+**/*_test.go

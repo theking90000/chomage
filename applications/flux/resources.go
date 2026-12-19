@@ -13,7 +13,12 @@ type resourceDefinition struct {
 	spec kubernetes.Fields
 }
 
-func (r resourceDefinition) plural() string { return strings.ToLower(r.kind) + "s" }
+func (r resourceDefinition) plural() string {
+	if r.kind == "Registry" {
+		return "registries"
+	}
+	return strings.ToLower(r.kind) + "s"
+}
 
 func (r resourceDefinition) crd() kubernetes.Object {
 	type fields = kubernetes.Fields
@@ -59,10 +64,11 @@ func definitions() []resourceDefinition {
 	}
 	return []resourceDefinition{
 		{"Cluster", object("talos kubernetes flux", fields{
-			"talos": text, "kubernetes": text, "flux": text, "repository": text, "charts": text, "operatorImage": text,
+			"talos": text, "kubernetes": text, "flux": text, "repository": text, "charts": text, "operatorImage": text, "operatorDigest": text, "registry": text,
 			"syncNamespace": text, "workloadNamespace": text,
 			"trust": object("", fields{"talosCA": text, "kubernetesCA": text, "systemUID": text, "pending": text, "joining": text}),
 		})},
+		{"Registry", object("repository", fields{"repository": text, "credential": text})},
 		{"Machine", object("address", fields{
 			"address": text, "hostname": text, "role": text, "arch": text, "firmware": text,
 			"identity":     object("uuid mac disk bytes", fields{"uuid": text, "mac": text, "disk": text, "bytes": fields{"type": "integer", "format": "int64"}}),
@@ -78,7 +84,7 @@ func definitions() []resourceDefinition {
 			"operator": peer, "peers": fields{"type": "object", "additionalProperties": peer},
 		})},
 		{"Key", object("type encrypted", fields{
-			"type":      fields{"type": "string", "enum": []string{"age", "ssh", "known-hosts", "wireguard", "talos"}},
+			"type":      fields{"type": "string", "enum": []string{"age", "registry", "ssh", "known-hosts", "wireguard", "talos"}},
 			"encrypted": fields{"type": "string", "pattern": "^YWdlLWVuY3J5cHRpb24ub3JnL3Yx[A-Za-z0-9+/]+={0,2}$"},
 		})},
 		{"RepositoryApplication", application(true)},

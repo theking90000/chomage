@@ -55,7 +55,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("chomage", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember|registry\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")
@@ -194,16 +194,26 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		} else {
 			operatorIdentity := session.OperatorIdentity()
 			defer clear(operatorIdentity)
-			writer, e := session.RepositoryWriter(c)
+			writer, e := session.ClusterWriter(c)
 			if e != nil {
 				fmt.Fprintln(errOut, "Reconciliation stopped,", e)
 				return 1
 			}
 			defer clear(writer)
+			registryAuth, e := session.RegistryAuth(c)
+			if e != nil {
+				fmt.Fprintln(errOut, "Reconciliation stopped,", e)
+				return 1
+			}
+			defer clear(registryAuth)
 			authorized := func(bound intent.Config, revision string, _ []string) bool {
 				return !*planOnly && revision == source.Revision() && bound.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
 			}
-			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{PlanOnly: *planOnly, Confirm: authorized, Profile: dir, RepositoryWriter: writer, OperatorIdentity: operatorIdentity, Desired: &source.Desired, Revision: source.Revision()})
+			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{
+				PlanOnly: *planOnly, Confirm: authorized, Profile: dir,
+				ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
+				Desired: &source.Desired, Revision: source.Revision(),
+			})
 			delivered = &result
 			switch {
 			case e != nil:
@@ -234,7 +244,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 }
 
 func draftPlan(keys intent.KeySet, out, errOut io.Writer, asJSON bool) int {
-	if keys["flux"].Type != "ssh" {
+	if keys["git-reader"].Type != "ssh" {
 		fmt.Fprintln(errOut, "The instance requires its encrypted Flux reader.")
 		return 3
 	}

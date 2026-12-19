@@ -17,7 +17,9 @@ spec:
 |---|---|
 | `master` | Master password using age scrypt |
 | `operator` | Master identity |
-| `machine`, `publisher`, `flux`, `git-host`, `recovery-wireguard` and Talos credentials | Master identity |
-| Managed WireGuard member keys and optional `dashboard` writer | Either master or operator |
+| `machine`, `git-bootstrap`, `git-host`, `recovery-wireguard` and Talos credentials | Master identity |
+| `git-reader`, `git-writer`, registry pull credentials and managed WireGuard member keys | Either master or operator |
+
+Flux uses `git-reader`. Bootstrap seeds the separate `git-writer` Secret in the sync namespace. Neither Flux nor the Application controller gets write access to Git. Register the writer as a repository deploy key with write access when enabling a trusted in-cluster editor. The CLI uses `git-bootstrap` for explicit edits and never copies it to Kubernetes.
 
 Only `init` and explicit editors create keys. A topology edit keeps existing ciphertext intact. Use `chomage recovery check` to verify the credentials and derive the SSH public keys. See [recovery](../recovery.md).

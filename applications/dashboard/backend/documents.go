@@ -23,7 +23,7 @@ var (
 	errDocument = errors.New("Invalid or non-public dashboard document.")
 	errLocked   = errors.New("This change affects protected identity, access or repository settings. Review it directly in Git.")
 	errNoChange = errors.New("No changes to commit.")
-	sensitive   = regexp.MustCompile("(?i)-----BEGIN |age-secret-key-|age-encryption[.]org|ENC\\[AES|github_pat_|gh[pousr]_[a-z0-9]{10,}|glpat-|://[^/\\s]+:[^/\\s]*@|\\bbearer\\s+|\\b([a-z0-9]+[_-])*((api|private|secret[_-]?access)[_-]?key|pass(word|phrase)|token|secret|credentials|authorization|encrypted|publicKey|client[_-]?secret)\\s*[:=]")
+	sensitive   = regexp.MustCompile("(?i)-----BEGIN |age-secret-key-|age-encryption[.]org|ENC\\[AES|github_pat_|gh[pousr]_[a-z0-9]{10,}|glpat-|://[^/\\s]+:[^/\\s]*@|\\bbearer\\s+|\\b([a-z0-9]+[_-])*((api|private|secret[_-]?access)[_-]?key|pass(word|phrase)|token|secret|credentials|authorization|encrypted|client[_-]?secret)\\s*[:=]")
 )
 
 func publicText(data []byte) bool {
@@ -186,7 +186,7 @@ func (s snapshot) allowed(path string, docs []document) bool {
 }
 
 func protected(before, after intent.Config) bool {
-	if !reflect.DeepEqual(before.Tunnel, after.Tunnel) || before.Cluster.Name != after.Cluster.Name || before.ClusterResource() != after.ClusterResource() || !maps.Equal(before.Retired, after.Retired) {
+	if !maps.Equal(before.Registries, after.Registries) || !reflect.DeepEqual(before.Tunnel, after.Tunnel) || before.Cluster.Name != after.Cluster.Name || before.ClusterResource() != after.ClusterResource() || !maps.Equal(before.Retired, after.Retired) {
 		return true
 	}
 	// Runtime credentials must never authorize changing the code or

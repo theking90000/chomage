@@ -48,7 +48,7 @@ func TestApprovalIdentityExpiryLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for f, data := range map[string][]byte{"delivery.json": b, "known_hosts": hosts, "flux": []byte("-----BEGIN OPENSSH PRIVATE KEY-----\nfixture")} {
+	for f, data := range map[string][]byte{"delivery.json": b, "known_hosts": hosts, "git-reader": []byte("-----BEGIN OPENSSH PRIVATE KEY-----\nfixture")} {
 		if err := os.WriteFile(filepath.Join(d, f), data, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestRecoveredProfileCannotWrite(t *testing.T) {
 	if err := os.Chmod(d, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for f, b := range map[string]string{"flux": "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture", "known_hosts": "git.example.org ssh-ed25519 synthetic\n"} {
+	for f, b := range map[string]string{"git-reader": "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture", "known_hosts": "git.example.org ssh-ed25519 synthetic\n"} {
 		if err := os.WriteFile(filepath.Join(d, f), []byte(b), 0600); err != nil {
 			t.Fatal(err)
 		}

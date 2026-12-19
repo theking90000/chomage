@@ -63,8 +63,8 @@ type upstreamStub struct {
 }
 
 func (r *upstreamStub) Head(context.Context) (string, error) { return r.head, nil }
-func (r *upstreamStub) Publish(_ context.Context, before, after string, checkDashboard bool) error {
-	if r.head != before || checkDashboard || before == after {
+func (r *upstreamStub) Publish(_ context.Context, before, after string) error {
+	if r.head != before || before == after {
 		return errRevision
 	}
 	r.writes++

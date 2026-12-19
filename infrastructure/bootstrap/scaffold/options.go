@@ -26,7 +26,6 @@ Set CHOMAGE_PASSPHRASE to supply the master passphrase without typing it.
   --name NAME          cluster DNS label (defaults to the directory name)
   --repository URL     SSH clone URL, git@host:path or corresponding HTTPS URL
   --git-host-key KEY   verified public ssh-ed25519 host key, required for custom servers
-  --dashboard-writer   generate a separate dashboard SSH key and seal it for recovery
   --push               publish the new main branch after verifying an empty remote
   --no-push            review and commit locally without publishing
 `
@@ -35,7 +34,6 @@ type options struct {
 	dir, name, repository  string
 	hostKey                string
 	push, noPush, resuming bool
-	writer                 bool
 }
 
 func parseOptions(args []string) (options, error) {
@@ -46,7 +44,7 @@ func parseOptions(args []string) (options, error) {
 	fs.StringVar(&o.repository, "repository", "", "")
 	fs.StringVar(&o.hostKey, "git-host-key", "", "")
 	fs.BoolVar(&o.push, "push", false, "")
-	fs.BoolVar(&o.writer, "dashboard-writer", false, "")
+
 	fs.BoolVar(&o.noPush, "no-push", false, "")
 	// Permit a single target directory before or after options.
 	var targets []string

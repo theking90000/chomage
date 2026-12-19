@@ -54,7 +54,7 @@ func delegated(t *testing.T, access string, persistent bool) *delegation {
 		Ready: true, Healthy: true, Memory: &reconcile.Capacity{AllocatableMiB: 1024, RequestedMiB: 992},
 	}}
 	var err error
-	d.objects, err = flux.RepositoryResources(k.config, k.approval.identity, d.writer, k.approval.knownHosts)
+	d.objects, err = flux.RepositoryResources(k.config, k.approval.identity, d.writer, k.approval.knownHosts, k.registryAuth)
 	must(t, err)
 	for _, o := range d.objects {
 		f.expected[key(o)] = o

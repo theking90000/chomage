@@ -1,4 +1,12 @@
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY configuration/intent/ ./configuration/intent/
+COPY applications/operator/ ./applications/operator/
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o /operator ./applications/operator
+
 FROM scratch
-COPY --chmod=0555 bin/chomage-operator /operator
+COPY --from=build --chmod=0555 /operator /operator
 USER 65532:65532
 ENTRYPOINT ["/operator"]

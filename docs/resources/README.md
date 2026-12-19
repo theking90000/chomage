@@ -9,6 +9,7 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 | [NetworkMember](network.md#networkmember) | Address, endpoint and WireGuard key reference | You or the membership editor |
 | [ClusterMember](network.md#clustermember) | Machine and cluster role | You or the membership editor |
 | [Cluster](#cluster) | One platform, its Git source and version pins | Init creates it. |
+| [Registry](../gitops.md#registry) | OCI image and chart prefix with an optional encrypted pull credential | You or `chomage create registry` |
 | [Key](key.md) | One encrypted credential | Init and explicit editors |
 | [Application](#application) | A package to deploy from the chart source | You or the dashboard |
 | [RepositoryApplication](#repositoryapplication) | An application requesting access to the instance repository | You request access. Bootstrap asks for separate approval. |
@@ -38,6 +39,7 @@ spec:
 |---|---|
 | `repository` | Canonical SSH URL for the private instance. Bootstrap and Flux use the same `main` branch. |
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
+| `registry`, `operatorDigest` | Select a Registry by name and pin the Application controller by digest. Omit `charts` and `operatorImage` when selecting a Registry. |
 | `charts` | Optional trusted `oci://` or `https://` source. Set it before enabling chart delivery. Keep registry credentials out of the URL. |
 | `operatorImage` | Registry image for the [Application controller](../gitops.md), pinned as `registry.example.org/team/chomage-operator@sha256:<digest>`. Set it with `charts` for ordinary Applications. |
 | `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-repository` for the protected client. |

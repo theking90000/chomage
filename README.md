@@ -26,11 +26,11 @@ chomage --plan
 chomage
 ```
 
-Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register the public SSH keys shown for the Git reader, publisher and Debian login. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
+Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
 
 A [Machine](docs/resources/machine.md) declares the SSH target. A [NetworkMember](docs/resources/network.md) declares a fixed private address and optional public WireGuard endpoint. Use a reachable IPv4 endpoint such as `192.0.2.10:51820` for the first control plane. A [ClusterMember](docs/resources/network.md#clustermember) assigns its role. Edit ordinary YAML anywhere in the repository. You can group documents with `---` and commit and push them yourself. The network member editor generates its encrypted key in the same commit.
 
-**Running `chomage` only reads Git.** It checks the clean checkout against remote `main`, observes the platform and reconciles it. The [installer](infrastructure/bootstrap/installation/) currently supports one control plane with a private management network. **Approving disk erasure replaces Debian and can destroy the selected disk.** Flux applies the ten Chomage resource kinds directly. The [Application controller](applications/operator/) watches Applications and manages HelmReleases. See [GitOps setup](docs/gitops.md) for image publication and chart delivery.
+**Running `chomage` only reads Git.** It checks the clean checkout against remote `main`, observes the platform and reconciles it. The [installer](infrastructure/bootstrap/installation/) currently supports one control plane with a private management network. **Approving disk erasure replaces Debian and can destroy the selected disk.** Flux applies the eleven Chomage resource kinds directly. The [Application controller](applications/operator/) watches Applications and manages HelmReleases. See [GitOps setup](docs/gitops.md) for image publication and chart delivery.
 
 On a new workstation, clone the private instance and run `chomage recovery check`. The [encrypted keys](docs/resources/key.md) and master password supply all bootstrap credentials. Set `CHOMAGE_PASSPHRASE` to skip interactive password input. See [recovery](docs/recovery.md) for native client commands.
 

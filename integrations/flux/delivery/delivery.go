@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -34,8 +35,8 @@ func RunWithProfile(ctx context.Context, c intent.Config, path string, state rec
 	return Reconcile(ctx, c, path, state, Options{PlanOnly: planOnly, Confirm: confirm, Profile: dir})
 }
 
-// Options carries an optional dedicated writer in memory. It must come
-// from the unlocked instance, never from a publisher credential or Git.
+// Credential projections are supplied by the unlocked instance in memory.
+// The CLI's own Git publisher stays outside the delivery layer.
 type Options struct {
 	// Desired is the exact Git resource set. The resolved Config also has
 	// ephemeral API and hardware observations which never belong in Git.
@@ -44,7 +45,8 @@ type Options struct {
 	Profile          string
 	Confirm          Confirm
 	PlanOnly         bool
-	RepositoryWriter []byte
+	ClusterWriter    []byte
+	RegistryAuth     []byte
 	OperatorIdentity []byte
 }
 
@@ -74,6 +76,12 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		return out, err
 	}
 	defer a.close()
+	if options.Desired != nil && (len(options.ClusterWriter) == 0 || bytes.Equal(options.ClusterWriter, a.identity)) {
+		return out, errors.New("a distinct cluster Git writer is required")
+	}
+	if (c.PullRegistry().Credential != "") != (len(options.RegistryAuth) > 0) {
+		return out, errors.New("registry login does not match the selected Registry")
+	}
 	var access observe.Access
 	if dir != "" {
 		access, err = observe.InDirectory(c, dir)
@@ -83,7 +91,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if err != nil {
 		return out, err
 	}
-	k := client{operatorIdentity: options.OperatorIdentity, access: access, config: c, approval: a}
+	k := client{operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: access, config: c, approval: a}
 	desired := c
 	if options.Desired != nil {
 		desired = *options.Desired
@@ -108,17 +116,16 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if err = k.checkUID(ctx); err != nil {
 		return out, err
 	}
-	if c.Charts == "" {
-		if k.prunePlatform, err = k.platformInInventory(ctx); err != nil {
-			return out, err
-		}
-	}
 	objects := k.desired()
 	changes, err := k.inspectAll(ctx, objects)
 	if err != nil {
 		return out, err
 	}
-	isolated, err := k.planRepository(ctx, options.RepositoryWriter, state)
+	var delegated []byte
+	if _, app, ok := c.RepositoryClient(); ok && app.Repository.Access == "write" {
+		delegated = options.ClusterWriter
+	}
+	isolated, err := k.planRepository(ctx, delegated, state)
 	if err != nil {
 		return out, err
 	}
@@ -176,11 +183,6 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			return out, err
 		}
 		if out.Pending == "" {
-			if k.prunePlatform && !planOnly {
-				if err = k.finishPrune(ctx); err != nil {
-					return out, err
-				}
-			}
 			if err = k.verifyRevision(ctx); err != nil {
 				return out, err
 			}

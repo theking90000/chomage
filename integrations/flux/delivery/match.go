@@ -32,9 +32,6 @@ func (a action) description() string {
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
 	}
-	if len(a.patch) > 0 && a.object.Kind == "Kustomization" && a.patch[len(a.patch)-1]["path"] == "/spec/patches" {
-		return "switch " + name + " to direct Chomage resources"
-	}
 	if a.upgrade {
 		return "extend Role " + name + " to manage Applications in this namespace"
 	}
@@ -188,8 +185,7 @@ func conditional(o kubernetes.Object, live kubernetes.Fields) *action {
 	return a
 }
 
-// inspect cannot grant or alter RBAC. The only possible repairs are changes
-// to intervals or timeouts owned by this manager on an otherwise exact match.
+// Repairs are restricted to owned pull credentials and Flux timing fields.
 func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	if live == nil {
 		return &action{object: o, create: true}, nil
@@ -204,6 +200,14 @@ func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	}
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
+	}
+	if o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret && want["type"] == "kubernetes.io/dockerconfigjson" && len(child(got, "data")) == 1 && owned(live, "data", ".dockerconfigjson") {
+		got["data"] = want["data"]
+		if reflect.DeepEqual(want, got) {
+			a := conditional(o, live)
+			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/data", "value": want["data"]})
+			return a, nil
+		}
 	}
 	if !fluxKind(o.Kind) {
 		return nil, fmt.Errorf("protected %s %s drifted, inspect before repair", o.Kind, o.Metadata.Name)

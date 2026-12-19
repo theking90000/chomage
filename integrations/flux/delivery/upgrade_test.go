@@ -23,7 +23,7 @@ const (
 	helmRepo       = "HelmRepository/applications/chomage"
 	gitRepo        = "GitRepository/sync/chomage"
 	kustomization  = "Kustomization/sync/chomage"
-	secret         = "Secret/sync/chomage-git"
+	secret         = "Secret/sync/git-reader"
 )
 
 func agree(intent.Config, string, []string) bool { return true }
@@ -33,8 +33,8 @@ func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 		name, mode, source string
 		writes             int
 	}{
-		{"core fresh", "empty", "", 18},
-		{"Helm fresh", "empty", oci, 22},
+		{"core fresh", "empty", "", 19},
+		{"Helm fresh", "empty", oci, 23},
 		{"core to OCI", "core", oci, 5},
 		{"core to HTTPS", "core", "https://example.org/repository", 5},
 		{"no op", "complete", oci, 0},

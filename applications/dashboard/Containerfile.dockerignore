@@ -4,10 +4,16 @@
 !applications/dashboard/Containerfile.arm64.sha256
 !go.mod
 !go.sum
+!configuration/intent/endpoint.go
 !configuration/intent/files.go
+!configuration/intent/installation.go
 !configuration/intent/intent.go
+!configuration/intent/keys.go
+!configuration/intent/membership.go
 !configuration/intent/resources.go
 !configuration/intent/services.go
+!configuration/intent/tunnel.go
+!configuration/intent/registry.go
 !integrations/gitaccess/ssh.go
 !applications/dashboard/backend/access.go
 !applications/dashboard/backend/documents.go

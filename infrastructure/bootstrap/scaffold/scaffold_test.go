@@ -316,7 +316,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	f := fresh(t)
 	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(f.root, "operator"))
-	err := f.run(t, "https://github.com/example/workshop.git\ny\n", f.dir, "--dashboard-writer", "--no-push")
+	err := f.run(t, "https://github.com/example/workshop.git\ny\n", f.dir, "--no-push")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	if err != nil || ring == nil || ring["talos-ca"].Encrypted == "" || ring["kubernetes-ca"].Encrypted == "" {
 		t.Fatal("missing keys", err)
 	}
-	for _, role := range []string{"machine", "publisher", "flux", "dashboard"} {
+	for _, role := range []string{"machine", "git-bootstrap", "git-reader", "git-writer"} {
 		if ring[role].Type != "ssh" || strings.Count(notes, "ssh-ed25519 ") != 4 {
 			t.Fatal("missing role instructions")
 		}
@@ -346,12 +346,12 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	}
 }
 
-func TestRefuseUnprotectedDashboard(t *testing.T) {
+func TestRefuseUnprotectedWriter(t *testing.T) {
 	for _, extra := range [][]string{{"--recovery", "key"}, {"--repository", httpsRepo}} {
 		f := fresh(t)
-		args := append([]string{f.dir, "--non-interactive", "--dashboard-writer"}, extra...)
+		args := append([]string{f.dir, "--non-interactive"}, extra...)
 		if err := f.run(t, "", args...); err == nil {
-			t.Fatal("unprotected dashboard")
+			t.Fatal("unprotected writer")
 		}
 		f.assertOffline(t)
 	}

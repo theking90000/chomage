@@ -14,8 +14,9 @@ import (
 )
 
 type client struct {
-	prunePlatform    bool
+	registryAuth     []byte
 	operatorIdentity []byte
+	clusterWriter    []byte
 	access           observe.Access
 	config           intent.Config
 	approval         approval

@@ -35,11 +35,33 @@ func repoFixture(t *testing.T, access string) (intent.Config, []kubernetes.Objec
 	if err != nil {
 		t.Fatal(err)
 	}
-	resources, err := RepositoryResources(c, []byte("fixture-reader"), writer, []byte("fixture-host"))
+	resources, err := RepositoryResources(c, []byte("fixture-reader"), writer, []byte("fixture-host"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c, resources
+}
+
+func TestPrivateRepositoryPulls(t *testing.T) {
+	c, _ := repoFixture(t, "read")
+	c.Registry = "packages"
+	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.invalid/chomage", Credential: "pull"}}
+	c.Charts = "oci://registry.example.invalid/chomage/charts"
+	objects, err := RepositoryResources(c, []byte("reader"), nil, []byte("host"), []byte("private-pull"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if objects[1].Metadata.Name != RegistrySecret || objects[1].Metadata.Namespace != RepositoryNamespace || objects[2].Kind != "OCIRepository" {
+		t.Fatal("missing registry secret before source")
+	}
+	source, _ := json.Marshal(objects[2])
+	release, _ := json.Marshal(objects[len(objects)-1])
+	if !bytes.Contains(source, []byte(`"secretRef":{"name":"chomage-registry"}`)) || !bytes.Contains(release, []byte(`"pullSecrets":["chomage-registry"]`)) {
+		t.Fatal("missing private chart or image reference")
+	}
+	if _, ok := c.Applications["console"].RepositoryImage(); !ok {
+		t.Fatal("mutated the desired image")
+	}
 }
 
 func TestRepositorySeparation(t *testing.T) {

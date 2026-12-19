@@ -1,0 +1,27 @@
+name: Build dashboard
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - applications/dashboard/backend/**
+      - applications/dashboard/frontend/**
+      - applications/dashboard/Containerfile*
+      - integrations/gitaccess/**
+      - configuration/intent/**
+      - go.mod
+      - go.sum
+      - .github/workflows/dashboard.yml
+      - .github/workflows/image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    uses: ./.github/workflows/image.yml
+    with:
+      name: dashboard
+      file: applications/dashboard/Containerfile

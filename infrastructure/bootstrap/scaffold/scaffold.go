@@ -178,7 +178,7 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	if current, err := destination(o.dir); err != nil || current != cloned {
 		return errors.New("target changed during initialization")
 	}
-	session, ring, err := profile.New(ctx, c, profile.InitialKeys{Dashboard: o.writer, HostKey: o.hostKey})
+	session, ring, err := profile.New(ctx, c, profile.InitialKeys{HostKey: o.hostKey})
 	if err != nil {
 		return err
 	}

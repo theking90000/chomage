@@ -57,7 +57,7 @@ func TestProjectedSSHIdentity(t *testing.T) {
 	}
 	defer clear(r.key)
 	temp := t.TempDir()
-	env, err := r.install(temp, "flux")
+	env, err := r.install(temp, "git-reader")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestProjectedSSHIdentity(t *testing.T) {
 			t.Fatalf("missing %s", required)
 		}
 	}
-	st, err := os.Stat(filepath.Join(temp, "flux"))
+	st, err := os.Stat(filepath.Join(temp, "git-reader"))
 	if err != nil || st.Mode().Perm() != 0600 {
 		t.Fatal("identity permissions")
 	}

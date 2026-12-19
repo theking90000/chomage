@@ -183,7 +183,7 @@ func (a approval) checkFiles() error {
 	if err != nil || !os.SameFile(dir, locked) {
 		return fail
 	}
-	for name, want := range map[string][]byte{"known_hosts": a.knownHosts, "flux": a.identity} {
+	for name, want := range map[string][]byte{"known_hosts": a.knownHosts, "git-reader": a.identity} {
 		actual, err := privateFile(filepath.Join(a.configDir, name))
 		equal := err == nil && bytes.Equal(want, actual)
 		clear(actual)
@@ -288,7 +288,7 @@ func loadApproval(c intent.Config, dir string) (approval, error) {
 	if len(fields) != 3 || fields[0] != c.GitOps.Host() || fields[1] != "ssh-ed25519" {
 		return approval{}, errors.New("expected a dedicated pinned Git SSH host key")
 	}
-	a.identity, err = privateFile(filepath.Join(dir, "flux"))
+	a.identity, err = privateFile(filepath.Join(dir, "git-reader"))
 	if err != nil || !bytes.HasPrefix(a.identity, []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n")) {
 		return approval{}, errors.New("missing dedicated deploy identity")
 	}

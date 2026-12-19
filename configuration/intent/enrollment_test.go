@@ -219,7 +219,7 @@ func testKeys(t *testing.T) KeySet {
 		t.Fatal(err)
 	}
 	keys := KeySet{}
-	for name, typ := range map[string]string{"master": "age", "operator": "age", "machine": "ssh", "publisher": "ssh", "flux": "ssh", "dashboard": "ssh", "private-data": "wireguard"} {
+	for name, typ := range map[string]string{"master": "age", "operator": "age", "machine": "ssh", "git-bootstrap": "ssh", "git-reader": "ssh", "git-writer": "ssh", "private-data": "wireguard"} {
 		var buf bytes.Buffer
 		writer, err := age.Encrypt(&buf, id.Recipient())
 		if err != nil {
@@ -292,7 +292,7 @@ func TestPutKeysPreservesAdjacentResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f[KeysFile] != nil || !bytes.HasPrefix(f[path], prefix) || !bytes.Contains(f[path], operator) ||
-		!bytes.Contains(f[path], keyDoc(t, "publisher", keys["publisher"])) || !bytes.Equal(f["other.yaml"], keyDoc(t, "machine", keys["machine"])) {
+		!bytes.Contains(f[path], keyDoc(t, "git-bootstrap", keys["git-bootstrap"])) || !bytes.Equal(f["other.yaml"], keyDoc(t, "machine", keys["machine"])) {
 		t.Fatal("changed a neighbor or misplaced new keys")
 	}
 	if got, err := f.Keys(); err != nil || !maps.Equal(got, keys) {
@@ -328,7 +328,7 @@ func TestKeyRejections(t *testing.T) {
 		"missing-machine":    func(k KeySet) { delete(k, "machine") },
 		"missing-recovery":   func(k KeySet) { delete(k, "master") },
 		"missing-operator":   func(k KeySet) { delete(k, "operator") },
-		"unknown-type":       func(k KeySet) { k["flux"] = Key{"UNPRINTABLE", k["flux"].Encrypted} },
+		"unknown-type":       func(k KeySet) { k["git-reader"] = Key{"UNPRINTABLE", k["git-reader"].Encrypted} },
 		"third-age-identity": func(k KeySet) { k["other"] = k["master"] },
 		"plaintext":          func(k KeySet) { k["master"] = Key{Encrypted: "UNPRINTABLE"} },
 		"truncated":          func(k KeySet) { k["master"] = Key{Encrypted: k["master"].Encrypted[:123]} },

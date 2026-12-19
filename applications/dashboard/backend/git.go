@@ -180,7 +180,7 @@ func projected(dir, url string) (credential, error) {
 // OpenSSH requires owner-only private keys. The reader and writer use
 // different private directories and each Git command selects just one.
 func (c credential) install(dir, role string) ([]string, error) {
-	if len(c.key) == 0 || len(c.hosts) == 0 || (role != "flux" && role != "dashboard-writer") {
+	if len(c.key) == 0 || len(c.hosts) == 0 || (role != "git-reader" && role != "git-writer") {
 		return nil, errSetup
 	}
 	if os.WriteFile(filepath.Join(dir, role), c.key, 0600) != nil || os.WriteFile(filepath.Join(dir, "known_hosts"), c.hosts, 0600) != nil {
@@ -262,7 +262,7 @@ func (r repository) withSession(ctx context.Context, fn func(*gitSession) error)
 		if !validRemote(r.url) || r.reader.url != r.url {
 			return errSetup
 		}
-		pinned, err := r.reader.install(dir, "flux")
+		pinned, err := r.reader.install(dir, "git-reader")
 		if err != nil {
 			return errSetup
 		}
@@ -291,7 +291,7 @@ func (s gitSession) push(ctx context.Context, id string) error {
 			return errSetup
 		}
 		defer os.RemoveAll(dir)
-		pinned, err := s.writer.install(dir, "dashboard-writer")
+		pinned, err := s.writer.install(dir, "git-writer")
 		if err != nil {
 			return errSetup
 		}

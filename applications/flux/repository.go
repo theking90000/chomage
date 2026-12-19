@@ -3,6 +3,7 @@ package flux
 import (
 	"encoding/base64"
 	"errors"
+	"maps"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -13,8 +14,8 @@ const (
 	RepositoryNamespace = "chomage-repository"
 	RepositoryBinding   = "chomage-repository"
 	RepositoryInstaller = "chomage-install"
-	RepositoryReader    = "chomage-reader"
-	RepositoryWriter    = "chomage-editor"
+	RepositoryReader    = KeySecret
+	RepositoryWriter    = WriterSecret
 )
 
 func CheckRepositoryClient(c intent.Config) error {
@@ -42,7 +43,7 @@ func CheckRepositoryClient(c intent.Config) error {
 // RepositoryResources builds the separately approved, isolated release. The release
 // account in the ordinary application namespace cannot create a pod in it.
 // Never serialize Secret objects to a diagnostic, checkout or annotation.
-func RepositoryResources(c intent.Config, reader, writer, knownHosts []byte) ([]kubernetes.Object, error) {
+func RepositoryResources(c intent.Config, reader, writer, knownHosts, registryAuth []byte) ([]kubernetes.Object, error) {
 	name, a, requested := c.RepositoryClient()
 	if !requested {
 		return nil, nil
@@ -69,14 +70,20 @@ func RepositoryResources(c intent.Config, reader, writer, knownHosts []byte) ([]
 	read := []string{"get", "list", "watch"}
 	namespace := kubernetes.Resource("v1", "Namespace", "", ns, nil)
 	namespace.Metadata.Labels = map[string]string{"pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/audit": "restricted"}
-	objects := []object{namespace,
-		kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", ns, RepositoryBinding, fields{"spec": fields{
-			"interval": "10m0s", "url": strings.TrimSuffix(c.Charts, "/") + "/" + a.Package,
-			"ref":           fields{"digest": a.Repository.ChartDigest},
-			"layerSelector": fields{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"},
-		}}),
-		account(ns, name), account(ns, RepositoryInstaller),
+	source := fields{
+		"interval": "10m0s", "url": strings.TrimSuffix(c.Charts, "/") + "/" + a.Package,
+		"ref":           fields{"digest": a.Repository.ChartDigest},
+		"layerSelector": fields{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"},
 	}
+	objects := []object{namespace}
+	if c.PullRegistry().Credential != "" {
+		if len(registryAuth) == 0 {
+			return nil, errors.New("missing private registry login")
+		}
+		objects = append(objects, PullSecret(ns, registryAuth))
+		source["secretRef"] = fields{"name": RegistrySecret}
+	}
+	objects = append(objects, kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", ns, RepositoryBinding, fields{"spec": source}), account(ns, name), account(ns, RepositoryInstaller))
 	grant := func(space, role, subjectNS, sa string, rules []fields) {
 		objects = append(objects, kubernetes.Resource(rbac, "Role", space, role, fields{"rules": rules}),
 			kubernetes.Resource(rbac, "RoleBinding", space, role, fields{
@@ -125,6 +132,13 @@ func RepositoryRelease(c intent.Config) kubernetes.Object {
 		return kubernetes.Object{}
 	}
 	spec := repositorySpec(name, a, c.GitOps.SyncNamespace)
+	if registry := c.PullRegistry(); registry.Credential != "" {
+		if image, ok := a.RepositoryImage(); ok && strings.HasPrefix(image, registry.Host()+"/") {
+			values := maps.Clone(a.Values["image"].(map[string]any))
+			values["pullSecrets"] = []string{RegistrySecret}
+			spec["values"].(kubernetes.Fields)["image"] = values
+		}
+	}
 	for _, key := range []string{"resources", "scratchSize"} {
 		if v, ok := a.Values[key]; ok {
 			spec["values"].(kubernetes.Fields)[key] = v

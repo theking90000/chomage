@@ -49,8 +49,8 @@ done
 test "$1" = git@forge.example.org
 printf '%s %s\n' "$role" "$2" >> "$HOME/traffic"
 case "$role:$2" in
-  "flux:git-upload-pack '/team/lab.git'") exec git-upload-pack "$HOME/server.git" ;;
-  "git-writer:git-receive-pack '/team/lab.git'"|"dashboard-writer:git-receive-pack '/team/lab.git'") exec git-receive-pack "$HOME/server.git" ;;
+  "git-reader:git-upload-pack '/team/lab.git'") exec git-upload-pack "$HOME/server.git" ;;
+  "git-bootstrap:git-receive-pack '/team/lab.git'") exec git-receive-pack "$HOME/server.git" ;;
   *) exit 71 ;;
 esac
 `
@@ -65,7 +65,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{f.dir, "--repository", "ssh://git@forge.example.org:2222/team/lab.git", "--git-host-key", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), "--dashboard-writer"}
+	args := []string{f.dir, "--repository", "ssh://git@forge.example.org:2222/team/lab.git", "--git-host-key", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))}
 	return f, args
 }
 
@@ -112,7 +112,7 @@ func TestFirstPushWithDedicatedSSHKeys(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, expected := range []string{"flux git-upload-pack", "git-writer git-receive-pack", "dashboard-writer git-receive-pack"} {
+			for _, expected := range []string{"git-reader git-upload-pack", "git-bootstrap git-receive-pack"} {
 				if !bytes.Contains(traffic, []byte(expected)) {
 					t.Fatal("missing role", expected)
 				}
@@ -141,7 +141,7 @@ func TestManagedReviewCoversPublicationOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	traffic, err := os.ReadFile(filepath.Join(f.root, "traffic"))
-	if err != nil || bytes.Count(traffic, []byte("git-writer git-receive-pack")) != 1 ||
+	if err != nil || bytes.Count(traffic, []byte("git-bootstrap git-receive-pack")) != 1 ||
 		strings.Contains(f.out.String(), "[y/N]") || strings.Contains(f.out.String(), "diff --git") {
 		t.Fatal("reviewed or resent an already published commit")
 	}

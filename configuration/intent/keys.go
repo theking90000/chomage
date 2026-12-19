@@ -52,7 +52,7 @@ func (keys KeySet) validate() error {
 			if name != "master" && name != "operator" {
 				return errKey
 			}
-		case "ssh", "known-hosts", "wireguard", "talos":
+		case "registry", "ssh", "known-hosts", "wireguard", "talos":
 		default:
 			return errKey
 		}

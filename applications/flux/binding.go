@@ -16,12 +16,14 @@ import (
 )
 
 const (
-	Binding       = "chomage"
-	Reconciler    = "chomage-reconcile"
-	KeySecret     = "chomage-git"
-	OwnerLabel    = "chomage.dev/owner"
-	InstanceLabel = "chomage.dev/instance"
-	Owner         = "bootstrap"
+	Binding        = "chomage"
+	Reconciler     = "chomage-reconcile"
+	KeySecret      = "git-reader"
+	WriterSecret   = "git-writer"
+	RegistrySecret = "chomage-registry"
+	OwnerLabel     = "chomage.dev/owner"
+	InstanceLabel  = "chomage.dev/instance"
+	Owner          = "bootstrap"
 )
 
 // Preserve the SDK's JSON field names and duration encoding in YAML exports too.
@@ -35,6 +37,13 @@ func fluxSpec(spec any) kubernetes.Fields {
 		panic(err)
 	}
 	return result
+}
+
+func PullSecret(namespace string, auth []byte) kubernetes.Object {
+	return kubernetes.Resource("v1", "Secret", namespace, RegistrySecret, kubernetes.Fields{
+		"type": "kubernetes.io/dockerconfigjson",
+		"data": kubernetes.Fields{".dockerconfigjson": base64.StdEncoding.EncodeToString(auth)},
+	})
 }
 
 // BindingResources contains platform objects only. Never serialize the returned
@@ -84,9 +93,9 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	objects = append(objects, crds...)
 	if c.Charts != "" {
-		objects = append(objects, charts(apps, c.Charts, verbs)...)
+		objects = append(objects, charts(apps, c.Charts, verbs, c.PullRegistry().Credential != "")...)
 		if c.OperatorImage != "" {
-			objects = append(objects, operatorResources(syncNS, apps, c.OperatorImage)...)
+			objects = append(objects, operatorResources(syncNS, apps, c.OperatorImage, c.PullRegistry().Credential != "")...)
 		}
 	}
 	// Activate direct reconciliation last, after all APIs and accounts exist.

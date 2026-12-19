@@ -26,7 +26,7 @@ var (
 // Only material needed by command-line clients may be projected to tmpfs.
 func Allowed(name string) bool {
 	switch name {
-	case "talosconfig", "kubeconfig", "flux", "known_hosts", "git-writer", "dashboard-writer":
+	case "talosconfig", "kubeconfig", "git-reader", "known_hosts", "git-bootstrap":
 		return true
 	}
 	return false

@@ -38,7 +38,7 @@ func (k client) planRepository(ctx context.Context, writer []byte, state reconci
 		return p, errBoundary
 	}
 	var err error
-	p.objects, err = flux.RepositoryResources(k.config, k.approval.identity, writer, k.approval.knownHosts)
+	p.objects, err = flux.RepositoryResources(k.config, k.approval.identity, writer, k.approval.knownHosts, k.registryAuth)
 	if err != nil {
 		return p, err
 	}
@@ -155,10 +155,14 @@ func (k client) deliverRepository(ctx context.Context, p repositoryPlan, confirm
 			expires = k.approval.grant.Expires
 		}
 		k.approval.grant.Expires = expires
+		chart := slices.IndexFunc(p.objects, func(o kubernetes.Object) bool { return o.Kind == "OCIRepository" })
+		if chart < 0 {
+			return errBoundary
+		}
 		for index := p.first; index < len(p.objects); index++ {
 			o := p.objects[index]
-			if index > 1 {
-				if err = k.awaitChart(ctx, p.objects[1], expires); err != nil {
+			if index > chart {
+				if err = k.awaitChart(ctx, p.objects[chart], expires); err != nil {
 					return err
 				}
 			}

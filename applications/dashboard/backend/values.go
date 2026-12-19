@@ -48,7 +48,7 @@ func publicDocuments(data []byte) ([]document, bool) {
 		}
 		doc := document{Kind: obj.Kind, Name: obj.Metadata.Name}
 		switch obj.Kind {
-		case "Cluster", "Machine", "Tunnel", "RetiredMachine":
+		case "Registry", "Cluster", "Machine", "Tunnel", "RetiredMachine":
 			// The shared intent decoder strictly validates each typed spec.
 		case "Application", "RepositoryApplication":
 			spec := &obj.Spec

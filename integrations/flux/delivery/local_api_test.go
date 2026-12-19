@@ -89,7 +89,7 @@ func (a localAPI) binding(t *testing.T, name string) client {
 	host, err := ssh.NewPublicKey(pub)
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), append([]byte(c.GitOps.Host()+" "), ssh.MarshalAuthorizedKey(host)...), 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "flux"), localSSHKey(t), 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "git-reader"), localSSHKey(t), 0600))
 	k.config = c
 	k.approval, err = loadApproval(c, dir)
 	must(t, err)

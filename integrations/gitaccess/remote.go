@@ -58,7 +58,7 @@ func (r Remote) command(ctx context.Context, role string, args ...string) ([]byt
 
 // Head uses the same read-only identity that will run in Flux.
 func (r Remote) Head(ctx context.Context) (string, error) {
-	out, err := r.command(ctx, "flux", "ls-remote", "--refs", r.URL, "refs/heads/main")
+	out, err := r.command(ctx, "git-reader", "ls-remote", "--refs", r.URL, "refs/heads/main")
 	if err != nil {
 		return "", err
 	}
@@ -73,7 +73,7 @@ func (r Remote) Head(ctx context.Context) (string, error) {
 }
 
 func (r Remote) empty(ctx context.Context) error {
-	out, err := r.command(ctx, "flux", "ls-remote", r.URL)
+	out, err := r.command(ctx, "git-reader", "ls-remote", r.URL)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (r Remote) empty(ctx context.Context) error {
 
 // Publish sends only one exact commit and one branch. No force or implicit
 // tags. The write and its independent verification use different identities.
-func (r Remote) Publish(ctx context.Context, previous, oid string, checkDashboard bool) error {
+func (r Remote) Publish(ctx context.Context, previous, oid string) error {
 	if !object.MatchString(oid) || previous != "" && !object.MatchString(previous) {
 		return errors.New("invalid publication revision")
 	}
@@ -98,20 +98,12 @@ func (r Remote) Publish(ctx context.Context, previous, oid string, checkDashboar
 		if err != nil || actual != previous {
 			return errors.New("remote main changed before publication")
 		}
-		if _, err = r.command(ctx, "git-writer", "merge-base", "--is-ancestor", previous, oid); err != nil {
+		if _, err = r.command(ctx, "git-bootstrap", "merge-base", "--is-ancestor", previous, oid); err != nil {
 			return errors.New("only a fast-forward main update is supported")
 		}
 	}
 	args := []string{"push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", r.URL, oid + ":refs/heads/main"}
-	if checkDashboard {
-		// This verifies the receive-pack handshake. Remote branch rules may
-		// still refuse an actual update by the dashboard later.
-		probe := append([]string{"push", "--dry-run"}, args[1:]...)
-		if _, err := r.command(ctx, "dashboard-writer", probe...); err != nil {
-			return errors.New("dashboard key could not open the repository for writing")
-		}
-	}
-	if _, err := r.command(ctx, "git-writer", args...); err != nil {
+	if _, err := r.command(ctx, "git-bootstrap", args...); err != nil {
 		return errors.New("Git publisher push unconfirmed, check write access and inspect main before retrying")
 	}
 	remote, err := r.Head(ctx)

@@ -31,7 +31,7 @@ func Environment(from []string) []string {
 // Git interprets GIT_SSH_COMMAND with a shell. Reject any path that could
 // expand in the shell or in an OpenSSH option parser.
 func Pinned(dir, role string) ([]string, error) {
-	if role != "flux" && role != "git-writer" && role != "dashboard-writer" {
+	if role != "git-reader" && role != "git-bootstrap" && role != "git-writer" {
 		return nil, errors.New("invalid Git credential role")
 	}
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, "'\n\r\t\"\\$%*?`") {

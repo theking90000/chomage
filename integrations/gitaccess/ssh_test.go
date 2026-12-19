@@ -9,7 +9,7 @@ import (
 
 func TestPinned(t *testing.T) {
 	for _, bad := range []string{"relative", "/home/name'\n", "/abs/../injection", "/bad/%h", "/bad/$HOME"} {
-		if _, e := Pinned(bad, "flux"); e == nil {
+		if _, e := Pinned(bad, "git-reader"); e == nil {
 			t.Fatal("invalid path accepted")
 		}
 	}
@@ -19,12 +19,12 @@ func TestPinned(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "avoid-ambient")
 	t.Setenv("GIT_CONFIG_COUNT", "5")
 	t.Setenv("GIT_SSH_COMMAND", "avoid-ambient")
-	e, err := Pinned("/clean profile", "flux")
+	e, err := Pinned("/clean profile", "git-reader")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := strings.Join(e, "\n")
-	if strings.Contains(s, "avoid-ambient") || strings.Contains(s, "GIT_CONFIG_COUNT") || !strings.Contains(s, "StrictHostKeyChecking=yes") || !strings.Contains(s, "IdentityAgent=none") || !strings.Contains(s, "-i '/clean profile/flux'") {
+	if strings.Contains(s, "avoid-ambient") || strings.Contains(s, "GIT_CONFIG_COUNT") || !strings.Contains(s, "StrictHostKeyChecking=yes") || !strings.Contains(s, "IdentityAgent=none") || !strings.Contains(s, "-i '/clean profile/git-reader'") {
 		t.Fatal("unsafe SSH configuration")
 	}
 }

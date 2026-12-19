@@ -12,7 +12,7 @@ the system UID, control plane UUID, exact Git URL and branch, both
 namespaces, Git host key digest, expiration, `operatorImage` and `charts`. A missing or
 empty `charts` field covers only a core binding with no applications.
 Enabling charts requires the exact canonical HTTPS or OCI URL from
-`Cluster.spec.charts`, including any explicit port, path or trailing slash.
+the selected Registry or `Cluster.spec.charts`, including any explicit port, path or trailing slash.
 A different URL requires a new policy. Changing a live repository URL
 remains outside the repair scope even after a policy change.
 
@@ -60,8 +60,8 @@ The helper checks object identity, labels and
 [field ownership](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
 on all managed objects. It compares all declared values, accepts only
 specific Kubernetes and Flux v2.10.2 defaults, and permits repairs only
-to exclusively owned timing fields and the narrowly scoped transitions above.
-The [core migration](direct.go) recognizes only the previous bootstrap renderer. It temporarily retains get and delete access to the named version ConfigMap until Flux removes it from inventory. Each write checks the approved Git
+to exclusively owned timing fields, registry pull data and the narrowly scoped transitions above.
+Each write checks the approved Git
 head and system UID, then verifies its receipt and the same object by
 UID. Convergence checks the full binding and current Flux generation
 and revision. [OCI HelmRepository](https://fluxcd.io/flux/components/source/helmrepositories/#helm-oci-repository)

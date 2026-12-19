@@ -204,11 +204,11 @@ func keyring(t *testing.T) []byte {
 	}
 	encrypted := base64.StdEncoding.EncodeToString(data.Bytes())
 	k := intent.KeySet{
-		"master":    {Type: "age", Encrypted: encrypted},
-		"operator":  {Type: "age", Encrypted: encrypted},
-		"machine":   {Type: "ssh", Encrypted: encrypted},
-		"flux":      {Type: "ssh", Encrypted: encrypted},
-		"dashboard": {Type: "ssh", Encrypted: encrypted},
+		"master":     {Type: "age", Encrypted: encrypted},
+		"operator":   {Type: "age", Encrypted: encrypted},
+		"machine":    {Type: "ssh", Encrypted: encrypted},
+		"git-reader": {Type: "ssh", Encrypted: encrypted},
+		"git-writer": {Type: "ssh", Encrypted: encrypted},
 	}
 	out := intent.Files{}
 	if err := out.PutKeys(k); err != nil {

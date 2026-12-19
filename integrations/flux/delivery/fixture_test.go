@@ -107,7 +107,7 @@ func policyFiles(t *testing.T, c intent.Config, persistent bool) (string, Grant)
 	must(t, os.Chmod(d, 0700))
 	hosts := []byte("git.example.org ssh-ed25519 synthetic\n")
 	must(t, os.WriteFile(filepath.Join(d, "known_hosts"), hosts, 0600))
-	must(t, os.WriteFile(filepath.Join(d, "flux"), []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n"+marker), 0600))
+	must(t, os.WriteFile(filepath.Join(d, "git-reader"), []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n"+marker), 0600))
 	g := Grant{
 		Expires: time.Now().Add(time.Hour), SystemUID: c.Cluster.Trust.SystemUID, Repository: c.GitOps.Repository, Branch: c.GitOps.Branch,
 		Charts: c.Charts, SyncNamespace: c.GitOps.SyncNamespace, WorkloadNamespace: c.GitOps.WorkloadNamespace,

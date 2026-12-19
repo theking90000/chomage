@@ -6,7 +6,7 @@ const Operator = "chomage-operator"
 
 // Keep the controller identity out of the namespace where charts can launch Pods.
 // Its token can only read Applications, publish their status and manage releases.
-func operatorResources(syncNS, apps, image string) []kubernetes.Object {
+func operatorResources(syncNS, apps, image string, private bool) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const rbac = "rbac.authorization.k8s.io"
 	labels := fields{"app.kubernetes.io/name": Operator}
@@ -20,6 +20,9 @@ func operatorResources(syncNS, apps, image string) []kubernetes.Object {
 		"securityContext": fields{"runAsNonRoot": true, "seccompProfile": fields{"type": "RuntimeDefault"}},
 		"tolerations":     []fields{{"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}},
 		"containers":      []fields{container},
+	}
+	if private {
+		pod["imagePullSecrets"] = []fields{{"name": RegistrySecret}}
 	}
 	return []kubernetes.Object{
 		kubernetes.Resource("v1", "ServiceAccount", syncNS, Operator, fields{"automountServiceAccountToken": true}),

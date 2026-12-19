@@ -56,7 +56,7 @@ func (o options) review(ctx context.Context, p prompt, out io.Writer, patch []by
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(&details, "\nRegister the public Git keys above in the empty private repository before continuing.")
+		fmt.Fprintln(&details, "\nRegister the public Git keys git-bootstrap and git-reader in the empty private repository before continuing.")
 		question = "Commit and push main to " + url + "?"
 		if o.resuming {
 			question = "Push main to " + url + "?"
@@ -77,7 +77,7 @@ func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid strin
 	if err != nil {
 		return err
 	}
-	dir, err := session.Publication()
+	dir, err := session.Publisher()
 	if err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid strin
 		return errors.New("origin or local commit changed, publication cancelled")
 	}
 	if !published {
-		if err = remote.Publish(ctx, "", oid, o.writer); err != nil {
+		if err = remote.Publish(ctx, "", oid); err != nil {
 			return fmt.Errorf("%w. The local commit is safe. Run bootstrap init --resume after checking key registration", err)
 		}
 	}
@@ -227,7 +227,7 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	if !session.HasPublisher() {
 		return errors.New("the initial snapshot lacks a pinned publisher and Flux reader")
 	}
-	o.writer = ring["dashboard"].Type == "ssh"
+
 	if err = o.publish(ctx, prompt{reader: bufio.NewReader(in), out: errOut}, out, oid, session); err != nil {
 		return err
 	}

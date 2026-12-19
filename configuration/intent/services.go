@@ -73,18 +73,25 @@ func (a Application) RepositoryImage() (string, bool) {
 }
 
 func pinnedImage(repo, digest string) (string, bool) {
-	if !Digest(digest) || len(repo) > 255 || strings.Contains(repo, "..") || !imagePath.MatchString(repo) {
+	if !Digest(digest) || !validImagePath(repo) {
 		return "", false
+	}
+	return repo + "@" + digest, true
+}
+
+func validImagePath(repo string) bool {
+	if len(repo) > 255 || strings.Contains(repo, "..") || !imagePath.MatchString(repo) {
+		return false
 	}
 	host, _, _ := strings.Cut(repo, "/")
 	if _, p, ok := strings.Cut(host, ":"); ok {
 		if _, e := strconv.ParseUint(p, 10, 16); e != nil {
-			return "", false
+			return false
 		}
 	} else if !strings.Contains(host, ".") && host != "localhost" {
-		return "", false
+		return false
 	}
-	return repo + "@" + digest, true
+	return true
 }
 
 func (a Application) checkGrant(charts string) error {
@@ -185,7 +192,7 @@ func (c Config) DeliveryPrerequisites() error {
 	}
 	for _, app := range c.Applications {
 		if app.Repository == nil && c.OperatorImage == "" {
-			return errors.New("set Cluster.spec.operatorImage to the pinned Chomage controller image for Application delivery")
+			return errors.New("set Cluster.spec.operatorDigest with registry or a pinned operatorImage for Application delivery")
 		}
 	}
 	return nil
