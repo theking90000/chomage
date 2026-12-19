@@ -40,6 +40,8 @@ The controller also watches Applications and HelmReleases. If someone edits an o
 
 Look at `status.conditions` on the Application. A current `Ready=True` means the controller saw a ready HelmRelease for the desired spec. Compare the condition's `observedGeneration` with `metadata.generation` to avoid reading the result of an earlier edit. HelmRelease conditions explain installation and upgrade failures.
 
+An unavailable HelmRelease read produces `Unknown / ReleaseReadFailed`. A timeout or lost write response produces `Unknown / ReleaseWriteUnconfirmed`. The next attempt reads the release again before making any change. An explicit admission or authorization rejection produces `False / ReleaseRejected`.
+
 A successful Git sync only confirms that Kubernetes accepted the declaration. See [which controller acts next](../gitops.md#ownership).
 
 ## Reserved Application
