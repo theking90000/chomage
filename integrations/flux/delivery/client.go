@@ -41,7 +41,8 @@ func collection(o kubernetes.Object) string {
 		prefix += "/namespaces/" + o.Metadata.Namespace
 	}
 	return prefix + "/" + map[string]string{
-		"ClusterRole": "clusterroles", "ClusterRoleBinding": "clusterrolebindings",
+		"CustomResourceDefinition": "customresourcedefinitions",
+		"ClusterRole":              "clusterroles", "ClusterRoleBinding": "clusterrolebindings",
 		"ValidatingAdmissionPolicy": "validatingadmissionpolicies", "ValidatingAdmissionPolicyBinding": "validatingadmissionpolicybindings",
 		"Cluster": "clusters", "Application": "applications",
 		"Deployment": "deployments", "Namespace": "namespaces", "ServiceAccount": "serviceaccounts", "Secret": "secrets", "Role": "roles", "RoleBinding": "rolebindings",

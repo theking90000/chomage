@@ -10,6 +10,10 @@ Flux uses `chomage-crds-install` for this release. Its namespaced Role covers He
 
 On install and upgrade, [Flux CreateReplace](https://fluxcd.io/flux/components/helm/helmreleases/#controlling-the-lifecycle-of-custom-resource-definitions) creates missing definitions and updates existing ones without deleting omitted definitions. These operations run at chart installation or upgrade. A ready HelmRelease records the release outcome and does not prove that every CRD remains unchanged between upgrades.
 
+An installer policy may still allow updates to definitions owned by this instance's bootstrap. Once every installed definition has both Flux Helm ownership labels for `chomage-crds/chomage-crds`, `chomage --plan` proposes removing that exception. A confirmed missing definition remains eligible for creation. Bootstrap rechecks the binding and ownership before conditionally patching the validation expression, then reads the policy back. It never grants itself ownership of a definition or deletes the policy to replace it.
+
+If inspection fails, check `chomage kubectl get validatingadmissionpolicy chomage-crds-install -o yaml --show-managed-fields` and the reported CRD's labels. An incomplete ownership handoff, unreadable definition, unrelated policy change or foreign manager requires review. Resolve the ownership issue before retrying.
+
 The platform sync is created first. The instance sync can retry while Helm installs the APIs. Check the two revisions independently.
 
 ```sh

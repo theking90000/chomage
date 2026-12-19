@@ -218,6 +218,7 @@ func TestLocalAPI(t *testing.T) {
 	t.Run("core-to-helm", api.transition)
 	t.Run("repository", api.repository)
 	t.Run("controller-access", api.controllerAccess)
+	t.Run("installer-handoff", api.installerHandoff)
 }
 
 func assertLocalDefaults(t *testing.T, kind string, actual obj) {
@@ -455,4 +456,53 @@ func (a localAPI) controllerAccess(t *testing.T) {
 	a.namedAccess(t, ns, flux.Operator, ns, "patch", source, "ocirepositories", flux.Operator, false)
 	a.checkAccess(t, ns, flux.Operator, ns, "list", source, "ocirepositories", false)
 	a.checkAccess(t, ns, flux.Operator, ns, "watch", source, "ocirepositories", false)
+}
+
+// Exercise the real managed fields, conditional patch and readback. The
+// instance schema test installed a subset of the definitions without Helm.
+func (a localAPI) installerHandoff(t *testing.T) {
+	ctx := t.Context()
+	k := a.binding(t, "handoff")
+	k.config.Registry = "packages"
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	must(t, k.bindScope())
+	k.uids = map[string]string{}
+	var policy kubernetes.Object
+	for _, o := range k.desired() {
+		if o.Metadata.Name != flux.CRDInstaller || (o.Kind != "ValidatingAdmissionPolicy" && o.Kind != "ValidatingAdmissionPolicyBinding") {
+			continue
+		}
+		var body any = o
+		if o.Kind == "ValidatingAdmissionPolicy" {
+			policy = o
+			body = handoffPolicy(t, o)
+		}
+		_, err := a.run(ctx, encode(t, body), "create", "-f", "-", "--field-manager="+manager)
+		must(t, err)
+		live, err := k.get(ctx, o)
+		must(t, err)
+		k.uids[key(o)] = field(live, "metadata", "uid")
+	}
+	if err := k.checkCRDOwners(ctx); err == nil {
+		t.Fatal("accepted unmanaged definitions")
+	}
+	for _, name := range []string{"clusters", "machines", "clustermembers", "tunnels"} {
+		_, err := a.run(ctx, nil, "label", "crd/"+name+".chomage.dev",
+			"helm.toolkit.fluxcd.io/name="+flux.CRDs, "helm.toolkit.fluxcd.io/namespace="+flux.CRDs)
+		must(t, err)
+	}
+	live, err := k.stable(ctx, policy)
+	must(t, err)
+	change, err := k.review(policy, live)
+	must(t, err)
+	if change == nil || !change.restrictsCRDs() {
+		t.Fatal("missing installer transition")
+	}
+	must(t, k.applyOnce(ctx, *change))
+	live, err = k.stable(ctx, policy)
+	must(t, err)
+	if again, err := k.review(policy, live); err != nil || again != nil {
+		t.Fatal("installer did not converge", err)
+	}
 }

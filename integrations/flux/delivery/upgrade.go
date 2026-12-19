@@ -163,6 +163,11 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 		}
 		changes = append(changes, *upgrade)
 	}
+	if slices.ContainsFunc(changes, action.restrictsCRDs) {
+		if err := k.checkCRDOwners(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if err := k.guardBindings(ctx, changes); err != nil {
 		return nil, err
 	}

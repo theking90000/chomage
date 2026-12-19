@@ -25,6 +25,9 @@ type action struct {
 }
 
 func (a action) description() string {
+	if a.restrictsCRDs() {
+		return "restrict " + flux.CRDInstaller + " updates to Helm-owned CRDs"
+	}
 	op := "repair"
 	if a.create {
 		op = "create"
@@ -236,6 +239,9 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	}
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
+	}
+	if o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == flux.CRDInstaller {
+		return restrictCRDs(o, want, got, live)
 	}
 	if o.Kind == "Role" && k.config.GitOps != nil && o.Metadata.Namespace == k.config.GitOps.WorkloadNamespace {
 		// A bootstrap-owned Role can gain only the missing declaration

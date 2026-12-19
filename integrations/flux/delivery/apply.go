@@ -84,7 +84,9 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	a := group[0]
 	targets := make(map[string]kubernetes.Object, len(group))
 	principals := map[string]bool{}
+	restricting := false
 	for _, ch := range group {
+		restricting = restricting || ch.restrictsCRDs()
 		targets[key(ch.object)] = ch.object
 		if ch.create && ch.object.Kind == "RoleBinding" {
 			principals[ch.object.Metadata.Name] = true
@@ -109,6 +111,9 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
 		installer := a.object.Kind == "ClusterRoleBinding"
 		required := installer && o.Metadata.Name == flux.CRDInstaller
+		if restricting && o.Kind == "ValidatingAdmissionPolicyBinding" && o.Metadata.Name == flux.CRDInstaller {
+			required = true
+		}
 		// Recheck revocation even when the initial inventory was already
 		// unbound. Never seed or advance a manual pin under a stale grant.
 		if a.object.Kind == "OCIRepository" && !k.config.Cluster.Operator.SelfUpdate && o.Metadata.Name == flux.SelfUpdate && o.Kind == "RoleBinding" {
@@ -228,6 +233,17 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	}
 	if next == nil || !reflect.DeepEqual(a, *next) {
 		return errConcurrent
+	}
+	if a.restrictsCRDs() {
+		if err := k.checkSource(ctx); err != nil {
+			return err
+		}
+		if err := k.checkCRDOwners(ctx); err != nil {
+			return err
+		}
+		if err := k.checkDispatch(ctx); err != nil {
+			return err
+		}
 	}
 	return k.write(ctx, a)
 }
