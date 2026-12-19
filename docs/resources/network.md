@@ -124,7 +124,9 @@ The [Network controller](../../applications/chomage/operator/network.go) watches
 | `BootstrapRequired` | Run `chomage` to apply and verify the network on its managed machines. |
 | `VerifiedByBootstrap` | These declarations match the last successful CLI verification. |
 
-After checking live peers, routes and Flux delivery, the CLI records a fingerprint of the subnet, members, addresses, endpoints, relay settings, routes, referenced Machine addresses and roles, and encrypted WireGuard keys in `Network.status.verifiedPlan`. Adding roles to the fingerprint requires a new CLI verification for previously recorded networks.
+After checking live peers, routes and Flux delivery, the CLI records a fingerprint of the subnet, members, addresses, endpoints, relay settings, routes, referenced Machine addresses and roles, and encrypted WireGuard keys in `Network.status.verifiedPlan`.
+
+`status.verifiedPlanRecordedAt` is the UTC time when bootstrap recorded that fingerprint. A new fingerprint and its time are written together. An unchanged run leaves the time alone. Older records without a timestamp have unknown age until the fingerprint changes.
 
 A match describes the last topology verification. It says nothing about current handshakes, subsequent host drift or [ClusterAccess](#clusteraccess) firewall grants. Run `chomage --plan` to check live host differences. The CLI verifies the firewall separately, even when the topology fingerprint matches.
 

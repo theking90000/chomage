@@ -71,9 +71,9 @@ func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 				t.Fatal("missing chart target")
 			}
 			must(t, k.bindScope())
-			for _, change := range changes {
-				must(t, k.apply(ctx, change))
-			}
+			// Activation order must be independent of observation order.
+			slices.Reverse(changes)
+			must(t, k.applyChanges(ctx, changes, nil, &Result{}))
 			if len(f.writes) != test.writes {
 				t.Fatal("wrong number of writes")
 			}

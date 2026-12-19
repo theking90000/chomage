@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -113,8 +114,13 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
 	}
+	var applications string
+	if r.Delivery != nil && r.Delivery.Applications != nil {
+		a := r.Delivery.Applications
+		applications = fmt.Sprintf("Applications · %d ready · %d failed · %d unknown\n", a.Ready, a.Failed, a.Unknown)
+	}
 	if r.Mode == "reconcile" && r.Converged && r.Delivery != nil && r.Delivery.Verified {
-		_, err := fmt.Fprintf(w, "Ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision)
+		_, err := fmt.Fprintf(w, "Platform ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n%s", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision, applications)
 		return err
 	}
 	fmt.Fprintf(w, "Chomage · %s\n", r.Mode)
@@ -130,19 +136,19 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 	} else {
 		fmt.Fprintln(w, "Flux state unknown")
 	}
-	if d := r.Delivery; d != nil {
-		if d.Verified {
-			fmt.Fprintf(w, "Git main %.12s · verified\n", d.Revision)
-		}
-		if d.Pending != "" {
-			fmt.Fprintln(w, "PENDING ", d.Pending)
-		}
+	if d := r.Delivery; d != nil && d.Verified {
+		fmt.Fprintf(w, "Git main %.12s · verified\n", d.Revision)
 	}
 	for _, b := range r.Plan.Blockers {
-		fmt.Fprintf(w, "BLOCKED  %s · %s\n", b.Target, b.Reason)
+		label := "BLOCKED"
+		if b.Code == "failed" || b.Code == "unknown" {
+			label = strings.ToUpper(b.Code)
+		}
+		fmt.Fprintf(w, "%-8s %s · %s\n", label, b.Target, b.Reason)
 	}
 	for _, ch := range r.Plan.Changes {
-		if r.Delivery != nil && ch.Target == "gitops" && ch.Reason == r.Delivery.Pending {
+		if ch.Code == "pending" {
+			fmt.Fprintf(w, "PENDING  %s · %s\n", ch.Target, ch.Reason)
 			continue
 		}
 		if r.Mode == "reconcile" && (ch.Target == "flux" || ch.Target == "gitops") {
@@ -150,12 +156,13 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		}
 		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
 	}
+	fmt.Fprint(w, applications)
 	if r.Converged {
 		if r.Controllers != nil && len(r.Controllers.Applied) > 0 || r.Delivery != nil && len(r.Delivery.Applied) > 0 {
 			_, err := fmt.Fprintln(w, "Changes applied and verified")
 			return err
 		}
-		_, err := fmt.Fprintln(w, "All observed checks passed · no changes")
+		_, err := fmt.Fprintln(w, "Platform checks passed · no changes")
 		return err
 	}
 	if (r.Delivery != nil || r.Controllers != nil) && r.Mode == "reconcile" {

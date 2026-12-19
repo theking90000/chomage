@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -18,7 +19,7 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 	if kind == "HelmRepository" && field(live, "spec", "type") == "oci" {
 		return live["status"] == nil || status != nil && (len(status) == 0 || len(status) == 1 && status["observedGeneration"] == float64(-1))
 	}
-	if !fluxsource.CurrentGeneration(live) {
+	if fluxsource.Health(live) != fluxsource.Ready {
 		return false
 	}
 	switch kind {
@@ -56,12 +57,45 @@ func (k client) postconditions(ctx context.Context, oid string) (string, error) 
 		return "", err
 	}
 	state, err := k.verifyObserved(ctx, k.desired(), nil)
-	return state.pending, err
+	if err != nil {
+		return "", err
+	}
+	return state.progress()
 }
 
+type stopCode string
+
+const (
+	failed  stopCode = "failed"
+	blocked stopCode = "blocked"
+	unknown stopCode = "unknown"
+)
+
 type deliveryState struct {
-	pending string
-	stop    bool // explicit failure or recovery requiring attention
+	message string
+	stop    stopCode
+}
+
+func (s deliveryState) Error() string { return s.message }
+
+// Only a dependency that can still make progress belongs in Result.Pending.
+func (s deliveryState) progress() (string, error) {
+	if s.stop != "" {
+		return "", s
+	}
+	return s.message, nil
+}
+
+// BlockerCode keeps explicit failures distinct from unavailable observations
+// and refusals without interpreting diagnostic text.
+func BlockerCode(err error) string {
+	if s, ok := errors.AsType[deliveryState](err); ok {
+		return string(s.stop)
+	}
+	if errors.Is(err, observe.ErrRead) || errors.Is(err, errRequest) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return string(unknown)
+	}
+	return string(blocked)
 }
 
 // An unchanged plan already has the full inventory and binding checks.
@@ -129,7 +163,7 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 		return deliveryState{}, nil
 	}
 	if source != nil && selected {
-		if state, err := k.bundleStatus(ctx, source, platform); err != nil || state.pending != "" {
+		if state, err := k.bundleStatus(ctx, source, platform); err != nil || state.message != "" {
 			return state, err
 		}
 	}
@@ -138,11 +172,11 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 	}
 	if source != nil {
 		app, state, err := k.liveDeclarations(ctx)
-		if err != nil || state.pending != "" {
+		if err != nil || state.message != "" {
 			return state, err
 		}
 		if k.config.Cluster.Operator.SelfUpdate {
-			if state, err := k.delegatedStatus(ctx, app, selected); err != nil || state.pending != "" {
+			if state, err := k.delegatedStatus(ctx, app, selected); err != nil || state.message != "" {
 				return state, err
 			}
 		}
@@ -166,11 +200,8 @@ func condition(live kubernetes.Fields, typ string) kubernetes.Fields {
 }
 
 func fluxWait(live kubernetes.Fields, dependency string) deliveryState {
-	generation := child(live, "metadata")["generation"]
-	ready, stalled := condition(live, "Ready"), condition(live, "Stalled")
-	if generation != nil && (stalled["observedGeneration"] == generation && stalled["status"] == "True" ||
-		ready["observedGeneration"] == generation && ready["status"] == "False") {
-		return deliveryState{dependency + " failed, inspect Flux conditions and rerun chomage", true}
+	if fluxsource.Health(live) == fluxsource.Failed {
+		return deliveryState{dependency + " failed, inspect Flux conditions and rerun chomage", failed}
 	}
-	return deliveryState{pending: "waiting for " + dependency}
+	return deliveryState{message: "waiting for " + dependency}
 }

@@ -37,8 +37,8 @@ func TestRetryDiagnostics(t *testing.T) {
 
 func TestBootstrapOwnsOperator(t *testing.T) {
 	for name, pkg := range map[string]string{"chomage-operator": "http", "another": "operator", "chomage": "http", "other": "chomage", "third": "chomage-crds"} {
-		app := &object{Object: fields{"metadata": fields{"name": name, "uid": "example"}, "spec": fields{"package": pkg, "version": "1.0.0"}}}
-		if releaseFor(app) != nil {
+		app := &metav1.ObjectMeta{Name: name, UID: "example"}
+		if releaseFor(app, intent.Application{Package: pkg, Version: "1.0.0"}) != nil {
 			t.Fatal("reserved release reached ordinary reconciliation")
 		}
 	}
@@ -163,17 +163,25 @@ func TestApplication(t *testing.T) {
 		t.Fatal("optimistic readiness")
 	}
 	h.SetGeneration(2)
-	h.Object["status"] = fields{"conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}}
-	check(api.Update(ctx, h))
-	reconcile()
-	if reason() != "WaitingForHelm" {
-		t.Fatal("stale readiness")
-	}
-	h.Object["status"].(fields)["conditions"].([]any)[0].(fields)["observedGeneration"] = int64(2)
-	check(api.Update(ctx, h))
-	reconcile()
-	if reason() != "ReleaseReady" {
-		t.Fatal("missing readiness")
+	ready := fields{"type": "Ready", "status": "True", "observedGeneration": int64(2)}
+	for _, tc := range []struct {
+		observed   int64
+		conditions []any
+		want       string
+	}{
+		{2, []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}, "WaitingForHelm"},
+		{1, []any{ready}, "WaitingForHelm"},
+		{2, []any{ready, ready}, "WaitingForHelm"},
+		{2, []any{ready, fields{"type": "Reconciling", "status": "True", "observedGeneration": int64(2)}}, "WaitingForHelm"},
+		{2, []any{fields{"type": "Stalled", "status": "True", "observedGeneration": int64(2)}}, "ReleaseNotReady"},
+		{2, []any{ready}, "ReleaseReady"},
+	} {
+		h.Object["status"] = fields{"observedGeneration": tc.observed, "conditions": tc.conditions}
+		check(api.Update(ctx, h))
+		reconcile()
+		if got := reason(); got != tc.want {
+			t.Fatalf("release status %v, got %s, want %s", h.Object["status"], got, tc.want)
+		}
 	}
 	rev, hrRev := readApp().GetResourceVersion(), get().GetResourceVersion()
 	reconcile()

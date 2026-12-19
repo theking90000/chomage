@@ -86,7 +86,7 @@ func (k client) readAll(ctx context.Context, objects []kubernetes.Object) ([]kub
 	byPath := make(map[string]int)
 	for i, o := range objects {
 		switch o.Kind {
-		case "Namespace", "ServiceAccount", "Role", "RoleBinding":
+		case "Namespace", "ServiceAccount", "Role", "RoleBinding", "Application":
 			path := collection(o)
 			if n, ok := byPath[path]; ok {
 				groups[n] = append(groups[n], i)

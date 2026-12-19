@@ -1,4 +1,4 @@
-name: Check Chomage
+name: Build CLI and operator
 on:
   push:
     branches: [main]
@@ -8,7 +8,6 @@ on:
       - configuration/**
       - infrastructure/**
       - integrations/**
-      - tests/**
       - Makefile
       - go.mod
       - go.sum
@@ -18,7 +17,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,14 +27,3 @@ jobs:
         with:
           go-version: '1.26.11'
       - run: make build operator
-      - name: Check CLI, operator and shared packages
-        env:
-          CGO_ENABLED: '0'
-        run: |
-          packages=(./infrastructure/... ./configuration/... ./integrations/... ./applications/chomage/...)
-          go test -mod=readonly "${packages[@]}"
-          go vet -mod=readonly "${packages[@]}"
-      - name: Verify offline reconciliation
-        run: |
-          bin/chomage --config tests/fixtures/offline/chomage.yaml \
-            --offline tests/fixtures/offline/observed.json

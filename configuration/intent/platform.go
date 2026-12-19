@@ -13,8 +13,8 @@ const (
 
 // Only init uses these defaults. Any compatible pinned release can be selected in Git.
 const (
-	PlatformVersion = "1.3.0"
-	PlatformDigest  = "sha256:6ee0181bbce6bd520e7034a8e3d076ca7f680ddbe121f8de6b83b266f0fd182a"
+	PlatformVersion = "1.4.0"
+	PlatformDigest  = "sha256:3123b628d1f74f01a8a5306c4846697a80f6c099d8cf80ddc0aae7dca5ec989c"
 )
 
 func DefaultPlatform() Application {

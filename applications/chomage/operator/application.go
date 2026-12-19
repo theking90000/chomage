@@ -22,28 +22,26 @@ type controller struct {
 	live client.Reader
 }
 
-func releaseFor(app *object) *object {
-	a := fluxsource.Application(app.Object)
-	pkg, version, values := a.Package, a.Version, a.Values
-	spec, _ := app.Object["spec"].(fields)
-	if spec["digest"] != nil || intent.BootstrapApplication(app.GetName(), pkg) || app.GetUID() == "" || !intent.ValidApplication(app.GetName(), pkg, version) {
+func releaseFor(app metav1.Object, a intent.Application) *object {
+	name := app.GetName()
+	if app.GetUID() == "" || a.Digest != "" || intent.BootstrapApplication(name, a.Package) || !intent.ValidApplication(name, a.Package, a.Version) {
 		return nil
 	}
 	release := &object{Object: fields{
 		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
 		"spec": fields{
-			"interval": "10m", "releaseName": app.GetName(), "serviceAccountName": "chomage-release",
-			"chart":          fields{"spec": fields{"chart": pkg, "version": version, "sourceRef": fields{"kind": "HelmRepository", "name": "chomage"}}},
+			"interval": "10m", "releaseName": name, "serviceAccountName": "chomage-release",
+			"chart":          fields{"spec": fields{"chart": a.Package, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": "chomage"}}},
 			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
 		},
 	}}
-	if values != nil {
-		release.Object["spec"].(fields)["values"] = values
+	if a.Values != nil {
+		release.Object["spec"].(fields)["values"] = a.Values
 	}
-	release.SetName(app.GetName())
+	release.SetName(name)
 	release.SetNamespace(app.GetNamespace())
 	release.SetOwnerReferences([]metav1.OwnerReference{{
-		APIVersion: intent.LocalAPIVersion, Kind: "Application", Name: app.GetName(), UID: app.GetUID(), Controller: new(true),
+		APIVersion: intent.LocalAPIVersion, Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true),
 	}})
 	return release
 }
@@ -57,13 +55,13 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 	if err != nil || app.GetDeletionTimestamp() != nil {
 		return diagnostic("read-application", err)
 	}
-	desired := releaseFor(app)
-	platform := app.GetName() == intent.PlatformName
-	if desired == nil && (!platform || !fluxsource.Application(app.Object).ValidPlatform()) {
+	declaration := fluxsource.Application(app.Object)
+	desired := releaseFor(app, declaration)
+	if desired == nil && (app.GetName() != intent.PlatformName || !declaration.ValidPlatform()) {
 		return c.status(ctx, app, "False", "InvalidApplication")
 	}
 	if desired != nil {
-		if ok, err := c.machineReady(ctx, app); !ok {
+		if ok, err := c.machineReady(ctx, app, declaration); !ok {
 			return err
 		}
 	}
@@ -73,7 +71,7 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 	err = c.live.Get(ctx, key, current)
 	switch {
 	case apierrors.IsNotFound(err) && desired == nil:
-		return c.reconcileSource(ctx, app)
+		return c.reconcileSource(ctx, app, declaration.Digest)
 	case apierrors.IsNotFound(err):
 		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
 	case err != nil:
@@ -97,14 +95,11 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 		current.Object["spec"] = desired.Object["spec"]
 		err = c.Update(ctx, current, client.FieldOwner(intent.OperatorName))
 	default:
-		conditions, _, _ := unstructured.NestedSlice(current.Object, "status", "conditions")
-		for _, item := range conditions {
-			cond, _ := item.(fields)
-			if cond["type"] == "Ready" && cond["observedGeneration"] == current.GetGeneration() {
-				if state, _ := cond["status"].(string); state == "True" || state == "False" {
-					return c.status(ctx, app, state, map[string]string{"True": "ReleaseReady", "False": "ReleaseNotReady"}[state])
-				}
-			}
+		switch fluxsource.Health(current.Object) {
+		case fluxsource.Ready:
+			return c.status(ctx, app, "True", "ReleaseReady")
+		case fluxsource.Failed:
+			return c.status(ctx, app, "False", "ReleaseNotReady")
 		}
 	}
 	if err != nil {
@@ -128,34 +123,4 @@ func ownedRelease(hr, app *object) bool {
 func fieldAccount(hr *object) string {
 	s, _, _ := unstructured.NestedString(hr.Object, "spec", "serviceAccountName")
 	return s
-}
-
-func (c controller) status(ctx context.Context, app *object, state, reason string) error {
-	return ready(ctx, c.Client, app, state, reason, "")
-}
-
-func ready(ctx context.Context, api client.Client, app *object, state, reason, message string) error {
-	status, _ := app.Object["status"].(fields)
-	conditions, _, _ := unstructured.NestedSlice(app.Object, "status", "conditions")
-	changed := metav1.Now().UTC().Format("2006-01-02T15:04:05Z")
-	if len(conditions) == 1 {
-		prev, _ := conditions[0].(fields)
-		if prev["type"] == "Ready" && prev["status"] == state {
-			if prev["reason"] == reason && prev["message"] == message && prev["observedGeneration"] == app.GetGeneration() && status["observedGeneration"] == app.GetGeneration() {
-				return nil
-			}
-			if t, ok := prev["lastTransitionTime"].(string); ok {
-				changed = t
-			}
-		}
-	}
-	if status == nil {
-		status = fields{}
-		app.Object["status"] = status
-	}
-	status["observedGeneration"] = app.GetGeneration()
-	status["conditions"] = []any{fields{
-		"type": "Ready", "status": state, "reason": reason, "observedGeneration": app.GetGeneration(), "lastTransitionTime": changed, "message": message,
-	}}
-	return api.Status().Update(ctx, app, client.FieldOwner(intent.OperatorName))
 }

@@ -6,6 +6,10 @@ on:
         description: Exact platform version
         required: true
         type: string
+      verify_only:
+        description: Verify the existing tag without publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
+      VERIFY_ONLY: ${{ inputs.verify_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +39,7 @@ jobs:
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
           repo="$registry/releases/chomage"
           bundle=applications/chomage/release
-          if docker buildx imagetools inspect "$repo:$VERSION" >/dev/null 2>&1; then
+          if [[ "$VERIFY_ONLY" != true ]] && docker buildx imagetools inspect "$repo:$VERSION" >/dev/null 2>&1; then
             echo "Release $VERSION already exists"
             exit 1
           fi
@@ -48,12 +53,17 @@ jobs:
           [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
           docker buildx imagetools inspect "$registry/images/operator@$image" --raw |
             jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | contains(["amd64","arm64"])'
-          digest=$(flux push artifact "oci://$repo:$VERSION" \
-            --path="$bundle" \
-            --source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --revision="$VERSION@sha1:$GITHUB_SHA" \
-            --output=json | jq -er .digest)
+          if [[ "$VERIFY_ONLY" != true ]]; then
+            pushed=$(flux push artifact "oci://$repo:$VERSION" \
+              --path="$bundle" \
+              --source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --revision="$VERSION@sha1:$GITHUB_SHA" \
+              --output=json | jq -er .digest)
+          fi
+          digest=sha256:$(docker buildx imagetools inspect "$repo:$VERSION" --raw | sha256sum | cut -d' ' -f1)
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$VERIFY_ONLY" == true || "$digest" == "${pushed:-}" ]]
+          mkdir "$RUNNER_TEMP/verified-release"
           flux pull artifact "oci://$repo@$digest" --output "$RUNNER_TEMP/verified-release"
           diff -r "$bundle" "$RUNNER_TEMP/verified-release"
           echo "$repo:$VERSION@$digest" | tee -a "$GITHUB_STEP_SUMMARY"

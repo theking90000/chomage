@@ -26,7 +26,7 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	return result, err
 }
 
-func (c controller) reconcileSource(ctx context.Context, app *object) error {
+func (c controller) reconcileSource(ctx context.Context, app *object, digest string) error {
 	cluster, err := instanceCluster(ctx, c.live, app.GetNamespace())
 	if err != nil {
 		_ = c.status(ctx, app, "Unknown", "ClusterReadFailed")
@@ -58,8 +58,7 @@ func (c controller) reconcileSource(ctx context.Context, app *object) error {
 		!fluxsource.SyncedBy(cluster.Object, intent.PlatformName, syncNS) || !managedSource(source) {
 		return c.status(ctx, app, "False", "OwnershipConflict")
 	}
-	a := fluxsource.Application(app.Object)
-	change, err := fluxsource.DigestChange(sourceDigest(source), a.Digest)
+	change, err := fluxsource.DigestChange(sourceDigest(source), digest)
 	if err != nil {
 		return c.status(ctx, app, "False", "InvalidSource")
 	}
@@ -91,7 +90,7 @@ func (c controller) reconcileSource(ctx context.Context, app *object) error {
 			return diagnostic("patch-source", err)
 		}
 		actual := resource("OCIRepository")
-		if err := c.live.Get(ctx, target, actual); err != nil || actual.GetUID() != uid || !managedSource(actual) || sourceDigest(actual) != a.Digest {
+		if err := c.live.Get(ctx, target, actual); err != nil || actual.GetUID() != uid || !managedSource(actual) || sourceDigest(actual) != digest {
 			_ = c.status(ctx, app, "Unknown", "SourceWriteUnconfirmed")
 			return errors.New("platform source update unconfirmed")
 		}
@@ -173,5 +172,5 @@ func completedSync(sync *object, workload, instance string) bool {
 	return err == nil && !suspended && sync.GetDeletionTimestamp() == nil && sync.GetResourceVersion() != "" &&
 		sync.GetLabels()["chomage.dev/owner"] == "bootstrap" && sync.GetLabels()["chomage.dev/instance"] == instance &&
 		ref["kind"] == "GitRepository" && ref["name"] == intent.PlatformName && ref["namespace"] == nil &&
-		specString(sync, "targetNamespace") == workload && applied != "" && applied == attempted && fluxsource.CurrentGeneration(sync.Object)
+		specString(sync, "targetNamespace") == workload && applied != "" && applied == attempted && fluxsource.Health(sync.Object) == fluxsource.Ready
 }

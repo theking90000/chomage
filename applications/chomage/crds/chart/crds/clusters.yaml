@@ -37,6 +37,7 @@ spec:
                 repository:
                   type: string
                 syncNamespace:
+                  pattern: ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
                   type: string
                 talos:
                   type: string
@@ -47,6 +48,7 @@ spec:
                   type: object
                   x-kubernetes-preserve-unknown-fields: true
                 workloadNamespace:
+                  pattern: ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
                   type: string
               x-kubernetes-validations:
                 - rule: "!has(self.trust)"

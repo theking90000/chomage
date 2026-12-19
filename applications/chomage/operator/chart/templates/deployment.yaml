@@ -38,6 +38,17 @@ spec:
         - name: operator
           image: {{ printf "%s@%s" (required "image.repository is required"  $root.Values.image.repository) $root.Values.image.digest | quote }}
           args: [{{ $controller | quote }}, {{ required "workloadNamespace is required" $root.Values.workloadNamespace | quote }}]
+          ports:
+            - name: health
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: health
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

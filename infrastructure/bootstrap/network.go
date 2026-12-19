@@ -90,30 +90,40 @@ func recordNetworkVerification(ctx context.Context, a observe.Access, desired in
 	if err != nil {
 		return err
 	}
+	type verification struct {
+		Plan       string `json:"verifiedPlan"`
+		RecordedAt string `json:"verifiedPlanRecordedAt"`
+	}
 	type network struct {
 		Metadata metav1.ObjectMeta
-		Status   *struct{ VerifiedPlan string }
+		Status   *verification
 	}
 	var live network
 	if json.Unmarshal(b, &live) != nil || live.Metadata.Namespace != ns || live.Metadata.Name != name || live.Metadata.DeletionTimestamp != nil || live.Metadata.ResourceVersion == "" || !intent.UUID(string(live.Metadata.UID)) {
 		return errors.New("cannot verify Network identity")
 	}
-	if live.Status != nil && live.Status.VerifiedPlan == plan.Fingerprint {
+	if live.Status != nil && live.Status.Plan == plan.Fingerprint {
 		return nil
 	}
 	if planOnly {
 		p.Change(name, "verification", "Record verified WireGuard configuration in Network status")
 		return nil
 	}
-	add := map[string]any{"op": "add", "path": "/status/verifiedPlan", "value": plan.Fingerprint}
-	if live.Status == nil {
-		add["path"], add["value"] = "/status", map[string]string{"verifiedPlan": plan.Fingerprint}
-	}
-	patch, err := json.Marshal([]map[string]any{
+	// Date the record only when its inputs change. A matching legacy
+	// fingerprint has no known recording time.
+	record := verification{Plan: plan.Fingerprint, RecordedAt: time.Now().UTC().Format(time.RFC3339)}
+	ops := []map[string]any{
 		{"op": "test", "path": "/metadata/uid", "value": live.Metadata.UID},
 		{"op": "test", "path": "/metadata/resourceVersion", "value": live.Metadata.ResourceVersion},
-		add,
-	})
+	}
+	if live.Status == nil {
+		ops = append(ops, map[string]any{"op": "add", "path": "/status", "value": record})
+	} else {
+		ops = append(ops,
+			map[string]any{"op": "add", "path": "/status/verifiedPlan", "value": record.Plan},
+			map[string]any{"op": "add", "path": "/status/verifiedPlanRecordedAt", "value": record.RecordedAt})
+	}
+	patch, err := json.Marshal(ops)
 	if err != nil {
 		return err
 	}
@@ -122,7 +132,7 @@ func recordNetworkVerification(ctx context.Context, a observe.Access, desired in
 		return err
 	}
 	var updated network
-	if json.Unmarshal(b, &updated) != nil || updated.Metadata.UID != live.Metadata.UID || updated.Status == nil || updated.Status.VerifiedPlan != plan.Fingerprint {
+	if json.Unmarshal(b, &updated) != nil || updated.Metadata.UID != live.Metadata.UID || updated.Status == nil || *updated.Status != record {
 		return errors.New("Network status write unconfirmed")
 	}
 	return nil

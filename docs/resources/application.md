@@ -38,7 +38,7 @@ The controller also watches Applications and HelmReleases. If someone edits an o
 
 ## Reading status
 
-Look at `status.conditions` on the Application. A current `Ready=True` means the controller saw a ready HelmRelease for the desired spec. Compare the condition's `observedGeneration` with `metadata.generation` to avoid reading the result of an earlier edit. HelmRelease conditions explain installation and upgrade failures.
+Look at `status.conditions` on the Application. A current `Ready=True` means the controller saw a matching HelmRelease with both `status.observedGeneration` and the Ready condition at the current generation. Active Reconciling or Stalled conditions prevent success. On the Application itself, compare both observed generations with `metadata.generation` to avoid reading the result of an earlier edit. HelmRelease conditions explain installation and upgrade failures.
 
 An unavailable HelmRelease read produces `Unknown / ReleaseReadFailed`. A timeout or lost write response produces `Unknown / ReleaseWriteUnconfirmed`. The next attempt reads the release again before making any change. An explicit admission or authorization rejection produces `False / ReleaseRejected`.
 
@@ -55,8 +55,8 @@ metadata:
   name: chomage
 spec:
   package: chomage
-  version: 1.3.0
-  digest: sha256:6ee0181bbce6bd520e7034a8e3d076ca7f680ddbe121f8de6b83b266f0fd182a
+  version: 1.4.0
+  digest: sha256:3123b628d1f74f01a8a5306c4846697a80f6c099d8cf80ddc0aae7dca5ec989c
 ```
 
 The version identifies the published release for readers. **The digest selects the bytes.** Update both fields together. Changing the version alone never moves the pin. The CLI checks the version format without consulting a tag or a built-in release catalog. The [defaults](../../configuration/intent/platform.go) only seed new instances.
@@ -87,4 +87,6 @@ These checks depend on Flux publishing progress before applying the declarations
 
 The reserved Application owns no ordinary release. The controller removes a stale same-name workload HelmRelease only after checking its controller reference, UID and installer. Deleting the platform Application leaves the protected releases in place and blocks bootstrap.
 
-The [operator chart](../../applications/chomage/operator/chart/templates/deployment.yaml) runs the Application and Network controllers as separate Deployments. They share an image and have different service accounts. Each has one replica. Its default rolling update permits one extra Pod and zero unavailable Pods. When the Pod template changes, Kubernetes normally keeps the old Pod while the new image downloads. The new Pod needs spare capacity. Without a readiness probe, Kubernetes can consider it ready before its watches have synchronized.
+The [operator chart](../../applications/chomage/operator/chart/templates/deployment.yaml) runs the Application and Network controllers as separate Deployments. They share an image and have different service accounts. Each has one replica. Its default rolling update permits one extra Pod and zero unavailable Pods. Kubernetes normally keeps the old Pod while its replacement downloads the image and synchronizes its watches. The new Pod needs spare capacity.
+
+On port 8081, `/livez` checks that the process responds and `/readyz` checks that every required watch cache has synchronized. An unhealthy Application does not block the controller that can repair it. Each Pod serves controller-runtime reconciliation metrics at `127.0.0.1:8080/metrics` on its own loopback interface.
