@@ -18,19 +18,21 @@ var errConcurrent = errors.New("resource changed concurrently, rerun bootstrap")
 
 var errOperatorPending = errors.New("self-update grant withheld")
 
+// Check the approved sources before either permission grant and again at dispatch.
+func (a action) requiresCurrentSources() bool {
+	return a.upgrade || a.grantsSelfUpdate()
+}
+
 // Only wait on reads. A new HTTP repository index and a just-published
 // Git revision can take a reconciliation interval to become available.
 func (k client) awaitSources(ctx context.Context, a action) error {
 	grant := a.grantsSelfUpdate()
-	if grant || a.upgrade {
-		var cancel context.CancelFunc
-		limit := 5 * time.Minute
-		if grant {
-			limit = 2 * time.Minute
-		}
-		ctx, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
+	limit := 5 * time.Minute
+	if grant {
+		limit = 2 * time.Minute
 	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	var sources []kubernetes.Object
 	for _, o := range k.desired() {
 		if o.Kind == "GitRepository" || !grant && o.Kind == "HelmRepository" ||
@@ -119,7 +121,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if a.object.Kind == "OCIRepository" && !k.config.Cluster.Operator.SelfUpdate && o.Metadata.Name == flux.SelfUpdate && o.Kind == "RoleBinding" {
 			required = true
 		}
-		if !required && !a.upgrade && !a.grantsSelfUpdate() && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
+		if !required && !a.requiresCurrentSources() && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
 			continue
 		}
 		dependencies = append(dependencies, o)
@@ -159,7 +161,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			return err
 		}
 	}
-	if a.grantsSelfUpdate() || a.upgrade || a.object.Kind == "ClusterRole" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
+	if a.requiresCurrentSources() || a.object.Kind == "ClusterRole" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
 		return k.guardBindings(ctx, group)
 	}
 	return nil
@@ -170,7 +172,7 @@ func (k client) applyGroup(ctx context.Context, group []action) error {
 		return err
 	}
 	// Recheck remote main after waiting for Flux and before expanding access.
-	if group[0].upgrade || group[0].grantsSelfUpdate() {
+	if group[0].requiresCurrentSources() {
 		if err := k.checkSource(ctx); err != nil {
 			return err
 		}
