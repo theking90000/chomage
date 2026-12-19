@@ -9,7 +9,7 @@ exists. The [controller installer](../controllers) owns that separate step.
 
 An operator policy in the selected private profile's `delivery.json` binds
 the system UID, control plane UUID, exact Git URL and branch, both
-namespaces, Git host key digest, expiration, the resolved operator image and chart source. A missing or
+namespaces, Git host key digest, expiration, the platform artifact and chart source. A missing or
 empty `charts` field covers only a core binding with no applications.
 Enabling charts requires the exact canonical HTTPS or OCI URL from
 the selected Registry or `Cluster.spec.charts`, including any explicit port, path or trailing slash.
@@ -24,9 +24,9 @@ publication always requires confirmation.
 
 ## Platform releases
 
-The [Chomage API release](../../../docs/gitops.md#chomage-api-definitions) is independent of the Git artifact. Bootstrap prepares its installer boundary and pins the chart before activating instance sync. Flux owns schema installation and upgrades.
+The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux manages both component releases. Bootstrap verifies source readiness and the Kustomization's applied digest and health.
 
-Bootstrap resolves [Application/chomage](../../../docs/resources/application.md#reserved-application) into two digest-pinned chart sources and two HelmReleases with separate installers. The operator release depends on the API release. Both survive removal of the mirrored Application. Bootstrap waits for the GitRepository artifact and Kustomization's applied revision to match the checkout before changing the operator chart, release or self-update grant. Revocation can proceed immediately. Readiness requires the expected chart version and digest at the current generation.
+Bootstrap waits for the applied Git revision and tests admission before delegating the OCI digest to the operator. Revocation precedes any bootstrap digest update.
 
 ## Enabling Helm on a core binding
 
@@ -46,7 +46,7 @@ Secrets in the workload namespace. The helper checks the namespaced
 looks for pods using the dedicated accounts and rejects existing HelmReleases
 before granting access.
 
-The permission change precedes the operator rollout. It waits for the intended Git revision
+The permission change waits for the intended Git revision
 and trusted HTTP index when applicable. It appends a single rule granting
 get, list, watch, create, patch, update and delete on Applications. Only the dedicated controller manages ordinary HelmReleases. The
 JSON patch tests object UID, resource version and exact prior rules.

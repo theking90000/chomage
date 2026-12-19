@@ -7,7 +7,7 @@ import (
 	"github.com/google/cel-go/cel"
 )
 
-func TestOperatorDigestPolicy(t *testing.T) {
+func TestPlatformDigestPolicy(t *testing.T) {
 	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType))
 	if err != nil {
 		t.Fatal(err)
@@ -23,25 +23,25 @@ func TestOperatorDigestPolicy(t *testing.T) {
 	type fields = map[string]any
 	release := func(digest string) fields {
 		return fields{"metadata": fields{"labels": fields{"owner": "bootstrap"}}, "spec": fields{
-			"serviceAccountName": OperatorInstaller, "values": fields{"image": fields{"repository": "example.org/operator", "digest": digest}},
+			"url": "oci://example.org/releases/chomage", "ref": fields{"digest": digest},
 		}}
 	}
 	before := release(ProbeDigest)
-	for _, change := range []string{"digest", "installer", "annotation", "repository", "extra", "invalid"} {
+	for _, change := range []string{"digest", "tag", "annotation", "repository", "extra", "invalid"} {
 		after := release("sha256:" + strings.Repeat("a", 64))
 		spec := after["spec"].(fields)
-		image := spec["values"].(fields)["image"].(fields)
+		ref := spec["ref"].(fields)
 		switch change {
-		case "installer":
-			spec["serviceAccountName"] = "other"
+		case "tag":
+			ref["tag"] = "latest"
 		case "annotation":
 			after["metadata"].(fields)["annotations"] = fields{"added": "true"}
 		case "repository":
-			image["repository"] = "another"
+			spec["url"] = "oci://another"
 		case "extra":
 			spec["suspend"] = true
 		case "invalid":
-			image["digest"] = "latest"
+			ref["digest"] = "latest"
 		}
 		result, _, err := program.Eval(map[string]any{"object": after, "oldObject": before})
 		if err != nil || result.Value() != (change == "digest") {

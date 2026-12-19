@@ -64,10 +64,6 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 	}
 }
 
-func chartVersionMatches(release kubernetes.Fields, version, digest string) bool {
-	return intent.Digest(digest) && field(release, "status", "lastAttemptedRevision") == version+"+"+strings.TrimPrefix(digest, "sha256:")[:12]
-}
-
 func (k client) fluxRevision(oid string) string {
 	algorithm := "sha1"
 	if len(oid) == 64 {
@@ -120,33 +116,23 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 		if change != nil {
 			return "", fmt.Errorf("binding changed during verification, inspect %s", o.Kind)
 		}
-		if o.Kind == "HelmRelease" && o.Metadata.Namespace == flux.CRDs && pending == "" {
-			if !current(live, o.Kind, intent.CRDChartDigest) {
-				pending = crdPending
-			} else if !chartVersionMatches(live, intent.CRDChartVersion, intent.CRDChartDigest) {
-				return "", errors.New("CRD chart version differs from the platform release")
-			}
-		} else if o.Kind == "HelmRelease" && pending == "" {
-			if !current(live, o.Kind, intent.OperatorChartDigest) {
-				pending = operatorPending
-				conditions, _ := child(live, "status")["conditions"].([]any)
-				for _, item := range conditions {
-					condition, _ := item.(kubernetes.Fields)
-					// A strategy update advances generation before Flux clears the old failure.
-					if condition["observedGeneration"] == child(live, "metadata")["generation"] &&
-						condition["type"] == "Stalled" && condition["status"] == "True" && condition["reason"] == "RetriesExceeded" {
-						pending = operatorStalled
-					}
+		if pending == "" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == intent.PlatformSource {
+			pin := k.config.Applications[intent.PlatformName].Digest
+			switch o.Kind {
+			case "OCIRepository":
+				if field(live, "spec", "ref", "digest") != pin {
+					pending = "waiting for the operator to select the Git bundle digest"
+				} else if !current(live, o.Kind, pin) {
+					pending = "waiting for the pinned Chomage OCI artifact"
 				}
-			} else if !chartVersionMatches(live, intent.OperatorChartVersion, intent.OperatorChartDigest) {
-				return "", errors.New("operator chart version differs from the platform release")
+			case "Kustomization":
+				applied := field(live, "status", "lastAppliedRevision")
+				if !(applied == pin || strings.HasSuffix(applied, "@"+pin)) || !current(live, o.Kind, applied) {
+					pending = operatorPending
+				}
 			}
-		}
-		if pending == "" && fluxKind(o.Kind) && !current(live, o.Kind, revision) {
+		} else if pending == "" && fluxKind(o.Kind) && !current(live, o.Kind, revision) {
 			pending = "waiting for " + o.Kind + " at the published revision"
-			if o.Kind == "OCIRepository" {
-				pending = "waiting for chart " + o.Metadata.Name + " at its pinned digest"
-			}
 			if o.Kind == "HelmRepository" {
 				pending = "waiting for the trusted Helm repository index"
 			}
@@ -158,9 +144,7 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 	return pending, nil
 }
 
-const crdPending = "waiting for the Chomage CRD HelmRelease in " + flux.CRDs
-const operatorStalled = "Flux exhausted retries for the Chomage operator HelmRelease, inspect the release before requesting a retry"
-const operatorPending = "waiting for the Chomage operator HelmRelease"
+const operatorPending = "waiting for Flux to apply the Chomage bundle and its HelmReleases"
 
 // Report only known scheduler conditions, never raw messages or pod specs.
 func (k client) operatorWait(ctx context.Context) string {

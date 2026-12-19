@@ -3,8 +3,6 @@ package delivery
 import (
 	"context"
 	"encoding/base64"
-	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,10 +22,10 @@ func TestOperatorDelegation(t *testing.T) {
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	declared := "sha256:" + strings.Repeat("a", 64)
 	app := intent.DefaultPlatform()
-	app.Values = obj{"image": obj{"digest": declared}}
+	app.Digest = declared
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: app}
 	k.config.Cluster.Operator.SelfUpdate = true
-	const id = "HelmRelease/chomage-system/chomage-operator"
+	const id = "OCIRepository/chomage-system/chomage-platform"
 	const grant = "RoleBinding/chomage-system/" + flux.SelfUpdate
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
@@ -53,58 +51,22 @@ func TestOperatorDelegation(t *testing.T) {
 	if checks != 2 || api.live[grant]["subjects"] == nil {
 		t.Fatal("missing admission checks or delegation")
 	}
-	hr := api.live[id]
-	image := child(child(child(hr, "spec"), "values"), "image")
-	if image["digest"] != declared {
-		t.Fatal("initial release ignored the declared digest")
+	source := api.live[id]
+	ref := child(child(source, "spec"), "ref")
+	if ref["digest"] != declared {
+		t.Fatal("bootstrap ignored platform pin")
 	}
-	image["digest"] = "sha256:" + strings.Repeat("b", 64)
-	m := child(hr, "metadata")
-	m["managedFields"] = append(m["managedFields"].([]any), obj{"manager": flux.Operator, "apiVersion": hr["apiVersion"], "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": obj{"f:spec": obj{"f:values": obj{"f:image": obj{"f:digest": obj{}}}}}})
-	image["repository"] = "another"
-	if _, err = k.inspectAll(ctx, k.desired()); err == nil {
-		t.Fatal("accepted changed repository")
+	ref["digest"] = "sha256:" + strings.Repeat("c", 64)
+	metadata := child(source, "metadata")
+	fields := metadata["managedFields"].([]any)
+	delete(child(child(fields[0].(obj), "fieldsV1"), "f:spec"), "f:ref")
+	metadata["managedFields"] = append(fields, obj{"manager": flux.Operator, "apiVersion": source["apiVersion"], "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": obj{"f:spec": obj{"f:ref": obj{"f:digest": obj{}}}}})
+	if again, e := k.inspectAll(ctx, k.desired()); e != nil || len(again) != 0 {
+		t.Fatal("bootstrap fought delegated controller", e)
 	}
-	image["repository"] = "registry.example.org/chomage/images/operator"
-	changes, err = k.inspectAll(ctx, k.desired())
-	must(t, err)
-	want := append(conditional(api.expected[id], hr).patch, obj{"op": "replace", "path": "/spec/values/image/digest", "value": declared})
-	if len(changes) != 1 || key(changes[0].object) != id || !reflect.DeepEqual(changes[0].patch, want) {
-		t.Fatal("expected a conditional digest-only repair with self-update enabled")
+	if pending, e := k.postconditions(ctx, oid); e != nil || !strings.Contains(pending, "select") {
+		t.Fatal("reported stale delegated digest as ready", pending, e)
 	}
-	// The source has fetched the new revision but the Application still
-	// belongs to the preceding Kustomization. No release write is safe.
-	status := child(api.live[kustomization], "status")
-	status["lastAppliedRevision"] = "old"
-	writes := len(api.writes)
-	request := k.request
-	stale, cancel := context.WithCancel(ctx)
-	defer cancel()
-	k.request = func(ctx context.Context, method, path string, body []byte) ([]byte, error) {
-		data, e := request(ctx, method, path, body)
-		if strings.Contains(path, "/kustomizations/") {
-			cancel()
-		}
-		return data, e
-	}
-	if e := k.applyChanges(stale, changes, nil, &Result{}); !errors.Is(e, context.Canceled) || len(api.writes) != writes {
-		t.Fatal("did not wait for Flux before patching the operator", e)
-	}
-	k.request = request
-	status["lastAppliedRevision"] = revision
-	// An intervening Helm status update advances the resource version.
-	m["resourceVersion"] = "472"
-	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
-	// A second reconciler with the same plan must observe the completed
-	// update and leave the release alone.
-	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
-	if len(api.writes) != writes+1 {
-		t.Fatal("duplicate operator update")
-	}
-	if again, err := k.inspectAll(ctx, k.desired()); err != nil || len(again) != 0 {
-		t.Fatal("repeated image update", err)
-	}
-	child(child(child(api.live[id], "spec"), "values"), "image")["digest"] = "sha256:" + strings.Repeat("c", 64)
 	k.config.Cluster.Operator.SelfUpdate = false
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
@@ -115,8 +77,8 @@ func TestOperatorDelegation(t *testing.T) {
 		t.Fatalf("expected revoke and restore, got %d changes", len(changes))
 	}
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
-	if api.writes[len(api.writes)-2] != "patch "+grant || api.live[grant]["subjects"] != nil || field(api.live[id], "spec", "values", "image", "digest") != declared {
-		t.Fatal("failed to revoke before reconciling the declared image")
+	if api.writes[len(api.writes)-2] != "patch "+grant || api.live[grant]["subjects"] != nil || field(api.live[id], "spec", "ref", "digest") != declared {
+		t.Fatal("failed to revoke before reconciling the declared bundle")
 	}
 	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("repeated revocation", err)
@@ -175,13 +137,10 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 		t.Fatalf("applied %d of %d changes with %d revision checks", len(out.Applied), len(changes), checks)
 	}
 	syncIndex := slices.Index(api.writes, "create "+kustomization)
-	schemaIndex := slices.Index(api.writes, "create HelmRelease/chomage-crds/chomage-crds")
-	if schemaIndex < 0 || schemaIndex >= syncIndex {
-		t.Fatal("schema release must precede Git sync", api.writes)
-	}
-	chartIndex := slices.Index(api.writes, "create OCIRepository/chomage-system/chomage-operator")
-	if !strings.HasPrefix(api.writes[0], "create Namespace/") || !strings.HasPrefix(api.writes[len(api.writes)-1], "create HelmRelease/") || syncIndex < 0 || syncIndex >= chartIndex {
-		t.Fatal("dependency order", api.writes)
+	platformIndex := slices.Index(api.writes, "create Kustomization/chomage-system/chomage-platform")
+	sourceIndex := slices.Index(api.writes, "create OCIRepository/chomage-system/chomage-platform")
+	if sourceIndex < 0 || sourceIndex >= platformIndex || platformIndex >= syncIndex {
+		t.Fatal("platform delivery order", api.writes)
 	}
 	if field(api.live["Secret/sync/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
 		t.Fatal("Git identity separation")
@@ -189,48 +148,10 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if field(api.live["HelmRepository/applications/chomage"], "spec", "secretRef", "name") != "chomage-registry" {
 		t.Fatal("missing chart credential")
 	}
-	crdSource := api.live["OCIRepository/chomage-crds/chomage-crds"]
-	if field(crdSource, "spec", "ref", "digest") != intent.CRDChartDigest || field(crdSource, "spec", "secretRef", "name") != flux.RegistrySecret {
-		t.Fatal("missing private schema chart pin or pull credential")
-	}
-	schema := api.live["HelmRelease/chomage-crds/chomage-crds"]
-	if field(schema, "spec", "serviceAccountName") != flux.CRDInstaller || field(schema, "spec", "install", "crds") != "CreateReplace" || field(schema, "spec", "upgrade", "crds") != "CreateReplace" {
-		t.Fatal("unsafe CRD release")
-	}
-	status := child(schema, "status")
-	status["lastAttemptedRevisionDigest"] = intent.OperatorChartDigest
-	if pending, e := k.postconditions(ctx, oid); e != nil || pending != crdPending {
-		t.Fatal("stale CRD release must block readiness", pending, e)
-	}
-	status["lastAttemptedRevisionDigest"] = intent.CRDChartDigest
-	source := api.live["OCIRepository/chomage-system/chomage-operator"]
-	if field(source, "spec", "secretRef", "name") != "chomage-registry" {
-		t.Fatal("missing private operator chart credential")
-	}
-	release := api.live["HelmRelease/chomage-system/chomage-operator"]
-	deps := child(release, "spec")["dependsOn"]
-	if !reflect.DeepEqual(deps, []any{obj{"name": flux.CRDs, "namespace": flux.CRDs}}) ||
-		field(release, "metadata", "annotations", intent.PlatformVersionAnnotation) != intent.PlatformVersion ||
-		field(release, "metadata", "annotations", intent.OperatorImageAnnotation) != intent.OperatorImageDigest ||
-		field(release, "spec", "serviceAccountName") != flux.OperatorInstaller ||
-		field(source, "spec", "url") != oci+"/operator" || field(crdSource, "spec", "url") != oci+"/chomage-crds" {
-		t.Fatal("expected separate chart sources, installers and a dependency on the CRDs")
-	}
-	const releaseID = "HelmRelease/chomage-system/chomage-operator"
-	previous := serverObject(t, api.expected[releaseID])
-	delete(child(previous, "metadata"), "annotations")
-	delete(child(previous, "spec"), "dependsOn")
-	change, err := k.inspect(api.expected[releaseID], previous)
-	if err != nil || change == nil || len(change.patch) != 4 {
-		t.Fatal("expected guarded dependency and defaults patch", err)
-	}
-	child(previous, "spec")["dependsOn"] = []any{obj{"name": "unrelated"}}
-	if _, err = k.inspect(api.expected[releaseID], previous); err == nil {
-		t.Fatal("accepted a foreign dependency")
-	}
-	pulls := child(child(child(release, "spec"), "values"), "image")["pullSecrets"].([]any)
-	if len(pulls) != 1 || pulls[0] != "chomage-registry" {
-		t.Fatal("missing private operator image credential")
+	source := api.live["OCIRepository/chomage-system/chomage-platform"]
+	sync := api.live["Kustomization/chomage-system/chomage-platform"]
+	if field(source, "spec", "secretRef", "name") != flux.RegistrySecret || len(child(sync, "spec")["patches"].([]any)) != 2 {
+		t.Fatal("missing registry credentials for private bundle, charts or image")
 	}
 	for _, ns := range []string{"chomage-system", "applications", "chomage-crds"} {
 		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth) {
@@ -288,105 +209,35 @@ func TestOperatorBootstrap(t *testing.T) {
 	must(t, err)
 	must(t, k.authorize(false, changes, nil, agree))
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
-	id := "HelmRelease/chomage-system/chomage-operator"
-	release := api.live[id]
-	if field(release, "spec", "serviceAccountName") != "chomage-operator-install" || field(release, "spec", "values", "workloadNamespace") != "applications" ||
-		field(release, "spec", "chartRef", "kind") != "OCIRepository" || field(api.live["OCIRepository/chomage-system/chomage-operator"], "spec", "ref", "digest") != intent.OperatorChartDigest {
-		t.Fatal("missing isolated bootstrap release")
+	const sourceID = "OCIRepository/chomage-system/chomage-platform"
+	const syncID = "Kustomization/chomage-system/chomage-platform"
+	source, sync := api.live[sourceID], api.live[syncID]
+	for _, o := range k.desired() {
+		if o.Kind == "HelmRelease" || o.Kind == "OCIRepository" && key(o) != sourceID {
+			t.Fatal("bootstrap owns a Flux child")
+		}
 	}
-	const sourceID = "OCIRepository/chomage-system/chomage-operator"
-	source := api.live[sourceID]
+	if field(sync, "spec", "serviceAccountName") != intent.PlatformSource || field(sync, "spec", "sourceRef", "name") != intent.PlatformSource ||
+		child(sync, "spec")["wait"] != true || child(sync, "spec")["prune"] != true || child(sync, "spec")["patches"] != nil ||
+		field(source, "spec", "ref", "digest") != intent.PlatformDigest || field(source, "spec", "url") != "oci://registry.example.org/chomage/releases/chomage" {
+		t.Fatal("missing isolated platform source or sync")
+	}
+	if pending, e := k.postconditions(ctx, oid); e != nil || pending != "" {
+		t.Fatal(pending, e)
+	}
+	child(sync, "status")["lastAppliedRevision"] = "older"
+	if pending, e := k.postconditions(ctx, oid); e != nil || pending != operatorPending {
+		t.Fatal("accepted old revision", pending, e)
+	}
+	child(sync, "status")["lastAppliedRevision"] = intent.PlatformDigest
 	ref := child(child(source, "spec"), "ref")
 	ref["digest"] = "sha256:" + strings.Repeat("a", 64)
 	pin, err := k.inspect(api.expected[sourceID], source)
-	if err != nil || pin == nil || len(pin.patch) != 3 || pin.patch[2]["path"] != "/spec/ref/digest" || pin.patch[2]["value"] != intent.OperatorChartDigest {
-		t.Fatal("expected conditional chart pin", err)
+	if err != nil || pin == nil || len(pin.patch) != 3 || pin.patch[2]["path"] != "/spec/ref/digest" || pin.patch[2]["value"] != intent.PlatformDigest {
+		t.Fatal("unprotected source patch", err)
 	}
-	ref["tag"] = "latest"
+	child(source, "spec")["url"] = "oci://another/repo"
 	if _, err = k.inspect(api.expected[sourceID], source); err == nil {
-		t.Fatal("ambiguous operator source accepted")
+		t.Fatal("authorized another source")
 	}
-	delete(ref, "tag")
-	ref["digest"] = intent.OperatorChartDigest
-	for _, o := range k.desired() {
-		if o.Kind == "Deployment" {
-			t.Fatal("deployment must be owned by Helm")
-		}
-		if o.Kind == "RoleBinding" && o.Metadata.Name == "chomage-operator" && field(api.live[key(o)]["subjects"].([]any)[0].(obj), "namespace") != intent.OperatorNamespace {
-			t.Fatal("operator identity is outside system namespace")
-		}
-	}
-	for _, rule := range api.live["Role/chomage-system/chomage-operator-install"]["rules"].([]any) {
-		for _, r := range rule.(obj)["resources"].([]any) {
-			switch r {
-			case "secrets", "deployments", "replicasets", "pods", "events":
-			default:
-				t.Fatalf("unexpected installer grant %s", r)
-			}
-		}
-	}
-	for _, rule := range api.live["Role/applications/chomage-operator"]["rules"].([]any) {
-		for _, resource := range rule.(obj)["resources"].([]any) {
-			switch resource {
-			case "applications", "applications/status", "helmreleases":
-			default:
-				t.Fatalf("unexpected controller permission %s", resource)
-			}
-		}
-	}
-	if pending, err := k.postconditions(ctx, oid); err != nil || pending == "" {
-		t.Fatal("unobserved HelmRelease was accepted", err)
-	}
-	release["status"] = obj{"conditions": []any{obj{"type": "Stalled", "status": "True", "reason": "RetriesExceeded", "observedGeneration": float64(1)}}}
-	if pending, err := k.postconditions(ctx, oid); err != nil || pending != operatorStalled {
-		t.Fatal("exhausted Helm retries should stop the wait", pending, err)
-	}
-	child(release, "metadata")["generation"] = float64(2)
-	if pending, err := k.postconditions(ctx, oid); err != nil || pending != operatorPending {
-		t.Fatal("stale failure blocked the new HelmRelease generation", pending, err)
-	}
-	child(release, "metadata")["generation"] = float64(1)
-	release["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.OperatorChartDigest, "lastAttemptedRevision": intent.OperatorChartVersion + "+" + strings.TrimPrefix(intent.OperatorChartDigest, "sha256:")[:12]}
-	if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
-		t.Fatal("controller failed verification", pending, err)
-	}
-	if changes, err := k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
-		t.Fatal("controller installation was not idempotent", err)
-	}
-	// Upgrade a previously installed operator without replacing its release.
-	spec := child(release, "spec")
-	retry := obj{"name": "RetryOnFailure", "retryInterval": "1m"}
-	for _, phase := range []string{"install", "upgrade"} {
-		if !reflect.DeepEqual(spec[phase], obj{"crds": "Skip", "strategy": retry}) {
-			t.Fatal("missing operator retry strategy", phase)
-		}
-		delete(child(spec, phase), "strategy")
-	}
-	child(spec, "install")["strategy"] = obj{"name": "RemediateOnFailure"}
-	if _, err := k.inspectAll(ctx, k.desired()); err == nil {
-		t.Fatal("overwrote a custom strategy")
-	}
-	delete(child(spec, "install"), "strategy")
-	changes, err = k.inspectAll(ctx, k.desired())
-	must(t, err)
-	if len(changes) != 1 || changes[0].create || key(changes[0].object) != id {
-		t.Fatal("expected only the operator policy patch")
-	}
-	patch := append(conditional(api.expected[id], release).patch,
-		obj{"op": "add", "path": "/spec/install/strategy", "value": retry},
-		obj{"op": "add", "path": "/spec/upgrade/strategy", "value": retry})
-	if !reflect.DeepEqual(changes[0].patch, patch) {
-		t.Fatal("unexpected operator repair scope")
-	}
-	must(t, k.apply(ctx, changes[0]))
-	if again, err := k.inspectAll(ctx, k.desired()); err != nil || len(again) != 0 {
-		t.Fatal("operator retry patch repeated", err)
-	}
-	delete(api.live, id)
-	api.releases = []any{obj{"metadata": obj{"name": "existing-app"}}}
-	changes, err = k.inspectAll(ctx, k.desired())
-	if err != nil || len(changes) != 1 || !changes[0].create || key(changes[0].object) != id {
-		t.Fatal("expected only the missing bootstrap release", err)
-	}
-	must(t, k.apply(ctx, changes[0]))
 }

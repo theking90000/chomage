@@ -86,10 +86,11 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	if c.Charts != "" {
 		objects = append(objects, charts(apps, c.Charts, verbs, c.PullRegistry().Credential != "")...)
-		if c.OperatorImageRef() != "" {
+		if c.PlatformRef() != "" {
 			objects = slices.Insert(objects, 2, namespace(CRDs), namespace(intent.OperatorNamespace))
-			objects = append(objects, crdResources(c, verbs)...)
+			objects = append(objects, crdResources(verbs)...)
 			objects = append(objects, operatorResources(c, verbs)...)
+			objects = append(objects, platformResources(c)...)
 			objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
 		}
 	}

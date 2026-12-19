@@ -282,3 +282,7 @@ func (k client) repositoryReady(ctx context.Context, p repositoryPlan) (string, 
 	// Confirm that its underlying Git source and ordinary binding still match.
 	return k.postconditions(ctx, k.revision)
 }
+
+func chartVersionMatches(release kubernetes.Fields, version, digest string) bool {
+	return intent.Digest(digest) && field(release, "status", "lastAttemptedRevision") == version+"+"+strings.TrimPrefix(digest, "sha256:")[:12]
+}

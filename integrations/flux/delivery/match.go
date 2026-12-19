@@ -38,26 +38,18 @@ func (a action) description() string {
 	}
 	if a.object.Kind == "RoleBinding" && name == intent.OperatorNamespace+"/"+flux.SelfUpdate {
 		if a.object.Fields["subjects"] != nil {
-			return "allow the operator to apply the image digest selected by Git writers"
+			return "allow the operator to apply the bundle digest selected by Git writers"
 		}
 		if !a.create {
-			return "revoke operator image updates"
+			return "revoke automatic platform updates"
 		}
 	}
 	if !a.create && a.object.Kind == "OCIRepository" {
 		for _, op := range a.patch {
 			if op["path"] == "/spec/ref/digest" {
-				return "pin the chart " + name + " to " + fmt.Sprint(op["value"])
+				return "pin the platform source " + name + " to " + fmt.Sprint(op["value"])
 			}
 		}
-	}
-	if !a.create && a.object.Kind == "HelmRelease" {
-		for _, op := range a.patch {
-			if op["path"] == reconcile.ImagePath {
-				return fmt.Sprintf("update HelmRelease %s image to %s", name, op["value"])
-			}
-		}
-		return "reconcile platform defaults and dependencies for HelmRelease " + name
 	}
 	if a.object.Kind == "HelmRepository" {
 		name += " for " + field(a.object.Fields, "spec", "url")
@@ -88,11 +80,11 @@ func owned(live kubernetes.Fields, path ...string) bool {
 		if e["operation"] != "Update" || e["apiVersion"] != live["apiVersion"] || e["fieldsType"] != "FieldsV1" || e["subresource"] != nil {
 			return false
 		}
-		// Ignore the operator's single leaf while checking that bootstrap
-		// still owns the rest of the system release's values.
-		if e["manager"] == flux.Operator && live["kind"] == "HelmRelease" && field(live, "metadata", "namespace") == intent.OperatorNamespace &&
-			field(live, "metadata", "name") == flux.Operator && len(path) == 2 && path[0] == "spec" && path[1] == "values" &&
-			reflect.DeepEqual(cur, kubernetes.Fields{"f:image": kubernetes.Fields{"f:digest": kubernetes.Fields{}}}) {
+		// The named updater can own only ref.digest on the bootstrap source.
+		if e["manager"] == flux.Operator && live["kind"] == "OCIRepository" &&
+			field(live, "metadata", "namespace") == intent.OperatorNamespace && field(live, "metadata", "name") == intent.PlatformSource &&
+			len(path) == 2 && path[0] == "spec" && path[1] == "ref" && reflect.DeepEqual(cur, kubernetes.Fields{"f:digest": kubernetes.Fields{}}) {
+			found = true
 			continue
 		}
 		if found || e["manager"] != manager {
@@ -190,9 +182,6 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			}
 		}
 		for key := range child(want, "spec") {
-			if o.Kind == "HelmRelease" && o.Metadata.Name == flux.Operator && key == "dependsOn" && spec[key] == nil {
-				continue
-			}
 			if !owned(live, "spec", key) {
 				return nil, foreign
 			}
@@ -294,69 +283,28 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 			return a, nil
 		}
 	}
-	if o.Kind == "HelmRelease" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator {
-		a := conditional(o, live)
-		spec := child(got, "spec")
-		// Only add the dependency to an otherwise matching release. Never
-		// replace a different dependency or unrelated annotations.
-		if _, exists := spec["dependsOn"]; !exists {
-			spec["dependsOn"] = child(want, "spec")["dependsOn"]
-			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/spec/dependsOn", "value": spec["dependsOn"]})
-		}
-		meta := child(got, "metadata")
-		prior, next := child(meta, "annotations"), child(child(want, "metadata"), "annotations")
-		if !reflect.DeepEqual(prior, next) {
-			if meta["annotations"] != nil && (len(prior) != 2 || !intent.ValidApplication(intent.PlatformName, intent.PlatformName, field(prior, intent.PlatformVersionAnnotation)) || !intent.Digest(field(prior, intent.OperatorImageAnnotation))) {
-				return nil, errors.New("unexpected operator HelmRelease annotations")
-			}
-			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/metadata/annotations", "value": next})
-			meta["annotations"] = next
-		}
-		current := field(spec, "values", "image", "digest")
-		image := child(child(child(want, "spec"), "values"), "image")
-		change, err := reconcile.ImageChange(current, field(image, "digest"))
-		if err != nil {
-			return nil, err
-		}
-		if change != nil {
-			a.patch = append(a.patch, change)
-			// Compare every remaining field against the unmodified live release.
-			image["digest"] = current
-		}
-		for _, phase := range []string{"install", "upgrade"} {
-			current := child(spec, phase)
-			strategy := child(child(want, "spec"), phase)["strategy"]
-			if _, present := current["strategy"]; present || current == nil || strategy == nil {
-				continue
-			}
-			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/spec/" + phase + "/strategy", "value": strategy})
-			updated := maps.Clone(current)
-			updated["strategy"] = strategy
-			spec[phase] = updated
-		}
-		if reflect.DeepEqual(want, got) {
-			if len(a.patch) == 2 {
-				return nil, nil
-			}
-			return a, nil
-		}
-	}
 	if !fluxKind(o.Kind) {
 		return nil, fmt.Errorf("protected %s %s drifted, inspect before repair", o.Kind, o.Metadata.Name)
 	}
 	a := conditional(o, live)
 	spec := child(got, "spec")
-	// Only bootstrap may move a platform chart pin. The registry,
-	// credentials, layer and all other source fields must still match.
-	if o.Kind == "OCIRepository" {
-		pin := field(want, "spec", "ref", "digest")
-		platform := o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator && pin == intent.OperatorChartDigest ||
-			o.Metadata.Namespace == flux.CRDs && o.Metadata.Name == flux.CRDs && pin == intent.CRDChartDigest
+	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == intent.PlatformSource {
 		ref := maps.Clone(child(spec, "ref"))
-		if old := field(ref, "digest"); platform && intent.Digest(old) && old != pin {
+		pin := field(want, "spec", "ref", "digest")
+		change, err := reconcile.DigestChange(field(ref, "digest"), pin)
+		if err != nil {
+			return nil, err
+		}
+		if change != nil {
 			ref["digest"] = pin
 			spec["ref"] = ref
-			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/spec/ref/digest", "value": pin})
+			// While delegated, only the controller advances an existing pin.
+			// Bootstrap still checks the entire source and observes convergence.
+			if !k.config.Cluster.Operator.SelfUpdate {
+				a.patch = append(a.patch, change)
+			} else if reflect.DeepEqual(want, got) {
+				return nil, nil
+			}
 		}
 	}
 	for _, key := range []string{"interval", "timeout"} {

@@ -219,6 +219,9 @@ func (c Config) validateApplications() error {
 				return err
 			}
 		}
+		if name != PlatformName && a.Digest != "" {
+			return errors.New("only Application chomage selects a platform digest")
+		}
 		if a.Repository != nil {
 			if hasClient {
 				return errors.New("only one RepositoryApplication can use the dedicated repository identity")

@@ -4,13 +4,13 @@ The private repository contains [Chomage resources](resources/README.md). Flux i
 
 ## Chomage API definitions
 
-Bootstrap first installs Flux and the APIs Flux needs to run. It then seeds an independent OCIRepository and HelmRelease, both named `chomage-crds` in the `chomage-crds` namespace. Bootstrap reads `Application/chomage` from the verified checkout and resolves its version to [pinned artifacts](../configuration/intent/platform.go) in the selected Registry. This works before the Application CRD, Flux Git artifact or operator exists.
+Bootstrap reads [Application/chomage](resources/application.md#reserved-application) before its Kubernetes API exists. It creates an OCIRepository and Kustomization named `chomage-platform` in `chomage-system`. The [OCI source](https://fluxcd.io/flux/components/source/ocirepositories/) fetches the Git-pinned bundle. The [Kustomization](https://fluxcd.io/flux/components/kustomize/kustomizations/) supplies the registry prefix and workload namespace, adds pull references for a private registry and reconciles the two chart sources and releases. Its account can apply only the named objects in their dedicated namespaces.
 
 Flux uses `chomage-crds-install` for this release. Its namespaced Role covers Helm storage Secrets. Its ClusterRole permits CRD creation, listing and watching, with get and update operations limited to the approved names. An admission policy restricts writes to the approved namespaced `chomage.dev` definitions and checks ownership on updates. The installer cannot delete CRDs, deploy workloads or grant permissions. Ordinary releases keep their own accounts and skip CRD installation.
 
 On install and upgrade, [Flux CreateReplace](https://fluxcd.io/flux/components/helm/helmreleases/#controlling-the-lifecycle-of-custom-resource-definitions) creates missing definitions and updates existing ones without deleting omitted definitions. These operations run at chart installation or upgrade. A ready HelmRelease records the release outcome and does not prove that every CRD remains unchanged between upgrades.
 
-Bootstrap waits for the pinned release before creating the instance Kustomization. An existing Kustomization can retry a blocked revision once the new API is available. To inspect each stage, run
+The platform sync is created first. The instance sync can retry while Helm installs the APIs. Check the two revisions independently.
 
 ```sh
 chomage kubectl -n chomage-crds get ocirepositories,helmreleases
@@ -57,11 +57,11 @@ chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
 
 ## Operator
 
-Flux applies [Application/chomage](resources/application.md#reserved-application) in the workload namespace. Bootstrap owns the two system HelmReleases and waits for Git synchronization before rolling out the operator. Flux also checks the operator release's `dependsOn` reference to the CRD release. Bootstrap reconciles the image on every run. With `Cluster.spec.operator.selfUpdate` enabled, the controller can also change just that digest. Check both releases for rollout status.
+Flux mirrors the Application from Git. With self-update enabled the operator advances the platform OCI digest. Otherwise bootstrap does. The platform Kustomization waits for the bundle resources to become healthy. The operator HelmRelease depends on the CRD HelmRelease. Check the rollout with
 
 ```sh
 chomage kubectl -n chomage-crds get helmreleases
-chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
+chomage kubectl -n chomage-system get ocirepositories,kustomizations,helmreleases,deployments
 ```
 
 ## Repository access
@@ -70,7 +70,7 @@ chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
 
 ## Publishing
 
-The [workflows](../.github/workflows/) build the affected operator or dashboard image and package the charts on relevant pushes to `main`. To publish, run **Build operator**, **Build dashboard** or **Build Helm charts** manually in GitHub Actions. A `v*` tag runs all three publishers. They use the workflow token and leave package visibility unchanged.
+Publish new component versions with the [image and chart workflows](../.github/workflows/). Commit the resulting chart and image digests in [the release manifests](../applications/chomage/release/). Dispatch **Publish Chomage release** on `main` with a fresh version. Copy the version and returned artifact digest into the instance Application. The release workflow never edits Git.
 
 Images use `ghcr.io/<owner>/<repo>/images/<name>:sha-<commit>` for Linux amd64 and arm64. Copy the digest from the workflow summary. Charts use `ghcr.io/<owner>/<repo>/charts/<name>`. Bump the version in the chart's `Chart.yaml` before publishing a change. The workflow skips versions it can already pull.
 

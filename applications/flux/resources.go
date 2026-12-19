@@ -20,7 +20,7 @@ var instanceResources = []string{
 	"networks", "networkmembers", "tunnels", "keys", "repositoryapplications",
 }
 
-func crdResources(c intent.Config, verbs []string) []kubernetes.Object {
+func crdResources(verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const rbac = "rbac.authorization.k8s.io/v1"
 	const admission = "admissionregistration.k8s.io/v1"
@@ -34,22 +34,14 @@ func crdResources(c intent.Config, verbs []string) []kubernetes.Object {
 	for _, resource := range instanceResources {
 		names = append(names, resource+".chomage.dev")
 	}
-	// RBAC cannot limit CREATE by name. Admission also prevents taking over
-	// unrelated definitions during the transition from bootstrap to Helm.
+	// Admission restricts creation by name and updates by chart ownership.
 	allowed := fmt.Sprintf(`object.metadata.name in ['%s'] &&
  object.spec.group == 'chomage.dev' && object.spec.scope == 'Namespaced' &&
  (!has(object.spec.conversion) || object.spec.conversion.strategy == 'None') &&
  (oldObject == null ||
-  (oldObject.metadata.labels[?'chomage.dev/owner'].orValue('') == 'bootstrap' &&
-   oldObject.metadata.labels[?'chomage.dev/instance'].orValue('') == '%s') ||
   (oldObject.metadata.labels[?'helm.toolkit.fluxcd.io/name'].orValue('') == '%s' &&
    oldObject.metadata.labels[?'helm.toolkit.fluxcd.io/namespace'].orValue('') == '%s'))`,
-		strings.Join(names, "', '"), c.Cluster.Trust.SystemUID, CRDs, CRDs)
-	release := pinnedRelease(CRDs, CRDInstaller, CRDs, nil)
-	delete(release, "values")
-	for _, phase := range []string{"install", "upgrade"} {
-		release[phase] = fields{"crds": "CreateReplace", "strategy": fields{"name": "RetryOnFailure", "retryInterval": "1m"}}
-	}
+		strings.Join(names, "', '"), CRDs, CRDs)
 	return []kubernetes.Object{
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", CRDInstaller, fields{"spec": fields{
 			"failurePolicy": "Fail",
@@ -71,7 +63,5 @@ func crdResources(c intent.Config, verbs []string) []kubernetes.Object {
 			{"apiGroups": []string{group}, "resources": []string{"customresourcedefinitions"}, "resourceNames": names, "verbs": []string{"get", "patch", "update"}},
 		}}),
 		kubernetes.Resource(rbac, "ClusterRoleBinding", "", CRDInstaller, binding("ClusterRole")),
-		chartSource(c, CRDs, CRDs, CRDs, intent.CRDChartDigest),
-		kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", CRDs, CRDs, fields{"spec": release}),
 	}
 }

@@ -16,20 +16,13 @@ import (
 
 var errConcurrent = errors.New("resource changed concurrently, rerun bootstrap")
 
-var errCRDPending = errors.New(crdPending)
 var errOperatorPending = errors.New("waiting for Flux to apply the selected Git revision before updating the operator")
-
-func (a action) operatorRollout() bool {
-	o := a.object
-	return a.grantsSelfUpdate() || o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator && (o.Kind == "OCIRepository" || o.Kind == "HelmRelease")
-}
 
 // Only wait on reads. A new HTTP repository index and a just-published
 // Git revision can take a reconciliation interval to become available.
 func (k client) awaitSources(ctx context.Context, a action) error {
 	dependency := "HelmRepository"
-	schemas := a.object.Kind == "Kustomization"
-	if schemas || a.operatorRollout() {
+	if a.grantsSelfUpdate() {
 		dependency = "Kustomization"
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
@@ -47,8 +40,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 		}
 		wait := false
 		for _, o := range k.desired() {
-			schemaRelease := o.Kind == "HelmRelease" && o.Metadata.Namespace == flux.CRDs
-			if !schemaRelease && (schemas || o.Kind != dependency && o.Kind != "GitRepository") {
+			if o.Metadata.Name == intent.PlatformSource || o.Kind != dependency && o.Kind != "GitRepository" {
 				continue
 			}
 			live, err := k.stable(ctx, o)
@@ -59,9 +51,6 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 				return errConcurrent
 			}
 			revision := k.fluxRevision(k.revision)
-			if schemaRelease {
-				revision = intent.CRDChartDigest
-			}
 			wait = wait || !current(live, o.Kind, revision)
 		}
 		if !wait {
@@ -69,10 +58,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 		}
 		select {
 		case <-ctx.Done():
-			if schemas && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return errCRDPending
-			}
-			if a.operatorRollout() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if a.grantsSelfUpdate() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return errOperatorPending
 			}
 			return ctx.Err()
@@ -106,8 +92,11 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	}
 	var dependencies []kubernetes.Object
 	for _, o := range k.desired() {
-		// The operator consumes the declarations applied by this binding.
-		if (a.object.Kind == "Kustomization" || a.upgrade) && (action{object: o}).operatorRollout() {
+		// The platform sync precedes the instance sync. Delegation comes last.
+		if (a.object.Kind == "Kustomization" || a.upgrade) && (action{object: o}).grantsSelfUpdate() {
+			continue
+		}
+		if a.object.Kind == "Kustomization" && a.object.Metadata.Name == intent.PlatformSource && (o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding || o.Metadata.Name == flux.Reconciler) {
 			continue
 		}
 		if target, ok := targets[key(o)]; ok {
@@ -118,8 +107,8 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			continue
 		}
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
-		installer := a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "HelmRelease" && a.object.Metadata.Namespace == flux.CRDs
-		required := installer && (o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs && o.Kind != "HelmRelease" && a.object.Kind == "HelmRelease")
+		installer := a.object.Kind == "ClusterRoleBinding"
+		required := installer && o.Metadata.Name == flux.CRDInstaller
 		if !required && !a.upgrade && !a.grantsSelfUpdate() && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
 			continue
 		}
@@ -148,7 +137,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		}
 	}
 	if a.grantsSelfUpdate() {
-		if err := k.verifyImageGuard(ctx); err != nil {
+		if err := k.verifySourceGuard(ctx); err != nil {
 			return err
 		}
 	}
@@ -218,9 +207,8 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	if err != nil {
 		return err
 	}
-	if a.operatorRollout() && !a.create && a.object.Kind == "HelmRelease" {
-		// While we waited, the operator may have applied the same digest, or
-		// Helm may have updated only status. Keep the fresh preconditions.
+	if !a.create && a.object.Kind == "OCIRepository" {
+		// Flux status can advance between the plan and the guarded patch.
 		if next == nil {
 			return nil
 		}

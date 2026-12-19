@@ -194,3 +194,18 @@ func TestResumeOnlyVerifiedEnrollmentPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestPlatformAndInstanceBindings(t *testing.T) {
+	c := withCharts(t, synthetic())
+	c.Registry = "packages"
+	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
+	c.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	all, err := expectedBindings(c)
+	if err != nil || all["Kustomization/chomage-system/chomage-platform"] == nil {
+		t.Fatal("missing platform reconciliation", err)
+	}
+	git, err := expectedGit(c)
+	if err != nil || field(child(git["Kustomization"], "spec", "sourceRef"), "kind") != "GitRepository" {
+		t.Fatal("instance sync confused with platform sync", err)
+	}
+}

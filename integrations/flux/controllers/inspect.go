@@ -249,8 +249,12 @@ func inspectInitial(ctx context.Context, k cluster, c intent.Config, live map[st
 				return s, err
 			}
 			kind := field(child(doc, "spec", "names"), "kind")
-			if len(items) > 1 || len(items) == 1 && !matchesBinding(expected[kind], items[0]) {
-				return s, fmt.Errorf("unexpected %s reconciliation during Flux repair, %w", kind, errForeign)
+			for _, item := range items {
+				key := bindingKey(item)
+				if !matchesBinding(expected[key], item) {
+					return s, fmt.Errorf("unexpected %s reconciliation during Flux repair, %w", kind, errForeign)
+				}
+				delete(expected, key)
 			}
 		}
 		return s, checkPods(ctx, k, live)

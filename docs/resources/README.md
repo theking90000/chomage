@@ -50,7 +50,7 @@ spec:
 | `repository` | Canonical SSH URL for the private instance. Bootstrap and Flux use the same `main` branch. |
 | `network` | Name of the [Network](network.md#multiple-networks-and-lan-routes) used by Kubernetes and recovery. Implicit with one Network, required with several. |
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
-| `operator.selfUpdate` | Defaults to `false`. Allows the running operator to [apply image updates](application.md#reserved-application) automatically. The CLI always reconciles the declared digest. |
+| `operator.selfUpdate` | Defaults to `false`. Run bootstrap to grant or revoke [automatic bundle updates](application.md#updating-chomage). |
 | `registry` | Select a Registry by name for the operator and application charts. Omit `charts` when selecting a Registry. |
 | `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-system` for the operator and `chomage-repository` for the protected client. |
 
@@ -62,7 +62,7 @@ Init writes [Key resources](key.md) in a single YAML stream. Use `chomage recove
 
 ## Application
 
-An [Application](application.md) selects a package, version and optional values. Bootstrap resolves [Application/chomage](application.md#reserved-application) into separate CRD and operator HelmReleases.
+An [Application](application.md) selects a package, version and optional values. [Application/chomage](application.md#reserved-application) pins the OCI bundle that supplies the CRD and operator releases.
 
 ## RepositoryApplication
 

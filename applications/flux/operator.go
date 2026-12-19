@@ -1,8 +1,6 @@
 package flux
 
 import (
-	"strings"
-
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -27,30 +25,13 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 			"subjects": []fields{{"kind": "ServiceAccount", "name": account, "namespace": ns}},
 		})
 	}
-	app := c.Applications[intent.PlatformName]
-	repository, digest, _ := strings.Cut(c.OperatorImageRef(), "@")
-	image := fields{"repository": repository, "digest": digest}
-	if c.PullRegistry().Credential != "" {
-		image["pullSecrets"] = []string{RegistrySecret}
-	}
-	values := fields{"workloadNamespace": apps, "image": image}
-	release := pinnedRelease(Operator, OperatorInstaller, Operator, values)
-	// Let Flux resume when capacity returns, keeping the Deployment in place.
-	for _, phase := range []string{"install", "upgrade"} {
-		release[phase].(fields)["strategy"] = fields{"name": "RetryOnFailure", "retryInterval": "1m"}
-	}
-	release["dependsOn"] = []fields{{"name": CRDs, "namespace": CRDs}}
-	hr := kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", ns, Operator, fields{"spec": release})
-	hr.Metadata.Annotations = map[string]string{
-		intent.PlatformVersionAnnotation: app.Version,
-		intent.OperatorImageAnnotation:   intent.OperatorImageDigest,
-	}
 	return []kubernetes.Object{
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(group+"/v1", "Role", apps, Operator, fields{"rules": []fields{
 			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": read},
 			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
 			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
+			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "resourceNames": []string{intent.PlatformName}, "verbs": []string{"delete"}},
 		}}),
 		binding(apps, Operator),
 		kubernetes.Resource("v1", "ServiceAccount", ns, NetworkController, fields{"automountServiceAccountToken": true}),
@@ -67,7 +48,5 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 			{"apiGroups": []string{""}, "resources": []string{"pods", "events"}, "verbs": read},
 		}}),
 		binding(ns, OperatorInstaller),
-		chartSource(c, ns, Operator, intent.OperatorPackage, intent.OperatorChartDigest),
-		hr,
 	}
 }

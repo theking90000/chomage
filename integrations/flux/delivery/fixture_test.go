@@ -73,9 +73,7 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 	}
 	if o.Kind == "HelmRelease" {
 		m["generation"] = float64(1)
-		if o.Metadata.Namespace == flux.CRDs {
-			raw["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.CRDChartDigest, "lastAttemptedRevision": intent.CRDChartVersion + "+" + strings.TrimPrefix(intent.CRDChartDigest, "sha256:")[:12]}
-		}
+
 	}
 	if fluxKind(o.Kind) {
 		m["generation"] = float64(2)
@@ -101,6 +99,10 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 			spec["force"] = false
 			status["lastAppliedRevision"] = revision
 			status["lastAttemptedRevision"] = revision
+			if o.Metadata.Name == intent.PlatformSource {
+				status["lastAppliedRevision"] = intent.PlatformDigest
+				status["lastAttemptedRevision"] = intent.PlatformDigest
+			}
 		}
 	}
 	return raw
@@ -190,9 +192,10 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 		var items []any
 		var api, kind string
 		switch path {
-		case "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
+		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/roles",
+		case "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-crds/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-system/kustomizations",
+			"/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/rolebindings",
 			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-crds/helmreleases",
 			"/api/v1/namespaces/chomage-system/serviceaccounts",
@@ -201,6 +204,12 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-system/rolebindings",
 			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-system/helmreleases":
 			items = []any{}
+			if strings.HasSuffix(path, "/helmreleases") {
+				api, kind = "helm.toolkit.fluxcd.io/v2", "HelmReleaseList"
+			}
+			if strings.HasSuffix(path, "/kustomizations") {
+				api, kind = "kustomize.toolkit.fluxcd.io/v1", "KustomizationList"
+			}
 			for id, o := range f.expected {
 				if collection(o) == path {
 					api, kind = o.APIVersion, o.Kind+"List"

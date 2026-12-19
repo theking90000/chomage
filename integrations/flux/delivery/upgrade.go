@@ -88,7 +88,7 @@ func (k client) desired() []kubernetes.Object {
 	}
 	if len(k.registryAuth) > 0 {
 		secrets = append(secrets, flux.PullSecret(g.WorkloadNamespace, k.registryAuth))
-		if k.config.OperatorImageRef() != "" {
+		if k.config.PlatformRef() != "" {
 			secrets = append(secrets, flux.PullSecret(intent.OperatorNamespace, k.registryAuth), flux.PullSecret(flux.CRDs, k.registryAuth))
 		}
 	}
@@ -184,15 +184,18 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 	// Never recreate a principal or Role under a standing grant. A missing
 	// core Role must not turn a permission expansion into an ordinary create.
 	apps, syncNS := k.config.GitOps.WorkloadNamespace, k.config.GitOps.SyncNamespace
+	const platformSync = "Kustomization/" + intent.OperatorNamespace + "/" + intent.PlatformSource
 	for _, pair := range []struct{ account, roles, name, consumer string }{
 		{syncNS, apps, flux.Reconciler, "Kustomization/" + syncNS + "/" + flux.Binding},
 		{apps, apps, releaseAccount, "HelmRepository/" + apps + "/" + flux.Binding},
 		// The network controller is a separate Deployment in the same release.
 		// Its service account is checked against that workload below.
 		{intent.OperatorNamespace, apps, flux.NetworkController, ""},
-		{intent.OperatorNamespace, apps, flux.Operator, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
-		{flux.CRDs, flux.CRDs, flux.CRDInstaller, "HelmRelease/" + flux.CRDs + "/" + flux.CRDs},
-		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, "HelmRelease/" + intent.OperatorNamespace + "/" + flux.Operator},
+		{intent.OperatorNamespace, apps, flux.Operator, platformSync},
+		{intent.OperatorNamespace, intent.OperatorNamespace, intent.PlatformSource, platformSync},
+		{intent.OperatorNamespace, flux.CRDs, intent.PlatformSource, platformSync},
+		{flux.CRDs, flux.CRDs, flux.CRDInstaller, platformSync},
+		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, platformSync},
 	} {
 		role := k.uids["Role/"+pair.roles+"/"+pair.name] != ""
 		bound := k.uids["RoleBinding/"+pair.roles+"/"+pair.name] != ""
@@ -264,11 +267,29 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			continue
 		}
 		objects := k.desired()
-		for _, kind := range []string{"Role", "RoleBinding", "HelmRelease"} {
+		releases, err := k.list(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", "/apis/helm.toolkit.fluxcd.io/v2/namespaces/"+space+"/helmreleases")
+		if err != nil {
+			return err
+		}
+		name, installer := flux.Operator, flux.OperatorInstaller
+		if space == flux.CRDs {
+			name, installer = flux.CRDs, flux.CRDInstaller
+		}
+		for _, hr := range releases {
+			labels := child(child(hr, "metadata"), "labels")
+			if k.uids["Kustomization/"+intent.OperatorNamespace+"/"+intent.PlatformSource] == "" ||
+				field(hr, "metadata", "namespace") != space || field(hr, "metadata", "name") != name ||
+				field(hr, "spec", "serviceAccountName") != installer ||
+				labels["kustomize.toolkit.fluxcd.io/name"] != intent.PlatformSource ||
+				labels["kustomize.toolkit.fluxcd.io/namespace"] != intent.OperatorNamespace {
+				return fmt.Errorf("unverified HelmRelease in %s", space)
+			}
+		}
+		for _, kind := range []string{"Role", "RoleBinding", "Kustomization"} {
 			approved := map[string]string{}
 			api := rbac
-			if kind == "HelmRelease" {
-				api = "helm.toolkit.fluxcd.io/v2"
+			if kind == "Kustomization" {
+				api = "kustomize.toolkit.fluxcd.io/v1"
 			}
 			for _, o := range objects {
 				if o.Kind == kind && o.Metadata.Namespace == space {
@@ -286,7 +307,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {flux.CRDs, flux.CRDInstaller}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}}
 	if name, _, ok := k.config.RepositoryClient(); ok {
 		accounts = append(accounts, [2]string{g.SyncNamespace, flux.RepositoryBinding}, [2]string{flux.RepositoryNamespace, flux.RepositoryInstaller}, [2]string{flux.RepositoryNamespace, name})
 	}
@@ -362,7 +383,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return false
 		}
 		// Restoring the isolated chart source or release grants no new permissions.
-		if a.object.Kind == "HelmRelease" || a.object.Kind == "OCIRepository" || a.object.Metadata.Name == flux.SelfUpdate {
+		if a.object.Kind == "Kustomization" || a.object.Kind == "OCIRepository" || a.object.Metadata.Name == flux.SelfUpdate {
 			return false
 		}
 		return a.upgrade || a.object.Kind == "Role" || a.create && (releaseObject(a.object) || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount")
@@ -370,10 +391,10 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
 		principals := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}}
-		if k.config.OperatorImageRef() != "" {
-			fresh := k.uids["HelmRelease/"+intent.OperatorNamespace+"/"+flux.Operator] == ""
+		if k.config.PlatformRef() != "" {
+			fresh := k.uids["Kustomization/"+intent.OperatorNamespace+"/"+intent.PlatformSource] == ""
 			if fresh {
-				principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller})
+				principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller}, [2]string{intent.OperatorNamespace, intent.PlatformSource})
 			}
 			if fresh || k.uids["RoleBinding/"+apps+"/"+flux.NetworkController] == "" {
 				if !fresh {

@@ -220,7 +220,7 @@ func TestEmptyClone(t *testing.T) {
 	}
 	if c.Registry != "chomage" || c.PullRegistry() != (intent.Registry{Repository: intent.DefaultRegistry}) ||
 		c.Charts != "oci://"+intent.DefaultRegistry+"/charts" || c.DeliveryPrerequisites() != nil ||
-		c.OperatorImageRef() != intent.DefaultRegistry+"/images/operator@"+intent.OperatorImageDigest {
+		c.PlatformRef() != intent.DefaultRegistry+"/releases/chomage@"+intent.PlatformDigest {
 		t.Fatal("initial instance must install the Application controller from anonymous GHCR")
 	}
 	app := c.Applications[intent.PlatformName]

@@ -51,42 +51,32 @@ metadata:
   name: chomage
 spec:
   package: chomage
-  version: 1.2.0
+  version: 1.3.0
+  digest: sha256:6ee0181bbce6bd520e7034a8e3d076ca7f680ddbe121f8de6b83b266f0fd182a
 ```
 
-The [product version](../../configuration/intent/platform.go) selects two pinned charts and the default operator image. The [Registry](registry.md) supplies their repository. Bootstrap reads this Application directly from Git, even before its Kubernetes API exists.
+The version identifies the published release for readers. **The digest selects the bytes.** Update both fields together. Changing the version alone never moves the pin. The CLI checks the version format without consulting a tag or a built-in release catalog. The [defaults](../../configuration/intent/platform.go) only seed new instances.
 
-| HelmRelease | Chart for 1.2.0 | Installer authority |
-|---|---|---|
-| `chomage-crds/chomage-crds` | `chomage-crds` 1.0.0 | Install Chomage API definitions |
-| `chomage-system/chomage-operator` | `operator` 1.1.0 | Deploy the controllers after the CRD release is ready |
+The [Registry](registry.md) supplies the address. Flux fetches `<registry>/releases/chomage` by digest. The [bundle](../../applications/chomage/release/) contains two OCIRepositories pinned to chart digests and two HelmReleases. The operator image digest is part of the bundle. This Application accepts no component values.
 
-Bootstrap owns both release specifications and their permissions. The operator release depends on the CRD release through Flux `dependsOn`. The two component names and packages are reserved. There is no workload release named `chomage`.
-
-The only optional override is `spec.values.image.digest`. Set it to the full operator image digest to change the executable independently of the charts. Remove the override to restore the version's default. Bootstrap records the approved version and default digest on the operator HelmRelease. Every run of `chomage` reconciles the effective image, including recovery when the operator is unavailable.
-
-By default, changing the image requires running `chomage` after pushing. To let the running operator also apply image changes automatically, set this field on the existing Cluster.
-
-```yaml
-spec:
-  operator:
-    selfUpdate: true
-```
-
-Run `chomage` to grant access. Bootstrap checks the admission policy before granting the operator permission to patch only `spec.values.image.digest` on `chomage-system/chomage-operator`. Setting `selfUpdate: false` and running `chomage` revokes that permission without changing the declared digest.
-
-| What changed | Who acts |
+| HelmRelease | Installer authority |
 |---|---|
-| Only the image digest, with self-update enabled | The running controller reads the system HelmRelease, then fetches the latest Application directly from Kubernetes. It patches only the digest if the release UID and resource version still match. |
-| The platform version | Run a CLI supporting the declared version. Bootstrap reconciles both releases. The controller waits for the protected version on its release to match Git. |
-| The self-update flag | Run `chomage` to reconcile the grant. |
+| `chomage-crds/chomage-crds` | Install Chomage API definitions |
+| `chomage-system/chomage-operator` | Deploy the controllers after the CRD release is ready |
 
-The reserved Application reports `BootstrapManaged` when the controller cannot access the release, `BootstrapRequired` when the platform version differs or the protected defaults are missing, and `ImageReconciled` when the release selects the requested digest. Check the system HelmRelease and Pods for rollout health.
+## Updating Chomage
 
-**Review who can edit the Application.** A writer can select code that runs with the operator's privileges. With self-update enabled, Flux applies the Application and the operator acts on the change automatically. With it disabled, review the digest using `chomage --plan` before running `chomage`.
+Bootstrap seeds the source directly from the checkout. The platform Kustomization owns both chart sources and both HelmReleases. Only Flux writes their specifications.
 
-Flux's Helm controller rolls out the updated release in either case. To recover from a broken image, commit and push a working digest and run `chomage`. Removing the Application leaves both platform releases in place and blocks the next bootstrap.
+| `Cluster.spec.operator.selfUpdate` | Who updates the existing bundle digest |
+|---|---|
+| `false` (default) | Run `chomage` after pushing. Bootstrap revokes any previous delegation before patching the source. |
+| `true` | Run `chomage` once to grant access. The controller then reads the live Application and patches only `spec.ref.digest` on `chomage-system/chomage-platform`. Bootstrap observes this field while delegated. |
 
-Each release references a digest-pinned `OCIRepository` directly. Flux retries failed operator installs and upgrades every minute. These retries use the release's existing desired values. Check the HelmRelease for readiness.
+The Git pin is trusted. Review it like executable code. A release can change the platform within its installer permissions. The registry URL, service accounts and admission policy remain under bootstrap control. There is no automatic version selection.
+
+`SourceReconciled` means the source selects the desired digest. `BootstrapManaged` means the operator cannot patch the source. Check the [platform Kustomization and releases](../gitops.md#operator) for rollout health. To recover a broken controller, commit a known good pin with self-update disabled and run `chomage`.
+
+The reserved Application owns no ordinary release. The controller removes a stale same-name workload HelmRelease only after checking its controller reference, UID and installer. Deleting the platform Application leaves the protected releases in place and blocks bootstrap.
 
 The [operator chart](../../applications/operator/chart/templates/deployment.yaml) runs the Application and Network controllers as separate Deployments. They share an image and have different service accounts. Each has one replica. Its default rolling update permits one extra Pod and zero unavailable Pods. When the Pod template changes, Kubernetes normally keeps the old Pod while the new image downloads. The new Pod needs spare capacity. Without a readiness probe, Kubernetes can consider it ready before its watches have synchronized.

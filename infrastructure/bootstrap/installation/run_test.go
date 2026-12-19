@@ -31,16 +31,16 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	c.Applications = map[string]intent.Application{}
 	app := intent.DefaultPlatform()
-	app.Values = map[string]any{"image": map[string]any{}}
-	c.Applications[intent.PlatformName] = app
-	image := app.Values["image"].(map[string]any)
+	app.Version = "9.0.0"
 	for _, enabled := range []bool{false, true} {
 		c.Cluster.Operator.SelfUpdate = enabled
-		image["digest"] = "sha256:" + strings.Repeat("b", 64)
+		app.Digest = "sha256:" + strings.Repeat("b", 64)
+		c.Applications[intent.PlatformName] = app
 		must(t, c.DeliveryPrerequisites())
-		image["digest"] = "latest"
+		app.Digest = "latest"
+		c.Applications[intent.PlatformName] = app
 		if c.DeliveryPrerequisites() == nil {
-			t.Fatal("accepted a mutable operator image")
+			t.Fatal("accepted a mutable platform release")
 		}
 	}
 	c.Cluster.Operator.SelfUpdate = false

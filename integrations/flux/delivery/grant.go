@@ -23,7 +23,7 @@ import (
 // Grants are operator policy, outside the instance checkout. An edit to the
 // Git configuration alone cannot grant access to another cluster or workload.
 type Grant struct {
-	OperatorImage     string    `json:"operatorImage,omitempty"`
+	PlatformArtifact  string    `json:"platformArtifact,omitempty"`
 	Expires           time.Time `json:"expires"`
 	SystemUID         string    `json:"systemUID"`
 	Repository        string    `json:"repository"`
@@ -75,8 +75,8 @@ func (g Grant) check(c intent.Config, now time.Time) error {
 	if !now.Before(g.Expires) {
 		return errors.New("delivery approval expired")
 	}
-	if !validScope(c) || g.Charts != c.Charts || g.OperatorImage != c.OperatorImageRef() {
-		return errors.New("delivery approval must match the configured chart repository and operator image")
+	if !validScope(c) || g.Charts != c.Charts || g.PlatformArtifact != c.PlatformRef() {
+		return errors.New("delivery approval must match the configured chart repository and platform artifact")
 	}
 	s := c.GitOps
 	if g.SystemUID != c.Cluster.Trust.SystemUID || g.Repository != s.Repository || g.Branch != s.Branch || g.SyncNamespace != s.SyncNamespace || g.WorkloadNamespace != s.WorkloadNamespace {
@@ -138,7 +138,7 @@ func (a approval) authorizedOnce(c intent.Config) (approval, error) {
 	s := c.GitOps
 	a.grant = Grant{
 		Expires: time.Now().Add(5 * time.Minute), SystemUID: c.Cluster.Trust.SystemUID,
-		Repository: s.Repository, Branch: s.Branch, Charts: c.Charts, OperatorImage: c.OperatorImageRef(), SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace,
+		Repository: s.Repository, Branch: s.Branch, Charts: c.Charts, PlatformArtifact: c.PlatformRef(), SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace,
 		HostKeysSHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(a.knownHosts)),
 		MachineUUID:    c.Machines[c.ControlPlanes()[0]].Identity.UUID,
 	}
@@ -213,7 +213,7 @@ func decodeGrant(b []byte, g *Grant) bool {
 			return false
 		}
 		switch key {
-		case "expires", "systemUID", "repository", "branch", "charts", "operatorImage", "syncNamespace", "workloadNamespace", "hostKeysSHA256", "machineUUID":
+		case "expires", "systemUID", "repository", "branch", "charts", "platformArtifact", "syncNamespace", "workloadNamespace", "hostKeysSHA256", "machineUUID":
 		default:
 			return false
 		}

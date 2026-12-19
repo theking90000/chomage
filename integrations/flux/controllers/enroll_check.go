@@ -118,10 +118,22 @@ func (e enrollment) check(ctx context.Context, k cluster, c intent.Config, live 
 // No credentials are loaded and no Secret is read or serialized.
 func expectedGit(c intent.Config) (map[string]object, error) {
 	all, err := expectedBindings(c)
-	if err != nil || all["GitRepository"] == nil || all["Kustomization"] == nil {
+	if err != nil || c.GitOps == nil {
 		return nil, errExport
 	}
-	return map[string]object{"GitRepository": all["GitRepository"], "Kustomization": all["Kustomization"]}, nil
+	pair := map[string]object{}
+	for _, kind := range []string{"GitRepository", "Kustomization"} {
+		doc := all[kind+"/"+c.GitOps.SyncNamespace+"/"+flux.Binding]
+		if doc == nil {
+			return nil, errExport
+		}
+		pair[kind] = doc
+	}
+	return pair, nil
+}
+
+func bindingKey(o object) string {
+	return field(o, "kind") + "/" + field(child(o, "metadata"), "namespace") + "/" + name(o)
 }
 
 func expectedBindings(c intent.Config) (map[string]object, error) {
@@ -137,10 +149,11 @@ func expectedBindings(c intent.Config) (map[string]object, error) {
 		if err != nil || json.Unmarshal(raw, &doc) != nil {
 			return nil, errExport
 		}
-		if bindings[resource.Kind] != nil {
+		key := bindingKey(doc)
+		if bindings[key] != nil {
 			return nil, errExport
 		}
-		bindings[resource.Kind] = doc
+		bindings[key] = doc
 	}
 	return bindings, nil
 }

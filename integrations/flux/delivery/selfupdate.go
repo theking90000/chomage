@@ -20,10 +20,10 @@ func (a action) grantsSelfUpdate() bool {
 
 // Admission policy registration is asynchronous. Before binding the role,
 // require a successful digest-only dry run and rejection of an extra field.
-func (k client) verifyImageGuard(ctx context.Context) error {
-	release := kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", intent.OperatorNamespace, flux.Operator, nil)
-	path := collection(release) + "/" + flux.Operator + "?dryRun=All&fieldManager=" + manager
-	patch := []kubernetes.Fields{{"op": "replace", "path": reconcile.ImagePath, "value": flux.ProbeDigest}}
+func (k client) verifySourceGuard(ctx context.Context) error {
+	release := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", intent.OperatorNamespace, intent.PlatformSource, nil)
+	path := collection(release) + "/" + intent.PlatformSource + "?dryRun=All&fieldManager=" + manager
+	patch := []kubernetes.Fields{{"op": "replace", "path": reconcile.DigestPath, "value": flux.ProbeDigest}}
 	allow, _ := json.Marshal(patch)
 	deny, _ := json.Marshal(append(patch, kubernetes.Fields{"op": "replace", "path": "/spec/interval", "value": "9m"}))
 	for range 10 {

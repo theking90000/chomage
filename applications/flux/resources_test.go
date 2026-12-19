@@ -7,16 +7,16 @@ import (
 	"testing"
 
 	"github.com/google/cel-go/cel"
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 	"go.yaml.in/yaml/v3"
 )
 
 func TestSchemaInstaller(t *testing.T) {
 	type fields = kubernetes.Fields
-	c := config(t)
 	var names []string
 	var expression string
-	for _, o := range crdResources(c, nil) {
+	for _, o := range crdResources(nil) {
 		switch o.Kind {
 		case "ClusterRole":
 			for _, rule := range o.Fields["rules"].([]fields) {
@@ -67,14 +67,39 @@ func TestSchemaInstaller(t *testing.T) {
 			t.Fatal("unapproved chart entry", path, e)
 		}
 		check(o, nil, true)
-		prior := fields{OwnerLabel: Owner, InstanceLabel: c.Cluster.Trust.SystemUID}
+		prior := fields{OwnerLabel: "unrelated"}
 		old := fields{"metadata": fields{"labels": prior}}
-		check(o, old, true)
-		prior[InstanceLabel] = "unrelated"
 		check(o, old, false)
 		prior["helm.toolkit.fluxcd.io/name"], prior["helm.toolkit.fluxcd.io/namespace"] = CRDs, CRDs
 		check(o, old, true)
 		o.Metadata.Name = "others.chomage.dev"
 		check(o, nil, false)
+	}
+}
+
+func TestBundleApplyScope(t *testing.T) {
+	c := config(t)
+	want := map[string]string{CRDs: CRDs, intent.OperatorNamespace: Operator}
+	for _, o := range platformResources(c) {
+		if o.Kind != "Role" {
+			continue
+		}
+		name := want[o.Metadata.Namespace]
+		rules := o.Fields["rules"].([]kubernetes.Fields)
+		if name == "" || len(rules) != 2 {
+			t.Fatal("unexpected platform role", o.Metadata.Namespace)
+		}
+		for i, r := range rules {
+			kind := []string{"ocirepositories", "helmreleases"}[i]
+			if !slices.Equal(r["resourceNames"].([]string), []string{name}) ||
+				!slices.Equal(r["resources"].([]string), []string{kind}) ||
+				!slices.Equal(r["verbs"].([]string), []string{"get", "create", "patch", "delete"}) {
+				t.Fatal("expected scoped apply and prune permissions", r)
+			}
+		}
+		delete(want, o.Metadata.Namespace)
+	}
+	if len(want) != 0 {
+		t.Fatal("missing installer role")
 	}
 }
