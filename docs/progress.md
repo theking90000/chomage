@@ -1,11 +1,11 @@
 # Verification guide
 
-Run these checks from the product checkout. Use the [resource reference](resources/README.md) when writing a real instance. The example below is an **unkeyed offline fixture** with synthetic observations.
+Run these checks from the product checkout. Use the [resource reference](resources/README.md) when writing a real instance. The [offline fixture](../tests/fixtures/offline/) contains historical, unkeyed declarations and synthetic observations.
 
 ```sh
 make build operator
-bin/chomage --config examples/chomage.yaml --validate
-bin/chomage --config examples/chomage.yaml --offline examples/observed.json --json
+bin/chomage --config tests/fixtures/offline/chomage.yaml --validate
+bin/chomage --config tests/fixtures/offline/chomage.yaml --offline tests/fixtures/offline/observed.json --json
 python3 tests/init_recovery.py
 ```
 

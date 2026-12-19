@@ -10,7 +10,7 @@ import (
 
 func demo(t *testing.T) intent.Config {
 	t.Helper()
-	c, err := intent.Load("../../../examples/chomage.yaml")
+	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

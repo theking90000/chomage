@@ -76,7 +76,7 @@ func TestRejectPartialMachinePins(t *testing.T) {
 	f[declaredPath] = declaration(t, "")
 	got, err := f.Draft()
 	must(t, err)
-	pinned, err := intent.Load("../../../examples/chomage.yaml")
+	pinned, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	got.Cluster.Trust = pinned.Cluster.Trust
 	if got.Validate() == nil || got.ValidateCredentials() == nil {

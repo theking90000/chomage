@@ -41,7 +41,7 @@ func offeredHost(t *testing.T, address string, port uint16, line string) hostPro
 }
 
 func machine(t *testing.T) intent.Machine {
-	c, err := intent.Load("../../../examples/chomage.yaml")
+	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon"

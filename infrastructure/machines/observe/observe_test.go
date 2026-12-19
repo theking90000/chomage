@@ -88,7 +88,7 @@ func (f *fake) kube(_ context.Context, path string) ([]byte, error) {
 
 func newFake(t *testing.T) (intent.Config, *fake) {
 	t.Helper()
-	c, err := intent.Load("../../../examples/chomage.yaml")
+	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

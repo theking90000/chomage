@@ -99,4 +99,4 @@ The [schema chart](../../applications/chomage/crds/chart/crds/) reserves the old
 
 Before upgrading a historical instance, preserve a trusted copy of its resources and encrypted credentials. Verify the signing roots, machine identities, peer keys, addresses, endpoints, routes and source restrictions. Review the equivalent declarations and firewall policy before changing Git or allowing Flux to prune obsolete objects. If the identities or access restrictions cannot be preserved, stop for manual review. There is no automatic conversion, credential rotation or lease allocation.
 
-The unkeyed [offline fixture](../../examples/chomage.yaml) can still carry synthetic trust and inline roles. The offline loader can also read a single historical Tunnel with explicit peers, separate from Network declarations. These formats provide no live authority.
+The unkeyed [offline fixture](../../tests/fixtures/offline/chomage.yaml) can still carry synthetic trust and inline roles. The offline loader can also read a single historical Tunnel with explicit peers, separate from Network declarations. These formats provide no live authority.

@@ -17,7 +17,7 @@ import (
 
 func config(t *testing.T) intent.Config {
 	t.Helper()
-	c, e := intent.Load("../../../examples/chomage.yaml")
+	c, e := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -91,7 +91,7 @@ func TestDirectResources(t *testing.T) {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	base, err := os.ReadFile("../../../examples/chomage.yaml")
+	base, err := os.ReadFile("../../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

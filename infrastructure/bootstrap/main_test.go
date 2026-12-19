@@ -9,7 +9,7 @@ import (
 )
 
 func TestVerboseProgressLeavesJSONUnchanged(t *testing.T) {
-	args := []string{"--config", "../../examples/chomage.yaml", "--validate", "--json"}
+	args := []string{"--config", "../../tests/fixtures/offline/chomage.yaml", "--validate", "--json"}
 	var normal, verbose, logs bytes.Buffer
 	if run(t.Context(), args, &normal, &logs) != 0 || logs.Len() != 0 {
 		t.Fatal("expected silent validation")
@@ -25,8 +25,8 @@ func TestVerboseProgressLeavesJSONUnchanged(t *testing.T) {
 func TestCLI(t *testing.T) {
 	t.Setenv("TALOSCONFIG", "")
 	t.Setenv("KUBECONFIG", "")
-	file := "../../examples/chomage.yaml"
-	state := "../../examples/observed.json"
+	file := "../../tests/fixtures/offline/chomage.yaml"
+	state := "../../tests/fixtures/offline/observed.json"
 	bad := filepath.Join(t.TempDir(), "invalid.yaml")
 	if err := os.WriteFile(bad, []byte("unknown: UNPRINTABLE\n"), 0600); err != nil {
 		t.Fatal(err)

@@ -11,7 +11,7 @@ import (
 )
 
 func TestExternalPeerChangesPreserveRecovery(t *testing.T) {
-	c, err := intent.Load("../../../examples/chomage.yaml")
+	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "apps"}
 	public := func(b byte) string {

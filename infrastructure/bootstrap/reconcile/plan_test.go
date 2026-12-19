@@ -12,11 +12,11 @@ import (
 
 func sample(t *testing.T) (intent.Config, State) {
 	t.Helper()
-	c, err := intent.Load("../../../examples/chomage.yaml")
+	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile("../../../examples/observed.json")
+	b, err := os.ReadFile("../../../tests/fixtures/offline/observed.json")
 	if err != nil {
 		t.Fatal(err)
 	}

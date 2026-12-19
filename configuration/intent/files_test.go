@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const example = "../../examples/chomage.yaml"
+const example = "../../tests/fixtures/offline/chomage.yaml"
 const repository = "ssh://git@git.example.org/group/instance.git"
 
 func splitFixture(t *testing.T) (Config, Files) {

@@ -13,7 +13,7 @@ import (
 
 func TestVerifySingle(t *testing.T) {
 	r := synthetic(t)
-	c, err := intent.Load("../../../examples/chomage.yaml")
+	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	c.Cluster.Name = r.Name
 	trust, tc, kc, err := InitialClients(t.Context(), r)

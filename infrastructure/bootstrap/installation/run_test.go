@@ -24,7 +24,7 @@ const (
 
 func installedPlatform(t *testing.T) intent.Config {
 	t.Helper()
-	c, err := intent.Load("../../../examples/chomage.yaml")
+	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	c.GitOps = &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads, Branch: "main"}
 	if c.DeliveryPrerequisites() == nil {

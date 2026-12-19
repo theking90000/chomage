@@ -50,7 +50,7 @@ On a new workstation, clone the private instance and run `chomage recovery check
 ## Develop offline
 
 ```sh
-bin/bootstrap --config examples/chomage.yaml --offline examples/observed.json
+bin/bootstrap --config tests/fixtures/offline/chomage.yaml --offline tests/fixtures/offline/observed.json
 make check
 python3 tests/init_recovery.py
 python3 applications/dashboard/chart-tests/check.py
@@ -59,6 +59,6 @@ make cross
 make arm-test
 ```
 
-The example is synthetic. The CLI reports exit code 0 for successful validation or convergence, 1 for invalid input or a local failure, 2 for pending changes and 3 for a blocked plan. `--json` excludes machine addresses, MACs, UUIDs and keys. The arm64 tests use user-mode QEMU. The [frontend](applications/dashboard/frontend/) has its own Node build and tests.
+The [offline fixture](tests/fixtures/offline/) uses historical YAML and synthetic observations. For a new instance, use the [current resource examples](docs/resources/README.md). The CLI reports exit code 0 for successful validation or convergence, 1 for invalid input or a local failure, 2 for pending changes and 3 for a blocked plan. `--json` excludes machine addresses, MACs, UUIDs and keys. The arm64 tests use user-mode QEMU. The [frontend](applications/dashboard/frontend/) has its own Node build and tests.
 
 [Architecture and ownership](docs/architecture.md) · [Coverage of the reference infrastructure](docs/coverage.md) · [Recovery](docs/recovery.md)
