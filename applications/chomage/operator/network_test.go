@@ -61,7 +61,7 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 		cond, _, _ := unstructured.NestedSlice(net.Object, "status", "conditions")
-		if len(cond) != 1 || cond[0].(fields)["reason"] != want {
+		if len(cond) == 0 || cond[0].(fields)["reason"] != want {
 			t.Fatalf("expected %s, got %v", want, cond)
 		}
 	}
@@ -85,11 +85,19 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	net.Object["status"].(fields)["verifiedPlan"] = plan.Fingerprint
+	status := net.Object["status"].(fields)
+	status["verifiedPlan"] = plan.Fingerprint
+	status["conditions"] = append(status["conditions"].([]any), fields{
+		"type": "Other", "status": "True", "reason": "Independent", "message": "",
+		"lastTransitionTime": "2025-01-01T00:00:00Z",
+	})
 	if err := n.Status().Update(ctx, net); err != nil {
 		t.Fatal(err)
 	}
 	check("VerifiedByBootstrap")
+	if conditions := net.Object["status"].(fields)["conditions"].([]any); len(conditions) != 2 || conditions[1].(fields)["type"] != "Other" {
+		t.Fatal("lost unrelated Network condition")
+	}
 	version := net.GetResourceVersion()
 	check("VerifiedByBootstrap")
 	if net.GetResourceVersion() != version {
