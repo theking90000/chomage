@@ -121,8 +121,10 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 			return "", fmt.Errorf("binding changed during verification, inspect %s", o.Kind)
 		}
 		if o.Kind == "HelmRelease" && o.Metadata.Namespace == flux.CRDs && pending == "" {
-			if !current(live, o.Kind, flux.CRDChartDigest) {
+			if !current(live, o.Kind, intent.CRDChartDigest) {
 				pending = crdPending
+			} else if !chartVersionMatches(live, intent.CRDChartVersion, intent.CRDChartDigest) {
+				return "", errors.New("CRD chart version differs from the platform release")
 			}
 		} else if o.Kind == "HelmRelease" && pending == "" {
 			if !current(live, o.Kind, intent.OperatorChartDigest) {
@@ -136,8 +138,8 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 						pending = operatorStalled
 					}
 				}
-			} else if !chartVersionMatches(live, k.config.Applications[intent.OperatorName].Version, intent.OperatorChartDigest) {
-				return "", errors.New("operator chart version differs from the declared Application")
+			} else if !chartVersionMatches(live, intent.OperatorChartVersion, intent.OperatorChartDigest) {
+				return "", errors.New("operator chart version differs from the platform release")
 			}
 		}
 		if pending == "" && fluxKind(o.Kind) && !current(live, o.Kind, revision) {

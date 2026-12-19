@@ -17,7 +17,7 @@ import (
 )
 
 func TestBootstrapOwnsOperator(t *testing.T) {
-	for name, pkg := range map[string]string{"chomage-operator": "http", "another": "operator"} {
+	for name, pkg := range map[string]string{"chomage-operator": "http", "another": "operator", "chomage": "http", "other": "chomage", "third": "chomage-crds"} {
 		app := &object{Object: fields{"metadata": fields{"name": name, "uid": "example"}, "spec": fields{"package": pkg, "version": "1.0.0"}}}
 		if releaseFor(app) != nil {
 			t.Fatal("reserved release reached ordinary reconciliation")
@@ -27,12 +27,12 @@ func TestBootstrapOwnsOperator(t *testing.T) {
 
 func TestOperatorImage(t *testing.T) {
 	ctx := t.Context()
-	name := intent.OperatorName
+	name := intent.PlatformName
 	digest := "sha256:" + strings.Repeat("a", 64)
 	app := &object{Object: fields{"apiVersion": "chomage.dev/v1", "kind": "Application", "metadata": fields{"name": name, "namespace": "apps"},
-		"spec": fields{"package": "operator", "version": "2.3.4", "values": fields{"image": fields{"digest": digest}}}}}
-	hr := &object{Object: fields{"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": fields{"name": name, "namespace": intent.OperatorNamespace, "uid": "example", "resourceVersion": "12"},
-		"status": fields{"history": []any{fields{"chartVersion": "2.3.4+0123456789ab"}}},
+		"spec": fields{"package": "chomage", "version": "2.3.4", "values": fields{"image": fields{"digest": digest}}}}}
+	hr := &object{Object: fields{"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": fields{"name": intent.OperatorName, "annotations": fields{intent.PlatformVersionAnnotation: "2.3.4", intent.OperatorImageAnnotation: "sha256:" + strings.Repeat("b", 64)}, "namespace": intent.OperatorNamespace, "uid": "example", "resourceVersion": "12"},
+		"status": fields{"history": []any{fields{"chartVersion": "1.1.0+0123456789ab"}}},
 		"spec":   fields{"values": fields{"image": fields{"digest": "sha256:" + strings.Repeat("b", 64), "repository": "original"}}}}}
 	enabled, writes := false, 0
 	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, hr).WithInterceptorFuncs(interceptor.Funcs{
@@ -43,7 +43,7 @@ func TestOperatorImage(t *testing.T) {
 			return cl.Get(ctx, key, obj, opts...)
 		},
 		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
-			if obj.GetNamespace() != intent.OperatorNamespace {
+			if obj.GetNamespace() != intent.OperatorNamespace || obj.GetName() != intent.OperatorName {
 				t.Fatal("unexpected patch target")
 			}
 			writes++
@@ -85,7 +85,24 @@ func TestOperatorImage(t *testing.T) {
 	if err := api.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
 		t.Fatal(err)
 	}
-	latest.Object["spec"] = fields{"package": "operator", "version": "2.4.0", "values": fields{"image": fields{"digest": "sha256:" + strings.Repeat("d", 64)}}}
+	unstructured.RemoveNestedField(latest.Object, "spec", "values")
+	if err := api.Update(ctx, latest); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.reconcile(ctx, client.ObjectKeyFromObject(app)); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Get(ctx, client.ObjectKeyFromObject(hr), got); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := unstructured.NestedString(got.Object, "spec", "values", "image", "digest"); writes != 1 || v != hr.GetAnnotations()[intent.OperatorImageAnnotation] {
+		t.Fatal("removing the override must restore the protected default")
+	}
+	writes = 0
+	if err := api.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
+		t.Fatal(err)
+	}
+	latest.Object["spec"] = fields{"package": "chomage", "version": "2.4.0", "values": fields{"image": fields{"digest": "sha256:" + strings.Repeat("d", 64)}}}
 	if err := api.Update(ctx, latest); err != nil {
 		t.Fatal(err)
 	}

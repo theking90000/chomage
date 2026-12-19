@@ -53,7 +53,11 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 	for k := range o.Metadata.Labels {
 		labels["f:"+k] = obj{}
 	}
-	fields := obj{"f:metadata": obj{"f:labels": labels}}
+	annotations := obj{}
+	for k := range o.Metadata.Annotations {
+		annotations["f:"+k] = obj{}
+	}
+	fields := obj{"f:metadata": obj{"f:labels": labels, "f:annotations": annotations}}
 	for k := range o.Fields {
 		tracked := obj{}
 		for sub := range child(raw, k) {
@@ -70,7 +74,7 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 	if o.Kind == "HelmRelease" {
 		m["generation"] = float64(1)
 		if o.Metadata.Namespace == flux.CRDs {
-			raw["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": flux.CRDChartDigest}
+			raw["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.CRDChartDigest, "lastAttemptedRevision": intent.CRDChartVersion + "+" + strings.TrimPrefix(intent.CRDChartDigest, "sha256:")[:12]}
 		}
 	}
 	if fluxKind(o.Kind) {

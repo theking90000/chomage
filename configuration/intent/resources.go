@@ -215,6 +215,9 @@ func Split(c Config) (Files, error) {
 	add := func(kind, name, p string, spec any) error {
 		data, e := Encode(NewResource(kind, name, spec))
 		if e == nil {
+			if prev := f[p]; len(prev) > 0 {
+				data = bytes.Join([][]byte{prev, data}, documentSeparator(prev))
+			}
 			f[p] = data
 		}
 		return e
@@ -270,7 +273,11 @@ func Split(c Config) (Files, error) {
 		if a.Repository != nil {
 			spec = repositoryApplication{a, *a.Repository}
 		}
-		if e := add(a.Kind(), name, "app-"+name+".yaml", spec); e != nil {
+		path := "app-" + name + ".yaml"
+		if name == PlatformName {
+			path = RootFile
+		}
+		if e := add(a.Kind(), name, path, spec); e != nil {
 			return nil, e
 		}
 	}

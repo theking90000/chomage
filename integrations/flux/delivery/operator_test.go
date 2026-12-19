@@ -22,9 +22,10 @@ func TestOperatorDelegation(t *testing.T) {
 	k, api := fixture(t, "empty", false, oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
 	declared := "sha256:" + strings.Repeat("a", 64)
-	child(k.config.Applications[intent.OperatorName].Values, "image")["digest"] = declared
+	app := intent.DefaultPlatform()
+	app.Values = obj{"image": obj{"digest": declared}}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: app}
 	k.config.Cluster.Operator.SelfUpdate = true
 	const id = "HelmRelease/chomage-system/chomage-operator"
 	const grant = "RoleBinding/chomage-system/" + flux.SelfUpdate
@@ -154,7 +155,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	k, api := fixture(t, "empty", false, oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage", Credential: "pull"}}
-	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
 	k.clusterWriter = []byte("fixture writer")
 	k.registryAuth = []byte(`{"auths":{"registry.example.org":{"auth":"dTpw"}}}`)
 	ctx := t.Context()
@@ -189,7 +190,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 		t.Fatal("missing chart credential")
 	}
 	crdSource := api.live["OCIRepository/chomage-crds/chomage-crds"]
-	if field(crdSource, "spec", "ref", "digest") != flux.CRDChartDigest || field(crdSource, "spec", "secretRef", "name") != flux.RegistrySecret {
+	if field(crdSource, "spec", "ref", "digest") != intent.CRDChartDigest || field(crdSource, "spec", "secretRef", "name") != flux.RegistrySecret {
 		t.Fatal("missing private schema chart pin or pull credential")
 	}
 	schema := api.live["HelmRelease/chomage-crds/chomage-crds"]
@@ -201,12 +202,32 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if pending, e := k.postconditions(ctx, oid); e != nil || pending != crdPending {
 		t.Fatal("stale CRD release must block readiness", pending, e)
 	}
-	status["lastAttemptedRevisionDigest"] = flux.CRDChartDigest
+	status["lastAttemptedRevisionDigest"] = intent.CRDChartDigest
 	source := api.live["OCIRepository/chomage-system/chomage-operator"]
 	if field(source, "spec", "secretRef", "name") != "chomage-registry" {
 		t.Fatal("missing private operator chart credential")
 	}
 	release := api.live["HelmRelease/chomage-system/chomage-operator"]
+	deps := child(release, "spec")["dependsOn"]
+	if !reflect.DeepEqual(deps, []any{obj{"name": flux.CRDs, "namespace": flux.CRDs}}) ||
+		field(release, "metadata", "annotations", intent.PlatformVersionAnnotation) != intent.PlatformVersion ||
+		field(release, "metadata", "annotations", intent.OperatorImageAnnotation) != intent.OperatorImageDigest ||
+		field(release, "spec", "serviceAccountName") != flux.OperatorInstaller ||
+		field(source, "spec", "url") != oci+"/operator" || field(crdSource, "spec", "url") != oci+"/chomage-crds" {
+		t.Fatal("expected separate chart sources, installers and a dependency on the CRDs")
+	}
+	const releaseID = "HelmRelease/chomage-system/chomage-operator"
+	previous := serverObject(t, api.expected[releaseID])
+	delete(child(previous, "metadata"), "annotations")
+	delete(child(previous, "spec"), "dependsOn")
+	change, err := k.inspect(api.expected[releaseID], previous)
+	if err != nil || change == nil || len(change.patch) != 4 {
+		t.Fatal("expected guarded dependency and defaults patch", err)
+	}
+	child(previous, "spec")["dependsOn"] = []any{obj{"name": "unrelated"}}
+	if _, err = k.inspect(api.expected[releaseID], previous); err == nil {
+		t.Fatal("accepted a foreign dependency")
+	}
 	pulls := child(child(child(release, "spec"), "values"), "image")["pullSecrets"].([]any)
 	if len(pulls) != 1 || pulls[0] != "chomage-registry" {
 		t.Fatal("missing private operator image credential")
@@ -231,7 +252,7 @@ func TestNewControllerInExistingRelease(t *testing.T) {
 	k, api := fixture(t, "complete", false, oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 		if o.Metadata.Name != flux.NetworkController {
@@ -258,7 +279,7 @@ func TestOperatorBootstrap(t *testing.T) {
 	k, api := fixture(t, "core", false, oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 	}
@@ -325,7 +346,7 @@ func TestOperatorBootstrap(t *testing.T) {
 		t.Fatal("stale failure blocked the new HelmRelease generation", pending, err)
 	}
 	child(release, "metadata")["generation"] = float64(1)
-	release["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.OperatorChartDigest, "lastAttemptedRevision": intent.DefaultOperator().Version + "+" + strings.TrimPrefix(intent.OperatorChartDigest, "sha256:")[:12]}
+	release["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.OperatorChartDigest, "lastAttemptedRevision": intent.OperatorChartVersion + "+" + strings.TrimPrefix(intent.OperatorChartDigest, "sha256:")[:12]}
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
 		t.Fatal("controller failed verification", pending, err)
 	}

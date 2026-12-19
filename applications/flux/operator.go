@@ -27,7 +27,7 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 			"subjects": []fields{{"kind": "ServiceAccount", "name": account, "namespace": ns}},
 		})
 	}
-	app := c.Applications[Operator]
+	app := c.Applications[intent.PlatformName]
 	repository, digest, _ := strings.Cut(c.OperatorImageRef(), "@")
 	image := fields{"repository": repository, "digest": digest}
 	if c.PullRegistry().Credential != "" {
@@ -38,6 +38,12 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 	// Let Flux resume when capacity returns, keeping the Deployment in place.
 	for _, phase := range []string{"install", "upgrade"} {
 		release[phase].(fields)["strategy"] = fields{"name": "RetryOnFailure", "retryInterval": "1m"}
+	}
+	release["dependsOn"] = []fields{{"name": CRDs, "namespace": CRDs}}
+	hr := kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", ns, Operator, fields{"spec": release})
+	hr.Metadata.Annotations = map[string]string{
+		intent.PlatformVersionAnnotation: app.Version,
+		intent.OperatorImageAnnotation:   intent.OperatorImageDigest,
 	}
 	return []kubernetes.Object{
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
@@ -61,7 +67,7 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 			{"apiGroups": []string{""}, "resources": []string{"pods", "events"}, "verbs": read},
 		}}),
 		binding(ns, OperatorInstaller),
-		chartSource(c, ns, Operator, app.Package, intent.OperatorChartDigest),
-		kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", ns, Operator, fields{"spec": release}),
+		chartSource(c, ns, Operator, intent.OperatorPackage, intent.OperatorChartDigest),
+		hr,
 	}
 }

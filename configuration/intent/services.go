@@ -18,18 +18,8 @@ type GitOps struct {
 	WorkloadNamespace string `yaml:"workloadNamespace"`
 }
 
-const (
-	OperatorName    = "chomage-operator"
-	OperatorPackage = "operator"
-)
-
-// The bootstrap CLI owns the platform release, including its initial installation.
-func BootstrapApplication(name, pkg string) bool {
-	return name == OperatorName || pkg == OperatorPackage || pkg == CRDNamespace
-}
-
-// Application selects one packaged chart. Chart-specific values belong to the
-// chart schema, never to the platform binary.
+// Application selects an exact package version. Bootstrap resolves the
+// platform package, and the controller resolves ordinary workload charts.
 type Application struct {
 	Package string         `yaml:"package"`
 	Version string         `yaml:"version"`
@@ -201,51 +191,6 @@ func ValidApplication(name, pkg, version string) bool {
 	return Name(name) && len(name) <= 48 && Name(pkg) && len(version) <= 128 && chartVersion.MatchString(version)
 }
 
-// DeliveryPrerequisites runs before machine installation or changes to Flux.
-func (c Config) DeliveryPrerequisites() error {
-	if c.Charts == "" || c.OperatorImageRef() == "" {
-		return errors.New("bootstrap requires a Registry and Application chomage-operator")
-	}
-	if version := c.Applications[OperatorName].Version; version != operatorVersion {
-		return fmt.Errorf("this CLI installs operator chart %s, the Application declares %s", operatorVersion, version)
-	}
-	return nil
-}
-
-// Bootstrap pins the chart. The image default only seeds the Application at init.
-const (
-	CRDNamespace               = "chomage-crds"
-	OperatorNamespace          = "chomage-system"
-	operatorVersion            = "1.1.0"
-	OperatorChartDigest        = "sha256:e21592f4dcdd14e74e2d329362a27bc9249e787ced0927c60abfe937ca57485d"
-	defaultOperatorImageDigest = "sha256:dc093c47e466eb4b592b7fa8832e2e577f1238cf99e83dc7c1f5fa96f17fbc46"
-)
-
-func DefaultOperator() Application {
-	return Application{Package: OperatorPackage, Version: operatorVersion, Values: map[string]any{"image": map[string]any{"digest": defaultOperatorImageDigest}}}
-}
-
-// OperatorDigest accepts only the reserved Application's image input.
-// Bootstrap owns its chart, image repository and all other release values.
-func (a Application) OperatorDigest() string {
-	image, _ := a.Values["image"].(map[string]any)
-	digest, _ := image["digest"].(string)
-	if a.Repository != nil || a.Package != OperatorPackage || !ValidApplication(OperatorName, a.Package, a.Version) ||
-		len(a.Values) != 1 || len(image) != 1 || !Digest(digest) {
-		return ""
-	}
-	return digest
-}
-
-func (c Config) OperatorImageRef() string {
-	digest := c.Applications[OperatorName].OperatorDigest()
-	if digest == "" || c.PullRegistry().Repository == "" {
-		return ""
-	}
-	ref, _ := pinnedImage(c.PullRegistry().Repository+"/images/operator", digest)
-	return ref
-}
-
 func (c Config) validateApplications() error {
 	if c.GitOps == nil {
 		if len(c.Applications) != 0 || c.Charts != "" {
@@ -265,11 +210,13 @@ func (c Config) validateApplications() error {
 	hasClient := false
 	for _, name := range c.ApplicationNames() {
 		a := c.Applications[name]
-		if a.Package == CRDNamespace {
-			return errors.New("the chomage-crds chart belongs to bootstrap")
-		}
-		if BootstrapApplication(name, a.Package) && (name != OperatorName || c.OperatorImageRef() == "") {
-			return errors.New("reserve package operator for Application chomage-operator with a Registry and values.image.digest only")
+		if BootstrapApplication(name, a.Package) {
+			if name != PlatformName || a.Package != PlatformName {
+				return errors.New("use Application chomage with package chomage for the platform, its component charts are reserved")
+			}
+			if err := c.DeliveryPrerequisites(); err != nil {
+				return err
+			}
 		}
 		if a.Repository != nil {
 			if hasClient {

@@ -60,7 +60,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 			}
 			revision := k.fluxRevision(k.revision)
 			if schemaRelease {
-				revision = flux.CRDChartDigest
+				revision = intent.CRDChartDigest
 			}
 			wait = wait || !current(live, o.Kind, revision)
 		}

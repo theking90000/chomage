@@ -9,9 +9,8 @@ import (
 )
 
 const (
-	CRDs           = intent.CRDNamespace
-	CRDInstaller   = "chomage-crds-install"
-	CRDChartDigest = "sha256:a059af4259653b6f36a47fe7dcde3afde5ae6b704ddfadd82591965de468a82a"
+	CRDs         = intent.CRDNamespace
+	CRDInstaller = "chomage-crds-install"
 )
 
 // The chart owns schemas. This is the instance reconciler's permission list.
@@ -72,7 +71,7 @@ func crdResources(c intent.Config, verbs []string) []kubernetes.Object {
 			{"apiGroups": []string{group}, "resources": []string{"customresourcedefinitions"}, "resourceNames": names, "verbs": []string{"get", "patch", "update"}},
 		}}),
 		kubernetes.Resource(rbac, "ClusterRoleBinding", "", CRDInstaller, binding("ClusterRole")),
-		chartSource(c, CRDs, CRDs, CRDs, CRDChartDigest),
+		chartSource(c, CRDs, CRDs, CRDs, intent.CRDChartDigest),
 		kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", CRDs, CRDs, fields{"spec": release}),
 	}
 }

@@ -26,7 +26,7 @@ func (o options) cluster() (intent.Config, error) {
 	}
 	c := intent.Config{Cluster: intent.Cluster{Name: o.name, Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"}}
 	c.Registry = "chomage"
-	c.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
+	c.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
 	c.Registries = map[string]intent.Registry{c.Registry: {Repository: intent.DefaultRegistry}}
 	c.GitOps = &intent.GitOps{Repository: repo, Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}
 	return c, nil

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
-	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -53,7 +52,7 @@ func releaseFor(app *object) *object {
 }
 
 func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
-	if key.Name == intent.OperatorName {
+	if key.Name == intent.PlatformName {
 		return c.reconcileImage(ctx, key)
 	}
 	app := resource("Application")
@@ -125,20 +124,16 @@ func (c controller) reconcileImage(ctx context.Context, key client.ObjectKey) er
 	pkg, _ := spec["package"].(string)
 	version, _ := spec["version"].(string)
 	values, _ := spec["values"].(fields)
-	digest := (intent.Application{Package: pkg, Version: version, Values: values}).OperatorDigest()
+	if pkg != intent.PlatformName || !intent.ValidApplication(key.Name, pkg, version) {
+		return ready(ctx, c.Client, app, "False", "InvalidApplication", "Expected package chomage and an exact platform version")
+	}
+	defaults := hr.GetAnnotations()
+	if defaults[intent.PlatformVersionAnnotation] != version || !intent.Digest(defaults[intent.OperatorImageAnnotation]) {
+		return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to reconcile the declared platform version")
+	}
+	digest := (intent.Application{Package: pkg, Version: version, Values: values}).OperatorDigest(defaults[intent.OperatorImageAnnotation])
 	if digest == "" {
-		return ready(ctx, c.Client, app, "False", "InvalidApplication", "Expected the operator package, an exact chart version and only values.image.digest")
-	}
-	// Flux appends OCI build metadata to the installed chart version. Only
-	// bootstrap can change the chart, service accounts and startup arguments.
-	history, _, _ := unstructured.NestedSlice(hr.Object, "status", "history")
-	var installed string
-	if len(history) > 0 {
-		entry, _ := history[0].(fields)
-		installed, _ = entry["chartVersion"].(string)
-	}
-	if versionOnly, _, _ := strings.Cut(installed, "+"); versionOnly != version {
-		return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to install the declared operator chart before changing its image")
+		return ready(ctx, c.Client, app, "False", "InvalidApplication", "Expected only an optional values.image.digest override")
 	}
 	current, _, err := unstructured.NestedString(hr.Object, "spec", "values", "image", "digest")
 	if err != nil {

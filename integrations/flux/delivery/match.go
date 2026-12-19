@@ -57,7 +57,7 @@ func (a action) description() string {
 				return fmt.Sprintf("update HelmRelease %s image to %s", name, op["value"])
 			}
 		}
-		return "enable Flux install and upgrade retries every minute for HelmRelease " + name
+		return "reconcile platform defaults and dependencies for HelmRelease " + name
 	}
 	if a.object.Kind == "HelmRepository" {
 		name += " for " + field(a.object.Fields, "spec", "url")
@@ -150,6 +150,11 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 	}
+	for key := range o.Metadata.Annotations {
+		if _, exists := child(meta, "annotations")[key]; exists && !owned(live, "metadata", "annotations", key) {
+			return nil, foreign
+		}
+	}
 	for _, key := range []string{"managedFields", "resourceVersion", "creationTimestamp", "uid", "generation"} {
 		delete(meta, key)
 	}
@@ -185,6 +190,9 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			}
 		}
 		for key := range child(want, "spec") {
+			if o.Kind == "HelmRelease" && o.Metadata.Name == flux.Operator && key == "dependsOn" && spec[key] == nil {
+				continue
+			}
 			if !owned(live, "spec", key) {
 				return nil, foreign
 			}
@@ -289,6 +297,21 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	if o.Kind == "HelmRelease" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator {
 		a := conditional(o, live)
 		spec := child(got, "spec")
+		// Only add the dependency to an otherwise matching release. Never
+		// replace a different dependency or unrelated annotations.
+		if _, exists := spec["dependsOn"]; !exists {
+			spec["dependsOn"] = child(want, "spec")["dependsOn"]
+			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/spec/dependsOn", "value": spec["dependsOn"]})
+		}
+		meta := child(got, "metadata")
+		prior, next := child(meta, "annotations"), child(child(want, "metadata"), "annotations")
+		if !reflect.DeepEqual(prior, next) {
+			if meta["annotations"] != nil && (len(prior) != 2 || !intent.ValidApplication(intent.PlatformName, intent.PlatformName, field(prior, intent.PlatformVersionAnnotation)) || !intent.Digest(field(prior, intent.OperatorImageAnnotation))) {
+				return nil, errors.New("unexpected operator HelmRelease annotations")
+			}
+			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/metadata/annotations", "value": next})
+			meta["annotations"] = next
+		}
 		current := field(spec, "values", "image", "digest")
 		image := child(child(child(want, "spec"), "values"), "image")
 		change, err := reconcile.ImageChange(current, field(image, "digest"))
@@ -328,7 +351,7 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	if o.Kind == "OCIRepository" {
 		pin := field(want, "spec", "ref", "digest")
 		platform := o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator && pin == intent.OperatorChartDigest ||
-			o.Metadata.Namespace == flux.CRDs && o.Metadata.Name == flux.CRDs && pin == flux.CRDChartDigest
+			o.Metadata.Namespace == flux.CRDs && o.Metadata.Name == flux.CRDs && pin == intent.CRDChartDigest
 		ref := maps.Clone(child(spec, "ref"))
 		if old := field(ref, "digest"); platform && intent.Digest(old) && old != pin {
 			ref["digest"] = pin

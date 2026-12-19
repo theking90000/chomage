@@ -30,8 +30,9 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	c.Registry = "packages"
 	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	c.Applications = map[string]intent.Application{}
-	app := intent.DefaultOperator()
-	c.Applications[intent.OperatorName] = app
+	app := intent.DefaultPlatform()
+	app.Values = map[string]any{"image": map[string]any{}}
+	c.Applications[intent.PlatformName] = app
 	image := app.Values["image"].(map[string]any)
 	for _, enabled := range []bool{false, true} {
 		c.Cluster.Operator.SelfUpdate = enabled
@@ -43,7 +44,7 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 		}
 	}
 	c.Cluster.Operator.SelfUpdate = false
-	c.Applications[intent.OperatorName] = intent.DefaultOperator()
+	c.Applications[intent.PlatformName] = intent.DefaultPlatform()
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""
 	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Address: m.Address}}
