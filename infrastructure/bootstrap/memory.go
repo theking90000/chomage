@@ -20,9 +20,19 @@ import (
 
 const controlChange = "Set Talos memory requests to 384Mi for API server, 128Mi for controller manager and 48Mi for scheduler"
 
-func planMemory(p *reconcile.Plan, d observe.Discovery, dns dnsState) {
-	if needsControlPlaneRequests(d) {
-		p.Change("controlplane", "memory", controlChange)
+func memoryTargets(c intent.Config, d observe.Discovery) []string {
+	var targets []string
+	for _, name := range c.ControlPlanes() {
+		if needsControlPlaneRequests(d.ControlPlaneMemory[name]) {
+			targets = append(targets, name)
+		}
+	}
+	return targets
+}
+
+func planMemory(p *reconcile.Plan, targets []string, dns dnsState) {
+	for _, name := range targets {
+		p.Change(name, "memory", controlChange)
 	}
 	if dns.failed && dns.memory == "32Mi" {
 		p.Block("coredns", "rollout", errDNSRollout.Error())
@@ -31,17 +41,29 @@ func planMemory(p *reconcile.Plan, d observe.Discovery, dns dnsState) {
 	}
 }
 
-func (live liveSession) applyMemory(ctx context.Context, c intent.Config, access observe.Access, d observe.Discovery, dns dnsState, step func(string)) (observe.Discovery, error) {
-	if needsControlPlaneRequests(d) {
-		step(controlChange)
-		if err := peering.ControlPlaneRequests(ctx, c, access, live.source.Verify); err != nil {
+func (live liveSession) applyMemory(ctx context.Context, c intent.Config, access observe.Access, d observe.Discovery, targets []string, dns dnsState, step func(string)) (observe.Discovery, error) {
+	var err error
+	for _, name := range targets {
+		// Each successful rollout refreshes observations for every member.
+		if !needsControlPlaneRequests(d.ControlPlaneMemory[name]) {
+			continue
+		}
+		step(name + " · " + controlChange)
+		if err := peering.ControlPlaneRequests(ctx, c, access, name, live.source.Verify); err != nil {
 			return d, err
 		}
-		step("Waiting for the control plane to recover")
-		var err error
-		d, err = waitForControlPlane(ctx, c, access)
+		step("Waiting for the control plane to recover on " + name)
+		d, err = waitForControlPlane(ctx, c, access, name)
 		if err != nil {
 			return d, err
+		}
+	}
+	if len(targets) > 0 {
+		for _, name := range c.ControlPlanes() {
+			m := d.ControlPlaneMemory[name]
+			if needsControlPlaneRequests(m) || slices.Contains(targets, name) && !controlPlaneRequestsReady(m) {
+				return d, errors.New("verify control plane memory requests on " + name + " before continuing")
+			}
 		}
 		dns, err = readDNS(ctx, access.Kubernetes)
 		if err != nil {
@@ -59,8 +81,7 @@ func (live liveSession) applyMemory(ctx context.Context, c intent.Config, access
 	return d, nil
 }
 
-func needsControlPlaneRequests(d observe.Discovery) bool {
-	m := d.ControlPlaneMemory
+func needsControlPlaneRequests(m map[string]string) bool {
 	return m["kube-apiserver"] == "512Mi" || m["kube-controller-manager"] == "256Mi" || m["kube-scheduler"] == "64Mi"
 }
 
@@ -164,18 +185,21 @@ func (d dnsState) reconcile(ctx context.Context, request dnsRequest, verify func
 	}
 }
 
-func waitForControlPlane(ctx context.Context, c intent.Config, a observe.Access) (observe.Discovery, error) {
+func controlPlaneRequestsReady(m map[string]string) bool {
+	return m["kube-apiserver"] == "384Mi" && m["kube-controller-manager"] == "128Mi" && m["kube-scheduler"] == "48Mi"
+}
+
+func waitForControlPlane(ctx context.Context, c intent.Config, a observe.Access, name string) (observe.Discovery, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	for {
 		select {
 		case <-ctx.Done():
-			return observe.Discovery{}, errors.New("control plane rollout unconfirmed, rerun chomage")
+			return observe.Discovery{}, errors.New("control plane rollout unconfirmed on " + name + ", rerun chomage")
 		case <-time.After(4 * time.Second):
 		}
 		d, err := a.Live(ctx, c)
-		m := d.ControlPlaneMemory
-		if err == nil && controllerCandidate(c, d, compare(c, d)) && m["kube-apiserver"] == "384Mi" && m["kube-controller-manager"] == "128Mi" && m["kube-scheduler"] == "48Mi" {
+		if err == nil && controllerCandidate(c, d, compare(c, d)) && controlPlaneRequestsReady(d.ControlPlaneMemory[name]) {
 			return d, nil
 		}
 	}

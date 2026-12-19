@@ -174,6 +174,8 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		state.Machines[name] = m
 	}
 	state.SystemUID = live.UID
+	c.Cluster.Trust.ServiceAccountIssuer = live.ServiceAccountIssuer
+	i.desired.Cluster.Trust.ServiceAccountIssuer = live.ServiceAccountIssuer
 	// An approved member may already be voting before its kubelet
 	// registers. Only observe that boot. Never replay a disk handoff or
 	// change peers while the existing voter set is uncertain.

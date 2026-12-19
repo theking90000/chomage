@@ -64,11 +64,12 @@ type Request struct {
 	Resolvers                       []netip.Addr
 	workerTrust                     intent.Trust
 	// Only a verified control plane request can authorize a roaming operator.
-	operatorKey         string
-	meshHash            [32]byte
-	nodeIPs, controlIPs []string
-	wireIngress         object
-	additional          []object
+	operatorKey          string
+	meshHash             [32]byte
+	nodeIPs, controlIPs  []string
+	wireIngress          object
+	additional           []object
+	serviceAccountIssuer string
 }
 
 func hostAddress(a netip.Addr) bool {

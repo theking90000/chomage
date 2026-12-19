@@ -38,6 +38,7 @@ func runtimeSubset(full, c intent.Config) bool {
 		}
 	}
 	state := intent.Installation{Machines: c.Machines, SystemUID: t.SystemUID, Joining: t.Joining, Pending: t.Pending}
+	full.Cluster.Trust.ServiceAccountIssuer = t.ServiceAccountIssuer
 	return reflect.DeepEqual(c, state.View(full))
 }
 

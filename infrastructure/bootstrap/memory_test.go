@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
 func dnsFixture(memory string, generation, observed int) []byte {
@@ -103,5 +107,25 @@ func TestCoreDNSReadbackAndResume(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestPlanMemoryPerControlPlane(t *testing.T) {
+	c := intent.Config{Machines: map[string]intent.Machine{
+		"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"},
+	}}
+	d := observe.Discovery{ControlPlaneMemory: map[string]map[string]string{
+		"a": {"kube-apiserver": "384Mi"}, "b": {"kube-apiserver": "512Mi"}, "c": {"kube-apiserver": "384Mi"},
+	}}
+	var p reconcile.Plan
+	planMemory(&p, memoryTargets(c, d), dnsState{})
+	if len(p.Changes) != 1 || p.Changes[0].Target != "b" {
+		t.Fatal("expected a memory change only on b", p)
+	}
+	d.ControlPlaneMemory["b"]["kube-apiserver"] = "384Mi"
+	p = reconcile.Plan{}
+	planMemory(&p, memoryTargets(c, d), dnsState{})
+	if !p.Converged() {
+		t.Fatal("second pass still proposed changes", p)
 	}
 }

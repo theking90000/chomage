@@ -371,6 +371,8 @@ func TestControlPlaneAdmission(t *testing.T) {
 	}
 	tun.ControlPlanes = map[string]bool{"beacon": true, "west": true, "east": true}
 	existing := initialPayload(t, f, secrets)
+	const issuer = "https://10.68.0.1:6443"
+	f.c.Cluster.Trust.ServiceAccountIssuer = issuer
 	var second []byte
 	for _, name := range []string{"west", "east"} {
 		f.enroll(t, name, "")
@@ -379,7 +381,7 @@ func TestControlPlaneAdmission(t *testing.T) {
 		f.c.Machines[name] = m
 		existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
 		if second != nil {
-			checkedPeerPlan(t, f, "west", secrets, second)
+			second = checkedPeerPlan(t, f, "west", secrets, second).Payload
 		}
 		f.c.Cluster.Trust.Pending = intent.Installing
 		r, err := InstallationRequest(f.c, f.keys[name])
@@ -393,9 +395,20 @@ func TestControlPlaneAdmission(t *testing.T) {
 		if VerifyWorker(f.c, r.Installer, raw) == nil || r.Endpoint.String() != f.c.NodeAddress(f.c.Tunnel.Hub) || r.Endpoint == r.MeshIP {
 			t.Fatal("joined control plane lost its distinct identity or cluster endpoint")
 		}
+		for _, data := range [][]byte{existing, second, raw} {
+			if data == nil {
+				continue
+			}
+			docs, err := configDocuments(data)
+			must(t, err)
+			if text(docs["KubeServiceAccountConfig"], "issuer", "issuerURL") != issuer {
+				t.Fatal("gateway selection changed the service account issuer", name)
+			}
+		}
 		second = raw
 		// Moving the management client must leave existing hosts' persistent
 		// Kubernetes endpoint unchanged during the next admission.
+		f.c.Tunnel.DefaultEndpoint = tun.Endpoint
 		f.c.Tunnel.Hub = name
 		f.c.Tunnel.Endpoint = tun.Members[r.MeshIP.String()].Endpoint
 	}

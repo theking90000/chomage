@@ -65,6 +65,8 @@ type Trust struct {
 	SystemUID    string `yaml:"systemUID,omitempty"`
 	Pending      string `yaml:"pending,omitempty" json:",omitempty"`
 	Joining      string `yaml:"joining,omitempty" json:",omitempty"`
+	// ServiceAccountIssuer is observed from the authenticated Kubernetes API.
+	ServiceAccountIssuer string `yaml:"-" json:"-"`
 }
 
 // A worker join retains the system UID and names the only guest eligible

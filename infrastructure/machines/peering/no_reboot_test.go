@@ -9,6 +9,7 @@ import (
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -131,5 +132,71 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestControlPlaneRequestsOnlyChangeSelectedMachine(t *testing.T) {
+	c := intent.Config{Machines: map[string]intent.Machine{
+		"a":      {Role: "controlplane", Address: "192.0.2.10"},
+		"b":      {Role: "controlplane", Address: "192.0.2.11", Identity: intent.Identity{UUID: bootID}, Hostname: "cp-two"},
+		"c":      {Role: "controlplane", Address: "192.0.2.12"},
+		"worker": {Role: "worker"},
+	}, Tunnel: &intent.Tunnel{Hub: "a", Peers: map[string]intent.TunnelPeer{
+		"a": {Address: "10.68.0.1"}, "b": {Address: "10.68.0.2"}, "c": {Address: "10.68.0.3"},
+	}}}
+	raw := `version: v1alpha1
+machine: {type: controlplane}
+cluster: {name: example}
+---
+apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: cp-two
+---
+apiVersion: v1alpha1
+kind: KubeAPIServerConfig
+---
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+---
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+`
+	cl := client{prior: c}
+	cl.list = func(_ context.Context, ip, ns, kind string) ([]byte, error) {
+		if ip != "10.68.0.2" {
+			t.Fatal("read unrelated machine", ip)
+		}
+		switch kind {
+		case bootKind:
+			return []byte(resource(t, ip, ns, kind, "boot-id", map[string]string{"bootID": bootID})), nil
+		case hardwareKind:
+			return []byte(resource(t, ip, ns, kind, "systeminformation", map[string]string{"uuid": bootID})), nil
+		case configKind:
+			return []byte(resource(t, ip, ns, kind, "v1alpha1", raw) + resource(t, ip, ns, kind, "persistent", raw)), nil
+		}
+		t.Fatal("unexpected read")
+		return nil, nil
+	}
+	var writes, previews, checks int
+	cl.applyConfig = func(_ context.Context, ip string, req *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error) {
+		if ip != "10.68.0.2" || req.Mode != machine.ApplyConfigurationRequest_NO_REBOOT || !bytes.Contains(req.Data, []byte("384Mi")) {
+			t.Fatal("incorrect repair target or payload")
+		}
+		if req.DryRun {
+			previews++
+		} else {
+			writes++
+			raw = string(req.Data)
+		}
+		return &machine.ApplyConfigurationResponse{Messages: []*machine.ApplyConfiguration{{Mode: req.Mode}}}, nil
+	}
+	verify := func(context.Context) error { checks++; return nil }
+	if err := cl.controlPlaneRequests(t.Context(), "worker", verify); !errors.Is(err, errRequest) {
+		t.Fatal("accepted a worker")
+	}
+	for range 2 {
+		if err := cl.controlPlaneRequests(t.Context(), "b", verify); err != nil || previews != 1 || writes != 1 || checks != 1 {
+			t.Fatal("expected exactly one guarded write across two passes", previews, writes, checks, err)
+		}
 	}
 }
