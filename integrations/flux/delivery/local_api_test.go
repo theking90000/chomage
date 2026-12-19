@@ -277,7 +277,7 @@ func (a localAPI) transition(t *testing.T) {
 	}
 	a.verify(t, &k)
 	const helm = "helm.toolkit.fluxcd.io"
-	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "", "configmaps", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "", "configmaps", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
 	k.config.Charts, k.revision = oci, strings.Repeat("b", 40)
 	if k.approval.valid(k.config) == nil {
@@ -305,7 +305,8 @@ func (a localAPI) transition(t *testing.T) {
 	must(t, err)
 	assertLocalDefaults(t, "HelmRepository", repo)
 	must(t, k.apply(ctx, changes[4]))
-	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "applications", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "get", "", "secrets", false)
 	a.checkAccess(t, apps, releaseAccount, apps, "create", "", "secrets", true)
 	a.checkAccess(t, apps, releaseAccount, syncNS, "get", "", "secrets", false)

@@ -14,6 +14,7 @@ import (
 )
 
 type client struct {
+	prunePlatform    bool
 	operatorIdentity []byte
 	access           observe.Access
 	config           intent.Config
@@ -37,6 +38,7 @@ func collection(o kubernetes.Object) string {
 		prefix += "/namespaces/" + o.Metadata.Namespace
 	}
 	return prefix + "/" + map[string]string{
+		"CustomResourceDefinition": "customresourcedefinitions", "Deployment": "deployments",
 		"Namespace": "namespaces", "ServiceAccount": "serviceaccounts", "Secret": "secrets", "Role": "roles", "RoleBinding": "rolebindings",
 		"GitRepository": "gitrepositories", "Kustomization": "kustomizations", "HelmRepository": "helmrepositories", "OCIRepository": "ocirepositories", "HelmRelease": "helmreleases",
 	}[o.Kind]

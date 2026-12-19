@@ -2,9 +2,7 @@ package flux
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"maps"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -41,7 +39,7 @@ func CheckRepositoryClient(c intent.Config) error {
 	return nil
 }
 
-// RepositoryResources builds a second, isolated Flux target. The release
+// RepositoryResources builds the separately approved, isolated release. The release
 // account in the ordinary application namespace cannot create a pod in it.
 // Never serialize Secret objects to a diagnostic, checkout or annotation.
 func RepositoryResources(c intent.Config, reader, writer, knownHosts []byte) ([]kubernetes.Object, error) {
@@ -77,7 +75,7 @@ func RepositoryResources(c intent.Config, reader, writer, knownHosts []byte) ([]
 			"ref":           fields{"digest": a.Repository.ChartDigest},
 			"layerSelector": fields{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"},
 		}}),
-		account(ns, name), account(ns, RepositoryInstaller), account(syncNS, RepositoryBinding),
+		account(ns, name), account(ns, RepositoryInstaller),
 	}
 	grant := func(space, role, subjectNS, sa string, rules []fields) {
 		objects = append(objects, kubernetes.Resource(rbac, "Role", space, role, fields{"rules": rules}),
@@ -97,9 +95,6 @@ func RepositoryResources(c intent.Config, reader, writer, knownHosts []byte) ([]
 		{"apiGroups": []string{"apps"}, "resources": []string{"replicasets"}, "verbs": read},
 		{"apiGroups": []string{""}, "resources": []string{"pods", "events"}, "verbs": read},
 	})
-	grant(ns, RepositoryBinding, syncNS, RepositoryBinding, []fields{
-		{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": verbs},
-	})
 	credential := func(role string, key []byte) object {
 		enc := base64.StdEncoding.EncodeToString
 		return kubernetes.Resource("v1", "Secret", ns, role, fields{"type": "Opaque", "immutable": true,
@@ -109,15 +104,7 @@ func RepositoryResources(c intent.Config, reader, writer, knownHosts []byte) ([]
 	if len(writer) > 0 {
 		objects = append(objects, credential(RepositoryWriter, writer))
 	}
-	patches, err := repositoryTranslation(name, a, syncNS)
-	if err != nil {
-		return nil, err
-	}
-	objects = append(objects, kubernetes.Resource("kustomize.toolkit.fluxcd.io/v1", "Kustomization", syncNS, RepositoryBinding, fields{
-		"spec": fields{"interval": "1m0s", "timeout": "2m0s", "path": "./", "patches": patches, "prune": true, "deletionPolicy": "Orphan",
-			"serviceAccountName": RepositoryBinding, "targetNamespace": ns,
-			"sourceRef": fields{"kind": "GitRepository", "name": Binding}},
-	}))
+	objects = append(objects, RepositoryRelease(c))
 	for i := range objects {
 		labels := objects[i].Metadata.Labels
 		if labels == nil {
@@ -130,7 +117,7 @@ func RepositoryResources(c intent.Config, reader, writer, knownHosts []byte) ([]
 	return objects, nil
 }
 
-// RepositoryRelease is the public postcondition of the in-cluster mapping.
+// RepositoryRelease is installed directly after the separate Git grant.
 // Compare its spec to live evidence without reading any rendered workloads.
 func RepositoryRelease(c intent.Config) kubernetes.Object {
 	name, a, ok := c.RepositoryClient()
@@ -162,39 +149,4 @@ func repositorySpec(name string, a intent.Application, syncNS string) kubernetes
 		"chartRef": fields{"kind": "OCIRepository", "name": RepositoryBinding},
 		"values":   values, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
 		"driftDetection": fields{"mode": "enabled"}}
-}
-
-// Preserve the reviewed inputs except approved sizing fields. Checking the
-// remaining spec also rejects newly introduced values before reconciliation.
-func repositoryTranslation(name string, a intent.Application, syncNS string) ([]kubernetes.Fields, error) {
-	type fields = kubernetes.Fields
-	fixed := maps.Clone(a.Values)
-	spec := repositorySpec(name, a, syncNS)
-	operations := []fields{
-		{"op": "test", "path": "/metadata/name", "value": name},
-		{"op": "add", "path": "/release", "value": spec},
-	}
-	for _, key := range []string{"resources", "scratchSize"} {
-		if _, ok := fixed[key]; ok {
-			operations = append(operations, fields{"op": "move", "from": "/spec/values/" + key, "path": "/release/values/" + key})
-			delete(fixed, key)
-		}
-	}
-	operations = append(operations,
-		fields{"op": "test", "path": "/spec", "value": fields{"package": a.Package, "version": a.Version, "chartDigest": a.Repository.ChartDigest, "access": a.Repository.Access, "values": fixed}},
-		fields{"op": "replace", "path": "/metadata", "value": fields{"name": name}},
-		fields{"op": "move", "from": "/release", "path": "/spec"},
-		fields{"op": "replace", "path": "/apiVersion", "value": "helm.toolkit.fluxcd.io/v2"},
-		fields{"op": "replace", "path": "/kind", "value": "HelmRelease"},
-	)
-	data, err := json.Marshal(operations)
-	if err != nil {
-		return nil, errors.New("invalid repository application values")
-	}
-	return []fields{
-		{"target": fields{"group": "helm[.]toolkit[.]fluxcd[.]io", "kind": "HelmRelease"}, "patch": "- {op: test, path: /apiVersion, value: chomage.dev/v1}"},
-		{"target": fields{"group": "chomage[.]dev", "version": "v1", "kind": "Cluster|Application|Machine|Network|NetworkMember|ClusterMember|RetiredMachine|Key"},
-			"patch": "- {op: remove, path: /spec}\n- {op: add, path: /metadata/annotations, value: {config.kubernetes.io/local-config: \"true\"}}"},
-		{"target": fields{"group": "chomage[.]dev", "version": "v1", "kind": "RepositoryApplication"}, "patch": string(data)},
-	}, nil
 }

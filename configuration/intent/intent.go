@@ -35,6 +35,7 @@ type Config struct {
 	GitOps         *GitOps
 	Applications   map[string]Application
 	Charts         string
+	OperatorImage  string
 }
 
 type Cluster struct {

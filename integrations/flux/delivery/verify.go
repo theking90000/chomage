@@ -10,6 +10,17 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
+func established(live kubernetes.Fields) bool {
+	conditions, _ := child(live, "status")["conditions"].([]any)
+	for _, item := range conditions {
+		condition, _ := item.(map[string]any)
+		if condition["type"] == "Established" && condition["status"] == "True" {
+			return true
+		}
+	}
+	return false
+}
+
 func current(live kubernetes.Fields, kind, revision string) bool {
 	status := child(live, "status")
 	// Flux does not publish an index for an OCI HelmRepository. The pinned
@@ -91,6 +102,15 @@ func (k client) postconditions(ctx context.Context, oid string) (string, error) 
 		}
 		if change != nil {
 			return "", fmt.Errorf("binding changed during verification, inspect %s", o.Kind)
+		}
+		if o.Kind == "CustomResourceDefinition" && !established(live) {
+			pending = "waiting for " + o.Metadata.Name
+		}
+		if o.Kind == "Deployment" {
+			status := child(live, "status")
+			if status["observedGeneration"] == nil || status["observedGeneration"] != child(live, "metadata")["generation"] || status["availableReplicas"] != float64(1) || status["updatedReplicas"] != float64(1) {
+				pending = "waiting for the Chomage Application controller"
+			}
 		}
 		if pending == "" && fluxKind(o.Kind) && !current(live, o.Kind, revision) {
 			pending = "waiting for " + o.Kind + " at the published revision"

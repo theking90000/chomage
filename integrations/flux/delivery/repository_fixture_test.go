@@ -16,7 +16,7 @@ import (
 const (
 	clientNS     = flux.RepositoryNamespace
 	clientChart  = "OCIRepository/" + clientNS + "/" + flux.RepositoryBinding
-	clientTarget = "Kustomization/sync/" + flux.RepositoryBinding
+	clientTarget = clientHelm
 	clientReader = "Secret/" + clientNS + "/" + flux.RepositoryReader
 	clientWriter = "Secret/" + clientNS + "/" + flux.RepositoryWriter
 	clientHelm   = "HelmRelease/" + clientNS + "/console"
@@ -59,10 +59,11 @@ func delegated(t *testing.T, access string, persistent bool) *delegation {
 	for _, o := range d.objects {
 		f.expected[key(o)] = o
 	}
+	f.expected["Kustomization/sync/"+flux.RepositoryBinding] = kubernetes.Resource("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "sync", flux.RepositoryBinding, nil)
 	if access == "read" {
 		f.expected[clientWriter] = kubernetes.Resource("v1", "Secret", clientNS, flux.RepositoryWriter, nil)
 	}
-	f.expected[clientHelm] = flux.RepositoryRelease(k.config)
+
 	k.request = d.run
 	t.Cleanup(func() {
 		for _, data := range d.buffers {
@@ -97,7 +98,7 @@ func (d *delegation) release() {
 	live := serverObject(d.t, d.expected[clientHelm])
 	meta := child(live, "metadata")
 	meta["generation"] = 1
-	meta["labels"] = obj{"kustomize.toolkit.fluxcd.io/name": flux.RepositoryBinding, "kustomize.toolkit.fluxcd.io/namespace": "sync"}
+
 	live["status"] = obj{
 		"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1}},
 		"lastAttemptedRevision":       "1.2.3+bbbbbbbbbbbb",

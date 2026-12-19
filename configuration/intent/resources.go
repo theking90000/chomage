@@ -9,6 +9,7 @@ import (
 )
 
 type ClusterSpec struct {
+	OperatorImage     string `yaml:"operatorImage,omitempty"`
 	Repository        string `yaml:"repository,omitempty"`
 	Charts            string `yaml:"charts,omitempty"`
 	Talos             string `yaml:"talos"`
@@ -26,7 +27,7 @@ const (
 
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
-	s := ClusterSpec{Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts}
+	s := ClusterSpec{Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts, OperatorImage: c.OperatorImage}
 	if g := c.GitOps; g != nil {
 		s.Repository = g.Repository
 		if g.SyncNamespace != DefaultSync {
@@ -90,6 +91,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			}
 			c.Cluster = Cluster{Name: name, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			c.Charts = s.Charts
+			c.OperatorImage = s.OperatorImage
 			if s.Repository != "" {
 				if s.SyncNamespace == "" {
 					s.SyncNamespace = DefaultSync

@@ -69,6 +69,10 @@ func (a Application) RepositoryImage() (string, bool) {
 	}
 	repo, _ := image["repository"].(string)
 	digest, _ := image["digest"].(string)
+	return pinnedImage(repo, digest)
+}
+
+func pinnedImage(repo, digest string) (string, bool) {
 	if !Digest(digest) || len(repo) > 255 || strings.Contains(repo, "..") || !imagePath.MatchString(repo) {
 		return "", false
 	}
@@ -169,7 +173,31 @@ func (c Config) ApplicationNames() []string { return slices.Sorted(maps.Keys(c.A
 var chartVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9a-zA-Z.-]+)?$`)
 var chartPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9_.-]*)*/?$`)
 
+// ValidApplication is shared by the Git reader and the in-cluster controller.
+func ValidApplication(name, pkg, version string) bool {
+	return Name(name) && len(name) <= 48 && Name(pkg) && len(version) <= 128 && chartVersion.MatchString(version)
+}
+
+// DeliveryPrerequisites runs before machine installation or changes to Flux.
+func (c Config) DeliveryPrerequisites() error {
+	if len(c.Applications) > 0 && c.Charts == "" {
+		return errors.New("set Cluster.spec.charts to the trusted chart repository for these applications")
+	}
+	for _, app := range c.Applications {
+		if app.Repository == nil && c.OperatorImage == "" {
+			return errors.New("set Cluster.spec.operatorImage to the pinned Chomage controller image for Application delivery")
+		}
+	}
+	return nil
+}
+
 func (c Config) validateApplications() error {
+	if c.OperatorImage != "" {
+		repo, digest, _ := strings.Cut(c.OperatorImage, "@")
+		if _, ok := pinnedImage(repo, digest); !ok || c.Charts == "" {
+			return errors.New("operatorImage requires a registry-qualified image pinned by digest and a charts source")
+		}
+	}
 	if c.GitOps == nil {
 		if len(c.Applications) != 0 || c.Charts != "" {
 			return errors.New("applications require a Git repository")
@@ -197,7 +225,7 @@ func (c Config) validateApplications() error {
 			}
 			hasClient = true
 		}
-		if !Name(name) || len(name) > 48 || !Name(a.Package) || len(a.Version) > 128 || !chartVersion.MatchString(a.Version) {
+		if !ValidApplication(name, a.Package, a.Version) {
 			return errors.New("expected a short application name, package and exact chart version")
 		}
 		if raw, ok := a.Values["machine"]; ok {

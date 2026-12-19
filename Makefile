@@ -2,10 +2,13 @@ GO ?= go
 export CGO_ENABLED := 0
 BUILD = $(GO) build -trimpath -buildvcs=false -ldflags="-s -w"
 
-.PHONY: build check test cross arm-test wireguard-test
+.PHONY: operator build check test cross arm-test wireguard-test
 build:
 	$(BUILD) -o bin/bootstrap ./infrastructure/bootstrap
 	ln -sfn bootstrap bin/chomage
+
+operator:
+	$(BUILD) -o bin/chomage-operator ./applications/operator
 
 test:
 	$(GO) test -count=1 ./...

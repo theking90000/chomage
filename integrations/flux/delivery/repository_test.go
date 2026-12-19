@@ -207,7 +207,7 @@ func TestRepositoryRequiresSeparateLiveConsent(t *testing.T) {
 }
 
 func TestRepositoryInterruptedWritesResumeFromVerifiedPrefix(t *testing.T) {
-	for _, lost := range []string{"Namespace//" + clientNS, clientChart, clientGrant, clientReader, clientWriter, clientTarget} {
+	for _, lost := range []string{"Namespace//" + clientNS, clientChart, clientGrant, clientReader, clientWriter} {
 		t.Run(lost, func(t *testing.T) {
 			d := delegated(t, "write", true)
 			ctx := t.Context()

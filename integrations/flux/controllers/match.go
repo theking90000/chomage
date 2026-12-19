@@ -42,6 +42,11 @@ func owns(o object) bool {
 	return false
 }
 
+// MatchesSpec accepts only the API defaults used by the bootstrap installer.
+func MatchesSpec(kind string, want, live map[string]any) bool {
+	return equivalent(want, live, kind+"/spec")
+}
+
 // Compare all declared fields, including complete RBAC lists and pod
 // templates. Only admit specific API defaults and server metadata. A
 // matching label alone never establishes that an object is ours.

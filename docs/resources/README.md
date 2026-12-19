@@ -39,6 +39,7 @@ spec:
 | `repository` | Canonical SSH URL for the private instance. Bootstrap and Flux use the same `main` branch. |
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
 | `charts` | Optional trusted `oci://` or `https://` source. Set it before enabling chart delivery. Keep registry credentials out of the URL. |
+| `operatorImage` | Registry image for the [Application controller](../gitops.md), pinned as `registry.example.org/team/chomage-operator@sha256:<digest>`. Set it with `charts` for ordinary Applications. |
 | `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-repository` for the protected client. |
 
 CA fingerprints come from the encrypted signers. Chomage reads the cluster identity from the authenticated Kubernetes API.

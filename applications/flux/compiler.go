@@ -1,26 +1,10 @@
 package flux
 
 import (
-	_ "embed"
 	"strings"
-
-	"github.com/fluxcd/pkg/apis/kustomize"
-	"sigs.k8s.io/yaml"
 
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
-
-//go:embed translate.yaml
-var transformations []byte
-
-// Translation is part of the installed Flux binding, not a local renderer.
-func Translation() []kustomize.Patch {
-	var patches []kustomize.Patch
-	if err := yaml.Unmarshal(transformations, &patches); err != nil {
-		panic("invalid embedded Flux translation")
-	}
-	return patches
-}
 
 // Flux visits files even when their parent directory is filtered. Its
 // matcher checks every path component, so explicitly allowing directories

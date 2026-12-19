@@ -66,6 +66,12 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 		raw["spec"] = obj{"finalizers": []any{"kubernetes"}}
 		raw["status"] = obj{"phase": "Active"}
 	}
+	if o.Kind == "CustomResourceDefinition" {
+		raw["status"] = obj{"conditions": []any{obj{"type": "Established", "status": "True"}}}
+	}
+	if o.Kind == "HelmRelease" {
+		m["generation"] = float64(1)
+	}
 	if fluxKind(o.Kind) {
 		m["generation"] = float64(2)
 		status := obj{"observedGeneration": float64(2), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(2)}}}
@@ -176,7 +182,7 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 		var items []any
 		var api, kind string
 		switch path {
-		case "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
+		case "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/apis/rbac.authorization.k8s.io/v1/namespaces/applications/rolebindings":
 			items = append([]any{}, f.bindings...)

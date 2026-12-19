@@ -72,7 +72,7 @@ func (k client) dependencies(ctx context.Context, a action) error {
 			continue
 		}
 		bindingTarget := a.create && a.object.Kind == "RoleBinding" && o.Metadata.Name == a.object.Metadata.Name && (o.Kind == "Role" || o.Kind == "ServiceAccount")
-		if !a.upgrade && !bindingTarget && !(a.create && a.object.Kind == "Kustomization") && o.Kind != "Namespace" {
+		if !a.upgrade && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
 			continue
 		}
 		live, err := k.stable(ctx, o)
@@ -81,6 +81,17 @@ func (k client) dependencies(ctx context.Context, a action) error {
 		}
 		if live == nil && a.object.Kind == "Namespace" {
 			continue
+		}
+		for o.Kind == "CustomResourceDefinition" && live != nil && !established(live) {
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("waiting for %s to be established, %w", o.Metadata.Name, ctx.Err())
+			case <-time.After(time.Second):
+			}
+			live, err = k.stable(ctx, o)
+			if err != nil {
+				return err
+			}
 		}
 		if remaining, err := inspect(o, live); err != nil || remaining != nil {
 			return errConcurrent
@@ -92,7 +103,7 @@ func (k client) dependencies(ctx context.Context, a action) error {
 	if !found || k.uids == nil {
 		return errConcurrent
 	}
-	if a.upgrade || a.create && (a.object.Kind == "Role" || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
+	if a.upgrade || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
 		return k.guardBindings(ctx, []action{a})
 	}
 	return nil

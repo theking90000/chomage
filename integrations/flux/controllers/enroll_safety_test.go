@@ -44,9 +44,9 @@ func TestEnrollmentRequiresExactBase(t *testing.T) {
 		"unrelated chart repository": func(k *fake) { k.foreign = "HelmRepository" },
 		"partial binding":            func(k *fake) { delete(k.live, "Kustomization/chomage") },
 		"unknown Git owner":          func(k *fake) { delete(child(k.live["GitRepository/chomage"], "metadata"), "managedFields") },
-		"unowned translation": func(k *fake) {
+		"unowned target namespace": func(k *fake) {
 			m := child(k.live["Kustomization/chomage"], "metadata")
-			delete(child(array(m, "managedFields")[0].(object), "fieldsV1", "f:spec"), "f:patches")
+			delete(child(array(m, "managedFields")[0].(object), "fieldsV1", "f:spec"), "f:targetNamespace")
 		},
 		"other URL": func(k *fake) {
 			child(k.live["GitRepository/chomage"], "spec")["url"] = "ssh://git@example.org/another.git"

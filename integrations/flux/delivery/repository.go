@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,6 +247,7 @@ func (k client) repositoryReady(ctx context.Context, p repositoryPlan) (string, 
 		return "", err
 	}
 	revision := k.fluxRevision(k.revision)
+	var release kubernetes.Fields
 	for _, o := range p.objects {
 		live, err := k.stable(ctx, o)
 		if err != nil {
@@ -256,6 +256,9 @@ func (k client) repositoryReady(ctx context.Context, p repositoryPlan) (string, 
 		if diff, e := inspect(o, live); e != nil || diff != nil {
 			return "", errRepositoryChanged
 		}
+		if o.Kind == "HelmRelease" {
+			release = live
+		}
 		if fluxKind(o.Kind) && !current(live, o.Kind, revision) {
 			return "waiting for repository application " + o.Kind, nil
 		}
@@ -263,28 +266,12 @@ func (k client) repositoryReady(ctx context.Context, p repositoryPlan) (string, 
 	if err := k.repositoryBoundary(ctx, p.objects, len(p.objects)); err != nil {
 		return "", err
 	}
-	expected := flux.RepositoryRelease(k.config)
-	live, err := k.get(ctx, expected)
-	if err != nil {
-		return "", err
-	}
-	if live == nil {
-		return "waiting for the isolated HelmRelease", nil
-	}
-	want, err := declared(expected)
-	if err != nil {
-		return "", err
-	}
-	if !reflect.DeepEqual(child(live, "spec"), child(want, "spec")) || field(live, "metadata", "labels", "kustomize.toolkit.fluxcd.io/name") != flux.RepositoryBinding ||
-		field(live, "metadata", "labels", "kustomize.toolkit.fluxcd.io/namespace") != k.config.GitOps.SyncNamespace {
-		return "", errBoundary
-	}
 	_, a, _ := k.config.RepositoryClient()
 	digest := a.Repository.ChartDigest
-	if !current(live, "HelmRelease", digest) {
+	if !current(release, "HelmRelease", digest) {
 		return "waiting for the pinned repository application release", nil
 	}
-	if field(live, "status", "lastAttemptedRevision") != a.Version+"+"+strings.TrimPrefix(digest, "sha256:")[:12] {
+	if field(release, "status", "lastAttemptedRevision") != a.Version+"+"+strings.TrimPrefix(digest, "sha256:")[:12] {
 		return "", fmt.Errorf("published OCI chart differs from version %s and its reviewed digest", a.Version)
 	}
 	// The release may have spent minutes waiting for its chart or rollout.

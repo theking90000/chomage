@@ -9,7 +9,7 @@ exists. The [controller installer](../controllers) owns that separate step.
 
 An operator policy in the selected private profile's `delivery.json` binds
 the system UID, control plane UUID, exact Git URL and branch, both
-namespaces, Git host key digest, expiration and **charts**. A missing or
+namespaces, Git host key digest, expiration, `operatorImage` and `charts`. A missing or
 empty `charts` field covers only a core binding with no applications.
 Enabling charts requires the exact canonical HTTPS or OCI URL from
 `Cluster.spec.charts`, including any explicit port, path or trailing slash.
@@ -27,8 +27,8 @@ publication always requires confirmation.
 The platform must already have a healthy Helm controller. With a matching
 chart scope, delivery recognizes one permission change to the existing
 `chomage-reconcile` Role. It requires the complete owned core binding and
-the original ConfigMap rule. The operator must separately confirm the
-HelmRelease permission through `Confirm`, even with a standing policy.
+the original Chomage resource rule. The operator must separately confirm the
+Application permission through `Confirm`, even with a standing policy.
 The callback can therefore be called twice in one invocation.
 
 The helper verifies the release account, Role, RoleBinding and source,
@@ -42,7 +42,7 @@ before granting access.
 
 The permission change comes last. It waits for the intended Git revision
 and trusted HTTP index when applicable. It appends a single rule granting
-get, list, watch, create, patch, update and delete on HelmReleases. The
+get, list, watch, create, patch, update and delete on Applications. Only the dedicated controller manages ordinary HelmReleases. The
 JSON patch tests object UID, resource version and exact prior rules.
 There is no general RBAC repair, downgrade or automatic cleanup.
 
@@ -50,7 +50,7 @@ There is no general RBAC repair, downgrade or automatic cleanup.
 
 An optional [RepositoryApplication](../../../applications/dashboard/examples/) has a separate five-minute review even if an operator policy already covers ordinary delivery. A shorter policy expiry still applies. Before each write the helper verifies the object sequence, both namespace boundaries and the underlying binding. It checks the current Git commit, cluster identity and approval again at dispatch.
 
-The isolated [resources](../../../applications/flux/repository.go) include an OCIRepository pinned by digest, independent reconciler, installer and runtime accounts, and immutable Git Secrets. A mismatched live object blocks further delegation. Once Flux reports success, the helper checks the observed chart digest and release version, compares the full HelmRelease spec and rechecks the ordinary binding. The installer can create Deployments and read Secrets throughout this one namespace. Kubernetes [cannot restrict top-level create by object name](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources). Protect all installer permissions accordingly.
+The isolated [resources](../../../applications/flux/repository.go) include an OCIRepository pinned by digest, separate installer and runtime accounts, and immutable Git Secrets. A mismatched live object blocks further delegation. Once Flux reports success, the helper checks the observed chart digest and release version, compares the full HelmRelease spec and rechecks the ordinary binding. The installer can create Deployments and read Secrets throughout this one namespace. Kubernetes [cannot restrict top-level create by object name](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources). Protect all installer permissions accordingly.
 
 The [local API suite](../../../tests/local_api.sh) runs a private API server and etcd inside a disposable network namespace. It checks admission, permission reviews and server-side dry runs with synthetic fixtures. It supplies simulated controller status. It requires the public artifacts listed in the script and an available unprivileged user namespace.
 
@@ -60,7 +60,8 @@ The helper checks object identity, labels and
 [field ownership](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
 on all managed objects. It compares all declared values, accepts only
 specific Kubernetes and Flux v2.10.2 defaults, and permits repairs only
-to exclusively owned timing fields. Each write checks the approved Git
+to exclusively owned timing fields and the narrowly scoped transitions above.
+The [core migration](direct.go) recognizes only the previous bootstrap renderer. It temporarily retains get and delete access to the named version ConfigMap until Flux removes it from inventory. Each write checks the approved Git
 head and system UID, then verifies its receipt and the same object by
 UID. Convergence checks the full binding and current Flux generation
 and revision. [OCI HelmRepository](https://fluxcd.io/flux/components/source/helmrepositories/#helm-oci-repository)

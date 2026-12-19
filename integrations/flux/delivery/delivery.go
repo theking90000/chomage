@@ -54,8 +54,8 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if c.GitOps == nil || !reconcile.Compare(c, state).Converged() {
 		return out, errors.New("healthy verified platform required")
 	}
-	if len(c.Applications) > 0 && c.Charts == "" {
-		return out, errors.New("set Cluster.spec.charts to the trusted chart repository for these applications")
+	if err := c.DeliveryPrerequisites(); err != nil {
+		return out, err
 	}
 	if err := flux.CheckRepositoryClient(c); err != nil {
 		return out, err
@@ -107,6 +107,11 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	k.revision = out.Revision
 	if err = k.checkUID(ctx); err != nil {
 		return out, err
+	}
+	if c.Charts == "" {
+		if k.prunePlatform, err = k.platformInInventory(ctx); err != nil {
+			return out, err
+		}
 	}
 	objects := k.desired()
 	changes, err := k.inspectAll(ctx, objects)
@@ -171,6 +176,11 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			return out, err
 		}
 		if out.Pending == "" {
+			if k.prunePlatform && !planOnly {
+				if err = k.finishPrune(ctx); err != nil {
+					return out, err
+				}
+			}
 			if err = k.verifyRevision(ctx); err != nil {
 				return out, err
 			}

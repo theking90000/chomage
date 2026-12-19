@@ -122,7 +122,7 @@ func TestExpandedRoleAlwaysRequiresIndependentApproval(t *testing.T) {
 			}
 			detail := strings.Join(ops, " ")
 			if strings.Contains(detail, "extend Role") {
-				if !strings.Contains(detail, oci) || !strings.Contains(detail, "helmreleases.helm.toolkit.fluxcd.io") || !strings.Contains(detail, "Secrets") {
+				if !strings.Contains(detail, oci) || !strings.Contains(detail, "applications.chomage.dev") || !strings.Contains(detail, "Secrets") {
 					t.Fatal("incomplete scope")
 				}
 				return false

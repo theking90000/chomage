@@ -20,7 +20,7 @@ const rbac = "rbac.authorization.k8s.io/v1"
 
 var (
 	errRole          = errors.New("cannot establish an exclusively owned base binding for Helm access")
-	errSourcePending = errors.New("waiting for the approved source before granting HelmRelease access")
+	errSourcePending = errors.New("waiting for the approved source before granting Application access")
 )
 
 // A standing policy never expands a Role. This capability exists only for
@@ -53,12 +53,12 @@ func (k *client) authorize(ahead bool, changes []action, proposed []string, conf
 		}
 		detail := []string{
 			change.description(),
-			"Grant get, list, watch, create, patch, update and delete on helmreleases.helm.toolkit.fluxcd.io",
-			"Service account " + k.config.GitOps.SyncNamespace + "/" + flux.Reconciler + " can request releases from " + k.config.Charts,
+			"Grant get, list, watch, create, patch, update and delete on applications.chomage.dev",
+			"Service account " + k.config.GitOps.SyncNamespace + "/" + flux.Reconciler + " can publish Application resources for " + k.config.Charts,
 			"The release account can manage workloads and Helm storage Secrets in " + k.config.GitOps.WorkloadNamespace,
 		}
 		if a.upgrade != nil || k.revision == "" || confirm == nil || !confirm(k.config, k.revision, detail) {
-			return errors.New("HelmRelease permission expansion requires separate confirmation")
+			return errors.New("Application permission expansion requires separate confirmation")
 		}
 		a.upgrade = &roleConsent{change.uid, change.resourceVersion, k.config.Charts, k.revision, time.Now().Add(5 * time.Minute)}
 	}
@@ -74,6 +74,13 @@ func (k client) permitted(a action) bool {
 
 func (k client) desired() []kubernetes.Object {
 	objects := flux.BindingResources(k.config, k.approval.identity, k.approval.knownHosts)
+	if k.prunePlatform {
+		for i, o := range objects {
+			if o.Kind == "Role" && o.Metadata.Name == flux.Reconciler {
+				objects[i] = withPruneRule(o)
+			}
+		}
+	}
 	if len(k.operatorIdentity) == 0 {
 		return objects
 	}
@@ -94,12 +101,18 @@ func key(o kubernetes.Object) string {
 // separately so a future renderer change cannot broaden this transition.
 func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	a, err := inspect(o, live)
+	if err != nil && k.config.Charts == "" && (o.Kind == "Kustomization" || o.Kind == "Role" && o.Metadata.Name == flux.Reconciler) {
+		if change, e := k.directBinding(o, live); e == nil {
+			return change, nil
+		}
+	}
 	if err == nil || k.config.Charts == "" || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
 		o.APIVersion != rbac || o.Metadata.Namespace != k.config.GitOps.WorkloadNamespace {
 		return a, err
 	}
 	base := k.config
 	base.Charts = ""
+	base.OperatorImage = ""
 	base.Applications = nil
 	for _, original := range flux.BindingResources(base, nil, nil) {
 		if key(original) != key(o) {
@@ -108,7 +121,7 @@ func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, er
 		if changed, e := inspect(original, live); e != nil || changed != nil {
 			return nil, errRole
 		}
-		extra := kubernetes.Fields{"apiGroups": []any{"helm.toolkit.fluxcd.io"}, "resources": []any{"helmreleases"}, "verbs": []any{"get", "list", "watch", "create", "patch", "update", "delete"}}
+		extra := kubernetes.Fields{"apiGroups": []any{"chomage.dev"}, "resources": []any{"applications"}, "verbs": []any{"get", "list", "watch", "create", "patch", "update", "delete"}}
 		want, e := declared(o)
 		if e != nil {
 			return nil, e
@@ -128,7 +141,7 @@ func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, er
 }
 
 func releaseObject(o kubernetes.Object) bool {
-	return o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding") || o.Kind == "HelmRepository"
+	return o.Metadata.Name == flux.Operator || o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding") || o.Kind == "HelmRepository"
 }
 
 // Initial inspection reads every object before proposing a single write.
@@ -214,7 +227,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {g.SyncNamespace, flux.Operator}}
 	if name, _, ok := k.config.RepositoryClient(); ok {
 		accounts = append(accounts, [2]string{g.SyncNamespace, flux.RepositoryBinding}, [2]string{flux.RepositoryNamespace, flux.RepositoryInstaller}, [2]string{flux.RepositoryNamespace, name})
 	}
@@ -228,7 +241,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errRole
 		}
 		seen[name] = true
-		if name == flux.Reconciler || name == releaseAccount {
+		if name == flux.Reconciler || name == releaseAccount || name == flux.Operator {
 			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !intent.UUID(field(m, "uid")) {
 				return errRole
 			}
@@ -246,7 +259,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			continue
 		}
 		role := field(o, "roleRef", "name")
-		if field(o, "roleRef", "kind") == "Role" && (role == flux.Reconciler || role == releaseAccount) {
+		if field(o, "roleRef", "kind") == "Role" && (role == flux.Reconciler || role == releaseAccount || role == flux.Operator) {
 			return errRole
 		}
 		subjects, ok := o["subjects"].([]any)
@@ -272,17 +285,22 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			}
 		}
 	}
-	for _, name := range []string{flux.Reconciler, releaseAccount} {
+	for _, name := range []string{flux.Reconciler, releaseAccount, flux.Operator} {
 		if seen[name] != (k.uids["RoleBinding/"+apps+"/"+name] != "") {
 			return errRole
 		}
 	}
 	if slices.ContainsFunc(changes, func(a action) bool {
-		return a.upgrade || a.create && (releaseObject(a.object) || a.object.Kind == "Role" || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount")
+		return a.upgrade || a.object.Kind == "Role" || a.create && (releaseObject(a.object) || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount")
 	}) {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
-		for ns, sa := range map[string]string{g.SyncNamespace: flux.Reconciler, apps: releaseAccount} {
+		principals := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}}
+		if k.config.OperatorImage != "" && k.uids["Deployment/"+g.SyncNamespace+"/"+flux.Operator] == "" {
+			principals = append(principals, [2]string{g.SyncNamespace, flux.Operator})
+		}
+		for _, pair := range principals {
+			ns, sa := pair[0], pair[1]
 			if ns == apps && k.config.Charts == "" {
 				continue
 			}

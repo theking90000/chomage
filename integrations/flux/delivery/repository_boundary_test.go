@@ -85,7 +85,7 @@ func TestRepositoryRejectsUnverifiedState(t *testing.T) {
 			case "chart-url":
 				child(d.live[clientChart], "spec")["url"] = "oci://elsewhere.invalid/other"
 			case "source":
-				child(child(d.live[clientTarget], "spec"), "sourceRef")["namespace"] = "other"
+				child(child(d.live[clientTarget], "spec"), "chartRef")["namespace"] = "other"
 			case "redirect":
 				child(d.live[clientTarget], "spec")["kubeConfig"] = obj{"secretRef": obj{"name": "foreign"}}
 			case "managed":
@@ -185,7 +185,7 @@ func TestRepositoryReadyRequiresBothPinsAndCurrentRevision(t *testing.T) {
 					t.Fatal("approved a different chart digest")
 				}
 			case "git":
-				child(d.live[clientTarget], "status")["lastAppliedRevision"] = "old"
+				child(d.live["Kustomization/sync/chomage"], "status")["lastAppliedRevision"] = "old"
 			case "git-redirect":
 				if waiting, err := d.k.postconditions(t.Context(), oid); err != nil || waiting != "" {
 					t.Fatal("expected a verified base before the release wait")
@@ -195,11 +195,12 @@ func TestRepositoryReadyRequiresBothPinsAndCurrentRevision(t *testing.T) {
 				conflict = true
 			case "missing":
 				delete(d.live, clientHelm)
+				conflict = true
 			case "image":
 				child(child(child(release, "spec"), "values"), "image")["digest"] = "sha256:" + strings.Repeat("e", 64)
 				conflict = true
 			case "label":
-				child(child(release, "metadata"), "labels")["kustomize.toolkit.fluxcd.io/namespace"] = "elsewhere"
+				child(child(release, "metadata"), "labels")[flux.OwnerLabel] = "elsewhere"
 				conflict = true
 			case "cross-cluster":
 				child(release, "spec")["kubeConfig"] = obj{"secretRef": obj{"name": "foreign"}}

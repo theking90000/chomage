@@ -32,3 +32,43 @@ func TestOperatorSecret(t *testing.T) {
 		t.Fatal("replaced a different identity")
 	}
 }
+
+func TestOperatorBootstrap(t *testing.T) {
+	k, api := fixture(t, "core", false, oci)
+	k.config.OperatorImage = "registry.example.org/chomage/operator@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, o := range k.desired() {
+		api.expected[key(o)] = o
+	}
+	ctx := t.Context()
+	changes, err := k.inspectAll(ctx, k.desired())
+	must(t, err)
+	must(t, k.authorize(false, changes, nil, agree))
+	for _, a := range changes {
+		must(t, k.apply(ctx, a))
+	}
+	id := "Deployment/sync/chomage-operator"
+	deployment := api.live[id]
+	if field(deployment, "spec", "template", "spec", "serviceAccountName") != "chomage-operator" {
+		t.Fatal("missing dedicated controller identity")
+	}
+	for _, rule := range api.live["Role/applications/chomage-operator"]["rules"].([]any) {
+		for _, resource := range rule.(obj)["resources"].([]any) {
+			switch resource {
+			case "applications", "applications/status", "helmreleases":
+			default:
+				t.Fatalf("unexpected controller permission %s", resource)
+			}
+		}
+	}
+	if pending, err := k.postconditions(ctx, oid); err != nil || pending == "" {
+		t.Fatal("unobserved Deployment was accepted", err)
+	}
+	child(deployment, "metadata")["generation"] = float64(1)
+	deployment["status"] = obj{"observedGeneration": float64(1), "availableReplicas": float64(1), "updatedReplicas": float64(1)}
+	if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
+		t.Fatal("controller failed verification", pending, err)
+	}
+	if changes, err := k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
+		t.Fatal("controller installation was not idempotent", err)
+	}
+}

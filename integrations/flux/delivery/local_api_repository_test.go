@@ -48,7 +48,7 @@ func (a localAPI) repository(t *testing.T) {
 	defer clear(writer)
 	p, err := k.planRepository(ctx, writer, state)
 	must(t, err)
-	if p.first != 0 || len(p.objects) != 14 || len(p.summary) == 0 {
+	if p.first != 0 || len(p.objects) != 11 || len(p.summary) == 0 {
 		t.Fatal("unexpected protected installation plan")
 	}
 	must(t, k.authorize(false, changes, nil, func(intent.Config, string, []string) bool { return true }))
@@ -80,9 +80,9 @@ func (a localAPI) repository(t *testing.T) {
 				t.Fatal("unobserved OCI source accepted")
 			}
 			a.ready(t, &observer, source)
-		case "Kustomization":
+		case "HelmRelease":
 			a.ready(t, &observer, p.objects[len(p.objects)-1])
-			a.release(t, &observer)
+
 		}
 		return b, nil
 	}
@@ -106,25 +106,6 @@ func (a localAPI) repository(t *testing.T) {
 	a.repositoryEvidence(t, &k, p)
 }
 
-func (a localAPI) release(t *testing.T, k *client) {
-	t.Helper()
-	o := flux.RepositoryRelease(k.config)
-	syncNS := k.config.GitOps.SyncNamespace
-	o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.RepositoryBinding, "kustomize.toolkit.fluxcd.io/namespace": syncNS}
-	// Impersonate the dedicated Kustomization subject for this single create.
-	_, err := a.run(t.Context(), encode(t, o), "create", "--as=system:serviceaccount:"+syncNS+":"+flux.RepositoryBinding,
-		"--validate=strict", "--field-manager=kustomize-controller", "-f", "-")
-	must(t, err)
-	live, err := k.get(t.Context(), o)
-	must(t, err)
-	expected, err := declared(o)
-	must(t, err)
-	if !reflect.DeepEqual(live["spec"], expected["spec"]) {
-		t.Fatal("admission changed the isolated HelmRelease spec")
-	}
-	a.ready(t, k, o)
-}
-
 func (a localAPI) repositoryPermissions(t *testing.T, c intent.Config) {
 	t.Helper()
 	const ns = flux.RepositoryNamespace
@@ -132,8 +113,8 @@ func (a localAPI) repositoryPermissions(t *testing.T, c intent.Config) {
 	syncNS, apps := c.GitOps.SyncNamespace, c.GitOps.WorkloadNamespace
 	name, _, _ := c.RepositoryClient()
 	a.checkAccess(t, apps, releaseAccount, apps, "create", "apps", "deployments", true)
-	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", true)
-	a.checkAccess(t, syncNS, flux.RepositoryBinding, ns, "create", helm, "helmreleases", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
+	a.checkAccess(t, syncNS, flux.RepositoryBinding, ns, "create", helm, "helmreleases", false)
 	// There is no separate mount permission. Test both direct Pod creation
 	// and entry points that can place a pod template or access a running Pod.
 	for _, subject := range [][2]string{{syncNS, flux.Reconciler}, {apps, releaseAccount}, {ns, name}} {
@@ -225,15 +206,6 @@ func (a localAPI) repositoryEvidence(t *testing.T, k *client, p repositoryPlan) 
 	check(true)
 	a.ready(t, k, release)
 	check(false)
-	// Ready on the expected digest still cannot authorize a different
-	// installer identity in the admitted release.
-	a.patch(t, release, obj{"spec": obj{"serviceAccountName": "different"}})
-	if _, err := k.repositoryReady(ctx, p); !errors.Is(err, errBoundary) {
-		t.Fatal("accepted a different protected installer", err)
-	}
-	a.patch(t, release, obj{"spec": obj{"serviceAccountName": flux.RepositoryInstaller}})
-	a.ready(t, k, release)
-	check(false)
 	// An additional RoleBinding with a different name must block readiness.
 	extra := kubernetes.Resource(rbac, "RoleBinding", flux.RepositoryNamespace, "unexpected", obj{
 		"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.RepositoryInstaller},
@@ -243,5 +215,13 @@ func (a localAPI) repositoryEvidence(t *testing.T, k *client, p repositoryPlan) 
 	must(t, err)
 	if _, err := k.repositoryReady(ctx, p); !errors.Is(err, errBoundary) {
 		t.Fatal("accepted additional protected binding", err)
+	}
+	_, err = a.run(ctx, nil, "delete", "rolebinding", "unexpected", "-n", flux.RepositoryNamespace)
+	must(t, err)
+	// Ready on the expected digest still cannot authorize a different
+	// installer identity in the admitted release.
+	a.patch(t, release, obj{"spec": obj{"serviceAccountName": "different"}})
+	if _, err := k.repositoryReady(ctx, p); !errors.Is(err, errRepositoryChanged) {
+		t.Fatal("accepted a different protected installer", err)
 	}
 }

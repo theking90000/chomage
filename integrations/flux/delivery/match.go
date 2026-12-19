@@ -9,6 +9,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -31,8 +32,11 @@ func (a action) description() string {
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
 	}
+	if len(a.patch) > 0 && a.object.Kind == "Kustomization" && a.patch[len(a.patch)-1]["path"] == "/spec/patches" {
+		return "switch " + name + " to direct Chomage resources"
+	}
 	if a.upgrade {
-		return "extend Role " + name + " to manage HelmReleases in this namespace"
+		return "extend Role " + name + " to manage Applications in this namespace"
 	}
 	if a.object.Kind == "HelmRepository" {
 		name += " for " + field(a.object.Fields, "spec", "url")
@@ -131,7 +135,16 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 		delete(got, "status")
-	case "GitRepository", "HelmRepository", "OCIRepository", "Kustomization":
+	case "CustomResourceDefinition", "Deployment":
+		if !owned(live, "spec") || !controllers.MatchesSpec(o.Kind, child(want, "spec"), child(live, "spec")) {
+			return nil, foreign
+		}
+		if o.Kind == "Deployment" && reflect.DeepEqual(meta["annotations"], kubernetes.Fields{"deployment.kubernetes.io/revision": "1"}) {
+			delete(meta, "annotations")
+		}
+		got["spec"] = want["spec"]
+		delete(got, "status")
+	case "GitRepository", "HelmRepository", "OCIRepository", "Kustomization", "HelmRelease":
 		generation, ok := child(live, "metadata")["generation"].(float64)
 		if !ok || generation < 1 || generation != float64(int64(generation)) {
 			return nil, foreign

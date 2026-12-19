@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -31,7 +30,7 @@ func TestScopeAndCredentials(t *testing.T) {
 		c := config(t)
 		c.Charts = repo
 		objs := BindingResources(c, []byte("synthetic"), []byte("host"))
-		want := 8
+		want := 18
 		if repo != "" {
 			want += 4
 		}
@@ -51,7 +50,7 @@ func TestScopeAndCredentials(t *testing.T) {
 				if strings.Contains(raw, `"*"`) || strings.Contains(raw, "persistentvolumeclaims") || o.Metadata.Namespace != c.GitOps.WorkloadNamespace {
 					t.Fatal("excess privilege")
 				}
-				if o.Metadata.Name == Reconciler && (strings.Contains(raw, "secrets") || strings.Contains(raw, "deployments") || strings.Contains(raw, "helmreleases") != (repo != "")) {
+				if o.Metadata.Name == Reconciler && (strings.Contains(raw, "secrets") || strings.Contains(raw, "deployments") || strings.Contains(raw, "helmreleases") || strings.Contains(raw, "configmaps") || !strings.Contains(raw, "chomage.dev")) {
 					t.Fatal("reconciler privilege")
 				}
 			}
@@ -61,7 +60,7 @@ func TestScopeAndCredentials(t *testing.T) {
 			if o.Kind == "GitRepository" && (!strings.Contains(raw, `"branch":"main"`) || !strings.Contains(raw, "!*.yaml") || strings.Contains(raw, "sparseCheckout")) {
 				t.Fatal("unexpected source")
 			}
-			if o.Kind == "Kustomization" && (!strings.Contains(raw, `"path":"./"`) || !strings.Contains(raw, `"serviceAccountName":"chomage-reconcile"`) || !strings.Contains(raw, `"deletionPolicy":"Orphan"`)) {
+			if o.Kind == "Kustomization" && (strings.Contains(raw, `"patches"`) || !strings.Contains(raw, `"path":"./"`) || !strings.Contains(raw, `"serviceAccountName":"chomage-reconcile"`) || !strings.Contains(raw, `"deletionPolicy":"Orphan"`)) {
 				t.Fatal("unsafe reconciliation")
 			}
 			if o.Kind == "HelmRepository" && (!strings.Contains(raw, repo) || o.Metadata.Namespace != "applications") {
@@ -71,10 +70,7 @@ func TestScopeAndCredentials(t *testing.T) {
 	}
 }
 
-// Exercise the installed Flux binary in offline mode. It creates its own
-// in-memory Kustomization from the instance and applies the same patches as
-// the controller. No cluster credentials or external chart fetch are involved.
-func TestNativeTranslation(t *testing.T) {
+func TestDirectResources(t *testing.T) {
 	if _, err := exec.LookPath("flux"); err != nil {
 		t.Skip("flux CLI unavailable")
 	}
@@ -103,42 +99,12 @@ func TestNativeTranslation(t *testing.T) {
 apiVersion: chomage.dev/v1
 kind: Key
 metadata: {name: workshop}
-spec: {encrypted: PRIVATE-MARKER}
----
-apiVersion: chomage.dev/v1
-kind: Network
-metadata: {name: backbone}
-spec: {subnet: PRIVATE-MARKER}
----
-apiVersion: chomage.dev/v1
-kind: NetworkMember
-metadata: {name: member}
-spec: {endpoint: PRIVATE-MARKER}
----
-apiVersion: chomage.dev/v1
-kind: ClusterMember
-metadata: {name: node}
-spec: {machine: PRIVATE-MARKER}
----
-apiVersion: chomage.dev/v1
-kind: RetiredMachine
-metadata: {name: former}
-spec: {uuid: PRIVATE-MARKER}
+spec: {type: ssh, encrypted: ciphertext}
 ---
 apiVersion: chomage.dev/v1
 kind: Application
 metadata: {name: reader}
-spec:
-  package: news
-  version: 3.2.1
-  serviceAccountName: untrusted
-  kubeConfig: {secretRef: {name: forbidden}}
-  values: {message: "Hello from Git"}
----
-apiVersion: chomage.dev/v1
-kind: Application
-metadata: {name: empty}
-spec: {package: dashboard, version: 1.0.0}
+spec: {package: news, version: 3.2.1, values: {message: "Hello from Git"}}
 `
 	p := filepath.Join(dir, "é #2, group.yaml")
 	run := func() (string, error) {
@@ -154,101 +120,20 @@ spec: {package: dashboard, version: 1.0.0}
 	if err != nil {
 		t.Fatal(err, out)
 	}
-	for _, forbidden := range []string{"PRIVATE-MARKER", "untrusted", "forbidden", "kubeConfig", "192.0.2.10", "systemUID", "Key", "role: controlplane"} {
-		if strings.Contains(out, forbidden) {
-			t.Fatal("unexpected output", forbidden)
-		}
-	}
 	dec := yaml.NewDecoder(bytes.NewBufferString(strings.TrimSuffix(out, "---\n")))
 	got := map[string]bool{}
 	for {
 		var o kubernetes.Object
-		e := dec.Decode(&o)
-		if e == io.EOF {
+		err := dec.Decode(&o)
+		if err == io.EOF {
 			break
 		}
-		if e != nil || o.Metadata.Namespace != "applications" {
-			t.Fatal(e, out)
+		if err != nil || o.APIVersion != intent.LocalAPIVersion || o.Metadata.Namespace != "applications" {
+			t.Fatalf("unexpected resource %v %v", o, err)
 		}
 		got[o.Kind+"/"+o.Metadata.Name] = true
-		if o.Kind == "HelmRelease" {
-			spec := o.Fields["spec"].(map[string]any)
-			chart := spec["chart"].(map[string]any)["spec"].(map[string]any)
-			if spec["serviceAccountName"] != "chomage-release" || spec["releaseName"] != o.Metadata.Name || chart["sourceRef"].(map[string]any)["name"] != Binding {
-				t.Fatal("unexpected release", out)
-			}
-			if o.Metadata.Name == "reader" && (chart["chart"] != "news" || chart["version"] != "3.2.1" || spec["values"].(map[string]any)["message"] != "Hello from Git") {
-				t.Fatal("lost values", out)
-			}
-		}
 	}
-	if len(got) != 3 || !got["ConfigMap/chomage-platform"] || !got["HelmRelease/reader"] || !got["HelmRelease/empty"] {
-		t.Fatal("unexpected output", out)
-	}
-	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
-		t.Fatal("generated files in the instance")
-	}
-	// Exercise the exact same YAML through intent and Flux. Quoted identities
-	// must survive translation and booleans inside chart values must stay typed.
-	c.Applications = map[string]intent.Application{"true": {
-		Package: "off", Version: "1.0.0",
-		Values: map[string]any{"flags": []any{true, false, "on", "no"}, "ratio": 0.1, "id": "9007199254740993"},
-	}}
-	files, err := intent.Split(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var docs [][]byte
-	for _, path := range files.Names() {
-		docs = append(docs, files[path])
-	}
-	mixed := bytes.Join(docs, []byte("---\n"))
-	checked, err := (intent.Files{"mixed.yaml": mixed}).Compile()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(p, mixed, 0600); err != nil {
-		t.Fatal(err)
-	}
-	out, err = run()
-	if err != nil {
-		t.Fatal(err, out)
-	}
-	dec = yaml.NewDecoder(strings.NewReader(strings.TrimSuffix(out, "---\n")))
-	var releases int
-	for {
-		var o kubernetes.Object
-		if err = dec.Decode(&o); err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if o.Kind != "HelmRelease" {
-			continue
-		}
-		releases++
-		spec := o.Fields["spec"].(map[string]any)
-		chart := spec["chart"].(map[string]any)["spec"].(map[string]any)
-		want := checked.Applications["true"]
-		if o.Metadata.Name != "true" || spec["releaseName"] != "true" || chart["chart"] != want.Package ||
-			chart["version"] != want.Version || !reflect.DeepEqual(spec["values"], want.Values) {
-			t.Fatal("application scalar types changed during Flux translation")
-		}
-	}
-	if releases != 1 {
-		t.Fatal("expected precisely one translated application")
-	}
-	for _, native := range []string{
-		"apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata: {name: bypass}\nspec: {}\n",
-		"apiVersion: v1\nkind: ConfigMap\nmetadata: {name: unrelated}\ndata: {note: synthetic}\n",
-	} {
-		if err = os.WriteFile(p, []byte(string(base)+"---\n"+native), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = run(); err == nil {
-			t.Fatal("accepted a direct native resource")
-		}
+	if len(got) != 4 || !got["Cluster/workshop"] || !got["Key/workshop"] || !got["Machine/beacon"] || !got["Application/reader"] || !strings.Contains(out, "ciphertext") || !strings.Contains(out, "Hello from Git") {
+		t.Fatal(out)
 	}
 }

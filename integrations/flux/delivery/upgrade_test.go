@@ -33,8 +33,8 @@ func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 		name, mode, source string
 		writes             int
 	}{
-		{"core fresh", "empty", "", 8},
-		{"Helm fresh", "empty", oci, 12},
+		{"core fresh", "empty", "", 18},
+		{"Helm fresh", "empty", oci, 22},
 		{"core to OCI", "core", oci, 5},
 		{"core to HTTPS", "core", "https://example.org/repository", 5},
 		{"no op", "complete", oci, 0},

@@ -44,10 +44,7 @@ func supported(c intent.Config) error {
 	if len(c.Machines) > 1 && c.Tunnel == nil {
 		return errors.New("workers need a Tunnel")
 	}
-	if len(c.Applications) > 0 && c.Charts == "" {
-		return errors.New("set the trusted chart repository for the configured applications")
-	}
-	return nil
+	return c.DeliveryPrerequisites()
 }
 
 func lockCheckout(root string) (*os.File, error) {

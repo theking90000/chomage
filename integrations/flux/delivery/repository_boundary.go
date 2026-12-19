@@ -10,7 +10,7 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-// Git withdrawal lets Flux prune the release. It cannot revoke a deploy
+// Git withdrawal cannot revoke a deploy
 // key or authorize deletion of bootstrap-owned objects. Surface that work.
 func (k client) checkRetainedAccess(ctx context.Context) error {
 	g := k.config.GitOps
@@ -95,7 +95,7 @@ func (k client) repositoryBoundary(ctx context.Context, objects []kubernetes.Obj
 	if installed == len(objects) {
 		return nil
 	}
-	// Until the Kustomization is created, no workload may use these credentials.
+	// Until the HelmRelease is created, no workload may use these credentials.
 	// Never give an existing release or a pending controller new authority.
 	for _, check := range []struct{ api, kind, resource string }{
 		{"v1", "Pod", "pods"},

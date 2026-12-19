@@ -52,9 +52,17 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	verbs := []string{"get", "list", "watch", "create", "patch", "update", "delete"}
 	const rbac = "rbac.authorization.k8s.io"
-	rules := []kubernetes.Fields{{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "verbs": verbs}}
+	var resources []string
+	var crds []kubernetes.Object
+	for _, definition := range definitions() {
+		crds = append(crds, definition.crd())
+		if definition.kind != "Application" {
+			resources = append(resources, definition.plural())
+		}
+	}
+	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": resources, "verbs": verbs}}
 	if c.Charts != "" {
-		rules = append(rules, kubernetes.Fields{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": verbs})
+		rules = append(rules, kubernetes.Fields{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": verbs})
 	}
 	objects := []kubernetes.Object{
 		namespace(syncNS), namespace(apps),
@@ -73,18 +81,21 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		kubernetes.Resource(sourcev1.GroupVersion.String(), "GitRepository", syncNS, Binding, kubernetes.Fields{
 			"spec": fluxSpec(sourcev1.GitRepositorySpec{URL: g.Repository, Ignore: new(ignore), Interval: metav1.Duration{Duration: time.Minute}, Reference: &sourcev1.GitRepositoryRef{Branch: g.Branch}, SecretRef: &meta.LocalObjectReference{Name: KeySecret}}),
 		}),
-		kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", syncNS, Binding, kubernetes.Fields{
-			"spec": fluxSpec(kustomizev1.KustomizationSpec{
-				Interval: metav1.Duration{Duration: time.Minute}, Timeout: &metav1.Duration{Duration: 2 * time.Minute}, Path: "./", Patches: Translation(), Prune: true, DeletionPolicy: "Orphan",
-				ServiceAccountName: Reconciler, TargetNamespace: apps, SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
-			}),
-		}),
 	}
+	objects = append(objects, crds...)
 	if c.Charts != "" {
-		last := objects[len(objects)-1]
-		objects = append(objects[:len(objects)-1], charts(apps, c.Charts, verbs)...)
-		objects = append(objects, last)
+		objects = append(objects, charts(apps, c.Charts, verbs)...)
+		if c.OperatorImage != "" {
+			objects = append(objects, operatorResources(syncNS, apps, c.OperatorImage)...)
+		}
 	}
+	// Activate direct reconciliation last, after all APIs and accounts exist.
+	objects = append(objects, kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", syncNS, Binding, kubernetes.Fields{
+		"spec": fluxSpec(kustomizev1.KustomizationSpec{
+			Interval: metav1.Duration{Duration: time.Minute}, Timeout: &metav1.Duration{Duration: 2 * time.Minute}, Path: "./", Prune: true, DeletionPolicy: "Orphan",
+			ServiceAccountName: Reconciler, TargetNamespace: apps, SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
+		}),
+	}))
 	for i := range objects {
 		labels := objects[i].Metadata.Labels
 		if labels == nil {
