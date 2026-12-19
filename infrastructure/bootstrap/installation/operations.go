@@ -3,6 +3,7 @@ package installation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -84,10 +85,11 @@ func fetch(ctx context.Context, release artifacts.Release) (string, error) {
 
 // Only the read-only post-installation calls can use this polling helper.
 // Transport errors on the state-changing operations are never retried.
-func observeUntilReady[T any](ctx context.Context, query func(context.Context) (T, error)) (T, error) {
+func observeUntilReady[T any](ctx context.Context, opts Options, query func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
 	var zero T
+	var last string
 	for {
 		if err := ctx.Err(); err != nil {
 			return zero, err
@@ -96,9 +98,13 @@ func observeUntilReady[T any](ctx context.Context, query func(context.Context) (
 		if !errors.Is(err, commission.ErrPending) && !errors.Is(err, observe.ErrJoinPending) {
 			return got, err
 		}
+		if reason := err.Error(); reason != last {
+			opts.step(reason + " (retry in 5s)")
+			last = reason
+		}
 		select {
 		case <-ctx.Done():
-			return zero, ctx.Err()
+			return zero, fmt.Errorf("%w, last observation: %v", ctx.Err(), err)
 		case <-time.After(5 * time.Second):
 		}
 	}

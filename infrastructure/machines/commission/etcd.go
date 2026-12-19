@@ -44,20 +44,24 @@ func (s *session) etcd(ready bool) error {
 	if err != nil {
 		return err
 	}
-	etcd, running := svcs["etcd"]
+	etcd, present := svcs["etcd"]
+	if !ready && (is(etcd.Running, true) || len(member) != 0) {
+		return ErrEtcdActive
+	}
+	if err := s.status(ready); err != nil {
+		return err
+	}
 	if !ready {
-		// In v1.14.8 ServiceController publishes only running services.
-		// The separate service API below must confirm Preparing positively.
-		if running || len(member) != 0 {
-			return fmt.Errorf("%w, existing etcd service or member", ErrUnsafe)
+		if present {
+			return fmt.Errorf("%w, unexpected etcd service record", ErrUnsafe)
 		}
 		return s.virgin()
 	}
 	if err := s.storage(false); err != nil {
 		return err
 	}
-	if !running || !is(etcd.Running, true) || !is(etcd.Healthy, true) || !is(etcd.Unknown, false) || len(member) == 0 {
-		return fmt.Errorf("%w, etcd health", ErrPending)
+	if !is(etcd.Running, true) || !is(etcd.Healthy, true) || !is(etcd.Unknown, false) || len(member) == 0 {
+		return fmt.Errorf("%w, expected healthy etcd with a local member, running %t, healthy %t, members %d", ErrPending, is(etcd.Running, true), is(etcd.Healthy, true), len(member))
 	}
 	id := member["local"].MemberID
 	if len(member) != 1 || !memberID.MatchString(id) || id == "0000000000000000" {
@@ -69,7 +73,7 @@ func (s *session) etcd(ready bool) error {
 	}
 	endpoint := "https://" + s.m.nodeIP
 	if len(voters) != 1 || voters[0] == nil {
-		return ErrIdentity
+		return fmt.Errorf("%w, expected one etcd voter, observed %d", ErrIdentity, len(voters))
 	}
 	v := voters[0]
 	if fmt.Sprintf("%016x", v.Id) != id || v.Hostname != s.m.Hostname || v.IsLearner || !slices.Equal(v.PeerUrls, []string{endpoint + ":2380"}) || !slices.Equal(v.ClientUrls, []string{endpoint + ":2379"}) {
@@ -79,10 +83,6 @@ func (s *session) etcd(ready bool) error {
 }
 
 var memberID = regexp.MustCompile("^[0-9a-f]{16}$")
-
-// Talos v1.14.8 stops waiting for an existing cluster after 30 minutes.
-// Only this pre-start failure can follow the normal initial event sequence.
-const joinTimeout = "Failed to run pre stage: failed to build initial etcd cluster: failed to build cluster arguments: 1 error(s) occurred:\n\ttimeout"
 
 func (s *session) virgin() error {
 	svc, err := s.serviceInfo()
@@ -102,8 +102,13 @@ func (s *session) virgin() error {
 			return ErrUnsafe
 		}
 		last := events[len(events)-1]
-		if last.GetState() != "Failed" || last.GetMsg() != joinTimeout || !last.GetTs().IsValid() {
-			return fmt.Errorf("%w, unexpected etcd failure", ErrUnsafe)
+		// Talos has no typed reason for the initial join timeout. Reject
+		// unrelated failures even when the data directory looks empty.
+		stage, cause, _ := strings.Cut(last.GetMsg(), "\n")
+		if last.GetState() != "Failed" || !last.GetTs().IsValid() ||
+			!strings.HasPrefix(stage, "Failed to run pre stage: failed to build initial etcd cluster:") ||
+			!strings.HasSuffix(stage, "1 error(s) occurred:") || strings.TrimSpace(cause) != "timeout" {
+			return fmt.Errorf("%w, etcd failed outside the initial join timeout", ErrUnsafe)
 		}
 		events = events[:len(events)-1]
 	default:
@@ -115,24 +120,23 @@ func (s *session) virgin() error {
 	if len(events) < 2 || len(events) > 64 {
 		return fmt.Errorf("%w, unexpected service event count", ErrUnsafe)
 	}
-	// ServiceInfo returns events oldest first. talosctl reverses them for display.
+	// Use typed states, not the wording of startup messages. Reject evidence
+	// of a previous dispatch or progression past the initial pre-start phase.
 	for i, e := range events {
 		if !e.GetTs().IsValid() {
 			return fmt.Errorf("%w, invalid service event timestamp", ErrUnsafe)
 		}
-		switch i {
-		case 0:
-			if e.State != "Starting" || e.Msg != "Starting service" {
-				return fmt.Errorf("%w, unexpected starting event", ErrUnsafe)
-			}
-		case len(events) - 1:
-			if e.State != "Preparing" || e.Msg != "Running pre state" {
-				return fmt.Errorf("%w, unexpected preparing event", ErrUnsafe)
-			}
-		default:
-			if e.State != "Waiting" || !strings.HasPrefix(e.Msg, "Waiting for ") {
-				return fmt.Errorf("%w, unexpected waiting event", ErrUnsafe)
-			}
+		if e.Msg == "Bootstrap requested" || e.Msg == "Creating service runner" {
+			return fmt.Errorf("%w, previous etcd startup attempt", ErrUnsafe)
+		}
+		want := "Waiting"
+		if i == 0 {
+			want = "Starting"
+		} else if i == len(events)-1 {
+			want = "Preparing"
+		}
+		if e.State != want {
+			return fmt.Errorf("%w, expected %s at etcd event %d", ErrUnsafe, want, i+1)
 		}
 	}
 	if err := s.storage(svc.State == "Failed"); err != nil {

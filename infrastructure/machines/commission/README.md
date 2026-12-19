@@ -88,7 +88,11 @@ publishes running services only. Before dispatch, the helper also requires
 the [machine health report](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/controllers/runtime/machine_status.go)
 to identify etcd as missing, an explicit initial
 [preparation event](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/system/service_runner.go),
-no local member, and a mounted, empty default data directory.
+no local member, and an empty default data directory on verified storage.
+After Talos times out joining a cluster and releases the service mount,
+Chomage verifies the backing directory and parent mounts directly.
+A running etcd service or an existing member selects readiness checks only,
+even while Kubernetes is unavailable.
 The [API server](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/internal/server/v1alpha1/v1alpha1_server.go)
 and [service bootstrap](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/system/services/etcd.go)
 both ignore directory listing errors in their bootstrap guards. This helper

@@ -14,6 +14,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
+	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 	"golang.org/x/sys/unix"
@@ -161,9 +162,20 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		if err != nil {
 			return intent.Config{}, err
 		}
+	} else if len(live.Nodes) == 0 {
+		// The API is answering but the kubelet may still be registering.
+		initialUID := live.UID
+		var err error
+		live, err = i.waitControlPlane(ctx, i.view(seen, ""))
+		if err != nil {
+			return intent.Config{}, err
+		}
+		if live.UID != initialUID {
+			return intent.Config{}, commission.ErrIdentity
+		}
 	}
 	if !intent.UUID(live.UID) || live.Nodes[hub] != primary.Identity.UUID {
-		return intent.Config{}, errors.New("Kubernetes does not confirm the Talos control plane identity")
+		return intent.Config{}, fmt.Errorf("expected control plane %s with matching Talos identity, Kubernetes reported %d nodes without a verified match", hub, len(live.Nodes))
 	}
 	// First verify every registered member. No failed read of an existing
 	// node can put it on the installation path.

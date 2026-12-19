@@ -21,6 +21,8 @@ const kubernetes = "v1.37.1"
 var (
 	// ErrPending allows polling Check, Recheck or Ready. Never poll Bootstrap.
 	ErrPending = errors.New("commissioning evidence is not ready")
+	// ErrEtcdActive directs the caller to read readiness only. It never grants a proof.
+	ErrEtcdActive = errors.New("Talos reports a running etcd service or an existing member")
 	// ErrAmbiguous means the RPC may have reached Talos. Only use Ready.
 	ErrAmbiguous = errors.New("etcd bootstrap outcome unknown, do not repeat it")
 	ErrRequest   = errors.New("invalid commissioning target or checkpoint")
@@ -102,9 +104,8 @@ func (s *session) recheck(p *Proof) error {
 	return s.ctx.Err()
 }
 
-// Bootstrap requires explicit authorization and the durable starting-etcd
-// checkpoint. It never retries. A nil error confirms RPC acknowledgement
-// only. Following process loss or a possible dispatch, resume with Ready.
+// Bootstrap consumes an in-memory proof and never retries the RPC.
+// A nil error confirms RPC acknowledgement only.
 func Bootstrap(ctx context.Context, c intent.Config, dir string, p *Proof, verify func(context.Context) error) error {
 	if verify == nil || !p.valid() {
 		return ErrProof

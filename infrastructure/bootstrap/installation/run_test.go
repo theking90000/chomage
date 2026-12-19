@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
@@ -77,6 +78,28 @@ func TestWipeRequiresExplicitConsent(t *testing.T) {
 			t.Fatal("incorrect wipe approval", err)
 		}
 	}
+}
+
+func TestExistingEtcdOnlyWaitsForKubernetes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := installer{}
+		checks := 0
+		i.ops.check = func(context.Context, intent.Config, string) (proof, error) {
+			checks++
+			if checks == 1 {
+				return proof{}, commission.ErrPending
+			}
+			return proof{}, commission.ErrEtcdActive
+		}
+		i.ops.ready = func(context.Context, intent.Config, string) (string, error) { return systemUID, nil }
+		i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+			return observe.Membership{UID: systemUID}, nil
+		}
+		got, err := i.commission(t.Context(), intent.Config{}, false)
+		if err != nil || got.UID != systemUID || checks != 2 {
+			t.Fatal("expected readiness without a bootstrap proof", err)
+		}
+	})
 }
 
 func TestRemoteDispatchRequiresCurrentGitOnce(t *testing.T) {

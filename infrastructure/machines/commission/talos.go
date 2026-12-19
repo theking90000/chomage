@@ -17,7 +17,7 @@ func (s *session) inspect(ready bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, step := range []func() error{s.installed, s.hardware, s.network, func() error { return s.status(ready) }, func() error { return s.etcd(ready) }} {
+	for _, step := range []func() error{s.installed, s.hardware, s.network, func() error { return s.etcd(ready) }} {
 		if err := step(); err != nil {
 			return "", err
 		}
@@ -258,11 +258,11 @@ func (s *session) status(ready bool) error {
 		return err
 	}
 	if (st.Stage != "booting" && st.Stage != "running") || st.Status.Ready == nil {
-		return fmt.Errorf("%w, Talos stage", ErrEvidence)
+		return fmt.Errorf("%w, expected booting or running with a readiness flag", ErrEvidence)
 	}
 	if ready {
 		if st.Stage != "running" || !*st.Status.Ready || len(st.Status.UnmetConditions) != 0 {
-			return fmt.Errorf("%w, Talos health", ErrPending)
+			return fmt.Errorf("%w, Talos stage %s, ready %t, %d unmet conditions", ErrPending, st.Stage, *st.Status.Ready, len(st.Status.UnmetConditions))
 		}
 		return nil
 	}

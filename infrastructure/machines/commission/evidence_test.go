@@ -10,6 +10,7 @@ import (
 )
 
 func TestEtcdJoinTimeout(t *testing.T) {
+	const joinTimeout = "Failed to run pre stage: failed to build initial etcd cluster: failed to build cluster arguments: 1 error(s) occurred:\n\ttimeout"
 	s, f := fixture(t, false)
 	mutate(t, f.talos, volumes, `"type":"directory"`, `"type":"directory","mountSpec":{"parentId":"/var/lib","targetPath":"etcd"}`)
 	f.talos[mounts] = resource(mounts, "EPHEMERAL", `{"volumeID":"EPHEMERAL","target":"/var","readOnly":false,"detached":false}`) +
@@ -44,6 +45,19 @@ func TestEtcdJoinTimeout(t *testing.T) {
 	mutate(t, f.talos, etcdDir, " .\n", " .\nmember\n")
 	if err := s.bootstrap(p, currentReservation); err == nil || f.dispatch.Load() != 0 {
 		t.Fatal("dispatched after etcd data appeared")
+	}
+}
+
+func TestEtcdStartupObservations(t *testing.T) {
+	s, f := fixture(t, false)
+	mutate(t, f.talos, etcdStatus, "Waiting for volumes", "Checking storage")
+	mutate(t, f.talos, etcdStatus, "Starting service", "Starting etcd")
+	mutate(t, f.talos, etcdStatus, "Running pre state", "Preparing etcd")
+	_, err := s.check()
+	must(t, err)
+	f.talos[members] = resource(members, "local", `{"memberID":"0badc0ffee123456"}`)
+	if p, err := s.check(); p != nil || !errors.Is(err, ErrEtcdActive) {
+		t.Fatal("existing member while Kubernetes is starting", err)
 	}
 }
 

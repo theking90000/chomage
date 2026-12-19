@@ -60,7 +60,7 @@ func TestConsentAndSingleDispatch(t *testing.T) {
 	if uid, err := ready.ready(); err != nil || uid != namespaceID || done.dispatch.Load() != 0 {
 		t.Fatal("readiness", err)
 	}
-	if p, err := ready.check(); p != nil || !errors.Is(err, ErrUnsafe) || done.dispatch.Load() != 0 {
+	if p, err := ready.check(); p != nil || !errors.Is(err, ErrEtcdActive) || done.dispatch.Load() != 0 {
 		t.Fatal("formed cluster allowed bootstrap", err)
 	}
 }

@@ -32,7 +32,7 @@ func (i *installer) join(ctx context.Context, seen map[string]intent.Machine, ui
 		}
 	}
 	c.Cluster.Trust.Pending = intent.Installing
-	installed, err := observeUntilReady(ctx, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, i.dir) })
+	installed, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, i.dir) })
 	if err != nil {
 		return err
 	}

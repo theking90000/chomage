@@ -25,17 +25,23 @@ func (i *installer) commission(ctx context.Context, c intent.Config, fresh bool)
 		}
 	}
 	c.Cluster.Trust.Pending = intent.Installing
-	i.opts.step("Verifying the installed boot and empty etcd directory")
+	i.opts.step("Checking the installed boot and etcd state")
 	check := func(ctx context.Context) (proof, error) { return i.ops.check(ctx, c, i.dir) }
 	var p proof
 	var err error
-	if fresh {
-		p, err = observeUntilReady(ctx, check)
-	} else {
+	if i.opts.PlanOnly {
 		p, err = check(ctx)
+		if errors.Is(err, commission.ErrPending) {
+			return none, Need{err.Error()}
+		}
+	} else {
+		p, err = observeUntilReady(ctx, i.opts, check)
+	}
+	if errors.Is(err, commission.ErrEtcdActive) {
+		return i.waitControlPlane(ctx, c)
 	}
 	if err != nil {
-		return none, fmt.Errorf("cannot prove this control plane has empty etcd, no initialization attempted. Check Talos and Kubernetes readiness and rerun chomage, %w", err)
+		return none, fmt.Errorf("etcd initialization withheld, %w", err)
 	}
 	if !intent.UUID(p.boot) || p.boot == boot || p.start == nil {
 		return none, commission.ErrProof
@@ -48,11 +54,20 @@ func (i *installer) commission(ctx context.Context, c intent.Config, fresh bool)
 	}
 	c.Cluster.Trust.Pending = intent.StartingEtcd
 	fmt.Fprintln(i.ui.out, "Starting the control plane…")
-	if err = p.start(ctx, c, i.once()); err != nil && !errors.Is(err, commission.ErrAmbiguous) {
+	if err = p.start(ctx, c, i.once()); err != nil && !errors.Is(err, commission.ErrAmbiguous) && !errors.Is(err, commission.ErrEtcdActive) {
 		return none, err
 	}
+	return i.waitControlPlane(ctx, c)
+}
+
+func (i *installer) waitControlPlane(ctx context.Context, c intent.Config) (observe.Membership, error) {
+	var none observe.Membership
+	if i.opts.PlanOnly {
+		return none, Need{"Wait for existing etcd and Kubernetes to become ready"}
+	}
+	c.Cluster.Trust.Pending = intent.StartingEtcd
 	i.opts.step("Waiting for etcd and Kubernetes readiness")
-	uid, err := observeUntilReady(ctx, func(ctx context.Context) (string, error) { return i.ops.ready(ctx, c, i.dir) })
+	uid, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.ready(ctx, c, i.dir) })
 	if err != nil {
 		return none, fmt.Errorf("Kubernetes readiness unconfirmed, rerun chomage to inspect the cluster, %w", err)
 	}
