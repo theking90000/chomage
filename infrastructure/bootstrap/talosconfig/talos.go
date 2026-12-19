@@ -68,6 +68,7 @@ type Request struct {
 	meshHash    [32]byte
 	nodeIPs     []string
 	wireIngress object
+	additional  []object
 }
 
 func hostAddress(a netip.Addr) bool {

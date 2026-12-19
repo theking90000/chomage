@@ -80,59 +80,88 @@ func wireRule(plan networking.WireGuard) object {
 		"portSelector": object{"protocol": "udp", "ports": []any{int(plan.ListenPort)}}, "ingress": ingress})
 }
 
-// WithWireGuard changes only the public routing fields and the wg0 UDP
-// rule. Keep the local identity, recovery key and cluster policies intact.
-func WithWireGuard(raw []byte, c intent.Config, name string, observed networking.WireGuard) ([]byte, error) {
-	t := c.Tunnel
-	if t == nil || t.Operator == nil || c.Validate() != nil {
-		return nil, errExternal
-	}
-	node, ok := t.Peers[name]
-	desired, err := networking.Plan(t, name)
-	if !ok || err != nil {
-		return nil, errExternal
-	}
+func verifiedMachine(raw []byte, c intent.Config, name string) (map[string]object, error) {
 	before, err := configDocuments(raw)
-	if err != nil || text(before[""], "machine", "type") != c.Machines[name].Role || text(before["HostnameConfig"], "hostname") != c.Machines[name].Hostname {
+	if err != nil || c.Tunnel == nil || text(before[""], "machine", "type") != c.Machines[name].Role || text(before["HostnameConfig"], "hostname") != c.Machines[name].Hostname {
 		return nil, errExternal
 	}
+	node := c.Tunnel.Peers[name]
 	wg := before[wgID]
 	private, err := base64.StdEncoding.Strict().DecodeString(text(wg, "privateKey"))
 	defer clear(private)
 	public, e := networking.PublicKey(private)
-	if err != nil || e != nil || public != node.PublicKey || !reflect.DeepEqual(list(wg, "addresses"), []any{object{"address": node.Address + "/32"}}) || !matchesWireGuard(wg, observed) {
+	if err != nil || e != nil || public != node.PublicKey || !reflect.DeepEqual(list(wg, "addresses"), []any{object{"address": node.Address + "/32"}}) {
 		return nil, errExternal
 	}
-	rule := before[udpID]
-	if !reflect.DeepEqual(rule, wireRule(observed)) {
+	return before, nil
+}
+
+// WithNetworks makes a single verified edit for all interfaces. Only the
+// peer, route and UDP fields may change on the management interface.
+func WithNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
+	before, err := verifiedMachine(raw, c, name)
+	if err != nil || c.Tunnel.Operator == nil || c.Validate() != nil {
 		return nil, errExternal
 	}
-	next := wireRule(desired)
-	if matchesWireGuard(wg, desired) && reflect.DeepEqual(rule, next) {
+	desired, err := networking.Plan(c.Tunnel, name)
+	if err != nil {
+		return nil, err
+	}
+	if observed == nil {
+		observed = &desired
+	}
+	wg := before[wgID]
+	if !matchesWireGuard(wg, *observed) || !reflect.DeepEqual(before[udpID], wireRule(*observed)) {
+		return nil, errExternal
+	}
+
+	want, err := additionalNetworks(c, name, keys)
+	if err != nil {
+		return nil, err
+	}
+	owned, err := additionalDocuments(before)
+	if err != nil {
+		return nil, err
+	}
+	same := len(want) == len(owned)
+	for _, doc := range want {
+		id := documentID(doc)
+		if before[id] != nil && !owned[id] {
+			return nil, errNetwork
+		}
+		same = same && reflect.DeepEqual(before[id], doc)
+	}
+	if !matchesWireGuard(wg, desired) || !reflect.DeepEqual(before[udpID], wireRule(desired)) {
+		fields := wireFields(desired)
+		if fields == nil {
+			return nil, errExternal
+		}
+		maps.Copy(wg, fields)
+		before[udpID] = wireRule(desired)
+	} else if same {
 		return nil, nil
 	}
-	fields := wireFields(desired)
-	if fields == nil {
-		return nil, errExternal
-	}
-	for k, v := range fields {
-		wg[k] = v
-	}
-	before[udpID] = next
-	docs := documents(raw)
-	for i, doc := range docs {
-		if id := documentID(doc); id == wgID || id == udpID {
-			docs[i] = before[id]
+
+	var docs []object
+	for _, doc := range documents(raw) {
+		id := documentID(doc)
+		if owned[id] {
+			delete(before, id)
+		} else {
+			docs = append(docs, before[id])
 		}
 	}
-	out, err := encode(docs)
+	for _, doc := range want {
+		before[documentID(doc)] = doc
+	}
+	out, err := encode(append(docs, want...))
 	if err != nil {
 		return nil, err
 	}
 	after, err := configDocuments(out)
-	if err != nil || !reflect.DeepEqual(before, after) {
+	if err != nil || !reflect.DeepEqual(after, before) {
 		clear(out)
-		return nil, errExternal
+		return nil, errNetwork
 	}
 	return out, nil
 }

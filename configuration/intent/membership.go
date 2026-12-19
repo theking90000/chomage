@@ -11,12 +11,13 @@ type Network struct {
 	Subnet string `yaml:"subnet"`
 }
 type NetworkMember struct {
-	Network  string `yaml:"network"`
-	Machine  string `yaml:"machine,omitempty"`
-	Address  string `yaml:"address"`
-	Endpoint string `yaml:"endpoint,omitempty"`
-	Key      string `yaml:"key"`
-	Relay    bool   `yaml:"relay,omitempty"`
+	Network  string   `yaml:"network"`
+	Machine  string   `yaml:"machine,omitempty"`
+	Address  string   `yaml:"address"`
+	Endpoint string   `yaml:"endpoint,omitempty"`
+	Key      string   `yaml:"key"`
+	Relay    bool     `yaml:"relay,omitempty"`
+	Routes   []string `yaml:"routes,omitempty" json:",omitempty"`
 }
 type ClusterMember struct {
 	Machine string `yaml:"machine"`
@@ -52,15 +53,35 @@ func (c Config) bind(keys KeySet, draft bool) error {
 		m.Role = member.Role
 		c.Machines[member.Machine] = m
 	}
+	if c.Cluster.Network != "" {
+		if _, ok := c.Networks[c.Cluster.Network]; !ok {
+			return fmt.Errorf("Cluster.spec.network references unknown Network %s", c.Cluster.Network)
+		}
+	} else if len(c.Networks) > 1 {
+		return errors.New("set Cluster.spec.network to select the Kubernetes network")
+	}
 	return c.validateNetworks(keys)
 }
 
 func (c Config) validateNetworks(keys KeySet) error {
 	pools := map[string]netip.Prefix{}
+	used := map[netip.Prefix]string{}
+	reserve := func(p netip.Prefix, owner string) error {
+		for other, prior := range used {
+			if p.Overlaps(other) {
+				return fmt.Errorf("%s prefix %s overlaps %s prefix %s", owner, p, prior, other)
+			}
+		}
+		used[p] = owner
+		return nil
+	}
 	for name, n := range c.Networks {
 		p, err := (Tunnel{Subnet: n.Subnet}).subnet()
 		if err != nil {
 			return fmt.Errorf("Network %s needs a private IPv4 subnet outside pod and service ranges", name)
+		}
+		if err := reserve(p, "Network "+name); err != nil {
+			return err
 		}
 		pools[name] = p
 	}
@@ -68,6 +89,15 @@ func (c Config) validateNetworks(keys KeySet) error {
 	addresses := map[[2]string]bool{}
 	machines := map[[2]string]bool{}
 	endpoints := map[string]bool{}
+	ports := map[string]bool{}
+	// A Kubernetes member without an endpoint listens on the control plane's port.
+	var recoveryPort uint16
+	for _, m := range c.NetworkMembers {
+		if m.Network == c.Cluster.Network && c.Machines[m.Machine].Role == "controlplane" {
+			ep, _ := netip.ParseAddrPort(m.Endpoint)
+			recoveryPort = ep.Port()
+		}
+	}
 	for name, m := range c.NetworkMembers {
 		p := pools[m.Network]
 		ip, err := netip.ParseAddr(m.Address)
@@ -82,14 +112,34 @@ func (c Config) validateNetworks(keys KeySet) error {
 				return fmt.Errorf("NetworkMember %s references an unknown machine", name)
 			}
 		}
+		for _, route := range m.Routes {
+			p, err := netip.ParsePrefix(route)
+			if err != nil || !RoutedPrefix(p) || p.String() != route {
+				return fmt.Errorf("NetworkMember %s needs canonical private IPv4 routes outside Kubernetes ranges", name)
+			}
+			if err := reserve(p, "NetworkMember "+name); err != nil {
+				return err
+			}
+		}
 		if m.Relay && m.Endpoint == "" {
 			return fmt.Errorf("NetworkMember %s needs an endpoint to relay", name)
 		}
+		var port uint16
 		if m.Endpoint != "" {
 			ep, err := netip.ParseAddrPort(m.Endpoint)
 			if err != nil || !TransportSource(ep.Addr().String()) || !TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 || ep.String() != m.Endpoint {
 				return fmt.Errorf("NetworkMember %s needs a public IPv4:UDP-port endpoint", name)
 			}
+			port = ep.Port()
+		} else if m.Network == c.Cluster.Network {
+			port = recoveryPort
+		}
+		if m.Machine != "" && port != 0 {
+			socket := fmt.Sprintf("%s:%d", m.Machine, port)
+			if ports[socket] {
+				return fmt.Errorf("Machine %s needs distinct WireGuard UDP ports", m.Machine)
+			}
+			ports[socket] = true
 		}
 		address := [2]string{m.Network, m.Address}
 		machine := [2]string{m.Network, m.Machine}
@@ -101,9 +151,30 @@ func (c Config) validateNetworks(keys KeySet) error {
 	return nil
 }
 
-// Bootstrap selects only cluster members. The native installer currently
-// supports a single management network. Never downgrade a partial network
-// declaration to public API access.
+// RoutedPrefix accepts whole private IPv4 ranges, including host routes.
+func RoutedPrefix(p netip.Prefix) bool {
+	if !p.IsValid() || !p.Addr().Is4() || p != p.Masked() || p.Overlaps(clusterPods) || p.Overlaps(clusterServices) {
+		return false
+	}
+	for _, s := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
+		block := netip.MustParsePrefix(s)
+		if block.Bits() <= p.Bits() && block.Contains(p.Addr()) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c Config) managementNetwork() string {
+	if c.Cluster.Network == "" && len(c.Networks) == 1 {
+		for id := range c.Networks {
+			return id
+		}
+	}
+	return c.Cluster.Network
+}
+
+// Only the selected network supplies Kubernetes addresses and recovery access.
 func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error) {
 	all := c
 	c.Machines = maps.Clone(c.Machines)
@@ -113,34 +184,43 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 		return Config{}, errors.New("bootstrap requires one ClusterMember with role controlplane")
 	}
 	plane := planes[0]
-	var network string
-	for _, m := range c.NetworkMembers {
-		if _, ok := c.Machines[m.Machine]; !ok {
-			continue
-		}
-		if network != "" && network != m.Network {
-			return Config{}, errors.New("bootstrap supports one cluster network")
-		}
-		network = m.Network
-	}
+	network := c.managementNetwork()
 	if network == "" {
-		return Config{}, errors.New("private bootstrap requires a NetworkMember for the control plane with a reachable WireGuard endpoint")
+		return Config{}, errors.New("private bootstrap requires a Network selected by Cluster.spec.network")
 	}
-	plan, err := all.PlanNetwork(network, keys)
-	if err != nil {
-		return Config{}, err
-	}
-	t := &Tunnel{Name: network, Hub: plane, Subnet: c.Networks[network].Subnet, Members: plan.Members, Peers: map[string]TunnelPeer{}, External: map[string]string{}}
-	for _, m := range plan.Members {
-		if m.Machine == plane {
-			t.Endpoint = m.Endpoint
+	active := map[string]bool{network: true}
+	for _, m := range c.NetworkMembers {
+		if _, ok := c.Machines[m.Machine]; ok {
+			active[m.Network] = true
 		}
-		if _, managed := c.Machines[m.Machine]; !managed {
-			t.External[m.Address] = public[m.Key]
-			continue
-		}
-		t.Peers[m.Machine] = TunnelPeer{Address: m.Address, PublicKey: public[m.Key]}
 	}
+	c.Additional = map[string]*Tunnel{}
+	for id := range active {
+		plan, err := all.PlanNetwork(id, keys)
+		if err != nil {
+			return Config{}, fmt.Errorf("Network %s, %w", id, err)
+		}
+		t := &Tunnel{Name: id, Subnet: c.Networks[id].Subnet, Members: plan.Members, Peers: map[string]TunnelPeer{}, External: map[string]string{}}
+		for _, m := range plan.Members {
+			key := public[m.Key]
+			if !TunnelKey(key) {
+				return Config{}, fmt.Errorf("invalid WireGuard key for %s", m.Key)
+			}
+			if _, managed := c.Machines[m.Machine]; !managed {
+				t.External[m.Address] = key
+				continue
+			}
+			t.Peers[m.Machine] = TunnelPeer{Address: m.Address, PublicKey: key}
+		}
+		if id == network {
+			t.Hub = plane
+			t.Endpoint = t.Members[t.Peers[plane].Address].Endpoint
+			c.Tunnel = t
+		} else {
+			c.Additional[id] = t
+		}
+	}
+	t := c.Tunnel
 	if t.Endpoint == "" {
 		return Config{}, errors.New("private recovery needs a reachable control plane endpoint")
 	}
@@ -152,7 +232,6 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 		return Config{}, err
 	}
 	t.Operator = &TunnelPeer{Address: address, PublicKey: public["recovery-wireguard"]}
-	c.Tunnel = t
 	if err := t.validate(c, true); err != nil {
 		return Config{}, err
 	}

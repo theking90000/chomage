@@ -28,6 +28,7 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 	members := map[string]NetworkMember{}
 	for id, m := range c.NetworkMembers {
 		if m.Network == name {
+			m.Routes = slices.Sorted(slices.Values(m.Routes))
 			members[id] = m
 		}
 	}
@@ -136,9 +137,11 @@ func (m Topology) Links(local string) ([]Link, error) {
 			next = relay
 		}
 		routes[next] = append(routes[next], ip+"/32")
+		routes[next] = append(routes[next], m[ip].Routes...)
 	}
 	var links []Link
 	for _, ip := range slices.Sorted(maps.Keys(routes)) {
+		slices.Sort(routes[ip])
 		links = append(links, Link{Peer: m[ip], AllowedIPs: routes[ip]})
 	}
 	return links, nil

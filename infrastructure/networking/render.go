@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/siderolabs/talos/pkg/machinery/constants"
 	"github.com/theking90000/chomage/configuration/intent"
 
 	"go.yaml.in/yaml/v3"
@@ -88,7 +89,7 @@ func (n Node) uplink() []document {
 	return docs
 }
 
-// WireGuard contains only the public portion of a single node's wg0.
+// WireGuard contains only the public portion of a single interface.
 type WireGuard struct {
 	ListenPort uint16  `yaml:"listenPort"`
 	Peers      []peer  `yaml:"peers"`
@@ -124,11 +125,14 @@ func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
 	if listen == "" {
 		listen = t.Endpoint
 	}
-	ep, err := netip.ParseAddrPort(listen)
-	if err != nil {
-		return wg, err
+	// An outbound-only secondary interface can use a kernel-assigned port.
+	if listen != "" {
+		ep, err := netip.ParseAddrPort(listen)
+		if err != nil {
+			return wg, err
+		}
+		wg.ListenPort = ep.Port()
 	}
-	wg.ListenPort = ep.Port()
 	for _, link := range links {
 		p := peer{PublicKey: keys[link.Peer.Address], Endpoint: link.Peer.Endpoint, AllowedIPs: link.AllowedIPs}
 		if p.Endpoint != "" {
@@ -142,7 +146,10 @@ func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
 	for _, p := range wg.Peers {
 		for _, dst := range p.AllowedIPs {
 			r := route{Source: own, Destination: dst}
-			if _, external := t.External[strings.TrimSuffix(dst, "/32")]; external {
+			ip := strings.TrimSuffix(dst, "/32")
+			if _, member := active[ip]; !member && (t.Operator == nil || ip != t.Operator.Address) {
+				r.Metric = RoutedMetric
+			} else if _, external := t.External[ip]; external {
 				r.Metric = ExternalMetric
 			}
 			wg.Routes = append(wg.Routes, r)
@@ -211,16 +218,16 @@ func (m Mesh) firewall(name string, others []string, wg WireGuard) []document {
 		allow("kubelet", "tcp", []uint16{10250}, control)
 	}
 	if m.Nodes[name].ControlPlane {
-		allow("apid", "tcp", []uint16{50000}, control, m.AdminCIDRs)
+		allow("apid", "tcp", []uint16{constants.ApidPort}, control, m.AdminCIDRs)
 		allow("trustd", "tcp", []uint16{50001}, nodes)
 		allow("etcd", "tcp", []uint16{2379, 2380}, control)
 		var admins []netip.Prefix
 		if m.AdminAPI {
 			admins = m.AdminCIDRs
 		}
-		allow("kube-api", "tcp", []uint16{6443}, nodes, m.PodCIDRs, m.APICIDRs, admins)
+		allow("kube-api", "tcp", []uint16{constants.DefaultControlPlanePort}, nodes, m.PodCIDRs, m.APICIDRs, admins)
 	} else {
-		allow("apid", "tcp", []uint16{50000}, control)
+		allow("apid", "tcp", []uint16{constants.ApidPort}, control)
 	}
 	return docs
 }

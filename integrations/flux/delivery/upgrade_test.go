@@ -28,13 +28,33 @@ const (
 
 func agree(intent.Config, string, []string) bool { return true }
 
+func TestExtendFluxRoleForClusterAccess(t *testing.T) {
+	k, f := fixture(t, "complete", false, oci)
+	rule := f.live[baseRole]["rules"].([]any)[0].(obj)
+	resources := rule["resources"].([]any)
+	i := slices.Index(resources, any("clusteraccesses"))
+	if i < 0 {
+		t.Fatal("missing ClusterAccess permission")
+	}
+	rule["resources"] = slices.Delete(slices.Clone(resources), i, i+1)
+	changes, err := k.inspectAll(t.Context(), k.desired())
+	must(t, err)
+	if len(changes) != 1 || key(changes[0].object) != baseRole || len(changes[0].patch) != 4 {
+		t.Fatal("expected one guarded role extension")
+	}
+	rule["verbs"] = []any{"*"}
+	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
+		t.Fatal("accepted unrelated role drift")
+	}
+}
+
 func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 	for _, test := range []struct {
 		name, mode, source string
 		writes             int
 	}{
-		{"core fresh", "empty", "", 19},
-		{"Helm fresh", "empty", oci, 23},
+		{"core fresh", "empty", "", 20},
+		{"Helm fresh", "empty", oci, 24},
 		{"core to OCI", "core", oci, 5},
 		{"core to HTTPS", "core", "https://example.org/repository", 5},
 		{"no op", "complete", oci, 0},

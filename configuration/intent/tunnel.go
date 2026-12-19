@@ -3,12 +3,14 @@ package intent
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
+	"regexp"
 )
 
 // Tunnel is an optional cluster network. It never changes the address used
@@ -28,6 +30,20 @@ type Tunnel struct {
 	// the authenticated JSON encoding of previously enrolled Tunnels.
 	Operator *TunnelPeer `yaml:"operator,omitempty" json:",omitempty"`
 }
+
+// The Kubernetes interface stays wg0. Other names are stable across
+// membership changes and fit Linux's 15-byte interface name limit.
+func (t Tunnel) LinkName() string {
+	if t.Hub != "" || t.Members == nil {
+		return "wg0"
+	}
+	sum := sha256.Sum256([]byte(t.Name))
+	return fmt.Sprintf("cwg%x", sum[:6])
+}
+
+var additionalLink = regexp.MustCompile("^cwg[0-9a-f]{12}$")
+
+func AdditionalLink(name string) bool { return additionalLink.MatchString(name) }
 
 // Peer assignments are desired addresses and public identities. They are
 // independent of which hosts are currently installed or reachable.
@@ -80,13 +96,8 @@ func (c Config) NodeAddress(name string) string {
 
 func (t Tunnel) subnet() (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(t.Subnet)
-	if err != nil || !p.Addr().Is4() || p != p.Masked() || p.String() != t.Subnet || !p.Addr().IsPrivate() ||
-		p.Bits() > 30 || p.Overlaps(clusterPods) || p.Overlaps(clusterServices) {
+	if err != nil || p.String() != t.Subnet || !RoutedPrefix(p) || p.Bits() > 30 {
 		return netip.Prefix{}, errors.New("Tunnel subnet must be a canonical private IPv4 network disjoint from pods and services, with at least two host addresses")
-	}
-	// A private start address alone does not guarantee a private range.
-	if p.Addr().As4()[0] == 172 && p.Bits() < 12 || p.Addr().As4()[0] == 192 && p.Bits() < 16 || p.Bits() < 8 {
-		return netip.Prefix{}, errors.New("Tunnel subnet must fit entirely inside one private network")
 	}
 	return p, nil
 }

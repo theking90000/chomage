@@ -11,12 +11,12 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
-func reconcileNetwork(ctx context.Context, c intent.Config, source installation.Source, access observe.Access, d observe.Discovery, p reconcile.Plan, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, error) {
+func reconcileNetwork(ctx context.Context, c intent.Config, source installation.Source, session *profile.Session, access observe.Access, d observe.Discovery, p reconcile.Plan, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, error) {
 	t := c.Tunnel
 	if t == nil || t.Operator == nil {
 		return d, p, nil
@@ -24,31 +24,55 @@ func reconcileNetwork(ctx context.Context, c intent.Config, source installation.
 	// Verify all other platform checks before dispatching any peer edits.
 	checked := p
 	checked.Changes = nil
-	var targets []string
 	for _, f := range p.Changes {
-		if f.Code == "wireguard" {
-			targets = append(targets, f.Target)
-		} else {
+		if f.Code != "wireguard" {
 			checked.Changes = append(checked.Changes, f)
 		}
 	}
-	if len(targets) == 0 || planOnly || !controllerCandidate(c, d, checked) {
+	if !controllerCandidate(c, d, checked) {
 		return d, p, nil
 	}
 	// Keep the control plane's private proxy reachable while editing workers.
+	targets := c.Names()
 	if i := slices.Index(targets, t.Hub); i >= 0 {
 		targets[i], targets[len(targets)-1] = targets[len(targets)-1], targets[i]
 	}
+	changed := false
 	for _, name := range targets {
-		step("Reconciling WireGuard peers on " + name)
-		if err := source.Verify(ctx); err != nil {
-			return d, p, err
+		before := d.State.Machines[name].Tunnel
+		// A deleted grant leaves no desired resource to trigger a check.
+		// Always compare the control plane's active API ingress rules.
+		if before == nil || (before.Previous == nil && !before.Additional && c.Machines[name].Role != "controlplane") {
+			continue
 		}
-		before := d.State.Machines[name].Tunnel.Previous
-		err := editMachine(ctx, c, access, name, func(raw []byte) ([]byte, error) { return talosconfig.WithWireGuard(raw, c, name, *before) })
+		err := editMachine(ctx, c, access, name, func(raw []byte) ([]byte, error) {
+			out, err := session.WithNetworks(raw, c, name, before.Previous)
+			if err != nil {
+				return nil, err
+			}
+			if out == nil {
+				if before.AdditionalDrift || before.Previous != nil {
+					return nil, errors.New("live WireGuard state differs from the stored Talos configuration on " + name)
+				}
+				return nil, nil
+			}
+			if planOnly {
+				clear(out)
+				if before.Previous == nil && !before.AdditionalDrift {
+					p.Change(name, "network", "Reconcile managed network and API ingress rules")
+				}
+				return nil, nil
+			}
+			step("Reconciling network and API ingress rules on " + name)
+			changed = true
+			return out, source.Verify(ctx)
+		})
 		if err != nil {
 			return d, p, err
 		}
+	}
+	if !changed {
+		return d, p, nil
 	}
 	var err error
 	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -66,7 +90,7 @@ func reconcileNetwork(ctx context.Context, c intent.Config, source installation.
 		p = compare(c, d)
 		if !slices.ContainsFunc(targets, func(name string) bool {
 			after := d.State.Machines[name].Tunnel
-			return after == nil || after.Previous != nil
+			return after == nil || after.Previous != nil || after.AdditionalDrift
 		}) {
 			break
 		}

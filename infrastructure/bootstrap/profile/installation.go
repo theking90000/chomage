@@ -122,6 +122,9 @@ func (s *Session) MachineConfig(ctx context.Context, c intent.Config) ([]byte, e
 		return nil, err
 	}
 	defer clear(r.NetworkPatch)
+	if err := r.AttachNetworks(c, c.InstallTarget(), s.wire); err != nil {
+		return nil, err
+	}
 	r.Secrets = s.files["talos-secrets.yaml"]
 	return talosconfig.Generate(ctx, r)
 }

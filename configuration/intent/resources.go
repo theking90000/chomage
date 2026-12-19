@@ -9,6 +9,7 @@ import (
 )
 
 type ClusterSpec struct {
+	Network           string         `yaml:"network,omitempty"`
 	Operator          OperatorConfig `yaml:"operator,omitempty"`
 	Registry          string         `yaml:"registry,omitempty"`
 	Repository        string         `yaml:"repository,omitempty"`
@@ -28,7 +29,7 @@ const (
 
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
-	s := ClusterSpec{Operator: cl.Operator, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts}
+	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts}
 	if c.Registry != "" {
 		s.Registry = c.Registry
 		s.Charts = ""
@@ -94,7 +95,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			if err := content(r, &s); err != nil {
 				return Config{}, err
 			}
-			c.Cluster = Cluster{Name: name, Operator: s.Operator, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
+			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			c.Charts = s.Charts
 			c.Registry = s.Registry
 			if s.Repository != "" {
@@ -118,6 +119,10 @@ func (f Files) compile(draft bool) (Config, error) {
 			}
 		case "NetworkMember":
 			if err := decodeNamed(r, &c.NetworkMembers); err != nil {
+				return Config{}, err
+			}
+		case "ClusterAccess":
+			if err := decodeNamed(r, &c.ClusterAccess); err != nil {
 				return Config{}, err
 			}
 		case "ClusterMember":
@@ -235,6 +240,11 @@ func Split(c Config) (Files, error) {
 	for name, n := range c.NetworkMembers {
 		if e := add("NetworkMember", name, "networkmember-"+name+".yaml", n); e != nil {
 			return nil, e
+		}
+	}
+	for name, grant := range c.ClusterAccess {
+		if err := add("ClusterAccess", name, "clusteraccess-"+name+".yaml", grant); err != nil {
+			return nil, err
 		}
 	}
 	for name, n := range c.ClusterMembers {

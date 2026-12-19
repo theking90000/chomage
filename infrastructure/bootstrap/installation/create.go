@@ -13,7 +13,7 @@ import (
 )
 
 const createUsage = `Usage
-  chomage create machine|network|networkmember|clustermember|registry
+  chomage create machine|network|networkmember|clustermember|clusteraccess|registry
 
 Review one diff, commit and push. A NetworkMember includes a new WireGuard Key.
 A private Registry includes its encrypted pull credential.
@@ -30,7 +30,7 @@ func Edit(ctx context.Context, args []string, out io.Writer) error {
 	}
 	kind := strings.ToLower(args[0])
 	switch kind {
-	case "machine", "network", "networkmember", "clustermember", "registry":
+	case "machine", "network", "networkmember", "clustermember", "clusteraccess", "registry":
 	default:
 		return errors.New(createUsage)
 	}
@@ -127,13 +127,22 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 		spec = m
 	case "network":
 		kind = "Network"
-		name, err = t.askDefault(ctx, "Network name", "backbone")
+		defaultName, defaultSubnet := "", ""
+		if len(c.Networks) == 0 {
+			defaultName, defaultSubnet = "backbone", "10.68.0.0/24"
+		}
+		name, err = t.askDefault(ctx, "Network name", defaultName)
 		if err != nil {
 			return err
 		}
-		subnet, e := t.askDefault(ctx, "Private IPv4 subnet", "10.68.0.0/24")
+		subnet, e := t.askDefault(ctx, "Private IPv4 subnet", defaultSubnet)
 		if e != nil {
 			return e
+		}
+		if first := soleName(c.Networks); first != "" && c.Cluster.Network == "" {
+			if err := files.SelectNetwork(first); err != nil {
+				return err
+			}
 		}
 		spec = intent.Network{Subnet: subnet}
 	case "networkmember":
@@ -192,6 +201,15 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 				return errors.New("expected yes or no")
 			}
 		}
+		routes, e := t.ask(ctx, "Private IPv4 routes via this member (comma-separated, blank for none)")
+		if e != nil {
+			return e
+		}
+		if routes != "" {
+			for _, route := range strings.Split(routes, ",") {
+				member.Routes = append(member.Routes, strings.TrimSpace(route))
+			}
+		}
 		member.Key = name + "-wireguard"
 		key, e := keys.NewWireKey(member.Key)
 		if e != nil {
@@ -199,6 +217,28 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 		}
 		_, err = files.Declare(kind, name, member, key)
 		return err
+	case "clusteraccess":
+		kind = "ClusterAccess"
+		member, e := t.askDefault(ctx, "NetworkMember name", soleName(c.NetworkMembers))
+		if e != nil {
+			return e
+		}
+		if _, ok := c.NetworkMembers[member]; !ok {
+			return errors.New("unknown NetworkMember")
+		}
+		name, err = t.askDefault(ctx, "ClusterAccess name", member)
+		if err != nil {
+			return err
+		}
+		apis, e := t.ask(ctx, "Control plane APIs (kubernetes, talos or both separated by a comma)")
+		if e != nil {
+			return e
+		}
+		grant := intent.ClusterAccess{Cluster: c.Cluster.Name, NetworkMember: member}
+		for _, api := range strings.Split(apis, ",") {
+			grant.APIs = append(grant.APIs, strings.TrimSpace(api))
+		}
+		spec = grant
 	case "clustermember":
 		kind = "ClusterMember"
 		machine, e := t.askDefault(ctx, "Machine name", soleName(c.Machines))

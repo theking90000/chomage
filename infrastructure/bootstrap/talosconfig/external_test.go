@@ -52,23 +52,23 @@ func TestExternalPeerChangesPreserveRecovery(t *testing.T) {
 	initial.External = nil
 	plan, e := networking.Plan(&initial, "beacon")
 	must(t, e)
-	with, err := WithWireGuard(raw, c, "beacon", plan)
+	with, err := WithNetworks(raw, c, "beacon", &plan, nil)
 	must(t, err)
-	if same, e := WithWireGuard(with, c, "beacon", *observed); same != nil || e != nil {
+	if same, e := WithNetworks(with, c, "beacon", observed, nil); same != nil || e != nil {
 		t.Fatal("unexpected second edit", e)
 	}
 	c.Tunnel.External = map[string]string{"10.68.0.253": public(4)}
-	rotated, err := WithWireGuard(with, c, "beacon", *observed)
+	rotated, err := WithNetworks(with, c, "beacon", observed, nil)
 	must(t, err)
 	c.Tunnel.External = nil
-	if _, e := WithWireGuard(rotated, c, "beacon", *observed); e == nil {
+	if _, e := WithNetworks(rotated, c, "beacon", observed, nil); e == nil {
 		t.Fatal("stale observation accepted")
 	}
 	foreign := bytes.Replace(with, []byte("metric: 2048"), []byte("metric: 1024"), 1)
-	if _, e := WithWireGuard(foreign, c, "beacon", *observed); e == nil {
+	if _, e := WithNetworks(foreign, c, "beacon", observed, nil); e == nil {
 		t.Fatal("foreign route accepted")
 	}
-	removed, err := WithWireGuard(with, c, "beacon", *observed)
+	removed, err := WithNetworks(with, c, "beacon", observed, nil)
 	must(t, err)
 	if !bytes.Equal(removed, raw) {
 		t.Fatal("original recovery configuration changed")

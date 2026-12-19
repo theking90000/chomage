@@ -3,6 +3,7 @@ package flux
 import (
 	"strings"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -14,6 +15,9 @@ type resourceDefinition struct {
 }
 
 func (r resourceDefinition) plural() string {
+	if r.kind == "ClusterAccess" {
+		return "clusteraccesses"
+	}
 	if r.kind == "Registry" {
 		return "registries"
 	}
@@ -64,7 +68,7 @@ func definitions() []resourceDefinition {
 	}
 	return []resourceDefinition{
 		{"Cluster", object("talos kubernetes flux", fields{
-			"talos": text, "kubernetes": text, "flux": text, "repository": text, "charts": text, "registry": text,
+			"network": text, "talos": text, "kubernetes": text, "flux": text, "repository": text, "charts": text, "registry": text,
 			"operator":      object("", fields{"selfUpdate": fields{"type": "boolean"}}),
 			"syncNamespace": text, "workloadNamespace": text,
 			"trust": object("", fields{"talosCA": text, "kubernetesCA": text, "systemUID": text, "pending": text, "joining": text}),
@@ -77,9 +81,16 @@ func definitions() []resourceDefinition {
 		})},
 		{"RetiredMachine", object("uuid", fields{"uuid": text})},
 		{"ClusterMember", object("cluster machine role", fields{"cluster": text, "machine": text, "role": text})},
+		{"ClusterAccess", object("cluster networkMember apis", fields{
+			"cluster": text, "networkMember": text,
+			"apis": fields{
+				"type": "array", "minItems": 1, "x-kubernetes-list-type": "set",
+				"items": fields{"type": "string", "enum": []string{intent.KubernetesAPI, intent.TalosAPI}},
+			},
+		})},
 		{"Network", object("subnet", fields{"subnet": text})},
 		{"NetworkMember", object("network address key", fields{
-			"network": text, "machine": text, "address": text, "endpoint": text, "key": text, "relay": fields{"type": "boolean"},
+			"network": text, "machine": text, "address": text, "endpoint": text, "key": text, "relay": fields{"type": "boolean"}, "routes": fields{"type": "array", "items": text},
 		})},
 		{"Tunnel", object("hub endpoint subnet", fields{"hub": text, "endpoint": text, "subnet": text,
 			"operator": peer, "peers": fields{"type": "object", "additionalProperties": peer},

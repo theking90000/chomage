@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	tunnelLink = "wg0"
-	defaultMTU = 1420
+	tunnelLink   = "wg0"
+	WireGuardMTU = 1420
+	defaultMTU   = WireGuardMTU
 	// MinimumIPv4MTU accommodates a full wg0 packet on the installer's
 	// physical uplink plus IPv4 (20), UDP (8) and WireGuard (32) bytes.
 	MinimumIPv4MTU     = defaultMTU + 20 + 8 + 32

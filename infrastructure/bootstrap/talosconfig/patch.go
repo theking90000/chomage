@@ -181,6 +181,7 @@ func patches(r Request) ([]byte, []byte, error) {
 			flannel = kind("KubeFlannelCNIConfig", object{"backendType": "vxlan", "backendPort": port, "backendMTU": mtu, "extraArgs": []string{"--iface=wg0"}})
 		}
 		docs = append(docs, network...)
+		docs = append(docs, r.additional...)
 	}
 	if r.Role == "controlplane" {
 		remove = append(remove, kind("KubeFlannelCNIConfig", object{"$patch": "delete"}))

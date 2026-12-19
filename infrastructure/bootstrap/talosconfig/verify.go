@@ -49,7 +49,7 @@ func matchesNetwork(docs map[string]object, r Request) bool {
 		}
 	}
 	expected := map[string]object{"ResolverConfig": kind("ResolverConfig", object{})}
-	for _, doc := range network {
+	for _, doc := range append(network, r.additional...) {
 		expected[documentID(doc)] = doc
 	}
 	expected["ResolverConfig"]["hostDNS"] = object{"enabled": true, "forwardKubeDNSToHost": true}

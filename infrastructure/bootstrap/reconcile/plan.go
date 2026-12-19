@@ -41,6 +41,8 @@ type Machine struct {
 // Only the hub records a verified operator identity. Never retain its endpoint.
 // The separate InternalIP comes from Kubernetes.
 type TunnelEvidence struct {
+	Additional      bool                  `json:"-"`
+	AdditionalDrift bool                  `json:"-"`
 	Previous        *networking.WireGuard `json:"-"`
 	Address         string                `json:"address"`
 	PublicKey       string                `json:"publicKey"`
@@ -150,7 +152,7 @@ func compare(c intent.Config, s State, members *Members) Plan {
 		}
 		if a.Phase == Installed && !matchesTunnel(want, n, a.Tunnel) {
 			p.Block(n, "tunnel", "unverified WireGuard identity, membership or Kubernetes node address")
-		} else if a.Tunnel != nil && a.Tunnel.Previous != nil {
+		} else if a.Tunnel != nil && (a.Tunnel.Previous != nil || a.Tunnel.AdditionalDrift) {
 			p.Change(n, "wireguard", "Reconcile WireGuard peers and host routes")
 		}
 	}

@@ -92,6 +92,10 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 		}
 		relay, _, _ := unstructured.NestedBool(o.Object, "spec", "relay")
 		m := intent.NetworkMember{Network: key.Name, Machine: specString(o, "machine"), Key: specString(o, "key"), Address: specString(o, "address"), Endpoint: specString(o, "endpoint"), Relay: relay}
+		m.Routes, _, err = unstructured.NestedStringSlice(o.Object, "spec", "routes")
+		if err != nil {
+			return err
+		}
 		c.NetworkMembers[o.GetName()] = m
 		for kind, name := range map[string]string{"Machine": m.Machine, "Key": m.Key} {
 			if name == "" {

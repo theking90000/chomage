@@ -19,6 +19,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
@@ -154,7 +155,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if peer, ok := c.NetworkMembers["laptop"]; !ok || peer.Machine != "" || peer.Network != "backbone" {
 		t.Fatal("expected an external peer on the default network")
 	}
-	next, c, err = proposal(ctx, answers("", "", "", "10.68.0.1", "192.0.2.10:51820", "yes"), next, c, keys, "networkmember")
+	next, c, err = proposal(ctx, answers("", "", "", "10.68.0.1", "192.0.2.10:51820", "yes", ""), next, c, keys, "networkmember")
 	must(t, err)
 	if !bytes.HasPrefix(next[declaredPath], original[declaredPath]) || !bytes.Equal(next["beacon.yaml"], original["beacon.yaml"]) {
 		t.Fatal("rewrote the Machine or used its name as a filename")
@@ -166,8 +167,35 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 			t.Fatalf("%s was written to %q instead of the Machine file", kind, dest)
 		}
 	}
-	next, c, err = proposal(ctx, answers("", "-", "office", "10.68.0.9", "192.0.2.99:51999", ""), next, c, keys, "networkmember")
+	next, c, err = proposal(ctx, answers("", "-", "office", "10.68.0.9", "192.0.2.99:51999", "", "192.168.40.0/24"), next, c, keys, "networkmember")
 	must(t, err)
+	next, c, err = proposal(ctx, answers("home", "10.69.0.0/24"), next, c, keys, "network")
+	must(t, err)
+	if c.Cluster.Network != "backbone" {
+		t.Fatal("creating a second network changed the management network")
+	}
+	next, c, err = proposal(ctx, answers("home", "", "", "10.69.0.1", "192.0.2.10:51821", "", "192.168.1.0/24"), next, c, keys, "networkmember")
+	must(t, err)
+	next, c, err = proposal(ctx, answers("home", "-", "laptop-home", "10.69.0.2", "", ""), next, c, keys, "networkmember")
+	must(t, err)
+	if len(c.ClusterAccess) != 0 {
+		t.Fatal("memberships generated explicit grants")
+	}
+	if _, _, e := proposal(ctx, answers("laptop-home", "", "kubernetes"), next, c, keys, "clusteraccess"); e == nil {
+		t.Fatal("accepted a peer from a secondary network")
+	}
+	for _, apis := range []string{"etcd", "6443", "talos,talos"} {
+		if _, _, e := proposal(ctx, answers("laptop", "", apis), next, c, keys, "clusteraccess"); e == nil {
+			t.Fatalf("accepted invalid APIs %q", apis)
+		}
+	}
+	next, c, err = proposal(ctx, answers("laptop", "", "kubernetes, talos"), next, c, keys, "clusteraccess")
+	must(t, err)
+	dest, err := next.Lookup("ClusterAccess", "laptop")
+	must(t, err)
+	if dest != "laptop.yaml" || c.ClusterAccess["laptop"].NetworkMember != "laptop" {
+		t.Fatal("expected the grant alongside the laptop")
+	}
 	prev := s.Revision()
 	err = publish(ctx, s, remote, answers("n"), original, next, c)
 	after, e := intent.ReadFiles(root)
@@ -204,13 +232,100 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	runtime.Cluster.Trust.Pending = intent.Installing
 	runtime.Machines = map[string]intent.Machine{"beacon": machine(t)}
 	cfg, e := recovered.MachineConfig(ctx, runtime)
-	clear(cfg)
+	defer clear(cfg)
 	must(t, e)
+	if !bytes.Contains(cfg, []byte("RoutingRuleConfig")) || bytes.Count(cfg, []byte("kind: WireguardConfig")) != 2 {
+		t.Fatal("missing isolated secondary interface")
+	}
+	request, e := talosconfig.SingleRequest(runtime)
+	must(t, e)
+	must(t, talosconfig.VerifySingle(runtime, request.Installer, cfg))
+	runtime.Cluster.Trust.Pending = ""
+	runtime.Cluster.Trust.SystemUID = systemUID
+	unchanged, e := recovered.WithNetworks(cfg, runtime, "beacon", nil)
+	must(t, e)
+	if unchanged != nil {
+		t.Fatal("fresh secondary interface would change on a second pass")
+	}
+	foreign := bytes.Replace(cfg, []byte("action: prohibit"), []byte("action: unreachable"), 1)
+	defer clear(foreign)
+	if _, e := recovered.WithNetworks(foreign, runtime, "beacon", nil); e == nil {
+		t.Fatal("overwrote a foreign routing rule")
+	}
+	backbone := runtime
+	backbone.Additional = nil
+	removed, e := talosconfig.WithNetworks(cfg, backbone, "beacon", nil, nil)
+	defer clear(removed)
+	must(t, e)
+	if bytes.Contains(removed, []byte("RoutingRuleConfig")) || bytes.Count(removed, []byte("kind: WireguardConfig")) != 1 {
+		t.Fatal("removal affected the wrong documents")
+	}
+	checkClusterAccess(t, removed, backbone)
+	restored, e := recovered.WithNetworks(removed, runtime, "beacon", nil)
+	defer clear(restored)
+	must(t, e)
+	first, e := talosconfig.ConfigDigest(cfg)
+	must(t, e)
+	second, e := talosconfig.ConfigDigest(restored)
+	must(t, e)
+	if first != second {
+		t.Fatal("re-adding the home VPN changed the machine configuration")
+	}
+	home, e := profile.WireGuardConfig(root, "laptop-home")
+	defer clear(home)
+	must(t, e)
+	if !bytes.Contains(home, []byte("AllowedIPs = 10.69.0.1/32, 192.168.1.0/24")) || bytes.Contains(home, []byte("10.68.")) {
+		t.Fatal("home export crosses networks")
+	}
 	checkExternalExport(t, root, runtime.Tunnel)
 	must(t, recovered.Verify(root, c))
 	must(t, publish(ctx, s, remote, answers(), next, next, c))
 	if remote.writes != 1 || remote.head != s.Revision() {
 		t.Fatal("unexpected repeat publication")
+	}
+}
+
+func checkClusterAccess(t *testing.T, cfg []byte, runtime intent.Config) {
+	t.Helper()
+	kube, talos := []byte("chomage-access-kubernetes"), []byte("chomage-access-talos")
+	if !bytes.Contains(cfg, kube) || !bytes.Contains(cfg, talos) || bytes.Count(cfg, []byte("subnet: 10.68.0.42/32")) != 2 {
+		t.Fatal("expected only the laptop on both API rules")
+	}
+	foreign := bytes.Replace(cfg, []byte("subnet: 10.68.0.42/32"), []byte("subnet: 0.0.0.0/0"), 1)
+	defer clear(foreign)
+	runtime.ClusterAccess = nil
+	if _, err := talosconfig.WithNetworks(foreign, runtime, "beacon", nil, nil); err == nil {
+		t.Fatal("adopted a foreign rule")
+	}
+	revoked, err := talosconfig.WithNetworks(cfg, runtime, "beacon", nil, nil)
+	must(t, err)
+	defer clear(revoked)
+	if len(revoked) == 0 || bytes.Contains(revoked, kube) || bytes.Contains(revoked, talos) {
+		t.Fatal("revocation left an explicit rule")
+	}
+	grant := intent.ClusterAccess{Cluster: runtime.Cluster.Name, NetworkMember: "laptop", APIs: []string{"kubernetes"}}
+	runtime.ClusterAccess = map[string]intent.ClusterAccess{"one": grant, "two": grant}
+	limited, err := talosconfig.WithNetworks(revoked, runtime, "beacon", nil, nil)
+	must(t, err)
+	defer clear(limited)
+	if !bytes.Contains(limited, kube) || bytes.Contains(limited, talos) || bytes.Count(limited, []byte("subnet: 10.68.0.42/32")) != 1 {
+		t.Fatal("overlapping grants should only allow Kubernetes once")
+	}
+	delete(runtime.ClusterAccess, "one")
+	if out, err := talosconfig.WithNetworks(limited, runtime, "beacon", nil, nil); err != nil || out != nil {
+		t.Fatal("redundant grant removal changed the machine", err)
+	}
+	grant.APIs = []string{"talos", "kubernetes"}
+	runtime.ClusterAccess["two"] = grant
+	restored, err := talosconfig.WithNetworks(limited, runtime, "beacon", nil, nil)
+	defer clear(restored)
+	must(t, err)
+	want, err := talosconfig.ConfigDigest(cfg)
+	must(t, err)
+	got, err := talosconfig.ConfigDigest(restored)
+	must(t, err)
+	if want != got {
+		t.Fatal("grant cycle changed unrelated configuration")
 	}
 }
 
@@ -221,7 +336,7 @@ func checkExternalExport(t *testing.T, root string, tunnel *intent.Tunnel) {
 	defer clear(cfg)
 	prefix := []byte("[Interface]\nAddress = 10.68.0.42/32\nPrivateKey = ")
 	encoded, rest, found := bytes.Cut(bytes.TrimPrefix(cfg, prefix), []byte("\n"))
-	if !bytes.HasPrefix(cfg, prefix) || !found || string(rest) != "\n[Peer]\nPublicKey = "+tunnel.Peers["beacon"].PublicKey+"\nEndpoint = 192.0.2.10:51820\nAllowedIPs = 10.68.0.1/32\nPersistentKeepalive = 25\n\n[Peer]\nPublicKey = "+tunnel.External["10.68.0.9"]+"\nEndpoint = 192.0.2.99:51999\nAllowedIPs = 10.68.0.9/32\nPersistentKeepalive = 25\n" {
+	if !bytes.HasPrefix(cfg, prefix) || !found || string(rest) != "\n[Peer]\nPublicKey = "+tunnel.Peers["beacon"].PublicKey+"\nEndpoint = 192.0.2.10:51820\nAllowedIPs = 10.68.0.1/32\nPersistentKeepalive = 25\n\n[Peer]\nPublicKey = "+tunnel.External["10.68.0.9"]+"\nEndpoint = 192.0.2.99:51999\nAllowedIPs = 10.68.0.9/32, 192.168.40.0/24\nPersistentKeepalive = 25\n" {
 		t.Fatal("wrong WireGuard client address or direct peers")
 	}
 	raw, e := base64.StdEncoding.Strict().AppendDecode(nil, encoded)

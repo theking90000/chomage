@@ -27,10 +27,12 @@ const MaxDocument = 1 << 20
 type Config struct {
 	Cluster        Cluster
 	Tunnel         *Tunnel
+	Additional     map[string]*Tunnel `json:"-" yaml:"-"` // Other resolved networks on managed machines.
 	Machines       map[string]Machine
 	Networks       map[string]Network
 	NetworkMembers map[string]NetworkMember
 	ClusterMembers map[string]ClusterMember
+	ClusterAccess  map[string]ClusterAccess
 	Retired        map[string]string // name -> previous system UUID
 	GitOps         *GitOps
 	Applications   map[string]Application
@@ -44,6 +46,7 @@ type OperatorConfig struct {
 }
 
 type Cluster struct {
+	Network    string         `yaml:"network,omitempty"`
 	Operator   OperatorConfig `yaml:"operator,omitempty"`
 	Name       string         `yaml:"name"`
 	Talos      string         `yaml:"talos"`
@@ -335,6 +338,9 @@ func (c Config) ValidateCredentials() error {
 }
 
 func (c Config) validate(draft bool) error {
+	if err := c.validateClusterAccess(); err != nil {
+		return err
+	}
 	cl := c.Cluster
 	if !Name(cl.Name) {
 		return errors.New("cluster.name must be a short DNS label")

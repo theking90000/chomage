@@ -220,7 +220,7 @@ func (f Files) resources() ([]location, error) {
 				}
 			}
 			switch doc.Kind {
-			case "Registry", "Cluster", "Machine", "Network", "NetworkMember", "ClusterMember", "Tunnel", "Application", "RepositoryApplication", "RetiredMachine", "Key":
+			case "Registry", "Cluster", "Machine", "Network", "NetworkMember", "ClusterMember", "ClusterAccess", "Tunnel", "Application", "RepositoryApplication", "RetiredMachine", "Key":
 			default:
 				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
 			}
@@ -260,7 +260,7 @@ func (f Files) Lookup(kind, name string) (string, error) {
 	return "", nil
 }
 
-// Declare appends memberships and their keys to the Machine's stream when possible.
+// Declare appends related resources to their parent's stream when possible.
 // This only affects new declarations. A rejected draft leaves f untouched.
 func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (string, error) {
 	if f == nil || !Name(name) {
@@ -270,18 +270,20 @@ func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (stri
 	if err != nil {
 		return "", err
 	}
-	var machine, path string
+	var parentKind, parentName, path string
 	switch member := spec.(type) {
 	case NetworkMember:
-		machine = member.Machine
+		parentKind, parentName = "Machine", member.Machine
 	case ClusterMember:
-		machine = member.Machine
+		parentKind, parentName = "Machine", member.Machine
+	case ClusterAccess:
+		parentKind, parentName = "NetworkMember", member.NetworkMember
 	}
 	for _, r := range rr {
 		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
 			return "", fmt.Errorf("%s %s already exists", kind, name)
 		}
-		if r.doc.Kind == "Machine" && r.doc.Metadata.Name == machine {
+		if r.doc.Kind == parentKind && r.doc.Metadata.Name == parentName {
 			path = r.file
 		}
 	}
@@ -335,6 +337,38 @@ func (f Files) unusedPath(name string) string {
 		path = fmt.Sprintf("%s-%d.yaml", stem, n)
 	}
 	return path
+}
+
+// Pin the previously implicit choice without reformatting the Cluster
+// or losing comments when an editor adds the second Network.
+func (f Files) SelectNetwork(name string) error {
+	rr, err := f.resources()
+	if err != nil {
+		return err
+	}
+	for _, r := range rr {
+		if r.doc.Kind != "Cluster" {
+			continue
+		}
+		spec := r.doc.Spec
+		b := f[r.file]
+		lines := bytes.SplitAfterN(b, []byte("\n"), spec.Line)
+		offset := len(b) - len(lines[len(lines)-1])
+		value, err := Encode(name)
+		if err != nil {
+			return err
+		}
+		field := append([]byte("network: "), value...)
+		if spec.Style&yaml.FlowStyle != 0 {
+			offset += len(string([]rune(string(b[offset:]))[:spec.Column]))
+			field = append(bytes.TrimSpace(field), ',', ' ')
+		} else {
+			field = append(bytes.Repeat([]byte(" "), spec.Column-1), field...)
+		}
+		f[r.file] = slices.Concat(b[:offset], field, b[offset:])
+		return nil
+	}
+	return errors.New("missing Cluster")
 }
 
 // Put edits one resource by identity, keeping its current path and any

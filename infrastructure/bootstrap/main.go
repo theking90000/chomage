@@ -8,8 +8,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -57,7 +59,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("chomage", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember|registry\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage export wireguard <member>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember|clusteraccess|registry\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage export wireguard <member>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")
@@ -209,7 +211,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			}
 			access, err = observe.InDirectory(c, dir)
 			if err == nil {
-				d, p, installed, err = observePlatform(ctx, c, source, access, *planOnly, step, detail)
+				d, p, installed, err = observePlatform(ctx, c, source, session, access, *planOnly, step, detail)
 			}
 		}
 	}
@@ -260,8 +262,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 					p.Change("gitops", "pending", result.Pending)
 				}
 			case c.Tunnel != nil:
-				if err := recordNetworkVerification(ctx, access, source.Desired, keys, c.Tunnel.Name, *planOnly, &p); err != nil {
-					p.Block(c.Tunnel.Name, "verification", err.Error())
+				for _, name := range append([]string{c.Tunnel.Name}, slices.Sorted(maps.Keys(c.Additional))...) {
+					if err := recordNetworkVerification(ctx, access, source.Desired, keys, name, *planOnly, &p); err != nil {
+						p.Block(name, "verification", err.Error())
+					}
 				}
 			}
 		}

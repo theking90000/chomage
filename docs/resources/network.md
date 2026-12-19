@@ -43,7 +43,47 @@ For example, suppose `beacon` at `.1` and `west` at `.2` both advertise endpoint
 
 A relay can read and forward inner packets. Enable it only on a trusted host that forwards IPv4 traffic between WireGuard peers. Additional endpoints give independent direct paths to their own addresses. Relay selection is static. If the chosen relay fails, its indirect routes stop working until the declarations and affected hosts are updated. Chomage does not probe reachability or configure forwarding on external devices.
 
-Bootstrap still needs one management network, a reachable control plane and one address per cluster machine. The reserved recovery peer connects only to the control plane. That control plane need not relay ordinary network traffic.
+### Multiple networks and LAN routes
+
+`Cluster.spec.network: backbone` selects the network used for node addresses, etcd, the Kubernetes API, Flannel VXLAN and workstation recovery on `wg0`. Every cluster machine needs a membership there. Only the control plane needs a reachable endpoint for recovery. Changing the selection on an installed cluster does not migrate its management addresses.
+
+With one Network the choice is implicit. When you run `chomage create network` to add a second, the same diff pins the existing network on the Cluster. For handwritten YAML, set `spec.network` yourself. Run `chomage create networkmember` for each additional membership. Each has a separate address and Key. Use distinct UDP ports on the same machine.
+
+For example, a Pi already on `backbone` can offer its LAN to a laptop on a second VPN. The laptop needs only a home membership.
+
+```yaml
+apiVersion: chomage.dev/v1
+kind: Network
+metadata: {name: home}
+spec: {subnet: 10.69.0.0/24}
+---
+apiVersion: chomage.dev/v1
+kind: NetworkMember
+metadata: {name: pi-home}
+spec:
+  network: home
+  machine: pi
+  address: 10.69.0.1
+  endpoint: 192.0.2.10:51821
+  key: pi-home-wireguard
+  routes: [192.168.1.0/24]
+---
+apiVersion: chomage.dev/v1
+kind: NetworkMember
+metadata: {name: laptop-home}
+spec:
+  network: home
+  address: 10.69.0.2
+  key: laptop-home-wireguard
+```
+
+`routes` lists private IPv4 prefixes reachable through this member. Only members of that Network learn them. The same next hop carries the member's address and its routes, including through a relay. Advertising a LAN requires no `relay` permission. Pools and routes must be disjoint across the instance and avoid the pod and service ranges.
+
+Run `chomage` to apply the interfaces and forwarding rules. The Pi forwards home traffic to its advertised LAN and blocks forwarding between VPNs. These rules govern transit. Services running on the Pi still use the host firewall. Chomage manages Talos cluster machines only.
+
+Forward UDP 51821 to the Pi if needed. The LAN router needs a return route for `10.69.0.0/24` via the Pi's **LAN address** unless the Pi is already the gateway. Chomage does not configure NAT or the router. Export `laptop-home` as described below. Its peer gets `AllowedIPs = 10.69.0.1/32, 192.168.1.0/24`.
+
+A future option could enable source NAT (masquerading) on the Pi for traffic from the VPN to the advertised LAN. This would remove the need for a return route, but LAN devices would see the Pi's address as the source of every VPN connection.
 
 ### External peers
 
@@ -59,7 +99,7 @@ spec:
 
 This laptop initiates connections to every declared endpoint. A reachable external member can also declare its own `endpoint`. Arrange UDP forwarding to the declared port if necessary.
 
-Running `chomage` reconciles peer keys, host routes and WireGuard UDP rules on the managed nodes. An external peer gets no cluster firewall permissions. The CLI recognizes external routes by their exact /32, source, interface and metric 2048. Conflicting routes or a disagreement between kernel and stored configuration stop the edit.
+Running `chomage` reconciles peer keys, host routes and WireGuard UDP rules on the managed nodes. An external peer needs an explicit [ClusterAccess](#clusteraccess) grant to reach the control plane APIs. The CLI recognizes external routes by their exact /32, source, interface and metric 2048. Conflicting routes or a disagreement between kernel and stored configuration stop the edit.
 
 ### Export a client configuration
 
@@ -79,7 +119,7 @@ The [Network controller](../../applications/operator/network.go) watches Network
 |---|---|
 | `DependencyNotReady` | A referenced resource or reachable endpoint is missing. Its arrival triggers another comparison. |
 | `InvalidNetwork` | The current declarations conflict or describe an unsupported topology. |
-| `BootstrapRequired` | Run `chomage` to apply and verify the management network. |
+| `BootstrapRequired` | Run `chomage` to apply and verify the network on its managed machines. |
 | `VerifiedByBootstrap` | These declarations match the last successful CLI verification. |
 
 After checking live peers, routes and Flux delivery, the CLI records a fingerprint of the declared inputs in `Network.status.verifiedPlan`. Reconciliation always checks the live infrastructure again. A matching fingerprint conveys no evidence of a recent handshake or subsequent host drift.
@@ -116,4 +156,29 @@ spec:
   role: controlplane
 ```
 
-Use `worker` for a worker. A standalone Machine can be declared before deciding whether it will join the cluster. Each machine can have one cluster role.
+Use `worker` for a worker. A standalone Machine can be declared before deciding whether it will join the cluster. Each machine can have one cluster role. Bootstrap infers the necessary firewall rules directly from membership. Workers can reach the Kubernetes API. Control planes can also reach the Talos API on other nodes. These rules and recovery access are independent of explicit grants.
+
+## ClusterAccess
+
+```yaml
+apiVersion: chomage.dev/v1
+kind: ClusterAccess
+metadata: {name: laptop}
+spec:
+  cluster: workshop
+  networkMember: laptop
+  apis: [kubernetes]
+```
+
+This allows the laptop's WireGuard address on the cluster management network to connect to the Kubernetes API on the control plane. It grants no credentials or API privileges. Each source is a single `/32`. Routed LANs and other members receive no access through the grant.
+
+`apis` selects one or both built-in control plane endpoints. Chomage uses the same ports as the inferred node rules. These names are independent of Kubernetes Service objects.
+
+| API | TCP port |
+| --- | --- |
+| `kubernetes` | 6443 |
+| `talos` | 50000 |
+
+Use `chomage create clusteraccess` or commit the YAML yourself. Run `chomage --plan` to preview and `chomage` to apply. Flux syncs the resource. Only bootstrap can change the Talos firewall.
+
+Grants combine by union. To revoke access, remove the API from every matching grant or delete the grants, then run `chomage` from the updated checkout. Bootstrap never generates ClusterAccess resources from ClusterMember.

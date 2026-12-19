@@ -135,6 +135,13 @@ func (s *Session) OperatorKey(c intent.Config) ([]byte, error) {
 	return bytes.Clone(s.wire["recovery-wireguard"]), nil
 }
 
+func (s *Session) WithNetworks(raw []byte, c intent.Config, host string, observed *networking.WireGuard) ([]byte, error) {
+	if !s.matches(c) {
+		return nil, errDesired
+	}
+	return talosconfig.WithNetworks(raw, c, host, observed, s.wire)
+}
+
 // PeerChange uses the verified in-memory subset. The caller clears Payload.
 func (s *Session) PeerChange(ctx context.Context, c intent.Config, host string) (talosconfig.PeerChange, error) {
 	if c.Cluster.Trust.Pending != intent.Prepared || c.Cluster.Trust.Joining == "" || c.Cluster.Trust.Joining == host ||
@@ -146,5 +153,5 @@ func (s *Session) PeerChange(ctx context.Context, c intent.Config, host string) 
 		return talosconfig.PeerChange{}, err
 	}
 	defer clear(key)
-	return talosconfig.PlanPeerChange(ctx, c, host, key, s.files["talos-secrets.yaml"])
+	return talosconfig.PlanPeerChange(ctx, c, host, key, s.files["talos-secrets.yaml"], s.wire)
 }

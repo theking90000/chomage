@@ -6,11 +6,12 @@ Write `chomage.dev/v1` documents in any ordinary `*.yaml` file on `main`. Separa
 
 | Resource | What it declares |
 |---|---|
-| [Cluster](#cluster) | Platform versions, Git source and selected Registry |
+| [Cluster](#cluster) | Kubernetes network, platform versions, Git source and selected Registry |
 | [Machine](machine.md) | A server and its initial SSH address |
+| [ClusterAccess](network.md#clusteraccess) | Additional control plane APIs a NetworkMember may reach |
 | [ClusterMember](network.md#clustermember) | The role of a Machine in a Cluster |
 | [Network](network.md) | A private WireGuard subnet |
-| [NetworkMember](network.md#networkmember) | A participant's address, endpoint and Key on a Network |
+| [NetworkMember](network.md#networkmember) | A participant's address, endpoint, routes and Key on a Network |
 | [Key](key.md) | One encrypted credential |
 | [Registry](registry.md) | Where to fetch charts and images, with an optional pull credential |
 | [Application](application.md) | A named Helm installation with chart version and values |
@@ -47,6 +48,7 @@ spec:
 | Field in `spec` | Meaning |
 |---|---|
 | `repository` | Canonical SSH URL for the private instance. Bootstrap and Flux use the same `main` branch. |
+| `network` | Name of the [Network](network.md#multiple-networks-and-lan-routes) used by Kubernetes and recovery. Implicit with one Network, required with several. |
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
 | `operator.selfUpdate` | Defaults to `false`. Allows the running operator to [apply image updates](application.md#reserved-application) automatically. The CLI always reconciles the declared digest. |
 | `registry` | Select a Registry by name for the operator and application charts. Omit `charts` when selecting a Registry. |

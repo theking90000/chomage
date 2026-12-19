@@ -11,7 +11,7 @@ func TestDirectAndRelayedPaths(t *testing.T) {
 		{Address: "10.68.0.1", Endpoint: "192.0.2.1:51820"},
 		{Address: "10.68.0.10", Endpoint: "192.0.2.10:51820", Relay: true},
 		{Address: "10.68.0.2", Endpoint: "192.0.2.2:51999", Relay: true},
-		{Address: "10.68.0.42"}, {Address: "10.68.0.43"},
+		{Address: "10.68.0.42"}, {Address: "10.68.0.43", Routes: []string{"192.168.1.0/24"}},
 	} {
 		m[member.Address] = member
 	}
@@ -30,6 +30,9 @@ func TestDirectAndRelayedPaths(t *testing.T) {
 				next = "10.68.0.2"
 			}
 			want[ip+"/32"] = next
+			for _, dst := range remote.Routes {
+				want[dst] = next
+			}
 		}
 		got := map[string]string{}
 		for _, link := range links {
@@ -48,5 +51,30 @@ func TestDirectAndRelayedPaths(t *testing.T) {
 	delete(m, "10.68.0.10")
 	if _, err := m.Links("10.68.0.42"); err == nil {
 		t.Fatal("silently selected an unauthorized relay")
+	}
+}
+
+func TestNetworkSelectionAndRoutes(t *testing.T) {
+	for _, spec := range []string{"{talos: v1.14.8}", "\n  talos: v1.14.8"} {
+		f := Files{"x.yaml": []byte("apiVersion: chomage.dev/v1\nkind: Cluster\nmetadata: {name: workshop}\nspec: " + spec + " # kept\n")}
+		if err := f.SelectNetwork("backbone"); err != nil {
+			t.Fatal(err)
+		}
+		rr, err := f.resources()
+		var cl ClusterSpec
+		if err != nil || content(rr[0], &cl) != nil || cl.Network != "backbone" || cl.Talos != "v1.14.8" {
+			t.Fatal("failed to preserve Cluster", err)
+		}
+	}
+	c := Config{Networks: map[string]Network{"home": {Subnet: "10.69.0.0/24"}, "backbone": {Subnet: "10.68.0.0/24"}}}
+	if c.bind(nil, true) == nil {
+		t.Fatal("ambiguous Kubernetes network accepted")
+	}
+	c.Cluster.Network = "backbone"
+	for _, route := range []string{"10.68.0.0/24", "10.244.0.0/24", "0.0.0.0/0", "192.168.1.1/24", "192.168.1.0/24"} {
+		c.NetworkMembers = map[string]NetworkMember{"pi": {Network: "home", Address: "10.69.0.1", Key: "pi", Routes: []string{route}}}
+		if err := c.bind(KeySet{"pi": {Type: "wireguard"}}, true); (err == nil) != (route == "192.168.1.0/24") {
+			t.Fatal(route, err)
+		}
 	}
 }

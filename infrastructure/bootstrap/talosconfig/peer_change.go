@@ -20,7 +20,7 @@ type PeerChange struct {
 // offline. The caller authenticates the checkpoint, private key and secrets,
 // authorizes dispatch, and compares both live and persistent readbacks using
 // ConfigDigest. No live configuration is used to construct the payload.
-func PlanPeerChange(ctx context.Context, c intent.Config, name string, private, secrets []byte) (PeerChange, error) {
+func PlanPeerChange(ctx context.Context, c intent.Config, name string, private, secrets []byte, keys map[string][]byte) (PeerChange, error) {
 	if err := ctx.Err(); err != nil {
 		return PeerChange{}, err
 	}
@@ -60,6 +60,9 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, private, 
 			return nil, err
 		}
 		defer clear(r.NetworkPatch)
+		if err := r.AttachNetworks(view, name, keys); err != nil {
+			return nil, err
+		}
 		r.Secrets = secrets
 		return Generate(ctx, r)
 	}
@@ -125,11 +128,30 @@ func verifyPeerChange(previous, desired []byte, c intent.Config, name string, me
 		}
 		return true
 	}
+	// An explicit grant can become active when its worker joins. Only
+	// subtract the exact expected documents from each side of the diff.
+	if len(c.ClusterAccess) != 0 {
+		old, next, e := c.JoinNetworks()
+		if e != nil || !stripAccess(oldDocs, old, name) || !stripAccess(newDocs, next, name) {
+			return PeerChange{}, errVerify
+		}
+	}
 	joining := c.Tunnel.Peers[c.Cluster.Trust.Joining]
 	if oldHash == newHash || !strip(oldDocs, before) || !strip(newDocs, after) || !subtractNodeRules(newDocs, mesh, name, joining) || !reflect.DeepEqual(oldDocs, newDocs) {
 		return PeerChange{}, errVerify
 	}
 	return PeerChange{Previous: oldHash, Desired: newHash, Payload: desired}, nil
+}
+
+func stripAccess(docs map[string]object, c intent.Config, name string) bool {
+	for _, rule := range clusterAccessRules(c, name) {
+		id := documentID(rule)
+		if !reflect.DeepEqual(docs[id], rule) {
+			return false
+		}
+		delete(docs, id)
+	}
+	return true
 }
 
 func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join intent.TunnelPeer) bool {

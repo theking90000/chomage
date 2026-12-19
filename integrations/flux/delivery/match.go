@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/applications/operator/reconcile"
@@ -171,10 +172,12 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		}
 		delete(got, "status")
 	case "CustomResourceDefinition":
-		if !owned(live, "spec") || !controllers.MatchesSpec(o.Kind, child(want, "spec"), child(live, "spec")) {
+		if !owned(live, "spec") {
 			return nil, foreign
 		}
-		got["spec"] = want["spec"]
+		if controllers.MatchesSpec(o.Kind, child(want, "spec"), child(live, "spec")) {
+			got["spec"] = want["spec"]
+		}
 		delete(got, "status")
 	case "GitRepository", "HelmRepository", "OCIRepository", "Kustomization", "HelmRelease":
 		generation, ok := child(live, "metadata")["generation"].(float64)
@@ -223,6 +226,15 @@ func conditional(o kubernetes.Object, live kubernetes.Fields) *action {
 	return a
 }
 
+func crdSpec(resource kubernetes.Fields) kubernetes.Fields {
+	versions, _ := child(resource, "spec")["versions"].([]any)
+	if len(versions) != 1 {
+		return nil
+	}
+	v, _ := versions[0].(kubernetes.Fields)
+	return child(child(child(child(v, "schema"), "openAPIV3Schema"), "properties"), "spec")
+}
+
 func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	return client{}.inspect(o, live)
 }
@@ -245,6 +257,50 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	}
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
+	}
+	if o.Kind == "Role" && o.Metadata.Name == flux.Reconciler && k.config.GitOps != nil && o.Metadata.Namespace == k.config.GitOps.WorkloadNamespace {
+		// Extend only an otherwise exact, bootstrap-owned Flux role.
+		// The CRD grants no authority to edit the Talos firewall.
+		rules, _ := want["rules"].([]any)
+		if len(rules) == 0 {
+			return nil, errRole
+		}
+		first, _ := rules[0].(kubernetes.Fields)
+		resources, _ := first["resources"].([]any)
+		i := slices.Index(resources, any("clusteraccesses"))
+		if i < 0 {
+			return nil, errRole
+		}
+		first["resources"] = slices.Delete(slices.Clone(resources), i, i+1)
+		if !reflect.DeepEqual(want, got) {
+			return nil, errRole
+		}
+		a := conditional(o, live)
+		a.patch = append(a.patch,
+			kubernetes.Fields{"op": "test", "path": "/rules", "value": live["rules"]},
+			kubernetes.Fields{"op": "replace", "path": "/rules/0/resources", "value": resources})
+		return a, nil
+	}
+	if o.Kind == "CustomResourceDefinition" {
+		// Add only missing optional fields on an owned schema. Compare
+		// everything else, including all existing field types, exactly.
+		a := conditional(o, live)
+		schema := crdSpec(want)
+		props, existing := child(schema, "properties"), child(crdSpec(live), "properties")
+		required, _ := schema["required"].([]any)
+		for _, name := range slices.Sorted(maps.Keys(props)) {
+			if _, present := existing[name]; present || slices.Contains(required, any(name)) {
+				continue
+			}
+			a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/spec/versions/0/schema/openAPIV3Schema/properties/spec/properties/" + name, "value": props[name]})
+			delete(props, name)
+		}
+		if len(a.patch) > 2 && controllers.MatchesSpec(o.Kind, child(want, "spec"), child(live, "spec")) {
+			got["spec"] = want["spec"]
+			if reflect.DeepEqual(want, got) {
+				return a, nil
+			}
+		}
 	}
 	if o.Kind == "RoleBinding" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}

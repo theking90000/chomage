@@ -47,7 +47,7 @@ func checkedPeerPlan(t *testing.T, f *joinFixture, name string, secrets, origina
 	before, err := ConfigDigest(original)
 	must(t, err)
 	keyHash, exportHash := sha256.Sum256(f.keys[name]), sha256.Sum256(secrets)
-	change, err := PlanPeerChange(t.Context(), f.c, name, f.keys[name], secrets)
+	change, err := PlanPeerChange(t.Context(), f.c, name, f.keys[name], secrets, nil)
 	must(t, err)
 	t.Cleanup(func() { clear(change.Payload) })
 	if keyHash != sha256.Sum256(f.keys[name]) || exportHash != sha256.Sum256(secrets) {
@@ -107,7 +107,7 @@ func TestPeerPlanRefusals(t *testing.T) {
 	key := f.keys["beacon"]
 	refuse := func(ctx context.Context, c intent.Config, name string, private, export []byte) {
 		t.Helper()
-		result, err := PlanPeerChange(ctx, c, name, private, export)
+		result, err := PlanPeerChange(ctx, c, name, private, export, nil)
 		if err == nil || strings.Contains(err.Error(), marker) || result.Payload != nil ||
 			result.Previous != [32]byte{} || result.Desired != [32]byte{} {
 			t.Fatal("unsafe or partial peer plan returned")
@@ -224,9 +224,15 @@ func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
 		"10.68.0.3":  {Address: "10.68.0.3"},
 		"10.68.0.42": {Address: "10.68.0.42"},
 	}
+	f.c.Networks = map[string]intent.Network{"backbone": {Subnet: tun.Subnet}}
+	f.c.NetworkMembers = map[string]intent.NetworkMember{"west": {Machine: "west", Network: "backbone", Address: "10.68.0.2"}}
+	f.c.ClusterAccess = map[string]intent.ClusterAccess{"west": {Cluster: f.c.Cluster.Name, NetworkMember: "west", APIs: []string{"kubernetes", "talos"}}}
 	first := initialPayload(t, f, secrets)
 	f.enroll(t, "west", "")
 	plane := checkedPeerPlan(t, f, "beacon", secrets, first)
+	if !bytes.Contains(plane.Payload, []byte("chomage-access-talos")) || bytes.Contains(plane.Payload, []byte("chomage-access-kubernetes")) {
+		t.Fatal("only Talos needs an explicit rule for a worker")
+	}
 	west := initialPayload(t, f, secrets)
 	f.enroll(t, "east", "")
 	checkedPeerPlan(t, f, "beacon", secrets, plane.Payload)
@@ -250,7 +256,7 @@ func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
 	next := *active.Tunnel
 	next.External = nil
 	active.Tunnel = &next
-	updated, err := WithWireGuard(east, active, "east", prior)
+	updated, err := WithNetworks(east, active, "east", &prior, nil)
 	must(t, err)
 	defer clear(updated)
 	check, err := configDocuments(updated)

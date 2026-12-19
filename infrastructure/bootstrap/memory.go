@@ -91,6 +91,14 @@ func editMachine(ctx context.Context, c intent.Config, a observe.Access, node st
 			return fmt.Errorf("Talos no-reboot request unconfirmed (dry run %t), recheck before retrying", preview)
 		}
 	}
+	// Peer status cannot confirm a firewall-only edit. Read back the
+	// active configuration after Talos accepted the no-reboot request.
+	live, err := read()
+	defer clear(live)
+	sum, e := talosconfig.ConfigDigest(live)
+	if err != nil || e != nil || sum != after {
+		return errors.New("Talos configuration update unconfirmed on " + node + ", rerun chomage to inspect the active configuration")
+	}
 	return nil
 }
 

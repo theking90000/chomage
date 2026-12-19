@@ -100,6 +100,28 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 		node.previousRoutes = true
 	}
 	node.machine.Tunnel = &reconcile.TunnelEvidence{Previous: drift, Address: t.Peers[name].Address, PublicKey: wg.PublicKey, ListenPort: wg.ListenPort, PeerCount: len(wg.Peers)}
+	// Local LAN advertisements affect forwarding rules even when the
+	// kernel's peer list is unchanged. Check stored policy for these hosts.
+	evidence := node.machine.Tunnel
+	for _, other := range c.Additional {
+		if _, ok := other.Peers[name]; !ok {
+			continue
+		}
+		evidence.Additional = true
+		device := other.LinkName()
+		link := ifaces[device]
+		want, e := networking.Plan(other, name)
+		if e != nil || networking.CheckLink(other, name, want.ListenPort, ifaces, addresses) != nil ||
+			networking.CheckPeers(other, name, link.Wireguard.Peers) != nil || !networking.RoutesMatch(other, name, link.Index, routes) {
+			evidence.AdditionalDrift = true
+		}
+		delete(ifaces, device)
+	}
+	for link := range ifaces {
+		if intent.AdditionalLink(link) {
+			evidence.Additional, evidence.AdditionalDrift = true, true
+		}
+	}
 	if name == t.Hub && t.Operator != nil {
 		node.machine.Tunnel.OperatorKey = t.Operator.PublicKey
 		node.machine.Tunnel.OperatorAddress = t.Operator.Address

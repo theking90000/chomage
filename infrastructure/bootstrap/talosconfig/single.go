@@ -218,26 +218,38 @@ func verifyInstallation(c intent.Config, installer string, raw []byte, role stri
 	// Rebuild the expected patch from the public inventory. Only the private
 	// scalar is taken from the payload, and Render verifies its public half.
 	var private []byte
+	extra := map[string][]byte{}
 	if c.Tunnel != nil {
 		for _, doc := range documents(raw) {
 			if text(doc, "kind") != "WireguardConfig" {
 				continue
-			}
-			if private != nil {
-				return errVerify
 			}
 			b, err := base64.StdEncoding.Strict().DecodeString(text(doc, "privateKey"))
 			defer clear(b)
 			if err != nil || len(b) != 32 {
 				return errVerify
 			}
-			private = b
+			if text(doc, "name") == "wg0" {
+				if private != nil {
+					return errVerify
+				}
+				private = b
+			} else {
+				for _, t := range c.Additional {
+					if t.LinkName() == text(doc, "name") {
+						extra[t.Members[t.Peers[c.InstallTarget()].Address].Key] = b
+					}
+				}
+			}
 		}
 	}
 	r, err := installationRequest(c, role, private)
 	defer clear(r.NetworkPatch)
 	if err != nil || installer != r.Installer {
 		return errRequest
+	}
+	if err := r.AttachNetworks(c, c.InstallTarget(), extra); err != nil {
+		return err
 	}
 	docs := targetDocuments(raw, r)
 	if role == "worker" {

@@ -60,7 +60,8 @@ func CheckLink(t *intent.Tunnel, name string, port uint16, links map[string]Link
 	if t.Operator != nil && operatorAlias(*t.Operator, links, addresses) {
 		return ErrLinkMismatch
 	}
-	link, ok := links[tunnelLink]
+	device := t.LinkName()
+	link, ok := links[device]
 	if !ok {
 		return ErrLinkPending
 	}
@@ -70,12 +71,12 @@ func CheckLink(t *intent.Tunnel, name string, port uint16, links map[string]Link
 		return ErrLinkMismatch
 	}
 	wg := link.Wireguard
-	if wg == nil || !intent.TunnelKey(peer.PublicKey) || wg.PublicKey != peer.PublicKey || port == 0 || wg.ListenPort != port ||
-		wg.FirewallMark == nil || *wg.FirewallMark != 0 || wg.PrivateKey != nil || wg.Peers == nil {
+	if wg == nil || !intent.TunnelKey(peer.PublicKey) || wg.PublicKey != peer.PublicKey || wg.ListenPort == 0 || (port != 0 || t.Hub != "") && wg.ListenPort != port ||
+		wg.FirewallMark == nil || *wg.FirewallMark != 0 || wg.PrivateKey != nil || wg.Peers == nil && (t.Hub != "" || len(t.Members) > 1) {
 		return ErrLinkMismatch
 	}
 	for name, other := range links {
-		if name != tunnelLink && (other.Index == link.Index || other.Wireguard != nil && other.Wireguard.PublicKey == wg.PublicKey) {
+		if name != device && (other.Index == link.Index || other.Wireguard != nil && other.Wireguard.PublicKey == wg.PublicKey) {
 			return ErrLinkMismatch
 		}
 	}
@@ -86,14 +87,14 @@ func CheckLink(t *intent.Tunnel, name string, port uint16, links map[string]Link
 	want := netip.PrefixFrom(ip, 32)
 	found := false
 	for id, a := range addresses {
-		if a.LinkName != tunnelLink && a.LinkIndex != link.Index && !strings.HasPrefix(id, tunnelLink+"/") &&
+		if a.LinkName != device && a.LinkIndex != link.Index && !strings.HasPrefix(id, device+"/") &&
 			a.Address.Addr().Unmap() != ip && a.Local.Unmap() != ip {
 			continue
 		}
 		// Talos v1.14.8 may omit local even for an assigned IPv4 /32.
 		// Always require the exact status ID, address and link, and reject
 		// any conflicting local value when the server does supply it.
-		if id != tunnelLink+"/"+want.String() || a.Address != want || a.Local.IsValid() && a.Local != ip || a.LinkName != tunnelLink ||
+		if id != device+"/"+want.String() || a.Address != want || a.Local.IsValid() && a.Local != ip || a.LinkName != device ||
 			a.LinkIndex != link.Index || a.Family != "inet4" || a.Scope != "global" || a.Flags != "permanent" {
 			return ErrLinkMismatch
 		}
@@ -146,6 +147,7 @@ func operatorAlias(op intent.TunnelPeer, links map[string]LinkStatus, addresses 
 // ExternalMetric distinguishes dedicated external /32 routes from node
 // and recovery routes. Unrecognized routes must block reconciliation.
 const ExternalMetric = 2048
+const RoutedMetric = 3072
 
 // Strip learned roaming endpoints. Only configured destinations have
 // keepalives. Never retain client transport addresses in observations.
@@ -173,7 +175,7 @@ func publicPeers(t *intent.Tunnel, status []PeerStatus) ([]peer, error) {
 		switch got.PersistentKeepaliveInterval {
 		case "0s":
 			source := sources[got.PublicKey]
-			if got.Endpoint != "" && (t.Operator == nil || source != "") && (ep.Addr().String() != source || !intent.TransportSource(source)) {
+			if got.Endpoint != "" && (t.Operator == nil && t.Hub != "" || source != "") && (ep.Addr().String() != source || !intent.TransportSource(source)) {
 				return nil, ErrLinkMismatch
 			}
 		case "25s":
@@ -191,7 +193,7 @@ func publicPeers(t *intent.Tunnel, status []PeerStatus) ([]peer, error) {
 
 // CheckPeers compares every key, endpoint and exact set of allowed hosts.
 func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
-	if t == nil || t.Peers[name].PublicKey == "" || t.Peers[t.Hub].PublicKey == "" {
+	if t == nil || t.Peers[name].PublicKey == "" || t.Hub != "" && t.Peers[t.Hub].PublicKey == "" {
 		return ErrLinkMismatch
 	}
 	if op := t.Operator; op != nil {
@@ -203,6 +205,9 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 	want, err := Plan(t, name)
 	if err != nil {
 		return err
+	}
+	if t.Hub == "" && len(want.Peers) == 0 && len(status) == 0 {
+		return nil
 	}
 	got, err := publicPeers(t, status)
 	if err != nil || len(got) != len(want.Peers) {
@@ -239,8 +244,10 @@ func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes ma
 	current.External = map[string]string{}
 	out := &WireGuard{ListenPort: link.Wireguard.ListenPort, Peers: peers}
 	nodes := map[string]string{}
+	nodeIPs := map[string]bool{}
 	for _, n := range t.Peers {
 		nodes[n.PublicKey] = n.Address
+		nodeIPs[n.Address] = true
 	}
 	seen := map[string]bool{own.Address: true}
 	for _, p := range peers {
@@ -255,6 +262,10 @@ func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes ma
 		for _, dst := range p.AllowedIPs {
 			prefix, e := netip.ParsePrefix(dst)
 			ip := prefix.Addr().String()
+			if e == nil && intent.RoutedPrefix(prefix) && !pool.Overlaps(prefix) {
+				out.Routes = append(out.Routes, route{Destination: dst, Source: own.Address, Metric: RoutedMetric})
+				continue
+			}
 			if e != nil || prefix.Bits() != 32 || !pool.Contains(prefix.Addr()) || prefix.Addr() == pool.Addr() || !pool.Contains(prefix.Addr().Next()) || seen[ip] {
 				return nil, ErrLinkMismatch
 			}
@@ -268,7 +279,7 @@ func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes ma
 				if p.PublicKey != op.PublicKey {
 					return nil, ErrLinkMismatch
 				}
-			} else if node != ip && (name == t.Hub || ip == t.Peers[t.Hub].Address || p.Endpoint == "") {
+			} else if node != ip && (!nodeIPs[ip] || name == t.Hub || ip == t.Peers[t.Hub].Address || p.Endpoint == "") {
 				return nil, ErrLinkMismatch
 			}
 			out.Routes = append(out.Routes, r)
@@ -282,7 +293,7 @@ func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes ma
 			return nil, ErrLinkMismatch
 		}
 	}
-	if seen[op.Address] != (name == t.Hub) || current.External[op.Address] != "" || !RoutesMatch(&current, name, link.Index, routes) {
+	if seen[op.Address] != (name == t.Hub) || current.External[op.Address] != "" || !matchRoutes(&current, name, link.Index, routes, out.Routes) {
 		return nil, ErrLinkMismatch
 	}
 	return out, nil
@@ -302,14 +313,14 @@ type RouteStatus struct {
 	}
 }
 
-func (r RouteStatus) involvesTunnel(pool netip.Prefix, index uint32) bool {
+func (r RouteStatus) involvesTunnel(pool netip.Prefix, index uint32, device string) bool {
 	// A physical default route covers every peer by design. Other prefixes
 	// overlapping the reserved pool could compete with an approved route.
-	if r.Dst.Bits() > 0 && r.Dst.Overlaps(pool) || r.OutLinkName == "wg0" || r.OutLinkIndex == index || pool.Contains(r.Gateway) {
+	if r.Dst.Bits() > 0 && r.Dst.Overlaps(pool) || r.OutLinkName == device || r.OutLinkIndex == index || pool.Contains(r.Gateway) {
 		return true
 	}
 	for _, hop := range r.NextHops {
-		if hop.OutLinkName == "wg0" || pool.Contains(hop.Gateway) {
+		if hop.OutLinkName == device || pool.Contains(hop.Gateway) {
 			return true
 		}
 	}
@@ -318,7 +329,7 @@ func (r RouteStatus) involvesTunnel(pool netip.Prefix, index uint32) bool {
 
 // Linux may expose its own address and link multicast entries. Neither
 // grants a peer route. Their metrics can vary and local src may be absent.
-func (r RouteStatus) kernelLocal(id, own string) bool {
+func (r RouteStatus) kernelLocal(id, own, device string) bool {
 	if r.Protocol != "kernel" {
 		return false
 	}
@@ -328,7 +339,7 @@ func (r RouteStatus) kernelLocal(id, own string) bool {
 			id == fmt.Sprintf("local/inet4//%s/%d", r.Dst, r.Priority)
 	case "ff00::/8":
 		return r.Type == "multicast" && r.Scope == "global" && !r.Src.IsValid() &&
-			id == fmt.Sprintf("local/wg0/inet6//%s/%d", r.Dst, r.Priority)
+			id == fmt.Sprintf("local/%s/inet6//%s/%d", device, r.Dst, r.Priority)
 	}
 	return false
 }
@@ -341,22 +352,27 @@ func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]
 	if t == nil || t.Peers[name].Address == "" || len(routes) == 0 {
 		return false
 	}
+	plan, err := Plan(t, name)
+	return err == nil && matchRoutes(t, name, index, routes, plan.Routes)
+}
+
+func matchRoutes(t *intent.Tunnel, name string, index uint32, routes map[string]RouteStatus, expected []route) bool {
+	device := t.LinkName()
 	pool, err := netip.ParsePrefix(t.Subnet)
 	if err != nil || index == 0 {
 		return false
 	}
 	own := t.Peers[name].Address
-	want := make(map[string]bool, len(t.Peers))
-	if name == t.Hub && t.Operator != nil {
-		want[t.Operator.Address+"/32"] = true
-	}
-	for ip := range t.External {
-		want[ip+"/32"] = true
-	}
-	for other, peer := range t.Peers {
-		if other != name {
-			want[peer.Address+"/32"] = true
+	want := map[string]uint32{}
+	for _, r := range expected {
+		metric := uint32(r.Metric)
+		if metric == 0 {
+			metric = 1024
 		}
+		if want[r.Destination] != 0 {
+			return false
+		}
+		want[r.Destination] = metric
 	}
 	local := map[string]bool{}
 	for id, r := range routes {
@@ -368,25 +384,22 @@ func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]
 		if t.Operator != nil && r.Src.Unmap().String() == t.Operator.Address {
 			return false
 		}
-		if !r.involvesTunnel(pool, index) {
+		if !r.involvesTunnel(pool, index, device) {
 			continue
 		}
-		if r.OutLinkName != "wg0" || r.OutLinkIndex != index || r.Gateway.IsValid() || r.NextHops != nil {
+		if r.OutLinkName != device || r.OutLinkIndex != index || r.Gateway.IsValid() || r.NextHops != nil {
 			return false
 		}
 		dst := r.Dst.String()
 		if r.Table == "local" {
-			if local[dst] || !r.kernelLocal(id, own) {
+			if local[dst] || !r.kernelLocal(id, own, device) {
 				return false
 			}
 			local[dst] = true
 			continue
 		}
-		metric := uint32(1024)
-		if t.External[r.Dst.Addr().String()] != "" {
-			metric = ExternalMetric
-		}
-		if !want[dst] || r.Table != "main" || r.Type != "unicast" || r.Scope != "link" || r.Protocol != "static" ||
+		metric := want[dst]
+		if metric == 0 || r.Table != "main" || r.Type != "unicast" || r.Scope != "link" || r.Protocol != "static" ||
 			r.Src.String() != own || r.Flags != "" || r.Priority != metric || id != fmt.Sprintf("inet4//%s/%d", dst, metric) {
 			return false
 		}
