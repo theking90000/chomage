@@ -53,7 +53,7 @@ func list(ctx context.Context, k cluster, path, kind string) ([]object, error) {
 	}
 	doc, err := k.get(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing %s resources, %w", kind, err)
 	}
 	items := array(doc, "items")
 	m := child(doc, "metadata")

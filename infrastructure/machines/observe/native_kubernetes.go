@@ -58,6 +58,23 @@ func (k *Kubernetes) Request(ctx context.Context, method, path string, body []by
 		req.Body(body)
 	}
 	stream, err := req.Stream(ctx)
+	// A newly established CRD can still throttle the first list. Only retry
+	// rejected reads. A write must go through its original verification again.
+	for retry := 0; method == http.MethodGet && retry < 3 && apierrors.IsTooManyRequests(err); retry++ {
+		seconds, ok := apierrors.SuggestsClientDelay(err)
+		if !ok {
+			seconds = 1 << retry
+		}
+		if seconds > 30 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Duration(seconds) * time.Second):
+		}
+		stream, err = req.Stream(ctx)
+	}
 	if err != nil {
 		// Drop the server's message and details, which may contain the payload.
 		var status apierrors.APIStatus
