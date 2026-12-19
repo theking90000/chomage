@@ -11,13 +11,11 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
-	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
-func reconcileNetwork(ctx context.Context, c intent.Config, source gitaccess.Source, session *profile.Session, access observe.Access, d observe.Discovery, p reconcile.Plan, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, error) {
+func (live liveSession) reconcileNetwork(ctx context.Context, c intent.Config, access observe.Access, d observe.Discovery, p reconcile.Plan, opts installation.Options) (observe.Discovery, reconcile.Plan, error) {
 	t := c.Tunnel
 	if t == nil || t.Operator == nil {
 		return d, p, nil
@@ -37,19 +35,20 @@ func reconcileNetwork(ctx context.Context, c intent.Config, source gitaccess.Sou
 	for name, m := range d.State.Machines {
 		hosts[name] = observe.HostNetwork{Evidence: m.Tunnel}
 	}
-	changes, err := installation.Networks(ctx, c, access, hosts, session, source.Verify, installation.Options{PlanOnly: planOnly, Step: step})
+	changes, err := installation.Networks(ctx, c, access, hosts, live.profile, live.source.Verify, opts)
 	if err != nil {
 		return d, p, err
 	}
-	if planOnly {
+	if opts.PlanOnly {
 		for _, name := range changes {
 			before := hosts[name].Evidence
 			if before.Previous == nil && !before.AdditionalDrift {
 				p.Change(name, "network", "Reconcile managed network and API ingress rules")
 			}
 		}
+		return d, p, nil
 	}
-	if planOnly || len(changes) == 0 {
+	if len(changes) == 0 {
 		return d, p, nil
 	}
 	targets := c.Names()

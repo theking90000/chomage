@@ -17,6 +17,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
@@ -121,7 +122,7 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 // Keep the published declarations separate from the authenticated runtime view.
 func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.Config) int {
 	opts := installation.Options{PlanOnly: cmd.planOnly, Progress: cmd.errOut, Step: cmd.step}
-	c, err := installation.Resolve(ctx, live.source, base, live.dir, live.profile, opts)
+	c, err := installation.Reconcile(ctx, live.source, base, live.dir, live.profile, opts)
 	if err != nil {
 		var need installation.Need
 		if errors.As(err, &need) && cmd.planOnly {
@@ -133,9 +134,38 @@ func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.
 	if err != nil {
 		return cmd.stopped(err)
 	}
-	d, p, installed, err := observePlatform(ctx, c, live.source, live.profile, access, cmd.planOnly, cmd.step, cmd.detail)
+	cmd.step("Checking Talos, etcd, Kubernetes and Flux health")
+	d, err := access.Live(ctx, c)
 	if err != nil {
 		return cmd.stopped(err)
+	}
+	p := compare(c, d)
+
+	// Network changes must be confirmed on the hosts before tuning the cluster.
+	d, p, err = live.reconcileNetwork(ctx, c, access, d, p, opts)
+	if err != nil {
+		return cmd.stopped(err)
+	}
+	if controllerCandidate(c, d, p) {
+		dns, err := readDNS(ctx, access.Kubernetes)
+		if err != nil {
+			return cmd.stopped(err)
+		}
+		if cmd.planOnly {
+			planMemory(&p, d, dns)
+		} else if needsControlPlaneRequests(d) || dns.action() != "" {
+			d, err = live.applyMemory(ctx, c, access, d, dns, cmd.step)
+			if err != nil {
+				return cmd.stopped(err)
+			}
+			p = compare(c, d)
+		}
+	}
+
+	// Pending memory changes or a failed health check block Flux installation.
+	var installed *controllers.Result
+	if controllerCandidate(c, d, p) {
+		d, p, installed = live.reconcileControllers(ctx, cmd, c, access, d, p)
 	}
 	checkInterruption(ctx, &p)
 	var delivered *delivery.Result

@@ -63,9 +63,10 @@ func supported(c intent.Config) error {
 	return c.DeliveryPrerequisites()
 }
 
-// Resolve returns an in-memory view for the platform reconciler. API addresses
-// and CA pins were authenticated before opening the operator transport.
-func Resolve(ctx context.Context, s gitaccess.Source, c intent.Config, dir string, keys Credentials, opts Options) (intent.Config, error) {
+// Reconcile verifies membership and returns the authenticated runtime view.
+// PlanOnly reports the next unmet need. Apply can provision hosts and join
+// workers after verifying the target and obtaining any required disk approval.
+func Reconcile(ctx context.Context, s gitaccess.Source, c intent.Config, dir string, keys Credentials, opts Options) (intent.Config, error) {
 	lock, err := gitaccess.LockCheckout(s.Directory())
 	if err != nil {
 		return intent.Config{}, err
