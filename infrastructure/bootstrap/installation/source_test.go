@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"io"
 	"maps"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/infrastructure/networking"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
@@ -202,10 +204,35 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	cfg, e := recovered.MachineConfig(ctx, runtime)
 	clear(cfg)
 	must(t, e)
+	checkExternalExport(t, root, runtime.Tunnel)
 	must(t, recovered.Verify(root, c))
 	must(t, publish(ctx, s, remote, answers(), next, next, c))
 	if remote.writes != 1 || remote.head != s.Revision() {
 		t.Fatal("unexpected repeat publication")
+	}
+}
+
+func checkExternalExport(t *testing.T, root string, tunnel *intent.Tunnel) {
+	t.Helper()
+	cfg, e := profile.WireGuardConfig(root, "laptop")
+	must(t, e)
+	defer clear(cfg)
+	prefix := []byte("[Interface]\nAddress = 10.68.0.42/32\nPrivateKey = ")
+	encoded, rest, found := bytes.Cut(bytes.TrimPrefix(cfg, prefix), []byte("\n"))
+	if !bytes.HasPrefix(cfg, prefix) || !found || string(rest) != "\n[Peer]\nPublicKey = "+tunnel.Peers["beacon"].PublicKey+"\nEndpoint = 192.0.2.10:51820\nAllowedIPs = 10.68.0.1/32\nPersistentKeepalive = 25\n" {
+		t.Fatal("wrong WireGuard client address, route or hub")
+	}
+	raw, e := base64.StdEncoding.Strict().AppendDecode(nil, encoded)
+	defer clear(raw)
+	must(t, e)
+	pub, e := networking.PublicKey(raw)
+	if e != nil || pub != tunnel.External["10.68.0.42"] {
+		t.Fatal("exported identity does not match the external peer")
+	}
+	for _, name := range []string{"beacon-backbone", "missing"} {
+		if b, e := profile.WireGuardConfig(root, name); e == nil || len(b) != 0 {
+			t.Fatal("exported a non-external member")
+		}
 	}
 }
 

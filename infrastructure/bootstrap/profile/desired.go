@@ -5,6 +5,8 @@ import (
 	"maps"
 	"reflect"
 
+	"filippo.io/age"
+
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/recovery"
@@ -26,11 +28,7 @@ func readDesired(root string) (intent.Config, intent.KeySet, error) {
 	return c, keys, nil
 }
 
-func OpenDesired(ctx context.Context, root string, c intent.Config) (*Session, error) {
-	current, ring, err := readDesired(root)
-	if err != nil || !reflect.DeepEqual(current, c) {
-		return nil, errDesired
-	}
+func unlockMaster(ring intent.KeySet) (*age.X25519Identity, error) {
 	pass, err := password(false)
 	if err != nil {
 		return nil, err
@@ -40,7 +38,15 @@ func OpenDesired(ctx context.Context, root string, c intent.Config) (*Session, e
 	if err != nil {
 		return nil, err
 	}
-	master, err := openIdentity(ring["master"], id)
+	return openIdentity(ring["master"], id)
+}
+
+func OpenDesired(ctx context.Context, root string, c intent.Config) (*Session, error) {
+	current, ring, err := readDesired(root)
+	if err != nil || !reflect.DeepEqual(current, c) {
+		return nil, errDesired
+	}
+	master, err := unlockMaster(ring)
 	if err != nil {
 		return nil, err
 	}

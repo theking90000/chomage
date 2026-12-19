@@ -45,6 +45,16 @@ spec:
 
 The laptop initiates the connection. Omit `machine`, `endpoint` and `relay`. The referenced WireGuard Key must exist. Running `chomage` adds, rotates or removes the hub's peer and matching host route. It preserves node and recovery peers, firewall rules and API permissions. The CLI recognizes external routes by their exact /32, source, interface and metric 2048. Conflicting routes or a disagreement between kernel and stored configuration stop the edit. The laptop itself still needs its client configuration.
 
+### Export a client configuration
+
+From the instance checkout, run `chomage export wireguard <member>` with the external NetworkMember's `metadata.name`. The command writes only a wg-quick configuration to stdout. **It contains the member's private key.** Pipe it to a trusted consumer or redirect it to a new private file outside the repository.
+
+```sh
+(umask 077; set -C; chomage export wireguard laptop > "$HOME/laptop.conf")
+```
+
+Export works offline with the checkout and master passphrase. It decrypts the member and hub keys, derives the hub public key, and uses the declared endpoint. Only the hub's private /32 goes through the tunnel. Export grants no Talos or Kubernetes privileges and makes no changes to the hub. Run `chomage` to apply new or rotated peers.
+
 ### Network status
 
 The [Network controller](../../applications/operator/network.go) watches Networks and NetworkMembers. Changes to a Machine or encrypted Key enqueue each affected network. The CLI and controller [resolve the same inputs](../../configuration/intent/network_plan.go). The controller reads the encrypted declarations without access to Kubernetes Secrets or Talos credentials.

@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"fmt"
 
 	"filippo.io/age"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -57,6 +59,57 @@ func (s *Session) tunnelKey(c intent.Config, name string) ([]byte, error) {
 		}
 	}
 	return nil, errTunnel
+}
+
+// WireGuardConfig is an offline export. Only the two referenced peer keys
+// need to be unlocked. The caller must clear the returned wg-quick file.
+func WireGuardConfig(root, name string) ([]byte, error) {
+	c, ring, err := readDesired(root)
+	if err != nil {
+		return nil, err
+	}
+	member, ok := c.NetworkMembers[name]
+	if !ok {
+		return nil, errors.New("NetworkMember not found in the instance checkout")
+	}
+	if member.Machine != "" {
+		return nil, errors.New("only external NetworkMembers can be exported, this member belongs to a Machine")
+	}
+	plan, err := c.PlanNetwork(member.Network, ring)
+	if err != nil {
+		return nil, err
+	}
+	var hub intent.NetworkMember
+	for _, m := range plan.Members {
+		if m.Machine == plan.Hub {
+			hub = m
+			break
+		}
+	}
+	master, err := unlockMaster(ring)
+	if err != nil {
+		return nil, err
+	}
+	private, err := decrypt(ring[member.Key], master, 2)
+	defer clear(private)
+	if err != nil {
+		return nil, errTunnel
+	}
+	hubKey, err := decrypt(ring[hub.Key], master, 2)
+	defer clear(hubKey)
+	if err != nil {
+		return nil, errTunnel
+	}
+	public, err := networking.PublicKey(hubKey)
+	local, localErr := networking.PublicKey(private)
+	if err != nil || localErr != nil || public == local {
+		return nil, errTunnel
+	}
+
+	// The hub owns a return route for this client. Other nodes do not.
+	cfg := fmt.Appendf(make([]byte, 0, 512), "[Interface]\nAddress = %s/32\nPrivateKey = ", member.Address)
+	cfg = base64.StdEncoding.AppendEncode(cfg, private)
+	return fmt.Appendf(cfg, "\n\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s/32\nPersistentKeepalive = 25\n", public, plan.Endpoint, hub.Address), nil
 }
 
 // OperatorKey implements the existing WireGuard client interface. It is the

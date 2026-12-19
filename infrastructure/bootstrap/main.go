@@ -36,13 +36,15 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if len(args) > 0 && (args[0] == "kubectl" || args[0] == "talosctl") {
 		return platformClient(ctx, args[0], args[1:], out, errOut)
 	}
-	if len(args) > 0 && (args[0] == "init" || args[0] == "create" || args[0] == "recovery") {
+	if len(args) > 0 && (args[0] == "init" || args[0] == "create" || args[0] == "export" || args[0] == "recovery") {
 		var err error
 		switch args[0] {
 		case "init":
 			err = initialize(ctx, args[1:], out, errOut)
 		case "create":
 			err = installation.Edit(ctx, args[1:], out)
+		case "export":
+			err = exportWireGuard(ctx, args[1:], out)
 		case "recovery":
 			err = recoverProfile(ctx, args[1:], out)
 		}
@@ -55,7 +57,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("chomage", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember|registry\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember|registry\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage export wireguard <member>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")
