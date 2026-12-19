@@ -129,7 +129,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	root := s.checkout.Directory()
 	path := filepath.Join(root, declaredPath)
 	must(t, os.MkdirAll(filepath.Dir(path), 0700))
-	must(t, os.WriteFile(path, declaration(t, ""), 0600))
+	must(t, os.WriteFile(path, declaration(t, "\n# Keep this comment"), 0600))
 	original, err := intent.ReadFiles(root)
 	must(t, err)
 	c, err := original.Draft()
@@ -149,8 +149,15 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	must(t, err)
 	next, c, err = proposal(ctx, answers("backbone", "beacon", "", "10.68.0.1", "192.0.2.10:51820", "yes"), next, c, keys, "networkmember")
 	must(t, err)
-	if !bytes.Equal(next[declaredPath], original[declaredPath]) || !bytes.Equal(next["beacon.yaml"], original["beacon.yaml"]) {
-		t.Fatal("rewrote unrelated resources")
+	if !bytes.HasPrefix(next[declaredPath], original[declaredPath]) || !bytes.Equal(next["beacon.yaml"], original["beacon.yaml"]) {
+		t.Fatal("rewrote the Machine or used its name as a filename")
+	}
+	for kind, name := range map[string]string{"ClusterMember": "beacon-synthetic", "NetworkMember": "beacon-backbone"} {
+		dest, e := next.Lookup(kind, name)
+		must(t, e)
+		if dest != declaredPath {
+			t.Fatalf("%s was written to %q instead of the Machine file", kind, dest)
+		}
 	}
 	prev := s.Revision()
 	err = publish(ctx, s, remote, answers("n"), original, next, c)

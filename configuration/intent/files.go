@@ -260,17 +260,54 @@ func (f Files) Lookup(kind, name string) (string, error) {
 	return "", nil
 }
 
-// Declare creates a new, editable resource without replacing an existing
-// identity, path or neighboring document. A rejected draft leaves f untouched.
+// Declare appends memberships to their Machine's YAML stream when possible.
+// This only affects new declarations. A rejected draft leaves f untouched.
 func (f Files) Declare(kind, name string, spec any) (string, error) {
 	if f == nil || !Name(name) {
 		return "", errors.New("expected a short DNS label for the resource name")
 	}
-	if path, err := f.Lookup(kind, name); err != nil {
+	rr, err := f.resources()
+	if err != nil {
 		return "", err
-	} else if path != "" {
-		return "", fmt.Errorf("%s %s already exists", kind, name)
 	}
+	var machine, path string
+	switch member := spec.(type) {
+	case NetworkMember:
+		machine = member.Machine
+	case ClusterMember:
+		machine = member.Machine
+	}
+	for _, r := range rr {
+		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
+			return "", fmt.Errorf("%s %s already exists", kind, name)
+		}
+		if r.doc.Kind == "Machine" && r.doc.Metadata.Name == machine {
+			path = r.file
+		}
+	}
+	doc, err := Encode(NewResource(kind, name, spec))
+	if err != nil {
+		return "", err
+	}
+	separator := []byte("---\n")
+	if path != "" && !bytes.HasSuffix(f[path], []byte("\n")) {
+		separator = []byte("\n---\n")
+	}
+	if path != "" && len(f[path])+len(separator)+len(doc) <= MaxResourceFile {
+		doc = slices.Concat(f[path], separator, doc)
+	} else {
+		path = f.unusedPath(name)
+	}
+	next := maps.Clone(f)
+	next[path] = doc
+	if _, err := next.Draft(); err != nil {
+		return "", err
+	}
+	f[path] = doc
+	return path, nil
+}
+
+func (f Files) unusedPath(name string) string {
 	stem := name
 	if !ResourcePath(stem + ".yaml") {
 		stem += "-1"
@@ -279,14 +316,7 @@ func (f Files) Declare(kind, name string, spec any) (string, error) {
 	for n := 1; f[path] != nil; n++ {
 		path = fmt.Sprintf("%s-%d.yaml", stem, n)
 	}
-	if err := f.Put(kind, name, path, spec); err != nil {
-		return "", err
-	}
-	if _, err := f.Draft(); err != nil {
-		delete(f, path)
-		return "", err
-	}
-	return path, nil
+	return path
 }
 
 // Put edits one resource by identity, keeping its current path and any
