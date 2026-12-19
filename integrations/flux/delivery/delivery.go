@@ -48,6 +48,7 @@ type Options struct {
 	Profile          string
 	Confirm          Confirm
 	PlanOnly         bool
+	AllowSelfUpdate  bool
 	Step             func(string)
 	Detail           func(string)
 	Access           *observe.Access
@@ -177,6 +178,9 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			return out, nil
 		}
 	}
+	if c.Cluster.Operator.SelfUpdate && !options.AllowSelfUpdate && slices.ContainsFunc(changes, func(a action) bool { return a.object.Metadata.Name == flux.SelfUpdate }) {
+		return out, errors.New("operator self-update lets Git writers run code as the operator, review main and run chomage --allow-operator-self-update once to authorize")
+	}
 	if err = k.authorize(false, changes, out.Proposed, confirm); err != nil {
 		return out, err
 	}
@@ -263,12 +267,15 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 // Every group finishes and verifies its writes before dependents start.
 // Helm access expansion remains last and requires fresh source evidence.
 func (k client) applyChanges(ctx context.Context, changes []action, detail func(string), out *Result) error {
-	order := []string{"Namespace", "CustomResourceDefinition", "ServiceAccount", "Role", "RoleBinding", "Secret", "GitRepository", "HelmRepository", "OCIRepository", "HelmRelease", "Kustomization"}
+	order := []string{"Namespace", "CustomResourceDefinition", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "ServiceAccount", "Role", "RoleBinding", "Secret", "GitRepository", "HelmRepository", "OCIRepository", "HelmRelease", "GrantSelfUpdate", "Kustomization"}
 	groups := make([][]action, len(order)+1)
 	for _, a := range changes {
 		rank := slices.Index(order, a.object.Kind)
 		if rank < 0 {
 			return fmt.Errorf("unknown GitOps dependency for %s", a.object.Kind)
+		}
+		if a.grantsSelfUpdate() {
+			rank = slices.Index(order, "GrantSelfUpdate")
 		}
 		if a.upgrade {
 			rank = len(order)

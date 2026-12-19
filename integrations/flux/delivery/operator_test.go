@@ -8,8 +8,76 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/theking90000/chomage/applications/flux"
 	"github.com/theking90000/chomage/configuration/intent"
 )
+
+func TestOperatorDelegation(t *testing.T) {
+	ctx := t.Context()
+	k, api := fixture(t, "empty", false, oci)
+	k.config.Registry = "packages"
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
+	k.config.Cluster.Operator.SelfUpdate = true
+	const id = "HelmRelease/chomage-system/chomage-operator"
+	const grant = "RoleBinding/chomage-system/" + flux.SelfUpdate
+	for _, o := range k.desired() {
+		api.expected[key(o)] = o
+	}
+	checks := 0
+	k.request = func(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+		if strings.Contains(path, "dryRun=All") {
+			if method != "PATCH" || api.live[id] == nil || api.live[grant] != nil || api.live["ValidatingAdmissionPolicyBinding//"+flux.SelfUpdate] == nil {
+				t.Fatal("unsafe grant order")
+			}
+			checks++
+			if strings.Contains(string(body), "/spec/interval") {
+				return nil, apierrors.NewInvalid(schema.GroupKind{}, "", nil)
+			}
+			return nil, nil
+		}
+		return api.run(ctx, method, path, body)
+	}
+	changes, err := k.inspectAll(ctx, k.desired())
+	must(t, err)
+	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
+	if checks != 2 || api.live[grant]["subjects"] == nil {
+		t.Fatal("missing admission checks or delegation")
+	}
+	hr := api.live[id]
+	image := child(child(child(hr, "spec"), "values"), "image")
+	image["digest"] = "sha256:" + strings.Repeat("b", 64)
+	m := child(hr, "metadata")
+	m["managedFields"] = append(m["managedFields"].([]any), obj{"manager": flux.Operator, "apiVersion": hr["apiVersion"], "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": obj{"f:spec": obj{"f:values": obj{"f:image": obj{"f:digest": obj{}}}}}})
+	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
+		t.Fatal("bootstrap fought delegated update", err)
+	}
+	image["repository"] = "another"
+	if _, err = k.inspectAll(ctx, k.desired()); err == nil {
+		t.Fatal("accepted changed repository")
+	}
+	image["repository"] = "registry.example.org/chomage/images/operator"
+	k.config.Cluster.Operator.SelfUpdate = false
+	for _, o := range k.desired() {
+		api.expected[key(o)] = o
+	}
+	changes, err = k.inspectAll(ctx, k.desired())
+	must(t, err)
+	if len(changes) != 2 {
+		t.Fatalf("expected revoke and restore, got %d changes", len(changes))
+	}
+	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
+	if api.writes[len(api.writes)-2] != "patch "+grant || api.live[grant]["subjects"] != nil || field(api.live[id], "spec", "values", "image", "digest") != intent.DefaultOperator().OperatorDigest() {
+		t.Fatal("failed to revoke before restoring trusted image")
+	}
+	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
+		t.Fatal("repeated revocation", err)
+	}
+}
 
 func TestOperatorSecret(t *testing.T) {
 	k, api := fixture(t, "complete", false, "")

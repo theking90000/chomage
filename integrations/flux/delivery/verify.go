@@ -123,7 +123,7 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 		if k.uids[key(o)] != field(live, "metadata", "uid") {
 			return "", errConcurrent
 		}
-		change, err := inspect(o, live)
+		change, err := k.inspect(o, live)
 		if err != nil {
 			return "", err
 		}
@@ -134,7 +134,9 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 			pending = "waiting for " + o.Metadata.Name
 		}
 		if o.Kind == "HelmRelease" && pending == "" {
-			if !current(live, o.Kind, intent.OperatorChartDigest) {
+			if field(live, "spec", "values", "image", "digest") != k.config.Applications[intent.OperatorName].OperatorDigest() {
+				pending = "waiting for the operator to apply the Application image digest"
+			} else if !current(live, o.Kind, intent.OperatorChartDigest) {
 				pending = operatorPending
 				conditions, _ := child(live, "status")["conditions"].([]any)
 				for _, item := range conditions {

@@ -98,6 +98,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		if c.OperatorImageRef() != "" {
 			objects = slices.Insert(objects, 2, namespace(intent.OperatorNamespace))
 			objects = append(objects, operatorResources(c, verbs)...)
+			objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
 		}
 	}
 	// Activate direct reconciliation last, after all APIs and accounts exist.

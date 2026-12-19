@@ -36,7 +36,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 			if err != nil {
 				return err
 			}
-			if remaining, err := inspect(o, live); err != nil || remaining != nil {
+			if remaining, err := k.inspect(o, live); err != nil || remaining != nil {
 				return errConcurrent
 			}
 			wait = wait || !current(live, o.Kind, k.fluxRevision(k.revision))
@@ -77,6 +77,9 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	}
 	var dependencies []kubernetes.Object
 	for _, o := range k.desired() {
+		if a.grantsSelfUpdate() && o.Kind == "Kustomization" {
+			continue
+		}
 		if target, ok := targets[key(o)]; ok {
 			if !reflect.DeepEqual(o, target) {
 				return errConcurrent
@@ -85,7 +88,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			continue
 		}
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
-		if !a.upgrade && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
+		if !a.upgrade && !a.grantsSelfUpdate() && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
 			continue
 		}
 		dependencies = append(dependencies, o)
@@ -116,14 +119,19 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 				return err
 			}
 		}
-		if remaining, err := inspect(o, live); err != nil || remaining != nil {
+		if remaining, err := k.inspect(o, live); err != nil || remaining != nil {
 			return errConcurrent
 		}
 		if a.upgrade && (o.Kind == "HelmRepository" || o.Kind == "GitRepository") && !current(live, o.Kind, k.fluxRevision(k.revision)) {
 			return errSourcePending
 		}
 	}
-	if a.upgrade || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
+	if a.grantsSelfUpdate() {
+		if err := k.verifyImageGuard(ctx); err != nil {
+			return err
+		}
+	}
+	if a.grantsSelfUpdate() || a.upgrade || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
 		return k.guardBindings(ctx, group)
 	}
 	return nil
@@ -245,7 +253,7 @@ func (k client) write(ctx context.Context, a action) error {
 	if !a.create && uid != a.uid {
 		return errConcurrent
 	}
-	if changed, err := inspect(a.object, receipt); err != nil || changed != nil {
+	if changed, err := k.inspect(a.object, receipt); err != nil || changed != nil {
 		return fmt.Errorf("unconfirmed %s write, inspect before retrying", a.object.Kind)
 	}
 	k.uids[key(a.object)] = uid
@@ -253,7 +261,7 @@ func (k client) write(ctx context.Context, a action) error {
 	if err != nil {
 		return err
 	}
-	remaining, err := inspect(a.object, actual)
+	remaining, err := k.inspect(a.object, actual)
 	if err != nil {
 		return err
 	}

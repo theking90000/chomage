@@ -48,6 +48,7 @@ spec:
 |---|---|
 | `repository` | Canonical SSH URL for the private instance. Bootstrap and Flux use the same `main` branch. |
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
+| `operator.selfUpdate` | Defaults to `false`. Bootstrap can [delegate operator image updates](application.md#reserved-application) to the running operator. |
 | `registry` | Select a Registry by name for the operator and application charts. Omit `charts` when selecting a Registry. |
 | `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-system` for the operator and `chomage-repository` for the protected client. |
 

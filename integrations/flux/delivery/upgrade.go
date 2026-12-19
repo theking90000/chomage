@@ -107,7 +107,7 @@ func key(o kubernetes.Object) string {
 // Compare against the actual core renderer. Pin the sole allowed rule
 // separately so a future renderer change cannot broaden this transition.
 func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
-	a, err := inspect(o, live)
+	a, err := k.inspect(o, live)
 	if err == nil || k.config.Charts == "" || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
 		o.APIVersion != rbac || o.Metadata.Namespace != k.config.GitOps.WorkloadNamespace {
 		return a, err
@@ -196,6 +196,9 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 			return nil, fmt.Errorf("%w, incomplete permissions for %s", errRole, pair.name)
 		}
 	}
+	if k.uids["RoleBinding/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] != "" && k.uids["Role/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] == "" {
+		return nil, errRole
+	}
 	if upgrade != nil {
 		if slices.ContainsFunc(changes, func(a action) bool { return !a.create || !releaseObject(a.object) }) {
 			return nil, errRole
@@ -232,16 +235,22 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	}
 	// A waiting HelmRelease or binding must not inherit the installer identity.
 	if k.uids["Namespace//"+intent.OperatorNamespace] != "" {
-		for _, o := range k.desired() {
-			if o.Metadata.Namespace != intent.OperatorNamespace || (o.Kind != "RoleBinding" && o.Kind != "HelmRelease" && o.Kind != "Role") {
-				continue
-			}
+		objects := k.desired()
+		for _, kind := range []string{"Role", "RoleBinding", "HelmRelease"} {
 			approved := map[string]string{}
-			if uid := k.uids[key(o)]; uid != "" {
-				approved[o.Metadata.Name] = uid
+			api := rbac
+			if kind == "HelmRelease" {
+				api = "helm.toolkit.fluxcd.io/v2"
 			}
-			if err := k.checkInventory(ctx, intent.OperatorNamespace, o.APIVersion, o.Kind, approved); err != nil {
-				return fmt.Errorf("cannot verify dedicated %s inventory in %s", o.Kind, intent.OperatorNamespace)
+			for _, o := range objects {
+				if o.Kind == kind && o.Metadata.Namespace == intent.OperatorNamespace {
+					if uid := k.uids[key(o)]; uid != "" {
+						approved[o.Metadata.Name] = uid
+					}
+				}
+			}
+			if err := k.checkInventory(ctx, intent.OperatorNamespace, api, kind, approved); err != nil {
+				return fmt.Errorf("cannot verify dedicated %s inventory in %s", kind, intent.OperatorNamespace)
 			}
 		}
 	}
@@ -314,7 +323,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	}
 	if slices.ContainsFunc(changes, func(a action) bool {
 		// Restoring the isolated chart source or release grants no new permissions.
-		if a.object.Kind == "HelmRelease" || a.object.Kind == "OCIRepository" {
+		if a.object.Kind == "HelmRelease" || a.object.Kind == "OCIRepository" || a.object.Metadata.Name == flux.SelfUpdate {
 			return false
 		}
 		return a.upgrade || a.object.Kind == "Role" || a.create && (releaseObject(a.object) || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount")
