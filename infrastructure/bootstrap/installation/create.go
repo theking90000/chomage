@@ -61,6 +61,15 @@ func (t terminal) askDefault(ctx context.Context, label, fallback string) (strin
 	return answer, err
 }
 
+func soleName[T any](resources map[string]T) string {
+	if len(resources) == 1 {
+		for name := range resources {
+			return name
+		}
+	}
+	return ""
+}
+
 func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Config, keys *profile.Session, kind string) error {
 	var name string
 	var spec any
@@ -130,16 +139,24 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 	case "networkmember":
 		kind = "NetworkMember"
 		var member intent.NetworkMember
-		member.Network, err = t.ask(ctx, "Network name")
+		member.Network, err = t.askDefault(ctx, "Network name", soleName(c.Networks))
 		if err != nil {
 			return err
 		}
 		if _, ok := c.Networks[member.Network]; !ok {
 			return errors.New("unknown Network")
 		}
-		member.Machine, err = t.ask(ctx, "Machine name (blank for an external peer)")
+		machine := soleName(c.Machines)
+		label := "Machine name (blank for an external peer)"
+		if machine != "" {
+			label = "Machine name (type - for an external peer)"
+		}
+		member.Machine, err = t.askDefault(ctx, label, machine)
 		if err != nil {
 			return err
+		}
+		if member.Machine == "-" {
+			member.Machine = ""
 		}
 		if member.Machine != "" {
 			if _, ok := c.Machines[member.Machine]; !ok {
@@ -182,7 +199,7 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 		return err
 	case "clustermember":
 		kind = "ClusterMember"
-		machine, e := t.ask(ctx, "Machine name")
+		machine, e := t.askDefault(ctx, "Machine name", soleName(c.Machines))
 		if e != nil {
 			return e
 		}

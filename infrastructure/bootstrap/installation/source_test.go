@@ -145,9 +145,14 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	defer keys.Close()
 	next, c, err := proposal(ctx, answers("backbone", "10.68.0.0/24"), original, c, keys, "network")
 	must(t, err)
-	next, c, err = proposal(ctx, answers("beacon", "controlplane"), next, c, keys, "clustermember")
+	next, c, err = proposal(ctx, answers("", "controlplane"), next, c, keys, "clustermember")
 	must(t, err)
-	next, c, err = proposal(ctx, answers("backbone", "beacon", "", "10.68.0.1", "192.0.2.10:51820", "yes"), next, c, keys, "networkmember")
+	_, external, err := proposal(ctx, answers("", "-", "laptop", "10.68.0.42", "", ""), next, c, keys, "networkmember")
+	must(t, err)
+	if peer, ok := external.NetworkMembers["laptop"]; !ok || peer.Machine != "" || peer.Network != "backbone" {
+		t.Fatal("expected an external peer on the default network")
+	}
+	next, c, err = proposal(ctx, answers("", "", "", "10.68.0.1", "192.0.2.10:51820", "yes"), next, c, keys, "networkmember")
 	must(t, err)
 	if !bytes.HasPrefix(next[declaredPath], original[declaredPath]) || !bytes.Equal(next["beacon.yaml"], original["beacon.yaml"]) {
 		t.Fatal("rewrote the Machine or used its name as a filename")
