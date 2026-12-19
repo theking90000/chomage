@@ -227,11 +227,12 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		// Poll only the first pending dependency. Once ready, recheck the
 		// complete inventory before reporting convergence.
 		for out.Pending != "" {
-			if out.Pending == operatorPending {
-				out.Pending = k.operatorWait(ctx)
+			if out.Pending == operatorPending || out.Pending == operatorStalled {
+				if reason := k.operatorWait(ctx); reason != operatorPending {
+					out.Pending = reason
+				}
 				if out.Pending != operatorPending {
-					// The scheduler has identified a blocker. Flux keeps
-					// reconciling without holding the CLI open for an hour.
+					// Explicit scheduler or Helm failures need attention.
 					return out, nil
 				}
 			}

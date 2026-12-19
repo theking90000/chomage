@@ -136,6 +136,13 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 		if o.Kind == "HelmRelease" && pending == "" {
 			if !current(live, o.Kind, intent.OperatorChartDigest) {
 				pending = operatorPending
+				conditions, _ := child(live, "status")["conditions"].([]any)
+				for _, item := range conditions {
+					condition, _ := item.(kubernetes.Fields)
+					if condition["type"] == "Stalled" && condition["status"] == "True" && condition["reason"] == "RetriesExceeded" {
+						pending = operatorStalled
+					}
+				}
 			} else if !chartVersionMatches(live, k.config.Applications[intent.OperatorName].Version, intent.OperatorChartDigest) {
 				return "", errors.New("operator chart version differs from the declared Application")
 			}
@@ -153,6 +160,7 @@ func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fie
 	return pending, nil
 }
 
+const operatorStalled = "Flux exhausted retries for the Chomage operator HelmRelease, inspect the release before requesting a retry"
 const operatorPending = "waiting for the Chomage Application controller HelmRelease"
 
 // Report only known scheduler conditions, never raw messages or pod specs.

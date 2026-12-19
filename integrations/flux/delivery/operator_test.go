@@ -145,6 +145,10 @@ func TestOperatorBootstrap(t *testing.T) {
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending == "" {
 		t.Fatal("unobserved HelmRelease was accepted", err)
 	}
+	release["status"] = obj{"conditions": []any{obj{"type": "Stalled", "status": "True", "reason": "RetriesExceeded"}}}
+	if pending, err := k.postconditions(ctx, oid); err != nil || pending != operatorStalled {
+		t.Fatal("exhausted Helm retries should stop the wait", pending, err)
+	}
 	release["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.OperatorChartDigest, "lastAttemptedRevision": "1.0.0+3550c19b785d"}
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
 		t.Fatal("controller failed verification", pending, err)
