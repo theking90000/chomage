@@ -40,12 +40,10 @@ func resource(kind string) *object {
 
 // Returning an error lets the work queue back off. API errors can include
 // submitted values, so never give controller-runtime their raw text.
-func runOnce(fn func(context.Context, client.ObjectKey) error) reconcile.Func {
-	return func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		return ctrl.Result{}, diagnostic("reconcile", fn(ctx, req.NamespacedName))
-	}
+func runOnce(ctx context.Context, req ctrl.Request, fn func(context.Context, client.ObjectKey) error) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return diagnostic("reconcile", fn(ctx, req.NamespacedName))
 }
 
 func main() {

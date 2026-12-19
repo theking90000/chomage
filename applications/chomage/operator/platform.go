@@ -4,29 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
-// The named OCI grant deliberately cannot list or watch sources. Only this
-// Application needs to revisit source drift and permission changes.
-func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	result, err := runOnce(c.reconcile)(ctx, req)
-	if err == nil && req.Name == intent.PlatformName {
-		result.RequeueAfter = 30 * time.Second
-	}
-	return result, err
-}
-
-func (c controller) reconcileSource(ctx context.Context, app *object, digest string) error {
+func (c applicationController) reconcileSource(ctx context.Context, app *object, digest string) error {
 	cluster, err := instanceCluster(ctx, c.live, app.GetNamespace())
 	if err != nil {
 		_ = c.status(ctx, app, "Unknown", "ClusterReadFailed")
@@ -98,7 +86,7 @@ func (c controller) reconcileSource(ctx context.Context, app *object, digest str
 	return ready(ctx, c.Client, app, "True", "SourceReconciled", "The source selects the declared digest. Check the platform Kustomization for rollout health")
 }
 
-func (c controller) awaitDelegation(ctx context.Context, app *object) error {
+func (c applicationController) awaitDelegation(ctx context.Context, app *object) error {
 	return ready(ctx, c.Client, app, "Unknown", "AwaitingDelegation", "Run chomage to verify the self-update grant and admission policy")
 }
 
@@ -121,7 +109,7 @@ func sourceDigest(source *object) string {
 // fresh reads of BOTH declarations with the same completed sync, so neither
 // apply order can pair a new digest with the old delegation. There is no
 // cross-object transaction with the final source patch.
-func (c controller) stableDeclarations(ctx context.Context, app, cluster *object, ns, instance string) (bool, error) {
+func (c applicationController) stableDeclarations(ctx context.Context, app, cluster *object, ns, instance string) (bool, error) {
 	wait := func() (bool, error) {
 		return false, c.status(ctx, app, "Unknown", "WaitingForGit")
 	}

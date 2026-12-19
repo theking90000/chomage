@@ -7,6 +7,7 @@ import (
 
 	"filippo.io/age"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -54,8 +55,8 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	name := client.ObjectKeyFromObject(net)
 	check := func(want string) {
 		t.Helper()
-		if err := n.reconcile(ctx, name); err != nil {
-			t.Fatal(err)
+		if result, err := n.Reconcile(ctx, ctrl.Request{NamespacedName: name}); err != nil || !result.IsZero() {
+			t.Fatal(err, result)
 		}
 		if err := n.Get(ctx, name, net); err != nil {
 			t.Fatal(err)
@@ -64,6 +65,9 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 		if len(cond) == 0 || cond[0].(fields)["reason"] != want {
 			t.Fatalf("expected %s, got %v", want, cond)
 		}
+	}
+	if requests := n.referencing("machine")(ctx, machine); len(requests) != 1 || requests[0].NamespacedName != name {
+		t.Fatal("machine event lost")
 	}
 	check("DependencyNotReady")
 	if err := n.Create(ctx, key); err != nil {

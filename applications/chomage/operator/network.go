@@ -14,11 +14,6 @@ import (
 
 type networkController struct{ client.Client }
 
-func specString(o client.Object, field string) string {
-	v, _, _ := unstructured.NestedString(o.(*object).Object, "spec", field)
-	return v
-}
-
 func setupNetwork(ctx context.Context, mgr ctrl.Manager) error {
 	n := networkController{mgr.GetClient()}
 	for _, field := range []string{"network", "machine", "key"} {
@@ -31,7 +26,7 @@ func setupNetwork(ctx context.Context, mgr ctrl.Manager) error {
 			return err
 		}
 	}
-	return setupController(ctx, mgr, "Network", runOnce(n.reconcile), map[string]handler.EventHandler{
+	return setupController(ctx, mgr, "Network", n, map[string]handler.EventHandler{
 		"NetworkMember": handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []ctrl.Request { return networkOf(o) }),
 		"Cluster": handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
 			return requestsFor(ctx, n.Client, "Network", o.GetNamespace())
@@ -75,6 +70,10 @@ func (n networkController) referencing(field string) handler.MapFunc {
 		}
 		return result
 	}
+}
+
+func (n networkController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	return ctrl.Result{}, runOnce(ctx, req, n.reconcile)
 }
 
 // All reads are from the namespace-scoped cache. Only bootstrap can observe
