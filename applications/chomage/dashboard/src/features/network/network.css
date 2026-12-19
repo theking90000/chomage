@@ -1,0 +1,102 @@
+fieldset.netInner {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.netDialog .error,
+.netDialog p,
+.netDialog .targetChoice span,
+.extraRow,
+.netDialog .item .grow {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.netDialog .targetChoice span {
+  min-width: 0;
+}
+
+.netDialog .targetChoice input {
+  flex-shrink: 0;
+}
+
+.netValidation {
+  flex-basis: 100%;
+  font-size: var(--small-size);
+  margin: 0;
+}
+
+.subnav.netNav a {
+  padding: 10px 0 12px;
+  border-radius: 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+
+.subnav.netNav a.chosen {
+  background: none;
+  color: var(--violet);
+  border-color: var(--violet);
+}
+
+.netNav a:hover {
+  color: var(--text);
+}
+
+.mapIcon .logo {
+  width: 100%;
+  height: 100%;
+  background: none;
+}
+
+.mapIcon :is(.brandIcon, svg) {
+  width: min(20px, 100%);
+  height: 20px;
+}
+
+@container (max-width:1090px) {
+  .mapIcon :is(.brandIcon, svg) {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.mapControls {
+  min-width: 0;
+}
+
+.mapControls select {
+  min-width: 0;
+}
+
+.mapSwitch {
+  flex-shrink: 0;
+}
+
+.mapFoot .link {
+  flex-shrink: 0;
+}
+
+.graphScroll:focus-visible {
+  outline-offset: -2px;
+}
+
+.mapNode .mapText b {
+  text-align: left;
+}
+
+@media (max-width: 760px) {
+  .subnav.netNav a {
+    flex-shrink: 0;
+    font-size: 0.81rem;
+  }
+  .mapFoot {
+    flex-wrap: wrap;
+  }
+  .mapIcon :is(.brandIcon, svg) {
+    width: 17px;
+    height: 17px;
+  }
+}
