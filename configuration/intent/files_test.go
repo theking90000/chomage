@@ -318,6 +318,26 @@ func TestStrictResourceStreams(t *testing.T) {
 	}
 }
 
+func TestOperatorSelfUpdateYAML(t *testing.T) {
+	_, files := splitFixture(t)
+	path, err := files.Lookup("Cluster", "workshop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cluster := string(files[path])
+	for _, value := range []string{"true", "false", `"true"`, "yes", "1"} {
+		files[path] = []byte(strings.Replace(cluster, "spec:\n", "spec:\n  operator:\n    selfUpdate: "+value+"\n", 1))
+		c, err := files.Compile()
+		if value == "true" || value == "false" {
+			if err != nil || c.Cluster.Operator.SelfUpdate != (value == "true") {
+				t.Fatalf("selfUpdate %s decoded incorrectly, %v", value, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "spec.operator.selfUpdate requires unquoted true or false") {
+			t.Fatalf("expected a boolean error for %s, got %v", value, err)
+		}
+	}
+}
+
 func TestChartScalars(t *testing.T) {
 	_, base := splitFixture(t)
 	const app = `apiVersion: chomage.dev/v1

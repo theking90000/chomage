@@ -148,8 +148,14 @@ func checkTree(node *yaml.Node, path ...string) error {
 	if node.Anchor != "" || node.Alias != nil || node.Style&yaml.TaggedStyle != 0 || node.Tag == "!!merge" || node.Tag == "!!null" {
 		return fmt.Errorf("line %d, null values, anchors, aliases, merges and tags are forbidden", node.Line)
 	}
-	if node.Kind == yaml.ScalarNode && !validScalar(node, path) {
-		return fmt.Errorf("line %d, quote ambiguous strings and use lossless decimal numbers", node.Line)
+	if node.Kind == yaml.ScalarNode {
+		if slices.Equal(path, []string{"spec", "relay"}) || slices.Equal(path, []string{"spec", "operator", "selfUpdate"}) {
+			if node.Tag != "!!bool" || (node.Value != "true" && node.Value != "false") {
+				return fmt.Errorf("line %d, %s requires unquoted true or false", node.Line, strings.Join(path, "."))
+			}
+		} else if !validScalar(node, path) {
+			return fmt.Errorf("line %d, quote ambiguous strings and use lossless decimal numbers", node.Line)
+		}
 	}
 	for i, c := range node.Content {
 		sub := path
@@ -177,12 +183,8 @@ func checkTree(node *yaml.Node, path ...string) error {
 var ambiguousString = regexp.MustCompile(`^(?:[yYnN]|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+(?:[.][0-9_]*)?)$`)
 
 // Inspect the original tags before yaml.v3 can coerce a boolean into a
-// string identity. Relay permission, hardware quantities and chart values accept other
-// scalar types under a resource's spec.
+// string identity. checkTree handles the explicitly boolean fields first.
 func validScalar(n *yaml.Node, path []string) bool {
-	if len(path) == 2 && path[0] == "spec" && path[1] == "relay" {
-		return n.Tag == "!!bool" && (n.Value == "true" || n.Value == "false")
-	}
 	if n.Tag == "!!str" {
 		return n.Style != 0 || !ambiguousString.MatchString(n.Value)
 	}
