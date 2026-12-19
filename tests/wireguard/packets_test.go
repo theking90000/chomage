@@ -252,9 +252,14 @@ func livePeers(t *testing.T, m networking.Mesh, dev *device.Device) []networking
 
 func TestRelayFailover(t *testing.T) {
 	isolated(t)
-	m, keys := topology(t, "backup")
-	m.Members = intent.Topology{}
-	tun := &intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), Members: m.Members, Peers: map[string]intent.TunnelPeer{}}
+	m, keys := topology(t, "backup", "laptop")
+	// The laptop has a valid grant but no running WireGuard device.
+	laptop := m.Nodes["laptop"]
+	delete(m.Nodes, "laptop")
+	sleeping := laptop.Tunnel.String()
+	m.External = map[string]string{sleeping: laptop.PublicKey}
+	m.Members = intent.Topology{sleeping: {Address: sleeping}}
+	tun := &intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), Members: m.Members, External: m.External, Peers: map[string]intent.TunnelPeer{}}
 	for name, n := range m.Nodes {
 		ip := n.Tunnel.String()
 		endpoint := map[string]string{"hub": m.Endpoint.String(), "backup": "192.0.2.11:51821"}[name]
@@ -293,30 +298,51 @@ func TestRelayFailover(t *testing.T) {
 		}
 	}
 	direct()
-	through := func(relay string, forward bool) bool {
+	relays := m.Members.Relays()
+	trial := func(relay string, forward bool, minute int64) string {
+		t.Helper()
+		var traffic networking.RelayTraffic
+		via := tun.Peers[relay].Address
 		for i, src := range workers {
 			dst := workers[1-i]
-			p := ping(src, dst)
-			hop(src, relay, p)
-			if forward {
-				hop(relay, dst, p)
-			} else {
-				select {
-				case <-host[dst].Inbound:
-					t.Fatal("packet bypassed failed relay")
-				case <-time.After(50 * time.Millisecond):
+			err := traffic.Probe(m.Members, tun.Peers[src].Address, via, func(ip string) (bool, error) {
+				if ip == sleeping {
+					hop(src, relay, tuntest.Ping(laptop.Tunnel, m.Nodes[src].Tunnel))
+					return false, nil
 				}
+				if ip != tun.Peers[dst].Address {
+					t.Fatal("unexpected indirect destination", ip)
+				}
+				p := ping(src, dst)
+				hop(src, relay, p)
+				if forward {
+					hop(relay, dst, p)
+				} else {
+					select {
+					case <-host[dst].Inbound:
+						t.Fatal("packet bypassed failed relay")
+					case <-time.After(50 * time.Millisecond):
+					}
+				}
+				return forward, nil
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
 		}
-		return forward
+		// Both relays continue to answer direct traffic even when dropping transit.
+		direct()
+		next, status, err := traffic.Trial(relays, time.Unix(minute*60, 0), func(string) (bool, error) { return true, nil })
+		if err != nil || !strings.Contains(status, sleeping) || forward && !strings.Contains(status, "partial") {
+			t.Fatal("missing peer not reported", status, err)
+		}
+		return next
 	}
-	through("hub", true)
-	ok := through("hub", false) // drop forwarded traffic, keep both direct tunnels up
-	direct()
-	relays := m.Members.Relays()
-	reachable := func(string) (bool, error) { return true, nil }
-	next, err := networking.RelayTrial(relays, relays[0], ok, time.Unix(60, 0), reachable)
-	if err != nil || next != relays[1] {
+	if next := trial("hub", true, 0); next != "" {
+		t.Fatal("unrelated laptop changed a healthy route")
+	}
+	next := trial("hub", false, 1)
+	if next != relays[1] {
 		t.Fatal("no backup trial")
 	}
 	for _, w := range workers {
@@ -337,7 +363,9 @@ func TestRelayFailover(t *testing.T) {
 			}
 		}
 	}
-	ok = through("backup", true)
+	if trial("backup", true, 2) != "" {
+		t.Fatal("working backup displaced by the sleeping laptop")
+	}
 	for _, w := range workers {
 		got := livePeers(t, m, peer[w])
 		if networking.CheckPeers(tun, w, got) != nil {
@@ -348,13 +376,17 @@ func TestRelayFailover(t *testing.T) {
 			t.Fatal("accepted expanded access")
 		}
 	}
-	through("backup", true)
-	// The preferred relay can answer again. Leave the verified path in
-	// service instead of disrupting both ends to test the former route.
-	active, err := networking.RelayTrial(relays, next, ok, time.Unix(120, 0), reachable)
-	if err != nil || active != next {
-		t.Fatal("unexpected failback")
+	// The original relay remains reachable. The window would prefer it
+	// on every even minute. Verify packets, direct peers and grants each time.
+	for minute := int64(3); minute <= 6; minute++ {
+		if trial("backup", true, minute) != "" {
+			t.Fatal("unexpected failback", minute)
+		}
+		for _, w := range workers {
+			active, err := networking.ActiveRelay(tun, w, livePeers(t, m, peer[w]))
+			if err != nil || active != next {
+				t.Fatal("relay, direct routes or grants changed", w, err)
+			}
+		}
 	}
-	direct()
-	through("backup", true)
 }

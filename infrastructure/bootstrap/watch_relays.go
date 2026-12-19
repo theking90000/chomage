@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -191,55 +189,21 @@ type relayTarget struct {
 func runTrial(t *intent.Tunnel, targets []relayTarget, now time.Time, probe func(string, string) (bool, error), reachable func(string) (bool, error), change func(string) error) (string, error) {
 	// Probe each ordered pair. An unavailable monitoring dependency must
 	// never become a failure vote against a functioning network.
-	active := targets[0].from
-	forwarding := true
+	var traffic networking.RelayTraffic
 	for _, src := range targets {
-		if src.from != active {
-			active = "" // interrupted switch
-		}
-		ok, err := checkDestinations(t.Members, t.Peers[src.name].Address, func(ip string) (bool, error) {
+		err := traffic.Probe(t.Members, t.Peers[src.name].Address, src.from, func(ip string) (bool, error) {
 			return probe(src.name, ip)
 		})
 		if err != nil {
 			return "", err
 		}
-		forwarding = forwarding && ok
 	}
-	// Reachability only qualifies a candidate for a trial. Never report
-	// recovery until the next kernel read and fresh end-to-end probes.
-	selected, err := networking.RelayTrial(t.Members.Relays(), active, forwarding, now, reachable)
-
-	if err != nil {
-		return "", err
-	}
-	if forwarding && active != "" && active == selected {
-		return "verified bidirectional traffic through " + active, nil
-	}
-	if selected == "" || selected == active {
-		return "indirect connectivity unavailable, no verified forwarding path", nil
+	selected, status, err := traffic.Trial(t.Members.Relays(), now, reachable)
+	if err != nil || selected == "" {
+		return status, err
 	}
 	if err := change(selected); err != nil {
 		return "", err
 	}
-	return "indirect connectivity unavailable, trying " + selected + " pending kernel and traffic checks", nil
-}
-
-// Always probe indirect destinations, never the relay as a stand-in. Keep
-// checking after loss so a later execution error can still veto a change.
-func checkDestinations(t intent.Topology, local string, probe func(string) (bool, error)) (bool, error) {
-	all, found := true, false
-	for _, ip := range slices.Sorted(maps.Keys(t)) {
-		if ip == local || t[ip].Endpoint != "" {
-			continue
-		}
-		ok, err := probe(ip)
-		if err != nil {
-			return false, err
-		}
-		found, all = true, all && ok
-	}
-	if !found {
-		return false, errProbe
-	}
-	return all, nil
+	return status, nil
 }

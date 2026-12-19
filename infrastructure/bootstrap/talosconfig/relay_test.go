@@ -14,11 +14,15 @@ func TestPreserveWorkingRelay(t *testing.T) {
 	must(t, err)
 	tun := f.c.Tunnel
 	tun.Operator = &intent.TunnelPeer{PublicKey: op, Address: "10.68.0.254"}
+	laptop, err := networking.PublicKey(bytes.Repeat([]byte{52}, 32))
+	must(t, err)
+	tun.External = map[string]string{"10.68.0.42": laptop}
 	tun.Members = intent.Topology{
-		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint, Relay: true},
-		"10.68.0.2": {Address: "10.68.0.2", Machine: "west", Endpoint: "192.0.2.20:51999", Relay: true},
-		"10.68.0.3": {Address: "10.68.0.3", Machine: "east"},
-		"10.68.0.4": {Address: "10.68.0.4", Machine: "ahead"},
+		"10.68.0.42": {Address: "10.68.0.42"},
+		"10.68.0.1":  {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint, Relay: true},
+		"10.68.0.2":  {Address: "10.68.0.2", Machine: "west", Endpoint: "192.0.2.20:51999", Relay: true},
+		"10.68.0.3":  {Address: "10.68.0.3", Machine: "east"},
+		"10.68.0.4":  {Address: "10.68.0.4", Machine: "ahead"},
 	}
 	for _, name := range []string{"west", "east", "ahead"} {
 		f.enroll(t, name, "")

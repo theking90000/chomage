@@ -49,7 +49,7 @@ Install the DaemonSet in a dedicated, trusted namespace that permits those setti
 chomage watch relays backbone --probe-namespace relay-monitor
 ```
 
-The watcher checks the DaemonSet and Pod ownership before running `ping` bound to the exact interface from every participating node to every indirect peer. A completed probe showing total packet loss permits a relay trial. If the watcher loses the Kubernetes API, management access, the probe or the ability to verify a pending edit against Git, it reports unknown and stops dispatching changes. It keeps checking after the dependency recovers. With the watcher offline there is no automated switching. Keep an independent route for management and Git.
+The watcher checks the DaemonSet and Pod ownership before running `ping` bound to the exact interface from every participating node to every indirect peer. A reply from any indirect peer keeps that relay in use. The watcher lists unanswered destinations and their sources separately. If a switch was interrupted, peers without a working path can join the verified relay. When no indirect probes succeed, the watcher tries another authorized relay. If the watcher loses the Kubernetes API, management access, the probe or the ability to verify a pending edit against Git, it reports unknown and stops dispatching changes. It keeps checking after the dependency recovers. With the watcher offline there is no automated switching. Keep an independent route for management and Git.
 
 ## Watching an external Linux peer
 
@@ -59,7 +59,7 @@ An outbound-only peer with multiple authorized relays and indirect routes gets a
 chomage watch wireguard wg0 /etc/wireguard/wg0.conf
 ```
 
-The watcher needs permission to configure that interface, Linux wireguard-tools and iputils. Relays and outbound peers must answer ICMP echo on their tunnel addresses. The watcher checks indirect traffic through that interface and verifies a recent WireGuard handshake. After loss it also checks a candidate relay directly before moving only indirect prefixes between authorized keys. It reads back the new layout and waits for traffic to resume before reporting recovery. Both watchers use common one-minute trial windows. Keep clocks synchronized and make sure both peers can reach a common relay.
+The watcher needs permission to configure that interface, Linux wireguard-tools and iputils. Relays and outbound peers must answer ICMP echo on their tunnel addresses. The watcher checks indirect traffic through that interface and verifies a recent WireGuard handshake. If some peers reply, the watcher keeps the current relay and lists the unanswered addresses. Only when all indirect peers are silent does it check a candidate relay directly before moving only indirect prefixes between authorized keys. It reads back the new layout and waits for traffic to resume before reporting recovery. Both watchers use common one-minute trial windows. Keep clocks synchronized and make sure both peers can reach a common relay.
 
 Single-relay configurations and direct links work without this process. Restart the interface and watcher with a fresh export after changing keys, routes or relay permissions. The watcher stops if the live keys or allowed IPs differ from every authorized configuration.
 

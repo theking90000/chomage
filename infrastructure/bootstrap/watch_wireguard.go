@@ -148,27 +148,24 @@ func relayHandshake(ctx context.Context, dev, key string) (bool, error) {
 	return false, errRelayDrift
 }
 
-func externalTrial(ctx context.Context, dev string, p profile.RelayPolicy, active string) (string, bool, error) {
-	ok, err := checkDestinations(p.Members, p.Local, func(ip string) (bool, error) {
-		return pingPeer(ctx, dev, ip)
-	})
-	if err != nil {
-		return "", false, err
+func externalTrial(p profile.RelayPolicy, active string, now time.Time, ping, handshake func(string) (bool, error)) (string, string, error) {
+	var traffic networking.RelayTraffic
+	if err := traffic.Probe(p.Members, p.Local, active, ping); err != nil {
+		return "", "", err
 	}
-	if ok {
-		recent, err := relayHandshake(ctx, dev, p.Members[active].Key)
+	if traffic.Forwarding(active) {
+		recent, err := handshake(p.Members[active].Key)
 		if err != nil || !recent {
-			return "", false, errors.New("cannot confirm the active WireGuard handshake")
+			return "", "", errors.New("cannot confirm the active WireGuard handshake")
 		}
 	}
-	selected, err := networking.RelayTrial(p.Members.Relays(), active, ok, time.Now(), func(ip string) (bool, error) {
-		up, err := pingPeer(ctx, dev, ip)
+	return traffic.Trial(p.Members.Relays(), now, func(ip string) (bool, error) {
+		up, err := ping(ip)
 		if err != nil || !up {
 			return false, err
 		}
-		return relayHandshake(ctx, dev, p.Members[ip].Key)
+		return handshake(p.Members[ip].Key)
 	})
-	return selected, ok, err
 }
 
 func watchWireGuard(ctx context.Context, args []string, out io.Writer) error {
@@ -186,8 +183,12 @@ func watchWireGuard(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		next, verified, probeErr := externalTrial(ctx, dev, p, active)
-		if next != "" && active != next {
+		next, status, probeErr := externalTrial(p, active, time.Now(),
+			func(ip string) (bool, error) { return pingPeer(ctx, dev, ip) },
+			func(key string) (bool, error) { return relayHandshake(ctx, dev, key) })
+		if probeErr != nil {
+			status = "indirect connectivity unknown, " + probeErr.Error()
+		} else if next != "" {
 			if current, err := readRelayPolicy(path); err != nil || !reflect.DeepEqual(current, p) {
 				return errors.New("relay policy changed, restart the watcher with the current export")
 			}
@@ -209,15 +210,6 @@ func watchWireGuard(ctx context.Context, args []string, out io.Writer) error {
 			if got, check := activeRelay(ctx, dev, p); check != nil || got != next {
 				return errors.Join(errors.New("relay change unconfirmed, check WireGuard routes"), err, check)
 			}
-		}
-		status := "indirect connectivity unavailable"
-		switch {
-		case probeErr != nil:
-			status = "indirect connectivity unknown, " + probeErr.Error()
-		case verified:
-			status = "verified bidirectional traffic through " + active
-		case next != "" && active != next:
-			status += ", trying " + next + " pending traffic checks"
 		}
 		if last != status {
 			fmt.Fprintln(out, dev, status)
