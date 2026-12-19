@@ -1,6 +1,7 @@
 """One CLI, two private instances, an authenticated loopback registry and local Git."""
 
 import base64
+import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -57,22 +58,26 @@ class Registry(BaseHTTPRequestHandler):
             headers["Link"] = f'<{PREFIX}tags/list?last=1.9.9>; rel="next"'
             data = b'{"tags":["1.9.9","latest","9.0.0-rc.1"]}'
         elif self.path == PREFIX + "tags/list?last=1.9.9":
-            data = json.dumps({"tags": [server.version, "2", "3.0.0"]}).encode()
+            data = json.dumps({"tags": ["2", *server.layers]}).encode()
         elif self.path.startswith(PREFIX + "manifests/"):
             ref = self.path.split("/")[-1]
             media = "application/vnd.oci.image.manifest.v1+json"
-            # The higher stable tag is a valid Flux artifact without the required resources.
-            for version, layer in [(server.version, server.layer), ("3.0.0", server.empty)]:
+            if self.command == "HEAD":
+                server.resolved.append(ref)
+            for version, layer in server.layers.items():
                 data = manifest(version, layer)
                 if ref == (version if self.command == "HEAD" else digest(data)):
                     break
             else:
                 self.send_error(404)
                 return
-        elif self.path == PREFIX + "blobs/" + digest(server.layer):
-            data = server.layer
-        elif self.path == PREFIX + "blobs/" + digest(server.empty):
-            data = server.empty
+        elif self.path.startswith(PREFIX + "blobs/"):
+            for data in server.layers.values():
+                if self.path == PREFIX + "blobs/" + digest(data):
+                    break
+            else:
+                self.send_error(404)
+                return
         else:
             self.send_error(404)
             return
@@ -87,19 +92,37 @@ class Registry(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
 
-def archive(files):
+def archive(component=None, kind=None, **changes):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
-        for path in files:
-            tar.add(path, arcname=path.name)
+        for path in BUNDLE.glob("*.yaml"):
+            data = path.read_bytes()
+            if path.stem == component:
+                docs = list(yaml.safe_load_all(data))
+                spec = next(doc["spec"] for doc in docs if doc["kind"] == kind)
+                for key, value in changes.items():
+                    if isinstance(value, dict):
+                        spec[key].update(value)
+                    else:
+                        spec[key] = value
+                data = yaml.safe_dump_all(docs).encode()
+            entry = tarfile.TarInfo(path.name)
+            entry.size = len(data)
+            tar.addfile(entry, io.BytesIO(data))
     return stream.getvalue()
 
 
 def exercise(root, server):
     token = secrets.token_urlsafe(24).encode()
     server.auth = "Basic " + base64.b64encode(b"reader:" + token).decode()
-    server.layer = archive(BUNDLE.glob("*.yaml"))
-    server.empty = archive([])
+    server.layers = {
+        "1.9.9": archive(),
+        "3.0.0": archive("operator", "HelmRelease", chartRef={"namespace": "unrelated"}),
+        "4.0.0": archive("operator", "HelmRelease", suspend=True),
+        "5.0.0": archive("chomage-crds", "OCIRepository", suspend=True),
+        "6.0.0": archive("chomage-crds", "HelmRelease", install={"crds": "Skip"}),
+    }
+    server.resolved = []
     server.requests = 0
     cert, key = root / "cert.pem", root / "key.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -122,7 +145,7 @@ exit 1
 """)
     ssh.chmod(0o700)
 
-    def edit(answer=None, login=False, change=None, denied=False):
+    def edit(answer=None, login=False, change=None, denied=False, broken=False):
         child = pexpect.spawn(str(TOOL), ["create", "registry"], cwd=str(work),
                               env=dict(env, CHOMAGE_PASSPHRASE=password.decode()), timeout=30)
         transcript = io.BytesIO()
@@ -144,11 +167,16 @@ exit 1
         output = transcript.getvalue()
         assert token not in output and server.auth.encode() not in output
         assert output.count(b"Commit and push main") == int(bool(answer))
-        assert child.exitstatus == int(denied or answer == b"n" or change is not None)
+        if broken:
+            assert b"cannot verify release 7.0.0" in output and b"cannot read the release archive" in output
+            assert b"diff --git" not in output
+        assert child.exitstatus == int(broken or denied or answer == b"n" or change is not None)
 
     instances = []
     for version in ("1.9.9", "1.10.0"):
-        server.version = version
+        if version == "1.10.0":
+            server.layers[version] = archive("operator", "HelmRelease", suspend=False,
+                                             chartRef={"namespace": "chomage-system"})
         home = root / version
         env = environment(home)
         env.update(PATH=str(root) + ":" + env["PATH"], SSL_CERT_FILE=str(cert))
@@ -165,6 +193,18 @@ exit 1
         cluster = work / "cluster.yaml"
         original, previous = registry.read_bytes(), cluster.read_bytes()
         if not instances:
+            # Each truncated tar has a valid gzip checksum and matching OCI digests.
+            raw = gzip.decompress(server.layers[version])
+            head = invoke(work, env, "git", "rev-parse", "HEAD")
+            for truncated in (raw[:100], raw[:512 + 10]):
+                server.layers["7.0.0"] = gzip.compress(truncated)
+                server.resolved.clear()
+                edit(login=True, broken=True)
+                assert server.resolved == ["7.0.0"]
+                assert not invoke(work, env, "git", "status", "--porcelain")
+                assert invoke(work, env, "git", "rev-parse", "HEAD") == head
+                assert invoke(remote, env, "git", "rev-parse", "main") == head
+            del server.layers["7.0.0"]
             edit(login=True, denied=True)
             assert registry.read_bytes() == original and cluster.read_bytes() == previous
             edit(b"n", login=True)
@@ -174,13 +214,15 @@ exit 1
             assert not invoke(work, env, "git", "status", "--porcelain")
             assert registry.read_bytes() == original
             assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
+        server.resolved.clear()
         edit(b"y", login=True)
+        assert server.resolved == ["6.0.0", "5.0.0", "4.0.0", "3.0.0", version]
         assert invoke(remote, env, "git", "rev-list", "--count", "main") == b"3\n"
         assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
         assert b"# keep" in registry.read_bytes() and token not in registry.read_bytes()
         _, app = yaml.safe_load_all(cluster.read_bytes())
         assert app["spec"] == {"package": "chomage", "version": version,
-                               "digest": digest(manifest(version, server.layer))}
+                               "digest": digest(manifest(version, server.layers[version]))}
         if not instances:
             # Retry a missing pin using the committed credential without touching its ciphertext.
             encrypted = registry.read_bytes()

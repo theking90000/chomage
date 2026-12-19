@@ -113,10 +113,15 @@ func discover(ctx context.Context, r intent.Registry, user string, token []byte,
 	return none, errors.New("no compatible stable Chomage release found in " + repo.Reference.String())
 }
 
+var errArchive = errors.New("cannot read the release archive")
+
 // Never include registry response bodies, redirect URLs or transport errors.
 func failure(ctx context.Context, err error, action string) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("cannot %s, %w", action, ctx.Err())
+	}
+	if errors.Is(err, errArchive) {
+		return fmt.Errorf("cannot %s, %w", action, errArchive)
 	}
 	if errors.Is(err, content.ErrMismatchedDigest) {
 		return fmt.Errorf("cannot %s, OCI content digest mismatch", action)
@@ -156,8 +161,12 @@ func inspect(ctx context.Context, repo *remote.Repository, version string) (stri
 	if err != nil {
 		return "", err
 	}
-	if ok, err := compatible(layer); err != nil || !ok {
-		return "", err
+	ok, err := compatible(layer)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errArchive, err)
+	}
+	if !ok {
+		return "", nil
 	}
 	return desc.Digest.String(), nil
 }

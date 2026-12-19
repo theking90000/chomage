@@ -86,7 +86,9 @@ def exercise(root):
     if (cluster["kind"] != "Cluster" or "trust" in cluster["spec"]
             or registry["kind"] != "Registry" or cluster["spec"]["registry"] != registry["metadata"]["name"]):
         raise RuntimeError("Unexpected initial platform resources")
-    invoke(source, first, TOOL, "--validate")
+    validation = json.loads(invoke(source, first, TOOL, "--validate", "--json"))
+    if validation != {"valid": True, "draft": True, "ready": False}:
+        raise RuntimeError("The initial instance must validate before it is ready to install")
     if invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Initialization left changes")
     if invoke(source, first, "git", "config", "--get", "branch.main.merge") != b"refs/heads/main\n":
