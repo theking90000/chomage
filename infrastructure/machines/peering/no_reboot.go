@@ -134,7 +134,7 @@ func (cl client) noReboot(ctx context.Context, name string, start snapshot, desi
 
 // ControlPlaneRequests uses the same guarded no-reboot protocol for the
 // narrow Talos resource adjustment.
-func ControlPlaneRequests(ctx context.Context, c intent.Config, a observe.Access, verify func(context.Context) error) error {
+func ControlPlaneRequests(ctx context.Context, c intent.Config, a observe.Access, name string, verify func(context.Context) error) error {
 	if err := a.Recheck(c); err != nil {
 		return err
 	}
@@ -143,7 +143,14 @@ func ControlPlaneRequests(ctx context.Context, c intent.Config, a observe.Access
 		return err
 	}
 	defer closeClient()
-	name := c.ControlPlanes()[0]
+	return cl.controlPlaneRequests(ctx, name, verify)
+}
+
+func (cl client) controlPlaneRequests(ctx context.Context, name string, verify func(context.Context) error) error {
+	m := cl.prior.Machines[name]
+	if m.Role != "controlplane" || verify == nil {
+		return errRequest
+	}
 	now, raw, err := cl.readConfig(ctx, name, false)
 	defer clear(raw)
 	if err != nil {
@@ -152,7 +159,7 @@ func ControlPlaneRequests(ctx context.Context, c intent.Config, a observe.Access
 	if now.active != now.persistent {
 		return errConflict
 	}
-	out, err := talosconfig.WithControlPlaneRequests(raw, c.Machines[name].Hostname)
+	out, err := talosconfig.WithControlPlaneRequests(raw, m.Hostname)
 	defer clear(out)
 	if err != nil {
 		return err

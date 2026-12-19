@@ -130,7 +130,7 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		r.MeshIP = mesh.Nodes[name].Tunnel
 		r.Endpoint = mesh.Nodes[mesh.Hub].Tunnel
 		r.apiHosts = apiRecords(c.Tunnel)
-		if len(r.apiHosts) > 0 && m.Role == "controlplane" {
+		if m.Role == "controlplane" && len(c.ControlPlanes()) > 1 {
 			r.serviceAccountIssuer = c.Cluster.Trust.ServiceAccountIssuer
 			if r.serviceAccountIssuer == "" {
 				return Request{}, errRequest

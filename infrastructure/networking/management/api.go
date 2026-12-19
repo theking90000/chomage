@@ -26,18 +26,18 @@ func apiReadiness(client *tls.Config, targets destinations, direct dialer) readi
 			return direct(ctx, dst)
 		},
 	}
-	return func(ctx context.Context, dst netip.AddrPort) bool {
+	return func(ctx context.Context, dst netip.AddrPort) (bool, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+dst.String()+"/readyz", nil)
 		if err != nil {
-			return false
+			return false, nil
 		}
 		resp, err := tr.RoundTrip(req)
 		if err != nil {
-			return false
+			return false, nil
 		}
 		defer resp.Body.Close()
 		b, err := io.ReadAll(io.LimitReader(resp.Body, 32))
-		return err == nil && resp.StatusCode == http.StatusOK && strings.TrimSpace(string(b)) == "ok"
+		return err == nil && resp.StatusCode == http.StatusOK && strings.TrimSpace(string(b)) == "ok", nil
 	}
 }
 
