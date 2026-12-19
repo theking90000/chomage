@@ -37,7 +37,7 @@ func (a action) description() string {
 	}
 	if a.object.Kind == "RoleBinding" && name == intent.OperatorNamespace+"/"+flux.SelfUpdate {
 		if a.object.Fields["subjects"] != nil {
-			return "authorize Git writers to select the operator image digest (--allow-operator-self-update)"
+			return "allow the operator to apply the image digest selected by Git writers"
 		}
 		if !a.create {
 			return "revoke operator image updates"

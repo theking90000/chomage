@@ -62,7 +62,6 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
 	planOnly := fs.Bool("plan", false, "observe and plan without publishing or applying changes")
-	allowSelfUpdate := fs.Bool("allow-operator-self-update", false, "authorize the initial operator image grant to Git writers when Cluster.spec.operator.selfUpdate is true")
 	verbose := fs.Bool("v", false, "show reconciliation steps and elapsed time on stderr")
 	debug := fs.Bool("vv", false, "also show individual resources, verification steps and Kubernetes HTTP counts")
 	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
@@ -243,7 +242,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 				return !*planOnly && revision == source.Revision() && bound.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
 			}
 			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{
-				AllowSelfUpdate: *allowSelfUpdate, PlanOnly: *planOnly, Confirm: authorized, Profile: dir, Step: step, Detail: detail, Access: &access,
+				PlanOnly: *planOnly, Confirm: authorized, Profile: dir, Step: step, Detail: detail, Access: &access,
 				ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
 				Desired: &source.Desired, Revision: source.Revision(),
 			})

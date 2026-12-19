@@ -48,7 +48,6 @@ type Options struct {
 	Profile          string
 	Confirm          Confirm
 	PlanOnly         bool
-	AllowSelfUpdate  bool
 	Step             func(string)
 	Detail           func(string)
 	Access           *observe.Access
@@ -177,9 +176,6 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		if len(out.Proposed) > 0 {
 			return out, nil
 		}
-	}
-	if c.Cluster.Operator.SelfUpdate && !options.AllowSelfUpdate && slices.ContainsFunc(changes, func(a action) bool { return a.object.Metadata.Name == flux.SelfUpdate }) {
-		return out, errors.New("operator self-update lets Git writers run code as the operator, review main and run chomage --allow-operator-self-update once to authorize")
 	}
 	if err = k.authorize(false, changes, out.Proposed, confirm); err != nil {
 		return out, err

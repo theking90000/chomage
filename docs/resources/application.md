@@ -54,7 +54,7 @@ spec:
 
 For the first upgrade from the original operator, set `Application/chomage-operator.spec.values.image.digest` to `sha256:c2ce99061b5f02567de6f55f524187201360f04f0b07c8a892f8d922f38feada` in the same commit. The original controller ignores its own Application.
 
-After pushing, review `chomage --plan` and run `chomage --allow-operator-self-update` once. **Only enable this if you trust everyone who can edit the Application to run code as the operator.** Bootstrap installs the trusted starting image and checks the admission policy before granting access. A Git edit alone cannot grant permission.
+After pushing, run `chomage` with the master passphrase. Use `chomage --plan` to preview the changes. **Only enable this if you trust everyone who can edit the Application to run code as the operator.** Bootstrap installs the trusted starting image and checks the admission policy before granting access. A Git edit alone cannot grant permission.
 
 After that, push a new digest to the Application. Flux applies the Application, the operator watches it and patches only `spec.values.image.digest` on `chomage-system/chomage-operator`, and Flux's Helm controller rolls out the Deployment. A later Git revert follows the same path while a functioning operator is running. Bootstrap owns the chart, repository, accounts and permissions. Removing the Application leaves the platform release in place.
 
