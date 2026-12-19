@@ -1,19 +1,12 @@
 # Architecture and ownership
 
-An instance is a set of versioned resources. File organization is an operator choice. The same kind and name always identify the same object. The [loader](../configuration/intent/) rejects duplicate identities, invalid references, unknown fields and ambiguous YAML before any action. Source locations are tracked independently so updates can preserve adjacent documents.
+An instance is a set of [resources](resources/README.md) on one Git branch. The [loader](../configuration/intent/) checks identities, references and YAML structure together. Editors use source locations to preserve nearby documents. Reconciliation reads Git and observes the running infrastructure.
 
-## One authority per operation
+## Ownership
 
-| Owner | Scope |
-|---|---|
-| Instance repository | Desired state, public identity pins and encrypted recovery material |
-| Operator | Master password, initial Git and provider access, decisions that authorize destructive actions |
-| Bootstrap | Host discovery, pre-cluster networking, OS installation, platform identity, control plane bring-up, Flux installation and binding |
-| Flux | Continuous source synchronization and application of the product's generic translation |
-| Helm and other controllers | Chart rendering and reconciliation of the child objects they own |
-| Dashboard | Optional view of Git and live evidence, with reviewed commits to the same branch |
+Bootstrap establishes the trust, networking, Kubernetes APIs, Flux controllers and permissions needed for continuous reconciliation. The bootstrap CLI owns the [operator HelmRelease](resources/application.md#reserved-application) and any [repository access grant](resources/README.md#repositoryapplication).
 
-No application list is compiled into bootstrap. An application is a package, a pinned version and chart-specific values. The [translation](gitops.md) runs inside standard Flux. The product owns Helm charts, images, RBAC and mapping rules. This design keeps the public resource contract independent of deployment mechanics.
+Flux applies Chomage resources directly. The [Application controller](../applications/operator/) translates ordinary Applications into HelmReleases in the workload namespace. Flux's Helm controller manages the resulting releases. See the [reconciliation flow](gitops.md#ownership) for how each controller detects changes.
 
 ## Management and cluster networking
 
@@ -25,9 +18,9 @@ The [operator transport](../infrastructure/networking/operator/) uses an in-proc
 
 At init each long-lived platform identity gets a [Key resource](resources/key.md). The first Debian SSH exchange presents the server key before authentication. An independent pin mitigates interception on first use. A second signed exchange must match the accepted key. Bootstrap discovers hardware in memory. It verifies the published revision, machine configuration, guest inventory and boot before the approved destructive handoff. Talos receives the configuration through a private [initramfs extension](../infrastructure/machines/debian/README.md).
 
-The CLI derives CA fingerprints from signers and observes the system UID through Kubernetes. It stores no progress in the checkout. Ambiguous observations stop the affected operation. The operator receives only its own age identity through an immutable Kubernetes Secret. The controller itself is deferred.
+The CLI derives CA fingerprints from signers and observes the system UID through Kubernetes. It stores no progress in the checkout. Ambiguous observations stop the affected operation. Bootstrap stores the operator age identity in a Kubernetes Secret. The Application controller currently needs no access to that Secret.
 
-Recovery starts outside the cluster using the trusted repository and the operator's recovery secret. Only scoped operational identities may be supplied to a workload. See [recovery](recovery.md), [networking](../infrastructure/networking/) and [verification status](progress.md).
+Recovery starts outside the cluster using the trusted repository and the master password. Only scoped operational identities may be supplied to a workload. See [recovery](recovery.md), [networking](../infrastructure/networking/) and [verification status](progress.md).
 
 ## Technical references
 

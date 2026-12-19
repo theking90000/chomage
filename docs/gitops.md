@@ -1,6 +1,53 @@
 # From a resource to a release
 
-Bootstrap installs the [namespaced CRDs](../applications/flux/resources.go) and configures Flux to apply the instance's `*.yaml` documents on `main` directly into the workload namespace. Keep the existing filenames, directories and multi-document streams. Flux generates its build in memory. The repository needs no Kustomize files, generated branch or rewrite rules.
+The private repository contains [Chomage resources](resources/README.md). Bootstrap installs the [custom resource definitions](../applications/flux/resources.go) that teach Kubernetes those types. Flux applies the YAML on `main` directly to the workload namespace using the `chomage-reconcile` account, which can write only Chomage resources. The instance needs no generated branch, rewrite rules or Kustomize files.
+
+## Ownership
+
+One controller's output becomes the next controller's desired state. An event tells a controller when to look. The difference between desired and observed state tells it whether to act.
+
+```text
+Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
+```
+
+| Controller | What it compares | What it changes |
+|---|---|---|
+| Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
+| Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` by default |
+| Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
+| Flux `helm-controller` | Chart and values against the installed Helm release, then rendered manifests against live resources | The Helm release and the Kubernetes objects it manages |
+| Kubernetes Deployment controller | The Pod template and desired replica count against existing ReplicaSets | Which ReplicaSets run and how many replicas each should have |
+
+For a Deployment, the ReplicaSet controller maintains the Pods. The scheduler assigns them to nodes and the kubelet starts their containers. Charts can also produce other resources such as Services or ConfigMaps.
+
+### When changes propagate
+
+The Git source polls `main` every minute. A push just after a poll can wait almost a minute for discovery. The interval sets the polling frequency. Scheduling and image pulls can take longer. A [new source revision](https://fluxcd.io/flux/components/kustomize/kustomizations/#interval) triggers the Kustomization without waiting for its next periodic check.
+
+The [Chomage controller](../applications/operator/main.go) watches both Applications and HelmReleases in the workload namespace. It queues the affected name on creation, update or deletion and resynchronizes every ten minutes. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
+
+### Where to look for drift
+
+For an ordinary Application, a direct edit to the HelmRelease spec is corrected by Chomage. An edit to the rendered Deployment is corrected by [Flux drift detection](https://fluxcd.io/flux/components/helm/helmreleases/#drift-detection), which compares the stored Helm manifest with live resources using server-side dry-run apply.
+
+Check the first layer that has not caught up. The GitRepository shows the fetched revision, the Kustomization shows the applied revision, and the HelmRelease shows whether the installation or upgrade succeeded. A running Pod and a failed Helm release can coexist if the Pod started after Helm timed out.
+
+```sh
+chomage kubectl -n chomage-sync get gitrepositories,kustomizations
+chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
+```
+
+## Operator
+
+The [reserved operator Application](resources/application.md#reserved-application) is visible in the workload namespace. Bootstrap owns its HelmRelease in `chomage-system`. Inspect the release there to check rollout status.
+
+```sh
+chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
+```
+
+## Repository access
+
+[RepositoryApplication](resources/README.md#repositoryapplication) uses a separate bootstrap grant. Its release lives in `chomage-repository`, outside the Application controller's authority.
 
 ## Publishing
 
@@ -10,15 +57,7 @@ Images use `ghcr.io/<owner>/<repo>/images/<name>:sha-<commit>` for Linux amd64 a
 
 ## Registry
 
-Every installation includes the Application controller. `chomage init` creates this Registry and selects it in the Cluster. It requests no credentials and assumes public packages.
-
-```yaml
-apiVersion: chomage.dev/v1
-kind: Registry
-metadata: {name: chomage}
-spec:
-  repository: ghcr.io/theking90000/chomage
-```
+The initial [Registry](resources/registry.md) points to GHCR and uses anonymous pulls.
 
 For private GHCR packages run `chomage create registry`. Keep the selected Registry name to attach a pull credential, or enter another name to create a separate Registry. If you choose a new Registry, select it with `Cluster.spec.registry`. The diff includes the credential reference and the encrypted Key.
 
@@ -27,64 +66,3 @@ For `ghcr.io`, you can opt into GitHub CLI setup. Chomage checks the active acco
 Without `gh`, or if you decline, enter the registry username and read-only password or token manually. Leave the username blank for anonymous pulls. Credentials are bound to a single registry host.
 
 Commit and push, then run `chomage`. Bootstrap creates pull Secrets for the controller and [Flux chart source](https://fluxcd.io/flux/components/source/helmrepositories/#secret-reference) before starting them. The separately approved repository application also gets a local pull Secret for private charts and same-host images. Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source or replacing an isolated repository grant requires separate review.
-
-## Operator
-
-`chomage init` includes the following ordinary Application. Its name and package are reserved for bootstrap.
-
-```yaml
-apiVersion: chomage.dev/v1
-kind: Application
-metadata:
-  name: chomage-operator
-spec:
-  package: operator
-  version: 1.0.0
-  values:
-    image:
-      digest: sha256:c256733c0ce0d5b6c59ebedac636dbf474b2261beeb8369921e83d5d290eefdc
-```
-
-Bootstrap verifies the version and image against the release trusted by this CLI. It pins the [chart](../applications/operator/chart/) by OCI digest and creates the HelmRelease in `chomage-system`. A registry mirror must serve the same artifacts. A different operator build requires a CLI that trusts it.
-
-Bootstrap creates both ServiceAccounts and their RBAC. Helm manages the Deployment and release storage. The operator can reconcile releases only in the workload namespace. It skips its own Application. Deleting that declaration cannot garbage-collect the platform release. Run `chomage` to recreate a missing HelmRelease.
-
-```sh
-chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
-```
-
-## Example Application
-
-```yaml
-apiVersion: chomage.dev/v1
-kind: Application
-metadata:
-  name: welcome
-spec:
-  package: http
-  version: 1.0.0
-  values:
-    message: Hello from Git
-```
-
-This document selects a chart. The chart defines its own values, dependencies, health checks and workload resources. The chart source is configured once through `Cluster.spec.charts`, an HTTPS or OCI repository. Publish the exact chart version there before enabling the application. This checkout contains source code and examples. Private chart publication and pull credentials require separate provisioning.
-
-## Ownership
-
-Flux checks the Git source every minute and applies new revisions using the dedicated `chomage-reconcile` account. Its access is limited to the Chomage custom resources. Git holds the resource specs. The application controller writes only Application status and its own HelmReleases.
-
-The [operator](../applications/operator/) watches Applications and HelmReleases. It chooses the fixed chart source and service account and copies only package, version and values. Flux Helm performs the rollout. Removing the Application lets Kubernetes collect the owned HelmRelease. A same-name foreign release blocks reconciliation. The operator needs no Secret access, Git key or age identity.
-
-```sh
-chomage kubectl api-resources --api-group=chomage.dev
-chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases.helm.toolkit.fluxcd.io
-chomage kubectl -n chomage-apps describe application.chomage.dev welcome
-```
-
-For ordinary workloads the Application's Ready condition reflects the observed HelmRelease generation. Inspect HelmRelease conditions for rollout details. A successful Flux Kustomization means the declarations were applied, independently of chart readiness.
-
-Machine, RetiredMachine, Network, NetworkMember, ClusterMember, Tunnel and Cluster remain inputs to privileged CLI operations. Key resources contain encrypted material in both the Flux artifact and Kubernetes. Restrict access to both. The operator does not decrypt keys or provision machines.
-
-## Repository access
-
-[RepositoryApplication](../applications/dashboard/examples/) is a separate kind. Flux mirrors its declaration. Bootstrap still requires the separate Git grant and creates its reviewed, digest-pinned HelmRelease directly in `chomage-repository`. The ordinary operator cannot manage that namespace. Changes to a protected release require a separate review. Removing its declaration does not uninstall it or revoke credentials. Bootstrap reports retained access for explicit cleanup.
