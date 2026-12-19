@@ -1,0 +1,41 @@
+name: Check Chomage
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ci.yml
+      - applications/chomage/**
+      - configuration/**
+      - infrastructure/**
+      - integrations/**
+      - tests/**
+      - Makefile
+      - go.mod
+      - go.sum
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.11'
+      - run: make build operator
+      - name: Check CLI, operator and shared packages
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          packages=(./infrastructure/... ./configuration/... ./integrations/... ./applications/chomage/...)
+          go test -mod=readonly "${packages[@]}"
+          go vet -mod=readonly "${packages[@]}"
+      - name: Verify offline reconciliation
+        run: |
+          bin/chomage --config tests/fixtures/offline/chomage.yaml \
+            --offline tests/fixtures/offline/observed.json

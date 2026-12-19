@@ -10,6 +10,7 @@ on:
       - go.mod
       - go.sum
       - .github/workflows/operator.yml
+      - .github/workflows/ci.yml
       - .github/workflows/image.yml
   workflow_dispatch:
 

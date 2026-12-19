@@ -6,11 +6,12 @@ on:
     paths:
       - applications/**/chart/**
       - .github/workflows/charts.yml
+      - .github/workflows/ci.yml
   workflow_dispatch:
     inputs:
       chart:
         type: choice
-        options: [all, http, dashboard, operator, chomage-crds]
+        options: [all, platform, http, dashboard, operator, chomage-crds]
         default: all
 
 permissions:
@@ -35,7 +36,8 @@ jobs:
           for chart in applications/catalog/http/chart applications/dashboard/chart \
                        applications/chomage/operator/chart applications/chomage/crds/chart; do
             name=$(awk '/^name:/{print $2}' "$chart/Chart.yaml")
-            [[ "$CHART" == all || "$CHART" == "$name" ]] || continue
+            [[ "$CHART" == all || "$CHART" == "$name" ||
+               ( "$CHART" == platform && ( "$name" == operator || "$name" == chomage-crds ) ) ]] || continue
             args=()
             if [[ "$name" == operator || "$name" == dashboard ]]; then
               args+=(--set image.repository="ghcr.io/example/chomage/images/$name"
