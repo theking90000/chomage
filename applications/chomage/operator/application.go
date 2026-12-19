@@ -3,50 +3,65 @@ package main
 import (
 	"context"
 	"reflect"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
-type fields = map[string]any
-type object = unstructured.Unstructured
-
-type controller struct {
+type applicationController struct {
 	client.Client
-	// Direct reads bypass the informer snapshot on self-update.
+	// Use the cache for queue lookups and live reads for reconciliation.
 	live client.Reader
 }
 
-func releaseFor(app metav1.Object, a intent.Application) *object {
-	name := app.GetName()
-	if app.GetUID() == "" || a.Digest != "" || intent.BootstrapApplication(name, a.Package) || !intent.ValidApplication(name, a.Package, a.Version) {
-		return nil
+func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
+	c := applicationController{Client: mgr.GetClient(), live: mgr.GetAPIReader()}
+	if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Application"), "machine", applicationMachines); err != nil {
+		return err
 	}
-	release := &object{Object: fields{
-		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
-		"spec": fields{
-			"interval": "10m", "releaseName": name, "serviceAccountName": "chomage-release",
-			"chart":          fields{"spec": fields{"chart": a.Package, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": "chomage"}}},
-			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
-		},
-	}}
-	if a.Values != nil {
-		release.Object["spec"].(fields)["values"] = a.Values
-	}
-	release.SetName(name)
-	release.SetNamespace(app.GetNamespace())
-	release.SetOwnerReferences([]metav1.OwnerReference{{
-		APIVersion: intent.LocalAPIVersion, Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true),
-	}})
-	return release
+	// Requeue by name even when an existing release loses its owner reference.
+	return setupController(ctx, mgr, "Application", c, map[string]handler.EventHandler{
+		"HelmRelease": &handler.EnqueueRequestForObject{},
+		"Machine":     handler.EnqueueRequestsFromMapFunc(c.referencingMachine),
+		"Cluster":     handler.EnqueueRequestsFromMapFunc(platformRequest),
+	})
 }
 
-func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
+func platformRequest(_ context.Context, o client.Object) []ctrl.Request {
+	return []ctrl.Request{{NamespacedName: client.ObjectKey{Namespace: o.GetNamespace(), Name: intent.PlatformName}}}
+}
+
+func applicationMachines(o client.Object) []string {
+	if name, ok := fluxsource.Application(o.(*object).Object).MachineReference(); ok && name != "" {
+		return []string{name}
+	}
+	return nil
+}
+
+func (c applicationController) referencingMachine(ctx context.Context, machine client.Object) []ctrl.Request {
+	return requestsFor(ctx, c.Client, "Application", machine.GetNamespace(), client.MatchingFields{"machine": machine.GetName()})
+}
+
+// The named OCI grant deliberately cannot list or watch sources. Only this
+// Application needs to revisit source drift and permission changes.
+func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var result ctrl.Result
+	err := runOnce(ctx, req, c.reconcile)
+	if err == nil && req.Name == intent.PlatformName {
+		result.RequeueAfter = 30 * time.Second
+	}
+	return result, err
+}
+
+func (c applicationController) reconcile(ctx context.Context, key client.ObjectKey) error {
 	app := resource("Application")
 	err := c.live.Get(ctx, key, app)
 	if apierrors.IsNotFound(err) {
@@ -114,6 +129,55 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 	return c.status(ctx, app, "Unknown", "WaitingForHelm")
 }
 
+// A bad reference never authorizes a change to the last owned release.
+func (c applicationController) machineReady(ctx context.Context, app *object, declaration intent.Application) (bool, error) {
+	name, valid := declaration.MachineReference()
+	if !valid {
+		return false, c.status(ctx, app, "False", "InvalidMachineReference")
+	}
+	if name == "" {
+		return true, nil
+	}
+	machine := resource("Machine")
+	err := c.live.Get(ctx, client.ObjectKey{Namespace: app.GetNamespace(), Name: name}, machine)
+	switch {
+	case apierrors.IsNotFound(err):
+		return false, c.status(ctx, app, "Unknown", "MachineNotFound")
+	case err != nil:
+		_ = c.status(ctx, app, "Unknown", "MachineReadFailed")
+		return false, diagnostic("read-machine", err)
+	case machine.GetDeletionTimestamp() != nil:
+		return false, c.status(ctx, app, "Unknown", "MachineTerminating")
+	case !intent.Address(specString(machine, "address")):
+		return false, c.status(ctx, app, "False", "InvalidMachine")
+	}
+	return true, nil
+}
+
+func releaseFor(app metav1.Object, a intent.Application) *object {
+	name := app.GetName()
+	if app.GetUID() == "" || a.Digest != "" || intent.BootstrapApplication(name, a.Package) || !intent.ValidApplication(name, a.Package, a.Version) {
+		return nil
+	}
+	release := &object{Object: fields{
+		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
+		"spec": fields{
+			"interval": "10m", "releaseName": name, "serviceAccountName": "chomage-release",
+			"chart":          fields{"spec": fields{"chart": a.Package, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": "chomage"}}},
+			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
+		},
+	}}
+	if a.Values != nil {
+		release.Object["spec"].(fields)["values"] = a.Values
+	}
+	release.SetName(name)
+	release.SetNamespace(app.GetNamespace())
+	release.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: intent.LocalAPIVersion, Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true),
+	}})
+	return release
+}
+
 func ownedRelease(hr, app *object) bool {
 	ref := metav1.GetControllerOf(hr)
 	return ref != nil && ref.APIVersion == intent.LocalAPIVersion && ref.Kind == "Application" &&
@@ -123,4 +187,8 @@ func ownedRelease(hr, app *object) bool {
 func fieldAccount(hr *object) string {
 	s, _, _ := unstructured.NestedString(hr.Object, "spec", "serviceAccountName")
 	return s
+}
+
+func (c applicationController) status(ctx context.Context, app *object, state, reason string) error {
+	return ready(ctx, c.Client, app, state, reason, "")
 }

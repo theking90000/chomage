@@ -39,7 +39,7 @@ func TestRetryDiagnostics(t *testing.T) {
 			return &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonForbidden, Message: "raw-response"}}
 		},
 	}).Build()
-	c := controller{Client: api, live: api}
+	c := applicationController{Client: api, live: api}
 	key := client.ObjectKeyFromObject(app)
 	check := func(operation, reason string) {
 		t.Helper()
@@ -125,7 +125,7 @@ func TestPlatformReconciliation(t *testing.T) {
 					return cl.Patch(ctx, o, p, opts...)
 				},
 			}).Build()
-			c := controller{Client: api, live: api}
+			c := applicationController{Client: api, live: api}
 			for range 3 {
 				if err := c.reconcile(ctx, key); err != nil {
 					t.Fatal(err)
@@ -169,7 +169,7 @@ func TestApplication(t *testing.T) {
 		}
 	}
 	api := fake.NewClientBuilder().WithStatusSubresource(resource("Application")).WithObjects(app).Build()
-	c := controller{Client: api, live: api}
+	c := applicationController{Client: api, live: api}
 	key := client.ObjectKeyFromObject(app)
 	reconcile := func() { t.Helper(); check(c.reconcile(ctx, key)) }
 	get := func() *object { t.Helper(); h := resource("HelmRelease"); check(api.Get(ctx, key, h)); return h }
@@ -373,7 +373,7 @@ func TestPlatformTransition(t *testing.T) {
 					return cl.Patch(ctx, o, p, opts...)
 				},
 			}).Build()
-			c := controller{api, api}
+			c := applicationController{api, api}
 			req := platformRequest(ctx, cluster)[0]
 			result, err := c.Reconcile(ctx, req)
 			if req.NamespacedName != client.ObjectKeyFromObject(app) || (err != nil) != (tc.reason == "SourceWriteUnconfirmed") || err == nil && (result.RequeueAfter <= 0 || result.RequeueAfter > time.Minute) {
@@ -438,7 +438,7 @@ func TestMachineDependency(t *testing.T) {
 			return cl.Get(ctx, key, o, opts...)
 		},
 	}).Build()
-	c := controller{api, api}
+	c := applicationController{api, api}
 	key := client.ObjectKeyFromObject(app)
 	check := func(want string) {
 		t.Helper()
@@ -463,6 +463,14 @@ func TestMachineDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := hr.GetResourceVersion()
+	if err := api.Get(ctx, key, app); err != nil {
+		t.Fatal(err)
+	}
+	appVersion := app.GetResourceVersion()
+	check("WaitingForHelm")
+	if err := api.Get(ctx, key, app); err != nil || app.GetResourceVersion() != appVersion {
+		t.Fatal("rewrote unchanged Application status", err)
+	}
 	unavailable = true
 	check("MachineReadFailed")
 	unavailable = false

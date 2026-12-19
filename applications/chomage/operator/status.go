@@ -17,10 +17,6 @@ type controllerStatus struct {
 	Conditions         []metav1.Condition `json:"conditions"`
 }
 
-func (c controller) status(ctx context.Context, app *object, state, reason string) error {
-	return ready(ctx, c.Client, app, state, reason, "")
-}
-
 // Only Ready and the observed generation belong to these controllers.
 // In particular, bootstrap records Network verification independently.
 func ready(ctx context.Context, api client.Client, obj *object, state, reason, message string) error {
