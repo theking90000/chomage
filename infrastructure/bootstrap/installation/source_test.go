@@ -166,6 +166,8 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 			t.Fatalf("%s was written to %q instead of the Machine file", kind, dest)
 		}
 	}
+	next, c, err = proposal(ctx, answers("", "-", "office", "10.68.0.9", "192.0.2.99:51999", ""), next, c, keys, "networkmember")
+	must(t, err)
 	prev := s.Revision()
 	err = publish(ctx, s, remote, answers("n"), original, next, c)
 	after, e := intent.ReadFiles(root)
@@ -189,7 +191,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	runtime, e := recovered.Bootstrap(ctx)
 	must(t, e)
 	if !intent.TunnelKey(runtime.Tunnel.External["10.68.0.42"]) || len(runtime.Tunnel.Peers) != 1 {
-		t.Fatal("expected the recovered external peer on the hub only")
+		t.Fatal("expected an independent external peer")
 	}
 	if runtime.ClientAddress("beacon") != "10.68.0.1" || runtime.Tunnel.Operator.Address != "10.68.0.254" {
 		t.Fatal("wrong private management endpoint")
@@ -219,8 +221,8 @@ func checkExternalExport(t *testing.T, root string, tunnel *intent.Tunnel) {
 	defer clear(cfg)
 	prefix := []byte("[Interface]\nAddress = 10.68.0.42/32\nPrivateKey = ")
 	encoded, rest, found := bytes.Cut(bytes.TrimPrefix(cfg, prefix), []byte("\n"))
-	if !bytes.HasPrefix(cfg, prefix) || !found || string(rest) != "\n[Peer]\nPublicKey = "+tunnel.Peers["beacon"].PublicKey+"\nEndpoint = 192.0.2.10:51820\nAllowedIPs = 10.68.0.1/32\nPersistentKeepalive = 25\n" {
-		t.Fatal("wrong WireGuard client address, route or hub")
+	if !bytes.HasPrefix(cfg, prefix) || !found || string(rest) != "\n[Peer]\nPublicKey = "+tunnel.Peers["beacon"].PublicKey+"\nEndpoint = 192.0.2.10:51820\nAllowedIPs = 10.68.0.1/32\nPersistentKeepalive = 25\n\n[Peer]\nPublicKey = "+tunnel.External["10.68.0.9"]+"\nEndpoint = 192.0.2.99:51999\nAllowedIPs = 10.68.0.9/32\nPersistentKeepalive = 25\n" {
+		t.Fatal("wrong WireGuard client address or direct peers")
 	}
 	raw, e := base64.StdEncoding.Strict().AppendDecode(nil, encoded)
 	defer clear(raw)
@@ -228,6 +230,12 @@ func checkExternalExport(t *testing.T, root string, tunnel *intent.Tunnel) {
 	pub, e := networking.PublicKey(raw)
 	if e != nil || pub != tunnel.External["10.68.0.42"] {
 		t.Fatal("exported identity does not match the external peer")
+	}
+	office, e := profile.WireGuardConfig(root, "office")
+	must(t, e)
+	defer clear(office)
+	if !bytes.Contains(office, []byte("ListenPort = 51999\n")) || !bytes.Contains(office, []byte("PublicKey = "+pub+"\nAllowedIPs = 10.68.0.42/32\n")) {
+		t.Fatal("missing return route to the roaming laptop")
 	}
 	for _, name := range []string{"beacon-backbone", "missing"} {
 		if b, e := profile.WireGuardConfig(root, name); e == nil || len(b) != 0 {

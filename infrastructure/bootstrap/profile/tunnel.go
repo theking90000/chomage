@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
+	"strings"
 
 	"filippo.io/age"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -61,8 +63,8 @@ func (s *Session) tunnelKey(c intent.Config, name string) ([]byte, error) {
 	return nil, errTunnel
 }
 
-// WireGuardConfig is an offline export. Only the two referenced peer keys
-// need to be unlocked. The caller must clear the returned wg-quick file.
+// WireGuardConfig derives only the local and direct peer keys offline.
+// The caller must clear the returned wg-quick file.
 func WireGuardConfig(root, name string) ([]byte, error) {
 	c, ring, err := readDesired(root)
 	if err != nil {
@@ -79,12 +81,9 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var hub intent.NetworkMember
-	for _, m := range plan.Members {
-		if m.Machine == plan.Hub {
-			hub = m
-			break
-		}
+	links, err := plan.Members.Links(member.Address)
+	if err != nil {
+		return nil, err
 	}
 	master, err := unlockMaster(ring)
 	if err != nil {
@@ -95,21 +94,36 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, errTunnel
 	}
-	hubKey, err := decrypt(ring[hub.Key], master, 2)
-	defer clear(hubKey)
+	local, err := networking.PublicKey(private)
 	if err != nil {
 		return nil, errTunnel
 	}
-	public, err := networking.PublicKey(hubKey)
-	local, localErr := networking.PublicKey(private)
-	if err != nil || localErr != nil || public == local {
-		return nil, errTunnel
+	seen := map[string]bool{local: true}
+	var peers strings.Builder
+	for _, link := range links {
+		raw, err := decrypt(ring[link.Peer.Key], master, 2)
+		public, e := networking.PublicKey(raw)
+		clear(raw)
+		if err != nil || e != nil || seen[public] {
+			return nil, errTunnel
+		}
+		seen[public] = true
+		fmt.Fprintf(&peers, "\n[Peer]\nPublicKey = %s\n", public)
+		if link.Peer.Endpoint != "" {
+			fmt.Fprintf(&peers, "Endpoint = %s\n", link.Peer.Endpoint)
+		}
+		fmt.Fprintf(&peers, "AllowedIPs = %s\n", strings.Join(link.AllowedIPs, ", "))
+		if link.Peer.Endpoint != "" {
+			peers.WriteString("PersistentKeepalive = 25\n")
+		}
 	}
-
-	// The hub owns a return route for this client. Other nodes do not.
-	cfg := fmt.Appendf(make([]byte, 0, 512), "[Interface]\nAddress = %s/32\nPrivateKey = ", member.Address)
+	cfg := fmt.Appendf(make([]byte, 0, 256+peers.Len()), "[Interface]\nAddress = %s/32\n", member.Address)
+	if member.Endpoint != "" {
+		cfg = fmt.Appendf(cfg, "ListenPort = %d\n", netip.MustParseAddrPort(member.Endpoint).Port())
+	}
+	cfg = append(cfg, "PrivateKey = "...)
 	cfg = base64.StdEncoding.AppendEncode(cfg, private)
-	return fmt.Appendf(cfg, "\n\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s/32\nPersistentKeepalive = 25\n", public, plan.Endpoint, hub.Address), nil
+	return append(append(cfg, '\n'), peers.String()...), nil
 }
 
 // OperatorKey implements the existing WireGuard client interface. It is the

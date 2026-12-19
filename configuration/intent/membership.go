@@ -82,6 +82,9 @@ func (c Config) validateNetworks(keys KeySet) error {
 				return fmt.Errorf("NetworkMember %s references an unknown machine", name)
 			}
 		}
+		if m.Relay && m.Endpoint == "" {
+			return fmt.Errorf("NetworkMember %s needs an endpoint to relay", name)
+		}
 		if m.Endpoint != "" {
 			ep, err := netip.ParseAddrPort(m.Endpoint)
 			if err != nil || !TransportSource(ep.Addr().String()) || !TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 || ep.String() != m.Endpoint {
@@ -102,6 +105,7 @@ func (c Config) validateNetworks(keys KeySet) error {
 // supports a single management network. Never downgrade a partial network
 // declaration to public API access.
 func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error) {
+	all := c
 	c.Machines = maps.Clone(c.Machines)
 	maps.DeleteFunc(c.Machines, func(_ string, m Machine) bool { return m.Role == "" })
 	planes := c.ControlPlanes()
@@ -122,20 +126,23 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 	if network == "" {
 		return Config{}, errors.New("private bootstrap requires a NetworkMember for the control plane with a reachable WireGuard endpoint")
 	}
-	plan, err := c.PlanNetwork(network, keys)
+	plan, err := all.PlanNetwork(network, keys)
 	if err != nil {
 		return Config{}, err
 	}
-	if plan.Hub != plane {
-		return Config{}, errors.New("the management network endpoint must belong to the control plane")
-	}
-	t := &Tunnel{Name: network, Hub: plane, Subnet: c.Networks[network].Subnet, Endpoint: plan.Endpoint, Peers: map[string]TunnelPeer{}, External: map[string]string{}}
+	t := &Tunnel{Name: network, Hub: plane, Subnet: c.Networks[network].Subnet, Members: plan.Members, Peers: map[string]TunnelPeer{}, External: map[string]string{}}
 	for _, m := range plan.Members {
-		if m.Machine == "" {
+		if m.Machine == plane {
+			t.Endpoint = m.Endpoint
+		}
+		if _, managed := c.Machines[m.Machine]; !managed {
 			t.External[m.Address] = public[m.Key]
 			continue
 		}
 		t.Peers[m.Machine] = TunnelPeer{Address: m.Address, PublicKey: public[m.Key]}
+	}
+	if t.Endpoint == "" {
+		return Config{}, errors.New("private recovery needs a reachable control plane endpoint")
 	}
 	if len(t.Peers) != len(c.Machines) {
 		return Config{}, errors.New("each cluster member needs a management NetworkMember")

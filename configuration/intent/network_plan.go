@@ -6,15 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 )
 
 // NetworkPlan contains no private keys. Both readers resolve exactly the
 // referenced documents, independent of file order or Kubernetes events.
 type NetworkPlan struct {
-	Hub, Endpoint string
-	Members       map[string]NetworkMember
-	Fingerprint   string
+	Members     Topology
+	Fingerprint string
 }
 
 var ErrNetworkDependency = errors.New("missing network dependency")
@@ -25,28 +25,26 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 	if !ok {
 		return p, fmt.Errorf("%w: Network %s", ErrNetworkDependency, name)
 	}
-	p.Members = map[string]NetworkMember{}
+	members := map[string]NetworkMember{}
 	for id, m := range c.NetworkMembers {
 		if m.Network == name {
-			p.Members[id] = m
+			members[id] = m
 		}
 	}
-	local := Config{Networks: map[string]Network{name: n}, NetworkMembers: p.Members, Machines: c.Machines}
+	local := Config{Networks: map[string]Network{name: n}, NetworkMembers: members, Machines: c.Machines}
 	// Bind verification to the exact inputs, including key rotations. The
 	// controller can do this with encrypted Key objects and no age identity.
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	enc.Encode(name)
 	enc.Encode(n)
-	nodes := 0
-	relay := false
-	for _, id := range slices.Sorted(maps.Keys(p.Members)) {
-		m := p.Members[id]
+	p.Members = Topology{}
+	for _, id := range slices.Sorted(maps.Keys(members)) {
+		m := members[id]
 		if m.Machine != "" {
 			if _, ok := c.Machines[m.Machine]; !ok {
 				return p, fmt.Errorf("%w: Machine %s", ErrNetworkDependency, m.Machine)
 			}
-			nodes++
 		}
 		key, ok := keys[m.Key]
 		if !ok {
@@ -55,14 +53,7 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 		if _, err := key.Ciphertext(); err != nil {
 			return p, fmt.Errorf("Key %s has invalid ciphertext", m.Key)
 		}
-		if m.Endpoint != "" {
-			if p.Hub != "" || m.Machine == "" {
-				return p, errors.New("only one reachable machine endpoint is supported")
-			}
-			p.Hub, p.Endpoint, relay = m.Machine, m.Endpoint, m.Relay
-		} else if m.Relay {
-			return p, errors.New("only the reachable machine can relay traffic")
-		}
+		p.Members[m.Address] = m
 		enc.Encode(id)
 		enc.Encode(m)
 		enc.Encode(c.Machines[m.Machine].Address)
@@ -71,12 +62,79 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 	if err := local.validateNetworks(keys); err != nil {
 		return p, err
 	}
-	if p.Hub == "" {
-		return p, fmt.Errorf("%w: expected a reachable machine endpoint", ErrNetworkDependency)
-	}
-	if nodes > 2 && !relay {
-		return p, errors.New("forwarding between workers requires explicit relay permission")
+	if _, err := p.Members.relay(); err != nil {
+		return p, err
 	}
 	p.Fingerprint = fmt.Sprintf("sha256:%x", h.Sum(nil))
 	return p, nil
+}
+
+// Topology indexes the active members of a single network by private address.
+type Topology map[string]NetworkMember
+
+// Both ends of an outbound-only pair must select the same next hop.
+// A stable address breaks ties independently of file and map order.
+func (m Topology) relay() (string, error) {
+	var best netip.Addr
+	outbound := 0
+	for ip, member := range m {
+		if member.Endpoint == "" {
+			if member.Relay {
+				return "", errors.New("a WireGuard relay needs a reachable endpoint")
+			}
+			outbound++
+		} else if member.Relay {
+			addr, err := netip.ParseAddr(ip)
+			if err != nil {
+				return "", err
+			}
+			if !best.IsValid() || addr.Less(best) {
+				best = addr
+			}
+		}
+	}
+	if len(m) == outbound {
+		return "", fmt.Errorf("%w: expected a reachable WireGuard endpoint", ErrNetworkDependency)
+	}
+	if outbound > 1 && !best.IsValid() {
+		return "", errors.New("two outbound-only members need a reachable NetworkMember with relay enabled")
+	}
+	if !best.IsValid() {
+		return "", nil
+	}
+	return best.String(), nil
+}
+
+type Link struct {
+	Peer       NetworkMember
+	AllowedIPs []string
+}
+
+// Links assigns each destination to exactly one peer. A single advertised
+// endpoint suffices for a direct, bidirectional WireGuard connection.
+func (m Topology) Links(local string) ([]Link, error) {
+	own, ok := m[local]
+	if !ok {
+		return nil, errors.New("missing local WireGuard member")
+	}
+	relay, err := m.relay()
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string][]string{}
+	for _, ip := range slices.Sorted(maps.Keys(m)) {
+		if ip == local {
+			continue
+		}
+		next := ip
+		if own.Endpoint == "" && m[ip].Endpoint == "" {
+			next = relay
+		}
+		routes[next] = append(routes[next], ip+"/32")
+	}
+	var links []Link
+	for _, ip := range slices.Sorted(maps.Keys(routes)) {
+		links = append(links, Link{Peer: m[ip], AllowedIPs: routes[ip]})
+	}
+	return links, nil
 }

@@ -19,7 +19,10 @@ type Tunnel struct {
 	Endpoint string                `yaml:"endpoint"`
 	Subnet   string                `yaml:"subnet"`
 	Peers    map[string]TunnelPeer `yaml:"peers,omitempty"`
-	// Derived hub-only addresses and public keys. External peers are never nodes.
+	// Hub and Endpoint identify the private API gateway for recovery.
+	// Ordinary peer routing follows the NetworkMember declarations.
+	Members Topology `yaml:"-" json:"-"`
+	// External peers never receive node permissions.
 	External map[string]string `yaml:"-" json:"-"`
 	// Operator is independent of the machine inventory. Omission preserves
 	// the authenticated JSON encoding of previously enrolled Tunnels.
@@ -129,7 +132,7 @@ func TransportSource(raw string) bool {
 
 func (t Tunnel) validate(c Config, draft bool) error {
 	if !Name(t.Name) || c.GitOps == nil || c.Machines[t.Hub].Role != "controlplane" || len(c.ControlPlanes()) != 1 {
-		return errors.New("Tunnel requires one named control plane hub and an instance repository")
+		return errors.New("Tunnel requires one named control plane and an instance repository")
 	}
 	ep, err := netip.ParseAddrPort(t.Endpoint)
 	if err != nil || !TransportSource(ep.Addr().String()) || !TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 || ep.String() != t.Endpoint {
