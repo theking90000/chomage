@@ -47,12 +47,13 @@ type Node struct {
 }
 
 // Mesh keeps management permissions separate from peer reachability.
-// Hub identifies the recovery API target. Only nodes receive cluster rules.
+// Hub is the default recovery API target. Only nodes receive cluster rules.
 type Mesh struct {
 	Members                                        intent.Topology
 	External                                       map[string]string
 	Hub                                            string
 	Endpoint                                       netip.AddrPort
+	DefaultEndpoint                                string
 	Nodes                                          map[string]Node
 	AdminCIDRs, APICIDRs, PodCIDRs, TransportCIDRs []netip.Prefix
 	AdminAPI                                       bool
@@ -198,8 +199,8 @@ func (m Mesh) validateOperator() error {
 		return errors.New("expected an independent operator public key and private IPv4 host address without a source")
 	}
 	for name, n := range m.Nodes {
-		if n.ControlPlane != (name == m.Hub) {
-			return errors.New("operator access requires the hub to be the only control plane")
+		if name == m.Hub && !n.ControlPlane || m.Members == nil && name != m.Hub && n.ControlPlane {
+			return errors.New("operator access requires a control plane gateway and explicit memberships for additional control planes")
 		}
 		if n.PublicKey == op.PublicKey {
 			return errKey

@@ -63,12 +63,12 @@ type Request struct {
 	Gateway4                        netip.Addr
 	Resolvers                       []netip.Addr
 	workerTrust                     intent.Trust
-	// Only a verified hub request can authorize a roaming operator.
-	operatorKey string
-	meshHash    [32]byte
-	nodeIPs     []string
-	wireIngress object
-	additional  []object
+	// Only a verified control plane request can authorize a roaming operator.
+	operatorKey         string
+	meshHash            [32]byte
+	nodeIPs, controlIPs []string
+	wireIngress         object
+	additional          []object
 }
 
 func hostAddress(a netip.Addr) bool {
@@ -104,7 +104,7 @@ func (r Request) validTarget() bool {
 		return false
 	}
 	if r.operatorKey != "" && (r.Role != "controlplane" || !r.AdminIPv4.Addr().IsPrivate() ||
-		r.Endpoint != r.MeshIP || !intent.TunnelKey(r.operatorKey)) {
+		r.Endpoint != r.MeshIP && r.meshHash == ([32]byte{}) || !intent.TunnelKey(r.operatorKey)) {
 		return false
 	}
 	if r.NodeCount == 1 {

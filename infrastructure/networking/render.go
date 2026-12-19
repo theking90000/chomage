@@ -97,7 +97,7 @@ type WireGuard struct {
 }
 
 // Plan uses only enrolled machines and the external members in this view.
-// The recovery peer is a separate route on the API gateway alone.
+// Each listening control plane has its own direct recovery route.
 func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
 	var wg WireGuard
 	own := t.Peers[name].Address
@@ -129,6 +129,9 @@ func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
 	}
 	listen := active[own].Endpoint
 	if listen == "" {
+		listen = t.DefaultEndpoint
+	}
+	if listen == "" {
 		listen = t.Endpoint
 	}
 	// An outbound-only secondary interface can use a kernel-assigned port.
@@ -146,7 +149,7 @@ func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
 		}
 		wg.Peers = append(wg.Peers, p)
 	}
-	if name == t.Hub && t.Operator != nil {
+	if t.RecoveryEndpoint(name) {
 		wg.Peers = append(wg.Peers, peer{PublicKey: t.Operator.PublicKey, AllowedIPs: []string{t.Operator.Address + "/32"}})
 	}
 	for _, p := range wg.Peers {
@@ -165,8 +168,10 @@ func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
 }
 
 func (m Mesh) WireGuard(name string) (WireGuard, error) {
-	t := intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), Operator: m.Operator, Members: m.Members, External: m.External, Peers: map[string]intent.TunnelPeer{}}
+	t := intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), DefaultEndpoint: m.DefaultEndpoint, Operator: m.Operator, Members: m.Members, External: m.External, Peers: map[string]intent.TunnelPeer{}}
+	t.ControlPlanes = map[string]bool{}
 	for id, n := range m.Nodes {
+		t.ControlPlanes[id] = n.ControlPlane
 		t.Peers[id] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
 	}
 	return Plan(&t, name)
@@ -224,12 +229,16 @@ func (m Mesh) firewall(name string, others []string, wg WireGuard) []document {
 		allow("kubelet", "tcp", []uint16{10250}, control)
 	}
 	if m.Nodes[name].ControlPlane {
-		allow("apid", "tcp", []uint16{constants.ApidPort}, control, m.AdminCIDRs)
+		management := m.AdminCIDRs
+		if m.Operator != nil && name != m.Hub && m.Members[m.Nodes[name].Tunnel.String()].Endpoint == "" {
+			management = nil
+		}
+		allow("apid", "tcp", []uint16{constants.ApidPort}, control, management)
 		allow("trustd", "tcp", []uint16{50001}, nodes)
 		allow("etcd", "tcp", []uint16{2379, 2380}, control)
 		var admins []netip.Prefix
 		if m.AdminAPI {
-			admins = m.AdminCIDRs
+			admins = management
 		}
 		allow("kube-api", "tcp", []uint16{constants.DefaultControlPlanePort}, nodes, m.PodCIDRs, m.APICIDRs, admins)
 	} else {

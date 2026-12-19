@@ -24,7 +24,7 @@ func Environment(ctx context.Context, env []string) []string {
 	return env
 }
 
-func listen(ctx context.Context, hub netip.Addr, dial dialer) (context.Context, func(), error) {
+func listen(ctx context.Context, targets destinations, dial dialer) (context.Context, func(), error) {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return ctx, nil, err
@@ -45,7 +45,7 @@ func listen(ctx context.Context, hub netip.Addr, dial dialer) (context.Context, 
 			case slots <- struct{}{}:
 				active.Go(func() {
 					defer func() { <-slots }()
-					bridge(ctx, client, hub, dial)
+					bridge(ctx, client, targets, dial)
 				})
 			default:
 				client.Close()
@@ -61,9 +61,9 @@ func listen(ctx context.Context, hub netip.Addr, dial dialer) (context.Context, 
 }
 
 // CONNECT carries the clients' original TLS streams unchanged. Accept only
-// the two exact numeric destinations. Never resolve a name or route to a
+// declared private API sockets. Never resolve a name or route to a
 // caller-selected address. TLS and mutual authentication stay end to end.
-func bridge(ctx context.Context, client net.Conn, hub netip.Addr, dial dialer) {
+func bridge(ctx context.Context, client net.Conn, targets destinations, dial dialer) {
 	closeClient := sync.OnceFunc(func() { client.Close() })
 	defer closeClient()
 	defer context.AfterFunc(ctx, closeClient)()
@@ -78,7 +78,7 @@ func bridge(ctx context.Context, client net.Conn, hub netip.Addr, dial dialer) {
 		return
 	}
 	dst, err := netip.ParseAddrPort(req.RequestURI)
-	if err != nil || dst.String() != req.RequestURI || dst.Addr() != hub || (dst.Port() != 50000 && dst.Port() != 6443) {
+	if err != nil || dst.String() != req.RequestURI || !targets.allows(dst) {
 		return
 	}
 	wait, cancel := context.WithTimeout(ctx, 10*time.Second)

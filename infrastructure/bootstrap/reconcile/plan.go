@@ -38,7 +38,7 @@ type Machine struct {
 }
 
 // TunnelEvidence is set after checking the kernel interface, peers and routes.
-// Only the hub records a verified operator identity. Never retain its endpoint.
+// Each recovery endpoint records a verified operator identity. Never retain its endpoint.
 // The separate InternalIP comes from Kubernetes.
 type TunnelEvidence struct {
 	Additional      bool                  `json:"-"`
@@ -66,7 +66,7 @@ func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool 
 		plan = *observed.Previous
 	}
 	var operatorKey, operatorAddress string
-	if op := c.Tunnel.Operator; name == c.Tunnel.Hub && op != nil {
+	if op := c.Tunnel.Operator; c.Tunnel.RecoveryEndpoint(name) {
 		operatorKey, operatorAddress = op.PublicKey, op.Address
 	}
 	return observed.Address == peer.Address && observed.InternalIP == peer.Address &&

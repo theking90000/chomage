@@ -146,3 +146,26 @@ func TestOperatorRequiresDedicatedIdentityAndRestrictedAPIs(t *testing.T) {
 		})
 	}
 }
+
+func TestOperatorOnEachListeningControlPlane(t *testing.T) {
+	m, keys := operatorMesh(t)
+	other := m.Nodes["nat"]
+	other.ControlPlane = true
+	m.Nodes["nat"] = other
+	m.Members = intent.Topology{
+		"10.68.0.1": {Address: "10.68.0.1", Endpoint: m.Endpoint.String()},
+		"10.68.0.2": {Address: "10.68.0.2", Endpoint: "192.0.2.11:51999"},
+		"10.68.0.3": {Address: "10.68.0.3", Endpoint: "192.0.2.12:51999"},
+	}
+	docs, rules := inspectPatch(t, m, "nat", keys)
+	wg := docs["WireguardConfig"]
+	if len(wg.Peers) != 3 || wg.Peers[2].PublicKey != m.Operator.PublicKey ||
+		!slices.Equal(wg.Peers[2].AllowedIPs, []string{"10.68.0.254/32"}) ||
+		rules["tcp/50000"] != "[10.68.0.1/32 10.68.0.254/32]" || rules["tcp/2379"] != "[10.68.0.1/32]" {
+		t.Fatal("second endpoint did not isolate recovery and control plane access")
+	}
+	docs, rules = inspectPatch(t, m, "metal", keys)
+	if len(docs["WireguardConfig"].Peers) != 2 || rules["tcp/50000"] != "[10.68.0.1/32 10.68.0.2/32]" {
+		t.Fatal("worker endpoint received recovery access")
+	}
+}

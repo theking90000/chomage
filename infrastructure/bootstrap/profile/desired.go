@@ -99,10 +99,33 @@ func (s *Session) Bootstrap(ctx context.Context) (intent.Config, error) {
 	if err != nil {
 		return intent.Config{}, err
 	}
-	if err = issueClients(ctx, &c, s.files["talos-secrets.yaml"], s.files); err != nil {
+	return s.clientsFor(ctx, c)
+}
+
+// SelectGateway reissues temporary profiles for a declared direct path.
+// The TLS client checks the selected private IP against the same signers.
+func (s *Session) SelectGateway(ctx context.Context, name string) (intent.Config, error) {
+	if s.runtime == nil || !s.runtime.Tunnel.RecoveryEndpoint(name) || s.runtime.Machines[name].Role != "controlplane" {
+		return intent.Config{}, errDesired
+	}
+	c := *s.runtime
+	if c.Tunnel.Hub == name {
+		return c, nil
+	}
+	t := *c.Tunnel
+	t.DefaultEndpoint = t.Endpoint
+	t.Hub, t.Endpoint = name, t.Members[c.NodeAddress(name)].Endpoint
+	c.Tunnel = &t
+	clear(s.files["talosconfig"])
+	clear(s.files["kubeconfig"])
+	return s.clientsFor(ctx, c)
+}
+
+func (s *Session) clientsFor(ctx context.Context, c intent.Config) (intent.Config, error) {
+	if err := issueClients(ctx, &c, s.files["talos-secrets.yaml"], s.files); err != nil {
 		return intent.Config{}, err
 	}
-	if err = observe.CheckProfiles(c, s.files["talosconfig"], s.files["kubeconfig"]); err != nil {
+	if err := observe.CheckProfiles(c, s.files["talosconfig"], s.files["kubeconfig"]); err != nil {
 		return intent.Config{}, err
 	}
 	s.runtime = &c

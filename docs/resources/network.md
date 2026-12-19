@@ -45,7 +45,7 @@ A relay can read and forward inner packets. Enable it only on a trusted host tha
 
 ### Multiple networks and LAN routes
 
-`Cluster.spec.network: backbone` selects the network used for node addresses, etcd, the Kubernetes API, Flannel VXLAN and workstation recovery on `wg0`. Every cluster machine needs a membership there. Only the control plane needs a reachable endpoint for recovery. Changing the selection on an installed cluster does not migrate its management addresses.
+`Cluster.spec.network: backbone` selects the network used for node addresses, etcd, the Kubernetes API, Flannel VXLAN and workstation recovery on `wg0`. Every cluster machine needs a membership there. Give each recovery control plane its own reachable WireGuard endpoint. The workstation connects directly to those control planes using the reserved recovery address. With several control planes, Chomage requires an authenticated Talos version read before selecting a Talos gateway. An open socket alone cannot qualify a stalled host. Verify any reported certificate or identity mismatch before continuing. If one fails, run `chomage talosctl` or `chomage kubectl` again to select a surviving path. Without one, machine state is unknown. Check the endpoint, UDP forwarding and recovery peer configuration before retrying. Changing the selection on an installed cluster does not migrate its management addresses.
 
 With one Network the choice is implicit. When you run `chomage create network` to add a second, the same diff pins the existing network on the Cluster. For handwritten YAML, set `spec.network` yourself. Run `chomage create networkmember` for each additional membership. Each has a separate address and Key. Use distinct UDP ports on the same machine.
 
