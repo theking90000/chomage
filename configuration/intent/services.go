@@ -174,6 +174,9 @@ func (g GitOps) validate() error {
 	if !g.SingleBranch() {
 		return errors.New("the instance must use main")
 	}
+	if g.SyncNamespace == OperatorNamespace || g.WorkloadNamespace == OperatorNamespace {
+		return errors.New("chomage-system is reserved for bootstrap")
+	}
 	if g.SyncNamespace == g.WorkloadNamespace {
 		return errors.New("isolate sync credentials from the workload namespace")
 	}
@@ -197,19 +200,42 @@ func ValidApplication(name, pkg, version string) bool {
 
 // DeliveryPrerequisites runs before machine installation or changes to Flux.
 func (c Config) DeliveryPrerequisites() error {
-	if c.Charts == "" || c.OperatorImage == "" {
-		return errors.New("the Application controller is required, set Cluster.spec.registry and operatorDigest or specify charts and a pinned operatorImage")
+	image := c.OperatorImageRef()
+	if c.Charts == "" || image == "" {
+		return errors.New("bootstrap requires a Registry and Application chomage-operator")
+	}
+	app := c.Applications[OperatorName]
+	if app.Version != operatorVersion || !strings.HasSuffix(image, "@"+operatorImageDigest) {
+		return errors.New("operator version or image is not trusted by this bootstrap binary")
 	}
 	return nil
 }
 
-func (c Config) validateApplications() error {
-	if c.OperatorImage != "" {
-		repo, digest, _ := strings.Cut(c.OperatorImage, "@")
-		if _, ok := pinnedImage(repo, digest); !ok || c.Charts == "" {
-			return errors.New("operatorImage requires a registry-qualified image pinned by digest and a charts source")
-		}
+// Bootstrap trusts this release pair independently of the Git writer.
+// A Registry can mirror the artifacts but cannot substitute executable code.
+const (
+	OperatorNamespace   = "chomage-system"
+	operatorVersion     = "1.0.0"
+	OperatorChartDigest = "sha256:3550c19b785d85726a7bf1af71d05840f6f4ce31127750cd6f3fbe6ea25f34fe"
+	operatorImageDigest = "sha256:c256733c0ce0d5b6c59ebedac636dbf474b2261beeb8369921e83d5d290eefdc"
+)
+
+func DefaultOperator() Application {
+	return Application{Package: OperatorPackage, Version: operatorVersion, Values: map[string]any{"image": map[string]any{"digest": operatorImageDigest}}}
+}
+
+func (c Config) OperatorImageRef() string {
+	app, ok := c.Applications[OperatorName]
+	image, _ := app.Values["image"].(map[string]any)
+	digest, _ := image["digest"].(string)
+	if !ok || app.Repository != nil || app.Package != OperatorPackage || len(app.Values) != 1 || len(image) != 1 || c.PullRegistry().Repository == "" {
+		return ""
 	}
+	ref, _ := pinnedImage(c.PullRegistry().Repository+"/images/operator", digest)
+	return ref
+}
+
+func (c Config) validateApplications() error {
 	if c.GitOps == nil {
 		if len(c.Applications) != 0 || c.Charts != "" {
 			return errors.New("applications require a Git repository")
@@ -228,6 +254,9 @@ func (c Config) validateApplications() error {
 	hasClient := false
 	for _, name := range c.ApplicationNames() {
 		a := c.Applications[name]
+		if BootstrapApplication(name, a.Package) && (name != OperatorName || c.OperatorImageRef() == "") {
+			return errors.New("reserve package operator for Application chomage-operator with a Registry and values.image.digest only")
+		}
 		if a.Repository != nil {
 			if hasClient {
 				return errors.New("only one RepositoryApplication can use the dedicated repository identity")

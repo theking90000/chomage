@@ -2,8 +2,9 @@ package delivery
 
 import (
 	"encoding/base64"
-	"github.com/theking90000/chomage/configuration/intent"
 	"testing"
+
+	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func TestOperatorSecret(t *testing.T) {
@@ -38,7 +39,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	k, api := fixture(t, "empty", false, oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage", Credential: "pull"}}
-	k.config.OperatorImage = "registry.example.org/chomage/images/operator@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
 	k.clusterWriter = []byte("fixture writer")
 	k.registryAuth = []byte(`{"auths":{"registry.example.org":{"auth":"dTpw"}}}`)
 	ctx := t.Context()
@@ -58,11 +59,16 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if field(api.live["HelmRepository/applications/chomage"], "spec", "secretRef", "name") != "chomage-registry" {
 		t.Fatal("missing chart credential")
 	}
-	pod := child(child(child(api.live["Deployment/sync/chomage-operator"], "spec"), "template"), "spec")
-	if field(pod["imagePullSecrets"].([]any)[0].(obj), "name") != "chomage-registry" {
-		t.Fatal("missing image credential")
+	source := api.live["OCIRepository/chomage-system/chomage-operator"]
+	if field(source, "spec", "secretRef", "name") != "chomage-registry" {
+		t.Fatal("missing private operator chart credential")
 	}
-	for _, ns := range []string{"sync", "applications"} {
+	release := api.live["HelmRelease/chomage-system/chomage-operator"]
+	pulls := child(child(child(release, "spec"), "values"), "image")["pullSecrets"].([]any)
+	if len(pulls) != 1 || pulls[0] != "chomage-registry" {
+		t.Fatal("missing private operator image credential")
+	}
+	for _, ns := range []string{"chomage-system", "applications"} {
 		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth) {
 			t.Fatal("registry projection", ns)
 		}
@@ -74,7 +80,9 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 
 func TestOperatorBootstrap(t *testing.T) {
 	k, api := fixture(t, "core", false, oci)
-	k.config.OperatorImage = "registry.example.org/chomage/operator@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	k.config.Registry = "packages"
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 	}
@@ -85,10 +93,28 @@ func TestOperatorBootstrap(t *testing.T) {
 	for _, a := range changes {
 		must(t, k.apply(ctx, a))
 	}
-	id := "Deployment/sync/chomage-operator"
-	deployment := api.live[id]
-	if field(deployment, "spec", "template", "spec", "serviceAccountName") != "chomage-operator" {
-		t.Fatal("missing dedicated controller identity")
+	id := "HelmRelease/chomage-system/chomage-operator"
+	release := api.live[id]
+	if field(release, "spec", "serviceAccountName") != "chomage-operator-install" || field(release, "spec", "values", "workloadNamespace") != "applications" ||
+		field(release, "spec", "chartRef", "kind") != "OCIRepository" || field(api.live["OCIRepository/chomage-system/chomage-operator"], "spec", "ref", "digest") != intent.OperatorChartDigest {
+		t.Fatal("missing isolated bootstrap release")
+	}
+	for _, o := range k.desired() {
+		if o.Kind == "Deployment" {
+			t.Fatal("deployment must be owned by Helm")
+		}
+		if o.Kind == "RoleBinding" && o.Metadata.Name == "chomage-operator" && field(api.live[key(o)]["subjects"].([]any)[0].(obj), "namespace") != intent.OperatorNamespace {
+			t.Fatal("operator identity is outside system namespace")
+		}
+	}
+	for _, rule := range api.live["Role/chomage-system/chomage-operator-install"]["rules"].([]any) {
+		for _, r := range rule.(obj)["resources"].([]any) {
+			switch r {
+			case "secrets", "deployments", "replicasets", "pods", "events":
+			default:
+				t.Fatalf("unexpected installer grant %s", r)
+			}
+		}
 	}
 	for _, rule := range api.live["Role/applications/chomage-operator"]["rules"].([]any) {
 		for _, resource := range rule.(obj)["resources"].([]any) {
@@ -100,14 +126,20 @@ func TestOperatorBootstrap(t *testing.T) {
 		}
 	}
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending == "" {
-		t.Fatal("unobserved Deployment was accepted", err)
+		t.Fatal("unobserved HelmRelease was accepted", err)
 	}
-	child(deployment, "metadata")["generation"] = float64(1)
-	deployment["status"] = obj{"observedGeneration": float64(1), "availableReplicas": float64(1), "updatedReplicas": float64(1)}
+	release["status"] = obj{"observedGeneration": float64(1), "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": float64(1)}}, "lastAttemptedRevisionDigest": intent.OperatorChartDigest, "lastAttemptedRevision": "1.0.0+3550c19b785d"}
 	if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
 		t.Fatal("controller failed verification", pending, err)
 	}
 	if changes, err := k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("controller installation was not idempotent", err)
 	}
+	delete(api.live, id)
+	api.releases = []any{obj{"metadata": obj{"name": "existing-app"}}}
+	changes, err = k.inspectAll(ctx, k.desired())
+	if err != nil || len(changes) != 1 || !changes[0].create || key(changes[0].object) != id {
+		t.Fatal("expected only the missing bootstrap release", err)
+	}
+	must(t, k.apply(ctx, changes[0]))
 }

@@ -1,43 +1,55 @@
 package flux
 
-import "github.com/theking90000/chomage/integrations/kubernetes"
+import (
+	"strings"
 
-const Operator = "chomage-operator"
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/kubernetes"
+)
 
-// Keep the controller identity out of the namespace where charts can launch Pods.
-// Its token can only read Applications, publish their status and manage releases.
-func operatorResources(syncNS, apps, image string, private bool) []kubernetes.Object {
+const (
+	Operator          = intent.OperatorName
+	OperatorInstaller = "chomage-operator-install"
+)
+
+// The chart owns only the Deployment. Neither the Helm installer nor the
+// runtime account can modify the bootstrap-owned roles and bindings.
+func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	const rbac = "rbac.authorization.k8s.io"
-	labels := fields{"app.kubernetes.io/name": Operator}
-	container := fields{
-		"name": Operator, "image": image, "imagePullPolicy": "IfNotPresent", "args": []string{apps},
-		"securityContext": fields{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": fields{"drop": []string{"ALL"}}},
-		"resources":       fields{"requests": fields{"cpu": "10m", "memory": "32Mi"}, "limits": fields{"memory": "128Mi"}},
+	const ns = intent.OperatorNamespace
+	const group = "rbac.authorization.k8s.io"
+	apps := c.GitOps.WorkloadNamespace
+	read := []string{"get", "list", "watch"}
+	binding := func(space, account string) kubernetes.Object {
+		return kubernetes.Resource(group+"/v1", "RoleBinding", space, account, fields{
+			"roleRef":  fields{"apiGroup": group, "kind": "Role", "name": account},
+			"subjects": []fields{{"kind": "ServiceAccount", "name": account, "namespace": ns}},
+		})
 	}
-	pod := fields{
-		"serviceAccountName": Operator, "terminationGracePeriodSeconds": int64(30),
-		"securityContext": fields{"runAsNonRoot": true, "seccompProfile": fields{"type": "RuntimeDefault"}},
-		"tolerations":     []fields{{"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}},
-		"containers":      []fields{container},
+	app := c.Applications[Operator]
+	repository, digest, _ := strings.Cut(c.OperatorImageRef(), "@")
+	image := fields{"repository": repository, "digest": digest}
+	if c.PullRegistry().Credential != "" {
+		image["pullSecrets"] = []string{RegistrySecret}
 	}
-	if private {
-		pod["imagePullSecrets"] = []fields{{"name": RegistrySecret}}
-	}
+	values := fields{"workloadNamespace": apps, "image": image}
 	return []kubernetes.Object{
-		kubernetes.Resource("v1", "ServiceAccount", syncNS, Operator, fields{"automountServiceAccountToken": true}),
-		kubernetes.Resource(rbac+"/v1", "Role", apps, Operator, fields{"rules": []fields{
-			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": []string{"get", "list", "watch"}},
+		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
+		kubernetes.Resource(group+"/v1", "Role", apps, Operator, fields{"rules": []fields{
+			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": read},
 			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
 			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
 		}}),
-		kubernetes.Resource(rbac+"/v1", "RoleBinding", apps, Operator, fields{
-			"roleRef":  fields{"apiGroup": rbac, "kind": "Role", "name": Operator},
-			"subjects": []fields{{"kind": "ServiceAccount", "name": Operator, "namespace": syncNS}},
-		}),
-		kubernetes.Resource("apps/v1", "Deployment", syncNS, Operator, fields{"spec": fields{
-			"replicas": 1, "selector": fields{"matchLabels": labels},
-			"template": fields{"metadata": fields{"labels": labels}, "spec": pod},
+		binding(apps, Operator),
+		kubernetes.Resource("v1", "ServiceAccount", ns, OperatorInstaller, fields{"automountServiceAccountToken": false}),
+		kubernetes.Resource(group+"/v1", "Role", ns, OperatorInstaller, fields{"rules": []fields{
+			{"apiGroups": []string{""}, "resources": []string{"secrets"}, "verbs": verbs},
+			{"apiGroups": []string{"apps"}, "resources": []string{"deployments"}, "verbs": verbs},
+			{"apiGroups": []string{"apps"}, "resources": []string{"replicasets"}, "verbs": read},
+			{"apiGroups": []string{""}, "resources": []string{"pods", "events"}, "verbs": read},
 		}}),
+		binding(ns, OperatorInstaller),
+		chartSource(c, ns, Operator, app.Package, intent.OperatorChartDigest),
+		kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", ns, Operator, fields{"spec": pinnedRelease(Operator, OperatorInstaller, Operator, values)}),
 	}
 }

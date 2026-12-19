@@ -88,14 +88,14 @@ func (k client) desired() []kubernetes.Object {
 	}
 	if len(k.registryAuth) > 0 {
 		secrets = append(secrets, flux.PullSecret(g.WorkloadNamespace, k.registryAuth))
-		if k.config.OperatorImage != "" {
-			secrets = append(secrets, flux.PullSecret(g.SyncNamespace, k.registryAuth))
+		if k.config.OperatorImageRef() != "" {
+			secrets = append(secrets, flux.PullSecret(intent.OperatorNamespace, k.registryAuth))
 		}
 	}
 	for i := range secrets {
 		secrets[i].Metadata.Labels = map[string]string{flux.OwnerLabel: flux.Owner, flux.InstanceLabel: k.config.Cluster.Trust.SystemUID}
 	}
-	// Seed credentials only after both namespaces and the reader are verified.
+	// Seed credentials only after the namespaces and the reader are verified.
 	index := slices.IndexFunc(objects, func(o kubernetes.Object) bool { return o.Kind == "GitRepository" })
 	return slices.Insert(objects, index, secrets...)
 }
@@ -114,7 +114,6 @@ func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, er
 	}
 	base := k.config
 	base.Charts = ""
-	base.OperatorImage = ""
 	base.Applications = nil
 	for _, original := range flux.BindingResources(base, nil, nil) {
 		if key(original) != key(o) {
@@ -145,6 +144,7 @@ func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, er
 func releaseObject(o kubernetes.Object) bool {
 	return o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret ||
 		o.Metadata.Name == flux.Operator || o.Kind == "HelmRepository" ||
+		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace ||
 		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
 }
 
@@ -177,7 +177,7 @@ func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([
 			missingRole = missingRole || o.Kind == "Role"
 			missingPrincipal = missingPrincipal || o.Kind == "ServiceAccount"
 		}
-		if releaseObject(o) {
+		if releaseObject(o) && o.Kind != "OCIRepository" && o.Kind != "HelmRelease" {
 			if live == nil {
 				gap = true
 			} else if gap {
@@ -227,11 +227,26 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			}
 		}
 	}
+	// A waiting HelmRelease or binding must not inherit the installer identity.
+	if k.uids["Namespace//"+intent.OperatorNamespace] != "" {
+		for _, o := range k.desired() {
+			if o.Metadata.Namespace != intent.OperatorNamespace || (o.Kind != "RoleBinding" && o.Kind != "HelmRelease" && o.Kind != "Role") {
+				continue
+			}
+			approved := map[string]string{}
+			if uid := k.uids[key(o)]; uid != "" {
+				approved[o.Metadata.Name] = uid
+			}
+			if err := k.checkInventory(ctx, intent.OperatorNamespace, o.APIVersion, o.Kind, approved); err != nil {
+				return fmt.Errorf("cannot verify dedicated %s inventory in %s", o.Kind, intent.OperatorNamespace)
+			}
+		}
+	}
 	bindings, err := k.list(ctx, rbac, "RoleBinding", "/apis/"+rbac+"/namespaces/"+apps+"/rolebindings")
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {g.SyncNamespace, flux.Operator}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.OperatorInstaller}}
 	if name, _, ok := k.config.RepositoryClient(); ok {
 		accounts = append(accounts, [2]string{g.SyncNamespace, flux.RepositoryBinding}, [2]string{flux.RepositoryNamespace, flux.RepositoryInstaller}, [2]string{flux.RepositoryNamespace, name})
 	}
@@ -295,13 +310,17 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 	}
 	if slices.ContainsFunc(changes, func(a action) bool {
+		// Restoring the isolated chart source or release grants no new permissions.
+		if a.object.Kind == "HelmRelease" || a.object.Kind == "OCIRepository" {
+			return false
+		}
 		return a.upgrade || a.object.Kind == "Role" || a.create && (releaseObject(a.object) || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount")
 	}) {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
 		principals := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}}
-		if k.config.OperatorImage != "" && k.uids["Deployment/"+g.SyncNamespace+"/"+flux.Operator] == "" {
-			principals = append(principals, [2]string{g.SyncNamespace, flux.Operator})
+		if k.config.OperatorImageRef() != "" && k.uids["HelmRelease/"+intent.OperatorNamespace+"/"+flux.Operator] == "" {
+			principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller})
 		}
 		for _, pair := range principals {
 			ns, sa := pair[0], pair[1]

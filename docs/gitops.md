@@ -20,8 +20,6 @@ spec:
   repository: ghcr.io/theking90000/chomage
 ```
 
-The Cluster pins the operator image by its multi-platform digest in `spec.operatorDigest`. Bootstrap checks that the controller becomes available even when no Applications are present.
-
 For private GHCR packages run `chomage create registry`. Keep the selected Registry name to attach a pull credential, or enter another name to create a separate Registry. If you choose a new Registry, select it with `Cluster.spec.registry`. The diff includes the credential reference and the encrypted Key.
 
 For `ghcr.io`, you can opt into GitHub CLI setup. Chomage checks the active account and only imports a classic token with exactly `read:packages`. Otherwise it prints a [token creation link](https://github.com/settings/tokens/new?scopes=read:packages&description=Chomage%20GHCR). Create the token for that account, paste it at the hidden prompt and review the Git diff. The assisted flow checks account and scopes. Package access still depends on that account's grants.
@@ -29,6 +27,31 @@ For `ghcr.io`, you can opt into GitHub CLI setup. Chomage checks the active acco
 Without `gh`, or if you decline, enter the registry username and read-only password or token manually. Leave the username blank for anonymous pulls. Credentials are bound to a single registry host.
 
 Commit and push, then run `chomage`. Bootstrap creates pull Secrets for the controller and [Flux chart source](https://fluxcd.io/flux/components/source/helmrepositories/#secret-reference) before starting them. The separately approved repository application also gets a local pull Secret for private charts and same-host images. Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source or replacing an isolated repository grant requires separate review.
+
+## Operator
+
+`chomage init` includes the following ordinary Application. Its name and package are reserved for bootstrap.
+
+```yaml
+apiVersion: chomage.dev/v1
+kind: Application
+metadata:
+  name: chomage-operator
+spec:
+  package: operator
+  version: 1.0.0
+  values:
+    image:
+      digest: sha256:c256733c0ce0d5b6c59ebedac636dbf474b2261beeb8369921e83d5d290eefdc
+```
+
+Bootstrap verifies the version and image against the release trusted by this CLI. It pins the [chart](../applications/operator/chart/) by OCI digest and creates the HelmRelease in `chomage-system`. A registry mirror must serve the same artifacts. A different operator build requires a CLI that trusts it.
+
+Bootstrap creates both ServiceAccounts and their RBAC. Helm manages the Deployment and release storage. The operator can reconcile releases only in the workload namespace. It skips its own Application. Deleting that declaration cannot garbage-collect the platform release. Run `chomage` to recreate a missing HelmRelease.
+
+```sh
+chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
+```
 
 ## Example Application
 
@@ -58,7 +81,7 @@ chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases.helm.t
 chomage kubectl -n chomage-apps describe application.chomage.dev welcome
 ```
 
-An Application's Ready condition reflects the observed HelmRelease generation. Inspect HelmRelease conditions for rollout details. A successful Flux Kustomization means the declarations were applied, independently of chart readiness.
+For ordinary workloads the Application's Ready condition reflects the observed HelmRelease generation. Inspect HelmRelease conditions for rollout details. A successful Flux Kustomization means the declarations were applied, independently of chart readiness.
 
 Machine, RetiredMachine, Network, NetworkMember, ClusterMember, Tunnel and Cluster remain inputs to privileged CLI operations. Key resources contain encrypted material in both the Flux artifact and Kubernetes. Restrict access to both. The operator does not decrypt keys or provision machines.
 

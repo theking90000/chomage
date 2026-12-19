@@ -186,7 +186,7 @@ func (s snapshot) allowed(path string, docs []document) bool {
 }
 
 func protected(before, after intent.Config) bool {
-	if !maps.Equal(before.Registries, after.Registries) || !reflect.DeepEqual(before.Tunnel, after.Tunnel) || before.Cluster.Name != after.Cluster.Name || before.ClusterResource() != after.ClusterResource() || !maps.Equal(before.Retired, after.Retired) {
+	if !reflect.DeepEqual(before.Applications[intent.OperatorName], after.Applications[intent.OperatorName]) || !maps.Equal(before.Registries, after.Registries) || !reflect.DeepEqual(before.Tunnel, after.Tunnel) || before.Cluster.Name != after.Cluster.Name || before.ClusterResource() != after.ClusterResource() || !maps.Equal(before.Retired, after.Retired) {
 		return true
 	}
 	// Runtime credentials must never authorize changing the code or

@@ -275,7 +275,7 @@ func (k client) repositoryReady(ctx context.Context, p repositoryPlan) (string, 
 	if !current(release, "HelmRelease", digest) {
 		return "waiting for the pinned repository application release", nil
 	}
-	if field(release, "status", "lastAttemptedRevision") != a.Version+"+"+strings.TrimPrefix(digest, "sha256:")[:12] {
+	if !chartVersionMatches(release, a.Version, digest) {
 		return "", fmt.Errorf("published OCI chart differs from version %s and its reviewed digest", a.Version)
 	}
 	// The release may have spent minutes waiting for its chart or rollout.

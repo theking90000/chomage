@@ -4,6 +4,7 @@ package flux
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"time"
 
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
@@ -94,8 +95,9 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	objects = append(objects, crds...)
 	if c.Charts != "" {
 		objects = append(objects, charts(apps, c.Charts, verbs, c.PullRegistry().Credential != "")...)
-		if c.OperatorImage != "" {
-			objects = append(objects, operatorResources(syncNS, apps, c.OperatorImage, c.PullRegistry().Credential != "")...)
+		if c.OperatorImageRef() != "" {
+			objects = slices.Insert(objects, 2, namespace(intent.OperatorNamespace))
+			objects = append(objects, operatorResources(c, verbs)...)
 		}
 	}
 	// Activate direct reconciliation last, after all APIs and accounts exist.

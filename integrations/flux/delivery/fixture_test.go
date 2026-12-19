@@ -182,8 +182,20 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 		var items []any
 		var api, kind string
 		switch path {
-		case "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
+		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
+		case "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-system/roles",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-system/rolebindings",
+			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-system/helmreleases":
+			items = []any{}
+			for id, o := range f.expected {
+				if collection(o) == path {
+					api, kind = o.APIVersion, o.Kind+"List"
+					if f.live[id] != nil {
+						items = append(items, f.live[id])
+					}
+				}
+			}
 		case "/apis/rbac.authorization.k8s.io/v1/namespaces/applications/rolebindings":
 			items = append([]any{}, f.bindings...)
 			for _, o := range f.live {

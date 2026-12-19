@@ -10,8 +10,6 @@ import (
 
 type ClusterSpec struct {
 	Registry          string `yaml:"registry,omitempty"`
-	OperatorDigest    string `yaml:"operatorDigest,omitempty"`
-	OperatorImage     string `yaml:"operatorImage,omitempty"`
 	Repository        string `yaml:"repository,omitempty"`
 	Charts            string `yaml:"charts,omitempty"`
 	Talos             string `yaml:"talos"`
@@ -29,10 +27,10 @@ const (
 
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
-	s := ClusterSpec{Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts, OperatorImage: c.OperatorImage}
+	s := ClusterSpec{Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts}
 	if c.Registry != "" {
-		s.Registry, s.OperatorDigest = c.Registry, c.OperatorDigest
-		s.OperatorImage, s.Charts = "", ""
+		s.Registry = c.Registry
+		s.Charts = ""
 	}
 	if g := c.GitOps; g != nil {
 		s.Repository = g.Repository
@@ -97,8 +95,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			}
 			c.Cluster = Cluster{Name: name, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			c.Charts = s.Charts
-			c.OperatorImage = s.OperatorImage
-			c.Registry, c.OperatorDigest = s.Registry, s.OperatorDigest
+			c.Registry = s.Registry
 			if s.Repository != "" {
 				if s.SyncNamespace == "" {
 					s.SyncNamespace = DefaultSync

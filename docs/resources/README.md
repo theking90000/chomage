@@ -31,7 +31,6 @@ metadata:
 spec:
   repository: ssh://git@git.example.org/team/workshop.git
   registry: chomage
-  operatorDigest: sha256:16790bf9a03dbd038412248965b0f03048fcdb0a6d898721fa076819ed06a36d
   talos: v1.14.8
   kubernetes: v1.37.1
   flux: v2.10.2
@@ -41,10 +40,8 @@ spec:
 |---|---|
 | `repository` | Canonical SSH URL for the private instance. Bootstrap and Flux use the same `main` branch. |
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
-| `registry`, `operatorDigest` | Select a Registry by name and choose the Application controller by image digest. Omit `charts` and `operatorImage` when selecting a Registry. |
-| `charts` | Alternative trusted `oci://` or `https://` source when using `operatorImage`. Keep registry credentials out of the URL. |
-| `operatorImage` | Registry image for the [Application controller](../gitops.md), pinned as `registry.example.org/team/chomage-operator@sha256:<digest>`. Set it with `charts` if using a separate image source. |
-| `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-repository` for the protected client. |
+| `registry` | Select a Registry by name for the operator and application charts. Omit `charts` when selecting a Registry. |
+| `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-system` for the operator and `chomage-repository` for the protected client. |
 
 CA fingerprints come from the encrypted signers. Chomage reads the cluster identity from the authenticated Kubernetes API.
 
@@ -53,6 +50,8 @@ CA fingerprints come from the encrypted signers. Chomage reads the cluster ident
 Init writes [Key resources](key.md) in a single YAML stream. Use `chomage recovery check` to display the public SSH keys again.
 
 ## Application
+
+Init declares [the operator](../gitops.md#operator) as an Application. Bootstrap manages that release. The running operator manages the others.
 
 An [example Application](../../applications/http/examples/welcome.yaml) specifies `spec.package`, an exact chart `spec.version` such as `1.0.0`, and optional chart-specific `spec.values`. A `values.machine` reference must name an active Machine. Publish the chart before using it. See [how Flux deploys changes](../gitops.md).
 

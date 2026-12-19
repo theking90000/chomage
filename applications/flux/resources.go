@@ -64,7 +64,7 @@ func definitions() []resourceDefinition {
 	}
 	return []resourceDefinition{
 		{"Cluster", object("talos kubernetes flux", fields{
-			"talos": text, "kubernetes": text, "flux": text, "repository": text, "charts": text, "operatorImage": text, "operatorDigest": text, "registry": text,
+			"talos": text, "kubernetes": text, "flux": text, "repository": text, "charts": text, "registry": text,
 			"syncNamespace": text, "workloadNamespace": text,
 			"trust": object("", fields{"talosCA": text, "kubernetesCA": text, "systemUID": text, "pending": text, "joining": text}),
 		})},

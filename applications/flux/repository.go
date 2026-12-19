@@ -70,20 +70,14 @@ func RepositoryResources(c intent.Config, reader, writer, knownHosts, registryAu
 	read := []string{"get", "list", "watch"}
 	namespace := kubernetes.Resource("v1", "Namespace", "", ns, nil)
 	namespace.Metadata.Labels = map[string]string{"pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/audit": "restricted"}
-	source := fields{
-		"interval": "10m0s", "url": strings.TrimSuffix(c.Charts, "/") + "/" + a.Package,
-		"ref":           fields{"digest": a.Repository.ChartDigest},
-		"layerSelector": fields{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"},
-	}
 	objects := []object{namespace}
 	if c.PullRegistry().Credential != "" {
 		if len(registryAuth) == 0 {
 			return nil, errors.New("missing private registry login")
 		}
 		objects = append(objects, PullSecret(ns, registryAuth))
-		source["secretRef"] = fields{"name": RegistrySecret}
 	}
-	objects = append(objects, kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", ns, RepositoryBinding, fields{"spec": source}), account(ns, name), account(ns, RepositoryInstaller))
+	objects = append(objects, chartSource(c, ns, RepositoryBinding, a.Package, a.Repository.ChartDigest), account(ns, name), account(ns, RepositoryInstaller))
 	grant := func(space, role, subjectNS, sa string, rules []fields) {
 		objects = append(objects, kubernetes.Resource(rbac, "Role", space, role, fields{"rules": rules}),
 			kubernetes.Resource(rbac, "RoleBinding", space, role, fields{
@@ -159,8 +153,26 @@ func repositorySpec(name string, a intent.Application, syncNS string) kubernetes
 	if tolerate, ok := a.Values["tolerateControlPlane"]; ok {
 		values["tolerateControlPlane"] = tolerate
 	}
-	return fields{"interval": "10m", "releaseName": name, "serviceAccountName": RepositoryInstaller,
-		"chartRef": fields{"kind": "OCIRepository", "name": RepositoryBinding},
+	return pinnedRelease(name, RepositoryInstaller, RepositoryBinding, values)
+}
+
+func chartSource(c intent.Config, ns, name, pkg, digest string) kubernetes.Object {
+	type fields = kubernetes.Fields
+	source := fields{
+		"interval": "10m0s", "url": strings.TrimSuffix(c.Charts, "/") + "/" + pkg,
+		"ref":           fields{"digest": digest},
+		"layerSelector": fields{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"},
+	}
+	if c.PullRegistry().Credential != "" {
+		source["secretRef"] = fields{"name": RegistrySecret}
+	}
+	return kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", ns, name, fields{"spec": source})
+}
+
+func pinnedRelease(name, installer, source string, values kubernetes.Fields) kubernetes.Fields {
+	type fields = kubernetes.Fields
+	return fields{"interval": "10m", "releaseName": name, "serviceAccountName": installer,
+		"chartRef": fields{"kind": "OCIRepository", "name": source},
 		"values":   values, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
 		"driftDetection": fields{"mode": "enabled"}}
 }

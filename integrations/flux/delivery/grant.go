@@ -75,7 +75,7 @@ func (g Grant) check(c intent.Config, now time.Time) error {
 	if !now.Before(g.Expires) {
 		return errors.New("delivery approval expired")
 	}
-	if !validScope(c) || g.Charts != c.Charts || g.OperatorImage != c.OperatorImage {
+	if !validScope(c) || g.Charts != c.Charts || g.OperatorImage != c.OperatorImageRef() {
 		return errors.New("delivery approval must match the configured chart repository and operator image")
 	}
 	s := c.GitOps
@@ -138,7 +138,7 @@ func (a approval) authorizedOnce(c intent.Config) (approval, error) {
 	s := c.GitOps
 	a.grant = Grant{
 		Expires: time.Now().Add(5 * time.Minute), SystemUID: c.Cluster.Trust.SystemUID,
-		Repository: s.Repository, Branch: s.Branch, Charts: c.Charts, OperatorImage: c.OperatorImage, SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace,
+		Repository: s.Repository, Branch: s.Branch, Charts: c.Charts, OperatorImage: c.OperatorImageRef(), SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace,
 		HostKeysSHA256: fmt.Sprintf("sha256:%x", sha256.Sum256(a.knownHosts)),
 		MachineUUID:    c.Machines[c.ControlPlanes()[0]].Identity.UUID,
 	}

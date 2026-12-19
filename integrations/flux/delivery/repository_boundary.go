@@ -32,6 +32,27 @@ func (k client) checkRetainedAccess(ctx context.Context) error {
 	return nil
 }
 
+// Refuse unreviewed grants or releases in a dedicated namespace.
+func (k client) checkInventory(ctx context.Context, space, api, kind string, approved map[string]string) error {
+	items, err := k.list(ctx, api, kind, "/apis/"+api+"/namespaces/"+space+"/"+strings.ToLower(kind)+"s")
+	if err != nil {
+		return err
+	}
+	found := map[string]string{}
+	for _, item := range items {
+		id := field(item, "metadata", "name")
+		uid := field(item, "metadata", "uid")
+		if id == "" || uid == "" || found[id] != "" || field(item, "metadata", "namespace") != space || child(item, "metadata")["deletionTimestamp"] != nil {
+			return errBoundary
+		}
+		found[id] = uid
+	}
+	if !maps.Equal(found, approved) {
+		return errBoundary
+	}
+	return nil
+}
+
 // The sync and repository namespaces are dedicated to platform use. Check
 // every namespaced grant, including an alternate binding to the same Role.
 // The caller also checks the actual declarative fields of each object.
@@ -61,21 +82,8 @@ func (k client) repositoryBoundary(ctx context.Context, objects []kubernetes.Obj
 					approved[o.Metadata.Name] = k.uids[key(o)]
 				}
 			}
-			items, err := k.list(ctx, api, kind, "/apis/"+api+"/namespaces/"+space+"/"+strings.ToLower(kind)+"s")
-			if err != nil {
+			if err := k.checkInventory(ctx, space, api, kind, approved); err != nil {
 				return err
-			}
-			found := map[string]string{}
-			for _, item := range items {
-				id := field(item, "metadata", "name")
-				uid := field(item, "metadata", "uid")
-				if id == "" || uid == "" || found[id] != "" || field(item, "metadata", "namespace") != space || child(item, "metadata")["deletionTimestamp"] != nil {
-					return errBoundary
-				}
-				found[id] = uid
-			}
-			if !maps.Equal(found, approved) {
-				return errBoundary
 			}
 		}
 	}

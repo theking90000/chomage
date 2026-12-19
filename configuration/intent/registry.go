@@ -34,21 +34,12 @@ func (c *Config) resolveRegistry(keys KeySet) error {
 		}
 	}
 	if c.Registry == "" {
-		if c.OperatorDigest != "" {
-			return errors.New("operatorDigest requires Cluster.spec.registry")
-		}
 		return nil
 	}
 	r, ok := c.Registries[c.Registry]
-	if !ok || c.Charts != "" || c.OperatorImage != "" {
-		return errors.New("reference a declared Registry and omit charts and operatorImage")
+	if !ok || c.Charts != "" {
+		return errors.New("reference a declared Registry and omit charts")
 	}
 	c.Charts = "oci://" + r.Repository + "/charts"
-	if c.OperatorDigest != "" {
-		if !Digest(c.OperatorDigest) {
-			return errors.New("operatorDigest must be a sha256 digest")
-		}
-		c.OperatorImage = r.Repository + "/images/operator@" + c.OperatorDigest
-	}
 	return nil
 }

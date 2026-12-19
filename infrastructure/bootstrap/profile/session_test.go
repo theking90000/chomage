@@ -38,14 +38,13 @@ func TestRecipientBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Registry = "packages"
-	c.OperatorDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	cluster, _ := files.Lookup("Cluster", c.Cluster.Name)
 	files[cluster], err = intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	resolved, err := files.Draft()
-	if err != nil || resolved.Charts != "oci://ghcr.io/example/chomage/charts" || resolved.OperatorImage != "ghcr.io/example/chomage/images/operator@"+c.OperatorDigest || resolved.ClusterResource() != c.ClusterResource() {
+	if err != nil || resolved.Charts != "oci://ghcr.io/example/chomage/charts" || resolved.ClusterResource() != c.ClusterResource() {
 		t.Fatal("registry resolution or round trip", err)
 	}
 	if err = s.CheckProposal(files, resolved); err != nil {

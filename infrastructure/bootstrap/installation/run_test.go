@@ -26,7 +26,16 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 		t.Fatal("accepted a platform without the Application controller")
 	}
 	c.Charts = "oci://registry.example.org/chomage/charts"
-	c.OperatorImage = "registry.example.org/chomage/images/operator@sha256:" + strings.Repeat("a", 64)
+	c.Registry = "packages"
+	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	c.Applications = map[string]intent.Application{}
+	untrusted := intent.DefaultOperator()
+	untrusted.Values["image"].(map[string]any)["digest"] = "sha256:" + strings.Repeat("b", 64)
+	c.Applications[intent.OperatorName] = untrusted
+	if c.DeliveryPrerequisites() == nil {
+		t.Fatal("Git writer could replace trusted operator code")
+	}
+	c.Applications[intent.OperatorName] = intent.DefaultOperator()
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""
 	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Address: m.Address}}

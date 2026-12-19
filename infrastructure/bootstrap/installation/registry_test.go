@@ -14,7 +14,6 @@ func TestGHCRSetup(t *testing.T) {
 	files, err := intent.ReadFiles(source.checkout.Directory())
 	must(t, err)
 	c.Registry = "chomage"
-	c.OperatorDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	must(t, files.Put("Cluster", c.Cluster.Name, "", c.ClusterResource()))
 	must(t, files.Put("Registry", "chomage", "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
 	c, err = files.Draft()

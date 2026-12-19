@@ -26,7 +26,7 @@ chomage --plan
 chomage
 ```
 
-The initial Registry points to `ghcr.io/theking90000/chomage` and uses anonymous pulls. Bootstrap installs the Application controller even when no Applications are declared. For private packages, [configure a pull credential](docs/gitops.md#registry) before installation.
+The initial Registry points to `ghcr.io/theking90000/chomage` and uses anonymous pulls. Init declares `Application/chomage-operator`. Bootstrap owns its accounts, permissions and the HelmRelease in `chomage-system`. Flux installs the [operator chart](applications/operator/chart/). For private packages, [configure a pull credential](docs/gitops.md#registry) before installation.
 
 Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
 

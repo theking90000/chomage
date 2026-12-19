@@ -35,10 +35,8 @@ type Config struct {
 	GitOps         *GitOps
 	Applications   map[string]Application
 	Charts         string
-	OperatorImage  string
 	Registries     map[string]Registry
 	Registry       string
-	OperatorDigest string
 }
 
 type Cluster struct {

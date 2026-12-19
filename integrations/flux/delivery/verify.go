@@ -74,6 +74,10 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 	}
 }
 
+func chartVersionMatches(release kubernetes.Fields, version, digest string) bool {
+	return intent.Digest(digest) && field(release, "status", "lastAttemptedRevision") == version+"+"+strings.TrimPrefix(digest, "sha256:")[:12]
+}
+
 func (k client) fluxRevision(oid string) string {
 	algorithm := "sha1"
 	if len(oid) == 64 {
@@ -106,10 +110,11 @@ func (k client) postconditions(ctx context.Context, oid string) (string, error) 
 		if o.Kind == "CustomResourceDefinition" && !established(live) {
 			pending = "waiting for " + o.Metadata.Name
 		}
-		if o.Kind == "Deployment" {
-			status := child(live, "status")
-			if status["observedGeneration"] == nil || status["observedGeneration"] != child(live, "metadata")["generation"] || status["availableReplicas"] != float64(1) || status["updatedReplicas"] != float64(1) {
-				pending = "waiting for the Chomage Application controller"
+		if o.Kind == "HelmRelease" && pending == "" {
+			if !current(live, o.Kind, intent.OperatorChartDigest) {
+				pending = "waiting for the Chomage Application controller HelmRelease"
+			} else if !chartVersionMatches(live, k.config.Applications[intent.OperatorName].Version, intent.OperatorChartDigest) {
+				return "", errors.New("operator chart version differs from the declared Application")
 			}
 		}
 		if pending == "" && fluxKind(o.Kind) && !current(live, o.Kind, revision) {

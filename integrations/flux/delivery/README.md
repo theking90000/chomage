@@ -9,7 +9,7 @@ exists. The [controller installer](../controllers) owns that separate step.
 
 An operator policy in the selected private profile's `delivery.json` binds
 the system UID, control plane UUID, exact Git URL and branch, both
-namespaces, Git host key digest, expiration, `operatorImage` and `charts`. A missing or
+namespaces, Git host key digest, expiration, the resolved operator image and chart source. A missing or
 empty `charts` field covers only a core binding with no applications.
 Enabling charts requires the exact canonical HTTPS or OCI URL from
 the selected Registry or `Cluster.spec.charts`, including any explicit port, path or trailing slash.
@@ -21,6 +21,10 @@ minutes through `Confirm`. The approval exists in memory and covers the same
 fields. A recovered profile carries no implicit write approval. The presence
 of a conflicting or expired policy blocks this one-run path. A Git
 publication always requires confirmation.
+
+## Platform release
+
+The [operator Application](../../../docs/gitops.md#operator) is mirrored by Flux. Bootstrap provisions the installer and runtime accounts, their roles and bindings, and the digest-pinned OCIRepository and HelmRelease. The HelmRelease is independent of the mirrored Application's lifetime. Readiness requires the expected chart version and digest at the current generation.
 
 ## Enabling Helm on a core binding
 

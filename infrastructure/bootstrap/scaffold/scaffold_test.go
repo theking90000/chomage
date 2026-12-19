@@ -220,11 +220,11 @@ func TestEmptyClone(t *testing.T) {
 	}
 	if c.Registry != "chomage" || c.PullRegistry() != (intent.Registry{Repository: intent.DefaultRegistry}) ||
 		c.Charts != "oci://"+intent.DefaultRegistry+"/charts" || c.DeliveryPrerequisites() != nil ||
-		!intent.Digest(c.OperatorDigest) || c.OperatorImage != intent.DefaultRegistry+"/images/operator@"+c.OperatorDigest {
+		!strings.HasPrefix(c.OperatorImageRef(), intent.DefaultRegistry+"/images/operator@sha256:") {
 		t.Fatal("initial instance must install the Application controller from anonymous GHCR")
 	}
-	if git(t, f.dir, "ls-files") != "cluster.yaml\nkeys.yaml\nregistry-chomage.yaml" {
-		t.Fatal("unexpected application or example files")
+	if git(t, f.dir, "ls-files") != "app-chomage-operator.yaml\ncluster.yaml\nkeys.yaml\nregistry-chomage.yaml" {
+		t.Fatal("unexpected initial resources")
 	}
 	f.assertOffline(t)
 }
@@ -327,7 +327,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	}
 	f.assertOffline(t)
 	notes := f.reviewed(t, "Commit locally on main?")
-	if files := git(t, f.dir, "ls-files"); files != "cluster.yaml\nkeys.yaml\nregistry-chomage.yaml" {
+	if files := git(t, f.dir, "ls-files"); files != "app-chomage-operator.yaml\ncluster.yaml\nkeys.yaml\nregistry-chomage.yaml" {
 		t.Fatal(files)
 	}
 	if _, err := os.Lstat(filepath.Join(f.root, "operator/chomage/workshop")); !os.IsNotExist(err) {

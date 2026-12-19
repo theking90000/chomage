@@ -132,12 +132,9 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 		delete(got, "status")
-	case "CustomResourceDefinition", "Deployment":
+	case "CustomResourceDefinition":
 		if !owned(live, "spec") || !controllers.MatchesSpec(o.Kind, child(want, "spec"), child(live, "spec")) {
 			return nil, foreign
-		}
-		if o.Kind == "Deployment" && reflect.DeepEqual(meta["annotations"], kubernetes.Fields{"deployment.kubernetes.io/revision": "1"}) {
-			delete(meta, "annotations")
 		}
 		got["spec"] = want["spec"]
 		delete(got, "status")
