@@ -11,9 +11,52 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/infrastructure/machines/peering"
 )
+
+const controlChange = "Set Talos memory requests to 384Mi for API server, 128Mi for controller manager and 48Mi for scheduler"
+
+func planMemory(p *reconcile.Plan, d observe.Discovery, dns dnsState) {
+	if needsControlPlaneRequests(d) {
+		p.Change("controlplane", "memory", controlChange)
+	}
+	if dns.failed && dns.memory == "32Mi" {
+		p.Block("coredns", "rollout", errDNSRollout.Error())
+	} else if action := dns.action(); action != "" {
+		p.Change("coredns", "memory", action)
+	}
+}
+
+func (live liveSession) applyMemory(ctx context.Context, c intent.Config, access observe.Access, d observe.Discovery, dns dnsState, step func(string)) (observe.Discovery, error) {
+	if needsControlPlaneRequests(d) {
+		step(controlChange)
+		if err := peering.ControlPlaneRequests(ctx, c, access, live.source.Verify); err != nil {
+			return d, err
+		}
+		step("Waiting for the control plane to recover")
+		var err error
+		d, err = waitForControlPlane(ctx, c, access)
+		if err != nil {
+			return d, err
+		}
+		dns, err = readDNS(ctx, access.Kubernetes)
+		if err != nil {
+			return d, err
+		}
+	}
+	if action := dns.action(); action != "" {
+		step(action)
+		if err := dns.reconcile(ctx, access.Kubernetes, live.source.Verify); err != nil {
+			return d, err
+		}
+		// Flux capacity checks need observations of the new replicas.
+		return access.Live(ctx, c)
+	}
+	return d, nil
+}
 
 func needsControlPlaneRequests(d observe.Discovery) bool {
 	m := d.ControlPlaneMemory

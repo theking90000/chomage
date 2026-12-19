@@ -50,3 +50,26 @@ func TestCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveCommandsRequirePinBeforeSession(t *testing.T) {
+	dir := t.TempDir()
+	data, err := os.ReadFile("../../tests/fixtures/offline/chomage.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Replace(data, []byte("  talos:"), []byte("  repository: ssh://git@git.example.org/group/instance.git\n  talos:"), 1)
+	if err := os.WriteFile(filepath.Join(dir, "instance.yaml"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	args := []string{"--config", dir}
+	if run(t.Context(), append(args, "--validate"), &out, &out) != 0 {
+		t.Fatal(out.String())
+	}
+	for _, live := range [][]string{append(args, "--plan"), args} {
+		out.Reset()
+		if run(t.Context(), live, &out, &out) != 2 || !strings.Contains(out.String(), "requires Application/chomage") {
+			t.Fatalf("%v should stop at the missing pin, got %s", live, out.String())
+		}
+	}
+}
