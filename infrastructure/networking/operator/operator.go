@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"syscall"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -78,7 +79,14 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 		if dst.Addr() != target || (dst.Port() != 50000 && dst.Port() != 6443) {
 			return nil, errTransport
 		}
-		return dial(ctx, dst)
+		conn, err := dial(ctx, dst)
+		// gonet reports a refused TCP connection as text, without an errno.
+		// Preserve the distinction between an unopened port and a TLS failure.
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "connect" && op.Net == "tcp" && op.Err.Error() == "connection was refused" {
+			return nil, syscall.ECONNREFUSED
+		}
+		return conn, err
 	}))
 	return out, func() { stop(); wg.Close() }, nil
 }

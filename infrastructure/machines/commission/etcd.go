@@ -49,7 +49,7 @@ func (s *session) etcd(ready bool) error {
 		// In v1.14.8 ServiceController publishes only running services.
 		// The separate service API below must confirm Preparing positively.
 		if running || len(member) != 0 {
-			return ErrUnsafe
+			return fmt.Errorf("%w, existing etcd service or member", ErrUnsafe)
 		}
 		return s.virgin()
 	}
@@ -83,38 +83,39 @@ func (s *session) virgin() error {
 		return err
 	}
 	if svc.GetId() != "etcd" {
-		return ErrUnsafe
+		return fmt.Errorf("%w, unexpected service identity", ErrUnsafe)
 	}
 	switch svc.State {
 	case "Waiting", "Starting":
 		return fmt.Errorf("%w, etcd startup", ErrPending)
 	case "Preparing":
 	default:
-		return ErrUnsafe
+		return fmt.Errorf("%w, unexpected service state", ErrUnsafe)
 	}
 	if !svc.Health.GetUnknown() || svc.Health.Healthy || svc.Health.LastMessage != "" && svc.Health.LastMessage != "Unknown" {
-		return ErrUnsafe
+		return fmt.Errorf("%w, unexpected service health", ErrUnsafe)
 	}
 	events := svc.Events.GetEvents()
 	if len(events) < 2 || len(events) > 64 {
-		return ErrUnsafe
+		return fmt.Errorf("%w, unexpected service event count", ErrUnsafe)
 	}
+	// ServiceInfo returns events oldest first. talosctl reverses them for display.
 	for i, e := range events {
 		if !e.GetTs().IsValid() {
-			return ErrUnsafe
+			return fmt.Errorf("%w, invalid service event timestamp", ErrUnsafe)
 		}
 		switch i {
 		case 0:
-			if e.State != "Preparing" || e.Msg != "Running pre state" {
-				return ErrUnsafe
+			if e.State != "Starting" || e.Msg != "Starting service" {
+				return fmt.Errorf("%w, unexpected starting event", ErrUnsafe)
 			}
 		case len(events) - 1:
-			if e.State != "Starting" || e.Msg != "Starting service" {
-				return ErrUnsafe
+			if e.State != "Preparing" || e.Msg != "Running pre state" {
+				return fmt.Errorf("%w, unexpected preparing event", ErrUnsafe)
 			}
 		default:
 			if e.State != "Waiting" || !strings.HasPrefix(e.Msg, "Waiting for ") {
-				return ErrUnsafe
+				return fmt.Errorf("%w, unexpected waiting event", ErrUnsafe)
 			}
 		}
 	}
@@ -124,37 +125,37 @@ func (s *session) virgin() error {
 		return ErrPending
 	}
 	if len(parent) == 0 || parent[0].GetRelativeName() != "." {
-		return ErrUnsafe
+		return fmt.Errorf("%w, invalid /var/lib listing", ErrUnsafe)
 	}
 	found := false
 	for _, f := range parent {
 		switch f.GetRelativeName() {
 		case "etcd.snapshot":
-			return ErrUnsafe
+			return fmt.Errorf("%w, snapshot exists", ErrUnsafe)
 		case "etcd":
 			if found || !os.FileMode(f.Mode).IsDir() || f.Link != "" {
-				return ErrUnsafe
+				return fmt.Errorf("%w, invalid etcd directory entry", ErrUnsafe)
 			}
 			found = true
 		}
 	}
 	if !found {
-		return ErrUnsafe
+		return fmt.Errorf("%w, missing etcd directory", ErrUnsafe)
 	}
 	entries, err := s.files("/var/lib/etcd")
 	if err != nil {
 		return ErrPending
 	}
 	if len(entries) != 1 || entries[0].GetRelativeName() != "." {
-		return ErrUnsafe
+		return fmt.Errorf("%w, etcd directory not empty or incomplete listing", ErrUnsafe)
 	}
 	f := entries[0]
 	if os.FileMode(f.Mode) != os.ModeDir|0700 || f.Uid != 60 || f.Gid != 60 || f.Link != "" || f.Size < 0 || f.Modified <= 0 {
-		return ErrUnsafe
+		return fmt.Errorf("%w, unexpected etcd directory metadata", ErrUnsafe)
 	}
 	for _, a := range f.Xattrs {
 		if a.Name == "security.selinux" && string(bytes.Trim(a.Data, "\x00\n")) != "system_u:object_r:etcd_data_t:s0" {
-			return ErrUnsafe
+			return fmt.Errorf("%w, unexpected etcd SELinux label", ErrUnsafe)
 		}
 	}
 	return nil

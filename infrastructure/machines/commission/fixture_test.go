@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -170,6 +171,8 @@ func fixture(t *testing.T, ready bool) (*session, *transcript) {
 			return nil, ErrUnsafe
 		}
 		svc := &machine.ServiceInfo{Id: "etcd", State: strings.Fields(lines[2])[1], Health: &machine.ServiceHealth{Unknown: strings.Contains(lines[3], "?")}, Events: &machine.ServiceEvents{}}
+		// The fixture is talosctl output. Restore the API's chronological order.
+		slices.Reverse(lines[4:])
 		for _, line := range lines[4:] {
 			state, text, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(line, "EVENTS ")), "["), "]: ")
 			msg, age, _ := strings.Cut(text, " (")

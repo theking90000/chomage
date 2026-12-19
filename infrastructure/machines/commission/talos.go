@@ -185,7 +185,7 @@ func (s *session) storage() error {
 		}
 		if id == "ETCD" {
 			if v.Type != "directory" {
-				return ErrUnsafe
+				return fmt.Errorf("%w, unexpected ETCD volume type", ErrUnsafe)
 			}
 		} else if v.Type != "partition" || !partition(want.Disk, v.Location) || (v.ParentLocation != "" && v.ParentLocation != want.Disk) {
 			return fmt.Errorf("%w, volume %s", ErrIdentity, id)
@@ -204,7 +204,7 @@ func (s *session) storage() error {
 	}
 	if etcd.VolumeID != "ETCD" || etcd.Requester != "service/etcd" || etcd.Target != "/var/lib/etcd" ||
 		!is(etcd.Detached, false) || !is(etcd.ReadOnly, false) {
-		return ErrUnsafe
+		return fmt.Errorf("%w, unexpected etcd mount", ErrUnsafe)
 	}
 	return nil
 }
@@ -240,7 +240,7 @@ func (s *session) status(ready bool) error {
 		return nil
 	}
 	if *st.Status.Ready {
-		return ErrUnsafe
+		return fmt.Errorf("%w, Talos already ready", ErrUnsafe)
 	}
 	// The controller computes this independently of the service table.
 	// Require a normal missing-etcd condition before accepting Preparing.
@@ -255,7 +255,7 @@ func (s *session) status(ready bool) error {
 			return fmt.Errorf("%w, Talos prerequisites", ErrPending)
 		case "services":
 			if !slices.Contains(strings.Split(condition.Reason, ", "), "etcd not running") {
-				return ErrUnsafe
+				return fmt.Errorf("%w, Talos does not report etcd as stopped", ErrUnsafe)
 			}
 		case "staticPods", "nodeReady":
 		default:
