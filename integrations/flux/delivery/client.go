@@ -30,6 +30,30 @@ type client struct {
 
 type bounded struct{ b bytes.Buffer }
 
+// kubectl exited without confirming whether the API received the request.
+var errRequest = errors.New("Kubernetes request failed")
+
+func requestError(diag []byte) error {
+	// Never include raw stderr. It can contain a manifest or Secret.
+	for _, status := range []string{
+		"Forbidden", "NotFound", "Invalid", "Unauthorized", "AlreadyExists",
+		"Conflict", "BadRequest", "x509", "ValidationError", "no matches for kind",
+	} {
+		if bytes.Contains(diag, []byte(status)) {
+			return fmt.Errorf("Kubernetes request failed (%s)", status)
+		}
+	}
+	for _, reason := range []string{
+		"TooManyRequests", "ServiceUnavailable", "timeout", "deadline exceeded",
+		"connection refused", "connection reset", "EOF", "failed to download openapi",
+	} {
+		if bytes.Contains(diag, []byte(reason)) {
+			return fmt.Errorf("%w (%s)", errRequest, reason)
+		}
+	}
+	return errRequest
+}
+
 func (w *bounded) Write(p []byte) (int, error) {
 	if len(p) > 4<<20-w.b.Len() {
 		return 0, errors.New("excessive Kubernetes response")
@@ -65,13 +89,10 @@ func (k client) kubectl(ctx context.Context, in []byte, args ...string) ([]byte,
 	cmd.Stdout, cmd.Stderr = &out, &diag
 	err = cmd.Run()
 	if err != nil {
-		// Static classification only. Stderr may contain a manifest or secret.
-		for _, status := range []string{"Forbidden", "NotFound", "Invalid", "Unauthorized", "AlreadyExists", "Conflict", "ServiceUnavailable", "timeout", "connection refused"} {
-			if bytes.Contains(diag.b.Bytes(), []byte(status)) {
-				return nil, fmt.Errorf("Kubernetes request failed (%s)", status)
-			}
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("%w (%s)", errRequest, ctx.Err())
 		}
-		return nil, errors.New("Kubernetes request failed")
+		return nil, requestError(diag.b.Bytes())
 	}
 	if diag.b.Len() != 0 {
 		return nil, errors.New("unexpected Kubernetes diagnostic")
@@ -124,7 +145,10 @@ func field(m map[string]any, path ...string) string {
 func (k client) checkUID(ctx context.Context) error {
 	o := kubernetes.Resource("v1", "Namespace", "", "kube-system", nil)
 	live, err := k.get(ctx, o)
-	if err != nil || field(live, "metadata", "uid") != k.config.Cluster.Trust.SystemUID {
+	if err != nil {
+		return fmt.Errorf("cannot verify cluster identity, %w", err)
+	}
+	if field(live, "metadata", "uid") != k.config.Cluster.Trust.SystemUID {
 		return errors.New("cluster identity changed or unavailable")
 	}
 	return nil

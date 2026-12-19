@@ -100,6 +100,19 @@ func (k client) dependencies(ctx context.Context, a action) error {
 }
 
 func (k client) apply(ctx context.Context, a action) error {
+	err := k.applyOnce(ctx, a)
+	if !a.create || !errors.Is(err, errRequest) || ctx.Err() != nil || k.uids[key(a.object)] != "" {
+		return err
+	}
+	// Reobserve once. stable requires the target to still be absent, and
+	// submit rechecks the approved revision before a create-only POST.
+	if retry := k.applyOnce(ctx, a); retry != nil {
+		return fmt.Errorf("%v, recheck failed, %w", err, retry)
+	}
+	return nil
+}
+
+func (k client) applyOnce(ctx context.Context, a action) error {
 	if err := k.approval.valid(k.config); err != nil {
 		return err
 	}
@@ -128,7 +141,7 @@ func (k client) apply(ctx context.Context, a action) error {
 
 // submit revalidates the Git commit and cluster identity at dispatch. The
 // caller has already checked the complete binding and operation-specific
-// consent. A lost receipt is never retried in the same process.
+// consent. Never replay a write here without observing the target again.
 func (k client) submit(ctx context.Context, a action) error {
 	payload, err := json.Marshal(a.object)
 	if err != nil {
