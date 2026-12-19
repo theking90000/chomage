@@ -1,10 +1,27 @@
 # From a resource to a release
 
-The private repository contains [Chomage resources](resources/README.md). Bootstrap installs the [custom resource definitions](../applications/flux/resources.go) that teach Kubernetes those types. Flux applies the YAML on `main` directly to the workload namespace using the `chomage-reconcile` account, which can write only Chomage resources. The instance needs no generated branch, rewrite rules or Kustomize files.
+The private repository contains [Chomage resources](resources/README.md). Flux installs their [custom resource definitions](../applications/chomage-crds/chart/crds/) from a separate chart. Flux applies the YAML on `main` directly to the workload namespace using the `chomage-reconcile` account, which can write only Chomage resources. The instance needs no generated branch, rewrite rules or Kustomize files.
+
+## Chomage API definitions
+
+Bootstrap first installs Flux and the APIs Flux needs to run. It then seeds an independent OCIRepository and HelmRelease, both named `chomage-crds` in the `chomage-crds` namespace. The source uses the selected Registry and a digest [pinned in the product](../applications/flux/resources.go). The release needs no Application, Git artifact or running Chomage operator.
+
+Flux uses `chomage-crds-install` for this release. Its namespaced Role covers Helm storage Secrets. Its ClusterRole permits CRD creation, listing and watching, with get and update operations limited to the approved names. An admission policy restricts writes to the approved namespaced `chomage.dev` definitions and checks ownership on updates. The installer cannot delete CRDs, deploy workloads or grant permissions. Ordinary releases keep their own accounts and skip CRD installation.
+
+On install and upgrade, [Flux CreateReplace](https://fluxcd.io/flux/components/helm/helmreleases/#controlling-the-lifecycle-of-custom-resource-definitions) creates missing definitions and updates existing ones without deleting omitted definitions. These operations run at chart installation or upgrade. A ready HelmRelease records the release outcome and does not prove that every CRD remains unchanged between upgrades.
+
+Bootstrap waits for the pinned release before creating the instance Kustomization. An existing Kustomization can retry a blocked revision once the new API is available. To inspect each stage, run
+
+```sh
+chomage kubectl -n chomage-crds get ocirepositories,helmreleases
+chomage kubectl get crd clusteraccesses.chomage.dev
+chomage kubectl -n chomage-sync get kustomizations
+chomage kubectl get clusteraccess -A
+```
 
 ## Ownership
 
-One controller's output becomes the next controller's desired state. An event tells a controller when to look. The difference between desired and observed state tells it whether to act.
+The [ownership matrix](ownership.md) covers the whole platform. One controller's output becomes the next controller's desired state. An event tells a controller when to look. The difference between desired and observed state tells it whether to act.
 
 ```text
 Git → Application → HelmRelease → Deployment → ReplicaSet → Pod

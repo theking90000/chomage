@@ -4,7 +4,9 @@ An instance is a set of [resources](resources/README.md) on one Git branch. The 
 
 ## Ownership
 
-Bootstrap establishes the trust, networking, Kubernetes APIs, Flux controllers and permissions needed for continuous reconciliation. The bootstrap CLI owns the [operator HelmRelease](resources/application.md#reserved-application) and any [repository access grant](resources/README.md#repositoryapplication).
+The [ownership matrix](ownership.md) lists responsibilities that belong to bootstrap, the cluster or both.
+
+Bootstrap establishes the trust, networking, Kubernetes APIs, Flux controllers and permissions needed for continuous reconciliation. The bootstrap CLI owns the [CRD HelmRelease](gitops.md#chomage-api-definitions), the [operator HelmRelease](resources/application.md#reserved-application) and any [repository access grant](resources/README.md#repositoryapplication).
 
 Flux applies Chomage resources directly. The [Application controller](../applications/operator/) translates ordinary Applications into HelmReleases in the workload namespace. Flux's Helm controller manages the resulting releases. See the [reconciliation flow](gitops.md#ownership) for how each controller detects changes.
 

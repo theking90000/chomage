@@ -24,6 +24,8 @@ publication always requires confirmation.
 
 ## Platform release
 
+The [Chomage API release](../../../docs/gitops.md#chomage-api-definitions) is independent of the Git artifact. Bootstrap prepares its installer boundary and pins the chart before activating instance sync. Flux owns schema installation and upgrades.
+
 The [operator Application](../../../docs/gitops.md#operator) is mirrored by Flux. Bootstrap provisions the installer and runtime accounts, their roles and bindings, and the digest-pinned OCIRepository and HelmRelease. The HelmRelease is independent of the mirrored Application's lifetime. Bootstrap waits for the GitRepository artifact and Kustomization's applied revision to match the checkout before changing the operator chart, release or self-update grant. Revocation can proceed immediately. Readiness requires the expected chart version and digest at the current generation.
 
 ## Enabling Helm on a core binding

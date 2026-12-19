@@ -1,0 +1,48 @@
+# Reconciliation ownership
+
+**Git holds desired state.** The CLI runs once with master authority. Flux, the Chomage controllers, Talos and Kubernetes keep running after the CLI exits. A controller observing an object does not necessarily have permission to change it.
+
+The matrix classifies the **effect** of a declaration. For example, Flux can synchronize a `ClusterAccess` object while only bootstrap can change the Talos firewall. “Both” identifies a handoff or a shared calculation. The last column says which component can write each part.
+
+| Change or responsibility | Owner | Who acts |
+| --- | --- | --- |
+| Recover credentials from a private checkout and master password | Bootstrap only | The [profile code](../infrastructure/bootstrap/profile/) decrypts identities, derives public keys and prepares temporary clients. Master material stays outside Kubernetes. |
+| Verify the checkout, remote revision, machine identity, cluster identity and trust anchors before privileged writes | Bootstrap only | The CLI stops on inconsistent or ambiguous evidence. |
+| `Machine` discovery and Debian handoff | Bootstrap only | The [installer](../infrastructure/bootstrap/installation/) verifies SSH and hardware, prepares Talos and requires approval before disk erasure. |
+| `Cluster` and `ClusterMember` provisioning | Bootstrap only | Install the first control plane, initialize an observed empty etcd once and join declared workers. Version declarations constrain installation and verification. They do not schedule automatic upgrades. |
+| `RetiredMachine` | Bootstrap only | Detect a surviving retired identity and stop for review. No automatic drain, voter removal or wipe. |
+| `Network`, `NetworkMember` and WireGuard `Key` changes on hosts | Bootstrap only | Render and verify peers, routes, forwarding and network isolation. Apply supported Talos configuration changes. External peers import their own [exported configurations](resources/network.md#export-a-client-configuration). |
+| `ClusterAccess`, inferred node rules and recovery access | Bootstrap only | Derive the Talos firewall from membership and explicit API grants. Reconcile grant removal from Git. These grants confer connectivity only. |
+| Control plane and CoreDNS memory requests | Bootstrap only | Apply [targeted adjustments](../infrastructure/bootstrap/memory.go) to recognized configurations. |
+| Flux installation and Flux's **own** CRDs | Bootstrap only | Install the [pinned Flux controllers and prerequisites](../integrations/flux/controllers/) needed before a HelmRelease can exist. |
+| Trust boundaries | Bootstrap only | Own platform namespaces, service accounts, RBAC, admission policies and the operator self-update grant. |
+| Git, operator age and `Registry` credentials | Bootstrap only | Project scoped Secrets for the Git reader, separate writer, operator identity and private package pulls. Project repository application credentials only under their explicit grant. |
+| Platform source and release specifications | Bootstrap only | Seed the GitRepository, Kustomization, HelmRepository, pinned platform OCIRepositories and privileged HelmReleases. Verify supported repairs. The operator image field is covered below. |
+| `RepositoryApplication` authorization | Bootstrap only | Check isolation, capacity, chart and Git access before seeding the protected release in `chomage-repository`. Removing the declaration requires explicit review of retained access. |
+| Git and OCI artifact retrieval | Cluster only | Flux source-controller fetches the configured revision or digest and publishes artifact status. |
+| Chomage **CRD objects** | Cluster only | Flux helm-controller installs and upgrades the [schema chart](../applications/chomage-crds/chart/crds/) using the dedicated installer. |
+| Chomage **resource instances** | Cluster only | Flux kustomize-controller applies and prunes declarations from `main` in the workload namespace. This includes encrypted `Key` objects. |
+| Ordinary `Application` → HelmRelease | Cluster only | The [Application controller](../applications/operator/application.go) creates or corrects its owned release, reports readiness and refuses foreign releases. Kubernetes garbage collection follows the owner reference on removal. |
+| Helm installation, upgrade and workload drift | Cluster only | Flux helm-controller uses each release's installer identity. It reconciles the operator, ordinary apps and approved repository apps. Helm maintains release history. |
+| Workload lifecycle | Cluster only | Kubernetes controllers maintain Deployments, ReplicaSets, Pods and Services. The scheduler places Pods and kubelets run them. |
+| Host runtime and cluster services | Cluster only | Talos applies machine configuration and runs node services. Kubernetes and etcd maintain runtime state. No in-cluster Chomage controller receives Talos admin credentials. |
+| Platform recovery | Both | Bootstrap re-establishes the trusted foundation on verified machines. Flux and the controllers repopulate declarations and workloads from Git. Application data requires its own recovery source. |
+| Chomage API availability | Both | Bootstrap pins the CRD source and HelmRelease. Flux installs the definitions. Bootstrap checks the release digest and readiness before activating instance sync. |
+| Network verification and status | Both | The CLI verifies live networking and records `Network.status.verifiedPlan`. The [Network controller](../applications/operator/network.go) compares the declared inputs with that fingerprint and publishes conditions. A matching fingerprint describes the last verification. |
+| Operator image digest | Both | Bootstrap reconciles the Git digest on every run. When `Cluster.spec.operator.selfUpdate` is enabled and granted, the controller can patch the same field on its own HelmRelease. Flux performs the rollout. |
+| Health and convergence | Both | Controllers publish status and conditions. The CLI compares live Talos, Kubernetes, etcd, Flux and release observations with the trusted checkout. |
+
+## When to run the CLI
+
+- **An ordinary application changes.** Commit and push. The running controllers handle it.
+- **A laptop gains cluster access.** Commit and push, then run `chomage`. The object can appear in Kubernetes before the firewall changes.
+- **A new Chomage API ships.** Run the updated CLI once. The [CRD release](gitops.md#chomage-api-definitions) can install even when an unknown kind has blocked the instance revision. No platform YAML belongs in the instance.
+- **The cluster is gone.** Recover the [private instance](recovery.md), restore access to external dependencies and run `chomage` against verified replacement machines.
+
+## Outside the reconciliation loop
+
+`chomage init`, `chomage create`, manual Git edits and an authorized dashboard are explicit editors. They can propose changes to Git. Reconciliation never commits them. `--validate`, `--plan`, `recovery check` and WireGuard export are inspection or recovery tools. The `kubectl` and `talosctl` wrappers run the user's requested client commands.
+
+The chart also carries the `Tunnel` schema. New encrypted instances declare `Network` and `NetworkMember`. Bootstrap derives the runtime tunnel. No separate Tunnel controller runs.
+
+Git hosting, registry availability, provider lifecycle, external devices and application backups remain external responsibilities. Product workflows publish artifacts separately. No controller currently selects newer OCI versions and writes them back to Git.

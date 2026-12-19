@@ -9,7 +9,7 @@ Chomage manages a Talos and Kubernetes platform from a private Git instance. Thi
        machines · trust · network  releases · services · dashboard
 ```
 
-Start with the [resource reference](docs/resources/README.md) to see what each declaration controls and [how a change reaches a Pod](docs/gitops.md#ownership).
+See the [ownership matrix](docs/ownership.md) for what needs a CLI run and what the cluster reconciles continuously. Start with the [resource reference](docs/resources/README.md) to see what each declaration controls and [how a change reaches a Pod](docs/gitops.md#ownership).
 
 ## Start
 
@@ -42,7 +42,7 @@ On a new workstation, clone the private instance and run `chomage recovery check
 
 | Area | Contents |
 |---|---|
-| [Applications](applications/) | [Dashboard](applications/dashboard/), [Flux binding](applications/flux/), [HTTP test](applications/http/) and their deployment definitions |
+| [Applications](applications/) | [Dashboard](applications/dashboard/), [Flux binding](applications/flux/), [Chomage CRDs](applications/chomage-crds/chart/), [HTTP test](applications/http/) and their deployment definitions |
 | [Infrastructure](infrastructure/) | [Bootstrap](infrastructure/bootstrap/), [machine discovery](infrastructure/machines/) and [pre-cluster networking](infrastructure/networking/) |
 | [Integrations](integrations/) | Git, Kubernetes, Flux reconciliation and encrypted recovery |
 | [Configuration](configuration/intent/) | Shared, strict parser for instance documents |

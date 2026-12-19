@@ -26,7 +26,7 @@ Git holds the desired state. Each controller reads the resources it manages, com
 
 For example, a Machine can exist on its own. A ClusterMember gives it a role and a NetworkMember gives it connectivity. The references express the desired relationships regardless of which document appears first.
 
-See [how the controllers cooperate](../gitops.md#ownership) and [what a change to an Application does](application.md).
+See the [ownership matrix](../ownership.md), [how the controllers cooperate](../gitops.md#ownership) and [what a change to an Application does](application.md).
 
 ## Cluster
 
@@ -85,7 +85,7 @@ Use the former name and hardware UUID. Both must be absent from the active inven
 
 ## Editing and validation
 
-The optional `chomage create` editors for `machine`, `network`, `networkmember`, `clustermember` and `registry` show the Git diff before committing and pushing. You can also edit, commit and push the YAML directly.
+The optional `chomage create` editors for `machine`, `network`, `networkmember`, `clustermember`, `clusteraccess` and `registry` show the Git diff before committing and pushing. You can also edit, commit and push the YAML directly.
 
 Run `chomage --validate` from the instance directory. It checks all resource documents together and requires no password. Run `chomage recovery check` to verify the encrypted contents. Use `chomage --plan` for a read-only preview. Commit reviewed changes before running `chomage`.
 
