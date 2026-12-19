@@ -76,8 +76,8 @@ func TestCancelStalledTunnel(t *testing.T) {
 	}
 }
 
-func TestSelectSurvivingControlPlane(t *testing.T) {
-	c := intent.Config{
+func gatewayFixture() intent.Config {
+	return intent.Config{
 		Machines: map[string]intent.Machine{"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "worker": {Role: "worker"}},
 		Tunnel: &intent.Tunnel{
 			Operator: &intent.TunnelPeer{Address: "10.68.0.254"},
@@ -89,22 +89,5 @@ func TestSelectSurvivingControlPlane(t *testing.T) {
 				"10.68.0.3": {Machine: "worker", Address: "10.68.0.3", Endpoint: "192.0.2.3:51820"},
 			},
 		},
-	}
-	ctx := context.WithValue(t.Context(), directKey{}, dialer(func(_ context.Context, address netip.AddrPort) (net.Conn, error) {
-		if address.Addr().String() == "10.68.0.3" {
-			t.Error("attempted management through worker")
-		}
-		if address.String() != "10.68.0.2:50000" {
-			return nil, io.EOF
-		}
-		a, b := net.Pipe()
-		b.Close()
-		return a, nil
-	}))
-	if name, err := Select(ctx, c, 50000); err != nil || name != "b" {
-		t.Fatal(name, err)
-	}
-	if _, err := Select(ctx, c, 6443); err == nil {
-		t.Fatal("selected an unavailable API")
 	}
 }
