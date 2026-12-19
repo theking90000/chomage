@@ -22,8 +22,12 @@ import (
 type ca struct{ Crt, Key string }
 
 type secrets struct {
-	Cluster    struct{ ID, Secret string }
-	Secrets    struct{ BootstrapToken, SecretboxEncryptionSecret, AESCBCEncryptionSecret string }
+	Cluster struct{ ID, Secret string }
+	Secrets struct {
+		BootstrapToken            string
+		SecretboxEncryptionSecret string `yaml:",omitempty"`
+		AESCBCEncryptionSecret    string `yaml:",omitempty"`
+	}
 	TrustdInfo struct{ Token string }
 	Certs      struct {
 		OS, Etcd, K8s, K8sAggregator ca
@@ -80,6 +84,10 @@ func (c ca) pair() *x509.Certificate {
 }
 
 func parseSecrets(raw []byte) (*secrets, error) {
+	return checkedSecrets(raw, map[string]bool{})
+}
+
+func checkedSecrets(raw []byte, seen map[string]bool) (*secrets, error) {
 	s := new(secrets)
 	if !decodeOne(raw, s) || !random32(s.Cluster.ID) || !random32(s.Cluster.Secret) ||
 		!token.MatchString(s.TrustdInfo.Token) || !token.MatchString(s.Secrets.BootstrapToken) ||
@@ -88,7 +96,6 @@ func parseSecrets(raw []byte) (*secrets, error) {
 		return nil, errInput
 	}
 	now := time.Now()
-	seen := map[string]bool{}
 	for _, issuer := range []ca{s.Certs.OS, s.Certs.Etcd, s.Certs.K8s, s.Certs.K8sAggregator} {
 		root := issuer.pair()
 		if root == nil || !root.IsCA || root.KeyUsage&x509.KeyUsageCertSign == 0 || !bytes.Equal(root.RawSubject, root.RawIssuer) ||

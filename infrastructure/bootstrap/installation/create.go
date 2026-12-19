@@ -11,29 +11,24 @@ import (
 )
 
 const createUsage = `Usage
-  chomage create [machine|tunnel]
-  chomage publish
+  chomage create machine|network|networkmember|clustermember
 
-Create a resource interactively or publish existing YAML edits. Both commands
-review the exact diff, commit and push without applying infrastructure changes.
+Review one diff, commit and push. A NetworkMember includes a new WireGuard Key.
 `
 
-func Edit(ctx context.Context, command string, args []string, out io.Writer) error {
+func Edit(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, err := io.WriteString(out, createUsage)
 		return err
 	}
-	var kind string
-	if command == "create" {
-		kind = "machine"
-		if len(args) == 1 {
-			kind = strings.ToLower(args[0])
-		}
-		if len(args) > 1 || kind != "machine" && kind != "tunnel" {
-			return errors.New("use chomage create [machine|tunnel]")
-		}
-	} else if command != "publish" || len(args) != 0 {
-		return errors.New("use chomage publish")
+	if len(args) != 1 {
+		return errors.New(createUsage)
+	}
+	kind := strings.ToLower(args[0])
+	switch kind {
+	case "machine", "network", "networkmember", "clustermember":
+	default:
+		return errors.New(createUsage)
 	}
 	files, err := intent.ReadFiles(".")
 	if err != nil {
@@ -48,8 +43,7 @@ func Edit(ctx context.Context, command string, args []string, out io.Writer) err
 		return err
 	}
 	defer keys.Close()
-	_, err = prepare(ctx, ".", c, keys, terminal{out: out}, kind)
-	return err
+	return prepare(ctx, ".", c, keys, terminal{out: out}, kind)
 }
 
 func (t terminal) askDefault(ctx context.Context, label, fallback string) (string, error) {
@@ -63,93 +57,104 @@ func (t terminal) askDefault(ctx context.Context, label, fallback string) (strin
 	return answer, err
 }
 
-func (t terminal) tunnel(ctx context.Context, c intent.Config) (string, intent.Tunnel, error) {
-	var spec intent.Tunnel
-	if c.Tunnel != nil {
-		return "", spec, errors.New("a Tunnel already exists")
-	}
-	if c.Cluster.Trust != (intent.Trust{}) {
-		return "", spec, errors.New("a Tunnel must be declared before the first enrollment")
-	}
-	planes := c.ControlPlanes()
-	if len(planes) != 1 {
-		return "", spec, errors.New("create the control plane Machine first with chomage create machine")
-	}
-	spec.Hub = planes[0]
-	name, err := t.askDefault(ctx, "Tunnel name for hub "+spec.Hub, "backbone")
-	if err != nil {
-		return "", spec, err
-	}
-	var endpoint string
-	if ip := c.Machines[spec.Hub].Address; intent.TransportSource(ip) {
-		endpoint = ip + ":51820"
-	}
-	spec.Endpoint, err = t.askDefault(ctx, "Public WireGuard endpoint (IPv4:UDP-port)", endpoint)
-	if err != nil {
-		return "", spec, err
-	}
-	spec.Subnet, err = t.askDefault(ctx, "Private IPv4 subnet outside your existing networks", "10.68.0.0/24")
-	return name, spec, err
-}
-
-// Collect only declared fields. Both the explicit create command and the
-// first-run wizard operate on a private copy until the diff is approved.
-func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Config, kind string) (intent.Config, error) {
+func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Config, keys *profile.Session, kind string) error {
 	var name string
 	var spec any
+	var err error
 	switch kind {
 	case "machine":
 		kind = "Machine"
-		first := len(c.Machines) == 0
-		if !first && c.Tunnel == nil {
-			return c, errors.New("workers require a Tunnel declared before the first enrollment")
-		}
-		id, target, err := t.machine(ctx, first)
-		if err != nil {
-			return c, err
+		id, target, e := t.machine(ctx)
+		if e != nil {
+			return e
 		}
 		name = id
-		role := "worker"
-		if first {
-			role = "controlplane"
+		m := intent.Machine{Address: target.Address}
+		if target.User != "debian" || target.Port != 22 {
+			m.Provisioning = &intent.Provisioning{User: target.User, Port: target.Port}
 		}
-		spec = intent.Machine{Role: role, Address: target.Address, Provisioning: &intent.Provisioning{User: target.User, Port: target.Port}}
-	case "tunnel":
-		kind = "Tunnel"
-		id, tunnel, err := t.tunnel(ctx, c)
-		if err != nil {
-			return c, err
-		}
-		name, spec = id, tunnel
-	default:
-		return c, errors.New("choose machine or tunnel")
-	}
-	if _, err := files.Declare(kind, name, spec); err != nil {
-		return c, err
-	}
-	return files.Draft()
-}
-
-func (t terminal) firstMachine(ctx context.Context, files intent.Files, c intent.Config) (intent.Config, error) {
-	err := t.interactive(func(t terminal) error {
-		var err error
-		c, err = t.declare(ctx, files, c, "machine")
+		spec = m
+	case "network":
+		kind = "Network"
+		name, err = t.askDefault(ctx, "Network name", "backbone")
 		if err != nil {
 			return err
 		}
-		answer, err := t.ask(ctx, "Use a WireGuard Tunnel for private access? [Y/n]")
+		subnet, e := t.askDefault(ctx, "Private IPv4 subnet", "10.68.0.0/24")
+		if e != nil {
+			return e
+		}
+		spec = intent.Network{Subnet: subnet}
+	case "networkmember":
+		kind = "NetworkMember"
+		var member intent.NetworkMember
+		member.Network, err = t.ask(ctx, "Network name")
 		if err != nil {
 			return err
 		}
-		switch strings.ToLower(answer) {
-		case "", "y", "yes":
-			c, err = t.declare(ctx, files, c, "tunnel")
+		if _, ok := c.Networks[member.Network]; !ok {
+			return errors.New("unknown Network")
+		}
+		member.Machine, err = t.ask(ctx, "Machine name (blank for an external peer)")
+		if err != nil {
 			return err
-		case "n", "no":
-			return nil
+		}
+		if member.Machine != "" {
+			if _, ok := c.Machines[member.Machine]; !ok {
+				return errors.New("unknown Machine")
+			}
+		}
+		def := ""
+		if member.Machine != "" {
+			def = member.Machine + "-" + member.Network
+		}
+		name, err = t.askDefault(ctx, "NetworkMember name", def)
+		if err != nil {
+			return err
+		}
+		member.Address, err = t.ask(ctx, "Private IPv4 address in "+c.Networks[member.Network].Subnet)
+		if err != nil {
+			return err
+		}
+		member.Endpoint, err = t.ask(ctx, "Reachable IPv4:UDP-port (blank for outbound only)")
+		if err != nil {
+			return err
+		}
+		relay, e := t.askDefault(ctx, "Allow forwarding between peers (yes/no)", "no")
+		if e != nil {
+			return e
+		}
+		switch strings.ToLower(relay) {
+		case "yes", "y":
+			member.Relay = true
+		case "no", "n":
 		default:
-			return errCancelled
+			return errors.New("expected yes or no")
 		}
-	})
-	return c, err
+		member.Key = name + "-wireguard"
+		if err = keys.AddWireKey(files, member.Key); err != nil {
+			return err
+		}
+		spec = member
+	case "clustermember":
+		kind = "ClusterMember"
+		machine, e := t.ask(ctx, "Machine name")
+		if e != nil {
+			return e
+		}
+		role := "controlplane"
+		if len(c.ControlPlanes()) > 0 {
+			role = "worker"
+		}
+		role, err = t.askDefault(ctx, "Cluster role (controlplane/worker)", role)
+		if err != nil {
+			return err
+		}
+		name = machine + "-" + c.Cluster.Name
+		spec = intent.ClusterMember{Machine: machine, Cluster: c.Cluster.Name, Role: role}
+	default:
+		return errors.New(createUsage)
+	}
+	_, err = files.Declare(kind, name, spec)
+	return err
 }

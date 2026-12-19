@@ -15,8 +15,8 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 )
 
-const httpsRepo = "https://git.example.org/team/lab.git"
-const sshRepo = "ssh://git@git.example.org/team/lab.git"
+const httpsRepo = "https://github.com/team/lab.git"
+const sshRepo = "ssh://git@github.com/team/lab.git"
 
 type fixture struct {
 	root, dir, remote string
@@ -34,6 +34,7 @@ func fresh(t *testing.T) *fixture {
 	}
 	f := &fixture{root: root, dir: filepath.Join(root, "workshop"), remote: filepath.Join(root, "server.git")}
 	t.Setenv("HOME", root)
+	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_AUTHOR_NAME", "Test Operator")
@@ -48,7 +49,7 @@ set -eu
 case " $* " in
  *" ls-remote "*|*" push "*)
   echo "$*" >> "$SCAFFOLD_TEST_LOG"
-  set -- -c "url.$SCAFFOLD_TEST_REMOTE.insteadOf=https://git.example.org/team/lab.git" "$@"
+  set -- -c "url.$SCAFFOLD_TEST_REMOTE.insteadOf=https://github.com/team/lab.git" "$@"
   ;;
 esac
 exec "$SCAFFOLD_TEST_GIT" -c protocol.allow=never -c protocol.file.allow=always "$@"
@@ -84,7 +85,7 @@ func (f *fixture) assertOffline(t *testing.T) {
 }
 
 // Compare the displayed bytes with an independent rendering of the actual
-// commit, including every armor line in the encrypted Key resources.
+// commit, including every ciphertext in the encrypted Key resources.
 func (f *fixture) reviewed(t *testing.T, question string) string {
 	t.Helper()
 	patch := git(t, f.dir, "show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "HEAD", "--") + "\n"
@@ -139,7 +140,7 @@ func TestInitialCommitIdentity(t *testing.T) {
 				t.Setenv("GIT_COMMITTER_EMAIL", "committer@example.org")
 			}
 			before := gitEnv()
-			if err := f.run(t, "", f.dir, "--non-interactive", "--no-push"); err != nil {
+			if err := f.run(t, "y\n", f.dir, "--repository", httpsRepo, "--no-push"); err != nil {
 				t.Fatal(err)
 			}
 			f.assertOffline(t)
@@ -160,7 +161,7 @@ func TestInitialCommitIdentity(t *testing.T) {
 
 func TestLocalInitCreatesDraft(t *testing.T) {
 	f := fresh(t)
-	if err := f.run(t, "", "--non-interactive", f.dir); err != nil {
+	if err := f.run(t, "y\n", f.dir, "--repository", httpsRepo, "--no-push"); err != nil {
 		t.Fatal(err)
 	}
 	f.assertOffline(t)
@@ -178,7 +179,7 @@ func TestLocalInitCreatesDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Cluster.Name != "workshop" || len(c.Machines) != 0 || c.GitOps != nil {
+	if c.Cluster.Name != "workshop" || len(c.Machines) != 0 || c.GitOps == nil {
 		t.Fatal("invalid template")
 	}
 	if _, err := os.Lstat(filepath.Join(f.dir, "deploy")); !errors.Is(err, os.ErrNotExist) {
@@ -188,7 +189,7 @@ func TestLocalInitCreatesDraft(t *testing.T) {
 		t.Fatal("an unconfigured template cannot become operational")
 	}
 	head := git(t, f.dir, "rev-parse", "HEAD")
-	if err = f.run(t, "", f.dir, "--non-interactive"); err == nil {
+	if err = f.run(t, "y\n", f.dir, "--repository", httpsRepo, "--no-push"); err == nil {
 		t.Fatal("unexpected reinitialization")
 	}
 	if git(t, f.dir, "rev-parse", "HEAD") != head || git(t, f.dir, "status", "--short") != "" {
@@ -200,7 +201,7 @@ func TestEmptyClone(t *testing.T) {
 	git(t, f.root, "init", "--bare", "-b", "master", f.remote)
 	git(t, f.root, "clone", f.remote, f.dir)
 	git(t, f.dir, "remote", "set-url", "origin", httpsRepo)
-	if err := f.run(t, "", f.dir, "--name", "test-cluster", "--repository", sshRepo, "--non-interactive"); err != nil {
+	if err := f.run(t, "y\n", f.dir, "--name", "test-cluster", "--repository", sshRepo, "--no-push"); err != nil {
 		t.Fatal(err)
 	}
 	if git(t, f.dir, "remote", "get-url", "origin") != httpsRepo || git(t, f.dir, "branch", "--show-current") != "main" {
@@ -217,7 +218,7 @@ func TestEmptyClone(t *testing.T) {
 	if c.Cluster.Name != "test-cluster" || c.GitOps == nil || c.GitOps.Repository != sshRepo || !c.GitOps.SingleBranch() {
 		t.Fatal("origin missing from template")
 	}
-	if git(t, f.dir, "ls-files") != "cluster.yaml" {
+	if git(t, f.dir, "ls-files") != "cluster.yaml\nkeys.yaml" {
 		t.Fatal("unexpected application or example files")
 	}
 	f.assertOffline(t)
@@ -226,7 +227,7 @@ func TestEmptyClone(t *testing.T) {
 func TestNoPushStillConfiguresMain(t *testing.T) {
 	f := fresh(t)
 	git(t, f.root, "init", "--bare", "-b", "main", f.remote)
-	if err := f.run(t, "", f.dir, "--repository", httpsRepo, "--non-interactive", "--no-push"); err != nil {
+	if err := f.run(t, "y\n", f.dir, "--repository", httpsRepo, "--no-push"); err != nil {
 		t.Fatal(err)
 	}
 	f.assertOffline(t)
@@ -240,31 +241,6 @@ func TestNoPushStillConfiguresMain(t *testing.T) {
 	git(t, f.dir, "-c", "push.default=simple", "-c", "push.autoSetupRemote=false", "push")
 	if git(t, f.remote, "rev-parse", "main") != git(t, f.dir, "rev-parse", "HEAD") || git(t, f.dir, "rev-parse", "@{upstream}") != git(t, f.dir, "rev-parse", "HEAD") {
 		t.Fatal("plain git push does not advance the configured upstream")
-	}
-}
-
-func TestExplicitInitialPush(t *testing.T) {
-	f := fresh(t)
-	git(t, f.root, "init", "--bare", "-b", "main", f.remote)
-	if err := f.run(t, "", f.dir, "--repository", httpsRepo, "--non-interactive", "--push"); err != nil {
-		t.Fatal(err)
-	}
-	head := git(t, f.dir, "rev-parse", "HEAD")
-	if head != git(t, f.remote, "rev-parse", "main") || git(t, f.dir, "rev-parse", "@{upstream}") != head {
-		t.Fatal("publish verification mismatch")
-	}
-	if git(t, f.remote, "for-each-ref", "--format=%(refname)") != "refs/heads/main" {
-		t.Fatal("unexpected published refs")
-	}
-	other := filepath.Join(f.root, "other")
-	if err := f.run(t, "", "--non-interactive", "--push", "--repository", httpsRepo, other); err == nil {
-		t.Fatal("published to occupied remote")
-	}
-	if git(t, f.remote, "rev-parse", "main") != head {
-		t.Fatal("remote history changed")
-	}
-	if _, err := os.Lstat(filepath.Join(other, intent.RootFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("created instance for occupied remote")
 	}
 }
 
@@ -297,12 +273,12 @@ func TestRefuseNonEmptyOrAmbiguous(t *testing.T) {
 		},
 		"origin-mismatch": func(t *testing.T, f *fixture) {
 			git(t, f.root, "init", f.dir)
-			git(t, f.dir, "remote", "add", "origin", "ssh://git@git.example.org/team/other.git")
+			git(t, f.dir, "remote", "add", "origin", "ssh://git@github.com/team/other.git")
 		},
 		"different-push-url": func(t *testing.T, f *fixture) {
 			git(t, f.root, "init", f.dir)
 			git(t, f.dir, "remote", "add", "origin", httpsRepo)
-			git(t, f.dir, "remote", "set-url", "--push", "origin", "ssh://git@git.example.org/team/other.git")
+			git(t, f.dir, "remote", "set-url", "--push", "origin", "ssh://git@github.com/team/other.git")
 		},
 		"active-merge": func(t *testing.T, f *fixture) {
 			git(t, f.root, "init", f.dir)
@@ -315,7 +291,7 @@ func TestRefuseNonEmptyOrAmbiguous(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := fresh(t)
 			prepare(t, f)
-			if err := f.run(t, "", "--non-interactive", f.dir, "--repository", httpsRepo); err == nil {
+			if err := f.run(t, "y\n", f.dir, "--repository", httpsRepo, "--no-push"); err == nil {
 				t.Fatal("expected blocked initialization")
 			}
 			f.assertOffline(t)
@@ -327,7 +303,7 @@ func TestRefuseNonEmptyOrAmbiguous(t *testing.T) {
 }
 func TestNoCredentialEcho(t *testing.T) {
 	f := fresh(t)
-	for _, url := range []string{"https://user:DO-NOT-PRINT@git.example.org/team/lab.git", "ssh://git@git.example.org/team/lab.git?token=DO-NOT-PRINT", "ssh://DO-NOT-PRINT@git.example.org/team/lab.git", "git@git.example.org:team/../DO-NOT-PRINT.git", "file:///tmp/DO-NOT-PRINT.git"} {
+	for _, url := range []string{"https://user:DO-NOT-PRINT@github.com/team/lab.git", "ssh://git@github.com/team/lab.git?token=DO-NOT-PRINT", "ssh://DO-NOT-PRINT@github.com/team/lab.git", "git@github.com:team/../DO-NOT-PRINT.git", "file:///tmp/DO-NOT-PRINT.git"} {
 		err := f.run(t, "", f.dir, "--name", "lab", "--repository", url)
 		if err == nil || strings.Contains(err.Error()+f.diagnostics.String()+f.out.String(), "DO-NOT-PRINT") {
 			t.Fatal("leaked or accepted an unsafe URL")
@@ -340,7 +316,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	f := fresh(t)
 	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(f.root, "operator"))
-	err := f.run(t, "https://github.com/example/workshop.git\ny\n", f.dir, "--recovery", "key", "--dashboard-writer", "--no-push")
+	err := f.run(t, "https://github.com/example/workshop.git\ny\n", f.dir, "--dashboard-writer", "--no-push")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,11 +337,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 		t.Fatal("missing keys", err)
 	}
 	for _, role := range []string{"machine", "publisher", "flux", "dashboard"} {
-		key := ring[role].PublicKey
-		if key == "" {
-			t.Fatal("missing SSH role")
-		}
-		if !strings.Contains(notes, key) {
+		if ring[role].Type != "ssh" || strings.Count(notes, "ssh-ed25519 ") != 4 {
 			t.Fatal("missing role instructions")
 		}
 	}
@@ -389,7 +361,7 @@ func TestPromptCancellationAndConflicts(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"--name", "Invalid"}, {"--name", "test", "--recovery", "bogus", "--non-interactive"},
 		{"--push", "--no-push"}, {"--non-interactive", "--push"}, {"--unknown"},
-		{"--name", "lab", "--recovery", "none", "--repository", httpsRepo}, {"extra"},
+		{"--name", "lab", "--repository", httpsRepo}, {"extra"},
 	} {
 		if err := f.run(t, "", append(args, f.dir)...); err == nil {
 			t.Fatal("accepted invalid or incomplete inputs")
@@ -412,7 +384,7 @@ func TestCurrentDirAndExplicitNoPush(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Chdir(f.dir)
-			if err := f.run(t, "y\n", "--name", "null", "--repository", httpsRepo, "--recovery", "none", option); err != nil {
+			if err := f.run(t, "y\n", "--name", "null", "--repository", httpsRepo, option); err != nil {
 				t.Fatal(err)
 			}
 			f.reviewed(t, "Commit locally on main?")
@@ -440,8 +412,8 @@ func TestReviewLeavesEmptyCloneUntouched(t *testing.T) {
 	objects := git(t, f.dir, "count-objects")
 	for _, answer := range []string{"", "\n", "no\n", "y", "yes", "publish\n"} {
 		f.out.Reset()
-		err := f.run(t, answer, f.dir, "--name", "workshop", "--recovery", "none", "--operator-git", "--push")
-		if !errors.Is(err, review.ErrDeclined) || !strings.Contains(f.out.String(), "Commit and push main to "+httpsRepo+"? [y/N]") {
+		err := f.run(t, answer, f.dir, "--name", "workshop", "--push")
+		if !errors.Is(err, review.ErrDeclined) || !strings.Contains(f.out.String(), "Commit and push main to "+sshRepo+"? [y/N]") {
 			t.Fatal("expected a declined review", err)
 		}
 		if cloned, err := destination(f.dir); !cloned || err != nil ||
@@ -458,7 +430,7 @@ func TestReviewLeavesEmptyCloneUntouched(t *testing.T) {
 func TestReviewUsesClonedObjectFormat(t *testing.T) {
 	f := fresh(t)
 	git(t, f.root, "init", "--object-format=sha256", "-b", "legacy", f.dir)
-	if err := f.run(t, "y\n", f.dir, "--name", "workshop", "--recovery", "none", "--repository", httpsRepo, "--no-push"); err != nil {
+	if err := f.run(t, "y\n", f.dir, "--name", "workshop", "--repository", httpsRepo, "--no-push"); err != nil {
 		t.Fatal(err)
 	}
 	f.reviewed(t, "Commit locally on main?")
@@ -488,7 +460,7 @@ func TestReviewCannotConsumeConcurrentStaging(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	args := []string{f.dir, "--name", "workshop", "--repository", httpsRepo, "--recovery", "none", "--push"}
+	args := []string{f.dir, "--name", "workshop", "--repository", httpsRepo, "--push"}
 	if err := Initialize(t.Context(), args, input, &f.out, &f.diagnostics); err == nil ||
 		git(t, f.dir, "show", ":other") != "preserve" || git(t, f.dir, "ls-files") != "other" ||
 		git(t, f.dir, "for-each-ref") != "" || git(t, f.dir, "symbolic-ref", "HEAD") != "refs/heads/legacy" {
@@ -505,7 +477,7 @@ func TestIgnoreForeignGitContext(t *testing.T) {
 		t.Setenv("GIT_DIR", filepath.Join(foreign, ".git"))
 		t.Setenv("GIT_WORK_TREE", foreign)
 		t.Setenv("GIT_INDEX_FILE", filepath.Join(foreign, ".git", "index"))
-		if err := f.run(t, "", "--non-interactive", f.dir); err != nil {
+		if err := f.run(t, "y\n", f.dir, "--repository", httpsRepo, "--no-push"); err != nil {
 			t.Fatal(err)
 		}
 	})

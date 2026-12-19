@@ -60,8 +60,6 @@ func machine(t *testing.T) intent.Machine {
 type upstreamStub struct {
 	head   string
 	writes int
-	fail   bool
-	after  func()
 }
 
 func (r *upstreamStub) Head(context.Context) (string, error) { return r.head, nil }
@@ -70,13 +68,7 @@ func (r *upstreamStub) Publish(_ context.Context, before, after string, checkDas
 		return errRevision
 	}
 	r.writes++
-	if r.fail {
-		return errors.New("publication interrupted")
-	}
 	r.head = after
-	if r.after != nil {
-		r.after()
-	}
 	return nil
 }
 
@@ -86,12 +78,12 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *Source, *upstreamS
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
+	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	c := intent.Config{Machines: map[string]intent.Machine{},
 		Cluster: intent.Cluster{Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
 		GitOps:  &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads, Branch: "main"}}
-	s, k, err := profile.New(t.Context(), dir, c, "key", profile.InitialKeys{Publisher: true})
+	s, k, err := profile.New(t.Context(), c, profile.InitialKeys{})
 	must(t, err)
 	t.Cleanup(s.Close)
 	docs := intent.Files{}
@@ -131,84 +123,74 @@ func answers(values ...string) terminal {
 }
 
 func TestReviewedMachineAndCleanRerun(t *testing.T) {
-	if _, err := exec.LookPath("talosctl"); err != nil {
-		t.Skip("requires local talosctl")
-	}
 	ctx := t.Context()
 	_, initial, s, remote := fixture(t)
 	initial.Close()
 	root := s.checkout.Directory()
-	// A resource supplied by hand, in a location never chosen by the CLI.
 	path := filepath.Join(root, declaredPath)
 	must(t, os.MkdirAll(filepath.Dir(path), 0700))
 	must(t, os.WriteFile(path, declaration(t, ""), 0600))
-	var published intent.Files
-	for _, answer := range []string{"n", "y", ""} {
-		original, err := intent.ReadFiles(root)
-		must(t, err)
-		c, err := original.Draft()
-		must(t, err)
-		session, err := profile.OpenDesired(ctx, root, c)
-		must(t, err)
-		defer session.Close()
-		if answer == "n" {
-			// A handwritten Machine is usable from the original signers.
-			// Reconciliation does not need, or receive, a Git writer.
-			dir, e := session.Runtime()
-			must(t, e)
-			for _, name := range []string{"talosconfig", "kubeconfig", "flux"} {
-				_, e = os.Stat(filepath.Join(dir, name))
-				must(t, e)
-			}
-			if _, e = os.Stat(filepath.Join(dir, "git-writer")); !errors.Is(e, os.ErrNotExist) {
-				t.Fatal("publisher present in reconciliation profile")
-			}
-			must(t, session.Verify(root, c))
-		}
-		s.Desired = c
-		s.checkout, err = gitaccess.OpenEditable(ctx, root, c)
-		must(t, err)
-		var out bytes.Buffer
-		ui := answers(answer)
-		ui.out = &out
-		next, desired, err := proposal(ctx, ui, original, c, session, "")
-		must(t, err)
-		if !bytes.Equal(next[declaredPath], original[declaredPath]) || desired.Cluster.Trust != (intent.Trust{}) || !desired.Machines["beacon"].NeedsDiscovery() {
-			t.Fatal("observations in desired state")
-		}
-		previous := s.Revision()
-		err = publish(ctx, s, remote, ui, original, next, desired)
-		after, e := intent.ReadFiles(root)
-		must(t, e)
-		if answer == "n" {
-			if !errors.Is(err, errCancelled) || previous != s.Revision() || remote.writes != 0 || !maps.EqualFunc(original, after, bytes.Equal) {
-				t.Fatal("rejection changed the instance", err)
-			}
-			continue
-		}
-		must(t, err)
-		must(t, session.Verify(root, desired))
-		if remote.writes != 1 || remote.head != s.Revision() {
-			t.Fatal("incorrect publication count")
-		}
-		if answer == "y" {
-			patch, e := gitaccess.Diff(ctx, root, previous, s.Revision())
-			must(t, e)
-			if !bytes.HasPrefix(out.Bytes(), patch) || strings.Count(out.String(), "[y/N]") != 1 || !bytes.Contains(patch, []byte("kind: Machine")) || bytes.Contains(patch, []byte("PRIVATE KEY")) {
-				t.Fatal("incomplete or unsafe Git review")
-			}
-			runtime := desired
-			runtime.Cluster.Trust, e = session.Pins(desired)
-			must(t, e)
-			runtime.Cluster.Trust.Pending = intent.Installing
-			runtime.Machines = map[string]intent.Machine{"beacon": machine(t)}
-			cfg, e := session.MachineConfig(ctx, runtime)
-			clear(cfg)
-			must(t, e)
-			published = after
-		} else if out.Len() != 0 || previous != s.Revision() || !maps.EqualFunc(published, after, bytes.Equal) {
-			t.Fatal("converged instance requested changes")
-		}
+	original, err := intent.ReadFiles(root)
+	must(t, err)
+	c, err := original.Draft()
+	must(t, err)
+	if c.Machines["beacon"].Role != "" {
+		t.Fatal("machine alone joined a cluster")
+	}
+	s.checkout, err = gitaccess.OpenEditable(ctx, root, c)
+	must(t, err)
+	s.Desired = c
+	keys, err := profile.OpenDesired(ctx, root, c)
+	must(t, err)
+	defer keys.Close()
+	next, c, err := proposal(ctx, answers("backbone", "10.68.0.0/24"), original, c, keys, "network")
+	must(t, err)
+	next, c, err = proposal(ctx, answers("beacon", "controlplane"), next, c, keys, "clustermember")
+	must(t, err)
+	next, c, err = proposal(ctx, answers("backbone", "beacon", "", "10.68.0.1", "192.0.2.10:51820", "yes"), next, c, keys, "networkmember")
+	must(t, err)
+	if !bytes.Equal(next[declaredPath], original[declaredPath]) || !bytes.Equal(next["beacon.yaml"], original["beacon.yaml"]) {
+		t.Fatal("rewrote unrelated resources")
+	}
+	prev := s.Revision()
+	err = publish(ctx, s, remote, answers("n"), original, next, c)
+	after, e := intent.ReadFiles(root)
+	must(t, e)
+	if !errors.Is(err, errCancelled) || prev != s.Revision() || remote.writes != 0 || !maps.EqualFunc(original, after, bytes.Equal) {
+		t.Fatal("rejection changed the instance", err)
+	}
+	var out bytes.Buffer
+	ui := answers("y")
+	ui.out = &out
+	must(t, publish(ctx, s, remote, ui, original, next, c))
+	patch, e := gitaccess.Diff(ctx, root, prev, s.Revision())
+	must(t, e)
+	if !bytes.HasPrefix(out.Bytes(), patch) || strings.Count(out.String(), "[y/N]") != 1 || !bytes.Contains(patch, []byte("kind: NetworkMember")) || !bytes.Contains(patch, []byte("kind: Key")) || bytes.Contains(patch, []byte("PRIVATE KEY")) {
+		t.Fatal("unsafe or incomplete diff")
+	}
+	t.Setenv("HOME", t.TempDir())
+	recovered, e := profile.OpenDesired(ctx, root, c)
+	must(t, e)
+	defer recovered.Close()
+	runtime, e := recovered.Bootstrap(ctx)
+	must(t, e)
+	if runtime.ClientAddress("beacon") != "10.68.0.1" || runtime.Tunnel.Operator.Address != "10.68.0.254" {
+		t.Fatal("wrong private management endpoint")
+	}
+	_, e = recovered.Runtime()
+	must(t, e)
+	key, e := recovered.OperatorKey(runtime)
+	clear(key)
+	must(t, e)
+	runtime.Cluster.Trust.Pending = intent.Installing
+	runtime.Machines = map[string]intent.Machine{"beacon": machine(t)}
+	cfg, e := recovered.MachineConfig(ctx, runtime)
+	clear(cfg)
+	must(t, e)
+	must(t, recovered.Verify(root, c))
+	must(t, publish(ctx, s, remote, answers(), next, next, c))
+	if remote.writes != 1 || remote.head != s.Revision() {
+		t.Fatal("unexpected repeat publication")
 	}
 }
 
@@ -223,7 +205,7 @@ func TestTerminalSafety(t *testing.T) {
 	probe := offeredHost(t, "192.0.2.10", 2222, key)
 	verify := func(context.Context, string, uint16, string) (string, error) { return key, nil }
 	ui := answers("", "192.0.2.10:2222", "root")
-	name, target, err := ui.machine(t.Context(), true)
+	name, target, err := ui.machine(t.Context())
 	must(t, err)
 	target, err = verifyCandidate(t.Context(), probe, verify, target)
 	must(t, err)

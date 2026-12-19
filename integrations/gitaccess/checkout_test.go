@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -60,15 +59,6 @@ func local(t *testing.T) (Checkout, intent.Config) {
 func TestMainOnly(t *testing.T) {
 	r, c := local(t)
 	ctx := t.Context()
-	current := r.commit
-	if next, err := r.Ahead(ctx, current); err != nil || next {
-		t.Fatal("unexpected publication", err)
-	}
-	for _, bad := range []string{"", strings.Repeat("a", 40), "-bad"} {
-		if _, err := r.Ahead(ctx, bad); err == nil {
-			t.Fatal("unknown remote accepted")
-		}
-	}
 	if _, err := r.text(ctx, "commit", "--allow-empty", "-m", "New main"); err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +69,8 @@ func TestMainOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ahead, err := next.Ahead(ctx, current); err != nil || !ahead {
-		t.Fatal("fast-forward", err)
-	}
-	if _, err := r.Ahead(ctx, next.commit); err == nil {
-		t.Fatal("stale main accepted")
+	if next.commit == r.commit {
+		t.Fatal("failed to read the new main revision")
 	}
 }
 

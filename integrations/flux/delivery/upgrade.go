@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,7 +73,17 @@ func (k client) permitted(a action) bool {
 }
 
 func (k client) desired() []kubernetes.Object {
-	return flux.BindingResources(k.config, k.approval.identity, k.approval.knownHosts)
+	objects := flux.BindingResources(k.config, k.approval.identity, k.approval.knownHosts)
+	if len(k.operatorIdentity) == 0 {
+		return objects
+	}
+	// The workload reconciler has no Secret access in the sync namespace.
+	secret := kubernetes.Resource("v1", "Secret", k.config.GitOps.SyncNamespace, "chomage-operator-age", kubernetes.Fields{
+		"type": "Opaque", "immutable": true, "data": kubernetes.Fields{"identity": base64.StdEncoding.EncodeToString(k.operatorIdentity)},
+	})
+	secret.Metadata.Labels = map[string]string{flux.OwnerLabel: flux.Owner, flux.InstanceLabel: k.config.Cluster.Trust.SystemUID}
+	// Verify the identity before the final Flux Kustomization can be activated.
+	return slices.Insert(objects, len(objects)-1, secret)
 }
 
 func key(o kubernetes.Object) string {

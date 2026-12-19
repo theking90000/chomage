@@ -11,6 +11,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const sentinel = "synthetic-secret"
+
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func fakeFiles(tag string) map[string][]byte {
 	return map[string][]byte{"talosconfig": []byte(sentinel + tag), "kubeconfig": []byte(tag + sentinel)}
 }

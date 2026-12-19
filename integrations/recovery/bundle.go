@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"regexp"
 
 	"filippo.io/age"
 )
@@ -16,26 +15,18 @@ const (
 	MaxFile       = 1 << 20
 	MaxPayload    = 2 << 20
 	MaxCiphertext = 4 << 20
-	MaxIdentity   = 64 << 10
-	maxPlaintext  = 3 << 20 // JSON and base64 expansion of MaxPayload.
 )
 
 var (
-	instanceName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	errFiles     = errors.New("expected nonempty, bounded recovery credentials from the approved file list")
-	errSeal      = errors.New("could not encrypt infrastructure credentials")
-	errOpen      = errors.New("cannot recover this instance, verify the recovery secret and integrity of the checkout")
+	errFiles = errors.New("expected nonempty, bounded recovery credentials from the approved file list")
+	errSeal  = errors.New("could not encrypt infrastructure credentials")
+	errOpen  = errors.New("cannot recover this instance, verify the recovery secret and integrity of the checkout")
 )
 
-// Allowed is the entire set of credential basenames recognized by this
-// format. Do not recover operator grants, machine installation documents or
-// the master secret itself.
+// Only material needed by command-line clients may be projected to tmpfs.
 func Allowed(name string) bool {
 	switch name {
-	case "authority.json", "talosconfig", "kubeconfig", "talos-secrets.yaml", "sops.agekey",
-		"flux", "flux.pub", "known_hosts", "git-writer", "git-writer.pub",
-		"ssh", "ssh.pub", "ssh_known_hosts", "dashboard-writer", "dashboard-writer.pub",
-		"wireguard.json":
+	case "talosconfig", "kubeconfig", "flux", "known_hosts", "git-writer", "dashboard-writer":
 		return true
 	}
 	return false
@@ -55,12 +46,12 @@ func validFiles(files map[string][]byte) bool {
 	return true
 }
 
-func encrypt(plain []byte, recipient age.Recipient) ([]byte, error) {
-	if len(plain) == 0 || len(plain) > maxPlaintext || !supportedRecipient(recipient) {
+func Encrypt(plain []byte, recipients ...age.Recipient) ([]byte, error) {
+	if len(plain) == 0 || len(plain) > MaxFile || len(recipients) < 1 || len(recipients) > 2 {
 		return nil, errSeal
 	}
 	var ciphertext bytes.Buffer
-	w, err := age.Encrypt(&ciphertext, recipient)
+	w, err := age.Encrypt(&ciphertext, recipients...)
 	if err != nil {
 		return nil, errSeal
 	}
@@ -74,16 +65,16 @@ func encrypt(plain []byte, recipient age.Recipient) ([]byte, error) {
 }
 
 // Consume the entire age stream, including its final authenticated chunk.
-func decrypt(ciphertext []byte, identity age.Identity) ([]byte, error) {
-	if len(ciphertext) == 0 || len(ciphertext) > MaxCiphertext || !supportedIdentity(identity) {
+func Decrypt(ciphertext []byte, identity age.Identity, recipients int) ([]byte, error) {
+	if len(ciphertext) == 0 || len(ciphertext) > MaxCiphertext || identity == nil || recipients < 1 || recipients > 2 {
 		return nil, errOpen
 	}
-	r, err := age.Decrypt(bytes.NewReader(ciphertext), singleIdentity{identity})
+	r, err := age.Decrypt(bytes.NewReader(ciphertext), scopedIdentity{identity, recipients})
 	if err != nil {
 		return nil, errOpen
 	}
-	plain, err := io.ReadAll(io.LimitReader(r, maxPlaintext+1))
-	if err != nil || len(plain) == 0 || len(plain) > maxPlaintext {
+	plain, err := io.ReadAll(io.LimitReader(r, MaxFile+1))
+	if err != nil || len(plain) == 0 || len(plain) > MaxFile {
 		clear(plain)
 		return nil, errOpen
 	}

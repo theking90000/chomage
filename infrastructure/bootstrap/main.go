@@ -36,13 +36,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if len(args) > 0 && (args[0] == "kubectl" || args[0] == "talosctl") {
 		return platformClient(ctx, args[0], args[1:], out, errOut)
 	}
-	if len(args) > 0 && (args[0] == "init" || args[0] == "create" || args[0] == "publish" || args[0] == "recovery") {
+	if len(args) > 0 && (args[0] == "init" || args[0] == "create" || args[0] == "recovery") {
 		var err error
 		switch args[0] {
 		case "init":
 			err = initialize(ctx, args[1:], out, errOut)
-		case "create", "publish":
-			err = installation.Edit(ctx, args[0], args[1:], out)
+		case "create":
+			err = installation.Edit(ctx, args[1:], out)
 		case "recovery":
 			err = recoverProfile(ctx, args[1:], out)
 		}
@@ -55,7 +55,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("chomage", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() {
-		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create [machine|tunnel]\n  chomage publish\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage recovery <seal|check|restore|password|reissue>\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help, create --help or recovery --help for details.")
+		fmt.Fprintln(errOut, "Usage\n  chomage init [directory] [options]\n  chomage create machine|network|networkmember|clustermember\n  chomage [options]\n  chomage kubectl <args...>\n  chomage talosctl <args...>\n  chomage recovery check\n\nReconciliation reads committed main and never writes to Git.\nSet CHOMAGE_PASSPHRASE to skip password entry.\nUse init --help or create --help for details.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", ".", "instance directory or individual YAML stream for offline use")
@@ -94,7 +94,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "Invalid Key resources,", err)
 		return 1
 	}
-	draft := c.GitOps != nil && (len(c.Machines) == 0 || c.Tunnel != nil && len(c.Tunnel.Peers) != len(c.Machines))
+	draft := c.GitOps != nil && len(c.ControlPlanes()) == 0
 	if *validate {
 		if *machineReadable {
 			if draft {
@@ -110,12 +110,12 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if *fixture == "" {
 		info, e := os.Stat(*path)
 		if e != nil || !info.IsDir() {
-			fmt.Fprintln(errOut, "Use the complete instance directory for live access, with its Key resources or explicit TALOSCONFIG and KUBECONFIG.")
+			fmt.Fprintln(errOut, "Use the complete private instance directory for live access.")
 			return 1
 		}
 	}
 	if *fixture == "" && draft {
-		return draftPlan(files, c, out, errOut, *machineReadable)
+		return draftPlan(keys, out, errOut, *machineReadable)
 	}
 	timeout := 15 * time.Minute
 	if !*planOnly && c.GitOps != nil {
@@ -135,54 +135,46 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		d.State, err = offline(*fixture)
 		p = compare(c, d)
 	} else {
-		if keys == nil && c.GitOps != nil {
+		if keys == nil || c.GitOps == nil {
 			fmt.Fprintln(errOut, "Missing the encrypted Key resources. Use the complete private checkout.")
 			return 1
 		}
-		if keys != nil {
-			repo, e := gitaccess.OpenCheckout(ctx, *path, c)
-			if e != nil {
-				if planes := c.ControlPlanes(); *planOnly && len(planes) == 1 && keys["talos-client"].Encrypted == "" {
-					return printNeed(out, *machineReadable, "Commit the declaration for "+planes[0]+" before live discovery", false)
-				}
-				fmt.Fprintln(errOut, "Reconciliation requires a clean main checkout. Commit and push your edits or run chomage publish.", e)
-				return 1
-			}
-			session, err = profile.OpenDesired(ctx, *path, c)
-			if err != nil {
-				fmt.Fprintln(errOut, "Cannot unlock the instance,", err)
-				return 1
-			}
-			defer session.Close()
-			opts := installation.Options{PlanOnly: *planOnly, Progress: errOut}
+		repo, e := gitaccess.OpenCheckout(ctx, *path, c)
+		if e != nil {
+			fmt.Fprintln(errOut, "Reconciliation requires a clean main checkout. Commit and push your edits.", e)
+			return 1
+		}
+		session, err = profile.OpenDesired(ctx, *path, c)
+		if err != nil {
+			fmt.Fprintln(errOut, "Cannot unlock the instance,", err)
+			return 1
+		}
+		defer session.Close()
+		opts := installation.Options{PlanOnly: *planOnly, Progress: errOut}
+		desired := c
+		c, err = session.Bootstrap(ctx)
+		if err == nil {
 			dir, err = session.Runtime()
-			if err != nil {
-				fmt.Fprintln(errOut, "Stopped,", err)
-				return 1
-			}
-			source = installation.FromCheckout(repo, c, dir)
-			if c.Cluster.Trust == (intent.Trust{}) {
-				c.Cluster.Trust, err = session.Pins(c)
-			}
-			if err == nil {
-				var stop func()
-				ctx, stop, err = operator.Open(ctx, c, session)
-				if err == nil {
-					defer stop()
-				}
-			}
-			if err == nil {
-				c, err = source.Resolve(ctx, c, dir, session, opts)
-				var need installation.Need
-				if errors.As(err, &need) && *planOnly {
-					return printNeed(out, *machineReadable, need.Description, true)
-				}
+		}
+		if err != nil {
+			fmt.Fprintln(errOut, "Stopped,", err)
+			return 1
+		}
+		source = installation.FromCheckout(repo, desired, dir)
+		var stop func()
+		ctx, stop, err = operator.Open(ctx, c, session)
+		if err == nil {
+			defer stop()
+			c, err = source.Resolve(ctx, c, dir, session, opts)
+			var need installation.Need
+			if errors.As(err, &need) && *planOnly {
+				return printNeed(out, *machineReadable, need.Description, true)
 			}
 		}
 		if err == nil {
 			if *planOnly {
 				mode = "live plan"
-			} else if c.GitOps != nil {
+			} else {
 				mode = "reconcile"
 			}
 			d, p, installed, err = observePlatform(ctx, c, source, dir, *planOnly)
@@ -200,6 +192,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		if *fixture != "" {
 			p.Block("gitops", "offline", "offline evidence cannot verify a remote delivery")
 		} else {
+			operatorIdentity := session.OperatorIdentity()
+			defer clear(operatorIdentity)
 			writer, e := session.RepositoryWriter(c)
 			if e != nil {
 				fmt.Fprintln(errOut, "Reconciliation stopped,", e)
@@ -209,7 +203,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			authorized := func(bound intent.Config, revision string, _ []string) bool {
 				return !*planOnly && revision == source.Revision() && bound.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
 			}
-			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{PlanOnly: *planOnly, Confirm: authorized, Profile: dir, RepositoryWriter: writer, Desired: &source.Desired, Revision: source.Revision()})
+			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{PlanOnly: *planOnly, Confirm: authorized, Profile: dir, RepositoryWriter: writer, OperatorIdentity: operatorIdentity, Desired: &source.Desired, Revision: source.Revision()})
 			delivered = &result
 			switch {
 			case e != nil:
@@ -239,21 +233,12 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	return 0
 }
 
-func draftPlan(files intent.Files, c intent.Config, out, errOut io.Writer, asJSON bool) int {
-	keys, err := files.Keys()
-	if err != nil || keys["flux"].PublicKey == "" {
+func draftPlan(keys intent.KeySet, out, errOut io.Writer, asJSON bool) int {
+	if keys["flux"].Type != "ssh" {
 		fmt.Fprintln(errOut, "The instance requires its encrypted Flux reader.")
 		return 3
 	}
-	next := "Declare the first control plane in YAML or run chomage create machine"
-	if planes := c.ControlPlanes(); len(planes) > 0 {
-		next = "Complete the Tunnel peers for " + planes[0] + " with chomage publish before live discovery"
-	}
-	if !asJSON {
-		if message := installation.TunnelPlan(c); message != "" {
-			fmt.Fprintln(out, message)
-		}
-	}
+	next := "Declare a Machine, Network, NetworkMember and controlplane ClusterMember before bootstrap"
 	return printNeed(out, asJSON, next, false)
 }
 

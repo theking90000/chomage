@@ -4,25 +4,19 @@ Add a document to any `*.yaml` file on `main`. Use a file at the root, create a 
 
 | Kind | Purpose | Who writes it |
 |---|---|---|
-| [Machine](machine.md) | One server, its role and address | You declare it. Bootstrap checks identity at runtime. |
-| [Tunnel](tunnel.md) | Optional WireGuard network for the cluster | You select a hub, endpoint and subnet. Bootstrap assigns addresses and generates keys. |
+| [Machine](machine.md) | One server and its SSH address | You declare it. Bootstrap checks identity at runtime. |
+| [Network](network.md) | Private WireGuard subnet | You or the network editor |
+| [NetworkMember](network.md#networkmember) | Address, endpoint and WireGuard key reference | You or the membership editor |
+| [ClusterMember](network.md#clustermember) | Machine and cluster role | You or the membership editor |
 | [Cluster](#cluster) | One platform, its Git source and version pins | Init creates it. |
-| [Key](key.md) | One encrypted identity and its public key where applicable | Init and bootstrap |
+| [Key](key.md) | One encrypted credential | Init and explicit editors |
 | [Application](#application) | A package to deploy from the chart source | You or the dashboard |
 | [RepositoryApplication](#repositoryapplication) | An application requesting access to the instance repository | You request access. Bootstrap asks for separate approval. |
 | [RetiredMachine](#retiredmachine) | The identity of a withdrawn machine | You record the old name and UUID. |
 
 ## Interactive creation
 
-Run `chomage create machine` to publish a declaration and its credentials without installing the machine. The first Machine is the control plane. Choose its optional Tunnel before issuing client certificates. You can also write the YAML by hand. Commit and push by hand or use `chomage publish` to review and publish. Run `chomage` to reconcile the committed revision.
-
-## Machine
-
-The [Machine reference](machine.md#new-machine) includes the first server, a [LAN worker](machine.md#new-worker), SSH settings, hardware checks and supported roles.
-
-## Tunnel
-
-Use [one Tunnel](tunnel.md) before first installation to separate management addresses, the public UDP endpoint and private node addresses. Its example uses the same hub name as the Machine example.
+Use `chomage create machine`, `chomage create network`, `chomage create networkmember` and `chomage create clustermember`. Each command displays the exact diff and asks once before committing and pushing. You may also commit and push your own edits. Run `chomage` to reconcile the published configuration.
 
 ## Cluster
 
@@ -51,7 +45,7 @@ CA fingerprints come from the encrypted signers. Chomage reads the cluster ident
 
 ## Key
 
-Protected `init` writes individual [Key resources](key.md) separated by `---` in `keys.yaml`. The SSH public keys to register appear under `spec.publicKey` in the `machine`, `publisher`, `flux` and optional `dashboard` documents. See [recovery](../recovery.md) for using a clean clone and a single password.
+Init writes [Key resources](key.md) in a single YAML stream. Use `chomage recovery check` to display the public SSH keys again.
 
 ## Application
 

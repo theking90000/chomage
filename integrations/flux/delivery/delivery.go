@@ -45,6 +45,7 @@ type Options struct {
 	Confirm          Confirm
 	PlanOnly         bool
 	RepositoryWriter []byte
+	OperatorIdentity []byte
 }
 
 func Reconcile(ctx context.Context, c intent.Config, path string, state reconcile.State, options Options) (Result, error) {
@@ -82,7 +83,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if err != nil {
 		return out, err
 	}
-	k := client{access: access, config: c, approval: a}
+	k := client{operatorIdentity: options.OperatorIdentity, access: access, config: c, approval: a}
 	desired := c
 	if options.Desired != nil {
 		desired = *options.Desired
@@ -99,16 +100,15 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if err != nil {
 		return out, err
 	}
-	ahead, err := repo.Ahead(ctx, previous)
-	if err != nil {
-		return out, err
+	if previous != repo.Revision() {
+		return out, errors.New("synchronize main before reconciliation")
 	}
 	out.Revision = repo.Revision()
 	k.revision = out.Revision
 	if err = k.checkUID(ctx); err != nil {
 		return out, err
 	}
-	objects := flux.BindingResources(c, a.identity, a.knownHosts)
+	objects := k.desired()
 	changes, err := k.inspectAll(ctx, objects)
 	if err != nil {
 		return out, err
@@ -116,9 +116,6 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	isolated, err := k.planRepository(ctx, options.RepositoryWriter, state)
 	if err != nil {
 		return out, err
-	}
-	if ahead {
-		out.Proposed = append(out.Proposed, "push committed main from "+previous+" to "+repo.Revision())
 	}
 	for _, ch := range changes {
 		out.Proposed = append(out.Proposed, ch.description())
@@ -128,9 +125,6 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		if len(out.Proposed) > 0 {
 			return out, nil
 		}
-	}
-	if ahead {
-		return out, errors.New("publish main through the Git diff review before applying the binding")
 	}
 	if err = k.authorize(false, changes, out.Proposed, confirm); err != nil {
 		return out, err

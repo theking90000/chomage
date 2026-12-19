@@ -106,9 +106,19 @@ metadata: {name: workshop}
 spec: {encrypted: PRIVATE-MARKER}
 ---
 apiVersion: chomage.dev/v1
-kind: Tunnel
+kind: Network
 metadata: {name: backbone}
-spec: {hub: beacon, endpoint: PRIVATE-MARKER}
+spec: {subnet: PRIVATE-MARKER}
+---
+apiVersion: chomage.dev/v1
+kind: NetworkMember
+metadata: {name: member}
+spec: {endpoint: PRIVATE-MARKER}
+---
+apiVersion: chomage.dev/v1
+kind: ClusterMember
+metadata: {name: node}
+spec: {machine: PRIVATE-MARKER}
 ---
 apiVersion: chomage.dev/v1
 kind: RetiredMachine

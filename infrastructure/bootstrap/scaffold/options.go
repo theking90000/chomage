@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,27 +19,23 @@ const usage = `Usage
   chomage init --resume
 
 Initialize an empty directory or an empty Git clone and create a local main commit.
-Review the exact Git diff before committing. Managed instances with a remote
-offer to publish to the empty private repository in the same review.
+Review the exact Git diff and publish to an empty private Git repository.
+A master password protects the recovery identity.
 Set CHOMAGE_PASSPHRASE to supply the master passphrase without typing it.
 
   --name NAME          cluster DNS label (defaults to the directory name)
   --repository URL     SSH clone URL, git@host:path or corresponding HTTPS URL
   --git-host-key KEY   verified public ssh-ed25519 host key, required for custom servers
-  --operator-git       use preconfigured operator Git credentials for the initial push
-  --recovery MODE      passphrase (default), key or none
   --dashboard-writer   generate a separate dashboard SSH key and seal it for recovery
   --push               publish the new main branch after verifying an empty remote
   --no-push            review and commit locally without publishing
-  --non-interactive    skip prompts (defaults to no push, no recovery unless supplied)
 `
 
 type options struct {
-	dir, name, repository, recovery string
-	hostKey                         string
-	operatorGit                     bool
-	push, noPush, batch, resuming   bool
-	writer                          bool
+	dir, name, repository  string
+	hostKey                string
+	push, noPush, resuming bool
+	writer                 bool
 }
 
 func parseOptions(args []string) (options, error) {
@@ -50,12 +45,9 @@ func parseOptions(args []string) (options, error) {
 	fs.StringVar(&o.name, "name", "", "")
 	fs.StringVar(&o.repository, "repository", "", "")
 	fs.StringVar(&o.hostKey, "git-host-key", "", "")
-	fs.BoolVar(&o.operatorGit, "operator-git", false, "")
-	fs.StringVar(&o.recovery, "recovery", "", "")
 	fs.BoolVar(&o.push, "push", false, "")
 	fs.BoolVar(&o.writer, "dashboard-writer", false, "")
 	fs.BoolVar(&o.noPush, "no-push", false, "")
-	fs.BoolVar(&o.batch, "non-interactive", false, "")
 	// Permit a single target directory before or after options.
 	var targets []string
 	for len(args) > 0 {
@@ -141,8 +133,8 @@ func (o *options) complete(p prompt, origin string) error {
 	if o.repository == "" {
 		o.repository = origin
 	}
-	if o.repository == "" && !o.batch {
-		raw, err := p.ask("Private Git repository URL, leave blank for local use", "")
+	if o.repository == "" {
+		raw, err := p.ask("Private Git repository URL", "")
 		if err != nil {
 			return err
 		}
@@ -159,25 +151,9 @@ func (o *options) complete(p prompt, origin string) error {
 		}
 		o.repository = origin
 	}
-	if o.recovery == "" {
-		o.recovery = "none"
-		if !o.batch || os.Getenv("CHOMAGE_PASSPHRASE") != "" || os.Getenv("CHOMAGE_PASSPHRASE_FD") != "" {
-			o.recovery = "passphrase"
-		}
+	if dest == "" {
+		return errors.New("a private repository URL is required")
 	}
-	switch o.recovery {
-	case "key", "passphrase", "none":
-	default:
-		return errors.New("choose --recovery key, passphrase or none")
-	}
-	if o.push && dest == "" {
-		return errors.New("--push requires a private repository URL or a clone with origin")
-	}
-	if o.writer && (dest == "" || o.recovery == "none") {
-		return errors.New("--dashboard-writer requires a Git repository and key or passphrase recovery")
-	}
-	if !o.noPush && !o.batch && o.managed() {
-		o.push = true
-	}
+	o.push = !o.noPush
 	return nil
 }

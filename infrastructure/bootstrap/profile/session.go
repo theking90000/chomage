@@ -2,16 +2,14 @@ package profile
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 
+	"filippo.io/age"
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/integrations/recovery"
 	"golang.org/x/sys/unix"
@@ -20,93 +18,26 @@ import (
 // Session lives for one bootstrap invocation. The checkout and one recovery
 // secret are sufficient, regardless of earlier profiles with the same name.
 type Session struct {
-	box     lockbox
-	files   map[string][]byte
-	cluster string
-	temp    string
-	desired *intent.Config
-	ring    intent.KeySet
-	// Replacements are for the current process only and never enter Git.
-	pending map[string][]byte
-}
-
-// New generates a fresh set of roles in memory. In particular a password-based
-// instance never reads or writes a workstation configuration directory.
-func New(ctx context.Context, root string, c intent.Config, mode string, auth InitialKeys) (*Session, intent.KeySet, error) {
-	if ctx.Err() != nil || !intent.Name(c.Cluster.Name) || c.Cluster.Trust != (intent.Trust{}) {
-		return nil, nil, errors.New("expected a fresh instance")
-	}
-	box, err := keys(root, c.Cluster.Name, mode, true)
-	if err != nil {
-		return nil, nil, err
-	}
-	s := &Session{box: box, files: map[string][]byte{}, cluster: c.Cluster.Name}
-	if err = populate(c, s.files, auth); err != nil {
-		s.Close()
-		return nil, nil, err
-	}
-	// The cluster owns its signers before any machine exists. Only the
-	// endpoint-specific clients depend on enrollment.
-	s.files["talos-secrets.yaml"], err = talosconfig.NewSecrets(ctx, c.Cluster.Talos)
-	if err != nil {
-		s.Close()
-		return nil, nil, err
-	}
-	ring, err := sealed(c, &s.box, s.files)
-	if err != nil {
-		s.Close()
-		return nil, nil, err
-	}
-	s.desired, err = snapshotOf(c)
-	if err != nil {
-		s.Close()
-		return nil, nil, err
-	}
-	s.ring = maps.Clone(ring)
-	return s, ring, nil
-}
-
-func Open(root string, c intent.Config) (*Session, error) {
-	k, files, err := unlock(root, c, "", false)
-	if err != nil {
-		return nil, err
-	}
-	return &Session{box: k, files: files, cluster: c.Cluster.Name}, nil
-}
-
-// Verify reopens the current ciphertext using this session's recovery secret.
-// Use it after taking the checkout lock and before acting on the proposal.
-func (s *Session) Verify(root string, c intent.Config) error {
-	if !s.matches(c) {
-		return errDesired
-	}
-	ring, err := s.currentRing(root)
-	if err != nil || ring == nil {
-		return errDesired
-	}
-	opened, _, err := openKeys(c.Cluster.Name, ring, s.box.identity)
-	defer wipe(opened)
-	if err != nil || !maps.EqualFunc(s.files, opened, bytes.Equal) {
-		return errDesired
-	}
-	return nil
+	master, operator *age.X25519Identity
+	files, wire      map[string][]byte
+	public           map[string]string
+	desired          *intent.Config
+	runtime          *intent.Config
+	ring             intent.KeySet
+	temp             string
 }
 
 func (s *Session) Close() {
-	if s == nil {
-		return
-	}
 	wipe(s.files)
-	wipe(s.pending)
-	s.files = nil
-	s.pending = nil
-	s.desired, s.ring = nil, nil
-	s.box = lockbox{}
+	wipe(s.wire)
 	if s.temp != "" {
 		_ = os.RemoveAll(s.temp)
-		s.temp = ""
 	}
+	*s = Session{}
 }
+
+// OperatorIdentity is the only age secret passed to the cluster.
+func (s *Session) OperatorIdentity() []byte { return []byte(s.operator.String()) }
 
 // ClientFile passes only the selected client profile to a native tool.
 // No Git, machine or signer identity is projected into the child's home.
@@ -123,13 +54,7 @@ func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
 	default:
 		return nil, errors.New("unknown platform client")
 	}
-	if err := s.activeClients(); err != nil {
-		return nil, err
-	}
 	raw := s.files[name]
-	if s.pending[name] != nil {
-		raw = s.pending[name]
-	}
 	if len(raw) == 0 {
 		return nil, errors.New("platform client has not been issued")
 	}
@@ -139,9 +64,6 @@ func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
 // Runtime projects only the keys used by external clients into a private
 // tmpfs for as long as needed. Machine SSH and all issuing keys stay in memory.
 func (s *Session) Runtime() (string, error) {
-	if err := s.activeClients(); err != nil {
-		return "", err
-	}
 	return s.project("platform", "known_hosts", "flux", "kubeconfig", "talosconfig")
 }
 
@@ -190,9 +112,6 @@ func (s *Session) project(dir string, names ...string) (string, error) {
 	material := map[string][]byte{}
 	for _, name := range names {
 		b := s.files[name]
-		if next := s.pending[name]; next != nil {
-			b = next
-		}
 		if len(b) > 0 {
 			material[name] = b
 		}
@@ -222,16 +141,8 @@ func (s *Session) HasPublisher() bool {
 	return s.files["git-writer"] != nil && s.files["flux"] != nil && s.files["known_hosts"] != nil
 }
 
-func (s *Session) Hint(out io.Writer, mode string) {
-	if mode == "key" {
-		if p, e := keyPath(s.cluster); e == nil {
-			fmt.Fprintf(out, "Keep an independent copy of the recovery key at %s\n", p)
-		}
-	}
-	public, err := publicInfo(s.files)
-	if err != nil {
-		return
-	}
+func (s *Session) Hint(out io.Writer) {
+	public := s.public
 	for _, item := range []struct{ role, description string }{
 		{"machine", "Debian · add this public key through the provider or authorized_keys"},
 		{"flux", "Flux reader · grant read-only access to the private repository"},

@@ -26,7 +26,7 @@ func TestCLI(t *testing.T) {
 		{[]string{"--config", file, "--offline", state, "--json"}, 0, `"converged": true`},
 		{[]string{"--config", file, "--offline", bad}, 1, "invalid observation JSON"},
 		{[]string{"--config", bad}, 1, "rejected"},
-		{[]string{"--config", file}, 1, "TALOSCONFIG"},
+		{[]string{"--config", file}, 1, "private instance directory"},
 	}
 	for _, tc := range testCases {
 		var buf bytes.Buffer

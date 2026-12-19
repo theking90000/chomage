@@ -165,19 +165,5 @@ func entries(raw []byte, prefix, suffix string) (map[string]string, error) {
 	return tracked, nil
 }
 
-// Ahead accepts only a remote revision that is an ancestor of local main.
-func (r Checkout) Ahead(ctx context.Context, remote string) (bool, error) {
-	if !gitOID.MatchString(remote) {
-		return false, errors.New("remote main unavailable, finish initialization first")
-	}
-	if remote == r.commit {
-		return false, nil
-	}
-	if _, err := r.text(ctx, "merge-base", "--is-ancestor", remote, r.commit); err != nil {
-		return false, errors.New("main has changed on the remote, synchronize the checkout before continuing")
-	}
-	return true, nil
-}
-
 func (r Checkout) Revision() string  { return r.commit }
 func (r Checkout) Directory() string { return r.dir }

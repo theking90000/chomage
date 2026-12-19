@@ -65,7 +65,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{f.dir, "--repository", "ssh://git@forge.example.org:2222/team/lab.git", "--recovery", "key", "--git-host-key", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), "--dashboard-writer"}
+	args := []string{f.dir, "--repository", "ssh://git@forge.example.org:2222/team/lab.git", "--git-host-key", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), "--dashboard-writer"}
 	return f, args
 }
 
@@ -77,7 +77,7 @@ func TestFirstPushWithDedicatedSSHKeys(t *testing.T) {
 			if resume {
 				mode = "--no-push"
 			}
-			if err := Initialize(t.Context(), append(args, mode, "--non-interactive"), strings.NewReader(""), &f.out, &f.diagnostics); err != nil {
+			if err := Initialize(t.Context(), append(args, mode), strings.NewReader("y\n"), &f.out, &f.diagnostics); err != nil {
 				t.Fatal(err)
 			}
 			public, err := os.ReadFile(filepath.Join(f.dir, "keys.yaml"))
@@ -148,7 +148,7 @@ func TestManagedReviewCoversPublicationOnce(t *testing.T) {
 }
 func TestResumeNeverPublishesAnEditedTemplate(t *testing.T) {
 	f, args := dedicatedRemote(t)
-	if err := Initialize(t.Context(), append(args, "--non-interactive", "--no-push"), strings.NewReader(""), &f.out, &f.diagnostics); err != nil {
+	if err := Initialize(t.Context(), append(args, "--no-push"), strings.NewReader("y\n"), &f.out, &f.diagnostics); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(f.dir)

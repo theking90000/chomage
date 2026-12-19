@@ -49,7 +49,7 @@ func repoFixture(t *testing.T, access string) (intent.Config, []byte, []byte, []
 		t.Fatal(err)
 	}
 	base = append(base, "apiVersion: chomage.dev/v1\nkind: Key\nmetadata: {name: workshop}\nspec: {encrypted: PRIVATE-MARKER}\n---\n"...)
-	base = append(base, "apiVersion: chomage.dev/v1\nkind: Tunnel\nmetadata: {name: backbone}\nspec: {hub: beacon, endpoint: PRIVATE-MARKER}\n---\n"...)
+	base = append(base, "apiVersion: chomage.dev/v1\nkind: NetworkMember\nmetadata: {name: backbone}\nspec: {hub: beacon, endpoint: PRIVATE-MARKER}\n---\n"...)
 	return c, base, b, resources
 }
 

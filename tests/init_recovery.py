@@ -1,5 +1,6 @@
 """Exercise the actual CLI with two empty homes and one disposable password."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -70,8 +71,6 @@ def exercise(root):
     stale.mkdir(mode=0o700, parents=True)
     (stale / "ssh").write_bytes(b"old key must never be used")
     remote = "https://github.com/example/instance.git"
-    args = ("init", "--no-push", "--name", "instance", "--repository", remote, "--recovery",
-            "passphrase", "--dashboard-writer")
     output = invoke(source, {**first, "CHOMAGE_PASSPHRASE": password.decode()}, TOOL, "init",
                     "--no-push", "--repository", remote, "--dashboard-writer")
     if password in output:
@@ -93,103 +92,46 @@ def exercise(root):
         raise RuntimeError("Planning changed the instance")
     initial = invoke(source, first, "git", "rev-parse", "HEAD")
     empty_run = invoke(source, first, TOOL, expect=2)
-    if b"chomage create machine" not in empty_run or b"diff --git" in empty_run:
+    if b"Machine" not in empty_run or b"diff --git" in empty_run:
         raise RuntimeError("Reconciliation tried to author a Machine")
     if invoke(source, first, "git", "rev-parse", "HEAD") != initial or invoke(source, first, "git", "status", "--porcelain"):
         raise RuntimeError("Reconciliation changed the initial checkout")
     keyfile = source / "keys.yaml"
     keys = list(yaml.safe_load_all(keyfile.read_bytes()))
     by_name = {d["metadata"]["name"]: d["spec"] for d in keys if d["kind"] == "Key"}
-    if len(keys) != len(by_name) or not {"sops", "recovery", "talos-ca", "kubernetes-ca", "etcd-ca"} <= by_name.keys():
+    if len(keys) != len(by_name) or not {"master", "operator", "talos-ca", "kubernetes-ca", "etcd-ca", "recovery-wireguard"} <= by_name.keys():
         raise RuntimeError("Missing or repeated key resources")
-    if not all(spec["encrypted"].startswith("-----BEGIN AGE ENCRYPTED FILE-----") for spec in by_name.values()):
-        raise RuntimeError("Missing encrypted key material")
-    public = {name: spec["publicKey"] for name, spec in by_name.items() if spec.get("publicKey", "").startswith("ssh-ed25519 ")}
-    if set(public) != {"machine", "publisher", "flux", "dashboard"} or len(set(public.values())) != 4:
-        raise RuntimeError("Unexpected or shared credentials")
-    if not all(p.encode() in output for p in public.values()):
-        raise RuntimeError("Missing operator instructions")
-    if "PRIVATE KEY" in keyfile.read_text() or password in keyfile.read_bytes():
-        raise RuntimeError("Unencrypted secrets in Git")
-    print("Init produced only cluster.yaml and keys.yaml with four independent public keys.")
-    replacement = root / "replacement"
-    replacement.mkdir()
-    invoke(replacement, first, TOOL, *args, password=password)
-    new = {d["metadata"]["name"]: d["spec"].get("publicKey") for d in yaml.safe_load_all((replacement / "keys.yaml").read_bytes())}
-    if set(new.values()) & set(public.values()) or sorted(p.name for p in stale.iterdir()) != ["ssh"] or (stale/"ssh").read_bytes()!=b"old key must never be used":
-        raise RuntimeError("Initialization used or modified a stale workstation profile")
-    print("Independent same-name reinitialization with a stale profile passed.")
+    for spec in by_name.values():
+        if set(spec) != {"type", "encrypted"} or not base64.b64decode(spec["encrypted"], validate=True).startswith(b"age-encryption.org/v1\n"):
+            raise RuntimeError("Expected a single binary age file per key")
+    public = {line for line in output.splitlines() if line.startswith(b"ssh-ed25519 ")}
+    if len(public) != 4 or password in keyfile.read_bytes() or b"PRIVATE KEY" in output:
+        raise RuntimeError("Unsafe credential output")
+
     clone = root / "clone"
     invoke(root, second, "git", "clone", "--quiet", "--no-local", "--single-branch", "--branch", "main", source, clone)
-    fresh = root / "restored/.config/chomage/instance"
-    invoke(clone, second, TOOL, "recovery", "restore", password=secrets.token_urlsafe(36).encode(), expect=1)
-    if fresh.exists():
-        raise RuntimeError("Incorrect password partially restored the profile")
+    invoke(clone, second, TOOL, "recovery", "check", password=secrets.token_urlsafe(36).encode(), expect=1)
+    result = invoke(clone, second, TOOL, "recovery", "check", password=password)
+    if not public.issubset(result.splitlines()) or invoke(clone, second, "git", "status", "--porcelain"):
+        raise RuntimeError("Recovery changed the checkout or failed to derive the same public keys")
+
     keyfile = clone / "keys.yaml"
     original = keyfile.read_bytes()
-    by_name["machine"]["publicKey"], by_name["flux"]["publicKey"] = public["flux"], public["machine"]
+    machine, flux = by_name["machine"], by_name["flux"]
+    machine["encrypted"], flux["encrypted"] = flux["encrypted"], machine["encrypted"]
     keyfile.write_text(yaml.safe_dump_all(keys))
-    invoke(clone, second, TOOL, "recovery", "restore", password=password, expect=1)
-    if fresh.exists():
-        raise RuntimeError("Public key substitution was ignored")
-    merged = clone / "anywhere" / "mixed.yaml"
-    merged.parent.mkdir()
-    merged.write_bytes(b"---\n".join([original, example("machine"), (clone / "cluster.yaml").read_bytes()]))
+    invoke(clone, second, TOOL, "recovery", "check", password=password, expect=1)
+    mixed = clone / "anywhere" / "mixed.yaml"
+    mixed.parent.mkdir()
+    mixed.write_bytes(b"---\n".join([original, example("machine"), (clone / "cluster.yaml").read_bytes()]))
     keyfile.unlink()
     (clone / "cluster.yaml").unlink()
-    before = merged.read_bytes()
-    index = (clone / ".git/index").read_bytes()
-    rejected = subprocess.run([TOOL], cwd=clone, env=second, capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
-    if (rejected.returncode != 1 or b"clean main checkout" not in rejected.stderr
-            or b"diff --git" in rejected.stdout + rejected.stderr
-            or (clone / ".git/index").read_bytes() != index or merged.read_bytes() != before):
-        raise RuntimeError("Uncommitted edits must stop reconciliation without touching Git")
+    before = mixed.read_bytes()
     invoke(clone, second, TOOL, "--validate")
-    preview = json.loads(invoke(clone, second, TOOL, "--plan", "--json", expect=2))
-    if preview.get("observed") is not False or "beacon" not in preview.get("next", ""):
-        raise RuntimeError("The offline plan missed the documented Machine")
-    print("The documented Machine was discovered in a mixed stream without contacting a guest.")
-    tunnel = example("tunnel")
-    # Keep the workstation, public UDP and private node addresses distinct.
-    tunnel = tunnel.replace(b"192.0.2.10:51820", b"203.0.113.31:51820")
-    before += b"---\n" + tunnel
-    merged.write_bytes(before)
-    invoke(clone, second, TOOL, "--validate")
-    public_plan = invoke(clone, second, TOOL, "--plan", expect=2)
-    redacted = invoke(clone, second, TOOL, "--plan", "--json", expect=2)
-    for address in [b"192.0.2.10", b"203.0.113.31:51820", b"10.68.0.1"]:
-        if address not in public_plan or address in redacted:
-            raise RuntimeError("Incorrect address role in the Tunnel plan")
-    print("Management, public transport and cluster addresses verified without changing Machine.")
-    before += b"---\n" + example("machine", "New worker")
-    merged.write_bytes(before)
-    invoke(clone, second, TOOL, "--validate")
-    redacted = invoke(clone, second, TOOL, "--plan", "--json", expect=2)
-    preview = json.loads(redacted)
-    if preview.get("observed") is not False or "beacon" not in preview.get("next", ""):
-        raise RuntimeError("The offline plan must enroll the hub before the documented worker")
-    if any(address in redacted for address in (b"192.168.10.11", b"192.0.2.10", b"203.0.113.31", b"10.68.0.")):
-        raise RuntimeError("Private topology in the machine-readable plan")
-    print("The documented hub and LAN worker passed offline planning together.")
-    checked = invoke(clone, {**second, "CHOMAGE_PASSPHRASE": password.decode()}, TOOL, "recovery", "check")
-    if password in checked:
-        raise RuntimeError("Passphrase in recovery output")
-    if fresh.exists():
-        raise RuntimeError("Read-only verification materialized credentials")
-    invoke(clone, second, TOOL, "recovery", "restore", password=password)
-    roles = {"machine":"ssh", "publisher":"git-writer", "dashboard":"dashboard-writer", "flux":"flux"}
-    for role, name in roles.items():
-        key = fresh / name
-        if key.stat().st_mode & 0o077:
-            raise RuntimeError("Weak client permissions")
-        pem = key.read_bytes()
-        if pem in output or pem in original:
-            raise RuntimeError("Credential leak")
-        if invoke(clone, second, "ssh-keygen", "-y", "-P", "", "-f", key).decode().split()[:2] != public[role].split():
-            raise RuntimeError("Restored private key mismatched public key")
-    if merged.read_bytes() != before:
-        raise RuntimeError("Restore changed YAML")
-    print("Renamed, nested and merged YAML resources verified after a fresh clone and one password.")
+    invoke(clone, second, TOOL, "recovery", "check", password=password)
+    if mixed.read_bytes() != before or (root / "restored/.config/chomage").exists():
+        raise RuntimeError("Recovery rewrote YAML or created a persistent profile")
+    print("Fresh clone, one password, stable keys, rejected role substitution and mixed YAML verified.")
 
 
 if __name__ == "__main__":

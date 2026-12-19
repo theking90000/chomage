@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
@@ -14,7 +13,6 @@ import (
 )
 
 type upstream interface {
-	Head(context.Context) (string, error)
 	Publish(context.Context, string, string, bool) error
 }
 
@@ -28,7 +26,7 @@ type Source struct {
 
 func (s Source) Revision() string { return s.checkout.Revision() }
 
-var errRevision = errors.New("local and remote main differ, synchronize the checkout or run chomage publish for local commits")
+var errRevision = errors.New("local and remote main differ, synchronize the checkout with git pull or git push")
 
 func (s Source) Verify(ctx context.Context) error {
 	if err := s.checkout.Clean(ctx, s.Desired); err != nil {
@@ -44,154 +42,90 @@ func (s Source) Verify(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// There is no state journal. Proposals are limited to declarations, real
-// credentials and removal of the old Cluster.trust block. A live probe never
-// calls this path.
 func proposal(ctx context.Context, ui terminal, original intent.Files, c intent.Config, keys *profile.Session, kind string) (intent.Files, intent.Config, error) {
 	files := maps.Clone(original)
-	var err error
-	switch {
-	case len(c.Machines) == 0 && kind == "machine":
-		c, err = ui.firstMachine(ctx, files, c)
-	case kind != "":
-		err = ui.interactive(func(t terminal) error {
-			var e error
-			c, e = t.declare(ctx, files, c, kind)
-			return e
-		})
+	if err := ui.interactive(func(t terminal) error { return t.declare(ctx, files, c, keys, kind) }); err != nil {
+		return nil, c, err
 	}
+	next, err := files.Draft()
 	if err != nil {
 		return nil, c, err
 	}
-	if err := supported(c); err != nil {
+	if err = keys.CheckProposal(files, next); err != nil {
 		return nil, c, err
 	}
-	desired, ring, err := keys.Intent(ctx, c)
-	if err != nil {
-		return nil, c, err
-	}
-	allowed := c
-	allowed.Cluster.Trust = intent.Trust{}
-	allowed.Tunnel = desired.Tunnel
-	if !reflect.DeepEqual(allowed, desired) {
-		return nil, c, errors.New("credential proposal changed unrelated declarations")
-	}
-	if c.Cluster.Trust != (intent.Trust{}) {
-		if err = files.Put("Cluster", c.Cluster.Name, intent.RootFile, desired.ClusterResource()); err != nil {
-			return nil, c, err
-		}
-	}
-	if !reflect.DeepEqual(c.Tunnel, desired.Tunnel) {
-		if c.Tunnel == nil || desired.Tunnel == nil || c.Tunnel.Name != desired.Tunnel.Name {
-			return nil, c, errors.New("unexpected Tunnel change")
-		}
-		if err = files.Put("Tunnel", c.Tunnel.Name, "", desired.Tunnel); err != nil {
-			return nil, c, err
-		}
-	}
-	if err = files.PutKeys(ring); err != nil {
-		return nil, c, err
-	}
-	check, err := files.Draft()
-	got, e := files.Keys()
-	if err != nil || e != nil || !reflect.DeepEqual(check, desired) || !maps.Equal(got, ring) {
-		return nil, c, errors.New("proposed YAML differs from the intended resources")
-	}
-	return files, desired, nil
+	return files, next, nil
 }
 
-// Review both already committed work and the proposed staging tree. Re-read
-// the branch before creating a commit and again when publishing its exact ID.
+// A create operation publishes one reviewed commit. Earlier manual commits
+// belong to the user and must already be on the remote branch.
 func publish(ctx context.Context, s *Source, remote upstream, ui terminal, original, next intent.Files, desired intent.Config) error {
-	previous, err := s.head(ctx)
-	if err != nil {
-		return err
-	}
-	ahead, err := s.checkout.ResumePublication(ctx, previous)
-	if err != nil {
-		return err
-	}
-	// A synchronized checkout with unchanged declarations needs no staging.
-	if !ahead && maps.EqualFunc(original, next, bytes.Equal) && s.checkout.Clean(ctx, desired) == nil {
-		return nil
-	}
-	var outgoing []byte
-	if ahead {
-		outgoing, err = s.checkout.Outgoing(ctx, previous)
+	previous := s.Revision()
+	checkHead := func() error {
+		head, err := s.head(ctx)
 		if err != nil {
 			return err
 		}
-	}
-	approve := func(ctx context.Context, patch []byte, question string) error {
-		if err := ui.git(ctx, patch, question+" "+desired.GitOps.Repository+"?"); err != nil {
-			return err
-		}
-		if current, err := s.head(ctx); err != nil || current != previous {
+		if head != previous {
 			return errRevision
 		}
 		return ctx.Err()
 	}
-	local := s.Revision()
-	repo, err := s.checkout.Commit(ctx, s.Desired, original, next, "Update "+desired.Cluster.Name+" declarations and credentials", func(ctx context.Context, patch []byte) error {
-		if ahead {
-			patch = append(append(outgoing, []byte("\nNew changes\n")...), patch...)
+	if err := checkHead(); err != nil {
+		return err
+	}
+	if maps.EqualFunc(original, next, bytes.Equal) {
+		return s.Verify(ctx)
+	}
+	repo, err := s.checkout.Commit(ctx, s.Desired, original, next, "Update "+desired.Cluster.Name+" resources", func(ctx context.Context, patch []byte) error {
+		if err := ui.git(ctx, patch, "Commit and push main to "+desired.GitOps.Repository+"?"); err != nil {
+			return err
 		}
-		return approve(ctx, patch, "Commit and push main to")
+		return checkHead()
 	})
 	if err != nil {
 		return err
 	}
-	if repo.Revision() == local && ahead {
-		if err = approve(ctx, outgoing, "Push main to"); err != nil {
-			return err
-		}
-	}
 	s.checkout, s.Desired = repo, desired
-	if repo.Revision() != previous {
-		if err = repo.Clean(ctx, desired); err != nil {
-			return err
-		}
-		if err = remote.Publish(ctx, previous, repo.Revision(), false); err != nil {
-			return fmt.Errorf("local commit saved, rerun chomage publish to review publication, %w", err)
-		}
-		if err = repo.Track(ctx, previous); err != nil {
-			return err
-		}
-		fmt.Fprintf(ui.out, "Published main %.12s\n", s.Revision())
+	if err = repo.Clean(ctx, desired); err != nil {
+		return err
 	}
+	if err = remote.Publish(ctx, previous, repo.Revision(), false); err != nil {
+		return fmt.Errorf("local commit saved, use git push to publish it, %w", err)
+	}
+	if err = repo.Track(ctx, previous); err != nil {
+		return err
+	}
+	fmt.Fprintf(ui.out, "Published main %.12s\n", s.Revision())
 	return s.Verify(ctx)
 }
 
-func prepare(ctx context.Context, root string, c intent.Config, keys *profile.Session, ui terminal, kind string) (Source, error) {
-	var s Source
+func prepare(ctx context.Context, root string, c intent.Config, keys *profile.Session, ui terminal, kind string) error {
 	lock, err := lockCheckout(root)
 	if err != nil {
-		return s, err
+		return err
 	}
 	defer lock.Close()
 	if err = keys.Verify(root, c); err != nil {
-		return s, err
+		return err
 	}
 	original, err := intent.ReadFiles(root)
 	if err != nil {
-		return s, err
+		return err
 	}
 	repo, err := gitaccess.OpenEditable(ctx, root, c)
 	if err != nil {
-		return s, err
+		return err
 	}
 	next, desired, err := proposal(ctx, ui, original, c, keys, kind)
 	if err != nil {
-		return s, err
+		return err
 	}
 	dir, err := keys.Publisher()
 	if err != nil {
-		return s, err
+		return err
 	}
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}
-	s = Source{Desired: c, checkout: repo, head: remote.Head}
-	if err = publish(ctx, &s, remote, ui, original, next, desired); err != nil {
-		return s, err
-	}
-	return s, keys.Verify(root, desired)
+	s := Source{Desired: c, checkout: repo, head: remote.Head}
+	return publish(ctx, &s, remote, ui, original, next, desired)
 }

@@ -19,22 +19,20 @@ export PATH="$PWD/bin:$PATH"
 chomage init workshop
 cd workshop
 chomage create machine
+chomage create network
+chomage create networkmember
+chomage create clustermember
+chomage --plan
 chomage
 ```
 
-The [initializer](infrastructure/bootstrap/scaffold/) asks for the URL of an existing empty private repository and defaults to password protection. Install the displayed public keys with their indicated permissions. It can publish the first commit with a dedicated SSH writer. Each new instance begins as a draft.
+Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register the public SSH keys shown for the Git reader, publisher and Debian login. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
 
-The [resource reference](docs/resources/) describes all supported kinds and their fields. A protected instance starts with a `Cluster` and [one encrypted Key per identity](docs/resources/key.md). Rename, regroup or move them freely. Commit ordinary `*.yaml` files anywhere in the repository. You can group several resources in a file with `---` and include an optional root README. The resource kind and name define its identity. See the [combined example](examples/chomage.yaml).
+A [Machine](docs/resources/machine.md) declares the SSH target. A [NetworkMember](docs/resources/network.md) declares a fixed private address and optional public WireGuard endpoint. Use a reachable IPv4 endpoint such as `192.0.2.10:51820` for the first control plane. A [ClusterMember](docs/resources/network.md#clustermember) assigns its role. Edit ordinary YAML anywhere in the repository. You can group documents with `---` and commit and push them yourself. The network member editor generates its encrypted key in the same commit.
 
-**Running `chomage` only reads Git.** It checks that the checkout is clean and matches remote `main`, then reconciles the infrastructure. Use `chomage create machine` for guided authoring. For handwritten YAML, commit and push directly or run `chomage publish` to review the diff and publish related keys together. Only the explicit authoring commands use the publisher. Set `CHOMAGE_PASSPHRASE` to supply the master passphrase for the session.
+**Running `chomage` only reads Git.** It checks the clean checkout against remote `main`, observes the platform and reconciles it. The [installer](infrastructure/bootstrap/installation/) currently supports one control plane with a private management network. **Approving disk erasure replaces Debian and can destroy the selected disk.** Flux handles application delivery. The operator identity is seeded in Kubernetes for a future controller.
 
-**Adding a machine?** See the [Machine example and field reference](docs/resources/machine.md#new-machine). For a new control plane, declare the name, role and address. Chomage discovers hardware on each run. For a private cluster network, declare one [Tunnel](docs/resources/tunnel.md) before enrollment. To add a [worker](docs/resources/machine.md#new-worker), declare another Machine.
-
-Run `bootstrap` from the instance for platform reconciliation. Use `bootstrap --plan` for a read-only comparison. [Changes to applications](docs/gitops.md) go directly to `main`. Flux translates the resources in the cluster. The product owns all deployment instructions, controller configuration and Helm charts.
-
-For a new workstation, clone the private instance and run `chomage` with the master password. [Recovery](docs/recovery.md) explains what Git protects and what remains external. To use the clients directly, run `chomage kubectl get nodes` or `chomage talosctl --nodes <hub-ip> version`.
-
-**Current scope.** The [first installation](infrastructure/bootstrap/installation/README.md) supports a single control plane and sequential worker enrollment with a Tunnel. Debian receives a verified boot image and private machine configuration over SSH. **Approving disk erasure replaces Debian and can destroy the selected disk.** The [verification record](docs/progress.md) distinguishes offline checks from outstanding lab trials.
+On a new workstation, clone the private instance and run `chomage recovery check`. The [encrypted keys](docs/resources/key.md) and master password supply all bootstrap credentials. Set `CHOMAGE_PASSPHRASE` to skip interactive password input. See [recovery](docs/recovery.md) for native client commands.
 
 ## Product map
 

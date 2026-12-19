@@ -2,36 +2,29 @@ package intent
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
-	"io"
 	"maps"
 	"slices"
-	"strings"
 
 	"filippo.io/age"
-	"filippo.io/age/armor"
-	"golang.org/x/crypto/ssh"
 )
 
-// Each Key protects one identity. The authenticated inventory is checked
-// separately during unlock. Public Config never contains these resources.
+// Key contains a single binary age file encoded for a YAML scalar.
 type Key struct {
-	PublicKey string `yaml:"publicKey,omitempty"`
+	Type      string `yaml:"type"`
 	Encrypted string `yaml:"encrypted"`
 }
-
 type KeySet map[string]Key
 
-var errKey = errors.New("invalid Key public information or age ciphertext")
+var errKey = errors.New("expected a Key type and base64-encoded age ciphertext")
 
-// Ciphertext checks the armor and age envelope without decrypting the key.
 func (k Key) Ciphertext() ([]byte, error) {
-	const limit = 4 << 20
 	if len(k.Encrypted) > MaxResourceFile {
 		return nil, errKey
 	}
-	b, err := io.ReadAll(io.LimitReader(armor.NewReader(strings.NewReader(k.Encrypted)), limit+1))
-	if err != nil || len(b) > limit {
+	b, err := base64.StdEncoding.Strict().DecodeString(k.Encrypted)
+	if err != nil || len(b) > 4<<20 || base64.StdEncoding.EncodeToString(b) != k.Encrypted {
 		return nil, errKey
 	}
 	h, err := age.ExtractHeader(bytes.NewReader(b))
@@ -41,48 +34,27 @@ func (k Key) Ciphertext() ([]byte, error) {
 	return b, nil
 }
 
-func validPublicKey(name, value string) bool {
-	if len(value) > 160 {
-		return false
-	}
-	switch name {
-	case "machine", "flux", "publisher", "dashboard":
-		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(value))
-		return err == nil && key.Type() == ssh.KeyAlgoED25519 && string(ssh.MarshalAuthorizedKey(key)) == value+"\n"
-	case "sops":
-		recipient, err := age.ParseX25519Recipient(value)
-		return err == nil && recipient.String() == value
-	}
-	if id, ok := strings.CutPrefix(name, "wireguard-"); ok && (id == "operator" || UUID(id)) {
-		return TunnelKey(value)
-	}
-	return value == ""
-}
-
 func (keys KeySet) validate() error {
 	if len(keys) == 0 {
 		return nil
 	}
-	if len(keys) > maxFiles {
-		return errors.New("too many Key resources")
+	if len(keys) > maxFiles || keys["master"].Type != "age" || keys["operator"].Type != "age" || keys["machine"].Type != "ssh" {
+		return errors.New("Key resources require master and operator age identities and a machine SSH key")
 	}
-	for _, name := range []string{"recovery", "machine", "sops"} {
-		if _, ok := keys[name]; !ok {
-			return errors.New("Key resources require recovery, machine and sops")
-		}
-	}
-	seen := map[string]bool{}
 	total := 0
 	for name, k := range keys {
 		total += len(k.Encrypted)
-		if !Name(name) || total > maxBundle || !validPublicKey(name, k.PublicKey) {
+		if !Name(name) || total > maxBundle {
 			return errKey
 		}
-		if k.PublicKey != "" {
-			if seen[k.PublicKey] {
-				return errors.New("Key public identities must be distinct")
+		switch k.Type {
+		case "age":
+			if name != "master" && name != "operator" {
+				return errKey
 			}
-			seen[k.PublicKey] = true
+		case "ssh", "known-hosts", "wireguard", "talos":
+		default:
+			return errKey
 		}
 		if _, err := k.Ciphertext(); err != nil {
 			return err
@@ -98,7 +70,7 @@ func keysIn(rr []location) (KeySet, error) {
 			continue
 		}
 		var key Key
-		if content(r, &key) != nil || key.PublicKey == "" && len(r.doc.Spec.Content) != 2 {
+		if content(r, &key) != nil || len(r.doc.Spec.Content) != 4 {
 			return nil, errKey
 		}
 		if keys == nil {
@@ -125,7 +97,7 @@ func (f Files) Keys() (KeySet, error) {
 }
 
 // PutKeys requires the complete desired set. Existing keys stay in place,
-// new ones follow recovery, and a failed edit leaves all files unchanged.
+// new ones follow the master key, and a failed edit leaves all files unchanged.
 func (f Files) PutKeys(keys KeySet) error {
 	if f == nil {
 		return errors.New("missing output files")
@@ -155,7 +127,7 @@ func (f Files) PutKeys(keys KeySet) error {
 			continue
 		}
 		name := r.doc.Metadata.Name
-		if name == "recovery" {
+		if name == "master" {
 			dst = r.file
 		}
 		if _, ok := keys[name]; !ok {

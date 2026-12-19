@@ -101,6 +101,18 @@ func (f Files) compile(draft bool) (Config, error) {
 			} else if s.SyncNamespace != "" || s.WorkloadNamespace != "" {
 				return Config{}, errors.New("namespaces require a repository")
 			}
+		case "Network":
+			if err := decodeNamed(r, &c.Networks); err != nil {
+				return Config{}, err
+			}
+		case "NetworkMember":
+			if err := decodeNamed(r, &c.NetworkMembers); err != nil {
+				return Config{}, err
+			}
+		case "ClusterMember":
+			if err := decodeNamed(r, &c.ClusterMembers); err != nil {
+				return Config{}, err
+			}
 		case "Tunnel":
 			if c.Tunnel != nil {
 				return Config{}, errors.New("only one Tunnel is allowed per instance")
@@ -157,7 +169,16 @@ func (f Files) compile(draft bool) (Config, error) {
 	if c.Cluster.Name == "" {
 		return Config{}, errors.New("one Cluster resource is required")
 	}
-	if _, a, ok := c.RepositoryClient(); ok && keys != nil && (keys["flux"].PublicKey == "" || a.Repository.Access == "write" && keys["dashboard"].PublicKey == "") {
+	if draft && keys != nil && c.GitOps == nil {
+		return Config{}, errors.New("an encrypted instance requires a Cluster repository")
+	}
+	if draft && keys != nil && (c.Tunnel != nil || c.Cluster.Trust != (Trust{})) {
+		return Config{}, errors.New("declare Network and NetworkMember resources and omit runtime trust")
+	}
+	if err := c.bind(keys, draft); err != nil {
+		return Config{}, err
+	}
+	if _, a, ok := c.RepositoryClient(); ok && keys != nil && (keys["flux"].Type != "ssh" || a.Repository.Access == "write" && keys["dashboard"].Type != "ssh") {
 		return Config{}, errors.New("the repository application requires a Flux reader Key and a dashboard Key for write access")
 	}
 	if err := c.validate(draft); err != nil {
@@ -187,7 +208,25 @@ func Split(c Config) (Files, error) {
 			return nil, e
 		}
 	}
+	for name, n := range c.Networks {
+		if e := add("Network", name, "network-"+name+".yaml", n); e != nil {
+			return nil, e
+		}
+	}
+	for name, n := range c.NetworkMembers {
+		if e := add("NetworkMember", name, "networkmember-"+name+".yaml", n); e != nil {
+			return nil, e
+		}
+	}
+	for name, n := range c.ClusterMembers {
+		if e := add("ClusterMember", name, "clustermember-"+name+".yaml", n); e != nil {
+			return nil, e
+		}
+	}
 	for name, m := range c.Machines {
+		if len(c.ClusterMembers) > 0 {
+			m.Role = ""
+		}
 		if e := add("Machine", name, "machine-"+name+".yaml", m); e != nil {
 			return nil, e
 		}

@@ -3,6 +3,7 @@ package intent
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"reflect"
@@ -11,7 +12,6 @@ import (
 	"testing"
 
 	"filippo.io/age"
-	"filippo.io/age/armor"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -219,22 +219,16 @@ func testKeys(t *testing.T) KeySet {
 		t.Fatal(err)
 	}
 	keys := KeySet{}
-	for name, pub := range map[string]string{
-		"recovery": "", "machine": syntheticHostKey(t, 1), "sops": id.Recipient().String(),
-		"flux": syntheticHostKey(t, 2), "publisher": syntheticHostKey(t, 3), "dashboard": syntheticHostKey(t, 4),
-		"wireguard-operator": testTunnelKey(t, 1), "wireguard-59e927e5-2450-46c9-8682-07af5d6e0fd8": testTunnelKey(t, 2),
-		"private-data": "",
-	} {
+	for name, typ := range map[string]string{"master": "age", "operator": "age", "machine": "ssh", "publisher": "ssh", "flux": "ssh", "dashboard": "ssh", "private-data": "wireguard"} {
 		var buf bytes.Buffer
-		armored := armor.NewWriter(&buf)
-		writer, err := age.Encrypt(armored, id.Recipient())
+		writer, err := age.Encrypt(&buf, id.Recipient())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := writer.Write([]byte(name)); err != nil || writer.Close() != nil || armored.Close() != nil {
+		if _, err := writer.Write([]byte(name)); err != nil || writer.Close() != nil {
 			t.Fatal("synthetic encryption failed")
 		}
-		keys[name] = Key{PublicKey: pub, Encrypted: buf.String()}
+		keys[name] = Key{Type: typ, Encrypted: base64.StdEncoding.EncodeToString(buf.Bytes())}
 	}
 	return keys
 }
@@ -283,21 +277,21 @@ func TestPutKeysPreservesAdjacentResources(t *testing.T) {
 	keys := testKeys(t)
 	path, _ := f.Lookup("Machine", "beacon")
 	sep := []byte("---\n")
-	sops := slices.Concat([]byte("# Preserve this Key exactly.\n"), keyDoc(t, "sops", keys["sops"]))
+	operator := slices.Concat([]byte("# Preserve this Key exactly.\n"), keyDoc(t, "operator", keys["operator"]))
 	prefix := slices.Concat(f[path], sep)
-	f[path] = slices.Concat(prefix, keyDoc(t, "recovery", keys["recovery"]), sep, sops)
+	f[path] = slices.Concat(prefix, keyDoc(t, "master", keys["master"]), sep, operator)
 	f["other.yaml"] = keyDoc(t, "machine", keys["machine"])
 	initial := f[path]
-	unchanged := KeySet{"machine": keys["machine"], "recovery": keys["recovery"], "sops": keys["sops"]}
+	unchanged := KeySet{"machine": keys["machine"], "master": keys["master"], "operator": keys["operator"]}
 	if err := f.PutKeys(unchanged); err != nil || !bytes.Equal(initial, f[path]) {
 		t.Fatal("no-op rewrote documents", err)
 	}
 	update := testKeys(t)
-	keys["recovery"], keys["machine"] = update["recovery"], update["machine"]
+	keys["master"], keys["machine"] = update["master"], update["machine"]
 	if err := f.PutKeys(keys); err != nil {
 		t.Fatal(err)
 	}
-	if f[KeysFile] != nil || !bytes.HasPrefix(f[path], prefix) || !bytes.Contains(f[path], sops) ||
+	if f[KeysFile] != nil || !bytes.HasPrefix(f[path], prefix) || !bytes.Contains(f[path], operator) ||
 		!bytes.Contains(f[path], keyDoc(t, "publisher", keys["publisher"])) || !bytes.Equal(f["other.yaml"], keyDoc(t, "machine", keys["machine"])) {
 		t.Fatal("changed a neighbor or misplaced new keys")
 	}
@@ -320,7 +314,7 @@ func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
 	}
 	before := maps.Clone(f)
 	for i := 0; i < maxFiles; i++ {
-		keys[fmt.Sprintf("extra-%d", i)] = keys["recovery"]
+		keys[fmt.Sprintf("extra-%d", i)] = keys["master"]
 	}
 	if err := f.PutKeys(keys); err == nil || !reflect.DeepEqual(f, before) {
 		t.Fatal("accepted excessive documents or changed input")
@@ -330,18 +324,14 @@ func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
 func TestKeyRejections(t *testing.T) {
 	base := testKeys(t)
 	for name, edit := range map[string]func(KeySet){
-		"recipient":         func(k KeySet) { k["sops"] = k["machine"] },
-		"missing-machine":   func(k KeySet) { delete(k, "machine") },
-		"missing-recovery":  func(k KeySet) { delete(k, "recovery") },
-		"missing-sops":      func(k KeySet) { delete(k, "sops") },
-		"unexpected-public": func(k KeySet) { k["other"] = k["machine"] },
-		"reused":            func(k KeySet) { k["dashboard"] = k["machine"] },
-		"bad-ssh":           func(k KeySet) { k["machine"] = Key{"UNPRINTABLE", k["machine"].Encrypted} },
-		"ssh-comment":       func(k KeySet) { k["flux"] = Key{k["flux"].PublicKey + " comment", k["flux"].Encrypted} },
-		"wireguard":         func(k KeySet) { k["wireguard-operator"] = k["recovery"] },
-		"bad-uuid":          func(k KeySet) { k["wireguard-invalid"] = k["wireguard-operator"] },
-		"plaintext":         func(k KeySet) { k["recovery"] = Key{Encrypted: "UNPRINTABLE"} },
-		"truncated":         func(k KeySet) { k["recovery"] = Key{Encrypted: k["recovery"].Encrypted[:123]} },
+		"recipient":          func(k KeySet) { k["operator"] = k["machine"] },
+		"missing-machine":    func(k KeySet) { delete(k, "machine") },
+		"missing-recovery":   func(k KeySet) { delete(k, "master") },
+		"missing-operator":   func(k KeySet) { delete(k, "operator") },
+		"unknown-type":       func(k KeySet) { k["flux"] = Key{"UNPRINTABLE", k["flux"].Encrypted} },
+		"third-age-identity": func(k KeySet) { k["other"] = k["master"] },
+		"plaintext":          func(k KeySet) { k["master"] = Key{Encrypted: "UNPRINTABLE"} },
+		"truncated":          func(k KeySet) { k["master"] = Key{Encrypted: k["master"].Encrypted[:123]} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, f := splitFixture(t)
@@ -364,7 +354,7 @@ func TestKeyRejections(t *testing.T) {
 	if err := f.PutKeys(base); err != nil {
 		t.Fatal(err)
 	}
-	doc := keyDoc(t, "recovery", base["recovery"])
+	doc := keyDoc(t, "master", base["master"])
 	for _, bad := range [][]byte{doc, bytes.Replace(doc, []byte("kind: Key"), []byte("kind: Keyring"), 1)} {
 		f["other.yaml"] = bad
 		reject(t, f)

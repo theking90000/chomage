@@ -68,7 +68,6 @@ apiVersion: chomage.dev/v1
 kind: Machine
 metadata: {name: beacon}
 spec:
-  role: controlplane
   hostname: beacon
   address: 192.0.2.10
   arch: amd64
@@ -97,13 +96,21 @@ spec: {uuid: 9d1c26df-b04f-4e16-adf5-5bcfaf045d1f}
   put(consoleFile, readFileSync(join(app, 'examples', 'console.yaml')))
   // Use an actual encrypted resource from the initializer at a renamed
   // location. The key must survive every edit without reaching the browser.
-  execFileSync(join(dir, 'bootstrap'), ['init', 'acceptance', '--non-interactive',
-    '--repository', 'ssh://git@github.com/synthetic/test.git', '--no-push', '--recovery', 'key'], {
-    cwd: dir, env: { ...env, GIT_AUTHOR_NAME: 'Acceptance', GIT_AUTHOR_EMAIL: 'test@example.invalid',
+  execFileSync(join(dir, 'bootstrap'), ['init', 'acceptance',
+    '--repository', 'ssh://git@github.com/synthetic/test.git', '--no-push'], {
+    cwd: dir, input: 'y\n', env: { ...env, PATH: process.env.PATH,
+      CHOMAGE_PASSPHRASE: require('node:crypto').randomBytes(32).toString('hex'),
+      GIT_AUTHOR_NAME: 'Acceptance', GIT_AUTHOR_EMAIL: 'test@example.invalid',
       GIT_COMMITTER_NAME: 'Acceptance', GIT_COMMITTER_EMAIL: 'test@example.invalid' },
   })
-  const sealed = readFileSync(join(dir, 'acceptance', 'keys.yaml'), 'utf8').trimEnd()
-  assert.match(sealed, /kind: Key/)
+  const keys = readFileSync(join(dir, 'acceptance', 'keys.yaml'), 'utf8').trimEnd()
+  assert.match(keys, /kind: Key/)
+  const sealed = keys + `
+---
+apiVersion: chomage.dev/v1
+kind: ClusterMember
+metadata: {name: beacon-acceptance}
+spec: {machine: beacon, cluster: acceptance, role: controlplane}`
   put('restricted/independent.yaml', sealed + '\n')
   put('private settings.yaml', `apiVersion: chomage.dev/v1
 kind: Application
@@ -159,7 +166,7 @@ async function open(browser, editable, visit) {
     assert.equal(snapshot.canEdit, editable)
     assert.equal(snapshot.push, false)
     assert.ok(!JSON.stringify(snapshot).includes(hidden))
-    assert.doesNotMatch(JSON.stringify(snapshot), /AGE ENCRYPTED FILE|publicKey|ssh-ed25519/)
+    assert.doesNotMatch(JSON.stringify(snapshot), /encrypted:|publicKey|ssh-ed25519/)
     assert.deepEqual(snapshot.files.map(f => f.path), [
       site, consoleFile, application,
     ])

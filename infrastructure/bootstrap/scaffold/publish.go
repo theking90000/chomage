@@ -21,17 +21,7 @@ import (
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
-func (o options) managed() bool {
-	return o.repository != "" && o.recovery != "none" && !o.operatorGit
-}
-
 func (o *options) gitIdentity(p prompt) error {
-	if o.repository == "" || o.recovery == "none" {
-		if o.hostKey != "" {
-			return errors.New("Git host keys require a protected Git instance")
-		}
-		return nil
-	}
 	url, err := sshURL(o.repository)
 	if err != nil {
 		return err
@@ -40,15 +30,13 @@ func (o *options) gitIdentity(p prompt) error {
 	if host == "github.com" && o.hostKey == "" {
 		return nil
 	}
-	if o.hostKey == "" && o.managed() && !o.batch {
+	if o.hostKey == "" {
 		o.hostKey, err = p.ask("Verified SSH host public key for "+host+" (ssh-ed25519 ...)", "")
 		if err != nil {
 			return err
 		}
 	}
-	if o.hostKey == "" && !o.managed() {
-		return nil
-	}
+
 	key, _, opts, rest, err := ssh.ParseAuthorizedKey([]byte(o.hostKey))
 	if err != nil || key.Type() != ssh.KeyAlgoED25519 || len(opts) > 0 || len(rest) > 0 {
 		return errors.New("supply the verified Ed25519 host public key with --git-host-key")
@@ -61,18 +49,14 @@ func (o options) review(ctx context.Context, p prompt, out io.Writer, patch []by
 	question := "Commit locally on main?"
 	var details strings.Builder
 	if session != nil {
-		session.Hint(&details, o.recovery)
+		session.Hint(&details)
 	}
 	if o.push {
-		url := o.repository
-		if o.managed() {
-			var err error
-			url, err = sshURL(url)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintln(&details, "\nRegister the public Git keys above in the empty private repository before continuing.")
+		url, err := sshURL(o.repository)
+		if err != nil {
+			return err
 		}
+		fmt.Fprintln(&details, "\nRegister the public Git keys above in the empty private repository before continuing.")
 		question = "Commit and push main to " + url + "?"
 		if o.resuming {
 			question = "Push main to " + url + "?"
@@ -235,7 +219,7 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 			return errors.New("unexpected local change")
 		}
 	}
-	session, err := profile.Open(dir, c)
+	session, err := profile.OpenDesired(ctx, dir, c)
 	if err != nil {
 		return err
 	}
@@ -243,7 +227,7 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	if !session.HasPublisher() {
 		return errors.New("the initial snapshot lacks a pinned publisher and Flux reader")
 	}
-	o.writer = ring["dashboard"].PublicKey != ""
+	o.writer = ring["dashboard"].Type == "ssh"
 	if err = o.publish(ctx, prompt{reader: bufio.NewReader(in), out: errOut}, out, oid, session); err != nil {
 		return err
 	}

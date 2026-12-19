@@ -25,13 +25,16 @@ const MaxDocument = 1 << 20
 // Config is the public state derived from resource streams. Use Files.Compile
 // or Files.Draft to read them and Split to create a new set of resources.
 type Config struct {
-	Cluster      Cluster
-	Tunnel       *Tunnel
-	Machines     map[string]Machine
-	Retired      map[string]string // name -> previous system UUID
-	GitOps       *GitOps
-	Applications map[string]Application
-	Charts       string
+	Cluster        Cluster
+	Tunnel         *Tunnel
+	Machines       map[string]Machine
+	Networks       map[string]Network
+	NetworkMembers map[string]NetworkMember
+	ClusterMembers map[string]ClusterMember
+	Retired        map[string]string // name -> previous system UUID
+	GitOps         *GitOps
+	Applications   map[string]Application
+	Charts         string
 }
 
 type Cluster struct {
@@ -52,7 +55,7 @@ type Trust struct {
 
 // A worker join retains the system UID and names the only guest eligible
 // for a machine operation. Only the initial hub can enter StartingEtcd.
-// Every pending state has a separate, authenticated recovery checkpoint.
+// These constraints exist only in the live installer.
 const (
 	Prepared     = "prepared"
 	Installing   = "installing"
@@ -95,7 +98,7 @@ func (p Provisioning) validate() error {
 
 type Machine struct {
 	Hostname     string        `yaml:"hostname,omitempty"`
-	Role         string        `yaml:"role"`
+	Role         string        `yaml:"role,omitempty"`
 	Address      string        `yaml:"address"`
 	Arch         string        `yaml:"arch,omitempty"`
 	Firmware     string        `yaml:"firmware,omitempty"`
@@ -167,9 +170,12 @@ func checkTree(node *yaml.Node, path ...string) error {
 var ambiguousString = regexp.MustCompile(`^(?:[yYnN]|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+(?:[.][0-9_]*)?)$`)
 
 // Inspect the original tags before yaml.v3 can coerce a boolean into a
-// string identity. Only hardware quantities and chart values accept other
+// string identity. Relay permission, hardware quantities and chart values accept other
 // scalar types under a resource's spec.
 func validScalar(n *yaml.Node, path []string) bool {
+	if len(path) == 2 && path[0] == "spec" && path[1] == "relay" {
+		return n.Tag == "!!bool" && (n.Value == "true" || n.Value == "false")
+	}
 	if n.Tag == "!!str" {
 		return n.Style != 0 || !ambiguousString.MatchString(n.Value)
 	}
@@ -230,7 +236,7 @@ func Address(s string) bool {
 func (m Machine) NeedsDiscovery() bool { return m.Identity == (Identity{}) }
 
 func (m Machine) validate(discover bool) error {
-	if m.Role != "controlplane" && m.Role != "worker" {
+	if m.Role != "controlplane" && m.Role != "worker" && !(discover && m.Role == "") {
 		return errors.New("role must be controlplane or worker")
 	}
 	if !Address(m.Address) {
@@ -345,7 +351,7 @@ func (c Config) validate(draft bool) error {
 	} else if t.Joining != "" || !UUID(t.SystemUID) {
 		return errors.New("cluster.trust requires the kube-system UID")
 	}
-	cp := 0
+	cp, assigned := 0, 0
 	seen := map[string]bool{}
 	for _, name := range c.Names() {
 		m := c.Machines[name]
@@ -354,6 +360,9 @@ func (c Config) validate(draft bool) error {
 		}
 		if err := m.validate(draft && c.GitOps != nil && (t == (Trust{}) || c.waiting(name))); err != nil {
 			return fmt.Errorf("machines.%s.%w", name, err)
+		}
+		if m.Role != "" {
+			assigned++
 		}
 		if m.Role == "controlplane" {
 			cp++
@@ -374,7 +383,7 @@ func (c Config) validate(draft bool) error {
 			seen[id] = true
 		}
 	}
-	if (cp == 0 || cp%2 == 0) && !(draft && t == (Trust{}) && len(c.Machines) == 0) {
+	if cp%2 == 0 && !(draft && t == (Trust{}) && assigned == 0) {
 		return errors.New("expected a positive odd number of control planes")
 	}
 	for name, id := range c.Retired {

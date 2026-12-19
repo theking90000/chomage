@@ -122,19 +122,13 @@ func parseAddress(raw string) (string, uint16, error) {
 type hostProbe func(context.Context, string, uint16) (string, error)
 type hostVerification func(context.Context, string, uint16, string) (string, error)
 
-func (t terminal) machine(ctx context.Context, first bool) (string, debian.Target, error) {
+func (t terminal) machine(ctx context.Context) (string, debian.Target, error) {
 	var candidate debian.Target
-	question := "Worker name"
-	if first {
-		question = "First control plane name [beacon]"
-	}
-	name, err := t.ask(ctx, question)
+	name, err := t.askDefault(ctx, "Machine name", "beacon")
 	if err != nil {
 		return "", candidate, err
 	}
-	if first && name == "" {
-		name = "beacon"
-	}
+
 	if !intent.Name(name) {
 		return "", candidate, errors.New("choose a short DNS label for the machine")
 	}

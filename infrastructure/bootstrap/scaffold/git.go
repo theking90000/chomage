@@ -110,21 +110,6 @@ func (g gitRepo) inspectEmpty(ctx context.Context) (string, error) {
 	return g.origin(ctx)
 }
 
-func (g gitRepo) verifyEmptyRemote(ctx context.Context, url string) error {
-	origin, err := g.origin(ctx)
-	if err != nil || origin != url || url == "" {
-		return errors.New("origin changed, publication cancelled")
-	}
-	refs, err := g.read(ctx, "ls-remote", "origin")
-	if err != nil {
-		return err
-	}
-	if refs != "" {
-		return errors.New("remote repository already contains references, no push attempted")
-	}
-	return nil
-}
-
 func (g gitRepo) hasIdentity(ctx context.Context, role string) bool {
 	// Git rejects a blank name but can return "Name <> <timestamp>".
 	ident, err := g.read(ctx, "var", role+"IDENT")
@@ -133,7 +118,7 @@ func (g gitRepo) hasIdentity(ctx context.Context, role string) bool {
 	return err == nil && ok && strings.TrimSpace(name) != "" && strings.TrimSpace(email) != ""
 }
 
-func (g *gitRepo) prepare(ctx context.Context, cloned bool, origin, requested string, push bool) error {
+func (g *gitRepo) prepare(ctx context.Context, cloned bool, origin, requested string) error {
 	if !cloned {
 		if _, err := g.read(ctx, "init", "--quiet", "--initial-branch=main"); err != nil {
 			return err
@@ -163,11 +148,6 @@ func (g *gitRepo) prepare(ctx context.Context, cloned bool, origin, requested st
 		}
 		if actual, err = g.origin(ctx); err != nil || actual != requested {
 			return errors.New("origin did not match the requested destination")
-		}
-	}
-	if push {
-		if err = g.verifyEmptyRemote(ctx, requested); err != nil {
-			return err
 		}
 	}
 	// Configure the destination even when the operator explicitly wants a
@@ -269,22 +249,4 @@ func (g gitRepo) commit(ctx context.Context, repository string, files intent.Fil
 		return "", err
 	}
 	return oid, nil
-}
-
-func (g gitRepo) publish(ctx context.Context, url, oid string) error {
-	if err := g.verifyEmptyRemote(ctx, url); err != nil {
-		return err
-	}
-	// Publish only the validated commit, even if HEAD changed concurrently.
-	if _, err := g.read(ctx, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "origin", oid+":refs/heads/main"); err != nil {
-		return errors.New("initial push unconfirmed, preserve the local commit and verify remote main before retrying")
-	}
-	ref, err := g.read(ctx, "ls-remote", "--heads", "origin", "refs/heads/main")
-	if err != nil || ref != oid+"\trefs/heads/main" {
-		return errors.New("unable to verify published main, inspect the remote before retrying")
-	}
-	if _, err = g.read(ctx, "branch", "--set-upstream-to=origin/main", "main"); err != nil {
-		return errors.New("verified the push, but could not configure main to track origin/main")
-	}
-	return nil
 }

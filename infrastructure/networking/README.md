@@ -6,7 +6,7 @@ no deployment, credential storage, remote calls or live network checks.
 
 ## Starting with one control plane
 
-For a new [Tunnel](../../docs/resources/tunnel.md), bootstrap constructs the mesh with the single hub, an independent operator peer, a public UDP endpoint and private node addresses. The hub's `wg0` keeps a route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. `TransportCIDRs` is empty. The firewall permits WireGuard UDP from any IPv4 address. A valid peer key is still required.
+For a new [management network](../../docs/resources/network.md), bootstrap constructs the mesh with the single hub, an independent operator peer, a public UDP endpoint and private node addresses. The hub's `wg0` keeps a route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. `TransportCIDRs` is empty. The firewall permits WireGuard UDP from any IPv4 address. A valid peer key is still required.
 
 The [operator](operator/operator.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private hub at TCP 50000 or 6443. Mutual TLS remains between the native clients and the hub. No host interface or persistent route is created. The operator cannot route to a worker directly. The hub proxies authenticated Talos requests to enrolled peers.
 

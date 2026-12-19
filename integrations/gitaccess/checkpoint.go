@@ -221,31 +221,6 @@ func (r Checkout) candidates(ctx context.Context, original, next intent.Files) (
 	return user, tree, err
 }
 
-// ResumePublication handles a previous push whose acknowledgement was
-// lost before Track ran. The caller has just read remote main independently.
-// Advance only a direct tracking ref on the same history, never local main.
-func (r Checkout) ResumePublication(ctx context.Context, remote string) (bool, error) {
-	ahead, err := r.Ahead(ctx, remote)
-	if err != nil {
-		return false, err
-	}
-	old, err := r.text(ctx, "for-each-ref", "--format=%(objectname) %(symref)", "refs/remotes/origin/main")
-	if err != nil {
-		return false, err
-	}
-	if old == remote {
-		return ahead, nil
-	}
-	published := r
-	published.commit = remote
-	if old != "" {
-		if _, err = published.Ahead(ctx, old); err != nil {
-			return false, errors.New("origin/main is outside the verified remote history, inspect it before continuing")
-		}
-	}
-	return ahead, published.Track(ctx, old)
-}
-
 // Track records an independently verified publication without fetching. A
 // concurrent fetch must never be overwritten by a stale observation.
 func (r Checkout) Track(ctx context.Context, previous string) error {

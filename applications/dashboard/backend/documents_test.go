@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/ecdh"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -13,9 +12,7 @@ import (
 	"testing"
 
 	"filippo.io/age"
-	"filippo.io/age/armor"
 	"github.com/theking90000/chomage/configuration/intent"
-	"golang.org/x/crypto/ssh"
 )
 
 func TestProtectedBoundaries(t *testing.T) {
@@ -197,27 +194,21 @@ func keyring(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, err := ssh.NewPublicKey(pub)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var data bytes.Buffer
-	envelope := armor.NewWriter(&data)
-	w, err := age.Encrypt(envelope, id.Recipient())
+	w, err := age.Encrypt(&data, id.Recipient())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = w.Write(bytes.Repeat([]byte(hidden), 8)); err != nil || w.Close() != nil || envelope.Close() != nil {
+	if _, err = w.Write(bytes.Repeat([]byte(hidden), 8)); err != nil || w.Close() != nil {
 		t.Fatal("synthetic encryption")
 	}
+	encrypted := base64.StdEncoding.EncodeToString(data.Bytes())
 	k := intent.KeySet{
-		"sops":     {PublicKey: id.Recipient().String(), Encrypted: data.String()},
-		"machine":  {PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))), Encrypted: data.String()},
-		"recovery": {Encrypted: data.String()},
+		"master":    {Type: "age", Encrypted: encrypted},
+		"operator":  {Type: "age", Encrypted: encrypted},
+		"machine":   {Type: "ssh", Encrypted: encrypted},
+		"flux":      {Type: "ssh", Encrypted: encrypted},
+		"dashboard": {Type: "ssh", Encrypted: encrypted},
 	}
 	out := intent.Files{}
 	if err := out.PutKeys(k); err != nil {
@@ -229,7 +220,15 @@ func keyring(t *testing.T) []byte {
 func TestMixedKeyringNeverLeavesGit(t *testing.T) {
 	d, work := local(t, true)
 	secret := keyring(t)
-	mixed := string(sample(t)[siteFile]) + "---\n" + string(secret)
+	site := string(sample(t)[siteFile])
+	cluster, _, _ := strings.Cut(site, "  trust:")
+	_, machine, _ := strings.Cut(site, "---\n")
+	mixed := cluster + "---\n" + strings.Replace(machine, "  role: controlplane\n", "", 1) + "---\n" + `apiVersion: chomage.dev/v1
+kind: ClusterMember
+metadata: {name: beacon-workshop}
+spec: {cluster: workshop, machine: beacon, role: controlplane}
+---
+` + string(secret)
 	put(t, work, siteFile, []byte(mixed))
 	put(t, work, "some other name.yaml", []byte("apiVersion: chomage.dev/v1\nkind: Application\nmetadata: {name: unknown}\nspec: {package: custom, version: 1.0.0, values: {token: "+hidden+"}}\n"))
 	git(t, work, "add", "--all")

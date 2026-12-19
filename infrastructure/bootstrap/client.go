@@ -36,11 +36,9 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 		return fail(err)
 	}
 	defer session.Close()
-	if c.Cluster.Trust == (intent.Trust{}) {
-		c.Cluster.Trust, err = session.Pins(c)
-		if err != nil {
-			return fail(err)
-		}
+	c, err = session.Bootstrap(ctx)
+	if err != nil {
+		return fail(err)
 	}
 	credential, err := session.ClientFile(c, tool)
 	if err != nil {

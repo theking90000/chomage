@@ -25,9 +25,7 @@ func (o options) cluster() (intent.Config, error) {
 		return intent.Config{}, err
 	}
 	c := intent.Config{Cluster: intent.Cluster{Name: o.name, Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"}}
-	if repo != "" {
-		c.GitOps = &intent.GitOps{Repository: repo, Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}
-	}
+	c.GitOps = &intent.GitOps{Repository: repo, Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}
 	return c, nil
 }
 
@@ -99,7 +97,6 @@ func privateMarker(b []byte) bool {
 }
 
 // Initialize obtains one review for the selected local and remote changes.
-// Only explicit non-interactive mode skips this review.
 func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) == 1 && args[0] == "--resume" {
 		return resume(ctx, in, out, errOut)
@@ -167,7 +164,7 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 		return errors.New("cannot establish the target directory")
 	}
 	if created {
-		// Key generation requires an existing root. Remove only our own
+		// Remove only our own
 		// empty directory on cancellation, never a clone or user file.
 		defer func() {
 			if current, err := os.Lstat(o.dir); err == nil && os.SameFile(info, current) {
@@ -181,17 +178,13 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	if current, err := destination(o.dir); err != nil || current != cloned {
 		return errors.New("target changed during initialization")
 	}
-	var session *profile.Session
-	if o.recovery != "none" {
-		var ring intent.KeySet
-		session, ring, err = profile.New(ctx, o.dir, c, o.recovery, profile.InitialKeys{Publisher: o.managed(), Dashboard: o.writer, HostKey: o.hostKey})
-		if err != nil {
-			return err
-		}
-		defer session.Close()
-		if err = files.PutKeys(ring); err != nil {
-			return err
-		}
+	session, ring, err := profile.New(ctx, c, profile.InitialKeys{Dashboard: o.writer, HostKey: o.hostKey})
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	if err = files.PutKeys(ring); err != nil {
+		return err
 	}
 	if _, err = files.Draft(); err != nil {
 		return err
@@ -201,16 +194,12 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 			return errors.New("refusing to commit plaintext credentials")
 		}
 	}
-	var reviewed string
-	if !o.batch {
-		tree, patch, err := g.preview(ctx, cloned, files)
-		if err != nil {
-			return err
-		}
-		if err = o.review(ctx, questions, out, patch, session); err != nil {
-			return err
-		}
-		reviewed = tree
+	reviewed, patch, err := g.preview(ctx, cloned, files)
+	if err != nil {
+		return err
+	}
+	if err = o.review(ctx, questions, out, patch, session); err != nil {
+		return err
 	}
 	current, err := os.Lstat(o.dir)
 	if err != nil || !os.SameFile(info, current) {
@@ -222,7 +211,7 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = g.prepare(ctx, cloned, origin, o.repository, o.push && !o.managed()); err != nil {
+	if err = g.prepare(ctx, cloned, origin, o.repository); err != nil {
 		return err
 	}
 	if err = createFiles(root, files); err != nil {
@@ -238,23 +227,13 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	}
 	fmt.Fprintf(out, "Created the %s instance on local main.\n", o.name)
 	fmt.Fprintln(out, "Resources are identified by kind and metadata.name. Any .yaml file can contain multiple documents separated by ---.")
-	if session != nil && o.batch {
-		session.Hint(out, o.recovery)
-	}
 	if o.push {
-		if o.managed() {
-			if err = o.publish(ctx, questions, out, oid, session); err != nil {
-				return err
-			}
-		} else if err = g.publish(ctx, o.repository, oid); err != nil {
+		if err = o.publish(ctx, questions, out, oid, session); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Verified the initial main commit on origin.")
-	} else if o.managed() {
-		fmt.Fprintln(out, "After adding the Git public keys, run bootstrap init --resume from this checkout to publish.")
-	}
-	if o.recovery == "none" {
-		fmt.Fprintln(out, "Recovery is not configured.")
+	} else {
+		fmt.Fprintln(out, "After adding the Git public keys, run chomage init --resume from this checkout to publish.")
 	}
 	return nil
 }

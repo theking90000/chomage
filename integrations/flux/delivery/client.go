@@ -18,13 +18,14 @@ import (
 )
 
 type client struct {
-	access         observe.Access
-	config         intent.Config
-	approval       approval
-	uids           map[string]string
-	revision       string
-	verifyRevision func(context.Context) error
-	command        func(context.Context, []byte, ...string) ([]byte, error)
+	operatorIdentity []byte
+	access           observe.Access
+	config           intent.Config
+	approval         approval
+	uids             map[string]string
+	revision         string
+	verifyRevision   func(context.Context) error
+	command          func(context.Context, []byte, ...string) ([]byte, error)
 }
 
 type bounded struct{ b bytes.Buffer }
