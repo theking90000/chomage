@@ -15,10 +15,10 @@ import (
 )
 
 type meta struct {
-	Name, UID         string
-	Labels            map[string]string
-	Generation        int64
-	DeletionTimestamp string
+	Name, UID, ResourceVersion string
+	Labels                     map[string]string
+	Generation                 int64
+	DeletionTimestamp          string
 }
 type node struct {
 	Metadata meta

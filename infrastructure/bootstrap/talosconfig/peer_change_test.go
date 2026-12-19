@@ -376,7 +376,7 @@ func TestControlPlaneAdmission(t *testing.T) {
 	existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
 	worker := initialPayload(t, f, secrets)
 	f.c.Cluster.Trust.ServiceAccountIssuer = "https://10.68.0.1:6443"
-	var second []byte
+	survivors := map[string][]byte{}
 	for _, name := range []string{"west", "east"} {
 		f.enroll(t, name, "")
 		m := f.c.Machines[name]
@@ -384,8 +384,8 @@ func TestControlPlaneAdmission(t *testing.T) {
 		f.c.Machines[name] = m
 		existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
 		worker = checkedPeerPlan(t, f, "ahead", secrets, worker).Payload
-		if second != nil {
-			checkedPeerPlan(t, f, "west", secrets, second)
+		if second := survivors["west"]; second != nil {
+			survivors["west"] = checkedPeerPlan(t, f, "west", secrets, second).Payload
 		}
 		f.c.Cluster.Trust.Pending = intent.Installing
 		r, err := InstallationRequest(f.c, f.keys[name])
@@ -416,11 +416,35 @@ func TestControlPlaneAdmission(t *testing.T) {
 		if change, err := WithNetworks(worker, after, "ahead", nil, nil); err != nil || change != nil {
 			t.Fatal("unexpected second pass on worker", err)
 		}
-		second = raw
+		survivors[name] = raw
 		// Moving the management client must leave existing hosts' persistent
 		// Kubernetes endpoint unchanged during the next admission.
 		f.c.Tunnel.DefaultEndpoint = tun.Endpoint
 		f.c.Tunnel.Hub = name
 		f.c.Tunnel.Endpoint = tun.Members[r.MeshIP.String()].Endpoint
 	}
+	t.Run("replacement retains prepared peers", func(t *testing.T) {
+		// The old member has been fenced and removed. Its private address
+		// and key stay with the same logical machine on new hardware.
+		replacement := f.c.Machines["beacon"]
+		replacement.Identity.UUID = "e77b629b-4bdb-4026-9448-710d2ad39299"
+		replacement.Identity.MAC = "02:00:00:00:00:99"
+		f.c.Machines["beacon"] = replacement
+		f.c.Cluster.Trust.Joining, f.c.Cluster.Trust.Pending = "beacon", intent.Prepared
+		prior, _, err := f.c.JoinNetworks()
+		must(t, err)
+		survivors["ahead"] = worker
+		for host, raw := range survivors {
+			out, err := ExistingNetworks(raw, prior, host, nil, nil, "beacon", tun.Peers["beacon"])
+			defer clear(out)
+			if err != nil || out != nil {
+				t.Fatal(host, "lost a retained control plane peer", err)
+			}
+			plan, err := PlanPeerChange(t.Context(), f.c, host, raw, f.keys[host], secrets, nil)
+			defer clear(plan.Payload)
+			if err != nil || plan.Previous == ([32]byte{}) || plan.Previous != plan.Desired || plan.Payload != nil {
+				t.Fatal(host, "requested a redundant peer change", err)
+			}
+		}
+	})
 }

@@ -121,14 +121,14 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 
 // Keep the published declarations separate from the authenticated runtime view.
 func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.Config) int {
-	opts := installation.Options{PlanOnly: cmd.planOnly, Progress: cmd.errOut, Step: cmd.step}
+	opts := installation.Options{PlanOnly: cmd.planOnly, Replace: cmd.replace, Progress: cmd.errOut, Step: cmd.step}
 	c, err := installation.Reconcile(ctx, live.source, base, live.dir, live.profile, opts)
 	if err != nil {
 		var need installation.Need
 		if errors.As(err, &need) && cmd.planOnly {
 			return printNeed(cmd.out, cmd.json, need.Description, true)
 		}
-		return cmd.stopped(err)
+		return cmd.diagnose(ctx, base, live.dir, err)
 	}
 	access, err := observe.InDirectory(c, live.dir)
 	if err != nil {

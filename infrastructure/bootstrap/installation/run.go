@@ -20,6 +20,7 @@ import (
 
 type Options struct {
 	PlanOnly bool
+	Replace  string
 	Progress io.Writer
 	Step     func(string)
 }
@@ -41,15 +42,16 @@ type Credentials interface {
 }
 
 type installer struct {
-	// desired is the immutable bootstrap projection. Source separately
+	// desired holds the bootstrap projection and observed trust. Source separately
 	// verifies the complete checkout and its encrypted keys.
-	desired intent.Config
-	verify  func(context.Context) error
-	keys    Credentials
-	dir     string
-	ui      review.Terminal
-	ops     operations
-	opts    Options
+	desired           intent.Config
+	replacementTarget intent.Machine
+	verify            func(context.Context) error
+	keys              Credentials
+	dir               string
+	ui                review.Terminal
+	ops               operations
+	opts              Options
 }
 
 func supported(c intent.Config) error {
@@ -102,6 +104,12 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	if err := c.ValidateAccess(); err != nil {
 		return intent.Config{}, err
 	}
+	if i.opts.Replace != "" {
+		if err := i.replaceControlPlane(ctx, i.opts.Replace); err != nil {
+			return intent.Config{}, err
+		}
+		c = i.desired
+	}
 	hub := c.Tunnel.Hub
 	state := intent.Installation{Machines: map[string]intent.Machine{}}
 	// Prove the hub before querying spokes through its API. Even if Talos
@@ -114,7 +122,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	i.opts.step("Reading Kubernetes cluster membership")
 	live, kubeErr := i.ops.membership(ctx, c, i.dir)
 	if len(c.ControlPlanes()) > 1 && (machineErr != nil || kubeErr != nil || len(live.Nodes) == 0) {
-		return intent.Config{}, errors.New("control plane expansion requires a verified running cluster, check private Talos and Kubernetes access and quorum. Initialize a new cluster with one control plane first")
+		return intent.Config{}, errors.Join(errors.New("verify private Talos access, Kubernetes membership and existing quorum before enrollment"), machineErr, kubeErr)
 	}
 	if len(c.Retired) > 0 && errors.Is(kubeErr, observe.ErrKubernetesUnavailable) {
 		return intent.Config{}, fmt.Errorf("retired identities require a complete authenticated Kubernetes node list, %w", kubeErr)

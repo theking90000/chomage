@@ -56,8 +56,13 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 	// Expansion always starts from a running cluster. A new Talos node
 	// can answer on 50000 before it has joined etcd and Kubernetes.
 	gateway, err := management.Select(ctx, base, 6443)
-	if err != nil {
-		return cmd.stopped(err)
+	apiErr := err
+	if apiErr != nil {
+		// Loss of Kubernetes alone says nothing about etcd quorum.
+		gateway, err = management.Select(ctx, base, 50000)
+		if err != nil {
+			return cmd.stopped(fmt.Errorf("insufficient evidence for quorum, %w", err))
+		}
 	}
 	base, err = session.SelectGateway(ctx, gateway)
 	if err != nil {
@@ -68,7 +73,21 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 		fmt.Fprintln(cmd.errOut, "Stopped,", err)
 		return 1
 	}
+	if apiErr != nil {
+		return cmd.diagnose(ctx, base, dir, apiErr)
+	}
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: desired.GitOps.Repository}
 	live := liveSession{source: repo.Source(desired, remote.Head), profile: session, dir: dir, keys: keys}
 	return cmd.reconcile(ctx, live, base)
+}
+
+func (cmd command) diagnose(ctx context.Context, c intent.Config, dir string, cause error) int {
+	if len(c.ControlPlanes()) < 2 || ctx.Err() != nil {
+		return cmd.stopped(cause)
+	}
+	health, err := observe.ControlPlaneHealth(ctx, c, dir)
+	if err != nil {
+		return cmd.stopped(fmt.Errorf("insufficient evidence for quorum, verify Talos identity and voting membership (%v). %w", err, cause))
+	}
+	return cmd.stopped(fmt.Errorf("%s. %w", health.String(), cause))
 }

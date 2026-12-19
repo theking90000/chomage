@@ -40,15 +40,23 @@ func memberBoot(ctx context.Context, r reader, ip string) (string, error) {
 	return v.BootID, nil
 }
 
-func memberVoters(ctx context.Context, r reader, c intent.Config, name, hostname, joining string) (map[string]uint64, error) {
-	ip := talosTarget(c, name)
+func localEtcdID(ctx context.Context, r reader, ip string) (uint64, error) {
 	v, err := memberResource[struct{ MemberID string }](ctx, r, ip, "EtcdMembers.etcd.talos.dev", "etcd", "local")
 	if err != nil {
-		return nil, errMembers
+		return 0, errMembers
 	}
 	id, err := strconv.ParseUint(v.MemberID, 16, 64)
 	if err != nil || id == 0 || fmt.Sprintf("%016x", id) != v.MemberID {
-		return nil, errMembers
+		return 0, errMembers
+	}
+	return id, nil
+}
+
+func memberVoters(ctx context.Context, r reader, c intent.Config, name, hostname, joining string) (map[string]uint64, error) {
+	ip := talosTarget(c, name)
+	id, err := localEtcdID(ctx, r, ip)
+	if err != nil {
+		return nil, err
 	}
 	expected := map[string]string{}
 	var pending string
