@@ -25,6 +25,7 @@ func (i *installer) commission(ctx context.Context, c intent.Config, fresh bool)
 		}
 	}
 	c.Cluster.Trust.Pending = intent.Installing
+	i.opts.step("Verifying the installed boot and empty etcd directory")
 	check := func(ctx context.Context) (proof, error) { return i.ops.check(ctx, c, i.dir) }
 	var p proof
 	var err error
@@ -50,6 +51,7 @@ func (i *installer) commission(ctx context.Context, c intent.Config, fresh bool)
 	if err = p.start(ctx, c, i.once()); err != nil && !errors.Is(err, commission.ErrAmbiguous) {
 		return none, err
 	}
+	i.opts.step("Waiting for etcd and Kubernetes readiness")
 	uid, err := observeUntilReady(ctx, func(ctx context.Context) (string, error) { return i.ops.ready(ctx, c, i.dir) })
 	if err != nil {
 		return none, fmt.Errorf("Kubernetes readiness unconfirmed, rerun chomage to inspect the cluster, %w", err)

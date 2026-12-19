@@ -45,6 +45,7 @@ type Options struct {
 	Profile          string
 	Confirm          Confirm
 	PlanOnly         bool
+	Step             func(string)
 	ClusterWriter    []byte
 	RegistryAuth     []byte
 	OperatorIdentity []byte
@@ -52,6 +53,10 @@ type Options struct {
 
 func Reconcile(ctx context.Context, c intent.Config, path string, state reconcile.State, options Options) (Result, error) {
 	dir, planOnly, confirm := options.Profile, options.PlanOnly, options.Confirm
+	step := options.Step
+	if step == nil {
+		step = func(string) {}
+	}
 	var out Result
 	if c.GitOps == nil || !reconcile.Compare(c, state).Converged() {
 		return out, errors.New("healthy verified platform required")
@@ -104,6 +109,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		return out, errors.New("source revision changed before reconciliation")
 	}
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: a.configDir, URL: c.GitOps.Repository}
+	step("Checking remote main before GitOps delivery")
 	previous, err := remote.Head(ctx)
 	if err != nil {
 		return out, err
@@ -113,6 +119,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	}
 	out.Revision = repo.Revision()
 	k.revision = out.Revision
+	step("Comparing GitOps resources with Kubernetes")
 	if err = k.checkUID(ctx); err != nil {
 		return out, err
 	}
@@ -152,12 +159,14 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		if err := k.approval.checkFiles(); err != nil {
 			return err
 		}
+		step("Rechecking remote main")
 		if current, e := remote.Head(ctx); e != nil || current != head {
 			return errors.New("remote revision changed before binding, rerun bootstrap")
 		}
 		return nil
 	}
 	for _, ch := range changes {
+		step("Reconciling " + ch.object.Kind)
 		if ch.upgrade {
 			if err = k.awaitSources(ctx, ch); err != nil {
 				return out, err
@@ -178,6 +187,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	// Do not annotate Flux objects to trigger reconciliation. Verify the commit
 	// observed by the controllers without assuming anything about the workloads.
 	for {
+		step("Verifying Flux resources and applied revision")
 		out.Pending, err = k.postconditions(ctx, head)
 		if err != nil {
 			return out, err
@@ -186,6 +196,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			if err = k.verifyRevision(ctx); err != nil {
 				return out, err
 			}
+			step("Checking repository application delivery")
 			if err = k.deliverRepository(ctx, isolated, confirm, planOnly, &out); err != nil || out.Pending != "" {
 				return out, err
 			}
@@ -198,6 +209,7 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		if planOnly {
 			return out, nil
 		}
+		step(out.Pending + " (retry in 5s)")
 		select {
 		case <-ctx.Done():
 			return out, errors.New("convergence interrupted, rerun bootstrap")

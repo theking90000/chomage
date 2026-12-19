@@ -49,7 +49,8 @@ func ensureControllers(ctx context.Context, c intent.Config, access observe.Acce
 	})
 }
 
-func observePlatform(ctx context.Context, c intent.Config, source installation.Source, dir string, planOnly bool) (observe.Discovery, reconcile.Plan, *controllers.Result, error) {
+func observePlatform(ctx context.Context, c intent.Config, source installation.Source, dir string, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, *controllers.Result, error) {
+	step("Checking Talos, etcd, Kubernetes and Flux health")
 	var access observe.Access
 	var err error
 	if dir != "" {
@@ -72,6 +73,7 @@ func observePlatform(ctx context.Context, c intent.Config, source installation.S
 	if !controllerCandidate(c, d, p) {
 		return d, p, nil, nil
 	}
+	step("Checking Flux controller installation")
 	result, err := ensureControllers(ctx, c, access, source, planOnly)
 	switch {
 	case err != nil:
@@ -89,6 +91,7 @@ func observePlatform(ctx context.Context, c intent.Config, source installation.S
 		}
 	default:
 		// Delivery uses fresh health and capacity evidence after any install.
+		step("Rechecking platform health after Flux installation")
 		if updated, e := access.Live(ctx, c); e != nil {
 			p.Block("flux", "observation", e.Error())
 		} else {

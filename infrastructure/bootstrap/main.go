@@ -62,6 +62,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	fixture := fs.String("offline", "", "synthetic JSON observation, no network or writes")
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
 	planOnly := fs.Bool("plan", false, "observe and plan without publishing or applying changes")
+	verbose := fs.Bool("v", false, "show reconciliation steps and elapsed time on stderr")
 	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -73,6 +74,14 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "incompatible options or unexpected argument")
 		return 1
 	}
+	start := time.Now()
+	step := func(label string) {
+		if *verbose {
+			fmt.Fprintf(errOut, "[%8.3fs] %s\n", time.Since(start).Seconds(), label)
+		}
+	}
+	defer step("Finished")
+	step("Reading and validating YAML resources")
 	files, err := intent.ReadFiles(*path)
 	var c intent.Config
 	if err == nil {
@@ -132,6 +141,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	mode := "read only"
 	if *fixture != "" {
 		mode = "offline simulation"
+		step("Comparing offline observations")
 		d.State, err = offline(*fixture)
 		p = compare(c, d)
 	} else {
@@ -139,18 +149,21 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			fmt.Fprintln(errOut, "Missing the encrypted Key resources. Use the complete private checkout.")
 			return 1
 		}
+		step("Checking the local Git checkout")
 		repo, e := gitaccess.OpenCheckout(ctx, *path, c)
 		if e != nil {
 			fmt.Fprintln(errOut, "Reconciliation requires a clean main checkout. Commit and push your edits.", e)
 			return 1
 		}
+		step("Unlocking and verifying encrypted keys")
 		session, err = profile.OpenDesired(ctx, *path, c)
 		if err != nil {
 			fmt.Fprintln(errOut, "Cannot unlock the instance,", err)
 			return 1
 		}
 		defer session.Close()
-		opts := installation.Options{PlanOnly: *planOnly, Progress: errOut}
+		opts := installation.Options{PlanOnly: *planOnly, Progress: errOut, Step: step}
+		step("Preparing Talos and Kubernetes credentials")
 		desired := c
 		c, err = session.Bootstrap(ctx)
 		if err == nil {
@@ -162,6 +175,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		source = installation.FromCheckout(repo, desired, dir)
 		var stop func()
+		if c.Tunnel != nil {
+			step("Opening the WireGuard transport")
+		}
 		ctx, stop, err = operator.Open(ctx, c, session)
 		if err == nil {
 			defer stop()
@@ -177,7 +193,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			} else {
 				mode = "reconcile"
 			}
-			d, p, installed, err = observePlatform(ctx, c, source, dir, *planOnly)
+			d, p, installed, err = observePlatform(ctx, c, source, dir, *planOnly, step)
 		}
 	}
 	if err != nil {
@@ -192,6 +208,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		if *fixture != "" {
 			p.Block("gitops", "offline", "offline evidence cannot verify a remote delivery")
 		} else {
+			step("Preparing GitOps credentials")
 			operatorIdentity := session.OperatorIdentity()
 			defer clear(operatorIdentity)
 			writer, e := session.ClusterWriter(c)
@@ -210,7 +227,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 				return !*planOnly && revision == source.Revision() && bound.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
 			}
 			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{
-				PlanOnly: *planOnly, Confirm: authorized, Profile: dir,
+				PlanOnly: *planOnly, Confirm: authorized, Profile: dir, Step: step,
 				ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
 				Desired: &source.Desired, Revision: source.Revision(),
 			})

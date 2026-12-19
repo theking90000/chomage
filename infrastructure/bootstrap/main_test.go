@@ -8,6 +8,20 @@ import (
 	"testing"
 )
 
+func TestVerboseProgressLeavesJSONUnchanged(t *testing.T) {
+	args := []string{"--config", "../../examples/chomage.yaml", "--validate", "--json"}
+	var normal, verbose, logs bytes.Buffer
+	if run(t.Context(), args, &normal, &logs) != 0 || logs.Len() != 0 {
+		t.Fatal("expected silent validation")
+	}
+	if run(t.Context(), append(args, "-v"), &verbose, &logs) != 0 || verbose.String() != normal.String() {
+		t.Fatal("verbose mode changed the JSON report")
+	}
+	if !strings.Contains(logs.String(), "s] Reading and validating YAML resources") || !strings.Contains(logs.String(), "s] Finished") {
+		t.Fatal("missing timed progress on stderr")
+	}
+}
+
 func TestCLI(t *testing.T) {
 	t.Setenv("TALOSCONFIG", "")
 	t.Setenv("KUBECONFIG", "")

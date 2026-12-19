@@ -22,6 +22,13 @@ import (
 type Options struct {
 	PlanOnly bool
 	Progress io.Writer
+	Step     func(string)
+}
+
+func (o Options) step(label string) {
+	if o.Step != nil {
+		o.Step(label)
+	}
 }
 
 type installer struct {
@@ -73,6 +80,7 @@ func (s Source) Resolve(ctx context.Context, c intent.Config, dir string, keys *
 		return intent.Config{}, err
 	}
 	defer lock.Close()
+	opts.step("Verifying local credentials and remote main")
 	if err = keys.Verify(s.checkout.Directory(), s.Desired); err != nil {
 		return intent.Config{}, err
 	}
@@ -121,10 +129,12 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	seen := map[string]intent.Machine{}
 	// Prove the hub before querying spokes through its API. Even if Talos
 	// cannot be reached, an existing Kubernetes identity bars a hub install.
+	i.opts.step("Verifying the Talos control plane")
 	primary, machineErr := i.ops.machine(ctx, c, i.dir, hub)
 	if machineErr != nil && !errors.Is(machineErr, observe.ErrTalosUnavailable) {
 		return intent.Config{}, machineErr
 	}
+	i.opts.step("Reading Kubernetes cluster membership")
 	live, kubeErr := i.ops.membership(ctx, c, i.dir)
 	if kubeErr != nil && !errors.Is(kubeErr, observe.ErrKubernetesUnavailable) {
 		return intent.Config{}, kubeErr
@@ -137,6 +147,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			return intent.Config{}, Need{"Verify Debian on " + hub + " before planning disk installation"}
 		}
 		var err error
+		i.opts.step("Checking the Debian installation target over SSH")
 		primary, err = i.discoverDebian(ctx, hub)
 		if err != nil {
 			return intent.Config{}, err
@@ -145,6 +156,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	seen[hub] = primary
 	if kubeErr != nil {
 		var err error
+		i.opts.step("Checking control plane initialization")
 		live, err = i.commission(ctx, i.view(seen, ""), machineErr != nil)
 		if err != nil {
 			return intent.Config{}, err
@@ -160,6 +172,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		if !ok || name == hub {
 			continue
 		}
+		i.opts.step("Verifying registered Talos worker " + name)
 		m, err := i.ops.machine(ctx, c, i.dir, name)
 		if err != nil || m.Identity.UUID != uuid {
 			return intent.Config{}, fmt.Errorf("cannot verify registered worker %s, refusing replacement", name)
