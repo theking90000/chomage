@@ -200,27 +200,22 @@ func ValidApplication(name, pkg, version string) bool {
 
 // DeliveryPrerequisites runs before machine installation or changes to Flux.
 func (c Config) DeliveryPrerequisites() error {
-	image := c.OperatorImageRef()
-	if c.Charts == "" || image == "" {
+	if c.Charts == "" || c.OperatorImageRef() == "" {
 		return errors.New("bootstrap requires a Registry and Application chomage-operator")
-	}
-	if !c.Cluster.Operator.SelfUpdate && c.Applications[OperatorName].OperatorDigest() != operatorImageDigest {
-		return errors.New("operator image is not trusted by this bootstrap binary, restore " + operatorImageDigest + " or enable Cluster.spec.operator.selfUpdate")
 	}
 	return nil
 }
 
-// Bootstrap trusts this release pair independently of the Git writer.
-// A Registry can mirror the artifacts but cannot substitute executable code.
+// Bootstrap pins the chart. The image default only seeds the Application at init.
 const (
-	OperatorNamespace   = "chomage-system"
-	operatorVersion     = "1.0.0"
-	OperatorChartDigest = "sha256:3550c19b785d85726a7bf1af71d05840f6f4ce31127750cd6f3fbe6ea25f34fe"
-	operatorImageDigest = "sha256:c2ce99061b5f02567de6f55f524187201360f04f0b07c8a892f8d922f38feada"
+	OperatorNamespace          = "chomage-system"
+	operatorVersion            = "1.0.0"
+	OperatorChartDigest        = "sha256:3550c19b785d85726a7bf1af71d05840f6f4ce31127750cd6f3fbe6ea25f34fe"
+	defaultOperatorImageDigest = "sha256:c2ce99061b5f02567de6f55f524187201360f04f0b07c8a892f8d922f38feada"
 )
 
 func DefaultOperator() Application {
-	return Application{Package: OperatorPackage, Version: operatorVersion, Values: map[string]any{"image": map[string]any{"digest": operatorImageDigest}}}
+	return Application{Package: OperatorPackage, Version: operatorVersion, Values: map[string]any{"image": map[string]any{"digest": defaultOperatorImageDigest}}}
 }
 
 // OperatorDigest accepts only the reserved Application's image input.

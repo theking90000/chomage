@@ -9,11 +9,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
-
-const imagePath = "/spec/values/image/digest"
 
 func (a action) grantsSelfUpdate() bool {
 	return a.object.Kind == "RoleBinding" && a.object.Metadata.Name == flux.SelfUpdate && a.object.Fields["subjects"] != nil
@@ -24,7 +23,7 @@ func (a action) grantsSelfUpdate() bool {
 func (k client) verifyImageGuard(ctx context.Context) error {
 	release := kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", intent.OperatorNamespace, flux.Operator, nil)
 	path := collection(release) + "/" + flux.Operator + "?dryRun=All&fieldManager=" + manager
-	patch := []kubernetes.Fields{{"op": "replace", "path": imagePath, "value": flux.ProbeDigest}}
+	patch := []kubernetes.Fields{{"op": "replace", "path": reconcile.ImagePath, "value": flux.ProbeDigest}}
 	allow, _ := json.Marshal(patch)
 	deny, _ := json.Marshal(append(patch, kubernetes.Fields{"op": "replace", "path": "/spec/interval", "value": "9m"}))
 	for range 10 {

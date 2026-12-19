@@ -8,6 +8,7 @@ import (
 	"reflect"
 
 	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -45,8 +46,8 @@ func (a action) description() string {
 	}
 	if !a.create && a.object.Kind == "HelmRelease" {
 		for _, op := range a.patch {
-			if op["path"] == imagePath {
-				return "install the trusted bootstrap image on HelmRelease " + name
+			if op["path"] == reconcile.ImagePath {
+				return fmt.Sprintf("update HelmRelease %s image to %s", name, op["value"])
 			}
 		}
 		return "enable Flux install and upgrade retries every minute for HelmRelease " + name
@@ -262,23 +263,18 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 		}
 	}
 	if o.Kind == "HelmRelease" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.Operator {
-		// Bootstrap seeds the pinned binary and restores it on revocation.
-		// During delegation, leave every subsequent image to the operator.
 		a := conditional(o, live)
 		spec := child(got, "spec")
 		current := field(spec, "values", "image", "digest")
-		seed := field(want, "spec", "values", "image", "digest")
-		if current != seed && intent.Digest(current) {
-			if k.config.Cluster.Operator.SelfUpdate {
-				child(child(child(want, "spec"), "values"), "image")["digest"] = current
-			} else {
-				a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": imagePath, "value": seed})
-				values := maps.Clone(child(spec, "values"))
-				image := maps.Clone(child(values, "image"))
-				image["digest"] = seed
-				values["image"] = image
-				spec["values"] = values
-			}
+		image := child(child(child(want, "spec"), "values"), "image")
+		change, err := reconcile.ImageChange(current, field(image, "digest"))
+		if err != nil {
+			return nil, err
+		}
+		if change != nil {
+			a.patch = append(a.patch, change)
+			// Compare every remaining field against the unmodified live release.
+			image["digest"] = current
 		}
 		for _, phase := range []string{"install", "upgrade"} {
 			current := child(spec, phase)

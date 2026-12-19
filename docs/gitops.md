@@ -39,7 +39,7 @@ chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
 
 ## Operator
 
-The [reserved operator Application](resources/application.md#reserved-application) is visible in the workload namespace. Bootstrap owns its HelmRelease in `chomage-system` and can delegate the image digest through `Cluster.spec.operator.selfUpdate`. Inspect the release there to check rollout status.
+The [reserved operator Application](resources/application.md#reserved-application) is visible in the workload namespace. Bootstrap owns its HelmRelease in `chomage-system` and reconciles the image digest on every run. `Cluster.spec.operator.selfUpdate` allows the running operator to do this too. Inspect the release there to check rollout status.
 
 ```sh
 chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments

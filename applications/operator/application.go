@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -109,13 +110,17 @@ func (c controller) reconcileImage(ctx context.Context, app *object) error {
 		return err
 	}
 	current, _, err := unstructured.NestedString(hr.Object, "spec", "values", "image", "digest")
-	if err != nil || !intent.Digest(current) || current == digest {
+	if err != nil {
+		return err
+	}
+	change, err := reconcile.ImageChange(current, digest)
+	if err != nil || change == nil {
 		return err
 	}
 	patch, err := json.Marshal([]fields{
 		{"op": "test", "path": "/metadata/uid", "value": hr.GetUID()},
 		{"op": "test", "path": "/metadata/resourceVersion", "value": hr.GetResourceVersion()},
-		{"op": "replace", "path": "/spec/values/image/digest", "value": digest},
+		change,
 	})
 	if err != nil {
 		return err

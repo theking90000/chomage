@@ -21,6 +21,8 @@ func TestOperatorDelegation(t *testing.T) {
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.OperatorName: intent.DefaultOperator()}
+	declared := "sha256:" + strings.Repeat("a", 64)
+	child(k.config.Applications[intent.OperatorName].Values, "image")["digest"] = declared
 	k.config.Cluster.Operator.SelfUpdate = true
 	const id = "HelmRelease/chomage-system/chomage-operator"
 	const grant = "RoleBinding/chomage-system/" + flux.SelfUpdate
@@ -50,17 +52,28 @@ func TestOperatorDelegation(t *testing.T) {
 	}
 	hr := api.live[id]
 	image := child(child(child(hr, "spec"), "values"), "image")
+	if image["digest"] != declared {
+		t.Fatal("initial release ignored the declared digest")
+	}
 	image["digest"] = "sha256:" + strings.Repeat("b", 64)
 	m := child(hr, "metadata")
 	m["managedFields"] = append(m["managedFields"].([]any), obj{"manager": flux.Operator, "apiVersion": hr["apiVersion"], "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": obj{"f:spec": obj{"f:values": obj{"f:image": obj{"f:digest": obj{}}}}}})
-	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
-		t.Fatal("bootstrap fought delegated update", err)
-	}
 	image["repository"] = "another"
 	if _, err = k.inspectAll(ctx, k.desired()); err == nil {
 		t.Fatal("accepted changed repository")
 	}
 	image["repository"] = "registry.example.org/chomage/images/operator"
+	changes, err = k.inspectAll(ctx, k.desired())
+	must(t, err)
+	want := append(conditional(api.expected[id], hr).patch, obj{"op": "replace", "path": "/spec/values/image/digest", "value": declared})
+	if len(changes) != 1 || key(changes[0].object) != id || !reflect.DeepEqual(changes[0].patch, want) {
+		t.Fatal("expected a conditional digest-only repair with self-update enabled")
+	}
+	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
+	if again, err := k.inspectAll(ctx, k.desired()); err != nil || len(again) != 0 {
+		t.Fatal("repeated image update", err)
+	}
+	child(child(child(api.live[id], "spec"), "values"), "image")["digest"] = "sha256:" + strings.Repeat("c", 64)
 	k.config.Cluster.Operator.SelfUpdate = false
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
@@ -71,8 +84,8 @@ func TestOperatorDelegation(t *testing.T) {
 		t.Fatalf("expected revoke and restore, got %d changes", len(changes))
 	}
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
-	if api.writes[len(api.writes)-2] != "patch "+grant || api.live[grant]["subjects"] != nil || field(api.live[id], "spec", "values", "image", "digest") != intent.DefaultOperator().OperatorDigest() {
-		t.Fatal("failed to revoke before restoring trusted image")
+	if api.writes[len(api.writes)-2] != "patch "+grant || api.live[grant]["subjects"] != nil || field(api.live[id], "spec", "values", "image", "digest") != declared {
+		t.Fatal("failed to revoke before reconciling the declared image")
 	}
 	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("repeated revocation", err)

@@ -30,14 +30,18 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	c.Registry = "packages"
 	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	c.Applications = map[string]intent.Application{}
-	untrusted := intent.DefaultOperator()
-	untrusted.Values["image"].(map[string]any)["digest"] = "sha256:" + strings.Repeat("b", 64)
-	c.Applications[intent.OperatorName] = untrusted
-	if c.DeliveryPrerequisites() == nil {
-		t.Fatal("Git writer could replace trusted operator code")
+	app := intent.DefaultOperator()
+	c.Applications[intent.OperatorName] = app
+	image := app.Values["image"].(map[string]any)
+	for _, enabled := range []bool{false, true} {
+		c.Cluster.Operator.SelfUpdate = enabled
+		image["digest"] = "sha256:" + strings.Repeat("b", 64)
+		must(t, c.DeliveryPrerequisites())
+		image["digest"] = "latest"
+		if c.DeliveryPrerequisites() == nil {
+			t.Fatal("accepted a mutable operator image")
+		}
 	}
-	c.Cluster.Operator.SelfUpdate = true
-	must(t, c.DeliveryPrerequisites())
 	c.Cluster.Operator.SelfUpdate = false
 	c.Applications[intent.OperatorName] = intent.DefaultOperator()
 	m := machine(t)

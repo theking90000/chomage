@@ -3,4 +3,5 @@
 !go.sum
 !configuration/intent/*.go
 !applications/operator/*.go
+!applications/operator/reconcile/*.go
 **/*_test.go

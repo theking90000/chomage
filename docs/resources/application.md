@@ -44,7 +44,9 @@ A successful Git sync only confirms that Kubernetes accepted the declaration. Se
 
 `chomage init` declares the controller itself using the same resource format. The name `chomage-operator` and package `operator` are reserved. Its only supported value is `spec.values.image.digest`. The [Registry](registry.md) supplies the image repository.
 
-By default, bootstrap installs only a trusted image. To delegate future image updates, add this setting to the existing Cluster.
+Every run of `chomage` reconciles the operator image against the digest committed in Git. This also works when the operator is unavailable. The CLI uses the built-in image digest only to populate the Application during `init`. Bootstrap owns the chart, repository, accounts and permissions.
+
+By default, changing the image requires running `chomage` after pushing. To let the running operator also apply image changes automatically, set this field on the existing Cluster.
 
 ```yaml
 spec:
@@ -52,11 +54,11 @@ spec:
     selfUpdate: true
 ```
 
-After pushing, run `chomage` with the master passphrase. Use `chomage --plan` to preview the changes. **Only enable this if you trust everyone who can edit the Application to run code as the operator.** Bootstrap installs its trusted image when the release is missing. For an existing release it leaves the image to the operator. It checks the admission policy before granting access. A Git edit alone cannot grant permission.
+Run `chomage` to grant access. Bootstrap checks the admission policy before granting the operator permission to patch only `spec.values.image.digest` on `chomage-system/chomage-operator`. Setting `selfUpdate: false` and running `chomage` revokes that permission without changing the declared digest.
 
-After that, push a new digest to the Application. Flux applies the Application, the operator watches it and patches only `spec.values.image.digest` on `chomage-system/chomage-operator`, and Flux's Helm controller rolls out the Deployment. A later Git revert follows the same path while a functioning operator is running. Bootstrap owns the chart, repository, accounts and permissions. Removing the Application leaves the platform release in place.
+**Review who can edit the Application.** A writer can select code that runs with the operator's privileges. With self-update enabled, Flux applies the Application and the operator acts on the change automatically. With it disabled, review the digest using `chomage --plan` before running `chomage`.
 
-To revoke access, set `selfUpdate: false`, restore the [bootstrap image digest](../../configuration/intent/services.go) in the Application in the same commit, push and run `chomage`. Bootstrap withdraws the grant before restoring the image. This also works if a bad image stopped the operator.
+Flux's Helm controller rolls out the updated release in either case. To recover from a broken image, commit and push a working digest and run `chomage`. Removing the Application leaves the platform release in place.
 
 The release references a digest-pinned `OCIRepository` directly. Flux retries failed installs and upgrades every minute. These retries use the release's existing desired values. Check the HelmRelease for readiness.
 
