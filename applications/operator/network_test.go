@@ -44,8 +44,10 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	machine := doc("Machine", "one", fields{"address": "192.0.2.1"})
 	member := doc("NetworkMember", "one-backbone", fields{"machine": "one", "network": "backbone", "address": "10.68.0.1", "endpoint": "192.0.2.1:51820", "key": "wg"})
 	key := doc("Key", "wg", fields{"type": "wireguard", "encrypted": encrypted()})
-	builder := fake.NewClientBuilder().WithStatusSubresource(net).WithObjects(net, machine, member)
-	for _, field := range []string{"network", "key"} {
+	cluster := doc("Cluster", "workshop", fields{})
+	assignment := doc("ClusterMember", "node", fields{"machine": "one", "cluster": "workshop", "role": "worker"})
+	builder := fake.NewClientBuilder().WithStatusSubresource(net).WithObjects(net, machine, member, cluster)
+	for _, field := range []string{"network", "key", "machine"} {
 		builder.WithIndex(resource("NetworkMember"), field, func(o client.Object) []string { return []string{specString(o, field)} })
 	}
 	n := networkController{builder.Build()}
@@ -70,8 +72,15 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	if requests := n.referencing("key")(ctx, key); len(requests) != 1 || requests[0].NamespacedName != name {
 		t.Fatal("key event lost")
 	}
+	check("NoManagedMembers")
+	if err := n.Create(ctx, assignment); err != nil {
+		t.Fatal(err)
+	}
+	if requests := n.referencing("machine")(ctx, assignment); len(requests) != 1 || requests[0].NamespacedName != name {
+		t.Fatal("cluster membership event lost")
+	}
 	check("BootstrapRequired")
-	c := intent.Config{Networks: map[string]intent.Network{"backbone": {Subnet: "10.68.0.0/24"}}, Machines: map[string]intent.Machine{"one": {Address: "192.0.2.1"}}, NetworkMembers: map[string]intent.NetworkMember{"one-backbone": {Machine: "one", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.1:51820", Key: "wg"}}}
+	c := intent.Config{Networks: map[string]intent.Network{"backbone": {Subnet: "10.68.0.0/24"}}, Machines: map[string]intent.Machine{"one": {Role: "worker", Address: "192.0.2.1"}}, NetworkMembers: map[string]intent.NetworkMember{"one-backbone": {Machine: "one", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.1:51820", Key: "wg"}}}
 	plan, err := c.PlanNetwork("backbone", intent.KeySet{"wg": {Type: "wireguard", Encrypted: specString(key, "encrypted")}})
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +95,35 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	if net.GetResourceVersion() != version {
 		t.Fatal("unchanged status written")
 	}
+	assignment.Object["spec"].(fields)["role"] = "controlplane"
+	if err := n.Update(ctx, assignment); err != nil {
+		t.Fatal(err)
+	}
+	check("BootstrapRequired")
+	assignment.Object["spec"].(fields)["cluster"] = "other"
+	if err := n.Update(ctx, assignment); err != nil {
+		t.Fatal(err)
+	}
+	check("InvalidMembership")
+	if err := n.Delete(ctx, assignment); err != nil {
+		t.Fatal(err)
+	}
+	check("NoManagedMembers")
+	delete(member.Object["spec"].(fields), "machine")
+	if err := n.Update(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	check("NoManagedMembers")
+	member.Object["spec"].(fields)["machine"] = "one"
+	if err := n.Update(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	assignment.SetResourceVersion("")
+	assignment.Object["spec"] = fields{"machine": "one", "cluster": "workshop", "role": "worker"}
+	if err := n.Create(ctx, assignment); err != nil {
+		t.Fatal(err)
+	}
+	check("VerifiedByBootstrap")
 	key.Object["spec"].(fields)["encrypted"] = encrypted()
 	if err := n.Update(ctx, key); err != nil {
 		t.Fatal(err)

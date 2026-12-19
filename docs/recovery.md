@@ -18,3 +18,12 @@ The [Key documents](resources/key.md) recover SSH and WireGuard identities and t
 Bootstrap seeds `Secret/chomage-operator-age` in the sync namespace. It contains only the operator identity. Protect access to that namespace and its backups. Compromise of this identity also exposes historical ciphertext addressed to it.
 
 Git recovers declared infrastructure and credentials. Application data, provider access, persistent volumes and backups remain separate. Earlier lab formats require a fresh instance. Preserve any previous repository needed to administer existing machines.
+
+## Recover platform delivery
+
+Run `chomage --plan` from the published checkout. Check the [first pending dependency](gitops.md#operator). Fix Git retrieval or registry access before changing a healthy pin. If the running operator cannot select a repair release, bootstrap will leave its delegated digest alone.
+
+1. Disable `Cluster.spec.operator.selfUpdate` in Git. For a [strict handoff](resources/application.md#updating-chomage), keep the current pin until the grant is revoked.
+2. Run `chomage` from the published revision. Check that the `chomage-operator-self-update` RoleBinding in `chomage-system` is absent or has no subjects.
+3. Publish a known-good version and digest in `Application/chomage` and run `chomage` again. A single recovery commit can include both edits when the running operator implements the stable sync check. Bootstrap revokes the grant before applying a manual change.
+4. Verify the platform Kustomization, both releases and both controller rollouts. Re-enable delegation only through another published edit and CLI run.

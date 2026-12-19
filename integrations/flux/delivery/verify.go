@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/applications/operator/reconcile"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -18,31 +18,7 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 	if kind == "HelmRepository" && field(live, "spec", "type") == "oci" {
 		return live["status"] == nil || status != nil && (len(status) == 0 || len(status) == 1 && status["observedGeneration"] == float64(-1))
 	}
-	generation, _ := child(live, "metadata")["generation"].(float64)
-	if generation < 1 || status["observedGeneration"] != generation {
-		return false
-	}
-	conditions, _ := status["conditions"].([]any)
-	seen := map[string]bool{}
-	for _, item := range conditions {
-		condition, _ := item.(map[string]any)
-		typ := field(condition, "type")
-		if typ == "" || seen[typ] {
-			return false
-		}
-		seen[typ] = true
-		switch typ {
-		case "Ready":
-			if condition["status"] != "True" || condition["observedGeneration"] != generation {
-				return false
-			}
-		case "Reconciling", "Stalled":
-			if condition["status"] != "False" {
-				return false
-			}
-		}
-	}
-	if !seen["Ready"] {
+	if !reconcile.CurrentGeneration(live) {
 		return false
 	}
 	switch kind {
@@ -79,94 +55,122 @@ func (k client) postconditions(ctx context.Context, oid string) (string, error) 
 	if err := k.checkUID(ctx); err != nil {
 		return "", err
 	}
-	return k.verifyObserved(ctx, k.desired(), nil, nil)
+	state, err := k.verifyObserved(ctx, k.desired(), nil)
+	return state.pending, err
+}
+
+type deliveryState struct {
+	pending string
+	stop    bool // explicit failure or recovery requiring attention
 }
 
 // An unchanged plan already has the full inventory and binding checks.
-func (k client) verifyObserved(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields, waiting *kubernetes.Object) (string, error) {
+func (k client) verifyObserved(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields) (deliveryState, error) {
 	if observed == nil {
 		var err error
 		observed, err = k.readAll(ctx, objects)
 		if err != nil {
-			return "", err
+			return deliveryState{}, err
 		}
 		if err := k.guardBindings(ctx, nil); err != nil {
-			return "", err
+			return deliveryState{}, err
 		}
 	}
-	pending, err := k.readiness(objects, observed, waiting)
+	state, err := k.readiness(ctx, objects, observed, false)
 	if err != nil {
-		return "", err
+		return deliveryState{}, err
 	}
-	return pending, k.checkUID(ctx)
+	return state, k.checkUID(ctx)
 }
 
-func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fields, waiting *kubernetes.Object) (string, error) {
-	revision := k.fluxRevision(k.revision)
-	pending := ""
+// Check the entire ownership boundary even if a dependency is pending.
+// Select the first unmet dependency independently of manifest order.
+func (k client) readiness(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields, beforeGrant bool) (deliveryState, error) {
+	var git, instance, source, platform, charts kubernetes.Fields
 	for i, o := range objects {
 		live := observed[i]
 		if k.uids[key(o)] != field(live, "metadata", "uid") {
-			return "", errConcurrent
+			return deliveryState{}, errConcurrent
 		}
 		change, err := k.inspect(o, live)
 		if err != nil {
-			return "", err
+			return deliveryState{}, err
 		}
 		if change != nil {
-			return "", fmt.Errorf("binding changed during verification, inspect %s", o.Kind)
+			return deliveryState{}, fmt.Errorf("binding changed during verification, inspect %s %s", o.Kind, o.Metadata.Name)
 		}
-		if pending == "" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == intent.PlatformSource {
-			pin := k.config.Applications[intent.PlatformName].Digest
-			switch o.Kind {
-			case "OCIRepository":
-				if field(live, "spec", "ref", "digest") != pin {
-					pending = "waiting for the operator to select the Git bundle digest"
-				} else if !current(live, o.Kind, pin) {
-					pending = "waiting for the pinned Chomage OCI artifact"
-				}
-			case "Kustomization":
-				applied := field(live, "status", "lastAppliedRevision")
-				if !(applied == pin || strings.HasSuffix(applied, "@"+pin)) || !current(live, o.Kind, applied) {
-					pending = operatorPending
-				}
+		switch o.Kind {
+		case "GitRepository":
+			git = live
+		case "HelmRepository":
+			charts = live
+		case "OCIRepository":
+			source = live
+		case "Kustomization":
+			if o.Metadata.Name == intent.PlatformSource {
+				platform = live
+			} else {
+				instance = live
 			}
-		} else if pending == "" && fluxKind(o.Kind) && !current(live, o.Kind, revision) {
-			pending = "waiting for " + o.Kind + " at the published revision"
-			if o.Kind == "HelmRepository" {
-				pending = "waiting for the trusted Helm repository index"
-			}
-		}
-		if pending != "" && waiting != nil && waiting.Kind == "" {
-			*waiting = o
 		}
 	}
-	return pending, nil
+	revision := k.fluxRevision(k.revision)
+	if !current(git, "GitRepository", revision) {
+		return fluxWait(git, "GitRepository fetch of the published revision"), nil
+	}
+	pin := k.config.Applications[intent.PlatformName].Digest
+	selected := field(source, "spec", "ref", "digest") == pin
+	// On a fresh install the Git sync can itself be waiting for CRDs.
+	// An existing delegated pin, however, cannot advance before Git applies.
+	gitApplied := current(instance, "Kustomization", revision)
+	if beforeGrant && gitApplied {
+		// The dispatch check verifies both live declarations and admission.
+		// Never wait for operator action before granting that same authority.
+		return deliveryState{}, nil
+	}
+	if source != nil && selected {
+		if state, err := k.bundleStatus(ctx, source, platform); err != nil || state.pending != "" {
+			return state, err
+		}
+	}
+	if instance != nil && !gitApplied {
+		return fluxWait(instance, "instance Kustomization at the published Git revision"), nil
+	}
+	if source != nil {
+		app, state, err := k.liveDeclarations(ctx)
+		if err != nil || state.pending != "" {
+			return state, err
+		}
+		if k.config.Cluster.Operator.SelfUpdate {
+			if state, err := k.delegatedStatus(ctx, app, selected); err != nil || state.pending != "" {
+				return state, err
+			}
+		}
+	}
+	if charts != nil && !current(charts, "HelmRepository", "") {
+		return fluxWait(charts, "the trusted Helm repository index"), nil
+	}
+	return deliveryState{}, nil
 }
 
-const operatorPending = "waiting for Flux to apply the Chomage bundle and its HelmReleases"
+// Never echo arbitrary condition messages, chart values or container logs.
+func condition(live kubernetes.Fields, typ string) kubernetes.Fields {
+	conditions, _ := child(live, "status")["conditions"].([]any)
+	for _, item := range conditions {
+		c, _ := item.(kubernetes.Fields)
+		if c["type"] == typ {
+			return c
+		}
+	}
+	return nil
+}
 
-// Report only known scheduler conditions, never raw messages or pod specs.
-func (k client) operatorWait(ctx context.Context) string {
-	pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+intent.OperatorNamespace+"/pods")
-	if err != nil {
-		return operatorPending
+func fluxWait(live kubernetes.Fields, dependency string) deliveryState {
+	generation := child(live, "metadata")["generation"]
+	ready, stalled := condition(live, "Ready"), condition(live, "Stalled")
+	if generation != nil && (stalled["observedGeneration"] == generation && stalled["status"] == "True" ||
+		ready["observedGeneration"] == generation && ready["status"] == "False") {
+		return deliveryState{dependency + " failed, inspect Flux conditions and rerun chomage", true}
 	}
-	for _, pod := range pods {
-		account := field(pod, "spec", "serviceAccountName")
-		if account != intent.OperatorName && account != flux.NetworkController {
-			continue
-		}
-		conditions, _ := child(pod, "status")["conditions"].([]any)
-		for _, item := range conditions {
-			condition, _ := item.(kubernetes.Fields)
-			if field(condition, "reason") == "Unschedulable" {
-				if strings.Contains(field(condition, "message"), "Insufficient memory") {
-					return operatorPending + ", insufficient schedulable memory"
-				}
-				return operatorPending + ", pod cannot be scheduled"
-			}
-		}
-	}
-	return operatorPending
+	return deliveryState{pending: "waiting for " + dependency}
 }

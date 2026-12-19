@@ -237,28 +237,34 @@ func (k client) inspect(o kubernetes.Object, live kubernetes.Fields) (*action, e
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
-	if o.Kind == "Role" && o.Metadata.Name == flux.Reconciler && k.config.GitOps != nil && o.Metadata.Namespace == k.config.GitOps.WorkloadNamespace {
-		// Extend only an otherwise exact, bootstrap-owned Flux role.
-		// The CRD grants no authority to edit the Talos firewall.
-		rules, _ := want["rules"].([]any)
-		if len(rules) == 0 {
-			return nil, errRole
+	if o.Kind == "Role" && k.config.GitOps != nil && o.Metadata.Namespace == k.config.GitOps.WorkloadNamespace {
+		// A bootstrap-owned Role can gain only the missing declaration
+		// resources. All verbs, existing resources and other rules must match.
+		var additions []any
+		switch o.Metadata.Name {
+		case flux.Reconciler:
+			additions = []any{"clusteraccesses"}
+		case flux.Operator:
+			additions = []any{"clusters", "machines"}
+		case flux.NetworkController:
+			additions = []any{"clusters", "clustermembers"}
 		}
-		first, _ := rules[0].(kubernetes.Fields)
-		resources, _ := first["resources"].([]any)
-		i := slices.Index(resources, any("clusteraccesses"))
-		if i < 0 {
-			return nil, errRole
+		if additions != nil {
+			rules := want["rules"].([]any)
+			first := rules[0].(kubernetes.Fields)
+			resources := first["resources"].([]any)
+			first["resources"] = slices.DeleteFunc(slices.Clone(resources), func(name any) bool {
+				return slices.Contains(additions, name)
+			})
+			if !reflect.DeepEqual(want, got) {
+				return nil, errRole
+			}
+			a := conditional(o, live)
+			a.patch = append(a.patch,
+				kubernetes.Fields{"op": "test", "path": "/rules", "value": live["rules"]},
+				kubernetes.Fields{"op": "replace", "path": "/rules/0/resources", "value": resources})
+			return a, nil
 		}
-		first["resources"] = slices.Delete(slices.Clone(resources), i, i+1)
-		if !reflect.DeepEqual(want, got) {
-			return nil, errRole
-		}
-		a := conditional(o, live)
-		a.patch = append(a.patch,
-			kubernetes.Fields{"op": "test", "path": "/rules", "value": live["rules"]},
-			kubernetes.Fields{"op": "replace", "path": "/rules/0/resources", "value": resources})
-		return a, nil
 	}
 	if o.Kind == "RoleBinding" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}

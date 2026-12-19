@@ -16,17 +16,23 @@ import (
 
 var errConcurrent = errors.New("resource changed concurrently, rerun bootstrap")
 
-var errOperatorPending = errors.New("waiting for Flux to apply the selected Git revision before updating the operator")
+var errOperatorPending = errors.New("self-update grant withheld")
 
 // Only wait on reads. A new HTTP repository index and a just-published
 // Git revision can take a reconciliation interval to become available.
 func (k client) awaitSources(ctx context.Context, a action) error {
-	dependency := "HelmRepository"
-	if a.grantsSelfUpdate() {
-		dependency = "Kustomization"
+	grant := a.grantsSelfUpdate()
+	if grant {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
+	}
+	var sources []kubernetes.Object
+	for _, o := range k.desired() {
+		if o.Kind == "GitRepository" || !grant && o.Kind == "HelmRepository" ||
+			grant && (o.Kind == "Kustomization" || o.Kind == "OCIRepository") {
+			sources = append(sources, o)
+		}
 	}
 	for {
 		if a.upgrade && !k.permitted(a) {
@@ -38,28 +44,21 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 		if err := k.checkUID(ctx); err != nil {
 			return err
 		}
-		wait := false
-		for _, o := range k.desired() {
-			if o.Metadata.Name == intent.PlatformSource || o.Kind != dependency && o.Kind != "GitRepository" {
-				continue
-			}
-			live, err := k.stable(ctx, o)
-			if err != nil {
-				return err
-			}
-			if remaining, err := k.inspect(o, live); err != nil || remaining != nil {
-				return errConcurrent
-			}
-			revision := k.fluxRevision(k.revision)
-			wait = wait || !current(live, o.Kind, revision)
+		live, err := k.readAll(ctx, sources)
+		if err != nil {
+			return err
 		}
-		if !wait {
-			return nil
+		state, err := k.readiness(ctx, sources, live, grant)
+		if err != nil || state.pending == "" {
+			return err
+		}
+		if grant && state.stop {
+			return fmt.Errorf("%w, %s", errOperatorPending, state.pending)
 		}
 		select {
 		case <-ctx.Done():
-			if a.grantsSelfUpdate() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return errOperatorPending
+			if grant && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("%w, %s", errOperatorPending, state.pending)
 			}
 			return ctx.Err()
 		case <-time.After(5 * time.Second):
@@ -109,6 +108,11 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
 		installer := a.object.Kind == "ClusterRoleBinding"
 		required := installer && o.Metadata.Name == flux.CRDInstaller
+		// Recheck revocation even when the initial inventory was already
+		// unbound. Never seed or advance a manual pin under a stale grant.
+		if a.object.Kind == "OCIRepository" && !k.config.Cluster.Operator.SelfUpdate && o.Metadata.Name == flux.SelfUpdate && o.Kind == "RoleBinding" {
+			required = true
+		}
 		if !required && !a.upgrade && !a.grantsSelfUpdate() && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
 			continue
 		}
@@ -132,11 +136,19 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if remaining, err := k.inspect(o, live); err != nil || remaining != nil {
 			return errConcurrent
 		}
+		if a.grantsSelfUpdate() && (o.Kind == "GitRepository" || o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding) && !current(live, o.Kind, k.fluxRevision(k.revision)) {
+			return fmt.Errorf("%w, %s no longer observes the published revision", errOperatorPending, o.Kind)
+		}
 		if a.upgrade && (o.Kind == "HelmRepository" || o.Kind == "GitRepository") && !current(live, o.Kind, k.fluxRevision(k.revision)) {
 			return errSourcePending
 		}
 	}
 	if a.grantsSelfUpdate() {
+		if _, state, err := k.liveDeclarations(ctx); err != nil {
+			return err
+		} else if state.pending != "" {
+			return fmt.Errorf("%w, %s", errOperatorPending, state.pending)
+		}
 		if err := k.verifySourceGuard(ctx); err != nil {
 			return err
 		}

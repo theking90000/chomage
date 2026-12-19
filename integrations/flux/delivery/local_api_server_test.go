@@ -99,11 +99,17 @@ func localPKI(t *testing.T, dir string) string {
 	pub, err := x509.MarshalPKIXPublicKey(&generate("issuer").PublicKey)
 	must(t, err)
 	write("issuer.pub", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub}))
+	// Match the self-contained profile required by the native API client.
+	read := func(name string) []byte {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		must(t, err)
+		return data
+	}
 	return write("kubeconfig", encode(t, obj{
 		"apiVersion": "v1", "kind": "Config", "current-context": "local",
-		"clusters": []obj{{"name": "local", "cluster": obj{"server": "https://127.0.0.1:6443", "certificate-authority": "ca.crt"}}},
+		"clusters": []obj{{"name": "local", "cluster": obj{"server": "https://127.0.0.1:6443", "certificate-authority-data": read("ca.crt")}}},
 		"contexts": []obj{{"name": "local", "context": obj{"cluster": "local", "user": "local"}}},
-		"users":    []obj{{"name": "local", "user": obj{"client-certificate": "client.crt", "client-key": "client.key"}}},
+		"users":    []obj{{"name": "local", "user": obj{"client-certificate-data": read("client.crt"), "client-key-data": read("client.key")}}},
 	}))
 }
 

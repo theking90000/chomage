@@ -202,8 +202,8 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	step("Verifying Flux resources and applied revision")
 	last := ""
 	for {
-		var waiting kubernetes.Object
-		out.Pending, err = k.verifyObserved(ctx, objects, observed, &waiting)
+		state, err := k.verifyObserved(ctx, objects, observed)
+		out.Pending = state.pending
 		observed = nil
 		if err != nil {
 			return out, err
@@ -224,19 +224,16 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			out.Verified = true
 			return out, nil
 		}
-		// Poll only the first pending dependency. Once ready, recheck the
-		// complete inventory before reporting convergence.
-		for out.Pending != "" {
-			if out.Pending == operatorPending {
-				if reason := k.operatorWait(ctx); reason != operatorPending {
-					out.Pending = reason
-				}
-				if out.Pending != operatorPending {
-					// Explicit scheduler or Helm failures need attention.
-					return out, nil
-				}
+		// Poll only the delivery chain. A final full inventory must still
+		// pass before convergence or repository delegation.
+		var chain []kubernetes.Object
+		for _, o := range objects {
+			if fluxKind(o.Kind) {
+				chain = append(chain, o)
 			}
-			if planOnly {
+		}
+		for out.Pending != "" {
+			if planOnly || state.stop {
 				return out, nil
 			}
 			if out.Pending != last {
@@ -245,17 +242,18 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 			}
 			select {
 			case <-ctx.Done():
-				return out, errors.New("convergence interrupted, rerun bootstrap")
+				return out, fmt.Errorf("convergence interrupted while %s, rerun chomage", out.Pending)
 			case <-time.After(5 * time.Second):
 			}
-			live, err := k.stable(ctx, waiting)
+			live, err := k.readAll(ctx, chain)
 			if err != nil {
 				return out, err
 			}
-			out.Pending, err = k.readiness([]kubernetes.Object{waiting}, []kubernetes.Fields{live}, nil)
+			state, err = k.readiness(ctx, chain, live, false)
 			if err != nil {
 				return out, err
 			}
+			out.Pending = state.pending
 		}
 	}
 }

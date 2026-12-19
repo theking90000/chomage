@@ -4,11 +4,13 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -36,6 +38,7 @@ func TestPlatformReconciliation(t *testing.T) {
 	source.SetNamespace(intent.OperatorNamespace)
 	source.SetUID("source")
 	source.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("b", 64)}}
+	cluster, sync := platformInputs(app, source)
 	for _, tc := range []string{"owned", "foreign", "disabled", "invalid", "unrelated account"} {
 		t.Run(tc, func(t *testing.T) {
 			a := app.DeepCopy()
@@ -54,7 +57,7 @@ func TestPlatformReconciliation(t *testing.T) {
 				a.Object["spec"].(fields)["digest"] = "latest"
 			}
 			deletes, writes := 0, 0
-			api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(a, source.DeepCopy(), hr).WithInterceptorFuncs(interceptor.Funcs{
+			api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(a, source.DeepCopy(), hr, cluster.DeepCopy(), sync.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
 				Get: func(ctx context.Context, cl client.WithWatch, k client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 					if k.Namespace == intent.OperatorNamespace && tc == "disabled" {
 						return apierrors.NewForbidden(schema.GroupResource{Resource: "ocirepositories"}, k.Name, nil)
@@ -178,4 +181,236 @@ func TestApplication(t *testing.T) {
 	}
 	check(api.Delete(ctx, readApp()))
 	reconcile()
+}
+
+func platformInputs(app, source *object) (*object, *object) {
+	labels := map[string]string{"kustomize.toolkit.fluxcd.io/name": "chomage", "kustomize.toolkit.fluxcd.io/namespace": "sync"}
+	app.SetLabels(labels)
+	source.SetLabels(map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"})
+	cluster := resource("Cluster")
+	cluster.SetName("workshop")
+	cluster.SetNamespace(app.GetNamespace())
+	cluster.SetUID("cluster")
+	cluster.SetLabels(labels)
+	cluster.Object["spec"] = fields{"operator": fields{"selfUpdate": true}, "syncNamespace": "sync"}
+	sync := resource("Kustomization")
+	sync.SetName("chomage")
+	sync.SetNamespace("sync")
+	sync.SetGeneration(2)
+	sync.SetLabels(source.GetLabels())
+	sync.Object["spec"] = fields{"targetNamespace": app.GetNamespace(), "sourceRef": fields{"kind": "GitRepository", "name": "chomage"}}
+	sync.Object["status"] = fields{"observedGeneration": int64(2), "lastAppliedRevision": "main@sha1:abc", "lastAttemptedRevision": "main@sha1:abc",
+		"conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(2)}}}
+	return cluster, sync
+}
+
+func appReason(t *testing.T, api client.Reader, key client.ObjectKey) string {
+	t.Helper()
+	app := resource("Application")
+	if err := api.Get(t.Context(), key, app); err != nil {
+		t.Fatal(err)
+	}
+	conditions, _, _ := unstructured.NestedSlice(app.Object, "status", "conditions")
+	if len(conditions) != 1 {
+		t.Fatal("missing status")
+	}
+	return conditions[0].(fields)["reason"].(string)
+}
+
+func TestPlatformTransition(t *testing.T) {
+	for _, tc := range []struct{ name, reason string }{
+		{"disabled", "BootstrapManaged"}, {"revoked during read", "WaitingForGit"}, {"lost response", "SourceWriteUnconfirmed"}, {"missing", "ClusterNotReady"}, {"ambiguous", "ClusterNotReady"},
+		{"invalid", "InvalidCluster"}, {"app first", "WaitingForGit"}, {"new attempt", "WaitingForGit"},
+		{"patch forbidden", "AwaitingDelegation"}, {"changed during read", "WaitingForGit"},
+		{"missing source", "SourceMissing"}, {"foreign source", "OwnershipConflict"},
+		{"unconfirmed", "SourceWriteUnconfirmed"}, {"resync", "SourceReconciled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			app := resource("Application")
+			app.SetNamespace("apps")
+			app.SetName(intent.PlatformName)
+			app.SetUID("app")
+			app.Object["spec"] = fields{"package": "chomage", "digest": intent.PlatformDigest, "version": "1.0.0"}
+			source := resource("OCIRepository")
+			source.SetNamespace(intent.OperatorNamespace)
+			source.SetName(intent.PlatformSource)
+			source.SetUID("source")
+			source.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("a", 64)}}
+			cluster, sync := platformInputs(app, source)
+			builder := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, sync)
+			switch tc.name {
+			case "disabled":
+				cluster.Object["spec"].(fields)["operator"] = fields{"selfUpdate": false}
+			case "invalid":
+				cluster.Object["spec"].(fields)["operator"] = fields{"selfUpdate": "true"}
+			case "ambiguous":
+				other := cluster.DeepCopy()
+				other.SetName("second")
+				builder.WithObjects(other)
+			case "app first":
+				sync.Object["status"].(fields)["conditions"] = []any{fields{"type": "Reconciling", "status": "True"}, fields{"type": "Ready", "status": "True", "observedGeneration": int64(2)}}
+			case "new attempt":
+				sync.Object["status"].(fields)["lastAttemptedRevision"] = "other"
+			case "foreign source":
+				source.SetLabels(nil)
+			}
+			if tc.name != "missing" {
+				builder.WithObjects(cluster)
+			}
+			if tc.name != "missing source" {
+				builder.WithObjects(source)
+			}
+			patches, reads := 0, 0
+			api := builder.WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					err := cl.List(ctx, list, opts...)
+					if err == nil && tc.name == "revoked during read" && reads > 0 {
+						current := &list.(*unstructured.UnstructuredList).Items[0]
+						current.SetResourceVersion("new")
+						current.Object["spec"].(fields)["operator"] = fields{"selfUpdate": false}
+					}
+					return err
+				},
+				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+					err := cl.Get(ctx, key, o, opts...)
+					if key.Namespace == "sync" {
+						reads++
+						if tc.name == "changed during read" && reads == 2 {
+							o.SetResourceVersion("new")
+						}
+					}
+					return err
+				},
+				Patch: func(ctx context.Context, cl client.WithWatch, o client.Object, p client.Patch, opts ...client.PatchOption) error {
+					patches++
+					switch tc.name {
+					case "patch forbidden":
+						return apierrors.NewForbidden(schema.GroupResource{Resource: "ocirepositories"}, o.GetName(), nil)
+					case "lost response":
+						if err := cl.Patch(ctx, o, p, opts...); err != nil {
+							t.Fatal(err)
+						}
+						return context.DeadlineExceeded
+					case "unconfirmed":
+						return nil
+					}
+					return cl.Patch(ctx, o, p, opts...)
+				},
+			}).Build()
+			c := controller{api, api}
+			req := platformRequest(ctx, cluster)[0]
+			result, err := c.Reconcile(ctx, req)
+			if req.NamespacedName != client.ObjectKeyFromObject(app) || (err != nil) != (tc.reason == "SourceWriteUnconfirmed") || err == nil && (result.RequeueAfter <= 0 || result.RequeueAfter > time.Minute) {
+				t.Fatal(result, err)
+			}
+			if reason := appReason(t, api, req.NamespacedName); reason != tc.reason {
+				t.Fatalf("expected %s, got %s", tc.reason, reason)
+			}
+			switch tc.name {
+			case "resync":
+				got := resource("OCIRepository")
+				if err := api.Get(ctx, client.ObjectKeyFromObject(source), got); err != nil {
+					t.Fatal(err)
+				}
+				got.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("b", 64)}}
+				if err := api.Update(ctx, got); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if _, err := c.Reconcile(ctx, req); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if patches != 2 {
+					t.Fatal("drift or no-op failed", patches)
+				}
+			case "lost response":
+				if _, err := c.Reconcile(ctx, req); err != nil || patches != 1 || appReason(t, api, req.NamespacedName) != "SourceReconciled" {
+					t.Fatal("lost response replayed or left unresolved", err)
+				}
+			case "patch forbidden", "unconfirmed":
+				if patches != 1 {
+					t.Fatal("missing attempted patch")
+				}
+			default:
+				if patches != 0 {
+					t.Fatal("unsafe update")
+				}
+			}
+		})
+	}
+}
+
+func TestMachineDependency(t *testing.T) {
+	ctx := t.Context()
+	app := resource("Application")
+	app.SetName("welcome")
+	app.SetNamespace("apps")
+	app.SetUID("app")
+	app.Object["spec"] = fields{"package": "http", "version": "1.0.0", "values": fields{"machine": "one"}}
+	machine := resource("Machine")
+	machine.SetName("one")
+	machine.SetNamespace("apps")
+	machine.Object["spec"] = fields{"address": "192.0.2.1"}
+	unavailable := false
+	api := fake.NewClientBuilder().WithIndex(resource("Application"), "machine", applicationMachines).
+		WithStatusSubresource(app).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+			if unavailable && key.Name == "one" {
+				return context.DeadlineExceeded
+			}
+			return cl.Get(ctx, key, o, opts...)
+		},
+	}).Build()
+	c := controller{api, api}
+	key := client.ObjectKeyFromObject(app)
+	check := func(want string) {
+		t.Helper()
+		result, err := c.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		if (err != nil) != unavailable || result.RequeueAfter != 0 {
+			t.Fatal(err, result)
+		}
+		if got := appReason(t, api, key); got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	}
+	check("MachineNotFound")
+	if err := api.Create(ctx, machine); err != nil {
+		t.Fatal(err)
+	}
+	if requests := c.referencingMachine(ctx, machine); len(requests) != 1 || requests[0].NamespacedName != key {
+		t.Fatal("missed machine change")
+	}
+	check("WaitingForHelm")
+	hr := resource("HelmRelease")
+	if err := api.Get(ctx, key, hr); err != nil {
+		t.Fatal(err)
+	}
+	version := hr.GetResourceVersion()
+	unavailable = true
+	check("MachineReadFailed")
+	unavailable = false
+	machine.Object["spec"] = fields{"address": "invalid"}
+	if err := api.Update(ctx, machine); err != nil {
+		t.Fatal(err)
+	}
+	check("InvalidMachine")
+	if err := api.Delete(ctx, machine); err != nil {
+		t.Fatal(err)
+	}
+	check("MachineNotFound")
+	for _, raw := range []any{nil, true, "", "Bad.Name", int64(3)} {
+		if err := api.Get(ctx, key, app); err != nil {
+			t.Fatal(err)
+		}
+		app.Object["spec"].(fields)["values"] = fields{"machine": raw}
+		if err := api.Update(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+		check("InvalidMachineReference")
+	}
+	if err := api.Get(ctx, key, hr); err != nil || hr.GetResourceVersion() != version {
+		t.Fatal("modified last valid release", err)
+	}
 }

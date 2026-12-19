@@ -144,7 +144,7 @@ func (k client) review(o kubernetes.Object, live kubernetes.Fields) (*action, er
 func releaseObject(o kubernetes.Object) bool {
 	return o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs || o.Kind == "Namespace" && o.Metadata.Name == flux.CRDs ||
 		o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret ||
-		o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
+		o.Metadata.Name == flux.OperatorSync || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
 		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace ||
 		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
 }
@@ -211,6 +211,9 @@ func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, ob
 			}
 		}
 	}
+	if k.uids["RoleBinding/"+syncNS+"/"+flux.OperatorSync] != "" && k.uids["Role/"+syncNS+"/"+flux.OperatorSync] == "" {
+		return nil, errRole
+	}
 	if k.uids["RoleBinding/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] != "" && k.uids["Role/"+intent.OperatorNamespace+"/"+flux.SelfUpdate] == "" {
 		return nil, errRole
 	}
@@ -257,6 +260,19 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 		for _, b := range bindings {
 			if field(b, "roleRef", "name") == flux.CRDInstaller {
+				return errRole
+			}
+		}
+	}
+	if k.uids["Namespace//"+g.SyncNamespace] != "" && k.config.PlatformRef() != "" {
+		// Never activate an alternate binding by creating the sync reader.
+		bindings, err := k.list(ctx, rbac, "RoleBinding", "/apis/"+rbac+"/namespaces/"+g.SyncNamespace+"/rolebindings")
+		if err != nil {
+			return err
+		}
+		for _, b := range bindings {
+			if field(b, "roleRef", "name") == flux.OperatorSync &&
+				(field(b, "metadata", "name") != flux.OperatorSync || field(b, "metadata", "uid") != k.uids["RoleBinding/"+g.SyncNamespace+"/"+flux.OperatorSync]) {
 				return errRole
 			}
 		}
@@ -380,6 +396,12 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	}
 	if slices.ContainsFunc(changes, func(a action) bool {
 		if a.object.Metadata.Name == flux.CRDInstaller {
+			return false
+		}
+		// Adding declaration reads to the dedicated controllers leaves
+		// the ordinary Helm and Git impersonation accounts unchanged.
+		if a.object.Metadata.Name == flux.OperatorSync || !a.create && a.object.Kind == "Role" &&
+			(a.object.Metadata.Name == flux.Operator || a.object.Metadata.Name == flux.NetworkController) {
 			return false
 		}
 		// Restoring the isolated chart source or release grants no new permissions.

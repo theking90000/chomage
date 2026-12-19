@@ -42,7 +42,11 @@ func TestOperatorDelegation(t *testing.T) {
 			}
 			return nil, nil
 		}
-		return api.run(ctx, method, path, body)
+		data, err := api.run(ctx, method, path, body)
+		if method == "POST" && strings.Contains(path, "/namespaces/sync/kustomizations?") && err == nil {
+			api.platformChildren(k)
+		}
+		return data, err
 	}
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
@@ -75,6 +79,14 @@ func TestOperatorDelegation(t *testing.T) {
 	must(t, err)
 	if len(changes) != 2 {
 		t.Fatalf("expected revoke and restore, got %d changes", len(changes))
+	}
+	for _, change := range changes {
+		if change.object.Kind == "OCIRepository" {
+			before := len(api.writes)
+			if err := k.apply(ctx, change); err == nil || len(api.writes) != before {
+				t.Fatal("advanced the pin before revocation")
+			}
+		}
 	}
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
 	if api.writes[len(api.writes)-2] != "patch "+grant || api.live[grant]["subjects"] != nil || field(api.live[id], "spec", "ref", "digest") != declared {
@@ -222,11 +234,12 @@ func TestOperatorBootstrap(t *testing.T) {
 		field(source, "spec", "ref", "digest") != intent.PlatformDigest || field(source, "spec", "url") != "oci://registry.example.org/chomage/releases/chomage" {
 		t.Fatal("missing isolated platform source or sync")
 	}
+	api.platformChildren(k)
 	if pending, e := k.postconditions(ctx, oid); e != nil || pending != "" {
 		t.Fatal(pending, e)
 	}
 	child(sync, "status")["lastAppliedRevision"] = "older"
-	if pending, e := k.postconditions(ctx, oid); e != nil || pending != operatorPending {
+	if pending, e := k.postconditions(ctx, oid); e != nil || !strings.Contains(pending, platformSync) {
 		t.Fatal("accepted old revision", pending, e)
 	}
 	child(sync, "status")["lastAppliedRevision"] = intent.PlatformDigest
@@ -239,5 +252,39 @@ func TestOperatorBootstrap(t *testing.T) {
 	child(source, "spec")["url"] = "oci://another/repo"
 	if _, err = k.inspect(api.expected[sourceID], source); err == nil {
 		t.Fatal("authorized another source")
+	}
+}
+
+func TestControllerObservationUpgrade(t *testing.T) {
+	k, api := fixture(t, "complete", false, oci)
+	k.config.Registry = "packages"
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	for _, o := range k.desired() {
+		api.expected[key(o)] = o
+		if o.Metadata.Name != flux.OperatorSync {
+			api.live[key(o)] = serverObject(t, o)
+		}
+	}
+	for name, resources := range map[string][]any{flux.Operator: {"applications"}, flux.NetworkController: {"networks", "networkmembers", "machines", "keys"}} {
+		rule := api.live["Role/applications/"+name]["rules"].([]any)[0].(obj)
+		rule["resources"] = resources
+		verbs := rule["verbs"]
+		rule["verbs"] = []any{"*"}
+		if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
+			t.Fatal("accepted additional permissions")
+		}
+		rule["verbs"] = verbs
+	}
+	api.releases = []any{obj{}} // Unrelated workloads are already running.
+	changes, err := k.inspectAll(t.Context(), k.desired())
+	must(t, err)
+	if len(changes) != 4 {
+		t.Fatal("expected scoped controller reads", len(changes))
+	}
+	must(t, k.authorize(false, changes, nil, agree))
+	must(t, k.applyChanges(t.Context(), changes, nil, &Result{}))
+	if changes, err = k.inspectAll(t.Context(), k.desired()); err != nil || len(changes) != 0 {
+		t.Fatal("unstable observer permissions", err)
 	}
 }

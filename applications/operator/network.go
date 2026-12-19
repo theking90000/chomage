@@ -33,6 +33,10 @@ func setupNetwork(ctx context.Context, mgr ctrl.Manager) error {
 	}
 	return ctrl.NewControllerManagedBy(mgr).Named("network").For(resource("Network")).
 		Watches(resource("NetworkMember"), handler.EnqueueRequestsFromMapFunc(func(_ context.Context, o client.Object) []ctrl.Request { return networkOf(o) })).
+		Watches(resource("Cluster"), handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
+			return requestsFor(ctx, n.Client, "Network", o.GetNamespace())
+		})).
+		Watches(resource("ClusterMember"), handler.EnqueueRequestsFromMapFunc(n.referencing("machine"))).
 		Watches(resource("Machine"), handler.EnqueueRequestsFromMapFunc(n.referencing("machine"))).
 		Watches(resource("Key"), handler.EnqueueRequestsFromMapFunc(n.referencing("key"))).
 		Complete(runOnce(n.reconcile))
@@ -56,7 +60,11 @@ func (n networkController) members(ctx context.Context, ns, field, value string)
 
 func (n networkController) referencing(field string) handler.MapFunc {
 	return func(ctx context.Context, dep client.Object) []ctrl.Request {
-		members, err := n.members(ctx, dep.GetNamespace(), field, dep.GetName())
+		name := dep.GetName()
+		if dep.GetObjectKind().GroupVersionKind().Kind == "ClusterMember" {
+			name = specString(dep, "machine")
+		}
+		members, err := n.members(ctx, dep.GetNamespace(), field, name)
 		if err != nil {
 			ctrl.LoggerFrom(ctx).Error(errors.New("index lookup failed"), "NetworkMember lookup will retry on resync")
 			return nil
@@ -118,12 +126,43 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 			}
 		}
 	}
+	// A standalone Machine is an external peer until a ClusterMember
+	// assigns it a role. Resolve only memberships relevant to this network.
+	if len(c.Machines) > 0 {
+		cluster, err := instanceCluster(ctx, n.Client, key.Namespace)
+		if err != nil {
+			return err
+		}
+		if cluster == nil {
+			return ready(ctx, n.Client, net, "Unknown", "DependencyNotReady", "Expected one active Cluster")
+		}
+		c.Cluster.Name = cluster.GetName()
+		c.ClusterMembers = map[string]intent.ClusterMember{}
+		var roles unstructured.UnstructuredList
+		roles.SetGroupVersionKind(resource("ClusterMemberList").GroupVersionKind())
+		if err := n.List(ctx, &roles, client.InNamespace(key.Namespace)); err != nil {
+			return err
+		}
+		for i := range roles.Items {
+			o := &roles.Items[i]
+			machine := specString(o, "machine")
+			if _, ok := c.Machines[machine]; ok && o.GetDeletionTimestamp() == nil {
+				c.ClusterMembers[o.GetName()] = intent.ClusterMember{Machine: machine, Cluster: specString(o, "cluster"), Role: specString(o, "role")}
+			}
+		}
+		if err := c.BindClusterMembers(); err != nil {
+			return ready(ctx, n.Client, net, "False", "InvalidMembership", err.Error())
+		}
+	}
 	plan, err := c.PlanNetwork(key.Name, keys)
 	if errors.Is(err, intent.ErrNetworkDependency) {
 		return ready(ctx, n.Client, net, "Unknown", "DependencyNotReady", err.Error())
 	}
 	if err != nil {
 		return ready(ctx, n.Client, net, "False", "InvalidNetwork", err.Error())
+	}
+	if !plan.Managed {
+		return ready(ctx, n.Client, net, "Unknown", "NoManagedMembers", "No declared cluster machine participates. External peers are verified by their owners")
 	}
 	verified, _, _ := unstructured.NestedString(net.Object, "status", "verifiedPlan")
 	if verified != plan.Fingerprint {

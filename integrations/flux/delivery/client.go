@@ -41,6 +41,7 @@ func collection(o kubernetes.Object) string {
 	return prefix + "/" + map[string]string{
 		"ClusterRole": "clusterroles", "ClusterRoleBinding": "clusterrolebindings",
 		"ValidatingAdmissionPolicy": "validatingadmissionpolicies", "ValidatingAdmissionPolicyBinding": "validatingadmissionpolicybindings",
+		"Cluster": "clusters", "Application": "applications",
 		"Deployment": "deployments", "Namespace": "namespaces", "ServiceAccount": "serviceaccounts", "Secret": "secrets", "Role": "roles", "RoleBinding": "rolebindings",
 		"GitRepository": "gitrepositories", "Kustomization": "kustomizations", "HelmRepository": "helmrepositories", "OCIRepository": "ocirepositories", "HelmRelease": "helmreleases",
 	}[o.Kind]

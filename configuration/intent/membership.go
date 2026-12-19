@@ -45,13 +45,8 @@ func (c Config) bind(keys KeySet, draft bool) error {
 			return fmt.Errorf("Machine %s specifies a role, move it to ClusterMember", name)
 		}
 	}
-	for name, member := range c.ClusterMembers {
-		m, ok := c.Machines[member.Machine]
-		if !ok || member.Cluster != c.Cluster.Name || m.Role != "" || member.Role != "controlplane" && member.Role != "worker" {
-			return fmt.Errorf("ClusterMember %s needs an existing cluster, a unique machine and role controlplane or worker", name)
-		}
-		m.Role = member.Role
-		c.Machines[member.Machine] = m
+	if err := c.BindClusterMembers(); err != nil {
+		return err
 	}
 	if c.Cluster.Network != "" {
 		if _, ok := c.Networks[c.Cluster.Network]; !ok {
@@ -61,6 +56,20 @@ func (c Config) bind(keys KeySet, draft bool) error {
 		return errors.New("set Cluster.spec.network to select the Kubernetes network")
 	}
 	return c.validateNetworks(keys)
+}
+
+// BindClusterMembers assigns the declared roles to a fresh Machine inventory.
+// Network observers can limit both collections to the referenced machines.
+func (c Config) BindClusterMembers() error {
+	for name, member := range c.ClusterMembers {
+		m, ok := c.Machines[member.Machine]
+		if !ok || member.Cluster != c.Cluster.Name || m.Role != "" || member.Role != "controlplane" && member.Role != "worker" {
+			return fmt.Errorf("ClusterMember %s needs an existing cluster, a unique machine and role controlplane or worker", name)
+		}
+		m.Role = member.Role
+		c.Machines[member.Machine] = m
+	}
+	return nil
 }
 
 func (c Config) validateNetworks(keys KeySet) error {

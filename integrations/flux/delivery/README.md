@@ -24,9 +24,9 @@ publication always requires confirmation.
 
 ## Platform releases
 
-The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux manages both component releases. Bootstrap verifies source readiness and the Kustomization's applied digest and health.
+The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux manages both component releases. Bootstrap checks the selected artifact, Kustomization, both chart sources, HelmRelease generations and chart digests, and both controller rollouts. See [platform diagnostics](../../../docs/gitops.md#operator).
 
-Bootstrap waits for the applied Git revision and tests admission before delegating the OCI digest to the operator. Revocation precedes any bootstrap digest update.
+Bootstrap waits for the applied Git revision, verifies the live Cluster and Application and tests admission before delegating the OCI digest to the operator. Revocation precedes a manual digest update. Controller Roles can gain the exact missing declaration reads under UID, resource version and prior rule checks. The sync reader can get only the instance Kustomization.
 
 ## Enabling Helm on a core binding
 
@@ -72,7 +72,7 @@ head and system UID, then verifies its receipt and the same object by
 UID. Convergence checks the full binding and current Flux generation
 and revision. [OCI HelmRepository](https://fluxcd.io/flux/components/source/helmrepositories/#helm-oci-repository)
 can have an unobserved generation without an index artifact. An exact OCI HelmRepository binding cannot prove chart availability. The isolated OCIRepository has its own readiness and digest checks.
-Application installation and rollout health are separate concerns.
+Ordinary workload installation and rollout health are separate concerns.
 
 Use a trusted API server and restrict other writers during the transition.
 A privileged actor can imitate managed-field metadata. The namespace

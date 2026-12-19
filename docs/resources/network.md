@@ -113,16 +113,20 @@ Export works offline with the checkout and master passphrase. It derives the pub
 
 ### Network status
 
-The [Network controller](../../applications/operator/network.go) watches Networks and NetworkMembers. Changes to a Machine or encrypted Key enqueue each affected network. The CLI and controller [resolve the same inputs](../../configuration/intent/network_plan.go). The controller reads the encrypted declarations without access to Kubernetes Secrets or Talos credentials.
+The [Network controller](../../applications/operator/network.go) watches Networks and NetworkMembers. Changes to a Machine, ClusterMember or encrypted Key enqueue each affected network. A Cluster change rechecks membership across the namespace. The CLI and controller [resolve the same inputs](../../configuration/intent/network_plan.go). The controller reads the encrypted declarations without access to Kubernetes Secrets or Talos credentials.
 
 | Ready reason | Meaning |
 |---|---|
 | `DependencyNotReady` | A referenced resource or reachable endpoint is missing. Its arrival triggers another comparison. |
 | `InvalidNetwork` | The current declarations conflict or describe an unsupported topology. |
+| `InvalidMembership` | A participating Machine has conflicting roles, an invalid role or a reference to another Cluster. |
+| `NoManagedMembers` | The topology is valid and no peer has a ClusterMember role. This includes standalone Machines. External owners verify connectivity, so readiness remains unknown. |
 | `BootstrapRequired` | Run `chomage` to apply and verify the network on its managed machines. |
 | `VerifiedByBootstrap` | These declarations match the last successful CLI verification. |
 
-After checking live peers, routes and Flux delivery, the CLI records a fingerprint of the declared inputs in `Network.status.verifiedPlan`. Reconciliation always checks the live infrastructure again. A matching fingerprint conveys no evidence of a recent handshake or subsequent host drift.
+After checking live peers, routes and Flux delivery, the CLI records a fingerprint of the subnet, members, addresses, endpoints, relay settings, routes, referenced Machine addresses and roles, and encrypted WireGuard keys in `Network.status.verifiedPlan`. Adding roles to the fingerprint requires a new CLI verification for previously recorded networks.
+
+A match describes the last topology verification. It says nothing about current handshakes, subsequent host drift or [ClusterAccess](#clusteraccess) firewall grants. Run `chomage --plan` to check live host differences. The CLI verifies the firewall separately, even when the topology fingerprint matches.
 
 ```sh
 chomage kubectl -n chomage-apps describe networks.chomage.dev backbone

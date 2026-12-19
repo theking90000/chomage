@@ -192,6 +192,17 @@ func ValidApplication(name, pkg, version string) bool {
 	return Name(name) && len(name) <= 48 && Name(pkg) && len(version) <= 128 && chartVersion.MatchString(version)
 }
 
+// MachineReference distinguishes an omitted placement from an invalid value.
+// Resolution uses Machine declarations, independent of cluster membership.
+func (a Application) MachineReference() (string, bool) {
+	raw, present := a.Values["machine"]
+	if !present {
+		return "", true
+	}
+	name, ok := raw.(string)
+	return name, ok && Name(name)
+}
+
 func (c Config) validateApplications() error {
 	if c.GitOps == nil {
 		if len(c.Applications) != 0 || c.Charts != "" {
@@ -234,8 +245,7 @@ func (c Config) validateApplications() error {
 		if !ValidApplication(name, a.Package, a.Version) {
 			return errors.New("expected a short application name, package and exact chart version")
 		}
-		if raw, ok := a.Values["machine"]; ok {
-			n, ok := raw.(string)
+		if n, ok := a.MachineReference(); !ok || n != "" {
 			declarations := c.Machines
 			if c.declaredMachines != nil {
 				declarations = c.declaredMachines

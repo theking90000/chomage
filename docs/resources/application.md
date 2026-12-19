@@ -19,7 +19,7 @@ spec:
 | `metadata.name` | Name of the Application, HelmRelease and Helm release. Use at most 48 characters, unique across both application kinds. |
 | `spec.package` | Chart name in the chart source selected by the [Cluster](README.md#cluster). The chart must already be published. |
 | `spec.version` | Exact chart version. An image can change independently of this version. |
-| `spec.values` | Optional map passed to the chart. The chart defines which values it uses. If present, `values.machine` must name an active [Machine](machine.md). |
+| `spec.values` | Optional map passed to the chart. The chart defines which values it uses. If present, `values.machine` must be a string naming a declared [Machine](machine.md). A standalone Machine qualifies. The chart decides how to use it. |
 
 ## What changes when you edit a value?
 
@@ -32,7 +32,9 @@ The [Application controller](../../applications/operator/application.go) derives
 | Change `spec.version` | Flux resolves the selected chart version and Helm renders it with the declared values. |
 | Remove the Application | Flux prunes the Application. Kubernetes garbage collection removes its owned HelmRelease and Flux handles the Helm uninstall. Renaming creates a new identity. |
 
-The controller watches **both** Applications and HelmReleases. If someone edits an owned release directly, the next comparison restores its desired spec. If the release disappears, the controller recreates it. A same-name release owned by someone else produces `ReleaseNameConflict`.
+For example, `values: {machine: beacon}` requires `Machine/beacon` in the same workload namespace. The controller watches referenced Machines and retries when they change. An invalid reference (`InvalidMachineReference`), missing or terminating Machine, invalid address or read failure blocks creation and updates. The last owned release stays intact. A Machine reference alone does not schedule a Pod.
+
+The controller also watches Applications and HelmReleases. If someone edits an owned release directly, the next comparison restores its desired spec. If the release disappears, the controller recreates it. A same-name release owned by someone else produces `ReleaseNameConflict`.
 
 ## Reading status
 
@@ -71,11 +73,15 @@ Bootstrap seeds the source directly from the checkout. The platform Kustomizatio
 | `Cluster.spec.operator.selfUpdate` | Who updates the existing bundle digest |
 |---|---|
 | `false` (default) | Run `chomage` after pushing. Bootstrap revokes any previous delegation before patching the source. |
-| `true` | Run `chomage` once to grant access. The controller then reads the live Application and patches only `spec.ref.digest` on `chomage-system/chomage-platform`. Bootstrap observes this field while delegated. |
+| `true` | Run `chomage` to grant access after Flux applies the revision. The operator checks the live Cluster and Application and can patch only `spec.ref.digest` on `chomage-system/chomage-platform`. Bootstrap observes this field while delegated. |
 
 The Git pin is trusted. Review it like executable code. A release can change the platform within its installer permissions. The registry URL, service accounts and admission policy remain under bootstrap control. There is no automatic version selection.
 
-`SourceReconciled` means the source selects the desired digest. `BootstrapManaged` means the operator cannot patch the source. Check the [platform Kustomization and releases](../gitops.md#operator) for rollout health. To recover a broken controller, commit a known good pin with self-update disabled and run `chomage`.
+The operator requires one active Cluster and the platform Application owned by the instance sync. Flux marks that Kustomization as reconciling before applying the objects. The operator reads both declarations directly between two reads of the same completed Kustomization revision and resource version. A partial apply, failed sync or concurrent change blocks the patch. This covers either order when one commit disables self-update and changes the digest. The patch also tests the source UID and resource version. A fresh read must confirm the new pin.
+
+These checks depend on Flux publishing progress before applying the declarations. Kubernetes has no transaction across the declarations, sync, RBAC and source. A previously authorized request can still finish after a later sync starts. For a strict handoff, or when upgrading an older operator, first disable self-update without changing the pin, run `chomage` and verify revocation. Then change the pin and run `chomage` again. Install updated controller read permissions with the matching CLI before relying on new watches.
+
+`BootstrapManaged` means the declaration leaves selection to bootstrap. `AwaitingDelegation` indicates missing effective permissions. `WaitingForGit` means the controller could not establish a stable sync. `SourceReconciled` confirms digest selection only. Check [rollout health](../gitops.md#operator) separately or follow [explicit recovery](../recovery.md#recover-platform-delivery).
 
 The reserved Application owns no ordinary release. The controller removes a stale same-name workload HelmRelease only after checking its controller reference, UID and installer. Deleting the platform Application leaves the protected releases in place and blocks bootstrap.
 

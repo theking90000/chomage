@@ -13,7 +13,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -25,6 +24,9 @@ func resource(kind string) *object {
 	obj.SetAPIVersion(intent.LocalAPIVersion)
 	if kind == "OCIRepository" {
 		obj.SetAPIVersion("source.toolkit.fluxcd.io/v1")
+	}
+	if kind == "Kustomization" {
+		obj.SetAPIVersion("kustomize.toolkit.fluxcd.io/v1")
 	}
 	if kind == "HelmRelease" {
 		obj.SetAPIVersion("helm.toolkit.fluxcd.io/v2")
@@ -77,11 +79,7 @@ func run(ctx context.Context) error {
 			return err
 		}
 	case "application":
-		c := controller{Client: mgr.GetClient(), live: mgr.GetAPIReader()}
-		// Requeue by name even when an existing release loses its owner reference.
-		if err := ctrl.NewControllerManagedBy(mgr).Named("application").For(resource("Application")).
-			Watches(resource("HelmRelease"), &handler.EnqueueRequestForObject{}).
-			Complete(runOnce(c.reconcile)); err != nil {
+		if err := setupApplication(ctx, mgr); err != nil {
 			return err
 		}
 	default:

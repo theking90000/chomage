@@ -14,6 +14,7 @@ import (
 // referenced documents, independent of file order or Kubernetes events.
 type NetworkPlan struct {
 	Members     Topology
+	Managed     bool // At least one peer has a cluster role.
 	Fingerprint string
 }
 
@@ -57,7 +58,10 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 		p.Members[m.Address] = m
 		enc.Encode(id)
 		enc.Encode(m)
-		enc.Encode(c.Machines[m.Machine].Address)
+		machine := c.Machines[m.Machine]
+		p.Managed = p.Managed || machine.Role != ""
+		enc.Encode(machine.Address)
+		enc.Encode(machine.Role)
 		enc.Encode(key.Encrypted)
 	}
 	if err := local.validateNetworks(keys); err != nil {

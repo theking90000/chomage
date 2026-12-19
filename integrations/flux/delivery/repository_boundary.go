@@ -70,6 +70,11 @@ func (k client) repositoryBoundary(ctx context.Context, objects []kubernetes.Obj
 		for _, kind := range kinds {
 			api := rbac
 			approved := map[string]string{}
+			if space == syncNS && kind != "Kustomization" {
+				if uid := k.uids[kind+"/"+syncNS+"/"+flux.OperatorSync]; uid != "" {
+					approved[flux.OperatorSync] = uid
+				}
+			}
 			if kind == "Kustomization" {
 				api = "kustomize.toolkit.fluxcd.io/v1"
 				// A waiting reconciler could impersonate the newly authorized account.

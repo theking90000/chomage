@@ -1,0 +1,189 @@
+package delivery
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/kubernetes"
+)
+
+const (
+	bundleSource       = "OCIRepository/chomage-system/chomage-platform"
+	bundleSync         = "Kustomization/chomage-system/chomage-platform"
+	platformApp        = "Application/applications/chomage"
+	operatorDeployment = "Deployment/chomage-system/chomage-operator"
+	operatorRelease    = "HelmRelease/chomage-system/chomage-operator"
+	schemaRelease      = "HelmRelease/chomage-crds/chomage-crds"
+)
+
+// Supply observations only. None of these objects belongs to k.desired().
+func (f *fakeAPI) platformChildren(k *client) {
+	live := func(api, kind, ns, name string, spec obj) obj {
+		o := kubernetes.Resource(api, kind, ns, name, obj{"spec": spec})
+		raw := serverObject(f.t, o)
+		child(raw, "metadata")["generation"] = 1
+		f.expected[key(o)] = o
+		f.live[key(o)] = raw
+		return raw
+	}
+	labels := func(o obj, name, ns string) {
+		child(o, "metadata")["labels"] = obj{"kustomize.toolkit.fluxcd.io/name": name, "kustomize.toolkit.fluxcd.io/namespace": ns}
+	}
+	ready := func(o obj, reason string) {
+		o["status"] = obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1, "reason": reason}}}
+	}
+	g := k.config.GitOps
+	cluster := live(intent.LocalAPIVersion, "Cluster", g.WorkloadNamespace, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}, "syncNamespace": g.SyncNamespace})
+	labels(cluster, flux.Binding, g.SyncNamespace)
+	want := k.config.Applications[intent.PlatformName]
+	app := live(intent.LocalAPIVersion, "Application", g.WorkloadNamespace, intent.PlatformName, obj{"package": want.Package, "version": want.Version, "digest": want.Digest})
+	labels(app, flux.Binding, g.SyncNamespace)
+	ready(app, "SourceReconciled")
+	const ns = intent.OperatorNamespace
+	pin := "sha256:" + strings.Repeat("b", 64)
+	for _, name := range []string{flux.CRDs, flux.Operator} {
+		space, installer := ns, flux.OperatorInstaller
+		if name == flux.CRDs {
+			space, installer = flux.CRDs, flux.CRDInstaller
+		}
+		chart := live("source.toolkit.fluxcd.io/v1", "OCIRepository", space, name, obj{"ref": obj{"digest": pin}})
+		labels(chart, intent.PlatformSource, ns)
+		ready(chart, "Succeeded")
+		child(chart, "status")["artifact"] = obj{"revision": "1.0.0@" + pin}
+		hr := live("helm.toolkit.fluxcd.io/v2", "HelmRelease", space, name, obj{"chartRef": obj{"kind": "OCIRepository", "name": name}, "serviceAccountName": installer})
+		labels(hr, intent.PlatformSource, ns)
+		ready(hr, "Succeeded")
+		child(hr, "status")["lastAttemptedRevisionDigest"] = pin
+	}
+	repo := "registry.example.org/images/operator"
+	child(f.live[operatorRelease], "spec")["values"] = obj{"image": obj{"repository": repo, "digest": pin}}
+	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController} {
+		deploy := live("apps/v1", "Deployment", ns, name, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": account, "containers": []any{obj{"name": "operator", "image": repo + "@" + pin}}}}})
+		deploy["status"] = obj{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
+	}
+}
+
+func TestPlatformDiagnostics(t *testing.T) {
+	for _, test := range []struct {
+		name, want string
+	}{
+		{"healthy", ""}, {"fetch", "GitRepository"}, {"apply", "instance Kustomization"}, {"declaration", "Application/chomage"},
+		{"cluster", "stale Cluster"}, {"foreign chart", "unverified Flux ownership"}, {"wrong chart", "chart for HelmRelease"}, {"observation", "operator to observe"}, {"grant", "delegation unavailable"},
+		{"operator down", "operator unavailable"}, {"artifact", "Chomage OCI artifact"}, {"sync", "platform Kustomization"},
+		{"schema", "HelmRelease/chomage-crds"}, {"digest", "HelmRelease/chomage-operator"},
+		{"chart", "chomage-crds chart artifact"}, {"rollout", "Deployment/chomage-operator-network"},
+		{"failure", "rollout failed"}, {"scheduling", "insufficient schedulable memory"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			k, f := fixture(t, "empty", false, oci)
+			k.config.Registry = "packages"
+			k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+			k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+			k.config.Cluster.Operator.SelfUpdate = true
+			objects := k.desired()
+			for _, o := range objects {
+				f.expected[key(o)] = o
+				f.live[key(o)] = serverObject(t, o)
+			}
+			f.platformChildren(k)
+			sync := child(f.live[bundleSync], "status")
+			app := f.live[platformApp]
+			old := func() {
+				child(child(f.live[bundleSource], "spec"), "ref")["digest"] = "sha256:" + strings.Repeat("c", 64)
+			}
+			switch test.name {
+			case "fetch":
+				old()
+				delete(f.live[gitRepo], "status")
+				delete(f.live[kustomization], "status")
+			case "apply":
+				old()
+				delete(f.live[kustomization], "status")
+			case "declaration":
+				old()
+				delete(f.live, platformApp)
+			case "foreign chart":
+				delete(child(f.live["OCIRepository/chomage-crds/chomage-crds"], "metadata"), "labels")
+			case "wrong chart":
+				child(child(f.live[operatorRelease], "spec"), "chartRef")["name"] = "other"
+			case "cluster":
+				child(child(f.live["Cluster/applications/"+k.config.Cluster.Name], "spec"), "operator")["selfUpdate"] = false
+			case "observation":
+				old()
+				child(app, "metadata")["generation"] = 2
+			case "grant":
+				old()
+				condition(app, "Ready")["reason"] = "AwaitingDelegation"
+			case "operator down":
+				old()
+				delete(f.live, operatorDeployment)
+			case "artifact":
+				delete(f.live[bundleSource], "status")
+			case "sync":
+				sync["lastAttemptedRevision"] = "older"
+			case "schema":
+				sync["lastAppliedRevision"] = "older"
+				condition(f.live[bundleSync], "Ready")["status"] = "Unknown"
+				condition(f.live[schemaRelease], "Ready")["status"] = "False"
+				condition(f.live[schemaRelease], "Ready")["message"] = marker
+				delete(f.live[operatorRelease], "status")
+			case "digest":
+				child(f.live[operatorRelease], "status")["lastAttemptedRevisionDigest"] = "older"
+			case "chart":
+				child(f.live["OCIRepository/chomage-crds/chomage-crds"], "metadata")["generation"] = 2
+			case "rollout":
+				child(f.live[operatorDeployment+"-network"], "metadata")["generation"] = 2
+			case "failure":
+				child(f.live[operatorDeployment], "status")["conditions"] = []any{obj{"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded"}}
+			case "scheduling":
+				delete(f.live[operatorRelease], "status")
+				f.pods = []any{obj{"spec": obj{"serviceAccountName": flux.Operator}, "status": obj{"conditions": []any{obj{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": marker + " Insufficient memory"}}}}}
+			}
+			slices.Reverse(objects)
+			changes, err := k.inspectAll(ctx, objects)
+			must(t, err)
+			if len(changes) != 0 {
+				t.Fatal("took over Flux or operator work")
+			}
+			live, err := k.readAll(ctx, objects)
+			must(t, err)
+			state, err := k.verifyObserved(ctx, objects, live)
+			must(t, err)
+			if !strings.Contains(state.pending, test.want) || (test.want == "") != (state.pending == "") || strings.Contains(state.pending, marker) || len(f.writes) != 0 {
+				t.Fatal("wrong or unsafe diagnostic", state)
+			}
+			if (test.name == "operator down" || test.name == "schema" || test.name == "failure" || test.name == "scheduling") && !state.stop {
+				t.Fatal("waiting past actionable failure")
+			}
+		})
+	}
+}
+
+func TestGrantRequiresLiveDelegation(t *testing.T) {
+	k, f := fixture(t, "empty", false, oci)
+	k.config.Registry = "packages"
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Cluster.Operator.SelfUpdate = true
+	for _, o := range k.desired() {
+		f.expected[key(o)] = o
+		if !(action{object: o}).grantsSelfUpdate() {
+			f.live[key(o)] = serverObject(t, o)
+		}
+	}
+	f.platformChildren(k)
+	child(child(f.live["Cluster/applications/"+k.config.Cluster.Name], "spec"), "operator")["selfUpdate"] = false
+	changes, err := k.inspectAll(t.Context(), k.desired())
+	must(t, err)
+	must(t, k.authorize(false, changes, nil, agree))
+	if len(changes) != 1 || !changes[0].grantsSelfUpdate() {
+		t.Fatal("missing grant plan")
+	}
+	if err := k.applyChanges(t.Context(), changes, nil, &Result{}); err == nil || !strings.Contains(err.Error(), "stale Cluster") || len(f.writes) != 0 {
+		t.Fatal("granted stale delegation", err)
+	}
+}

@@ -42,7 +42,7 @@ For a Deployment, the ReplicaSet controller maintains the Pods. The scheduler as
 
 The Git source polls `main` every minute. A push just after a poll can wait almost a minute for discovery. The interval sets the polling frequency. Scheduling and image pulls can take longer. A [new source revision](https://fluxcd.io/flux/components/kustomize/kustomizations/#interval) triggers the Kustomization without waiting for its next periodic check.
 
-The [controllers](../applications/operator/main.go) use controller-runtime with separate work queues and namespace-scoped caches. Kubernetes watches enqueue changes and failed reconciliations retry with backoff. The Application controller watches both Applications and HelmReleases in the workload namespace. It queues the affected name on creation, update or deletion and resynchronizes every ten minutes. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
+The [controllers](../applications/operator/main.go) use controller-runtime with separate work queues and namespace-scoped caches. Kubernetes watches enqueue changes and failed reconciliations retry with backoff. The Application controller watches Applications, their HelmReleases and referenced Machines in the workload namespace. Cluster changes enqueue `Application/chomage`. The general cache resync interval is ten minutes. The platform Application also requeues after 30 seconds to check the grant and correct delegated source drift. The operator has only named get access to the instance Kustomization and, while delegated, named get and patch access to the platform OCIRepository. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
 
 ### Where to look for drift
 
@@ -57,7 +57,11 @@ chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
 
 ## Operator
 
-Flux mirrors the Application from Git. With self-update enabled the operator advances the platform OCI digest. Otherwise bootstrap does. The platform Kustomization waits for the bundle resources to become healthy. The operator HelmRelease depends on the CRD HelmRelease. Check the rollout with
+With [self-update delegated](resources/application.md#updating-chomage), the CLI checks the fetched and applied Git revisions, Cluster delegation, live Application and operator availability when the source has yet to select the requested pin. Only bootstrap can seed a missing source. An unavailable operator cannot trigger an automatic takeover.
+
+Once the source selects the pin, check the OCI artifact and platform Kustomization. During installation, the instance sync may itself be waiting for CRDs. During a bundle health check, the platform Kustomization may have attempted the new revision while still reporting the previous applied revision. The CLI checks the CRD chart and release first, then the operator chart and release. It compares current generations and chart digests, then verifies both controller Deployments against the operator image pin and replica counts.
+
+Inspect the rollout with
 
 ```sh
 chomage kubectl -n chomage-crds get helmreleases

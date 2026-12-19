@@ -103,3 +103,38 @@ func TestBundleApplyScope(t *testing.T) {
 		t.Fatal("missing installer role")
 	}
 }
+
+func TestControllerReadsAndDelegation(t *testing.T) {
+	c := config(t)
+	reads := map[string][]string{
+		Operator:          {"applications", "clusters", "machines"},
+		NetworkController: {"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"},
+		OperatorSync:      {"kustomizations"},
+		SelfUpdate:        {"ocirepositories"},
+	}
+	for _, o := range append(operatorResources(c, nil), selfUpdateResources(true)...) {
+		want, ok := reads[o.Metadata.Name]
+		if o.Kind != "Role" || !ok {
+			continue
+		}
+		rules := o.Fields["rules"].([]kubernetes.Fields)
+		rule := rules[0]
+		verbs := []string{"get", "list", "watch"}
+		ns := c.GitOps.WorkloadNamespace
+		named := ""
+		switch o.Metadata.Name {
+		case OperatorSync:
+			ns, named, verbs = c.GitOps.SyncNamespace, Binding, []string{"get"}
+		case SelfUpdate:
+			ns, named, verbs = intent.OperatorNamespace, intent.PlatformSource, []string{"get", "patch"}
+		}
+		if o.Metadata.Namespace != ns || !slices.Equal(rule["resources"].([]string), want) || !slices.Equal(rule["verbs"].([]string), verbs) ||
+			named != "" && (len(rules) != 1 || !slices.Equal(rule["resourceNames"].([]string), []string{named})) {
+			t.Fatal("wrong controller scope", o.Metadata.Name)
+		}
+		delete(reads, o.Metadata.Name)
+	}
+	if len(reads) != 0 {
+		t.Fatal("missing controller reads", reads)
+	}
+}

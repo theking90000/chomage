@@ -192,11 +192,15 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 		var items []any
 		var api, kind string
 		switch path {
+		case "/api/v1/namespaces/chomage-system/pods":
+			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-crds/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-system/kustomizations",
+		case "/apis/chomage.dev/v1/namespaces/applications/clusters",
+			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-crds/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-system/kustomizations",
 			"/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/rolebindings",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/sync/rolebindings",
 			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-crds/helmreleases",
 			"/api/v1/namespaces/chomage-system/serviceaccounts",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/applications/roles",
@@ -272,8 +276,13 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			if o.Kind == "Role" {
 				desired, err := declared(o)
 				must(t, err)
+				rules := desired["rules"].([]any)
+				op := obj{"op": "replace", "path": "/rules/0/resources", "value": rules[0].(obj)["resources"]}
+				if len(rules) == 2 && o.Metadata.Name == flux.Reconciler && len(live["rules"].([]any)) == 1 {
+					op = obj{"op": "add", "path": "/rules/-", "value": rules[1]}
+				}
 				if len(patch) != 4 || !reflect.DeepEqual(patch[2], obj{"op": "test", "path": "/rules", "value": live["rules"]}) ||
-					!reflect.DeepEqual(patch[3], obj{"op": "add", "path": "/rules/-", "value": desired["rules"].([]any)[1]}) {
+					!reflect.DeepEqual(patch[3], op) {
 					t.Fatal("wrong role upgrade")
 				}
 			}

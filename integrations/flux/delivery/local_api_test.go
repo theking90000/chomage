@@ -146,6 +146,7 @@ func TestLocalAPI(t *testing.T) {
 	})
 	t.Run("core-to-helm", api.transition)
 	t.Run("repository", api.repository)
+	t.Run("controller-access", api.controllerAccess)
 }
 
 func assertLocalDefaults(t *testing.T, kind string, actual obj) {
@@ -339,4 +340,55 @@ func (a localAPI) request(ctx context.Context, method, path string, body []byte)
 		return nil, err
 	}
 	return native.Request(ctx, method, path, body, 4<<20)
+}
+
+// Exercise the real RBAC authorizer and digest admission policy with no
+// operator, Flux controllers or instance credentials in the test server.
+func (a localAPI) controllerAccess(t *testing.T) {
+	k := a.binding(t, "controllers")
+	k.config.Registry = "packages"
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: intent.DefaultPlatform()}
+	k.config.Cluster.Operator.SelfUpdate = true
+	ctx := t.Context()
+	var grant kubernetes.Object
+	create := func(o kubernetes.Object) {
+		t.Helper()
+		_, err := a.run(ctx, encode(t, o), "create", "-f", "-", "--validate=strict", "--field-manager="+manager)
+		if err != nil {
+			t.Fatalf("%s: %v", key(o), err)
+		}
+		live, err := k.get(ctx, o)
+		must(t, err)
+		if change, err := k.inspect(o, live); err != nil || change != nil {
+			t.Fatalf("unrecognized admitted %s: %v", key(o), err)
+		}
+	}
+	for _, o := range k.desired() {
+		if (action{object: o}).grantsSelfUpdate() {
+			grant = o
+			continue
+		}
+		if o.Kind == "Namespace" || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.OperatorSync ||
+			o.Metadata.Name == flux.NetworkController || o.Metadata.Name == flux.SelfUpdate ||
+			o.Kind == "OCIRepository" && o.Metadata.Name == intent.PlatformSource {
+			create(o)
+		}
+	}
+	const ns, source = intent.OperatorNamespace, "source.toolkit.fluxcd.io"
+	g := k.config.GitOps
+	for _, account := range []string{flux.Operator, flux.NetworkController} {
+		a.checkAccess(t, ns, account, g.WorkloadNamespace, "watch", "chomage.dev", "clusters", true)
+		a.checkAccess(t, ns, account, g.WorkloadNamespace, "list", "chomage.dev", "machines", true)
+		a.checkAccess(t, ns, account, g.WorkloadNamespace, "watch", "chomage.dev", "clustermembers", account == flux.NetworkController)
+		a.checkAccess(t, ns, account, g.SyncNamespace, "get", "", "secrets", false)
+		a.namedAccess(t, ns, account, g.SyncNamespace, "get", "kustomize.toolkit.fluxcd.io", "kustomizations", flux.Binding, account == flux.Operator)
+	}
+	a.namedAccess(t, ns, flux.Operator, ns, "patch", source, "ocirepositories", intent.PlatformSource, false)
+	must(t, k.verifySourceGuard(ctx))
+	create(grant)
+	a.namedAccess(t, ns, flux.Operator, ns, "patch", source, "ocirepositories", intent.PlatformSource, true)
+	a.namedAccess(t, ns, flux.Operator, ns, "patch", source, "ocirepositories", flux.Operator, false)
+	a.checkAccess(t, ns, flux.Operator, ns, "list", source, "ocirepositories", false)
+	a.checkAccess(t, ns, flux.Operator, ns, "watch", source, "ocirepositories", false)
 }
