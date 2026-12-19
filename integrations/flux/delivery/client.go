@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -55,7 +56,12 @@ func (k client) call(ctx context.Context, method, path string, body []byte) ([]b
 	if err := k.access.Recheck(k.config); err != nil {
 		return nil, observe.ErrProfile
 	}
-	data, err := k.access.Kubernetes(ctx, method, path, body, 4<<20)
+	limit := int64(4 << 20)
+	if method == "GET" && strings.HasSuffix(path, "/customresourcedefinitions") {
+		// Match the Flux controller inventory limit for full CRD schemas.
+		limit = 16 << 20
+	}
+	data, err := k.access.Kubernetes(ctx, method, path, body, limit)
 	// Only an ambiguous create can justify re-observing and retrying.
 	// A 429 is an explicit rejection. Reads have their own bounded backoff.
 	if method == "POST" && err != nil && !errors.Is(err, observe.ErrProfile) {
@@ -68,11 +74,62 @@ func (k client) call(ctx context.Context, method, path string, body []byte) ([]b
 }
 
 func (k client) readAll(ctx context.Context, objects []kubernetes.Object) ([]kubernetes.Fields, error) {
+	// Group only known non-secret collections, scoped to one API and
+	// namespace. Never filter by ownership: foreign names must still conflict.
+	var groups [][]int
+	byPath := make(map[string]int)
+	for i, o := range objects {
+		switch o.Kind {
+		case "Namespace", "CustomResourceDefinition", "ServiceAccount", "Role", "RoleBinding":
+			path := collection(o)
+			if n, ok := byPath[path]; ok {
+				groups[n] = append(groups[n], i)
+				continue
+			}
+			byPath[path] = len(groups)
+		}
+		groups = append(groups, []int{i})
+	}
+
 	live := make([]kubernetes.Fields, len(objects))
-	err := kubernetes.Parallel(ctx, len(objects), func(i int) error {
-		var err error
-		live[i], err = k.get(ctx, objects[i])
-		return err
+	err := kubernetes.Parallel(ctx, len(groups), func(n int) error {
+		group := groups[n]
+		first := objects[group[0]]
+		if len(group) == 1 {
+			var err error
+			live[group[0]], err = k.get(ctx, first)
+			return err
+		}
+		items, err := k.list(ctx, first.APIVersion, first.Kind, collection(first))
+		if err != nil {
+			return fmt.Errorf("list %s, %w", first.Kind, err)
+		}
+		wanted := make(map[string]int, len(group))
+		for _, i := range group {
+			wanted[objects[i].Metadata.Name] = i
+		}
+		for _, item := range items {
+			name := field(item, "metadata", "name")
+			if name == "" || field(item, "metadata", "namespace") != first.Metadata.Namespace {
+				return fmt.Errorf("invalid %s list identity", first.Kind)
+			}
+			i, ok := wanted[name]
+			if !ok {
+				continue
+			}
+			// Typed Kubernetes lists can omit type metadata on each item.
+			if _, ok := item["kind"]; !ok {
+				item["kind"] = first.Kind
+			}
+			if _, ok := item["apiVersion"]; !ok {
+				item["apiVersion"] = first.APIVersion
+			}
+			if live[i] != nil || !sameObject(objects[i], item) {
+				return fmt.Errorf("unexpected or duplicate %s %s in list", first.Kind, name)
+			}
+			live[i] = item
+		}
+		return nil
 	})
 	return live, err
 }

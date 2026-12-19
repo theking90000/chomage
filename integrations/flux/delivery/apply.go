@@ -75,6 +75,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			principals[ch.object.Metadata.Name] = true
 		}
 	}
+	var dependencies []kubernetes.Object
 	for _, o := range k.desired() {
 		if target, ok := targets[key(o)]; ok {
 			if !reflect.DeepEqual(o, target) {
@@ -87,9 +88,19 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if !a.upgrade && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
 			continue
 		}
-		live, err := k.stable(ctx, o)
-		if err != nil {
-			return err
+		dependencies = append(dependencies, o)
+	}
+	if len(targets) != 0 || k.uids == nil {
+		return errConcurrent
+	}
+	observed, err := k.readAll(ctx, dependencies)
+	if err != nil {
+		return err
+	}
+	for i, o := range dependencies {
+		live := observed[i]
+		if k.uids[key(o)] != field(live, "metadata", "uid") {
+			return errConcurrent
 		}
 		if live == nil && a.object.Kind == "Namespace" {
 			continue
@@ -111,9 +122,6 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if a.upgrade && (o.Kind == "HelmRepository" || o.Kind == "GitRepository") && !current(live, o.Kind, k.fluxRevision(k.revision)) {
 			return errSourcePending
 		}
-	}
-	if len(targets) != 0 || k.uids == nil {
-		return errConcurrent
 	}
 	if a.upgrade || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
 		return k.guardBindings(ctx, group)

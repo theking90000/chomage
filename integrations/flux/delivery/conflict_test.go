@@ -9,7 +9,34 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/theking90000/chomage/applications/flux"
+	"github.com/theking90000/chomage/integrations/kubernetes"
 )
+
+func TestReadAllUsesOneCompleteList(t *testing.T) {
+	_, f := fixture(t, "complete", false, "")
+	objects := []kubernetes.Object{f.expected["Namespace//sync"], f.expected["Namespace//applications"]}
+	first, second := f.live[key(objects[0])], f.live[key(objects[1])]
+	delete(first, "apiVersion")
+	delete(first, "kind")
+	items := []obj{second, first}
+	calls := 0
+	k := client{request: func(_ context.Context, method, path string, _ []byte) ([]byte, error) {
+		if method != "GET" || path != "/api/v1/namespaces" {
+			return nil, errors.New("expected a namespace list")
+		}
+		calls++
+		return encode(t, obj{"apiVersion": "v1", "kind": "NamespaceList", "metadata": obj{}, "items": items}), nil
+	}}
+	live, err := k.readAll(t.Context(), objects)
+	must(t, err)
+	if calls != 1 || !sameObject(objects[0], live[0]) || !sameObject(objects[1], live[1]) {
+		t.Fatal("expected one list mapped back to desired order")
+	}
+	items = append(items, first)
+	if _, err := k.readAll(t.Context(), objects); err == nil {
+		t.Fatal("accepted duplicate namespace")
+	}
+}
 
 func TestRoleCreateReobservesBeforeRetry(t *testing.T) {
 	for _, test := range []struct {

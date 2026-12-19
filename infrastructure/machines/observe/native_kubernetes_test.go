@@ -14,6 +14,20 @@ import (
 	restfake "k8s.io/client-go/rest/fake"
 )
 
+func TestCollectionPath(t *testing.T) {
+	for path, list := range map[string]bool{
+		"/version": false, "/readyz": false,
+		"/api/v1/namespaces": true, "/api/v1/namespaces/kube-system": false,
+		"/api/v1/namespaces/sync/secrets/git-reader":                         false,
+		"/apis/apps/v1/namespaces/flux-system/deployments":                   true,
+		"/apis/apps/v1/namespaces/flux-system/deployments/source-controller": false,
+	} {
+		if collectionPath(path) != list {
+			t.Errorf("incorrect LIST classification for %s", path)
+		}
+	}
+}
+
 func TestThrottledKubernetesRequests(t *testing.T) {
 	for _, tc := range []struct {
 		method, retryAfter string
@@ -38,6 +52,8 @@ func TestThrottledKubernetesRequests(t *testing.T) {
 				}
 				return resp, nil
 			})
+			var counts HTTPCounts
+			httpClient.Transport = countingTransport{httpClient.Transport}
 			cfg := &rest.Config{Host: "https://example.invalid"}
 			cfg.NegotiatedSerializer = unstructuredscheme.NewUnstructuredNegotiatedSerializer()
 			api, err := rest.UnversionedRESTClientForConfigAndClient(cfg, httpClient)
@@ -45,7 +61,11 @@ func TestThrottledKubernetesRequests(t *testing.T) {
 				t.Fatal(err)
 			}
 			start := time.Now()
-			_, err = (&Kubernetes{api: api}).Request(t.Context(), tc.method, "/apis/source.toolkit.fluxcd.io/v1/externalartifacts", nil, 1024)
+			_, err = (&Kubernetes{api: api}).Request(counts.WithContext(t.Context()), tc.method, "/apis/source.toolkit.fluxcd.io/v1/externalartifacts", nil, 1024)
+			if counts.total.Load() != uint64(calls) || counts.throttled.Load() != uint64(tc.rejections) ||
+				counts.get.Load()+counts.post.Load()+counts.patch.Load() != uint64(calls) || counts.list.Load() != counts.get.Load() {
+				t.Fatal(counts.String())
+			}
 			if calls != tc.calls || time.Since(start) != tc.wait || (err != nil && !apierrors.IsTooManyRequests(err)) || (err == nil) != (tc.calls > tc.rejections) {
 				t.Fatalf("%s after %d requests and %s: %v", tc.method, calls, time.Since(start), err)
 			}

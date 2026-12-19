@@ -41,6 +41,7 @@ func NewKubernetes(raw []byte) (*Kubernetes, error) {
 	if err != nil {
 		return nil, errors.New("invalid Kubernetes TLS profile")
 	}
+	httpClient.Transport = countingTransport{httpClient.Transport}
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	api, err := rest.UnversionedRESTClientForConfigAndClient(cfg, httpClient)
 	if err != nil {

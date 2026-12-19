@@ -63,7 +63,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
 	planOnly := fs.Bool("plan", false, "observe and plan without publishing or applying changes")
 	verbose := fs.Bool("v", false, "show reconciliation steps and elapsed time on stderr")
-	debug := fs.Bool("vv", false, "also show individual resources and verification steps")
+	debug := fs.Bool("vv", false, "also show individual resources, verification steps and Kubernetes HTTP counts")
 	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -138,6 +138,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if *debug && *fixture == "" {
+		var counts observe.HTTPCounts
+		ctx = counts.WithContext(ctx)
+		defer func() { detail(counts.String()) }()
+	}
 	var d observe.Discovery
 	var p reconcile.Plan
 	var installed *controllers.Result
