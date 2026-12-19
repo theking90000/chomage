@@ -47,5 +47,6 @@ func ready(ctx context.Context, api client.Client, obj *object, state, reason, m
 	} else {
 		maps.Copy(raw, update)
 	}
-	return api.Status().Update(ctx, obj, client.FieldOwner(intent.OperatorName))
+	err = api.Status().Update(ctx, obj, client.FieldOwner(intent.OperatorName))
+	return diagnostic("update-status", err)
 }

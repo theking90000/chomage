@@ -74,6 +74,8 @@ chomage kubectl -n chomage-crds get helmreleases
 chomage kubectl -n chomage-system get ocirepositories,kustomizations,helmreleases,deployments
 ```
 
+Controller retries include the controller, namespace and resource name. Look for `err.operation` and `err.reason` in the operator logs. For example, `read-helmrelease` with `Forbidden` points to the controller's read permissions. Unrecognized errors use `Unknown`. The operator omits server messages and submitted values from retry diagnostics.
+
 ## Repository access
 
 [RepositoryApplication](resources/README.md#repositoryapplication) uses a separate bootstrap grant. Its release lives in `chomage-repository`, outside the Application controller's authority.

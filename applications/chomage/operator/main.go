@@ -44,10 +44,7 @@ func runOnce(fn func(context.Context, client.ObjectKey) error) reconcile.Func {
 	return func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if err := fn(ctx, req.NamespacedName); err != nil {
-			return ctrl.Result{}, errors.New("resource reconciliation failed, retrying")
-		}
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, diagnostic("reconcile", fn(ctx, req.NamespacedName))
 	}
 }
 

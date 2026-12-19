@@ -52,7 +52,7 @@ func (c controller) reconcileSource(ctx context.Context, app *object, digest str
 		return ready(ctx, c.Client, app, "Unknown", "SourceMissing", "Run chomage to seed the platform source")
 	case sourceErr != nil:
 		_ = c.status(ctx, app, "Unknown", "SourceReadFailed")
-		return sourceErr
+		return diagnostic("read-source", sourceErr)
 	}
 	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, syncNS) ||
 		!fluxsource.SyncedBy(cluster.Object, intent.PlatformName, syncNS) || !managedSource(source) {
@@ -83,11 +83,11 @@ func (c controller) reconcileSource(ctx context.Context, app *object, digest str
 			// A failed JSON Patch test and admission denial can both
 			// return 422. Reobserve on retry instead of replaying.
 			_ = c.status(ctx, app, "Unknown", "SourcePatchRejected")
-			return err
+			return diagnostic("patch-source", err)
 		}
 		if err != nil {
 			_ = c.status(ctx, app, "Unknown", "SourceWriteUnconfirmed")
-			return err
+			return diagnostic("patch-source", err)
 		}
 		actual := resource("OCIRepository")
 		if err := c.live.Get(ctx, target, actual); err != nil || actual.GetUID() != uid || !managedSource(actual) || sourceDigest(actual) != digest {
@@ -135,14 +135,14 @@ func (c controller) stableDeclarations(ctx context.Context, app, cluster *object
 			return wait()
 		}
 		_ = c.status(ctx, app, "Unknown", "GitReadFailed")
-		return false, err
+		return false, diagnostic("read-kustomization", err)
 	}
 	if !completedSync(before, app.GetNamespace(), instance) {
 		return wait()
 	}
 	latest := resource("Application")
 	if err := c.live.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
-		return false, client.IgnoreNotFound(err)
+		return false, diagnostic("read-application", client.IgnoreNotFound(err))
 	}
 	current, err := instanceCluster(ctx, c.live, app.GetNamespace())
 	if err != nil {
@@ -156,7 +156,7 @@ func (c controller) stableDeclarations(ctx context.Context, app, cluster *object
 	after := resource("Kustomization")
 	if err := c.live.Get(ctx, key, after); err != nil {
 		_ = c.status(ctx, app, "Unknown", "GitReadFailed")
-		return false, err
+		return false, diagnostic("read-kustomization", err)
 	}
 	if after.GetUID() != before.GetUID() || after.GetResourceVersion() != before.GetResourceVersion() {
 		return wait()
