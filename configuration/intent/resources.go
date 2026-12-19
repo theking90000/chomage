@@ -107,6 +107,8 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, errors.New("only one Cluster is allowed per instance")
 			}
 			var s offlineCluster
+			// Default only omitted fields. Explicit values must pass namespace validation.
+			s.SyncNamespace, s.WorkloadNamespace = DefaultSync, DefaultWorkloads
 			if err := content(r, &s); err != nil {
 				return Config{}, err
 			}
@@ -117,14 +119,8 @@ func (f Files) compile(draft bool) (Config, error) {
 			c.Charts = s.Charts
 			c.Registry = s.Registry
 			if s.Repository != "" {
-				if s.SyncNamespace == "" {
-					s.SyncNamespace = DefaultSync
-				}
-				if s.WorkloadNamespace == "" {
-					s.WorkloadNamespace = DefaultWorkloads
-				}
 				c.GitOps = &GitOps{Repository: s.Repository, Branch: "main", SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace}
-			} else if s.SyncNamespace != "" || s.WorkloadNamespace != "" {
+			} else if r.hasSpecField("syncNamespace") || r.hasSpecField("workloadNamespace") {
 				return Config{}, errors.New("namespaces require a repository")
 			}
 		case "Registry":
@@ -195,6 +191,9 @@ func (f Files) compile(draft bool) (Config, error) {
 				a.Repository = &protected.RepositoryGrant
 			} else if err := content(r, &a); err != nil {
 				return Config{}, err
+			}
+			if a.Digest == "" && r.hasSpecField("digest") {
+				return Config{}, fmt.Errorf("%s %s, spec.digest cannot be empty", r.doc.Kind, name)
 			}
 			if c.Applications == nil {
 				c.Applications = map[string]Application{}
