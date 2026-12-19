@@ -224,11 +224,21 @@ func DefaultOperator() Application {
 	return Application{Package: OperatorPackage, Version: operatorVersion, Values: map[string]any{"image": map[string]any{"digest": operatorImageDigest}}}
 }
 
-func (c Config) OperatorImageRef() string {
-	app, ok := c.Applications[OperatorName]
-	image, _ := app.Values["image"].(map[string]any)
+// OperatorDigest accepts only the reserved Application's image input.
+// Bootstrap owns its chart, image repository and all other release values.
+func (a Application) OperatorDigest() string {
+	image, _ := a.Values["image"].(map[string]any)
 	digest, _ := image["digest"].(string)
-	if !ok || app.Repository != nil || app.Package != OperatorPackage || len(app.Values) != 1 || len(image) != 1 || c.PullRegistry().Repository == "" {
+	if a.Repository != nil || a.Package != OperatorPackage || a.Version != operatorVersion ||
+		len(a.Values) != 1 || len(image) != 1 || !Digest(digest) {
+		return ""
+	}
+	return digest
+}
+
+func (c Config) OperatorImageRef() string {
+	digest := c.Applications[OperatorName].OperatorDigest()
+	if digest == "" || c.PullRegistry().Repository == "" {
 		return ""
 	}
 	ref, _ := pinnedImage(c.PullRegistry().Repository+"/images/operator", digest)

@@ -9,15 +9,16 @@ import (
 )
 
 type ClusterSpec struct {
-	Registry          string `yaml:"registry,omitempty"`
-	Repository        string `yaml:"repository,omitempty"`
-	Charts            string `yaml:"charts,omitempty"`
-	Talos             string `yaml:"talos"`
-	Kubernetes        string `yaml:"kubernetes"`
-	Flux              string `yaml:"flux"`
-	Trust             Trust  `yaml:"trust,omitempty"`
-	SyncNamespace     string `yaml:"syncNamespace,omitempty"`
-	WorkloadNamespace string `yaml:"workloadNamespace,omitempty"`
+	Operator          OperatorConfig `yaml:"operator,omitempty"`
+	Registry          string         `yaml:"registry,omitempty"`
+	Repository        string         `yaml:"repository,omitempty"`
+	Charts            string         `yaml:"charts,omitempty"`
+	Talos             string         `yaml:"talos"`
+	Kubernetes        string         `yaml:"kubernetes"`
+	Flux              string         `yaml:"flux"`
+	Trust             Trust          `yaml:"trust,omitempty"`
+	SyncNamespace     string         `yaml:"syncNamespace,omitempty"`
+	WorkloadNamespace string         `yaml:"workloadNamespace,omitempty"`
 }
 
 const (
@@ -27,7 +28,7 @@ const (
 
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
-	s := ClusterSpec{Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts}
+	s := ClusterSpec{Operator: cl.Operator, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Trust: cl.Trust, Charts: c.Charts}
 	if c.Registry != "" {
 		s.Registry = c.Registry
 		s.Charts = ""
@@ -93,7 +94,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			if err := content(r, &s); err != nil {
 				return Config{}, err
 			}
-			c.Cluster = Cluster{Name: name, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
+			c.Cluster = Cluster{Name: name, Operator: s.Operator, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			c.Charts = s.Charts
 			c.Registry = s.Registry
 			if s.Repository != "" {

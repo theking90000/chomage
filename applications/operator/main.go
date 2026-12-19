@@ -19,6 +19,8 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
+
+	"github.com/theking90000/chomage/configuration/intent"
 )
 
 var (
@@ -27,7 +29,7 @@ var (
 )
 
 type controller struct {
-	apps, helm dynamic.ResourceInterface
+	apps, helm, system dynamic.ResourceInterface
 }
 
 func main() {
@@ -50,7 +52,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return errors.New("cannot initialize Kubernetes client")
 	}
-	c := controller{client.Resource(applications).Namespace(os.Args[1]), client.Resource(releases).Namespace(os.Args[1])}
+	c := controller{
+		apps:   client.Resource(applications).Namespace(os.Args[1]),
+		helm:   client.Resource(releases).Namespace(os.Args[1]),
+		system: client.Resource(releases).Namespace(intent.OperatorNamespace),
+	}
 	q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 	defer q.ShutDown()
 	enqueue := func(obj any) {

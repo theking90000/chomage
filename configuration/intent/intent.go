@@ -39,12 +39,17 @@ type Config struct {
 	Registry       string
 }
 
+type OperatorConfig struct {
+	SelfUpdate bool `yaml:"selfUpdate"`
+}
+
 type Cluster struct {
-	Name       string `yaml:"name"`
-	Talos      string `yaml:"talos"`
-	Kubernetes string `yaml:"kubernetes"`
-	Flux       string `yaml:"flux"`
-	Trust      Trust  `yaml:"trust,omitempty"`
+	Operator   OperatorConfig `yaml:"operator,omitempty"`
+	Name       string         `yaml:"name"`
+	Talos      string         `yaml:"talos"`
+	Kubernetes string         `yaml:"kubernetes"`
+	Flux       string         `yaml:"flux"`
+	Trust      Trust          `yaml:"trust,omitempty"`
 }
 
 type Trust struct {

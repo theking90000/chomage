@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -42,16 +44,15 @@ func releaseFor(app *object) *object {
 }
 
 func (c controller) reconcile(ctx context.Context, name string) error {
-	// Bootstrap alone owns our release. Even status updates would imply ownership.
-	if name == intent.OperatorName {
-		return nil
-	}
 	app, err := c.apps.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	} // Kubernetes collects the dependent.
 	if err != nil || app.GetDeletionTimestamp() != nil {
 		return err
+	}
+	if name == intent.OperatorName {
+		return c.reconcileImage(ctx, app)
 	}
 	desired := releaseFor(app)
 	if desired == nil {
@@ -87,6 +88,40 @@ func (c controller) reconcile(ctx context.Context, name string) error {
 		return err
 	}
 	return c.status(ctx, app, "Unknown", "WaitingForHelm")
+}
+
+// Bootstrap grants access to exactly one existing release. No create,
+// adoption, status write or fallback to the ordinary Application path.
+func (c controller) reconcileImage(ctx context.Context, app *object) error {
+	spec, _ := app.Object["spec"].(fields)
+	pkg, _ := spec["package"].(string)
+	version, _ := spec["version"].(string)
+	values, _ := spec["values"].(fields)
+	digest := (intent.Application{Package: pkg, Version: version, Values: values}).OperatorDigest()
+	if digest == "" {
+		return nil
+	}
+	hr, err := c.system.Get(ctx, intent.OperatorName, metav1.GetOptions{})
+	if apierrors.IsForbidden(err) || apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil || hr.GetDeletionTimestamp() != nil {
+		return err
+	}
+	current, _, err := unstructured.NestedString(hr.Object, "spec", "values", "image", "digest")
+	if err != nil || !intent.Digest(current) || current == digest {
+		return err
+	}
+	patch, err := json.Marshal([]fields{
+		{"op": "test", "path": "/metadata/uid", "value": hr.GetUID()},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": hr.GetResourceVersion()},
+		{"op": "replace", "path": "/spec/values/image/digest", "value": digest},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = c.system.Patch(ctx, intent.OperatorName, types.JSONPatchType, patch, metav1.PatchOptions{FieldManager: "chomage-operator"})
+	return err
 }
 
 func (c controller) status(ctx context.Context, app *object, state, reason string) error {
