@@ -28,6 +28,11 @@ spec:
               type: object
               x-kubernetes-preserve-unknown-fields: true
               properties:
+                verifiedPlan:
+                  type: string
+                verifiedPlanRecordedAt:
+                  type: string
+                  format: date-time
                 observedGeneration:
                   type: integer
                   format: int64
