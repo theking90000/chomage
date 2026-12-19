@@ -171,11 +171,33 @@ func TestApplication(t *testing.T) {
 	if rev != readApp().GetResourceVersion() || hrRev != get().GetResourceVersion() {
 		t.Fatal("unnecessary write")
 	}
+	c.live = interceptor.NewClient(api, interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+			if o.GetObjectKind().GroupVersionKind().Kind == "HelmRelease" {
+				return context.DeadlineExceeded
+			}
+			return cl.Get(ctx, key, o, opts...)
+		},
+	})
+	if c.reconcile(ctx, key) == nil || reason() != "ReleaseReadFailed" {
+		t.Fatal("unavailable release still reported ready")
+	}
+	c.live = api
 	h = get()
 	spec = h.Object["spec"].(fields)
 	spec["serviceAccountName"] = "other"
 	check(api.Update(ctx, h))
+	c.Client = interceptor.NewClient(api, interceptor.Funcs{
+		Update: func(ctx context.Context, cl client.WithWatch, o client.Object, opts ...client.UpdateOption) error {
+			check(cl.Update(ctx, o, opts...))
+			return context.DeadlineExceeded
+		},
+	})
+	if c.reconcile(ctx, key) == nil || reason() != "ReleaseWriteUnconfirmed" {
+		t.Fatal("lost response treated as a rejected write")
+	}
 	reconcile()
+	c.Client = api
 	if get().Object["spec"].(fields)["serviceAccountName"] != "chomage-release" {
 		t.Fatal("drift survived")
 	}

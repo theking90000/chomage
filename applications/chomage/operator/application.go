@@ -77,6 +77,7 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 	case apierrors.IsNotFound(err):
 		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
 	case err != nil:
+		_ = c.status(ctx, app, "Unknown", "ReleaseReadFailed")
 		return err
 	case current.GetDeletionTimestamp() != nil:
 		return c.status(ctx, app, "Unknown", "Terminating")
@@ -88,10 +89,9 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 			return c.status(ctx, app, "False", "ReleaseNameConflict")
 		}
 		err = client.IgnoreNotFound(c.Delete(ctx, current, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
-		if err != nil {
-			return err
+		if err == nil {
+			return c.status(ctx, app, "Unknown", "Terminating")
 		}
-		return c.status(ctx, app, "Unknown", "Terminating")
 	case !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]):
 		// Preserve Flux finalizers and use the observed resourceVersion for concurrency.
 		current.Object["spec"] = desired.Object["spec"]
@@ -105,7 +105,12 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 		}
 	}
 	if err != nil {
-		_ = c.status(ctx, app, "False", "ReleaseWriteFailed")
+		// A lost response can follow a committed write. Reobserve on retry.
+		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) {
+			_ = c.status(ctx, app, "False", "ReleaseRejected")
+		} else {
+			_ = c.status(ctx, app, "Unknown", "ReleaseWriteUnconfirmed")
+		}
 		return err
 	}
 	return c.status(ctx, app, "Unknown", "WaitingForHelm")
