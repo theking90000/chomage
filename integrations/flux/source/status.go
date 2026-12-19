@@ -51,46 +51,65 @@ func SyncedBy(live map[string]any, name, namespace string) bool {
 	return labels["kustomize.toolkit.fluxcd.io/name"] == name && labels["kustomize.toolkit.fluxcd.io/namespace"] == namespace
 }
 
-// CurrentGeneration accepts both the CLI's JSON numbers and the controller's
-// unstructured integers. The generation and both observations must agree.
-func CurrentGeneration(live map[string]any) bool {
+type HealthState uint8
+
+const (
+	Unknown HealthState = iota
+	Progressing
+	Ready
+	Failed
+)
+
+// Health reads Flux conditions from CLI JSON or an unstructured informer.
+// A current failure can precede status.observedGeneration. Success requires
+// both observations and no active Stalled or Reconciling condition.
+func Health(live map[string]any) HealthState {
 	meta, _ := live["metadata"].(map[string]any)
 	status, _ := live["status"].(map[string]any)
 	generation := meta["generation"]
 	switch g := generation.(type) {
 	case int64:
 		if g < 1 {
-			return false
+			return Unknown
 		}
 	case float64:
 		if g < 1 || float64(int64(g)) != g {
-			return false
+			return Unknown
 		}
 	default:
-		return false
-	}
-	if status["observedGeneration"] != generation {
-		return false
+		return Unknown
 	}
 	conditions, _ := status["conditions"].([]any)
-	seen := map[string]bool{}
+	byType := make(map[string]map[string]any, len(conditions))
 	for _, item := range conditions {
 		condition, _ := item.(map[string]any)
 		typ, _ := condition["type"].(string)
-		if typ == "" || seen[typ] {
-			return false
+		if typ == "" || byType[typ] != nil {
+			return Unknown
 		}
-		seen[typ] = true
-		switch typ {
-		case "Ready":
-			if condition["status"] != "True" || condition["observedGeneration"] != generation {
-				return false
-			}
-		case "Reconciling", "Stalled":
-			if condition["status"] != "False" {
-				return false
-			}
-		}
+		byType[typ] = condition
 	}
-	return seen["Ready"]
+	if stalled := byType["Stalled"]; stalled != nil && stalled["status"] != "False" {
+		if stalled["status"] == "True" && stalled["observedGeneration"] == generation {
+			return Failed
+		}
+		return Unknown
+	}
+	if active := byType["Reconciling"]; active != nil && active["status"] != "False" {
+		if active["status"] == "True" && active["observedGeneration"] == generation {
+			return Progressing
+		}
+		return Unknown
+	}
+	ready := byType["Ready"]
+	if ready["observedGeneration"] != generation {
+		return Unknown
+	}
+	if ready["status"] == "False" {
+		return Failed
+	}
+	if ready["status"] == "True" && status["observedGeneration"] == generation {
+		return Ready
+	}
+	return Unknown
 }

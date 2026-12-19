@@ -18,7 +18,7 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 	if kind == "HelmRepository" && field(live, "spec", "type") == "oci" {
 		return live["status"] == nil || status != nil && (len(status) == 0 || len(status) == 1 && status["observedGeneration"] == float64(-1))
 	}
-	if !fluxsource.CurrentGeneration(live) {
+	if fluxsource.Health(live) != fluxsource.Ready {
 		return false
 	}
 	switch kind {
@@ -166,10 +166,7 @@ func condition(live kubernetes.Fields, typ string) kubernetes.Fields {
 }
 
 func fluxWait(live kubernetes.Fields, dependency string) deliveryState {
-	generation := child(live, "metadata")["generation"]
-	ready, stalled := condition(live, "Ready"), condition(live, "Stalled")
-	if generation != nil && (stalled["observedGeneration"] == generation && stalled["status"] == "True" ||
-		ready["observedGeneration"] == generation && ready["status"] == "False") {
+	if fluxsource.Health(live) == fluxsource.Failed {
 		return deliveryState{dependency + " failed, inspect Flux conditions and rerun chomage", true}
 	}
 	return deliveryState{pending: "waiting for " + dependency}
