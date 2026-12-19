@@ -98,15 +98,10 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 		defer clear(token)
 		if user != "" {
 			r.Credential = name + "-pull"
-			if e = keys.AddRegistryKey(files, r, user, token); e != nil {
-				return e
-			}
+			return keys.AddRegistryCredential(files, name, r, user, token)
 		}
 		if existing {
-			if user == "" {
-				return nil
-			}
-			return files.Put("Registry", name, "", r)
+			return nil
 		}
 		spec = r
 	case "machine":
@@ -179,10 +174,12 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 			return errors.New("expected yes or no")
 		}
 		member.Key = name + "-wireguard"
-		if err = keys.AddWireKey(files, member.Key); err != nil {
-			return err
+		key, e := keys.NewWireKey(member.Key)
+		if e != nil {
+			return e
 		}
-		spec = member
+		_, err = files.Declare(kind, name, member, key)
+		return err
 	case "clustermember":
 		kind = "ClusterMember"
 		machine, e := t.ask(ctx, "Machine name")

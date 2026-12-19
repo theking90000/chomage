@@ -260,9 +260,9 @@ func (f Files) Lookup(kind, name string) (string, error) {
 	return "", nil
 }
 
-// Declare appends memberships to their Machine's YAML stream when possible.
+// Declare appends memberships and their keys to the Machine's stream when possible.
 // This only affects new declarations. A rejected draft leaves f untouched.
-func (f Files) Declare(kind, name string, spec any) (string, error) {
+func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (string, error) {
 	if f == nil || !Name(name) {
 		return "", errors.New("expected a short DNS label for the resource name")
 	}
@@ -289,10 +289,13 @@ func (f Files) Declare(kind, name string, spec any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	separator := []byte("---\n")
-	if path != "" && !bytes.HasSuffix(f[path], []byte("\n")) {
-		separator = []byte("\n---\n")
+	for _, key := range keys {
+		doc, err = appendKey(doc, key)
+		if err != nil {
+			return "", err
+		}
 	}
+	separator := documentSeparator(f[path])
 	if path != "" && len(f[path])+len(separator)+len(doc) <= MaxResourceFile {
 		doc = slices.Concat(f[path], separator, doc)
 	} else {
@@ -305,6 +308,21 @@ func (f Files) Declare(kind, name string, spec any) (string, error) {
 	}
 	f[path] = doc
 	return path, nil
+}
+
+func appendKey(stream []byte, key Resource[Key]) ([]byte, error) {
+	doc, err := Encode(key)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(stream, documentSeparator(stream), doc), nil
+}
+
+func documentSeparator(stream []byte) []byte {
+	if bytes.HasSuffix(stream, []byte("\n")) {
+		return []byte("---\n")
+	}
+	return []byte("\n---\n")
 }
 
 func (f Files) unusedPath(name string) string {

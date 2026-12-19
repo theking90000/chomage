@@ -27,15 +27,23 @@ func TestRecipientBoundaries(t *testing.T) {
 	if err = files.PutKeys(ring); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.AddWireKey(files, "peer"); err != nil {
+	peer, err := s.NewWireKey("peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = files.Declare("Network", "private", intent.Network{Subnet: "10.68.0.0/24"}); err != nil {
+		t.Fatal(err)
+	}
+	member := intent.NetworkMember{Network: "private", Key: "peer", Address: "10.68.0.42"}
+	if _, err = files.Declare("NetworkMember", "laptop", member, peer); err != nil {
 		t.Fatal(err)
 	}
 	registry := intent.Registry{Repository: "ghcr.io/example/chomage", Credential: "example-pull"}
-	if err = s.AddRegistryKey(files, registry, "example", []byte("synthetic-token")); err != nil {
+	if err = s.AddRegistryCredential(files, "packages", registry, "example", []byte("synthetic-token")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = files.Declare("Registry", "packages", registry); err != nil {
-		t.Fatal(err)
+	if path, err := files.Lookup("Key", "example-pull"); err != nil || path != "packages.yaml" {
+		t.Fatal("expected credential in new registry file", path, err)
 	}
 	c.Registry = "packages"
 	cluster, _ := files.Lookup("Cluster", c.Cluster.Name)
@@ -85,18 +93,14 @@ func TestRecipientBoundaries(t *testing.T) {
 			}
 		}
 	}
-	if _, err = files.Declare("Network", "private", intent.Network{Subnet: "10.68.0.0/24"}); err != nil {
-		t.Fatal(err)
-	}
-	member := intent.NetworkMember{Network: "private", Key: "peer", Address: "10.68.0.42"}
-	if _, err = files.Declare("NetworkMember", "laptop", member); err != nil {
-		t.Fatal(err)
-	}
 	if _, err = files.Declare("NetworkMember", "duplicate", member); err == nil {
 		t.Fatal("duplicate external peer accepted")
 	}
-	path, _ := files.Lookup("Key", "peer")
-	delete(files, path)
+	path, err := files.Lookup("Key", "peer")
+	if err != nil || path != "laptop.yaml" {
+		t.Fatal("expected external peer and key together", path, err)
+	}
+	files[path], _, _ = bytes.Cut(files[path], []byte("---\n"))
 	if _, err = files.Draft(); err == nil {
 		t.Fatal("missing referenced WireGuard key accepted")
 	}

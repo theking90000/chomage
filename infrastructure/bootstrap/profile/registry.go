@@ -18,7 +18,7 @@ type dockerConfig struct {
 }
 
 // Seal only this registry login. Never import an entire workstation Docker config.
-func (s *Session) AddRegistryKey(files intent.Files, r intent.Registry, username string, token []byte) error {
+func (s *Session) AddRegistryCredential(files intent.Files, name string, r intent.Registry, username string, token []byte) error {
 	if !r.Valid() || r.Credential == "" || username == "" || strings.ContainsAny(username, ":\r\n\x00") || len(token) == 0 || len(token) > 16384 || bytes.ContainsAny(token, "\r\n\x00") {
 		return errors.New("invalid registry login")
 	}
@@ -33,8 +33,7 @@ func (s *Session) AddRegistryKey(files intent.Files, r intent.Registry, username
 	if err != nil {
 		return err
 	}
-	_, err = files.Declare("Key", r.Credential, key)
-	return err
+	return files.PutRegistryCredential(name, r, key)
 }
 
 func validLogin(c intent.Config, name string, raw []byte) bool {

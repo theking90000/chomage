@@ -152,7 +152,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if !bytes.HasPrefix(next[declaredPath], original[declaredPath]) || !bytes.Equal(next["beacon.yaml"], original["beacon.yaml"]) {
 		t.Fatal("rewrote the Machine or used its name as a filename")
 	}
-	for kind, name := range map[string]string{"ClusterMember": "beacon-synthetic", "NetworkMember": "beacon-backbone"} {
+	for kind, name := range map[string]string{"ClusterMember": "beacon-synthetic", "NetworkMember": "beacon-backbone", "Key": "beacon-backbone-wireguard"} {
 		dest, e := next.Lookup(kind, name)
 		must(t, e)
 		if dest != declaredPath {

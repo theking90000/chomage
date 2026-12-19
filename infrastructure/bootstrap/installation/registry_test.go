@@ -15,7 +15,15 @@ func TestGHCRSetup(t *testing.T) {
 	must(t, err)
 	c.Registry = "chomage"
 	must(t, files.Put("Cluster", c.Cluster.Name, "", c.ClusterResource()))
-	must(t, files.Put("Registry", "chomage", "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
+	const path = "custom/packages.yaml"
+	must(t, files.Put("Registry", "chomage", path, intent.Registry{Repository: intent.DefaultRegistry}))
+	const neighbor = `---
+# Keep this document intact
+apiVersion: chomage.dev/v1
+kind: Network
+metadata: {name: extra}
+spec: {subnet: 10.77.0.0/24}`
+	files[path] = append(files[path], neighbor...)
 	c, err = files.Draft()
 	must(t, err)
 	dir := t.TempDir()
@@ -39,7 +47,10 @@ esac`
 	if next.PullRegistry().Credential != "chomage-pull" || ring["chomage-pull"].Type != "registry" || c.PullRegistry().Credential != "" {
 		t.Fatal("missing encrypted registry attachment")
 	}
-	for _, data := range append([][]byte{out.Bytes()}, result["packages.yaml"], result["chomage-pull.yaml"]) {
+	if len(result) != len(files) || !bytes.Contains(result[path], []byte(neighbor+"\n---\napiVersion: chomage.dev/v1\nkind: Key\n")) {
+		t.Fatal("expected the Key appended after the existing documents in the Registry file")
+	}
+	for _, data := range [][]byte{out.Bytes(), result[path]} {
 		if bytes.Contains(data, []byte("ghp_synthetic")) {
 			t.Fatal("leaked credential")
 		}

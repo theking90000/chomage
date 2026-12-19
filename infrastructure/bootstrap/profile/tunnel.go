@@ -36,17 +36,15 @@ func (s *Session) addWire(name string, raw []byte, seen map[string]bool) error {
 	return nil
 }
 
-// Add exactly one key to the editor's private proposal.
-func (s *Session) AddWireKey(files intent.Files, name string) error {
+func (s *Session) NewWireKey(name string) (intent.Resource[intent.Key], error) {
 	if _, exists := s.ring[name]; exists {
-		return errors.New("Key name already in use")
+		return intent.Resource[intent.Key]{}, errors.New("Key name already in use")
 	}
 	k, err := wireKey(s.master.Recipient(), s.operator.Recipient())
 	if err != nil {
-		return err
+		return intent.Resource[intent.Key]{}, err
 	}
-	_, err = files.Declare("Key", name, k)
-	return err
+	return intent.NewResource("Key", name, k), nil
 }
 
 func (s *Session) tunnelKey(c intent.Config, name string) ([]byte, error) {
