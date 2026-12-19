@@ -26,6 +26,8 @@ chomage --plan
 chomage
 ```
 
+The initial Registry points to `ghcr.io/theking90000/chomage` and uses anonymous pulls. Bootstrap installs the Application controller even when no Applications are declared. For private packages, [configure a pull credential](docs/gitops.md#registry) before installation.
+
 Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
 
 A [Machine](docs/resources/machine.md) declares the SSH target. A [NetworkMember](docs/resources/network.md) declares a fixed private address and optional public WireGuard endpoint. Use a reachable IPv4 endpoint such as `192.0.2.10:51820` for the first control plane. A [ClusterMember](docs/resources/network.md#clustermember) assigns its role. Edit ordinary YAML anywhere in the repository. You can group documents with `---` and commit and push them yourself. The network member editor generates its encrypted key in the same commit.

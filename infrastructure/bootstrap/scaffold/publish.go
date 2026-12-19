@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"syscall"
@@ -186,16 +187,13 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 		return errors.New("instance does not match the Git origin")
 	}
 	o := options{dir: dir, repository: origin, name: c.Cluster.Name, push: true, resuming: true}
-	if c.Cluster.Trust != (intent.Trust{}) || len(c.Machines) != 0 || len(c.Applications) != 0 || len(c.Retired) != 0 || len(f) != 2 {
-		return errors.New("resume requires the initial Cluster and keys")
-	}
 	expected, err := o.cluster()
 	if err != nil {
 		return err
 	}
 	files, err := intent.Split(expected)
-	if err != nil || !bytes.Equal(files[intent.RootFile], f[intent.RootFile]) {
-		return errors.New("unexpected initial Cluster")
+	if err != nil {
+		return err
 	}
 	ring, e := f.Keys()
 	if e != nil || ring == nil {
@@ -203,6 +201,9 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	}
 	if err = files.PutKeys(ring); err != nil {
 		return err
+	}
+	if !maps.EqualFunc(files, f, bytes.Equal) {
+		return errors.New("resume requires the original Cluster, Registry and keys")
 	}
 	listing, err := g.read(ctx, "ls-tree", "-r", "--name-only", oid)
 	if err != nil || len(strings.Split(listing, "\n")) != len(files) {

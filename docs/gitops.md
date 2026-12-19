@@ -10,7 +10,7 @@ Images use `ghcr.io/<owner>/<repo>/images/<name>:sha-<commit>` for Linux amd64 a
 
 ## Registry
 
-Run `chomage create registry` in the instance checkout. Leave the username blank for anonymous pulls. For private packages use a read-only account with access to the selected packages. For [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry), enter the username and a classic token with `read:packages` at the hidden prompt. The editor adds the Registry and its encrypted Key together. The credential is bound to the registry host. Omit `credential` for public access.
+Every installation includes the Application controller. `chomage init` creates this Registry and selects it in the Cluster. It requests no credentials and assumes public packages.
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -18,15 +18,11 @@ kind: Registry
 metadata: {name: chomage}
 spec:
   repository: ghcr.io/theking90000/chomage
-  credential: chomage-pull
 ```
 
-Add the following fields to your existing Cluster spec, replacing the example digest. Omit `charts` and `operatorImage` when using this form. A core installation without applications needs neither field nor a Registry.
+The Cluster pins the operator image by its multi-platform digest in `spec.operatorDigest`. Bootstrap checks that the controller becomes available even when no Applications are present.
 
-```yaml
-registry: chomage
-operatorDigest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-```
+To use a private source, run `chomage create registry` and choose a different name such as `private`. For private packages use a read-only account with access to the selected packages. For [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry), enter the username and a classic token with `read:packages` at the hidden prompt. The editor adds the Registry and its encrypted Key together. The credential is bound to the registry host. Set `Cluster.spec.registry` to `private` in Git and keep the operator version from init if the same image is available there. Omit `charts` and `operatorImage` when selecting a Registry.
 
 Commit and push, then run `chomage`. Bootstrap creates pull Secrets for the controller and [Flux chart source](https://fluxcd.io/flux/components/source/helmrepositories/#secret-reference) before starting them. The separately approved repository application also gets a local pull Secret for private charts and same-host images. Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source or replacing an isolated repository grant requires separate review.
 

@@ -187,13 +187,8 @@ func ValidApplication(name, pkg, version string) bool {
 
 // DeliveryPrerequisites runs before machine installation or changes to Flux.
 func (c Config) DeliveryPrerequisites() error {
-	if len(c.Applications) > 0 && c.Charts == "" {
-		return errors.New("set Cluster.spec.charts to the trusted chart repository for these applications")
-	}
-	for _, app := range c.Applications {
-		if app.Repository == nil && c.OperatorImage == "" {
-			return errors.New("set Cluster.spec.operatorDigest with registry or a pinned operatorImage for Application delivery")
-		}
+	if c.Charts == "" || c.OperatorImage == "" {
+		return errors.New("the Application controller is required, set Cluster.spec.registry and operatorDigest or specify charts and a pinned operatorImage")
 	}
 	return nil
 }

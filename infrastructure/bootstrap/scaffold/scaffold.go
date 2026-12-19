@@ -25,6 +25,9 @@ func (o options) cluster() (intent.Config, error) {
 		return intent.Config{}, err
 	}
 	c := intent.Config{Cluster: intent.Cluster{Name: o.name, Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"}}
+	c.Registry = "chomage"
+	c.OperatorDigest = "sha256:16790bf9a03dbd038412248965b0f03048fcdb0a6d898721fa076819ed06a36d"
+	c.Registries = map[string]intent.Registry{c.Registry: {Repository: intent.DefaultRegistry}}
 	c.GitOps = &intent.GitOps{Repository: repo, Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}
 	return c, nil
 }

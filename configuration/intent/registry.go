@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const DefaultRegistry = "ghcr.io/theking90000/chomage"
+
 // Repository is a registry host and path prefix, without a scheme, tag or digest.
 type Registry struct {
 	Repository string `yaml:"repository"`

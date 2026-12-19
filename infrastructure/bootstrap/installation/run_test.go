@@ -22,6 +22,11 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	c, err := intent.Load("../../../examples/chomage.yaml")
 	must(t, err)
 	c.GitOps = &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads, Branch: "main"}
+	if c.DeliveryPrerequisites() == nil {
+		t.Fatal("accepted a platform without the Application controller")
+	}
+	c.Charts = "oci://registry.example.org/chomage/charts"
+	c.OperatorImage = "registry.example.org/chomage/images/operator@sha256:" + strings.Repeat("a", 64)
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""
 	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Address: m.Address}}

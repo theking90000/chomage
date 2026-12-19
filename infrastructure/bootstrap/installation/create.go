@@ -69,11 +69,11 @@ func (t terminal) declare(ctx context.Context, files intent.Files, c intent.Conf
 	switch kind {
 	case "registry":
 		kind = "Registry"
-		name, err = t.askDefault(ctx, "Registry name", "chomage")
+		name, err = t.askDefault(ctx, "Registry name", "private")
 		if err != nil {
 			return err
 		}
-		repo, e := t.askDefault(ctx, "Registry repository prefix", "ghcr.io/theking90000/chomage")
+		repo, e := t.askDefault(ctx, "Registry repository prefix", intent.DefaultRegistry)
 		if e != nil {
 			return e
 		}

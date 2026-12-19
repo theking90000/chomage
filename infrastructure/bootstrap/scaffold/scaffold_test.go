@@ -171,7 +171,7 @@ func TestLocalInitCreatesDraft(t *testing.T) {
 	if git(t, f.dir, "branch", "--show-current") != "main" || git(t, f.dir, "rev-list", "--count", "HEAD") != "1" {
 		t.Fatal("invalid initial branch or history")
 	}
-	files, err := intent.ReadFiles(filepath.Join(f.dir, intent.RootFile))
+	files, err := intent.ReadFiles(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestEmptyClone(t *testing.T) {
 	if git(t, f.dir, "remote", "get-url", "origin") != httpsRepo || git(t, f.dir, "branch", "--show-current") != "main" {
 		t.Fatal("unexpected origin or branch")
 	}
-	files, err := intent.ReadFiles(filepath.Join(f.dir, intent.RootFile))
+	files, err := intent.ReadFiles(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,12 @@ func TestEmptyClone(t *testing.T) {
 	if c.Cluster.Name != "test-cluster" || c.GitOps == nil || c.GitOps.Repository != sshRepo || !c.GitOps.SingleBranch() {
 		t.Fatal("origin missing from template")
 	}
-	if git(t, f.dir, "ls-files") != "cluster.yaml\nkeys.yaml" {
+	if c.Registry != "chomage" || c.PullRegistry() != (intent.Registry{Repository: intent.DefaultRegistry}) ||
+		c.Charts != "oci://"+intent.DefaultRegistry+"/charts" || c.DeliveryPrerequisites() != nil ||
+		!intent.Digest(c.OperatorDigest) || c.OperatorImage != intent.DefaultRegistry+"/images/operator@"+c.OperatorDigest {
+		t.Fatal("initial instance must install the Application controller from anonymous GHCR")
+	}
+	if git(t, f.dir, "ls-files") != "cluster.yaml\nkeys.yaml\nregistry-chomage.yaml" {
 		t.Fatal("unexpected application or example files")
 	}
 	f.assertOffline(t)
@@ -322,7 +327,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	}
 	f.assertOffline(t)
 	notes := f.reviewed(t, "Commit locally on main?")
-	if files := git(t, f.dir, "ls-files"); files != "cluster.yaml\nkeys.yaml" {
+	if files := git(t, f.dir, "ls-files"); files != "cluster.yaml\nkeys.yaml\nregistry-chomage.yaml" {
 		t.Fatal(files)
 	}
 	if _, err := os.Lstat(filepath.Join(f.root, "operator/chomage/workshop")); !os.IsNotExist(err) {
@@ -391,7 +396,7 @@ func TestCurrentDirAndExplicitNoPush(t *testing.T) {
 			if f.diagnostics.Len() != 0 {
 				t.Fatal("unexpected interactive question")
 			}
-			files, err := intent.ReadFiles(intent.RootFile)
+			files, err := intent.ReadFiles(".")
 			if err != nil {
 				t.Fatal(err)
 			}
