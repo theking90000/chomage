@@ -48,9 +48,9 @@ func beforeJoin(ctx context.Context, i *installer, current intent.Config) (strin
 		return prepared, err
 	}
 	if i.opts.PlanOnly {
-		state := intent.Installation{Machines: current.Machines, Joining: prepared}
+		workers := workerOrder(i.desired, current.Machines, prepared)
 		return "", Need{"Reconcile network and API ingress on " + strings.Join(changes, ", ") +
-			" before checking worker admission for " + strings.Join(state.Workers(i.desired), ", ")}
+			" before checking worker admission for " + strings.Join(workers, ", ")}
 	}
 	i.opts.step("Verifying existing hosts after network changes")
 	wait, cancel := context.WithTimeout(ctx, time.Minute)

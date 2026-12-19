@@ -171,10 +171,9 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		if err != nil {
 			return intent.Config{}, err
 		}
-		state.Joining = prepared
 		// Every successful join verifies the entire extended membership.
 		// The next target starts from that evidence, never a saved stage.
-		for _, name := range state.Workers(c) {
+		for _, name := range workerOrder(c, state.Machines, prepared) {
 			state.Joining = name
 			if err := i.join(ctx, state); err != nil {
 				return intent.Config{}, err

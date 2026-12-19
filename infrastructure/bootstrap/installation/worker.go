@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -11,7 +12,26 @@ import (
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
 )
 
-// Retain the existing one-at-a-time worker checks for declared guests.
+// workerOrder uses the same verified membership for planning and joining.
+// Names is sorted, so workers within each priority keep lexical order.
+func workerOrder(desired intent.Config, registered map[string]intent.Machine, prepared string) []string {
+	var resume, relays, others []string
+	for _, name := range desired.Names() {
+		if _, ok := registered[name]; ok || desired.Machines[name].Role != "worker" {
+			continue
+		}
+		switch {
+		case name == prepared:
+			resume = append(resume, name)
+		case desired.Tunnel != nil && desired.Tunnel.Members[desired.NodeAddress(name)].Relay:
+			relays = append(relays, name)
+		default:
+			others = append(others, name)
+		}
+	}
+	return slices.Concat(resume, relays, others)
+}
+
 func (i *installer) join(ctx context.Context, state intent.Installation) error {
 	name := state.Joining
 	m, err := i.ops.machine(ctx, i.desired, i.dir, name)
