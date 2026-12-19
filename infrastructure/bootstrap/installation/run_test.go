@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -154,6 +155,33 @@ func TestRemoteDispatchRequiresCurrentGitOnce(t *testing.T) {
 	check := i.once()
 	if !errors.Is(check(t.Context()), gitaccess.ErrRevision) || !errors.Is(check(t.Context()), gitaccess.ErrRevision) || n != 1 {
 		t.Fatal("replayed a stale operation")
+	}
+}
+
+func TestWorkerOrder(t *testing.T) {
+	worker := intent.Machine{Role: "worker"}
+	c := intent.Config{
+		Machines: map[string]intent.Machine{
+			"hub": {Role: "controlplane"}, "west": worker, "east": worker,
+			"beta": worker, "arm": worker, "done": worker,
+		},
+		Tunnel: &intent.Tunnel{
+			Peers: map[string]intent.TunnelPeer{"west": {Address: "10.68.0.2"}, "east": {Address: "10.68.0.3"}},
+			Members: intent.Topology{
+				"10.68.0.2": {Relay: true, Endpoint: "192.0.2.20:51820"},
+				"10.68.0.3": {Relay: true, Endpoint: "192.0.2.30:51820"},
+			},
+		},
+	}
+	registered := map[string]intent.Machine{"done": worker}
+	if got := workerOrder(c, registered, ""); !slices.Equal(got, []string{"east", "west", "arm", "beta"}) {
+		t.Fatal(got)
+	}
+	if got := workerOrder(c, registered, "beta"); !slices.Equal(got, []string{"beta", "east", "west", "arm"}) {
+		t.Fatal(got)
+	}
+	if got := workerOrder(c, c.Machines, "beta"); len(got) != 0 {
+		t.Fatal(got)
 	}
 }
 

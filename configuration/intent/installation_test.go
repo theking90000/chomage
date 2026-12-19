@@ -24,8 +24,8 @@ func TestWaitingWorkersAreNotMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	reread, err := f.Draft()
-	if err != nil || !reflect.DeepEqual(reread, c) || !c.NeedsInstallation() || c.InstallTarget() != "arm" || c.NodeAddress("arm") != "" {
-		t.Fatal("worker declaration changed the network or order", err)
+	if err != nil || !reflect.DeepEqual(reread, c) || !c.NeedsInstallation() || c.InstallTarget() != "" || c.NodeAddress("arm") != "" {
+		t.Fatal("waiting worker became a target or network member", err)
 	}
 	if _, err := f.Compile(); err == nil || c.Validate() == nil || c.ValidateCredentials() != nil {
 		t.Fatal("only the installer may handle the incomplete inventory")
@@ -144,13 +144,6 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 	}
 	if len(base.Tunnel.Peers) != 3 || len(view.Tunnel.Peers) != 1 || view.Tunnel.External["10.68.0.4"] != public["laptop"] || c.Tunnel != nil || c.Cluster.Trust != (Trust{}) {
 		t.Fatal("incorrect projection or mutated intent")
-	}
-	if state.Workers(base)[0] != "west" {
-		t.Fatal("relay must precede clients")
-	}
-	state.Joining = "arm"
-	if state.Workers(base)[0] != "arm" {
-		t.Fatal("prepared join must resume first")
 	}
 	view.Applications = map[string]Application{"app": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "missing"}}}
 	if view.Validate() == nil {

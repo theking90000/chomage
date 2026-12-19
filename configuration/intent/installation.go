@@ -3,7 +3,6 @@ package intent
 import (
 	"errors"
 	"maps"
-	"slices"
 )
 
 // Installation is invocation-local evidence and the one operation being
@@ -40,26 +39,6 @@ func (t Tunnel) WithPreparedPeer(name string, peer TunnelPeer) *Tunnel {
 	return &t
 }
 
-// Workers orders only unregistered targets. Reachable relays precede the
-// outbound clients that need them. A partially prepared join resumes first.
-func (s Installation) Workers(c Config) []string {
-	names := slices.DeleteFunc(c.Names(), func(n string) bool {
-		_, installed := s.Machines[n]
-		return installed || c.Machines[n].Role != "worker"
-	})
-	rank := func(n string) int {
-		if n == s.Joining {
-			return 0
-		}
-		if t := c.Tunnel; t != nil && t.Members[t.Peers[n].Address].Relay {
-			return 1
-		}
-		return 2
-	}
-	slices.SortStableFunc(names, func(a, b string) int { return rank(a) - rank(b) })
-	return names
-}
-
 // A waiting worker is a declaration, not a member. Dropping the peer of
 // an already identified machine must never turn it into an install target.
 func (c Config) waiting(name string) bool {
@@ -71,9 +50,8 @@ func (c Config) waiting(name string) bool {
 	return !assigned
 }
 
-// InstallTarget selects exactly one machine from a validated draft.
-// Pending work takes precedence over new declarations irrespective of
-// file order. An empty target on a fresh instance allows interactive setup.
+// InstallTarget reports the initial control plane or the worker selected
+// by the installer. Waiting declarations alone identify no active target.
 func (c Config) InstallTarget() string {
 	t := c.Cluster.Trust
 	if t.SystemUID == "" {
@@ -85,22 +63,22 @@ func (c Config) InstallTarget() string {
 		}
 		return ""
 	}
-	if t.Joining != "" {
-		return t.Joining
-	}
-	for _, name := range c.Names() {
-		if c.waiting(name) {
-			return name
-		}
-	}
-	return ""
+	return t.Joining
 }
 
 // NeedsInstallation distinguishes incomplete inventories from those
 // eligible for normal reconciliation. This is not a validation check.
 func (c Config) NeedsInstallation() bool {
 	t := c.Cluster.Trust
-	return t.SystemUID == "" || t.Pending != "" || c.InstallTarget() != ""
+	if t.SystemUID == "" || t.Pending != "" || t.Joining != "" {
+		return true
+	}
+	for name := range c.Machines {
+		if c.waiting(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Config) enrollment() Installation {
