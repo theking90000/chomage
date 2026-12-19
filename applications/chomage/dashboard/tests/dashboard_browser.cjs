@@ -10,7 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 
 const app = resolve(__dirname, '..')
-const root = resolve(app, '../..')
+const root = resolve(app, '../../..')
 const origin = 'http://127.0.0.1:8080'
 const application = 'public #1.yaml'
 const site = 'any/site/declarations.yaml'
@@ -26,7 +26,7 @@ function build(dir) {
     GOMODCACHE: process.env.GOMODCACHE || join(root, '.cache/go-mod'),
   }
   execFileSync('go', ['build', '-trimpath', '-buildvcs=false', '-mod=readonly',
-    '-o', join(dir, 'dashboard'), './applications/dashboard/backend'], { cwd: root, env: go })
+    '-o', join(dir, 'dashboard'), './applications/chomage/dashboard/backend'], { cwd: root, env: go })
   execFileSync('go', ['build', '-trimpath', '-buildvcs=false', '-mod=readonly',
     '-o', join(dir, 'bootstrap'), './infrastructure/bootstrap'], { cwd: root, env: go })
   execFileSync('npm', ['run', 'build', '--', '--outDir', join(dir, 'web'), '--emptyOutDir'], {

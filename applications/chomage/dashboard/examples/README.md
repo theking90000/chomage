@@ -8,4 +8,4 @@
 
 Keep the resource limited to public settings. On a single control plane `values.tolerateControlPlane: true` allows scheduling on the control plane. Verify available memory first. Copying or renaming this document grants no access. The chart requires the platform's binding and reader references to render.
 
-From `applications/dashboard`, run `python3 chart-tests/check.py` with Helm and PyYAML to lint, package and render these values offline with synthetic platform references.
+From `applications/chomage/dashboard`, run `python3 chart-tests/check.py` with Helm and PyYAML to lint, package and render these values offline with synthetic platform references.

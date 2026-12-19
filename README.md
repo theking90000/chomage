@@ -43,7 +43,7 @@ On a new workstation, clone the private instance and run `chomage recovery check
 
 | Area | Contents |
 |---|---|
-| [Applications](applications/) | [Chomage operator](applications/chomage/operator/), [CRDs](applications/chomage/crds/chart/), [release bundle](applications/chomage/release/), [HTTP catalog example](applications/catalog/http/) and [Dashboard](applications/dashboard/) |
+| [Applications](applications/) | [Chomage operator](applications/chomage/operator/), [CRDs](applications/chomage/crds/chart/), [release bundle](applications/chomage/release/), [optional dashboard](applications/chomage/dashboard/) and [HTTP catalog example](applications/catalog/http/) |
 | [Infrastructure](infrastructure/) | [Bootstrap](infrastructure/bootstrap/), [machine discovery](infrastructure/machines/) and [pre-cluster networking](infrastructure/networking/) |
 | [Integrations](integrations/) | Git, Kubernetes, [Flux resources](integrations/flux/resources/), [delivery](integrations/flux/delivery/) and encrypted recovery |
 | [Configuration](configuration/intent/) | Shared, strict parser for instance documents |
@@ -54,12 +54,12 @@ On a new workstation, clone the private instance and run `chomage recovery check
 bin/bootstrap --config tests/fixtures/offline/chomage.yaml --offline tests/fixtures/offline/observed.json
 make check
 python3 tests/init_recovery.py
-python3 applications/dashboard/chart-tests/check.py
+python3 applications/chomage/dashboard/chart-tests/check.py
 python3 applications/catalog/http/chart-tests/check.py
 make cross
 make arm-test
 ```
 
-The [offline fixture](tests/fixtures/offline/) uses historical YAML and synthetic observations. For a new instance, use the [current resource examples](docs/resources/README.md). The CLI reports exit code 0 for successful validation or convergence, 1 for invalid input or a local failure, 2 for pending changes and 3 for a blocked plan. `--json` excludes machine addresses, MACs, UUIDs and keys. The arm64 tests use user-mode QEMU. The [frontend](applications/dashboard/frontend/) has its own Node build and tests.
+The [offline fixture](tests/fixtures/offline/) uses historical YAML and synthetic observations. For a new instance, use the [current resource examples](docs/resources/README.md). The CLI reports exit code 0 for successful validation or convergence, 1 for invalid input or a local failure, 2 for pending changes and 3 for a blocked plan. `--json` excludes machine addresses, MACs, UUIDs and keys. The arm64 tests use user-mode QEMU. The [frontend](applications/chomage/dashboard/frontend/) has its own Node build and tests.
 
 [Architecture and ownership](docs/architecture.md) · [Coverage of the reference infrastructure](docs/coverage.md) · [Recovery](docs/recovery.md)

@@ -8,7 +8,7 @@ The [RepositoryApplication example](../examples/console.yaml) supplies an image 
 
 ## Platform contract
 
-After separate operator consent, [bootstrap](../../../integrations/flux/delivery/) provisions the dedicated `chomage-repository` namespace, a runtime ServiceAccount **named exactly after the Helm release** and separate installation and reconciliation accounts. The pod uses its projected API token. The chart never creates a ServiceAccount, Role, RoleBinding or Secret.
+After separate operator consent, [bootstrap](../../../../integrations/flux/delivery/) provisions the dedicated `chomage-repository` namespace, a runtime ServiceAccount **named exactly after the Helm release** and separate installation and reconciliation accounts. The pod uses its projected API token. The chart never creates a ServiceAccount, Role, RoleBinding or Secret.
 
 In the Flux binding namespace, bootstrap grants that runtime account only `get` on the named `kustomizations.kustomize.toolkit.fluxcd.io` and `gitrepositories.source.toolkit.fluxcd.io` using `resourceNames`. Both objects must have the same namespace and name. The dashboard requires no Secret API reads, Kubernetes writes or cluster-wide permissions. Keep permission to install or change this Deployment restricted to trusted release automation. A pod author in this namespace could mount the same credentials.
 
@@ -51,7 +51,7 @@ The NetworkPolicy leaves egress unchanged. Existing egress restrictions must all
 
 ## Validate and access
 
-Run the offline checks from `applications/dashboard`. The suite verifies the example's package and version, checks that rendering without platform references fails, and runs Helm lint, template and package checks using synthetic platform values merged with `spec.values`. It checks read-only and writer-enabled deployments and the exact set of rendered resources.
+Run the offline checks from `applications/chomage/dashboard`. The suite verifies the example's package and version, checks that rendering without platform references fails, and runs Helm lint, template and package checks using synthetic platform values merged with `spec.values`. It checks read-only and writer-enabled deployments and the exact set of rendered resources.
 
 ```sh
 python3 chart-tests/check.py

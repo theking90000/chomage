@@ -19,7 +19,7 @@ From a reviewed product checkout, run [build_image.py](build_image.py) with Linu
 
 ```sh
 mkdir -p .cache
-python3 applications/dashboard/build_image.py .cache/dashboard.oci
+python3 applications/chomage/dashboard/build_image.py .cache/dashboard.oci
 ```
 
 The [allowlist](Containerfile.dockerignore) selects regular files from the **Git index** into a private staging directory. Review staged edits first. Unstaged edits, untracked files, Git metadata, local dependencies and credential directories stay outside the build context. Add exact paths to the allowlist when adding source files.
@@ -31,7 +31,7 @@ Both images must pass the loopback health probe, page and asset retrieval, tempo
 Keep the printed **Index** digest separately. It identifies the compressed multi-architecture image, which can differ from Podman's local IDs. To check a transferred layout offline, supply that trusted digest to [audit_image.py](audit_image.py).
 
 ```sh
-python3 applications/dashboard/audit_image.py .cache/dashboard.oci "$INDEX_DIGEST"
+python3 applications/chomage/dashboard/audit_image.py .cache/dashboard.oci "$INDEX_DIGEST"
 ```
 
 The audit verifies all descriptors and layer hashes, both executable architectures, the entrypoint and the runtime user without running the image. An independent check is `skopeo inspect --raw oci:.cache/dashboard.oci:dashboard | sha256sum`. Before using the digest in a RepositoryApplication, confirm the registry serves the same index.
@@ -45,16 +45,16 @@ export GOMODCACHE="${GOMODCACHE:-$PWD/.cache/go-mod}"
 export GOCACHE="${GOCACHE:-$PWD/.cache/go-build}"
 export npm_config_cache="$PWD/.cache/npm"
 go mod download
-npm --prefix applications/dashboard/frontend ci --ignore-scripts
+npm --prefix applications/chomage/dashboard/frontend ci --ignore-scripts
 ```
 
 With those dependencies present, run the checks without fetching packages.
 
 ```sh
-GOPROXY=off GOTOOLCHAIN=local go test -race -count=1 ./applications/dashboard/backend
-npm --offline --prefix applications/dashboard/frontend test
-python3 applications/dashboard/chart-tests/check.py
-node applications/dashboard/tests/dashboard_browser.cjs
+GOPROXY=off GOTOOLCHAIN=local go test -race -count=1 ./applications/chomage/dashboard/backend
+npm --offline --prefix applications/chomage/dashboard/frontend test
+python3 applications/chomage/dashboard/chart-tests/check.py
+node applications/chomage/dashboard/tests/dashboard_browser.cjs
 ```
 
 The [browser test](tests/dashboard_browser.cjs) uses a locally installed Playwright module and its Chromium by default. If Playwright is installed as a standalone npm CLI and Chromium is supplied by the operating system, use this equivalent invocation.
@@ -62,7 +62,7 @@ The [browser test](tests/dashboard_browser.cjs) uses a locally installed Playwri
 ```sh
 PLAYWRIGHT_MODULE="$(dirname "$(realpath "$(command -v playwright)")")" \
 CHROMIUM="$(command -v chromium-browser)" \
-node applications/dashboard/tests/dashboard_browser.cjs
+node applications/chomage/dashboard/tests/dashboard_browser.cjs
 ```
 
 Keep loopback port 8080 free for the test. It builds both components, starts the real backend in read-only and editable modes against a temporary bare Git repository, and blocks browser requests outside the local origin. It checks mobile navigation, denied access changes, a concurrent Git update, draft retention and one-file commits to an application and the dashboard memory request, rejection of changes to its own code and permissions, plus creation at a custom path. It deletes its temporary fixture when finished. No cluster, deploy key, remote repository or public endpoint is used.

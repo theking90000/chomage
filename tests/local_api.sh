@@ -59,6 +59,6 @@ bwrap --unshare-user --unshare-net --unshare-pid --unshare-ipc --unshare-uts \
     --ro-bind "$tools" /bin \
     --ro-bind tests/fixtures/offline/chomage.yaml /tests/fixtures/offline/chomage.yaml \
     --ro-bind applications/chomage/crds/chart/crds /crds \
-    --ro-bind applications/dashboard/examples/console.yaml /examples/console.yaml \
+    --ro-bind applications/chomage/dashboard/examples/console.yaml /examples/console.yaml \
     --dev /dev --proc /proc --size 536870912 --tmpfs /tmp --chmod 0700 /tmp \
     --remount-ro / --chdir /tmp /bin/check -test.v -test.run '^TestLocalAPI$' -test.timeout 4m

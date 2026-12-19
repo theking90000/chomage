@@ -66,7 +66,7 @@ An [Application](application.md) selects a package, version and optional values.
 
 ## RepositoryApplication
 
-One protected application can use Git. The [dashboard example](../../applications/dashboard/examples/console.yaml) adds `spec.access` (`read` or `write`) and `spec.chartDigest`. Replace the example digests with actual OCI chart and image digests. Pin the image with `spec.values.image.repository` and `digest`. Set an explicit `values.resources.requests.memory` in Mi. Optional values are `scratchSize` and `tolerateControlPlane`. A worker is required unless you explicitly tolerate the control plane. Choose a name of at most 48 characters, unique across both application kinds.
+One protected application can use Git. The [dashboard example](../../applications/chomage/dashboard/examples/console.yaml) adds `spec.access` (`read` or `write`) and `spec.chartDigest`. Replace the example digests with actual OCI chart and image digests. Pin the image with `spec.values.image.repository` and `digest`. Set an explicit `values.resources.requests.memory` in Mi. Optional values are `scratchSize` and `tolerateControlPlane`. A worker is required unless you explicitly tolerate the control plane. Choose a name of at most 48 characters, unique across both application kinds.
 
 Treat the committed access level as an explicit grant. During a master session bootstrap [rechecks the revision, chart and isolation](../../integrations/flux/delivery/) before creating the digest-pinned release in `chomage-repository`. There is no additional prompt. Removing this declaration leaves the protected release and its Git grant in place. Bootstrap reports retained access for explicit cleanup.
 

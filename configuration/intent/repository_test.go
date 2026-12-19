@@ -11,7 +11,7 @@ import (
 
 func TestRepositoryApplication(t *testing.T) {
 	_, f := splitFixture(t)
-	doc, err := os.ReadFile("../../applications/dashboard/examples/console.yaml")
+	doc, err := os.ReadFile("../../applications/chomage/dashboard/examples/console.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

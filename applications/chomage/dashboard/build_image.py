@@ -14,8 +14,8 @@ from pathlib import Path
 
 from audit_image import INDEX, REF, SERVER, audit, digest, require
 
-ROOT = Path(__file__).resolve().parents[2]
-RECIPE = "applications/dashboard/Containerfile"
+ROOT = Path(__file__).resolve().parents[3]
+RECIPE = "applications/chomage/dashboard/Containerfile"
 IGNORE = RECIPE + ".dockerignore"
 # Linux children of the Alpine 3.25.0 index pinned in Containerfile. Selecting
 # by child digest keeps Podman's host and target names distinct in local storage.
@@ -54,7 +54,7 @@ def stage(context):
         destination.chmod(0o644)
     require(not paths and (context / IGNORE).read_bytes() == ignore,
             "missing or changed Git index inputs")
-    lock = json.loads((context / "applications/dashboard/frontend/package-lock.json").read_bytes())
+    lock = json.loads((context / "applications/chomage/dashboard/frontend/package-lock.json").read_bytes())
     for name, package in lock["packages"].items():
         if name:
             require(package.get("resolved", "").startswith("https://registry.npmjs.org/")

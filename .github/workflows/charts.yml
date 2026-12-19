@@ -5,7 +5,7 @@ on:
     tags: ['v*']
     paths:
       - applications/**/chart/**
-      - '!applications/dashboard/chart/**'
+      - '!applications/chomage/dashboard/chart/**'
       - .github/workflows/charts.yml
       - .github/workflows/ci.yml
   workflow_dispatch:
@@ -34,7 +34,7 @@ jobs:
           CHART: ${{ inputs.chart || 'all' }}
         run: |
           mkdir packages
-          for chart in applications/catalog/http/chart applications/dashboard/chart \
+          for chart in applications/catalog/http/chart applications/chomage/dashboard/chart \
                        applications/chomage/operator/chart applications/chomage/crds/chart; do
             name=$(awk '/^name:/{print $2}' "$chart/Chart.yaml")
             # The dashboard is paused unless explicitly selected by a manual dispatch.
