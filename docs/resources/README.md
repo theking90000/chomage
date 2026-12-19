@@ -52,7 +52,7 @@ spec:
 | `talos`, `kubernetes`, `flux` | Exact target versions. A version difference can require operator intervention. |
 | `operator.selfUpdate` | Defaults to `false`. Run bootstrap to grant or revoke [automatic bundle updates](application.md#updating-chomage). |
 | `registry` | Select a Registry by name for the operator and application charts. Omit `charts` when selecting a Registry. |
-| `syncNamespace`, `workloadNamespace` | Optional distinct namespaces. Defaults are `chomage-sync` and `chomage-apps`. Reserve `chomage-system` for the operator and `chomage-repository` for the protected client. |
+| `syncNamespace`, `workloadNamespace` | Omit these fields to use `chomage-sync` and `chomage-apps`. Explicit names must be nonempty and distinct. Reserve `chomage-system` for the operator and `chomage-repository` for the protected client. |
 
 CA fingerprints come from the encrypted signers. Chomage reads the cluster identity from the authenticated Kubernetes API.
 
@@ -62,7 +62,7 @@ Init writes [Key resources](key.md) in a single YAML stream. Use `chomage recove
 
 ## Application
 
-An [Application](application.md) selects a package, version and optional values. [Application/chomage](application.md#reserved-application) pins the OCI bundle that supplies the CRD and operator releases.
+An [Application](application.md) selects a package, version and optional values. Omit `spec.digest` on ordinary Applications. Only [Application/chomage](application.md#reserved-application) uses it to pin the OCI bundle that supplies the CRD and operator releases.
 
 ## RepositoryApplication
 
