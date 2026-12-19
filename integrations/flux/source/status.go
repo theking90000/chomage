@@ -2,17 +2,22 @@ package source
 
 import "github.com/theking90000/chomage/configuration/intent"
 
-// Application decodes only the fields used for release selection.
+// Application returns an invalid declaration for malformed optional fields
+// so they cannot silently select a different release.
 func Application(live map[string]any) intent.Application {
 	spec, _ := live["spec"].(map[string]any)
-	pkg, _ := spec["package"].(string)
-	version, _ := spec["version"].(string)
-	digest, _ := spec["digest"].(string)
-	values, _ := spec["values"].(map[string]any)
-	if spec["values"] != nil && values == nil {
+	var app intent.Application
+	app.Package, _ = spec["package"].(string)
+	app.Version, _ = spec["version"].(string)
+	app.Digest, _ = spec["digest"].(string)
+	app.Values, _ = spec["values"].(map[string]any)
+	if _, present := spec["digest"]; present && app.Digest == "" {
 		return intent.Application{}
 	}
-	return intent.Application{Package: pkg, Version: version, Digest: digest, Values: values}
+	if _, present := spec["values"]; present && app.Values == nil {
+		return intent.Application{}
+	}
+	return app
 }
 
 // Delegation reads the defaults shared with the Git loader. An ill-typed
