@@ -15,13 +15,15 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 type Options struct {
-	Access    observe.Access
-	Helm      bool
-	PlanOnly  bool
-	Authorize func(config intent.Config, changes []string) bool
+	Step, Detail func(string)
+	Access       observe.Access
+	Helm         bool
+	PlanOnly     bool
+	Authorize    func(config intent.Config, changes []string) bool
 }
 
 type Result struct {
@@ -121,33 +123,46 @@ func describe(doc object) string {
 // Refuse any mutation by admission beyond known API defaults, before and
 // after the real create. A conflict is never converted into an update.
 func submit(ctx context.Context, k cluster, systemUID, nsUID string, o object, guard func() error) (string, error) {
-	want := bind(o, nsUID)
-	var uid string
+	uids, err := createBatch(ctx, k, systemUID, nsUID, []object{o}, guard)
+	return uids[0], err
+}
+
+// Preview the whole group before applying any of it. Namespace identity
+// is checked at both boundaries. Only independent objects run together.
+func createBatch(ctx context.Context, k cluster, systemUID, nsUID string, docs []object, guard func() error) ([]string, error) {
+	uids := make([]string, len(docs))
 	for _, preview := range []bool{true, false} {
 		if !preview && guard != nil {
 			if err := guard(); err != nil {
-				return "", err
+				return uids, err
 			}
 		}
 		if err := checkUID(ctx, k, systemUID, nsUID); err != nil {
-			return "", err
+			return uids, err
 		}
-		got, err := k.create(ctx, want, preview)
-		if err != nil {
-			return "", err
-		}
-		if diff := mismatch(want, got, field(o, "kind")); diff != "" {
-			if preview {
-				return "", fmt.Errorf("server dry run differs at %q, %w", diff, errForeign)
+		err := kubernetes.Parallel(ctx, len(docs), func(i int) error {
+			doc := docs[i]
+			want := bind(doc, nsUID)
+			got, err := k.create(ctx, want, preview)
+			if err != nil {
+				return fmt.Errorf("cannot confirm creation of %s, %w", id(doc), err)
 			}
-			return "", fmt.Errorf("created object differs at %q, %w", diff, errForeign)
+			if diff := mismatch(want, got, field(doc, "kind")); diff != "" {
+				return fmt.Errorf("%s differs at %q, %w", id(doc), diff, errForeign)
+			}
+			if !preview {
+				if !owns(got) {
+					return errForeign
+				}
+				uids[i] = field(child(got, "metadata"), "uid")
+			}
+			return nil
+		})
+		if err != nil {
+			return uids, err
 		}
-		if !preview && !owns(got) {
-			return "", errForeign
-		}
-		uid = field(child(got, "metadata"), "uid")
 	}
-	return uid, nil
+	return uids, nil
 }
 
 func refresh(ctx context.Context, k cluster, c intent.Config, docs []object, previous snapshot) (snapshot, error) {
@@ -194,6 +209,10 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 		return out, err
 	}
 	remaining := s.missing
+	if len(remaining) == 0 && s.pending == "" {
+		out.Verified = true
+		return out, nil
+	}
 	if err = preflight(ctx, k, c, remaining); err != nil {
 		return out, err
 	}
@@ -201,7 +220,7 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 		out.Proposed = append(out.Proposed, describe(o))
 	}
 	out.Pending = s.pending
-	if opts.PlanOnly || len(remaining) == 0 && s.pending == "" {
+	if opts.PlanOnly {
 		out.Verified = len(remaining) == 0 && s.pending == ""
 		return out, nil
 	}
@@ -213,22 +232,41 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 			return out, err
 		}
 	}
-	for i, o := range remaining {
-		// Recheck the observed identities after interaction and before any
-		// cluster-wide privilege grant or new running controller.
-		if i == 0 || o["kind"] == "ClusterRoleBinding" || o["kind"] == "Deployment" {
+	// The pinned export puts the namespace first, then prerequisites,
+	// cluster-wide grants, and finally the controller Deployments.
+	for len(remaining) > 0 {
+		kind := field(remaining[0], "kind")
+		n := 1
+		for n < len(remaining) && remaining[n]["kind"] == kind {
+			n++
+		}
+		group := remaining[:n]
+		if len(out.Applied) == 0 || kind == "ClusterRoleBinding" || kind == "Deployment" {
 			s, err = refresh(ctx, k, c, docs, s)
 			out.Pending = s.pending
 			if err != nil {
 				return out, err
 			}
 		}
-		created, err := submit(ctx, k, uid, s.namespaceUID(), o, nil)
-		if err != nil {
-			return out, fmt.Errorf("cannot confirm creation of %s, %w", id(o), err)
+		if opts.Step != nil {
+			opts.Step(fmt.Sprintf("Creating Flux %s (%d)", kind, n))
 		}
-		s.uids[id(o)] = created
-		out.Applied = append(out.Applied, describe(o))
+		if opts.Detail != nil {
+			for _, o := range group {
+				opts.Detail(describe(o))
+			}
+		}
+		uids, e := createBatch(ctx, k, uid, s.namespaceUID(), group, nil)
+		for i, created := range uids {
+			if created != "" {
+				s.uids[id(group[i])] = created
+				out.Applied = append(out.Applied, describe(group[i]))
+			}
+		}
+		if e != nil {
+			return out, e
+		}
+		remaining = remaining[n:]
 	}
 	s, err = refresh(ctx, k, c, docs, s)
 	out.Pending = s.pending

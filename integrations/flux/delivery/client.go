@@ -56,13 +56,25 @@ func (k client) call(ctx context.Context, method, path string, body []byte) ([]b
 		return nil, observe.ErrProfile
 	}
 	data, err := k.access.Kubernetes(ctx, method, path, body, 4<<20)
-	if err != nil && !errors.Is(err, observe.ErrProfile) {
+	// Only an ambiguous create can justify re-observing and retrying.
+	// A 429 is an explicit rejection. Reads have their own bounded backoff.
+	if method == "POST" && err != nil && !errors.Is(err, observe.ErrProfile) {
 		var status apierrors.APIStatus
-		if !errors.As(err, &status) || status.Status().Code >= 500 || apierrors.IsTooManyRequests(err) {
+		if !errors.As(err, &status) || status.Status().Code >= 500 {
 			return nil, fmt.Errorf("%w, %w", errRequest, err)
 		}
 	}
 	return data, err
+}
+
+func (k client) readAll(ctx context.Context, objects []kubernetes.Object) ([]kubernetes.Fields, error) {
+	live := make([]kubernetes.Fields, len(objects))
+	err := kubernetes.Parallel(ctx, len(objects), func(i int) error {
+		var err error
+		live[i], err = k.get(ctx, objects[i])
+		return err
+	})
+	return live, err
 }
 
 func (k client) get(ctx context.Context, o kubernetes.Object) (map[string]any, error) {

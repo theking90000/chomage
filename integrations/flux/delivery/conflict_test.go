@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/theking90000/chomage/applications/flux"
 )
 
@@ -19,6 +21,7 @@ func TestRoleCreateReobservesBeforeRetry(t *testing.T) {
 		{"lost response", 1, 1},
 		{"revision changed", 1, 0},
 		{"forbidden", 1, 0},
+		{"throttled", 1, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			k, f := fixture(t, "empty", true, "")
@@ -45,6 +48,8 @@ func TestRoleCreateReobservesBeforeRetry(t *testing.T) {
 				}
 				posts++
 				switch test.name {
+				case "throttled":
+					return nil, apierrors.NewTooManyRequests("throttled", 2)
 				case "forbidden":
 					return nil, errors.New("Forbidden")
 				case "lost response":

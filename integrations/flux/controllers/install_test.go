@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/theking90000/chomage/applications/flux"
@@ -38,6 +39,7 @@ func withCharts(t *testing.T, c intent.Config) intent.Config {
 }
 
 type fake struct {
+	mu               sync.Mutex
 	uid              string
 	evidence         reconcile.State
 	live             map[string]object
@@ -128,6 +130,8 @@ func (k *fake) get(_ context.Context, path string) (object, error) {
 }
 
 func (k *fake) create(_ context.Context, want object, preview bool) (object, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.live[id(want)] != nil {
 		return nil, errChanged
 	}
@@ -252,12 +256,12 @@ func TestOfflineCreateResumeAndNoop(t *testing.T) {
 		return nil
 	}
 	first, err := install(t.Context(), k, c, Options{Authorize: approve}, docs)
-	if !errors.Is(err, errAPI) || len(first.Applied) != 21 || first.Verified {
+	if !errors.Is(err, errAPI) || len(first.Applied) < 20 || len(first.Applied) > 21 || first.Verified {
 		t.Fatal("expected late interruption", err, len(first.Applied))
 	}
 	k.intercept = nil
 	resumed, err := install(t.Context(), k, c, Options{Authorize: approve}, docs)
-	if err != nil || !resumed.Verified || !slices.Equal(resumed.Applied, []string{"create Deployment/kustomize-controller"}) || len(k.created) != 22 {
+	if err != nil || !resumed.Verified || !slices.Contains(resumed.Applied, "create Deployment/kustomize-controller") || len(first.Applied)+len(resumed.Applied) != 22 || len(k.created) != 22 {
 		t.Fatal("cannot resume exact prefix", err, resumed)
 	}
 	second, err := install(t.Context(), k, c, Options{}, docs)

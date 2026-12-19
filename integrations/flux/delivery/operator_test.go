@@ -1,7 +1,10 @@
 package delivery
 
 import (
+	"context"
 	"encoding/base64"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -50,8 +53,16 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	changes, err := k.inspectAll(ctx, desired)
 	must(t, err)
 	must(t, k.authorize(false, changes, nil, agree))
-	for _, a := range changes {
-		must(t, k.apply(ctx, a))
+	slices.Reverse(changes) // Input order must not dictate dependency order.
+	checks := 0
+	k.verifyRevision = func(ctx context.Context) error { checks++; return ctx.Err() }
+	var out Result
+	must(t, k.applyChanges(ctx, changes, nil, &out))
+	if len(out.Applied) != len(changes) || checks == 0 || checks >= len(changes) {
+		t.Fatalf("applied %d of %d changes with %d revision checks", len(out.Applied), len(changes), checks)
+	}
+	if !strings.HasPrefix(api.writes[0], "create Namespace/") || !strings.HasPrefix(api.writes[len(api.writes)-1], "create Kustomization/") {
+		t.Fatal("dependency order", api.writes)
 	}
 	if field(api.live["Secret/sync/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
 		t.Fatal("Git identity separation")

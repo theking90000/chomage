@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,6 +121,7 @@ func policyFiles(t *testing.T, c intent.Config, persistent bool) (string, Grant)
 }
 
 type fakeAPI struct {
+	mu                       sync.Mutex
 	t                        *testing.T
 	live                     map[string]obj
 	expected                 map[string]kubernetes.Object
@@ -169,6 +171,8 @@ func fixture(t *testing.T, mode string, persistent bool, charts string) (*client
 }
 
 func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	t := f.t
 	if method == "GET" {
 		for id, o := range f.expected {

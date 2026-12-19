@@ -151,14 +151,19 @@ func releaseObject(o kubernetes.Object) bool {
 // Initial inspection reads every object before proposing a single write.
 // Validate the observed dependencies independently of manifest order.
 func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([]action, error) {
+	live, err := k.readAll(ctx, objects)
+	if err != nil {
+		return nil, err
+	}
+	return k.compareAll(ctx, objects, live)
+}
+
+func (k *client) compareAll(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields) ([]action, error) {
 	k.uids = map[string]string{}
 	var changes []action
 	var upgrade *action
-	for _, o := range objects {
-		live, err := k.get(ctx, o)
-		if err != nil {
-			return nil, err
-		}
+	for i, o := range objects {
+		live := observed[i]
 		a, err := k.review(o, live)
 		if err != nil {
 			return nil, err

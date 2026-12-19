@@ -63,6 +63,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	validate := fs.Bool("validate", false, "validate without credentials or network access")
 	planOnly := fs.Bool("plan", false, "observe and plan without publishing or applying changes")
 	verbose := fs.Bool("v", false, "show reconciliation steps and elapsed time on stderr")
+	debug := fs.Bool("vv", false, "also show individual resources and verification steps")
 	machineReadable := fs.Bool("json", false, "JSON report without hardware identifiers")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -76,8 +77,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	start := time.Now()
 	step := func(label string) {
-		if *verbose {
+		if *verbose || *debug {
 			fmt.Fprintf(errOut, "[%8.3fs] %s\n", time.Since(start).Seconds(), label)
+		}
+	}
+	detail := func(label string) {
+		if *debug {
+			step(label)
 		}
 	}
 	defer step("Finished")
@@ -137,6 +143,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	var installed *controllers.Result
 	var dir string
 	var session *profile.Session
+	var access observe.Access
 	var source installation.Source
 	mode := "read only"
 	if *fixture != "" {
@@ -149,7 +156,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			fmt.Fprintln(errOut, "Missing the encrypted Key resources. Use the complete private checkout.")
 			return 1
 		}
-		step("Checking the local Git checkout")
+		detail("Checking the local Git checkout")
 		repo, e := gitaccess.OpenCheckout(ctx, *path, c)
 		if e != nil {
 			fmt.Fprintln(errOut, "Reconciliation requires a clean main checkout. Commit and push your edits.", e)
@@ -163,7 +170,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		}
 		defer session.Close()
 		opts := installation.Options{PlanOnly: *planOnly, Progress: errOut, Step: step}
-		step("Preparing Talos and Kubernetes credentials")
+		detail("Preparing Talos and Kubernetes credentials")
 		desired := c
 		c, err = session.Bootstrap(ctx)
 		if err == nil {
@@ -176,7 +183,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		source = installation.FromCheckout(repo, desired, dir)
 		var stop func()
 		if c.Tunnel != nil {
-			step("Opening the WireGuard transport")
+			detail("Opening the WireGuard transport")
 		}
 		ctx, stop, err = operator.Open(ctx, c, session)
 		if err == nil {
@@ -193,7 +200,10 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			} else {
 				mode = "reconcile"
 			}
-			d, p, installed, err = observePlatform(ctx, c, source, dir, *planOnly, step)
+			access, err = observe.InDirectory(c, dir)
+			if err == nil {
+				d, p, installed, err = observePlatform(ctx, c, source, access, *planOnly, step, detail)
+			}
 		}
 	}
 	if err != nil {
@@ -208,7 +218,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		if *fixture != "" {
 			p.Block("gitops", "offline", "offline evidence cannot verify a remote delivery")
 		} else {
-			step("Preparing GitOps credentials")
+			detail("Preparing GitOps credentials")
 			operatorIdentity := session.OperatorIdentity()
 			defer clear(operatorIdentity)
 			writer, e := session.ClusterWriter(c)
@@ -227,7 +237,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 				return !*planOnly && revision == source.Revision() && bound.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
 			}
 			result, e := delivery.Reconcile(ctx, c, *path, d.State, delivery.Options{
-				PlanOnly: *planOnly, Confirm: authorized, Profile: dir, Step: step,
+				PlanOnly: *planOnly, Confirm: authorized, Profile: dir, Step: step, Detail: detail, Access: &access,
 				ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
 				Desired: &source.Desired, Revision: source.Revision(),
 			})
@@ -376,6 +386,9 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		fmt.Fprintf(w, "BLOCKED  %s · %s\n", b.Target, b.Reason)
 	}
 	for _, ch := range r.Plan.Changes {
+		if r.Delivery != nil && ch.Target == "gitops" && ch.Reason == r.Delivery.Pending {
+			continue
+		}
 		if r.Mode == "reconcile" && (ch.Target == "flux" || ch.Target == "gitops") {
 			continue
 		}

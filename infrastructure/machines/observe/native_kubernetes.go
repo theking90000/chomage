@@ -35,6 +35,8 @@ func NewKubernetes(raw []byte) (*Kubernetes, error) {
 	cfg.ContentType = "application/json"
 	cfg.WarningHandler = rest.NoWarnings{}
 	cfg.Timeout = 15 * time.Second
+	// One limiter shared by discovery, Flux installation and GitOps delivery.
+	cfg.QPS, cfg.Burst = 25, 12
 	httpClient, err := rest.HTTPClientFor(cfg)
 	if err != nil {
 		return nil, errors.New("invalid Kubernetes TLS profile")

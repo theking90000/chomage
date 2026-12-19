@@ -93,12 +93,35 @@ func (k client) postconditions(ctx context.Context, oid string) (string, error) 
 	if err := k.checkUID(ctx); err != nil {
 		return "", err
 	}
-	revision := k.fluxRevision(oid)
-	pending := ""
-	for _, o := range k.desired() {
-		live, err := k.stable(ctx, o)
+	return k.verifyObserved(ctx, k.desired(), nil, nil)
+}
+
+// An unchanged plan already has the full inventory and binding checks.
+func (k client) verifyObserved(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields, waiting *kubernetes.Object) (string, error) {
+	if observed == nil {
+		var err error
+		observed, err = k.readAll(ctx, objects)
 		if err != nil {
 			return "", err
+		}
+		if err := k.guardBindings(ctx, nil); err != nil {
+			return "", err
+		}
+	}
+	pending, err := k.readiness(objects, observed, waiting)
+	if err != nil {
+		return "", err
+	}
+	return pending, k.checkUID(ctx)
+}
+
+func (k client) readiness(objects []kubernetes.Object, observed []kubernetes.Fields, waiting *kubernetes.Object) (string, error) {
+	revision := k.fluxRevision(k.revision)
+	pending := ""
+	for i, o := range objects {
+		live := observed[i]
+		if k.uids[key(o)] != field(live, "metadata", "uid") {
+			return "", errConcurrent
 		}
 		change, err := inspect(o, live)
 		if err != nil {
@@ -107,12 +130,12 @@ func (k client) postconditions(ctx context.Context, oid string) (string, error) 
 		if change != nil {
 			return "", fmt.Errorf("binding changed during verification, inspect %s", o.Kind)
 		}
-		if o.Kind == "CustomResourceDefinition" && !established(live) {
+		if pending == "" && o.Kind == "CustomResourceDefinition" && !established(live) {
 			pending = "waiting for " + o.Metadata.Name
 		}
 		if o.Kind == "HelmRelease" && pending == "" {
 			if !current(live, o.Kind, intent.OperatorChartDigest) {
-				pending = "waiting for the Chomage Application controller HelmRelease"
+				pending = operatorPending
 			} else if !chartVersionMatches(live, k.config.Applications[intent.OperatorName].Version, intent.OperatorChartDigest) {
 				return "", errors.New("operator chart version differs from the declared Application")
 			}
@@ -123,12 +146,35 @@ func (k client) postconditions(ctx context.Context, oid string) (string, error) 
 				pending = "waiting for the trusted Helm repository index"
 			}
 		}
-	}
-	if err := k.guardBindings(ctx, nil); err != nil {
-		return "", err
-	}
-	if err := k.checkUID(ctx); err != nil {
-		return "", err
+		if pending != "" && waiting != nil && waiting.Kind == "" {
+			*waiting = o
+		}
 	}
 	return pending, nil
+}
+
+const operatorPending = "waiting for the Chomage Application controller HelmRelease"
+
+// Report only known scheduler conditions, never raw messages or pod specs.
+func (k client) operatorWait(ctx context.Context) string {
+	pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+intent.OperatorNamespace+"/pods")
+	if err != nil {
+		return operatorPending
+	}
+	for _, pod := range pods {
+		if field(pod, "spec", "serviceAccountName") != intent.OperatorName {
+			continue
+		}
+		conditions, _ := child(pod, "status")["conditions"].([]any)
+		for _, item := range conditions {
+			condition, _ := item.(kubernetes.Fields)
+			if field(condition, "reason") == "Unschedulable" {
+				if strings.Contains(field(condition, "message"), "Insufficient memory") {
+					return operatorPending + ", insufficient schedulable memory"
+				}
+				return operatorPending + ", pod cannot be scheduled"
+			}
+		}
+	}
+	return operatorPending
 }

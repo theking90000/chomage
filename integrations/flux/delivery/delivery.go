@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/theking90000/chomage/applications/flux"
@@ -12,6 +13,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/gitaccess"
+	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 type Result struct {
@@ -47,6 +49,8 @@ type Options struct {
 	Confirm          Confirm
 	PlanOnly         bool
 	Step             func(string)
+	Detail           func(string)
+	Access           *observe.Access
 	ClusterWriter    []byte
 	RegistryAuth     []byte
 	OperatorIdentity []byte
@@ -89,7 +93,10 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		return out, errors.New("registry login does not match the selected Registry")
 	}
 	var access observe.Access
-	if dir != "" {
+	if options.Access != nil {
+		access = *options.Access
+		err = access.Recheck(c)
+	} else if dir != "" {
 		access, err = observe.InDirectory(c, dir)
 	} else {
 		access, err = observe.Credentials(c)
@@ -112,7 +119,9 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: a.configDir, URL: c.GitOps.Repository}
 	head := repo.Revision()
 	checkRemote := func(ctx context.Context) error {
-		step("Rechecking remote main")
+		if options.Detail != nil {
+			options.Detail("Checking remote main")
+		}
 		current, err := remote.Head(ctx)
 		if err != nil {
 			return err
@@ -126,8 +135,8 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		return nil
 	}
 	// The CLI verified this exact revision before discovery. Standalone
-	// callers still need the initial check. Every write and final success
-	// independently verify the remote, even after a long readiness wait.
+	// callers still need the initial check. Work against this snapshot until
+	// the final remote check. Local edits invalidate each write group.
 	if options.Desired == nil {
 		if err := checkRemote(ctx); err != nil {
 			return out, err
@@ -140,7 +149,14 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 		return out, err
 	}
 	objects := k.desired()
-	changes, err := k.inspectAll(ctx, objects)
+	if options.Detail != nil {
+		options.Detail(fmt.Sprintf("Inspecting %d GitOps resources", len(objects)))
+	}
+	observed, err := k.readAll(ctx, objects)
+	if err != nil {
+		return out, err
+	}
+	changes, err := k.compareAll(ctx, objects, observed)
 	if err != nil {
 		return out, err
 	}
@@ -164,66 +180,120 @@ func Reconcile(ctx context.Context, c intent.Config, path string, state reconcil
 	if err = k.authorize(false, changes, out.Proposed, confirm); err != nil {
 		return out, err
 	}
-	if err = repo.Clean(ctx, desired); err != nil {
-		return out, err
-	}
 	k.verifyRevision = func(ctx context.Context) error {
 		if err := repo.Clean(ctx, desired); err != nil {
 			return err
 		}
-		if err := k.approval.checkFiles(); err != nil {
-			return err
-		}
-		return checkRemote(ctx)
+		return k.approval.checkFiles()
 	}
-	for _, ch := range changes {
-		step("Reconciling " + ch.object.Kind)
-		if ch.upgrade {
-			if err = k.awaitSources(ctx, ch); err != nil {
-				return out, err
-			}
-		}
-		if err = k.apply(ctx, ch); err != nil {
+	if len(changes) > 0 {
+		step(fmt.Sprintf("Reconciling %d GitOps resources", len(changes)))
+		if err = k.applyChanges(ctx, changes, options.Detail, &out); err != nil {
 			if errors.Is(err, errSourcePending) {
 				out.Pending = errSourcePending.Error()
 				return out, nil
 			}
 			return out, err
 		}
-		out.Applied = append(out.Applied, "verified "+ch.description())
-	}
-	if len(changes) > 0 {
-		if err = k.verifyRevision(ctx); err != nil {
-			return out, err
-		}
+		observed = nil
 	}
 	// Do not annotate Flux objects to trigger reconciliation. Verify the commit
 	// observed by the controllers without assuming anything about the workloads.
+	step("Verifying Flux resources and applied revision")
+	last := ""
 	for {
-		step("Verifying Flux resources and applied revision")
-		out.Pending, err = k.postconditions(ctx, head)
+		var waiting kubernetes.Object
+		out.Pending, err = k.verifyObserved(ctx, objects, observed, &waiting)
+		observed = nil
 		if err != nil {
 			return out, err
 		}
 		if out.Pending == "" {
-			step("Checking repository application delivery")
+			if len(isolated.objects) > 0 {
+				step("Checking repository application delivery")
+			}
 			if err = k.deliverRepository(ctx, isolated, confirm, planOnly, &out); err != nil || out.Pending != "" {
 				return out, err
 			}
 			if err = k.verifyRevision(ctx); err != nil {
 				return out, err
 			}
+			if err = checkRemote(ctx); err != nil {
+				return out, err
+			}
 			out.Verified = true
 			return out, nil
 		}
-		if planOnly {
-			return out, nil
-		}
-		step(out.Pending + " (retry in 5s)")
-		select {
-		case <-ctx.Done():
-			return out, errors.New("convergence interrupted, rerun bootstrap")
-		case <-time.After(5 * time.Second):
+		// Poll only the first pending dependency. Once ready, recheck the
+		// complete inventory before reporting convergence.
+		for out.Pending != "" {
+			if out.Pending == operatorPending {
+				out.Pending = k.operatorWait(ctx)
+				if out.Pending != operatorPending {
+					// The scheduler has identified a blocker. Flux keeps
+					// reconciling without holding the CLI open for an hour.
+					return out, nil
+				}
+			}
+			if planOnly {
+				return out, nil
+			}
+			if out.Pending != last {
+				step(out.Pending)
+				last = out.Pending
+			}
+			select {
+			case <-ctx.Done():
+				return out, errors.New("convergence interrupted, rerun bootstrap")
+			case <-time.After(5 * time.Second):
+			}
+			live, err := k.stable(ctx, waiting)
+			if err != nil {
+				return out, err
+			}
+			out.Pending, err = k.readiness([]kubernetes.Object{waiting}, []kubernetes.Fields{live}, nil)
+			if err != nil {
+				return out, err
+			}
 		}
 	}
+}
+
+// Every group finishes and verifies its writes before dependents start.
+// Helm access expansion remains last and requires fresh source evidence.
+func (k client) applyChanges(ctx context.Context, changes []action, detail func(string), out *Result) error {
+	order := []string{"Namespace", "CustomResourceDefinition", "ServiceAccount", "Role", "RoleBinding", "Secret", "GitRepository", "HelmRepository", "OCIRepository", "HelmRelease", "Kustomization"}
+	groups := make([][]action, len(order)+1)
+	for _, a := range changes {
+		rank := slices.Index(order, a.object.Kind)
+		if rank < 0 {
+			return fmt.Errorf("unknown GitOps dependency for %s", a.object.Kind)
+		}
+		if a.upgrade {
+			rank = len(order)
+		}
+		groups[rank] = append(groups[rank], a)
+	}
+	for _, group := range groups {
+		if len(group) == 0 {
+			continue
+		}
+		if group[0].upgrade {
+			if err := k.awaitSources(ctx, group[0]); err != nil {
+				return err
+			}
+		}
+		if detail != nil {
+			for _, ch := range group {
+				detail(ch.description())
+			}
+		}
+		if err := k.applyGroup(ctx, group); err != nil {
+			return err
+		}
+		for _, ch := range group {
+			out.Applied = append(out.Applied, "verified "+ch.description())
+		}
+	}
+	return nil
 }

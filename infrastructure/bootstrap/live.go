@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
@@ -41,31 +40,17 @@ func controllerCandidate(c intent.Config, d observe.Discovery, p reconcile.Plan)
 	return true
 }
 
-func ensureControllers(ctx context.Context, c intent.Config, access observe.Access, source installation.Source, planOnly bool) (controllers.Result, error) {
+func ensureControllers(ctx context.Context, c intent.Config, access observe.Access, source installation.Source, planOnly bool, step, detail func(string)) (controllers.Result, error) {
 	authorize := func(config intent.Config, _ []string) bool {
 		return !planOnly && config.Cluster.Trust == c.Cluster.Trust && source.Verify(ctx) == nil
 	}
 	return controllers.Run(ctx, c, controllers.Options{
-		Access: access, Helm: c.Charts != "", PlanOnly: planOnly, Authorize: authorize,
+		Access: access, Helm: c.Charts != "", PlanOnly: planOnly, Authorize: authorize, Step: step, Detail: detail,
 	})
 }
 
-func observePlatform(ctx context.Context, c intent.Config, source installation.Source, dir string, planOnly bool, step func(string)) (observe.Discovery, reconcile.Plan, *controllers.Result, error) {
+func observePlatform(ctx context.Context, c intent.Config, source installation.Source, access observe.Access, planOnly bool, step, detail func(string)) (observe.Discovery, reconcile.Plan, *controllers.Result, error) {
 	step("Checking Talos, etcd, Kubernetes and Flux health")
-	var access observe.Access
-	var err error
-	if dir != "" {
-		access, err = observe.InDirectory(c, dir)
-	} else if c.GitOps == nil {
-		// An explicit, dedicated pair can observe an existing platform
-		// before adoption. It never authorizes a Git or cluster write.
-		access, err = observe.Credentials(c)
-	} else {
-		err = errors.New("verified Key resources are required for delivery")
-	}
-	if err != nil {
-		return observe.Discovery{}, reconcile.Plan{}, nil, err
-	}
 	d, err := access.Live(ctx, c)
 	if err != nil {
 		return d, reconcile.Plan{}, nil, err
@@ -75,7 +60,7 @@ func observePlatform(ctx context.Context, c intent.Config, source installation.S
 		return d, p, nil, nil
 	}
 	step("Checking Flux controller installation")
-	result, err := ensureControllers(ctx, c, access, source, planOnly)
+	result, err := ensureControllers(ctx, c, access, source, planOnly, step, detail)
 	switch {
 	case err != nil:
 		p.Block("flux", "installation", err.Error())

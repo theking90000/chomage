@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"time"
 
@@ -62,16 +63,27 @@ func (k client) stable(ctx context.Context, o kubernetes.Object) (kubernetes.Fie
 	return live, nil
 }
 
-// Recheck the namespace pair before each write. Before activation, require
-// every other binding to be present, verified, and still the same object.
-func (k client) dependencies(ctx context.Context, a action) error {
-	found := false
+// Check the namespace and authority dependencies once per group. Before
+// activation or a privilege expansion, revalidate the whole binding.
+func (k client) dependencies(ctx context.Context, group []action) error {
+	a := group[0]
+	targets := make(map[string]kubernetes.Object, len(group))
+	principals := map[string]bool{}
+	for _, ch := range group {
+		targets[key(ch.object)] = ch.object
+		if ch.create && ch.object.Kind == "RoleBinding" {
+			principals[ch.object.Metadata.Name] = true
+		}
+	}
 	for _, o := range k.desired() {
-		if key(o) == key(a.object) {
-			found = reflect.DeepEqual(o, a.object)
+		if target, ok := targets[key(o)]; ok {
+			if !reflect.DeepEqual(o, target) {
+				return errConcurrent
+			}
+			delete(targets, key(o))
 			continue
 		}
-		bindingTarget := a.create && a.object.Kind == "RoleBinding" && o.Metadata.Name == a.object.Metadata.Name && (o.Kind == "Role" || o.Kind == "ServiceAccount")
+		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
 		if !a.upgrade && !bindingTarget && a.object.Kind != "Kustomization" && o.Kind != "Namespace" {
 			continue
 		}
@@ -100,41 +112,67 @@ func (k client) dependencies(ctx context.Context, a action) error {
 			return errSourcePending
 		}
 	}
-	if !found || k.uids == nil {
+	if len(targets) != 0 || k.uids == nil {
 		return errConcurrent
 	}
 	if a.upgrade || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
-		return k.guardBindings(ctx, []action{a})
+		return k.guardBindings(ctx, group)
 	}
 	return nil
 }
 
 func (k client) apply(ctx context.Context, a action) error {
-	err := k.applyOnce(ctx, a)
-	if !a.create || !errors.Is(err, errRequest) || ctx.Err() != nil || k.uids[key(a.object)] != "" {
-		return err
-	}
-	// Reobserve once. stable requires the target to still be absent, and
-	// submit rechecks the approved revision before a create-only POST.
-	if retry := k.applyOnce(ctx, a); retry != nil {
-		return fmt.Errorf("%v, recheck failed, %w", err, retry)
-	}
-	return nil
+	return k.applyGroup(ctx, []action{a})
 }
 
-func (k client) applyOnce(ctx context.Context, a action) error {
+func (k client) applyGroup(ctx context.Context, group []action) error {
 	if err := k.approval.valid(k.config); err != nil {
 		return err
 	}
-	if a.upgrade && !k.permitted(a) {
-		return errRole
+	for _, a := range group {
+		if a.upgrade && !k.permitted(a) {
+			return errRole
+		}
 	}
-	if err := k.checkUID(ctx); err != nil {
+	if err := k.dependencies(ctx, group); err != nil {
 		return err
 	}
-	if err := k.dependencies(ctx, a); err != nil {
+	if err := k.checkDispatch(ctx); err != nil {
 		return err
 	}
+	// Workers read the same identities. Publish receipts only after they stop.
+	receipts := make([]string, len(group))
+	err := kubernetes.Parallel(ctx, len(group), func(i int) error {
+		a := group[i]
+		worker := k
+		worker.uids = maps.Clone(k.uids)
+		err := worker.applyOnce(ctx, a)
+		receipts[i] = worker.uids[key(a.object)]
+		return err
+	})
+	for i, uid := range receipts {
+		if uid != "" {
+			k.uids[key(group[i].object)] = uid
+		}
+	}
+	// A failed create may have reached the API. Only a fresh observation
+	// can establish absence. Never replay a batch or a conditional patch.
+	if len(group) == 1 && group[0].create && errors.Is(err, errRequest) && ctx.Err() == nil && k.uids[key(group[0].object)] == "" {
+		if e := k.dependencies(ctx, group); e != nil {
+			return e
+		}
+		if e := k.checkDispatch(ctx); e != nil {
+			return e
+		}
+		if e := k.applyOnce(ctx, group[0]); e != nil {
+			return fmt.Errorf("%v, recheck failed, %w", err, e)
+		}
+		return nil
+	}
+	return err
+}
+
+func (k client) applyOnce(ctx context.Context, a action) error {
 	live, err := k.stable(ctx, a.object)
 	if err != nil {
 		return err
@@ -146,13 +184,27 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	if next == nil || !reflect.DeepEqual(a, *next) {
 		return errConcurrent
 	}
-	return k.submit(ctx, a)
+	return k.write(ctx, a)
 }
 
-// submit revalidates the Git commit and cluster identity at dispatch. The
-// caller has already checked the complete binding and operation-specific
-// consent. Never replay a write here without observing the target again.
+func (k client) checkDispatch(ctx context.Context) error {
+	if k.verifyRevision == nil {
+		return errConcurrent
+	}
+	if err := k.verifyRevision(ctx); err != nil {
+		return err
+	}
+	return k.checkUID(ctx)
+}
+
 func (k client) submit(ctx context.Context, a action) error {
+	if err := k.checkDispatch(ctx); err != nil {
+		return err
+	}
+	return k.write(ctx, a)
+}
+
+func (k client) write(ctx context.Context, a action) error {
 	method, path := "POST", collection(a.object)
 	var content any = a.object
 	if !a.create {
@@ -166,15 +218,6 @@ func (k client) submit(ctx context.Context, a action) error {
 	}
 	defer clear(payload)
 	path += "?fieldManager=" + manager + "&fieldValidation=Strict"
-	if k.verifyRevision == nil {
-		return errConcurrent
-	}
-	if err := k.verifyRevision(ctx); err != nil {
-		return err
-	}
-	if err := k.checkUID(ctx); err != nil {
-		return err
-	}
 	if err := k.approval.valid(k.config); err != nil {
 		return err
 	}
