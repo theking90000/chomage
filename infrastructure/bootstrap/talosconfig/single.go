@@ -129,6 +129,12 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		r.AdditionalSANs = []netip.Addr{r.Endpoint}
 		r.MeshIP = mesh.Nodes[name].Tunnel
 		r.Endpoint = mesh.Nodes[mesh.Hub].Tunnel
+		if m.Role == "controlplane" && len(c.ControlPlanes()) > 1 {
+			r.serviceAccountIssuer = c.Cluster.Trust.ServiceAccountIssuer
+			if r.serviceAccountIssuer == "" {
+				return Request{}, errRequest
+			}
+		}
 		return r, nil
 	}
 	r.Link = m.Provisioning.Link
