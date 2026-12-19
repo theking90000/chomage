@@ -195,36 +195,51 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	}
 }
 
-// Every group finishes and verifies its writes before dependents start.
-// Flux must apply the selected revision before the operator can act on it.
-func (k client) applyChanges(ctx context.Context, changes []action, detail func(string), out *Result) error {
-	order := []string{"Namespace", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "Secret", "GitRepository", "HelmRepository", "OCIRepository", "PlatformSync", "Kustomization", "ApplicationAccess", "GrantSelfUpdate"}
-	groups := make([][]action, len(order))
+// deliveryGroups decides the complete order before any write. Resources of
+// the same kind can proceed together, except for the syncs and grants that
+// activate them. Revocations stay with the ordinary RoleBindings.
+func deliveryGroups(changes []action) ([][]action, error) {
+	kinds := []string{
+		"Namespace", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+		"ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding",
+		"Secret", "GitRepository", "HelmRepository", "OCIRepository",
+	}
+	groups := make([][]action, len(kinds))
+	var platform, instance, access, delegation []action
 	for _, a := range changes {
-		rank := slices.Index(order, a.object.Kind)
-		if rank < 0 {
-			return fmt.Errorf("unknown GitOps dependency for %s", a.object.Kind)
+		switch {
+		case a.object.Kind == "Kustomization" && a.object.Metadata.Name == intent.PlatformSource:
+			platform = append(platform, a)
+		case a.object.Kind == "Kustomization":
+			instance = append(instance, a)
+		case a.upgrade && a.object.Kind == "Role":
+			access = append(access, a)
+		case a.grantsSelfUpdate():
+			delegation = append(delegation, a)
+		default:
+			i := slices.Index(kinds, a.object.Kind)
+			if i < 0 {
+				return nil, fmt.Errorf("unknown GitOps dependency for %s", a.object.Kind)
+			}
+			groups[i] = append(groups[i], a)
 		}
-		if a.object.Kind == "Kustomization" && a.object.Metadata.Name == intent.PlatformSource {
-			rank = slices.Index(order, "PlatformSync")
-		}
-		if a.grantsSelfUpdate() {
-			rank = slices.Index(order, "GrantSelfUpdate")
-		}
-		if a.upgrade {
-			rank = slices.Index(order, "ApplicationAccess")
-		}
-		groups[rank] = append(groups[rank], a)
+	}
+	groups = append(groups, platform, instance, access, delegation)
+	return slices.DeleteFunc(groups, func(group []action) bool { return len(group) == 0 }), nil
+}
+
+// Every group finishes and verifies its writes before dependents start.
+func (k client) applyChanges(ctx context.Context, changes []action, detail func(string), out *Result) error {
+	groups, err := deliveryGroups(changes)
+	if err != nil {
+		return err
 	}
 	for _, group := range groups {
-		if len(group) == 0 {
-			continue
-		}
-		if group[0].grantsSelfUpdate() && detail != nil {
-			detail("Checking the Flux revision before " + group[0].object.Kind + " reconciliation")
-		}
-		if group[0].upgrade || group[0].grantsSelfUpdate() {
-			if err := k.awaitSources(ctx, group[0]); err != nil {
+		if first := group[0]; first.requiresCurrentSources() {
+			if detail != nil {
+				detail("Checking the Flux revision before " + first.object.Kind + " reconciliation")
+			}
+			if err := k.awaitSources(ctx, first); err != nil {
 				return err
 			}
 		}
