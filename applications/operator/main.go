@@ -74,7 +74,7 @@ func run(ctx context.Context) error {
 			return err
 		}
 	case "application":
-		c := controller{Client: mgr.GetClient(), system: mgr.GetAPIReader()}
+		c := controller{Client: mgr.GetClient(), live: mgr.GetAPIReader()}
 		// Requeue by name even when an existing release loses its owner reference.
 		if err := ctrl.NewControllerManagedBy(mgr).Named("application").For(resource("Application")).
 			Watches(resource("HelmRelease"), &handler.EnqueueRequestForObject{}).

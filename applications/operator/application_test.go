@@ -30,11 +30,12 @@ func TestOperatorImage(t *testing.T) {
 	name := intent.OperatorName
 	digest := "sha256:" + strings.Repeat("a", 64)
 	app := &object{Object: fields{"apiVersion": "chomage.dev/v1", "kind": "Application", "metadata": fields{"name": name, "namespace": "apps"},
-		"spec": fields{"package": "operator", "version": intent.DefaultOperator().Version, "values": fields{"image": fields{"digest": digest}}}}}
+		"spec": fields{"package": "operator", "version": "2.3.4", "values": fields{"image": fields{"digest": digest}}}}}
 	hr := &object{Object: fields{"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": fields{"name": name, "namespace": intent.OperatorNamespace, "uid": "example", "resourceVersion": "12"},
-		"spec": fields{"values": fields{"image": fields{"digest": "sha256:" + strings.Repeat("b", 64), "repository": "original"}}}}}
+		"status": fields{"history": []any{fields{"chartVersion": "2.3.4+0123456789ab"}}},
+		"spec":   fields{"values": fields{"image": fields{"digest": "sha256:" + strings.Repeat("b", 64), "repository": "original"}}}}}
 	enabled, writes := false, 0
-	api := fake.NewClientBuilder().WithObjects(app, hr).WithInterceptorFuncs(interceptor.Funcs{
+	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, hr).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if key.Namespace == intent.OperatorNamespace && !enabled {
 				return apierrors.NewForbidden(schema.GroupResource{Resource: "helmreleases"}, name, nil)
@@ -49,7 +50,20 @@ func TestOperatorImage(t *testing.T) {
 			return cl.Patch(ctx, obj, p, opts...)
 		},
 	}).Build()
-	c := controller{Client: api, system: api}
+	// The informer still returns the previous digest, even after the API
+	// has accepted the newer Application and HelmRelease.
+	stale := app.DeepCopy()
+	if err := unstructured.SetNestedField(stale.Object, "sha256:"+strings.Repeat("c", 64), "spec", "values", "image", "digest"); err != nil {
+		t.Fatal(err)
+	}
+	cached := interceptor.NewClient(api, interceptor.Funcs{Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if key.Namespace == "apps" {
+			*obj.(*object) = *stale.DeepCopy()
+			return nil
+		}
+		return cl.Get(ctx, key, obj, opts...)
+	}})
+	c := controller{Client: cached, live: api}
 	for _, want := range []int{0, 1, 0} {
 		writes = 0
 		if err := c.reconcile(ctx, client.ObjectKeyFromObject(app)); err != nil {
@@ -67,6 +81,24 @@ func TestOperatorImage(t *testing.T) {
 	if v, _, _ := unstructured.NestedString(got.Object, "spec", "values", "image", "digest"); v != digest {
 		t.Fatal("image not changed")
 	}
+	latest := resource("Application")
+	if err := api.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
+		t.Fatal(err)
+	}
+	latest.Object["spec"] = fields{"package": "operator", "version": "2.4.0", "values": fields{"image": fields{"digest": "sha256:" + strings.Repeat("d", 64)}}}
+	if err := api.Update(ctx, latest); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.reconcile(ctx, client.ObjectKeyFromObject(app)); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
+		t.Fatal(err)
+	}
+	conditions, _, _ := unstructured.NestedSlice(latest.Object, "status", "conditions")
+	if writes != 0 || len(conditions) != 1 || conditions[0].(fields)["reason"] != "BootstrapRequired" {
+		t.Fatal("chart transition must be visible and leave the image untouched")
+	}
 }
 
 func TestApplication(t *testing.T) {
@@ -83,7 +115,7 @@ func TestApplication(t *testing.T) {
 		}
 	}
 	api := fake.NewClientBuilder().WithStatusSubresource(resource("Application")).WithObjects(app).Build()
-	c := controller{Client: api, system: api}
+	c := controller{Client: api, live: api}
 	key := client.ObjectKeyFromObject(app)
 	reconcile := func() { t.Helper(); check(c.reconcile(ctx, key)) }
 	get := func() *object { t.Helper(); h := resource("HelmRelease"); check(api.Get(ctx, key, h)); return h }

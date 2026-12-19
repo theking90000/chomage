@@ -203,6 +203,9 @@ func (c Config) DeliveryPrerequisites() error {
 	if c.Charts == "" || c.OperatorImageRef() == "" {
 		return errors.New("bootstrap requires a Registry and Application chomage-operator")
 	}
+	if version := c.Applications[OperatorName].Version; version != operatorVersion {
+		return fmt.Errorf("this CLI installs operator chart %s, the Application declares %s", operatorVersion, version)
+	}
 	return nil
 }
 
@@ -223,7 +226,7 @@ func DefaultOperator() Application {
 func (a Application) OperatorDigest() string {
 	image, _ := a.Values["image"].(map[string]any)
 	digest, _ := image["digest"].(string)
-	if a.Repository != nil || a.Package != OperatorPackage || a.Version != operatorVersion ||
+	if a.Repository != nil || a.Package != OperatorPackage || !ValidApplication(OperatorName, a.Package, a.Version) ||
 		len(a.Values) != 1 || len(image) != 1 || !Digest(digest) {
 		return ""
 	}

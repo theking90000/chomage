@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,8 +21,8 @@ type object = unstructured.Unstructured
 
 type controller struct {
 	client.Client
-	// The reserved system release has only a named GET permission, never LIST.
-	system client.Reader
+	// Direct reads bypass the informer snapshot on self-update.
+	live client.Reader
 }
 
 func releaseFor(app *object) *object {
@@ -52,6 +53,9 @@ func releaseFor(app *object) *object {
 }
 
 func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
+	if key.Name == intent.OperatorName {
+		return c.reconcileImage(ctx, key)
+	}
 	app := resource("Application")
 	err := c.Get(ctx, key, app)
 	if apierrors.IsNotFound(err) {
@@ -59,9 +63,6 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 	} // Kubernetes collects the dependent.
 	if err != nil || app.GetDeletionTimestamp() != nil {
 		return err
-	}
-	if key.Name == intent.OperatorName {
-		return c.reconcileImage(ctx, app)
 	}
 	desired := releaseFor(app)
 	if desired == nil {
@@ -100,42 +101,67 @@ func (c controller) reconcile(ctx context.Context, key client.ObjectKey) error {
 	return c.status(ctx, app, "Unknown", "WaitingForHelm")
 }
 
-// Bootstrap grants access to exactly one existing release. No create,
-// adoption, status write or fallback to the ordinary Application path.
-func (c controller) reconcileImage(ctx context.Context, app *object) error {
+// Read the release first, then the live declaration. A delayed informer
+// event cannot supply an obsolete digest. If another writer updates the
+// release after this read, the resourceVersion test rejects our patch.
+func (c controller) reconcileImage(ctx context.Context, key client.ObjectKey) error {
+	hr := resource("HelmRelease")
+	err := c.live.Get(ctx, client.ObjectKey{Namespace: intent.OperatorNamespace, Name: intent.OperatorName}, hr)
+	managed := apierrors.IsForbidden(err) || apierrors.IsNotFound(err)
+	if err != nil && !managed {
+		return err
+	}
+	app := resource("Application")
+	if err := c.live.Get(ctx, key, app); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if app.GetDeletionTimestamp() != nil {
+		return nil
+	}
+	if managed || hr.GetDeletionTimestamp() != nil {
+		return ready(ctx, c.Client, app, "Unknown", "BootstrapManaged", "Run chomage to install the release or reconcile self-update permissions")
+	}
 	spec, _ := app.Object["spec"].(fields)
 	pkg, _ := spec["package"].(string)
 	version, _ := spec["version"].(string)
 	values, _ := spec["values"].(fields)
 	digest := (intent.Application{Package: pkg, Version: version, Values: values}).OperatorDigest()
 	if digest == "" {
-		return nil
+		return ready(ctx, c.Client, app, "False", "InvalidApplication", "Expected the operator package, an exact chart version and only values.image.digest")
 	}
-	hr := resource("HelmRelease")
-	err := c.system.Get(ctx, client.ObjectKey{Namespace: intent.OperatorNamespace, Name: intent.OperatorName}, hr)
-	if apierrors.IsForbidden(err) || apierrors.IsNotFound(err) {
-		return nil
+	// Flux appends OCI build metadata to the installed chart version. Only
+	// bootstrap can change the chart, service accounts and startup arguments.
+	history, _, _ := unstructured.NestedSlice(hr.Object, "status", "history")
+	var installed string
+	if len(history) > 0 {
+		entry, _ := history[0].(fields)
+		installed, _ = entry["chartVersion"].(string)
 	}
-	if err != nil || hr.GetDeletionTimestamp() != nil {
-		return err
+	if versionOnly, _, _ := strings.Cut(installed, "+"); versionOnly != version {
+		return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to install the declared operator chart before changing its image")
 	}
 	current, _, err := unstructured.NestedString(hr.Object, "spec", "values", "image", "digest")
 	if err != nil {
 		return err
 	}
 	change, err := reconcile.ImageChange(current, digest)
-	if err != nil || change == nil {
-		return err
-	}
-	patch, err := json.Marshal([]fields{
-		{"op": "test", "path": "/metadata/uid", "value": hr.GetUID()},
-		{"op": "test", "path": "/metadata/resourceVersion", "value": hr.GetResourceVersion()},
-		change,
-	})
 	if err != nil {
 		return err
 	}
-	return c.Patch(ctx, hr, client.RawPatch(types.JSONPatchType, patch), client.FieldOwner(intent.OperatorName))
+	if change != nil {
+		patch, err := json.Marshal([]fields{
+			{"op": "test", "path": "/metadata/uid", "value": hr.GetUID()},
+			{"op": "test", "path": "/metadata/resourceVersion", "value": hr.GetResourceVersion()},
+			change,
+		})
+		if err != nil {
+			return err
+		}
+		if err := c.Patch(ctx, hr, client.RawPatch(types.JSONPatchType, patch), client.FieldOwner(intent.OperatorName)); err != nil {
+			return err
+		}
+	}
+	return ready(ctx, c.Client, app, "True", "ImageReconciled", "The system HelmRelease selects the declared image. Check HelmRelease status for rollout health")
 }
 
 func (c controller) status(ctx context.Context, app *object, state, reason string) error {
