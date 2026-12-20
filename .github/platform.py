@@ -92,13 +92,23 @@ def inputs():
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
+def verify_candidate(digest, descriptor, version):
+    annotations = descriptor["annotations"]
+    revision = annotations["org.opencontainers.image.revision"]
+    require(re.fullmatch(r"main@sha1:[0-9a-f]{40}", revision) and annotations[VERSION] == version
+            and annotations.get(INPUTS), "Select a main build for the requested version")
+    commit = revision.split(":")[1]
+    require(manifest(f"{REPO}:sha-{commit}")[0] == digest, "Commit tag does not match the candidate")
+    summary(f"Candidate **{version}** from `{commit[:12]}` — `{digest}`")
+
+
 def plan():
     before = os.environ["BEFORE"]
     cli = before == "0" * 40 or bool(output(
         "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum",
         "configuration", "integrations", "infrastructure", ".github/workflows/ci.yml",
         ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"))
-    _, current = manifest(f"{REPO}:main", optional=True)
+    current_digest, current = manifest(f"{REPO}:main", optional=True)
     changed = current.get("annotations", {}).get(INPUTS) != inputs()
     builds = []
     summary("## Platform build plan\n")
@@ -110,7 +120,8 @@ def plan():
                 builds.append({"name": name, "tag": tag})
             summary(f"- {name} image — " + (f"reuse `{digest}`" if digest else "build amd64 and arm64"))
     else:
-        summary("The platform inputs match the published main bundle. No publication needed.")
+        verify_candidate(current_digest, current, (ROOT / "VERSION").read_text().strip())
+        summary("\nPlatform inputs unchanged. Reused both images, all three charts and the bundle.")
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
         print("cli=" + json.dumps(cli), file=f)
         print("platform=" + json.dumps(changed), file=f)
@@ -235,12 +246,7 @@ def promote():
     digest = os.environ["BUNDLE"]
     require(re.fullmatch(r"sha256:[0-9a-f]{64}", digest), "Expected an exact bundle digest")
     _, descriptor = manifest(f"{REPO}@{digest}")
-    annotations = descriptor["annotations"]
-    revision = annotations["org.opencontainers.image.revision"]
-    require(re.fullmatch(r"main@sha1:[0-9a-f]{40}", revision) and annotations[VERSION] == version
-            and annotations.get(INPUTS), "Select a main build for the requested version")
-    commit = revision.split(":")[1]
-    require(manifest(f"{REPO}:sha-{commit}")[0] == digest, "Commit tag does not match the candidate")
+    verify_candidate(digest, descriptor, version)
     existing, _ = manifest(f"{REPO}:{version}", optional=True)
     if existing:
         require(existing == digest, f"Refusing to overwrite stable version {version}")
