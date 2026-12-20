@@ -135,7 +135,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 		if cluster == nil {
 			return ready(ctx, n.Client, net, "Unknown", "DependencyNotReady", "Expected one active Cluster")
 		}
-		c.Cluster.Name = cluster.GetName()
+		c.Cluster.Network = specString(cluster, "network")
 		c.ClusterMembers = map[string]intent.ClusterMember{}
 		var roles unstructured.UnstructuredList
 		roles.SetGroupVersionKind(resource("ClusterMemberList").GroupVersionKind())
@@ -146,7 +146,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 			o := &roles.Items[i]
 			machine := specString(o, "machine")
 			if _, ok := c.Machines[machine]; ok && o.GetDeletionTimestamp() == nil {
-				c.ClusterMembers[o.GetName()] = intent.ClusterMember{Machine: machine, Cluster: specString(o, "cluster"), Role: specString(o, "role")}
+				c.ClusterMembers[o.GetName()] = intent.ClusterMember{Machine: machine, Role: specString(o, "role")}
 			}
 		}
 		if err := c.BindClusterMembers(); err != nil {

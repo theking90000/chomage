@@ -22,7 +22,6 @@ type NetworkMember struct {
 }
 type ClusterMember struct {
 	Machine string `yaml:"machine"`
-	Cluster string `yaml:"cluster"`
 	Role    string `yaml:"role"`
 }
 
@@ -67,8 +66,14 @@ func (c Config) BindClusterMembers() error {
 	for _, name := range slices.Sorted(maps.Keys(c.ClusterMembers)) {
 		member := c.ClusterMembers[name]
 		m, ok := c.Machines[member.Machine]
-		if !ok || member.Cluster != c.Cluster.Name || m.Role != "" || member.Role != "controlplane" && member.Role != "worker" {
-			return fmt.Errorf("ClusterMember %s needs an existing cluster, a unique machine and role controlplane or worker", name)
+		if !ok {
+			return fmt.Errorf("ClusterMember %s references unknown Machine %s", name, member.Machine)
+		}
+		if m.Role != "" {
+			return fmt.Errorf("ClusterMember %s duplicates the assignment for Machine %s", name, member.Machine)
+		}
+		if member.Role != "controlplane" && member.Role != "worker" {
+			return fmt.Errorf("ClusterMember %s requires role controlplane or worker", name)
 		}
 		m.Role = member.Role
 		c.Machines[member.Machine] = m
@@ -108,8 +113,8 @@ func (c Config) validateNetworks(keys KeySet) error {
 	machines := map[[2]string]bool{}
 	endpoints := map[string]bool{}
 	ports := map[string]bool{}
-	network := c.managementNetwork()
-	ep, _ := netip.ParseAddrPort(c.managementEndpoint(network).Endpoint)
+	network := c.Cluster.Network
+	ep, _ := netip.ParseAddrPort(c.managementEndpoint().Endpoint)
 	names := slices.Sorted(maps.Keys(c.NetworkMembers))
 	for _, name := range names {
 		m := c.NetworkMembers[name]
@@ -179,22 +184,13 @@ func RoutedPrefix(p netip.Prefix) bool {
 	return false
 }
 
-func (c Config) managementNetwork() string {
-	if c.Cluster.Network == "" && len(c.Networks) == 1 {
-		for id := range c.Networks {
-			return id
-		}
-	}
-	return c.Cluster.Network
-}
-
 // Choose a stable default socket for client profiles and outbound peers.
 // This preference conveys no authority to initialize or replace a member.
-func (c Config) managementEndpoint(network string) NetworkMember {
+func (c Config) managementEndpoint() NetworkMember {
 	var best NetworkMember
 	var lowest netip.Addr
 	for _, m := range c.NetworkMembers {
-		if m.Network != network || m.Endpoint == "" || c.Machines[m.Machine].Role != "controlplane" {
+		if m.Network != c.Cluster.Network || m.Endpoint == "" || c.Machines[m.Machine].Role != "controlplane" {
 			continue
 		}
 		if ip, err := netip.ParseAddr(m.Address); err == nil && (!lowest.IsValid() || ip.Less(lowest)) {
@@ -213,7 +209,7 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 	if len(c.ControlPlanes()) == 0 {
 		return Config{}, errors.New("bootstrap requires at least one control plane")
 	}
-	network := c.managementNetwork()
+	network := c.Cluster.Network
 	if network == "" {
 		return Config{}, errors.New("private bootstrap requires a Network selected by Cluster.spec.network")
 	}
@@ -242,7 +238,7 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 			t.Peers[m.Machine] = WireGuardPeer{Address: m.Address, PublicKey: key}
 		}
 		if id == network {
-			preferred := c.managementEndpoint(network)
+			preferred := c.managementEndpoint()
 			t.Hub, t.Endpoint = preferred.Machine, preferred.Endpoint
 			t.ControlPlanes = map[string]bool{}
 			for _, name := range c.ControlPlanes() {

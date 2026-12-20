@@ -19,8 +19,6 @@ spec:
           properties:
             spec:
               properties:
-                cluster:
-                  type: string
                 machine:
                   type: string
                 role:
@@ -29,7 +27,6 @@ spec:
                     - controlplane
                     - worker
               required:
-                - cluster
                 - machine
                 - role
               type: object

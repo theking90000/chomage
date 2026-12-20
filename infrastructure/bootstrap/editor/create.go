@@ -16,7 +16,8 @@ import (
 const createUsage = `Usage
   chomage create machine|network|networkmember|clustermember|clusteraccess|registry
 
-Review one diff, commit and push. A NetworkMember includes a new WireGuard Key.
+Review one diff, commit and push. The first Network becomes the Cluster's
+management network. A NetworkMember includes a new WireGuard Key.
 A private Registry includes its encrypted pull credential. For the selected
 Registry, also propose the first platform release if it is missing.
 For ghcr.io, gh can help set up a read-only token.
@@ -115,12 +116,16 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		if first := soleName(c.Networks); first != "" && c.Cluster.Network == "" {
-			if err := files.SelectNetwork(first); err != nil {
+		if _, err := files.Declare(kind, name, intent.Network{Subnet: subnet}); err != nil {
+			return err
+		}
+		if len(c.Networks) == 0 {
+			if err := files.SelectNetwork(name); err != nil {
 				return err
 			}
+			_, err = fmt.Fprintf(t.Out, "Network %s will be the management network for Cluster %s.\n", name, c.Cluster.Name)
 		}
-		spec = intent.Network{Subnet: subnet}
+		return err
 	case "networkmember":
 		kind = "NetworkMember"
 		var member intent.NetworkMember
@@ -229,8 +234,8 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if err != nil {
 			return err
 		}
-		name = machine + "-" + c.Cluster.Name
-		spec = intent.ClusterMember{Machine: machine, Cluster: c.Cluster.Name, Role: role}
+		name = machine
+		spec = intent.ClusterMember{Machine: machine, Role: role}
 	default:
 		return errors.New(createUsage)
 	}

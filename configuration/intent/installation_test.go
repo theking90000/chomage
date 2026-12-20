@@ -100,6 +100,10 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 		public[name] = testTunnelKey(t, byte(i+1))
 		keys[name] = testKeys(t)["private-data"]
 	}
+	if _, err := c.Bootstrap(public, keys); err == nil {
+		t.Fatal("bootstrap inferred the only network without Cluster.spec.network")
+	}
+	c.Cluster.Network = "backbone"
 	base, err := c.Bootstrap(public, keys)
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +145,7 @@ func TestManagementEndpointFollowsPrivateAddress(t *testing.T) {
 		c.NetworkMembers[name] = member
 		keys[name], public[name] = testKeys(t)["private-data"], testTunnelKey(t, byte(i+1))
 	}
+	c.Cluster.Network = "backbone"
 	base, err := c.Bootstrap(public, keys)
 	if err != nil || len(base.ControlPlanes()) != 3 || base.Tunnel.Hub != "east" || len(base.Tunnel.Peers) != 4 {
 		t.Fatal("expected the lowest addressed listening control plane and all members", err)

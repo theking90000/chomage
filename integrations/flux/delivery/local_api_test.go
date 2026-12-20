@@ -172,7 +172,7 @@ func (a localAPI) instanceSchemas(t *testing.T) {
 	check("Machine", obj{"provisioning": obj{}}, false)
 	check("Machine", obj{"role": "controlplane"}, false)
 	for _, role := range []string{"controlplane", "worker", "other"} {
-		check("ClusterMember", obj{"machine": "example", "cluster": "example", "role": role}, role != "other")
+		check("ClusterMember", obj{"machine": "example", "role": role}, role != "other")
 	}
 }
 

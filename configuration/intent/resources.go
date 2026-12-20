@@ -140,6 +140,9 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, err
 			}
 		case "ClusterMember":
+			if r.hasSpecField("cluster") {
+				return Config{}, fmt.Errorf("ClusterMember %s belongs to the instance Cluster, omit spec.cluster", name)
+			}
 			if err := decodeNamed(r, &c.ClusterMembers); err != nil {
 				return Config{}, err
 			}

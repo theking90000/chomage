@@ -340,8 +340,7 @@ func (f Files) unusedPath(name string) string {
 	return path
 }
 
-// Pin the previously implicit choice without reformatting the Cluster
-// or losing comments when an editor adds the second Network.
+// SelectNetwork records the first Network without reformatting the Cluster or losing comments.
 func (f Files) SelectNetwork(name string) error {
 	return f.insertSpecField("Cluster", "", "network", name)
 }

@@ -19,7 +19,7 @@ const (
 )
 
 func (c Config) validateClusterAccess() error {
-	network := c.managementNetwork()
+	network := c.Cluster.Network
 	for name, grant := range c.ClusterAccess {
 		member, ok := c.NetworkMembers[grant.NetworkMember]
 		if !Name(name) || grant.Cluster != c.Cluster.Name {

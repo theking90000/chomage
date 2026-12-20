@@ -33,13 +33,14 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 			members[id] = m
 		}
 	}
-	local := Config{Networks: map[string]Network{name: n}, NetworkMembers: members, Machines: c.Machines}
+	local := Config{Cluster: c.Cluster, Networks: map[string]Network{name: n}, NetworkMembers: members, Machines: c.Machines}
 	// Bind verification to the exact inputs, including key rotations. The
 	// controller can do this with encrypted Key objects and no age identity.
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	enc.Encode(name)
 	enc.Encode(n)
+	enc.Encode(name == c.Cluster.Network)
 	p.Members = Topology{}
 	for _, id := range slices.Sorted(maps.Keys(members)) {
 		m := members[id]

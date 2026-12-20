@@ -243,7 +243,7 @@ func declarations(t *testing.T) (Config, Files) {
 	t.Helper()
 	c := enrollment(t)
 	c.Cluster.Trust = Trust{}
-	c.ClusterMembers = map[string]ClusterMember{"primary": {Cluster: c.Cluster.Name, Machine: "beacon", Role: "controlplane"}}
+	c.ClusterMembers = map[string]ClusterMember{"primary": {Machine: "beacon", Role: "controlplane"}}
 	f, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
@@ -258,6 +258,7 @@ func TestEncryptedInstancesRejectOfflineFields(t *testing.T) {
 	}
 	for _, test := range []struct{ path, field string }{
 		{RootFile, "trust: {}"}, {RootFile, "trust: {pending: installing}"}, {"machine-beacon.yaml", "role: ''"}, {"machine-beacon.yaml", "role: controlplane"},
+		{"clustermember-primary.yaml", "cluster: workshop"},
 	} {
 		edited := maps.Clone(f)
 		edited[test.path] = bytes.Replace(edited[test.path], []byte("spec:\n"), []byte("spec:\n  "+test.field+"\n"), 1)

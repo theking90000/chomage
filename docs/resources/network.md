@@ -27,7 +27,7 @@ spec:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `status.verifiedPlan` | string | Fingerprint of the last topology verified by bootstrap. Covers the network name and subnet, member declarations, machine roles, and encrypted WireGuard keys. |
+| `status.verifiedPlan` | string | Fingerprint of the last topology verified by bootstrap. Covers the network name, subnet, management network selection, member declarations, machine roles, and encrypted WireGuard keys. |
 | `status.verifiedPlanRecordedAt` | timestamp | UTC time when bootstrap recorded this fingerprint. Rechecking an unchanged plan leaves the time intact. An absent timestamp means the age is unknown. |
 | `status.observedGeneration` | integer | Network generation evaluated by the controller. |
 | `status.conditions` | list of objects | The `Ready` condition compares the declared topology with the last verification. Live handshakes and API firewall grants are outside this check. |

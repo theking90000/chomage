@@ -137,8 +137,18 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	keys, err := profile.OpenDesired(ctx, root, c)
 	must(t, err)
 	defer keys.Close()
-	next, c, err := proposal(ctx, answers("backbone", "10.68.0.0/24"), original, c, keys, "network")
+	networkUI := answers("", "")
+	var output bytes.Buffer
+	networkUI.Out = &output
+	next, c, err := proposal(ctx, networkUI, original, c, keys, "network")
 	must(t, err)
+	if c.Cluster.Network != "backbone" || !strings.Contains(output.String(), "management network for Cluster "+c.Cluster.Name) {
+		t.Fatal("first network was not announced and selected in the same edit")
+	}
+	withNetwork := next["beacon.yaml"]
+	if !bytes.Equal(bytes.Replace(withNetwork, []byte("  network: backbone\n"), nil, 1), original["beacon.yaml"]) {
+		t.Fatal("selecting a network changed other content in the Cluster file")
+	}
 	next, c, err = proposal(ctx, answers("", "controlplane"), next, c, keys, "clustermember")
 	must(t, err)
 	next, c, err = proposal(ctx, answers("", "-", "laptop", "10.68.0.42", "", ""), next, c, keys, "networkmember")
@@ -148,10 +158,10 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	}
 	next, c, err = proposal(ctx, answers("", "", "", "10.68.0.1", "192.0.2.10:51820", "yes", ""), next, c, keys, "networkmember")
 	must(t, err)
-	if !bytes.HasPrefix(next[declaredPath], original[declaredPath]) || !bytes.Equal(next["beacon.yaml"], original["beacon.yaml"]) {
+	if !bytes.HasPrefix(next[declaredPath], original[declaredPath]) || !bytes.Equal(next["beacon.yaml"], withNetwork) {
 		t.Fatal("rewrote the Machine or used its name as a filename")
 	}
-	for kind, name := range map[string]string{"ClusterMember": "beacon-synthetic", "NetworkMember": "beacon-backbone", "Key": "beacon-backbone-wireguard"} {
+	for kind, name := range map[string]string{"ClusterMember": "beacon", "NetworkMember": "beacon-backbone", "Key": "beacon-backbone-wireguard"} {
 		dest, e := next.Lookup(kind, name)
 		must(t, e)
 		if dest != declaredPath {
@@ -162,7 +172,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	must(t, err)
 	next, c, err = proposal(ctx, answers("home", "10.69.0.0/24"), next, c, keys, "network")
 	must(t, err)
-	if c.Cluster.Network != "backbone" {
+	if c.Cluster.Network != "backbone" || !bytes.Equal(next["beacon.yaml"], withNetwork) {
 		t.Fatal("creating a second network changed the management network")
 	}
 	next, c, err = proposal(ctx, answers("home", "", "", "10.69.0.1", "192.0.2.10:51821", "", "192.168.1.0/24"), next, c, keys, "networkmember")
