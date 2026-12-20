@@ -51,11 +51,11 @@ func (r Registry) Valid() bool {
 }
 
 // ChartRegistries lists the sources needed by ordinary Helm releases.
-// RepositoryApplication and platform credentials live in dedicated namespaces.
+// Platform credentials live in dedicated namespaces.
 func (c Config) ChartRegistries() []string {
 	names := map[string]bool{}
 	for name, app := range c.Applications {
-		if name != PlatformName && app.Repository == nil {
+		if name != PlatformName {
 			names[app.Package.Registry] = true
 		}
 	}

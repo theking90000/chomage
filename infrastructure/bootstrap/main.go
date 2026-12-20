@@ -19,7 +19,6 @@ import (
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
-	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
 func main() {
@@ -84,9 +83,6 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 		} else {
 			desired, err = files.Draft()
 		}
-	}
-	if err == nil {
-		err = flux.CheckRepositoryClient(desired)
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)

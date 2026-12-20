@@ -20,7 +20,7 @@ A Cluster defines the Git source, component versions and platform settings for o
 
 Version pins constrain installation and verification. Changing a version does not schedule an upgrade.
 
-Namespace names must be distinct, nonempty and follow the [resource naming rules](README.md#document-fields). Reserved names are `default`, `flux-system`, `chomage-crds`, `chomage-system`, `chomage-repository` and any name starting with `kube-`.
+Namespace names must be distinct, nonempty and follow the [resource naming rules](README.md#document-fields). Reserved names are `default`, `flux-system`, `chomage-crds`, `chomage-system`, `chomage-editor` and any name starting with `kube-`.
 
 The historical object `spec.trust` is rejected even when empty. Bootstrap derives CA fingerprints from the signers and reads the cluster identity from Kubernetes.
 

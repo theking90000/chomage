@@ -11,16 +11,17 @@ const (
 	OperatorName      = "chomage-operator"
 	OperatorPackage   = "operator"
 	OperatorNamespace = "chomage-system"
+	EditorNamespace   = "chomage-editor"
 	CRDNamespace      = "chomage-crds"
 )
 
 func BootstrapApplication(name string) bool {
-	return name == PlatformName || name == OperatorName || name == CRDNamespace
+	return name == PlatformName || name == OperatorName || name == CRDNamespace || name == EditorNamespace
 }
 
 func (a Application) ValidPlatform() bool {
 	return ValidApplication(PlatformName, a.Package, a.Version) &&
-		Digest(a.Digest) && len(a.Values) == 0 && a.Repository == nil
+		Digest(a.Digest) && len(a.Values) == 0
 }
 
 func (c Config) PlatformRef() string {
