@@ -69,7 +69,7 @@ func setupController(ctx context.Context, mgr ctrl.Manager, kind string, r recon
 		if err != nil {
 			return err
 		}
-		if err := mgr.AddReadyzCheck(obj.GetKind(), func(*http.Request) error {
+		if err := mgr.AddReadyzCheck(kind+"-"+obj.GetKind(), func(*http.Request) error {
 			if !informer.HasSynced() || informer.IsStopped() {
 				return errors.New("watch cache unavailable")
 			}
@@ -110,6 +110,9 @@ func run(ctx context.Context) error {
 		}
 	case "application":
 		if err := setupApplication(ctx, mgr); err != nil {
+			return err
+		}
+		if err := setupPermission(ctx, mgr); err != nil {
 			return err
 		}
 	default:

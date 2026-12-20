@@ -1,0 +1,78 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
+)
+
+func TestObservePermission(t *testing.T) {
+	ctx := t.Context()
+	p := intent.Permission{Application: "console", Rules: []intent.PermissionRule{{
+		APIGroups: []string{intent.EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get"},
+	}}}
+	spec, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, cluster, app := resource("Permission"), resource("Cluster"), resource("Application")
+	for _, item := range []*object{obj, cluster, app} {
+		item.SetNamespace("apps")
+	}
+	obj.SetName("read")
+	obj.SetGeneration(1)
+	obj.Object["spec"] = spec
+	cluster.SetName("home")
+	cluster.Object["spec"] = fields{"syncNamespace": "sync"}
+	app.SetName(p.Application)
+	api := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj, cluster, app).Build()
+	c := permissionController{Client: api, live: api}
+	key := client.ObjectKeyFromObject(obj)
+	check := func(reason string) {
+		t.Helper()
+		if result, err := c.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil || result.RequeueAfter == 0 {
+			t.Fatal(result, err)
+		}
+		if err := api.Get(ctx, key, obj); err != nil {
+			t.Fatal(err)
+		}
+		conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+		if len(conditions) != 1 || conditions[0].(fields)["reason"] != reason {
+			t.Fatalf("want %s, got %v", reason, conditions)
+		}
+	}
+	check("BootstrapRequired")
+	role, binding := fluxsource.PermissionGrant("sync", obj.GetName(), p)
+	for _, name := range role.Rules[0].Resources {
+		if strings.ContainsAny(name, "*/") {
+			t.Fatal("base resource grant includes a wildcard or subresource")
+		}
+	}
+	for _, grant := range []client.Object{&role, &binding} {
+		grant.SetUID("bootstrap-grant")
+		grant.SetLabels(map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "9d1c26df-b04f-4e16-adf5-5bcfaf045d1f"})
+		if err := api.Create(ctx, grant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("GrantReady")
+	version := obj.GetResourceVersion()
+	check("GrantReady")
+	if obj.GetResourceVersion() != version {
+		t.Fatal("unchanged status was rewritten")
+	}
+	binding.Subjects[0].Namespace = "foreign"
+	if err := api.Update(ctx, &binding); err != nil {
+		t.Fatal(err)
+	}
+	check("BootstrapRequired")
+	check("BootstrapRequired")
+}
