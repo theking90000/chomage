@@ -199,7 +199,7 @@ func deliveryGroups(changes []action) ([][]action, error) {
 	var platform, instance, access, delegation []action
 	for _, a := range changes {
 		switch {
-		case a.object.Kind == "Kustomization" && a.object.Metadata.Name == intent.PlatformSource:
+		case a.object.Kind == "Kustomization" && (a.object.Metadata.Name == intent.PlatformSource || a.object.Metadata.Name == intent.CRDSource):
 			platform = append(platform, a)
 		case a.object.Kind == "Kustomization":
 			instance = append(instance, a)

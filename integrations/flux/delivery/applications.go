@@ -21,11 +21,10 @@ type ApplicationHealth struct {
 // Take one snapshot of ordinary Applications. Bootstrap neither waits for
 // their releases nor changes its convergence decision based on this report.
 func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
-	g := k.config.GitOps
 	var apps []kubernetes.Object
 	for name := range k.config.Applications {
 		if name != intent.PlatformName {
-			apps = append(apps, kubernetes.Resource(intent.LocalAPIVersion, "Application", g.WorkloadNamespace, name, nil))
+			apps = append(apps, kubernetes.Resource(intent.LocalAPIVersion, "Application", intent.DefaultWorkloads, name, nil))
 		}
 	}
 	if len(apps) == 0 {
@@ -40,7 +39,7 @@ func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 	}
 	for i, obj := range live {
 		want := k.config.Applications[apps[i].Metadata.Name]
-		if !fluxsource.SyncedBy(obj, flux.Binding, g.SyncNamespace) || !sameApplication(want, fluxsource.Application(obj)) {
+		if !fluxsource.SyncedBy(obj, flux.Binding, intent.DefaultSync) || !sameApplication(want, fluxsource.Application(obj)) {
 			continue
 		}
 		switch fluxsource.Health(obj) {

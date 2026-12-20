@@ -87,9 +87,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	a := group[0]
 	targets := make(map[string]kubernetes.Object, len(group))
 	principals := map[string]bool{}
-	restricting := false
 	for _, ch := range group {
-		restricting = restricting || ch.restrictsCRDs()
 		targets[key(ch.object)] = ch.object
 		if ch.create && ch.object.Kind == "RoleBinding" {
 			principals[ch.object.Metadata.Name] = true
@@ -101,7 +99,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if (a.object.Kind == "Kustomization" || a.upgrade) && (action{object: o}).grantsSelfUpdate() {
 			continue
 		}
-		if a.object.Kind == "Kustomization" && a.object.Metadata.Name == intent.PlatformSource && (o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding || o.Metadata.Name == flux.Reconciler) {
+		if a.object.Kind == "Kustomization" && a.object.Metadata.Name != flux.Binding && (o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding || o.Metadata.Name == flux.Reconciler) {
 			continue
 		}
 		if target, ok := targets[key(o)]; ok {
@@ -115,9 +113,6 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		required := a.object.Kind == "ClusterRoleBinding" && o.Kind != "ClusterRoleBinding" &&
 			(o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor || o.Metadata.Name == intent.Provisioner || o.Metadata.Name == intent.ApplicationInstallerRole)
 		if principals[flux.Operator] && o.Metadata.Name == flux.Operator && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") {
-			required = true
-		}
-		if restricting && o.Kind == "ValidatingAdmissionPolicyBinding" && o.Metadata.Name == flux.CRDInstaller {
 			required = true
 		}
 		// Recheck revocation even when the initial inventory was already
@@ -259,17 +254,6 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	}
 	if next == nil || !reflect.DeepEqual(a, *next) {
 		return errConcurrent
-	}
-	if a.restrictsCRDs() {
-		if err := k.checkSource(ctx); err != nil {
-			return err
-		}
-		if err := k.checkCRDOwners(ctx); err != nil {
-			return err
-		}
-		if err := k.checkDispatch(ctx); err != nil {
-			return err
-		}
 	}
 	return k.write(ctx, a)
 }

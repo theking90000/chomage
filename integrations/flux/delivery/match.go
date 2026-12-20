@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -26,9 +25,6 @@ type action struct {
 }
 
 func (a action) description() string {
-	if a.restrictsCRDs() {
-		return "restrict " + flux.CRDInstaller + " updates to Helm-owned CRDs"
-	}
 	op := "repair"
 	if a.create {
 		op = "create"
@@ -48,7 +44,7 @@ func (a action) description() string {
 	if a.upgrade {
 		return "extend Role " + name + " to manage Applications in this namespace"
 	}
-	if a.object.Kind == "RoleBinding" && name == intent.OperatorNamespace+"/"+flux.SelfUpdate {
+	if a.object.Kind == "RoleBinding" && name == intent.PlatformNamespace+"/"+flux.SelfUpdate {
 		if a.object.Fields["subjects"] != nil {
 			return "allow the operator to apply the bundle digest selected by Git writers"
 		}
@@ -91,7 +87,7 @@ func owned(live kubernetes.Fields, path ...string) bool {
 		}
 		// The named updater can own only ref.digest on the bootstrap source.
 		if e["manager"] == flux.Operator && live["kind"] == "OCIRepository" &&
-			field(live, "metadata", "namespace") == intent.OperatorNamespace && field(live, "metadata", "name") == intent.PlatformSource &&
+			field(live, "metadata", "namespace") == intent.PlatformNamespace && field(live, "metadata", "name") == intent.PlatformSource &&
 			len(path) == 2 && path[0] == "spec" && path[1] == "ref" && reflect.DeepEqual(cur, kubernetes.Fields{"f:digest": kubernetes.Fields{}}) {
 			found = true
 			continue
@@ -241,7 +237,7 @@ func isRegistrySecret(name string) bool {
 func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	if live == nil {
 		// Check for an existing grant to revoke, without creating dormant RBAC.
-		if o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.SelfUpdate && !c.Cluster.Operator.SelfUpdate {
+		if o.Metadata.Namespace == intent.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate && !c.Cluster.Operator.SelfUpdate {
 			return nil, nil
 		}
 		return &action{object: o, create: true}, nil
@@ -257,39 +253,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
-	if o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == flux.CRDInstaller {
-		return restrictCRDs(o, want, got, live)
-	}
-	if o.Kind == "Role" && c.GitOps != nil && o.Metadata.Namespace == c.GitOps.WorkloadNamespace {
-		// A bootstrap-owned Role can gain only the missing declaration
-		// resources. All verbs, existing resources and other rules must match.
-		var additions []any
-		switch o.Metadata.Name {
-		case flux.Reconciler:
-			additions = []any{"clusteraccesses"}
-		case flux.Operator:
-			additions = []any{"registries", "permissions"}
-		case flux.NetworkController:
-			additions = []any{"clusters", "clustermembers"}
-		}
-		if additions != nil {
-			rules := want["rules"].([]any)
-			first := rules[0].(kubernetes.Fields)
-			resources := first["resources"].([]any)
-			first["resources"] = slices.DeleteFunc(slices.Clone(resources), func(name any) bool {
-				return slices.Contains(additions, name)
-			})
-			if !reflect.DeepEqual(want, got) {
-				return nil, errRole
-			}
-			a := conditional(o, live)
-			a.patch = append(a.patch,
-				kubernetes.Fields{"op": "test", "path": "/rules", "value": live["rules"]},
-				kubernetes.Fields{"op": "replace", "path": "/rules/0/resources", "value": resources})
-			return a, nil
-		}
-	}
-	if o.Kind == "RoleBinding" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == flux.SelfUpdate {
+	if o.Kind == "RoleBinding" && o.Metadata.Namespace == intent.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}
 		if got["subjects"] == nil && want["subjects"] != nil {
 			op["op"], op["value"] = "add", want["subjects"]
@@ -312,8 +276,8 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == c.GitOps.SyncNamespace ||
-		o.Metadata.Name == intent.Provisioner && o.Metadata.Namespace == c.GitOps.WorkloadNamespace && sameProvisionerRules(want, got)) {
+	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync ||
+		o.Metadata.Name == intent.Provisioner && o.Metadata.Namespace == intent.DefaultWorkloads && sameProvisionerRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
@@ -326,7 +290,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	}
 	a := conditional(o, live)
 	spec := child(got, "spec")
-	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == intent.PlatformSource {
+	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.PlatformNamespace && o.Metadata.Name == intent.PlatformSource {
 		ref := maps.Clone(child(spec, "ref"))
 		pin := field(want, "spec", "ref", "digest")
 		change, err := fluxsource.DigestChange(field(ref, "digest"), pin)

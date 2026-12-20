@@ -13,12 +13,12 @@ import (
 )
 
 const (
-	baseRole      = "Role/applications/chomage-reconcile"
-	baseBinding   = "RoleBinding/applications/chomage-reconcile"
-	helmRepo      = "HelmRepository/applications/chomage"
-	gitRepo       = "GitRepository/sync/chomage"
-	kustomization = "Kustomization/sync/chomage"
-	secret        = "Secret/sync/git-reader"
+	baseRole      = "Role/chomage-apps/chomage-reconcile"
+	baseBinding   = "RoleBinding/chomage-apps/chomage-reconcile"
+	helmRepo      = "HelmRepository/chomage-apps/chomage"
+	gitRepo       = "GitRepository/chomage-sync/chomage"
+	kustomization = "Kustomization/chomage-sync/chomage"
+	secret        = "Secret/chomage-sync/git-reader"
 )
 
 func TestCompareAll(t *testing.T) {
@@ -57,7 +57,7 @@ func TestCompareAll(t *testing.T) {
 
 func TestForeignBindingBlocksConvergenceAndRoleCreation(t *testing.T) {
 	foreign := obj{
-		"metadata": obj{"namespace": "applications", "name": "rogue"},
+		"metadata": obj{"namespace": "chomage-apps", "name": "rogue"},
 		"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler},
 	}
 	k, f := fixture(t, "complete", oci)
@@ -74,7 +74,7 @@ func TestForeignBindingBlocksConvergenceAndRoleCreation(t *testing.T) {
 
 }
 
-func TestExtendFluxRoleForClusterAccess(t *testing.T) {
+func TestRefuseUnexpectedFluxRoleDrift(t *testing.T) {
 	k, f := fixture(t, "complete", oci)
 	rule := f.live[baseRole]["rules"].([]any)[0].(obj)
 	resources := rule["resources"].([]any)
@@ -83,10 +83,8 @@ func TestExtendFluxRoleForClusterAccess(t *testing.T) {
 		t.Fatal("missing ClusterAccess permission")
 	}
 	rule["resources"] = slices.Delete(slices.Clone(resources), i, i+1)
-	changes, err := k.inspectAll(t.Context(), k.desired())
-	must(t, err)
-	if len(changes) != 1 || key(changes[0].object) != baseRole || len(changes[0].patch) != 4 {
-		t.Fatal("expected one guarded role extension")
+	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
+		t.Fatal("silently expanded a restricted grant")
 	}
 	rule["verbs"] = []any{"*"}
 	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
@@ -151,7 +149,7 @@ func TestUpgradeOnlyIntactCore(t *testing.T) {
 		"missing identity":                func(f *fakeAPI) { delete(f.live, secret) },
 		"missing binding":                 func(f *fakeAPI) { delete(f.live, baseBinding) },
 		"missing Role":                    func(f *fakeAPI) { delete(f.live, baseRole) },
-		"missing reconciler account":      func(f *fakeAPI) { delete(f.live, "ServiceAccount/sync/chomage-reconcile") },
+		"missing reconciler account":      func(f *fakeAPI) { delete(f.live, "ServiceAccount/chomage-sync/chomage-reconcile") },
 		"workload inheriting credentials": func(f *fakeAPI) { f.pods = []any{obj{}} },
 		"wrong subject":                   func(f *fakeAPI) { f.live[baseBinding]["subjects"].([]any)[0].(obj)["namespace"] = "other" },
 		"third party rule manager": func(f *fakeAPI) {
@@ -170,13 +168,13 @@ func TestUpgradeOnlyIntactCore(t *testing.T) {
 		},
 		"timing drift": func(f *fakeAPI) { child(f.live[gitRepo], "spec")["interval"] = "2m0s" },
 		"external binding": func(f *fakeAPI) {
-			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler}}}
+			f.bindings = []any{obj{"metadata": obj{"namespace": "chomage-apps", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler}}}
 		},
 		"external SA privileges": func(f *fakeAPI) {
-			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": []any{obj{"kind": "ServiceAccount", "name": "chomage-app-example", "namespace": "applications"}}}}
+			f.bindings = []any{obj{"metadata": obj{"namespace": "chomage-apps", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": []any{obj{"kind": "ServiceAccount", "name": "chomage-app-example", "namespace": "chomage-apps"}}}}
 		},
 		"implicit release SA namespace": func(f *fakeAPI) {
-			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": []any{obj{"kind": "ServiceAccount", "name": "chomage-app-example"}}}}
+			f.bindings = []any{obj{"metadata": obj{"namespace": "chomage-apps", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": []any{obj{"kind": "ServiceAccount", "name": "chomage-app-example"}}}}
 		},
 		"latent release": func(f *fakeAPI) { f.releases = []any{obj{}} },
 		"paginated RBAC": func(f *fakeAPI) { f.incomplete = true },
@@ -229,11 +227,11 @@ func TestUpgradeRechecksAllEvidence(t *testing.T) {
 			case "chart":
 				delete(f.live[helmRepo], "status")
 			case "alias":
-				f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler}}}
+				f.bindings = []any{obj{"metadata": obj{"namespace": "chomage-apps", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler}}}
 			case "latent":
 				f.releases = []any{obj{}}
 			case "namespace":
-				child(f.live["Namespace//applications"], "metadata")["uid"] = k.config.Cluster.Trust.SystemUID
+				child(f.live["Namespace//chomage-apps"], "metadata")["uid"] = k.config.Cluster.Trust.SystemUID
 			case "different cluster":
 				child(f.live["Namespace//kube-system"], "metadata")["uid"] = "11111111-1234-1234-1234-222222222222"
 			case "wrong rule":

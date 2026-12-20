@@ -28,7 +28,7 @@ func TestDeliveryScope(t *testing.T) {
 				t.Fatal("unverified chart scope", other)
 			}
 		}
-		k.config.GitOps.WorkloadNamespace = "another"
+		k.config.GitOps.Repository += "/another"
 		if k.checkScope() == nil || k.checkSource(t.Context()) == nil {
 			t.Fatal("scope followed shared pointer")
 		}

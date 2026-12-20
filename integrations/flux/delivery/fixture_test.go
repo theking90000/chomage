@@ -102,7 +102,7 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 			spec["force"] = false
 			status["lastAppliedRevision"] = revision
 			status["lastAttemptedRevision"] = revision
-			if o.Metadata.Name == intent.PlatformSource {
+			if o.Metadata.Name == intent.PlatformSource || o.Metadata.Name == intent.CRDSource {
 				status["lastAppliedRevision"] = testPlatform().Digest
 				status["lastAttemptedRevision"] = testPlatform().Digest
 			}
@@ -153,7 +153,7 @@ func fixture(t *testing.T, mode string, charts string) (*client, *fakeAPI) {
 		withCharts := c
 		withCharts.Charts = oci
 		for _, o := range flux.BindingResources(withCharts, a.identity, a.knownHosts) {
-			if releaseObject(o) {
+			if o.Kind == "HelmRepository" {
 				f.expected[key(o)] = o
 			}
 		}
@@ -207,22 +207,22 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			items, api, kind = []any{}, "batch/v1", "CronJobList"
 		case "/api/v1/namespaces/chomage-system/pods":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-provisioner&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
+		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-provisioner&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/api/v1/namespaces/chomage-editor/serviceaccounts",
 			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-editor/kustomizations",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-editor/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-editor/rolebindings",
-			"/apis/rbac.authorization.k8s.io/v1/namespaces/sync/roles",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-sync/roles",
 			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-editor/helmreleases",
-			"/apis/chomage.dev/v1/namespaces/applications/clusters", "/apis/chomage.dev/v1/namespaces/applications/applications",
-			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-crds/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-system/kustomizations",
-			"/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/roles",
-			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/rolebindings",
-			"/apis/rbac.authorization.k8s.io/v1/namespaces/sync/rolebindings",
-			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-crds/helmreleases",
+			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-sync/helmreleases",
+			"/apis/chomage.dev/v1/namespaces/chomage-apps/clusters", "/apis/chomage.dev/v1/namespaces/chomage-apps/applications",
+			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-sync/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-system/kustomizations",
+			"/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-sync/rolebindings",
 			"/api/v1/namespaces/chomage-system/serviceaccounts",
-			"/apis/rbac.authorization.k8s.io/v1/namespaces/applications/roles",
+			"/api/v1/namespaces/chomage-sync/serviceaccounts",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-apps/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-system/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-system/rolebindings",
 			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-system/helmreleases":
@@ -243,15 +243,15 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			}
 		case "/apis/rbac.authorization.k8s.io/v1/rolebindings":
 			items, api, kind = []any{}, rbac, "RoleBindingList"
-		case "/apis/rbac.authorization.k8s.io/v1/namespaces/applications/rolebindings":
+		case "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-apps/rolebindings":
 			items = append([]any{}, f.bindings...)
 			for _, o := range f.live {
-				if o["kind"] == "RoleBinding" && field(o, "metadata", "namespace") == "applications" {
+				if o["kind"] == "RoleBinding" && field(o, "metadata", "namespace") == "chomage-apps" {
 					items = append(items, o)
 				}
 			}
 			api, kind = rbac, "RoleBindingList"
-		case "/apis/helm.toolkit.fluxcd.io/v2/namespaces/applications/helmreleases?limit=1":
+		case "/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-apps/helmreleases?limit=1":
 			items, api, kind = f.releases, "helm.toolkit.fluxcd.io/v2", "HelmReleaseList"
 		default:
 			t.Fatal("unexpected list", path)

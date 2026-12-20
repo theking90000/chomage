@@ -20,7 +20,7 @@ func permissionObject(o kubernetes.Object) bool {
 }
 
 func grantObjects(c intent.Config, name, applicationUID string) []kubernetes.Object {
-	ns := c.GitOps.SyncNamespace
+	ns := intent.DefaultSync
 	role, binding := source.PermissionGrant(ns, name, c.Permissions[name], applicationUID)
 	return flux.Owned(c, []kubernetes.Object{
 		kubernetes.Resource(rbac, "Role", ns, role.Name, kubernetes.Fields{"rules": role.Rules}),
@@ -31,7 +31,6 @@ func grantObjects(c intent.Config, name, applicationUID string) []kubernetes.Obj
 // Resolve only referenced Applications. A recreated object with the same name
 // has a different runtime account and cannot use its predecessor's grant.
 func (k client) permissionApplications(ctx context.Context) (map[string]string, error) {
-	g := k.config.GitOps
 	uids := map[string]string{}
 	for name, p := range k.config.Permissions {
 		a, ok := k.config.Applications[p.Application]
@@ -40,12 +39,12 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 		}
 		uids[p.Application] = ""
 	}
-	if len(uids) == 0 || k.uids["Namespace//"+g.WorkloadNamespace] == "" {
+	if len(uids) == 0 || k.uids["Namespace//"+intent.DefaultWorkloads] == "" {
 		return uids, nil
 	}
 	var apps []kubernetes.Object
 	for _, name := range slices.Sorted(maps.Keys(uids)) {
-		apps = append(apps, kubernetes.Resource(intent.LocalAPIVersion, "Application", g.WorkloadNamespace, name, nil))
+		apps = append(apps, kubernetes.Resource(intent.LocalAPIVersion, "Application", intent.DefaultWorkloads, name, nil))
 	}
 	live, err := k.readAll(ctx, apps)
 	if apierrors.IsNotFound(err) {
@@ -60,7 +59,7 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 		if obj == nil {
 			continue
 		}
-		if !source.SyncedBy(obj, flux.Binding, g.SyncNamespace) {
+		if !source.SyncedBy(obj, flux.Binding, intent.DefaultSync) {
 			return nil, fmt.Errorf("cannot verify Flux ownership of Application %s", name)
 		}
 		if sameApplication(k.config.Applications[name], source.Application(obj)) {
@@ -73,7 +72,7 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 // List both collections, including orphans. A deleted Permission has no
 // status to consult, and an alternate binding could inherit a changed Role.
 func (k client) planPermissions(ctx context.Context, p *permissionPlan) error {
-	ns := k.config.GitOps.SyncNamespace
+	ns := intent.DefaultSync
 	names := map[string]bool{}
 	for name := range k.config.Permissions {
 		names[name] = true
@@ -144,7 +143,7 @@ func (k client) planGrant(name, applicationUID string, live map[string]kubernete
 				}
 				s, _ := subjects[0].(kubernetes.Fields)
 				app, ok := strings.CutPrefix(field(s, "namespace"), intent.ApplicationPrefix)
-				if s["kind"] != "ServiceAccount" || !intent.ValidApplicationAccount(field(s, "name")) || !ok || !intent.Name(app) || intent.BootstrapApplication(app) {
+				if s["kind"] != "ServiceAccount" || !intent.ValidApplicationAccount(field(s, "name")) || !ok || !intent.Name(app) || app == intent.PlatformName {
 					return errRole
 				}
 				retargeted = app != grant.Application

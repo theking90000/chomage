@@ -12,7 +12,6 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
-	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 func TestOperatorDelegation(t *testing.T) {
@@ -25,8 +24,8 @@ func TestOperatorDelegation(t *testing.T) {
 	app.Digest = declared
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: app}
 	k.config.Cluster.Operator.SelfUpdate = true
-	const id = "OCIRepository/chomage-system/chomage-platform"
-	const grant = "RoleBinding/chomage-system/" + flux.SelfUpdate
+	const id = "OCIRepository/chomage-sync/chomage-platform"
+	const grant = "RoleBinding/chomage-sync/" + flux.SelfUpdate
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 	}
@@ -43,7 +42,7 @@ func TestOperatorDelegation(t *testing.T) {
 			return nil, nil
 		}
 		data, err := api.run(ctx, method, path, body)
-		if method == "POST" && strings.Contains(path, "/namespaces/sync/kustomizations?") && err == nil {
+		if method == "POST" && strings.Contains(path, "/namespaces/chomage-sync/kustomizations?") && err == nil && strings.Contains(string(body), `"name":"chomage"`) {
 			api.platformChildren(k)
 		}
 		return data, err
@@ -111,7 +110,7 @@ func TestOperatorSecret(t *testing.T) {
 		t.Fatal("expected one new operator secret")
 	}
 	obj := changes[0].object
-	if key(obj) != "Secret/sync/chomage-operator-age" || obj.Fields["immutable"] != true || field(obj.Fields, "data", "identity") != base64.StdEncoding.EncodeToString(k.operatorIdentity) {
+	if key(obj) != "Secret/chomage-sync/chomage-operator-age" || obj.Fields["immutable"] != true || field(obj.Fields, "data", "identity") != base64.StdEncoding.EncodeToString(k.operatorIdentity) {
 		t.Fatal("wrong identity or namespace")
 	}
 	must(t, k.bindScope())
@@ -151,23 +150,23 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 		t.Fatalf("applied %d of %d changes with %d revision checks", len(out.Applied), len(changes), checks)
 	}
 	syncIndex := slices.Index(api.writes, "create "+kustomization)
-	platformIndex := slices.Index(api.writes, "create Kustomization/chomage-system/chomage-platform")
-	sourceIndex := slices.Index(api.writes, "create OCIRepository/chomage-system/chomage-platform")
+	platformIndex := slices.Index(api.writes, "create Kustomization/chomage-sync/chomage-platform")
+	sourceIndex := slices.Index(api.writes, "create OCIRepository/chomage-sync/chomage-platform")
 	if sourceIndex < 0 || sourceIndex >= platformIndex || platformIndex >= syncIndex {
 		t.Fatal("platform delivery order", api.writes)
 	}
-	if api.live["Secret/sync/git-writer"] != nil || field(api.live["Secret/chomage-editor/git-reader"], "data", "identity") != base64.StdEncoding.EncodeToString(k.credentials.identity) || field(api.live["Secret/chomage-editor/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
+	if api.live["Secret/chomage-sync/git-writer"] != nil || field(api.live["Secret/chomage-editor/git-reader"], "data", "identity") != base64.StdEncoding.EncodeToString(k.credentials.identity) || field(api.live["Secret/chomage-editor/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/chomage-sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
 		t.Fatal("Git identity separation")
 	}
-	if field(api.live["HelmRepository/applications/packages"], "spec", "secretRef", "name") != "chomage-registry-packages" {
+	if field(api.live["HelmRepository/chomage-apps/packages"], "spec", "secretRef", "name") != "chomage-registry-packages" {
 		t.Fatal("missing chart credential")
 	}
-	source := api.live["OCIRepository/chomage-system/chomage-platform"]
-	sync := api.live["Kustomization/chomage-system/chomage-platform"]
+	source := api.live["OCIRepository/chomage-sync/chomage-platform"]
+	sync := api.live["Kustomization/chomage-sync/chomage-platform"]
 	if field(source, "spec", "secretRef", "name") != flux.RegistrySecret || len(child(sync, "spec")["patches"].([]any)) != 2 {
 		t.Fatal("missing registry credentials for private bundle, charts or image")
 	}
-	for _, ns := range []string{"chomage-system", "chomage-crds", "chomage-editor"} {
+	for _, ns := range []string{"chomage-system", "chomage-sync", "chomage-editor"} {
 		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth["pull"]) {
 			t.Fatal("registry projection", ns)
 		}
@@ -176,7 +175,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("second reconciliation", err)
 	}
-	const pull = "Secret/applications/chomage-registry-packages"
+	const pull = "Secret/chomage-apps/chomage-registry-packages"
 	delete(api.live, pull)
 	changes, err = k.inspectAll(ctx, k.desired())
 	if err != nil || len(changes) != 1 || key(changes[0].object) != pull {
@@ -184,35 +183,39 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	}
 }
 
-func TestNewControllerInExistingRelease(t *testing.T) {
+func TestRejectMissingPlatformGrant(t *testing.T) {
 	k, api := fixture(t, "complete", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
-		if o.Metadata.Name != flux.NetworkController {
-			api.live[key(o)] = serverObject(t, o)
+		api.live[key(o)] = serverObject(t, o)
+	}
+	api.platformChildren(k)
+	for _, id := range []string{"RoleBinding/chomage-apps/chomage-network", "ServiceAccount/chomage-sync/chomage-platform", "ClusterRoleBinding//chomage-crds-install"} {
+		live := api.live[id]
+		delete(api.live, id)
+		if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
+			t.Fatalf("accepted missing grant or identity %s", id)
 		}
+		api.live[id] = live
 	}
-	deployment := kubernetes.Resource("apps/v1", "Deployment", intent.OperatorNamespace, flux.Operator+"-network", nil)
-	api.expected[key(deployment)] = deployment
-	api.live[key(deployment)] = serverObject(t, deployment)
-	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
-		t.Fatal("granted an existing workload missing permissions")
+	for _, id := range []string{bundleSync, operatorRelease} {
+		obj := api.expected[id]
+		obj.Metadata.Namespace = intent.DefaultSync
+		obj.Metadata.Name = "unapproved"
+		api.expected[key(obj)] = obj
+		api.live[key(obj)] = serverObject(t, obj)
+		if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
+			t.Fatalf("accepted extra %s in sync namespace", obj.Kind)
+		}
+		delete(api.live, key(obj))
 	}
-	delete(api.live, key(deployment))
-	changes, err := k.inspectAll(t.Context(), k.desired())
-	must(t, err)
-	if len(changes) != 3 {
-		t.Fatal("expected only network account, role and binding", len(changes))
-	}
-	must(t, k.bindScope())
-	must(t, k.applyChanges(t.Context(), changes, nil, &Result{}))
 }
 
 func TestOperatorBootstrap(t *testing.T) {
-	k, api := fixture(t, "core", oci)
+	k, api := fixture(t, "empty", oci)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
@@ -224,15 +227,25 @@ func TestOperatorBootstrap(t *testing.T) {
 	must(t, err)
 	must(t, k.bindScope())
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
-	const sourceID = "OCIRepository/chomage-system/chomage-platform"
-	const syncID = "Kustomization/chomage-system/chomage-platform"
+	const sourceID = "OCIRepository/chomage-sync/chomage-platform"
+	const syncID = "Kustomization/chomage-sync/chomage-platform"
 	source, sync := api.live[sourceID], api.live[syncID]
 	for _, o := range k.desired() {
 		if o.Kind == "HelmRelease" || o.Kind == "OCIRepository" && key(o) != sourceID {
 			t.Fatal("bootstrap owns a Flux child")
 		}
 	}
-	if field(sync, "spec", "serviceAccountName") != intent.PlatformSource || field(sync, "spec", "sourceRef", "name") != intent.PlatformSource ||
+	schema := child(api.live[schemaSync], "spec")
+	if schema["serviceAccountName"] != flux.CRDInstaller || schema["path"] != "./crds" || schema["prune"] != false || schema["wait"] != true || field(schema, "sourceRef", "name") != intent.PlatformSource {
+		t.Fatal("missing dedicated, non-pruning CRD sync")
+	}
+	for _, syncID := range []string{bundleSync, kustomization} {
+		deps, _ := child(api.live[syncID], "spec")["dependsOn"].([]any)
+		if len(deps) != 1 || field(deps[0].(obj), "name") != intent.CRDSource {
+			t.Fatalf("%s must wait on schemas", syncID)
+		}
+	}
+	if field(sync, "spec", "path") != "./components" || field(sync, "spec", "serviceAccountName") != intent.PlatformSource || field(sync, "spec", "sourceRef", "name") != intent.PlatformSource ||
 		child(sync, "spec")["wait"] != true || child(sync, "spec")["prune"] != true || child(sync, "spec")["patches"] != nil ||
 		field(source, "spec", "ref", "digest") != testPlatform().Digest || field(source, "spec", "url") != "oci://registry.example.org/chomage/releases/chomage" {
 		t.Fatal("missing isolated platform source or sync")
@@ -255,40 +268,6 @@ func TestOperatorBootstrap(t *testing.T) {
 	child(source, "spec")["url"] = "oci://another/repo"
 	if _, err = compareObject(k.config, api.expected[sourceID], source); err == nil {
 		t.Fatal("authorized another source")
-	}
-}
-
-func TestControllerObservationUpgrade(t *testing.T) {
-	k, api := fixture(t, "complete", oci)
-	k.config.Registry = "packages"
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
-	for _, o := range k.desired() {
-		api.expected[key(o)] = o
-		if o.Metadata.Name != flux.OperatorSync {
-			api.live[key(o)] = serverObject(t, o)
-		}
-	}
-	for name, resources := range map[string][]any{flux.Operator: {"applications", "clusters", "machines"}, flux.NetworkController: {"networks", "networkmembers", "machines", "keys"}} {
-		rule := api.live["Role/applications/"+name]["rules"].([]any)[0].(obj)
-		rule["resources"] = resources
-		verbs := rule["verbs"]
-		rule["verbs"] = []any{"*"}
-		if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
-			t.Fatal("accepted additional permissions")
-		}
-		rule["verbs"] = verbs
-	}
-	api.releases = []any{obj{}} // Unrelated workloads are already running.
-	changes, err := k.inspectAll(t.Context(), k.desired())
-	must(t, err)
-	if len(changes) != 4 {
-		t.Fatal("expected scoped controller reads", len(changes))
-	}
-	must(t, k.bindScope())
-	must(t, k.applyChanges(t.Context(), changes, nil, &Result{}))
-	if changes, err = k.inspectAll(t.Context(), k.desired()); err != nil || len(changes) != 0 {
-		t.Fatal("unstable observer permissions", err)
 	}
 }
 
@@ -320,7 +299,7 @@ func TestChartRegistryIsolation(t *testing.T) {
 				t.Fatal("incorrect chart source for", name)
 			}
 		case "Secret":
-			if o.Metadata.Namespace != k.config.GitOps.WorkloadNamespace {
+			if o.Metadata.Namespace != intent.DefaultWorkloads {
 				continue
 			}
 			credentials++
@@ -349,7 +328,7 @@ func TestRegistryWithdrawal(t *testing.T) {
 		"former":   {Repository: "registry.example.org/team", Credential: "login"},
 	}
 	c.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
-	ns := c.GitOps.WorkloadNamespace
+	ns := intent.DefaultWorkloads
 	k.uids = map[string]string{"Namespace//" + ns: "present"}
 	objects := map[string]obj{}
 	for _, o := range k.desired() {

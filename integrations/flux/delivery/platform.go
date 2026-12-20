@@ -22,26 +22,25 @@ const platformSync = "platform Kustomization at the selected bundle revision"
 // Require the same unique Cluster and platform Application as the checkout.
 // The instance Kustomization's status alone cannot prove these still exist.
 func (k client) liveDeclarations(ctx context.Context) (kubernetes.Fields, deliveryState, error) {
-	g := k.config.GitOps
-	cluster := kubernetes.Resource(intent.LocalAPIVersion, "Cluster", g.WorkloadNamespace, k.config.Cluster.Name, nil)
+	cluster := kubernetes.Resource(intent.LocalAPIVersion, "Cluster", intent.DefaultWorkloads, k.config.Cluster.Name, nil)
 	clusters, err := k.list(ctx, cluster.APIVersion, cluster.Kind, collection(cluster))
 	if err != nil {
 		return nil, deliveryState{}, fmt.Errorf("cannot observe the live Cluster for platform delegation, %w", observe.ErrRead)
 	}
-	if len(clusters) != 1 || !sameObject(cluster, clusters[0]) || !fluxsource.SyncedBy(clusters[0], flux.Binding, g.SyncNamespace) {
+	if len(clusters) != 1 || !sameObject(cluster, clusters[0]) || !fluxsource.SyncedBy(clusters[0], flux.Binding, intent.DefaultSync) {
 		return nil, deliveryState{"expected one active Git-managed Cluster, check the instance Kustomization", blocked}, nil
 	}
-	syncNS, enabled, valid := fluxsource.Delegation(clusters[0])
-	if !valid || syncNS != g.SyncNamespace || enabled != k.config.Cluster.Operator.SelfUpdate {
+	enabled, valid := fluxsource.Delegation(clusters[0])
+	if !valid || enabled != k.config.Cluster.Operator.SelfUpdate {
 		return nil, deliveryState{"stale Cluster self-update delegation, check the applied Git revision", blocked}, nil
 	}
-	app, err := k.get(ctx, kubernetes.Resource(intent.LocalAPIVersion, "Application", g.WorkloadNamespace, intent.PlatformName, nil))
+	app, err := k.get(ctx, kubernetes.Resource(intent.LocalAPIVersion, "Application", intent.DefaultWorkloads, intent.PlatformName, nil))
 	if err != nil {
 		return nil, deliveryState{}, fmt.Errorf("cannot observe the live platform Application, %w", observe.ErrRead)
 	}
 	want := k.config.Applications[intent.PlatformName]
 	got := fluxsource.Application(app)
-	if !fluxsource.SyncedBy(app, flux.Binding, g.SyncNamespace) || !got.ValidPlatform() || got.Package != want.Package || got.Digest != want.Digest || got.Version != want.Version {
+	if !fluxsource.SyncedBy(app, flux.Binding, intent.DefaultSync) || !got.ValidPlatform() || got.Package != want.Package || got.Digest != want.Digest || got.Version != want.Version {
 		return nil, deliveryState{message: "waiting for Git to publish the declared Application/chomage in Kubernetes"}, nil
 	}
 	return app, deliveryState{}, nil
@@ -92,11 +91,14 @@ func (k client) delegatedStatus(ctx context.Context, app kubernetes.Fields, sele
 // The platform Kustomization waits for all platform releases. During a health wait
 // the attempted revision advances before the applied revision. Inspect the
 // children in that window to expose the cause of the wait.
-func (k client) bundleStatus(ctx context.Context, source, sync kubernetes.Fields) (deliveryState, error) {
+func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernetes.Fields) (deliveryState, error) {
 	if !current(source, "OCIRepository", "") {
 		return fluxWait(source, "the pinned Chomage OCI artifact"), nil
 	}
 	revision := field(source, "status", "artifact", "revision")
+	if !current(schemas, "Kustomization", revision) {
+		return fluxWait(schemas, "CRD Kustomization at the selected bundle revision"), nil
+	}
 	applied := current(sync, "Kustomization", revision)
 	if !applied {
 		ready := condition(sync, "Ready")
@@ -105,7 +107,7 @@ func (k client) bundleStatus(ctx context.Context, source, sync kubernetes.Fields
 			return fluxWait(sync, platformSync), nil
 		}
 	}
-	const ns = intent.OperatorNamespace
+	const ns = intent.PlatformNamespace
 	components := flux.PlatformComponents()
 	var objects []kubernetes.Object
 	for _, component := range components {
@@ -132,13 +134,12 @@ func (k client) bundleStatus(ctx context.Context, source, sync kubernetes.Fields
 		}
 		pin := field(chart, "spec", "ref", "digest")
 		spec := child(release, "spec")
-		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || spec["serviceAccountName"] != component.Installer ||
-			!fluxsource.PlatformChartRef(spec, name, space)) {
+		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || !component.ValidRelease(spec)) {
 			return deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + name, blocked}, nil
 		}
 		if !fluxsource.ReconciliationEnabled(spec) || !current(release, "HelmRelease", pin) {
 			state := fluxWait(release, "HelmRelease/"+name+" at the selected chart digest")
-			if name != flux.CRDs && state.stop == "" {
+			if state.stop == "" {
 				state = k.scheduling(ctx, space, state)
 			}
 			return state, nil
@@ -152,22 +153,24 @@ func (k client) bundleStatus(ctx context.Context, source, sync kubernetes.Fields
 }
 
 func (k client) rollout(ctx context.Context, values map[string]kubernetes.Fields) (deliveryState, error) {
-	workload := k.config.GitOps.WorkloadNamespace
-	if workload == "" || field(values[flux.Operator], "workloadNamespace") != workload {
+	workload := intent.DefaultWorkloads
+	if field(values[flux.Operator], "workloadNamespace") != workload {
 		return deliveryState{"operator HelmRelease targets an unexpected workload namespace", blocked}, nil
 	}
-	if field(values[flux.Editor], "binding") != k.config.GitOps.SyncNamespace+"/"+flux.Binding {
+	if field(values[flux.Editor], "binding") != intent.DefaultSync+"/"+flux.Binding {
 		return deliveryState{"editor HelmRelease targets an unexpected Git binding", blocked}, nil
 	}
-	controllers := []struct{ namespace, name, release, container, account, mode string }{
-		{intent.OperatorNamespace, flux.Operator, flux.Operator, "operator", flux.Operator, "application"},
-		{intent.OperatorNamespace, flux.Operator + "-network", flux.Operator, "operator", flux.NetworkController, "network"},
-		{intent.OperatorNamespace, flux.Operator + "-provision", flux.Operator, "operator", intent.Provisioner, "provision"},
-		{flux.Editor, flux.Editor, flux.Editor, "editor", flux.Editor, ""},
+	type workloadSpec struct {
+		flux.PlatformDeployment
+		namespace, release, container string
 	}
+	var controllers []workloadSpec
 	var objects []kubernetes.Object
-	for _, controller := range controllers {
-		objects = append(objects, kubernetes.Resource("apps/v1", "Deployment", controller.namespace, controller.name, nil))
+	for _, component := range flux.PlatformComponents() {
+		for _, dep := range component.Deployments {
+			controllers = append(controllers, workloadSpec{dep, component.Namespace, component.Name, component.Chart})
+			objects = append(objects, kubernetes.Resource("apps/v1", "Deployment", component.Namespace, dep.Name, nil))
+		}
 	}
 	deployments, err := k.readAll(ctx, objects)
 	if err != nil {
@@ -190,11 +193,11 @@ func (k client) rollout(ctx context.Context, values map[string]kubernetes.Fields
 			return deliveryState{"Deployment/" + name + " rollout failed, progress deadline exceeded" + recovery, failed}, nil
 		}
 		pod := d.Spec.Template.Spec
-		if !complete || pod.ServiceAccountName != controller.account || !intent.Digest(digest) ||
+		if !complete || pod.ServiceAccountName != controller.Account || !intent.Digest(digest) ||
 			len(pod.Containers) != 1 || pod.Containers[0].Name != controller.container || pod.Containers[0].Image != want {
 			return k.scheduling(ctx, controller.namespace, deliveryState{message: "waiting for Deployment/" + name + " rollout at the selected image"}), nil
 		}
-		if controller.mode != "" && !slices.Equal(pod.Containers[0].Args, []string{controller.mode, workload}) {
+		if controller.Mode != "" && !slices.Equal(pod.Containers[0].Args, []string{controller.Mode, workload}) {
 			return deliveryState{"Deployment/" + name + " has unexpected controller or workload namespace arguments", blocked}, nil
 		}
 	}
@@ -208,7 +211,9 @@ func (k client) scheduling(ctx context.Context, namespace string, state delivery
 	}
 	for _, pod := range pods {
 		account := field(pod, "spec", "serviceAccountName")
-		if account != flux.Operator && account != flux.NetworkController && account != intent.Provisioner && account != flux.Editor {
+		if !slices.ContainsFunc(flux.PlatformComponents(), func(c flux.PlatformComponent) bool {
+			return c.Namespace == namespace && slices.ContainsFunc(c.Deployments, func(d flux.PlatformDeployment) bool { return d.Account == account })
+		}) {
 			continue
 		}
 		scheduled := condition(pod, "PodScheduled")

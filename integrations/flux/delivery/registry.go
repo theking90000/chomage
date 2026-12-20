@@ -15,7 +15,7 @@ import (
 // cannot strand credentials. Only request registry objects for this instance.
 func (k client) retiredRegistries(ctx context.Context) ([]action, error) {
 	c := k.config
-	ns := c.GitOps.WorkloadNamespace
+	ns := intent.DefaultWorkloads
 	if k.uids["Namespace//"+ns] == "" || c.PlatformRef() == "" {
 		return nil, nil
 	}

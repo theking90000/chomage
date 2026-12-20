@@ -14,7 +14,7 @@ import (
 
 func TestReadAllUsesOneCompleteList(t *testing.T) {
 	_, f := fixture(t, "complete", "")
-	objects := []kubernetes.Object{f.expected["Namespace//sync"], f.expected["Namespace//applications"]}
+	objects := []kubernetes.Object{f.expected["Namespace//chomage-sync"], f.expected["Namespace//chomage-apps"]}
 	first, second := f.live[key(objects[0])], f.live[key(objects[1])]
 	delete(first, "apiVersion")
 	delete(first, "kind")
@@ -143,7 +143,7 @@ func TestCoreModeCannotForgetAuthority(t *testing.T) {
 }
 
 func TestRejectGrantOfChangedRole(t *testing.T) {
-	for _, id := range []string{baseRole, "ServiceAccount/sync/chomage-reconcile"} {
+	for _, id := range []string{baseRole, "ServiceAccount/chomage-sync/chomage-reconcile"} {
 		k, f, grant := staged(t)
 		delete(child(child(f.live[id], "metadata"), "labels"), flux.OwnerLabel)
 		if err := k.apply(t.Context(), grant); err == nil || len(f.writes) != 0 {
