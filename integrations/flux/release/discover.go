@@ -1,6 +1,4 @@
-// Package release discovers the first Git pin for an explicit registry edit.
-// A future public-registry init could reuse the same selection and checks
-// without credentials. Today init and reconciliation never call this package.
+// Package release selects exact OCI pins for the CLI and the cluster updater.
 package release
 
 import (
@@ -12,8 +10,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/blang/semver/v4"
 	oci "github.com/opencontainers/image-spec/specs-go/v1"
-	"golang.org/x/mod/semver"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -22,16 +20,19 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
-func candidates(tags []string) []string {
-	var stable []string
+func candidates(tags []string) []semver.Version {
+	var stable []semver.Version
 	for _, tag := range tags {
-		v := "v" + tag
-		if len(tag) <= 128 && semver.Canonical(v) == v && semver.Prerelease(v) == "" {
-			stable = append(stable, tag)
+		if len(tag) > 128 {
+			continue
+		}
+		v, err := semver.Parse(tag)
+		if err == nil && len(v.Pre) == 0 && len(v.Build) == 0 {
+			stable = append(stable, v)
 		}
 	}
-	slices.SortFunc(stable, func(a, b string) int { return semver.Compare("v"+b, "v"+a) })
-	return slices.Compact(stable)
+	slices.SortFunc(stable, func(a, b semver.Version) int { return b.Compare(a) })
+	return slices.CompactFunc(stable, semver.Version.Equals)
 }
 
 // Guard the token exchange as well as registry requests. A bearer challenge
@@ -60,14 +61,29 @@ func Discover(ctx context.Context, r intent.Registry, pkg intent.Package, user s
 }
 
 func discover(ctx context.Context, r intent.Registry, pkg intent.Package, user string, token []byte, transport http.RoundTripper) (intent.Application, error) {
-	var none intent.Application
+	if user == "" || len(token) == 0 {
+		return intent.Application{}, errors.New("release discovery requires a registry and pull login")
+	}
+	return selectArtifact(ctx, r, intent.Application{Package: pkg}, intent.UpdateTrack{Semver: "stable"}, true, user, token, transport)
+}
+
+// Select returns the highest eligible stable release or the current target of a
+// moving tag. Only the version and manifest digest can change.
+func Select(ctx context.Context, r intent.Registry, current intent.Application, track intent.UpdateTrack, platform bool, user string, token []byte) (intent.Application, error) {
+	if current.Version == "" || (r.Credential != "" && (user == "" || len(token) == 0)) {
+		return intent.Application{}, errors.New("expected a declared version and approved registry access")
+	}
+	return selectArtifact(ctx, r, current, track, platform, user, token, http.DefaultTransport)
+}
+
+func repository(r intent.Registry, pkg intent.Package, user string, token []byte, transport http.RoundTripper) (*remote.Repository, error) {
 	path, ok := r.Path(pkg)
-	if !ok || user == "" || len(token) == 0 {
-		return none, errors.New("release discovery requires a registry and pull login")
+	if !ok {
+		return nil, errors.New("invalid package location")
 	}
 	repo, err := remote.NewRepository(path)
 	if err != nil {
-		return none, errors.New("invalid OCI release repository")
+		return nil, errors.New("invalid OCI release repository")
 	}
 	client := &http.Client{
 		Transport: pullTransport{host: r.Host(), scope: auth.ScopeRepository(repo.Reference.Repository, auth.ActionPull), base: transport},
@@ -86,10 +102,83 @@ func discover(ctx context.Context, r intent.Registry, pkg intent.Package, user s
 		Credential: auth.StaticCredential(r.Host(), auth.Credential{Username: user, Password: string(token)}),
 		Cache:      auth.NewCache(),
 	}
+	return repo, nil
+}
+
+func selectArtifact(ctx context.Context, r intent.Registry, current intent.Application, track intent.UpdateTrack, platform bool, user string, token []byte, transport http.RoundTripper) (intent.Application, error) {
+	var none intent.Application
+	if err := track.Validate(); err != nil {
+		return none, err
+	}
+	repo, err := repository(r, current.Package, user, token, transport)
+	if err != nil {
+		return none, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
+	var installed semver.Version
+	if current.Version != "" {
+		installed, err = semver.Parse(current.Version)
+		if err != nil {
+			return none, errors.New("invalid current package version")
+		}
+	}
+	refs := []string{track.Tag}
+	if track.Tag == "" {
+		constraint, err := track.Range(installed)
+		if err != nil {
+			return none, err
+		}
+		versions, err := listStable(ctx, repo)
+		if err != nil {
+			return none, err
+		}
+		refs = nil
+		for _, v := range versions {
+			if v.LT(installed) {
+				break
+			}
+			if constraint(v) {
+				refs = append(refs, v.String())
+			}
+		}
+	}
+	for _, ref := range refs {
+		version, digest, err := inspect(ctx, repo, ref, platform)
+		if err != nil {
+			return none, failure(ctx, err, "verify release "+ref+" in "+repo.Reference.String())
+		}
+		if digest == "" {
+			if track.Tag != "" {
+				return none, errors.New("tag points to an incompatible package")
+			}
+			continue
+		}
+		if len(version) > 128 || track.Tag == "" && ref != version {
+			return none, errors.New("inconsistent package version")
+		}
+		candidate, err := semver.Parse(version)
+		if err != nil || len(candidate.Build) > 0 {
+			return none, errors.New("missing or inconsistent package version")
+		}
+		if candidate.LT(installed) {
+			return none, errors.New("tag would downgrade the package")
+		}
+		if track.Tag == "" && current.Version == version && current.Digest != "" && current.Digest != digest {
+			return none, errors.New("stable version changed digest")
+		}
+		current.Version, current.Digest = version, digest
+		return current, ctx.Err()
+	}
+	if current.Version != "" {
+		return current, ctx.Err()
+	}
+	return none, errors.New("no compatible stable Chomage release found in " + repo.Reference.String())
+}
+
+func listStable(ctx context.Context, repo *remote.Repository) ([]semver.Version, error) {
 	var tags []string
-	err = repo.Tags(ctx, "", func(page []string) error {
+	err := repo.Tags(ctx, "", func(page []string) error {
 		if page == nil && len(tags) > 0 {
 			return errors.New("incomplete tag listing")
 		}
@@ -100,18 +189,9 @@ func discover(ctx context.Context, r intent.Registry, pkg intent.Package, user s
 		return ctx.Err()
 	})
 	if err != nil {
-		return none, failure(ctx, err, "list tags in "+repo.Reference.String())
+		return nil, failure(ctx, err, "list tags in "+repo.Reference.String())
 	}
-	for _, version := range candidates(tags) {
-		digest, err := inspect(ctx, repo, version)
-		if err != nil {
-			return none, failure(ctx, err, "verify release "+version+" in "+repo.Reference.String())
-		}
-		if digest != "" {
-			return intent.Application{Package: pkg, Version: version, Digest: digest}, ctx.Err()
-		}
-	}
-	return none, errors.New("no compatible stable Chomage release found in " + repo.Reference.String())
+	return candidates(tags), nil
 }
 
 var errArchive = errors.New("cannot read the release archive")
@@ -135,41 +215,56 @@ func failure(ctx context.Context, err error, action string) error {
 }
 
 // Only a verified, incompatible artifact allows trying the next tag.
-func inspect(ctx context.Context, repo *remote.Repository, version string) (string, error) {
-	desc, err := repo.Resolve(ctx, version)
+func inspect(ctx context.Context, repo *remote.Repository, ref string, platform bool) (string, string, error) {
+	desc, err := repo.Resolve(ctx, ref)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	raw, err := fetch(ctx, repo.Manifests(), desc)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if desc.MediaType != oci.MediaTypeImageManifest {
-		return "", nil
+		return "", "", nil
 	}
 	var m oci.Manifest
-	if json.Unmarshal(raw, &m) != nil {
-		return "", errors.New("invalid OCI manifest")
+	if json.Unmarshal(raw, &m) != nil || m.SchemaVersion != 2 || !intent.Digest(m.Config.Digest.String()) || m.Config.Size < 0 {
+		return "", "", errors.New("invalid OCI manifest")
 	}
-	if m.SchemaVersion != 2 || m.Config.MediaType != "application/vnd.cncf.flux.config.v1+json" ||
+	if !platform {
+		if m.Config.MediaType != "application/vnd.cncf.helm.config.v1+json" || !slices.ContainsFunc(m.Layers, func(d oci.Descriptor) bool {
+			return d.MediaType == "application/vnd.cncf.helm.chart.content.v1.tar+gzip" && intent.Digest(d.Digest.String()) && d.Size > 0
+		}) {
+			return "", "", nil
+		}
+		raw, err := fetch(ctx, repo.Blobs(), m.Config)
+		if err != nil {
+			return "", "", err
+		}
+		var chart struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(raw, &chart); err != nil {
+			return "", "", err
+		}
+		return chart.Version, desc.Digest.String(), nil
+	}
+	if m.Config.MediaType != "application/vnd.cncf.flux.config.v1+json" ||
 		len(m.Layers) != 1 || m.Layers[0].MediaType != "application/vnd.cncf.flux.content.v1.tar+gzip" {
-		return "", nil
-	}
-	if !intent.Digest(m.Config.Digest.String()) || m.Config.Size < 0 {
-		return "", errors.New("invalid config descriptor")
+		return "", "", nil
 	}
 	layer, err := fetch(ctx, repo.Blobs(), m.Layers[0])
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	ok, err := compatible(layer)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", errArchive, err)
+		return "", "", fmt.Errorf("%w: %w", errArchive, err)
 	}
 	if !ok {
-		return "", nil
+		return "", "", nil
 	}
-	return desc.Digest.String(), nil
+	return m.Annotations[oci.AnnotationVersion], desc.Digest.String(), nil
 }
 
 func fetch(ctx context.Context, source content.Fetcher, desc oci.Descriptor) ([]byte, error) {
