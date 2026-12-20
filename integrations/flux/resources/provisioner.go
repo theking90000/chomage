@@ -29,7 +29,7 @@ func provisionerResources(c intent.Config, verbs []string) []kubernetes.Object {
 	const group = "rbac.authorization.k8s.io"
 	const api = group + "/v1"
 	const ns = intent.OperatorNamespace
-	apps := c.GitOps.WorkloadNamespace
+	const apps = intent.DefaultWorkloads
 	binding := func(kind string) fields {
 		return fields{
 			"roleRef":  fields{"apiGroup": group, "kind": kind, "name": Provisioner},
@@ -37,8 +37,7 @@ func provisionerResources(c intent.Config, verbs []string) []kubernetes.Object {
 		}
 	}
 	local := []fields{
-		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": []string{"get", "list", "watch"}},
-		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"registries"}, "verbs": []string{"get"}},
+		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "registries"}, "verbs": []string{"get", "list", "watch"}},
 		{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get"}},
 		{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"helmrepositories"}, "verbs": []string{"get"}},
 		{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": []string{"list", "watch"}},

@@ -15,6 +15,7 @@ const (
 // A release cannot select a different application's installer, workload or
 // Helm storage namespace, even if its controller sends a malformed request.
 const localApplication = `
+object.metadata.name != '` + intent.PlatformName + `' &&
 object.spec.releaseName == object.metadata.name &&
 object.spec.serviceAccountName == '` + intent.ApplicationPrefix + `' + object.metadata.name &&
 object.spec.targetNamespace == object.spec.serviceAccountName &&
@@ -27,12 +28,12 @@ object.spec.chart.spec.sourceRef.kind == 'HelmRepository' &&
 
 // The chart owns only controller Deployments. Neither the Helm installer nor the
 // runtime account can modify the bootstrap-owned roles and bindings.
-func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
+func operatorResources(verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const ns = intent.OperatorNamespace
 	const group = "rbac.authorization.k8s.io"
 	const admission = "admissionregistration.k8s.io/v1"
-	apps := c.GitOps.WorkloadNamespace
+	const apps = intent.DefaultWorkloads
 	read := []string{"get", "list", "watch"}
 	binding := func(space, role, account string) kubernetes.Object {
 		return kubernetes.Resource(group+"/v1", "RoleBinding", space, role, fields{
@@ -60,16 +61,15 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 		kubernetes.Resource(group+"/v1", "Role", apps, Operator, fields{"rules": []fields{
 			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "clusters", "machines", "registries", "permissions"}, "verbs": read},
 			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status", "permissions/status"}, "verbs": []string{"update"}},
-			{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": []string{"get"}},
+			{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": read},
 			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
-			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "resourceNames": []string{intent.PlatformName}, "verbs": []string{"delete"}},
 		}}),
 		binding(apps, Operator, Operator),
-		kubernetes.Resource(group+"/v1", "Role", c.GitOps.SyncNamespace, OperatorSync, fields{"rules": []fields{
+		kubernetes.Resource(group+"/v1", "Role", intent.DefaultSync, OperatorSync, fields{"rules": []fields{
 			{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": []string{"get"}},
 			{"apiGroups": []string{group}, "resources": []string{"roles", "rolebindings"}, "verbs": []string{"get"}},
 		}}),
-		binding(c.GitOps.SyncNamespace, OperatorSync, Operator),
+		binding(intent.DefaultSync, OperatorSync, Operator),
 		kubernetes.Resource("v1", "ServiceAccount", ns, NetworkController, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(group+"/v1", "Role", apps, NetworkController, fields{"rules": []fields{
 			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"}, "verbs": read},

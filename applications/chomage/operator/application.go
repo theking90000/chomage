@@ -26,19 +26,11 @@ func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
 	if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Application"), "machine", applicationMachines); err != nil {
 		return err
 	}
-	if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Application"), "registry", func(o client.Object) []string {
-		return []string{fluxsource.Application(o.(*object).Object).Package.Registry}
-	}); err != nil {
-		return err
-	}
 	// Requeue by name even when an existing release loses its owner reference.
-	return setupController(ctx, mgr, "Application", c, map[string]handler.EventHandler{
+	return watchApplications(ctx, mgr, c, map[string]handler.EventHandler{
 		"HelmRelease": &handler.EnqueueRequestForObject{},
 		"Machine":     handler.EnqueueRequestsFromMapFunc(c.referencingMachine),
-		"Registry": handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
-			return requestsFor(ctx, c.Client, "Application", o.GetNamespace(), client.MatchingFields{"registry": o.GetName()})
-		}),
-		"Cluster": handler.EnqueueRequestsFromMapFunc(platformRequest),
+		"Cluster":     handler.EnqueueRequestsFromMapFunc(platformRequest),
 	})
 }
 
@@ -57,22 +49,21 @@ func (c applicationController) referencingMachine(ctx context.Context, machine c
 	return requestsFor(ctx, c.Client, "Application", machine.GetNamespace(), client.MatchingFields{"machine": machine.GetName()})
 }
 
-// Recheck a missing installer without polling every healthy release.
+// Delegated platform updates depend on the OCI source outside our watch namespace.
 func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var result ctrl.Result
 	err := runOnce(ctx, req, func(ctx context.Context, key client.ObjectKey) error {
-		return c.reconcile(ctx, key, &result)
+		return c.reconcile(ctx, key)
 	})
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	if req.Name == intent.PlatformName {
-		result.RequeueAfter = 30 * time.Second
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
-	return result, nil
+	return ctrl.Result{}, nil
 }
 
-func (c applicationController) reconcile(ctx context.Context, key client.ObjectKey, result *ctrl.Result) error {
+func (c applicationController) reconcile(ctx context.Context, key client.ObjectKey) error {
 	app := resource("Application")
 	err := c.live.Get(ctx, key, app)
 	if apierrors.IsNotFound(err) {
@@ -104,14 +95,13 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 			return err
 		}
 		installer := resource("ServiceAccount")
-		account := client.ObjectKey{Namespace: key.Namespace, Name: intent.ApplicationNamespace(key.Name)}
+		account := client.ObjectKey{Namespace: key.Namespace, Name: specString(desired, "serviceAccountName")}
 		err := c.live.Get(ctx, account, installer)
 		if err != nil && !apierrors.IsNotFound(err) {
 			_ = c.status(ctx, app, "Unknown", "InstallerReadFailed")
 			return diagnostic("read-installer", err)
 		}
 		if err != nil || !installerReady(installer, app, registry) {
-			result.RequeueAfter = 5 * time.Second
 			return ready(ctx, c.Client, app, "Unknown", "WaitingForInstaller", "Waiting for the provisioner to prepare this Application and Registry")
 		}
 	}
@@ -129,17 +119,8 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 		return diagnostic("read-helmrelease", err)
 	case current.GetDeletionTimestamp() != nil:
 		return c.status(ctx, app, "Unknown", "Terminating")
-	case !ownedRelease(current, app):
+	case desired == nil || !ownedRelease(current, app):
 		return c.status(ctx, app, "False", "ReleaseNameConflict")
-	case desired == nil:
-		uid, rv := current.GetUID(), current.GetResourceVersion()
-		if uid == "" || rv == "" || specString(current, "serviceAccountName") != intent.ApplicationNamespace(key.Name) {
-			return c.status(ctx, app, "False", "ReleaseNameConflict")
-		}
-		err = client.IgnoreNotFound(c.Delete(ctx, current, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
-		if err == nil {
-			return c.status(ctx, app, "Unknown", "Terminating")
-		}
 	case !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]):
 		// Preserve Flux finalizers and use the observed resourceVersion for concurrency.
 		current.Object["spec"] = desired.Object["spec"]
@@ -189,17 +170,16 @@ func (c applicationController) machineReady(ctx context.Context, app *object, de
 
 func releaseFor(app metav1.Object, a intent.Application) *object {
 	name := app.GetName()
-	if !intent.UUID(string(app.GetUID())) || a.Digest != "" || intent.BootstrapApplication(name) || !intent.ValidApplication(name, a.Package, a.Version) {
+	if !intent.UUID(string(app.GetUID())) || a.Digest != "" || name == intent.PlatformName || !intent.ValidApplication(name, a.Package, a.Version) {
 		return nil
 	}
-	target := intent.ApplicationNamespace(name)
-	account := intent.ApplicationAccount(string(app.GetUID()))
+	identity := intent.IdentityForApplication(name, string(app.GetUID()))
 	release := &object{Object: fields{
 		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
 		"spec": fields{
-			"interval": "10m", "releaseName": name, "serviceAccountName": target,
-			"targetNamespace": target, "storageNamespace": target,
-			"postRenderers":  []any{fields{"kustomize": fields{"patches": workloadPatches(account)}}},
+			"interval": "10m", "releaseName": name, "serviceAccountName": identity.Installer,
+			"targetNamespace": identity.Namespace, "storageNamespace": identity.Namespace,
+			"postRenderers":  []any{fields{"kustomize": fields{"patches": workloadPatches(identity.Runtime)}}},
 			"chart":          fields{"spec": fields{"chart": a.Package.Name, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": a.Package.Registry}}},
 			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
 		},

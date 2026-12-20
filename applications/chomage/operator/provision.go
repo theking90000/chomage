@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -29,17 +28,7 @@ type provisioner struct {
 
 func setupProvision(ctx context.Context, mgr ctrl.Manager) error {
 	p := provisioner{Client: mgr.GetClient(), live: mgr.GetAPIReader()}
-	// A surviving installer identifies work to finish even if the Application
-	// disappeared during a restart. No watch on workload namespaces or Secrets.
-	return setupController(ctx, mgr, "Application", p, map[string]handler.EventHandler{
-		"ServiceAccount": handler.EnqueueRequestsFromMapFunc(func(_ context.Context, sa client.Object) []ctrl.Request {
-			name, ok := strings.CutPrefix(sa.GetName(), intent.ApplicationPrefix)
-			if !ok || !intent.Name(name) {
-				return nil
-			}
-			return []ctrl.Request{{NamespacedName: client.ObjectKey{Namespace: sa.GetNamespace(), Name: name}}}
-		}),
-	})
+	return watchApplications(ctx, mgr, p, map[string]handler.EventHandler{})
 }
 
 func registryRevision(registry *object) string {
@@ -49,22 +38,22 @@ func registryRevision(registry *object) string {
 func installerReady(installer, app, registry *object) bool {
 	labels := installer.GetLabels()
 	return installer.GetDeletionTimestamp() == nil && installer.GetUID() != "" && app.GetUID() != "" && registry.GetUID() != "" &&
-		installer.GetNamespace() == app.GetNamespace() && installer.GetName() == intent.ApplicationNamespace(app.GetName()) &&
+		installer.GetNamespace() == app.GetNamespace() && installer.GetName() == intent.IdentityForApplication(app.GetName(), string(app.GetUID())).Installer &&
 		labels[ownerLabel] == intent.Provisioner && labels[intent.ApplicationLabel] == app.GetName() &&
 		labels[intent.ApplicationUIDLabel] == string(app.GetUID()) && labels[readyLabel] == registryRevision(registry)
 }
 
 func (p provisioner) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	if intent.BootstrapApplication(req.Name) || !intent.Name(req.Name) || len(req.Name) > 48 {
+	if req.Name == intent.PlatformName || !intent.Name(req.Name) || len(req.Name) > 48 {
 		return ctrl.Result{}, nil
 	}
-	var again bool
+	var waitingForHelm bool
 	err := runOnce(ctx, req, func(ctx context.Context, key client.ObjectKey) error {
 		var err error
-		again, err = p.reconcile(ctx, key)
+		waitingForHelm, err = p.reconcile(ctx, key)
 		return err
 	})
-	if err != nil || !again {
+	if err != nil || !waitingForHelm {
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
@@ -92,7 +81,7 @@ func (p provisioner) reconcile(ctx context.Context, key client.ObjectKey) (bool,
 		}
 	}
 	installer := resource("ServiceAccount")
-	target := intent.ApplicationNamespace(key.Name)
+	target := intent.IdentityForApplication(key.Name, string(app.GetUID())).Installer
 	err = p.live.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: target}, installer)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return false, diagnostic("read-installer", err)
@@ -108,7 +97,7 @@ func (p provisioner) reconcile(ctx context.Context, key client.ObjectKey) (bool,
 				return true, diagnostic("read-release", err)
 			}
 			old := boundary(key, uid, "")
-			return true, p.remove(ctx, old, installer)
+			return false, p.remove(ctx, old, installer)
 		}
 	} else {
 		if !active {
@@ -117,5 +106,7 @@ func (p provisioner) reconcile(ctx context.Context, key client.ObjectKey) (bool,
 		installer = nil
 	}
 	desired := boundary(key, string(app.GetUID()), pull)
-	return true, p.install(ctx, desired, installer, app, revision)
+	// Registry and installer watches handle changes. Cache resync checks
+	// drift in workload namespaces without listing Secrets or workloads.
+	return false, p.install(ctx, desired, installer, app, revision)
 }

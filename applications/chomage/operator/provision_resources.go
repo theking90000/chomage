@@ -17,7 +17,8 @@ type applicationBoundary struct {
 
 func boundary(key client.ObjectKey, uid, pull string) applicationBoundary {
 	const rbac = "rbac.authorization.k8s.io"
-	target := intent.ApplicationNamespace(key.Name)
+	identity := intent.IdentityForApplication(key.Name, uid)
+	target := identity.Namespace
 	child := func(kind, ns, name string) *object {
 		version := "v1"
 		if kind == "RoleBinding" {
@@ -41,8 +42,8 @@ func boundary(key client.ObjectKey, uid, pull string) applicationBoundary {
 	}
 	b := applicationBoundary{
 		namespace:  child("Namespace", "", target),
-		installer:  child("ServiceAccount", key.Namespace, target),
-		runtime:    child("ServiceAccount", target, intent.ApplicationAccount(uid)),
+		installer:  child("ServiceAccount", key.Namespace, identity.Installer),
+		runtime:    child("ServiceAccount", target, identity.Runtime),
 		pullSecret: child("Secret", target, intent.ApplicationPullSecret),
 		binding:    child("RoleBinding", target, intent.ApplicationInstaller),
 	}
@@ -52,7 +53,7 @@ func boundary(key client.ObjectKey, uid, pull string) applicationBoundary {
 		b.pullSecret.Object["data"] = fields{dockerKey: pull}
 	}
 	b.binding.Object["roleRef"] = fields{"apiGroup": rbac, "kind": "ClusterRole", "name": intent.ApplicationInstallerRole}
-	b.binding.Object["subjects"] = []any{fields{"kind": "ServiceAccount", "namespace": key.Namespace, "name": target}}
+	b.binding.Object["subjects"] = []any{fields{"kind": "ServiceAccount", "namespace": key.Namespace, "name": identity.Installer}}
 	return b
 }
 

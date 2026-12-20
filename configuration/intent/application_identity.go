@@ -24,3 +24,14 @@ func ValidApplicationAccount(name string) bool {
 }
 
 func ApplicationNamespace(application string) string { return ApplicationPrefix + application }
+
+// The workload namespace and Helm installer are stable across reinstalls.
+// The runtime account is specific to one live Application.
+type ApplicationIdentity struct {
+	Namespace, Installer, Runtime string
+}
+
+func IdentityForApplication(name, uid string) ApplicationIdentity {
+	target := ApplicationNamespace(name)
+	return ApplicationIdentity{Namespace: target, Installer: target, Runtime: ApplicationAccount(uid)}
+}

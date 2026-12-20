@@ -25,8 +25,8 @@ func (p provisioner) registry(ctx context.Context, app *object, pkg intent.Packa
 	if err := p.live.Get(ctx, key, registry); err != nil {
 		return "", "", err
 	}
-	syncNS := app.GetLabels()["kustomize.toolkit.fluxcd.io/namespace"]
-	if !intent.Name(syncNS) || !fluxsource.SyncedBy(app.Object, intent.PlatformName, syncNS) ||
+	const syncNS = intent.DefaultSync
+	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, syncNS) ||
 		!fluxsource.SyncedBy(registry.Object, intent.PlatformName, syncNS) || registry.GetDeletionTimestamp() != nil ||
 		!intent.UUID(string(registry.GetUID())) || registry.GetGeneration() < 1 {
 		return "", "", invalid

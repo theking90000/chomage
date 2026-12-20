@@ -86,95 +86,13 @@ func applicationInstaller(app *object) *object {
 	return sa
 }
 
-func TestPlatformNamesAreReserved(t *testing.T) {
-	for _, name := range []string{"chomage-operator", "chomage", "chomage-crds", "chomage-editor"} {
+func TestPlatformNameReserved(t *testing.T) {
+	for _, name := range []string{"chomage-operator", intent.PlatformName, "chomage-crds", "chomage-editor"} {
 		app := &metav1.ObjectMeta{Name: name, UID: testApplicationUID}
-		if releaseFor(app, intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"}) != nil {
-			t.Fatal("reserved release reached ordinary reconciliation")
+		hr := releaseFor(app, intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"})
+		if (hr == nil) != (name == intent.PlatformName) {
+			t.Fatal("unexpected application reservation", name)
 		}
-	}
-}
-
-func TestPlatformReconciliation(t *testing.T) {
-	ctx := t.Context()
-	key := client.ObjectKey{Namespace: "apps", Name: intent.PlatformName}
-	digest := "sha256:" + strings.Repeat("a", 64)
-	app := &object{Object: fields{"apiVersion": intent.LocalAPIVersion, "kind": "Application", "metadata": fields{"name": key.Name, "namespace": key.Namespace, "uid": "application"},
-		"spec": fields{"package": fields{"registry": "packages", "name": "releases/chomage"}, "version": "9.2.0", "digest": digest}}}
-	source := resource("OCIRepository")
-	source.SetName(intent.PlatformSource)
-	source.SetNamespace(intent.OperatorNamespace)
-	source.SetUID("source")
-	source.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("b", 64)}}
-	cluster, sync := platformInputs(app, source)
-	for _, tc := range []string{"owned", "foreign", "disabled", "invalid", "unrelated account"} {
-		t.Run(tc, func(t *testing.T) {
-			a := app.DeepCopy()
-			hr := resource("HelmRelease")
-			hr.SetName(key.Name)
-			hr.SetNamespace(key.Namespace)
-			hr.SetUID("release")
-			hr.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: intent.LocalAPIVersion, Kind: "Application", Name: key.Name, UID: a.GetUID(), Controller: new(true)}})
-			hr.Object["spec"] = fields{"serviceAccountName": intent.ApplicationNamespace(key.Name)}
-			switch tc {
-			case "foreign":
-				hr.SetOwnerReferences(nil)
-			case "unrelated account":
-				hr.Object["spec"] = fields{"serviceAccountName": "other"}
-			case "invalid":
-				a.Object["spec"].(fields)["digest"] = "latest"
-			}
-			deletes, writes := 0, 0
-			api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(a, packageRegistry(a), source.DeepCopy(), hr, cluster.DeepCopy(), sync.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
-				Get: func(ctx context.Context, cl client.WithWatch, k client.ObjectKey, o client.Object, opts ...client.GetOption) error {
-					if k.Namespace == intent.OperatorNamespace && tc == "disabled" {
-						return apierrors.NewForbidden(schema.GroupResource{Resource: "ocirepositories"}, k.Name, nil)
-					}
-					return cl.Get(ctx, k, o, opts...)
-				},
-				Delete: func(ctx context.Context, cl client.WithWatch, o client.Object, opts ...client.DeleteOption) error {
-					pre := (&client.DeleteOptions{}).ApplyOptions(opts).Preconditions
-					if pre == nil || *pre.UID != o.GetUID() || *pre.ResourceVersion != o.GetResourceVersion() || client.ObjectKeyFromObject(o) != key {
-						t.Fatal("unguarded deletion")
-					}
-					deletes++
-					return cl.Delete(ctx, o, opts...)
-				},
-				Patch: func(ctx context.Context, cl client.WithWatch, o client.Object, p client.Patch, opts ...client.PatchOption) error {
-					if client.ObjectKeyFromObject(o) != client.ObjectKeyFromObject(source) {
-						t.Fatal("patched wrong target")
-					}
-					writes++
-					return cl.Patch(ctx, o, p, opts...)
-				},
-			}).Build()
-			c := applicationController{Client: api, live: api}
-			for range 3 {
-				if _, err := c.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tc == "owned" || tc == "disabled" {
-				if deletes != 1 || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
-					t.Fatal("obsolete release survived")
-				}
-			} else if deletes != 0 {
-				t.Fatal("unsafe deletion")
-			}
-			if tc != "owned" {
-				if writes != 0 {
-					t.Fatal("unexpected write")
-				}
-				return
-			}
-			got := resource("OCIRepository")
-			if err := api.Get(ctx, client.ObjectKeyFromObject(source), got); err != nil {
-				t.Fatal(err)
-			}
-			if v, _, _ := unstructured.NestedString(got.Object, "spec", "ref", "digest"); v != digest || writes != 1 {
-				t.Fatal("source did not converge once")
-			}
-		})
 	}
 }
 
@@ -205,10 +123,13 @@ func TestApplication(t *testing.T) {
 	}
 	result, err := c.Reconcile(ctx, req)
 	check(err)
-	if reason() != "WaitingForInstaller" || result.RequeueAfter <= 0 || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+	if reason() != "WaitingForInstaller" || !result.IsZero() || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
 		t.Fatal("created a release before provisioning")
 	}
 	installer := applicationInstaller(app)
+	if events := installerRequest(ctx, installer); len(events) != 1 || events[0] != req {
+		t.Fatal("installer did not enqueue its Application")
+	}
 	labels := installer.GetLabels()
 	installer.SetLabels(nil)
 	check(api.Create(ctx, installer))
@@ -362,7 +283,7 @@ func TestPlatformTransition(t *testing.T) {
 		{"invalid", "InvalidCluster"}, {"app first", "WaitingForGit"}, {"new attempt", "WaitingForGit"},
 		{"patch forbidden", "AwaitingDelegation"}, {"changed during read", "WaitingForGit"},
 		{"changed path", "SourcePathChanged"}, {"missing source", "SourceMissing"}, {"foreign source", "OwnershipConflict"},
-		{"unconfirmed", "SourceWriteUnconfirmed"}, {"resync", "SourceReconciled"},
+		{"release conflict", "ReleaseNameConflict"}, {"unconfirmed", "SourceWriteUnconfirmed"}, {"resync", "SourceReconciled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -379,6 +300,11 @@ func TestPlatformTransition(t *testing.T) {
 			cluster, sync := platformInputs(app, source)
 			builder := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, packageRegistry(app), sync)
 			switch tc.name {
+			case "release conflict":
+				release := resource("HelmRelease")
+				release.SetName(app.GetName())
+				release.SetNamespace(app.GetNamespace())
+				builder.WithObjects(release)
 			case "disabled":
 				cluster.Object["spec"].(fields)["operator"] = fields{"selfUpdate": false}
 			case "invalid":

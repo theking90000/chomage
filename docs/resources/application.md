@@ -2,7 +2,7 @@
 
 An Application selects a package version and supplies values for its Helm release.
 
-`metadata.name` names the HelmRelease and the Helm release. It must be unique among Applications and at most 48 characters long. The platform reserves `chomage`, `chomage-crds`, `chomage-operator` and `chomage-editor`. Only `Application/chomage` selects the [platform bundle](../gitops.md#platform-updates).
+`metadata.name` names the HelmRelease and the Helm release. It must be unique among Applications and at most 48 characters long. The name `chomage` is reserved for selecting the [platform bundle](../gitops.md#platform-updates).
 
 ## Spec
 
@@ -38,9 +38,9 @@ spec:
 
 Commit and push an Application that uses a [trusted Registry](registry.md). Flux applies the declaration and the [provisioner](../gitops.md#application-provisioning) creates a restricted namespace named `chomage-app-<name>`, a runtime ServiceAccount named `chomage-app-<Application UID>` and a scoped Helm installer. For private registries it copies the approved pull credential. Ordinary installs require no CLI run.
 
-While the provisioner prepares the installer, the Application reports `WaitingForInstaller`. If this persists, check the provisioner logs and verify that bootstrap has established the selected Registry and credential.
+While the provisioner prepares the installer, the Application reports `WaitingForInstaller`. Both controllers watch the selected Registry and installer account so a change triggers reconciliation. If the wait persists, check the provisioner logs and verify that bootstrap has established the selected Registry and credential.
 
-The Application and its owned HelmRelease stay together in the Cluster's `workloadNamespace`. Flux impersonates the installer named `chomage-app-<name>` there. It installs resources and stores release history in the application's namespace. The operator assigns the runtime account to Deployments, StatefulSets and DaemonSets with token automount disabled.
+The Application and its owned HelmRelease stay together in `chomage-apps`. Flux impersonates the installer named `chomage-app-<name>` there. It installs resources and stores release history in the application's namespace. The operator assigns the runtime account to Deployments, StatefulSets and DaemonSets with token automount disabled.
 
 Commit chart version and values changes to update an installed application. A [Permission](permission.md) changes editor access independently of the workload. On removal Kubernetes collects the HelmRelease. After Helm finishes uninstalling, the provisioner removes the installer binding, accounts and managed pull credential. It retains the namespace and any remaining data. Run bootstrap to revoke obsolete editor grants. Recreating an Application with the same name gives it a new runtime account.
 

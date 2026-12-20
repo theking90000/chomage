@@ -96,7 +96,7 @@ func TestProvisionerRegistry(t *testing.T) {
 	app := resource("Application")
 	app.SetNamespace("apps")
 	app.SetName("web")
-	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": "sync"})
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
 	registry := resource("Registry")
 	registry.SetName("packages")
 	registry.SetNamespace("apps")
