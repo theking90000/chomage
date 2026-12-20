@@ -7,7 +7,6 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -58,18 +57,23 @@ func (c applicationController) referencingMachine(ctx context.Context, machine c
 	return requestsFor(ctx, c.Client, "Application", machine.GetNamespace(), client.MatchingFields{"machine": machine.GetName()})
 }
 
-// The named OCI grant deliberately cannot list or watch sources. Only this
-// Application needs to revisit source drift and permission changes.
+// Both the platform source and the application installers have get-only
+// grants. Recheck a missing installer without polling every healthy release.
 func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var result ctrl.Result
-	err := runOnce(ctx, req, c.reconcile)
-	if err == nil && req.Name == intent.PlatformName {
+	err := runOnce(ctx, req, func(ctx context.Context, key client.ObjectKey) error {
+		return c.reconcile(ctx, key, &result)
+	})
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if req.Name == intent.PlatformName {
 		result.RequeueAfter = 30 * time.Second
 	}
-	return result, err
+	return result, nil
 }
 
-func (c applicationController) reconcile(ctx context.Context, key client.ObjectKey) error {
+func (c applicationController) reconcile(ctx context.Context, key client.ObjectKey, result *ctrl.Result) error {
 	app := resource("Application")
 	err := c.live.Get(ctx, key, app)
 	if apierrors.IsNotFound(err) {
@@ -100,6 +104,20 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 		if ok, err := c.machineReady(ctx, app, declaration); !ok {
 			return err
 		}
+		installer := &object{Object: fields{"apiVersion": "v1", "kind": "ServiceAccount"}}
+		account := client.ObjectKey{Namespace: key.Namespace, Name: intent.ApplicationNamespace(key.Name)}
+		err := c.live.Get(ctx, account, installer)
+		switch {
+		case apierrors.IsNotFound(err), installer.GetDeletionTimestamp() != nil:
+			result.RequeueAfter = 30 * time.Second
+			return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to provision the application namespace and installer")
+		case err != nil:
+			_ = c.status(ctx, app, "Unknown", "InstallerReadFailed")
+			return diagnostic("read-installer", err)
+		case !managedSource(installer):
+			result.RequeueAfter = 30 * time.Second
+			return c.status(ctx, app, "False", "OwnershipConflict")
+		}
 	}
 	// A valid declaration owns either one same-name workload release or none.
 	// An invalid declaration is never evidence that a workload should be removed.
@@ -119,7 +137,7 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 		return c.status(ctx, app, "False", "ReleaseNameConflict")
 	case desired == nil:
 		uid, rv := current.GetUID(), current.GetResourceVersion()
-		if uid == "" || rv == "" || fieldAccount(current) != "chomage-release" {
+		if uid == "" || rv == "" || specString(current, "serviceAccountName") != intent.ApplicationNamespace(key.Name) {
 			return c.status(ctx, app, "False", "ReleaseNameConflict")
 		}
 		err = client.IgnoreNotFound(c.Delete(ctx, current, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
@@ -178,10 +196,13 @@ func releaseFor(app metav1.Object, a intent.Application) *object {
 	if app.GetUID() == "" || a.Digest != "" || intent.BootstrapApplication(name) || !intent.ValidApplication(name, a.Package, a.Version) {
 		return nil
 	}
+	target := intent.ApplicationNamespace(name)
 	release := &object{Object: fields{
 		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
 		"spec": fields{
-			"interval": "10m", "releaseName": name, "serviceAccountName": "chomage-release",
+			"interval": "10m", "releaseName": name, "serviceAccountName": target,
+			"targetNamespace": target, "storageNamespace": target,
+			"postRenderers":  []any{fields{"kustomize": fields{"patches": workloadPatches()}}},
 			"chart":          fields{"spec": fields{"chart": a.Package.Name, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": a.Package.Registry}}},
 			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
 		},
@@ -197,15 +218,27 @@ func releaseFor(app metav1.Object, a intent.Application) *object {
 	return release
 }
 
+// Keep the runtime account independent of chart values. Charts that need
+// an audience-specific token must explicitly project one into their pods.
+func workloadPatches() []any {
+	const patch = `[
+  {"op":"add","path":"/spec/template/spec/serviceAccountName","value":"` + intent.ApplicationAccount + `"},
+  {"op":"add","path":"/spec/template/spec/automountServiceAccountToken","value":false}
+]`
+	var patches []any
+	for _, kind := range []string{"Deployment", "StatefulSet", "DaemonSet"} {
+		patches = append(patches, fields{
+			"target": fields{"group": "apps", "version": "v1", "kind": kind},
+			"patch":  patch,
+		})
+	}
+	return patches
+}
+
 func ownedRelease(hr, app *object) bool {
 	ref := metav1.GetControllerOf(hr)
 	return ref != nil && ref.APIVersion == intent.LocalAPIVersion && ref.Kind == "Application" &&
 		ref.Name == app.GetName() && ref.UID != "" && ref.UID == app.GetUID()
-}
-
-func fieldAccount(hr *object) string {
-	s, _, _ := unstructured.NestedString(hr.Object, "spec", "serviceAccountName")
-	return s
 }
 
 func (c applicationController) status(ctx context.Context, app *object, state, reason string) error {

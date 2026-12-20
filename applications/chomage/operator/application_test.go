@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -28,7 +29,7 @@ func TestRetryDiagnostics(t *testing.T) {
 	app.SetGeneration(1)
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 	var readErr error
-	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, packageRegistry(app)).WithInterceptorFuncs(interceptor.Funcs{
+	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, packageRegistry(app), applicationInstaller(app)).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 			if readErr != nil && o.GetObjectKind().GroupVersionKind().Kind == "HelmRelease" {
 				return readErr
@@ -73,6 +74,15 @@ func packageRegistry(app *object) *object {
 	return r
 }
 
+func applicationInstaller(app *object) *object {
+	sa := &object{Object: fields{"apiVersion": "v1", "kind": "ServiceAccount"}}
+	sa.SetName(intent.ApplicationNamespace(app.GetName()))
+	sa.SetNamespace(app.GetNamespace())
+	sa.SetUID("installer")
+	sa.SetLabels(map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"})
+	return sa
+}
+
 func TestPlatformNamesAreReserved(t *testing.T) {
 	for _, name := range []string{"chomage-operator", "chomage", "chomage-crds", "chomage-editor"} {
 		app := &metav1.ObjectMeta{Name: name, UID: "example"}
@@ -102,7 +112,7 @@ func TestPlatformReconciliation(t *testing.T) {
 			hr.SetNamespace(key.Namespace)
 			hr.SetUID("release")
 			hr.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: intent.LocalAPIVersion, Kind: "Application", Name: key.Name, UID: a.GetUID(), Controller: new(true)}})
-			hr.Object["spec"] = fields{"serviceAccountName": "chomage-release"}
+			hr.Object["spec"] = fields{"serviceAccountName": intent.ApplicationNamespace(key.Name)}
 			switch tc {
 			case "foreign":
 				hr.SetOwnerReferences(nil)
@@ -137,7 +147,7 @@ func TestPlatformReconciliation(t *testing.T) {
 			}).Build()
 			c := applicationController{Client: api, live: api}
 			for range 3 {
-				if err := c.reconcile(ctx, key); err != nil {
+				if _, err := c.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -181,7 +191,8 @@ func TestApplication(t *testing.T) {
 	api := fake.NewClientBuilder().WithStatusSubresource(resource("Application")).WithObjects(app, packageRegistry(app)).Build()
 	c := applicationController{Client: api, live: api}
 	key := client.ObjectKeyFromObject(app)
-	reconcile := func() { t.Helper(); check(c.reconcile(ctx, key)) }
+	req := ctrl.Request{NamespacedName: key}
+	reconcile := func() { t.Helper(); _, err := c.Reconcile(ctx, req); check(err) }
 	get := func() *object { t.Helper(); h := resource("HelmRelease"); check(api.Get(ctx, key, h)); return h }
 	readApp := func() *object { t.Helper(); a := resource("Application"); check(api.Get(ctx, key, a)); return a }
 	reason := func() string {
@@ -189,13 +200,45 @@ func TestApplication(t *testing.T) {
 		v, _, _ := unstructured.NestedSlice(a.Object, "status", "conditions")
 		return v[0].(fields)["reason"].(string)
 	}
+	result, err := c.Reconcile(ctx, req)
+	check(err)
+	if reason() != "BootstrapRequired" || result.RequeueAfter <= 0 || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+		t.Fatal("created a release before bootstrap")
+	}
+	installer := applicationInstaller(app)
+	labels := installer.GetLabels()
+	installer.SetLabels(nil)
+	check(api.Create(ctx, installer))
+	reconcile()
+	if reason() != "OwnershipConflict" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+		t.Fatal("used an unowned installer")
+	}
+	installer.SetLabels(labels)
+	check(api.Update(ctx, installer))
 	reconcile()
 	h := get()
 	spec := h.Object["spec"].(fields)
 	chart := spec["chart"].(fields)["spec"].(fields)
-	if !metav1.IsControlledBy(h, app) || spec["serviceAccountName"] != "chomage-release" || spec["kubeConfig"] != nil ||
+	target := intent.ApplicationNamespace(key.Name)
+	if !metav1.IsControlledBy(h, app) || spec["serviceAccountName"] != target ||
+		spec["targetNamespace"] != target || spec["storageNamespace"] != target || spec["kubeConfig"] != nil ||
 		spec["values"].(fields)["replicas"] != int64(2) || chart["chart"] != "charts/http" || chart["sourceRef"].(fields)["name"] != "packages" || chart["version"] != "1.0.0" {
 		t.Fatal("incorrect release")
+	}
+	patches := spec["postRenderers"].([]any)[0].(fields)["kustomize"].(fields)["patches"].([]any)
+	kinds := map[string]bool{"Deployment": true, "StatefulSet": true, "DaemonSet": true}
+	for _, p := range patches {
+		kind := p.(fields)["target"].(fields)["kind"].(string)
+		var patch []fields
+		if !kinds[kind] || json.Unmarshal([]byte(p.(fields)["patch"].(string)), &patch) != nil || len(patch) != 2 ||
+			patch[0]["path"] != "/spec/template/spec/serviceAccountName" || patch[0]["value"] != intent.ApplicationAccount ||
+			patch[1]["path"] != "/spec/template/spec/automountServiceAccountToken" || patch[1]["value"] != false {
+			t.Fatal("invalid workload identity patch", kind)
+		}
+		delete(kinds, kind)
+	}
+	if len(kinds) != 0 {
+		t.Fatal("missing workload identity patch")
 	}
 	if reason() != "WaitingForHelm" {
 		t.Fatal("optimistic readiness")
@@ -234,7 +277,7 @@ func TestApplication(t *testing.T) {
 			return cl.Get(ctx, key, o, opts...)
 		},
 	})
-	if c.reconcile(ctx, key) == nil || reason() != "ReleaseReadFailed" {
+	if _, err := c.Reconcile(ctx, req); err == nil || reason() != "ReleaseReadFailed" {
 		t.Fatal("unavailable release still reported ready")
 	}
 	c.live = api
@@ -248,12 +291,12 @@ func TestApplication(t *testing.T) {
 			return context.DeadlineExceeded
 		},
 	})
-	if c.reconcile(ctx, key) == nil || reason() != "ReleaseWriteUnconfirmed" {
+	if _, err := c.Reconcile(ctx, req); err == nil || reason() != "ReleaseWriteUnconfirmed" {
 		t.Fatal("lost response treated as a rejected write")
 	}
 	reconcile()
 	c.Client = api
-	if get().Object["spec"].(fields)["serviceAccountName"] != "chomage-release" {
+	if get().Object["spec"].(fields)["serviceAccountName"] != target {
 		t.Fatal("drift survived")
 	}
 	h = get()
@@ -444,7 +487,7 @@ func TestMachineDependency(t *testing.T) {
 	machine.Object["spec"] = fields{}
 	unavailable := false
 	api := fake.NewClientBuilder().WithIndex(resource("Application"), "machine", applicationMachines).
-		WithStatusSubresource(app).WithObjects(app, packageRegistry(app)).WithInterceptorFuncs(interceptor.Funcs{
+		WithStatusSubresource(app).WithObjects(app, packageRegistry(app), applicationInstaller(app)).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 			if unavailable && key.Name == "one" {
 				return context.DeadlineExceeded
