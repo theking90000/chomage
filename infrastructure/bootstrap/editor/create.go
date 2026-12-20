@@ -205,7 +205,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if err != nil {
 			return err
 		}
-		spec, err = t.kubernetesAccess(ctx, c.Cluster.Name)
+		spec, err = t.kubernetesAccess(ctx)
 		if err != nil {
 			return err
 		}
@@ -254,9 +254,9 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 	return err
 }
 
-func (t form) kubernetesAccess(ctx context.Context, cluster string) (intent.KubernetesAccess, error) {
+func (t form) kubernetesAccess(ctx context.Context) (intent.KubernetesAccess, error) {
 	role, err := t.ask(ctx, "Cluster role (view for read access, cluster-admin for full control, blank for namespaced rules)")
-	a := intent.KubernetesAccess{Cluster: cluster, ClusterRole: role}
+	a := intent.KubernetesAccess{ClusterRole: role}
 	if err != nil || role != "" {
 		return a, err
 	}

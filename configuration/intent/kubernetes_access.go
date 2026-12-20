@@ -12,7 +12,6 @@ import (
 // KubernetesAccess grants one client a cluster role or explicit namespaced rules.
 // The declaration's live UID distinguishes successive holders of the same name.
 type KubernetesAccess struct {
-	Cluster     string           `yaml:"cluster" json:"cluster"`
 	ClusterRole string           `yaml:"clusterRole,omitempty" json:"clusterRole,omitempty"`
 	Rules       []KubernetesRule `yaml:"rules,omitempty" json:"rules,omitempty"`
 }
@@ -32,9 +31,9 @@ func ValidClusterRole(role string) bool {
 	return role == "view" || role == "cluster-admin"
 }
 
-func (a KubernetesAccess) Validate(cluster, name string) error {
-	if !Name(name) || !Name(cluster) || a.Cluster != cluster {
-		return fmt.Errorf("expected a valid name and a reference to Cluster %s", cluster)
+func (a KubernetesAccess) Validate(name string) error {
+	if !Name(name) {
+		return errors.New("expected a valid KubernetesAccess name")
 	}
 	if a.ClusterRole != "" {
 		if !ValidClusterRole(a.ClusterRole) {

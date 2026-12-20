@@ -56,7 +56,7 @@ func (k client) planKubernetesAccess(ctx context.Context, live map[string]kubern
 	names := map[string]bool{}
 	var objects []kubernetes.Object
 	for name, a := range k.config.KubernetesAccess {
-		if err := a.Validate(k.config.Cluster.Name, name); err != nil {
+		if err := a.Validate(name); err != nil {
 			return err
 		}
 		names[name] = true
@@ -147,7 +147,7 @@ func VerifyKubernetesAccess(ctx context.Context, c intent.Config, name string, a
 }
 
 func (k client) verifyUser(ctx context.Context, name string) (string, error) {
-	if err := k.config.KubernetesAccess[name].Validate(k.config.Cluster.Name, name); err != nil {
+	if err := k.config.KubernetesAccess[name].Validate(name); err != nil {
 		return "", err
 	}
 	system, err := k.get(ctx, kubernetes.Resource("v1", "Namespace", "", "kube-system", nil))

@@ -108,7 +108,7 @@ func TestKubernetesAccessClient(t *testing.T) {
 	r := synthetic(t)
 	r.NodeCount = 2
 	const uid = "11223344-5566-7788-9900-aabbccddeeff"
-	grant := intent.KubernetesAccess{Cluster: r.Name, Rules: []intent.KubernetesRule{{
+	grant := intent.KubernetesAccess{Rules: []intent.KubernetesRule{{
 		Namespaces: []string{"development"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"},
 	}}}
 	before := time.Now().Truncate(time.Second)
@@ -135,7 +135,7 @@ func TestKubernetesAccessClient(t *testing.T) {
 			t.Fatal("invalid identity signed")
 		}
 	}
-	grant = intent.KubernetesAccess{Cluster: r.Name, ClusterRole: "cluster-admin"}
+	grant = intent.KubernetesAccess{ClusterRole: "cluster-admin"}
 	wide, err := UserConfig(t.Context(), r, "alice", uid, grant)
 	must(t, err)
 	defer clear(wide)
@@ -144,9 +144,5 @@ func TestKubernetesAccessClient(t *testing.T) {
 	client = (ca{text(user, "user", "client-certificate-data"), text(user, "user", "client-key-data")}).pair()
 	if client == nil || client.Subject.CommonName != intent.KubernetesUser(uid) || len(client.Subject.Organization) != 0 || text(members(doc, "contexts")[0], "context", "namespace") != "default" {
 		t.Fatal("cluster role must use the revocable client identity")
-	}
-	grant.Cluster = "other"
-	if raw, err := UserConfig(t.Context(), r, "alice", uid, grant); err == nil || raw != nil {
-		t.Fatal("foreign grant signed")
 	}
 }

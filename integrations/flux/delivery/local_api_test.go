@@ -510,12 +510,12 @@ func (a localAPI) kubernetesAccess(t *testing.T) {
 	must(t, err)
 	_, err = a.run(ctx, nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/kubernetesaccesses.chomage.dev")
 	must(t, err)
-	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{"alice": {Cluster: k.config.Cluster.Name, Rules: []intent.KubernetesRule{{
+	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{"alice": {Rules: []intent.KubernetesRule{{
 		Namespaces: []string{"default"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"},
 	}}}}
 	// Even non-strict clients must be denied a workload mutation.
 	unsafe := accessDeclaration(k.config, "unsafe")
-	unsafe.Fields["spec"] = obj{"cluster": k.config.Cluster.Name, "rules": []obj{{
+	unsafe.Fields["spec"] = obj{"rules": []obj{{
 		"namespaces": []string{"default"}, "apiGroups": []string{"apps"}, "resources": []string{"deployments"}, "verbs": []string{"patch"},
 	}}}
 	if _, err := a.run(ctx, encode(t, unsafe), "create", "--dry-run=server", "--validate=ignore", "-f", "-"); err == nil {

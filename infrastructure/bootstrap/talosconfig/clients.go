@@ -56,7 +56,7 @@ func InitialClients(ctx context.Context, r Request) (trust intent.Trust, talosCl
 // UserConfig never accepts a caller-selected certificate subject or groups.
 // The live declaration UID is the same identity bootstrap binds in RBAC.
 func UserConfig(ctx context.Context, r Request, name, uid string, grant intent.KubernetesAccess) ([]byte, error) {
-	if !intent.UUID(uid) || grant.Validate(r.Name, name) != nil {
+	if !intent.UUID(uid) || grant.Validate(name) != nil {
 		return nil, errInput
 	}
 	s, err := clientSecrets(ctx, r)

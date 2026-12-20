@@ -409,7 +409,7 @@ func TestCreateKubernetesAccess(t *testing.T) {
 	next, updated, err := proposal(ctx, ui, files, c, keys, "kubernetesaccess")
 	must(t, err)
 	grant := updated.KubernetesAccess["alice"]
-	if len(grant.Rules) != 2 || len(grant.Rules[0].Namespaces) != 2 || grant.Cluster != c.Cluster.Name ||
+	if len(grant.Rules) != 2 || len(grant.Rules[0].Namespaces) != 2 ||
 		len(updated.ClusterAccess) != 0 || len(next) != len(files)+1 || !bytes.Equal(next["beacon.yaml"], files["beacon.yaml"]) {
 		t.Fatal("unexpected access edit")
 	}

@@ -375,7 +375,7 @@ func (c Config) ValidateCredentials() error {
 
 func (c Config) validate(draft bool) error {
 	for name, access := range c.KubernetesAccess {
-		if err := access.Validate(c.Cluster.Name, name); err != nil {
+		if err := access.Validate(name); err != nil {
 			return fmt.Errorf("KubernetesAccess %s, %w", name, err)
 		}
 	}

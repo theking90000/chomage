@@ -20,7 +20,7 @@ func TestKubernetesAccessLifecycle(t *testing.T) {
 		{Namespaces: []string{"dev"}, APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, Verbs: []string{"patch"}},
 	}
 	const name = "alice"
-	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{name: {Cluster: k.config.Cluster.Name, Rules: rules}}
+	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{name: {Rules: rules}}
 	must(t, k.bindScope())
 	declaration := accessDeclaration(k.config, name)
 	declaration.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
@@ -177,7 +177,7 @@ func TestKubernetesAccessClusterRole(t *testing.T) {
 	const id = "ClusterRoleBinding//chomage-access-alice"
 	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{}
 	sync := func(role string) {
-		k.config.KubernetesAccess[name] = intent.KubernetesAccess{Cluster: k.config.Cluster.Name, ClusterRole: role}
+		k.config.KubernetesAccess[name] = intent.KubernetesAccess{ClusterRole: role}
 		o := accessDeclaration(k.config, name)
 		o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
 		f.expected[key(o)] = o
@@ -222,7 +222,7 @@ func TestKubernetesAccessClusterRole(t *testing.T) {
 	if _, err := k.verifyUser(ctx, name); err != nil {
 		t.Fatal(err)
 	}
-	k.config.KubernetesAccess[name] = intent.KubernetesAccess{Cluster: k.config.Cluster.Name, Rules: []intent.KubernetesRule{{Namespaces: []string{"dev"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}}
+	k.config.KubernetesAccess[name] = intent.KubernetesAccess{Rules: []intent.KubernetesRule{{Namespaces: []string{"dev"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}}
 	decl := accessDeclaration(k.config, name)
 	f.live[key(decl)]["spec"] = serverObject(t, decl)["spec"]
 	if p := plan(); len(p.remove) != 1 || key(p.remove[0].object) != id || len(p.apply) != 2 {

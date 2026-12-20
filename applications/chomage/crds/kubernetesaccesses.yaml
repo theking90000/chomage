@@ -23,14 +23,10 @@ spec:
           properties:
             spec:
               type: object
-              required: [cluster]
               oneOf:
                 - required: [rules]
                 - required: [clusterRole]
               properties:
-                cluster:
-                  type: string
-                  pattern: ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
                 clusterRole:
                   type: string
                   enum: [view, cluster-admin]

@@ -7,12 +7,11 @@ import (
 )
 
 func TestKubernetesAccess(t *testing.T) {
-	c, f := splitFixture(t)
-	const grant = `apiVersion: chomage.dev/v1
+	_, f := splitFixture(t)
+	const raw = `apiVersion: chomage.dev/v1
 kind: KubernetesAccess
 metadata: {name: alice}
 spec:
-  cluster: CLUSTER
   rules:
     - namespaces: [development, qa]
       apiGroups: [""]
@@ -23,7 +22,6 @@ spec:
       resources: [deployments/scale]
       verbs: [get, patch]
 `
-	raw := strings.Replace(grant, "CLUSTER", c.Cluster.Name, 1)
 	f["other/names.yaml"] = []byte(raw)
 	got, err := f.Compile()
 	if err != nil || len(got.KubernetesAccess["alice"].Rules) != 2 || len(got.ClusterAccess) != 0 {
@@ -53,7 +51,6 @@ spec:
 	}
 	for _, change := range [][2]string{
 		{"rules:\n", "clusterRole: view\n  rules:\n"},
-		{"cluster: " + c.Cluster.Name, "cluster: other"},
 		{"rules:\n", "networkMember: laptop\n  rules:\n"},
 		{"[development, qa]", "[]"}, {"development", "chomage-sync"}, {"development", "kube-system"},
 		{"development", "qa"}, {"development", "true"}, {"development", "'*'"}, {"development", "foo/bar"},

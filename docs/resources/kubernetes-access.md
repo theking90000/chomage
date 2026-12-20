@@ -1,6 +1,6 @@
 # KubernetesAccess
 
-A KubernetesAccess grants one client either a built-in cluster role or rules in explicit workload namespaces. Choose exactly one of `spec.clusterRole` and `spec.rules`. It has no network dependency in YAML. The client still needs a route to the private API, for example through a WireGuard peer with [ClusterAccess](cluster-access.md). A [Permission](permission.md) separately controls Application access to the Git editor.
+A KubernetesAccess grants one client in the instance cluster either a built-in cluster role or rules in explicit workload namespaces. Choose exactly one of `spec.clusterRole` and `spec.rules`. It has no network dependency in YAML. The client still needs a route to the private API, for example through a WireGuard peer with [ClusterAccess](cluster-access.md). A [Permission](permission.md) separately controls Application access to the Git editor.
 
 ## Cluster-wide access
 
@@ -10,7 +10,6 @@ kind: KubernetesAccess
 metadata:
   name: alice
 spec:
-  cluster: workshop
   clusterRole: view
 ```
 
@@ -27,7 +26,6 @@ kind: KubernetesAccess
 metadata:
   name: alice
 spec:
-  cluster: workshop
   rules:
     - namespaces: [development]
       apiGroups: [""]
@@ -39,7 +37,7 @@ spec:
       verbs: [get, patch, update]
 ```
 
-Set `cluster` to the instance Cluster name. Give each rule at least one distinct namespace, exactly one API group, one or more resources and one or more verbs. Rules add together. The first namespace of the first rule becomes the kubeconfig default. The editor suggests `get` and uses `core` for the empty API group.
+Give each rule at least one distinct namespace, exactly one API group, one or more resources and one or more verbs. Rules add together. The first namespace of the first rule becomes the kubeconfig default. The editor suggests `get` and uses `core` for the empty API group.
 
 | API group | Resources | Allowed verbs |
 | --- | --- | --- |
@@ -52,7 +50,7 @@ Every verb must be valid for every resource in its rule. Wildcards, `kube-*`, `c
 
 ## Create and export
 
-For cluster-wide access, use a CLI and [platform bundle](../gitops.md#chomage-api-definitions) that include the `clusterRole` field. On an existing installation, update the platform pin in Git and run `chomage` to install the schema before using the field. From the trusted instance checkout, create the grant or commit the YAML yourself.
+Use a CLI and [platform bundle](../gitops.md#chomage-api-definitions) that support the current KubernetesAccess schema. On an existing installation, remove `spec.cluster` from KubernetesAccess declarations and update the platform pin in Git. Run `chomage` to install the new schema. From the trusted instance checkout, create the grant or commit the YAML yourself.
 
 ```sh
 chomage create kubernetesaccess
