@@ -419,19 +419,6 @@ func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
 		}
 		_, after, err := f.c.JoinNetworks()
 		must(t, err)
-		if change, err := WithNetworks(worker, after, "ahead", nil, nil); err != nil || change != nil {
-			t.Fatal("unexpected second pass on worker", err)
-		}
-		for _, data := range [][]byte{existing, second, raw} {
-			if data == nil {
-				continue
-			}
-			docs, err := configDocuments(data)
-			must(t, err)
-			if text(docs["KubeServiceAccountConfig"], "issuer", "issuerURL") != issuer {
-				t.Fatal("gateway selection changed the service account issuer", name)
-			}
-		}
 		if name == "east" && eastEndpoint == "" {
 			if after.Tunnel.RecoveryEndpoint(name) || bytes.Contains(raw, []byte(op)) || bytes.Contains(raw, []byte(tun.Operator.Address+"/32")) {
 				t.Fatal("outbound control plane received direct operator access")
@@ -445,13 +432,27 @@ func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
 			if change, err := WithNetworks(raw, after, name, nil, nil); err != nil || change != nil {
 				t.Fatal("unexpected second pass on outbound control plane", err)
 			}
-			continue
+		}
+		if change, err := WithNetworks(worker, after, "ahead", nil, nil); err != nil || change != nil {
+			t.Fatal("unexpected second pass on worker", err)
+		}
+		for _, data := range [][]byte{existing, second, raw} {
+			if data == nil {
+				continue
+			}
+			docs, err := configDocuments(data)
+			must(t, err)
+			if text(docs["KubeServiceAccountConfig"], "issuer", "issuerURL") != issuer {
+				t.Fatal("gateway selection changed the service account issuer", name)
+			}
 		}
 		second = raw
 		// Moving the management client must leave existing hosts' persistent
 		// Kubernetes endpoint unchanged during the next admission.
-		f.c.Tunnel.DefaultEndpoint = tun.Endpoint
-		f.c.Tunnel.Hub = name
-		f.c.Tunnel.Endpoint = tun.Members[r.MeshIP.String()].Endpoint
+		if after.Tunnel.RecoveryEndpoint(name) {
+			f.c.Tunnel.DefaultEndpoint = tun.Endpoint
+			f.c.Tunnel.Hub = name
+			f.c.Tunnel.Endpoint = tun.Members[r.MeshIP.String()].Endpoint
+		}
 	}
 }
