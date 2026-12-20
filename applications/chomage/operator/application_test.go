@@ -427,7 +427,7 @@ func TestMachineDependency(t *testing.T) {
 	machine := resource("Machine")
 	machine.SetName("one")
 	machine.SetNamespace("apps")
-	machine.Object["spec"] = fields{"address": "192.0.2.1"}
+	machine.Object["spec"] = fields{}
 	unavailable := false
 	api := fake.NewClientBuilder().WithIndex(resource("Application"), "machine", applicationMachines).
 		WithStatusSubresource(app).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
@@ -474,11 +474,11 @@ func TestMachineDependency(t *testing.T) {
 	unavailable = true
 	check("MachineReadFailed")
 	unavailable = false
-	machine.Object["spec"] = fields{"address": "invalid"}
+	machine.Object["spec"] = fields{"provisioning": fields{"address": "192.0.2.1"}}
 	if err := api.Update(ctx, machine); err != nil {
 		t.Fatal(err)
 	}
-	check("InvalidMachine")
+	check("WaitingForHelm")
 	if err := api.Delete(ctx, machine); err != nil {
 		t.Fatal(err)
 	}

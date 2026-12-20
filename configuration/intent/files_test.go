@@ -61,7 +61,7 @@ func TestExampleStream(t *testing.T) {
 			},
 		},
 		Machines: map[string]Machine{"beacon": {
-			Role: "controlplane", Address: "192.0.2.10", Arch: "amd64", Firmware: "bios",
+			Role: "controlplane", Provisioning: &Provisioning{Address: "192.0.2.10"}, Arch: "amd64", Firmware: "bios",
 			Identity: Identity{
 				UUID: "59e927e5-2450-46c9-8682-07af5d6e0fd8", MAC: "02:00:00:00:00:10",
 				Disk: "/dev/vda", Bytes: 42949672960,

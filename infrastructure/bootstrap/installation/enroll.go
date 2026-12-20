@@ -45,7 +45,7 @@ func verifyCandidate(ctx context.Context, probe hostProbe, verify hostVerificati
 func target(m intent.Machine) debian.Target {
 	p := m.Provisioning
 	return debian.Target{
-		Address: m.Address, Port: p.Port, User: p.User, HostKey: p.HostKey,
+		Address: p.Address, Port: p.Port, User: p.User, HostKey: p.HostKey,
 		Identity: m.Identity, Arch: m.Arch, Firmware: m.Firmware, Link: p.Link,
 	}
 }
@@ -76,6 +76,14 @@ func (i *installer) inspectDebian(ctx context.Context, t debian.Target) (debian.
 	return i.ops.inspect(ctx, t, key)
 }
 
+func (i *installer) requireProvisioning(name string) error {
+	p := i.desired.Machines[name].Provisioning
+	if p == nil || p.Address == "" {
+		return fmt.Errorf("Machine %s has no provisioning target, restore private Talos access or set spec.provisioning.address for Debian installation", name)
+	}
+	return nil
+}
+
 func (i *installer) discoverDebian(ctx context.Context, name string) (intent.Machine, error) {
 	if i.opts.PlanOnly {
 		return intent.Machine{}, review.ErrDeclined
@@ -83,16 +91,11 @@ func (i *installer) discoverDebian(ctx context.Context, name string) (intent.Mac
 	if err := i.verify(ctx); err != nil {
 		return intent.Machine{}, err
 	}
-	original := i.desired.Machines[name]
-	t := debian.Target{Address: original.Address, Arch: original.Arch, Firmware: original.Firmware}
-	if !original.NeedsDiscovery() {
-		if original.Provisioning == nil {
-			return intent.Machine{}, errors.New("pinned hardware lacks Debian provisioning details")
-		}
-		t = target(original)
-	} else if p := original.Provisioning; p != nil {
-		t.User, t.Port, t.HostKey = p.User, p.Port, p.HostKey
+	if err := i.requireProvisioning(name); err != nil {
+		return intent.Machine{}, err
 	}
+	original := i.desired.Machines[name]
+	t := target(original)
 	t, err := verifyCandidate(ctx, i.ops.probe, i.ops.host, t)
 	if err != nil {
 		return intent.Machine{}, fmt.Errorf("%s has no authenticated Talos response and its Debian SSH identity could not be verified, %w", name, err)
@@ -102,15 +105,12 @@ func (i *installer) discoverDebian(ctx context.Context, name string) (intent.Mac
 		return intent.Machine{}, err
 	}
 	m := original
-	if original.NeedsDiscovery() {
-		if m.Hostname == "" {
-			m.Hostname = name
-		}
-		m.Arch, m.Firmware, m.Identity = f.Arch, f.Firmware, f.Identity
-		m.Provisioning = &intent.Provisioning{User: t.User, Port: t.Port, HostKey: t.HostKey, Link: f.Link.Name, AdminIPv4: f.SSHPeerIPv4 + "/32"}
-		if !original.MatchesDiscovery(name, m) {
-			return intent.Machine{}, debian.ErrIdentity
-		}
+	m.Hostname = m.NodeHostname(name)
+	m.Address = f.Link.Address
+	m.Arch, m.Firmware, m.Identity = f.Arch, f.Firmware, f.Identity
+	m.Provisioning = &intent.Provisioning{Address: t.Address, User: t.User, Port: t.Port, HostKey: t.HostKey, Link: f.Link.Name, AdminIPv4: f.SSHPeerIPv4 + "/32"}
+	if !original.MatchesDiscovery(name, m) {
+		return intent.Machine{}, debian.ErrIdentity
 	}
 	if err = request(i.desired, m, f.BootID).Preflight(f); err != nil {
 		return intent.Machine{}, fmt.Errorf("%s, %w", name, err)
@@ -136,7 +136,7 @@ func (i *installer) wipe(ctx context.Context, name string, m intent.Machine, req
 	if req.UsesGRUB() {
 		method = fmt.Sprintf("GRUB one-shot · stage boot files in /boot/grub · temporary WireGuard via %s", req.Network.Endpoint)
 	}
-	question := fmt.Sprintf("%s · %s · SSH %s (%s)\nBoot method · %s\nErase all data on %s (%.1f GiB) and install Talos?", name, m.Address, ssh.FingerprintSHA256(key), trust, method, m.Identity.Disk, float64(m.Identity.Bytes)/(1<<30))
+	question := fmt.Sprintf("%s · %s · SSH %s (%s)\nBoot method · %s\nErase all data on %s (%.1f GiB) and install Talos?", name, p.Address, ssh.FingerprintSHA256(key), trust, method, m.Identity.Disk, float64(m.Identity.Bytes)/(1<<30))
 
 	return i.ui.Interactive(func(t review.Terminal) error { return review.Ask(ctx, t.Out, t.Line, question) })
 }

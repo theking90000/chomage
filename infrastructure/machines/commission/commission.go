@@ -188,7 +188,7 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 	name := c.InstallTarget()
 	m := enrollment{Machine: c.Machines[name], nodeIP: c.NodeAddress(name)}
 	if m.Role != "controlplane" || m.Uplink() == "" ||
-		!netip.MustParseAddr(m.Address).Is4() || m.Provisioning != nil && m.Provisioning.AdminIPv4 == m.Address+"/32" {
+		!intent.Address(m.Address) || !netip.MustParseAddr(m.Address).Is4() || m.Provisioning != nil && m.Provisioning.AdminIPv4 == m.Address+"/32" {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
 	if c.Tunnel != nil {

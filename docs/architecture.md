@@ -12,7 +12,7 @@ Flux applies Chomage resources directly. The [Application controller](../applica
 
 ## Management and cluster networking
 
-[Machine](resources/machine.md) has one address for Debian SSH. [NetworkMember](resources/network-member.md) attaches a machine or external peer to a [Network](resources/network.md). [ClusterMember](resources/cluster-member.md) assigns a Kubernetes role. Each control plane with a WireGuard endpoint provides a direct recovery path. The last usable address in the management subnet belongs to the recovery peer.
+[Machine](resources/machine.md) names a host. Its optional `spec.provisioning.address` supplies the Debian SSH target. [NetworkMember](resources/network-member.md) attaches a machine or external peer to a [Network](resources/network.md). [ClusterMember](resources/cluster-member.md) assigns a Kubernetes role. Each control plane with a WireGuard endpoint provides a direct recovery path. The last usable address in the management subnet belongs to the recovery peer.
 
 The [workstation management transport](../infrastructure/networking/management/) uses an in-process network stack. A temporary loopback proxy passes native TLS streams to the selected private control plane on TCP 50000 or 6443. The workstation probes declared WireGuard paths and issues the temporary client profile for a reachable control plane. Talos can proxy requests to other nodes over the management network. The native clients still verify the certificates. Only those clients receive the proxy settings. No host routing changes, Git credentials in the proxy, DNS resolution or persistent tunnel device are needed.
 

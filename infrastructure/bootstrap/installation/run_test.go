@@ -52,7 +52,7 @@ func installedPlatform(t *testing.T) intent.Config {
 	c.Applications[intent.PlatformName] = app
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""
-	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Address: m.Address}}
+	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Provisioning: &intent.Provisioning{Address: m.Address}}}
 	pub := func(b byte) string {
 		k, err := networking.PublicKey(bytes.Repeat([]byte{b}, 32))
 		must(t, err)
@@ -83,7 +83,9 @@ func TestInstallationRequiresManagementNetwork(t *testing.T) {
 
 func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	c := installedPlatform(t)
+	c.Machines["beacon"] = intent.Machine{Role: "controlplane"}
 	m := machine(t)
+	m.Provisioning, m.ObservedLink = nil, "ens3"
 	i := installer{desired: c}
 	i.ops.machine = func(context.Context, intent.Config, string, string) (intent.Machine, error) { return m, nil }
 	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
@@ -112,6 +114,28 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	i.ops.check = func(context.Context, intent.Config, string) (proof, error) { return proof{}, commission.ErrUnsafe }
 	if _, err = i.run(t.Context()); !errors.Is(err, commission.ErrUnsafe) {
 		t.Fatal("missing Kubernetes API authorized etcd initialization")
+	}
+}
+
+func TestUnreachableMachineWithoutProvisioningStopsBeforeSSH(t *testing.T) {
+	c := installedPlatform(t)
+	c.Machines["beacon"] = intent.Machine{Role: "controlplane"}
+	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
+	i.ops.machine = func(context.Context, intent.Config, string, string) (intent.Machine, error) {
+		return intent.Machine{}, observe.ErrTalosUnavailable
+	}
+	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+		return observe.Membership{}, observe.ErrKubernetesUnavailable
+	}
+	i.ops.probe = func(context.Context, string, uint16) (string, error) {
+		t.Fatal("attempted SSH without a provisioning target")
+		return "", nil
+	}
+	for _, plan := range []bool{true, false} {
+		i.opts.PlanOnly = plan
+		if _, err := i.run(t.Context()); err == nil || !strings.Contains(err.Error(), "spec.provisioning.address") {
+			t.Fatal("missing provisioning target was not reported", err)
+		}
 	}
 }
 
@@ -189,7 +213,7 @@ func TestMemberOrder(t *testing.T) {
 func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T) {
 	c := installedPlatform(t)
 	c.Retired = map[string]string{"former": debianID}
-	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.168.10.11"}
+	c.Machines["west"] = intent.Machine{Role: "worker"}
 	workerKey, err := networking.PublicKey(bytes.Repeat([]byte{4}, 32))
 	must(t, err)
 	external, err := networking.PublicKey(bytes.Repeat([]byte{2}, 32))
@@ -201,7 +225,7 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 	}
 	hub := machine(t)
 	worker := hub
-	worker.Hostname, worker.Role, worker.Address = "west", "worker", c.Machines["west"].Address
+	worker.Hostname, worker.Role, worker.Address = "west", "worker", "192.168.10.11"
 	worker.Identity.UUID, worker.Identity.MAC = installedID, "02:00:00:00:00:11"
 	worker.Provisioning, worker.ObservedLink = nil, "eth0"
 	nodes := map[string]string{"beacon": hub.Identity.UUID}
@@ -265,8 +289,9 @@ func TestResumeControlPlaneBeforeNodeRegistration(t *testing.T) {
 	hub := machine(t)
 	next := hub
 	next.Hostname, next.Address = "east", "192.0.2.11"
+	next.Provisioning, next.ObservedLink = nil, "ens3"
 	next.Identity.UUID, next.Identity.MAC = installedID, "02:00:00:00:00:11"
-	c.Machines["east"] = intent.Machine{Role: "controlplane", Address: next.Address}
+	c.Machines["east"] = intent.Machine{Role: "controlplane"}
 	public, err := networking.PublicKey(bytes.Repeat([]byte{7}, 32))
 	must(t, err)
 	c.Tunnel.ControlPlanes = map[string]bool{"beacon": true, "east": true}

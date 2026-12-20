@@ -112,7 +112,7 @@ func (r Request) validTarget() bool {
 	}
 	if r.NodeCount == 1 {
 		return r.Role == "controlplane" && r.Endpoint == r.MeshIP && r.AdminIPv4.IsValid() &&
-			len(r.AdditionalSANs) == 1 && r.AdditionalSANs[0].Is4() && hostAddress(r.AdditionalSANs[0]) && r.AdditionalSANs[0] != r.MeshIP
+			(len(r.AdditionalSANs) == 0 || len(r.AdditionalSANs) == 1 && r.AdditionalSANs[0].Is4() && hostAddress(r.AdditionalSANs[0]) && r.AdditionalSANs[0] != r.MeshIP)
 	}
 	return r.Role == "controlplane" || r.MeshIP != r.Endpoint && !slices.Contains(r.AdditionalSANs, r.Endpoint)
 }

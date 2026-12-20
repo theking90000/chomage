@@ -88,7 +88,7 @@ func TestReplacementRecovery(t *testing.T) {
 		m.Provisioning, m.ObservedLink = nil, "ens3"
 		m.Identity.UUID, m.Identity.MAC = []string{debianID, installedID}[j], fmt.Sprintf("02:00:00:00:00:%d", 11+j)
 		survivors[name] = m
-		c.Machines[name] = intent.Machine{Role: "controlplane", Address: m.Address}
+		c.Machines[name] = intent.Machine{Role: "controlplane"}
 		pub, err := networking.PublicKey(bytes.Repeat([]byte{byte(j + 4)}, 32))
 		must(t, err)
 		ip := fmt.Sprintf("10.68.0.%d", 2+j)
@@ -119,6 +119,29 @@ func TestReplacementRecovery(t *testing.T) {
 		Link: debian.Link{Name: "ens3", Address: fresh.Address, MAC: fresh.Identity.MAC, MTU: 1500, PrefixLength: 24, Gateway: "192.0.2.1",
 			Routes: []debian.Route{{Destination: "0.0.0.0/0", Gateway: "192.0.2.1"}}},
 	}
+
+	t.Run("pinned hardware with first-use SSH key", func(t *testing.T) {
+		desired := c
+		desired.Machines = maps.Clone(c.Machines)
+		desired.Machines["beacon"] = intent.Machine{
+			Role: "controlplane", Identity: fresh.Identity, Arch: fresh.Arch, Firmware: fresh.Firmware,
+			Provisioning: &intent.Provisioning{Address: fresh.Address},
+		}
+		i := installer{desired: desired, keys: recoveryKeys{}, verify: func(ctx context.Context) error { return ctx.Err() }}
+		i.ops.probe = offeredHost(t, fresh.Address, 22, facts.SSHHostKey)
+		i.ops.host = func(context.Context, string, uint16, string) (string, error) { return facts.SSHHostKey, nil }
+		i.ops.inspect = func(_ context.Context, target debian.Target, _ []byte) (debian.Facts, error) {
+			if target.Identity != fresh.Identity || target.HostKey != facts.SSHHostKey {
+				t.Fatal("SSH discovery lost the hardware or host key pin")
+			}
+			return facts, nil
+		}
+		got, err := i.discoverDebian(t.Context(), "beacon")
+		must(t, err)
+		if got.Hostname != "beacon" || got.Provisioning.HostKey != facts.SSHHostKey || desired.Machines["beacon"].Provisioning.HostKey != "" {
+			t.Fatal("first-use host key must stay in the verified installation view")
+		}
+	})
 
 	// Each remote write loses its reply. Some runs also stop before
 	// readback or discover that the expected transition never happened.

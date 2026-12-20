@@ -6,8 +6,8 @@ func waitingWorkers(t *testing.T) Config {
 	t.Helper()
 	c := enrollment(t)
 	c.Tunnel = managementNetwork(t)
-	c.Machines["west"] = Machine{Role: "worker", Address: "192.168.10.11"}
-	c.Machines["arm"] = Machine{Role: "worker", Address: "192.168.10.12"}
+	c.Machines["west"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.11"}}
+	c.Machines["arm"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.12"}}
 	return c
 }
 
@@ -33,7 +33,7 @@ func TestWaitingWorkersAreNotMembers(t *testing.T) {
 	if c.ValidateCredentials() != nil || c.InstallTarget() != "beacon" {
 		t.Fatal("waiting declarations prevented first boot")
 	}
-	c.Machines["west"] = Machine{Role: "worker", Address: "192.168.10.12"}
+	c.Machines["west"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.12"}}
 	if c.ValidateCredentials() == nil {
 		t.Fatal("duplicate waiting IP")
 	}
@@ -42,7 +42,10 @@ func TestWaitingWorkersAreNotMembers(t *testing.T) {
 func TestWorkerProjectionPreservesClusterIdentity(t *testing.T) {
 	c := waitingWorkers(t)
 	m := c.Machines["beacon"]
-	m.Role, m.Hostname, m.Address = "worker", "west", c.Machines["west"].Address
+	m.Role, m.Hostname, m.Address = "worker", "west", c.Machines["west"].Provisioning.Address
+	p := *m.Provisioning
+	p.Address = m.Address
+	m.Provisioning = &p
 	m.Identity.UUID, m.Identity.MAC = "59e927e5-2450-46c9-8682-07af5d6e0fd9", "02:00:00:00:00:11"
 	c.Machines["west"] = m
 	if err := c.ValidateCredentials(); err == nil {
@@ -81,8 +84,8 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 	c := enrollment(t)
 	pins := c.Cluster.Trust
 	c.Cluster.Trust = Trust{}
-	c.Machines["west"] = Machine{Role: "worker", Address: "192.168.10.11"}
-	c.Machines["arm"] = Machine{Role: "worker", Address: "192.168.10.12"}
+	c.Machines["west"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.11"}}
+	c.Machines["arm"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.12"}}
 	c.Networks = map[string]Network{"backbone": {Subnet: "10.68.0.0/24"}}
 	c.NetworkMembers = map[string]NetworkMember{
 		"beacon": {Machine: "beacon", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.10:51820", Key: "hub"},

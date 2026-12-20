@@ -1,17 +1,16 @@
 # Machine
 
-A Machine identifies a physical or virtual host by name and initial SSH address. Optional constraints bind the declaration to specific hardware. A Machine alone grants no permission to install or erase a disk.
+A Machine names a physical or virtual host. An installed host can use `spec: {}`. Optional fields constrain hardware discovery or provide an SSH target for Debian installation.
 
 ## Spec
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `spec.address` | string | Yes | Unique unicast IP for initial SSH access, without a port. Debian enrollment requires a directly reachable IPv4 address. |
-| `spec.hostname` | string | No | Unique node hostname following the [resource naming rules](README.md#document-fields). Defaults to `metadata.name` during discovery. |
+| `spec.hostname` | string | No | Linux hostname and Kubernetes Node name. Defaults to `metadata.name`. An override must be unique and follow the [resource naming rules](README.md#document-fields). |
 | `spec.arch` | string | With identity | CPU architecture, `amd64` or `arm64`. Discovered when omitted. |
 | `spec.firmware` | string | With identity | Boot firmware, `bios` on amd64 or `uefi` on either architecture. Discovered when omitted. First installation requires Secure Boot off. |
 | `spec.identity` | object | No | Exact system, network interface and disk identity. Omission enables discovery. An empty or partial object is invalid. |
-| `spec.provisioning` | object | For pinned Debian installation | SSH and network settings for the Debian handoff. |
+| `spec.provisioning` | object | No | SSH target and constraints for installing or replacing a Debian host. Omission disables SSH provisioning. |
 
 The historical field `spec.role` is rejected. The role belongs to [ClusterMember](cluster-member.md).
 
@@ -28,15 +27,16 @@ All four fields are required when `spec.identity` is present. A mismatch stops t
 
 ### Provisioning
 
-During discovery, `user`, `port` and `hostKey` are optional. With a fixed hardware identity, a provisioning block requires every field except `port`. Installing Debian hosts with a fixed identity also requires an explicit hostname.
+Only `address` is required when the block is present. An installed Talos host remains manageable without this block.
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `spec.provisioning.user` | string | SSH account, `debian` with passwordless sudo or `root`. Defaults to `debian` during discovery. |
-| `spec.provisioning.port` | integer | SSH port from 1 to 65535. Defaults to `22`. |
-| `spec.provisioning.hostKey` | string | Expected server public key in `ssh-ed25519 <base64>` form, without a comment. A fingerprint or login key is invalid here. |
-| `spec.provisioning.link` | string | Debian management interface name, up to 15 characters, excluding `lo`. Requires a hardware identity. |
-| `spec.provisioning.adminIPv4` | string | SSH client's source address as seen by Debian, expressed as an IPv4 `/32`. Requires a hardware identity. |
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `spec.provisioning.address` | string | Yes | Unique IPv4 address of the Debian host as reached from the bootstrap workstation. The address must be assigned to the host's physical interface. |
+| `spec.provisioning.user` | string | No | SSH account, `debian` with passwordless sudo or `root`. Defaults to `debian`. |
+| `spec.provisioning.port` | integer | No | SSH port from 1 to 65535. Defaults to `22`. |
+| `spec.provisioning.hostKey` | string | No | Expected SSH server public key in `ssh-ed25519 <base64>` form. A mismatch stops installation. If omitted, bootstrap discovers the key and displays its SHA-256 fingerprint before disk approval. |
+| `spec.provisioning.link` | string | No | Expected Debian interface name, up to 15 characters, excluding `lo`. Requires a hardware identity. |
+| `spec.provisioning.adminIPv4` | string | No | Expected SSH client address as seen by Debian, expressed as an IPv4 `/32`. Requires a hardware identity. |
 
 ## Example
 
@@ -46,5 +46,6 @@ kind: Machine
 metadata:
   name: beacon
 spec:
-  address: 192.0.2.10
+  provisioning:
+    address: 192.0.2.10
 ```

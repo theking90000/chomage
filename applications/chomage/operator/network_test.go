@@ -42,7 +42,7 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 		return base64.StdEncoding.EncodeToString(buf.Bytes())
 	}
 	net := doc("Network", "backbone", fields{"subnet": "10.68.0.0/24"})
-	machine := doc("Machine", "one", fields{"address": "192.0.2.1"})
+	machine := doc("Machine", "one", fields{})
 	member := doc("NetworkMember", "one-backbone", fields{"machine": "one", "network": "backbone", "address": "10.68.0.1", "endpoint": "192.0.2.1:51820", "key": "wg"})
 	key := doc("Key", "wg", fields{"type": "wireguard", "encrypted": encrypted()})
 	cluster := doc("Cluster", "workshop", fields{})
@@ -103,6 +103,13 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 		t.Fatal("lost unrelated Network condition")
 	}
 	version := net.GetResourceVersion()
+	if err := n.Get(ctx, client.ObjectKeyFromObject(machine), machine); err != nil {
+		t.Fatal(err)
+	}
+	machine.Object["spec"] = fields{"provisioning": fields{"address": "192.0.2.50"}}
+	if err := n.Update(ctx, machine); err != nil {
+		t.Fatal(err)
+	}
 	check("VerifiedByBootstrap")
 	if net.GetResourceVersion() != version {
 		t.Fatal("unchanged status written")

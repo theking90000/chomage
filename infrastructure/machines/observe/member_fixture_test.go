@@ -89,6 +89,7 @@ func memberIntent(t *testing.T, phase string) intent.Config {
 			c.Tunnel.Peers[name] = intent.WireGuardPeer{Address: address, PublicKey: key}
 			c.Tunnel.Members[address] = intent.NetworkMember{Machine: name, Address: address}
 		}
+		m.Provisioning.Address = m.Address
 		c.Machines[name] = m
 	}
 	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.168.10.13"}
@@ -206,7 +207,7 @@ func (f *memberFake) setPeers(c intent.Config, name string) {
 	link := func(id, spec string) string {
 		return fmt.Sprintf(`{"node":%q,"metadata":{"id":%q},"spec":%s}`, ip, id, spec)
 	}
-	f.talosData[ip][observedLinks] = link("ens3", `{"hardwareAddr":"`+c.Machines[name].Identity.MAC+`","index":2,"operationalState":"up"}`) + "\n" +
+	f.talosData[ip][observedLinks] = link("ens3", `{"alias":"uplink0","type":"ether","hardwareAddr":"`+c.Machines[name].Identity.MAC+`","index":2,"operationalState":"up"}`) + "\n" +
 		link("wg0", `{"index":7,"type":"nohdr","kind":"wireguard","mtu":1420,"flags":"UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP","operationalState":"unknown","linkState":false,
 		"wireguard":{"publicKey":"`+c.Tunnel.Peers[name].PublicKey+`","listenPort":51820,"firewallMark":0,"peers":`+raw+`}}`)
 }

@@ -67,7 +67,6 @@ func TestPeerlessHubTarget(t *testing.T) {
 		"absent patch":     func(r *Request) { r.NetworkPatch = nil },
 		"public endpoint":  func(r *Request) { r.Endpoint = ip("192.0.2.10") },
 		"other endpoint":   func(r *Request) { r.Endpoint = ip("10.68.0.2") },
-		"absent SAN":       func(r *Request) { r.AdditionalSANs = nil },
 		"unrelated SAN":    func(r *Request) { r.AdditionalSANs = []netip.Addr{ip("192.0.2.10"), ip("192.0.2.11")} },
 		"same SAN":         func(r *Request) { r.AdditionalSANs = []netip.Addr{r.MeshIP} },
 		"absent admin":     func(r *Request) { r.AdminIPv4 = netip.Prefix{} },

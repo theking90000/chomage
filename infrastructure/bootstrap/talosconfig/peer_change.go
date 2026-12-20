@@ -75,6 +75,15 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 	if err != nil {
 		return PeerChange{}, err
 	}
+	// Peer admission leaves the existing certificate identities unchanged. Retain
+	// an explicit uplink SAN only when it matches the verified interface.
+	if slices.Contains(list(docs[""], "machine", "certSANs"), any(m.Address)) {
+		addr, err := netip.ParseAddr(m.Address)
+		if err != nil {
+			return PeerChange{}, errNetwork
+		}
+		r.AdditionalSANs = []netip.Addr{addr}
+	}
 	r, err = r.withNetwork(desiredMesh, name, private)
 	if err != nil {
 		return PeerChange{}, err

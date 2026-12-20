@@ -92,6 +92,10 @@ func newFake(t *testing.T) (intent.Config, *fake) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	node := c.Machines["beacon"]
+	node.Address = node.Provisioning.Address
+	node.Provisioning = nil
+	c.Machines["beacon"] = node
 	f := &fake{t: t, target: hubIP, ts: map[string]string{}, ks: map[string]string{}}
 	resource := func(id, spec string) string {
 		return fmt.Sprintf(`{"node":"192.0.2.10","metadata":{"id":%q},"spec":%s}`, id, spec)

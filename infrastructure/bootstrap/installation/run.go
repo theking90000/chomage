@@ -130,6 +130,9 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			return intent.Config{}, fmt.Errorf("%s is an existing control plane, refusing replacement while Talos is unavailable", hub)
 		}
 		if i.opts.PlanOnly {
+			if err := i.requireProvisioning(hub); err != nil {
+				return intent.Config{}, err
+			}
 			return intent.Config{}, Need{"Verify Debian on " + hub + " before planning disk installation"}
 		}
 		var err error

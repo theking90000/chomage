@@ -9,7 +9,7 @@ All `chomage.dev/v1` resources are namespaced. Each kind links to its field refe
 | [ClusterAccess](cluster-access.md) | [clusteraccesses](../../applications/chomage/crds/chart/crds/clusteraccesses.yaml) | Additional network access to control plane APIs |
 | [ClusterMember](cluster-member.md) | [clustermembers](../../applications/chomage/crds/chart/crds/clustermembers.yaml) | One machine's Kubernetes role |
 | [Key](key.md) | [keys](../../applications/chomage/crds/chart/crds/keys.yaml) | One encrypted credential |
-| [Machine](machine.md) | [machines](../../applications/chomage/crds/chart/crds/machines.yaml) | A host, its SSH address and optional hardware constraints |
+| [Machine](machine.md) | [machines](../../applications/chomage/crds/chart/crds/machines.yaml) | A host with optional provisioning settings and hardware constraints |
 | [Network](network.md) | [networks](../../applications/chomage/crds/chart/crds/networks.yaml) | A private WireGuard subnet |
 | [NetworkMember](network-member.md) | [networkmembers](../../applications/chomage/crds/chart/crds/networkmembers.yaml) | One WireGuard peer, its address and its routes |
 | [Registry](registry.md) | [registries](../../applications/chomage/crds/chart/crds/registries.yaml) | An OCI repository prefix and optional pull credential |

@@ -108,19 +108,22 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 	r := Request{
 		Name: c.Cluster.Name, Role: m.Role, Hostname: m.Hostname, Disk: m.Identity.Disk, Installer: release.Installer,
 		TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
-		Endpoint: netip.MustParseAddr(m.Address), NodeCount: len(c.Machines),
+		NodeCount: len(c.Machines),
 	}
 	if m.Role == "worker" {
 		r.workerTrust = c.Cluster.Trust
 	} else if mesh.Operator == nil {
-		r.AdminIPv4 = netip.MustParsePrefix(m.Provisioning.AdminIPv4)
+		var err error
+		r.AdminIPv4, err = netip.ParsePrefix(m.Provisioning.AdminIPv4)
+		if err != nil {
+			return Request{}, errRequest
+		}
 	}
 	if c.Tunnel != nil {
 		if c.Tunnel.RecoveryEndpoint(name) {
 			r.AdminIPv4 = mesh.AdminCIDRs[0]
 			r.operatorKey = mesh.Operator.PublicKey
 		}
-		r.AdditionalSANs = []netip.Addr{r.Endpoint}
 		r.MeshIP = mesh.Nodes[name].Tunnel
 		r.Endpoint = mesh.Nodes[mesh.Hub].Tunnel
 		r.apiHosts = apiRecords(c.Tunnel)
@@ -131,6 +134,10 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 			}
 		}
 		return r, nil
+	}
+	r.Endpoint, err = netip.ParseAddr(m.Address)
+	if err != nil || m.Provisioning == nil {
+		return Request{}, errRequest
 	}
 	r.Link, r.uplinkMAC = m.Provisioning.Link, m.Identity.MAC
 	if !r.validTarget() {

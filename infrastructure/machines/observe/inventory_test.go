@@ -15,7 +15,7 @@ func TestRediscoverWithoutGitInventory(t *testing.T) {
 	desired.Cluster.Trust.SystemUID = ""
 	desired.Machines = map[string]intent.Machine{}
 	for name, m := range expected.Machines {
-		desired.Machines[name] = intent.Machine{Address: m.Address, Role: m.Role, Hostname: m.Hostname}
+		desired.Machines[name] = intent.Machine{Role: m.Role, Hostname: m.Hostname}
 	}
 	mustMember(t, desired.ValidateAccess())
 	live, err := membership(t.Context(), f, desired)
@@ -26,13 +26,34 @@ func TestRediscoverWithoutGitInventory(t *testing.T) {
 	for name, want := range expected.Machines {
 		found, err := inspectMachine(t.Context(), f, desired, name)
 		mustMember(t, err)
-		if found.Identity != want.Identity || found.Identity.UUID != live.Nodes[name] || found.Uplink() != want.Uplink() || found.Arch != want.Arch || found.Firmware != want.Firmware || found.Provisioning != nil {
+		if found.Address != want.Address || found.Identity != want.Identity || found.Identity.UUID != live.Nodes[name] || found.Uplink() != want.Uplink() || found.Arch != want.Arch || found.Firmware != want.Firmware || found.Provisioning != nil {
 			t.Fatalf("incorrect live facts for %s", name)
 		}
 	}
 	if !desired.Machines["beacon"].NeedsDiscovery() || desired.Cluster.Trust.SystemUID != "" {
 		t.Fatal("discovery mutated intent")
 	}
+}
+
+func TestTalosUplinkIndependentOfSSH(t *testing.T) {
+	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	f := memberTranscript(t, c)
+	want := c.Machines["beacon"]
+	for _, p := range []*intent.Provisioning{nil, {Address: "192.0.2.99"}} {
+		c.Machines["beacon"] = intent.Machine{Role: want.Role, Hostname: want.Hostname, Provisioning: p}
+		got, err := inspectMachine(t.Context(), f, c, "beacon")
+		mustMember(t, err)
+		if got.Address != want.Address || got.Provisioning != nil || got.Uplink() != want.Uplink() {
+			t.Fatal("SSH settings affected the observed Talos uplink")
+		}
+	}
+	replaceMember(t, f.talosData[hubNodeIP], observedLinks, "uplink0", "other")
+	if _, err := inspectMachine(t.Context(), f, c, "beacon"); err == nil {
+		t.Fatal("accepted an unidentifiable uplink")
+	}
+	c.Machines["beacon"] = want
+	_, err := inspectMachine(t.Context(), f, c, "beacon")
+	mustMember(t, err)
 }
 
 func TestInvalidNamespaceIsNotAnAbsentAPI(t *testing.T) {

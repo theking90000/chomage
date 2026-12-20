@@ -185,6 +185,7 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.12"}
 	w := c.Machines["first"]
 	w.Role, w.Hostname, w.Address = "worker", "worker-host", "192.0.2.11"
+	w.Provisioning, w.ObservedLink = nil, "enp1s0"
 	w.Identity.UUID, w.Identity.MAC = "59e927e5-2450-46c9-8682-07af5d6e0fd9", "02:00:00:00:00:11"
 	c.Machines["west"] = w
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))

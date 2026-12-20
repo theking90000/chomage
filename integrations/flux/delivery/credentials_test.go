@@ -48,6 +48,7 @@ func TestDeliveryBindsEveryControlPlane(t *testing.T) {
 	k, _ := fixture(t, "complete", oci)
 	machines := k.config.Machines
 	east, west := machines["beacon"], machines["beacon"]
+	east.Provisioning, west.Provisioning = nil, nil
 	east.Hostname, east.Address = "east", "192.0.2.11"
 	east.Identity.MAC, east.Identity.UUID = "02:00:00:00:00:11", "59e927e5-2450-46c9-8682-07af5d6e0fd9"
 	west.Hostname, west.Address = "west", "192.0.2.12"

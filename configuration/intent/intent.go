@@ -78,8 +78,9 @@ const (
 	StartingEtcd = "starting-etcd"
 )
 
-// Provisioning records public facts verified over the enrollment SSH session.
+// Provisioning describes the Debian SSH target as seen from the bootstrap host.
 type Provisioning struct {
+	Address   string `yaml:"address"`
 	User      string `yaml:"user,omitempty"`
 	Port      uint16 `yaml:"port,omitempty"`
 	HostKey   string `yaml:"hostKey,omitempty"`
@@ -95,14 +96,20 @@ func validHostKey(pin string) bool {
 }
 
 func (p Provisioning) validate() error {
-	if p.User != "root" && p.User != "debian" {
+	if !Address(p.Address) || !netip.MustParseAddr(p.Address).Is4() {
+		return errors.New("provisioning.address must be a direct IPv4 address")
+	}
+	if p.User != "" && p.User != "root" && p.User != "debian" {
 		return errors.New("provisioning.user must be root or debian")
 	}
-	if !validHostKey(p.HostKey) {
+	if p.HostKey != "" && !validHostKey(p.HostKey) {
 		return errors.New("provisioning.hostKey must be a canonical Ed25519 host public key")
 	}
-	if !uplink.MatchString(p.Link) || p.Link == "lo" {
+	if p.Link != "" && (!uplink.MatchString(p.Link) || p.Link == "lo") {
 		return errors.New("invalid provisioning uplink")
+	}
+	if p.AdminIPv4 == "" {
+		return nil
 	}
 	admin, err := netip.ParsePrefix(p.AdminIPv4)
 	if err != nil || !admin.Addr().Is4() || admin.Bits() != 32 || !Address(admin.Addr().String()) || admin.String() != p.AdminIPv4 {
@@ -114,11 +121,12 @@ func (p Provisioning) validate() error {
 type Machine struct {
 	Hostname     string        `yaml:"hostname,omitempty"`
 	Role         string        `yaml:"role,omitempty"`
-	Address      string        `yaml:"address"`
 	Arch         string        `yaml:"arch,omitempty"`
 	Firmware     string        `yaml:"firmware,omitempty"`
 	Identity     Identity      `yaml:"identity,omitempty"`
 	Provisioning *Provisioning `yaml:"provisioning,omitempty"`
+	// Address is the physical IP verified on the uplink during this run.
+	Address string `yaml:"-"`
 	// A Talos read can identify the uplink without any earlier SSH session.
 	// This value is never an instance field.
 	ObservedLink string `yaml:"-" json:",omitempty"`
@@ -131,6 +139,14 @@ type StaticIPv4 struct {
 	Prefix    netip.Prefix
 	Gateway   netip.Addr
 	Resolvers []netip.Addr
+}
+
+// NodeHostname is the Linux hostname and Kubernetes Node name.
+func (m Machine) NodeHostname(name string) string {
+	if m.Hostname != "" {
+		return m.Hostname
+	}
+	return name
 }
 
 func (m Machine) Uplink() string {
@@ -277,29 +293,23 @@ func (m Machine) validate(discover bool) error {
 	if m.Role != "controlplane" && m.Role != "worker" && !(discover && m.Role == "") {
 		return errors.New("role must be controlplane or worker")
 	}
-	if !Address(m.Address) {
-		return errors.New("address must be a canonical unicast IP")
+	if m.Address != "" && !Address(m.Address) {
+		return errors.New("invalid observed uplink address")
+	}
+	if p := m.Provisioning; p != nil {
+		if err := p.validate(); err != nil {
+			return err
+		}
+		if m.NeedsDiscovery() && (p.Link != "" || p.AdminIPv4 != "") {
+			return errors.New("set uplink and administrator constraints only with a full hardware identity")
+		}
 	}
 	if discover && m.NeedsDiscovery() {
-		if !netip.MustParseAddr(m.Address).Is4() {
-			return errors.New("fresh Debian enrollment requires a direct IPv4 address")
-		}
 		if m.Arch != "" && m.Arch != "amd64" && m.Arch != "arm64" {
 			return errors.New("arch must be amd64 or arm64")
 		}
 		if m.Firmware != "" && (m.Firmware != "bios" && m.Firmware != "uefi" || m.Firmware == "bios" && m.Arch == "arm64") {
 			return errors.New("firmware incompatible with arch")
-		}
-		if p := m.Provisioning; p != nil {
-			if p.User != "" && p.User != "root" && p.User != "debian" {
-				return errors.New("provisioning.user must be root or debian")
-			}
-			if p.HostKey != "" && !validHostKey(p.HostKey) {
-				return errors.New("provisioning.hostKey must be a canonical Ed25519 host public key")
-			}
-			if p.Link != "" || p.AdminIPv4 != "" {
-				return errors.New("set uplink and administrator constraints only with a full hardware identity")
-			}
 		}
 		return nil
 	}
@@ -311,11 +321,6 @@ func (m Machine) validate(discover bool) error {
 	}
 	if m.ObservedLink != "" && (!uplink.MatchString(m.ObservedLink) || m.ObservedLink == "lo" || m.Uplink() != m.ObservedLink) {
 		return errors.New("invalid or conflicting observed uplink")
-	}
-	if m.Provisioning != nil {
-		if err := m.Provisioning.validate(); err != nil {
-			return err
-		}
 	}
 	id := m.Identity
 	if !UUID(id.UUID) {
@@ -407,18 +412,23 @@ func (c Config) validate(draft bool) error {
 		if m.Role == "controlplane" {
 			cp++
 		}
-		if m.Hostname != "" {
-			if !Name(m.Hostname) || seen[m.Hostname] {
-				return errors.New("invalid or duplicate node hostname")
-			}
-			seen[m.Hostname] = true
+		hostname := m.NodeHostname(name)
+		if !Name(hostname) || seen[hostname] {
+			return errors.New("invalid or duplicate node hostname")
 		}
-		for _, id := range []string{m.Address, m.Identity.UUID, m.Identity.MAC} {
+		seen[hostname] = true
+		if p := m.Provisioning; p != nil {
+			if seen[p.Address] {
+				return fmt.Errorf("machines.%s reuses a provisioning address", name)
+			}
+			seen[p.Address] = true
+		}
+		for _, id := range []string{m.Identity.UUID, m.Identity.MAC} {
 			if id == "" {
 				continue
 			}
 			if seen[id] {
-				return fmt.Errorf("machines.%s reuses an address, UUID or MAC", name)
+				return fmt.Errorf("machines.%s reuses a UUID or MAC", name)
 			}
 			seen[id] = true
 		}

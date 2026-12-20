@@ -82,9 +82,11 @@ Live installation uses the private management network. The lower-level generator
   discovery is disabled to keep physical addresses out of the discovered
   control plane endpoints. Local KubePrism remains enabled.
 
-For a **fresh tunnel hub**, set `NodeCount` to 1, use the same address for
-`Endpoint` and `MeshIP`, and put the physical management IPv4 address in
-`AdditionalSANs`. The operator address is a separate private /32.
+For the first control plane, `NodeCount` is 1 and `Endpoint` equals `MeshIP`.
+Managed installations use the node's private WireGuard IP as the explicit
+certificate SAN. Kubernetes clients verify `kubernetes.default.svc` over the
+private connection. Adding a peer preserves any existing SAN for the
+verified uplink. The operator address is a separate private /32.
 Bootstrap sets `AdminIPv4` to this address. The exact operator public key
 and route must appear once on the hub and never as a worker peer.
 Only the hub's WireGuard UDP port receives a public IPv4 exception.

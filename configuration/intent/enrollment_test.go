@@ -34,7 +34,7 @@ func enrollment(t *testing.T) Config {
 	c.GitOps = &GitOps{Repository: repository, Branch: "main", SyncNamespace: DefaultSync, WorkloadNamespace: DefaultWorkloads}
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon-node"
-	m.Provisioning = &Provisioning{User: "debian", Port: 2222, HostKey: syntheticHostKey(t, 1), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"}
+	m.Provisioning = &Provisioning{Address: "192.0.2.10", User: "debian", Port: 2222, HostKey: syntheticHostKey(t, 1), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"}
 	c.Machines["beacon"] = m
 	return c
 }
@@ -165,22 +165,21 @@ func TestProvisioning(t *testing.T) {
 		}
 	}
 	for name, edit := range map[string]func(*Provisioning){
-		"missing-user":   func(p *Provisioning) { p.User = "" },
-		"unknown-user":   func(p *Provisioning) { p.User = "UNPRINTABLE" },
-		"missing-pin":    func(p *Provisioning) { p.HostKey = "" },
-		"malformed-pin":  func(p *Provisioning) { p.HostKey = "UNPRINTABLE" },
-		"comment":        func(p *Provisioning) { p.HostKey += " UNPRINTABLE" },
-		"key-options":    func(p *Provisioning) { p.HostKey = "restrict " + p.HostKey },
-		"extra-key":      func(p *Provisioning) { p.HostKey += "\n" + p.HostKey },
-		"loopback":       func(p *Provisioning) { p.Link = "lo" },
-		"oversized-link": func(p *Provisioning) { p.Link = strings.Repeat("x", 16) },
-		"unsafe-link":    func(p *Provisioning) { p.Link = "eth0;false" },
-		"no-admin":       func(p *Provisioning) { p.AdminIPv4 = "" },
-		"broad-admin":    func(p *Provisioning) { p.AdminIPv4 = "198.51.100.40/24" },
-		"no-cidr":        func(p *Provisioning) { p.AdminIPv4 = "198.51.100.40" },
-		"noncanonical":   func(p *Provisioning) { p.AdminIPv4 = "198.51.100.040/32" },
-		"v6-admin":       func(p *Provisioning) { p.AdminIPv4 = "2001:db8::40/128" },
-		"local-admin":    func(p *Provisioning) { p.AdminIPv4 = "127.0.0.1/32" },
+		"missing-address": func(p *Provisioning) { p.Address = "" },
+		"unknown-user":    func(p *Provisioning) { p.User = "UNPRINTABLE" },
+		"invalid-address": func(p *Provisioning) { p.Address = "127.0.0.1" },
+		"malformed-pin":   func(p *Provisioning) { p.HostKey = "UNPRINTABLE" },
+		"comment":         func(p *Provisioning) { p.HostKey += " UNPRINTABLE" },
+		"key-options":     func(p *Provisioning) { p.HostKey = "restrict " + p.HostKey },
+		"extra-key":       func(p *Provisioning) { p.HostKey += "\n" + p.HostKey },
+		"loopback":        func(p *Provisioning) { p.Link = "lo" },
+		"oversized-link":  func(p *Provisioning) { p.Link = strings.Repeat("x", 16) },
+		"unsafe-link":     func(p *Provisioning) { p.Link = "eth0;false" },
+		"broad-admin":     func(p *Provisioning) { p.AdminIPv4 = "198.51.100.40/24" },
+		"no-cidr":         func(p *Provisioning) { p.AdminIPv4 = "198.51.100.40" },
+		"noncanonical":    func(p *Provisioning) { p.AdminIPv4 = "198.51.100.040/32" },
+		"v6-admin":        func(p *Provisioning) { p.AdminIPv4 = "2001:db8::40/128" },
+		"local-admin":     func(p *Provisioning) { p.AdminIPv4 = "127.0.0.1/32" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := enrollment(t)

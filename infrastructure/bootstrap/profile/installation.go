@@ -47,24 +47,18 @@ func runtimeSubset(full, c intent.Config) bool {
 }
 
 func matchesMachine(name string, want, got intent.Machine) bool {
-	if want.Role != got.Role || want.Address != got.Address ||
-		want.Hostname != "" && want.Hostname != got.Hostname || want.Hostname == "" && got.Hostname != "" && got.Hostname != name ||
-		want.Arch != "" && want.Arch != got.Arch || want.Firmware != "" && want.Firmware != got.Firmware ||
-		want.Identity != (intent.Identity{}) && want.Identity != got.Identity {
-		return false
-	}
-	a, b := want.Provisioning, got.Provisioning
-	// Debian SSH options do not exist on an already authenticated Talos
-	// guest. Preserve explicit hardware and provisioning pins for all other cases.
-	if b == nil && got.ObservedLink != "" && want.NeedsDiscovery() && !got.NeedsDiscovery() {
+	if reflect.DeepEqual(want, got) {
 		return true
 	}
-	if a == nil {
-		return true
+	if got.Provisioning != nil {
+		return want.MatchesDiscovery(name, got)
 	}
-	return b != nil && (a.User == "" || a.User == b.User) && (a.Port == 0 || a.Port == b.Port) &&
-		(a.HostKey == "" || a.HostKey == b.HostKey) && (a.Link == "" || a.Link == b.Link) &&
-		(a.AdminIPv4 == "" || a.AdminIPv4 == b.AdminIPv4)
+	// The authenticated Talos inventory has no Debian SSH settings.
+	host := want.NodeHostname(name)
+	return got.ObservedLink != "" && got.Address != "" && !got.NeedsDiscovery() &&
+		want.Role == got.Role && host == got.Hostname &&
+		(want.Arch == "" || want.Arch == got.Arch) && (want.Firmware == "" || want.Firmware == got.Firmware) &&
+		(want.NeedsDiscovery() || want.Identity == got.Identity)
 }
 
 // Client profiles combine the declared endpoint with credentials issued by
@@ -113,16 +107,18 @@ func (s *Session) installationMatches(c intent.Config) bool {
 // MachineConfig renders only for a caller-verified in-memory installation
 // target. The caller clears the result after transfer to Debian.
 func (s *Session) MachineConfig(ctx context.Context, c intent.Config) ([]byte, error) {
-	if !s.installationMatches(c) || c.Cluster.Trust.Pending != intent.Installing || c.Machines[c.InstallTarget()].Provisioning == nil {
+	name := c.InstallTarget()
+	if !s.installationMatches(c) || c.Cluster.Trust.Pending != intent.Installing ||
+		!s.runtime.Machines[name].MatchesDiscovery(name, c.Machines[name]) {
 		return nil, errDesired
 	}
-	key, err := s.tunnelKey(c, c.InstallTarget())
+	key, err := s.tunnelKey(c, name)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(key)
 	build := talosconfig.InstallationRequest
-	if c.Machines[c.InstallTarget()].Role == "worker" {
+	if c.Machines[name].Role == "worker" {
 		build = talosconfig.WorkerRequest
 	}
 	r, err := build(c, key)
@@ -130,7 +126,7 @@ func (s *Session) MachineConfig(ctx context.Context, c intent.Config) ([]byte, e
 		return nil, err
 	}
 	defer clear(r.NetworkPatch)
-	if err := r.AttachNetworks(c, c.InstallTarget(), s.wire); err != nil {
+	if err := r.AttachNetworks(c, name, s.wire); err != nil {
 		return nil, err
 	}
 	r.Secrets = s.files["talos-secrets.yaml"]

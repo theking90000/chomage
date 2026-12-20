@@ -74,7 +74,7 @@ func (f *joinFixture) enroll(t *testing.T, name string) {
 	m.Arch, m.Firmware, m.Hostname = "amd64", "bios", name
 	m.Identity = intent.Identity{UUID: fmt.Sprintf("59e927e5-2450-46c9-8682-07af5d6e0fd%d", i),
 		MAC: fmt.Sprintf("02:00:00:00:00:%02x", i), Disk: "/dev/vda", Bytes: 16 << 30}
-	m.Provisioning = &intent.Provisioning{User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))),
+	m.Provisioning = &intent.Provisioning{Address: m.Address, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))),
 		Link: "ens3", AdminIPv4: "203.0.113.8/32"}
 	if name != f.c.Tunnel.Hub {
 		m.Provisioning.Link, m.Provisioning.AdminIPv4 = "eth0", "192.168.10.1/32"
@@ -112,7 +112,7 @@ func TestTunnelMeshEnrolledMembers(t *testing.T) {
 	first, err := InstallationRequest(f.c, f.keys["beacon"])
 	clear(first.NetworkPatch)
 	must(t, err)
-	if first.Role != "controlplane" || first.Hostname != "beacon" || first.NodeCount != 1 || first.Endpoint != ip("10.68.0.1") {
+	if first.Role != "controlplane" || first.Hostname != "beacon" || first.NodeCount != 1 || first.Endpoint != ip("10.68.0.1") || !slices.Equal(first.sans(), []string{"10.68.0.1"}) {
 		t.Fatal("waiting declarations displaced the hub")
 	}
 	f.c.Cluster.Trust.SystemUID, f.c.Cluster.Trust.Pending = systemUID, ""
@@ -167,7 +167,7 @@ func TestWorkerRequestTargets(t *testing.T) {
 		"wrong Kubernetes": func(c *intent.Config) { c.Cluster.Kubernetes = "v1.36.3" },
 		"waiting collision": func(c *intent.Config) {
 			m := c.Machines["ahead"]
-			m.Address = c.Machines["west"].Address
+			m.Provisioning = &intent.Provisioning{Address: c.Machines["west"].Provisioning.Address}
 			c.Machines["ahead"] = m
 		},
 	} {
@@ -211,7 +211,7 @@ func TestNativeWorkerEnrollment(t *testing.T) {
 		defer clear(raw)
 		if r.NodeCount != len(f.keys) || r.Role != "worker" || r.Endpoint != hub.MeshIP ||
 			r.MeshIP.String() != f.c.NodeAddress(name) || r.AdminIPv4.IsValid() ||
-			!slices.Equal(r.AdditionalSANs, []netip.Addr{ip(f.c.Machines[name].Address)}) ||
+			!slices.Equal(r.sans(), []string{r.MeshIP.String()}) ||
 			bytes.Contains(raw, []byte("PRIVATE KEY")) || bytes.Contains(raw, []byte("203.0.113.8/32")) {
 			t.Fatal("worker role received incorrect inventory or privileges")
 		}

@@ -56,7 +56,7 @@ func realOperations() operations {
 		probe: debian.HostFingerprint,
 		host:  debian.VerifyHost,
 		inspect: func(ctx context.Context, t debian.Target, key []byte) (debian.Facts, error) {
-			if t.Identity.UUID == "" {
+			if t.Identity.UUID == "" || t.Link == "" {
 				return debian.Discover(ctx, t, key)
 			}
 			return debian.Inspect(ctx, t, key)

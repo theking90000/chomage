@@ -119,25 +119,27 @@ func (c Config) validateTarget() error {
 // MatchesDiscovery is checked both on discovery and immediately before
 // preparing installation. Supplied facts are constraints, never suggestions.
 func (request Machine) MatchesDiscovery(name string, actual Machine) bool {
-	if !request.NeedsDiscovery() || actual.NeedsDiscovery() || actual.Provisioning == nil || request.Role != actual.Role || request.Address != actual.Address {
+	p, got := request.Provisioning, actual.Provisioning
+	if p == nil || got == nil || got.HostKey == "" || got.Link == "" || got.AdminIPv4 == "" ||
+		actual.NeedsDiscovery() || request.Role != actual.Role ||
+		!request.NeedsDiscovery() && request.Identity != actual.Identity ||
+		actual.Address != p.Address || got.Address != p.Address {
 		return false
 	}
-	host := request.Hostname
-	if host == "" {
-		host = name
-	}
+	host := request.NodeHostname(name)
 	if actual.Hostname != host || request.Arch != "" && actual.Arch != request.Arch || request.Firmware != "" && actual.Firmware != request.Firmware {
 		return false
 	}
-	if p := request.Provisioning; p != nil {
-		if p.User != "" && p.User != actual.Provisioning.User || p.HostKey != "" && p.HostKey != actual.Provisioning.HostKey || p.Link != "" || p.AdminIPv4 != "" {
-			return false
-		}
-		if p.Port != 0 {
-			return p.Port == actual.Provisioning.Port
-		}
+	port := p.Port
+	if port == 0 {
+		port = 22
 	}
-	return actual.Provisioning.Port == 22
+	user := p.User
+	if user == "" {
+		user = "debian"
+	}
+	return got.User == user && got.Port == port && (p.HostKey == "" || p.HostKey == got.HostKey) &&
+		(p.Link == "" || p.Link == got.Link) && (p.AdminIPv4 == "" || p.AdminIPv4 == got.AdminIPv4)
 }
 
 // JoinNetworks selects the registered and extended memberships for health

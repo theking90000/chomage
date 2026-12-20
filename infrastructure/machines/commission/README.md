@@ -22,15 +22,12 @@ The installer keeps the UID and current operation in memory. Commissioning write
 
 ## Management and node addresses
 
-The physical uplink and the initial SSH connection use `Machine.spec.address`. After
-installation, Talos and Kubernetes clients use `Config.ClientAddress`.
-Live commissioning addresses both APIs through the private control
-plane peer. The lower-level offline checks also support a management
-address without an operator. Talos RPC metadata, etcd status and directory
-listings must identify the same client target. With WireGuard,
-`Config.NodeAddress` selects the private hub address for etcd and Kubernetes
-node identity. The public UDP endpoint supplies the WireGuard listener
-port and may have a different IP behind NAT.
+Debian installation uses `Machine.spec.provisioning.address` for SSH.
+Commissioning verifies the physical uplink and its observed IPv4 address.
+Talos and Kubernetes clients use the private control plane address from
+`Config.NodeAddress`. Talos RPC metadata, etcd status and directory
+listings must identify the same target. The public UDP endpoint supplies
+the WireGuard listener port and may have a different IP behind NAT.
 
 Commissioning checks the observed [LinkStatus](https://github.com/siderolabs/talos/blob/v1.14.8/pkg/machinery/resources/network/link_status.go)
 of `wg0` against the enrolled key, configured port, MTU 1420 and zero firewall

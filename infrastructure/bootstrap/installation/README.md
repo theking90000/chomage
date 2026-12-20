@@ -25,12 +25,14 @@ chomage --plan
 chomage
 ```
 
-1. Register the public keys shown during init. [Select the platform release](../../../docs/gitops.md#registry) on the selected Registry or commit a reviewed version and digest yourself. Until then, `chomage --plan` and `chomage` report the missing pin before contacting any machine. Create a [Machine](../../../docs/resources/machine.md), a Network and a NetworkMember. Set the member's private IP and a reachable UDP endpoint. Choose the `controlplane` role on the ClusterMember.
+1. Register the public keys shown during init. [Select the platform release](../../../docs/gitops.md#registry) on the selected Registry or commit a reviewed version and digest yourself. Until then, `chomage --plan` and `chomage` report the missing pin before contacting any machine. Create a [Machine](../../../docs/resources/machine.md) with `spec.provisioning.address` set to the Debian SSH target, a Network and a NetworkMember. Set the member's private IP and a reachable UDP endpoint. Choose the `controlplane` role on the ClusterMember.
 2. Each edit shows the exact patch for approval, including the encrypted WireGuard key when adding a member. Handwritten YAML works anywhere in the repository. Commit and push your edits before reconciliation.
 3. Run `chomage` from a clean checkout matching remote `main`. Git access is read-only. Chomage checks Talos and Kubernetes. A fresh Debian install requires a successful SSH inspection. Compare the displayed SSH fingerprint with an independent source, especially on first use. Check the target address, disk and [selected boot method](../../machines/debian/README.md#boot-method). For GRUB, verify the displayed UDP endpoint is reachable from the workstation and keep the CLI running through the reboot. **Answering yes authorizes erasing that disk.**
 4. Chomage verifies Talos after boot, initializes etcd only on a verified empty control plane, then reconciles Flux against the same revision.
 
 ## Recovery after interruption
+
+An installed machine can omit `spec.provisioning`. Bootstrap identifies its physical interface through the `uplink0` alias or a pinned MAC. Without a provisioning address, failed private access stops the operation before SSH.
 
 If SSH disconnected during the disk handoff, check the guest console and allow time for Talos to start. The CLI checks Talos without repeating the disk request. An unresolved Debian handoff guard blocks a new attempt. Leave it in place and verify the boot and disk independently. A new disk handoff requires fresh inspection and approval.
 

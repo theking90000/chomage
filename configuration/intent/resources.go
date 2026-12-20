@@ -144,6 +144,9 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, err
 			}
 		case "Machine":
+			if r.hasSpecField("address") {
+				return Config{}, fmt.Errorf("Machine %s specifies spec.address, move the Debian SSH target to spec.provisioning.address or omit it for an installed host", name)
+			}
 			var m Machine
 			if err := content(r, &m); err != nil {
 				return Config{}, err

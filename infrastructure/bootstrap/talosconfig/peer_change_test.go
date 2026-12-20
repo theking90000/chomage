@@ -63,6 +63,29 @@ func checkedPeerPlan(t *testing.T, f *joinFixture, name string, secrets, origina
 	return change
 }
 
+func TestAdmissionKeepsInstalledSANsWithoutProvisioning(t *testing.T) {
+	f, secrets := peerFixture(t)
+	r, err := InstallationRequest(f.c, f.keys["beacon"])
+	must(t, err)
+	defer clear(r.NetworkPatch)
+	m := f.c.Machines["beacon"]
+	r.AdditionalSANs = []netip.Addr{ip(m.Address)}
+	r.Secrets = secrets
+	raw, err := Generate(t.Context(), r)
+	must(t, err)
+	defer clear(raw)
+	m.ObservedLink, m.Provisioning = m.Uplink(), nil
+	f.c.Machines["beacon"] = m
+	f.enroll(t, "west")
+	change := checkedPeerPlan(t, f, "beacon", secrets, raw)
+	docs, err := configDocuments(change.Payload)
+	must(t, err)
+	if !stringsMatch(list(docs[""], "machine", "certSANs"), r.sans()) ||
+		!stringsMatch(list(docs["KubeAPIServerConfig"], "certExtraSANs"), r.sans()) {
+		t.Fatal("a peer change modified the installed certificate identities")
+	}
+}
+
 func TestNativePeerChanges(t *testing.T) {
 	f, secrets := peerFixture(t)
 	hub := initialPayload(t, f, secrets)

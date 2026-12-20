@@ -17,7 +17,8 @@ metadata:
   name: beacon
 spec:
   role: controlplane
-  address: 192.0.2.10
+  provisioning:
+    address: 192.0.2.10
   arch: amd64
   firmware: bios
   identity:

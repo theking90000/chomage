@@ -169,12 +169,14 @@ func (t ResolvedNetwork) validate(c Config, draft bool) error {
 		return errors.New("management network has insufficient space for the machines and reserved addresses")
 	}
 	for name, m := range c.Machines {
-		host, err := netip.ParseAddr(m.Address)
-		if err != nil || !host.Is4() || t.Overlaps(netip.PrefixFrom(host, 32)) {
-			return fmt.Errorf("machine %s needs a management IPv4 address outside the cluster networks", name)
-		}
-		if name != t.Hub && host == ep.Addr() {
-			return fmt.Errorf("machine %s would send WireGuard traffic to its own address", name)
+		if m.Address != "" {
+			host, err := netip.ParseAddr(m.Address)
+			if err != nil || !host.Is4() || t.Overlaps(netip.PrefixFrom(host, 32)) {
+				return fmt.Errorf("machine %s needs an uplink IPv4 address outside the cluster networks", name)
+			}
+			if name != t.Hub && host == ep.Addr() {
+				return fmt.Errorf("machine %s would send WireGuard traffic to its own address", name)
+			}
 		}
 		if m.Provisioning != nil && m.Provisioning.AdminIPv4 != "" {
 			source, e := netip.ParsePrefix(m.Provisioning.AdminIPv4)

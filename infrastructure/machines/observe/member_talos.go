@@ -61,10 +61,7 @@ func memberVoters(ctx context.Context, r reader, c intent.Config, name, hostname
 	expected := map[string]string{}
 	var pending string
 	for _, plane := range c.ControlPlanes() {
-		host := c.Machines[plane].Hostname
-		if host == "" {
-			host = plane
-		}
+		host := c.Machines[plane].NodeHostname(plane)
 		if plane == name {
 			host = hostname
 		}

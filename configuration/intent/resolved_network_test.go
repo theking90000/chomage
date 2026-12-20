@@ -37,7 +37,7 @@ func TestResolvedNetworkIsRuntimeOnly(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if c.NodeAddress("beacon") != "10.68.0.1" || c.Machines["beacon"].Address != "192.0.2.10" {
+	if c.NodeAddress("beacon") != "10.68.0.1" || c.Machines["beacon"].Provisioning.Address != "192.0.2.10" {
 		t.Fatal("management and SSH addresses must remain distinct")
 	}
 	if _, err := Split(c); err == nil {

@@ -60,7 +60,6 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 		enc.Encode(m)
 		machine := c.Machines[m.Machine]
 		p.Managed = p.Managed || machine.Role != ""
-		enc.Encode(machine.Address)
 		enc.Encode(machine.Role)
 		enc.Encode(key.Encrypted)
 	}

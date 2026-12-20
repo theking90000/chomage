@@ -45,7 +45,7 @@ func inventory(t *testing.T) intent.Config {
 		Machines: map[string]intent.Machine{"first": {
 			Hostname: "example", Role: "controlplane", Address: ip, Arch: "amd64", Firmware: "bios",
 			Identity:     intent.Identity{UUID: hardwareID, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 8 << 30},
-			Provisioning: &intent.Provisioning{User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"},
+			Provisioning: &intent.Provisioning{Address: ip, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"},
 		}},
 	}
 	if err := c.ValidateCredentials(); err != nil {

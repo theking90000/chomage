@@ -148,8 +148,6 @@ func (c applicationController) machineReady(ctx context.Context, app *object, de
 		return false, diagnostic("read-machine", err)
 	case machine.GetDeletionTimestamp() != nil:
 		return false, c.status(ctx, app, "Unknown", "MachineTerminating")
-	case !intent.Address(specString(machine, "address")):
-		return false, c.status(ctx, app, "False", "InvalidMachine")
 	}
 	return true, nil
 }

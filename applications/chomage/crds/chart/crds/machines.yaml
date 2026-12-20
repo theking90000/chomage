@@ -19,8 +19,6 @@ spec:
           properties:
             spec:
               properties:
-                address:
-                  type: string
                 arch:
                   type: string
                 firmware:
@@ -45,7 +43,12 @@ spec:
                     - bytes
                   type: object
                 provisioning:
+                  required:
+                    - address
                   properties:
+                    address:
+                      type: string
+                      minLength: 1
                     adminIPv4:
                       type: string
                     hostKey:
@@ -65,8 +68,6 @@ spec:
               x-kubernetes-validations:
                 - rule: "!has(self.role)"
                   message: Move spec.role to a ClusterMember.
-              required:
-                - address
               type: object
             status:
               type: object

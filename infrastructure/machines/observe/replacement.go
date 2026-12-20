@@ -35,10 +35,7 @@ func ReplacementInventory(ctx context.Context, c intent.Config, dir, name string
 	if id == "" {
 		return live, zero, r.Access, nil
 	}
-	host := c.Machines[name].Hostname
-	if host == "" {
-		host = name
-	}
+	host := c.Machines[name].NodeHostname(name)
 	b, err := r.kube(ctx, "/api/v1/nodes/"+host)
 	var n node
 	if err != nil || !clients.UniqueStream(b) || json.Unmarshal(b, &n) != nil {

@@ -120,6 +120,9 @@ func (i *installer) replaceControlPlane(ctx context.Context, name string) error 
 	if err != nil {
 		return err
 	}
+	if err := i.requireProvisioning(name); err != nil {
+		return err
+	}
 	if i.opts.PlanOnly {
 		return Need{"Verify a fresh Debian host and confirm permanent fencing before replacing " + name}
 	}

@@ -39,9 +39,12 @@ func (t form) machine(ctx context.Context) (string, intent.Machine, error) {
 	if !intent.Name(name) {
 		return "", intent.Machine{}, errors.New("choose a short DNS label for the machine")
 	}
-	address, err := t.ask(ctx, "Fresh Debian guest IPv4 address, optionally followed by an SSH port")
+	address, err := t.ask(ctx, "Debian IPv4 address with optional SSH port (leave blank to skip provisioning)")
 	if err != nil {
 		return "", intent.Machine{}, err
+	}
+	if address == "" {
+		return name, intent.Machine{}, nil
 	}
 	host, port, err := parseAddress(address)
 	if err != nil {
@@ -54,9 +57,9 @@ func (t form) machine(ctx context.Context) (string, intent.Machine, error) {
 	if user != "debian" && user != "root" {
 		return "", intent.Machine{}, errors.New("use the debian or root account")
 	}
-	m := intent.Machine{Address: host}
+	p := &intent.Provisioning{Address: host}
 	if user != "debian" || port != 22 {
-		m.Provisioning = &intent.Provisioning{User: user, Port: port}
+		p.User, p.Port = user, port
 	}
-	return name, m, nil
+	return name, intent.Machine{Provisioning: p}, nil
 }

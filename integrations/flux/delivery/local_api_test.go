@@ -118,7 +118,7 @@ func (a localAPI) instanceSchemas(t *testing.T) {
 	// API. Applying the chart must leave all previously stored fields readable.
 	legacy := map[string]obj{
 		"clusters": {"talos": "v1.14.8", "kubernetes": "v1.37.1", "flux": "v2.10.2", "trust": obj{"systemUID": "old", "joining": "west", "pending": "installing"}},
-		"machines": {"address": "192.0.2.10", "role": "controlplane"},
+		"machines": {"role": "controlplane"},
 	}
 	for _, name := range []string{"clusters", "machines", "clustermembers"} {
 		raw, err := os.ReadFile("/crds/" + name + ".yaml")
@@ -167,8 +167,10 @@ func (a localAPI) instanceSchemas(t *testing.T) {
 		cluster["trust"] = trust
 		check("Cluster", cluster, false)
 	}
-	check("Machine", obj{"address": "192.0.2.10"}, true)
-	check("Machine", obj{"address": "192.0.2.10", "role": "controlplane"}, false)
+	check("Machine", obj{}, true)
+	check("Machine", obj{"provisioning": obj{"address": "192.0.2.10"}}, true)
+	check("Machine", obj{"provisioning": obj{}}, false)
+	check("Machine", obj{"role": "controlplane"}, false)
 	for _, role := range []string{"controlplane", "worker", "other"} {
 		check("ClusterMember", obj{"machine": "example", "cluster": "example", "role": role}, role != "other")
 	}

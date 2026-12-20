@@ -46,7 +46,7 @@ func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker.Provisioning = &intent.Provisioning{User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host))), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
+	worker.Provisioning = &intent.Provisioning{Address: worker.Address, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host))), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
 	c.Machines["west"] = worker
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))
 	if err != nil {

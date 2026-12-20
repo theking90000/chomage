@@ -52,7 +52,7 @@ func open(ctx context.Context, prior intent.Config, a observe.Access) (client, f
 // are selected only by their authenticated /32.
 func (cl client) target(name string) (string, error) {
 	c := cl.prior
-	if c.Tunnel == nil || c.Tunnel.Peers[name].Address == "" || c.Machines[name].Address == "" {
+	if _, exists := c.Machines[name]; !exists || c.Tunnel == nil || c.Tunnel.Peers[name].Address == "" {
 		return "", errRequest
 	}
 	hub := c.NodeAddress(c.Tunnel.Hub)

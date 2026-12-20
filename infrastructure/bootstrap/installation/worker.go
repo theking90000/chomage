@@ -40,6 +40,9 @@ func (i *installer) join(ctx context.Context, state intent.Installation) error {
 	fresh := errors.Is(err, observe.ErrTalosUnavailable)
 	if i.opts.PlanOnly {
 		if fresh {
+			if err := i.requireProvisioning(name); err != nil {
+				return err
+			}
 			return Need{"Verify Debian and request disk approval before preparing peers and joining " + i.desired.Machines[name].Role + " " + name}
 		}
 		if err != nil {

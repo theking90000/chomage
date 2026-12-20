@@ -16,7 +16,7 @@ func TestCollisions(t *testing.T) {
 	if c.Validate() == nil {
 		t.Fatal("accepted duplicate identity")
 	}
-	m.Address = "2001:db8::11"
+	m.Provisioning = nil
 	m.Identity.UUID = "59e927e5-2450-46c9-8682-07af5d6e0fd9"
 	m.Identity.MAC = "02:00:00:00:00:11"
 	m.Arch = "arm64"

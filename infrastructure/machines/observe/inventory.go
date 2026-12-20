@@ -70,9 +70,7 @@ func inspectMachine(ctx context.Context, r reader, c intent.Config, name string)
 
 func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Machine) (intent.Machine, error) {
 	m := want
-	if m.Hostname == "" {
-		m.Hostname = name
-	}
+	m.Hostname = m.NodeHostname(name)
 	hostname, err := one[struct{ Hostname string }](ctx, r, ip, "hostname")
 	if err != nil || hostname.Hostname != m.Hostname {
 		return intent.Machine{}, errors.New("hostname differs from Machine")
@@ -99,27 +97,6 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 		return intent.Machine{}, errors.New("unverified system UUID")
 	}
 	identity := intent.Identity{UUID: strings.ToLower(info.UUID)}
-	addrs, err := get[networking.AddressStatus](ctx, r, ip, "AddressStatuses.net.talos.dev")
-	if err != nil {
-		return intent.Machine{}, err
-	}
-	var link string
-	for _, a := range addrs {
-		addr := a.Spec.Address
-		if !addr.IsValid() || a.Spec.LinkName == "" {
-			return intent.Machine{}, errShape
-		}
-		if addr.Addr().String() != want.Address {
-			continue
-		}
-		if link != "" || a.Metadata.ID != a.Spec.LinkName+"/"+addr.String() {
-			return intent.Machine{}, networking.ErrLinkMismatch
-		}
-		link = a.Spec.LinkName
-	}
-	if link == "" || link == "wg0" {
-		return intent.Machine{}, networking.ErrLinkMismatch
-	}
 	links, err := get[networking.LinkStatus](ctx, r, ip, "links")
 	if err != nil {
 		return intent.Machine{}, err
@@ -128,11 +105,42 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 	for _, l := range links {
 		ifaces[l.Metadata.ID] = l.Spec
 	}
-	identity.MAC = strings.ToLower(ifaces[link].HardwareAddr)
-	physical, err := networking.PhysicalUplink(ifaces, identity.MAC, want.Uplink())
-	if err != nil || physical != link {
+	// The installer binds uplink0 to the physical NIC. A hardware pin
+	// also identifies a name-bound NIC without relying on an SSH address.
+	identity.MAC = want.Identity.MAC
+	if identity.MAC == "" {
+		for _, l := range ifaces {
+			if l.Alias == networking.UplinkAlias {
+				identity.MAC = strings.ToLower(l.HardwareAddr)
+			}
+		}
+	}
+	link, err := networking.PhysicalUplink(ifaces, identity.MAC, want.Uplink())
+	if err != nil {
+		return intent.Machine{}, fmt.Errorf("cannot identify the physical uplink by uplink0 or the declared MAC, %w", err)
+	}
+	addrs, err := get[networking.AddressStatus](ctx, r, ip, "AddressStatuses.net.talos.dev")
+	if err != nil {
+		return intent.Machine{}, err
+	}
+	var address string
+	for _, a := range addrs {
+		addr := a.Spec.Address
+		if !addr.IsValid() || a.Spec.LinkName == "" {
+			return intent.Machine{}, errShape
+		}
+		if a.Spec.LinkName != link || !addr.Addr().Is4() || !addr.Addr().IsGlobalUnicast() {
+			continue
+		}
+		if address != "" || a.Metadata.ID != link+"/"+addr.String() {
+			return intent.Machine{}, networking.ErrLinkMismatch
+		}
+		address = addr.Addr().String()
+	}
+	if address == "" {
 		return intent.Machine{}, networking.ErrLinkMismatch
 	}
+	m.Address = address
 	sd, err := one[struct{ DevPath string }](ctx, r, ip, "systemdisk")
 	if err != nil || sd.DevPath == "" {
 		return intent.Machine{}, errors.New("no verified system disk")
@@ -153,13 +161,8 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 	if identity.Disk == "" || !want.NeedsDiscovery() && identity != want.Identity {
 		return intent.Machine{}, errors.New("cannot establish the declared hardware identity")
 	}
-	if want.NeedsDiscovery() {
-		m.Provisioning = nil
-	}
-	// Keep any declared provisioning link bound to the Debian inspection.
-	if m.Provisioning == nil || m.Provisioning.Link == "" {
-		m.ObservedLink = link
-	}
+	m.Provisioning = nil
+	m.ObservedLink = link
 	m.Identity = identity
 	return m, nil
 }
@@ -216,10 +219,7 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 	}
 	byHost := map[string]string{}
 	for name, m := range c.Machines {
-		host := m.Hostname
-		if host == "" {
-			host = name
-		}
+		host := m.NodeHostname(name)
 		if byHost[host] != "" {
 			return Membership{}, errMembers
 		}

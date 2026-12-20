@@ -45,7 +45,8 @@ func machine(t *testing.T) intent.Machine {
 	must(t, err)
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon"
-	m.Provisioning = &intent.Provisioning{User: "debian", Port: 22, HostKey: hostKey(t), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
+	m.Address = m.Provisioning.Address
+	m.Provisioning = &intent.Provisioning{Address: m.Address, User: "debian", Port: 22, HostKey: hostKey(t), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
 	return m
 }
 

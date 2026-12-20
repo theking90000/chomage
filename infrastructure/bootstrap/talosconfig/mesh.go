@@ -243,7 +243,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 	if !block || link == nil || wg == nil || dhcp != nil && text(dhcp, "name") != text(link, "name") || !uplink(link, dhcp != nil) {
 		return 0, 0, false
 	}
-	if r.NodeCount == 1 && dhcp == nil {
+	if r.NodeCount == 1 && dhcp == nil && len(r.AdditionalSANs) == 1 {
 		for _, address := range members(link, "addresses") {
 			// uplink already checked the address syntax and family count.
 			p, _ := netip.ParsePrefix(text(address, "address"))

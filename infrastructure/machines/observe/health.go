@@ -205,10 +205,7 @@ func voterHealth(ctx context.Context, a Access, c intent.Config, name string) (v
 func declaredVoters(c intent.Config, members []*machine.EtcdMember) (map[string]uint64, error) {
 	names := map[string]string{}
 	for _, name := range c.ControlPlanes() {
-		host := c.Machines[name].Hostname
-		if host == "" {
-			host = name
-		}
+		host := c.Machines[name].NodeHostname(name)
 		if names[host] != "" {
 			return nil, errMembers
 		}

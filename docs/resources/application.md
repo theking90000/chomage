@@ -50,7 +50,7 @@ spec:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `status.observedGeneration` | integer | Application generation evaluated by the controller. |
-| `status.conditions` | list of objects | The [Ready condition](README.md#status-conditions) reports HelmRelease health for an ordinary application or digest selection for the platform. |
+| `status.conditions` | list of objects | The `Ready` condition reports HelmRelease health for an ordinary application or digest selection for the platform. |
 
 For an ordinary application, `Ready=True` with `ReleaseReady` means the matching HelmRelease is ready at its current generation. `ReleaseRejected` means a write was refused. `ReleaseWriteUnconfirmed` means its outcome is unknown.
 

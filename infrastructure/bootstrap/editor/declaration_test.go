@@ -41,19 +41,19 @@ func declaration(t *testing.T, extra string) []byte {
 
 func TestMachineCannotLoseRecordedIdentity(t *testing.T) {
 	m := machine(t)
-	r := intent.Machine{Role: m.Role, Address: m.Address}
+	r := intent.Machine{Role: m.Role, Provisioning: &intent.Provisioning{Address: m.Address}}
 	if !r.MatchesDiscovery("beacon", m) {
 		t.Fatal("matching candidate refused")
 	}
 	for _, edit := range []func(*intent.Machine){
-		func(x *intent.Machine) { x.Address = "192.0.2.42" },
+		func(x *intent.Machine) { x.Provisioning = &intent.Provisioning{Address: "192.0.2.42"} },
 		func(x *intent.Machine) { x.Role = "worker" },
 		func(x *intent.Machine) { x.Arch = "arm64" },
 		func(x *intent.Machine) { x.Hostname = "other" },
 		func(x *intent.Machine) { x.Firmware = "uefi" },
 		func(x *intent.Machine) { x.Provisioning = &intent.Provisioning{User: "root"} },
 		func(x *intent.Machine) { x.Provisioning = &intent.Provisioning{Port: 2222} },
-		func(x *intent.Machine) { x.Identity = m.Identity },
+		func(x *intent.Machine) { x.Identity.UUID = "59e927e5-2450-46c9-8682-07af5d6e0fd9" },
 	} {
 		request := r
 		edit(&request)
@@ -63,11 +63,32 @@ func TestMachineCannotLoseRecordedIdentity(t *testing.T) {
 	}
 }
 
+func TestOptionalMachineProvisioning(t *testing.T) {
+	c, _, _, _ := fixture(t)
+	f, err := intent.Split(c)
+	must(t, err)
+	for _, spec := range []string{"{}", "{provisioning: {address: 192.0.2.10}}"} {
+		f[declaredPath] = []byte("apiVersion: chomage.dev/v1\nkind: Machine\nmetadata: {name: beacon}\nspec: " + spec + "\n")
+		got, err := f.Draft()
+		must(t, err)
+		m := got.Machines["beacon"]
+		if m.Address != "" || (m.Provisioning == nil) != (spec == "{}") {
+			t.Fatal("declared an observed address or changed provisioning intent")
+		}
+	}
+	for _, spec := range []string{"{address: 192.0.2.10}", "{provisioning: {}}", "{provisioning: {user: debian}}"} {
+		f[declaredPath] = []byte("apiVersion: chomage.dev/v1\nkind: Machine\nmetadata: {name: beacon}\nspec: " + spec + "\n")
+		if _, err := f.Draft(); err == nil {
+			t.Fatal("accepted invalid provisioning", spec)
+		}
+	}
+}
+
 func TestRejectPartialMachinePins(t *testing.T) {
 	c, _, _, _ := fixture(t)
 	f, err := intent.Split(c)
 	must(t, err)
-	for _, extra := range []string{"  identity: {}\n", "  identity: {disk: /dev/vda}\n", "  provisioning: {user: admin}\n", "  provisioning: {link: ens3}\n", "  provisioning: {port: 65536}\n", "  provisioning: {hostKey: unsafe}\n", "  firmware: bios\n  arch: arm64\n"} {
+	for _, extra := range []string{"  identity: {}\n", "  identity: {disk: /dev/vda}\n", "    user: admin\n", "    link: ens3\n", "    port: 65536\n", "    hostKey: unsafe\n", "  firmware: bios\n  arch: arm64\n"} {
 		f[declaredPath] = declaration(t, extra)
 		if _, e := f.Draft(); e == nil {
 			t.Fatal("accepted partial or invalid machine", extra)

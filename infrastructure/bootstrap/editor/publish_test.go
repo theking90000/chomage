@@ -46,7 +46,8 @@ func machine(t *testing.T) intent.Machine {
 	must(t, err)
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon"
-	m.Provisioning = &intent.Provisioning{User: "debian", Port: 22, HostKey: hostKey(t), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
+	m.Address = m.Provisioning.Address
+	m.Provisioning = &intent.Provisioning{Address: m.Address, User: "debian", Port: 22, HostKey: hostKey(t), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
 	return m
 }
 
@@ -376,9 +377,14 @@ func TestTerminalSafety(t *testing.T) {
 		}
 	}
 
-	name, m, err := (form{answers("", "192.0.2.10:2222", "root")}).machine(t.Context())
+	name, m, err := (form{answers("", "")}).machine(t.Context())
 	must(t, err)
-	if name != "beacon" || m.Address != "192.0.2.10" || m.Provisioning == nil || m.Provisioning.Port != 2222 || m.Provisioning.User != "root" {
+	if name != "beacon" || m.Provisioning != nil {
+		t.Fatal("empty SSH target enabled provisioning")
+	}
+	name, m, err = (form{answers("", "192.0.2.10:2222", "root")}).machine(t.Context())
+	must(t, err)
+	if name != "beacon" || m.Provisioning == nil || m.Provisioning.Address != "192.0.2.10" || m.Provisioning.Port != 2222 || m.Provisioning.User != "root" {
 		t.Fatal("wrong guest")
 	}
 }

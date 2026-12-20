@@ -119,7 +119,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 				continue
 			}
 			if kind == "Machine" {
-				c.Machines[name] = intent.Machine{Address: specString(dep, "address")}
+				c.Machines[name] = intent.Machine{}
 			} else {
 				keys[name] = intent.Key{Type: specString(dep, "type"), Encrypted: specString(dep, "encrypted")}
 			}
