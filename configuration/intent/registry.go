@@ -50,17 +50,12 @@ func (r Registry) Valid() bool {
 	return validRepositoryPrefix(r.Repository) && (r.Credential == "" || Name(r.Credential))
 }
 
-// ChartRegistries lists the sources needed by ordinary Helm releases.
-// Platform credentials live in dedicated namespaces.
+// Bootstrap establishes each registry as a chart source before its first use.
 func (c Config) ChartRegistries() []string {
-	names := map[string]bool{}
-	for name, app := range c.Applications {
-		if name != PlatformName {
-			names[app.Package.Registry] = true
-		}
-	}
-	return slices.Sorted(maps.Keys(names))
+	return slices.Sorted(maps.Keys(c.Registries))
 }
+
+func ChartSecret(name string) string { return "chomage-registry-" + name }
 
 func (c Config) PullRegistry() Registry {
 	if app, ok := c.Applications[PlatformName]; ok {

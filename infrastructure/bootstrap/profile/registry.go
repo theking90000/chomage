@@ -83,14 +83,14 @@ func decodeLogin(c intent.Config, name string, raw []byte) (string, []byte, bool
 	return "", nil, false
 }
 
-// RegistryAuth projects only credentials referenced by declared packages.
+// RegistryAuth projects the credentials of the declared registries.
 func (s *Session) RegistryAuth(c intent.Config) (map[string][]byte, error) {
 	if !s.matches(c) {
 		return nil, errOwner
 	}
 	auth := map[string][]byte{}
-	for _, app := range c.Applications {
-		ref := c.Registries[app.Package.Registry].Credential
+	for _, registry := range c.Registries {
+		ref := registry.Credential
 		if ref == "" || auth[ref] != nil {
 			continue
 		}

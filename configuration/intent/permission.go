@@ -7,13 +7,6 @@ import (
 	"slices"
 )
 
-// Each application has its own workload boundary. ValidApplication limits
-// the application name to 48 characters, so the result fits a DNS label.
-const ApplicationAccount = "chomage-app"
-const ApplicationPrefix = "chomage-app-"
-
-func ApplicationNamespace(application string) string { return ApplicationPrefix + application }
-
 // Permission delegates editor operations to one application. Bootstrap is
 // the only writer of the corresponding Kubernetes role and binding.
 type Permission struct {
