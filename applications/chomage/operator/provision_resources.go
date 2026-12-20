@@ -161,6 +161,18 @@ func (p provisioner) install(ctx context.Context, b applicationBoundary, install
 		}
 		observed[want] = current
 	}
+	// A pre-existing release must not acquire our installer simply because
+	// somebody later declares an Application with the same name.
+	if installer == nil || observed[b.binding] == nil {
+		release := resource("HelmRelease")
+		err := p.live.Get(ctx, client.ObjectKeyFromObject(app), release)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return diagnostic("verify-release", err)
+		}
+		if err == nil && (!ownedRelease(release, app) || specString(release, "serviceAccountName") != b.installer.GetName()) {
+			return errors.New("unverified HelmRelease")
+		}
+	}
 	// A stale queue item must not restore a runtime identity for an
 	// Application that has been deleted or replaced.
 	fresh := resource("Application")

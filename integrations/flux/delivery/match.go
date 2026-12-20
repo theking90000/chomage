@@ -66,9 +66,6 @@ func (a action) description() string {
 	if a.object.Kind == "HelmRepository" {
 		name += " for " + field(a.object.Fields, "spec", "url")
 	}
-	if a.object.Kind == "Role" && a.object.Metadata.Name == flux.ApplicationInstaller {
-		name += " to manage workloads, network policies, Services, ConfigMaps and Helm storage Secrets, and read Pods and Events"
-	}
 	return op + " " + a.object.Kind + " " + name
 }
 
@@ -209,9 +206,6 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		delete(got, "data")
 	case "Secret", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "ServiceAccount":
 		for key := range o.Fields {
-			if live[key] == nil && applicationPulls(o) && key == "imagePullSecrets" {
-				continue
-			}
 			if o.Kind == "RoleBinding" && o.Metadata.Name == flux.SelfUpdate && key == "subjects" && live[key] == nil {
 				continue
 			}
@@ -318,26 +312,12 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if permissionObject(o) && o.Kind == "Role" && c.GitOps != nil && o.Metadata.Namespace == c.GitOps.SyncNamespace {
+	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == c.GitOps.SyncNamespace ||
+		o.Metadata.Name == intent.Provisioner && o.Metadata.Namespace == c.GitOps.WorkloadNamespace && sameProvisionerRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
 			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/rules", "value": want["rules"]})
-			return a, nil
-		}
-	}
-	if applicationPulls(o) {
-		if got["imagePullSecrets"] != nil && !owned(live, "imagePullSecrets") {
-			return nil, errRole
-		}
-		op := kubernetes.Fields{"op": "remove", "path": "/imagePullSecrets"}
-		delete(got, "imagePullSecrets")
-		if val, ok := want["imagePullSecrets"]; ok {
-			op["op"], op["value"], got["imagePullSecrets"] = "add", val, val
-		}
-		if reflect.DeepEqual(want, got) {
-			a := conditional(o, live)
-			a.patch = append(a.patch, op)
 			return a, nil
 		}
 	}
@@ -381,4 +361,30 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 		return nil, errors.New("binding change outside the approved repair scope")
 	}
 	return a, nil
+}
+
+// Only the set of named private registry credentials can change on this Role.
+func sameProvisionerRules(want, got kubernetes.Fields) bool {
+	fixed := func(o kubernetes.Fields) []any {
+		rules, _ := o["rules"].([]any)
+		if len(rules) == 0 {
+			return nil
+		}
+		last, _ := rules[len(rules)-1].(kubernetes.Fields)
+		names, _ := last["resourceNames"].([]any)
+		if len(names) == 0 || !reflect.DeepEqual(last, kubernetes.Fields{
+			"apiGroups": []any{""}, "resources": []any{"secrets"}, "resourceNames": names, "verbs": []any{"get"},
+		}) {
+			return rules
+		}
+		for _, name := range names {
+			value, _ := name.(string)
+			registry, ok := strings.CutPrefix(value, intent.ChartSecret(""))
+			if !ok || !intent.Name(registry) {
+				return rules
+			}
+		}
+		return rules[:len(rules)-1]
+	}
+	return reflect.DeepEqual(fixed(want), fixed(got))
 }

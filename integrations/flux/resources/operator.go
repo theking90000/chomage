@@ -25,7 +25,7 @@ object.spec.chart.spec.sourceRef.kind == 'HelmRepository' &&
 !has(object.spec.chart.spec.serviceAccountName)
 `
 
-// The chart owns only the two Deployments. Neither the Helm installer nor the
+// The chart owns only controller Deployments. Neither the Helm installer nor the
 // runtime account can modify the bootstrap-owned roles and bindings.
 func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields

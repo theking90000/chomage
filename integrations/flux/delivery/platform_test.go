@@ -62,10 +62,12 @@ func (f *fakeAPI) platformChildren(k *client) {
 	deploy["status"] = obj{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
 	repo := "registry.example.org/images/operator"
 	child(f.live[operatorRelease], "spec")["values"] = obj{"workloadNamespace": g.WorkloadNamespace, "image": obj{"repository": repo, "digest": pin}}
-	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController} {
+	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController, flux.Operator + "-provision": intent.Provisioner} {
 		mode := "application"
 		if account == flux.NetworkController {
 			mode = "network"
+		} else if account == intent.Provisioner {
+			mode = "provision"
 		}
 		container := obj{"name": "operator", "image": repo + "@" + pin, "args": []any{mode, g.WorkloadNamespace}}
 		deploy := live("apps/v1", "Deployment", ns, name, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": account, "containers": []any{container}}}})

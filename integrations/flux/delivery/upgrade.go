@@ -105,7 +105,7 @@ func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*acti
 }
 
 func releaseObject(o kubernetes.Object) bool {
-	return o.Metadata.Name == flux.Editor || o.Metadata.Namespace == flux.Editor || o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs || o.Kind == "Namespace" && o.Metadata.Name == flux.CRDs ||
+	return o.Metadata.Name == intent.Provisioner || o.Metadata.Name == intent.ApplicationInstallerRole || o.Metadata.Name == flux.Editor || o.Metadata.Namespace == flux.Editor || o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs || o.Kind == "Namespace" && o.Metadata.Name == flux.CRDs ||
 		o.Kind == "Secret" && isRegistrySecret(o.Metadata.Name) ||
 		o.Metadata.Name == flux.OperatorSync || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
 		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace
@@ -152,6 +152,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		// Its service account is checked against that workload below.
 		{intent.OperatorNamespace, apps, flux.NetworkController, ""},
 		{intent.OperatorNamespace, apps, flux.Operator, platformSync},
+		{intent.OperatorNamespace, apps, intent.Provisioner, platformSync},
 		{intent.OperatorNamespace, intent.OperatorNamespace, intent.PlatformSource, platformSync},
 		{intent.OperatorNamespace, flux.CRDs, intent.PlatformSource, platformSync},
 		{intent.OperatorNamespace, flux.Editor, intent.PlatformSource, platformSync},
@@ -175,11 +176,20 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	if uids["RoleBinding/"+apps+"/"+flux.Operator] != "" && (uids["ValidatingAdmissionPolicy//"+flux.Operator] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.Operator] == "") {
 		return inventoryPlan{}, fmt.Errorf("%w, incomplete operator admission boundary", errRole)
 	}
-	if uids["ClusterRoleBinding//"+flux.CRDInstaller] != "" {
-		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + flux.CRDs + "/"} {
-			if uids[dependency+flux.CRDInstaller] == "" {
-				return inventoryPlan{}, fmt.Errorf("%w, incomplete CRD installer boundary", errRole)
+	for name, namespace := range map[string]string{flux.CRDInstaller: flux.CRDs, intent.Provisioner: intent.OperatorNamespace} {
+		if uids["ClusterRoleBinding//"+name] == "" {
+			if uids[platformSync] != "" {
+				return inventoryPlan{}, fmt.Errorf("%w, missing %s binding", errRole, name)
 			}
+			continue
+		}
+		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + namespace + "/"} {
+			if uids[dependency+name] == "" {
+				return inventoryPlan{}, fmt.Errorf("%w, incomplete %s boundary", errRole, name)
+			}
+		}
+		if name == intent.Provisioner && (uids["ClusterRole//"+intent.ApplicationInstallerRole] == "" || uids["RoleBinding/"+apps+"/"+name] == "") {
+			return inventoryPlan{}, fmt.Errorf("%w, incomplete provisioning boundary", errRole)
 		}
 	}
 	if uids["RoleBinding/"+syncNS+"/"+flux.OperatorSync] != "" && uids["Role/"+syncNS+"/"+flux.OperatorSync] == "" {
@@ -311,7 +321,8 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}, {flux.Editor, flux.Editor}, {flux.Editor, flux.EditorInstaller}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, intent.Provisioner}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}, {flux.Editor, flux.Editor}, {flux.Editor, flux.EditorInstaller}}
+	declarationRoles := []string{flux.Reconciler, flux.Operator, flux.NetworkController, intent.Provisioner}
 	seen := map[string]bool{}
 	for _, o := range bindings {
 		m := child(o, "metadata")
@@ -322,7 +333,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errRole
 		}
 		seen[name] = true
-		if name == flux.Reconciler || name == flux.Operator || name == flux.NetworkController {
+		if slices.Contains(declarationRoles, name) {
 			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !intent.UUID(field(m, "uid")) {
 				return errRole
 			}
@@ -340,7 +351,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			continue
 		}
 		role := field(o, "roleRef", "name")
-		if field(o, "roleRef", "kind") == "Role" && (role == flux.Reconciler || role == flux.Operator || role == flux.NetworkController) {
+		if field(o, "roleRef", "kind") == "Role" && slices.Contains(declarationRoles, role) {
 			return errRole
 		}
 		subjects, ok := o["subjects"].([]any)
@@ -371,7 +382,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			}
 		}
 	}
-	for _, name := range []string{flux.Reconciler, flux.Operator, flux.NetworkController} {
+	for _, name := range declarationRoles {
 		if seen[name] != (k.uids["RoleBinding/"+apps+"/"+name] != "") {
 			return errRole
 		}
@@ -391,7 +402,11 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		// Adding declaration reads to the dedicated controllers leaves
 		// the Git impersonation account unchanged.
 		if a.object.Metadata.Name == flux.OperatorSync || !a.create && a.object.Kind == "Role" &&
-			(a.object.Metadata.Name == flux.Operator || a.object.Metadata.Name == flux.NetworkController) {
+			(a.object.Metadata.Name == flux.Operator || a.object.Metadata.Name == flux.NetworkController || a.object.Metadata.Name == intent.Provisioner) {
+			return false
+		}
+		// A new trusted Registry is independent of running releases.
+		if a.object.Metadata.Namespace == apps && (a.object.Kind == "HelmRepository" || a.object.Kind == "Secret" && isRegistrySecret(a.object.Metadata.Name)) {
 			return false
 		}
 		// Restoring the isolated chart source or release grants no new permissions.
@@ -406,7 +421,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		if k.config.PlatformRef() != "" {
 			fresh := k.uids["Kustomization/"+intent.OperatorNamespace+"/"+intent.PlatformSource] == ""
 			if fresh {
-				principals = append(principals, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller}, [2]string{intent.OperatorNamespace, intent.PlatformSource})
+				principals = append(principals, [2]string{intent.OperatorNamespace, intent.Provisioner}, [2]string{intent.OperatorNamespace, flux.Operator}, [2]string{intent.OperatorNamespace, flux.OperatorInstaller}, [2]string{intent.OperatorNamespace, intent.PlatformSource})
 			}
 			if fresh || k.uids["RoleBinding/"+apps+"/"+flux.NetworkController] == "" {
 				if !fresh {

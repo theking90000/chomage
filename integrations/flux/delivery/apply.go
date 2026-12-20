@@ -112,8 +112,8 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			continue
 		}
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
-		installer := a.object.Kind == "ClusterRoleBinding"
-		required := installer && (o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor && o.Kind != "ClusterRoleBinding")
+		required := a.object.Kind == "ClusterRoleBinding" && o.Kind != "ClusterRoleBinding" &&
+			(o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor || o.Metadata.Name == intent.Provisioner || o.Metadata.Name == intent.ApplicationInstallerRole)
 		if principals[flux.Operator] && o.Metadata.Name == flux.Operator && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") {
 			required = true
 		}
@@ -169,6 +169,13 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			return fmt.Errorf("%w, %s", errOperatorPending, state.message)
 		}
 		if err := k.verifySourceGuard(ctx); err != nil {
+			return err
+		}
+	}
+	if slices.ContainsFunc(group, func(ch action) bool {
+		return ch.object.Kind == "ClusterRoleBinding" && ch.object.Metadata.Name == intent.Provisioner
+	}) {
+		if err := k.verifyProvisionerGuard(ctx); err != nil {
 			return err
 		}
 	}

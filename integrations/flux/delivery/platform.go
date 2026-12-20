@@ -162,6 +162,7 @@ func (k client) rollout(ctx context.Context, values map[string]kubernetes.Fields
 	controllers := []struct{ namespace, name, release, container, account, mode string }{
 		{intent.OperatorNamespace, flux.Operator, flux.Operator, "operator", flux.Operator, "application"},
 		{intent.OperatorNamespace, flux.Operator + "-network", flux.Operator, "operator", flux.NetworkController, "network"},
+		{intent.OperatorNamespace, flux.Operator + "-provision", flux.Operator, "operator", intent.Provisioner, "provision"},
 		{flux.Editor, flux.Editor, flux.Editor, "editor", flux.Editor, ""},
 	}
 	var objects []kubernetes.Object
@@ -207,7 +208,7 @@ func (k client) scheduling(ctx context.Context, namespace string, state delivery
 	}
 	for _, pod := range pods {
 		account := field(pod, "spec", "serviceAccountName")
-		if account != flux.Operator && account != flux.NetworkController && account != flux.Editor {
+		if account != flux.Operator && account != flux.NetworkController && account != intent.Provisioner && account != flux.Editor {
 			continue
 		}
 		scheduled := condition(pod, "PodScheduled")

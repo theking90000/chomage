@@ -21,7 +21,7 @@ func TestProvisionedIdentity(t *testing.T) {
 	registry.SetUID("22334455-6677-8899-aabb-ccddeeff0011")
 	registry.SetGeneration(2)
 	b := boundary(key, string(app.GetUID()), "")
-	if installerReady(b.installer, app, registry) {
+	if b.runtime.GetName() != intent.ApplicationAccount(string(app.GetUID())) || installerReady(b.installer, app, registry) {
 		t.Fatal("unconfirmed installer")
 	}
 	objects := []client.Object{b.namespace, b.installer, b.runtime, b.binding}

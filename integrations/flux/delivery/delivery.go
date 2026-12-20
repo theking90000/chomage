@@ -67,8 +67,8 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	if len(options.ClusterWriter) == 0 || bytes.Equal(options.ClusterWriter, options.Reader) || len(options.OperatorIdentity) == 0 {
 		return out, errors.New("a distinct cluster Git writer and operator identity are required")
 	}
-	for _, app := range c.Applications {
-		if ref := c.Registries[app.Package.Registry].Credential; ref != "" && len(options.RegistryAuth[ref]) == 0 {
+	for _, registry := range c.Registries {
+		if ref := registry.Credential; ref != "" && len(options.RegistryAuth[ref]) == 0 {
 			return out, errors.New("missing package registry login")
 		}
 	}
@@ -109,7 +109,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 		out.Proposed = append(out.Proposed, ch.description())
 	}
 	if planOnly {
-		if err := k.reconcileWorkloads(ctx, true, &out); err != nil || len(out.Proposed) > 0 || out.Pending != "" {
+		if err := k.reconcilePermissions(ctx, true, &out); err != nil || len(out.Proposed) > 0 || out.Pending != "" {
 			return out, err
 		}
 	}
@@ -141,7 +141,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			// Observe identities and permissions after Flux has applied this
 			// revision. Never reuse a grant plan across a controller wait.
 			if !planOnly {
-				if err = k.reconcileWorkloads(ctx, false, &out); err != nil || out.Pending != "" {
+				if err = k.reconcilePermissions(ctx, false, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
 			}

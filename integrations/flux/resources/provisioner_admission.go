@@ -68,10 +68,11 @@ func provisionerAdmission(apps string) []kubernetes.Object {
 	const admission = "admissionregistration.k8s.io/v1"
 	const principal = "system:serviceaccount:" + intent.OperatorNamespace + ":" + Provisioner
 	// A labeled namespace dry-run lets bootstrap verify enforcement before
-	// binding the provisioner. The marker is outside the allowed label set.
+	// binding the provisioner. Exercise both admission outcomes.
 	const probe = `has(request.dryRun) && request.dryRun == true && request.operation == 'CREATE' &&
 request.kind.kind == 'Namespace' && object.metadata.name.startsWith('` + intent.ApplicationPrefix + `probe-') &&
-has(object.metadata.labels) && 'chomage.dev/probe' in object.metadata.labels`
+has(object.metadata.labels) && '` + OwnerLabel + `' in object.metadata.labels &&
+object.metadata.labels['` + OwnerLabel + `'] == '` + Provisioner + `'`
 	operations := []string{"CREATE", "UPDATE", "DELETE"}
 	variables := []fields{
 		{"name": "item", "expression": "request.operation == 'DELETE' ? oldObject : object"},

@@ -207,7 +207,7 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			items, api, kind = []any{}, "batch/v1", "CronJobList"
 		case "/api/v1/namespaces/chomage-system/pods":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
+		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-provisioner&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/api/v1/namespaces/chomage-editor/serviceaccounts",
 			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-editor/kustomizations",
@@ -259,6 +259,15 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			meta["continue"] = "more"
 		}
 		return encode(t, obj{"items": items, "apiVersion": api, "kind": kind, "metadata": meta}), nil
+	}
+	if method == "POST" && path == "/api/v1/namespaces?dryRun=All" {
+		if f.live["ValidatingAdmissionPolicyBinding//"+intent.Provisioner] == nil || f.live["ClusterRoleBinding//"+intent.Provisioner] != nil {
+			t.Fatal("provisioner activation order")
+		}
+		if strings.Contains(string(b), "chomage.dev/probe") {
+			return nil, apierrors.NewForbidden(schema.GroupResource{}, "", errors.New("probe"))
+		}
+		return b, nil
 	}
 	path, params, _ := strings.Cut(path, "?")
 	if params != "fieldManager="+manager+"&fieldValidation=Strict" {

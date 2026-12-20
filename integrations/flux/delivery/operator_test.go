@@ -32,7 +32,7 @@ func TestOperatorDelegation(t *testing.T) {
 	}
 	checks := 0
 	k.request = func(ctx context.Context, method, path string, body []byte) ([]byte, error) {
-		if strings.Contains(path, "dryRun=All") {
+		if method == "PATCH" && strings.Contains(path, "dryRun=All") {
 			if method != "PATCH" || api.live[id] == nil || api.live[grant] != nil || api.live["ValidatingAdmissionPolicyBinding//"+flux.SelfUpdate] == nil {
 				t.Fatal("unsafe grant order")
 			}
@@ -300,7 +300,7 @@ func TestChartRegistryIsolation(t *testing.T) {
 		"public": {Repository: "registry.example.org"},
 		"unused": {Repository: "registry.example.org/unused", Credential: "other"},
 	}
-	k.registryAuth = map[string][]byte{"alpha": []byte("first login"), "beta": []byte("second login")}
+	k.registryAuth = map[string][]byte{"alpha": []byte("first login"), "beta": []byte("second login"), "other": []byte("future login")}
 	for app, registry := range map[string]string{"one": "first", "two": "second", "another": "first", "three": "public"} {
 		k.config.Applications[app] = intent.Application{Package: intent.Package{Registry: registry, Name: "charts/http"}, Version: "1.0.0"}
 	}
@@ -316,7 +316,7 @@ func TestChartRegistryIsolation(t *testing.T) {
 			if r.Credential != "" {
 				secret = flux.ChartSecret(name)
 			}
-			if name == "unused" || field(o.Fields, "spec", "url") != "oci://"+r.Repository || field(o.Fields, "spec", "secretRef", "name") != secret {
+			if field(o.Fields, "spec", "url") != "oci://"+r.Repository || field(o.Fields, "spec", "secretRef", "name") != secret {
 				t.Fatal("incorrect chart source for", name)
 			}
 		case "Secret":
@@ -331,7 +331,7 @@ func TestChartRegistryIsolation(t *testing.T) {
 			}
 		}
 	}
-	if sources != 3 || credentials != 2 {
+	if sources != 4 || credentials != 3 {
 		t.Fatalf("got %d sources and %d credentials", sources, credentials)
 	}
 	k.config.Registries["first"] = k.config.Registries["second"]
