@@ -241,6 +241,8 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 					}
 				}
 			}
+		case "/apis/rbac.authorization.k8s.io/v1/rolebindings":
+			items, api, kind = []any{}, rbac, "RoleBindingList"
 		case "/apis/rbac.authorization.k8s.io/v1/namespaces/applications/rolebindings":
 			items = append([]any{}, f.bindings...)
 			for _, o := range f.live {

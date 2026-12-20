@@ -55,6 +55,8 @@ func (c Config) ChartRegistries() []string {
 	return slices.Sorted(maps.Keys(c.Registries))
 }
 
+const RegistryCredentialLabel = "chomage.dev/registry-credential"
+
 func ChartSecret(name string) string { return "chomage-registry-" + name }
 
 func (c Config) PullRegistry() Registry {

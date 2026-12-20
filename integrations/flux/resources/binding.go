@@ -40,7 +40,24 @@ func fluxSpec(spec any) kubernetes.Fields {
 	return result
 }
 
-func ChartSecret(name string) string { return intent.ChartSecret(name) }
+// Keep the approved Key reference with both sides of the binding. A Git
+// edit to a Registry must never silently select an old login.
+func ChartSource(namespace, name string, registry intent.Registry) kubernetes.Object {
+	var secret string
+	if registry.Credential != "" {
+		secret = intent.ChartSecret(name)
+	}
+	o := chartRepository(namespace, name, "oci://"+registry.Repository, secret)
+	o.Metadata.Labels = map[string]string{intent.RegistryCredentialLabel: registry.Credential}
+	return o
+}
+
+func ChartCredential(namespace, name, ref string, auth []byte) kubernetes.Object {
+	o := PullSecret(namespace, auth)
+	o.Metadata.Name = intent.ChartSecret(name)
+	o.Metadata.Labels = map[string]string{intent.RegistryCredentialLabel: ref}
+	return o
+}
 
 func PullSecret(namespace string, auth []byte) kubernetes.Object {
 	return kubernetes.Resource("v1", "Secret", namespace, RegistrySecret, kubernetes.Fields{
@@ -87,12 +104,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			objects = append(objects, chartRepository(apps, Binding, c.Charts, ""))
 		}
 		for _, name := range names {
-			registry := c.Registries[name]
-			var secret string
-			if registry.Credential != "" {
-				secret = ChartSecret(name)
-			}
-			objects = append(objects, chartRepository(apps, name, "oci://"+registry.Repository, secret))
+			objects = append(objects, ChartSource(apps, name, c.Registries[name]))
 		}
 		if c.PlatformRef() != "" {
 			objects = slices.Insert(objects, 2, namespace(CRDs), namespace(intent.OperatorNamespace), namespace(Editor))

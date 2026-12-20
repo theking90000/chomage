@@ -314,7 +314,7 @@ func TestChartRegistryIsolation(t *testing.T) {
 			r := k.config.Registries[name]
 			var secret string
 			if r.Credential != "" {
-				secret = flux.ChartSecret(name)
+				secret = intent.ChartSecret(name)
 			}
 			if field(o.Fields, "spec", "url") != "oci://"+r.Repository || field(o.Fields, "spec", "secretRef", "name") != secret {
 				t.Fatal("incorrect chart source for", name)
@@ -337,5 +337,51 @@ func TestChartRegistryIsolation(t *testing.T) {
 	k.config.Registries["first"] = k.config.Registries["second"]
 	if k.checkScope() == nil {
 		t.Fatal("changed registry inherited the approval for a different source")
+	}
+}
+
+func TestRegistryWithdrawal(t *testing.T) {
+	k, _ := fixture(t, "empty", oci)
+	c := &k.config
+	c.Registry = "packages"
+	c.Registries = map[string]intent.Registry{
+		"packages": {Repository: "registry.example.org/chomage"},
+		"former":   {Repository: "registry.example.org/team", Credential: "login"},
+	}
+	c.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	ns := c.GitOps.WorkloadNamespace
+	k.uids = map[string]string{"Namespace//" + ns: "present"}
+	objects := map[string]obj{}
+	for _, o := range k.desired() {
+		if o.Metadata.Namespace == ns && (o.Metadata.Name == "former" || o.Metadata.Name == intent.ChartSecret("former") || o.Kind == "Role" && o.Metadata.Name == intent.Provisioner) {
+			objects[o.Kind] = serverObject(t, o)
+		}
+	}
+	delete(c.Registries, "former")
+	for _, o := range k.desired() {
+		if o.Metadata.Name == intent.Provisioner && o.Kind == "Role" {
+			change, err := compareObject(*c, o, objects["Role"])
+			if err != nil || change == nil || change.patch[2]["path"] != "/rules" {
+				t.Fatal("failed to withdraw named secret access", err)
+			}
+		}
+	}
+	k.request = func(_ context.Context, method, path string, _ []byte) ([]byte, error) {
+		if method != "GET" || !strings.Contains(path, "?labelSelector=") {
+			t.Fatal("unexpected inventory", method, path)
+		}
+		kind := "HelmRepository"
+		if strings.Contains(path, "/secrets?") {
+			kind = "Secret"
+		}
+		return encode(t, obj{"kind": kind + "List", "apiVersion": objects[kind]["apiVersion"], "metadata": obj{}, "items": []any{objects[kind]}}), nil
+	}
+	actions, err := k.retiredRegistries(t.Context())
+	if err != nil || len(actions) != 2 || actions[0].object.Kind != "Secret" || actions[1].object.Kind != "HelmRepository" {
+		t.Fatal("did not withdraw both projections", err)
+	}
+	delete(child(child(objects["Secret"], "metadata"), "labels"), flux.OwnerLabel)
+	if _, err := k.retiredRegistries(t.Context()); err == nil {
+		t.Fatal("would remove a foreign credential")
 	}
 }

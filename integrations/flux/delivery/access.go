@@ -11,15 +11,19 @@ type permissionPlan struct {
 	pending       string
 }
 
-func (k client) permissionChanges(ctx context.Context) (permissionPlan, error) {
+func (k client) accessChanges(ctx context.Context) (permissionPlan, error) {
 	var p permissionPlan
-	err := k.planPermissions(ctx, &p)
+	if err := k.planPermissions(ctx, &p); err != nil {
+		return p, err
+	}
 	slices.Reverse(p.remove)
+	retired, err := k.retiredRegistries(ctx)
+	p.remove = append(p.remove, retired...)
 	return p, err
 }
 
-func (k client) reconcilePermissions(ctx context.Context, planOnly bool, out *Result) error {
-	p, err := k.permissionChanges(ctx)
+func (k client) reconcileAccess(ctx context.Context, planOnly bool, out *Result) error {
+	p, err := k.accessChanges(ctx)
 	if err != nil {
 		return err
 	}
@@ -51,7 +55,7 @@ func (k client) reconcilePermissions(ctx context.Context, planOnly bool, out *Re
 		}
 		out.Applied = append(out.Applied, "verified "+a.description())
 	}
-	again, err := k.permissionChanges(ctx)
+	again, err := k.accessChanges(ctx)
 	if err != nil {
 		return err
 	}

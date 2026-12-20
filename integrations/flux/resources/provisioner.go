@@ -46,7 +46,7 @@ func provisionerResources(c intent.Config, verbs []string) []kubernetes.Object {
 	var secrets []string
 	for _, name := range c.ChartRegistries() {
 		if c.Registries[name].Credential != "" {
-			secrets = append(secrets, ChartSecret(name))
+			secrets = append(secrets, intent.ChartSecret(name))
 		}
 	}
 	if len(secrets) > 0 {

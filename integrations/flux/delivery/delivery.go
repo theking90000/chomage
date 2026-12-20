@@ -109,7 +109,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 		out.Proposed = append(out.Proposed, ch.description())
 	}
 	if planOnly {
-		if err := k.reconcilePermissions(ctx, true, &out); err != nil || len(out.Proposed) > 0 || out.Pending != "" {
+		if err := k.reconcileAccess(ctx, true, &out); err != nil || len(out.Proposed) > 0 || out.Pending != "" {
 			return out, err
 		}
 	}
@@ -141,7 +141,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			// Observe identities and permissions after Flux has applied this
 			// revision. Never reuse a grant plan across a controller wait.
 			if !planOnly {
-				if err = k.reconcilePermissions(ctx, false, &out); err != nil || out.Pending != "" {
+				if err = k.reconcileAccess(ctx, false, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
 			}

@@ -44,7 +44,8 @@ func (p provisioner) registry(ctx context.Context, app *object, pkg intent.Packa
 		return "", "", err
 	}
 	trusted := func(o *object) bool {
-		return managedSource(o) && o.GetLabels()[instanceLabel] == ns.GetLabels()[instanceLabel]
+		credential, ok := o.GetLabels()[intent.RegistryCredentialLabel]
+		return ok && credential == r.Credential && managedSource(o) && o.GetLabels()[instanceLabel] == ns.GetLabels()[instanceLabel]
 	}
 	repo := resource("HelmRepository")
 	if err := p.live.Get(ctx, key, repo); err != nil {

@@ -49,14 +49,10 @@ func (k client) desired() []kubernetes.Object {
 	}
 	for _, name := range k.config.ChartRegistries() {
 		if ref := k.config.Registries[name].Credential; ref != "" {
-			secret := flux.PullSecret(g.WorkloadNamespace, k.registryAuth[ref])
-			secret.Metadata.Name = flux.ChartSecret(name)
-			secrets = append(secrets, secret)
+			secrets = append(secrets, flux.ChartCredential(g.WorkloadNamespace, name, ref, k.registryAuth[ref]))
 		}
 	}
-	for i := range secrets {
-		secrets[i].Metadata.Labels = map[string]string{flux.OwnerLabel: flux.Owner, flux.InstanceLabel: k.config.Cluster.Trust.SystemUID}
-	}
+	secrets = flux.Owned(k.config, secrets)
 	// Seed credentials only after the namespaces and the reader are verified.
 	index := slices.IndexFunc(objects, func(o kubernetes.Object) bool { return o.Kind == "GitRepository" })
 	return slices.Insert(objects, index, secrets...)
@@ -257,7 +253,16 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		if err != nil {
 			return err
 		}
-		for _, b := range bindings {
+		// RoleBindings in other namespaces may reference the new
+		// installer ClusterRole even before it exists.
+		local, err := k.list(ctx, rbac, "RoleBinding", "/apis/"+rbac+"/rolebindings")
+		if err != nil {
+			return err
+		}
+		for _, b := range append(bindings, local...) {
+			if field(b, "roleRef", "kind") != "ClusterRole" {
+				continue
+			}
 			if slices.ContainsFunc(changes, func(a action) bool {
 				return a.create && a.object.Kind == "ClusterRole" && a.object.Metadata.Name == field(b, "roleRef", "name")
 			}) {
@@ -477,6 +482,7 @@ func (k client) list(ctx context.Context, api, kind, path string) ([]kubernetes.
 	if err != nil {
 		return nil, err
 	}
+	defer clear(b)
 	var list struct {
 		APIVersion, Kind string
 		Metadata         *struct {

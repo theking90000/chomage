@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -87,5 +88,47 @@ func TestProvisionedIdentity(t *testing.T) {
 		if !apierrors.IsNotFound(api.Get(ctx, client.ObjectKeyFromObject(o), o.DeepCopy())) {
 			t.Fatal("retained", o.GetKind())
 		}
+	}
+}
+
+func TestProvisionerRegistry(t *testing.T) {
+	const uid = "11223344-5566-7788-9900-aabbccddeeff"
+	app := resource("Application")
+	app.SetNamespace("apps")
+	app.SetName("web")
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": "sync"})
+	registry := resource("Registry")
+	registry.SetName("packages")
+	registry.SetNamespace("apps")
+	registry.SetLabels(app.GetLabels())
+	registry.SetUID(uid)
+	registry.SetGeneration(1)
+	registry.Object["spec"] = fields{"repository": "example.org/team", "credential": "pull"}
+	ns := &object{Object: fields{"apiVersion": "v1", "kind": "Namespace"}}
+	ns.SetName("apps")
+	ns.SetUID(uid)
+	ns.SetLabels(map[string]string{ownerLabel: "bootstrap", instanceLabel: uid})
+	repo := resource("HelmRepository")
+	repo.SetNamespace("apps")
+	repo.SetName("packages")
+	repo.SetUID(uid)
+	repo.SetLabels(map[string]string{ownerLabel: "bootstrap", instanceLabel: uid, intent.RegistryCredentialLabel: "pull"})
+	secret := &object{Object: fields{"apiVersion": "v1", "kind": "Secret", "type": dockerType}}
+	secret.SetNamespace("apps")
+	secret.SetName(intent.ChartSecret("packages"))
+	secret.SetUID(uid)
+	secret.SetLabels(repo.GetLabels())
+	secret.Object["data"] = fields{dockerKey: base64.StdEncoding.EncodeToString([]byte(`{"auths":{"example.org":{"auth":"synthetic"}}}`))}
+	repo.Object["spec"] = fields{"url": "oci://example.org/team", "type": "oci", "secretRef": fields{"name": secret.GetName()}}
+	lookup := func() (string, string, error) {
+		api := fake.NewClientBuilder().WithObjects(registry, ns, repo, secret).Build()
+		return (provisioner{live: api}).registry(t.Context(), app, intent.Package{Registry: "packages", Name: "web"})
+	}
+	if revision, pull, err := lookup(); err != nil || revision != uid+"-1" || pull == "" {
+		t.Fatal("trusted registry unavailable", err)
+	}
+	registry.Object["spec"].(fields)["credential"] = "other"
+	if _, _, err := lookup(); err == nil {
+		t.Fatal("used an unapproved credential")
 	}
 }
