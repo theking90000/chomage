@@ -148,8 +148,8 @@ func (c Config) validateApplications() error {
 				return err
 			}
 		}
-		if name != PlatformName && a.Digest != "" {
-			return errors.New("only Application chomage selects a platform digest")
+		if a.Digest != "" && !Digest(a.Digest) {
+			return fmt.Errorf("application %s requires a valid SHA-256 manifest digest", name)
 		}
 		if n, ok := a.MachineReference(); !ok || n != "" {
 			declarations := c.Machines

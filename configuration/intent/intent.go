@@ -42,9 +42,14 @@ type Config struct {
 	GitOps           *GitOps
 	Applications     map[string]Application
 	Permissions      map[string]Permission
+	UpdatePolicies   map[string]UpdatePolicy
 	Charts           string
 	Registries       map[string]Registry
 	Registry         string
+}
+
+type UpdaterConfig struct {
+	Platform bool `yaml:"platform"`
 }
 
 type OperatorConfig struct {
@@ -54,6 +59,7 @@ type OperatorConfig struct {
 type Cluster struct {
 	Network    string         `yaml:"network,omitempty"`
 	Operator   OperatorConfig `yaml:"operator,omitempty"`
+	Updater    UpdaterConfig  `yaml:"updater,omitempty"`
 	Name       string         `yaml:"name"`
 	Talos      string         `yaml:"talos"`
 	Kubernetes string         `yaml:"kubernetes"`
@@ -189,8 +195,12 @@ func checkTree(node *yaml.Node, path ...string) error {
 	if node.Anchor != "" || node.Alias != nil || node.Style&yaml.TaggedStyle != 0 || node.Tag == "!!merge" || node.Tag == "!!null" {
 		return fmt.Errorf("line %d, null values, anchors, aliases, merges and tags are forbidden", node.Line)
 	}
+	if slices.Equal(path, []string{"spec", "track"}) && node.Kind == yaml.MappingNode && len(node.Content) != 2 {
+		return fmt.Errorf("line %d, expected exactly one of spec.track.semver or spec.track.tag", node.Line)
+	}
 	if node.Kind == yaml.ScalarNode {
-		if slices.Equal(path, []string{"spec", "relay"}) || slices.Equal(path, []string{"spec", "operator", "selfUpdate"}) {
+		if slices.Equal(path, []string{"spec", "relay"}) || slices.Equal(path, []string{"spec", "operator", "selfUpdate"}) ||
+			slices.Equal(path, []string{"spec", "updater", "platform"}) {
 			if node.Tag != "!!bool" || (node.Value != "true" && node.Value != "false") {
 				return fmt.Errorf("line %d, %s requires unquoted true or false", node.Line, strings.Join(path, "."))
 			}
@@ -462,7 +472,10 @@ func (c Config) validate(draft bool) error {
 	if err := c.validateApplications(); err != nil {
 		return err
 	}
-	return c.validatePermissions()
+	if err := c.validatePermissions(); err != nil {
+		return err
+	}
+	return c.validateUpdatePolicies()
 }
 
 func (c Config) ControlPlanes() []string {

@@ -11,6 +11,7 @@ import (
 type ClusterSpec struct {
 	Network    string         `yaml:"network,omitempty"`
 	Operator   OperatorConfig `yaml:"operator,omitempty"`
+	Updater    UpdaterConfig  `yaml:"updater,omitempty"`
 	Registry   string         `yaml:"registry,omitempty"`
 	Repository string         `yaml:"repository,omitempty"`
 	Charts     string         `yaml:"charts,omitempty"`
@@ -21,7 +22,7 @@ type ClusterSpec struct {
 
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
-	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Charts: c.Charts}
+	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Updater: cl.Updater, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Charts: c.Charts}
 	if c.Registry != "" || c.PlatformRef() != "" {
 		s.Registry = c.Registry
 		s.Charts = ""
@@ -100,7 +101,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			if keys != nil && r.hasSpecField("trust") {
 				return Config{}, errors.New("omit Cluster.spec.trust, bootstrap derives CA pins and observes the cluster identity")
 			}
-			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
+			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Updater: s.Updater, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			c.Charts = s.Charts
 			c.Registry = s.Registry
 			if s.Repository != "" {
@@ -157,6 +158,10 @@ func (f Files) compile(draft bool) (Config, error) {
 				c.Retired = map[string]string{}
 			}
 			c.Retired[name] = s.UUID
+		case "UpdatePolicy":
+			if err := decodeNamed(r, &c.UpdatePolicies); err != nil {
+				return Config{}, err
+			}
 		case "Permission":
 			if err := decodeNamed(r, &c.Permissions); err != nil {
 				return Config{}, err
@@ -269,6 +274,11 @@ func Split(c Config) (Files, error) {
 		}
 		if e := add("Application", name, path, a); e != nil {
 			return nil, e
+		}
+	}
+	for name, policy := range c.UpdatePolicies {
+		if err := add("UpdatePolicy", name, "updatepolicy-"+name+".yaml", policy); err != nil {
+			return nil, err
 		}
 	}
 	for _, name := range c.permissionNames() {

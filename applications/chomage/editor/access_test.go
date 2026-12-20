@@ -113,6 +113,7 @@ func TestProtectedTransitions(t *testing.T) {
 		{"Permission", "reader", "application", "one", "two", ""},
 		{"Application", "ordinary", "version", "1.0.0", "1.1.0", ""},
 		{"Cluster", "main", "repository", "old", "new", "deny"},
+		{"Cluster", "main", "updater", nil, map[string]any{"platform": true}, "deny"},
 		{"Cluster", "main", "operator", nil, map[string]any{"selfUpdate": true}, "deny"},
 		{"Registry", "mirror", "credential", "a", "b", "credential"},
 		{"Key", "master", "type", "age", "wireguard", "deny"},

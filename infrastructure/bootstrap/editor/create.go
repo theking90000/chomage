@@ -14,7 +14,7 @@ import (
 )
 
 const createUsage = `Usage
-  chomage create machine|network|networkmember|clustermember|clusteraccess|kubernetesaccess|registry
+  chomage create machine|network|networkmember|clustermember|clusteraccess|kubernetesaccess|registry|updatepolicy
 
 Review one diff, commit and push. The first Network becomes the Cluster's
 management network. A NetworkMember includes a new WireGuard Key.
@@ -22,6 +22,7 @@ KubernetesAccess grants namespaced or cluster-wide access. Run chomage to apply 
 A private Registry includes its encrypted pull credential. For the selected
 Registry, also propose the first platform release if it is missing.
 For ghcr.io, gh can help set up a read-only token.
+UpdatePolicy tracks a release range or OCI tag for one or more Applications.
 `
 
 func Edit(ctx context.Context, args []string, out io.Writer) error {
@@ -34,7 +35,7 @@ func Edit(ctx context.Context, args []string, out io.Writer) error {
 	}
 	kind := strings.ToLower(args[0])
 	switch kind {
-	case "machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry":
+	case "machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry", "updatepolicy":
 	default:
 		return errors.New(createUsage)
 	}
@@ -199,6 +200,39 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		}
 		_, err = files.StageDeclaration(kind, name, member, key)
 		return err
+	case "updatepolicy":
+		kind = "UpdatePolicy"
+		name, err = t.ask(ctx, "UpdatePolicy name")
+		if err != nil {
+			return err
+		}
+		apps, err := t.askDefault(ctx, "Application names (comma-separated)", soleName(c.Applications))
+		if err != nil {
+			return err
+		}
+		var p intent.UpdatePolicy
+		for _, app := range strings.Split(apps, ",") {
+			p.Applications = append(p.Applications, strings.TrimSpace(app))
+		}
+		p.Track.Semver, err = t.ask(ctx, "Stable versions (patch, minor, stable or constraint, blank to follow an OCI tag)")
+		if err != nil {
+			return err
+		}
+		if p.Track.Semver == "" {
+			p.Track.Tag, err = t.ask(ctx, "OCI tag")
+			if err != nil {
+				return err
+			}
+		}
+		p.Interval, err = t.askDefault(ctx, "Check interval", "12h")
+		if err != nil {
+			return err
+		}
+		p.Mode, err = t.askDefault(ctx, "Mode (Notify or Automatic)", "Notify")
+		if err != nil {
+			return err
+		}
+		spec = p
 	case "kubernetesaccess":
 		kind = "KubernetesAccess"
 		name, err = t.ask(ctx, "KubernetesAccess name")

@@ -57,6 +57,7 @@ spec:
                             - keys
                             - permissions
                             - kubernetesaccesses
+                            - updatepolicies
                             - "*"
                             - applications/platform
                             - registries/platform

@@ -32,6 +32,11 @@ spec:
                     selfUpdate:
                       type: boolean
                   type: object
+                updater:
+                  properties:
+                    platform:
+                      type: boolean
+                  type: object
                 registry:
                   type: string
                 repository:
