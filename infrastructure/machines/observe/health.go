@@ -68,9 +68,12 @@ type voterReport struct {
 	err                 error
 }
 
-// Read each authenticated private endpoint directly. An unreachable proxy
-// must not obscure the observations available from the other control planes.
+// Read each voter's own Talos and etcd state, even when several voters
+// share the same gateway.
 func ControlPlaneHealth(ctx context.Context, c intent.Config, dir string) (Health, error) {
+	if !c.Tunnel.HasManagementPeer() {
+		return Health{}, errors.New("voter checks require a private Talos gateway")
+	}
 	r, err := inventoryReader(c, dir)
 	if err != nil {
 		return Health{}, err
@@ -79,10 +82,6 @@ func ControlPlaneHealth(ctx context.Context, c intent.Config, dir string) (Healt
 	reports := make([]voterReport, len(planes))
 	var group sync.WaitGroup
 	for i, name := range planes {
-		if !c.Tunnel.RecoveryEndpoint(name) {
-			reports[i].err = errors.New("no declared recovery endpoint")
-			continue
-		}
 		group.Go(func() {
 			report, err := voterHealth(ctx, r.Access, c, name)
 			report.err = err
@@ -138,15 +137,33 @@ func combineVoters(names []string, reports []voterReport) (Health, error) {
 	return h, nil
 }
 
+// Prefer independent direct paths where available. Only the transport
+// endpoint changes. The node targeted by each Talos request stays fixed.
+func voterEndpoints(c intent.Config, name string) []string {
+	hub := c.NodeAddress(c.Tunnel.Hub)
+	if name != c.Tunnel.Hub && c.Tunnel.RecoveryEndpoint(name) {
+		return []string{c.NodeAddress(name), hub}
+	}
+	return []string{hub}
+}
+
 func voterHealth(ctx context.Context, a Access, c intent.Config, name string) (voterReport, error) {
 	var v voterReport
 	ip := c.NodeAddress(name)
 	r := a.reader()
 	defer r.close()
-	r.talosHub = ip
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	m, err := inspectMachine(ctx, &memberReader{reader: r}, c, name)
+	var m intent.Machine
+	var err error
+	for _, endpoint := range voterEndpoints(c, name) {
+		r.talosHub = endpoint
+		m, err = inspectMachine(ctx, &memberReader{reader: r}, c, name)
+		// Never retry a conflicting identity or a partial observation.
+		if !errors.Is(err, ErrTalosUnavailable) {
+			break
+		}
+	}
 	if errors.Is(err, ErrTalosUnavailable) {
 		return v, nil
 	}

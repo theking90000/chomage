@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -8,6 +9,30 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
+
+func TestVoterEndpoints(t *testing.T) {
+	c := intent.Config{Tunnel: &intent.ResolvedNetwork{
+		Hub: "hub", Operator: &intent.WireGuardPeer{},
+		ControlPlanes: map[string]bool{"hub": true, "east": true, "west": true},
+		Peers: map[string]intent.WireGuardPeer{
+			"hub": {Address: hubNodeIP}, "east": {Address: eastIP}, "west": {Address: westIP},
+		},
+		Members: intent.Topology{
+			hubNodeIP: {Endpoint: "192.0.2.1:51820"}, eastIP: {Endpoint: "192.0.2.2:51820"}, westIP: {},
+		},
+	}}
+	for name, want := range map[string][]string{
+		"hub": {hubNodeIP}, "east": {eastIP, hubNodeIP}, "west": {hubNodeIP},
+	} {
+		if got := voterEndpoints(c, name); !slices.Equal(got, want) {
+			t.Fatalf("%s endpoints %v, want %v", name, got, want)
+		}
+	}
+	c.Tunnel.Hub = "east"
+	if got := voterEndpoints(c, "west"); !slices.Equal(got, []string{eastIP}) || c.NodeAddress("west") != westIP {
+		t.Fatal("outbound voter did not follow the selected gateway while retaining its private address")
+	}
+}
 
 func TestControlPlaneHealth(t *testing.T) {
 	names := []string{"a", "b", "c"}

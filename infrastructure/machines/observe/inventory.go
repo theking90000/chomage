@@ -105,20 +105,11 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 	for _, l := range links {
 		ifaces[l.Metadata.ID] = l.Spec
 	}
-	// The installer binds uplink0 to the physical NIC. A hardware pin
-	// also identifies a name-bound NIC without relying on an SSH address.
-	identity.MAC = want.Identity.MAC
-	if identity.MAC == "" {
-		for _, l := range ifaces {
-			if l.Alias == networking.UplinkAlias {
-				identity.MAC = strings.ToLower(l.HardwareAddr)
-			}
-		}
-	}
-	link, err := networking.PhysicalUplink(ifaces, identity.MAC, want.Uplink())
+	link, err := installedUplink(ctx, r, ip, want, ifaces)
 	if err != nil {
-		return intent.Machine{}, fmt.Errorf("cannot identify the physical uplink by uplink0 or the declared MAC, %w", err)
+		return intent.Machine{}, err
 	}
+	identity.MAC = strings.ToLower(ifaces[link].HardwareAddr)
 	addrs, err := get[networking.AddressStatus](ctx, r, ip, "AddressStatuses.net.talos.dev")
 	if err != nil {
 		return intent.Machine{}, err
@@ -132,13 +123,13 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 		if a.Spec.LinkName != link || !addr.Addr().Is4() || !addr.Addr().IsGlobalUnicast() {
 			continue
 		}
-		if address != "" || a.Metadata.ID != link+"/"+addr.String() {
-			return intent.Machine{}, networking.ErrLinkMismatch
+		if address != "" || a.Metadata.ID != link+"/"+addr.String() || a.Spec.LinkIndex != 0 && a.Spec.LinkIndex != ifaces[link].Index {
+			return intent.Machine{}, errors.New("ambiguous or inconsistent physical uplink IPv4 address")
 		}
 		address = addr.Addr().String()
 	}
 	if address == "" {
-		return intent.Machine{}, networking.ErrLinkMismatch
+		return intent.Machine{}, errors.New("missing physical uplink IPv4 address")
 	}
 	m.Address = address
 	sd, err := one[struct{ DevPath string }](ctx, r, ip, "systemdisk")
@@ -165,6 +156,32 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 	m.ObservedLink = link
 	m.Identity = identity
 	return m, nil
+}
+
+// A hardware pin or installer alias takes precedence over route discovery.
+// Never use a default route to bypass a conflicting identity.
+func installedUplink(ctx context.Context, r reader, ip string, want intent.Machine, links map[string]networking.LinkStatus) (string, error) {
+	mac := want.Identity.MAC
+	if mac == "" {
+		for _, l := range links {
+			if l.Alias == networking.UplinkAlias {
+				mac = strings.ToLower(l.HardwareAddr)
+				break
+			}
+		}
+	}
+	if mac != "" {
+		link, err := networking.PhysicalUplink(links, mac, want.Uplink())
+		if err != nil {
+			return "", errors.New("physical uplink conflicts with the declared MAC or uplink0 alias")
+		}
+		return link, nil
+	}
+	routes, err := kernelRoutes(ctx, r, ip)
+	if err != nil {
+		return "", fmt.Errorf("cannot read Talos routes for physical uplink discovery, %w", err)
+	}
+	return networking.DefaultUplink(links, routes)
 }
 
 // Membership is evidence for one invocation. The UID binds subsequent writes

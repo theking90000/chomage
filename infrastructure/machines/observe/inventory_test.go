@@ -47,13 +47,52 @@ func TestTalosUplinkIndependentOfSSH(t *testing.T) {
 			t.Fatal("SSH settings affected the observed Talos uplink")
 		}
 	}
-	replaceMember(t, f.talosData[hubNodeIP], observedLinks, "uplink0", "other")
-	if _, err := inspectMachine(t.Context(), f, c, "beacon"); err == nil {
-		t.Fatal("accepted an unidentifiable uplink")
+	data := f.talosData[hubNodeIP]
+	replaceMember(t, data, observedLinks, "uplink0", "")
+	got, err := inspectMachine(t.Context(), f, c, "beacon")
+	mustMember(t, err)
+	if got.Identity != want.Identity || got.Address != want.Address || got.Uplink() != want.Uplink() {
+		t.Fatal("failed to discover an unpinned uplink from the default route")
+	}
+	data[observedRoutes] = ""
+	if _, err := inspectMachine(t.Context(), f, c, "beacon"); err == nil || errors.Is(err, ErrTalosUnavailable) {
+		t.Fatal("missing route evidence must stop authenticated discovery")
 	}
 	c.Machines["beacon"] = want
-	_, err := inspectMachine(t.Context(), f, c, "beacon")
+	_, err = inspectMachine(t.Context(), f, c, "beacon")
 	mustMember(t, err)
+}
+
+func TestDefaultRouteCannotOverrideUplinkIdentity(t *testing.T) {
+	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	want := c.Machines["beacon"]
+	for _, test := range []string{"pinned MAC", "conflicting alias", "missing alias MAC", "ambiguous address", "wrong address index"} {
+		t.Run(test, func(t *testing.T) {
+			f := memberTranscript(t, c)
+			data := f.talosData[hubNodeIP]
+			m := intent.Machine{Role: want.Role, Hostname: want.Hostname}
+			switch test {
+			case "pinned MAC":
+				m.Identity = want.Identity
+				m.Identity.MAC = "02:00:00:00:00:fe"
+			case "conflicting alias":
+				replaceMember(t, data, observedLinks, "uplink0", "")
+				replaceMember(t, data, observedLinks, `"kind":"wireguard"`, `"kind":"wireguard","alias":"uplink0"`)
+			case "missing alias MAC":
+				replaceMember(t, data, observedLinks, want.Identity.MAC, "")
+			case "ambiguous address":
+				replaceMember(t, data, observedLinks, "uplink0", "")
+				data[observedAddresses] += `{"node":"` + hubNodeIP + `","metadata":{"id":"ens3/192.0.2.33/24"},"spec":{"address":"192.0.2.33/24","linkName":"ens3"}}`
+			case "wrong address index":
+				replaceMember(t, data, observedAddresses, `"linkName":"ens3"`, `"linkName":"ens3","linkIndex":9`)
+			}
+			c.Machines["beacon"] = m
+			defer func() { c.Machines["beacon"] = want }()
+			if _, err := inspectMachine(t.Context(), f, c, "beacon"); err == nil || errors.Is(err, ErrTalosUnavailable) {
+				t.Fatal("accepted inconsistent uplink or allowed SSH fallback", err)
+			}
+		})
+	}
 }
 
 func TestInvalidNamespaceIsNotAnAbsentAPI(t *testing.T) {

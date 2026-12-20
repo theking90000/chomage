@@ -1,11 +1,43 @@
 package networking
 
 import (
+	"net/netip"
 	"slices"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
+
+func TestDefaultUplink(t *testing.T) {
+	nic := LinkStatus{HardwareAddr: "02:00:00:00:11:22", Type: "ether", OperationalState: "up", Index: 2}
+	links := map[string]LinkStatus{"ens3": nic}
+	def := RouteStatus{Family: "inet4", Table: "main", Type: "unicast", OutLinkName: "ens3", OutLinkIndex: 2}
+	for _, dst := range []netip.Prefix{{}, netip.MustParsePrefix("0.0.0.0/0")} {
+		def.Dst = &dst
+		got, err := DefaultUplink(links, map[string]RouteStatus{"default": def, "v6": {Family: "inet6", Table: "main"}})
+		if err != nil || got != "ens3" {
+			t.Fatal("default route", got, err)
+		}
+	}
+	for _, edit := range []func(*RouteStatus, *LinkStatus){
+		func(r *RouteStatus, _ *LinkStatus) { r.Table = "local" },
+		func(r *RouteStatus, _ *LinkStatus) { r.OutLinkIndex++ },
+		func(r *RouteStatus, _ *LinkStatus) { r.Dst = nil },
+		func(r *RouteStatus, _ *LinkStatus) { r.OutLinkName = "missing" },
+		func(_ *RouteStatus, l *LinkStatus) { l.Kind = "veth" },
+		func(_ *RouteStatus, l *LinkStatus) { l.OperationalState = "down" },
+		func(_ *RouteStatus, l *LinkStatus) { l.PermanentAddr = "02:00:00:00:11:23" },
+	} {
+		r, l := def, nic
+		edit(&r, &l)
+		if _, err := DefaultUplink(map[string]LinkStatus{"ens3": l}, map[string]RouteStatus{"default": r}); err == nil {
+			t.Fatal("accepted inconsistent default route", r, l)
+		}
+	}
+	if _, err := DefaultUplink(links, map[string]RouteStatus{"first": def, "second": def}); err == nil {
+		t.Fatal("selected among multiple default routes")
+	}
+}
 
 func TestPhysicalUplink(t *testing.T) {
 	const mac = "02:00:00:00:11:22"

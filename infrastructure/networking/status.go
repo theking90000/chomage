@@ -362,6 +362,40 @@ type RouteStatus struct {
 	}
 }
 
+// DefaultUplink identifies an unpinned NIC from the main IPv4 routing table.
+// Both the kernel index and the name must refer to the same physical link.
+func DefaultUplink(links map[string]LinkStatus, routes map[string]RouteStatus) (string, error) {
+	var name string
+	for _, route := range routes {
+		if route.Family != "inet4" || route.Table != "main" {
+			continue
+		}
+		if route.Dst == nil {
+			return "", errors.New("incomplete IPv4 route during uplink discovery")
+		}
+		if route.Dst.IsValid() && route.Dst.Bits() != 0 {
+			continue
+		}
+		if name != "" || route.Type != "unicast" || len(route.NextHops) != 0 {
+			return "", errors.New("ambiguous IPv4 default route, verify the physical uplink")
+		}
+		name = route.OutLinkName
+		link := links[name]
+		if name == "" || route.OutLinkIndex == 0 || route.OutLinkIndex != link.Index || link.Kind != "" || link.Type != "ether" ||
+			link.PermanentAddr != "" && !strings.EqualFold(link.PermanentAddr, link.HardwareAddr) {
+			return "", errors.New("IPv4 default route does not identify a physical Ethernet interface")
+		}
+	}
+	if name == "" {
+		return "", errors.New("no main IPv4 default route to identify the physical uplink")
+	}
+	mac := strings.ToLower(links[name].HardwareAddr)
+	if link, err := PhysicalUplink(links, mac, name); err != nil || link != name {
+		return "", errors.New("cannot verify the default route's physical interface and MAC")
+	}
+	return name, nil
+}
+
 func (r RouteStatus) involvesTunnel(pool netip.Prefix, index uint32, device string) bool {
 	// A physical default route covers every peer by design. Other prefixes
 	// overlapping the reserved pool could compete with an approved route.
