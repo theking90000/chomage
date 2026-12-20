@@ -1,0 +1,77 @@
+:root {
+  color-scheme: dark;
+  --body: Inter, system-ui, sans-serif;
+  --control: #1b1b23;
+  --control-edge: #34343f;
+  --small-size: 0.8125rem;
+  --action-size: 0.875rem;
+  --caption-size: 0.75rem;
+  --weight-medium: 500;
+  --weight-bold: 600;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --focus: 2px solid var(--violet);
+  --dialog-shadow: 0 22px 120px #0009;
+  --transition: 150ms;
+  --layer-header: 4;
+  --layer-drawer: 7;
+  --layer-feedback: 9;
+  --base: #0e0e12;
+  --panel: #17171e;
+  --side: #131318;
+  --hover: #212129;
+  --edge: #2b2b35;
+  --muted: #a1a1b1;
+  --text: #f4f4fa;
+  --violet: #b39aff;
+  --green: #57daa4;
+  --orange: #ffb567;
+  --pink: #ff848e;
+  --blue: #77beff;
+  --rail: 224px;
+  --gap: 18px;
+  --pad: 32px;
+  --primary: #b49aff;
+  --primary-ink: #1c102f;
+  --diff-add: #102e24;
+  --diff-remove: #371a24;
+  --diff-hunk: #19283b;
+  --panel-radius: 13px;
+  --control-radius: 8px;
+  --control-height: 36px;
+  --header-height: 68px;
+}
+@media (min-width: 1500px) {
+  :root {
+    --rail: 246px;
+    --pad: 40px;
+    --gap: 22px;
+  }
+}
+@media (max-width: 1260px) {
+  :root {
+    --rail: 204px;
+    --pad: 24px;
+    --gap: 14px;
+  }
+}
+@media (max-width: 1000px) {
+  :root {
+    --pad: 18px;
+    --gap: 12px;
+  }
+}
+@media (max-width: 880px) {
+  :root {
+    --header-height: 58px;
+  }
+}
+@media (max-width: 650px) {
+  :root {
+    --pad: 14px;
+    --gap: 12px;
+  }
+}

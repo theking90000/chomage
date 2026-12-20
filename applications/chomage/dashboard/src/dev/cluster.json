@@ -1,0 +1,992 @@
+{
+  "name": "chomage-lab",
+  "revision": "a3f8c21",
+  "repository": "theking90000/chomage-lab",
+  "apps": [
+    {
+      "id": "grafana",
+      "name": "Grafana",
+      "category": "Monitoring",
+      "icon": "grafana",
+      "color": "#ff9938",
+      "version": "11.6.1",
+      "replicas": 2,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": true,
+      "sidecar": "dashboard-loader",
+      "businessTab": "Dashboards",
+      "stats": [
+        {
+          "label": "Dashboards",
+          "value": "24"
+        },
+        {
+          "label": "Active users",
+          "value": "7"
+        }
+      ],
+      "records": [
+        {
+          "title": "Cluster health",
+          "subtitle": "Kubernetes · 18 panels",
+          "value": "42 views"
+        },
+        {
+          "title": "Node capacity",
+          "subtitle": "Infrastructure · 12 panels",
+          "value": "31 views"
+        },
+        {
+          "title": "Media delivery",
+          "subtitle": "Jellyfin · 8 panels",
+          "value": "17 views"
+        },
+        {
+          "title": "Ingress traffic",
+          "subtitle": "Gateway · 15 panels",
+          "value": "12 views"
+        },
+        {
+          "title": "Backup health",
+          "subtitle": "Storage · 6 panels",
+          "value": "9 views"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Refresh interval",
+          "value": "10 seconds",
+          "opts": ["10 seconds", "30 seconds", "1 minute", "5 minutes"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Allow anonymous viewing",
+          "value": false,
+          "opts": null,
+          "hint": "Require sign-in to keep internal dashboards private."
+        }
+      }
+    },
+    {
+      "id": "jellyfin",
+      "name": "Jellyfin",
+      "category": "Media",
+      "icon": "jellyfin",
+      "color": "#a48cff",
+      "version": "10.10.7",
+      "replicas": 1,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": false,
+      "sidecar": "jellyfin-exporter",
+      "businessTab": "Streams",
+      "stats": [
+        {
+          "label": "Active streams",
+          "value": "3"
+        },
+        {
+          "label": "Transcodes",
+          "value": "1"
+        }
+      ],
+      "records": [
+        {
+          "title": "Living room",
+          "subtitle": "Android TV · 4K HDR",
+          "value": "Direct play"
+        },
+        {
+          "title": "Firefox",
+          "subtitle": "Web player · 1080p",
+          "value": "Transcoding"
+        },
+        {
+          "title": "iPhone",
+          "subtitle": "iOS · 1080p",
+          "value": "Direct play"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Remote bitrate limit",
+          "value": "30 Mbps",
+          "opts": ["8 Mbps", "15 Mbps", "30 Mbps", "Unlimited"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Hardware acceleration",
+          "value": true,
+          "opts": null,
+          "hint": "Use the GPU for compatible transcodes."
+        }
+      }
+    },
+    {
+      "id": "gitea",
+      "name": "Gitea",
+      "category": "Development",
+      "icon": "gitea",
+      "color": "#82d078",
+      "version": "1.24.0",
+      "replicas": 1,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": true,
+      "sidecar": "act-runner",
+      "businessTab": "Repositories",
+      "stats": [
+        {
+          "label": "Repositories",
+          "value": "42"
+        },
+        {
+          "label": "Pending jobs",
+          "value": "2"
+        }
+      ],
+      "records": [
+        {
+          "title": "chomage-lab",
+          "subtitle": "main · 2 min ago",
+          "value": "3 open PRs"
+        },
+        {
+          "title": "server-setup",
+          "subtitle": "main · 4h ago",
+          "value": "1 open PR"
+        },
+        {
+          "title": "wd40-s3",
+          "subtitle": "main · 1d ago",
+          "value": "4 open PRs"
+        },
+        {
+          "title": "sncb-insights",
+          "subtitle": "main · 2d ago",
+          "value": "No open PRs"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "New repository visibility",
+          "value": "Private",
+          "opts": ["Private", "Internal", "Public"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Enable Actions",
+          "value": true,
+          "opts": null,
+          "hint": "Run CI workflows on the connected runner."
+        }
+      }
+    },
+    {
+      "id": "prometheus",
+      "name": "Prometheus",
+      "category": "Monitoring",
+      "icon": "prometheus",
+      "color": "#ff6747",
+      "version": "3.5.0",
+      "replicas": 2,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": true,
+      "sidecar": "config-reloader",
+      "businessTab": "Targets",
+      "stats": [
+        {
+          "label": "Scrape targets",
+          "value": "36/36"
+        },
+        {
+          "label": "Samples / s",
+          "value": "12.4k"
+        }
+      ],
+      "records": [
+        {
+          "title": "node-exporter",
+          "subtitle": "3 endpoints · /metrics",
+          "value": "3/3 up"
+        },
+        {
+          "title": "kube-state-metrics",
+          "subtitle": "1 endpoint · /metrics",
+          "value": "1/1 up"
+        },
+        {
+          "title": "application-exporters",
+          "subtitle": "12 endpoints · /metrics",
+          "value": "12/12 up"
+        },
+        {
+          "title": "kubelet",
+          "subtitle": "3 endpoints · /metrics",
+          "value": "3/3 up"
+        },
+        {
+          "title": "service-monitors",
+          "subtitle": "17 endpoints · /metrics",
+          "value": "17/17 up"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Scrape interval",
+          "value": "15 seconds",
+          "opts": ["15 seconds", "30 seconds", "1 minute"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Record time series",
+          "value": true,
+          "opts": null,
+          "hint": "Store scraped samples for historical queries."
+        }
+      }
+    },
+    {
+      "id": "matrix-synapse",
+      "name": "Matrix Synapse",
+      "category": "Messaging",
+      "icon": "matrix",
+      "color": "#e3e3ed",
+      "version": "1.130.0",
+      "replicas": 1,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": true,
+      "sidecar": "synapse-exporter",
+      "businessTab": "Rooms",
+      "stats": [
+        {
+          "label": "Active rooms",
+          "value": "126"
+        },
+        {
+          "label": "Federation peers",
+          "value": "18"
+        }
+      ],
+      "records": [
+        {
+          "title": "Infrastructure",
+          "subtitle": "Private · 12 members",
+          "value": "53 messages"
+        },
+        {
+          "title": "Operations",
+          "subtitle": "Private · 6 members",
+          "value": "16 messages"
+        },
+        {
+          "title": "General",
+          "subtitle": "Public · 42 members",
+          "value": "128 messages"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Media retention",
+          "value": "30 days",
+          "opts": ["30 days", "90 days", "1 year", "Unlimited"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Allow federation",
+          "value": true,
+          "opts": null,
+          "hint": "Exchange messages with other Matrix homeservers."
+        }
+      }
+    },
+    {
+      "id": "sonarr",
+      "name": "Sonarr",
+      "category": "Media",
+      "icon": "sonarr",
+      "color": "#58c4ea",
+      "version": "4.0.14",
+      "replicas": 1,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": false,
+      "sidecar": "oauth2-proxy",
+      "businessTab": "Series",
+      "stats": [
+        {
+          "label": "Series",
+          "value": "83"
+        },
+        {
+          "label": "In queue",
+          "value": "4"
+        }
+      ],
+      "records": [
+        {
+          "title": "Northern Lights",
+          "subtitle": "Season 3 · 12 episodes",
+          "value": "12/12"
+        },
+        {
+          "title": "Open Water",
+          "subtitle": "Season 1 · 8 episodes",
+          "value": "7/8"
+        },
+        {
+          "title": "The Observatory",
+          "subtitle": "Season 2 · 6 episodes",
+          "value": "6/6"
+        },
+        {
+          "title": "Night Shift",
+          "subtitle": "Season 4 · 10 episodes",
+          "value": "9/10"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Default quality",
+          "value": "HD 1080p",
+          "opts": ["HD 1080p", "Ultra HD", "HD 720p"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Automatic search",
+          "value": true,
+          "opts": null,
+          "hint": "Look for new episodes as they air."
+        }
+      }
+    },
+    {
+      "id": "radarr",
+      "name": "Radarr",
+      "category": "Media",
+      "icon": "radarr",
+      "color": "#f9c535",
+      "version": "5.24.0",
+      "replicas": 1,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": false,
+      "sidecar": "oauth2-proxy",
+      "businessTab": "Movies",
+      "stats": [
+        {
+          "label": "Movies",
+          "value": "208"
+        },
+        {
+          "label": "In queue",
+          "value": "3"
+        }
+      ],
+      "records": [
+        {
+          "title": "Beyond the Ridge",
+          "subtitle": "2025 · 2h 10m",
+          "value": "4K"
+        },
+        {
+          "title": "Daybreak",
+          "subtitle": "2024 · 1h 43m",
+          "value": "1080p"
+        },
+        {
+          "title": "The Last Relay",
+          "subtitle": "2022 · 1h 50m",
+          "value": "4K"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Default quality",
+          "value": "Ultra HD",
+          "opts": ["Ultra HD", "HD 1080p", "HD 720p"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Upgrade quality",
+          "value": true,
+          "opts": null,
+          "hint": "Replace existing files when a better release arrives."
+        }
+      }
+    },
+    {
+      "id": "qbittorrent",
+      "name": "qBittorrent",
+      "category": "Media",
+      "icon": "qbittorrent",
+      "color": "#70b8ff",
+      "version": "5.1.0",
+      "replicas": 1,
+      "metricsEnabled": true,
+      "backupsEnabled": false,
+      "ssoEnabled": false,
+      "sidecar": "qbittorrent-exporter",
+      "businessTab": "Transfers",
+      "stats": [
+        {
+          "label": "Transfers",
+          "value": "12"
+        },
+        {
+          "label": "Download",
+          "value": "32 MB/s"
+        }
+      ],
+      "records": [
+        {
+          "title": "Fedora Workstation",
+          "subtitle": "ISO · 2.4 GB",
+          "value": "74%"
+        },
+        {
+          "title": "Debian arm64",
+          "subtitle": "ISO · 689 MB",
+          "value": "Seeding"
+        },
+        {
+          "title": "Ubuntu Server",
+          "subtitle": "ISO · 3.2 GB",
+          "value": "52%"
+        },
+        {
+          "title": "Blender demo files",
+          "subtitle": "Assets · 7.3 GB",
+          "value": "Seeding"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Download limit",
+          "value": "Unlimited",
+          "opts": ["Unlimited", "100 MB/s", "50 MB/s", "10 MB/s"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Enable queueing",
+          "value": true,
+          "opts": null,
+          "hint": "Limit the number of simultaneous transfers."
+        }
+      }
+    },
+    {
+      "id": "postgresql",
+      "name": "PostgreSQL",
+      "category": "Data",
+      "icon": "postgresql",
+      "color": "#7fb5ea",
+      "version": "17.5",
+      "replicas": 3,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": false,
+      "sidecar": "postgres-exporter",
+      "businessTab": "Databases",
+      "stats": [
+        {
+          "label": "Connections",
+          "value": "57"
+        },
+        {
+          "label": "Cache hit rate",
+          "value": "99.4%"
+        }
+      ],
+      "records": [
+        {
+          "title": "synapse",
+          "subtitle": "24 connections · 12.4 GiB",
+          "value": "99.6% hits"
+        },
+        {
+          "title": "gitea",
+          "subtitle": "12 connections · 4.1 GiB",
+          "value": "99.2% hits"
+        },
+        {
+          "title": "grafana",
+          "subtitle": "8 connections · 1.8 GiB",
+          "value": "99.8% hits"
+        },
+        {
+          "title": "kanidm_events",
+          "subtitle": "13 connections · 3.1 GiB",
+          "value": "98.9% hits"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Connection limit",
+          "value": "100",
+          "opts": ["100", "150", "200", "300"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Log slow queries",
+          "value": true,
+          "opts": null,
+          "hint": "Record queries taking longer than one second."
+        }
+      }
+    },
+    {
+      "id": "nginx",
+      "name": "Nginx",
+      "category": "Network",
+      "icon": "nginx",
+      "color": "#42c17e",
+      "version": "1.28.0",
+      "replicas": 2,
+      "metricsEnabled": true,
+      "backupsEnabled": false,
+      "ssoEnabled": false,
+      "sidecar": "nginx-exporter",
+      "businessTab": "Routes",
+      "stats": [
+        {
+          "label": "Requests / s",
+          "value": "338"
+        },
+        {
+          "label": "5xx errors",
+          "value": "0.02%"
+        }
+      ],
+      "records": [
+        {
+          "title": "media.lab.example",
+          "subtitle": "Jellyfin · 8096",
+          "value": "118 req/s"
+        },
+        {
+          "title": "git.lab.example",
+          "subtitle": "Gitea · 3000",
+          "value": "74 req/s"
+        },
+        {
+          "title": "dash.lab.example",
+          "subtitle": "Grafana · 3000",
+          "value": "146 req/s"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Request body limit",
+          "value": "10 MB",
+          "opts": ["10 MB", "50 MB", "100 MB", "1 GB"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Enable compression",
+          "value": true,
+          "opts": null,
+          "hint": "Compress eligible text responses with gzip."
+        }
+      }
+    },
+    {
+      "id": "kanidm",
+      "name": "Kanidm",
+      "category": "Identity",
+      "icon": "Fingerprint",
+      "color": "#bc9aff",
+      "version": "1.7.0",
+      "replicas": 2,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": false,
+      "sidecar": null,
+      "businessTab": "Clients",
+      "stats": [
+        {
+          "label": "Identities",
+          "value": "23"
+        },
+        {
+          "label": "OIDC clients",
+          "value": "6"
+        }
+      ],
+      "records": [
+        {
+          "title": "Grafana",
+          "subtitle": "OIDC · Authorization code",
+          "value": "7 users"
+        },
+        {
+          "title": "Gitea",
+          "subtitle": "OIDC · Authorization code",
+          "value": "14 users"
+        },
+        {
+          "title": "Matrix Synapse",
+          "subtitle": "OIDC · Authorization code",
+          "value": "18 users"
+        },
+        {
+          "title": "Registry",
+          "subtitle": "OIDC · Authorization code",
+          "value": "3 users"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Session lifetime",
+          "value": "8 hours",
+          "opts": ["8 hours", "12 hours", "24 hours", "7 days"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Require MFA",
+          "value": true,
+          "opts": null,
+          "hint": "Enforce a second factor for interactive sign-ins."
+        }
+      }
+    },
+    {
+      "id": "registry",
+      "name": "Registry",
+      "category": "Development",
+      "icon": "docker",
+      "color": "#58abff",
+      "version": "3.0.0",
+      "replicas": 1,
+      "metricsEnabled": true,
+      "backupsEnabled": true,
+      "ssoEnabled": true,
+      "sidecar": null,
+      "businessTab": "Images",
+      "stats": [
+        {
+          "label": "Repositories",
+          "value": "18"
+        },
+        {
+          "label": "Image tags",
+          "value": "136"
+        }
+      ],
+      "records": [
+        {
+          "title": "chomage",
+          "subtitle": "amd64 + arm64 · 48 MB",
+          "value": "v0.8.2"
+        },
+        {
+          "title": "gateway",
+          "subtitle": "amd64 + arm64 · 32 MB",
+          "value": "v1.28.0"
+        },
+        {
+          "title": "metrics-exporter",
+          "subtitle": "arm64 · 12 MB",
+          "value": "v1.6.1"
+        }
+      ],
+      "settings": {
+        "policy": {
+          "label": "Retention policy",
+          "value": "Last 10 tags",
+          "opts": ["Last 10 tags", "Last 30 tags", "90 days", "Forever"],
+          "hint": ""
+        },
+        "feature": {
+          "label": "Clean untagged layers",
+          "value": true,
+          "opts": null,
+          "hint": "Remove unused layers in the weekly maintenance window."
+        }
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "ovh1",
+      "ip": "10.68.0.1",
+      "role": "Control plane",
+      "vendor": "OVHcloud",
+      "architecture": "amd64",
+      "cpuCores": 2,
+      "memoryGiB": 1.26,
+      "usedGiB": 0.82,
+      "requestedGiB": 1.17,
+      "diskPercent": 32
+    },
+    {
+      "id": "freak1",
+      "ip": "10.68.0.2",
+      "role": "Worker",
+      "vendor": "FreakHosting",
+      "architecture": "amd64",
+      "cpuCores": 2,
+      "memoryGiB": 3.55,
+      "usedGiB": 1.86,
+      "requestedGiB": 2.1,
+      "diskPercent": 45
+    },
+    {
+      "id": "arm1",
+      "ip": "10.68.0.3",
+      "role": "Worker",
+      "vendor": "ARM lab",
+      "architecture": "arm64",
+      "cpuCores": 4,
+      "memoryGiB": 7.19,
+      "usedGiB": 2.72,
+      "requestedGiB": 3.14,
+      "diskPercent": 24
+    }
+  ],
+  "pods": [
+    {
+      "name": "grafana-0",
+      "app": "grafana",
+      "node": "freak1"
+    },
+    {
+      "name": "grafana-1",
+      "app": "grafana",
+      "node": "arm1"
+    },
+    {
+      "name": "jellyfin-0",
+      "app": "jellyfin",
+      "node": "arm1"
+    },
+    {
+      "name": "gitea-0",
+      "app": "gitea",
+      "node": "freak1"
+    },
+    {
+      "name": "prometheus-0",
+      "app": "prometheus",
+      "node": "arm1"
+    },
+    {
+      "name": "prometheus-1",
+      "app": "prometheus",
+      "node": "freak1"
+    },
+    {
+      "name": "matrix-synapse-0",
+      "app": "matrix-synapse",
+      "node": "freak1"
+    },
+    {
+      "name": "sonarr-0",
+      "app": "sonarr",
+      "node": "arm1"
+    },
+    {
+      "name": "radarr-0",
+      "app": "radarr",
+      "node": "freak1"
+    },
+    {
+      "name": "qbittorrent-0",
+      "app": "qbittorrent",
+      "node": "arm1"
+    },
+    {
+      "name": "postgresql-0",
+      "app": "postgresql",
+      "node": "freak1"
+    },
+    {
+      "name": "postgresql-1",
+      "app": "postgresql",
+      "node": "arm1"
+    },
+    {
+      "name": "postgresql-2",
+      "app": "postgresql",
+      "node": "freak1"
+    },
+    {
+      "name": "nginx-0",
+      "app": "nginx",
+      "node": "arm1"
+    },
+    {
+      "name": "nginx-1",
+      "app": "nginx",
+      "node": "freak1"
+    },
+    {
+      "name": "kanidm-0",
+      "app": "kanidm",
+      "node": "freak1"
+    },
+    {
+      "name": "kanidm-1",
+      "app": "kanidm",
+      "node": "arm1"
+    },
+    {
+      "name": "registry-0",
+      "app": "registry",
+      "node": "arm1"
+    },
+    {
+      "name": "cilium-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "node-exporter-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "kube-proxy-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "promtail-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "metrics-agent-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "wireguard-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "kube-apiserver-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "etcd-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "kube-scheduler-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "controller-manager-0",
+      "app": null,
+      "node": "ovh1"
+    },
+    {
+      "name": "cilium-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "node-exporter-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "kube-proxy-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "promtail-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "metrics-agent-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "wireguard-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "coredns-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "source-controller-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "kustomize-controller-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "metrics-server-1",
+      "app": null,
+      "node": "freak1"
+    },
+    {
+      "name": "cilium-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "node-exporter-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "kube-proxy-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "promtail-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "metrics-agent-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "wireguard-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "coredns-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "gateway-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "storage-controller-2",
+      "app": null,
+      "node": "arm1"
+    },
+    {
+      "name": "snapshotter-2",
+      "app": null,
+      "node": "arm1"
+    }
+  ]
+}

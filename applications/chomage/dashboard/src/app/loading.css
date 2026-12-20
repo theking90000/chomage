@@ -1,0 +1,96 @@
+.loading span,
+.loading .heroPlaceholder {
+  display: block;
+  background: linear-gradient(100deg, var(--control) 15%, var(--edge), var(--control) 75%);
+  border-radius: var(--control-radius);
+  background-size: 300% 100%;
+  animation: sheen 1.8s infinite;
+  height: 16px;
+  max-width: 100%;
+  width: 40%;
+}
+.loading > .spread {
+  height: 55px;
+}
+.loading > .spread span:first-child {
+  height: 30px;
+}
+.loading .heroPlaceholder {
+  min-height: clamp(186px, 14vw, 232px);
+  width: 100%;
+}
+.loading .metric span + span {
+  margin-top: 14px;
+  height: 36px;
+  width: 62%;
+}
+.loading .metric .chart {
+  width: 100%;
+  height: clamp(65px, 5.25vw, 100px);
+}
+.loading .placeholders div {
+  padding: 20px;
+  gap: 12%;
+  border-top: 1px solid var(--edge);
+}
+.loading .inset {
+  min-height: 190px;
+}
+.loading .mapPlaceholder {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  padding: 30px;
+  gap: 25px 3%;
+}
+.loading .mapPlaceholder span {
+  height: 80px;
+  width: 100%;
+}
+@keyframes sheen {
+  to {
+    background-position: 150% 0;
+  }
+}
+@media (max-width: 650px) {
+  .loading .metric .chart {
+    width: 100%;
+    margin: 0;
+  }
+}
+.loading .properties .spread {
+  gap: var(--gap);
+}
+.loading .properties .spread:not(:first-child) span:first-child {
+  height: 36px;
+  width: 52%;
+}
+.loading .properties .spread:not(:first-child) span:last-child {
+  height: var(--control-height);
+  width: min(120px, 30%);
+}
+.loading .placeholderStats {
+  display: flex;
+  padding: 20px;
+  gap: 8%;
+}
+.loading .placeholderStats span {
+  height: 55px;
+}
+@media (max-width: 650px) {
+  .loading .mapPlaceholder {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 16px;
+  }
+  .loading .mapPlaceholder span:nth-child(n + 7) {
+    display: none;
+  }
+  .loading .placeholderStats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--gap);
+  }
+  .loading .placeholderStats span {
+    width: 86%;
+  }
+}

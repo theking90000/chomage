@@ -1,0 +1,376 @@
+/* Unified and raw manifest review */
+dialog.reviewDialog {
+  width: min(890px, 94vw);
+  max-height: min(93dvh, 1080px);
+  background: #15151c;
+}
+.reviewDialog .head {
+  padding: 15px 22px;
+}
+.reviewDialog .head h2 {
+  flex-wrap: wrap;
+  font-size: 1.12rem;
+}
+.reviewDialog .head h2 > svg {
+  color: var(--violet);
+}
+.reviewDialog .dialogBody {
+  gap: 15px;
+  padding: 17px 22px 22px;
+  scrollbar-width: thin;
+}
+.branchTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #c5abff;
+  background: #2c2440;
+  padding: 4px 9px;
+  border-radius: 6px;
+  margin-left: 4px;
+  font:
+    500 0.78rem ui-monospace,
+    Menlo,
+    monospace;
+  letter-spacing: 0;
+}
+.branchTag span {
+  color: #b89cf1;
+}
+.patchToolbar {
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  font-size: 0.865rem;
+}
+.patchToolbar .seg button {
+  padding: 0 12px;
+  width: auto;
+  font-size: 0.8rem;
+}
+.patchActions {
+  gap: var(--space-2);
+}
+.patchActions .square {
+  width: 37px;
+  height: 37px;
+}
+.patchStats {
+  display: inline-flex;
+  gap: 9px;
+  font:
+    500 0.8rem ui-monospace,
+    Menlo,
+    monospace;
+  letter-spacing: 0;
+}
+.patchStats b:first-child {
+  color: #67dfa1;
+}
+.patchStats b:last-child {
+  color: #ff8997;
+}
+#unified[hidden],
+#raw[hidden] {
+  display: none;
+}
+#unified {
+  gap: 15px;
+}
+.patchFile {
+  background: #101116;
+  border: 1px solid #33343f;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.patchFile summary {
+  list-style: none;
+  padding: 12px 15px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
+  background: #1f2029;
+  cursor: pointer;
+}
+.patchFile summary:hover {
+  background: #262731;
+}
+.patchFile summary:focus-visible {
+  outline-offset: -3px;
+}
+.patchFile summary::-webkit-details-marker {
+  display: none;
+}
+.patchFile[open] .caret {
+  transform: rotate(90deg);
+}
+.patchFile .caret {
+  color: #bfbfce;
+}
+.path {
+  flex: 1;
+  overflow-wrap: anywhere;
+  letter-spacing: 0;
+  font:
+    500 0.83rem/1.5 ui-monospace,
+    Menlo,
+    monospace;
+  color: #e1e2f0;
+}
+.patchRow,
+.hunk,
+#raw {
+  font:
+    400 0.815rem/1.72 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  letter-spacing: 0;
+}
+.hunk {
+  background: var(--diff-hunk);
+  color: #8abcef;
+  padding: 4px 12px 4px 93px;
+  border-block: 1px solid #263449;
+  user-select: text;
+}
+.patchRow {
+  display: grid;
+  grid-template-columns: 37px 37px 25px minmax(0, 1fr) 34px;
+  align-items: stretch;
+  color: #c2c6d6;
+  min-height: 25px;
+}
+.patchRow .gutter,
+.patchRow .op {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  padding: 1px 9px 1px 0;
+  color: #808696;
+  user-select: none;
+  background: #ffffff03;
+  font-variant-numeric: tabular-nums;
+}
+.patchRow .op {
+  justify-content: center;
+  padding-right: 0;
+  background: transparent;
+}
+.patchRow .source {
+  padding: 1px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.patchRow.insert {
+  background: var(--diff-add);
+  color: #c8f4dc;
+}
+.patchRow.remove {
+  background: var(--diff-remove);
+  color: #ffd2da;
+}
+.patchRow.insert .gutter {
+  background: #18432f;
+  color: #83c8a4;
+}
+.patchRow.remove .gutter {
+  background: #4b202e;
+  color: #eda0ac;
+}
+.patchRow.insert .op {
+  color: #78eda9;
+}
+.patchRow.remove .op {
+  color: #ff90a0;
+}
+.patchRow mark {
+  background: #21623f;
+  color: #d4ffe4;
+  border-radius: 3px;
+  padding: 1px 0;
+}
+.patchRow.remove mark {
+  background: #792e42;
+  color: #ffe5e9;
+}
+.undoLine {
+  justify-self: end;
+  width: 30px;
+  align-self: start;
+  min-height: 25px;
+  color: #99cfb2;
+  border-radius: 5px;
+  margin-right: 3px;
+}
+.undoLine:hover,
+.undoLine:focus-visible {
+  background: #296449;
+  color: white;
+}
+.undoLine svg {
+  width: 15px;
+}
+#raw {
+  padding: 15px 18px;
+  background: #101116;
+  color: #d7daea;
+  border: 1px solid #31333e;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.reviewDialog:not(.readOnly) .dialogFoot {
+  display: block;
+  padding: 15px 22px 18px;
+}
+.msgLabel {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 510;
+  color: #cfcfdb;
+}
+.msgLabel input {
+  margin-top: 7px;
+  width: 100%;
+  height: 39px;
+}
+.patchButtons {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+.patchButtons small {
+  margin-right: auto;
+}
+.reviewDialog .dialogFoot,
+.reviewDialog > .head {
+  flex-shrink: 0;
+}
+@media (max-width: 650px) {
+  dialog.reviewDialog {
+    width: 100%;
+    max-height: 96dvh;
+  }
+  .reviewDialog .head {
+    padding: 10px 12px 10px 16px;
+  }
+  .reviewDialog .head h2 {
+    font-size: 1rem;
+    gap: 7px;
+  }
+  .branchTag {
+    font-size: var(--caption-size);
+    padding: 4px 6px;
+    margin: 0;
+  }
+  .branchTag span {
+    display: none;
+  }
+  .reviewDialog .dialogBody {
+    padding: 12px;
+    gap: var(--space-3);
+  }
+  .patchToolbar {
+    gap: 6px;
+    font-size: 0.8rem;
+  }
+  .patchToolbar > .row {
+    gap: 7px;
+  }
+  .patchToolbar .seg button {
+    padding: 0 8px;
+    min-height: 30px;
+    font-size: 0.76rem;
+  }
+  .patchStats {
+    font-size: 0.76rem;
+    gap: 5px;
+  }
+  .patchFile summary {
+    padding: 10px;
+    gap: 6px;
+  }
+  .path {
+    font-size: 0.78rem;
+  }
+  .patchRow,
+  .hunk,
+  #raw {
+    font-size: var(--caption-size);
+    line-height: 1.68;
+  }
+  .patchRow {
+    grid-template-columns: 23px 23px 17px minmax(0, 1fr) 29px;
+    min-height: 24px;
+  }
+  .patchRow .gutter {
+    font-size: 0.71rem;
+    padding: 2px 4px 1px 0;
+  }
+  .patchRow .op,
+  .patchRow .source {
+    padding-block: 2px;
+  }
+  .patchRow.insert .source,
+  .patchRow.remove .source,
+  .patchRow.insert .op,
+  .patchRow.remove .op {
+    padding-block: 6px;
+  }
+  .insert .gutter,
+  .remove .gutter {
+    padding-top: 6px;
+  }
+  .hunk {
+    padding: 5px 8px 5px 54px;
+  }
+  .undoLine {
+    width: 29px;
+    height: 32px;
+    margin: 0;
+  }
+  .reviewDialog:not(.readOnly) .dialogFoot {
+    padding: 11px 14px calc(13px + env(safe-area-inset-bottom));
+  }
+  .patchButtons {
+    margin-top: 10px;
+    gap: var(--space-2);
+  }
+  .patchButtons small {
+    display: none;
+  }
+  .patchButtons .btn {
+    flex: 1;
+    padding-inline: 8px;
+    font-size: 0.82rem;
+  }
+  #raw {
+    padding: 10px;
+  }
+  .msgLabel input {
+    font-size: 1rem;
+  }
+}
+@media (max-width: 355px) {
+  .patchToolbar > .row:first-child .patchStats,
+  .branchTag {
+    display: none;
+  }
+  .patchButtons .btn svg {
+    display: none;
+  }
+}
+@media (max-height: 500px) {
+  .reviewDialog[open] {
+    overflow: auto;
+    display: block;
+  }
+  .reviewDialog .dialogBody {
+    overflow: visible;
+  }
+  .reviewDialog .head {
+    padding-block: 8px;
+  }
+}

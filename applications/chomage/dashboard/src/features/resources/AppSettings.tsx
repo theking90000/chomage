@@ -1,0 +1,112 @@
+import { HardDrive } from 'lucide-react'
+import { Link } from 'react-router'
+import { useData } from '@/data'
+import { Empty, Item, Panel } from '@/ui'
+import { ReviewStrip } from '@/features/review/ReviewStrip'
+import { Choice, ImageVersion, Replicas, Toggle } from './SettingsControls'
+import type { AppView } from './model'
+
+export function Preferences({ view, title }: { view: AppView; title: string }) {
+  const { stage } = useData()
+  const {
+    effective,
+    base,
+    app: { settings },
+  } = view
+  if (!effective || !base || !settings) return null
+  return (
+    <Panel title={title}>
+      <Choice
+        label={settings.policy.label}
+        hint={settings.policy.hint}
+        options={settings.policy.opts}
+        value={effective.policy}
+        modified={base.policy !== effective.policy}
+        onChange={(policy) => stage({ ...effective, policy })}
+      />
+      <Toggle
+        label={settings.feature.label}
+        hint={settings.feature.hint}
+        checked={effective.feature}
+        modified={base.feature !== effective.feature}
+        onChange={(feature) => stage({ ...effective, feature })}
+      />
+    </Panel>
+  )
+}
+
+export function SetupLink({ templateId }: { templateId: string }) {
+  return (
+    <Link className="link" to={'/applications/add/' + encodeURIComponent(templateId)}>
+      Edit setup
+    </Link>
+  )
+}
+
+export function EditUnavailable({ view }: { view: AppView }) {
+  const setup = view.effective?.installation
+  if (setup && view.submitted)
+    return <Empty>Settings will be available when the new declaration is observed.</Empty>
+  return (
+    <Empty>
+      {setup ? (
+        <>
+          This installation is staged. <SetupLink templateId={setup.templateId} />
+        </>
+      ) : (
+        'No editable application configuration is available.'
+      )}
+    </Empty>
+  )
+}
+
+export function AppSettings({ view }: { view: AppView }) {
+  const { stage } = useData()
+  const { app, effective, base } = view
+  if (!effective || !base) return <EditUnavailable view={view} />
+  const storage = effective.installation
+
+  return (
+    <div className="stack config">
+      <Preferences view={view} title={app.name + ' preferences'} />
+      <Panel title="Deployment">
+        <Replicas
+          count={effective.replicas}
+          hint={
+            base.replicas !== effective.replicas
+              ? 'Declared ' +
+                base.replicas +
+                ' · ' +
+                (app.actual ? view.ready + ' ready' : 'Runtime unavailable')
+              : 'Desired number of pods.'
+          }
+          modified={base.replicas !== effective.replicas}
+          onChange={(replicas) => stage({ ...effective, replicas })}
+        />
+        <ImageVersion
+          value={effective.version}
+          hint={
+            base.version !== effective.version
+              ? 'Declared v' +
+                base.version +
+                ' · ' +
+                (app.actual ? 'Running v' + app.actual.version : 'Runtime unavailable')
+              : 'Container tag for the next rollout.'
+          }
+          modified={base.version !== effective.version}
+          onChange={(version) => stage({ ...effective, version })}
+        />
+      </Panel>
+      {storage && (
+        <Panel title="Storage">
+          <Item
+            title={storage.sizeGiB + ' GiB · ' + storage.storageClass}
+            subtitle="Persistent volume"
+            icon={HardDrive}
+          />
+        </Panel>
+      )}
+      <ReviewStrip />
+    </div>
+  )
+}

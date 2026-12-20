@@ -1,0 +1,121 @@
+@import './tokens.css';
+@import './base.css';
+@import './layout.css';
+@import './overview.css';
+@import './components.css';
+@import './responsive.css';
+@import './resources.css';
+@import './patches.css';
+@import './forms.css';
+@import './topology.css';
+
+.lucide {
+  stroke-width: 1.75;
+}
+.brandIcon {
+  display: block;
+  mask: no-repeat center/contain;
+  background: currentColor;
+  width: 23px;
+  height: 23px;
+}
+.brand img {
+  flex: none;
+}
+.btn.danger {
+  border-color: #a74050;
+  background: #54202b;
+  color: #ffc1ca;
+}
+.btn.danger:hover {
+  background: #702f3c;
+}
+#notice:not(:empty) {
+  display: block;
+}
+.empty {
+  color: var(--muted);
+  font-size: var(--action-size);
+  text-align: center;
+  padding: 32px 16px;
+}
+.empty button,
+.empty a {
+  margin-inline: 8px;
+}
+dialog {
+  overscroll-behavior: contain;
+}
+dialog .head > h2 {
+  overflow-wrap: anywhere;
+}
+.item .grow {
+  overflow-wrap: anywhere;
+}
+:where(main, aside) a:focus-visible {
+  outline-offset: -3px;
+}
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: var(--gap);
+  padding: 12px var(--space-4);
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, currentColor 7%, var(--panel));
+  color: var(--orange);
+  font-size: var(--action-size);
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+}
+.banner .link {
+  margin-left: auto;
+}
+.banner.info {
+  color: var(--blue);
+}
+.banner.error {
+  color: var(--pink);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+.github {
+  width: 16px;
+  height: 16px;
+  mask-image: url(/marks/github.svg);
+}
+.chartTip {
+  position: absolute;
+  bottom: 25%;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  border: 1px solid var(--control-edge);
+  background: var(--side);
+  border-radius: 8px;
+  padding: 4px 8px;
+  pointer-events: none;
+  font-size: var(--caption-size);
+}
+.searchResults input {
+  margin-bottom: 10px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.searchResults .result {
+  min-width: 0;
+}
+body:has(.opened) {
+  overflow: hidden;
+}
+.hero .repo-name {
+  min-width: 0;
+}

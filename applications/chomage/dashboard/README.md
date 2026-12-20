@@ -1,68 +1,62 @@
 # Chomage dashboard
 
-The [React frontend](frontend/README.md) and [Go backend](backend/) ship as one OCI image. The [Helm chart](chart/README.md) runs it in Kubernetes, accessible by a local port forward. The [RepositoryApplication example](examples/README.md) selects the chart package and version and pins the image by digest.
+Explore a cluster, trace a request from DNS to a pod, and review changes to the configuration in Git. This standalone React frontend runs against a local example. It never authenticates, contacts a cluster or writes to a repository.
 
-The [platform](chart/README.md#platform-contract) provisions access in an isolated namespace. The dashboard reads the active Flux binding and fetches the instance's `main` branch using a pinned SSH reader. With a separate writer it can validate and publish one reviewed file per commit. It never runs bootstrap, applies Kubernetes resources or writes to the cluster. A change to a watched path can trigger Flux reconciliation.
+| Cluster overview                                                                           | Network topology                                                                |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| [![Cluster usage, applications and recent activity](docs/overview.jpg)](docs/overview.jpg) | [![Editable paths from DNS to workloads](docs/topology.jpg)](docs/topology.jpg) |
 
-## Editing boundaries
+## Run locally
 
-- A repository may use any ordinary relative `.yaml` paths. A stream can contain multiple documents separated by `---`. The dashboard identifies each `chomage.dev/v1` resource by `kind` and `metadata.name` and links to the original file.
-- The backend checks the entire instance with the shared intent decoder. The editor receives a file only if every document is a public Cluster, Machine, RetiredMachine, Application or RepositoryApplication. A Key, unrecognized application field or suspected credential withholds the entire stream. Mixed streams remain editable in Git. For browser editing, keep public resources in a separate file from the Key.
-- Web edits preserve cluster settings, machine identity, provisioning, membership, package and version pins, permission fields and image repository. Ordinary applications allow changes to image digests, CPU and memory requests and limits, replicas, machine placement and messages. The isolated repository client permits sizing changes and locks its own image, chart, placement and access. The server checks existing values and the shape of the document. It does not execute Helm or prove that a new image exists.
-- **New application** creates one document at an unused path. Choose an existing public template without Git or registry credentials. The backend verifies the package, version and protected value set against the approved instances in Git. Copying an Application carries no platform grants. Review new package pins directly in Git and provision access separately.
-- A draft stays in browser memory. Validation makes no Git changes. The final submission fetches `main` again, checks the base revision, validates the candidate tree, pushes without force and verifies the remote head with the reader.
-- The backend uses a disposable, shallow bare repository with a 32 MiB tracked-content limit, at most 4,096 entries up to 12 MiB of YAML streams and at most 4 MiB of selected public files. Keep large archives outside the instance Git repository.
-
-## Build the image
-
-From a reviewed product checkout, run [build_image.py](build_image.py) with Linux, Git, Python 3.11+, rootless Podman 5 and a static QEMU executable for the other architecture. An AMD64 workstation needs `qemu-aarch64-static`. An ARM64 workstation needs `qemu-x86_64-static`. Choose a new output directory. The command creates local tags under `localhost/chomage-dashboard:packaging-…` and a portable OCI layout containing a single named `dashboard` index for Linux AMD64 and ARM64. It never publishes images.
+Use Node.js 22.13 or later in the 22 line, or Node.js 24+, and pnpm 9.2.0. From this directory run
 
 ```sh
-mkdir -p .cache
-python3 applications/chomage/dashboard/build_image.py .cache/dashboard.oci
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
-The [allowlist](Containerfile.dockerignore) selects regular files from the **Git index** into a private staging directory. Review staged edits first. Unstaged edits, untracked files, Git metadata, local dependencies and credential directories stay outside the build context. Add exact paths to the allowlist when adding source files.
+Open the URL Vite prints. Press **Ctrl K** or **⌘ K** to search for a page, app, tab, node or hostname. Try these paths.
 
-The [Containerfile](Containerfile) runs Node and Go natively and cross-compiles the Go server. All base images are pinned by digest. The first build reads public dependencies from Docker Hub, npm, the Go module proxy and Alpine. Each Alpine target supplies its own trusted package keys. The complete [AMD64](Containerfile.amd64.sha256) and [ARM64](Containerfile.arm64.sha256) package sets must match their SHA-256 locks. If the Alpine repository changes, review the new signed packages and refresh both locks before rebuilding. `--offline` requires warmed Podman layers. `--no-cache` rebuilds every stage to check reproducibility on the same toolchain.
+- Open `/network?trace=jellyfin`. Select a route, inspect its zone, change target nodes and see the expected addresses. On small screens switch between a single path and the full map.
+- Change replicas under `/applications/jellyfin/settings`, then change scheduling on a node. **Review changes** shows one patch. Undo a field or discard a resource before submitting.
+- Start at `/applications/add/nextcloud`. Add a second hostname under a different zone. Check the deployment plan, review the app and routes together and submit the example. **Refresh** reads the new desired revision. The application remains unobserved until a runtime observation exists.
 
-Both images must pass the loopback health probe, page and asset retrieval, temporary Git initialization and SSH startup as UID 65532 with a read-only root, no capabilities and no external network. Only the foreign smoke test mounts a private copy of QEMU. The build requires no binfmt registration. User-mode emulation checks individual binaries but cannot exercise nested foreign process launches on a host without binfmt. The smoke tests use no cluster credentials or Git remote.
+| Command                                            | Purpose                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------ |
+| `pnpm typecheck`, `pnpm lint`, `pnpm format:check` | Run individual strict TypeScript, ESLint and Prettier checks |
+| `pnpm check`                                       | Run all three checks                                         |
+| `pnpm format`                                      | Format frontend source, configuration and Markdown           |
+| `pnpm build`                                       | Type-check and emit static files to `dist/`                  |
+| `pnpm preview`                                     | Inspect a local build                                        |
 
-Keep the printed **Index** digest separately. It identifies the compressed multi-architecture image, which can differ from Podman's local IDs. To check a transferred layout offline, supply that trusted digest to [audit_image.py](audit_image.py).
+Serve the contents of `dist/` at the origin root. For browser navigation to a client route such as `/nodes/freak1/network`, return `index.html` with a successful status while preserving the URL. Serve actual files normally and return a missing-file error for unknown asset URLs. A static host is sufficient.
 
-```sh
-python3 applications/chomage/dashboard/audit_image.py .cache/dashboard.oci "$INDEX_DIGEST"
-```
+## Explore data states
 
-The audit verifies all descriptors and layer hashes, both executable architectures, the entrypoint and the runtime user without running the image. An independent check is `skopeo inspect --raw oci:.cache/dashboard.oci:dashboard | sha256sum`. Before using the digest in a RepositoryApplication, confirm the registry serves the same index.
+In development, open a URL with `?scenario=` on a fresh page load, for example `/applications/jellyfin/overview?scenario=unhealthy`. The selection initializes the tab. Reloading discards its drafts and simulated history. A static build always starts with the populated example.
 
-## Test locally
+| Scenario                                  | What to inspect                                                                                                |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `default`, `empty`, `no-apps`             | Populated cluster, empty cluster, or machines without optional apps and providers                              |
+| `loading`, `refresh`, `error`             | Delayed initial read, background refresh with existing data, or initial error with Retry                       |
+| `stale`, `partial`, `unavailable`         | Aged data, missing Jellyfin probes and logs, or missing metrics                                                |
+| `desired-only`, `actual-only`             | Declared Jellyfin without a deployment, or running Grafana without a declaration                               |
+| `pending`, `failed`, `drift`, `unhealthy` | Jellyfin rollout in progress, reconciliation failure, version skew, or degraded probes with a ready deployment |
+| `viewer`, `draft`, `submitted`            | Read-only access, changes across two resources, or acceptance awaiting a new observation                       |
+| `conflict`, `rejected`, `unknown`         | Submit the prepared draft to see a changed revision, refusal, or ambiguous outcome with retry blocked          |
 
-The test suite uses Linux, Go 1.26, Node.js matching [package.json](frontend/package.json), npm, Git, Playwright, Chromium, Helm, Python and PyYAML. Populate the Go and npm caches before an offline run. Set `GOMODCACHE` if your modules live outside the repository cache.
+For a missing resource visit `/applications/missing`. For an empty search try `/applications?q=absent`.
 
-```sh
-export GOMODCACHE="${GOMODCACHE:-$PWD/.cache/go-mod}"
-export GOCACHE="${GOCACHE:-$PWD/.cache/go-build}"
-export npm_config_cache="$PWD/.cache/npm"
-go mod download
-npm --prefix applications/chomage/dashboard/frontend ci --ignore-scripts
-```
+## Where to make changes
 
-With those dependencies present, run the checks without fetching packages.
+- [src/app](src/app) owns React Router paths, the shell, search and workspace lifecycle. Add a page component inside its feature, register its route in `Pages.tsx` and add a destination in `navigation.ts` when it belongs in navigation and search. Keep identifiers, shareable filters and tabs in the URL. Load substantial independent pages lazily.
+- [src/features](src/features) owns operations, resource workspaces, metrics, catalog setup, networking and review. For a feature, first identify the information its view needs. Add typed selectors beside the view, reuse existing resource projections and keep input state near the form. Use ordinary React components for application-specific views. Keep app names and optional capabilities out of the shell.
+- [src/data](src/data) holds the frontend model and edit operations. `useData()` exposes the last snapshot and the proposed resources separately. Stage desired changes through the workspace and read runtime and probe data from the snapshot. Setup drafts survive route changes in memory. Persisted preferences are limited to the metrics range.
+- [src/dev](src/dev) owns deterministic samples, scenario selection behavior and illustrative patch generation. Extend related fixtures together so the same IDs appear across views. `main.tsx` selects a session. The boundary in `src/data/source.ts` can change independently of presentation.
+- [src/ui](src/ui) supplies accessible controls, panels, rows, status indicators and native modal dialogs. Use tokens from [src/styles](src/styles) for color, spacing, typography and layering. Prefer the shared controls, Lucide icons with accessible names on icon buttons, and feature-local CSS for specialized layouts.
 
-```sh
-GOPROXY=off GOTOOLCHAIN=local go test -race -count=1 ./applications/chomage/dashboard/backend
-npm --offline --prefix applications/chomage/dashboard/frontend test
-python3 applications/chomage/dashboard/chart-tests/check.py
-node applications/chomage/dashboard/tests/dashboard_browser.cjs
-```
+The supplied artwork, Inter [font license](public/inter-license.txt) and Simple Icons marks are bundled locally. Brand marks come from the supplied Simple Icons collection via Iconify (CC0 1.0) and belong to their respective owners.
 
-The [browser test](tests/dashboard_browser.cjs) uses a locally installed Playwright module and its Chromium by default. If Playwright is installed as a standalone npm CLI and Chromium is supplied by the operating system, use this equivalent invocation.
+## Limits
 
-```sh
-PLAYWRIGHT_MODULE="$(dirname "$(realpath "$(command -v playwright)")")" \
-CHROMIUM="$(command -v chromium-browser)" \
-node applications/chomage/dashboard/tests/dashboard_browser.cjs
-```
-
-Keep loopback port 8080 free for the test. It builds both components, starts the real backend in read-only and editable modes against a temporary bare Git repository, and blocks browser requests outside the local origin. It checks mobile navigation, denied access changes, a concurrent Git update, draft retention and one-file commits to an application and the dashboard memory request, rejection of changes to its own code and permissions, plus creation at a custom path. It deletes its temporary fixture when finished. No cluster, deploy key, remote repository or public endpoint is used.
+Sign-in, alert acknowledgement, generated previews, history and submission outcomes are examples. File names, YAML, placement estimates and validation rules illustrate the UI and cannot be used to configure a real instance. The app does not fetch live logs, verify DNS or deploy changes. The example uses a single cluster snapshot and static sample windows. Real authorization, precise edit ownership, update timing, patch provenance and application-specific integrations remain open. See [Data requirements](DATA_REQUIREMENTS.md).
