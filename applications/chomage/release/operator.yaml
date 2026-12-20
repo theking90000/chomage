@@ -7,7 +7,7 @@ spec:
   interval: 10m
   url: oci://${registry}/charts/operator
   ref:
-    digest: sha256:0a3311c1a08c72753b6717468f461af06d3ecf22d15ed14f168b0e8ba923e4c1
+    digest: __OPERATOR_CHART_DIGEST__
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
@@ -43,4 +43,4 @@ spec:
     workloadNamespace: ${workloadNamespace}
     image:
       repository: ${registry}/images/operator
-      digest: sha256:e5547fdcbf076f393c3549d7558b46fa585fefe7547878dd3ff4c662187ec2d9
+      digest: __OPERATOR_IMAGE_DIGEST__

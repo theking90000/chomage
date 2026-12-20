@@ -12,7 +12,7 @@ on:
     inputs:
       chart:
         type: choice
-        options: [all, platform, http, dashboard, operator, chomage-crds]
+        options: [all, platform, http, dashboard, operator, editor, chomage-crds]
         default: all
 
 permissions:
@@ -35,19 +35,21 @@ jobs:
         run: |
           mkdir packages
           for chart in applications/catalog/http/chart applications/chomage/dashboard/chart \
-                       applications/chomage/operator/chart applications/chomage/crds/chart; do
+                       applications/chomage/operator/chart applications/chomage/editor/chart applications/chomage/crds/chart; do
             name=$(awk '/^name:/{print $2}' "$chart/Chart.yaml")
             # The dashboard is paused unless explicitly selected by a manual dispatch.
             [[ "$name" != dashboard || "$CHART" == dashboard ]] || continue
             [[ "$CHART" == all || "$CHART" == "$name" ||
-               ( "$CHART" == platform && ( "$name" == operator || "$name" == chomage-crds ) ) ]] || continue
+               ( "$CHART" == platform && ( "$name" == operator || "$name" == editor || "$name" == chomage-crds ) ) ]] || continue
             args=()
-            if [[ "$name" == operator || "$name" == dashboard ]]; then
+            if [[ "$name" == operator || "$name" == editor || "$name" == dashboard ]]; then
               args+=(--set image.repository="ghcr.io/example/chomage/images/$name"
                      --set image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
             fi
             if [[ "$name" == operator ]]; then
               args+=(--set workloadNamespace=chomage-apps)
+            elif [[ "$name" == editor ]]; then
+              args+=(--set binding=chomage-sync/chomage)
             elif [[ "$name" == dashboard ]]; then
               args+=(--set binding=chomage-sync/chomage --set git.readerSecret=git-reader)
             fi

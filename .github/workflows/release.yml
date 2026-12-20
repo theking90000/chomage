@@ -6,6 +6,26 @@ on:
         description: Exact platform version
         required: true
         type: string
+      crds_chart:
+        description: crds chart sha256 digest
+        required: true
+        type: string
+      operator_chart:
+        description: operator chart sha256 digest
+        required: true
+        type: string
+      operator_image:
+        description: operator image sha256 digest
+        required: true
+        type: string
+      editor_chart:
+        description: editor chart sha256 digest
+        required: true
+        type: string
+      editor_image:
+        description: editor image sha256 digest
+        required: true
+        type: string
       verify_only:
         description: Verify the existing tag without publishing
         type: boolean
@@ -21,6 +41,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
+      CRDS_CHART: ${{ inputs.crds_chart }}
+      OPERATOR_CHART: ${{ inputs.operator_chart }}
+      OPERATOR_IMAGE: ${{ inputs.operator_image }}
+      EDITOR_CHART: ${{ inputs.editor_chart }}
+      EDITOR_IMAGE: ${{ inputs.editor_image }}
       VERIFY_ONLY: ${{ inputs.verify_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,21 +63,27 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
           repo="$registry/releases/chomage"
-          bundle=applications/chomage/release
+          bundle="$RUNNER_TEMP/release"
+          cp -R applications/chomage/release "$bundle"
+          for pin in CRDS_CHART OPERATOR_CHART OPERATOR_IMAGE EDITOR_CHART EDITOR_IMAGE; do
+            [[ "${!pin}" =~ ^sha256:[a-f0-9]{64}$ ]]
+            sed -i "s/__${pin}_DIGEST__/${!pin}/g" "$bundle"/*.yaml
+          done
           if [[ "$VERIFY_ONLY" != true ]] && docker buildx imagetools inspect "$repo:$VERSION" >/dev/null 2>&1; then
             echo "Release $VERSION already exists"
             exit 1
           fi
-          for name in chomage-crds operator; do
+          for name in chomage-crds operator editor; do
             chart=$(yq 'select(.kind == "OCIRepository") | .spec.ref.digest' "$bundle/$name.yaml")
             [[ "$chart" =~ ^sha256:[a-f0-9]{64}$ ]]
             docker buildx imagetools inspect "$registry/charts/$name@$chart" --raw |
               jq -e 'any(.layers[]; .mediaType == "application/vnd.cncf.helm.chart.content.v1.tar+gzip")'
+            [[ "$name" != chomage-crds ]] || continue
+            image=$(yq 'select(.kind == "HelmRelease") | .spec.values.image.digest' "$bundle/$name.yaml")
+            [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+            docker buildx imagetools inspect "$registry/images/$name@$image" --raw |
+              jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | contains(["amd64","arm64"])'
           done
-          image=$(yq 'select(.kind == "HelmRelease") | .spec.values.image.digest' "$bundle/operator.yaml")
-          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
-          docker buildx imagetools inspect "$registry/images/operator@$image" --raw |
-            jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | contains(["amd64","arm64"])'
           if [[ "$VERIFY_ONLY" != true ]]; then
             pushed=$(flux push artifact "oci://$repo:$VERSION" \
               --path="$bundle" \
