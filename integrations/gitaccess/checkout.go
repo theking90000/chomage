@@ -19,9 +19,31 @@ type Checkout struct {
 	dir, commit string
 	files       [32]byte
 	staged      bool
+	bare        bool
 }
 
 var gitOID = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
+
+// Bound the response while reading, before a remote tree or blob could
+// exhaust memory. Returning a short write makes os/exec close the pipe.
+type limitedOutput struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (w *limitedOutput) Write(p []byte) (int, error) {
+	if len(p) > w.limit-w.buf.Len() {
+		return 0, errors.New("Git response too large")
+	}
+	return w.buf.Write(p)
+}
+
+func output(cmd *exec.Cmd, limit int) ([]byte, error) {
+	out := limitedOutput{limit: limit}
+	cmd.Stdout = &out
+	err := cmd.Run()
+	return out.buf.Bytes(), err
+}
 
 func (r Checkout) git(ctx context.Context, in []byte, args ...string) ([]byte, error) {
 	return r.gitIndex(ctx, "", in, args...)
@@ -38,8 +60,11 @@ func (r Checkout) gitIndex(ctx context.Context, index string, in []byte, args ..
 	}
 	options := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
 		"-c", "core.autocrlf=false", "-c", "core.attributesFile=/dev/null", "-c", "gc.auto=0", "-c", "submodule.recurse=false"}
-	switch args[0] {
-	case "commit-tree", "update-ref":
+	env := Environment(os.Environ())
+	if r.bare {
+		env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+		options = append(options, "-c", "user.name=Chomage editor", "-c", "user.email=editor@chomage.invalid")
+	} else if args[0] == "commit-tree" || args[0] == "update-ref" {
 		for key, fallback := range map[string]string{"user.name": "Chomage bootstrap", "user.email": "bootstrap@chomage.invalid"} {
 			if value, _ := r.text(ctx, "config", "--get", key); value == "" {
 				options = append(options, "-c", key+"="+fallback)
@@ -48,21 +73,22 @@ func (r Checkout) gitIndex(ctx context.Context, index string, in []byte, args ..
 	}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
 	cmd.Dir = r.dir
-	cmd.Env = append(Environment(os.Environ()), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_ATTR_NOSYSTEM=1")
+	cmd.Env = append(env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_ATTR_NOSYSTEM=1")
 	if index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 	}
 	cmd.Stdin = bytes.NewReader(in)
 	cmd.WaitDelay = time.Second
-	b, err := cmd.Output()
+	limit := 8 << 20
+	if args[0] == "cat-file" && len(args) > 1 && args[1] == "--batch" {
+		limit = intent.MaxBundle + 128*intent.MaxFiles
+	}
+	b, err := output(cmd, limit)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, fmt.Errorf("git %s failed, check repository access and branch history", args[0])
-	}
-	if len(b) > 8<<20 {
-		return nil, errors.New("Git response too large")
 	}
 	return b, nil
 }

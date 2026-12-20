@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -18,8 +17,6 @@ import (
 type Remote struct {
 	Directory, Profile, URL string
 }
-
-var object = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 
 func (r Remote) command(ctx context.Context, role string, args ...string) ([]byte, error) {
 	if canonical, e := intent.SSHRepository(r.URL); !filepath.IsAbs(r.Directory) || e != nil || canonical != r.URL {
@@ -37,12 +34,12 @@ func (r Remote) command(ctx context.Context, role string, args ...string) ([]byt
 		cmd.Env = env
 		cmd.Dir = r.Directory
 		cmd.WaitDelay = time.Second
-		out, e := cmd.Output()
+		out, e := output(cmd, 1<<20)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if e != nil || len(out) > 1<<20 {
-			return nil, errors.New("pinned Git request failed, check SSH host identity, key access and branch protection")
+		if e != nil {
+			return out, errors.New("pinned Git request failed, check SSH host identity, key access and branch protection")
 		}
 		return out, nil
 	}
@@ -66,7 +63,7 @@ func (r Remote) Head(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	oid, tail, ok := strings.Cut(string(out), "\t")
-	if !ok || !object.MatchString(oid) || tail != "refs/heads/main\n" {
+	if !ok || !gitOID.MatchString(oid) || tail != "refs/heads/main\n" {
 		return "", errors.New("unexpected main branch response")
 	}
 	return oid, nil
@@ -83,10 +80,14 @@ func (r Remote) empty(ctx context.Context) error {
 	return nil
 }
 
-// Publish sends only one exact commit and one branch. No force or implicit
-// tags. The write and its independent verification use different identities.
+// Publish uses the workstation credential. In-cluster callers can only
+// publish a tree prepared by Bare, using the separate writer identity.
 func (r Remote) Publish(ctx context.Context, previous, oid string) error {
-	if !object.MatchString(oid) || previous != "" && !object.MatchString(previous) {
+	return r.publish(ctx, "git-bootstrap", previous, oid)
+}
+
+func (r Remote) publish(ctx context.Context, role, previous, oid string) error {
+	if !gitOID.MatchString(oid) || previous != "" && !gitOID.MatchString(previous) {
 		return errors.New("invalid publication revision")
 	}
 	if previous == "" {
@@ -95,20 +96,31 @@ func (r Remote) Publish(ctx context.Context, previous, oid string) error {
 		}
 	} else {
 		actual, err := r.Head(ctx)
-		if err != nil || actual != previous {
-			return errors.New("remote main changed before publication")
+		if err != nil {
+			return err
 		}
-		if _, err = r.command(ctx, "git-bootstrap", "merge-base", "--is-ancestor", previous, oid); err != nil {
+		if actual != previous {
+			return ErrRevision
+		}
+		if _, err = r.command(ctx, role, "merge-base", "--is-ancestor", previous, oid); err != nil {
 			return errors.New("only a fast-forward main update is supported")
 		}
 	}
-	args := []string{"push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", r.URL, oid + ":refs/heads/main"}
-	if _, err := r.command(ctx, "git-bootstrap", args...); err != nil {
-		return errors.New("Git publisher push unconfirmed, check write access and inspect main before retrying")
+	// The ancestry check forbids rewriting history. The explicit lease also
+	// protects against main being deleted or rewound after that check.
+	result, pushErr := r.command(ctx, role, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
+		"--force-with-lease=refs/heads/main:"+previous, r.URL, oid+":refs/heads/main")
+
+	// Even a failed or interrupted push may have landed. Never retry a write
+	// before checking with the independent reader.
+	verify, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	head, err := r.Head(verify)
+	if err == nil && head == oid {
+		return nil
 	}
-	remote, err := r.Head(ctx)
-	if err != nil || remote != oid {
-		return errors.New("remote commit unconfirmed with the Flux reader, verify main before retrying")
+	if err == nil && pushErr != nil && head != previous && bytes.Contains(result, []byte("[rejected]")) {
+		return ErrRevision
 	}
-	return nil
+	return errors.New("remote commit unconfirmed with the Flux reader, verify main before retrying")
 }

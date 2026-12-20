@@ -20,10 +20,13 @@ func ContainsPrivateKey(b []byte) bool {
 // An empty base means the initial tree. Never invoke a configured diff driver,
 // text conversion or pager and never read patch contents from the worktree.
 func Diff(ctx context.Context, dir, from, to string) ([]byte, error) {
-	if dir == "" || !gitOID.MatchString(to) || from != "" && (!gitOID.MatchString(from) || len(from) != len(to)) {
+	return (Checkout{dir: dir}).diff(ctx, from, to)
+}
+
+func (r Checkout) diff(ctx context.Context, from, to string) ([]byte, error) {
+	if r.dir == "" || !gitOID.MatchString(to) || from != "" && (!gitOID.MatchString(from) || len(from) != len(to)) {
 		return nil, errors.New("expected exact Git revisions for review")
 	}
-	r := Checkout{dir: dir}
 	if from == "" {
 		var err error
 		from, err = r.text(ctx, "hash-object", "-t", "tree", "--stdin")

@@ -21,7 +21,7 @@ func (r Checkout) Commit(ctx context.Context, current intent.Config, original, n
 	if err := ctx.Err(); err != nil {
 		return Checkout{}, err
 	}
-	if !gitOID.MatchString(r.commit) || r.dir == "" || strings.TrimSpace(message) == "" || !utf8.ValidString(message) || strings.ContainsRune(message, 0) {
+	if !gitOID.MatchString(r.commit) || r.dir == "" || !validMessage(message) {
 		return Checkout{}, errors.New("expected an open checkout and a commit message")
 	}
 	target, err := next.Draft()
@@ -69,14 +69,9 @@ func (r Checkout) Commit(ctx context.Context, current intent.Config, original, n
 	if err = verify(); err != nil {
 		return Checkout{}, err
 	}
-	oid, err := r.git(ctx, []byte(strings.TrimRight(message, "\n")+"\n"), "commit-tree", tree, "-p", r.commit, "--no-gpg-sign", "-F", "-")
-	commit := strings.TrimSpace(string(oid))
-	if err != nil || !gitOID.MatchString(commit) {
-		return Checkout{}, errors.New("cannot create the approved commit")
-	}
-	shape, err := r.text(ctx, "log", "-1", "--format=%T %P", commit)
-	if err != nil || shape != tree+" "+r.commit {
-		return Checkout{}, errors.New("unexpected commit tree or parent")
+	commit, err := r.commitTree(ctx, tree, message)
+	if err != nil {
+		return Checkout{}, err
 	}
 	if err = verify(); err != nil {
 		return Checkout{}, err
@@ -85,6 +80,23 @@ func (r Checkout) Commit(ctx context.Context, current intent.Config, original, n
 		return Checkout{}, err
 	}
 	return r.install(context.WithoutCancel(ctx), current, target, next, user, tree, commit)
+}
+
+func validMessage(message string) bool {
+	return strings.TrimSpace(message) != "" && utf8.ValidString(message) && !strings.ContainsRune(message, 0)
+}
+
+func (r Checkout) commitTree(ctx context.Context, tree, message string) (string, error) {
+	oid, err := r.git(ctx, []byte(strings.TrimRight(message, "\n")+"\n"), "commit-tree", tree, "-p", r.commit, "--no-gpg-sign", "-F", "-")
+	commit := strings.TrimSpace(string(oid))
+	if err != nil || !gitOID.MatchString(commit) {
+		return "", errors.New("cannot create the approved commit")
+	}
+	shape, err := r.text(ctx, "log", "-1", "--format=%T %P", commit)
+	if err != nil || shape != tree+" "+r.commit {
+		return "", errors.New("unexpected commit tree or parent")
+	}
+	return commit, nil
 }
 
 // Reopen the repository at each authorization boundary. Comparing the handle
@@ -163,6 +175,25 @@ func (r Checkout) candidates(ctx context.Context, original, next intent.Files) (
 	}
 	defer os.RemoveAll(dir)
 	index := filepath.Join(dir, "index")
+	expected := map[string]string{}
+	if oid := tracked["README.md"]; oid != "" {
+		expected["README.md"] = oid
+	}
+	user, err := r.writeTree(ctx, index, expected, nil, original)
+	if err != nil {
+		return "", "", err
+	}
+	if maps.EqualFunc(original, next, bytes.Equal) {
+		return user, user, nil
+	}
+	tree, err := r.writeTree(ctx, index, expected, original, next)
+	return user, tree, err
+}
+
+// writeTree applies an exact file delta to a private index. The index must
+// already contain prior (or be empty on the first workstation pass).
+// expected tracks every entry, including the immutable README.
+func (r Checkout) writeTree(ctx context.Context, index string, expected map[string]string, prior, files intent.Files) (string, error) {
 	object := func(in []byte, args ...string) (string, error) {
 		b, err := r.gitIndex(ctx, index, in, args...)
 		if err != nil {
@@ -174,51 +205,46 @@ func (r Checkout) candidates(ctx context.Context, original, next intent.Files) (
 		}
 		return oid, nil
 	}
-	expected := map[string]string{}
+
 	var updates bytes.Buffer
 	add := func(name, oid string) {
 		fmt.Fprintf(&updates, "100644 %s\t%s\x00", oid, name)
 		expected[name] = oid
 	}
-	if oid := tracked["README.md"]; oid != "" {
+	if prior == nil && expected["README.md"] != "" {
+		oid := expected["README.md"]
 		add("README.md", oid)
 	}
-	write := func(files, prior intent.Files) (string, error) {
-		for _, name := range files.Names() {
-			if bytes.Equal(files[name], prior[name]) {
-				continue
-			}
-			oid, err := object(files[name], "hash-object", "-w", "--no-filters", "--stdin")
-			if err != nil {
-				return "", err
-			}
-			add(name, oid)
+	for name := range prior {
+		if _, ok := files[name]; !ok {
+			fmt.Fprintf(&updates, "0 %s\t%s\x00", strings.Repeat("0", len(r.commit)), name)
+			delete(expected, name)
 		}
-		if updates.Len() != 0 {
-			if _, err := r.gitIndex(ctx, index, updates.Bytes(), "update-index", "--add", "-z", "--index-info"); err != nil {
-				return "", err
-			}
-			updates.Reset()
+	}
+	for _, name := range files.Names() {
+		if bytes.Equal(files[name], prior[name]) {
+			continue
 		}
-		tree, err := object(nil, "write-tree")
+		oid, err := object(files[name], "hash-object", "-w", "--no-filters", "--stdin")
 		if err != nil {
 			return "", err
 		}
-		actual, err := r.tree(ctx, tree)
-		if err != nil || !maps.Equal(actual, expected) {
-			return "", errors.New("the proposed edit would replace or omit a file")
+		add(name, oid)
+	}
+	if updates.Len() != 0 {
+		if _, err := r.gitIndex(ctx, index, updates.Bytes(), "update-index", "--add", "-z", "--index-info"); err != nil {
+			return "", err
 		}
-		return tree, nil
 	}
-	user, err := write(original, nil)
+	tree, err := object(nil, "write-tree")
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	if maps.EqualFunc(original, next, bytes.Equal) {
-		return user, user, nil
+	actual, err := r.tree(ctx, tree)
+	if err != nil || !maps.Equal(actual, expected) {
+		return "", errors.New("the proposed edit would replace or omit a file")
 	}
-	tree, err := write(next, original)
-	return user, tree, err
+	return tree, nil
 }
 
 // Track records an independently verified publication without fetching. A
