@@ -171,6 +171,7 @@ type location struct {
 	file       string
 	index      int
 	doc        Document
+	root       *yaml.Node
 	start, end int // Byte offsets in file, including the opening document marker.
 }
 
@@ -241,10 +242,75 @@ func (f Files) resources() ([]location, error) {
 			if i > 0 {
 				result[len(result)-1].end = offset
 			}
-			result = append(result, location{file: path, index: i, doc: doc, start: offset, end: len(b)})
+			result = append(result, location{file: path, index: i, doc: doc, root: &node, start: offset, end: len(b)})
 		}
 	}
 	return result, nil
+}
+
+// ResourceID identifies a declaration independently of file layout.
+type ResourceID struct{ Kind, Name string }
+
+func (r location) id() ResourceID {
+	return ResourceID{r.doc.Kind, r.doc.Metadata.Name}
+}
+
+// Specs returns the authored nodes, including protected documents. Callers
+// exposing data to others must separately authorize each resource.
+func (f Files) Specs() (map[ResourceID]yaml.Node, error) {
+	rr, err := f.resources()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[ResourceID]yaml.Node, len(rr))
+	for _, r := range rr {
+		out[r.id()] = r.doc.Spec
+	}
+	return out, nil
+}
+
+// StageSpecs rewrites only the selected documents. A nil spec deletes a
+// document. Like StageDeclaration, this operates on a private candidate and
+// leaves reference validation to Draft after all changes have been staged.
+func (f Files) StageSpecs(changes map[ResourceID]*yaml.Node) error {
+	rr, err := f.resources()
+	if err != nil {
+		return err
+	}
+	// Start at the end so earlier source offsets remain valid.
+	for _, r := range slices.Backward(rr) {
+		spec, ok := changes[r.id()]
+		if !ok {
+			continue
+		}
+		raw := f[r.file]
+		start := r.start
+		if r.index == 0 {
+			// Leading comments are attached to the parsed document.
+			start = 0
+		}
+		var replacement []byte
+		if spec != nil {
+			fields := r.root.Content[0].Content
+			for i := 0; i < len(fields); i += 2 {
+				if fields[i].Value == "spec" {
+					fields[i+1] = spec
+					break
+				}
+			}
+			fresh, err := Encode(r.root)
+			if err != nil {
+				return err
+			}
+			replacement = r.withMarker(raw, fresh)
+		}
+		if spec == nil && start == 0 && r.end == len(raw) {
+			delete(f, r.file)
+		} else {
+			f[r.file] = slices.Concat(raw[:start], replacement, raw[r.end:])
+		}
+	}
+	return nil
 }
 
 func (f Files) Lookup(kind, name string) (string, error) {
@@ -263,6 +329,20 @@ func (f Files) Lookup(kind, name string) (string, error) {
 // Declare appends related resources to their parent's stream when possible.
 // This only affects new declarations. A rejected draft leaves f untouched.
 func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (string, error) {
+	next := maps.Clone(f)
+	path, err := next.StageDeclaration(kind, name, spec, keys...)
+	if err != nil {
+		return "", err
+	}
+	if _, err := next.Draft(); err != nil {
+		return "", err
+	}
+	f[path] = next[path]
+	return path, nil
+}
+
+// StageDeclaration uses the same placement rules for CLI and API requests.
+func (f Files) StageDeclaration(kind, name string, spec any, keys ...Resource[Key]) (string, error) {
 	if f == nil || !Name(name) {
 		return "", errors.New("expected a short DNS label for the resource name")
 	}
@@ -270,27 +350,35 @@ func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (stri
 	if err != nil {
 		return "", err
 	}
-	var parentKind, parentName, path string
-	switch member := spec.(type) {
-	case NetworkMember:
-		parentKind, parentName = "Machine", member.Machine
-	case ClusterMember:
-		parentKind, parentName = "Machine", member.Machine
-	case ClusterAccess:
-		parentKind, parentName = "NetworkMember", member.NetworkMember
+	doc, err := Encode(NewResource(kind, name, spec))
+	if err != nil {
+		return "", err
 	}
+	// Inspect the serialized declaration so typed and untyped callers
+	// agree on ownership. This information only affects placement.
+	var owner Resource[struct {
+		Machine       string `yaml:"machine"`
+		NetworkMember string `yaml:"networkMember"`
+	}]
+	var parent ResourceID
+	if kind == "NetworkMember" || kind == "ClusterMember" || kind == "ClusterAccess" {
+		if yaml.Unmarshal(doc, &owner) != nil {
+			return "", errors.New("invalid membership declaration")
+		}
+		parent = ResourceID{"Machine", owner.Spec.Machine}
+		if kind == "ClusterAccess" {
+			parent = ResourceID{"NetworkMember", owner.Spec.NetworkMember}
+		}
+	}
+	var path string
 	for _, r := range rr {
 		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
 			return "", fmt.Errorf("%s %s already exists", kind, name)
 		}
-		if (r.doc.Kind == parentKind && r.doc.Metadata.Name == parentName) ||
+		if r.id() == parent ||
 			(kind == "Application" && name == PlatformName && r.doc.Kind == "Cluster") {
 			path = r.file
 		}
-	}
-	doc, err := Encode(NewResource(kind, name, spec))
-	if err != nil {
-		return "", err
 	}
 	for _, key := range keys {
 		doc, err = appendKey(doc, key)
@@ -303,11 +391,6 @@ func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (stri
 		doc = slices.Concat(f[path], separator, doc)
 	} else {
 		path = f.unusedPath(name)
-	}
-	next := maps.Clone(f)
-	next[path] = doc
-	if _, err := next.Draft(); err != nil {
-		return "", err
 	}
 	f[path] = doc
 	return path, nil
