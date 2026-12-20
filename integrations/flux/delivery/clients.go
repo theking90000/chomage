@@ -237,16 +237,17 @@ func (k client) withdraw(ctx context.Context, a action) error {
 }
 
 func (k client) clientReady(ctx context.Context, p clientPlan) (deliveryState, error) {
-	objects := slices.DeleteFunc(slices.Clone(p.objects), func(o kubernetes.Object) bool {
-		return slices.ContainsFunc(p.grant, func(a action) bool { return key(o) == key(a.object) })
-	})
-	live, err := k.readAll(ctx, objects)
+	live, err := k.readAll(ctx, p.objects)
 	if err != nil {
 		return deliveryState{}, err
 	}
-	for i, o := range objects {
+	for i, o := range p.objects {
 		if k.uids[key(o)] != field(live[i], "metadata", "uid") {
 			return deliveryState{}, errConcurrent
+		}
+		// Pending grant writes recheck their own preconditions at dispatch.
+		if slices.ContainsFunc(p.grant, func(a action) bool { return key(o) == key(a.object) }) {
+			continue
 		}
 		if change, err := compareObject(k.config, o, live[i]); err != nil || change != nil {
 			return deliveryState{}, fmt.Errorf("unverified editor client %s", key(o))

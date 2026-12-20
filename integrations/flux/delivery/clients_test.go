@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,6 +47,11 @@ func TestClientLifecycle(t *testing.T) {
 	if len(p.grant)+len(p.install)+len(p.remove) != 0 {
 		t.Fatal("client failed to converge")
 	}
+	p = plan("sha256:" + strings.Repeat("b", 64))
+	must(t, p.compare(c, live))
+	if len(p.remove) != 1 || len(p.grant) != 1 || len(p.install) != 1 || !strings.Contains(p.install[0].description(), p.pin) {
+		t.Fatal("chart replacement must show the digest and suspend the old binding")
+	}
 	rules[0].Verbs = []string{"get"}
 	p = plan(pin)
 	must(t, p.compare(c, live))
@@ -57,7 +63,7 @@ func TestClientLifecycle(t *testing.T) {
 	// The withdrawal inventory also looks for an optional private pull Secret.
 	for i, o := range p.objects {
 		if o.Kind == "Secret" {
-			live = append(live[:i:i], append([]obj{nil}, live[i:]...)...)
+			live = slices.Insert(live, i, nil)
 			break
 		}
 	}

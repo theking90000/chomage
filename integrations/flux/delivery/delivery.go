@@ -175,9 +175,6 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			return out, err
 		}
 		if state.message == "" {
-			if err = k.checkSource(ctx); err != nil {
-				return out, err
-			}
 			for _, p := range clients {
 				if p.pin == "" {
 					continue
@@ -185,6 +182,9 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 				if err = k.activateClient(ctx, p, planOnly, step, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
+			}
+			if err = k.checkSource(ctx); err != nil {
+				return out, err
 			}
 			out.Verified = true
 			out.Applications = k.applicationHealth(ctx)

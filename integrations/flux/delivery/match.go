@@ -37,6 +37,18 @@ func (a action) description() string {
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
 	}
+	if strings.HasPrefix(a.object.Metadata.Namespace, intent.ClientPrefix) {
+		app := strings.TrimPrefix(a.object.Metadata.Namespace, intent.ClientPrefix)
+		switch {
+		case a.object.Kind == "OCIRepository":
+			return "pin editor client " + app + " to " + field(a.object.Fields, "spec", "url") + "@" + field(a.object.Fields, "spec", "ref", "digest")
+		case isClientGrant(a.object) && a.object.Kind == "Role":
+			rules, _ := json.Marshal(a.object.Fields["rules"])
+			return "set editor rules for " + app + " to " + string(rules)
+		case isClientGrant(a.object):
+			return "grant editor access to " + app
+		}
+	}
 	if a.upgrade {
 		return "extend Role " + name + " to manage Applications in this namespace"
 	}
