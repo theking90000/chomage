@@ -11,14 +11,11 @@ import (
 // would also include the non-YAML files inside them.
 const ignore = "*\n!*.yaml\n*.yaml/\n.*\n[Kk]ustomization.yaml\n"
 
-func chartRepository(namespace, name, repository, secret string) kubernetes.Object {
+func chartRepository(namespace, name, repository string) kubernetes.Object {
 	typ := "default"
 	if strings.HasPrefix(repository, "oci://") {
 		typ = "oci"
 	}
 	source := kubernetes.Fields{"type": typ, "url": repository, "interval": "10m0s"}
-	if secret != "" {
-		source["secretRef"] = kubernetes.Fields{"name": secret}
-	}
 	return kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", namespace, name, kubernetes.Fields{"spec": source})
 }

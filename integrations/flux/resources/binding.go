@@ -107,12 +107,10 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		}),
 	)
 	if c.Charts != "" {
-		names := c.ChartRegistries()
-		if c.Registry == "" && c.PlatformRef() == "" && len(names) == 0 {
-			objects = append(objects, chartRepository(apps, Binding, c.Charts, ""))
-		}
-		if len(names) != 0 {
+		if len(c.Registries) != 0 {
 			objects = append(objects, registryApprovals(c))
+		} else if c.Registry == "" && c.PlatformRef() == "" {
+			objects = append(objects, chartRepository(apps, Binding, c.Charts))
 		}
 		if c.PlatformRef() != "" {
 			objects = append(objects, crdResources(CRDNames())...)

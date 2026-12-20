@@ -112,8 +112,11 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
 		required := a.object.Kind == "ClusterRoleBinding" && o.Kind != "ClusterRoleBinding" &&
 			(o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor || o.Metadata.Name == intent.Provisioner || o.Metadata.Name == intent.ApplicationInstallerRole)
-		if principals[flux.Operator] && o.Metadata.Name == flux.Operator && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") {
-			required = true
+		if principals[flux.Operator] {
+			if o.Metadata.Name == flux.Operator && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") ||
+				o.Kind == "ConfigMap" && o.Metadata.Name == intent.RegistryApprovals {
+				required = true
+			}
 		}
 		// Recheck revocation even when the initial inventory was already
 		// unbound. Never seed or advance a manual pin under a stale grant.
