@@ -43,4 +43,4 @@ spec:
     workloadNamespace: ${workloadNamespace}
     image:
       repository: ${registry}/images/operator
-      digest: sha256:beed666aa2ef0e89fd6008446370b6e8ce0c4861ccd0275802106601623e53a5
+      digest: sha256:e5547fdcbf076f393c3549d7558b46fa585fefe7547878dd3ff4c662187ec2d9
