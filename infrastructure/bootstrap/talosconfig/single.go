@@ -92,11 +92,6 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 			!slices.Contains([]string{intent.Prepared, intent.Installing}, trust.Pending) {
 			return Request{}, mesh, errRequest
 		}
-		// Additional signers must have their own recovery socket and join
-		// via a different, registered control plane in this cluster.
-		if role == "controlplane" && (!c.Tunnel.RecoveryEndpoint(name) || !c.Tunnel.HasManagementPeer()) {
-			return Request{}, mesh, errRequest
-		}
 	}
 	r, err := enrolledRequest(c, name, mesh)
 	return r, mesh, err

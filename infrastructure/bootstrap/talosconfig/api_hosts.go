@@ -26,10 +26,10 @@ func apiRecord(ip string) object {
 
 func apiRecords(t *intent.Tunnel) []object {
 	var records []object
-	// Use only the verified projection, including any previously prepared
-	// control plane on this host. Never expose a waiting declaration.
+	// Include all control planes in this host's verified peer set, even
+	// outbound peers. Waiting declarations have no prepared route here.
 	for _, name := range slices.Sorted(maps.Keys(t.Peers)) {
-		if t.RecoveryEndpoint(name) {
+		if t.ControlPlanes[name] {
 			records = append(records, apiRecord(t.Peers[name].Address))
 		}
 	}

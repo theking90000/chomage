@@ -359,15 +359,20 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 }
 
 func TestControlPlaneAdmission(t *testing.T) {
+	t.Run("listening", func(t *testing.T) { testControlPlaneAdmission(t, "192.0.2.30:51820") })
+	t.Run("outbound", func(t *testing.T) { testControlPlaneAdmission(t, "") })
+}
+
+func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
 	f, secrets := peerFixture(t)
 	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
 	tun := f.c.Tunnel
 	tun.Operator = &intent.TunnelPeer{PublicKey: op, Address: "10.68.0.254"}
 	tun.Members = intent.Topology{
-		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint},
+		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint, Relay: true},
 		"10.68.0.2": {Address: "10.68.0.2", Machine: "west", Endpoint: "192.0.2.20:51999"},
-		"10.68.0.3": {Address: "10.68.0.3", Machine: "east", Endpoint: "192.0.2.30:51820"},
+		"10.68.0.3": {Address: "10.68.0.3", Machine: "east", Endpoint: eastEndpoint},
 		"10.68.0.4": {Address: "10.68.0.4", Machine: "ahead"},
 	}
 	tun.ControlPlanes = map[string]bool{"beacon": true, "west": true, "east": true}
@@ -426,6 +431,21 @@ func TestControlPlaneAdmission(t *testing.T) {
 			if text(docs["KubeServiceAccountConfig"], "issuer", "issuerURL") != issuer {
 				t.Fatal("gateway selection changed the service account issuer", name)
 			}
+		}
+		if name == "east" && eastEndpoint == "" {
+			if after.Tunnel.RecoveryEndpoint(name) || bytes.Contains(raw, []byte(op)) || bytes.Contains(raw, []byte(tun.Operator.Address+"/32")) {
+				t.Fatal("outbound control plane received direct operator access")
+			}
+			docs, err := configDocuments(raw)
+			must(t, err)
+			peers := members(docs[wgID], "peers")
+			if len(peers) != 2 || text(peers[0], "endpoint") != tun.Endpoint || text(peers[1], "endpoint") != tun.Members["10.68.0.2"].Endpoint {
+				t.Fatal("outbound control plane did not initiate both direct tunnels")
+			}
+			if change, err := WithNetworks(raw, after, name, nil, nil); err != nil || change != nil {
+				t.Fatal("unexpected second pass on outbound control plane", err)
+			}
+			continue
 		}
 		second = raw
 		// Moving the management client must leave existing hosts' persistent

@@ -38,7 +38,7 @@ Run `chomage` again to observe the current state. The CLI rediscovers the machin
 
 ## Adding control planes
 
-Start with a running control plane. Add two [ClusterMembers](../../../docs/resources/network.md#clustermember) with role `controlplane`, separate Machines, and separate management NetworkMembers, each with a WireGuard endpoint. Keep the existing Cluster and its Keys. Commit and push, then run `chomage --plan` and `chomage`. Check the identity and disk of each Debian guest before approving erasure.
+Start with a running control plane. Add two [ClusterMembers](../../../docs/resources/network.md#clustermember) with role `controlplane`, separate Machines, and separate management NetworkMembers. A joining control plane can be outbound only. For workstation failover, keep at least two control planes with reachable WireGuard endpoints. Keep the existing Cluster and its Keys. Commit and push, then run `chomage --plan` and `chomage`. Check the identity and disk of each Debian guest before approving erasure.
 
 The installer compares Kubernetes registration with Talos hardware, the local etcd IDs and the voting list. It prepares the existing hosts for one member at a time. Talos joins using the existing cluster credentials. Only the original single-node installation can initialize etcd. During the two-voter transition both machines must stay healthy. Wait for all three voters before taking any host down.
 
