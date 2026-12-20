@@ -14,9 +14,9 @@ Before applying changes, delivery rechecks the clean checkout and exact remote r
 
 ## Platform releases
 
-The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux manages the CRD, operator and editor releases. Bootstrap checks the selected artifact, Kustomization, chart sources, HelmRelease generations and chart digests, and controller and editor rollouts. See [platform diagnostics](../../../docs/gitops.md#operator).
+The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux applies API definitions directly and manages the operator and editor releases. Bootstrap checks the selected artifact, schema and component Kustomizations, chart sources, HelmRelease generations and chart digests, and controller and editor rollouts. See [platform diagnostics](../../../docs/gitops.md#operator).
 
-Bootstrap waits for the applied Git revision, verifies the live Cluster and Application and tests admission before delegating the OCI digest to the operator. Revocation precedes a manual digest update. Controller Roles can gain the exact missing declaration reads under UID, resource version and prior rule checks. The sync reader can get only the instance Kustomization.
+Bootstrap waits for the applied Git revision, verifies the live Cluster and Application and tests admission before delegating the OCI digest to the operator. Revocation precedes a manual digest update. The sync reader can get only the instance Kustomization.
 
 ## Enabling Applications on an existing binding
 

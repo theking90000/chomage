@@ -29,7 +29,7 @@ chomage --plan
 chomage
 ```
 
-For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. Review the encrypted Key and [Application/chomage](docs/resources/application.md) together. The manifest digest pins the bundle containing the chart sources and HelmReleases for the CRDs, operator and [editor](applications/chomage/editor/). See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
+For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. Review the encrypted Key and [Application/chomage](docs/resources/application.md) together. The manifest digest pins the bundle containing the API definitions and the chart sources and HelmReleases for the operator and [editor](applications/chomage/editor/). See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
 
 Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each CLI editor shows one complete Git diff before committing and pushing to `main`.
 
@@ -43,7 +43,7 @@ On a new workstation, clone the private instance and run `chomage recovery check
 
 | Area | Contents |
 |---|---|
-| [Applications](applications/) | [Chomage operator](applications/chomage/operator/), [CRDs](applications/chomage/crds/chart/), [release bundle](applications/chomage/release/), [optional dashboard](applications/chomage/dashboard/) and [HTTP catalog example](applications/catalog/http/) |
+| [Applications](applications/) | [Chomage operator](applications/chomage/operator/), [CRDs](applications/chomage/crds/), [release bundle](applications/chomage/release/), [optional dashboard](applications/chomage/dashboard/) and [HTTP catalog example](applications/catalog/http/) |
 | [Infrastructure](infrastructure/) | [Bootstrap](infrastructure/bootstrap/), [machine discovery](infrastructure/machines/) and [pre-cluster networking](infrastructure/networking/) |
 | [Integrations](integrations/) | Git, Kubernetes, [Flux resources](integrations/flux/resources/), [delivery](integrations/flux/delivery/) and encrypted recovery |
 | [Configuration](configuration/intent/) | Shared, strict parser for instance documents |

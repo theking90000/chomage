@@ -42,6 +42,6 @@ Use this procedure only for **permanent hardware failure in a three-voter cluste
 Run `chomage --plan` from the published checkout. Check the [first pending dependency](gitops.md#operator). Fix Git retrieval or registry access before changing a healthy pin. If the running operator cannot select a repair release, bootstrap will leave its delegated digest alone.
 
 1. Disable `Cluster.spec.operator.selfUpdate` in Git. For a [strict handoff](gitops.md#platform-updates), keep the current pin until the grant is revoked.
-2. Run `chomage` from the published revision. Check that the `chomage-operator-self-update` RoleBinding in `chomage-system` is absent or has no subjects.
+2. Run `chomage` from the published revision. Check that the `chomage-operator-self-update` RoleBinding in `chomage-sync` is absent or has no subjects.
 3. Publish a known-good version and digest in `Application/chomage` and run `chomage` again. A single recovery commit can include both edits when the running operator implements the stable sync check. Bootstrap revokes the grant before applying a manual change.
-4. Verify the platform Kustomization, the CRD, operator and editor releases, and [all controller rollouts](gitops.md#operator). Re-enable delegation only through another published edit and CLI run.
+4. Verify the schema and component Kustomizations, the operator and editor releases, and [all controller rollouts](gitops.md#operator). Re-enable delegation only through another published edit and CLI run.
