@@ -7,11 +7,8 @@ build:
 	$(BUILD) -o bin/bootstrap ./infrastructure/bootstrap
 	ln -sfn bootstrap bin/chomage
 
-editor:
-	$(BUILD) -o bin/chomage-editor ./applications/chomage/editor
-
-operator:
-	$(BUILD) -o bin/chomage-operator ./applications/chomage/operator
+editor operator:
+	$(BUILD) -mod=readonly -o bin/chomage-$@ ./applications/chomage/$@
 
 test:
 	$(GO) test -count=1 ./...

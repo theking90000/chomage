@@ -59,7 +59,6 @@ def manifest(ref, optional=False):
     return digest, json.loads(result.stdout)
 
 
-GO_FLAGS = ["-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w"]
 PACKAGES = {
     "editor": ["configuration/editor", "integrations/gitaccess"],
     "operator": ["integrations/flux/source"],
@@ -68,7 +67,7 @@ PACKAGES = {
 
 def image_paths(name):
     packages = [ROOT / name, "configuration/intent", *PACKAGES[name]]
-    return ["go.mod", "go.sum", *(f":(glob){pkg}/*.go" for pkg in packages),
+    return ["Makefile", "go.mod", "go.sum", *(f":(glob){pkg}/*.go" for pkg in packages),
             ":(glob,exclude)**/*_test.go"]
 
 
@@ -77,7 +76,7 @@ def image_tag(name):
     files = subprocess.check_output(["git", "ls-files", "-s", "-z", "--",
                                      ".github/go-version", ROOT / name / "Dockerfile",
                                      *image_paths(name)])
-    return "src-" + hashlib.sha256(json.dumps(GO_FLAGS).encode() + files).hexdigest()
+    return "src-" + hashlib.sha256(files).hexdigest()
 
 
 def build(arch):
@@ -85,19 +84,16 @@ def build(arch):
     digests = {}
     for name in json.loads(os.environ["IMAGES"]):
         with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "src"
-            context = Path(tmp) / "image"
-            context.mkdir()
+            src = Path(tmp)
             files = subprocess.check_output(["git", "ls-files", "-z", "--", *image_paths(name)])
             run("git", "checkout-index", "--stdin", "-z", f"--prefix={src}/", input=files)
-            run("go", "build", *GO_FLAGS, "-o", context / name, "./" + str(ROOT / name),
-                cwd=src, env=dict(os.environ, CGO_ENABLED="0"))
-            metadata = Path(tmp) / "metadata.json"
+            run("make", name, cwd=src)
+            metadata = src / "metadata.json"
             run("docker", "buildx", "build", "--platform", f"linux/{arch}",
                 "--file", ROOT / name / "Dockerfile", "--metadata-file", metadata,
                 "--label", "org.opencontainers.image.source=https://github.com/" + os.environ["GITHUB_REPOSITORY"],
                 "--output", f"type=image,name={REGISTRY}/images/{name},push-by-digest=true,name-canonical=true,push=true",
-                context)
+                src / "bin")
             digests[name] = json.loads(metadata.read_text())["containerimage.digest"]
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
         print(f"{arch}={json.dumps(digests)}", file=f)
