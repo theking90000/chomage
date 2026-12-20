@@ -28,6 +28,7 @@ type Facts struct {
 	SSHUser             string          `json:"-"`
 	SSHPort             uint16          `json:"-"`
 	ExtraStorage        bool            `json:"extraStorage,omitempty"`
+	emptyROM            string          // Verified empty drives, pinned across handoff inspections.
 	Identity            intent.Identity `json:"identity"`
 	RootPartition       string          `json:"rootPartition"`
 	PartitionTable      string          `json:"partitionTable"`
@@ -52,7 +53,7 @@ type Facts struct {
 
 var fields = []string{
 	"os", "arch", "firmware", "virtualization", "kvm", "uuid", "boot",
-	"ssh", "root", "disks", "partitions", "links", "routes4", "routes6", "memory",
+	"ssh", "root", "disks", "emptyrom", "partitions", "links", "routes4", "routes6", "memory",
 	"kernel", "fileload", "loaded", "disabled", "tool", "guard", "idle", "lockdown", "secureboot",
 }
 

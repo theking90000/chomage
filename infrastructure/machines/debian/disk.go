@@ -54,6 +54,20 @@ var deviceID = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
 var dosTable = regexp.MustCompile(`^(0x)?[0-9a-f]{8}$`)
 var dosType = regexp.MustCompile(`^0x[0-9a-f]{1,2}$`)
 
+func (d block) readOnlyOrEmptyROM(emptyROM string) bool {
+	if d.ReadOnly == nil || len(d.Children) > 0 || d.Table != "" || d.Type != "disk" && d.Type != "rom" {
+		return false
+	}
+	if *d.ReadOnly {
+		return true
+	}
+	// A missing filesystem alone cannot distinguish an empty drive from a blank disc.
+	return d.Type == "rom" && d.Parent == "" && d.KName != "" && d.Path == "/dev/"+d.KName &&
+		deviceID.MatchString(d.Device) && d.TableID == "" && d.Filesystem == "" && d.FSID == "" &&
+		!slices.ContainsFunc(d.Mountpoints, func(m string) bool { return m != "" }) &&
+		slices.Contains(strings.Split(emptyROM, "\n"), d.KName+" "+d.Device)
+}
+
 func (f *Facts) rootDisk(raw, root string) (block, error) {
 	var list struct {
 		Devices []block `json:"blockdevices"`
@@ -81,8 +95,7 @@ func (f *Facts) rootDisk(raw, root string) (block, error) {
 	}
 	for i := range list.Devices {
 		d := &list.Devices[i]
-		if d != selected && (d.ReadOnly == nil || !*d.ReadOnly || len(d.Children) > 0 ||
-			d.Table != "" || d.Type != "disk" && d.Type != "rom") {
+		if d != selected && !d.readOnlyOrEmptyROM(f.emptyROM) {
 			f.ExtraStorage = true
 		}
 	}
@@ -125,6 +138,7 @@ func extents(raw, disk string) (map[string]extent, error) {
 }
 
 func (f *Facts) disk(t Target, v sections) error {
+	f.emptyROM = v["emptyrom"]
 	d, err := f.rootDisk(v["disks"], v["root"])
 	if err != nil {
 		return err

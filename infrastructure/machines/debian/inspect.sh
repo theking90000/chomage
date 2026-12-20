@@ -49,6 +49,30 @@ printf '\000root\000'
 findmnt -rn -o MAJ:MIN --target /
 printf '\000disks\000'
 lsblk --json --bytes --output NAME,KNAME,PATH,TYPE,PKNAME,MAJ:MIN,PTTYPE,PTUUID,PARTTYPE,PARTUUID,PARTLABEL,PARTFLAGS,SIZE,LOG-SEC,FSTYPE,UUID,MOUNTPOINTS,RO
+printf '\000emptyrom\000'
+# A virtual CD drive can report RO=0 even without a disc. Only report
+# positive no-disc evidence, bound to the device we actually opened.
+if [ -x /usr/bin/python3 ]; then
+    /usr/bin/python3 -I -B -S - <<'PY'
+import fcntl, os, re, stat
+
+# linux/cdrom.h
+CDROM_DRIVE_STATUS, CDSL_CURRENT, CDS_NO_DISC = 0x5326, 0x7fffffff, 1
+for name in sorted(os.listdir("/sys/class/block")):
+    if not re.fullmatch(r"sr[0-9]+", name):
+        continue
+    try:
+        fd = os.open("/dev/" + name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            dev = os.fstat(fd)
+            if stat.S_ISBLK(dev.st_mode) and fcntl.ioctl(fd, CDROM_DRIVE_STATUS, CDSL_CURRENT) == CDS_NO_DISC:
+                print(name, f"{os.major(dev.st_rdev)}:{os.minor(dev.st_rdev)}")
+        finally:
+            os.close(fd)
+    except OSError:
+        continue
+PY
+fi
 printf '\000partitions\000'
 for part in /sys/class/block/*/partition; do
     [ -r "$part" ] || continue

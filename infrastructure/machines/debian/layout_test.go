@@ -6,6 +6,46 @@ import (
 	"testing"
 )
 
+func TestEmptyOpticalDrive(t *testing.T) {
+	const drive = `{"kname":"sr0","path":"/dev/sr0","type":"rom","ro":false,"maj:min":"11:0","mountpoints":[null]}`
+	host, _ := syntheticKey(t)
+	req := bootRequest()
+	req.Target.HostKey = hostLine(host)
+	read := func(device, empty string) Facts {
+		t.Helper()
+		v := bootSample(false)
+		v["disks"] = strings.Replace(v["disks"], `{"type":"rom","ro":true,"maj:min":"11:0"}`, device, 1)
+		v["disks"] = strings.Replace(v["disks"], `"maj:min":"8:0"`, `"maj:min":"8:0","fstype":"iso9660","size":376832`, 1)
+		v["emptyrom"] = empty
+		f, err := parse(req.Target, envelope(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	const empty = "sr0 11:0"
+	f := read(drive, empty)
+	pinned, err := req.Pin(f)
+	if err != nil || f.Identity.Disk != "/dev/vda" {
+		t.Fatal("empty drive blocked or changed the installation target", err)
+	}
+	for _, changed := range []Facts{
+		read(drive, ""),
+		read(drive, "sr0 11:1"),
+		read(drive, "sr1 11:0"),
+		read(strings.Replace(drive, `"rom"`, `"disk"`, 1), empty),
+		read(strings.Replace(drive, `[null]`, `["/mnt"]`, 1), empty),
+		read(strings.Replace(drive, `"ro":false`, `"ro":false,"fstype":"iso9660"`, 1), empty),
+	} {
+		if !errors.Is(pinned.Preflight(changed), ErrPrerequisite) {
+			t.Fatal("accepted additional storage or unverified optical media")
+		}
+	}
+	if err := pinned.Preflight(read(strings.Replace(drive, `"ro":false`, `"ro":true`, 1), "")); !errors.Is(err, ErrIdentity) {
+		t.Fatal("lost the no-disc observation after approval", err)
+	}
+}
+
 func TestCloudImageRootTypes(t *testing.T) {
 	const (
 		amd64 = "4f68bce3-e8cd-4db1-96e7-fbcaf984b709"
