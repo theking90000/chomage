@@ -68,7 +68,7 @@ Leave these fields absent for discovery. A normal run keeps observed hardware in
 | `spec.identity.disk` | Whole system disk path, such as `/dev/vda` |
 | `spec.identity.bytes` | Exact integer disk capacity in bytes, at least 2 GiB and divisible by 512 |
 | `spec.provisioning.hostKey` | Verified Ed25519 host public key without an SSH comment |
-| `spec.provisioning.link` | Name of the management interface |
+| `spec.provisioning.link` | Debian management interface name. Talos [selects the interface by MAC](../../infrastructure/networking/README.md#physical-uplink) and may assign a different name. |
 | `spec.provisioning.adminIPv4` | SSH source observed during enrollment as an IPv4 `/32`. It only binds the Debian handoff. |
 
 Leave `identity`, `hostKey`, `link` and `adminIPv4` absent for discovery. A fully pre-enrolled first server needs the complete hardware identity, hostname, platform and provisioning details. A partial identity is rejected. A changed identity stops reconciliation. Never remove recorded pins to authorize a replacement.

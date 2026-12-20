@@ -8,6 +8,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 type Link struct {
@@ -20,7 +23,6 @@ type Link struct {
 	Routes       []Route      `json:"routes"`
 	StaticIPv4   bool         `json:"staticIPv4,omitempty"`
 	Resolvers    []netip.Addr `json:"resolvers,omitempty"`
-	otherLinks   bool
 }
 
 func (l Link) bootRoute() bool {
@@ -56,6 +58,7 @@ type Route struct {
 type ipLink struct {
 	Name      string   `json:"ifname"`
 	MAC       string   `json:"address"`
+	Permanent string   `json:"permaddr"`
 	State     string   `json:"operstate"`
 	MTU       uint32   `json:"mtu"`
 	Flags     []string `json:"flags"`
@@ -111,7 +114,7 @@ func (f *Facts) network(t Target, v sections) error {
 			}
 			if ip.Family != family || ip.Prefix == nil || *ip.Prefix < 1 || *ip.Prefix > addr.BitLen() ||
 				ip.Scope != "global" || ip.Tentative || ip.Failed || ip.Deprecated ||
-				!uplink(link.Name) || !validMAC(link.MAC) ||
+				!uplink(link.Name) || !intent.MAC(link.MAC) || link.Permanent != "" && link.Permanent != link.MAC ||
 				link.State != "UP" || !slices.Contains(link.Flags, "UP") || !slices.Contains(link.Flags, "LOWER_UP") {
 				return fmt.Errorf("%w, address or interface is not active", ErrIncomplete)
 			}
@@ -129,10 +132,10 @@ func (f *Facts) network(t Target, v sections) error {
 	}
 	matches := 0
 	for _, link := range links {
-		if link.Name != "lo" && link.Name != f.Link.Name {
-			f.Link.otherLinks = true
+		if link.Name == networking.UplinkAlias {
+			return fmt.Errorf("%w, reserved Talos uplink alias already in use", ErrIdentity)
 		}
-		if link.Name == f.Link.Name || link.MAC == f.Link.MAC {
+		if link.Name == f.Link.Name || link.MAC == f.Link.MAC || link.Permanent == f.Link.MAC {
 			matches++
 		}
 	}

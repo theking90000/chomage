@@ -210,22 +210,16 @@ func fallbackFirewall() string {
 	return base64.StdEncoding.EncodeToString(append(frame, rule...))
 }
 
-func kernelArgs(arch, link string) (string, error) {
+func kernelArgs(arch string) (string, error) {
 	serial := "ttyS0"
 	if arch == "arm64" {
 		serial = "ttyAMA0"
 	} else if arch != "amd64" {
 		return "", ErrUnsupported
 	}
-	// Talos preserves net.ifnames across the disk installation. Retain
-	// legacy eth0 only after check establishes a single non-loopback NIC.
-	naming := ""
-	if link == "eth0" {
-		naming = "net.ifnames=0 "
-	}
 	return "talos.platform=metal console=" + serial + " console=tty0 talos.halt_if_installed=1 " +
 		"init_on_alloc=1 slab_nomerge pti=on consoleblank=0 nvme_core.io_timeout=4294967295 " +
-		"printk.devkmsg=on selinux=1 module.sig_enforce=1 " + naming + "proc_mem.force_override=never talos.config.early=" + fallbackFirewall(), nil
+		"printk.devkmsg=on selinux=1 module.sig_enforce=1 proc_mem.force_override=never talos.config.early=" + fallbackFirewall(), nil
 }
 
 func (f Facts) useGRUB() bool { return len(f.grub) == 64 }
@@ -234,7 +228,7 @@ func (f Facts) useGRUB() bool { return len(f.grub) == 64 }
 func (req RAMBootRequest) UsesGRUB() bool { return req.pins != nil && req.pins.facts.useGRUB() }
 
 func bootArgs(t Target, f Facts) (string, error) {
-	args, err := kernelArgs(t.Arch, t.Link)
+	args, err := kernelArgs(t.Arch)
 	if f.useGRUB() {
 		// An early config would replace the temporary private network.
 		// GRUB checks the entire combined archive before starting the kernel.
@@ -299,8 +293,6 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 		return fmt.Errorf("%w, operating system or hypervisor", ErrUnsupported)
 	case req.ExpectedBootID != f.BootID || req.AdminIPv4.Addr().String() != f.SSHPeerIPv4:
 		return fmt.Errorf("%w, Debian boot or SSH source", ErrIdentity)
-	case f.Link.Name == "eth0" && f.Link.otherLinks:
-		return fmt.Errorf("%w, legacy eth0 requires one unambiguous interface", ErrPrerequisite)
 	case !f.Link.bootRoute() || f.MemoryBytes <= 0 || f.AvailableBytes > f.MemoryBytes ||
 		f.SwapFreeBytes < 0 || f.SwapFreeBytes > f.SwapTotalBytes:
 		return fmt.Errorf("%w, inconsistent link or memory observation", ErrIncomplete)

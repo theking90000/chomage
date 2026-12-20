@@ -61,7 +61,7 @@ def detect():
 def verify():
     Path(GRUB).mkdir()
     pin = "a" * 64
-    args = b"talos.platform=metal console=ttyS0 console=tty0 net.ifnames=0"
+    args = b"talos.platform=metal console=ttyS0 console=tty0"
     kernel, initrd = b"test-kernel", b"test-network-only"
     with patch.dict(globals(), grub_probe=lambda: pin), patch.object(os, "sync", lambda: None):
         grub_boot(pin, args, io.BytesIO(kernel), io.BytesIO(initrd))

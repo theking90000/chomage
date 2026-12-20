@@ -34,7 +34,19 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 	// A later admission may run from a different workstation. Reconstruct
 	// this host's physical uplink from the authenticated configuration.
 	m := after.Machines[name]
-	m.ObservedIPv4, err = installedIPv4(current, m.Uplink())
+	docs, err := configDocuments(current)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	link := m.Uplink()
+	alias := docs["LinkAliasConfig/"+networking.UplinkAlias]
+	if alias != nil {
+		if !reflect.DeepEqual(alias, uplinkAlias(m.Identity.MAC)) {
+			return PeerChange{}, errNetwork
+		}
+		link = networking.UplinkAlias
+	}
+	m.ObservedIPv4, err = installedIPv4(docs, link)
 	if err != nil {
 		return PeerChange{}, err
 	}
@@ -42,6 +54,12 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 	desiredMesh, err := TunnelMesh(after)
 	if err != nil {
 		return PeerChange{}, err
+	}
+	if alias == nil {
+		// Admission must not migrate an existing name-bound uplink.
+		node := desiredMesh.Nodes[name]
+		node.MAC = ""
+		desiredMesh.Nodes[name] = node
 	}
 	s, err := parseSecrets(secrets)
 	if err != nil {
@@ -86,11 +104,7 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 
 // Read only the typed inputs to the native renderer. verifyPeerChange
 // checks that every uplink and resolver field survives regeneration.
-func installedIPv4(raw []byte, name string) (*intent.StaticIPv4, error) {
-	docs, err := configDocuments(raw)
-	if err != nil {
-		return nil, err
-	}
+func installedIPv4(docs map[string]object, name string) (*intent.StaticIPv4, error) {
 	if docs["DHCPv4Config/"+name] != nil {
 		return nil, nil
 	}

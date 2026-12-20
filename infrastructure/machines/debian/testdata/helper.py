@@ -15,7 +15,7 @@ source = ast.parse(sys.stdin.read())
 functions = [node for node in source.body if isinstance(node, ast.FunctionDef)]
 code = compile(ast.Module(body=functions, type_ignores=[]), "<test>", "exec")
 safe = {name: vars(builtins)[name] for name in
-        ("SystemExit", "set", "len", "int", "min")}
+        ("SystemExit", "set", "len", "int", "min", "any")}
 MIB = 1 << 20
 KERNEL, INITRD, TAIL = b"kernel\0", b"rd\xff", b"\0private-config\xff\n"
 ARGS = b"talos.platform=metal"

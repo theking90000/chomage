@@ -81,24 +81,25 @@ func TestOfflineOnly(t *testing.T) {
 	}
 }
 
-func TestRetainLegacyNameOnlyOnOneInterface(t *testing.T) {
+func TestUplinkRequiresUniqueMAC(t *testing.T) {
 	req := bootRequest()
 	host, _ := syntheticKey(t)
 	req.Target.HostKey = hostLine(host)
-	for _, link := range []string{"eth0", "ens3", "enp1s0"} {
-		args, err := kernelArgs(req.Target.Arch, link)
-		if err != nil || strings.Contains(args, " net.ifnames=0 ") != (link == "eth0") {
-			t.Fatal("unexpected interface naming policy", link, err)
-		}
-	}
 	v := bootSample(false)
 	v["links"] = strings.Replace(v["links"], `{"ifname":"lo"`, `{"ifname":"eth1","addr_info":[]},{"ifname":"lo"`, 1)
 	f, err := parse(req.Target, envelope(v))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = req.Pin(f); !errors.Is(err, ErrPrerequisite) {
-		t.Fatal("legacy interface ambiguity was not detected before boot", err)
+	if _, err = req.Pin(f); err != nil {
+		t.Fatal("unique hardware identity rejected", err)
+	}
+	for _, extra := range []string{`"address"`, `"permaddr"`} {
+		duplicate := bootSample(false)
+		duplicate["links"] = strings.Replace(v["links"], `"ifname":"eth1"`, `"ifname":"eth1",`+extra+`:"`+f.Link.MAC+`"`, 1)
+		if _, err := parse(req.Target, envelope(duplicate)); !errors.Is(err, ErrIdentity) {
+			t.Fatal("accepted ambiguous uplink", err)
+		}
 	}
 }
 
@@ -261,7 +262,7 @@ func TestDebianCloudLayouts(t *testing.T) {
 
 func TestRAMKernelArguments(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64"} {
-		args, err := kernelArgs(arch, "eth0")
+		args, err := kernelArgs(arch)
 		if err != nil || len(args) > 1024 || strings.ContainsAny(args, "\n\r\x00") {
 			t.Fatal("invalid command line", err)
 		}
@@ -270,7 +271,7 @@ func TestRAMKernelArguments(t *testing.T) {
 		if !found || e != nil || len(frame) < 9 || string(frame[9:]) != "apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: block\n" {
 			t.Fatal("missing emergency ingress block")
 		}
-		for _, disallowed := range []string{"talos.config", "50000", bootRequest().AdminIPv4.Addr().String(), "talos.experimental=", "talos.reset=", "root=", "init=", "install=", "noefi", "lockdown="} {
+		for _, disallowed := range []string{"net.ifnames", "talos.config", "50000", bootRequest().AdminIPv4.Addr().String(), "talos.experimental=", "talos.reset=", "root=", "init=", "install=", "noefi", "lockdown="} {
 			if strings.Contains(args, disallowed) {
 				t.Fatal("unapproved kernel argument", disallowed)
 			}

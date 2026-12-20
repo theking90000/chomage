@@ -63,6 +63,7 @@ type Request struct {
 	Gateway4                        netip.Addr
 	Resolvers                       []netip.Addr
 	workerTrust                     intent.Trust
+	uplinkMAC                       string
 	// Only a verified control plane request can authorize a roaming operator.
 	operatorKey          string
 	meshHash             [32]byte

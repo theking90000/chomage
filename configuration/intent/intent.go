@@ -140,6 +140,12 @@ func (m Machine) Uplink() string {
 	return m.ObservedLink
 }
 
+// MAC reports whether raw is a canonical, nonzero unicast Ethernet address.
+func MAC(raw string) bool {
+	m, err := net.ParseMAC(raw)
+	return err == nil && len(m) == 6 && m.String() == raw && m[0]&1 == 0 && raw != "00:00:00:00:00:00"
+}
+
 type Identity struct {
 	UUID  string `yaml:"uuid" json:"uuid"`
 	MAC   string `yaml:"mac" json:"mac"`
@@ -309,8 +315,7 @@ func (m Machine) validate(discover bool) error {
 	if !UUID(id.UUID) {
 		return errors.New("identity.uuid is invalid")
 	}
-	mac, err := net.ParseMAC(id.MAC)
-	if err != nil || len(mac) != 6 || mac.String() != id.MAC || mac[0]&1 != 0 || id.MAC == "00:00:00:00:00:00" {
+	if !MAC(id.MAC) {
 		return errors.New("identity.mac must be a canonical unicast MAC")
 	}
 	if !diskRE.MatchString(id.Disk) || id.Bytes < 2<<30 || id.Bytes%512 != 0 {

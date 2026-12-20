@@ -3,7 +3,6 @@ package commission
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -14,29 +13,21 @@ func (s *session) network() error {
 	if err != nil {
 		return err
 	}
-	matches := 0
-	for name, l := range ifaces {
-		if strings.ToLower(l.HardwareAddr) == m.Identity.MAC {
-			if name != m.Uplink() || l.OperationalState != "up" {
-				return fmt.Errorf("%w, uplink", ErrIdentity)
-			}
-			matches++
-		}
-	}
-	if matches != 1 {
-		return fmt.Errorf("%w, MAC", ErrIdentity)
+	physical, err := networking.PhysicalUplink(ifaces, m.Identity.MAC, m.Uplink())
+	if err != nil {
+		return fmt.Errorf("%w, uplink", ErrIdentity)
 	}
 	addresses, err := list[networking.AddressStatus](s, addrs)
 	if err != nil {
 		return err
 	}
-	matches = 0
+	matches := 0
 	for id, a := range addresses {
 		if !a.Address.IsValid() || a.LinkName == "" {
 			return ErrEvidence
 		}
 		if a.Address.Addr().String() == m.Address {
-			if a.LinkName != m.Uplink() || id != a.LinkName+"/"+a.Address.String() {
+			if a.LinkName != physical || id != a.LinkName+"/"+a.Address.String() {
 				return ErrIdentity
 			}
 			matches++

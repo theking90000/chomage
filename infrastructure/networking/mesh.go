@@ -36,7 +36,7 @@ var (
 // Node has one physical uplink. Static prefixes include the local host
 // address, e.g. 192.0.2.10/24. Zero-value IPv6 disables static IPv6 here.
 type Node struct {
-	Link               string
+	Link, MAC          string
 	DHCP4              bool
 	IPv4, IPv6         netip.Prefix
 	Gateway4, Gateway6 netip.Addr
@@ -122,6 +122,9 @@ func validStatic(host netip.Prefix, gateway netip.Addr, v4 bool) bool {
 }
 
 func (n Node) validLink() bool {
+	if n.MAC != "" && (!intent.MAC(n.MAC) || n.Link == UplinkAlias) {
+		return false
+	}
 	if !linkName.MatchString(n.Link) || n.Link == "lo" || n.Link == tunnelLink || n.Link == "kubespan" || n.Link == "siderolink" {
 		return false
 	}

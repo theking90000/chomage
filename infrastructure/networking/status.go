@@ -14,11 +14,45 @@ import (
 // These are the public portions of Talos LinkStatus and AddressStatus.
 // A LinkSpec can contain private material and must never be queried here.
 type LinkStatus struct {
-	HardwareAddr, OperationalState string
-	Kind, Type, Flags              string
-	Index, MTU                     uint32
-	LinkState                      *bool
-	Wireguard                      *WireguardStatus
+	HardwareAddr, PermanentAddr, Alias string
+	OperationalState                   string
+	Kind, Type, Flags                  string
+	Index, MTU                         uint32
+	LinkState                          *bool
+	Wireguard                          *WireguardStatus
+}
+
+// PhysicalUplink returns the kernel name used in AddressStatus. A renamed
+// NIC must carry the MAC-selected alias. Older name-bound links still have
+// to match the verified name. Reject collisions even on inactive devices.
+func PhysicalUplink(links map[string]LinkStatus, mac, expected string) (string, error) {
+	if !intent.MAC(mac) {
+		return "", ErrLinkMismatch
+	}
+	var found string
+	for name, link := range links {
+		aliased := link.Alias == UplinkAlias
+		active := strings.EqualFold(link.HardwareAddr, mac)
+		permanent := strings.EqualFold(link.PermanentAddr, mac)
+		if !active && !permanent && !aliased && name != UplinkAlias {
+			continue
+		}
+		if found != "" || !active || link.OperationalState != "up" || name == tunnelLink || name == "lo" || name == UplinkAlias {
+			return "", ErrLinkMismatch
+		}
+		if aliased {
+			if link.Kind != "" || link.Type != "ether" || link.PermanentAddr != "" && !permanent {
+				return "", ErrLinkMismatch
+			}
+		} else if expected != "" && name != expected {
+			return "", ErrLinkMismatch
+		}
+		found = name
+	}
+	if found == "" {
+		return "", ErrLinkMismatch
+	}
+	return found, nil
 }
 
 type WireguardStatus struct {

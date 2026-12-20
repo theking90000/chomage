@@ -103,6 +103,29 @@ func TestNativePeerChanges(t *testing.T) {
 	}
 }
 
+func TestAdmissionKeepsExistingNamedLink(t *testing.T) {
+	f, secrets := peerFixture(t)
+	r, mesh, err := installationTarget(f.c, "controlplane")
+	must(t, err)
+	node := mesh.Nodes["beacon"]
+	node.MAC = ""
+	mesh.Nodes["beacon"] = node
+	r, err = r.withNetwork(mesh, "beacon", f.keys["beacon"])
+	must(t, err)
+	defer clear(r.NetworkPatch)
+	r.Secrets = secrets
+	raw, err := Generate(t.Context(), r)
+	must(t, err)
+	defer clear(raw)
+	f.enroll(t, "west", "198.51.100.9")
+	change := checkedPeerPlan(t, f, "beacon", secrets, raw)
+	docs, err := configDocuments(change.Payload)
+	must(t, err)
+	if docs["LinkAliasConfig/uplink0"] != nil || docs["DHCPv4Config/ens3"] == nil {
+		t.Fatal("peer admission changed an existing name-bound interface")
+	}
+}
+
 func TestStaticUplinkSurvivesAdmission(t *testing.T) {
 	f, secrets := controlPlaneFixture(t, "")
 	f.c.Cluster.Trust.ServiceAccountIssuer = "https://10.68.0.1:6443"
@@ -126,9 +149,12 @@ func TestStaticUplinkSurvivesAdmission(t *testing.T) {
 	must(t, VerifySingle(f.c, r.Installer, raw))
 	docs, err := configDocuments(raw)
 	must(t, err)
-	routes := members(docs["LinkConfig/eth0"], "routes")
+	if !reflect.DeepEqual(docs["LinkAliasConfig/uplink0"], uplinkAlias(m.Identity.MAC)) {
+		t.Fatal("wrong installed NIC selector")
+	}
+	routes := members(docs["LinkConfig/uplink0"], "routes")
 	if len(routes) != 2 || text(routes[0], "destination") != "198.51.100.1/32" ||
-		text(routes[1], "gateway") != "198.51.100.1" || docs["DHCPv4Config/eth0"] != nil {
+		text(routes[1], "gateway") != "198.51.100.1" || docs["DHCPv4Config/uplink0"] != nil {
 		t.Fatal("missing direct route to off-prefix gateway")
 	}
 	// A fresh checkout has no Debian observations.
@@ -142,7 +168,9 @@ func TestStaticUplinkSurvivesAdmission(t *testing.T) {
 	east.Role = "controlplane"
 	f.c.Machines["east"] = east
 	change := checkedPeerPlan(t, f, "west", secrets, raw)
-	got, err := installedIPv4(change.Payload, "eth0")
+	changed, err := configDocuments(change.Payload)
+	must(t, err)
+	got, err := installedIPv4(changed, networking.UplinkAlias)
 	if err != nil || !reflect.DeepEqual(got, static) {
 		t.Fatal("admission changed the static uplink", err)
 	}
@@ -234,7 +262,7 @@ func TestPeerDeltaRejectsOtherEdits(t *testing.T) {
 		"etcd":              {"", func(d object) { delete(d["cluster"].(object), "etcd") }},
 		"disk":              {"UnattendedInstallConfig", func(d object) { d["provisioning"].(object)["wipe"] = true }},
 		"identity":          {"HostnameConfig", func(d object) { d["hostname"] = "west" }},
-		"uplink":            {"LinkConfig/ens3", func(d object) { d["up"] = false }},
+		"uplink":            {"LinkConfig/uplink0", func(d object) { d["up"] = false }},
 		"mtu":               {wg, func(d object) { d["mtu"] = 1500 }},
 		"private key":       {wg, func(d object) { d["privateKey"] = marker }},
 		"peer key":          {wg, func(d object) { members(d, "peers")[0]["publicKey"] = marker }},

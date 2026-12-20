@@ -3,7 +3,6 @@ package observe
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -19,18 +18,12 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	}
 	ifaces := make(map[string]networking.LinkStatus, len(links))
 	m := c.Machines[name]
-	physical := ""
 	for _, link := range links {
 		ifaces[link.Metadata.ID] = link.Spec
-		if strings.ToLower(link.Spec.HardwareAddr) == m.Identity.MAC {
-			if physical != "" || link.Spec.OperationalState != "up" || link.Metadata.ID == "wg0" {
-				return networking.ErrLinkMismatch
-			}
-			physical = link.Metadata.ID
-		}
 	}
-	if physical == "" || m.Uplink() != "" && m.Uplink() != physical {
-		return networking.ErrLinkMismatch
+	physical, err := networking.PhysicalUplink(ifaces, m.Identity.MAC, m.Uplink())
+	if err != nil {
+		return err
 	}
 	raw, err := get[networking.AddressStatus](ctx, r, ip, "AddressStatuses.net.talos.dev")
 	if err != nil {

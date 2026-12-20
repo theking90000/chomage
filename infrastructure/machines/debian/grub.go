@@ -41,7 +41,7 @@ type BootNetwork struct {
 func (req RAMBootRequest) temporaryNetwork() ([]byte, *client.Client, func(), error) {
 	n := req.pins.network
 	link := req.pins.facts.Link
-	node := networking.Node{Link: link.Name, DHCP4: !link.StaticIPv4, Tunnel: n.Node}
+	node := networking.Node{Link: link.Name, MAC: link.MAC, DHCP4: !link.StaticIPv4, Tunnel: n.Node}
 	if link.StaticIPv4 {
 		node.IPv4 = netip.PrefixFrom(netip.MustParseAddr(link.Address), link.PrefixLength)
 		node.Gateway4 = netip.MustParseAddr(link.Gateway)
@@ -163,14 +163,26 @@ func (req RAMBootRequest) maintenance(ctx context.Context, st state.CoreStateRea
 	if err != nil || !strings.EqualFold(info.TypedSpec().UUID, want.UUID) {
 		return "", fmt.Errorf("%w, GRUB guest UUID", ErrIdentity)
 	}
-	link, err := safe.StateGetByID[*network.LinkStatus](ctx, st, req.Target.Link)
-	if err != nil || link.TypedSpec().HardwareAddr.String() != want.MAC {
+	links, err := safe.StateListAll[*network.LinkStatus](ctx, st)
+	if err != nil {
+		return "", bootReadError(network.LinkStatusType, err)
+	}
+	ifaces := make(map[string]networking.LinkStatus, links.Len())
+	for link := range links.All() {
+		l := link.TypedSpec()
+		ifaces[link.Metadata().ID()] = networking.LinkStatus{
+			Alias: l.Alias, Type: l.Type.String(), Kind: l.Kind, OperationalState: l.OperationalState.String(),
+			HardwareAddr: l.HardwareAddr.String(), PermanentAddr: l.PermanentAddr.String(),
+		}
+	}
+	physical, err := networking.PhysicalUplink(ifaces, want.MAC, networking.UplinkAlias)
+	if err != nil {
 		return "", fmt.Errorf("%w, GRUB guest interface", ErrIdentity)
 	}
 	f := req.pins.facts
 	ip := netip.PrefixFrom(netip.MustParseAddr(req.Target.Address), f.Link.PrefixLength)
-	address, err := safe.StateGetByID[*network.AddressStatus](ctx, st, req.Target.Link+"/"+ip.String())
-	if err != nil || address.TypedSpec().Address != ip || address.TypedSpec().LinkName != req.Target.Link {
+	address, err := safe.StateGetByID[*network.AddressStatus](ctx, st, physical+"/"+ip.String())
+	if err != nil || address.TypedSpec().Address != ip || address.TypedSpec().LinkName != physical {
 		return "", fmt.Errorf("%w, GRUB guest management address", ErrIdentity)
 	}
 	system, err := safe.StateListAll[*talosblock.SystemDisk](ctx, st)

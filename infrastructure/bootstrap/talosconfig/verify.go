@@ -67,7 +67,7 @@ func matchesNetwork(docs map[string]object, r Request) bool {
 			return false
 		}
 		switch text(doc, "kind") {
-		case "NetworkRuleConfig", "NetworkDefaultActionConfig", "LinkConfig", "WireguardConfig", "DHCPv4Config", "ResolverConfig":
+		case "NetworkRuleConfig", "NetworkDefaultActionConfig", "LinkAliasConfig", "LinkConfig", "WireguardConfig", "DHCPv4Config", "ResolverConfig":
 			return false
 		}
 	}

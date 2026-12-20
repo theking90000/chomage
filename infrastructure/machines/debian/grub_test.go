@@ -13,8 +13,11 @@ import (
 	"github.com/cosi-project/runtime/pkg/resource"
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
 	"github.com/cosi-project/runtime/pkg/state/impl/namespaced"
+	networkpb "github.com/siderolabs/talos/pkg/machinery/api/resource/definitions/network"
+	"github.com/siderolabs/talos/pkg/machinery/cel/celenv"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/validation"
+	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	talosblock "github.com/siderolabs/talos/pkg/machinery/resources/block"
 	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
@@ -103,6 +106,22 @@ func TestGRUBNetwork(t *testing.T) {
 		if _, err = config.ValidateAsClient(metalBoot{}, validation.WithLocal(), validation.WithStrict()); err != nil {
 			t.Fatal("Talos rejected the temporary network")
 		}
+		aliases := config.NetworkLinkAliasConfigs()
+		if len(aliases) != 1 || aliases[0].Name() != "uplink0" || bytes.Contains(data, []byte("name: "+f.Link.Name)) {
+			t.Fatal("temporary uplink depends on Debian interface naming")
+		}
+		mac, _ := net.ParseMAC(f.Link.MAC)
+		other, _ := net.ParseMAC("02:00:00:ff:ff:ff")
+		for _, test := range []struct {
+			permanent, active net.HardwareAddr
+			want              bool
+		}{{mac, mac, true}, {nil, mac, true}, {other, mac, false}, {nil, other, false}} {
+			link := &networkpb.LinkStatusSpec{PermanentAddr: test.permanent, HardwareAddr: test.active}
+			matched, err := aliases[0].LinkSelector().EvalBool(celenv.LinkLocator(), map[string]any{"link": link})
+			if err != nil || matched != test.want {
+				t.Fatal("Talos evaluated the MAC selector incorrectly", err)
+			}
+		}
 	}
 }
 
@@ -165,13 +184,18 @@ func TestGRUBGuestIdentity(t *testing.T) {
 	si := hardware.NewSystemInformation(hardware.SystemInformationID)
 	si.TypedSpec().UUID = f.Identity.UUID
 	add(si)
-	link := network.NewLinkStatus(network.NamespaceName, f.Link.Name)
+	// The same NIC has a different kernel name under Talos.
+	const physical = "ens3"
+	link := network.NewLinkStatus(network.NamespaceName, physical)
+	link.TypedSpec().Type, link.TypedSpec().Alias = nethelpers.LinkEther, "uplink0"
+	link.TypedSpec().OperationalState = nethelpers.OperStateUp
 	mac, _ := net.ParseMAC(f.Link.MAC)
 	link.TypedSpec().HardwareAddr = []byte(mac)
+	link.TypedSpec().PermanentAddr = []byte(mac)
 	add(link)
 	ip := netip.PrefixFrom(netip.MustParseAddr(f.Link.Address), f.Link.PrefixLength)
-	addr := network.NewAddressStatus(network.NamespaceName, f.Link.Name+"/"+ip.String())
-	addr.TypedSpec().Address, addr.TypedSpec().LinkName = ip, f.Link.Name
+	addr := network.NewAddressStatus(network.NamespaceName, physical+"/"+ip.String())
+	addr.TypedSpec().Address, addr.TypedSpec().LinkName = ip, physical
 	add(addr)
 	disk := talosblock.NewDisk(talosblock.NamespaceName, filepath.Base(f.Identity.Disk))
 	disk.TypedSpec().DevPath, disk.TypedSpec().Size = f.Identity.Disk, uint64(f.Identity.Bytes)

@@ -40,7 +40,7 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 		}
 		peer := t.Peers[name]
 		node := networking.Node{
-			Link: m.Uplink(), DHCP4: m.ObservedIPv4 == nil, Tunnel: netip.MustParseAddr(peer.Address),
+			Link: m.Uplink(), MAC: m.Identity.MAC, DHCP4: m.ObservedIPv4 == nil, Tunnel: netip.MustParseAddr(peer.Address),
 			PublicKey: peer.PublicKey, ControlPlane: m.Role == "controlplane",
 		}
 		if ip := m.ObservedIPv4; ip != nil {
@@ -146,7 +146,7 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		}
 		return r, nil
 	}
-	r.Link = m.Provisioning.Link
+	r.Link, r.uplinkMAC = m.Provisioning.Link, m.Identity.MAC
 	if !r.validTarget() {
 		return Request{}, errRequest
 	}
@@ -177,6 +177,7 @@ func installationRequest(c intent.Config, role string, private []byte) (Request,
 func (r Request) withNetwork(mesh networking.Mesh, name string, private []byte) (Request, error) {
 	if r.MeshIP.IsValid() {
 		var err error
+		r.uplinkMAC = mesh.Nodes[name].MAC
 		r.NetworkPatch, err = mesh.Render(name, private)
 		if err != nil {
 			return Request{}, err

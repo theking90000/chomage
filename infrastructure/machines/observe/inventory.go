@@ -117,19 +117,20 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 		}
 		link = a.Spec.LinkName
 	}
-	if link == "" || link == "wg0" || want.Uplink() != "" && want.Uplink() != link {
+	if link == "" || link == "wg0" {
 		return intent.Machine{}, networking.ErrLinkMismatch
 	}
 	links, err := get[networking.LinkStatus](ctx, r, ip, "links")
 	if err != nil {
 		return intent.Machine{}, err
 	}
+	ifaces := make(map[string]networking.LinkStatus, len(links))
 	for _, l := range links {
-		if l.Metadata.ID == link && l.Spec.OperationalState == "up" {
-			identity.MAC = strings.ToLower(l.Spec.HardwareAddr)
-		}
+		ifaces[l.Metadata.ID] = l.Spec
 	}
-	if identity.MAC == "" {
+	identity.MAC = strings.ToLower(ifaces[link].HardwareAddr)
+	physical, err := networking.PhysicalUplink(ifaces, identity.MAC, want.Uplink())
+	if err != nil || physical != link {
 		return intent.Machine{}, networking.ErrLinkMismatch
 	}
 	sd, err := one[struct{ DevPath string }](ctx, r, ip, "systemdisk")
@@ -155,7 +156,11 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 	if want.NeedsDiscovery() {
 		m.Provisioning = nil
 	}
-	m.ObservedLink, m.Identity = link, identity
+	// Keep any declared provisioning link bound to the Debian inspection.
+	if m.Provisioning == nil || m.Provisioning.Link == "" {
+		m.ObservedLink = link
+	}
+	m.Identity = identity
 	return m, nil
 }
 

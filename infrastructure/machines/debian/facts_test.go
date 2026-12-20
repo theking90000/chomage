@@ -99,7 +99,7 @@ func TestProfiles(t *testing.T) {
 		if f.MemoryBytes != 1<<30 || f.AvailableBytes != 512<<20 || f.SwapTotalBytes != 2<<20 || f.SwapFreeBytes != 1<<20 || !f.KexecConfigured || !f.KexecFileConfigured || f.KexecLoaded || f.KexecDisabled || f.KexecTool || f.Lockdown != "none" {
 			t.Fatal("incorrect kernel or memory state")
 		}
-		if f.Link.Address != pin.Address || f.Link.Name != "eth0" || f.Link.MTU != 1500 || f.Link.otherLinks || f.Link.PrefixLength != 24 || f.Link.Gateway != "192.0.2.1" || f.Link.MAC != pin.Identity.MAC || len(f.Link.Routes) != 4 {
+		if f.Link.Address != pin.Address || f.Link.Name != "eth0" || f.Link.MTU != 1500 || f.Link.PrefixLength != 24 || f.Link.Gateway != "192.0.2.1" || f.Link.MAC != pin.Identity.MAC || len(f.Link.Routes) != 4 {
 			t.Fatal("wrong active network")
 		}
 		if arm && f.SecureBoot != "unknown" || !arm && f.SecureBoot != "not-applicable" {
