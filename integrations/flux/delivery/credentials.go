@@ -76,18 +76,23 @@ func privateFile(path string) ([]byte, error) {
 // deliveryScope is a value snapshot. A shared map or pointer in Config
 // must not allow a changed destination to inherit a verified write.
 type deliveryScope struct {
-	cluster                                 intent.Cluster
-	git                                     intent.GitOps
-	revision, machineUUID, charts, platform string
+	cluster                                   intent.Cluster
+	git                                       intent.GitOps
+	revision, controlPlanes, charts, platform string
 }
 
 func (k client) scope() (deliveryScope, error) {
 	c := k.config
-	planes := c.ControlPlanes()
-	if !validScope(c) || k.revision == "" || len(planes) != 1 || !intent.UUID(c.Machines[planes[0]].Identity.UUID) {
+	if !validScope(c) || k.revision == "" {
 		return deliveryScope{}, errors.New("verified control plane and delivery scope required")
 	}
-	return deliveryScope{c.Cluster, *c.GitOps, k.revision, c.Machines[planes[0]].Identity.UUID, c.Charts, c.PlatformRef()}, nil
+	// Validate requires at least one control plane and unique hardware UUIDs.
+	// Bind every name to its UUID in sorted order, independent of the API in use.
+	planes := c.ControlPlanes()
+	for i, name := range planes {
+		planes[i] = name + "=" + c.Machines[name].Identity.UUID
+	}
+	return deliveryScope{c.Cluster, *c.GitOps, k.revision, strings.Join(planes, ","), c.Charts, c.PlatformRef()}, nil
 }
 
 // Snapshot the session before observing resources. A later source check
