@@ -39,7 +39,7 @@ cannot check physical devices, fetch images or infer permission.
 
 `TunnelMesh(c)` validates the full inventory and builds the network for
 enrolled machines, including a pending join. Waiting declarations get no
-routes or permissions. The operator peer has its own private /32 for hub API access. Workers initiate authenticated UDP sessions through NAT.
+routes or permissions. For [static Debian uplinks](../../machines/debian/README.md#read-only-inspection), the installer binds the observed IPv4 prefix, gateway and nameservers to the generated configuration. The operator peer has its own private /32 for hub API access. Workers initiate authenticated UDP sessions through NAT.
 
 Use `InstallationRequest(c, private)` for the first control plane and
 `WorkerRequest(c, private)` for the worker selected in memory.
@@ -116,7 +116,7 @@ A joining control plane uses the existing Cluster signers, an installed private 
 
 `PlanPeerChange` receives the active configuration of one verified host, its WireGuard key, the original signing export and the private keys for additional networks. It checks both CA pins and generates the native desired configuration. The same `networkEdit` calculation as an ordinary no-reboot edit verifies the stored interface, peers, routes, UDP rules, additional networks and explicit API grants. Admission also checks the exact new VXLAN, trustd and Kubernetes sources. Every other field must match. A fully prepared host needs no payload.
 
-The [peering client](../../machines/peering/) checks boot identity and both active and persistent configuration digests. It dispatches only the generated **private** payload during admission. Clear the observation and payload after use. Stop on unrecognized drift, incomplete or redacted data, or ambiguous state.
+The [peering client](../../machines/peering/) checks boot identity and the available configuration digests. It recognizes the [initial configuration from STATE](../installation/README.md#recovery-after-interruption) and requires both active and persistent digests to match the desired configuration after a save. It dispatches only the generated **private** payload during admission. Clear the observation and payload after use. Stop on unrecognized drift, incomplete or redacted data, or ambiguous state.
 
 `ConfigDigest` accepts up to 1 MiB and 96 documents with one v1alpha1
 machine root and unique kind/name identities. It hashes the sorted-key

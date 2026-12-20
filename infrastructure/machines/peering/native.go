@@ -66,7 +66,7 @@ func (cl client) target(name string) (string, error) {
 	return ip, nil
 }
 
-func read[T any](ctx context.Context, cl client, name, ns, kind string) (map[string]T, error) {
+func read[T any](ctx context.Context, cl client, name, ns, kind string) (map[string]clients.Versioned[T], error) {
 	ip, err := cl.target(name)
 	if err != nil {
 		return nil, err
@@ -76,7 +76,7 @@ func read[T any](ctx context.Context, cl client, name, ns, kind string) (map[str
 	if err != nil {
 		return nil, errors.Join(errObservation, ctx.Err())
 	}
-	values, ok := clients.Resources[T](out, ip, ns, kind)
+	values, ok := clients.VersionedResources[T](out, ip, ns, kind)
 	if !ok {
 		return nil, errObservation
 	}
@@ -88,17 +88,16 @@ func (cl client) boot(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id := record["boot-id"].BootID
+	id := record["boot-id"].Spec.BootID
 	if len(record) != 1 || !intent.UUID(id) {
 		return "", errObservation
 	}
 	return id, nil
 }
 
-// readConfig reads both views between boot checks. The caller must clear
-// the private configuration immediately after comparison. Admission requires
-// an independent persistent record, even on a previously prepared host.
-func (cl client) readConfig(ctx context.Context, name string, requirePersistent bool) (snapshot, []byte, error) {
+// Inspect both views between boot checks. The caller must clear the
+// private configuration immediately after comparison.
+func (cl client) inspect(ctx context.Context, name string) (snapshot, []byte, error) {
 	boot, err := cl.boot(ctx, name)
 	if err != nil {
 		return snapshot{}, nil, err
@@ -107,7 +106,7 @@ func (cl client) readConfig(ctx context.Context, name string, requirePersistent 
 	if err != nil {
 		return snapshot{}, nil, err
 	}
-	if len(hosts) != 1 || strings.ToLower(hosts["systeminformation"].UUID) != cl.prior.Machines[name].Identity.UUID {
+	if len(hosts) != 1 || strings.ToLower(hosts["systeminformation"].Spec.UUID) != cl.prior.Machines[name].Identity.UUID {
 		return snapshot{}, nil, errIdentity
 	}
 	configs, err := read[string](ctx, cl, name, "config", configKind)
@@ -115,9 +114,16 @@ func (cl client) readConfig(ctx context.Context, name string, requirePersistent 
 		return snapshot{}, nil, err
 	}
 	active, saved := configs["v1alpha1"], configs["persistent"]
-	if !requirePersistent && len(configs) == 1 && active != "" {
-		saved = active
-	} else if len(configs) != 2 || active == "" || saved == "" {
+	now := snapshot{boot: boot}
+	if active.Spec == "" {
+		return snapshot{}, nil, errObservation
+	}
+	if len(configs) == 1 {
+		if active.Version == "" {
+			return snapshot{}, nil, errActiveOnly
+		}
+		now.activeOnlyVersion = active.Version
+	} else if len(configs) != 2 || saved.Spec == "" {
 		return snapshot{}, nil, errObservation
 	}
 	after, err := cl.boot(ctx, name)
@@ -127,12 +133,12 @@ func (cl client) readConfig(ctx context.Context, name string, requirePersistent 
 	if boot != after {
 		return snapshot{}, nil, errIdentity
 	}
-	raw := []byte(active)
-	now := snapshot{boot: boot}
+	raw := []byte(active.Spec)
 	now.active, err = talosconfig.ConfigDigest(raw)
-	now.persistent = now.active
-	if err == nil && active != saved {
-		persistent := []byte(saved)
+	if active.Spec == saved.Spec {
+		now.persistent = now.active
+	} else if err == nil && saved.Spec != "" {
+		persistent := []byte(saved.Spec)
 		now.persistent, err = talosconfig.ConfigDigest(persistent)
 		clear(persistent)
 	}
@@ -141,10 +147,6 @@ func (cl client) readConfig(ctx context.Context, name string, requirePersistent 
 		return snapshot{}, nil, errObservation
 	}
 	return now, raw, nil
-}
-
-func (cl client) inspect(ctx context.Context, name string) (snapshot, []byte, error) {
-	return cl.readConfig(ctx, name, true)
 }
 
 type mode uint8
@@ -157,7 +159,7 @@ const (
 )
 
 // An RPC that returned an error may already have taken effect. Never
-// replay the call. A new review checks both independent config records.
+// replay the call. A new review checks the boot and current config records.
 func (cl client) apply(ctx context.Context, name string, payload []byte, step mode) error {
 	node, err := cl.target(name)
 	if err != nil || len(payload) == 0 || len(payload) > intent.MaxDocument {

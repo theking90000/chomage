@@ -25,7 +25,7 @@ func bootSample(arm bool) sections {
 	v := sample(arm)
 	v["memory"] = "MemTotal: 2048000 kB\nMemAvailable: 1600000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"
 	if arm {
-		v["secureboot"] = "0"
+		v["secureboot"] = "disabled"
 	}
 	return v
 }
@@ -81,24 +81,71 @@ func TestOfflineOnly(t *testing.T) {
 	}
 }
 
-func TestRetainLegacyNameOnlyOnOneInterface(t *testing.T) {
+func TestUplinkRequiresUniqueMAC(t *testing.T) {
 	req := bootRequest()
 	host, _ := syntheticKey(t)
 	req.Target.HostKey = hostLine(host)
-	for _, link := range []string{"eth0", "ens3", "enp1s0"} {
-		args, err := kernelArgs(req.Target.Arch, link)
-		if err != nil || strings.Contains(args, " net.ifnames=0 ") != (link == "eth0") {
-			t.Fatal("unexpected interface naming policy", link, err)
-		}
-	}
 	v := bootSample(false)
 	v["links"] = strings.Replace(v["links"], `{"ifname":"lo"`, `{"ifname":"eth1","addr_info":[]},{"ifname":"lo"`, 1)
 	f, err := parse(req.Target, envelope(v))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = req.Pin(f); !errors.Is(err, ErrPrerequisite) {
-		t.Fatal("legacy interface ambiguity was not detected before boot", err)
+	if _, err = req.Pin(f); err != nil {
+		t.Fatal("unique hardware identity rejected", err)
+	}
+	for _, extra := range []string{`"address"`, `"permaddr"`} {
+		duplicate := bootSample(false)
+		duplicate["links"] = strings.Replace(v["links"], `"ifname":"eth1"`, `"ifname":"eth1",`+extra+`:"`+f.Link.MAC+`"`, 1)
+		if _, err := parse(req.Target, envelope(duplicate)); !errors.Is(err, ErrIdentity) {
+			t.Fatal("accepted ambiguous uplink", err)
+		}
+	}
+}
+
+func TestAMD64UEFI(t *testing.T) {
+	host, _ := syntheticKey(t)
+	req := bootRequest()
+	req.Target.Firmware, req.Target.HostKey = "uefi", hostLine(host)
+	v := bootSample(false)
+	v["firmware"], v["secureboot"] = "uefi", "disabled"
+	f, err := parse(req.Target, envelope(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := req.Pin(f); err != nil {
+		t.Fatal(err)
+	}
+	v["secureboot"], v["lockdown"] = "enabled", "none [integrity] confidentiality"
+	f, err = parse(req.Target, envelope(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := req.Pin(f); !errors.Is(err, ErrPrerequisite) || !strings.Contains(err.Error(), "Secure Boot is enabled") {
+		t.Fatal("expected explicit Secure Boot rejection before lockdown", err)
+	}
+}
+
+func TestARM64MissingSecureBootVariable(t *testing.T) {
+	host, _ := syntheticKey(t)
+	req := bootRequest()
+	req.Target.Arch, req.Target.Firmware, req.Target.HostKey = "arm64", "uefi", hostLine(host)
+	v := bootSample(true)
+	v["secureboot"] = "absent"
+	f, err := parse(req.Target, envelope(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := req.Pin(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pinned.Preflight(f); err != nil {
+		t.Fatal(err)
+	}
+	f.SecureBoot = "disabled"
+	if !errors.Is(pinned.Preflight(f), ErrIdentity) {
+		t.Fatal("accepted changed firmware evidence")
 	}
 }
 
@@ -261,7 +308,7 @@ func TestDebianCloudLayouts(t *testing.T) {
 
 func TestRAMKernelArguments(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64"} {
-		args, err := kernelArgs(arch, "eth0")
+		args, err := kernelArgs(arch)
 		if err != nil || len(args) > 1024 || strings.ContainsAny(args, "\n\r\x00") {
 			t.Fatal("invalid command line", err)
 		}
@@ -270,7 +317,7 @@ func TestRAMKernelArguments(t *testing.T) {
 		if !found || e != nil || len(frame) < 9 || string(frame[9:]) != "apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: block\n" {
 			t.Fatal("missing emergency ingress block")
 		}
-		for _, disallowed := range []string{"talos.config", "50000", bootRequest().AdminIPv4.Addr().String(), "talos.experimental=", "talos.reset=", "root=", "init=", "install=", "noefi", "lockdown="} {
+		for _, disallowed := range []string{"net.ifnames", "talos.config", "50000", bootRequest().AdminIPv4.Addr().String(), "talos.experimental=", "talos.reset=", "root=", "init=", "install=", "noefi", "lockdown="} {
 			if strings.Contains(args, disallowed) {
 				t.Fatal("unapproved kernel argument", disallowed)
 			}

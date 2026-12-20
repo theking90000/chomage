@@ -7,6 +7,32 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
+func TestPhysicalUplink(t *testing.T) {
+	const mac = "02:00:00:00:11:22"
+	nic := LinkStatus{HardwareAddr: mac, PermanentAddr: mac, Alias: UplinkAlias, Type: "ether", OperationalState: "up"}
+	links := map[string]LinkStatus{"ens3": nic}
+	if name, err := PhysicalUplink(links, mac, "eth0"); name != "ens3" || err != nil {
+		t.Fatal("renamed NIC rejected", err)
+	}
+	for _, change := range []func(*LinkStatus){
+		func(l *LinkStatus) { l.Alias = "" },
+		func(l *LinkStatus) { l.PermanentAddr = "02:00:00:00:11:23" },
+		func(l *LinkStatus) { l.OperationalState = "down" },
+		func(l *LinkStatus) { l.Kind = "dummy" },
+	} {
+		bad := nic
+		change(&bad)
+		links["ens3"] = bad
+		if _, err := PhysicalUplink(links, mac, "eth0"); err == nil {
+			t.Fatal("accepted unverifiable uplink")
+		}
+	}
+	links["ens3"], links["ens4"] = nic, nic
+	if _, err := PhysicalUplink(links, mac, "eth0"); err == nil {
+		t.Fatal("accepted ambiguous uplink")
+	}
+}
+
 func TestBoundPeerStatus(t *testing.T) {
 	m, keys := example(t)
 	for _, k := range keys {

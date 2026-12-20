@@ -164,6 +164,11 @@ func networkEdit(raw []byte, c intent.Config, name string, observed *networking.
 	if err != nil {
 		return nil, err
 	}
+	hosts, err := reconcileAPIRecords(c, before, owned)
+	if err != nil {
+		return nil, err
+	}
+	want = append(want, hosts...)
 	same := len(want) == len(owned)
 	for _, doc := range want {
 		id := documentID(doc)

@@ -107,9 +107,11 @@ func (c Config) validateTarget() error {
 		}
 		return nil
 	}
-	if !UUID(t.SystemUID) || name != t.Joining || c.Tunnel == nil || name == c.Tunnel.Hub || t.Pending == StartingEtcd ||
-		m.Role != "worker" && (m.Role != "controlplane" || !c.Tunnel.RecoveryEndpoint(name)) {
+	if !UUID(t.SystemUID) || name != t.Joining || c.Tunnel == nil || name == c.Tunnel.Hub || t.Pending == StartingEtcd {
 		return errors.New("member join needs a bound cluster and a distinct gateway and cannot initialize etcd")
+	}
+	if m.Role != "worker" && (m.Role != "controlplane" || !c.Tunnel.ControlPlanes[name] || !c.Tunnel.HasManagementPeer()) {
+		return errors.New("joining a control plane requires a declared control plane and an existing recovery gateway")
 	}
 	return nil
 }

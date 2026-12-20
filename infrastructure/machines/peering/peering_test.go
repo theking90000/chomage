@@ -45,7 +45,7 @@ func setup(t *testing.T) *rig {
 	r := &rig{c: c, prior: c, nodes: map[string]snapshot{}}
 	for _, h := range c.Names() {
 		x := sum(t, content(h, "before"))
-		r.nodes[h] = snapshot{bootID, x, x}
+		r.nodes[h] = snapshot{boot: bootID, active: x, persistent: x}
 	}
 	r.Confirm = func(ctx context.Context, desc, phrase string) error {
 		r.consent = append(r.consent, phrase)
@@ -117,6 +117,68 @@ func TestOneHostAtATimeAndResume(t *testing.T) {
 	r.events = nil
 	if err := r.runTest(t); err != nil || len(r.events) != 0 {
 		t.Fatal("non-idempotent restart", err, r.events)
+	}
+}
+
+func TestAdmissionFromInitialMachineConfig(t *testing.T) {
+	for _, tc := range []string{"apply", "prepared", "prior-trial", "rollback", "extra-update", "unsaved"} {
+		t.Run(tc, func(t *testing.T) {
+			r := setup(t)
+			delete(r.prior.Machines, "edge")
+			before, after := sum(t, content("hub", "before")), sum(t, content("hub", "after"))
+			active, version := before, "1"
+			if tc == "prepared" {
+				active = after
+			} else if tc == "prior-trial" {
+				active, version = after, "2"
+			}
+			r.nodes["hub"] = snapshot{boot: bootID, active: active, activeOnlyVersion: version}
+			var calls []mode
+			r.apply = func(ctx context.Context, host string, payload []byte, step mode) error {
+				calls = append(calls, step)
+				if host != "hub" || sum(t, payload) != after {
+					t.Fatal("wrong target or payload")
+				}
+				switch step {
+				case trial:
+					n := snapshot{boot: bootID, active: after, activeOnlyVersion: "2"}
+					if tc == "rollback" {
+						n.active, n.activeOnlyVersion = before, "3"
+					} else if tc == "extra-update" {
+						n.activeOnlyVersion = "3"
+					}
+					r.nodes[host] = n
+				case persist:
+					if tc != "unsaved" {
+						r.nodes[host] = snapshot{boot: bootID, active: after, persistent: after}
+					}
+				}
+				return ctx.Err()
+			}
+			err := r.runTest(t)
+			switch tc {
+			case "prior-trial":
+				if !errors.Is(err, errActiveOnly) || len(calls) != 0 {
+					t.Fatal("accepted a previous trial", calls, err)
+				}
+			case "rollback", "extra-update":
+				if !errors.Is(err, errTrial) || !slices.Equal(calls, []mode{preview, trial}) {
+					t.Fatal("persisted an unexpected trial", calls, err)
+				}
+			case "unsaved":
+				if !errors.Is(err, errUnconfirmed) || !slices.Equal(calls, []mode{preview, trial, persist}) {
+					t.Fatal("accepted an unconfirmed save", calls, err)
+				}
+			default:
+				if err != nil || tc == "prepared" && len(calls) != 0 || tc == "apply" && !slices.Equal(calls, []mode{preview, trial, persist}) {
+					t.Fatal(calls, err)
+				}
+				calls = nil
+				if err = r.runTest(t); err != nil || len(calls) != 0 {
+					t.Fatal("repeated a completed change", calls, err)
+				}
+			}
+		})
 	}
 }
 

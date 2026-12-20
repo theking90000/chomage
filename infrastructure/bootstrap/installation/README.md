@@ -8,7 +8,7 @@ Start in a protected instance checkout. Run `chomage` or its equivalent `bootstr
 
 - Linux with Git, OpenSSH, a private terminal and writable tmpfs at `/dev/shm`. Install `squashfs-tools` with `/usr/bin/mksquashfs` supporting tar, PAX xattrs and Zstandard. The pinned Kubernetes version is v1.37.1.
 - An [initialized](../scaffold/README.md) private repository on `main`. Register the `git-bootstrap` public key for CLI writes and `git-reader` for reads. The Git origin may use SSH or HTTPS. Bootstrap uses pinned SSH for publication and readback.
-- A fresh Debian 13 KVM guest, one plain system disk, amd64 BIOS or arm64 UEFI, working DHCPv4 and a stable SSH path. Register the `machine` public key for `debian` with passwordless sudo or for `root`. See [guest requirements](../../machines/debian/README.md).
+- A fresh Debian 13 KVM guest, one plain system disk, a stable SSH path and either DHCPv4 or a [static IPv4 uplink configured with ifupdown](../../machines/debian/README.md#read-only-inspection). Use 64-bit UEFI with Secure Boot off on amd64 or arm64. Legacy BIOS also works on amd64. Register the `machine` public key for `debian` with passwordless sudo or for `root`. See [guest requirements](../../machines/debian/README.md).
 - Access to [verified boot assets](../artifacts/README.md), installer images and component registries. The first [NetworkMember](../../../docs/resources/network.md) needs a reachable public WireGuard UDP endpoint.
 
 ## Typical workflow
@@ -27,20 +27,26 @@ chomage
 
 1. Register the public keys shown during init. [Select the platform release](../../../docs/gitops.md#registry) on the selected Registry or commit a reviewed version and digest yourself. Until then, `chomage --plan` and `chomage` report the missing pin before contacting any machine. Create a [Machine](../../../docs/resources/machine.md), a Network and a NetworkMember. Set the member's private IP and a reachable UDP endpoint. Choose the `controlplane` role on the ClusterMember.
 2. Each edit shows the exact patch for approval, including the encrypted WireGuard key when adding a member. Handwritten YAML works anywhere in the repository. Commit and push your edits before reconciliation.
-3. Run `chomage` from a clean checkout matching remote `main`. Git access is read-only. Chomage checks Talos and Kubernetes. A fresh Debian install requires a successful SSH inspection. Compare the displayed SSH fingerprint with an independent source, especially on first use. Check the target address and disk. **Answering yes erases that disk.**
+3. Run `chomage` from a clean checkout matching remote `main`. Git access is read-only. Chomage checks Talos and Kubernetes. A fresh Debian install requires a successful SSH inspection. Compare the displayed SSH fingerprint with an independent source, especially on first use. Check the target address, disk and [selected boot method](../../machines/debian/README.md#boot-method). For GRUB, verify the displayed UDP endpoint is reachable from the workstation and keep the CLI running through the reboot. **Answering yes authorizes erasing that disk.**
 4. Chomage verifies Talos after boot, initializes etcd only on a verified empty control plane, then reconciles Flux against the same revision.
 
 ## Recovery after interruption
 
 If SSH disconnected during the disk handoff, check the guest console and allow time for Talos to start. The CLI checks Talos without repeating the disk request. An unresolved Debian handoff guard blocks a new attempt. Leave it in place and verify the boot and disk independently. A new disk handoff requires fresh inspection and approval.
 
+For GRUB, the console should show image verification followed by Talos. The CLI has five minutes to verify maintenance access through a temporary WireGuard peer. A timeout before the installation request leaves the full cluster configuration on the workstation. If the guest returns to Debian, inspect `/boot/grub/chomage`, `/boot/grub/custom.cfg` and the private flag with `grub-editenv /boot/grub/chomage/once list`. If the flag reads `ch_once=spent` and the Debian disk is intact, a new run can [verify and archive the spent entry](../../machines/debian/README.md#boot-method) after fresh approval. Pending or unrecognized staging blocks another attempt. Never rearm the flag. If the CLI reported sending the installation configuration, verify the installed state before any recovery action.
+
 Run `chomage` again to observe the current state. The CLI rediscovers the machine and cluster. If it cannot establish identity or verify a safe operation, it stops. An unreachable machine does not authorize an install. Git stores declarations and encrypted keys. Installation progress stays out of the repository.
+
+On a verified boot from STATE, Talos can expose only the active `v1alpha1` MachineConfig at version 1. Chomage accepts that initial configuration without writing anything to establish persistence. During its own trial it expects the next version on the same boot. After saving a change it requires matching active and persistent records. If a trial was interrupted, allow five minutes for rollback and inspect `chomage talosctl --nodes <private-ip> get machineconfig`. A later active version alone cannot establish what was saved, so a new run stops.
 
 ## Adding control planes
 
-Start with a running control plane. Add two [ClusterMembers](../../../docs/resources/network.md#clustermember) with role `controlplane`, separate Machines, and separate management NetworkMembers, each with a WireGuard endpoint. Keep the existing Cluster and its Keys. Commit and push, then run `chomage --plan` and `chomage`. Check the identity and disk of each Debian guest before approving erasure.
+Start with a running control plane. Add two [ClusterMembers](../../../docs/resources/network.md#clustermember) with role `controlplane`, separate Machines, and separate management NetworkMembers. A joining control plane can be outbound only. For workstation failover, keep at least two control planes with reachable WireGuard endpoints. Keep the existing Cluster and its Keys. Commit and push, then run `chomage --plan` and `chomage`. Check the identity and disk of each Debian guest before approving erasure.
 
 The installer compares Kubernetes registration with Talos hardware, the local etcd IDs and the voting list. It prepares the existing hosts for one member at a time. Talos joins using the existing cluster credentials. Only the original single-node installation can initialize etcd. During the two-voter transition both machines must stay healthy. Wait for all three voters before taking any host down.
+
+Talos can apply the control-plane label after Kubernetes registers a Node. Chomage repeats the read-only checks while the joining control plane awaits that label. A missing label on an existing control plane or a control-plane label on a worker stops admission.
 
 After an interruption run the same command again. A verified Talos installation awaiting registration goes through the read-only join checks. If membership, identity or quorum cannot be confirmed, restore connectivity and inspect `chomage talosctl etcd members` before proceeding.
 

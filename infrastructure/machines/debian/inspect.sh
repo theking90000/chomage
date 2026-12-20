@@ -7,7 +7,13 @@ awk -F= '/^(ID|VERSION_ID)=/ { print }' /etc/os-release
 printf '\000arch\000'
 uname -m
 printf '\000firmware\000'
-if [ -d /sys/firmware/efi ]; then printf uefi; else printf bios; fi
+if [ ! -d /sys/firmware/efi ]; then
+    printf bios
+elif [ "$(cat /sys/firmware/efi/fw_platform_size)" = 64 ]; then
+    printf uefi
+else
+    printf unsupported
+fi
 printf '\000virtualization\000'
 systemd-detect-virt || :
 printf '\000kvm\000'
@@ -49,6 +55,30 @@ printf '\000root\000'
 findmnt -rn -o MAJ:MIN --target /
 printf '\000disks\000'
 lsblk --json --bytes --output NAME,KNAME,PATH,TYPE,PKNAME,MAJ:MIN,PTTYPE,PTUUID,PARTTYPE,PARTUUID,PARTLABEL,PARTFLAGS,SIZE,LOG-SEC,FSTYPE,UUID,MOUNTPOINTS,RO
+printf '\000emptyrom\000'
+# A virtual CD drive can report RO=0 even without a disc. Only report
+# positive no-disc evidence, bound to the device we actually opened.
+if [ -x /usr/bin/python3 ]; then
+    /usr/bin/python3 -I -B -S - <<'PY'
+import fcntl, os, re, stat
+
+# linux/cdrom.h
+CDROM_DRIVE_STATUS, CDSL_CURRENT, CDS_NO_DISC = 0x5326, 0x7fffffff, 1
+for name in sorted(os.listdir("/sys/class/block")):
+    if not re.fullmatch(r"sr[0-9]+", name):
+        continue
+    try:
+        fd = os.open("/dev/" + name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            dev = os.fstat(fd)
+            if stat.S_ISBLK(dev.st_mode) and fcntl.ioctl(fd, CDROM_DRIVE_STATUS, CDSL_CURRENT) == CDS_NO_DISC:
+                print(name, f"{os.major(dev.st_rdev)}:{os.minor(dev.st_rdev)}")
+        finally:
+            os.close(fd)
+    except OSError:
+        continue
+PY
+fi
 printf '\000partitions\000'
 for part in /sys/class/block/*/partition; do
     [ -r "$part" ] || continue
@@ -60,6 +90,16 @@ for part in /sys/class/block/*/partition; do
 done
 printf '\000links\000'
 ip -j address show
+printf '\000methods4\000'
+# Emit only interface names and IPv4 methods, never options or hooks.
+for file in /etc/network/interfaces /etc/network/interfaces.d/*; do
+    [ -f "$file" ] || continue
+    awk '$1 == "iface" && $3 == "inet" { print $2, $4 }' "$file"
+done
+printf '\000resolvers\000'
+if [ -r /etc/resolv.conf ]; then
+    awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf
+fi
 printf '\000routes4\000'
 ip -j -4 route show table main
 printf '\000routes6\000'
@@ -103,6 +143,11 @@ then printf 1; else printf 0; fi
 printf '\000lockdown\000'
 if [ -r /sys/kernel/security/lockdown ]; then cat /sys/kernel/security/lockdown; fi
 printf '\000secureboot\000'
-efi=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
-if [ -r "$efi" ]; then od -An -j4 -N1 -tu1 "$efi"; fi
+/usr/bin/python3 -I -B -S - <<'PYBOOT'
+# BOOT_PROBES
+if os.path.isdir("/sys/firmware/efi"):
+    print(secure_boot())
+print("\0grub\0", end="")
+print(grub_probe())
+PYBOOT
 printf '\000end\000'

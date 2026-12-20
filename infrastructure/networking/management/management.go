@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 type KeySource interface {
 	OperatorKey(intent.Config) ([]byte, error)
 	TalosTLS(intent.Config) (*tls.Config, error)
+	KubernetesTLS(intent.Config) (*tls.Config, error)
 }
 
 var errTransport = errors.New("cannot establish the private operator transport")
@@ -60,31 +63,29 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 	if err != nil {
 		return ctx, nil, err
 	}
-	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{local}, nil, 1420)
+	dial, closeTunnel, err := openTunnel(local, key, peers)
 	if err != nil {
-		return ctx, nil, errTransport
-	}
-	wg := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
-	conf := fmt.Appendf(nil, "private_key=%x\n%s", key, peers)
-	defer clear(conf)
-	if wg.IpcSetOperation(bytes.NewReader(conf)) != nil || wg.Up() != nil {
-		wg.Close()
-		return ctx, nil, errTransport
-	}
-	dial := func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
-		return stack.DialContextTCPAddrPort(ctx, dst)
+		return ctx, nil, err
 	}
 	if len(c.ControlPlanes()) > 1 {
 		client, err := source.TalosTLS(c)
 		if err != nil {
-			wg.Close()
+			closeTunnel()
 			return ctx, nil, err
 		}
 		ctx = context.WithValue(ctx, talosKey{}, talosReadiness(client, targets, dial))
+		api, err := source.KubernetesTLS(c)
+		if err != nil {
+			closeTunnel()
+			return ctx, nil, err
+		}
+		ready := apiReadiness(api, targets, dial)
+		ctx = context.WithValue(ctx, readinessKey{}, ready)
+		dial = routeAPI(c, ready, dial)
 	}
 	out, stop, err := listen(ctx, targets, dial)
 	if err != nil {
-		wg.Close()
+		closeTunnel()
 		return ctx, nil, errTransport
 	}
 	out = context.WithValue(out, directKey{}, dialer(func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
@@ -100,7 +101,42 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 		}
 		return conn, err
 	}))
-	return out, func() { stop(); wg.Close() }, nil
+	return out, func() { stop(); closeTunnel() }, nil
+}
+
+func openTunnel(local netip.Addr, key, peers []byte) (dialer, func(), error) {
+	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{local}, nil, networking.WireGuardMTU)
+	if err != nil {
+		return nil, nil, errTransport
+	}
+	wg := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+	conf := fmt.Appendf(nil, "private_key=%x\n%s", key, peers)
+	defer clear(conf)
+	if wg.IpcSetOperation(bytes.NewReader(conf)) != nil || wg.Up() != nil {
+		wg.Close()
+		return nil, nil, errTransport
+	}
+	dial := func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
+		return stack.DialContextTCPAddrPort(ctx, dst)
+	}
+	return dial, wg.Close, nil
+}
+
+// OpenBootPeer isolates a single temporary Talos API from both the host
+// network stack and the long-lived cluster management tunnel.
+func OpenBootPeer(local, remote netip.Addr, endpoint netip.AddrPort, key, remoteKey []byte) (func(context.Context, string) (net.Conn, error), func(), error) {
+	peer := fmt.Appendf(nil, "public_key=%x\nendpoint=%s\nallowed_ip=%s/32\n", remoteKey, endpoint, remote)
+	dial, closeTunnel, err := openTunnel(local, key, peer)
+	if err != nil {
+		return nil, nil, err
+	}
+	dst := netip.AddrPortFrom(remote, 50000)
+	return func(ctx context.Context, address string) (net.Conn, error) {
+		if address != dst.String() {
+			return nil, errTransport
+		}
+		return dial(ctx, dst)
+	}, closeTunnel, nil
 }
 
 type destinations map[netip.Addr]bool
@@ -154,7 +190,7 @@ func Select(ctx context.Context, c intent.Config, port uint16) (string, error) {
 	if !ok {
 		return "", errTransport
 	}
-	return selectEndpoint(ctx, c, port, ready, true)
+	return selectEndpoint(ctx, c, port, ready, port == 50000)
 }
 
 // SelectForEnrollment also requires a working Talos proxy. An incoming
@@ -187,27 +223,25 @@ func endpointCheck(ctx context.Context, port uint16) (readiness, bool) {
 		ready, ok := ctx.Value(talosKey{}).(readiness)
 		return ready, ok
 	}
-	dial, ok := ctx.Value(directKey{}).(dialer)
-	if !ok {
-		return nil, false
-	}
-	return func(ctx context.Context, address netip.AddrPort) (bool, error) {
-		conn, err := dial(ctx, address)
-		if err != nil {
-			return false, nil
-		}
-		conn.Close()
-		return true, nil
-	}, true
+	ready, ok := ctx.Value(readinessKey{}).(readiness)
+	return ready, ok
 }
 
 type readiness func(context.Context, netip.AddrPort) (bool, error)
 type talosKey struct{}
+type readinessKey struct{}
 
-func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready readiness, preferHub bool) (string, error) {
+const probeTimeout = 4 * time.Second
+
+func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready readiness, needsTalos bool) (string, error) {
 	t := c.Tunnel
 	planes := c.ControlPlanes()
-	wait, cancel := context.WithTimeout(ctx, 4*time.Second)
+	timeout := probeTimeout
+	if !needsTalos {
+		timeout = 2 * probeTimeout
+		ready = retryAPI(ready)
+	}
+	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	type probe struct {
 		name string
@@ -228,13 +262,21 @@ func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready rea
 		}()
 	}
 	var candidate string
+	var failures []string
 	for range pending {
 		result := <-results
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if failure, ok := result.err.(apiFailure); ok {
+			failures = append(failures, result.name+" "+failure.reason)
+			continue
+		}
 		if result.err != nil {
 			return "", fmt.Errorf("control plane %s, %w", result.name, result.err)
 		}
 		if result.up {
-			if !preferHub || result.name == t.Hub {
+			if !needsTalos || result.name == t.Hub {
 				return result.name, nil
 			}
 			if candidate == "" || result.name < candidate {
@@ -248,6 +290,10 @@ func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready rea
 	if candidate == "" {
 		if port == 50000 {
 			return "", errors.New("control plane state unknown, no authenticated Talos version read succeeded on private port 50000, verify WireGuard endpoints and recovery access")
+		}
+		if pending > 0 && len(failures) == pending {
+			slices.Sort(failures)
+			return "", fmt.Errorf("control plane state unknown, Kubernetes /readyz failed (%s), verify the declared WireGuard endpoints and recovery access", strings.Join(failures, ", "))
 		}
 		return "", errors.New("control plane state unknown, no candidate passed the required API checks, verify the declared WireGuard endpoints and recovery access")
 	}

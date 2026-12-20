@@ -21,6 +21,7 @@ var (
 	errRequest     = errors.New("peer review requires one prepared member and an authenticated cluster")
 	errIdentity    = errors.New("existing machine identity or boot changed, review before continuing")
 	errObservation = errors.New("cannot establish the live and persistent Talos configuration on the verified boot")
+	errActiveOnly  = errors.New("cannot verify the initial Talos configuration without a persistent record, check talosctl get machineconfig for active version 1 and inspect any pending rollback")
 	errConflict    = errors.New("unexpected or staged Talos configuration, check for a pending automatic rollback or independent changes")
 	errPreview     = errors.New("Talos could not confirm the proposed network change in dry-run mode")
 	errUnconfirmed = errors.New("Talos may have accepted the network change, inspect the active and persistent configurations before continuing")
@@ -38,6 +39,22 @@ type Review struct {
 type snapshot struct {
 	boot               string
 	active, persistent [32]byte
+	activeOnlyVersion  string
+}
+
+// Talos can boot from STATE with only the initial active MachineConfig.
+// A later version without a persistent record may be a trial or rollback.
+func (s snapshot) baseline() error {
+	if !intent.UUID(s.boot) {
+		return errIdentity
+	}
+	if s.activeOnlyVersion != "" && s.activeOnlyVersion != "1" {
+		return errActiveOnly
+	}
+	if s.activeOnlyVersion == "" && s.active != s.persistent {
+		return errConflict
+	}
+	return nil
 }
 
 func (s snapshot) check(want snapshot) error {
@@ -86,7 +103,7 @@ func (r rollout) run(ctx context.Context, c, prior intent.Config) error {
 	if err := r.Verify(ctx); err != nil {
 		return err
 	}
-	desc := fmt.Sprintf("Prepare %s for member %s. Verify exclusive administration and console recovery for %s.\nRead their sensitive active and persistent Talos configurations in memory, compare with the encrypted Git inventory and request a server dry run where needed. Each write needs a separate confirmation.", c.Tunnel.Name, name, strings.Join(names, ", "))
+	desc := fmt.Sprintf("Prepare %s for member %s. Verify exclusive administration and console recovery for %s.\nRead their sensitive Talos configuration records in memory, compare with the encrypted Git inventory and request a server dry run where needed. Each write needs a separate confirmation.", c.Tunnel.Name, name, strings.Join(names, ", "))
 	if err := r.Confirm(ctx, desc, "review peers "+name); err != nil {
 		return err
 	}
@@ -102,9 +119,9 @@ func (r rollout) run(ctx context.Context, c, prior intent.Config) error {
 		if err != nil {
 			return fmt.Errorf("%s, %w", host, err)
 		}
-		if now.active != now.persistent || !intent.UUID(now.boot) {
+		if err = now.baseline(); err != nil {
 			clear(raw)
-			return fmt.Errorf("%s, %w", host, errConflict)
+			return fmt.Errorf("%s, %w", host, err)
 		}
 		plan, err := r.Plan(ctx, host, raw)
 		clear(raw)
@@ -116,8 +133,11 @@ func (r rollout) run(ctx context.Context, c, prior intent.Config) error {
 			return fmt.Errorf("%s, %w", host, errConflict)
 		}
 		start[host] = now
-		finish[host] = snapshot{now.boot, plan.Desired, plan.Desired}
 		extended[host] = now.active == plan.Desired
+		finish[host] = now
+		if !extended[host] {
+			finish[host] = snapshot{boot: now.boot, active: plan.Desired, persistent: plan.Desired}
+		}
 	}
 	if err := r.health(ctx, extended); err != nil {
 		return err
@@ -208,7 +228,13 @@ func (r rollout) update(ctx context.Context, c intent.Config, host string, start
 
 	window, cancel := context.WithTimeout(ctx, rollback-time.Minute)
 	defer cancel()
-	testing := snapshot{start.boot, plan.Desired, plan.Previous}
+	// TRY updates only the active record. Without a persistent record,
+	// expect exactly one update from the verified initial version.
+	testing := start
+	testing.active = plan.Desired
+	if start.activeOnlyVersion == "1" {
+		testing.activeOnlyVersion = "2"
+	}
 	if err = r.apply(window, host, plan.Payload, trial); err != nil {
 		return errors.Join(errTrial, err, r.same(ctx, host, testing))
 	}

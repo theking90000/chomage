@@ -118,6 +118,17 @@ func TestTunnelMeshEnrolledMembers(t *testing.T) {
 	verify(4, cidr("198.51.100.9/32"), cidr("198.51.100.100/32"))
 }
 
+func TestAMD64UEFIWorker(t *testing.T) {
+	f := queued(t)
+	f.enroll(t, "west", "198.51.100.7")
+	m := f.c.Machines["west"]
+	m.Firmware = "uefi"
+	f.c.Machines["west"] = m
+	r, err := WorkerRequest(f.c, f.keys["west"])
+	must(t, err)
+	clear(r.NetworkPatch)
+}
+
 func TestWorkerRequestTargets(t *testing.T) {
 	f := queued(t)
 	f.enroll(t, "west", "198.51.100.7")
@@ -265,7 +276,8 @@ func TestWorkerTransportRejectsTampering(t *testing.T) {
 		"extra credential fields": {"HostnameConfig", func(d object) { d["extra"] = marker }},
 		"extra volume":            {"VolumeConfig/EPHEMERAL", func(d object) { d["provisioning"] = object{"wipe": true} }},
 		"wrong host":              {"HostnameConfig", func(d object) { d["hostname"] = "east" }},
-		"wrong uplink":            {"LinkConfig/eth0", func(d object) { d["name"] = "eth1" }},
+		"broad MAC selector":      {"LinkAliasConfig/uplink0", func(d object) { d["selector"] = object{"match": "true"} }},
+		"wrong uplink":            {"LinkConfig/uplink0", func(d object) { d["name"] = "eth1" }},
 		"wrong disk":              {"UnattendedInstallConfig", func(d object) { at(d, "provisioning", "diskSelector").(object)["match"] = "true" }},
 		"wrong installer":         {"UnattendedInstallConfig", func(d object) { d["installer"].(object)["image"] = s.Installer }},
 		"wipe":                    {"UnattendedInstallConfig", func(d object) { d["provisioning"].(object)["wipe"] = true }},

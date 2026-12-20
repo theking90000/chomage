@@ -39,10 +39,23 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 			return networking.Mesh{}, errRequest
 		}
 		peer := t.Peers[name]
-		mesh.Nodes[name] = networking.Node{
-			Link: m.Uplink(), DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address),
+		node := networking.Node{
+			Link: m.Uplink(), MAC: m.Identity.MAC, DHCP4: m.ObservedIPv4 == nil, Tunnel: netip.MustParseAddr(peer.Address),
 			PublicKey: peer.PublicKey, ControlPlane: m.Role == "controlplane",
 		}
+		if ip := m.ObservedIPv4; ip != nil {
+			if !ip.Prefix.Addr().Is4() || ip.Prefix.Addr().String() != m.Address || len(ip.Resolvers) == 0 ||
+				t.Overlaps(ip.Prefix) || t.Overlaps(netip.PrefixFrom(ip.Gateway, 32)) {
+				return networking.Mesh{}, errNetwork
+			}
+			for _, resolver := range ip.Resolvers {
+				if !resolver.Is4() || resolver == ip.Prefix.Addr() || t.Overlaps(netip.PrefixFrom(resolver, 32)) {
+					return networking.Mesh{}, errNetwork
+				}
+			}
+			node.IPv4, node.Gateway4, node.Resolvers = ip.Prefix, ip.Gateway, ip.Resolvers
+		}
+		mesh.Nodes[name] = node
 		if mesh.Operator != nil {
 			continue
 		}
@@ -92,11 +105,6 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 			!slices.Contains([]string{intent.Prepared, intent.Installing}, trust.Pending) {
 			return Request{}, mesh, errRequest
 		}
-		// Additional signers must have their own recovery socket and join
-		// via a different, registered control plane in this cluster.
-		if role == "controlplane" && (!c.Tunnel.RecoveryEndpoint(name) || !c.Tunnel.HasManagementPeer()) {
-			return Request{}, mesh, errRequest
-		}
 	}
 	r, err := enrolledRequest(c, name, mesh)
 	return r, mesh, err
@@ -107,7 +115,7 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Request, error) {
 	m := c.Machines[name]
 	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
-	if err != nil || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" || m.Arch == "amd64" && m.Firmware != "bios" ||
+	if err != nil || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" || !intent.SupportedFirmware(m.Arch, m.Firmware) ||
 		m.Provisioning == nil && mesh.Operator == nil || m.Provisioning != nil && m.Address+"/32" == m.Provisioning.AdminIPv4 {
 		return Request{}, errRequest
 	}
@@ -129,6 +137,7 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		r.AdditionalSANs = []netip.Addr{r.Endpoint}
 		r.MeshIP = mesh.Nodes[name].Tunnel
 		r.Endpoint = mesh.Nodes[mesh.Hub].Tunnel
+		r.apiHosts = apiRecords(c.Tunnel)
 		if m.Role == "controlplane" && len(c.ControlPlanes()) > 1 {
 			r.serviceAccountIssuer = c.Cluster.Trust.ServiceAccountIssuer
 			if r.serviceAccountIssuer == "" {
@@ -137,7 +146,7 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 		}
 		return r, nil
 	}
-	r.Link = m.Provisioning.Link
+	r.Link, r.uplinkMAC = m.Provisioning.Link, m.Identity.MAC
 	if !r.validTarget() {
 		return Request{}, errRequest
 	}
@@ -168,6 +177,7 @@ func installationRequest(c intent.Config, role string, private []byte) (Request,
 func (r Request) withNetwork(mesh networking.Mesh, name string, private []byte) (Request, error) {
 	if r.MeshIP.IsValid() {
 		var err error
+		r.uplinkMAC = mesh.Nodes[name].MAC
 		r.NetworkPatch, err = mesh.Render(name, private)
 		if err != nil {
 			return Request{}, err

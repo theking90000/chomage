@@ -182,7 +182,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 	if !r.MeshIP.IsValid() || !r.validTarget() {
 		return 0, 0, false
 	}
-	var link, dhcp, wg object
+	var alias, link, dhcp, wg object
 	rules := map[string]object{}
 	block, resolver := false, false
 	for _, doc := range docs {
@@ -190,6 +190,11 @@ func mesh(r Request, docs []object) (int, int, bool) {
 			return 0, 0, false
 		}
 		switch text(doc, "kind") {
+		case "LinkAliasConfig":
+			if alias != nil || !intent.MAC(r.uplinkMAC) || !reflect.DeepEqual(doc, uplinkAlias(r.uplinkMAC)) {
+				return 0, 0, false
+			}
+			alias = doc
 		case "LinkConfig":
 			if link != nil || !validLink(text(doc, "name")) || doc["up"] != true || !only(doc, "apiVersion", "kind", "name", "up", "addresses", "routes") {
 				return 0, 0, false
@@ -231,6 +236,9 @@ func mesh(r Request, docs []object) (int, int, bool) {
 		default:
 			return 0, 0, false
 		}
+	}
+	if r.uplinkMAC != "" && (alias == nil || text(link, "name") != networking.UplinkAlias) {
+		return 0, 0, false
 	}
 	if !block || link == nil || wg == nil || dhcp != nil && text(dhcp, "name") != text(link, "name") || !uplink(link, dhcp != nil) {
 		return 0, 0, false

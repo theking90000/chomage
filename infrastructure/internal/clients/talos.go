@@ -95,7 +95,7 @@ func (t *Talos) Resources(ctx context.Context, node, ns, kind string) ([]byte, e
 		if err != nil {
 			return nil, ErrTalos
 		}
-		meta := map[string]string{"id": md.ID(), "type": md.Type(), "namespace": md.Namespace(), "phase": md.Phase().String()}
+		meta := map[string]string{"id": md.ID(), "type": md.Type(), "namespace": md.Namespace(), "phase": md.Phase().String(), "version": md.Version().String()}
 		if enc.Encode(map[string]any{"node": node, "metadata": meta, "spec": spec}) != nil || buf.Len() > 16<<20 {
 			return nil, ErrTalos
 		}

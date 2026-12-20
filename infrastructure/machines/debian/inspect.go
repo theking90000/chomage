@@ -40,7 +40,16 @@ var (
 )
 
 //go:embed inspect.sh
-var script []byte
+var inventory []byte
+
+//go:embed secureboot.py
+var secureBootProbe string
+
+//go:embed grub.py
+var grubProbe string
+
+var bootProbes = secureBootProbe + "\n" + grubProbe
+var script = bytes.Replace(inventory, []byte("# BOOT_PROBES"), []byte(bootProbes), 1)
 
 const inspectProgram = "/bin/sh -eu -s"
 
@@ -73,11 +82,6 @@ const maxOutput = 1 << 20
 
 var wholeDisk = regexp.MustCompile(`^/dev/((sd|vd|xvd)[a-z]{1,3}|nvme[0-9]+n[1-9][0-9]*|mmcblk[0-9]+)$`)
 
-func validMAC(raw string) bool {
-	m, err := net.ParseMAC(raw)
-	return err == nil && len(m) == 6 && m.String() == raw && m[0]&1 == 0 && raw != "00:00:00:00:00:00"
-}
-
 func (t Target) validate(full bool) (ssh.PublicKey, error) {
 	if !intent.Address(t.Address) || len(t.HostKey) > 160 || t.User != "" && t.User != "root" && t.User != "debian" {
 		return nil, ErrInvalidTarget
@@ -90,21 +94,17 @@ func (t Target) validate(full bool) (ssh.PublicKey, error) {
 	i := t.Identity
 	if (full || t.Link != "") && !uplink(t.Link) ||
 		(full || i.UUID != "") && !intent.UUID(i.UUID) ||
-		(full || i.MAC != "") && !validMAC(i.MAC) ||
+		(full || i.MAC != "") && !intent.MAC(i.MAC) ||
 		(full || i.Disk != "") && !wholeDisk.MatchString(i.Disk) ||
 		(full || i.Bytes != 0) && (i.Bytes < 2<<30 || i.Bytes%512 != 0) ||
 		(full || t.Arch != "") && t.Arch != "amd64" && t.Arch != "arm64" ||
 		(full || t.Firmware != "") && t.Firmware != "bios" && t.Firmware != "uefi" {
 		return nil, ErrInvalidTarget
 	}
-	if t.Arch != "" && t.Firmware != "" && !supportedPlatform(t.Arch, t.Firmware) {
+	if t.Arch != "" && t.Firmware != "" && !intent.SupportedFirmware(t.Arch, t.Firmware) {
 		return nil, ErrUnsupported
 	}
 	return pin, nil
-}
-
-func supportedPlatform(arch, firmware string) bool {
-	return arch == "amd64" && firmware == "bios" || arch == "arm64" && firmware == "uefi"
 }
 
 // Inspect requires a complete hardware identity, a pinned host key and the

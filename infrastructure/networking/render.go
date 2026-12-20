@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
@@ -38,26 +39,44 @@ type ports struct {
 	Ports    []uint16 `yaml:"ports"`
 }
 type document struct {
-	APIVersion  string    `yaml:"apiVersion"`
-	Kind        string    `yaml:"kind"`
-	Name        string    `yaml:"name,omitempty"`
-	Up          bool      `yaml:"up,omitempty"`
-	MTU         uint16    `yaml:"mtu,omitempty"`
-	Addresses   []address `yaml:"addresses,omitempty"`
-	Routes      []route   `yaml:"routes,omitempty"`
-	ClientID    string    `yaml:"clientIdentifier,omitempty"`
-	Nameservers []address `yaml:"nameservers,omitempty"`
-	PrivateKey  string    `yaml:"privateKey,omitempty"`
-	ListenPort  uint16    `yaml:"listenPort,omitempty"`
-	Peers       []peer    `yaml:"peers,omitempty"`
-	Selector    *ports    `yaml:"portSelector,omitempty"`
-	Ingress     any       `yaml:"ingress,omitempty"`
+	APIVersion   string            `yaml:"apiVersion"`
+	Kind         string            `yaml:"kind"`
+	Name         string            `yaml:"name,omitempty"`
+	Up           bool              `yaml:"up,omitempty"`
+	MTU          uint16            `yaml:"mtu,omitempty"`
+	Addresses    []address         `yaml:"addresses,omitempty"`
+	Routes       []route           `yaml:"routes,omitempty"`
+	ClientID     string            `yaml:"clientIdentifier,omitempty"`
+	Nameservers  []address         `yaml:"nameservers,omitempty"`
+	PrivateKey   string            `yaml:"privateKey,omitempty"`
+	ListenPort   uint16            `yaml:"listenPort,omitempty"`
+	Peers        []peer            `yaml:"peers,omitempty"`
+	LinkSelector map[string]string `yaml:"selector,omitempty"`
+	Selector     *ports            `yaml:"portSelector,omitempty"`
+	Ingress      any               `yaml:"ingress,omitempty"`
 }
 
 func host(a netip.Addr) netip.Prefix { return netip.PrefixFrom(a, a.BitLen()) }
 
+// UplinkAlias is local to one machine. Talos resolves it to the physical
+// link before creating address, route and DHCP resources.
+const UplinkAlias = "uplink0"
+
+// UplinkSelector uses the hardware address only on drivers that report no
+// permanent address. Never accept a different permanent address.
+func UplinkSelector(mac string) string {
+	return fmt.Sprintf(`mac(size(link.permanent_addr) == 0 ? link.hardware_addr : link.permanent_addr) == %q`, mac)
+}
+
 func (n Node) uplink() []document {
-	link := document{Kind: "LinkConfig", Name: n.Link, Up: true}
+	name := n.Link
+	var docs []document
+	if n.MAC != "" {
+		name = UplinkAlias
+		docs = append(docs, document{Kind: "LinkAliasConfig", Name: name,
+			LinkSelector: map[string]string{"match": UplinkSelector(n.MAC)}})
+	}
+	link := document{Kind: "LinkConfig", Name: name, Up: true}
 	for _, v := range []struct {
 		local   netip.Prefix
 		gateway netip.Addr
@@ -75,9 +94,9 @@ func (n Node) uplink() []document {
 		// family. Explicit zero-prefix destinations fail validation.
 		link.Routes = append(link.Routes, route{Gateway: v.gateway.String()})
 	}
-	docs := []document{link}
+	docs = append(docs, link)
 	if n.DHCP4 {
-		docs = append(docs, document{Kind: "DHCPv4Config", Name: n.Link, ClientID: "mac"})
+		docs = append(docs, document{Kind: "DHCPv4Config", Name: name, ClientID: "mac"})
 	}
 	if len(n.Resolvers) > 0 {
 		resolver := document{Kind: "ResolverConfig"}
@@ -277,6 +296,34 @@ func (m Mesh) Render(name string, privateKey []byte) ([]byte, error) {
 		PrivateKey: base64.StdEncoding.EncodeToString(privateKey), ListenPort: wg.ListenPort,
 		Addresses: []address{{host(n.Tunnel).String()}}, Peers: wg.Peers, Routes: wg.Routes})
 	docs = append(docs, m.firewall(name, others, wg)...)
+	return encodeNetwork(docs)
+}
+
+// BootNetwork gives the RAM installer one temporary peer. No cluster key,
+// application network or public maintenance port belongs in the boot image.
+func (n Node) BootNetwork(admin netip.Prefix, operator netip.Addr, port uint16, private []byte, public string) ([]byte, error) {
+	if !operator.Is4() || !operator.IsPrivate() || !n.Tunnel.Is4() || !n.Tunnel.IsPrivate() ||
+		n.Tunnel == operator || admin.Bits() != 32 || !admin.Addr().Is4() ||
+		!intent.TunnelUDPPort(int(port)) || port == 4789 || n.MAC == "" || !n.validLink() {
+		return nil, errors.New("invalid temporary installer network")
+	}
+	dst := host(operator).String()
+	docs := append(n.uplink(),
+		document{Kind: "WireguardConfig", Name: tunnelLink, Up: true, MTU: WireGuardMTU,
+			PrivateKey: base64.StdEncoding.EncodeToString(private), ListenPort: port,
+			Addresses: []address{{host(n.Tunnel).String()}},
+			Peers:     []peer{{PublicKey: public, AllowedIPs: []string{dst}}},
+			Routes:    []route{{Source: n.Tunnel.String(), Destination: dst}}},
+		document{Kind: "NetworkDefaultActionConfig", Ingress: "block"},
+		document{Kind: "NetworkRuleConfig", Name: "boot-wireguard",
+			Selector: &ports{"udp", []uint16{port}}, Ingress: []subnet{{admin.String()}}},
+		document{Kind: "NetworkRuleConfig", Name: "boot-maintenance",
+			Selector: &ports{"tcp", []uint16{constants.ApidPort}}, Ingress: []subnet{{dst}}},
+	)
+	return encodeNetwork(docs)
+}
+
+func encodeNetwork(docs []document) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("---\n")
 	w := yaml.NewEncoder(&buf)

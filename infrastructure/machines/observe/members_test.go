@@ -277,6 +277,38 @@ func TestJoinedWaitsOnlyForTheNewWorker(t *testing.T) {
 	}
 }
 
+func TestJoiningControlPlaneWaitsForRoleLabel(t *testing.T) {
+	_, c := memberViews(t, memberIntent(t, intent.Installing))
+	f := memberTranscript(t, c)
+	west := c.Machines["west"]
+	west.Role = "controlplane"
+	c.Machines["west"] = west
+	c.Tunnel.Members = intent.Topology{}
+	check := extensionCheck(t, c, nil)
+	check.joining = "west"
+	read := func(want error) {
+		t.Helper()
+		_, err := check.nodes(t.Context(), f, nil, nil)
+		if !errors.Is(err, want) {
+			t.Fatalf("got %v, want %v", err, want)
+		}
+	}
+	read(ErrJoinPending)
+	check.joining = ""
+	read(errMembers)
+	check.joining = "west"
+	replaceMember(t, f.kubeData, nodesPath, westIP, eastIP)
+	read(errMembers)
+	f = memberTranscript(t, c)
+	replaceMember(t, f.kubeData, nodesPath, `"kubernetes.io/hostname":"talos-west"`, `"kubernetes.io/hostname":"talos-west","node-role.kubernetes.io/control-plane":""`)
+	read(nil)
+	west.Role = "worker"
+	c.Machines["west"] = west
+	check = extensionCheck(t, c, nil)
+	check.joining = "west"
+	read(errMembers)
+}
+
 func TestControlPlaneAdmissionRequiresExactVoters(t *testing.T) {
 	_, f := newFake(t)
 	expected := map[string]string{"alpha": hubNodeIP, "east": eastIP, "west": westIP}

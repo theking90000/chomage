@@ -48,7 +48,7 @@ func testTLS(t *testing.T, ips ...string) *tls.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert := x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	cert := x509.Certificate{DNSNames: []string{"kubernetes.default.svc"}, SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
 	for _, ip := range ips {
 		cert.IPAddresses = append(cert.IPAddresses, net.ParseIP(ip))
 	}

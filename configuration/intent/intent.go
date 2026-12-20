@@ -79,7 +79,6 @@ const (
 )
 
 // Provisioning records public facts verified over the enrollment SSH session.
-// The initial provider network uses a DHCPv4 lease on the named uplink.
 type Provisioning struct {
 	User      string `yaml:"user,omitempty"`
 	Port      uint16 `yaml:"port,omitempty"`
@@ -123,6 +122,15 @@ type Machine struct {
 	// A Talos read can identify the uplink without any earlier SSH session.
 	// This value is never an instance field.
 	ObservedLink string `yaml:"-" json:",omitempty"`
+	// Only the installer and authenticated Talos reads supply this observation.
+	ObservedIPv4 *StaticIPv4 `yaml:"-" json:"-"`
+}
+
+// StaticIPv4 describes the physical uplink on one verified machine.
+type StaticIPv4 struct {
+	Prefix    netip.Prefix
+	Gateway   netip.Addr
+	Resolvers []netip.Addr
 }
 
 func (m Machine) Uplink() string {
@@ -130,6 +138,12 @@ func (m Machine) Uplink() string {
 		return m.Provisioning.Link
 	}
 	return m.ObservedLink
+}
+
+// MAC reports whether raw is a canonical, nonzero unicast Ethernet address.
+func MAC(raw string) bool {
+	m, err := net.ParseMAC(raw)
+	return err == nil && len(m) == 6 && m.String() == raw && m[0]&1 == 0 && raw != "00:00:00:00:00:00"
 }
 
 type Identity struct {
@@ -249,6 +263,12 @@ func Address(s string) bool {
 	return err == nil && a.IsGlobalUnicast() && !a.Is4In6() && a.Zone() == "" && a.String() == s
 }
 
+// SupportedFirmware checks a fully specified machine, including observed guests.
+func SupportedFirmware(arch, firmware string) bool {
+	return arch == "amd64" && (firmware == "bios" || firmware == "uefi") ||
+		arch == "arm64" && firmware == "uefi"
+}
+
 // NeedsDiscovery distinguishes a new request from enrolled hardware.
 // A partially populated identity is invalid and can never fall back to discovery.
 func (m Machine) NeedsDiscovery() bool { return m.Identity == (Identity{}) }
@@ -286,7 +306,7 @@ func (m Machine) validate(discover bool) error {
 	if m.Arch != "amd64" && m.Arch != "arm64" {
 		return errors.New("arch must be amd64 or arm64")
 	}
-	if m.Firmware != "uefi" && (m.Firmware != "bios" || m.Arch != "amd64") {
+	if !SupportedFirmware(m.Arch, m.Firmware) {
 		return errors.New("firmware incompatible with arch")
 	}
 	if m.ObservedLink != "" && (!uplink.MatchString(m.ObservedLink) || m.ObservedLink == "lo" || m.Uplink() != m.ObservedLink) {
@@ -301,8 +321,7 @@ func (m Machine) validate(discover bool) error {
 	if !UUID(id.UUID) {
 		return errors.New("identity.uuid is invalid")
 	}
-	mac, err := net.ParseMAC(id.MAC)
-	if err != nil || len(mac) != 6 || mac.String() != id.MAC || mac[0]&1 != 0 || id.MAC == "00:00:00:00:00:00" {
+	if !MAC(id.MAC) {
 		return errors.New("identity.mac must be a canonical unicast MAC")
 	}
 	if !diskRE.MatchString(id.Disk) || id.Bytes < 2<<30 || id.Bytes%512 != 0 {

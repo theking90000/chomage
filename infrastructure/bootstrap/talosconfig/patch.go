@@ -8,6 +8,8 @@ import (
 	"slices"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 type object = map[string]any
@@ -113,11 +115,22 @@ func validSingle(r Request) bool {
 	return !r.IPv4.Overlaps(pods) && !r.IPv4.Overlaps(services) && !pods.Contains(gw) && !services.Contains(gw)
 }
 
+func uplinkAlias(mac string) object {
+	return kind("LinkAliasConfig", object{"name": networking.UplinkAlias,
+		"selector": object{"match": networking.UplinkSelector(mac)}})
+}
+
 func single(r Request) []object {
-	link := kind("LinkConfig", object{"name": r.Link, "up": true})
-	docs := []object{link}
+	name := r.Link
+	var docs []object
+	if r.uplinkMAC != "" {
+		name = networking.UplinkAlias
+		docs = append(docs, uplinkAlias(r.uplinkMAC))
+	}
+	link := kind("LinkConfig", object{"name": name, "up": true})
+	docs = append(docs, link)
 	if !r.IPv4.IsValid() {
-		docs = append(docs, kind("DHCPv4Config", object{"name": r.Link, "clientIdentifier": "mac"}))
+		docs = append(docs, kind("DHCPv4Config", object{"name": name, "clientIdentifier": "mac"}))
 	} else {
 		link["addresses"] = []object{{"address": r.IPv4.String()}}
 		var routes []object
@@ -187,6 +200,7 @@ func patches(r Request) ([]byte, []byte, error) {
 		}
 		docs = append(docs, network...)
 		docs = append(docs, r.additional...)
+		docs = append(docs, r.apiHosts...)
 	}
 	if r.Role == "controlplane" {
 		remove = append(remove, kind("KubeFlannelCNIConfig", object{"$patch": "delete"}))

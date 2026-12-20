@@ -67,12 +67,18 @@ The watcher needs permission to configure that interface, Linux wireguard-tools 
 
 Single-relay configurations and direct links work without this process. Restart the interface and watcher with a fresh export after changing keys, routes or relay permissions. The watcher stops if the live keys or allowed IPs differ from every authorized configuration.
 
+## Physical uplink
+
+New installations use Talos [LinkAliasConfig](https://docs.siderolabs.com/talos/v1.14/reference/configuration/network/linkaliasconfig) to bind `uplink0` to the verified MAC of one physical interface. The selector checks the permanent MAC. It uses the active MAC only when the driver reports no permanent address. The alias is local to the node. Static addresses, routes and DHCP use the alias in both the temporary and installed configurations.
+
+Talos reports the kernel device name in address status. Chomage verifies the MAC and alias before accepting a renamed device, then checks the management address on that device. Duplicate matches or conflicting permanent addresses stop installation. When admitting another member, Chomage preserves each enrolled node's existing uplink configuration, including older links selected by name.
+
 ## API and custody
 
 - Give `PublicKey` exactly 32 raw WireGuard private key bytes from a
   dedicated secret source. Put only its base64 **public** result into
   `Node.PublicKey`. Each node must have a different key and tunnel IP.
-- Set one physical `Node.Link` and either `DHCP4` or both `IPv4` and
+- Set the observed `Node.Link` and verified `Node.MAC` for fresh installations. Supply either `DHCP4` or both `IPv4` and
   `Gateway4`. Static prefixes retain the host address, for example
   `192.168.10.17/24`. Optional static IPv6 needs both `IPv6` and `Gateway6`.
   [LinkConfig](https://docs.siderolabs.com/talos/v1.14/reference/configuration/network/linkconfig)

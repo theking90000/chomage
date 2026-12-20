@@ -105,11 +105,13 @@ func (s *secrets) kubeAdmin(r Request, issuer *tls.Certificate) ([]byte, error) 
 		return nil, errVerify
 	}
 	name := "admin@" + r.Name
+	cluster := object{"certificate-authority-data": s.Certs.K8s.Crt, "server": r.clusterEndpoint()}
+	if r.NodeCount > 1 {
+		cluster["tls-server-name"] = intent.KubernetesServerName
+	}
 	doc := object{
 		"apiVersion": "v1", "kind": "Config", "current-context": name,
-		"clusters": []object{{"name": r.Name, "cluster": object{
-			"certificate-authority-data": s.Certs.K8s.Crt, "server": r.clusterEndpoint(),
-		}}},
+		"clusters": []object{{"name": r.Name, "cluster": cluster}},
 		"contexts": []object{{"name": name, "context": object{
 			"cluster": r.Name, "namespace": "default", "user": name,
 		}}},

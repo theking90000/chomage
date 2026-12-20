@@ -16,7 +16,12 @@ import (
 
 func resource(t *testing.T, ip, ns, kind, id string, spec any) string {
 	t.Helper()
-	v, err := json.Marshal(map[string]any{"node": ip, "metadata": map[string]string{"id": id, "type": kind, "namespace": ns, "phase": "running"}, "spec": spec})
+	return versionedResource(t, ip, ns, kind, id, "", spec)
+}
+
+func versionedResource(t *testing.T, ip, ns, kind, id, version string, spec any) string {
+	t.Helper()
+	v, err := json.Marshal(map[string]any{"node": ip, "metadata": map[string]string{"id": id, "type": kind, "namespace": ns, "phase": "running", "version": version}, "spec": spec})
 	if err != nil {
 		t.Fatal(err)
 	}

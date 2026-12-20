@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -47,7 +48,7 @@ func sample(arm bool) sections {
 		"routes4": `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","metric":100,"flags":["onlink"]},{"dst":"192.0.2.0/24","dev":"eth0","prefsrc":"192.0.2.10"},{"dst":"198.51.100.5","dev":"eth0","gateway":"192.0.2.1"},{"dst":"10.1.0.0/24","dev":"other"}]`,
 		"routes6": `[{"dst":"default","gateway":"fe80::1","dev":"eth0","metric":1024,"flags":["onlink"],"expires":500,"nhid":19}]`,
 		"memory":  "MemTotal: 1048576 kB\nMemAvailable: 524288 kB\nSwapTotal: 2048 kB\nSwapFree: 1024 kB\n",
-		"kernel":  "CONFIG_KEXEC=y", "fileload": "CONFIG_KEXEC_FILE=y", "loaded": "0", "disabled": "0", "tool": "0", "guard": "clear", "idle": "1",
+		"grub":    "none", "kernel": "CONFIG_KEXEC=y", "fileload": "CONFIG_KEXEC_FILE=y", "loaded": "0", "disabled": "0", "tool": "0", "guard": "clear", "idle": "1",
 		"lockdown": "[none] integrity confidentiality", "secureboot": "",
 	}
 	var partitions []string
@@ -98,7 +99,7 @@ func TestProfiles(t *testing.T) {
 		if f.MemoryBytes != 1<<30 || f.AvailableBytes != 512<<20 || f.SwapTotalBytes != 2<<20 || f.SwapFreeBytes != 1<<20 || !f.KexecConfigured || !f.KexecFileConfigured || f.KexecLoaded || f.KexecDisabled || f.KexecTool || f.Lockdown != "none" {
 			t.Fatal("incorrect kernel or memory state")
 		}
-		if f.Link.Address != pin.Address || f.Link.Name != "eth0" || f.Link.MTU != 1500 || f.Link.otherLinks || f.Link.PrefixLength != 24 || f.Link.Gateway != "192.0.2.1" || f.Link.MAC != pin.Identity.MAC || len(f.Link.Routes) != 4 {
+		if f.Link.Address != pin.Address || f.Link.Name != "eth0" || f.Link.MTU != 1500 || f.Link.PrefixLength != 24 || f.Link.Gateway != "192.0.2.1" || f.Link.MAC != pin.Identity.MAC || len(f.Link.Routes) != 4 {
 			t.Fatal("wrong active network")
 		}
 		if arm && f.SecureBoot != "unknown" || !arm && f.SecureBoot != "not-applicable" {
@@ -107,11 +108,47 @@ func TestProfiles(t *testing.T) {
 	}
 }
 
+func TestStaticIPv4Inspection(t *testing.T) {
+	host, _ := syntheticKey(t)
+	req := bootRequest()
+	req.Target.HostKey = hostLine(host)
+	v := bootSample(false)
+	v["methods4"] = "lo loopback\neth1 dhcp\neth0 static"
+	v["resolvers"] = "127.0.0.53\n192.0.2.53\n192.0.2.53\n198.51.100.53"
+	v["routes4"] = `[{"dst":"default","gateway":"203.0.113.1","dev":"eth0","flags":["onlink"]}]`
+	f, err := parse(req.Target, envelope(v))
+	if err != nil || !f.Link.StaticIPv4 || f.Link.PrefixLength != 24 || f.Link.Gateway != "203.0.113.1" ||
+		!reflect.DeepEqual(f.Link.Resolvers, []netip.Addr{netip.MustParseAddr("192.0.2.53"), netip.MustParseAddr("198.51.100.53")}) {
+		t.Fatal("missing verified static uplink", err)
+	}
+	pinned, err := req.Pin(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Link.Resolvers[0] = netip.MustParseAddr("192.0.2.54")
+	if !errors.Is(pinned.Preflight(f), ErrIdentity) {
+		t.Fatal("resolver changes escaped the approved inventory")
+	}
+	v["methods4"] = "eth0 dhcp\neth1 static"
+	f, err = parse(req.Target, envelope(v))
+	if err != nil || f.Link.StaticIPv4 || len(f.Link.Resolvers) != 0 || !errors.Is(pinned.Preflight(f), ErrIdentity) {
+		t.Fatal("changed DHCP behavior or allowed a mode change", err)
+	}
+	v["methods4"] = "eth0 static\neth0 dhcp"
+	assertFailure(t, req.Target, envelope(v), ErrUnsupported)
+	v["methods4"] = "eth0 static"
+	v["resolvers"] = "127.0.0.53"
+	assertFailure(t, req.Target, envelope(v), ErrUnsupported)
+	v["resolvers"] = "192.0.2.53"
+	v["links"] = strings.Replace(v["links"], `"prefixlen":24`, `"prefixlen":24,"dynamic":true`, 1)
+	assertFailure(t, req.Target, envelope(v), ErrUnsupported)
+}
+
 func TestDeviceTreeAndIPv6(t *testing.T) {
 	v := sample(true)
 	v["uuid"] = "/sys/firmware/devicetree/base/vm,uuid " + strings.ReplaceAll(uuid, "-", "")
 	v["virtualization"], v["kvm"] = "qemu", "kvm"
-	v["secureboot"], v["lockdown"] = "1", "none [integrity] confidentiality"
+	v["secureboot"], v["lockdown"] = "enabled", "none [integrity] confidentiality"
 	v["loaded"], v["disabled"], v["tool"] = "1", "1", "1"
 	pin := Target{Address: "2001:db8::10"}
 	v["ssh"] = "2001:db8::1 30100 2001:db8::10 22"

@@ -2,6 +2,7 @@ package talosconfig
 
 import (
 	"context"
+	"net/netip"
 	"reflect"
 	"slices"
 
@@ -17,7 +18,7 @@ type PeerChange struct {
 }
 
 // PlanPeerChange binds a native desired payload to the authenticated
-// configuration on this boot. The observed bytes are comparison input only.
+// configuration on this boot. Only validated uplink settings are reused.
 func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, private, secrets []byte, keys map[string][]byte) (PeerChange, error) {
 	if err := ctx.Err(); err != nil {
 		return PeerChange{}, err
@@ -30,9 +31,35 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 	if err != nil || before.Machines[name].Role == "" {
 		return PeerChange{}, errRequest
 	}
+	// A later admission may run from a different workstation. Reconstruct
+	// this host's physical uplink from the authenticated configuration.
+	m := after.Machines[name]
+	docs, err := configDocuments(current)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	link := m.Uplink()
+	alias := docs["LinkAliasConfig/"+networking.UplinkAlias]
+	if alias != nil {
+		if !reflect.DeepEqual(alias, uplinkAlias(m.Identity.MAC)) {
+			return PeerChange{}, errNetwork
+		}
+		link = networking.UplinkAlias
+	}
+	m.ObservedIPv4, err = installedIPv4(docs, link)
+	if err != nil {
+		return PeerChange{}, err
+	}
+	after.Machines[name] = m
 	desiredMesh, err := TunnelMesh(after)
 	if err != nil {
 		return PeerChange{}, err
+	}
+	if alias == nil {
+		// Admission must not migrate an existing name-bound uplink.
+		node := desiredMesh.Nodes[name]
+		node.MAC = ""
+		desiredMesh.Nodes[name] = node
 	}
 	s, err := parseSecrets(secrets)
 	if err != nil {
@@ -47,22 +74,6 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 	r, err := enrolledRequest(after, name, desiredMesh)
 	if err != nil {
 		return PeerChange{}, err
-	}
-	// The CLI may be using a different gateway today. Admission can
-	// preserve an existing private endpoint, never silently change one.
-	docs, err := configDocuments(current)
-	if err != nil {
-		return PeerChange{}, err
-	}
-	stored := text(docs["KubeClusterConfig"], "endpoint")
-	for _, id := range before.ControlPlanes() {
-		r.Endpoint = desiredMesh.Nodes[id].Tunnel
-		if stored == r.clusterEndpoint() {
-			break
-		}
-	}
-	if stored != r.clusterEndpoint() {
-		return PeerChange{}, errVerify
 	}
 	r, err = r.withNetwork(desiredMesh, name, private)
 	if err != nil {
@@ -89,6 +100,36 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 		clear(desired)
 	}
 	return change, nil
+}
+
+// Read only the typed inputs to the native renderer. verifyPeerChange
+// checks that every uplink and resolver field survives regeneration.
+func installedIPv4(docs map[string]object, name string) (*intent.StaticIPv4, error) {
+	if docs["DHCPv4Config/"+name] != nil {
+		return nil, nil
+	}
+	link := docs["LinkConfig/"+name]
+	addresses, routes := members(link, "addresses"), members(link, "routes")
+	if len(addresses) != 1 || !uplink(link, false) {
+		return nil, errNetwork
+	}
+	prefix, err := netip.ParsePrefix(text(addresses[0], "address"))
+	if err != nil {
+		return nil, errNetwork
+	}
+	gateway, err := netip.ParseAddr(text(routes[len(routes)-1], "gateway"))
+	if err != nil {
+		return nil, errNetwork
+	}
+	ip := &intent.StaticIPv4{Prefix: prefix, Gateway: gateway}
+	for _, ns := range members(docs["ResolverConfig"], "nameservers") {
+		resolver, err := netip.ParseAddr(text(ns, "address"))
+		if err != nil {
+			return nil, errNetwork
+		}
+		ip.Resolvers = append(ip.Resolvers, resolver)
+	}
+	return ip, nil
 }
 
 func verifyPeerChange(previous, desired []byte, prior, next intent.Config, name, joining string, keys map[string][]byte) (PeerChange, error) {

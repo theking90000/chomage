@@ -67,8 +67,24 @@ func Decode(data []byte, out any) bool {
 // Resources parses a stream of COSI resource documents. Match
 // the node, namespace, type, lifecycle and unique object ID on every record.
 func Resources[T any](b []byte, node, ns, kind string) (map[string]T, bool) {
+	return decodeResources(b, node, ns, kind, func(spec T, _ string) T { return spec })
+}
+
+// Versioned keeps a COSI resource's update version with its spec.
+type Versioned[T any] struct {
+	Spec    T
+	Version string
+}
+
+func VersionedResources[T any](b []byte, node, ns, kind string) (map[string]Versioned[T], bool) {
+	return decodeResources(b, node, ns, kind, func(spec T, version string) Versioned[T] {
+		return Versioned[T]{Spec: spec, Version: version}
+	})
+}
+
+func decodeResources[T, V any](b []byte, node, ns, kind string, value func(T, string) V) (map[string]V, bool) {
 	d := json.NewDecoder(bytes.NewReader(b))
-	out := make(map[string]T)
+	out := make(map[string]V)
 	for {
 		var raw json.RawMessage
 		err := d.Decode(&raw)
@@ -77,7 +93,7 @@ func Resources[T any](b []byte, node, ns, kind string) (map[string]T, bool) {
 		}
 		var r struct {
 			Node     string
-			Metadata struct{ Namespace, Type, Phase, ID string }
+			Metadata struct{ Namespace, Type, Phase, ID, Version string }
 			Spec     *T
 		}
 		valid := err == nil && len(out) < 2048 && Decode(raw, &r)
@@ -90,6 +106,6 @@ func Resources[T any](b []byte, node, ns, kind string) (map[string]T, bool) {
 		if _, ok := out[r.Metadata.ID]; ok {
 			return nil, false
 		}
-		out[r.Metadata.ID] = *r.Spec
+		out[r.Metadata.ID] = value(*r.Spec, r.Metadata.Version)
 	}
 }

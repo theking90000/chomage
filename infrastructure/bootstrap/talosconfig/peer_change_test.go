@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -101,6 +103,84 @@ func TestNativePeerChanges(t *testing.T) {
 	}
 }
 
+func TestAdmissionKeepsExistingNamedLink(t *testing.T) {
+	f, secrets := peerFixture(t)
+	r, mesh, err := installationTarget(f.c, "controlplane")
+	must(t, err)
+	node := mesh.Nodes["beacon"]
+	node.MAC = ""
+	mesh.Nodes["beacon"] = node
+	r, err = r.withNetwork(mesh, "beacon", f.keys["beacon"])
+	must(t, err)
+	defer clear(r.NetworkPatch)
+	r.Secrets = secrets
+	raw, err := Generate(t.Context(), r)
+	must(t, err)
+	defer clear(raw)
+	f.enroll(t, "west", "198.51.100.9")
+	change := checkedPeerPlan(t, f, "beacon", secrets, raw)
+	docs, err := configDocuments(change.Payload)
+	must(t, err)
+	if docs["LinkAliasConfig/uplink0"] != nil || docs["DHCPv4Config/ens3"] == nil {
+		t.Fatal("peer admission changed an existing name-bound interface")
+	}
+}
+
+func TestStaticUplinkSurvivesAdmission(t *testing.T) {
+	f, secrets := controlPlaneFixture(t, "")
+	f.c.Cluster.Trust.ServiceAccountIssuer = "https://10.68.0.1:6443"
+	f.enroll(t, "west", "")
+	m := f.c.Machines["west"]
+	m.Role, m.Address = "controlplane", "192.0.2.20"
+	static := &intent.StaticIPv4{
+		Prefix: cidr("192.0.2.20/24"), Gateway: ip("198.51.100.1"),
+		Resolvers: []netip.Addr{ip("192.0.2.53"), ip("203.0.113.53")},
+	}
+	m.ObservedIPv4 = static
+	f.c.Machines["west"] = m
+	f.c.Cluster.Trust.Pending = intent.Installing
+	r, err := InstallationRequest(f.c, f.keys["west"])
+	must(t, err)
+	defer clear(r.NetworkPatch)
+	r.Secrets = secrets
+	raw, err := Generate(t.Context(), r)
+	must(t, err)
+	defer clear(raw)
+	must(t, VerifySingle(f.c, r.Installer, raw))
+	docs, err := configDocuments(raw)
+	must(t, err)
+	if !reflect.DeepEqual(docs["LinkAliasConfig/uplink0"], uplinkAlias(m.Identity.MAC)) {
+		t.Fatal("wrong installed NIC selector")
+	}
+	routes := members(docs["LinkConfig/uplink0"], "routes")
+	if len(routes) != 2 || text(routes[0], "destination") != "198.51.100.1/32" ||
+		text(routes[1], "gateway") != "198.51.100.1" || docs["DHCPv4Config/uplink0"] != nil {
+		t.Fatal("missing direct route to off-prefix gateway")
+	}
+	// A fresh checkout has no Debian observations.
+	m.ObservedIPv4 = nil
+	f.c.Machines["west"] = m
+	if VerifySingle(f.c, r.Installer, raw) == nil {
+		t.Fatal("accepted a static payload for a DHCP target")
+	}
+	f.enroll(t, "east", "")
+	east := f.c.Machines["east"]
+	east.Role = "controlplane"
+	f.c.Machines["east"] = east
+	change := checkedPeerPlan(t, f, "west", secrets, raw)
+	changed, err := configDocuments(change.Payload)
+	must(t, err)
+	got, err := installedIPv4(changed, networking.UplinkAlias)
+	if err != nil || !reflect.DeepEqual(got, static) {
+		t.Fatal("admission changed the static uplink", err)
+	}
+	next, err := PlanPeerChange(t.Context(), f.c, "west", change.Payload, f.keys["west"], secrets, nil)
+	must(t, err)
+	if next.Payload != nil || next.Previous != next.Desired {
+		t.Fatal("repeated a completed peer change")
+	}
+}
+
 func TestPeerPlanRefusals(t *testing.T) {
 	f, secrets := peerFixture(t)
 	original := initialPayload(t, f, secrets)
@@ -182,7 +262,7 @@ func TestPeerDeltaRejectsOtherEdits(t *testing.T) {
 		"etcd":              {"", func(d object) { delete(d["cluster"].(object), "etcd") }},
 		"disk":              {"UnattendedInstallConfig", func(d object) { d["provisioning"].(object)["wipe"] = true }},
 		"identity":          {"HostnameConfig", func(d object) { d["hostname"] = "west" }},
-		"uplink":            {"LinkConfig/ens3", func(d object) { d["up"] = false }},
+		"uplink":            {"LinkConfig/uplink0", func(d object) { d["up"] = false }},
 		"mtu":               {wg, func(d object) { d["mtu"] = 1500 }},
 		"private key":       {wg, func(d object) { d["privateKey"] = marker }},
 		"peer key":          {wg, func(d object) { members(d, "peers")[0]["publicKey"] = marker }},
@@ -359,18 +439,34 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 }
 
 func TestControlPlaneAdmission(t *testing.T) {
+	t.Run("listening", func(t *testing.T) { testControlPlaneAdmission(t, "192.0.2.30:51820") })
+	t.Run("outbound", func(t *testing.T) { testControlPlaneAdmission(t, "") })
+}
+
+func controlPlaneFixture(t *testing.T, eastEndpoint string) (*joinFixture, []byte) {
+	t.Helper()
 	f, secrets := peerFixture(t)
 	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
 	tun := f.c.Tunnel
 	tun.Operator = &intent.TunnelPeer{PublicKey: op, Address: "10.68.0.254"}
 	tun.Members = intent.Topology{
-		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint},
+		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint, Relay: true},
 		"10.68.0.2": {Address: "10.68.0.2", Machine: "west", Endpoint: "192.0.2.20:51999"},
-		"10.68.0.3": {Address: "10.68.0.3", Machine: "east", Endpoint: "192.0.2.30:51820"},
+		"10.68.0.3": {Address: "10.68.0.3", Machine: "east", Endpoint: eastEndpoint},
+		"10.68.0.4": {Address: "10.68.0.4", Machine: "ahead"},
 	}
 	tun.ControlPlanes = map[string]bool{"beacon": true, "west": true, "east": true}
+	return f, secrets
+}
+
+func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
+	f, secrets := controlPlaneFixture(t, eastEndpoint)
+	tun := f.c.Tunnel
 	existing := initialPayload(t, f, secrets)
+	f.enroll(t, "ahead", "")
+	existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
+	worker := initialPayload(t, f, secrets)
 	const issuer = "https://10.68.0.1:6443"
 	f.c.Cluster.Trust.ServiceAccountIssuer = issuer
 	var second []byte
@@ -380,6 +476,7 @@ func TestControlPlaneAdmission(t *testing.T) {
 		m.Role = "controlplane"
 		f.c.Machines[name] = m
 		existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
+		worker = checkedPeerPlan(t, f, "ahead", secrets, worker).Payload
 		if second != nil {
 			second = checkedPeerPlan(t, f, "west", secrets, second).Payload
 		}
@@ -395,6 +492,37 @@ func TestControlPlaneAdmission(t *testing.T) {
 		if VerifyWorker(f.c, r.Installer, raw) == nil || r.Endpoint.String() != f.c.NodeAddress(f.c.Tunnel.Hub) || r.Endpoint == r.MeshIP {
 			t.Fatal("joined control plane lost its distinct identity or cluster endpoint")
 		}
+		for _, data := range [][]byte{raw, existing, worker} {
+			docs, err := configDocuments(data)
+			must(t, err)
+			if text(docs["KubeClusterConfig"], "endpoint") != privateAPIURL || docs["StaticHostConfig/10.68.0.4"] != nil {
+				t.Fatal("expected only control plane backends")
+			}
+			for _, id := range f.c.ControlPlanes() {
+				if !stringsMatch(list(docs["StaticHostConfig/"+f.c.NodeAddress(id)], "hostnames"), []string{privateAPIHost}) {
+					t.Fatal("missing private API backend", id)
+				}
+			}
+		}
+		_, after, err := f.c.JoinNetworks()
+		must(t, err)
+		if name == "east" && eastEndpoint == "" {
+			if after.Tunnel.RecoveryEndpoint(name) || bytes.Contains(raw, []byte(tun.Operator.PublicKey)) || bytes.Contains(raw, []byte(tun.Operator.Address+"/32")) {
+				t.Fatal("outbound control plane received direct operator access")
+			}
+			docs, err := configDocuments(raw)
+			must(t, err)
+			peers := members(docs[wgID], "peers")
+			if len(peers) != 2 || text(peers[0], "endpoint") != tun.Endpoint || text(peers[1], "endpoint") != tun.Members["10.68.0.2"].Endpoint {
+				t.Fatal("outbound control plane did not initiate both direct tunnels")
+			}
+			if change, err := WithNetworks(raw, after, name, nil, nil); err != nil || change != nil {
+				t.Fatal("unexpected second pass on outbound control plane", err)
+			}
+		}
+		if change, err := WithNetworks(worker, after, "ahead", nil, nil); err != nil || change != nil {
+			t.Fatal("unexpected second pass on worker", err)
+		}
 		for _, data := range [][]byte{existing, second, raw} {
 			if data == nil {
 				continue
@@ -408,8 +536,10 @@ func TestControlPlaneAdmission(t *testing.T) {
 		second = raw
 		// Moving the management client must leave existing hosts' persistent
 		// Kubernetes endpoint unchanged during the next admission.
-		f.c.Tunnel.DefaultEndpoint = tun.Endpoint
-		f.c.Tunnel.Hub = name
-		f.c.Tunnel.Endpoint = tun.Members[r.MeshIP.String()].Endpoint
+		if after.Tunnel.RecoveryEndpoint(name) {
+			f.c.Tunnel.DefaultEndpoint = tun.Endpoint
+			f.c.Tunnel.Hub = name
+			f.c.Tunnel.Endpoint = tun.Members[r.MeshIP.String()].Endpoint
+		}
 	}
 }

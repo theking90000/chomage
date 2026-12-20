@@ -60,11 +60,6 @@ func supported(c intent.Config) error {
 	if !c.Tunnel.HasManagementPeer() {
 		return errors.New("installation requires a management Network with a private recovery peer")
 	}
-	for _, name := range c.ControlPlanes() {
-		if !c.Tunnel.RecoveryEndpoint(name) {
-			return fmt.Errorf("control plane %s needs a WireGuard endpoint for private recovery before enrollment", name)
-		}
-	}
 	return c.DeliveryPrerequisites()
 }
 

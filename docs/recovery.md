@@ -18,6 +18,8 @@ Use the control plane's private IP. Each command accepts the master password fro
 
 The [Key documents](resources/key.md) recover SSH and WireGuard identities and the Talos and Kubernetes signers. Bootstrap issues temporary clients for the declared endpoint. Nothing has to be restored under the workstation's home directory.
 
+With multiple control planes, bootstrap and `chomage kubectl` check `/readyz` over the declared WireGuard paths when opening a Kubernetes connection. They verify the cluster CA and the shared `kubernetes.default.svc` certificate name while dialing only private IPs. The first ready API server can serve the connection even when the preferred gateway is offline. Each endpoint gets one more readiness check after a transient failure, within an eight-second total budget. If all checks fail, inspect the reported endpoint failures before retrying. If a connection breaks during a write, read back the affected object before retrying. The transport never replays requests.
+
 Bootstrap seeds `Secret/chomage-operator-age` in the sync namespace. It contains only the operator identity. Protect access to that namespace and its backups. Compromise of this identity also exposes historical ciphertext addressed to it.
 
 Git recovers declared infrastructure and credentials. Application data, provider access, persistent volumes and backups remain separate. Earlier lab formats require a fresh instance. Preserve any previous repository needed to administer existing machines.

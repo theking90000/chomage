@@ -18,7 +18,7 @@ The [workstation management transport](../infrastructure/networking/management/)
 
 ## Identity and interruption
 
-At init each long-lived platform identity gets a [Key resource](resources/key.md). The first Debian SSH exchange presents the server key before authentication. An independent pin mitigates interception on first use. A second signed exchange must match the accepted key. Bootstrap discovers hardware in memory. It verifies the published revision, machine configuration, guest inventory and boot before the approved destructive handoff. Talos receives the configuration through a private [initramfs extension](../infrastructure/machines/debian/README.md).
+At init each long-lived platform identity gets a [Key resource](resources/key.md). The first Debian SSH exchange presents the server key before authentication. An independent pin mitigates interception on first use. A second signed exchange must match the accepted key. Bootstrap discovers hardware in memory. It verifies the published revision, machine configuration, guest inventory and boot before the approved destructive handoff. [Debian boot selection](../infrastructure/machines/debian/README.md#boot-method) prefers one GRUB boot with a temporary WireGuard peer. Chomage sends the installation configuration through that peer after checking the new boot. The kexec fallback carries the configuration in an anonymous RAM image.
 
 The CLI derives CA fingerprints from signers and observes the system UID through Kubernetes. It stores no progress in the checkout. Ambiguous observations stop the affected operation. Bootstrap stores the operator age identity in a Kubernetes Secret. The Application controller currently needs no access to that Secret.
 

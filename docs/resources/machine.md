@@ -46,7 +46,7 @@ The name is arbitrary. Bootstrap discovers the architecture. Each guest needs th
 | `spec.provisioning.user` | Optional SSH account, `debian` with passwordless sudo or `root`. Defaults to `debian`. |
 | `spec.provisioning.port` | Optional numeric SSH port. Defaults to 22. |
 | `spec.arch` | Optional hardware constraint. Set `amd64` or `arm64` to require a match. |
-| `spec.firmware` | Optional boot constraint. First installation supports amd64 with `bios` and arm64 with `uefi`, subject to [the preflight checks](../../infrastructure/machines/debian/README.md). |
+| `spec.firmware` | Optional boot constraint. First installation supports `bios` on amd64 and 64-bit `uefi` on amd64 or arm64 with Secure Boot off, subject to [the preflight checks](../../infrastructure/machines/debian/README.md). |
 
 For a nonstandard SSH port or a preselected account, add this block inside `spec`.
 
@@ -68,7 +68,7 @@ Leave these fields absent for discovery. A normal run keeps observed hardware in
 | `spec.identity.disk` | Whole system disk path, such as `/dev/vda` |
 | `spec.identity.bytes` | Exact integer disk capacity in bytes, at least 2 GiB and divisible by 512 |
 | `spec.provisioning.hostKey` | Verified Ed25519 host public key without an SSH comment |
-| `spec.provisioning.link` | Name of the management interface |
+| `spec.provisioning.link` | Debian management interface name. Talos [selects the interface by MAC](../../infrastructure/networking/README.md#physical-uplink) and may assign a different name. |
 | `spec.provisioning.adminIPv4` | SSH source observed during enrollment as an IPv4 `/32`. It only binds the Debian handoff. |
 
 Leave `identity`, `hostKey`, `link` and `adminIPv4` absent for discovery. A fully pre-enrolled first server needs the complete hardware identity, hostname, platform and provisioning details. A partial identity is rejected. A changed identity stops reconciliation. Never remove recorded pins to authorize a replacement.
@@ -79,4 +79,4 @@ The [historical offline fixture](../../tests/fixtures/offline/chomage.yaml) desc
 
 `chomage --validate` checks the resources locally. `chomage --plan` reports missing declarations or credentials offline and uses live reads when the required credentials exist.
 
-**Decline disk erasure to keep Debian online.** A positive answer covers the RAM handoff and disk installation on the displayed guest. Deleting a Machine from Git never authorizes disk erasure or voter removal. See [first installation](../../infrastructure/bootstrap/installation/README.md).
+**Decline disk erasure to keep Debian online.** A positive answer covers the displayed boot method and disk installation on that guest. GRUB stages temporary boot files on Debian and requires a direct UDP path. The kexec fallback stages everything in RAM. Deleting a Machine from Git never authorizes disk erasure or voter removal. See [first installation](../../infrastructure/bootstrap/installation/README.md).

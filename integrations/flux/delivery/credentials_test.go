@@ -44,6 +44,34 @@ func TestDeliveryScope(t *testing.T) {
 	}
 }
 
+func TestDeliveryBindsEveryControlPlane(t *testing.T) {
+	k, _ := fixture(t, "complete", oci)
+	machines := k.config.Machines
+	east, west := machines["beacon"], machines["beacon"]
+	east.Hostname, east.Address = "east", "192.0.2.11"
+	east.Identity.MAC, east.Identity.UUID = "02:00:00:00:00:11", "59e927e5-2450-46c9-8682-07af5d6e0fd9"
+	west.Hostname, west.Address = "west", "192.0.2.12"
+	west.Identity.MAC, west.Identity.UUID = "02:00:00:00:00:12", "59e927e5-2450-46c9-8682-07af5d6e0fda"
+	machines["east"], machines["west"] = east, west
+	if k.checkScope() == nil {
+		t.Fatal("single-node session accepted a membership change")
+	}
+	must(t, k.bindScope())
+	must(t, k.checkSource(t.Context()))
+
+	east.Identity.UUID, west.Identity.UUID = west.Identity.UUID, east.Identity.UUID
+	machines["east"], machines["west"] = east, west
+	must(t, k.config.Validate())
+	if k.checkScope() == nil {
+		t.Fatal("accepted exchanged control plane identities")
+	}
+	west.Identity.UUID = ""
+	machines["west"] = west
+	if k.bindScope() == nil {
+		t.Fatal("bound a control plane without a hardware UUID")
+	}
+}
+
 func TestSessionCredentials(t *testing.T) {
 	for _, file := range []string{"git-reader", "known_hosts"} {
 		k, _ := fixture(t, "core", oci)
