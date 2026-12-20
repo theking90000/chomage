@@ -1,0 +1,156 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/theking90000/chomage/configuration/intent"
+)
+
+func declaration(kind, name string, spec fields) *object {
+	o := resource(kind)
+	o.SetNamespace(intent.DefaultWorkloads)
+	o.SetName(name)
+	o.SetGeneration(2)
+	o.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+	o.Object["spec"] = spec
+	return o
+}
+
+func declarations() (*object, *object, *object) {
+	policy := declaration("UpdatePolicy", "weekly", fields{"applications": []any{"welcome"}, "mode": "Automatic", "interval": "12h", "track": fields{"tag": "main"}})
+	registry := declaration("Registry", "community", fields{"repository": "example.org/team"})
+	app := declaration("Application", "welcome", fields{"version": "1.0.0", "package": fields{"registry": "community", "name": "charts/http"}, "values": fields{"replicas": int64(2)}})
+	return policy, registry, app
+}
+
+func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
+	policy, registry, app := declarations()
+	policy.Object["spec"].(fields)["applications"] = []any{"removed", "welcome"}
+	app.Object["status"] = fields{"observedGeneration": int64(1), "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}}
+	approval := &core.ConfigMap{Data: map[string]string{"community": "example.org/team", "community.credential": ""}}
+	approval.Name, approval.Namespace = intent.RegistryApprovals, intent.DefaultWorkloads
+	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
+	k := fake.NewClientBuilder().WithStatusSubresource(policy).WithObjects(policy, registry, app, approval).Build()
+	c := controller{Client: k, live: k, selectArtifact: func(_ context.Context, _ intent.Registry, a intent.Application, _ intent.UpdateTrack, _ bool, _ string, _ []byte) (intent.Application, error) {
+		a.Digest = "sha256:" + strings.Repeat("a", 64)
+		return a, nil
+	}}
+	key := client.ObjectKeyFromObject(policy)
+	check := func(reason string) {
+		t.Helper()
+		if result, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil || result.RequeueAfter <= 0 || result.RequeueAfter > 12*time.Hour {
+			t.Fatalf("reconcile: %v %v", result, err)
+		}
+		if err := k.Get(t.Context(), key, policy); err != nil {
+			t.Fatal(err)
+		}
+		var state policyStatus
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(policy.Object["status"].(fields), &state); err != nil {
+			t.Fatal(err)
+		}
+		if state.ObservedGeneration != 2 || len(state.Applications) != 2 || state.Applications[0].Reason != "ApplicationUnavailable" || state.Applications[1].Reason != reason {
+			t.Fatalf("unexpected status %+v", state)
+		}
+	}
+	check("ApplicationNotReady")
+	version := policy.GetResourceVersion()
+	check("ApplicationNotReady")
+	if policy.GetResourceVersion() != version {
+		t.Fatal("rewrote unchanged status")
+	}
+	policy.Object["spec"].(fields)["mode"] = "Notify"
+	if err := k.Update(t.Context(), policy); err != nil {
+		t.Fatal(err)
+	}
+	check("UpdateAvailable")
+	approval.Data["community"] = "different.example.org/team"
+	if err := k.Update(t.Context(), approval); err != nil {
+		t.Fatal(err)
+	}
+	check("RegistryUnapproved")
+}
+
+// A lost submit response must result in a fresh read before another attempt.
+// Transports are injected to exercise the editor wire protocol without sockets.
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestEditorTransaction(t *testing.T) {
+	policy, registry, app := declarations()
+	policy.Object["spec"].(fields)["applications"] = []any{"welcome", "other"}
+	gitPolicy := maps.Clone(policy.Object["spec"].(fields))
+	gitPolicy["applications"] = []any{"other", "welcome"}
+	result := observation{Name: "welcome", AvailableVersion: "1.0.0", AvailableDigest: "sha256:" + strings.Repeat("b", 64)}
+	before := app.Object["spec"].(fields)
+	after := maps.Clone(before)
+	after["digest"] = result.AvailableDigest
+	git := before
+	mismatch := false
+	submits := 0
+	api := editorClient{http: &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if req.URL.Path == "/v1/resources" {
+			resources := []intent.Resource[fields]{
+				intent.NewResource("Application", "welcome", git),
+				intent.NewResource("Registry", "community", registry.Object["spec"].(fields)),
+				intent.NewResource("UpdatePolicy", "weekly", gitPolicy),
+			}
+			json.NewEncoder(w).Encode(fields{"resources": resources, "revision": "base"})
+			return w.Result(), nil
+		}
+		var tx transaction
+		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Patch["digest"] != result.AvailableDigest || len(tx.Operations[0].Patch) != 2 {
+			t.Fatal("invalid editor transaction")
+		}
+		switch req.URL.Path {
+		case "/v1/transactions/preview":
+			next := maps.Clone(after)
+			if mismatch {
+				delete(next, "values")
+			}
+			json.NewEncoder(w).Encode(fields{"baseRevision": "base", "approval": "approved", "changes": []any{fields{"kind": "Application", "name": "welcome", "before": before, "after": next}}})
+		case "/v1/transactions":
+			submits++
+			if tx.Approval != "approved" {
+				t.Fatal("missing approval")
+			}
+			git = after
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			t.Fatal("unexpected editor path")
+		}
+		return w.Result(), nil
+	})}}
+	check := func(current bool, want string) {
+		t.Helper()
+		if reason := api.update(t.Context(), result, func() bool { return current }, policy, registry, app); reason != want {
+			t.Fatalf("got %s, expected %s", reason, want)
+		}
+	}
+	gitPolicy["mode"] = "Notify"
+	check(true, "WaitingForGit")
+	gitPolicy["mode"] = "Automatic"
+	mismatch = true
+	check(true, "PreviewMismatch")
+	mismatch = false
+	check(false, "ObservationChanged")
+	check(true, "PublicationUnconfirmed")
+	check(true, "WaitingForGit")
+	if submits != 1 {
+		t.Fatalf("submitted %d times", submits)
+	}
+}

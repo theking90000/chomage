@@ -1,0 +1,201 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"reflect"
+	"slices"
+	"time"
+
+	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/theking90000/chomage/configuration/editor"
+	"github.com/theking90000/chomage/configuration/intent"
+)
+
+type editorClient struct {
+	http  *http.Client
+	token string
+}
+
+// Bootstrap grants the updater read access to the editor's public CA only.
+// Refresh both the CA and the projected, audience-specific token on every
+// transaction. Redirects must never receive the token.
+func (c controller) publish(ctx context.Context, policy, app, registry *object, approved *core.ConfigMap, result observation) string {
+	var cm core.ConfigMap
+	key := client.ObjectKey{Namespace: intent.EditorNamespace, Name: "chomage-editor-tls"}
+	pool := x509.NewCertPool()
+	if c.live.Get(ctx, key, &cm) != nil || cm.DeletionTimestamp != nil || !pool.AppendCertsFromPEM([]byte(cm.Data["ca.crt"])) {
+		return "EditorUnavailable"
+	}
+	token, err := os.ReadFile("/var/run/chomage-editor/token")
+	if err != nil || len(token) == 0 {
+		return "EditorUnavailable"
+	}
+	defer clear(token)
+	h := &http.Client{
+		Timeout:       160 * time.Second,
+		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	defer h.CloseIdleConnections()
+	api := editorClient{http: h, token: string(token)}
+	return api.update(ctx, result, func() bool {
+		// A rollout can fail, or the policy can be removed, during preview.
+		for _, previous := range []*object{policy, registry, app} {
+			now := resource(previous.GetKind())
+			if previous.GetUID() == "" || previous.GetResourceVersion() == "" ||
+				c.live.Get(ctx, client.ObjectKeyFromObject(previous), now) != nil || !synced(now) ||
+				now.GetUID() != previous.GetUID() || now.GetResourceVersion() != previous.GetResourceVersion() {
+				return false
+			}
+		}
+		var current core.ConfigMap
+		return c.live.Get(ctx, client.ObjectKeyFromObject(approved), &current) == nil &&
+			current.UID == approved.UID && current.ResourceVersion == approved.ResourceVersion
+	}, policy, registry, app)
+}
+
+func (e editorClient) request(ctx context.Context, path string, body any, response any) int {
+	method := http.MethodGet
+	var data io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0
+		}
+		method, data = http.MethodPost, bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://chomage-editor.chomage-editor.svc/v1/"+path, data)
+	if err != nil {
+		return 0
+	}
+	req.Header.Set("Authorization", "Bearer "+e.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := e.http.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		decoder := json.NewDecoder(io.LimitReader(resp.Body, 4*intent.MaxBundle))
+		decoder.UseNumber()
+		if decoder.Decode(response) != nil {
+			return 0
+		}
+	}
+	return resp.StatusCode
+}
+
+type transaction struct {
+	Base       string             `json:"baseRevision"`
+	Operations []editor.Operation `json:"operations"`
+	Approval   string             `json:"approval,omitempty"`
+}
+
+func matches(declaration fields, obj *object) bool {
+	live, _ := obj.Object["spec"].(fields)
+	if obj.GetKind() == "UpdatePolicy" {
+		// Kubernetes treats the targets as a set. Compare the remaining
+		// fields verbatim even if the API server reordered that set.
+		declaration, live = maps.Clone(declaration), maps.Clone(live)
+		for _, spec := range []fields{declaration, live} {
+			names, ok, err := unstructured.NestedStringSlice(spec, "applications")
+			if !ok || err != nil {
+				return false
+			}
+			slices.Sort(names)
+			spec["applications"] = names
+		}
+	}
+	// Editor JSON preserves numbers as json.Number, Kubernetes uses int64.
+	want, err := json.Marshal(live)
+	got, encodeErr := json.Marshal(declaration)
+	return declaration != nil && err == nil && encodeErr == nil && bytes.Equal(want, got)
+}
+
+// Read all visible declarations at one revision. A stale policy or pin never
+// authorizes an edit against newer Git intent, including after a lost response.
+func (e editorClient) update(ctx context.Context, result observation, current func() bool, policy, registry, app *object) string {
+	var snapshot struct {
+		Revision  string
+		Resources []intent.Resource[fields]
+	}
+	if e.request(ctx, "resources", nil, &snapshot) != http.StatusOK || snapshot.Revision == "" {
+		return "EditorUnavailable"
+	}
+	specs := map[editor.Identity]fields{}
+	var platform bool
+	for _, item := range snapshot.Resources {
+		if item.Kind == "Cluster" {
+			platform, _, _ = unstructured.NestedBool(item.Spec, "updater", "platform")
+		}
+		specs[editor.Identity{Kind: item.Kind, Name: item.Metadata.Name}] = item.Spec
+	}
+	// Honor revocation in Git even before bootstrap removes the corresponding
+	// live grant. The editor still checks the separate platform permission.
+	if result.Name == intent.PlatformName && !platform {
+		return "PlatformUpdatesDisabled"
+	}
+	for _, o := range []*object{policy, registry, app} {
+		if !matches(specs[editor.Identity{Kind: o.GetKind(), Name: o.GetName()}], o) {
+			return "WaitingForGit"
+		}
+	}
+	before := specs[editor.Identity{Kind: "Application", Name: result.Name}]
+	patch := fields{"version": result.AvailableVersion, "digest": result.AvailableDigest}
+	after := maps.Clone(before)
+	maps.Copy(after, patch)
+	tx := transaction{Base: snapshot.Revision, Operations: []editor.Operation{{Kind: "Application", Name: result.Name, Op: "patch", Patch: patch}}}
+	var preview struct {
+		BaseRevision, Approval string
+		Changes                []struct {
+			Kind, Name    string
+			Before, After fields
+		}
+	}
+	switch e.request(ctx, "transactions/preview", tx, &preview) {
+	case http.StatusForbidden:
+		return "EditorDenied"
+	case http.StatusConflict:
+		return "WaitingForGit"
+	case http.StatusOK:
+	default:
+		return "PreviewFailed"
+	}
+	if preview.BaseRevision != tx.Base || preview.Approval == "" || len(preview.Changes) != 1 {
+		return "PreviewMismatch"
+	}
+	change := preview.Changes[0]
+	if change.Kind != "Application" || change.Name != result.Name || !reflect.DeepEqual(before, change.Before) || !reflect.DeepEqual(after, change.After) {
+		return "PreviewMismatch"
+	}
+	if !current() {
+		return "ObservationChanged"
+	}
+	tx.Approval = preview.Approval
+	var receipt struct {
+		Revision string
+		Changed  bool
+	}
+	switch e.request(ctx, "transactions", tx, &receipt) {
+	case http.StatusForbidden:
+		return "EditorDenied"
+	case http.StatusConflict:
+		return "WaitingForGit"
+	case http.StatusOK:
+		if receipt.Changed && receipt.Revision != "" && receipt.Revision != tx.Base {
+			return "Published"
+		}
+	}
+	return "PublicationUnconfirmed"
+}
