@@ -37,17 +37,13 @@ func (a action) description() string {
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
 	}
-	if strings.HasPrefix(a.object.Metadata.Namespace, intent.ClientPrefix) {
-		app := strings.TrimPrefix(a.object.Metadata.Namespace, intent.ClientPrefix)
-		switch {
-		case a.object.Kind == "OCIRepository":
-			return "pin editor client " + app + " to " + field(a.object.Fields, "spec", "url") + "@" + field(a.object.Fields, "spec", "ref", "digest")
-		case isClientGrant(a.object) && a.object.Kind == "Role":
+	if permissionObject(a.object) {
+		if a.object.Kind == "Role" {
 			rules, _ := json.Marshal(a.object.Fields["rules"])
-			return "set editor rules for " + app + " to " + string(rules)
-		case isClientGrant(a.object):
-			return "grant editor access to " + app
+			return "set editor rules for " + name + " to " + string(rules)
 		}
+		subjects, _ := json.Marshal(a.object.Fields["subjects"])
+		return "grant " + name + " to " + string(subjects)
 	}
 	if a.upgrade {
 		return "extend Role " + name + " to manage Applications in this namespace"
@@ -70,7 +66,7 @@ func (a action) description() string {
 	if a.object.Kind == "HelmRepository" {
 		name += " for " + field(a.object.Fields, "spec", "url")
 	}
-	if a.object.Kind == "Role" && a.object.Metadata.Name == releaseAccount {
+	if a.object.Kind == "Role" && a.object.Metadata.Name == flux.ApplicationInstaller {
 		name += " to manage workloads, network policies, Services, ConfigMaps and Helm storage Secrets, and read Pods and Events"
 	}
 	return op + " " + a.object.Kind + " " + name
@@ -198,9 +194,6 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			}
 		}
 		for key := range child(want, "spec") {
-			if spec[key] == nil && slices.Contains(clientFields(o), key) {
-				continue
-			}
 			if !owned(live, "spec", key) {
 				return nil, foreign
 			}
@@ -216,7 +209,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		delete(got, "data")
 	case "Secret", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "ServiceAccount":
 		for key := range o.Fields {
-			if live[key] == nil && slices.Contains(clientFields(o), key) {
+			if live[key] == nil && applicationPulls(o) && key == "imagePullSecrets" {
 				continue
 			}
 			if o.Kind == "RoleBinding" && o.Metadata.Name == flux.SelfUpdate && key == "subjects" && live[key] == nil {
@@ -281,7 +274,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 		case flux.Reconciler:
 			additions = []any{"clusteraccesses"}
 		case flux.Operator:
-			additions = []any{"registries"}
+			additions = []any{"registries", "permissions"}
 		case flux.NetworkController:
 			additions = []any{"clusters", "clustermembers"}
 		}
@@ -325,24 +318,34 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if strings.HasPrefix(o.Metadata.Namespace, intent.ClientPrefix) {
-		return clientChange(o, live, got, want)
+	if permissionObject(o) && o.Kind == "Role" && c.GitOps != nil && o.Metadata.Namespace == c.GitOps.SyncNamespace {
+		got["rules"] = want["rules"]
+		if reflect.DeepEqual(want, got) {
+			a := conditional(o, live)
+			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/rules", "value": want["rules"]})
+			return a, nil
+		}
+	}
+	if applicationPulls(o) {
+		if got["imagePullSecrets"] != nil && !owned(live, "imagePullSecrets") {
+			return nil, errRole
+		}
+		op := kubernetes.Fields{"op": "remove", "path": "/imagePullSecrets"}
+		delete(got, "imagePullSecrets")
+		if val, ok := want["imagePullSecrets"]; ok {
+			op["op"], op["value"], got["imagePullSecrets"] = "add", val, val
+		}
+		if reflect.DeepEqual(want, got) {
+			a := conditional(o, live)
+			a.patch = append(a.patch, op)
+			return a, nil
+		}
 	}
 	if !fluxKind(o.Kind) {
 		return nil, fmt.Errorf("protected %s %s drifted, inspect before repair", o.Kind, o.Metadata.Name)
 	}
 	a := conditional(o, live)
 	spec := child(got, "spec")
-	if o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding && c.GitOps != nil && o.Metadata.Namespace == c.GitOps.SyncNamespace {
-		desired := child(want, "spec")["patches"]
-		if _, ok := flux.ProtectedApplications(spec["patches"]); !ok {
-			return nil, errors.New("unverified instance isolation patches")
-		}
-		if !reflect.DeepEqual(spec["patches"], desired) {
-			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/spec/patches", "value": desired})
-			spec["patches"] = desired
-		}
-	}
 	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == intent.PlatformSource {
 		ref := maps.Clone(child(spec, "ref"))
 		pin := field(want, "spec", "ref", "digest")

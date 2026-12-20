@@ -13,15 +13,12 @@ import (
 )
 
 const (
-	baseRole       = "Role/applications/chomage-reconcile"
-	baseBinding    = "RoleBinding/applications/chomage-reconcile"
-	releaseRole    = "Role/applications/chomage-release"
-	releaseBinding = "RoleBinding/applications/chomage-release"
-	releaseSA      = "ServiceAccount/applications/chomage-release"
-	helmRepo       = "HelmRepository/applications/chomage"
-	gitRepo        = "GitRepository/sync/chomage"
-	kustomization  = "Kustomization/sync/chomage"
-	secret         = "Secret/sync/git-reader"
+	baseRole      = "Role/applications/chomage-reconcile"
+	baseBinding   = "RoleBinding/applications/chomage-reconcile"
+	helmRepo      = "HelmRepository/applications/chomage"
+	gitRepo       = "GitRepository/sync/chomage"
+	kustomization = "Kustomization/sync/chomage"
+	secret        = "Secret/sync/git-reader"
 )
 
 func TestCompareAll(t *testing.T) {
@@ -61,7 +58,7 @@ func TestCompareAll(t *testing.T) {
 func TestForeignBindingBlocksConvergenceAndRoleCreation(t *testing.T) {
 	foreign := obj{
 		"metadata": obj{"namespace": "applications", "name": "rogue"},
-		"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": releaseAccount},
+		"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler},
 	}
 	k, f := fixture(t, "complete", oci)
 	f.bindings = []any{foreign}
@@ -69,14 +66,12 @@ func TestForeignBindingBlocksConvergenceAndRoleCreation(t *testing.T) {
 		t.Fatal("accepted a foreign binding alongside a converged inventory")
 	}
 
-	k, f = fixture(t, "core", oci)
-	f.live[releaseSA] = serverObject(t, f.expected[releaseSA])
-	changes, err := k.inspectAll(t.Context(), k.desired())
-	must(t, err)
+	k, f, grant := staged(t)
 	f.bindings = []any{foreign}
-	if err := k.applyChanges(t.Context(), changes, nil, &Result{}); !errors.Is(err, errRole) || len(f.writes) != 0 {
-		t.Fatal("a foreign binding introduced after planning could inherit the release Role")
+	if err := k.apply(t.Context(), grant); !errors.Is(err, errRole) || len(f.writes) != 0 {
+		t.Fatal("a foreign binding introduced after planning could inherit the reconciler Role")
 	}
+
 }
 
 func TestExtendFluxRoleForClusterAccess(t *testing.T) {
@@ -105,9 +100,9 @@ func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 		writes             int
 	}{
 		{"core fresh", "empty", "", 8},
-		{"Helm fresh", "empty", oci, 12},
-		{"core to OCI", "core", oci, 5},
-		{"core to HTTPS", "core", "https://example.org/repository", 5},
+		{"Helm fresh", "empty", oci, 9},
+		{"core to OCI", "core", oci, 2},
+		{"core to HTTPS", "core", "https://example.org/repository", 2},
 		{"no op", "complete", oci, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -132,7 +127,7 @@ func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 			if len(f.writes) != test.writes {
 				t.Fatal("wrong number of writes")
 			}
-			if test.mode == "core" && !slices.Equal(f.writes, []string{"create " + releaseSA, "create " + releaseRole, "create " + releaseBinding, "create " + helmRepo, "patch " + baseRole}) {
+			if test.mode == "core" && !slices.Equal(f.writes, []string{"create " + helmRepo, "patch " + baseRole}) {
 				t.Fatal("incorrect upgrade order", f.writes)
 			}
 			if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
@@ -173,19 +168,15 @@ func TestUpgradeOnlyIntactCore(t *testing.T) {
 		"wrong owner": func(f *fakeAPI) {
 			child(child(f.live[baseBinding], "metadata"), "labels")[flux.InstanceLabel] = "other"
 		},
-		"timing drift":           func(f *fakeAPI) { child(f.live[gitRepo], "spec")["interval"] = "2m0s" },
-		"premature release role": func(f *fakeAPI) { f.live[releaseRole] = serverObject(t, f.expected[releaseRole]) },
+		"timing drift": func(f *fakeAPI) { child(f.live[gitRepo], "spec")["interval"] = "2m0s" },
 		"external binding": func(f *fakeAPI) {
 			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler}}}
 		},
-		"external release binding": func(f *fakeAPI) {
-			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": releaseAccount}}}
-		},
 		"external SA privileges": func(f *fakeAPI) {
-			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": []any{obj{"kind": "ServiceAccount", "name": releaseAccount, "namespace": "applications"}}}}
+			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": []any{obj{"kind": "ServiceAccount", "name": "chomage-app-example", "namespace": "applications"}}}}
 		},
 		"implicit release SA namespace": func(f *fakeAPI) {
-			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": []any{obj{"kind": "ServiceAccount", "name": releaseAccount}}}}
+			f.bindings = []any{obj{"metadata": obj{"namespace": "applications", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}, "subjects": []any{obj{"kind": "ServiceAccount", "name": "chomage-app-example"}}}}
 		},
 		"latent release": func(f *fakeAPI) { f.releases = []any{obj{}} },
 		"paginated RBAC": func(f *fakeAPI) { f.incomplete = true },
@@ -204,9 +195,7 @@ func TestUpgradeOnlyIntactCore(t *testing.T) {
 func staged(t *testing.T) (*client, *fakeAPI, action) {
 	t.Helper()
 	k, f := fixture(t, "core", "https://charts.example.org/chomage")
-	for _, id := range []string{releaseSA, releaseRole, releaseBinding, helmRepo} {
-		f.live[id] = serverObject(t, f.expected[id])
-	}
+	f.live[helmRepo] = serverObject(t, f.expected[helmRepo])
 	changes, err := k.inspectAll(t.Context(), k.desired())
 	must(t, err)
 	if len(changes) != 1 || !changes[0].upgrade {
@@ -217,7 +206,7 @@ func staged(t *testing.T) (*client, *fakeAPI, action) {
 }
 
 func TestUpgradeRechecksAllEvidence(t *testing.T) {
-	for _, test := range []string{"unbound", "revision", "version", "uid", "base binding", "release binding", "release role", "source", "chart", "alias", "latent", "namespace", "different cluster", "wrong rule", "redirect"} {
+	for _, test := range []string{"unbound", "revision", "version", "uid", "base binding", "reconciler subject", "reconciler rule", "source", "chart", "alias", "latent", "namespace", "different cluster", "wrong rule", "redirect"} {
 		t.Run(test, func(t *testing.T) {
 			k, f, a := staged(t)
 			switch test {
@@ -231,10 +220,10 @@ func TestUpgradeRechecksAllEvidence(t *testing.T) {
 				child(f.live[baseRole], "metadata")["uid"] = k.config.Cluster.Trust.SystemUID
 			case "base binding":
 				delete(f.live, baseBinding)
-			case "release binding":
-				f.live[releaseBinding]["subjects"] = []any{}
-			case "release role":
-				f.live[releaseRole]["rules"] = []any{}
+			case "reconciler subject":
+				f.live[baseBinding]["subjects"] = []any{}
+			case "reconciler rule":
+				f.live[baseRole]["rules"] = []any{}
 			case "source":
 				child(child(f.live[gitRepo], "status"), "artifact")["revision"] = "other"
 			case "chart":
@@ -302,7 +291,7 @@ func TestWriteReceiptAndReadback(t *testing.T) {
 }
 
 func TestPostconditionsVerifyFullBinding(t *testing.T) {
-	for _, id := range []string{releaseSA, releaseRole, releaseBinding, baseRole, baseBinding, secret, helmRepo, gitRepo, kustomization} {
+	for _, id := range []string{baseRole, baseBinding, secret, helmRepo, gitRepo, kustomization} {
 		t.Run(id, func(t *testing.T) {
 			k, f := fixture(t, "complete", "https://charts.example.org/chomage")
 			changes, err := k.inspectAll(t.Context(), k.desired())

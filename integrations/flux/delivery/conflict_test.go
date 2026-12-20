@@ -135,27 +135,19 @@ func TestFinalGitAndClusterChecks(t *testing.T) {
 }
 
 func TestCoreModeCannotForgetAuthority(t *testing.T) {
-	for _, id := range []string{releaseSA, releaseRole, releaseBinding, helmRepo} {
-		k, f := fixture(t, "core", "")
-		f.live[id] = serverObject(t, f.expected[id])
-		if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
-			t.Fatal("ignored Helm object", id)
-		}
+	k, f := fixture(t, "core", "")
+	f.live[helmRepo] = serverObject(t, f.expected[helmRepo])
+	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
+		t.Fatal("ignored Helm repository")
 	}
 }
 
 func TestRejectGrantOfChangedRole(t *testing.T) {
-	for _, id := range []string{releaseRole, releaseSA} {
-		k, f := fixture(t, "core", oci)
-		changes, err := k.inspectAll(t.Context(), k.desired())
-		must(t, err)
-		must(t, k.bindScope())
-		for _, a := range changes[:2] {
-			must(t, k.apply(t.Context(), a))
-		}
+	for _, id := range []string{baseRole, "ServiceAccount/sync/chomage-reconcile"} {
+		k, f, grant := staged(t)
 		delete(child(child(f.live[id], "metadata"), "labels"), flux.OwnerLabel)
-		if err := k.apply(t.Context(), changes[2]); err == nil || len(f.writes) != 2 {
-			t.Fatal("bound a changed release identity")
+		if err := k.apply(t.Context(), grant); err == nil || len(f.writes) != 0 {
+			t.Fatal("granted access to a changed identity")
 		}
 	}
 }

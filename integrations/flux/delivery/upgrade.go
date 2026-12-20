@@ -16,7 +16,6 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-const releaseAccount = flux.ApplicationInstaller
 const rbac = "rbac.authorization.k8s.io/v1"
 
 var (
@@ -109,8 +108,7 @@ func releaseObject(o kubernetes.Object) bool {
 	return o.Metadata.Name == flux.Editor || o.Metadata.Namespace == flux.Editor || o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs || o.Kind == "Namespace" && o.Metadata.Name == flux.CRDs ||
 		o.Kind == "Secret" && isRegistrySecret(o.Metadata.Name) ||
 		o.Metadata.Name == flux.OperatorSync || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
-		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace ||
-		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
+		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace
 }
 
 type inventoryPlan struct {
@@ -126,7 +124,6 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	uids := make(map[string]string, len(objects))
 	var changes []action
 	var upgrade *action
-	var chartSource string
 	for i, o := range objects {
 		live := observed[i]
 		a, err := review(c, o, live)
@@ -135,9 +132,6 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		}
 		if live != nil {
 			uids[key(o)] = field(live, "metadata", "uid")
-			if o.Kind == "HelmRepository" {
-				chartSource = key(o)
-			}
 		}
 		if a == nil {
 			continue
@@ -154,7 +148,6 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	const platformSync = "Kustomization/" + intent.OperatorNamespace + "/" + intent.PlatformSource
 	for _, pair := range []struct{ account, roles, name, consumer string }{
 		{syncNS, apps, flux.Reconciler, "Kustomization/" + syncNS + "/" + flux.Binding},
-		{apps, apps, releaseAccount, chartSource},
 		// The network controller is a separate Deployment in the same release.
 		// Its service account is checked against that workload below.
 		{intent.OperatorNamespace, apps, flux.NetworkController, ""},
@@ -242,16 +235,9 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		return nil
 	}
 	if k.config.Charts == "" {
-		// A surviving release-only object requires explicit review, even if
-		// the reconciler Role itself has already returned to core rules.
-		for _, o := range []kubernetes.Object{
-			kubernetes.Resource("v1", "ServiceAccount", apps, releaseAccount, nil),
-			kubernetes.Resource(rbac, "Role", apps, releaseAccount, nil),
-			kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", apps, flux.Binding, nil),
-		} {
-			if live, err := k.get(ctx, o); err != nil || live != nil {
-				return errors.New("cannot establish core-only scope, review release resources")
-			}
+		repo := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", apps, flux.Binding, nil)
+		if live, err := k.get(ctx, repo); err != nil || live != nil {
+			return errors.New("cannot establish core-only scope, review release resources")
 		}
 	}
 	// A dormant ClusterRoleBinding could silently grant a different
@@ -325,7 +311,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}, {flux.Editor, flux.Editor}, {flux.Editor, flux.EditorInstaller}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}, {flux.Editor, flux.Editor}, {flux.Editor, flux.EditorInstaller}}
 	seen := map[string]bool{}
 	for _, o := range bindings {
 		m := child(o, "metadata")
@@ -336,7 +322,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errRole
 		}
 		seen[name] = true
-		if name == flux.Reconciler || name == releaseAccount || name == flux.Operator || name == flux.NetworkController {
+		if name == flux.Reconciler || name == flux.Operator || name == flux.NetworkController {
 			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !intent.UUID(field(m, "uid")) {
 				return errRole
 			}
@@ -354,7 +340,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			continue
 		}
 		role := field(o, "roleRef", "name")
-		if field(o, "roleRef", "kind") == "Role" && (role == flux.Reconciler || role == releaseAccount || role == flux.Operator || role == flux.NetworkController) {
+		if field(o, "roleRef", "kind") == "Role" && (role == flux.Reconciler || role == flux.Operator || role == flux.NetworkController) {
 			return errRole
 		}
 		subjects, ok := o["subjects"].([]any)
@@ -370,6 +356,11 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			if accountNS == "" {
 				accountNS = apps
 			}
+			if s["kind"] == "ServiceAccount" && accountNS == apps && strings.HasPrefix(field(s, "name"), intent.ApplicationPrefix) ||
+				s["kind"] == "User" && strings.HasPrefix(field(s, "name"), "system:serviceaccount:"+apps+":"+intent.ApplicationPrefix) ||
+				s["kind"] == "Group" && s["name"] == "system:serviceaccounts:"+apps {
+				return errRole
+			}
 			for _, pair := range accounts {
 				ns, account := pair[0], pair[1]
 				if s["kind"] == "ServiceAccount" && accountNS == ns && s["name"] == account ||
@@ -380,7 +371,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			}
 		}
 	}
-	for _, name := range []string{flux.Reconciler, releaseAccount, flux.Operator, flux.NetworkController} {
+	for _, name := range []string{flux.Reconciler, flux.Operator, flux.NetworkController} {
 		if seen[name] != (k.uids["RoleBinding/"+apps+"/"+name] != "") {
 			return errRole
 		}
@@ -398,7 +389,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return false
 		}
 		// Adding declaration reads to the dedicated controllers leaves
-		// the ordinary Helm and Git impersonation accounts unchanged.
+		// the Git impersonation account unchanged.
 		if a.object.Metadata.Name == flux.OperatorSync || !a.create && a.object.Kind == "Role" &&
 			(a.object.Metadata.Name == flux.Operator || a.object.Metadata.Name == flux.NetworkController) {
 			return false
@@ -411,7 +402,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	}) {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
-		principals := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}}
+		principals := [][2]string{{g.SyncNamespace, flux.Reconciler}}
 		if k.config.PlatformRef() != "" {
 			fresh := k.uids["Kustomization/"+intent.OperatorNamespace+"/"+intent.PlatformSource] == ""
 			if fresh {
@@ -429,9 +420,6 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 		for _, pair := range principals {
 			ns, sa := pair[0], pair[1]
-			if ns == apps && k.config.Charts == "" {
-				continue
-			}
 			pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+ns+"/pods?fieldSelector=spec.serviceAccountName%3D"+sa+"&limit=1")
 			if err != nil || len(pods) != 0 {
 				return errors.New("cannot grant privileges to a service account with unverified pod use")

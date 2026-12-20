@@ -356,27 +356,26 @@ func (a localAPI) transition(t *testing.T) {
 	}
 	changes, err = k.inspectAll(ctx, k.desired())
 	must(t, err)
-	if len(changes) != 5 || !changes[4].upgrade {
+	if len(changes) != 2 || !changes[1].upgrade {
 		t.Fatal("unexpected upgrade plan")
 	}
 	must(t, k.bindScope())
-	for _, change := range changes[:4] {
+	for _, change := range changes[:1] {
 		must(t, k.apply(ctx, change))
 	}
-	if err := k.apply(ctx, changes[4]); !errors.Is(err, errSourcePending) {
+	if err := k.apply(ctx, changes[1]); !errors.Is(err, errSourcePending) {
 		t.Fatal("stale source did not block upgrade", err)
 	}
 	a.report(t, &k)
 	repo, err := k.get(ctx, kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", apps, flux.Binding, nil))
 	must(t, err)
 	assertLocalDefaults(t, "HelmRepository", repo)
-	must(t, k.apply(ctx, changes[4]))
+	must(t, k.apply(ctx, changes[1]))
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "applications", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "get", "", "secrets", false)
-	a.checkAccess(t, apps, releaseAccount, apps, "create", "", "secrets", true)
-	a.checkAccess(t, apps, releaseAccount, syncNS, "get", "", "secrets", false)
-	a.checkAccess(t, apps, releaseAccount, apps, "create", "rbac.authorization.k8s.io", "roles", false)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "permissions", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, syncNS, "create", "rbac.authorization.k8s.io", "roles", false)
 	pending, err := k.postconditions(ctx, k.revision)
 	must(t, err)
 	if pending != "" {
@@ -384,7 +383,7 @@ func (a localAPI) transition(t *testing.T) {
 	}
 	// Restore the exact rule values through a foreign manager. Matching
 	// visible rules cannot substitute for exclusive ownership.
-	role := changes[4].object
+	role := changes[1].object
 	for _, rules := range []any{[]obj{}, role.Fields["rules"]} {
 		_, err := a.run(ctx, encode(t, obj{"rules": rules}), "patch", "role", flux.Reconciler, "-n", apps,
 			"--type=merge", "--patch-file=/dev/stdin", "--field-manager=foreign")
@@ -448,6 +447,13 @@ func (a localAPI) controllerAccess(t *testing.T) {
 		a.checkAccess(t, ns, account, g.WorkloadNamespace, "watch", "chomage.dev", "clustermembers", account == flux.NetworkController)
 		a.checkAccess(t, ns, account, g.SyncNamespace, "get", "", "secrets", false)
 		a.namedAccess(t, ns, account, g.SyncNamespace, "get", "kustomize.toolkit.fluxcd.io", "kustomizations", flux.Binding, account == flux.Operator)
+	}
+	a.checkAccess(t, ns, flux.Operator, g.WorkloadNamespace, "update", "chomage.dev", "permissions/status", true)
+	for _, resource := range []string{"roles", "rolebindings"} {
+		a.checkAccess(t, ns, flux.Operator, g.SyncNamespace, "get", "rbac.authorization.k8s.io", resource, true)
+		for _, verb := range []string{"create", "patch", "update", "delete", "bind", "escalate"} {
+			a.checkAccess(t, ns, flux.Operator, g.SyncNamespace, verb, "rbac.authorization.k8s.io", resource, false)
+		}
 	}
 	a.namedAccess(t, ns, flux.Operator, ns, "patch", source, "ocirepositories", intent.PlatformSource, false)
 	must(t, k.verifySourceGuard(ctx))
