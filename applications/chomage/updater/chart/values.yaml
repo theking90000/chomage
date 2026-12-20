@@ -1,0 +1,4 @@
+image:
+  repository: ""
+  digest: ""
+  pullSecrets: []

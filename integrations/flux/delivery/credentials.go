@@ -98,9 +98,10 @@ func (k client) scope() (deliveryScope, error) {
 	declarations, err := json.Marshal(struct {
 		Applications     map[string]intent.Application
 		Permissions      map[string]intent.Permission
+		UpdatePolicies   map[string]intent.UpdatePolicy
 		KubernetesAccess map[string]intent.KubernetesAccess
 		Registries       map[string]intent.Registry
-	}{c.Applications, c.Permissions, c.KubernetesAccess, c.Registries})
+	}{c.Applications, c.Permissions, c.UpdatePolicies, c.KubernetesAccess, c.Registries})
 	if err != nil {
 		return deliveryScope{}, errors.New("invalid delivery declarations")
 	}

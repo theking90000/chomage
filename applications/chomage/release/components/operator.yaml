@@ -1,17 +1,3 @@
-apiVersion: source.toolkit.fluxcd.io/v1
-kind: OCIRepository
-metadata:
-  name: chomage-operator
-  namespace: chomage-system
-spec:
-  interval: 10m
-  url: oci://${registry}/charts/operator
-  ref:
-    digest: __OPERATOR_CHART_DIGEST__
-  layerSelector:
-    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
-    operation: copy
----
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -21,9 +7,12 @@ spec:
   interval: 10m
   releaseName: chomage-operator
   serviceAccountName: chomage-operator-install
-  chartRef:
+  chart:
     kind: OCIRepository
-    name: chomage-operator
+    spec:
+      url: oci://${registry}/charts/operator
+      ref:
+        digest: __OPERATOR_CHART_DIGEST__
   driftDetection:
     mode: enabled
   install:

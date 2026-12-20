@@ -47,7 +47,7 @@ func validResources(raw []byte) (bool, error) {
 	for {
 		h, err := archive.Next()
 		if err == io.EOF {
-			return valid && len(seen) == len(intent.ResourceKinds())+2*len(resources.PlatformComponents()), nil
+			return valid && len(seen) == len(intent.ResourceKinds())+len(resources.PlatformComponents()), nil
 		}
 		if err != nil {
 			return false, err
@@ -142,27 +142,17 @@ func component(obj map[string]any) bool {
 	if !source.ReconciliationEnabled(spec) {
 		return false
 	}
-	switch field(obj, "kind") {
-	case "OCIRepository":
-		return field(obj, "apiVersion") == "source.toolkit.fluxcd.io/v1" &&
-			field(spec, "url") == "oci://${registry}/charts/"+c.Chart &&
-			intent.Digest(field(spec, "ref", "digest")) &&
-			field(spec, "layerSelector", "mediaType") == "application/vnd.cncf.helm.chart.content.v1.tar+gzip" &&
-			field(spec, "layerSelector", "operation") == "copy"
-	case "HelmRelease":
-		if field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec) {
-			return false
-		}
-		if field(spec, "values", "image", "repository") != "${registry}/images/"+c.Chart || !intent.Digest(field(spec, "values", "image", "digest")) {
-			return false
-		}
-		switch name {
-		case intent.OperatorName:
-			return field(spec, "values", "workloadNamespace") == "${workloadNamespace}"
-		case resources.Editor:
-			return field(spec, "values", "binding") == "${binding}"
-		}
-		return true
+	if field(obj, "kind") != "HelmRelease" || field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec, "${registry}") {
+		return false
 	}
-	return false
+	if field(spec, "values", "image", "repository") != "${registry}/images/"+c.Chart || !intent.Digest(field(spec, "values", "image", "digest")) {
+		return false
+	}
+	switch name {
+	case intent.OperatorName:
+		return field(spec, "values", "workloadNamespace") == "${workloadNamespace}"
+	case resources.Editor:
+		return field(spec, "values", "binding") == "${binding}"
+	}
+	return true
 }

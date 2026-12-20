@@ -25,6 +25,9 @@ spec:
             matchExpressions:
               - key: chomage.dev/application
                 operator: Exists
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chomage-updater
       ports:
         - protocol: TCP
           port: 8443

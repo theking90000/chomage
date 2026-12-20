@@ -35,7 +35,7 @@ func (a action) description() string {
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
 	}
-	if permissionObject(a.object) || userGrantObject(a.object) {
+	if permissionObject(a.object) || userGrantObject(a.object) || a.object.Kind == "Role" && name == intent.DefaultSync+"/"+flux.Updater {
 		if a.object.Kind == "Role" {
 			rules, _ := json.Marshal(a.object.Fields["rules"])
 			scope := "editor"

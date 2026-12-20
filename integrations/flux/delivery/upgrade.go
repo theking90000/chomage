@@ -268,7 +268,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 		for _, b := range bindings {
 			role := field(b, "roleRef", "name")
-			if (role == flux.OperatorSync || role == flux.Editor || role == flux.SelfUpdate) && (field(b, "metadata", "name") != role || field(b, "metadata", "uid") != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
+			if (role == flux.OperatorSync || role == flux.Updater || role == flux.Editor || role == flux.SelfUpdate) && (field(b, "metadata", "name") != role || field(b, "metadata", "uid") != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
 				return errRole
 			}
 		}

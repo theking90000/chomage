@@ -194,7 +194,11 @@ func (k client) applyGroup(ctx context.Context, group []action) error {
 		return err
 	}
 	// Recheck remote main after waiting for Flux and before expanding access.
-	if group[0].requiresCurrentSources() {
+	if group[0].requiresCurrentSources() || slices.ContainsFunc(group, func(ch action) bool {
+		o := ch.object
+		return o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == flux.Updater &&
+			(o.Kind == "Role" || o.Kind == "RoleBinding")
+	}) {
 		if err := k.checkSource(ctx); err != nil {
 			return err
 		}

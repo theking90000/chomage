@@ -145,8 +145,8 @@ func TestInstanceAPIExpansion(t *testing.T) {
 	ctx := t.Context()
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
-	if len(changes) != 4 {
-		t.Fatalf("expected schema and platform read grants, got %d", len(changes))
+	if len(changes) != 5 {
+		t.Fatalf("expected schema, platform read and updater grant changes, got %d", len(changes))
 	}
 	role := f.live["Role/chomage-sync/"+flux.OperatorSync]
 	rule := role["rules"].([]any)[0].(obj)

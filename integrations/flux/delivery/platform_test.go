@@ -45,24 +45,27 @@ func (f *fakeAPI) platformChildren(k *client) {
 	pin := "sha256:" + strings.Repeat("b", 64)
 	for _, component := range flux.PlatformComponents() {
 		space, name, installer := component.Namespace, component.Name, component.Installer
-		chart := live("source.toolkit.fluxcd.io/v1", "OCIRepository", space, name, obj{"ref": obj{"digest": pin}})
-		labels(chart, intent.PlatformSource, intent.PlatformNamespace)
-		ready(chart, "Succeeded")
-		child(chart, "status")["artifact"] = obj{"revision": "1.0.0@" + pin}
 		hr := live("helm.toolkit.fluxcd.io/v2", "HelmRelease", space, name, obj{
 			"releaseName": name, "serviceAccountName": installer,
-			"chartRef": obj{"kind": "OCIRepository", "name": name},
-			"install":  obj{"crds": "Skip"}, "upgrade": obj{"crds": "Skip"},
+			"chart":   obj{"kind": "OCIRepository", "spec": obj{"url": "oci://" + k.config.PullRegistry().Repository + "/charts/" + component.Chart, "ref": obj{"digest": pin}}},
+			"install": obj{"crds": "Skip"}, "upgrade": obj{"crds": "Skip"},
 		})
 		labels(hr, intent.PlatformSource, intent.PlatformNamespace)
 		ready(hr, "Succeeded")
 		child(hr, "status")["lastAttemptedRevisionDigest"] = pin
 	}
-	editorRepo := "registry.example.org/images/editor"
-	child(f.live["HelmRelease/chomage-editor/chomage-editor"], "spec")["values"] = obj{"binding": intent.DefaultSync + "/" + flux.Binding, "image": obj{"repository": editorRepo, "digest": pin}}
-	container := obj{"name": "editor", "image": editorRepo + "@" + pin}
-	deploy := live("apps/v1", "Deployment", flux.Editor, flux.Editor, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": flux.Editor, "containers": []any{container}}}})
-	deploy["status"] = obj{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
+	for _, component := range []string{flux.Editor, flux.Updater} {
+		chart := strings.TrimPrefix(component, "chomage-")
+		repo := "registry.example.org/images/" + chart
+		values := obj{"image": obj{"repository": repo, "digest": pin}}
+		if component == flux.Editor {
+			values["binding"] = intent.DefaultSync + "/" + flux.Binding
+		}
+		child(f.live["HelmRelease/"+component+"/"+component], "spec")["values"] = values
+		container := obj{"name": chart, "image": repo + "@" + pin}
+		deploy := live("apps/v1", "Deployment", component, component, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": component, "containers": []any{container}}}})
+		deploy["status"] = obj{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
+	}
 	repo := "registry.example.org/images/operator"
 	child(f.live[operatorRelease], "spec")["values"] = obj{"workloadNamespace": intent.DefaultWorkloads, "image": obj{"repository": repo, "digest": pin}}
 	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController, flux.Operator + "-provision": intent.Provisioner} {
@@ -108,15 +111,15 @@ func TestPlatformDiagnostics(t *testing.T) {
 	}{
 		{"healthy", "", ""}, {"recovered", "observe the platform rollout", ""}, {"editor", "Deployment/chomage-editor", blocked}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
 		{"declaration", "Application/chomage", ""}, {"cluster", "stale Cluster", blocked},
-		{"local chart", "", ""}, {"foreign namespace", "chart for HelmRelease", blocked}, {"foreign storage", "chart for HelmRelease", blocked},
-		{"suspended source", "chomage-operator chart artifact", ""}, {"suspended release", "HelmRelease/chomage-operator", ""},
-		{"foreign chart", "unverified Flux ownership", blocked}, {"wrong chart", "chart for HelmRelease", blocked},
+		{"updater", "Deployment/chomage-updater", blocked}, {"foreign namespace", "chart for HelmRelease", blocked}, {"foreign storage", "chart for HelmRelease", blocked},
+		{"suspended source", "chart for HelmRelease", blocked}, {"suspended release", "HelmRelease/chomage-operator", ""},
+		{"alternate source", "chart for HelmRelease", blocked}, {"wrong chart", "chart for HelmRelease", blocked},
 		{"observation", "operator to observe", ""}, {"grant", "delegation unavailable", ""},
 		{"operator down", "operator unavailable", blocked}, {"artifact", "Chomage OCI artifact", ""},
 		{"sync", "platform Kustomization", ""}, {"schema", "retry CRD Kustomization", ""},
 		{"stalled", "CRD Kustomization at the selected bundle revision stalled", failed},
 		{"old stall", "waiting for CRD Kustomization", ""}, {"release retry", "retry HelmRelease/chomage-operator", ""},
-		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chomage-operator chart artifact", ""},
+		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chart for HelmRelease", blocked},
 		{"wrong mode", "unexpected controller", blocked}, {"wrong namespace", "unexpected controller", blocked},
 		{"release namespace", "unexpected workload namespace", blocked},
 		{"rollout", "Deployment/chomage-operator-network", ""}, {"failure", "rollout failed", failed},
@@ -137,6 +140,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 			f.platformChildren(k)
 			sync := child(f.live[bundleSync], "status")
 			app := f.live[platformApp]
+			chartSpec := child(child(child(f.live[operatorRelease], "spec"), "chart"), "spec")
 			old := func() {
 				child(child(f.live[bundleSource], "spec"), "ref")["digest"] = "sha256:" + strings.Repeat("c", 64)
 			}
@@ -156,20 +160,20 @@ func TestPlatformDiagnostics(t *testing.T) {
 				delete(f.live, platformApp)
 			case "editor":
 				delete(f.live, "Deployment/chomage-editor/chomage-editor")
-			case "local chart":
-				child(child(f.live[operatorRelease], "spec"), "chartRef")["namespace"] = intent.OperatorNamespace
+			case "updater":
+				delete(f.live, "Deployment/chomage-updater/chomage-updater")
 			case "foreign storage":
 				child(f.live[operatorRelease], "spec")["storageNamespace"] = intent.DefaultSync
 			case "foreign namespace":
-				child(child(f.live[operatorRelease], "spec"), "chartRef")["namespace"] = "unrelated"
+				child(f.live[operatorRelease], "spec")["targetNamespace"] = "unrelated"
 			case "suspended source":
-				child(f.live["OCIRepository/chomage-system/chomage-operator"], "spec")["suspend"] = true
+				chartSpec["suspend"] = true
 			case "suspended release":
 				child(f.live[operatorRelease], "spec")["suspend"] = true
-			case "foreign chart":
-				delete(child(f.live["OCIRepository/chomage-system/chomage-operator"], "metadata"), "labels")
+			case "alternate source":
+				child(f.live[operatorRelease], "spec")["chartRef"] = obj{"kind": "OCIRepository", "name": "foreign"}
 			case "wrong chart":
-				child(child(f.live[operatorRelease], "spec"), "chartRef")["name"] = "other"
+				chartSpec["url"] = "oci://registry.example.org/charts/other"
 			case "cluster":
 				child(child(f.live["Cluster/chomage-apps/"+k.config.Cluster.Name], "spec"), "operator")["selfUpdate"] = false
 			case "observation":
@@ -205,7 +209,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 			case "digest":
 				child(f.live[operatorRelease], "status")["lastAttemptedRevisionDigest"] = "older"
 			case "chart":
-				child(f.live["OCIRepository/chomage-system/chomage-operator"], "metadata")["generation"] = 2
+				child(chartSpec, "ref")["digest"] = "invalid"
 			case "release namespace":
 				child(child(f.live[operatorRelease], "spec"), "values")["workloadNamespace"] = "other"
 			case "wrong mode", "wrong namespace":
@@ -271,5 +275,47 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 	}
 	if err := k.applyChanges(t.Context(), changes, nil, &Result{}); err == nil || BlockerCode(err) != "blocked" || !strings.Contains(err.Error(), "stale Cluster") || len(f.writes) != 0 {
 		t.Fatal("granted stale delegation", err)
+	}
+}
+
+// A policy changes no grants. Only a bootstrap-approved delegation may
+// extend the updater's ordinary editor access to the platform.
+func TestUpdaterPlatformGrant(t *testing.T) {
+	k, _ := fixture(t, "empty", oci)
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	role := func(enabled bool) kubernetes.Object {
+		k.config.Cluster.Updater.Platform = enabled
+		for _, o := range k.desired() {
+			if key(o) == "Role/"+intent.DefaultSync+"/"+flux.Updater {
+				return o
+			}
+		}
+		t.Fatal("missing updater editor grant")
+		return kubernetes.Object{}
+	}
+	ordinary, platform := role(false), role(true)
+	for _, enabled := range []bool{false, true} {
+		before, after := platform, ordinary
+		if enabled {
+			before, after = ordinary, platform
+		}
+		k.config.Cluster.Updater.Platform = enabled
+		live := serverObject(t, before)
+		change, err := compareObject(k.config, after, live)
+		if err != nil || change == nil || len(change.patch) != 4 {
+			t.Fatal("expected conditional change of updater authority", err)
+		}
+		rules := change.patch[3]["value"].([]any)
+		if strings.Contains(string(encode(t, rules)), "applications/platform") != enabled {
+			t.Fatal("wrong platform delegation")
+		}
+		if change, err = compareObject(k.config, after, serverObject(t, after)); err != nil || change != nil {
+			t.Fatal("grant did not converge", err)
+		}
+		live["rules"] = append(live["rules"].([]any), obj{"verbs": []any{"*"}})
+		if _, err = compareObject(k.config, after, live); err == nil {
+			t.Fatal("accepted unrecognized rules")
+		}
 	}
 }

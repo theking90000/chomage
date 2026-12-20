@@ -207,9 +207,16 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			items, api, kind = []any{}, "batch/v1", "CronJobList"
 		case "/api/v1/namespaces/chomage-system/pods":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-provisioner&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
+		case "/api/v1/namespaces/chomage-updater/pods?fieldSelector=spec.serviceAccountName%3Dchomage-updater&limit=1",
+			"/api/v1/namespaces/chomage-updater/pods?fieldSelector=spec.serviceAccountName%3Dchomage-updater-install&limit=1",
+			"/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-provisioner&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/api/v1/namespaces/chomage-editor/serviceaccounts",
+		case "/api/v1/namespaces/chomage-updater/serviceaccounts",
+			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-updater/kustomizations",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-updater/roles",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-updater/rolebindings",
+			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-updater/helmreleases",
+			"/api/v1/namespaces/chomage-editor/serviceaccounts",
 			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-editor/kustomizations",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-editor/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-editor/rolebindings",

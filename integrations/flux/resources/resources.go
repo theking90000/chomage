@@ -71,6 +71,9 @@ func crdResources(names []string) []kubernetes.Object {
 // PreviousAPIScope renders the exact preceding scope of each changed grant.
 // Never infer a previous scope from live rules.
 func PreviousAPIScope(c intent.Config, o kubernetes.Object) (kubernetes.Object, string) {
+	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == Updater {
+		return Owned(c, []kubernetes.Object{updaterEditorRole(!c.Cluster.Updater.Platform)})[0], "rules"
+	}
 	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == OperatorSync {
 		return Owned(c, []kubernetes.Object{operatorSyncRole(false)})[0], "rules"
 	}

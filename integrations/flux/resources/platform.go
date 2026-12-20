@@ -25,12 +25,13 @@ func PlatformComponents() []PlatformComponent {
 			{Operator + "-provision", Provisioner, "provision"},
 		}},
 		{Editor, Editor, EditorInstaller, "editor", []PlatformDeployment{{Editor, Editor, ""}}},
+		{Updater, Updater, UpdaterInstaller, "updater", []PlatformDeployment{{Updater, Updater, ""}}},
 	}
 }
 
 // ValidRelease applies the same installer and placement constraints to a
 // candidate bundle and the live Flux release. Omitted namespaces are local.
-func (c PlatformComponent) ValidRelease(spec map[string]any) bool {
+func (c PlatformComponent) ValidRelease(spec map[string]any, registry string) bool {
 	if spec["releaseName"] != c.Name || spec["serviceAccountName"] != c.Installer || spec["kubeConfig"] != nil {
 		return false
 	}
@@ -45,9 +46,13 @@ func (c PlatformComponent) ValidRelease(spec map[string]any) bool {
 			return false
 		}
 	}
-	ref, _ := spec["chartRef"].(map[string]any)
-	ns, present := ref["namespace"]
-	return ref["kind"] == "OCIRepository" && ref["name"] == c.Name && (!present || ns == c.Namespace)
+	chart, _ := spec["chart"].(map[string]any)
+	src, _ := chart["spec"].(map[string]any)
+	ref, _ := src["ref"].(map[string]any)
+	digest, _ := ref["digest"].(string)
+	return spec["chartRef"] == nil && chart["kind"] == "OCIRepository" &&
+		src["url"] == "oci://"+registry+"/charts/"+c.Chart && src["suspend"] != true &&
+		len(ref) == 1 && intent.Digest(digest)
 }
 
 // PlatformNamespaces returns each workload namespace once, in release order.
@@ -62,7 +67,7 @@ func PlatformNamespaces() []string {
 }
 
 // Flux owns the bundle contents. Bootstrap grants its reconciler access only
-// to the chart sources and releases, never to its own source or RBAC.
+// to the component releases, never to its own source or RBAC.
 func platformResources(c intent.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const ns, name = intent.PlatformNamespace, intent.PlatformSource
@@ -76,10 +81,10 @@ func platformResources(c intent.Config) []kubernetes.Object {
 			}
 		}
 		// A named apply PATCH also checks create on that name when absent.
-		rules := []fields{}
-		for _, r := range []struct{ group, kind string }{{"source.toolkit.fluxcd.io", "ocirepositories"}, {"helm.toolkit.fluxcd.io", "helmreleases"}} {
-			rules = append(rules, fields{"apiGroups": []string{r.group}, "resources": []string{r.kind}, "resourceNames": names, "verbs": []string{"get", "create", "patch", "delete"}})
-		}
+		rules := []fields{{
+			"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"},
+			"resourceNames": names, "verbs": []string{"get", "create", "patch", "delete"},
+		}}
 		objects = append(objects,
 			kubernetes.Resource(rbac, "Role", space, name, fields{"rules": rules}),
 			kubernetes.Resource(rbac, "RoleBinding", space, name, fields{
@@ -103,10 +108,10 @@ func platformResources(c intent.Config) []kubernetes.Object {
 	}
 	if registry.Credential != "" {
 		source["secretRef"] = fields{"name": RegistrySecret}
-		sync["patches"] = []fields{
-			{"target": fields{"kind": "OCIRepository"}, "patch": `[{"op":"add","path":"/spec/secretRef","value":{"name":"` + RegistrySecret + `"}}]`},
-			{"target": fields{"kind": "HelmRelease"}, "patch": `[{"op":"add","path":"/spec/values/image/pullSecrets","value":["` + RegistrySecret + `"]}]`},
-		}
+		sync["patches"] = []fields{{
+			"target": fields{"kind": "HelmRelease"},
+			"patch":  `[{"op":"add","path":"/spec/chart/spec/secretRef","value":{"name":"` + RegistrySecret + `"}},{"op":"add","path":"/spec/values/image/pullSecrets","value":["` + RegistrySecret + `"]}]`,
+		}}
 	}
 	return append(objects,
 		kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", ns, name, fields{"spec": source}),

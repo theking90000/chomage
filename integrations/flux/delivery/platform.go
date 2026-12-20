@@ -116,7 +116,6 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 	var objects []kubernetes.Object
 	for _, component := range components {
 		objects = append(objects,
-			kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", component.Namespace, component.Name, nil),
 			kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", component.Namespace, component.Name, nil))
 	}
 	live, err := k.readAll(ctx, objects)
@@ -126,19 +125,13 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 	values := map[string]kubernetes.Fields{}
 	for i, component := range components {
 		name, space := component.Name, component.Namespace
-		chart, release := live[2*i], live[2*i+1]
-		if chart == nil && !applied {
+		release := live[i]
+		if release == nil && !applied {
 			return deliveryState{message: "waiting for " + platformSync}, nil
 		}
-		if chart != nil && !fluxsource.SyncedBy(chart, intent.PlatformSource, ns) {
-			return deliveryState{"unverified Flux ownership of OCIRepository/" + name, blocked}, nil
-		}
-		if !current(chart, "OCIRepository", "") || !fluxsource.ReconciliationEnabled(child(chart, "spec")) {
-			return fluxWait(chart, "", name+" chart artifact"), nil
-		}
-		pin := field(chart, "spec", "ref", "digest")
+		pin := field(release, "spec", "chart", "spec", "ref", "digest")
 		spec := child(release, "spec")
-		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || !component.ValidRelease(spec)) {
+		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || !component.ValidRelease(spec, k.config.PullRegistry().Repository)) {
 			return deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + name, blocked}, nil
 		}
 		if !fluxsource.ReconciliationEnabled(spec) || !current(release, "HelmRelease", pin) {

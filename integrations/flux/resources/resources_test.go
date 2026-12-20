@@ -85,20 +85,19 @@ func TestSchemaInstaller(t *testing.T) {
 
 func TestBundleApplyScope(t *testing.T) {
 	c := config(t)
-	want := map[string]string{intent.OperatorNamespace: Operator, Editor: Editor}
+	want := map[string]string{intent.OperatorNamespace: Operator, Editor: Editor, Updater: Updater}
 	for _, o := range platformResources(c) {
 		if o.Kind != "Role" {
 			continue
 		}
 		name := want[o.Metadata.Namespace]
 		rules := o.Fields["rules"].([]kubernetes.Fields)
-		if name == "" || len(rules) != 2 {
+		if name == "" || len(rules) != 1 {
 			t.Fatal("unexpected platform role", o.Metadata.Namespace)
 		}
-		for i, r := range rules {
-			kind := []string{"ocirepositories", "helmreleases"}[i]
+		for _, r := range rules {
 			if !slices.Equal(r["resourceNames"].([]string), []string{name}) ||
-				!slices.Equal(r["resources"].([]string), []string{kind}) ||
+				!slices.Equal(r["resources"].([]string), []string{"helmreleases"}) ||
 				!slices.Equal(r["verbs"].([]string), []string{"get", "create", "patch", "delete"}) {
 				t.Fatal("expected scoped apply and prune permissions", r)
 			}

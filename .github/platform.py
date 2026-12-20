@@ -62,6 +62,8 @@ def manifest(ref, optional=False):
 PACKAGES = {
     "editor": ["configuration/editor", "integrations/gitaccess"],
     "operator": ["integrations/flux/source"],
+    "updater": ["configuration/editor", "integrations/flux/release", "integrations/flux/resources",
+                "integrations/flux/source", "integrations/kubernetes"],
 }
 
 
@@ -204,12 +206,12 @@ def render(bundle, pins, archives):
             text = text.replace(f"__{key}_DIGEST__", pin)
         require("_DIGEST__" not in text, f"Unresolved digest in {path}")
         path.write_text(text)
-        source, release = map(json.loads, output("yq", "-o=json", "-I=0", "--no-doc", ".", path).splitlines())
+        release = json.loads(output("yq", "-o=json", ".", path))
         spec = release["spec"]
         key = name.upper()
-        require(source["spec"]["ref"]["digest"] == pins[key + "_CHART"] and
-                source["spec"]["url"] == "oci://${registry}/charts/" + name and
-                spec["chartRef"]["name"] == source["metadata"]["name"], f"Wrong source for {name}")
+        source = spec["chart"]
+        require(source["kind"] == "OCIRepository" and source["spec"]["ref"]["digest"] == pins[key + "_CHART"] and
+                source["spec"]["url"] == "oci://${registry}/charts/" + name, f"Wrong source for {name}")
         values = json.dumps(spec.get("values", {}))
         values = values.replace("${registry}", REGISTRY).replace("${workloadNamespace}", "chomage-apps")
         values = values.replace("${binding}", "chomage-sync/chomage")

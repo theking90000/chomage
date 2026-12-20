@@ -31,7 +31,8 @@ def digest(data):
 def manifest(version, layer):
     return json.dumps({
         "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
-        "annotations": {"org.opencontainers.image.revision": version + "@sha1:" + "0" * 40},
+        "annotations": {"org.opencontainers.image.version": version,
+                        "org.opencontainers.image.revision": "main@sha1:" + "0" * 40},
         "config": {"mediaType": "application/vnd.cncf.flux.config.v1+json", "size": 2, "digest": digest(b"{}")},
         "layers": [{"mediaType": "application/vnd.cncf.flux.content.v1.tar+gzip",
                     "size": len(layer), "digest": digest(layer)}],
@@ -102,6 +103,8 @@ def archive(component=None, kind=None, **changes):
             if path.stem == component:
                 docs = list(yaml.safe_load_all(data))
                 spec = next(doc["spec"] for doc in docs if doc["kind"] == kind)
+                if component and "chart" in spec and "source" in changes:
+                    spec["chart"]["spec"].update(changes.pop("source"))
                 for key, value in changes.items():
                     if isinstance(value, dict):
                         spec[key].update(value)
@@ -120,9 +123,9 @@ def exercise(root, server):
     server.layers = {
         "1.9.9": archive(),
         "2.5.0": archive("editor", "HelmRelease", values={"binding": "wrong"}),
-        "3.0.0": archive("operator", "HelmRelease", chartRef={"namespace": "unrelated"}),
+        "3.0.0": archive("operator", "HelmRelease", source={"url": "oci://other.invalid/chart"}),
         "4.0.0": archive("operator", "HelmRelease", suspend=True),
-        "5.0.0": archive("editor", "OCIRepository", suspend=True),
+        "5.0.0": archive("updater", "HelmRelease", source={"suspend": True}),
         "6.0.0": archive("machines", "CustomResourceDefinition", scope="Cluster"),
     }
     server.resolved = []
@@ -179,7 +182,7 @@ exit 1
     for version in ("1.9.9", "1.10.0"):
         if version == "1.10.0":
             server.layers[version] = archive("operator", "HelmRelease", suspend=False,
-                                             chartRef={"namespace": "chomage-system"})
+                                             targetNamespace="chomage-system")
         home = root / version
         env = environment(home)
         env.update(PATH=str(root) + ":" + env["PATH"], SSL_CERT_FILE=str(cert))
