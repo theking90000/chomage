@@ -1,35 +1,20 @@
-# Loaded only into the fixed handoff helper. Use a private environment block
-# so neither grub.cfg nor Debian's next_entry/default needs to be changed.
-def grub_script(args):
-    require(re.fullmatch(rb"[A-Za-z0-9._=/+ -]+", args))
-    return b"""set ch_dir="$prefix/chomage"
-set ch_once=off
-load_env -f "$ch_dir/once" ch_once
-if [ "$ch_once" = armed ]; then
-    set ch_once=spent
-    if save_env -f "$ch_dir/once" ch_once; then
-        set ch_once=off
-        load_env -f "$ch_dir/once" ch_once
-        if [ "$ch_once" = spent ]; then
-            echo 'Chomage: verifying Talos boot images'
-            insmod gcry_sha256
-            insmod hashsum
-            if hashsum --hash sha256 --check "$ch_dir/checksums" --prefix "$ch_dir"; then
-                echo 'Chomage: starting Talos'
-                if linux "$ch_dir/linux" """ + args + b"""; then
-                    if initrd "$ch_dir/initrd"; then
-                        boot
-                    fi
-                fi
-            fi
-        fi
-    fi
-fi
-"""
+# Loaded only into the fixed handoff helper.
+import tempfile
 
 
 def grub_boot(pin, args, kernel, initrd):
+    require(re.fullmatch(ARGS, args))
+    entry = ENTRY.replace(b"@ARGS@", args)
+    staged = os.path.lexists(STAGE)
     require(grub_probe() == pin, "identity")
+    if staged:
+        # A fresh approval on Debian covers a fresh boot. Preserve the
+        # exact spent hook and images, never rearm the old environment.
+        with open(CUSTOM, "rb") as src:
+            require(src.read(4097) == entry, "identity")
+        archive = tempfile.mkdtemp(prefix=".chomage-spent-", dir=GRUB)
+        os.rename(CUSTOM, archive + "/custom.cfg")
+        os.rename(STAGE, archive + "/chomage")
     os.mkdir(STAGE, 0o700)
 
     def store(name, src):
@@ -47,7 +32,7 @@ def grub_boot(pin, args, kernel, initrd):
 
     checksums = store("linux", kernel) + "  linux\n" + store("initrd", initrd) + "  initrd\n"
     store("checksums", io.BytesIO(checksums.encode("ascii")))
-    store("entry", io.BytesIO(grub_script(args)))
+    store("entry", io.BytesIO(entry))
     command(CHECK, STAGE + "/entry")
     once = STAGE + "/once"
     command(EDITENV, once, "create")

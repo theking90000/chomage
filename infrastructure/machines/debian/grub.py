@@ -13,9 +13,70 @@ EDITENV = "/usr/bin/grub-editenv"
 CHECK = "/usr/bin/grub-script-check"
 
 
+# Only this hook, linked to our entry, can belong to a spent boot.
+ARGS = rb"[A-Za-z0-9._=/+ -]+"
+ENTRY = b"""set ch_dir="$prefix/chomage"
+set ch_once=off
+load_env -f "$ch_dir/once" ch_once
+if [ "$ch_once" = armed ]; then
+    set ch_once=spent
+    if save_env -f "$ch_dir/once" ch_once; then
+        set ch_once=off
+        load_env -f "$ch_dir/once" ch_once
+        if [ "$ch_once" = spent ]; then
+            echo 'Chomage: verifying Talos boot images'
+            insmod gcry_sha256
+            insmod hashsum
+            if hashsum --hash sha256 --check "$ch_dir/checksums" --prefix "$ch_dir"; then
+                echo 'Chomage: starting Talos'
+                if linux "$ch_dir/linux" @ARGS@; then
+                    if initrd "$ch_dir/initrd"; then
+                        boot
+                    fi
+                fi
+            fi
+        fi
+    fi
+fi
+"""
+
+
+def spent_stage(trusted):
+    names = {"linux", "initrd", "checksums", "entry", "once"}
+    if (not trusted(STAGE, stat.S_ISDIR) or os.lstat(STAGE).st_mode & 0o077
+            or set(os.listdir(STAGE)) != names or not trusted(CUSTOM)):
+        return None
+    pin = hashlib.sha256()
+    for name in sorted(names):
+        path = STAGE + "/" + name
+        if not trusted(path):
+            return None
+        info = os.lstat(path)
+        if info.st_nlink != (2 if name == "entry" else 1):
+            return None
+        pin.update(str((name, info.st_ino, info.st_size, info.st_ctime_ns)).encode())
+    if not os.path.samefile(CUSTOM, STAGE + "/entry"):
+        return None
+    with open(CUSTOM, "rb") as src:
+        entry = src.read(4097)
+    if len(entry) > 4096 or not re.fullmatch(re.escape(ENTRY).replace(b"@ARGS@", ARGS), entry):
+        return None
+    with open(STAGE + "/once", "rb") as src:
+        flag = src.read(1025)
+    if len(flag) != 1024 or not re.fullmatch(rb"# GRUB Environment Block\n(#[^\n]*\n)*ch_once=spent\n#+", flag):
+        return None
+    pin.update(entry)
+    pin.update(flag)
+    return pin.digest()
+
+
 def grub_probe():
-    if os.path.lexists(STAGE):
-        return "pending"
+    staged = os.path.lexists(STAGE)
+    result = grub_config(staged)
+    return "pending" if staged and result == "none" else result
+
+
+def grub_config(staged):
     if not os.path.isfile(GRUB + "/grub.cfg"):
         return "none"
     device = os.stat("/").st_dev
@@ -34,7 +95,17 @@ def grub_probe():
         with open(env, "rb") as src:
             if re.search(rb"^next_entry=.+$", src.read(1024), re.M):
                 return "pending"
-    if os.path.lexists(CUSTOM) or not os.access(GRUB, os.W_OK):
+    previous = b""
+    if staged:
+        try:
+            previous = spent_stage(trusted)
+        except OSError:
+            return "pending"
+        if not previous:
+            return "pending"
+    elif os.path.lexists(CUSTOM):
+        return "none"
+    if not os.access(GRUB, os.W_OK):
         return "none"
     platform = "arm64-efi" if os.uname().machine == "aarch64" else "i386-pc"
     modules = GRUB + "/" + platform
@@ -66,4 +137,4 @@ def grub_probe():
     if subprocess.check_output(["/usr/bin/findmnt", "-rn", "-o", "FSTYPE", "--target", GRUB],
                                stderr=subprocess.DEVNULL, timeout=5).strip() != b"ext4":
         return "none"
-    return hashlib.sha256(data).hexdigest()
+    return hashlib.sha256(data + previous).hexdigest()

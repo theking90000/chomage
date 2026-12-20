@@ -74,6 +74,34 @@ def verify():
         assert (Path(STAGE) / name).read_bytes() == expected
         assert digest == hashlib.sha256(expected).hexdigest()
 
+    def trusted(path, kind=stat.S_ISREG):
+        return kind(os.lstat(path).st_mode)
+
+    once = STAGE + "/once"
+    assert spent_stage(trusted) is None  # armed
+    command(EDITENV, once, "set", "ch_once=spent")
+    spent = spent_stage(trusted)
+    assert spent and spent_stage(trusted) == spent
+    # A modified entry or a separate custom.cfg must never be replaced.
+    Path(CUSTOM).write_bytes(data + b"# changed")
+    assert spent_stage(trusted) is None
+    Path(CUSTOM).write_bytes(data)
+    Path(CUSTOM).rename(root / "original")
+    Path(CUSTOM).write_bytes(data)
+    assert spent_stage(trusted) is None
+    (root / "original").replace(CUSTOM)
+    spent = spent_stage(trusted)
+    assert spent
+    with patch.dict(globals(), grub_probe=lambda: spent_stage(trusted)), patch.object(os, "sync", lambda: None):
+        grub_boot(spent, args, io.BytesIO(kernel), io.BytesIO(b"fresh-network"))
+    assert calls == ["reboot", "reboot"]
+    archive, = Path(GRUB).glob(".chomage-spent-*")
+    assert (archive / "custom.cfg").read_bytes() == data
+    assert (archive / "chomage/initrd").read_bytes() == initrd
+    assert (Path(STAGE) / "initrd").read_bytes() == b"fresh-network"
+    assert command(EDITENV, once, "list").strip() == b"ch_once=armed"
+    assert spent_stage(trusted) is None
+
 
 if CHECK and EDITENV:
     detect()

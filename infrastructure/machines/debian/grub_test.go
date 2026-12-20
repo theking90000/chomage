@@ -19,6 +19,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func grubRequest(t *testing.T) (RAMBootRequest, Facts) {
@@ -104,6 +106,17 @@ func TestGRUBNetwork(t *testing.T) {
 	}
 }
 
+func TestGRUBReadErrors(t *testing.T) {
+	for _, code := range []codes.Code{codes.Unavailable, codes.DeadlineExceeded, codes.PermissionDenied, codes.Unimplemented} {
+		err := bootReadError(runtime.DevicesStatusType, status.Error(code, "private detail"))
+		wait := code == codes.Unavailable || code == codes.DeadlineExceeded
+		if errors.Is(err, errWaitingBoot) != wait || !strings.Contains(err.Error(), runtime.DevicesStatusType) ||
+			!strings.Contains(err.Error(), code.String()) || strings.Contains(err.Error(), "private detail") {
+			t.Fatalf("unexpected handling of %s, got %v", code, err)
+		}
+	}
+}
+
 func TestGRUBGuestIdentity(t *testing.T) {
 	r, f := grubRequest(t)
 	r, err := r.Pin(f)
@@ -120,9 +133,32 @@ func TestGRUBGuestIdentity(t *testing.T) {
 	status := runtime.NewMachineStatus()
 	status.TypedSpec().Stage = runtime.MachineStageMaintenance
 	add(status)
-	ready := talosblock.NewDiscoveredVolumesStatus(talosblock.NamespaceName, talosblock.DiscoveredVolumesStatusID)
-	ready.TypedSpec().Ready = true
-	add(ready)
+	wait := func() {
+		t.Helper()
+		if _, err := r.maintenance(ctx, st); !errors.Is(err, errWaitingBoot) {
+			t.Fatal("expected to wait for device discovery", err)
+		}
+	}
+	wait()
+	devices := runtime.NewDevicesStatus(runtime.NamespaceName, runtime.DevicesID)
+	add(devices)
+	wait()
+	devices.TypedSpec().Ready = true
+	if err := st.Update(ctx, devices); err != nil {
+		t.Fatal(err)
+	}
+	request := talosblock.NewDiscoveryRefreshRequest(talosblock.NamespaceName, talosblock.RefreshID)
+	request.TypedSpec().Request = 2
+	add(request)
+	wait()
+	refresh := talosblock.NewDiscoveryRefreshStatus(talosblock.NamespaceName, talosblock.RefreshID)
+	refresh.TypedSpec().Request = 1
+	add(refresh)
+	wait()
+	refresh.TypedSpec().Request = 2
+	if err := st.Update(ctx, refresh); err != nil {
+		t.Fatal(err)
+	}
 	id := runtime.NewBootID()
 	id.TypedSpec().BootID = uuid
 	add(id)

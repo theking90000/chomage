@@ -98,21 +98,61 @@ func (req RAMBootRequest) temporaryNetwork() ([]byte, *client.Client, func(), er
 	return data, api, func() { api.Close(); closePeer() }, nil
 }
 
-var errWaitingBoot = errors.New("waiting for Talos maintenance over the temporary WireGuard peer")
+var errWaitingBoot = errors.New("waiting for Talos maintenance")
+
+func bootReadError(kind string, err error) error {
+	code := status.Code(err)
+	switch {
+	case state.IsNotFoundError(err), code == codes.NotFound:
+		return fmt.Errorf("%w, %s not yet present", errWaitingBoot, kind)
+	case errors.Is(err, context.DeadlineExceeded), code == codes.DeadlineExceeded, code == codes.Unavailable:
+		return fmt.Errorf("%w, reading %s over temporary WireGuard (%s)", errWaitingBoot, kind, code)
+	default:
+		// Never log the response or retry a denied or unsupported read.
+		return fmt.Errorf("cannot read Talos %s during GRUB boot (%s)", kind, code)
+	}
+}
+
+// Talos 1.14 does not publish DiscoveredVolumesStatus. Check the same
+// device readiness and completed discovery refresh through its public API.
+func volumeDiscovery(ctx context.Context, st state.CoreStateReader) error {
+	devices, err := safe.StateGetByID[*runtime.DevicesStatus](ctx, st, runtime.DevicesID)
+	if err != nil {
+		return bootReadError(runtime.DevicesStatusType, err)
+	}
+	if !devices.TypedSpec().Ready {
+		return fmt.Errorf("%w, devices are still settling", errWaitingBoot)
+	}
+	request, err := safe.StateGetByID[*talosblock.DiscoveryRefreshRequest](ctx, st, talosblock.RefreshID)
+	if err != nil {
+		return bootReadError(talosblock.DiscoveryRefreshRequestType, err)
+	}
+	completed, err := safe.StateGetByID[*talosblock.DiscoveryRefreshStatus](ctx, st, talosblock.RefreshID)
+	if err != nil {
+		return bootReadError(talosblock.DiscoveryRefreshStatusType, err)
+	}
+	want, got := request.TypedSpec().Request, completed.TypedSpec().Request
+	if want <= 0 || got != want {
+		return fmt.Errorf("%w, disk discovery refresh requested %d, completed %d", errWaitingBoot, want, got)
+	}
+	return nil
+}
 
 // The GRUB image has no install directive. Recheck the new boot, identity
 // and disk before delivering the only payload that can start installation.
 func (req RAMBootRequest) maintenance(ctx context.Context, st state.CoreStateReader) (string, error) {
 	status, err := safe.StateGetByID[*runtime.MachineStatus](ctx, st, runtime.MachineStatusID)
-	if err != nil || status.TypedSpec().Stage == runtime.MachineStageBooting {
-		return "", errWaitingBoot
+	if err != nil {
+		return "", bootReadError(runtime.MachineStatusType, err)
+	}
+	if status.TypedSpec().Stage == runtime.MachineStageBooting {
+		return "", fmt.Errorf("%w, machine is booting", errWaitingBoot)
 	}
 	if status.TypedSpec().Stage != runtime.MachineStageMaintenance {
 		return "", fmt.Errorf("%w, expected Talos maintenance mode", ErrIdentity)
 	}
-	volumes, err := safe.StateGetByID[*talosblock.DiscoveredVolumesStatus](ctx, st, talosblock.DiscoveredVolumesStatusID)
-	if err != nil || !volumes.TypedSpec().Ready {
-		return "", errWaitingBoot
+	if err := volumeDiscovery(ctx, st); err != nil {
+		return "", err
 	}
 	id, err := safe.StateGetByID[*runtime.BootID](ctx, st, runtime.BootIDID)
 	if err != nil || !intent.UUID(id.TypedSpec().BootID) || id.TypedSpec().BootID == req.ExpectedBootID {
@@ -183,17 +223,23 @@ func (req RAMBootRequest) maintenance(ctx context.Context, st state.CoreStateRea
 }
 
 func (req RAMBootRequest) configureGRUB(ctx context.Context, api *client.Client) error {
+	if req.Step != nil {
+		req.Step("Waiting for the GRUB boot on the temporary WireGuard connection")
+	}
+	var last string
+	var reported time.Time
 	for {
-		if req.Step != nil {
-			req.Step("Waiting for the GRUB boot on the temporary WireGuard connection")
-		}
 		check, cancel := context.WithTimeout(ctx, 15*time.Second)
 		boot, err := req.maintenance(check, api.COSI)
 		cancel()
 		if errors.Is(err, errWaitingBoot) {
+			if req.Step != nil && (last != err.Error() || time.Since(reported) >= 30*time.Second) {
+				last, reported = err.Error(), time.Now()
+				req.Step(last + " (retry in 5s)")
+			}
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("%w, GRUB boot unconfirmed, check the guest console and UDP connectivity before retrying", ctx.Err())
+				return fmt.Errorf("%w, GRUB boot unconfirmed, %v", ctx.Err(), err)
 			case <-time.After(5 * time.Second):
 				continue
 			}
@@ -211,7 +257,10 @@ func (req RAMBootRequest) configureGRUB(ctx context.Context, api *client.Client)
 			return err
 		}
 		again, err := req.maintenance(ctx, api.COSI)
-		if err != nil || again != boot {
+		if err != nil {
+			return err
+		}
+		if again != boot {
 			return fmt.Errorf("%w, GRUB boot changed before installation", ErrIdentity)
 		}
 		if req.Step != nil {
