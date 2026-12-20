@@ -277,6 +277,34 @@ func (m Mesh) Render(name string, privateKey []byte) ([]byte, error) {
 		PrivateKey: base64.StdEncoding.EncodeToString(privateKey), ListenPort: wg.ListenPort,
 		Addresses: []address{{host(n.Tunnel).String()}}, Peers: wg.Peers, Routes: wg.Routes})
 	docs = append(docs, m.firewall(name, others, wg)...)
+	return encodeNetwork(docs)
+}
+
+// BootNetwork gives the RAM installer one temporary peer. No cluster key,
+// application network or public maintenance port belongs in the boot image.
+func (n Node) BootNetwork(admin netip.Prefix, operator netip.Addr, port uint16, private []byte, public string) ([]byte, error) {
+	if !operator.Is4() || !operator.IsPrivate() || !n.Tunnel.Is4() || !n.Tunnel.IsPrivate() ||
+		n.Tunnel == operator || admin.Bits() != 32 || !admin.Addr().Is4() ||
+		!intent.TunnelUDPPort(int(port)) || port == 4789 || !linkName.MatchString(n.Link) {
+		return nil, errors.New("invalid temporary installer network")
+	}
+	dst := host(operator).String()
+	docs := append(n.uplink(),
+		document{Kind: "WireguardConfig", Name: tunnelLink, Up: true, MTU: WireGuardMTU,
+			PrivateKey: base64.StdEncoding.EncodeToString(private), ListenPort: port,
+			Addresses: []address{{host(n.Tunnel).String()}},
+			Peers:     []peer{{PublicKey: public, AllowedIPs: []string{dst}}},
+			Routes:    []route{{Source: n.Tunnel.String(), Destination: dst}}},
+		document{Kind: "NetworkDefaultActionConfig", Ingress: "block"},
+		document{Kind: "NetworkRuleConfig", Name: "boot-wireguard",
+			Selector: &ports{"udp", []uint16{port}}, Ingress: []subnet{{admin.String()}}},
+		document{Kind: "NetworkRuleConfig", Name: "boot-maintenance",
+			Selector: &ports{"tcp", []uint16{constants.ApidPort}}, Ingress: []subnet{{dst}}},
+	)
+	return encodeNetwork(docs)
+}
+
+func encodeNetwork(docs []document) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("---\n")
 	w := yaml.NewEncoder(&buf)

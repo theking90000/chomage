@@ -48,7 +48,7 @@ func sample(arm bool) sections {
 		"routes4": `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","metric":100,"flags":["onlink"]},{"dst":"192.0.2.0/24","dev":"eth0","prefsrc":"192.0.2.10"},{"dst":"198.51.100.5","dev":"eth0","gateway":"192.0.2.1"},{"dst":"10.1.0.0/24","dev":"other"}]`,
 		"routes6": `[{"dst":"default","gateway":"fe80::1","dev":"eth0","metric":1024,"flags":["onlink"],"expires":500,"nhid":19}]`,
 		"memory":  "MemTotal: 1048576 kB\nMemAvailable: 524288 kB\nSwapTotal: 2048 kB\nSwapFree: 1024 kB\n",
-		"kernel":  "CONFIG_KEXEC=y", "fileload": "CONFIG_KEXEC_FILE=y", "loaded": "0", "disabled": "0", "tool": "0", "guard": "clear", "idle": "1",
+		"grub":    "none", "kernel": "CONFIG_KEXEC=y", "fileload": "CONFIG_KEXEC_FILE=y", "loaded": "0", "disabled": "0", "tool": "0", "guard": "clear", "idle": "1",
 		"lockdown": "[none] integrity confidentiality", "secureboot": "",
 	}
 	var partitions []string

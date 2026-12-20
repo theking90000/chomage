@@ -79,4 +79,4 @@ The [historical offline fixture](../../tests/fixtures/offline/chomage.yaml) desc
 
 `chomage --validate` checks the resources locally. `chomage --plan` reports missing declarations or credentials offline and uses live reads when the required credentials exist.
 
-**Decline disk erasure to keep Debian online.** A positive answer covers the RAM handoff and disk installation on the displayed guest. Deleting a Machine from Git never authorizes disk erasure or voter removal. See [first installation](../../infrastructure/bootstrap/installation/README.md).
+**Decline disk erasure to keep Debian online.** A positive answer covers the displayed boot method and disk installation on that guest. GRUB stages temporary boot files on Debian and requires a direct UDP path. The kexec fallback stages everything in RAM. Deleting a Machine from Git never authorizes disk erasure or voter removal. See [first installation](../../infrastructure/bootstrap/installation/README.md).

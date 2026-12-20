@@ -40,7 +40,12 @@ var (
 )
 
 //go:embed inspect.sh
-var script []byte
+var inventory []byte
+
+//go:embed grub.py
+var grubProbe []byte
+
+var script = bytes.Replace(inventory, []byte("# GRUB_PROBE"), grubProbe, 1)
 
 const inspectProgram = "/bin/sh -eu -s"
 

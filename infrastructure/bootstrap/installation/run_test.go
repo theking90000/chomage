@@ -12,6 +12,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
+	"github.com/theking90000/chomage/infrastructure/machines/debian"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"github.com/theking90000/chomage/integrations/gitaccess"
@@ -120,7 +121,7 @@ func TestWipeRequiresExplicitConsent(t *testing.T) {
 		var out bytes.Buffer
 		ui := review.Terminal{Out: &out, Line: func(context.Context) (string, error) { return answer, nil }}
 		i := installer{ui: ui}
-		err := i.wipe(t.Context(), "beacon", m)
+		err := i.wipe(t.Context(), "beacon", m, debian.RAMBootRequest{})
 		if (err == nil) != (answer == "yes" || answer == "y") || !strings.Contains(out.String(), m.Identity.Disk) || !strings.Contains(out.String(), m.Address) || !strings.Contains(out.String(), "SHA256:") {
 			t.Fatal("incorrect wipe approval", err)
 		}

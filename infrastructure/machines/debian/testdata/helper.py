@@ -6,6 +6,7 @@ import builtins
 import hashlib
 import io
 import json
+import re
 import sys
 from types import SimpleNamespace as Obj
 from unittest.mock import Mock
@@ -36,6 +37,8 @@ def simulate(arch, mode):
     command = "/usr/bin/systemctl"
     stdin = (b"synthetic 198.51.100.40 192.0.2.10 22 " + arch.encode()
              + b" v1.14.8 eth0 02:00:00:00:00:10 24 192.0.2.1\n")
+    if mode == "grub":
+        stdin = stdin[:-1] + b" " + b"a"*64 + b"\n"
     hashes = []
     for image in (KERNEL, INITRD, TAIL):
         size = len(image)
@@ -182,17 +185,23 @@ def simulate(arch, mode):
                           CDLL=lambda _: Obj(prctl=prctl, syscall=Mock(side_effect=load))),
                print=respond)
     exec(code, env)
-    env.update(read=read, command=invoke)
+    def stage_grub(pin, args, kernel, initrd):
+        assert pin == "a"*64 and args == ARGS
+        assert kernel.read() == KERNEL and initrd.read() == INITRD + TAIL
+        assert not loaded
+        calls.append("grub")
+
+    env.update(read=read, command=invoke, re=re, grub_probe=lambda: "a"*64, grub_boot=stage_grub)
     try:
         env["run"]()
-        assert mode == "ok" and replies == ["ready", "verified", "queued"]
+        assert mode in ("ok", "grub") and replies == ["ready", "verified", "queued"]
     except SystemExit as exc:
-        assert mode not in ("ok", "rejected-queue") and exc.code == 1
+        assert mode not in ("ok", "grub", "rejected-queue") and exc.code == 1
     except FileExistsError:
         assert mode == "concurrent"
     except OSError:
         assert mode == "rejected-queue"
-    expected = {"ok": ["load", "sync", "queue"], "rejected-load": ["load"],
+    expected = {"grub": ["grub"], "ok": ["load", "sync", "queue"], "rejected-load": ["load"],
                 "rejected-queue": ["load", "sync", "queue"]}
     assert calls == expected.get(mode, []), mode
     if mode in ("empty-tail", "large-tail", "large-total", "dumpable"):
@@ -203,7 +212,7 @@ def simulate(arch, mode):
     assert os.rmdir.called == (own and not calls), mode
 
 
-for case in ("ok", "rejected-load", "rejected-queue", "missing-decision", "extra-byte",
+for case in ("ok", "grub", "rejected-load", "rejected-queue", "missing-decision", "extra-byte",
              "empty-tail", "large-tail", "large-total", "stored-initrd", "stored-tail", "tampered-tail", "dumpable",
              "pending", "unknown-jobs", "scheduled", "late-job", "late-shutdown", "late-load", "concurrent", "replaced-guard",
              "changed-link", "changed-mac", "changed-prefix", "changed-gateway", "duplicate-default", "tampered-args",

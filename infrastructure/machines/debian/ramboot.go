@@ -38,7 +38,12 @@ type RAMBootRequest struct {
 	// recheck the published revision while the exclusive guest guard is held.
 	// BootRAM requires it. Read-only inspection and preflight do not call it.
 	VerifyReservation func(context.Context) error
-	pins              *bootPins
+	// GRUB rechecks the reservation after boot, immediately before sending
+	// the destructive configuration over a temporary private connection.
+	Network       BootNetwork
+	VerifyInstall func(context.Context) error
+	Step          func(string)
+	pins          *bootPins
 }
 
 // Keep a private copy of the exact evidence presented for authorization.
@@ -48,6 +53,7 @@ type bootPins struct {
 	facts   Facts
 	release artifacts.Release
 	args    string
+	network BootNetwork
 }
 
 var (
@@ -57,7 +63,12 @@ var (
 )
 
 //go:embed ramboot.py
-var helper string
+var handoff string
+
+//go:embed grubboot.py
+var grubBoot string
+
+var helper = string(grubProbe) + "\n" + grubBoot + "\n" + handoff
 
 const (
 	reserveBytes     = 512 << 20
@@ -81,7 +92,7 @@ func (req RAMBootRequest) Release() (artifacts.Release, error) {
 	if err != nil {
 		return artifacts.Release{}, err
 	}
-	if p := req.pins; p != nil && (req.Target != p.target || req.ExpectedBootID != p.facts.BootID ||
+	if p := req.pins; p != nil && (req.Network != p.network || req.Target != p.target || req.ExpectedBootID != p.facts.BootID ||
 		req.AdminIPv4.Addr().String() != p.facts.SSHPeerIPv4 || release != p.release) {
 		return artifacts.Release{}, ErrIdentity
 	}
@@ -98,7 +109,7 @@ func (req RAMBootRequest) Pin(f Facts) (RAMBootRequest, error) {
 	if err := req.Preflight(f); err != nil {
 		return RAMBootRequest{}, err
 	}
-	args, err := kernelArgs(req.Target.Arch, req.Target.Link)
+	args, err := bootArgs(req.Target, f)
 	if err != nil {
 		return RAMBootRequest{}, err
 	}
@@ -112,7 +123,15 @@ func (req RAMBootRequest) Pin(f Facts) (RAMBootRequest, error) {
 	for i := range f.Partitions {
 		f.Partitions[i].Mountpoints = slices.Clone(f.Partitions[i].Mountpoints)
 	}
-	req.pins = &bootPins{req.Target, f, release, args}
+	if f.useGRUB() {
+		n := req.Network
+		if !n.Operator.Is4() || !n.Operator.IsPrivate() || !n.Node.Is4() || !n.Node.IsPrivate() ||
+			n.Node == n.Operator || !n.Endpoint.Addr().Is4() || !n.Endpoint.Addr().IsGlobalUnicast() ||
+			!intent.TunnelUDPPort(int(n.Endpoint.Port())) || n.Endpoint.Port() == 4789 {
+			return RAMBootRequest{}, fmt.Errorf("%w, missing private GRUB boot network", ErrPrerequisite)
+		}
+	}
+	req.pins = &bootPins{req.Target, f, release, args, req.Network}
 	return req, nil
 }
 
@@ -127,33 +146,51 @@ func (req RAMBootRequest) Preflight(f Facts) error {
 	return req.check(f, reserveBytes+3*(release.Kernel.Size+release.Initramfs.Size))
 }
 
-// BootRAM loads the verified Talos kernel, stock initramfs and a private
-// configuration extension into RAM. The configured boot can erase the disk.
-// Nil means systemd accepted the request. Verify the installed identity
+// BootRAM boots the verified Talos kernel by the method pinned before
+// approval. The configured boot can erase the disk. Verify the installed identity
 // independently. Never repeat a handoff automatically, including after
 // ErrHandoffUnconfirmed or a disconnected SSH session.
 func BootRAM(ctx context.Context, req RAMBootRequest, privateKey []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	transfer, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	release, err := req.Release()
 	if err != nil {
 		return err
 	}
-	if req.pins == nil || req.VerifyReservation == nil ||
+	if req.pins == nil || req.VerifyReservation == nil || req.UsesGRUB() && req.VerifyInstall == nil ||
 		len(req.MachineConfig) > maxMachineConfig || len(bytes.TrimSpace(req.MachineConfig)) == 0 {
 		return ErrInvalidTarget
 	}
-	kernel, err := artifacts.Open(ctx, req.CacheDir, release.Kernel)
+	kernel, err := artifacts.Open(transfer, req.CacheDir, release.Kernel)
 	if err != nil {
 		return err
 	}
 	defer kernel.Close()
-	initrd, err := artifacts.Open(ctx, req.CacheDir, release.Initramfs)
+	initrd, err := artifacts.Open(transfer, req.CacheDir, release.Initramfs)
 	if err != nil {
 		return err
 	}
 	defer initrd.Close()
-	tail, err := embedded.Build(ctx, req.MachineConfig, release.Initramfs.Size)
+	if req.UsesGRUB() {
+		temporary, api, closePeer, err := req.temporaryNetwork()
+		if err != nil {
+			return err
+		}
+		defer closePeer()
+		defer clear(temporary)
+		err = req.stage(transfer, privateKey, release, kernel, initrd, temporary)
+		if err != nil && !errors.Is(err, ErrHandoffUnconfirmed) {
+			return err
+		}
+		wait, stop := context.WithTimeout(ctx, 5*time.Minute)
+		defer stop()
+		return req.configureGRUB(wait, api)
+	}
+	return req.stage(transfer, privateKey, release, kernel, initrd, req.MachineConfig)
+}
+
+func (req RAMBootRequest) stage(ctx context.Context, privateKey []byte, release artifacts.Release, kernel, initrd io.Reader, config []byte) error {
+	tail, err := embedded.Build(ctx, config, release.Initramfs.Size)
 	defer clear(tail)
 	if err != nil {
 		return fmt.Errorf("%w, embedded configuration: %w", ErrStaging, err)
@@ -189,6 +226,21 @@ func kernelArgs(arch, link string) (string, error) {
 	return "talos.platform=metal console=" + serial + " console=tty0 talos.halt_if_installed=1 " +
 		"init_on_alloc=1 slab_nomerge pti=on consoleblank=0 nvme_core.io_timeout=4294967295 " +
 		"printk.devkmsg=on selinux=1 module.sig_enforce=1 " + naming + "proc_mem.force_override=never talos.config.early=" + fallbackFirewall(), nil
+}
+
+func (f Facts) useGRUB() bool { return len(f.grub) == 64 }
+
+// UsesGRUB reports the method bound to this exact inventory before approval.
+func (req RAMBootRequest) UsesGRUB() bool { return req.pins != nil && req.pins.facts.useGRUB() }
+
+func bootArgs(t Target, f Facts) (string, error) {
+	args, err := kernelArgs(t.Arch, t.Link)
+	if f.useGRUB() {
+		// An early config would replace the temporary private network.
+		// GRUB checks the entire combined archive before starting the kernel.
+		args, _, _ = strings.Cut(args, " talos.config.early=")
+	}
+	return args, err
 }
 
 // Accept the Debian root and optional firmware partitions only.
@@ -259,8 +311,12 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 	switch {
 	case f.HandoffGuard != "clear" || !f.BootIdle:
 		return fmt.Errorf("%w, unresolved handoff guard or system transition", ErrPrerequisite)
-	case !f.KexecConfigured || !f.KexecFileConfigured || f.KexecLoaded || f.KexecDisabled || f.Lockdown != "none":
+	case f.grub == "pending":
+		return fmt.Errorf("%w, pending GRUB boot or previous /boot/grub/chomage staging, inspect the guest before another handoff", ErrPrerequisite)
+	case f.KexecLoaded || f.Lockdown != "none":
 		return fmt.Errorf("%w, kernel loading state", ErrPrerequisite)
+	case !f.useGRUB() && (!f.KexecConfigured || !f.KexecFileConfigured || f.KexecDisabled):
+		return fmt.Errorf("%w, no usable GRUB one-shot or kexec file loading", ErrPrerequisite)
 	case f.Firmware == "bios" && f.SecureBoot != "not-applicable" || f.Firmware == "uefi" && f.SecureBoot != "disabled":
 		return fmt.Errorf("%w, Secure Boot active or unknown", ErrPrerequisite)
 	case f.SwapTotalBytes != 0 || f.AvailableBytes < required:
@@ -279,11 +335,14 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 // Dependencies are private to allow synthetic SSH tests without a live host,
 // external network requests or an alternate public path for boot artifacts.
 func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial dialFunc, release artifacts.Release, kernel, initrd io.Reader, tail []byte) error {
-	args, err := kernelArgs(req.Target.Arch, req.Target.Link)
+	if req.pins == nil {
+		return ErrInvalidTarget
+	}
+	args, err := bootArgs(req.Target, req.pins.facts)
 	if err != nil {
 		return err
 	}
-	if req.pins == nil || req.VerifyReservation == nil || req.Target != req.pins.target || release != req.pins.release ||
+	if req.VerifyReservation == nil || req.Target != req.pins.target || release != req.pins.release ||
 		release.Arch != req.Target.Arch || release.Version != req.Version || args != req.pins.args ||
 		req.ExpectedBootID != req.pins.facts.BootID || req.AdminIPv4.Bits() != 32 || req.AdminIPv4.Addr().String() != req.pins.facts.SSHPeerIPv4 {
 		return ErrInvalidTarget
@@ -327,9 +386,13 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 			return ErrStaging
 		}
 		link := req.pins.facts.Link
-		manifest := fmt.Sprintf("%s %s %s %d %s %s %s %s %d %s\n%d %s\n%d %s\n%d %s\n%s\n",
+		var grub string
+		if req.UsesGRUB() {
+			grub = " " + req.pins.facts.grub
+		}
+		manifest := fmt.Sprintf("%s %s %s %d %s %s %s %s %d %s%s\n%d %s\n%d %s\n%d %s\n%s\n",
 			req.ExpectedBootID, req.AdminIPv4.Addr(), req.Target.Address, req.Target.port(), req.Target.Arch, req.Version,
-			link.Name, link.MAC, link.PrefixLength, link.Gateway, k.Size, k.SHA256, i.Size, i.SHA256, len(tail), tailHash, args)
+			link.Name, link.MAC, link.PrefixLength, link.Gateway, grub, k.Size, k.SHA256, i.Size, i.SHA256, len(tail), tailHash, args)
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(manifest)))
 		if _, err := io.WriteString(in, manifest); err != nil {
 			return ErrStaging

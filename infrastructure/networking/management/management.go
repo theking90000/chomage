@@ -61,30 +61,20 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 	if err != nil {
 		return ctx, nil, err
 	}
-	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{local}, nil, 1420)
+	dial, closeTunnel, err := openTunnel(local, key, peers)
 	if err != nil {
-		return ctx, nil, errTransport
-	}
-	wg := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
-	conf := fmt.Appendf(nil, "private_key=%x\n%s", key, peers)
-	defer clear(conf)
-	if wg.IpcSetOperation(bytes.NewReader(conf)) != nil || wg.Up() != nil {
-		wg.Close()
-		return ctx, nil, errTransport
-	}
-	dial := func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
-		return stack.DialContextTCPAddrPort(ctx, dst)
+		return ctx, nil, err
 	}
 	if len(c.ControlPlanes()) > 1 {
 		client, err := source.TalosTLS(c)
 		if err != nil {
-			wg.Close()
+			closeTunnel()
 			return ctx, nil, err
 		}
 		ctx = context.WithValue(ctx, talosKey{}, talosReadiness(client, targets, dial))
 		api, err := source.KubernetesTLS(c)
 		if err != nil {
-			wg.Close()
+			closeTunnel()
 			return ctx, nil, err
 		}
 		ready := apiReadiness(api, targets, dial)
@@ -93,7 +83,7 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 	}
 	out, stop, err := listen(ctx, targets, dial)
 	if err != nil {
-		wg.Close()
+		closeTunnel()
 		return ctx, nil, errTransport
 	}
 	out = context.WithValue(out, directKey{}, dialer(func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
@@ -109,7 +99,42 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 		}
 		return conn, err
 	}))
-	return out, func() { stop(); wg.Close() }, nil
+	return out, func() { stop(); closeTunnel() }, nil
+}
+
+func openTunnel(local netip.Addr, key, peers []byte) (dialer, func(), error) {
+	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{local}, nil, networking.WireGuardMTU)
+	if err != nil {
+		return nil, nil, errTransport
+	}
+	wg := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+	conf := fmt.Appendf(nil, "private_key=%x\n%s", key, peers)
+	defer clear(conf)
+	if wg.IpcSetOperation(bytes.NewReader(conf)) != nil || wg.Up() != nil {
+		wg.Close()
+		return nil, nil, errTransport
+	}
+	dial := func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
+		return stack.DialContextTCPAddrPort(ctx, dst)
+	}
+	return dial, wg.Close, nil
+}
+
+// OpenBootPeer isolates a single temporary Talos API from both the host
+// network stack and the long-lived cluster management tunnel.
+func OpenBootPeer(local, remote netip.Addr, endpoint netip.AddrPort, key, remoteKey []byte) (func(context.Context, string) (net.Conn, error), func(), error) {
+	peer := fmt.Appendf(nil, "public_key=%x\nendpoint=%s\nallowed_ip=%s/32\n", remoteKey, endpoint, remote)
+	dial, closeTunnel, err := openTunnel(local, key, peer)
+	if err != nil {
+		return nil, nil, err
+	}
+	dst := netip.AddrPortFrom(remote, 50000)
+	return func(ctx context.Context, address string) (net.Conn, error) {
+		if address != dst.String() {
+			return nil, errTransport
+		}
+		return dial(ctx, dst)
+	}, closeTunnel, nil
 }
 
 type destinations map[netip.Addr]bool

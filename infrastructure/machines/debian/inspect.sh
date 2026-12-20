@@ -139,4 +139,9 @@ if [ -r /sys/kernel/security/lockdown ]; then cat /sys/kernel/security/lockdown;
 printf '\000secureboot\000'
 efi=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
 if [ -r "$efi" ]; then od -An -j4 -N1 -tu1 "$efi"; fi
+printf '\000grub\000'
+/usr/bin/python3 -I -B -S - <<'PYGRUB'
+# GRUB_PROBE
+print(grub_probe())
+PYGRUB
 printf '\000end\000'

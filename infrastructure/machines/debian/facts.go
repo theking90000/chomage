@@ -40,6 +40,7 @@ type Facts struct {
 	AvailableBytes      int64           `json:"availableBytes"`
 	SwapTotalBytes      int64           `json:"swapTotalBytes"`
 	SwapFreeBytes       int64           `json:"swapFreeBytes"`
+	grub                string          // Digest of a usable GRUB configuration, "none" or "pending".
 	KexecConfigured     bool            `json:"kexecConfigured"`
 	KexecFileConfigured bool            `json:"kexecFileConfigured"`
 	KexecLoaded         bool            `json:"kexecLoaded"`
@@ -54,7 +55,7 @@ type Facts struct {
 var fields = []string{
 	"os", "arch", "firmware", "virtualization", "kvm", "uuid", "boot",
 	"ssh", "root", "disks", "emptyrom", "partitions", "links", "methods4", "resolvers", "routes4", "routes6", "memory",
-	"kernel", "fileload", "loaded", "disabled", "tool", "guard", "idle", "lockdown", "secureboot",
+	"kernel", "fileload", "loaded", "disabled", "tool", "guard", "idle", "lockdown", "secureboot", "grub",
 }
 
 type sections map[string]string
@@ -219,6 +220,12 @@ func (f *Facts) memory(raw string) bool {
 }
 
 func (f *Facts) kernel(v sections) bool {
+	f.grub = v["grub"]
+	if f.grub != "none" && f.grub != "pending" {
+		if digest, err := hex.DecodeString(f.grub); err != nil || len(digest) != 32 || hex.EncodeToString(digest) != f.grub {
+			return false
+		}
+	}
 	if v["kernel"] != "CONFIG_KEXEC=y" && v["kernel"] != "# CONFIG_KEXEC is not set" {
 		return false
 	}
@@ -235,6 +242,9 @@ func (f *Facts) kernel(v sections) bool {
 		return false
 	}
 	for key, dst := range map[string]*bool{"loaded": &f.KexecLoaded, "disabled": &f.KexecDisabled, "tool": &f.KexecTool, "idle": &f.BootIdle} {
+		if !f.KexecConfigured && v[key] == "" && (key == "loaded" || key == "disabled") {
+			continue
+		}
 		if v[key] != "1" && v[key] != "0" {
 			return false
 		}

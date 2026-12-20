@@ -52,7 +52,22 @@ func target(m intent.Machine) debian.Target {
 
 func request(c intent.Config, m intent.Machine, bootID string) debian.RAMBootRequest {
 	admin, _ := netip.ParsePrefix(m.Provisioning.AdminIPv4)
-	return debian.RAMBootRequest{Target: target(m), ExpectedBootID: bootID, Version: c.Cluster.Talos, AdminIPv4: admin}
+	req := debian.RAMBootRequest{Target: target(m), ExpectedBootID: bootID, Version: c.Cluster.Talos, AdminIPv4: admin}
+	if t := c.Tunnel; t != nil && t.Operator != nil {
+		ip := c.NodeAddress(c.InstallTarget())
+		req.Network.Node, _ = netip.ParseAddr(ip)
+		req.Network.Operator, _ = netip.ParseAddr(t.Operator.Address)
+		ep := t.Members[ip].Endpoint
+		if ep == "" {
+			// A LAN guest without a published endpoint can use the same
+			// direct address as SSH for this temporary peer.
+			address, _ := netip.ParseAddr(m.Address)
+			req.Network.Endpoint = netip.AddrPortFrom(address, 51820)
+		} else {
+			req.Network.Endpoint, _ = netip.ParseAddrPort(ep)
+		}
+	}
+	return req
 }
 
 func (i *installer) inspectDebian(ctx context.Context, t debian.Target) (debian.Facts, error) {
@@ -103,7 +118,7 @@ func (i *installer) discoverDebian(ctx context.Context, name string) (intent.Mac
 	return m, ctx.Err()
 }
 
-func (i *installer) wipe(ctx context.Context, name string, m intent.Machine) error {
+func (i *installer) wipe(ctx context.Context, name string, m intent.Machine, req debian.RAMBootRequest) error {
 	p := m.Provisioning
 	if p == nil || i.opts.PlanOnly {
 		return review.ErrDeclined
@@ -117,7 +132,11 @@ func (i *installer) wipe(ctx context.Context, name string, m intent.Machine) err
 	if original == nil || original.HostKey == "" {
 		trust = "first use, verify independently"
 	}
-	question := fmt.Sprintf("%s · %s · SSH %s (%s)\nErase all data on %s (%.1f GiB) and install Talos?", name, m.Address, ssh.FingerprintSHA256(key), trust, m.Identity.Disk, float64(m.Identity.Bytes)/(1<<30))
+	method := "kexec (GRUB one-shot unavailable)"
+	if req.UsesGRUB() {
+		method = fmt.Sprintf("GRUB one-shot · stage boot files in /boot/grub · temporary WireGuard via %s", req.Network.Endpoint)
+	}
+	question := fmt.Sprintf("%s · %s · SSH %s (%s)\nBoot method · %s\nErase all data on %s (%.1f GiB) and install Talos?", name, m.Address, ssh.FingerprintSHA256(key), trust, method, m.Identity.Disk, float64(m.Identity.Bytes)/(1<<30))
 
 	return i.ui.Interactive(func(t review.Terminal) error { return review.Ask(ctx, t.Out, t.Line, question) })
 }
@@ -176,7 +195,7 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 	if err = check(installing, release.Installer, material); err != nil {
 		return "", err
 	}
-	if err = i.wipe(ctx, name, m); err != nil {
+	if err = i.wipe(ctx, name, m, req); err != nil {
 		return "", err
 	}
 	if err = i.verify(ctx); err != nil {
@@ -206,16 +225,28 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 	}
 	req.MachineConfig = material
 	req.VerifyReservation = i.once()
+	req.Step = i.opts.step
+	if req.UsesGRUB() {
+		reserve := i.once()
+		req.VerifyInstall = func(ctx context.Context) error {
+			if c.Cluster.Trust.Joining != "" {
+				if err := i.ops.members(ctx, c, i.dir); err != nil {
+					return err
+				}
+			}
+			return reserve(ctx)
+		}
+	}
 	key := i.keys.MachineSSH()
 	defer clear(key)
 	fmt.Fprintf(i.ui.Out, "Installing Talos on %s…\n", name)
 	err = i.ops.boot(ctx, req, key)
 	if errors.Is(err, debian.ErrHandoffUnconfirmed) {
-		fmt.Fprintln(i.ui.Out, "SSH disconnected. Checking Talos without repeating the disk request.")
+		fmt.Fprintln(i.ui.Out, "Installation response lost. Checking Talos without repeating the disk request.")
 		return f.BootID, ctx.Err()
 	}
 	if err != nil {
-		return "", fmt.Errorf("disk handoff stopped, rerun chomage to inspect the machine, %w", err)
+		return "", fmt.Errorf("disk handoff stopped, inspect the guest before another attempt, %w", err)
 	}
 	return f.BootID, nil
 }
