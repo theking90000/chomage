@@ -39,7 +39,7 @@ cannot check physical devices, fetch images or infer permission.
 
 `TunnelMesh(c)` validates the full inventory and builds the network for
 enrolled machines, including a pending join. Waiting declarations get no
-routes or permissions. The operator peer has its own private /32 for hub API access. Workers initiate authenticated UDP sessions through NAT.
+routes or permissions. For [static Debian uplinks](../../machines/debian/README.md#read-only-inspection), the installer binds the observed IPv4 prefix, gateway and nameservers to the generated configuration. The operator peer has its own private /32 for hub API access. Workers initiate authenticated UDP sessions through NAT.
 
 Use `InstallationRequest(c, private)` for the first control plane and
 `WorkerRequest(c, private)` for the worker selected in memory.

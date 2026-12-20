@@ -7,16 +7,19 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 type Link struct {
-	Name         string  `json:"name"`
-	Address      string  `json:"address"`
-	PrefixLength int     `json:"prefixLength"`
-	MAC          string  `json:"mac"`
-	MTU          uint32  `json:"mtu"`
-	Gateway      string  `json:"gateway"`
-	Routes       []Route `json:"routes"`
+	Name         string       `json:"name"`
+	Address      string       `json:"address"`
+	PrefixLength int          `json:"prefixLength"`
+	MAC          string       `json:"mac"`
+	MTU          uint32       `json:"mtu"`
+	Gateway      string       `json:"gateway"`
+	Routes       []Route      `json:"routes"`
+	StaticIPv4   bool         `json:"staticIPv4,omitempty"`
+	Resolvers    []netip.Addr `json:"resolvers,omitempty"`
 	otherLinks   bool
 }
 
@@ -64,6 +67,7 @@ type ipLink struct {
 		Tentative  bool   `json:"tentative"`
 		Failed     bool   `json:"dadfailed"`
 		Deprecated bool   `json:"deprecated"`
+		Dynamic    bool   `json:"dynamic"`
 	} `json:"addr_info"`
 }
 
@@ -75,6 +79,7 @@ type ipRoute struct {
 	Source      string            `json:"prefsrc"`
 	Metric      uint32            `json:"metric"`
 	Flags       []string          `json:"flags"`
+	Protocol    string            `json:"protocol"`
 	Nexthops    []json.RawMessage `json:"nexthops"`
 }
 
@@ -111,6 +116,11 @@ func (f *Facts) network(t Target, v sections) error {
 				return fmt.Errorf("%w, address or interface is not active", ErrIncomplete)
 			}
 			f.Link = Link{Name: link.Name, Address: ip.Local, PrefixLength: *ip.Prefix, MAC: link.MAC, MTU: link.MTU}
+			if addr.Is4() {
+				if err := f.Link.ipv4Method(v, ip.Dynamic); err != nil {
+					return err
+				}
+			}
 			f.Identity.MAC = link.MAC
 		}
 	}
@@ -141,6 +151,39 @@ func (f *Facts) network(t Target, v sections) error {
 	slices.SortFunc(f.Link.Routes, func(a, b Route) int {
 		return cmp.Or(cmp.Compare(a.Destination, b.Destination), cmp.Compare(a.Gateway, b.Gateway), cmp.Compare(a.Source, b.Source), cmp.Compare(a.Metric, b.Metric))
 	})
+	return nil
+}
+
+// A permanent address alone does not establish a static assignment. Keep
+// DHCP unless ifupdown explicitly declares the selected device static.
+func (l *Link) ipv4Method(v sections, dynamic bool) error {
+	var method string
+	for line := range strings.SplitSeq(v["methods4"], "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != l.Name {
+			continue
+		}
+		if len(fields) != 2 || method != "" {
+			return fmt.Errorf("%w, ambiguous IPv4 method on the Debian uplink", ErrUnsupported)
+		}
+		method = fields[1]
+	}
+	if method != "static" {
+		return nil
+	}
+	if dynamic {
+		return fmt.Errorf("%w, static Debian uplink has a dynamic address", ErrUnsupported)
+	}
+	l.StaticIPv4 = true
+	for _, raw := range strings.Fields(v["resolvers"]) {
+		ip, err := netip.ParseAddr(raw)
+		if err == nil && ip.Is4() && ip.IsGlobalUnicast() && ip.String() != l.Address && !slices.Contains(l.Resolvers, ip) {
+			l.Resolvers = append(l.Resolvers, ip)
+		}
+	}
+	if len(l.Resolvers) == 0 || len(l.Resolvers) > 8 {
+		return fmt.Errorf("%w, static IPv4 requires one to eight non-local IPv4 nameservers in /etc/resolv.conf", ErrUnsupported)
+	}
 	return nil
 }
 
@@ -187,6 +230,9 @@ func (l *Link) routes(raw string, ipv6, required bool) error {
 			}
 		}
 		if required && prefix.Bits() == 0 {
+			if l.StaticIPv4 && r.Protocol == "dhcp" {
+				return fmt.Errorf("%w, static Debian uplink has a DHCP default route", ErrUnsupported)
+			}
 			if r.Gateway == "" || r.Gateway == l.Address || l.Gateway != "" || r.Source != "" && r.Source != l.Address {
 				return fmt.Errorf("%w, ambiguous default route", ErrUnsupported)
 			}

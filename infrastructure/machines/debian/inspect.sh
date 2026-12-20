@@ -84,6 +84,16 @@ for part in /sys/class/block/*/partition; do
 done
 printf '\000links\000'
 ip -j address show
+printf '\000methods4\000'
+# Emit only interface names and IPv4 methods, never options or hooks.
+for file in /etc/network/interfaces /etc/network/interfaces.d/*; do
+    [ -f "$file" ] || continue
+    awk '$1 == "iface" && $3 == "inet" { print $2, $4 }' "$file"
+done
+printf '\000resolvers\000'
+if [ -r /etc/resolv.conf ]; then
+    awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf
+fi
 printf '\000routes4\000'
 ip -j -4 route show table main
 printf '\000routes6\000'

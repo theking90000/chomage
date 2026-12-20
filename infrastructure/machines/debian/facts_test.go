@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -105,6 +106,42 @@ func TestProfiles(t *testing.T) {
 			t.Fatal("inferred Secure Boot from absent evidence")
 		}
 	}
+}
+
+func TestStaticIPv4Inspection(t *testing.T) {
+	host, _ := syntheticKey(t)
+	req := bootRequest()
+	req.Target.HostKey = hostLine(host)
+	v := bootSample(false)
+	v["methods4"] = "lo loopback\neth1 dhcp\neth0 static"
+	v["resolvers"] = "127.0.0.53\n192.0.2.53\n192.0.2.53\n198.51.100.53"
+	v["routes4"] = `[{"dst":"default","gateway":"203.0.113.1","dev":"eth0","flags":["onlink"]}]`
+	f, err := parse(req.Target, envelope(v))
+	if err != nil || !f.Link.StaticIPv4 || f.Link.PrefixLength != 24 || f.Link.Gateway != "203.0.113.1" ||
+		!reflect.DeepEqual(f.Link.Resolvers, []netip.Addr{netip.MustParseAddr("192.0.2.53"), netip.MustParseAddr("198.51.100.53")}) {
+		t.Fatal("missing verified static uplink", err)
+	}
+	pinned, err := req.Pin(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Link.Resolvers[0] = netip.MustParseAddr("192.0.2.54")
+	if !errors.Is(pinned.Preflight(f), ErrIdentity) {
+		t.Fatal("resolver changes escaped the approved inventory")
+	}
+	v["methods4"] = "eth0 dhcp\neth1 static"
+	f, err = parse(req.Target, envelope(v))
+	if err != nil || f.Link.StaticIPv4 || len(f.Link.Resolvers) != 0 || !errors.Is(pinned.Preflight(f), ErrIdentity) {
+		t.Fatal("changed DHCP behavior or allowed a mode change", err)
+	}
+	v["methods4"] = "eth0 static\neth0 dhcp"
+	assertFailure(t, req.Target, envelope(v), ErrUnsupported)
+	v["methods4"] = "eth0 static"
+	v["resolvers"] = "127.0.0.53"
+	assertFailure(t, req.Target, envelope(v), ErrUnsupported)
+	v["resolvers"] = "192.0.2.53"
+	v["links"] = strings.Replace(v["links"], `"prefixlen":24`, `"prefixlen":24,"dynamic":true`, 1)
+	assertFailure(t, req.Target, envelope(v), ErrUnsupported)
 }
 
 func TestDeviceTreeAndIPv6(t *testing.T) {

@@ -107,6 +107,7 @@ func (req RAMBootRequest) Pin(f Facts) (RAMBootRequest, error) {
 		return RAMBootRequest{}, err
 	}
 	f.Link.Routes = slices.Clone(f.Link.Routes)
+	f.Link.Resolvers = slices.Clone(f.Link.Resolvers)
 	f.Partitions = slices.Clone(f.Partitions)
 	for i := range f.Partitions {
 		f.Partitions[i].Mountpoints = slices.Clone(f.Partitions[i].Mountpoints)

@@ -39,10 +39,23 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 			return networking.Mesh{}, errRequest
 		}
 		peer := t.Peers[name]
-		mesh.Nodes[name] = networking.Node{
-			Link: m.Uplink(), DHCP4: true, Tunnel: netip.MustParseAddr(peer.Address),
+		node := networking.Node{
+			Link: m.Uplink(), DHCP4: m.ObservedIPv4 == nil, Tunnel: netip.MustParseAddr(peer.Address),
 			PublicKey: peer.PublicKey, ControlPlane: m.Role == "controlplane",
 		}
+		if ip := m.ObservedIPv4; ip != nil {
+			if !ip.Prefix.Addr().Is4() || ip.Prefix.Addr().String() != m.Address || len(ip.Resolvers) == 0 ||
+				t.Overlaps(ip.Prefix) || t.Overlaps(netip.PrefixFrom(ip.Gateway, 32)) {
+				return networking.Mesh{}, errNetwork
+			}
+			for _, resolver := range ip.Resolvers {
+				if !resolver.Is4() || resolver == ip.Prefix.Addr() || t.Overlaps(netip.PrefixFrom(resolver, 32)) {
+					return networking.Mesh{}, errNetwork
+				}
+			}
+			node.IPv4, node.Gateway4, node.Resolvers = ip.Prefix, ip.Gateway, ip.Resolvers
+		}
+		mesh.Nodes[name] = node
 		if mesh.Operator != nil {
 			continue
 		}

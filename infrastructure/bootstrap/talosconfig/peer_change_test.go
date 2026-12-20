@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -98,6 +100,56 @@ func TestNativePeerChanges(t *testing.T) {
 	must(t, err)
 	if distinct.Desired == second.Desired || len(list(more[transport], "ingress")) != 2 {
 		t.Fatal("distinct peer source did not receive an exact transport rule")
+	}
+}
+
+func TestStaticUplinkSurvivesAdmission(t *testing.T) {
+	f, secrets := controlPlaneFixture(t, "")
+	f.c.Cluster.Trust.ServiceAccountIssuer = "https://10.68.0.1:6443"
+	f.enroll(t, "west", "")
+	m := f.c.Machines["west"]
+	m.Role, m.Address = "controlplane", "192.0.2.20"
+	static := &intent.StaticIPv4{
+		Prefix: cidr("192.0.2.20/24"), Gateway: ip("198.51.100.1"),
+		Resolvers: []netip.Addr{ip("192.0.2.53"), ip("203.0.113.53")},
+	}
+	m.ObservedIPv4 = static
+	f.c.Machines["west"] = m
+	f.c.Cluster.Trust.Pending = intent.Installing
+	r, err := InstallationRequest(f.c, f.keys["west"])
+	must(t, err)
+	defer clear(r.NetworkPatch)
+	r.Secrets = secrets
+	raw, err := Generate(t.Context(), r)
+	must(t, err)
+	defer clear(raw)
+	must(t, VerifySingle(f.c, r.Installer, raw))
+	docs, err := configDocuments(raw)
+	must(t, err)
+	routes := members(docs["LinkConfig/eth0"], "routes")
+	if len(routes) != 2 || text(routes[0], "destination") != "198.51.100.1/32" ||
+		text(routes[1], "gateway") != "198.51.100.1" || docs["DHCPv4Config/eth0"] != nil {
+		t.Fatal("missing direct route to off-prefix gateway")
+	}
+	// A fresh checkout has no Debian observations.
+	m.ObservedIPv4 = nil
+	f.c.Machines["west"] = m
+	if VerifySingle(f.c, r.Installer, raw) == nil {
+		t.Fatal("accepted a static payload for a DHCP target")
+	}
+	f.enroll(t, "east", "")
+	east := f.c.Machines["east"]
+	east.Role = "controlplane"
+	f.c.Machines["east"] = east
+	change := checkedPeerPlan(t, f, "west", secrets, raw)
+	got, err := installedIPv4(change.Payload, "eth0")
+	if err != nil || !reflect.DeepEqual(got, static) {
+		t.Fatal("admission changed the static uplink", err)
+	}
+	next, err := PlanPeerChange(t.Context(), f.c, "west", change.Payload, f.keys["west"], secrets, nil)
+	must(t, err)
+	if next.Payload != nil || next.Previous != next.Desired {
+		t.Fatal("repeated a completed peer change")
 	}
 }
 
@@ -363,7 +415,8 @@ func TestControlPlaneAdmission(t *testing.T) {
 	t.Run("outbound", func(t *testing.T) { testControlPlaneAdmission(t, "") })
 }
 
-func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
+func controlPlaneFixture(t *testing.T, eastEndpoint string) (*joinFixture, []byte) {
+	t.Helper()
 	f, secrets := peerFixture(t)
 	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
@@ -376,6 +429,12 @@ func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
 		"10.68.0.4": {Address: "10.68.0.4", Machine: "ahead"},
 	}
 	tun.ControlPlanes = map[string]bool{"beacon": true, "west": true, "east": true}
+	return f, secrets
+}
+
+func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
+	f, secrets := controlPlaneFixture(t, eastEndpoint)
+	tun := f.c.Tunnel
 	existing := initialPayload(t, f, secrets)
 	f.enroll(t, "ahead", "")
 	existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
@@ -420,7 +479,7 @@ func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
 		_, after, err := f.c.JoinNetworks()
 		must(t, err)
 		if name == "east" && eastEndpoint == "" {
-			if after.Tunnel.RecoveryEndpoint(name) || bytes.Contains(raw, []byte(op)) || bytes.Contains(raw, []byte(tun.Operator.Address+"/32")) {
+			if after.Tunnel.RecoveryEndpoint(name) || bytes.Contains(raw, []byte(tun.Operator.PublicKey)) || bytes.Contains(raw, []byte(tun.Operator.Address+"/32")) {
 				t.Fatal("outbound control plane received direct operator access")
 			}
 			docs, err := configDocuments(raw)

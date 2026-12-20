@@ -79,7 +79,6 @@ const (
 )
 
 // Provisioning records public facts verified over the enrollment SSH session.
-// The initial provider network uses a DHCPv4 lease on the named uplink.
 type Provisioning struct {
 	User      string `yaml:"user,omitempty"`
 	Port      uint16 `yaml:"port,omitempty"`
@@ -123,6 +122,15 @@ type Machine struct {
 	// A Talos read can identify the uplink without any earlier SSH session.
 	// This value is never an instance field.
 	ObservedLink string `yaml:"-" json:",omitempty"`
+	// Only the installer and authenticated Talos reads supply this observation.
+	ObservedIPv4 *StaticIPv4 `yaml:"-" json:"-"`
+}
+
+// StaticIPv4 describes the physical uplink on one verified machine.
+type StaticIPv4 struct {
+	Prefix    netip.Prefix
+	Gateway   netip.Addr
+	Resolvers []netip.Addr
 }
 
 func (m Machine) Uplink() string {

@@ -15,9 +15,13 @@ Inspection has a five-second dial limit and a 25-second overall limit. Stderr, o
 
 Supported guests run Debian 13 KVM with amd64 BIOS or arm64 UEFI, a plain root partition and GPT or MBR. The root mount's device number selects the whole disk. Kernel partition offsets and capacities are checked against the block inventory. Routes cover the active link's IPv4 and IPv6 main tables. Missing lockdown and UEFI Secure Boot evidence is reported as unknown.
 
+For a static IPv4 uplink, inspection looks for a single `iface <device> inet static` declaration for the SSH interface in `/etc/network/interfaces` or `/etc/network/interfaces.d/*`. It uses the active IPv4 address, prefix and default gateway, plus up to eight distinct unicast IPv4 nameservers from `/etc/resolv.conf`. A conflicting DHCP lease, ambiguous declaration or lack of a usable resolver stops enrollment. A local DNS stub alone is insufficient. Other guests still need DHCPv4.
+
+The installer rechecks these observations before handoff. For an off-subnet gateway it creates a direct host route to the gateway before the default route. A later member admission recovers the uplink from the authenticated Talos configuration and verifies that the peer update preserves it. No network observations are written to Git.
+
 ## Disruptive operation
 
-**BootRAM can erase the selected disk.** It transfers the verified kernel, stock initramfs and private configuration to the approved Debian guest over authenticated SSH. It then requests one kexec into Talos, which has enough configuration to install itself. Confirm working DHCPv4, provider recovery, exclusive administrative access and backups before the erase decision.
+**BootRAM can erase the selected disk.** It transfers the verified kernel, stock initramfs and private configuration to the approved Debian guest over authenticated SSH. It then requests one kexec into Talos, which has enough configuration to install itself. Confirm uplink connectivity, provider recovery, exclusive administrative access and backups before the erase decision.
 
 Supply a fully pinned `Target`, the previously observed `ExpectedBootID`, the server-observed `AdminIPv4` as a single /32 and an exact supported version. The local workstation needs `/usr/bin/mksquashfs` with tar, PAX extended attributes and Zstandard support. The guest handoff has a five-minute limit.
 

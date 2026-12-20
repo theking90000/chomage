@@ -154,6 +154,16 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 	}
 	state.Pending = intent.Installing
 	installing := state.View(i.desired)
+	// Bind generation and independent payload verification to the same
+	// inspection as Pin. Never change the declarations or other machines.
+	if f.Link.StaticIPv4 {
+		m.ObservedIPv4 = &intent.StaticIPv4{
+			Prefix:  netip.PrefixFrom(netip.MustParseAddr(f.Link.Address), f.Link.PrefixLength),
+			Gateway: netip.MustParseAddr(f.Link.Gateway), Resolvers: f.Link.Resolvers,
+		}
+		installing.Machines[name] = m
+		i.opts.step("Preserving the verified static IPv4 address, gateway and DNS on " + name)
+	}
 	material, err := i.keys.MachineConfig(ctx, installing)
 	if err != nil {
 		return "", err
