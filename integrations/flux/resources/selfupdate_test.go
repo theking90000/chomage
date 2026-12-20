@@ -49,3 +49,34 @@ func TestPlatformDigestPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalApplicationPolicy(t *testing.T) {
+	env, err := cel.NewEnv(cel.Variable("object", cel.DynType))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast, issues := env.Compile(localApplication)
+	if issues.Err() != nil {
+		t.Fatal(issues.Err())
+	}
+	program, err := env.Program(ast)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type fields = map[string]any
+	for _, change := range []string{"local", "serviceAccountName", "kubeConfig", "storageNamespace", "targetNamespace", "chartRef", "source"} {
+		source := fields{"kind": "HelmRepository"}
+		spec := fields{"serviceAccountName": ApplicationInstaller, "chart": fields{"spec": fields{"sourceRef": source}}}
+		switch change {
+		case "local":
+		case "source":
+			source["namespace"] = Editor
+		default:
+			spec[change] = "other"
+		}
+		result, _, err := program.Eval(fields{"object": fields{"spec": spec}})
+		if err != nil || result.Value() != (change == "local") {
+			t.Errorf("%s returned %v, %v", change, result, err)
+		}
+	}
+}

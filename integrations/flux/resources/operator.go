@@ -12,12 +12,24 @@ const (
 	OperatorInstaller = "chomage-operator-install"
 )
 
+// Only bootstrap may choose the installer identities for privileged clients.
+// Ordinary releases use a local chart and install into their own namespace.
+const localApplication = `
+object.spec.serviceAccountName == '` + ApplicationInstaller + `' &&
+!has(object.spec.kubeConfig) && !has(object.spec.targetNamespace) &&
+!has(object.spec.storageNamespace) && !has(object.spec.chartRef) &&
+object.spec.chart.spec.sourceRef.kind == 'HelmRepository' &&
+!has(object.spec.chart.spec.sourceRef.namespace) &&
+!has(object.spec.chart.spec.serviceAccountName)
+`
+
 // The chart owns only the two Deployments. Neither the Helm installer nor the
 // runtime account can modify the bootstrap-owned roles and bindings.
 func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const ns = intent.OperatorNamespace
 	const group = "rbac.authorization.k8s.io"
+	const admission = "admissionregistration.k8s.io/v1"
 	apps := c.GitOps.WorkloadNamespace
 	read := []string{"get", "list", "watch"}
 	binding := func(space, role, account string) kubernetes.Object {
@@ -27,6 +39,21 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 		})
 	}
 	return []kubernetes.Object{
+		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", Operator, fields{"spec": fields{
+			"failurePolicy": "Fail",
+			"matchConstraints": fields{
+				"matchPolicy": "Equivalent", "objectSelector": fields{}, "namespaceSelector": fields{},
+				"resourceRules": []fields{{
+					"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "apiVersions": []string{"v2"}, "resources": []string{"helmreleases"},
+					"operations": []string{"CREATE", "UPDATE"}, "scope": "Namespaced",
+				}},
+			},
+			"matchConditions": []fields{{"name": "operator", "expression": "request.userInfo.username == 'system:serviceaccount:" + ns + ":" + Operator + "'"}},
+			"validations":     []fields{{"expression": "request.namespace == '" + apps + "' && " + localApplication, "reason": "Forbidden", "message": "The Application operator must use the local workload installer and chart source"}},
+		}}),
+		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", Operator, fields{"spec": fields{
+			"policyName": Operator, "validationActions": []string{"Deny"},
+		}}),
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(group+"/v1", "Role", apps, Operator, fields{"rules": []fields{
 			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "clusters", "machines", "registries"}, "verbs": read},

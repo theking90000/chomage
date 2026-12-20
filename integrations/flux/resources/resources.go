@@ -17,7 +17,7 @@ const (
 func instanceResources() []string {
 	var names []string
 	for _, d := range intent.ResourceKinds() {
-		if d.Kind != "Application" {
+		if d.Kind != "Application" && d.Kind != "Permission" {
 			names = append(names, d.Resource)
 		}
 	}
@@ -28,7 +28,9 @@ func instanceResources() []string {
 func CRDNames() []string {
 	var names []string
 	for _, d := range intent.ResourceKinds() {
-		names = append(names, d.Resource+".chomage.dev")
+		if d.Kind != "Permission" {
+			names = append(names, d.Resource+".chomage.dev")
+		}
 	}
 	return names
 }

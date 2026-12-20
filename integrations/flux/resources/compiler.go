@@ -23,11 +23,13 @@ func chartRepository(namespace, name, repository, secret string) kubernetes.Obje
 	return kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", namespace, name, kubernetes.Fields{"spec": source})
 }
 
+const ApplicationInstaller = "chomage-release"
+
 // The release identity has no privileges outside its own namespace. Helm's
 // release history uses Secrets. The repository reader lives in a separate
 // namespace with a separate service account.
 func charts(namespace string, verbs []string) []kubernetes.Object {
-	const name = "chomage-release"
+	const name = ApplicationInstaller
 	const group = "rbac.authorization.k8s.io"
 	resource := func(api, kind string, fields kubernetes.Fields) kubernetes.Object {
 		return kubernetes.Resource(api, kind, namespace, name, fields)

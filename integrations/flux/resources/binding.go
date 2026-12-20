@@ -113,7 +113,8 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	objects = append(objects, kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", syncNS, Binding, kubernetes.Fields{
 		"spec": fluxSpec(kustomizev1.KustomizationSpec{
 			Interval: metav1.Duration{Duration: time.Minute}, Timeout: &metav1.Duration{Duration: 2 * time.Minute}, Path: "./", Prune: true, DeletionPolicy: "Orphan",
-			ServiceAccountName: Reconciler, TargetNamespace: apps, SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
+			ServiceAccountName: Reconciler, TargetNamespace: apps, Patches: instancePatches(c),
+			SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
 		}),
 	}))
 	for i := range objects {

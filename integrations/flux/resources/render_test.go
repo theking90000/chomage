@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,13 +61,43 @@ func TestScopeAndCredentials(t *testing.T) {
 			if o.Kind == "GitRepository" && (!strings.Contains(raw, `"branch":"main"`) || !strings.Contains(raw, "!*.yaml") || strings.Contains(raw, "sparseCheckout")) {
 				t.Fatal("unexpected source")
 			}
-			if o.Kind == "Kustomization" && (strings.Contains(raw, `"patches"`) || !strings.Contains(raw, `"path":"./"`) || !strings.Contains(raw, `"serviceAccountName":"chomage-reconcile"`) || !strings.Contains(raw, `"deletionPolicy":"Orphan"`)) {
-				t.Fatal("unsafe reconciliation")
+			if o.Kind == "Kustomization" {
+				spec := o.Fields["spec"].(kubernetes.Fields)
+				names, ok := ProtectedApplications(spec["patches"])
+				if !ok || len(names) != 0 || spec["path"] != "./" || spec["serviceAccountName"] != Reconciler || spec["deletionPolicy"] != "Orphan" {
+					t.Fatal("unsafe reconciliation")
+				}
 			}
 			if o.Kind == "HelmRepository" && (!strings.Contains(raw, repo) || o.Metadata.Namespace != "applications") {
 				t.Fatal("wrong chart source")
 			}
 		}
+	}
+}
+
+func TestProtectedApplications(t *testing.T) {
+	c := config(t)
+	c.Permissions = map[string]intent.Permission{
+		"one":   {Application: "zulu"},
+		"two":   {Application: "alpha"},
+		"three": {Application: "alpha"},
+	}
+	objects := BindingResources(c, nil, nil)
+	patches := objects[len(objects)-1].Fields["spec"].(kubernetes.Fields)["patches"].([]any)
+	if names, ok := ProtectedApplications(patches); !ok || !slices.Equal(names, []string{"alpha", "zulu"}) {
+		t.Fatalf("unexpected exclusions: %v", names)
+	}
+	for _, bad := range [][]any{patches[1:], {patches[0], patches[2], patches[1]}, {patches[0], patches[1], patches[1]}, {patches[0], fluxSpec(exclude("Application", ".*"))}} {
+		if _, ok := ProtectedApplications(bad); ok {
+			t.Fatal("accepted foreign exclusion")
+		}
+	}
+	patches[1].(kubernetes.Fields)["patch"] = "arbitrary"
+	if _, ok := ProtectedApplications(patches); ok {
+		t.Fatal("accepted foreign patch")
+	}
+	if slices.Contains(instanceResources(), "permissions") || slices.Contains(CRDNames(), "permissions.chomage.dev") {
+		t.Fatal("bootstrap-only permissions reached Kubernetes")
 	}
 }
 
@@ -76,6 +107,7 @@ func TestDirectResources(t *testing.T) {
 	}
 	c := config(t)
 	c.Charts = "oci://registry.example.org/team"
+	c.Permissions = map[string]intent.Permission{"console-access": {Application: "console"}}
 	objs := BindingResources(c, nil, nil)
 	rendered, err := yaml.Marshal(objs[len(objs)-1])
 	if err != nil {
@@ -96,6 +128,21 @@ func TestDirectResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream := string(base) + `---
+apiVersion: chomage.dev/v1
+kind: Permission
+metadata: {name: console-access}
+spec: {application: console}
+---
+apiVersion: chomage.dev/v1
+kind: Permission
+metadata: {name: another-access}
+spec: {application: console}
+---
+apiVersion: chomage.dev/v1
+kind: Application
+metadata: {name: console}
+spec: {package: {registry: packages, name: console}, version: 3.2.1}
+---
 apiVersion: chomage.dev/v1
 kind: Key
 metadata: {name: workshop}

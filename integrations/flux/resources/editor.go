@@ -6,15 +6,15 @@ import (
 )
 
 const (
-	Editor          = intent.EditorNamespace
-	EditorInstaller = "chomage-editor-install"
-	EditorClient    = "chomage-editor-client"
-	EditorTLS       = "chomage-editor-tls"
+	Editor            = intent.EditorNamespace
+	EditorInstaller   = "chomage-editor-install"
+	EditorClientLabel = "chomage.dev/editor-client"
+	EditorTLS         = "chomage-editor-tls"
 )
 
 // Only the installer runs workloads in this namespace. The editor verifies
-// audience-bound tokens and publishes its current public certificate. The
-// client receives editor permissions only, never Git credentials.
+// audience-bound tokens and publishes its current public certificate. Client grants
+// belong to separately authorized applications.
 func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const group = "rbac.authorization.k8s.io"
@@ -27,13 +27,22 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	}
 	objects := []kubernetes.Object{
 		kubernetes.Resource("v1", "ConfigMap", Editor, EditorTLS, nil),
+		// Any authenticated workload may discover the public CA. Client
+		// permissions are checked separately for every resource operation.
+		kubernetes.Resource(api, "Role", Editor, EditorTLS, fields{"rules": []fields{
+			{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{EditorTLS}, "verbs": []string{"get"}},
+		}}),
+		kubernetes.Resource(api, "RoleBinding", Editor, EditorTLS, fields{
+			"roleRef":  roleRef("Role", EditorTLS),
+			"subjects": []fields{{"kind": "Group", "apiGroup": group, "name": "system:serviceaccounts"}},
+		}),
 		kubernetes.Resource(api, "ClusterRole", "", Editor, fields{"rules": []fields{
 			{"apiGroups": []string{"authorization.k8s.io"}, "resources": []string{"subjectaccessreviews"}, "verbs": []string{"create"}},
 			{"apiGroups": []string{"authentication.k8s.io"}, "resources": []string{"tokenreviews"}, "verbs": []string{"create"}},
 		}}),
 		kubernetes.Resource(api, "ClusterRoleBinding", "", Editor, fields{"roleRef": roleRef("ClusterRole", Editor), "subjects": subject(Editor)}),
 	}
-	for _, name := range []string{Editor, EditorInstaller, EditorClient} {
+	for _, name := range []string{Editor, EditorInstaller} {
 		objects = append(objects, kubernetes.Resource("v1", "ServiceAccount", Editor, name, fields{"automountServiceAccountToken": false}))
 	}
 	grant := func(namespace, account string, rules ...fields) {
@@ -47,14 +56,6 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 		fields{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"gitrepositories"}, "resourceNames": []string{Binding}, "verbs": get},
 		fields{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": get})
 	grant(Editor, Editor, fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{EditorTLS}, "verbs": []string{"get", "update"}})
-	var readable []string
-	for _, d := range intent.ResourceKinds() {
-		readable = append(readable, d.Resource)
-	}
-	grant(Editor, EditorClient,
-		fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{EditorTLS}, "verbs": get},
-		fields{"apiGroups": []string{intent.EditorGroup}, "resources": readable, "verbs": []string{"get", "list"}},
-		fields{"apiGroups": []string{intent.EditorGroup}, "resources": []string{"applications", "machines", "networks", "networkmembers", "clustermembers", "clusteraccesses", "registries"}, "verbs": []string{"create", "patch", "delete"}})
 	grant(Editor, EditorInstaller,
 		fields{"apiGroups": []string{""}, "resources": []string{"secrets", "services"}, "verbs": verbs},
 		fields{"apiGroups": []string{"apps"}, "resources": []string{"deployments"}, "verbs": verbs},
