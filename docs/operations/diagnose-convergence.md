@@ -1,0 +1,45 @@
+# Diagnose convergence
+
+Work from the trusted **instance checkout**. Start offline. Check for local edits and verify that the checkout can recover its credentials.
+
+```sh
+git status --short --branch
+git rev-parse HEAD
+chomage --validate
+chomage recovery check
+```
+
+With access to the remote and cluster authorized, compare HEAD with published `main`. Use the instance clients so the target comes from the checkout.
+
+```sh
+git ls-remote origin refs/heads/main
+chomage --plan -v
+chomage kubectl get nodes
+```
+
+Plan exits with `0` for convergence, `1` for local failure or invalid input, `2` for pending changes and `3` for a blocker. Use `-vv` for resource details and HTTP counts. Resolve identity, connectivity or trust failures before investigating delivery.
+
+## Find the first stale layer
+
+Run only the checks needed. Compare the desired revision and generation with observed status. An old Ready condition can outlive a spec change.
+
+```sh
+chomage kubectl -n chomage-sync get gitrepositories,ocirepositories,kustomizations
+chomage kubectl -n chomage-apps get applications.chomage.dev,permissions.chomage.dev,networks.chomage.dev,helmreleases
+chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
+chomage kubectl -n chomage-editor get ocirepositories,helmreleases,deployments
+```
+
+1. **Sources.** Compare GitRepository `status.artifact.revision` with remote `main`. Compare the platform OCIRepository's `spec.ref.digest` and artifact revision with `Application/chomage.spec.digest`.
+2. **Sync.** Check Kustomization `status.lastAppliedRevision`. `chomage-crds` and `chomage-platform` must match the same OCI revision. `chomage` must match Git. For `DependencyNotReady`, check the schema sync first.
+3. **Declarations.** `WaitingForInstaller` points to provisioning and Registry trust. `BootstrapRequired` points to a CLI-owned change. `BootstrapManaged` is expected for a platform pin with delegation disabled.
+4. **Release and rollout.** Inspect the affected HelmRelease and workload separately. The platform exit code can be zero while an ordinary Application is failing.
+
+```sh
+# Set app to the ordinary Application name.
+chomage kubectl -n chomage-apps get helmrelease "${app:?}" \
+  -o jsonpath='{.metadata.generation}{" / "}{.status.observedGeneration}{"\n"}{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{"\n"}{end}'
+chomage kubectl -n "chomage-app-$app" get deployments,statefulsets,daemonsets,pods
+```
+
+Fix the [owning layer](../ownership.md). Allow in-flight work to finish. For authorized bootstrap changes, review the plan, run `chomage -v` and verify with a fresh plan. After a timeout, observe the target before retrying. Avoid patching managed children to make a symptom disappear.
