@@ -40,7 +40,7 @@ func fluxSpec(spec any) kubernetes.Fields {
 	return result
 }
 
-func ChartSecret(name string) string { return RegistrySecret + "-" + name }
+func ChartSecret(name string) string { return intent.ChartSecret(name) }
 
 func PullSecret(namespace string, auth []byte) kubernetes.Object {
 	return kubernetes.Resource("v1", "Secret", namespace, RegistrySecret, kubernetes.Fields{
@@ -98,6 +98,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			objects = slices.Insert(objects, 2, namespace(CRDs), namespace(intent.OperatorNamespace), namespace(Editor))
 			objects = append(objects, crdResources(verbs)...)
 			objects = append(objects, operatorResources(c, verbs)...)
+			objects = append(objects, provisionerResources(c, verbs)...)
 			objects = append(objects, editorResources(syncNS, verbs)...)
 			objects = append(objects, platformResources(c)...)
 			objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
