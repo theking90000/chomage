@@ -75,5 +75,4 @@ func TestObservePermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("BootstrapRequired")
-	check("BootstrapRequired")
 }

@@ -57,8 +57,7 @@ func (c applicationController) referencingMachine(ctx context.Context, machine c
 	return requestsFor(ctx, c.Client, "Application", machine.GetNamespace(), client.MatchingFields{"machine": machine.GetName()})
 }
 
-// Both the platform source and the application installers have get-only
-// grants. Recheck a missing installer without polling every healthy release.
+// Recheck a missing installer without polling every healthy release.
 func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var result ctrl.Result
 	err := runOnce(ctx, req, func(ctx context.Context, key client.ObjectKey) error {

@@ -36,7 +36,7 @@ func setupPermission(ctx context.Context, mgr ctrl.Manager) error {
 	})
 }
 
-// Bootstrap owns RBAC. Poll only the two named objects for each live grant
+// Bootstrap owns editor grants. Poll only the two named objects for each live grant
 // so bootstrap changes and drift are visible without a list or watch grant.
 func (c permissionController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var result ctrl.Result
