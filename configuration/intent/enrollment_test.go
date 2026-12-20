@@ -342,7 +342,7 @@ func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
 		t.Fatal("existing cluster changed", err)
 	}
 	before := maps.Clone(f)
-	for i := 0; i < maxFiles; i++ {
+	for i := 0; i < MaxFiles; i++ {
 		keys[fmt.Sprintf("extra-%d", i)] = keys["master"]
 	}
 	if err := f.PutKeys(keys); err == nil || !reflect.DeepEqual(f, before) {

@@ -23,8 +23,8 @@ import (
 const RootFile = "cluster.yaml"
 const KeysFile = "keys.yaml"
 const LocalAPIVersion = "chomage.dev/v1"
-const maxBundle = 12 << 20
-const maxFiles = 512
+const MaxBundle = 12 << 20
+const MaxFiles = 512
 const MaxResourceFile = 6 << 20
 
 // Files may contain encrypted resources. Only the derived public Config may
@@ -91,7 +91,7 @@ func ReadFiles(path string) (Files, error) {
 		if !ResourcePath(name) {
 			return errors.New("use ordinary .yaml files, without hidden paths or Kustomize files")
 		}
-		if len(f) >= maxFiles {
+		if len(f) >= MaxFiles {
 			return errors.New("too many YAML files")
 		}
 		b, err := readFile(root, name)
@@ -99,7 +99,7 @@ func ReadFiles(path string) (Files, error) {
 			return fmt.Errorf("%s, %w", name, err)
 		}
 		total += len(b)
-		if total > maxBundle {
+		if total > MaxBundle {
 			return errors.New("combined instance exceeds 12 MiB")
 		}
 		f[name] = b
@@ -177,7 +177,7 @@ type location struct {
 // Parse every document before exposing a lookup result. A repeated kind/name
 // is an error, even if the second copy is identical or in the same file.
 func (f Files) resources() ([]location, error) {
-	if len(f) == 0 || len(f) > maxFiles {
+	if len(f) == 0 || len(f) > MaxFiles {
 		return nil, errors.New("invalid number of YAML files")
 	}
 	total := 0
@@ -186,7 +186,7 @@ func (f Files) resources() ([]location, error) {
 	for _, path := range f.Names() {
 		b := f[path]
 		total += len(b)
-		if !ResourcePath(path) || len(b) == 0 || len(b) > MaxResourceFile || total > maxBundle {
+		if !ResourcePath(path) || len(b) == 0 || len(b) > MaxResourceFile || total > MaxBundle {
 			return nil, errors.New("invalid YAML resource path or size")
 		}
 		dec := yaml.NewDecoder(bytes.NewReader(b))
@@ -203,7 +203,7 @@ func (f Files) resources() ([]location, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s, %w", path, badYAML(err))
 			}
-			if len(result) >= maxFiles || len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
+			if len(result) >= MaxFiles || len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
 				return nil, fmt.Errorf("%s, expected one resource per YAML document", path)
 			}
 			if err := checkTree(&node); err != nil {
@@ -220,7 +220,7 @@ func (f Files) resources() ([]location, error) {
 				}
 			}
 			switch doc.Kind {
-			case "Registry", "Cluster", "Machine", "Network", "NetworkMember", "ClusterMember", "ClusterAccess", "Application", "RepositoryApplication", "RetiredMachine", "Key":
+			case "Registry", "Cluster", "Machine", "Network", "NetworkMember", "ClusterMember", "ClusterAccess", "Application", "RetiredMachine", "Key":
 			default:
 				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
 			}

@@ -38,13 +38,13 @@ func (keys KeySet) validate() error {
 	if len(keys) == 0 {
 		return nil
 	}
-	if len(keys) > maxFiles || keys["master"].Type != "age" || keys["operator"].Type != "age" || keys["machine"].Type != "ssh" {
+	if len(keys) > MaxFiles || keys["master"].Type != "age" || keys["operator"].Type != "age" || keys["machine"].Type != "ssh" {
 		return errors.New("Key resources require master and operator age identities and a machine SSH key")
 	}
 	total := 0
 	for name, k := range keys {
 		total += len(k.Encrypted)
-		if !Name(name) || total > maxBundle {
+		if !Name(name) || total > MaxBundle {
 			return errKey
 		}
 		switch k.Type {
@@ -117,7 +117,7 @@ func (f Files) PutKeys(keys KeySet) error {
 	if err != nil {
 		return err
 	}
-	if len(rr)-len(current)+len(keys) > maxFiles {
+	if len(rr)-len(current)+len(keys) > MaxFiles {
 		return errors.New("too many YAML resources")
 	}
 	dst := KeysFile

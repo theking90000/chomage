@@ -458,7 +458,7 @@ func TestResourceLimits(t *testing.T) {
 	}
 	files := Files{}
 	var stream bytes.Buffer
-	for i := range maxFiles + 1 {
+	for i := range MaxFiles + 1 {
 		name := fmt.Sprintf("resource-%d", i)
 		raw, err := Encode(NewResource("Application", name, Application{Package: Package{Registry: "packages", Name: "http"}, Version: "1.2.3"}))
 		if err != nil {
