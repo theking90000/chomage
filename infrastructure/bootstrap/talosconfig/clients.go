@@ -67,7 +67,11 @@ func UserConfig(ctx context.Context, r Request, name, uid string, grant intent.K
 	if issuer == nil || issuer.Leaf.PublicKeyAlgorithm != x509.ECDSA {
 		return nil, errInput
 	}
-	return s.kubeClient(r, issuer, pkix.Name{CommonName: intent.KubernetesUser(uid)}, "access-"+name, grant.Rules[0].Namespaces[0], 24*time.Hour)
+	namespace := "default"
+	if len(grant.Rules) > 0 {
+		namespace = grant.Rules[0].Namespaces[0]
+	}
+	return s.kubeClient(r, issuer, pkix.Name{CommonName: intent.KubernetesUser(uid)}, "access-"+name, namespace, 24*time.Hour)
 }
 
 func (s *secrets) kubeClient(r Request, issuer *tls.Certificate, subject pkix.Name, user, namespace string, duration time.Duration) ([]byte, error) {

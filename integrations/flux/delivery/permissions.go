@@ -69,12 +69,12 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 	return uids, nil
 }
 
-// Read both collections across namespaces so removing the last declaration
+// Read grants at both scopes so removing the last declaration
 // also removes its grants. Any other binding to a managed Role could inherit
 // a later change, even if the Role is currently absent.
 func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Fields, error) {
 	live := map[string]kubernetes.Fields{}
-	for _, kind := range []string{"Role", "RoleBinding"} {
+	for _, kind := range []string{"Role", "RoleBinding", "ClusterRoleBinding"} {
 		items, err := k.list(ctx, rbac, kind, collection(kubernetes.Resource(rbac, kind, "", "", nil)))
 		if err != nil {
 			return nil, err
@@ -98,7 +98,7 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 				return nil, errRole
 			}
 			item["apiVersion"], item["kind"] = rbac, kind
-			if ns == "" || !intent.Name(name) || !sameObject(o, item) || live[key(o)] != nil {
+			if (ns == "") != (kind == "ClusterRoleBinding") || !intent.Name(name) || !sameObject(o, item) || live[key(o)] != nil {
 				return nil, fmt.Errorf("unverified %s identity", key(o))
 			}
 			live[key(o)] = item
@@ -142,16 +142,16 @@ func (k client) planGrant(name, applicationUID string, live map[string]kubernete
 	} else if active && !intent.UUID(applicationUID) {
 		return errRole
 	}
-	return k.planRolePair(grantObjects(k.config, name, applicationUID), active, pending, live, p)
+	return k.planGrantObjects(grantObjects(k.config, name, applicationUID), active, pending, live, p)
 }
 
-func (k client) planRolePair(objects []kubernetes.Object, active, pending bool, live map[string]kubernetes.Fields, p *permissionPlan) error {
+func (k client) planGrantObjects(objects []kubernetes.Object, active, pending bool, live map[string]kubernetes.Fields, p *permissionPlan) error {
 	for _, o := range objects {
 		got := live[key(o)]
 		k.uids[key(o)] = field(got, "metadata", "uid")
 		if got != nil {
 			// Inspect every managed field and label before considering a
-			// change or removal. Only rules and binding subjects may vary.
+			// change or removal. Bindings with a changed subject or role must be replaced.
 			retargeted := false
 			previous := o
 			previous.Fields = maps.Clone(o.Fields)
@@ -172,6 +172,13 @@ func (k client) planRolePair(objects []kubernetes.Object, active, pending bool, 
 				} else if !validUserSubject(s) {
 					return errRole
 				}
+				if o.Kind == "ClusterRoleBinding" {
+					role := field(got, "roleRef", "name")
+					if !intent.ValidClusterRole(role) {
+						return errRole
+					}
+					previous.Fields["roleRef"] = userRoleRef("ClusterRole", role)
+				}
 				previous.Fields["subjects"] = subjects
 			}
 			if change, err := inspect(previous, got); err != nil || change != nil {
@@ -189,7 +196,7 @@ func (k client) planRolePair(objects []kubernetes.Object, active, pending bool, 
 			if err != nil {
 				return err
 			}
-			if source.PermissionMatches(want, got) && (o.Kind == "Role" || live[key(objects[0])] != nil) {
+			if source.PermissionMatches(want, got) && (o.Kind != "RoleBinding" || live[key(objects[0])] != nil) {
 				continue
 			}
 			// A new subject must never receive the old rules, or vice versa.

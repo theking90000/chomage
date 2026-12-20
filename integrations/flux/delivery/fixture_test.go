@@ -218,7 +218,7 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-sync/helmreleases",
 			"/apis/chomage.dev/v1/namespaces/chomage-apps/clusters", "/apis/chomage.dev/v1/namespaces/chomage-apps/applications",
 			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-sync/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-system/kustomizations",
-			"/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings",
+			"/api/v1/namespaces",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-sync/rolebindings",
 			"/api/v1/namespaces/chomage-system/serviceaccounts",
 			"/api/v1/namespaces/chomage-sync/serviceaccounts",
@@ -241,8 +241,11 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 					}
 				}
 			}
-		case "/apis/rbac.authorization.k8s.io/v1/rolebindings", "/apis/rbac.authorization.k8s.io/v1/roles":
+		case "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/rolebindings", "/apis/rbac.authorization.k8s.io/v1/roles":
 			items, api, kind = []any{}, rbac, "RoleBindingList"
+			if strings.HasSuffix(path, "/clusterrolebindings") {
+				kind = "ClusterRoleBindingList"
+			}
 			if strings.HasSuffix(path, "/roles") {
 				kind = "RoleList"
 			}

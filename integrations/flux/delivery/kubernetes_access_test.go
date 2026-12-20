@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -165,5 +166,74 @@ func TestInstanceAPIExpansion(t *testing.T) {
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
 	if again, err := k.inspectAll(ctx, k.desired()); err != nil || len(again) != 0 {
 		t.Fatal("upgrade did not converge", err)
+	}
+}
+
+func TestKubernetesAccessClusterRole(t *testing.T) {
+	ctx := t.Context()
+	k, f := fixture(t, "complete", oci)
+	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: "present"}
+	const name = "alice"
+	const id = "ClusterRoleBinding//chomage-access-alice"
+	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{}
+	sync := func(role string) {
+		k.config.KubernetesAccess[name] = intent.KubernetesAccess{Cluster: k.config.Cluster.Name, ClusterRole: role}
+		o := accessDeclaration(k.config, name)
+		o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
+		f.expected[key(o)] = o
+		f.live[key(o)] = serverObject(t, o)
+	}
+	plan := func() permissionPlan {
+		t.Helper()
+		p, err := k.accessChanges(ctx)
+		must(t, err)
+		return p
+	}
+	sync("cluster-admin")
+	p := plan()
+	if len(p.apply) != 1 || key(p.apply[0].object) != id || !strings.Contains(p.apply[0].description(), "cluster-admin") {
+		t.Fatal("missing explicit cluster grant")
+	}
+	f.expected[id] = p.apply[0].object
+	must(t, k.bindScope())
+	must(t, k.applyOnce(ctx, p.apply[0]))
+	uid, err := k.verifyUser(ctx, name)
+	must(t, err)
+	binding := f.live[id]
+	if field(binding, "roleRef", "name") != "cluster-admin" || field(binding["subjects"].([]any)[0].(obj), "name") != intent.KubernetesUser(uid) {
+		t.Fatal("wrong client or role")
+	}
+	sync("view")
+	if _, err := k.verifyUser(ctx, name); err == nil {
+		t.Fatal("exported before admin revocation")
+	}
+	p = plan()
+	if len(p.remove) != 1 || key(p.remove[0].object) != id || len(p.apply) != 1 || !p.apply[0].create {
+		t.Fatal("immutable roleRef must be replaced")
+	}
+	delete(f.live, id)
+	if p := plan(); len(p.remove) != 0 || len(p.apply) != 1 {
+		t.Fatal("interrupted replacement did not resume")
+	}
+	f.live[id] = serverObject(t, p.apply[0].object)
+	if field(f.live[id], "roleRef", "name") != "view" {
+		t.Fatal("wrong replacement")
+	}
+	if _, err := k.verifyUser(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	k.config.KubernetesAccess[name] = intent.KubernetesAccess{Cluster: k.config.Cluster.Name, Rules: []intent.KubernetesRule{{Namespaces: []string{"dev"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}}
+	decl := accessDeclaration(k.config, name)
+	f.live[key(decl)]["spec"] = serverObject(t, decl)["spec"]
+	if p := plan(); len(p.remove) != 1 || key(p.remove[0].object) != id || len(p.apply) != 2 {
+		t.Fatal("retained cluster grant after narrowing scope")
+	}
+	delete(k.config.KubernetesAccess, name)
+	if p := plan(); len(p.remove) != 1 || key(p.remove[0].object) != id || len(p.apply) != 0 {
+		t.Fatal("missed last cluster binding")
+	}
+	delete(child(child(f.live[id], "metadata"), "labels"), flux.OwnerLabel)
+	if _, err := k.accessChanges(ctx); err == nil {
+		t.Fatal("removed foreign cluster binding")
 	}
 }

@@ -37,7 +37,22 @@ spec:
 	if err != nil || !reflect.DeepEqual(round.KubernetesAccess, got.KubernetesAccess) {
 		t.Fatal("round trip", err)
 	}
+	prefix, _, _ := strings.Cut(raw, "  rules:")
+	for _, role := range []string{"view", "cluster-admin"} {
+		f["other/names.yaml"] = []byte(prefix + "  clusterRole: " + role + "\n")
+		wide, err := f.Compile()
+		if err != nil || wide.KubernetesAccess["alice"].ClusterRole != role {
+			t.Fatal("cluster role", role, err)
+		}
+	}
+	for _, invalid := range []string{"", "clusterRole: edit", "clusterRole: '*'", "clusterRole: cluster-admin\n  rules: []"} {
+		f["other/names.yaml"] = []byte(prefix + "  " + invalid + "\n")
+		if _, err := f.Draft(); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
 	for _, change := range [][2]string{
+		{"rules:\n", "clusterRole: view\n  rules:\n"},
 		{"cluster: " + c.Cluster.Name, "cluster: other"},
 		{"rules:\n", "networkMember: laptop\n  rules:\n"},
 		{"[development, qa]", "[]"}, {"development", "chomage-sync"}, {"development", "kube-system"},

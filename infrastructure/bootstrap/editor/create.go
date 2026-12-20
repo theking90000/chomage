@@ -18,7 +18,7 @@ const createUsage = `Usage
 
 Review one diff, commit and push. The first Network becomes the Cluster's
 management network. A NetworkMember includes a new WireGuard Key.
-KubernetesAccess grants namespaced access. Run chomage to apply it before export.
+KubernetesAccess grants namespaced or cluster-wide access. Run chomage to apply it before export.
 A private Registry includes its encrypted pull credential. For the selected
 Registry, also propose the first platform release if it is missing.
 For ghcr.io, gh can help set up a read-only token.
@@ -255,7 +255,11 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 }
 
 func (t form) kubernetesAccess(ctx context.Context, cluster string) (intent.KubernetesAccess, error) {
-	a := intent.KubernetesAccess{Cluster: cluster}
+	role, err := t.ask(ctx, "Cluster role (view for read access, cluster-admin for full control, blank for namespaced rules)")
+	a := intent.KubernetesAccess{Cluster: cluster, ClusterRole: role}
+	if err != nil || role != "" {
+		return a, err
+	}
 	split := func(value string) []string {
 		parts := strings.Split(value, ",")
 		for i := range parts {

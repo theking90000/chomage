@@ -9,11 +9,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// KubernetesAccess grants one client operations in explicit namespaces.
+// KubernetesAccess grants one client a cluster role or explicit namespaced rules.
 // The declaration's live UID distinguishes successive holders of the same name.
 type KubernetesAccess struct {
-	Cluster string           `yaml:"cluster" json:"cluster"`
-	Rules   []KubernetesRule `yaml:"rules" json:"rules"`
+	Cluster     string           `yaml:"cluster" json:"cluster"`
+	ClusterRole string           `yaml:"clusterRole,omitempty" json:"clusterRole,omitempty"`
+	Rules       []KubernetesRule `yaml:"rules,omitempty" json:"rules,omitempty"`
 }
 
 type KubernetesRule struct {
@@ -27,12 +28,25 @@ type KubernetesRule struct {
 // nor group membership is configurable through the declaration.
 func KubernetesUser(uid string) string { return "chomage:access:" + uid }
 
+func ValidClusterRole(role string) bool {
+	return role == "view" || role == "cluster-admin"
+}
+
 func (a KubernetesAccess) Validate(cluster, name string) error {
 	if !Name(name) || !Name(cluster) || a.Cluster != cluster {
 		return fmt.Errorf("expected a valid name and a reference to Cluster %s", cluster)
 	}
+	if a.ClusterRole != "" {
+		if !ValidClusterRole(a.ClusterRole) {
+			return errors.New("clusterRole must be view or cluster-admin")
+		}
+		if a.Rules != nil {
+			return errors.New("choose either clusterRole or rules")
+		}
+		return nil
+	}
 	if len(a.Rules) == 0 {
-		return errors.New("expected at least one namespaced rule")
+		return errors.New("expected clusterRole or at least one namespaced rule")
 	}
 	for i, r := range a.Rules {
 		if err := r.validate(); err != nil {

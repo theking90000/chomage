@@ -39,7 +39,7 @@ A [Machine](docs/resources/machine.md) names a host. Set `spec.provisioning.addr
 
 On a new workstation, clone the private instance and run `chomage recovery check`. The [encrypted keys](docs/resources/key.md) and master password supply all bootstrap credentials. Set `CHOMAGE_PASSPHRASE` to skip interactive password input. See [recovery](docs/recovery.md) for native client commands.
 
-For a non-admin kubeconfig, use [KubernetesAccess](docs/resources/kubernetes-access.md). Manage private API connectivity separately with [ClusterAccess](docs/resources/cluster-access.md).
+For a short-lived client kubeconfig, use [KubernetesAccess](docs/resources/kubernetes-access.md). Manage private API connectivity separately with [ClusterAccess](docs/resources/cluster-access.md).
 
 ## Product map
 

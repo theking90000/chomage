@@ -1,6 +1,25 @@
 # KubernetesAccess
 
-A KubernetesAccess grants one client permissions in existing workload namespaces. It has no network dependency in YAML. The client still needs a route to the private API, for example through a WireGuard peer with [ClusterAccess](cluster-access.md). A [Permission](permission.md) separately controls Application access to the Git editor.
+A KubernetesAccess grants one client either a built-in cluster role or rules in explicit workload namespaces. Choose exactly one of `spec.clusterRole` and `spec.rules`. It has no network dependency in YAML. The client still needs a route to the private API, for example through a WireGuard peer with [ClusterAccess](cluster-access.md). A [Permission](permission.md) separately controls Application access to the Git editor.
+
+## Cluster-wide access
+
+```yaml
+apiVersion: chomage.dev/v1
+kind: KubernetesAccess
+metadata:
+  name: alice
+spec:
+  cluster: workshop
+  clusterRole: view
+```
+
+Bootstrap binds the client to one of two [built-in Kubernetes roles](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles) across all namespaces, including future namespaces. The kubeconfig opens in `default`. Use `kubectl get pods -A` to see workloads across namespaces.
+
+- `view` provides read access to most namespaced resources. By default it excludes Secrets and RBAC objects. Coverage of custom resources such as Flux and Chomage depends on the rules aggregated into the live role.
+- `cluster-admin` grants full control, including access to Secrets and the ability to grant further access. Use a separate declaration for administrators. Elevating an existing declaration elevates every unexpired client for its UID when bootstrap applies the change.
+
+## Namespaced rules
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -20,8 +39,6 @@ spec:
       verbs: [get, patch, update]
 ```
 
-## Rules
-
 Set `cluster` to the instance Cluster name. Give each rule at least one distinct namespace, exactly one API group, one or more resources and one or more verbs. Rules add together. The first namespace of the first rule becomes the kubeconfig default. The editor suggests `get` and uses `core` for the empty API group.
 
 | API group | Resources | Allowed verbs |
@@ -35,7 +52,7 @@ Every verb must be valid for every resource in its rule. Wildcards, `kube-*`, `c
 
 ## Create and export
 
-Use a CLI and [platform bundle](../gitops.md#chomage-api-definitions) that include this API. On an existing installation, update the platform pin in Git and run `chomage` before adding the first declaration. From the trusted instance checkout, create the grant or commit the YAML yourself.
+For cluster-wide access, use a CLI and [platform bundle](../gitops.md#chomage-api-definitions) that include the `clusterRole` field. On an existing installation, update the platform pin in Git and run `chomage` to install the schema before using the field. From the trusted instance checkout, create the grant or commit the YAML yourself.
 
 ```sh
 chomage create kubernetesaccess
@@ -44,7 +61,7 @@ chomage
 (umask 077; set -C; chomage export kubeconfig alice > "$HOME/alice.kubeconfig")
 ```
 
-Flux syncs the declaration. Only bootstrap creates, updates and removes the `chomage-access-<name>` Role and RoleBinding in each target namespace. The export needs the master password and a reachable cluster. It checks the live declaration and managed grants, then issues a fresh client certificate valid for up to 24 hours, capped by CA expiry. It writes the kubeconfig including its **private key** to stdout. Keep it outside Git. Repeat the export to renew.
+Flux syncs the declaration. Only bootstrap manages the `chomage-access-<name>` ClusterRoleBinding or the Role and RoleBinding in each target namespace. It withdraws obsolete bindings before granting the new scope. Chomage leaves the built-in ClusterRoles unchanged. The export needs the master password and a reachable cluster. It checks the live declaration and managed grants, then issues a fresh client certificate valid for up to 24 hours, capped by CA expiry. It writes the kubeconfig including its **private key** to stdout. Keep it outside Git. Repeat the export to renew.
 
 With the private API reachable, the recipient can run `kubectl --kubeconfig "$HOME/alice.kubeconfig" get pods`. The client connects to the private control plane selected during export. Export again if that endpoint changes.
 

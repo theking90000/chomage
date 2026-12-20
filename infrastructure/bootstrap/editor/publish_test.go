@@ -405,7 +405,7 @@ func TestCreateKubernetesAccess(t *testing.T) {
 	files, err := intent.ReadFiles(root)
 	must(t, err)
 	ctx := t.Context()
-	ui := answers("alice", "development, qa", "", "pods, pods/log", "get, list", "qa", "apps", "deployments/scale", "get, patch", "")
+	ui := answers("alice", "", "development, qa", "", "pods, pods/log", "get, list", "qa", "apps", "deployments/scale", "get, patch", "")
 	next, updated, err := proposal(ctx, ui, files, c, keys, "kubernetesaccess")
 	must(t, err)
 	grant := updated.KubernetesAccess["alice"]
@@ -413,7 +413,12 @@ func TestCreateKubernetesAccess(t *testing.T) {
 		len(updated.ClusterAccess) != 0 || len(next) != len(files)+1 || !bytes.Equal(next["beacon.yaml"], files["beacon.yaml"]) {
 		t.Fatal("unexpected access edit")
 	}
-	if _, _, err := proposal(ctx, answers("alice", "qa", "", "secrets", "get", ""), files, c, keys, "kubernetesaccess"); err == nil {
+	_, wide, err := proposal(ctx, answers("reader", "view"), files, c, keys, "kubernetesaccess")
+	must(t, err)
+	if wide.KubernetesAccess["reader"].ClusterRole != "view" {
+		t.Fatal("missing cluster role")
+	}
+	if _, _, err := proposal(ctx, answers("alice", "", "qa", "", "secrets", "get", ""), files, c, keys, "kubernetesaccess"); err == nil {
 		t.Fatal("unsafe proposal accepted")
 	}
 	if err := s.publish(ctx, answers("n"), files, next, updated); !errors.Is(err, review.ErrDeclined) || remote.writes != 0 {

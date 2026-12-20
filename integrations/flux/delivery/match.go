@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 
+	rbacv1 "k8s.io/api/rbac/v1"
+
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -41,6 +43,9 @@ func (a action) description() string {
 				scope = "Kubernetes"
 			}
 			return "set " + scope + " rules for " + name + " to " + string(rules)
+		}
+		if a.object.Kind == "ClusterRoleBinding" {
+			name = "ClusterRole " + a.object.Fields["roleRef"].(rbacv1.RoleRef).Name + " via " + name
 		}
 		subjects, _ := json.Marshal(a.object.Fields["subjects"])
 		return "grant " + name + " to " + string(subjects)
