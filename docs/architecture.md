@@ -8,7 +8,7 @@ The [ownership matrix](ownership.md) lists responsibilities that belong to boots
 
 Bootstrap establishes trust, networking, Flux and scoped permissions. It seeds the [platform OCI source and Kustomization](gitops.md#chomage-api-definitions) and isolates the Git writer. Flux reconciles the schema, operator and editor releases from the [pinned bundle](resources/application.md).
 
-Flux applies Chomage resources directly. The [Application controller](../applications/chomage/operator/) translates ordinary Applications into HelmReleases in the workload namespace. Flux's Helm controller manages the resulting releases. See the [reconciliation flow](gitops.md#ownership) for how each controller detects changes.
+The instance sync filters out [Permission](resources/permission.md) documents and Applications selected by bootstrap for isolated delivery. Flux applies the remaining Chomage resources directly. The [Application controller](../applications/chomage/operator/) translates ordinary Applications into HelmReleases in the workload namespace. Flux's Helm controller manages the resulting releases. See the [reconciliation flow](gitops.md#ownership) for how each controller detects changes.
 
 ## Management and cluster networking
 

@@ -35,7 +35,8 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 | Controller | What it compares | What it changes |
 |---|---|---|
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
-| Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` by default |
+| Bootstrap | [Permission](resources/permission.md) declarations and their selected Applications | Instance sync exclusions, isolated client sources, HelmReleases and RBAC |
+| Flux `kustomize-controller` | Remaining YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` by default |
 | Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
 | Chomage Network controller | [Network](resources/network.md#status) and referenced declarations against the last CLI verification | Network status. [Only the CLI changes Talos WireGuard configuration](architecture.md#management-and-cluster-networking). |
 | Flux `helm-controller` | Chart and values against the installed Helm release, then rendered manifests against live resources | The Helm release and the Kubernetes objects it manages |
@@ -89,7 +90,7 @@ The [operator chart](../applications/chomage/operator/chart/templates/deployment
 
 ## Repository access
 
-Bootstrap projects the reader and writer into the isolated `chomage-editor` namespace. Only the [editor](../applications/chomage/editor/) publishes changes from the cluster. The [client Role](../applications/chomage/editor/README.md#permissions) grants access to Git declarations independently of live Kubernetes objects. The editor checks native RBAC before publishing. Bootstrap creates the identity without assigning it to any workload. Reconciliation never edits Git.
+Bootstrap projects the reader and writer into the isolated `chomage-editor` namespace. Only the [editor](../applications/chomage/editor/) publishes changes from the cluster. The [client Role](../applications/chomage/editor/README.md#permissions) grants access to Git declarations independently of live Kubernetes objects. The editor checks native RBAC before publishing. Only bootstrap translates [Permission](resources/permission.md) declarations into live grants. The operator cannot write RBAC or manage releases in client namespaces. Admission also confines operator-written HelmReleases to the local workload installer and chart source. Reconciliation never edits Git.
 
 **Selecting a platform bundle selects the code holding Git write access.** Delegating self-update authorizes the operator to install the editor from the Git-selected bundle. Review bundle provenance and the writer's repository scope before enabling it.
 

@@ -26,7 +26,7 @@ Once the Git source has the intended revision and any required HTTP chart index 
 
 ## Editor isolation
 
-Bootstrap sets up a dedicated `chomage-editor` namespace. Only the editor installer may deploy the service there. The runtime can create TokenReviews and SubjectAccessReviews, read the named Git source and instance sync, and update the named ConfigMap containing its public certificate. The client account can read that certificate and has [resource permissions](../../../applications/chomage/editor/README.md#permissions) in the editor API group. Only the editor namespace receives a writer. Bootstrap refuses to seed Git credentials under existing workloads. Selection of a platform bundle authorizes its editor executable to use that writer.
+Bootstrap sets up a dedicated `chomage-editor` namespace. Only the editor installer may deploy the service there. The runtime can create TokenReviews and SubjectAccessReviews, read the named Git source and instance sync, and update the named ConfigMap containing its public certificate. ServiceAccounts can read the public certificate. Each [Permission](../../../docs/resources/permission.md) contributes editor rules to a dedicated client namespace. Bootstrap withdraws the old binding before changing the grant or replacing the client, checks the pinned release and then binds the runtime account. Only the editor namespace receives a writer. Bootstrap refuses to seed Git credentials under existing workloads. Selection of a platform bundle authorizes its editor executable to use that writer.
 
 ## Verification limits
 

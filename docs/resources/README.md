@@ -1,6 +1,6 @@
 # Chomage resource reference
 
-All `chomage.dev/v1` resources are namespaced. Each kind links to its field reference. The Kubernetes resource names link to the CRD schemas.
+Instance documents use `chomage.dev/v1`. Kubernetes resource names link to namespaced CRD schemas. Bootstrap reads Permission directly from Git.
 
 | Kind | Kubernetes resource | Represents |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ All `chomage.dev/v1` resources are namespaced. Each kind links to its field refe
 | [Machine](machine.md) | [machines](../../applications/chomage/crds/chart/crds/machines.yaml) | A host with optional provisioning settings and hardware constraints |
 | [Network](network.md) | [networks](../../applications/chomage/crds/chart/crds/networks.yaml) | A private WireGuard subnet |
 | [NetworkMember](network-member.md) | [networkmembers](../../applications/chomage/crds/chart/crds/networkmembers.yaml) | One WireGuard peer, its address and its routes |
+| [Permission](permission.md) | Git only | An Application's access to the editor |
 | [Registry](registry.md) | [registries](../../applications/chomage/crds/chart/crds/registries.yaml) | An OCI repository prefix and optional pull credential |
 | [RetiredMachine](retired-machine.md) | [retiredmachines](../../applications/chomage/crds/chart/crds/retiredmachines.yaml) | The name and hardware UUID of a withdrawn host |
 

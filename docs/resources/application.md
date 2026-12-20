@@ -34,6 +34,10 @@ spec:
     message: Hello from Git
 ```
 
+## Editor clients
+
+A separate [Permission](permission.md) selects an Application for isolated deployment by bootstrap. Its release and access rules change on a bootstrap run. Inspect its HelmRelease in `chomage-app-<name>` for status. Only Applications synchronized into the workload namespace have the following status.
+
 ## Status
 
 | Field | Type | Meaning |
