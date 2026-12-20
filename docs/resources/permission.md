@@ -28,12 +28,27 @@ spec:
 
 ## Activation and removal
 
-Review the committed rules, client chart, values and registry before running `chomage --plan` and then `chomage`. The latter runs with master authority. A Git push alone neither activates nor revokes access. Permission has no CRD. The instance sync excludes it, and the operator has no permission to manage RBAC.
+Flux applies each Permission alongside its Application. The operator compares the declared rules and subject with the live Role and RoleBinding. It can read these objects and update Permission status. Only bootstrap can change the grants.
 
-Bootstrap excludes the selected Application from ordinary delivery and deploys its chart in `chomage-app-<application>`. It resolves the exact chart version to an OCI digest on each run. Use immutable chart versions and pinned container images. All code in this release shares the trust of the grant. Changes to this Application also require bootstrap. Inspect the example with `chomage kubectl -n chomage-app-console get role,rolebinding,ocirepository,helmrelease`.
+1. Commit and push the declaration. Inspect it with `chomage kubectl -n chomage-apps describe permission edit-laptop` using your configured workload namespace.
+2. Review the committed rules and run `chomage --plan`. Run `chomage` to apply the change with master authority.
+3. Bootstrap creates a Role and RoleBinding named `permission-edit-laptop` in the Cluster's sync namespace. The binding selects `chomage-app` in `chomage-app-console`. The operator checks again within 30 seconds.
 
-To revoke access, remove the relevant rules or Permission and run bootstrap. Removing the last Permission withdraws the binding, uninstalls the isolated release and returns any remaining Application to ordinary delivery. The namespace stays in place to protect unrelated data. Adding or removing the first or last grant changes the release namespace. Plan for downtime and handle any application data separately.
+Removing a rule or deleting the Permission in Git leaves the old access effective until bootstrap runs. The CLI inventories the managed Roles and bindings even after Flux deletes the Permission. Changing a grant leaves the Application, namespace, accounts and HelmRelease in place.
+
+**Trust the code running as this Application.** Someone who can change the chart, image or executable configuration can use its existing privileges. Review who may change its Application and Registry before granting access.
+
+## Status
+
+| Ready | Reason | Meaning |
+| --- | --- | --- |
+| `True` | `GrantReady` | The managed Role and RoleBinding match this declaration. Other grants can add permissions. |
+| `False` | `BootstrapRequired` | A grant is missing or differs. Inspect the plan and run bootstrap. |
+| `False` | `InvalidPermission` or `ApplicationMissing` | Correct the declaration or its reference. |
+| `Unknown` | `GrantReadFailed` | The operator could not observe RBAC. Check its read access. |
+
+Check `status.observedGeneration` against `metadata.generation` before relying on the condition.
 
 ## Client chart
 
-Bootstrap assigns the `chomage-client` ServiceAccount to Deployments, StatefulSets and DaemonSets. Automatic token mounting is disabled. The chart must project a token with audience `chomage-editor` and follow the [HTTPS client instructions](../../applications/chomage/editor/README.md#access). The workload must be able to become ready before the binding exists. Bootstrap checks Flux readiness at the approved digest before granting access.
+The [runtime ServiceAccount](application.md#workload-identity) has automatic token mounting disabled. Project a token with audience `chomage-editor` and follow the [HTTPS client instructions](../../applications/chomage/editor/README.md#access).

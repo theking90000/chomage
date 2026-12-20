@@ -20,13 +20,14 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 | Git, operator age and `Registry` credentials | Bootstrap only | Project scoped Secrets for the Git reader, separate writer, operator identity and private package pulls. Only the editor namespace receives the writer. |
 | Platform trust and sync | Bootstrap only | Seed the GitRepository, both Kustomizations, the platform OCIRepository and one HelmRepository per Registry used by ordinary Applications. Lock the platform source URL and grant only scoped installer access. The digest handoff is described below. |
 | Platform chart sources and HelmReleases | Cluster only | Flux kustomize-controller applies the [pinned bundle](../applications/chomage/release/), checks health and prunes obsolete resources within its permissions. |
-| Editor authorization | Bootstrap only | Read [Permission](resources/permission.md) from Git, isolate each client, own its pinned OCIRepository and HelmRelease, and grant or withdraw its namespaced RBAC. Bundle selection determines which executable can use the Git writer. |
+| Application identities | Bootstrap only | Create a namespace, runtime account and scoped Helm installer for each application. Retire managed identities after Helm uninstalls the release. |
+| [Permission](resources/permission.md) | Both | The operator observes each Role and binding and reports status. Only bootstrap creates, changes or removes grants. |
 | Editor API | Cluster only | Authenticate the client, check each [resource permission](../applications/chomage/editor/README.md#permissions) through SubjectAccessReview, validate the entire collection and publish one reviewed transaction. The editor publishes its public CA in the bootstrap-provisioned ConfigMap. |
 | Git and OCI artifact retrieval | Cluster only | Flux source-controller fetches the configured revision or digest and publishes artifact status. |
 | Chomage **CRD objects** | Cluster only | Flux helm-controller installs and upgrades the [schema chart](../applications/chomage/crds/chart/crds/) using the dedicated installer. |
-| Chomage **resource instances** | Cluster only | Flux kustomize-controller applies and prunes declarations from `main` in the workload namespace, excluding Permissions and isolated client Applications. This includes encrypted `Key` objects. |
+| Chomage **resource instances** | Cluster only | Flux kustomize-controller applies and prunes declarations from `main` in the workload namespace, including Permissions. This includes encrypted `Key` objects. |
 | Ordinary `Application` → HelmRelease | Cluster only | The [Application controller](../applications/chomage/operator/application.go) checks the package Registry and any Machine reference before creating or correcting its owned release. It preserves the release on invalid or uncertain input and refuses foreign releases. Kubernetes garbage collection follows the owner reference on removal. |
-| Helm installation, upgrade and workload drift | Cluster only | Flux helm-controller uses each release's installer identity. It reconciles the operator, editor, isolated clients and ordinary apps. Helm maintains release history. |
+| Helm installation, upgrade and workload drift | Cluster only | Flux helm-controller uses each release's installer identity. It reconciles the operator, editor and application workloads. Helm maintains release history. |
 | Workload lifecycle | Cluster only | Kubernetes controllers maintain Deployments, ReplicaSets, Pods and Services. The scheduler places Pods and kubelets run them. |
 | Host runtime and cluster services | Cluster only | Talos applies machine configuration and runs node services. Kubernetes and etcd maintain runtime state. No in-cluster Chomage controller receives Talos admin credentials. |
 | Platform recovery | Both | Bootstrap re-establishes the trusted foundation on verified machines. Flux and the controllers repopulate declarations and workloads from Git. Application data requires its own recovery source. |
@@ -37,8 +38,8 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 
 ## When to run the CLI
 
-- **An editor grant or its client changes.** Review the committed rules and executable, then run bootstrap. The previous grant remains effective until bootstrap withdraws it.
-- **An ordinary application changes.** Commit and push. The running controllers handle it.
+- **An editor grant changes.** Review the committed rules and application, then run bootstrap. The previous grant remains effective until bootstrap withdraws it.
+- **An application changes.** Run bootstrap for initial identity provisioning and cleanup after removal. The running controllers handle chart and values updates.
 - **A laptop gains cluster access.** Commit and push, then run `chomage`. The object can appear in Kubernetes before the firewall changes.
 - **A new Chomage API ships.** Commit the new platform version and digest. Run `chomage` if updates are manual or the API requires new grants. Bootstrap can seed a missing source directly from Git.
 - **The cluster is gone.** Recover the [private instance](recovery.md), restore access to external dependencies and run `chomage` against verified replacement machines.

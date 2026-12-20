@@ -20,13 +20,13 @@ Bootstrap waits for the applied Git revision, verifies the live Cluster and Appl
 
 ## Enabling Applications on an existing binding
 
-Delivery checks the selected Registry or canonical chart URL, a healthy Helm controller and the complete owned core binding. An existing repository URL cannot be replaced automatically. The installer verifies the release account, Role, RoleBinding and source in order, including surviving grants after interruption. It checks RoleBindings and pods using the dedicated accounts and rejects unexpected existing releases.
+Delivery checks the selected Registry or canonical chart URL, a healthy Helm controller and the complete owned core binding. An existing repository URL cannot be replaced automatically. Bootstrap verifies the reconciler account, Role, RoleBinding and chart sources, including surviving grants after interruption. It checks RoleBindings and pods using the dedicated accounts and rejects unexpected existing releases.
 
 Once the Git source has the intended revision and any required HTTP chart index is ready, delivery can append the Application rule to the `chomage-reconcile` Role. The JSON patch tests the UID, resource version and exact previous rules. Only the Application controller manages ordinary HelmReleases. The Git reader, reconciler and workload installer remain separate. The installer can manage workloads and Helm storage Secrets in its namespace. No general RBAC repair or downgrade is attempted.
 
 ## Editor isolation
 
-Bootstrap sets up a dedicated `chomage-editor` namespace. Only the editor installer may deploy the service there. The runtime can create TokenReviews and SubjectAccessReviews, read the named Git source and instance sync, and update the named ConfigMap containing its public certificate. ServiceAccounts can read the public certificate. Each [Permission](../../../docs/resources/permission.md) contributes editor rules to a dedicated client namespace. Bootstrap withdraws the old binding before changing the grant or replacing the client, checks the pinned release and then binds the runtime account. Only the editor namespace receives a writer. Bootstrap refuses to seed Git credentials under existing workloads. Selection of a platform bundle authorizes its editor executable to use that writer.
+Bootstrap sets up a dedicated `chomage-editor` namespace. Only the editor installer may deploy the service there. The runtime can create TokenReviews and SubjectAccessReviews, read the named Git source and instance sync, and update the named ConfigMap containing its public certificate. ServiceAccounts can read the public certificate. Each [Permission](../../../docs/resources/permission.md) produces an independent Role and RoleBinding in the sync namespace. Bootstrap checks managed ownership, withdraws obsolete bindings before retargeting them and verifies the resulting inventory. The operator observes the same grants with read-only RBAC access. Only the editor namespace receives a writer. Bootstrap refuses to seed Git credentials under existing workloads. Selection of a platform bundle authorizes its editor executable to use that writer.
 
 ## Verification limits
 

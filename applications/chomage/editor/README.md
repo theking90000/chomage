@@ -4,15 +4,15 @@ The editor reads the instance's `main` branch and publishes reviewed transaction
 
 ## Access
 
-Bootstrap isolates the runtime and installer in `chomage-editor`. There is no default client. Declare a [Permission](../../../docs/resources/permission.md) for a trusted Application and run bootstrap. The chart's ingress policy allows HTTPS from client namespaces labeled `chomage.dev/editor-client: "true"`.
+Bootstrap isolates the runtime and installer in `chomage-editor`. There is no default client. Declare a [Permission](../../../docs/resources/permission.md) for a trusted Application and run bootstrap. The ingress policy allows HTTPS from application namespaces with the `chomage.dev/application` label. Access to declarations requires an explicit grant.
 
 Use `https://chomage-editor.chomage-editor.svc` with `ca.crt` from ConfigMap `chomage-editor-tls` in `chomage-editor`. Fetch this public certificate through the Kubernetes API with a projected API token and the cluster CA. Project a separate ServiceAccount token with audience `chomage-editor`. Reload credentials and refresh the certificate on rotation. Send the editor token as a Bearer credential only to the verified service. Never forward a ServiceAccount token to a browser.
 
-[TokenReview](https://kubernetes.io/docs/concepts/security/service-accounts/) verifies the caller. For each permission the editor sends a [SubjectAccessReview](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/) with the authenticated identity, groups and extra attributes. Checks target the `editor.chomage.dev` group, version `v1`, the authenticated ServiceAccount's namespace and the [resource's plural name](../../../docs/resources/README.md). This group exists solely for authorization. It grants no direct writes to the live `chomage.dev` objects.
+[TokenReview](https://kubernetes.io/docs/concepts/security/service-accounts/) verifies the caller. For each permission the editor sends a [SubjectAccessReview](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/) with the authenticated identity, groups and extra attributes. Checks target the `editor.chomage.dev` group, version `v1`, the instance sync namespace and the [resource's plural name](../../../docs/resources/README.md). This group exists solely for authorization. It grants no direct writes to the live `chomage.dev` objects.
 
 ### Permissions
 
-Bootstrap combines the application's declared rules in its namespace and binds them to the runtime ServiceAccount. The `permissions` resource follows the same checks as any other declaration. Only a bootstrap run changes live grants.
+Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. Each binding selects a runtime ServiceAccount in its own application namespace. The `permissions` resource follows the same checks as any other declaration. Only a bootstrap run changes live grants.
 
 | Request | Required access |
 | --- | --- |
@@ -46,7 +46,7 @@ Even a broad grant cannot replace machine identity pins, change Cluster trust, r
 ```
 
 3. Review the returned `changes` containing before and after specs. Submit the same body with the returned `approval` added at the top level to `POST /v1/transactions`. The approval binds the ServiceAccount name and UID, base revision, entire Git diff and live binding. The editor repeats authentication and authorization before publication. The API omits neighboring YAML and comments from previews to protect unrelated declarations. A caller that can preview can also submit a change.
-4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. Grants and isolated client releases wait for bootstrap.
+4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. Bootstrap provisions new application identities and reconciles grants.
 
 Use one operation per kind and name. A `patch` is a merge patch on the spec, with null removing a field and arrays replaced as a whole. A `create` takes a complete `spec`. A `delete` takes only the operation and identity. The editor picks the file, preserves untouched documents and may normalize formatting in edited documents. All operations must leave a valid collection. An unchanged proposal creates no commit.
 

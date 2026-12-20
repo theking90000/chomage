@@ -34,9 +34,13 @@ spec:
     message: Hello from Git
 ```
 
-## Editor clients
+## Workload identity
 
-A separate [Permission](permission.md) selects an Application for isolated deployment by bootstrap. Its release and access rules change on a bootstrap run. Inspect its HelmRelease in `chomage-app-<name>` for status. Only Applications synchronized into the workload namespace have the following status.
+For a new application, commit the declaration and run `chomage`. Bootstrap creates the restricted namespace `chomage-app-<name>`, its runtime ServiceAccount `chomage-app` and an installer scoped to this namespace. For private registries it supplies the image pull credential. An application awaiting its installer reports `BootstrapRequired`.
+
+The Application and its owned HelmRelease stay together in the Cluster's `workloadNamespace`. Flux impersonates the installer named `chomage-app-<name>` there. It installs resources and stores release history in the application's namespace. The operator assigns the runtime account to Deployments, StatefulSets and DaemonSets with token automount disabled.
+
+Commit chart version and values changes to update an installed application. A [Permission](permission.md) changes editor access independently of the workload. On removal Kubernetes collects the HelmRelease. Run bootstrap after Helm finishes uninstalling to retire the identities and grants. The namespace stays in place to preserve unrelated data.
 
 ## Status
 

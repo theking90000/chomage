@@ -14,7 +14,7 @@ A Cluster defines the Git source, component versions and platform settings for o
 | `spec.registry` | string | No | [Registry](registry.md) used for initial platform release discovery. Each Application selects its own registry. Excludes `spec.charts`. |
 | `spec.charts` | string | No | Direct `oci://` or `https://` chart repository URL without credentials, query or fragment. Available only without `spec.registry` or a platform package. |
 | `spec.syncNamespace` | string | No | Namespace for instance synchronization and Git credentials. Defaults to `chomage-sync`. |
-| `spec.workloadNamespace` | string | No | Namespace for instance resources and ordinary releases. Defaults to `chomage-apps`. |
+| `spec.workloadNamespace` | string | No | Namespace for instance declarations, chart sources, HelmReleases and installer accounts. Each application runs in its own [namespace](application.md#workload-identity). Defaults to `chomage-apps`. |
 | `spec.operator` | object | No | Settings for the Chomage operator. |
 | `spec.operator.selfUpdate` | boolean | No | Defaults to `false`. When enabled and authorized by bootstrap, the operator can update the existing platform source to the digest declared in Git. |
 
