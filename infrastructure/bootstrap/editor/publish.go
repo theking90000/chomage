@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 
+	editing "github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
@@ -24,11 +25,11 @@ type transaction struct {
 }
 
 func proposal(ctx context.Context, ui review.Terminal, original intent.Files, c intent.Config, keys *profile.Session, kind string) (intent.Files, intent.Config, error) {
-	files := maps.Clone(original)
-	if err := ui.Interactive(func(t review.Terminal) error { return form{t}.declare(ctx, files, c, keys, kind) }); err != nil {
-		return nil, c, err
-	}
-	next, err := files.Draft()
+	files, next, err := editing.Transact(original, func(files intent.Files) error {
+		return ui.Interactive(func(t review.Terminal) error {
+			return form{t}.declare(ctx, files, c, keys, kind)
+		})
+	})
 	if err != nil {
 		return nil, c, err
 	}

@@ -58,7 +58,7 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 		if existing {
 			return nil
 		}
-		_, err = files.Declare("Registry", name, r)
+		_, err = files.StageDeclaration("Registry", name, r)
 		return err
 	}
 	if r.Credential == "" {
@@ -80,7 +80,7 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 	if err != nil {
 		return err
 	}
-	_, err = files.Declare("Application", intent.PlatformName, app)
+	_, err = files.StageDeclaration("Application", intent.PlatformName, app)
 	return err
 }
 

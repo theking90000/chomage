@@ -116,7 +116,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		if _, err := files.Declare(kind, name, intent.Network{Subnet: subnet}); err != nil {
+		if _, err := files.StageDeclaration(kind, name, intent.Network{Subnet: subnet}); err != nil {
 			return err
 		}
 		if len(c.Networks) == 0 {
@@ -196,7 +196,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		_, err = files.Declare(kind, name, member, key)
+		_, err = files.StageDeclaration(kind, name, member, key)
 		return err
 	case "clusteraccess":
 		kind = "ClusterAccess"
@@ -239,6 +239,6 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 	default:
 		return errors.New(createUsage)
 	}
-	_, err = files.Declare(kind, name, spec)
+	_, err = files.StageDeclaration(kind, name, spec)
 	return err
 }
