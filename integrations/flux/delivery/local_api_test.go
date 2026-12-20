@@ -67,10 +67,9 @@ func (a localAPI) installSchemas(t *testing.T) {
 	}
 }
 
-func (a localAPI) binding(t *testing.T, name string) client {
+func (a localAPI) binding(t *testing.T) client {
 	t.Helper()
 	c := demo(t)
-	c.GitOps.SyncNamespace, c.GitOps.WorkloadNamespace = name+"-sync", name+"-apps"
 	// No Git transport in this test. Only the API server is reachable.
 	k := client{request: a.request, revision: oid, verifyRevision: func(ctx context.Context) error { return ctx.Err() }}
 	system, err := k.get(t.Context(), kubernetes.Resource("v1", "Namespace", "", "kube-system", nil))
@@ -115,7 +114,7 @@ func localSSHKey(t *testing.T) []byte {
 func (a localAPI) instanceSchemas(t *testing.T) {
 	ctx := t.Context()
 	// Seed historical data under permissive definitions in this disposable
-	// API. Applying the chart must leave all previously stored fields readable.
+	// API. Applying the definitions must leave all previously stored fields readable.
 	legacy := map[string]obj{
 		"clusters": {"talos": "v1.14.8", "kubernetes": "v1.37.1", "flux": "v2.10.2", "trust": obj{"systemUID": "old", "joining": "west", "pending": "installing"}},
 		"machines": {"role": "controlplane"},
@@ -180,8 +179,9 @@ func TestLocalAPI(t *testing.T) {
 	api := startLocalAPI(t)
 	api.installSchemas(t)
 	t.Run("instance schemas", api.instanceSchemas)
-	t.Run("admission", func(t *testing.T) {
-		k := api.binding(t, "fresh")
+	t.Run("core-to-helm", func(t *testing.T) {
+		k := api.binding(t)
+		k.config.Charts, k.config.Applications = "", nil
 		for _, o := range k.desired() {
 			b, err := api.run(t.Context(), encode(t, o), "create", "-f", "-", "--validate=strict", "--field-manager="+manager, "--output=json", "--show-managed-fields")
 			if err != nil {
@@ -206,16 +206,15 @@ func TestLocalAPI(t *testing.T) {
 		must(t, k.bindScope())
 		must(t, k.apply(t.Context(), change))
 		api.verify(t, &k)
+		api.transition(t, k)
 	})
-	t.Run("core-to-helm", api.transition)
 	t.Run("controller-access", api.controllerAccess)
-	t.Run("installer-handoff", api.installerHandoff)
 }
 
 func (a localAPI) intervalDrift(t *testing.T, k *client) action {
 	t.Helper()
 	_, err := a.run(t.Context(), encode(t, obj{"spec": obj{"interval": "9m0s"}}),
-		"patch", "gitrepository.source.toolkit.fluxcd.io", flux.Binding, "-n", k.config.GitOps.SyncNamespace,
+		"patch", "gitrepository.source.toolkit.fluxcd.io", flux.Binding, "-n", intent.DefaultSync,
 		"--type=merge", "--patch-file=/dev/stdin", "--field-manager="+manager)
 	must(t, err)
 	changes, err := k.inspectAll(t.Context(), k.desired())
@@ -331,22 +330,10 @@ func (a localAPI) namedAccess(t *testing.T, ns, account, target, verb, group, re
 	}
 }
 
-func (a localAPI) transition(t *testing.T) {
+func (a localAPI) transition(t *testing.T, k client) {
+	t.Helper()
 	ctx := t.Context()
-	k := a.binding(t, "upgrade")
-	k.config.Charts, k.config.Applications = "", nil
-	g := k.config.GitOps
-	syncNS, apps := g.SyncNamespace, g.WorkloadNamespace
-	changes, err := k.inspectAll(ctx, k.desired())
-	must(t, err)
-	if len(changes) != 8 {
-		t.Fatal("wrong core binding plan")
-	}
-	must(t, k.bindScope())
-	for _, change := range changes {
-		must(t, k.apply(ctx, change))
-	}
-	a.verify(t, &k)
+	const syncNS, apps = intent.DefaultSync, intent.DefaultWorkloads
 	const helm = "helm.toolkit.fluxcd.io"
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "", "configmaps", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
@@ -354,7 +341,7 @@ func (a localAPI) transition(t *testing.T) {
 	if k.checkScope() == nil {
 		t.Fatal("core grant authorized a new chart source")
 	}
-	changes, err = k.inspectAll(ctx, k.desired())
+	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
 	if len(changes) != 2 || !changes[1].upgrade {
 		t.Fatal("unexpected upgrade plan")
@@ -409,7 +396,7 @@ func (a localAPI) request(ctx context.Context, method, path string, body []byte)
 // Exercise the real RBAC authorizer and digest admission policy with no
 // operator, Flux controllers or instance credentials in the test server.
 func (a localAPI) controllerAccess(t *testing.T) {
-	k := a.binding(t, "controllers")
+	k := a.binding(t)
 	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
@@ -418,12 +405,17 @@ func (a localAPI) controllerAccess(t *testing.T) {
 	var grant kubernetes.Object
 	create := func(o kubernetes.Object) {
 		t.Helper()
-		_, err := a.run(ctx, encode(t, o), "create", "-f", "-", "--validate=strict", "--field-manager="+manager)
-		if err != nil {
-			t.Fatalf("%s: %v", key(o), err)
-		}
+		// The core binding and platform share the two instance namespaces.
 		live, err := k.get(ctx, o)
 		must(t, err)
+		if live == nil {
+			_, err := a.run(ctx, encode(t, o), "create", "-f", "-", "--validate=strict", "--field-manager="+manager)
+			if err != nil {
+				t.Fatalf("%s: %v", key(o), err)
+			}
+			live, err = k.get(ctx, o)
+			must(t, err)
+		}
 		if change, err := compareObject(k.config, o, live); err != nil || change != nil {
 			t.Fatalf("unrecognized admitted %s: %v", key(o), err)
 		}
@@ -436,88 +428,73 @@ func (a localAPI) controllerAccess(t *testing.T) {
 		if o.Kind == "Namespace" || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.OperatorSync ||
 			o.Metadata.Name == flux.NetworkController || o.Metadata.Name == flux.SelfUpdate ||
 			o.Metadata.Name == intent.Provisioner || o.Metadata.Name == intent.ApplicationInstallerRole ||
+			o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == intent.CRDSource ||
 			o.Kind == "OCIRepository" && o.Metadata.Name == intent.PlatformSource {
 			create(o)
 		}
 	}
 	const ns, source = intent.OperatorNamespace, "source.toolkit.fluxcd.io"
-	g := k.config.GitOps
 	for _, account := range []string{flux.Operator, flux.NetworkController} {
-		a.checkAccess(t, ns, account, g.WorkloadNamespace, "watch", "chomage.dev", "clusters", true)
-		a.checkAccess(t, ns, account, g.WorkloadNamespace, "list", "chomage.dev", "machines", true)
-		a.checkAccess(t, ns, account, g.WorkloadNamespace, "watch", "chomage.dev", "clustermembers", account == flux.NetworkController)
-		a.checkAccess(t, ns, account, g.SyncNamespace, "get", "", "secrets", false)
-		a.namedAccess(t, ns, account, g.SyncNamespace, "get", "kustomize.toolkit.fluxcd.io", "kustomizations", flux.Binding, account == flux.Operator)
+		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "watch", "chomage.dev", "clusters", true)
+		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "list", "chomage.dev", "machines", true)
+		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "watch", "chomage.dev", "clustermembers", account == flux.NetworkController)
+		a.checkAccess(t, ns, account, intent.DefaultSync, "get", "", "secrets", false)
+		a.namedAccess(t, ns, account, intent.DefaultSync, "get", "kustomize.toolkit.fluxcd.io", "kustomizations", flux.Binding, account == flux.Operator)
 	}
 	must(t, k.verifyProvisionerGuard(ctx))
 	a.checkAccess(t, ns, intent.Provisioner, "", "create", "", "namespaces", true)
 	a.checkAccess(t, ns, intent.Provisioner, "", "delete", "", "namespaces", false)
-	a.checkAccess(t, ns, intent.Provisioner, g.SyncNamespace, "list", "", "secrets", false)
-	a.checkAccess(t, ns, intent.Provisioner, g.SyncNamespace, "create", "", "serviceaccounts/token", false)
-	a.checkAccess(t, ns, intent.Provisioner, g.SyncNamespace, "create", "rbac.authorization.k8s.io", "roles", false)
+	a.checkAccess(t, ns, intent.Provisioner, intent.DefaultSync, "list", "", "secrets", false)
+	a.checkAccess(t, ns, intent.Provisioner, intent.DefaultSync, "create", "", "serviceaccounts/token", false)
+	a.checkAccess(t, ns, intent.Provisioner, intent.DefaultSync, "create", "rbac.authorization.k8s.io", "roles", false)
 	a.namedAccess(t, ns, intent.Provisioner, "", "bind", "rbac.authorization.k8s.io", "clusterroles", intent.ApplicationInstallerRole, true)
 	a.namedAccess(t, ns, intent.Provisioner, "", "bind", "rbac.authorization.k8s.io", "clusterroles", "cluster-admin", false)
-	a.checkAccess(t, ns, flux.Operator, g.WorkloadNamespace, "update", "chomage.dev", "permissions/status", true)
+	a.checkAccess(t, ns, flux.Operator, intent.DefaultWorkloads, "update", "chomage.dev", "permissions/status", true)
 	for _, resource := range []string{"roles", "rolebindings"} {
-		a.checkAccess(t, ns, flux.Operator, g.SyncNamespace, "get", "rbac.authorization.k8s.io", resource, true)
+		a.checkAccess(t, ns, flux.Operator, intent.DefaultSync, "get", "rbac.authorization.k8s.io", resource, true)
 		for _, verb := range []string{"create", "patch", "update", "delete", "bind", "escalate"} {
-			a.checkAccess(t, ns, flux.Operator, g.SyncNamespace, verb, "rbac.authorization.k8s.io", resource, false)
+			a.checkAccess(t, ns, flux.Operator, intent.DefaultSync, verb, "rbac.authorization.k8s.io", resource, false)
 		}
 	}
-	a.namedAccess(t, ns, flux.Operator, ns, "patch", source, "ocirepositories", intent.PlatformSource, false)
+	a.namedAccess(t, ns, flux.Operator, intent.PlatformNamespace, "patch", source, "ocirepositories", intent.PlatformSource, false)
 	must(t, k.verifySourceGuard(ctx))
 	create(grant)
-	a.namedAccess(t, ns, flux.Operator, ns, "patch", source, "ocirepositories", intent.PlatformSource, true)
-	a.namedAccess(t, ns, flux.Operator, ns, "patch", source, "ocirepositories", flux.Operator, false)
-	a.checkAccess(t, ns, flux.Operator, ns, "list", source, "ocirepositories", false)
-	a.checkAccess(t, ns, flux.Operator, ns, "watch", source, "ocirepositories", false)
+	a.namedAccess(t, ns, flux.Operator, intent.PlatformNamespace, "patch", source, "ocirepositories", intent.PlatformSource, true)
+	a.namedAccess(t, ns, flux.Operator, intent.PlatformNamespace, "patch", source, "ocirepositories", flux.Operator, false)
+	a.checkAccess(t, ns, flux.Operator, intent.PlatformNamespace, "list", source, "ocirepositories", false)
+	a.checkAccess(t, ns, flux.Operator, intent.PlatformNamespace, "watch", source, "ocirepositories", false)
+	a.schemaAccess(t)
 }
 
-// Exercise the real managed fields, conditional patch and readback. The
-// instance schema test installed a subset of the definitions without Helm.
-func (a localAPI) installerHandoff(t *testing.T) {
-	ctx := t.Context()
-	k := a.binding(t, "handoff")
-	k.config.Registry = "packages"
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
-	must(t, k.bindScope())
-	k.uids = map[string]string{}
-	var policy kubernetes.Object
-	for _, o := range k.desired() {
-		if o.Metadata.Name != flux.CRDInstaller || (o.Kind != "ValidatingAdmissionPolicy" && o.Kind != "ValidatingAdmissionPolicyBinding") {
-			continue
-		}
-		var body any = o
-		if o.Kind == "ValidatingAdmissionPolicy" {
-			policy = o
-			body = handoffPolicy(t, o)
-		}
-		_, err := a.run(ctx, encode(t, body), "create", "-f", "-", "--field-manager="+manager)
-		must(t, err)
-		live, err := k.get(ctx, o)
-		must(t, err)
-		k.uids[key(o)] = field(live, "metadata", "uid")
-	}
-	if err := k.checkCRDOwners(ctx); err == nil {
-		t.Fatal("accepted unmanaged definitions")
-	}
-	for _, name := range []string{"clusters", "machines", "clustermembers"} {
-		_, err := a.run(ctx, nil, "label", "crd/"+name+".chomage.dev",
-			"helm.toolkit.fluxcd.io/name="+flux.CRDs, "helm.toolkit.fluxcd.io/namespace="+flux.CRDs)
-		must(t, err)
-	}
-	live, err := k.stable(ctx, policy)
+// Apply a definition under the identity and ownership labels Flux uses.
+// The same installer must not take over a definition owned by someone else.
+func (a localAPI) schemaAccess(t *testing.T) {
+	t.Helper()
+	const ns = intent.PlatformNamespace
+	const group = "apiextensions.k8s.io"
+	const resource = "customresourcedefinitions"
+	a.namedAccess(t, ns, flux.CRDInstaller, "", "patch", group, resource, "permissions.chomage.dev", true)
+	a.namedAccess(t, ns, flux.CRDInstaller, "", "patch", group, resource, "outside.example.org", false)
+	a.namedAccess(t, ns, flux.CRDInstaller, "", "delete", group, resource, "permissions.chomage.dev", false)
+	a.checkAccess(t, ns, flux.CRDInstaller, ns, "get", "", "secrets", false)
+	raw, err := os.ReadFile("/crds/permissions.yaml")
 	must(t, err)
-	change, err := review(k.config, policy, live)
-	must(t, err)
-	if change == nil || !change.restrictsCRDs() {
-		t.Fatal("missing installer transition")
+	var schema obj
+	must(t, yaml.Unmarshal(raw, &schema))
+	child(schema, "metadata")["labels"] = obj{
+		"kustomize.toolkit.fluxcd.io/name":      intent.CRDSource,
+		"kustomize.toolkit.fluxcd.io/namespace": ns,
 	}
-	must(t, k.applyOnce(ctx, *change))
-	live, err = k.stable(ctx, policy)
+	apply := func() error {
+		_, err := a.run(t.Context(), encode(t, schema), "apply", "--server-side", "--force-conflicts", "--validate=strict",
+			"--as=system:serviceaccount:"+ns+":"+flux.CRDInstaller, "--field-manager=kustomize-controller", "-f", "-")
+		return err
+	}
+	must(t, apply())
+	must(t, apply())
+	_, err = a.run(t.Context(), nil, "label", "crd/permissions.chomage.dev", "--overwrite", "kustomize.toolkit.fluxcd.io/name=foreign")
 	must(t, err)
-	if again, err := review(k.config, policy, live); err != nil || again != nil {
-		t.Fatal("installer did not converge", err)
+	if err := apply(); err == nil || !strings.Contains(err.Error(), "Forbidden") {
+		t.Fatalf("expected refusal to take over a foreign definition, got %v", err)
 	}
 }
