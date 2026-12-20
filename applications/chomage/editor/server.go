@@ -111,19 +111,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		resources := []declaration{}
-		kind, name := r.PathValue("kind"), r.PathValue("name")
-		for id, spec := range before {
-			if editable(id) && (kind == "" || kind == id.Kind) && (name == "" || name == id.Name) {
-				resources = append(resources, intent.NewResource(id.Kind, id.Name, spec))
-			}
-		}
-		if name != "" && len(resources) == 0 {
-			http.NotFound(w, r)
-			return
-		}
-		slices.SortFunc(resources, func(a, b declaration) int { return strings.Compare(a.Metadata.Name, b.Metadata.Name) })
-		answer(w, map[string]any{"revision": base, "resources": resources})
+		list(w, r, base, before)
 		return
 	}
 	if req.Base != base {
@@ -145,13 +133,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot prepare a reviewable Git change", 422)
 		return
 	}
-	// Bind approval to the entire diff. Show only authorized resource changes,
-	// never the raw patch context of a document adjacent to a Key.
-	mac := hmac.New(sha256.New, s.reviewKey[:])
-	json.NewEncoder(mac).Encode(g)
-	mac.Write([]byte(base))
-	mac.Write(diff)
-	approval := hex.EncodeToString(mac.Sum(nil))
+	approval := s.approval(g, base, diff)
 	if r.Pattern == "POST /v1/transactions/preview" {
 		changes := []map[string]any{}
 		for _, op := range req.Operations {
@@ -182,6 +164,32 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer(w, map[string]any{"revision": revision, "changed": revision != base})
+}
+
+func (s *server) approval(g grant, base string, diff []byte) string {
+	// Bind approval to the entire diff. Show only authorized resource changes,
+	// never the raw patch context of a document adjacent to a Key.
+	mac := hmac.New(sha256.New, s.reviewKey[:])
+	_ = json.NewEncoder(mac).Encode(g)
+	mac.Write([]byte(base))
+	mac.Write(diff)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func list(w http.ResponseWriter, r *http.Request, base string, declarations map[editor.Identity]map[string]any) {
+	resources := []declaration{}
+	kind, name := r.PathValue("kind"), r.PathValue("name")
+	for id, spec := range declarations {
+		if editable(id) && (kind == "" || kind == id.Kind) && (name == "" || name == id.Name) {
+			resources = append(resources, intent.NewResource(id.Kind, id.Name, spec))
+		}
+	}
+	if name != "" && len(resources) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	slices.SortFunc(resources, func(a, b declaration) int { return strings.Compare(a.Metadata.Name, b.Metadata.Name) })
+	answer(w, map[string]any{"revision": base, "resources": resources})
 }
 
 // A client controls ordinary application code. It cannot change the platform,

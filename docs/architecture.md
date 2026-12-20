@@ -1,12 +1,12 @@
 # Architecture and ownership
 
-An instance is a set of [resources](resources/README.md) on one Git branch. The [loader](../configuration/intent/) checks identities, references and YAML structure together. The [editor](../infrastructure/bootstrap/editor/) uses source locations to preserve nearby documents, validates the proposed collection and publishes one approved diff. The [live session](../infrastructure/bootstrap/session.go) binds installation and delivery to the same read-only Git revision. [Offline comparisons](../infrastructure/bootstrap/offline.go) use synthetic observations without opening a session.
+An instance is a set of [resources](resources/README.md) on one Git branch. The [loader](../configuration/intent/) checks identities, references and YAML structure together. The [transaction library](../configuration/editor/) uses source locations to preserve nearby documents, validates the proposed collection and prepares one change. The [CLI](../infrastructure/bootstrap/editor/) and [editor service](../applications/chomage/editor/) share Git publication. The [live session](../infrastructure/bootstrap/session.go) binds installation and delivery to the same read-only Git revision. [Offline comparisons](../infrastructure/bootstrap/offline.go) use synthetic observations without opening a session.
 
 ## Ownership
 
 The [ownership matrix](ownership.md) lists responsibilities that belong to bootstrap, the cluster or both.
 
-Bootstrap establishes trust, networking, Flux and scoped permissions. It seeds the [platform OCI source and Kustomization](gitops.md#chomage-api-definitions) and handles any [repository access grant](resources/repository-application.md). Flux reconciles the two platform releases from the [pinned bundle](resources/application.md).
+Bootstrap establishes trust, networking, Flux and scoped permissions. It seeds the [platform OCI source and Kustomization](gitops.md#chomage-api-definitions) and isolates the Git writer. Flux reconciles the schema, operator and editor releases from the [pinned bundle](resources/application.md).
 
 Flux applies Chomage resources directly. The [Application controller](../applications/chomage/operator/) translates ordinary Applications into HelmReleases in the workload namespace. Flux's Helm controller manages the resulting releases. See the [reconciliation flow](gitops.md#ownership) for how each controller detects changes.
 

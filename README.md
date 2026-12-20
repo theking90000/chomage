@@ -29,9 +29,9 @@ chomage --plan
 chomage
 ```
 
-For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. Review the encrypted Key and [Application/chomage](docs/resources/application.md) together. The manifest digest pins the bundle containing both chart sources and the CRD and operator HelmReleases. See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
+For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. Review the encrypted Key and [Application/chomage](docs/resources/application.md) together. The manifest digest pins the bundle containing the chart sources and HelmReleases for the CRDs, operator and [editor](applications/chomage/editor/). See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
 
-Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
+Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each CLI editor shows one complete Git diff before committing and pushing to `main`.
 
 A [Machine](docs/resources/machine.md) names a host. Set `spec.provisioning.address` for a fresh Debian installation. `chomage create network` sets `Cluster.spec.network` when it creates the first network. A [NetworkMember](docs/resources/network-member.md) declares a fixed private address and optional public WireGuard endpoint. Use a reachable IPv4 endpoint such as `192.0.2.10:51820` for the first control plane. A [ClusterMember](docs/resources/cluster-member.md) assigns its role. Edit ordinary YAML anywhere in the repository. You can group documents with `---` and commit and push them yourself. The network member editor generates its encrypted key in the same commit.
 

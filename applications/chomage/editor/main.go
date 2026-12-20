@@ -67,8 +67,13 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	srv := http.Server{Addr: ":8443", Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}}}
+	srv := http.Server{
+		Addr: ":8443", Handler: s.routes(),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 3 * time.Minute, IdleTimeout: 30 * time.Second,
+		MaxHeaderBytes: 16384,
+		TLSConfig:      &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}},
+	}
 	// Recreate with fresh in-memory keys before the one-year certificate expires.
 	time.AfterFunc(360*24*time.Hour, func() { _ = srv.Shutdown(context.Background()) })
 	err = srv.ListenAndServeTLS("", "")

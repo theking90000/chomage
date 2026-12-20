@@ -2,7 +2,7 @@
 
 An Application selects a package version and supplies values for its Helm release.
 
-`metadata.name` names the HelmRelease and the Helm release. It must be unique across both application kinds and at most 48 characters long.
+`metadata.name` names the HelmRelease and the Helm release. It must be unique among Applications and at most 48 characters long. The platform reserves `chomage`, `chomage-crds`, `chomage-operator` and `chomage-editor`. Only `Application/chomage` selects the [platform bundle](../gitops.md#platform-updates).
 
 ## Spec
 
