@@ -269,7 +269,14 @@ func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string
 func voterIDs(ctx context.Context, r reader, ip string, expected map[string]string, joining string) (map[string]uint64, error) {
 	b, err := r.talos(ctx, ip, membersQuery)
 	var members []*machine.EtcdMember
-	if err != nil || !clients.UniqueStream(b) || json.Unmarshal(b, &members) != nil || len(members) == 0 {
+	if err != nil || !clients.UniqueStream(b) || json.Unmarshal(b, &members) != nil {
+		return nil, errMembers
+	}
+	return validateVoters(members, expected, joining)
+}
+
+func validateVoters(members []*machine.EtcdMember, expected map[string]string, joining string) (map[string]uint64, error) {
+	if len(members) == 0 {
 		return nil, errMembers
 	}
 	seen := map[uint64]bool{}

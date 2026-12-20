@@ -35,7 +35,7 @@ func (r *liveReader) close() {
 	}
 }
 
-func (r *liveReader) talos(ctx context.Context, node, kind string) ([]byte, error) {
+func (r *liveReader) talosEndpoint(ctx context.Context, node string) (*clients.Talos, error) {
 	endpoint := node
 	if r.talosHub != "" {
 		endpoint = r.talosHub
@@ -52,6 +52,14 @@ func (r *liveReader) talos(ctx context.Context, node, kind string) ([]byte, erro
 			return nil, ErrProfile
 		}
 		r.endpoints[endpoint] = t
+	}
+	return t, nil
+}
+
+func (r *liveReader) talos(ctx context.Context, node, kind string) ([]byte, error) {
+	t, err := r.talosEndpoint(ctx, node)
+	if err != nil {
+		return nil, err
 	}
 	var b []byte
 	switch kind {

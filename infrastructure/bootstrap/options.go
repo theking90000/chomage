@@ -13,6 +13,7 @@ type command struct {
 	start       time.Time
 	path        string
 	fixture     string
+	replace     string
 	validate    bool
 	planOnly    bool
 	verbose     bool
@@ -29,6 +30,13 @@ func (cmd *command) parse(args []string) error {
 	}
 	fs.StringVar(&cmd.path, "config", ".", "instance directory or individual YAML stream for offline use")
 	fs.StringVar(&cmd.fixture, "offline", "", "synthetic JSON observation, no network or writes")
+	fs.Func("replace-control-plane", "explicitly replace a fenced, failed voter by Machine `name` after review", func(name string) error {
+		if name == "" || cmd.replace != "" {
+			return errors.New("specify exactly one failed Machine")
+		}
+		cmd.replace = name
+		return nil
+	})
 	fs.BoolVar(&cmd.validate, "validate", false, "validate without credentials or network access")
 	fs.BoolVar(&cmd.planOnly, "plan", false, "observe and plan without publishing or applying changes")
 	fs.BoolVar(&cmd.verbose, "v", false, "show reconciliation steps and elapsed time on stderr")
@@ -37,7 +45,7 @@ func (cmd *command) parse(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || cmd.validate && cmd.fixture != "" || cmd.planOnly && (cmd.validate || cmd.fixture != "") {
+	if fs.NArg() != 0 || cmd.validate && cmd.fixture != "" || (cmd.planOnly || cmd.replace != "") && (cmd.validate || cmd.fixture != "") {
 		err := errors.New("incompatible options or unexpected argument")
 		fmt.Fprintln(cmd.errOut, err)
 		return err

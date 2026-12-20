@@ -55,6 +55,13 @@ func (i *installer) join(ctx context.Context, state intent.Installation) error {
 	}
 	var boot string
 	if fresh {
+		if name == i.opts.Replace {
+			want := i.replacementTarget
+			if want.Provisioning == nil || m.Provisioning == nil || *want.Provisioning != *m.Provisioning ||
+				want.Identity != m.Identity || want.Arch != m.Arch || want.Firmware != m.Firmware {
+				return errors.New("replacement hardware or SSH identity changed after review, verify the host and disk")
+			}
+		}
 		target := state
 		target.Machines = maps.Clone(state.Machines)
 		target.Machines[name] = m

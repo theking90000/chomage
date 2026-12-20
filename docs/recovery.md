@@ -24,6 +24,17 @@ Bootstrap seeds `Secret/chomage-operator-age` in the sync namespace. It contains
 
 Git recovers declared infrastructure and credentials. Application data, provider access, persistent volumes and backups remain separate. Earlier lab formats require a fresh instance. Preserve any previous repository needed to administer existing machines.
 
+## Replace a failed control plane
+
+With one control plane offline, run `chomage --plan`. A three-voter cluster needs two healthy voters. A temporary outage can clear on its own. Restore connectivity first. Chomage counts the actual voting members when checking quorum. A missing leader can mean an election is in progress, even across repeated observations. Neither that observation nor a failed request confirms quorum loss. If the evidence is insufficient, restore access to the original members and confirm the leader and voting roster before making changes. Never bootstrap another cluster to repair this one.
+
+Use this procedure only for **permanent hardware failure in a three-voter cluster**. It reuses the logical Machine, private IP and trusted keys. It is unsafe if the old host could return or its credentials were compromised.
+
+1. From a trusted checkout, run `chomage recovery check` with the master password. Confirm the current revision, verify backups, review workloads and permanently fence the failed hardware through the provider. Keep it disconnected from every network.
+2. Provision fresh Debian hardware with a distinct UUID. Keep the same logical Machine name, hostname, cluster role, WireGuard identity and private address. Update SSH and endpoint addresses or hardware pins in Git if necessary. Verify the SSH fingerprint independently. Commit and push any edits. Leave the failed Kubernetes Node registered for identification.
+3. For a failed Machine named `beacon`, run `chomage --plan --replace-control-plane beacon`, then `chomage --replace-control-plane beacon`. Check the cluster UID, hardware UUIDs and voter ID at the prompt. Confirm removal only after fencing. Chomage verifies two surviving voters, removes the failed etcd member by ID and deletes only the stale Node with matching UID and resource version. A separate disk prompt controls installation on the replacement.
+4. If interrupted while the stale Node remains, rerun the replacement command. Once the Node is absent, use ordinary `chomage` to finish enrollment. The two remaining voters must both stay healthy. Verify all three voters with `chomage talosctl --nodes <surviving-private-IP> etcd members` and check for a clean `chomage --plan`.
+
 ## Recover platform delivery
 
 Run `chomage --plan` from the published checkout. Check the [first pending dependency](gitops.md#operator). Fix Git retrieval or registry access before changing a healthy pin. If the running operator cannot select a repair release, bootstrap will leave its delegated digest alone.
