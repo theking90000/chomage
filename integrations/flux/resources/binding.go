@@ -57,12 +57,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	g := c.GitOps
 	syncNS, apps := g.SyncNamespace, g.WorkloadNamespace
-	namespace := func(n string) kubernetes.Object {
-		ns := kubernetes.Resource("v1", "Namespace", "", n, nil)
-		ns.Metadata.Labels = map[string]string{"pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/audit": "restricted"}
-		return ns
-	}
-	verbs := []string{"get", "list", "watch", "create", "patch", "update", "delete"}
+	verbs := resourceVerbs()
 	const rbac = "rbac.authorization.k8s.io"
 	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": instanceResources(), "verbs": verbs}}
 	if c.Charts != "" {
@@ -117,6 +112,20 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
 		}),
 	}))
+	return owned(c, objects)
+}
+
+func namespace(name string) kubernetes.Object {
+	ns := kubernetes.Resource("v1", "Namespace", "", name, nil)
+	ns.Metadata.Labels = map[string]string{"pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/audit": "restricted"}
+	return ns
+}
+
+func resourceVerbs() []string {
+	return []string{"get", "list", "watch", "create", "patch", "update", "delete"}
+}
+
+func owned(c intent.Config, objects []kubernetes.Object) []kubernetes.Object {
 	for i := range objects {
 		labels := objects[i].Metadata.Labels
 		if labels == nil {
