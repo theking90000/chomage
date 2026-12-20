@@ -2,7 +2,7 @@
 
 An UpdatePolicy selects releases for one or more [Applications](application.md). Without a policy the updater leaves the Git pin alone. Add a YAML document anywhere in the instance or run `chomage create updatepolicy`. The CLI suggests `Notify` and `12h`.
 
-When `chomage create registry` selects the first Chomage release, it offers to create an UpdatePolicy for `Application/chomage` in the same review. Press Enter to skip it. The CLI leaves [platform delegation](#platform-authority) unchanged.
+When `chomage create registry` selects the first Chomage release, it offers to create an UpdatePolicy for `Application/chomage` in the same review. Press Enter to skip it. Choosing `Automatic` also offers [platform delegation](#platform-authority).
 
 The CLI and editor append a new single-target policy to its Application's YAML file when it fits. A shared policy gets a separate file. Editing the target list leaves the policy in place.
 
@@ -56,6 +56,8 @@ For development builds, use `applications: [chomage]` with `track: {tag: main}`.
 
 - `spec.updater.platform` authorizes publishing the platform selection in Git.
 - `spec.operator.selfUpdate` authorizes applying the Git-selected digest to the platform source.
+
+When an `Automatic` policy includes `chomage`, both `chomage create registry` and `chomage create updatepolicy` ask about each missing grant separately. Press Enter to leave a grant disabled. Existing grants stay enabled. Review the Cluster changes alongside the policy in one Git diff. Declining the final review cancels the whole transaction.
 
 Review these grants with `chomage --plan` and run `chomage` to establish or revoke live access. With only the first enabled, bootstrap must deploy a new pin. With only the second enabled, a manual Git change can deploy a new bundle. Ordinary policy edits need no bootstrap run after installation.
 

@@ -65,54 +65,60 @@ func Transact(files intent.Files, stage func(intent.Files) error) (intent.Files,
 
 // Prepare applies one operation per identity against the same source revision.
 func Prepare(files intent.Files, ops []Operation) (intent.Files, error) {
-	if len(ops) == 0 || len(ops) > intent.MaxFiles {
-		return nil, errors.New("invalid transaction size")
-	}
 	next, _, err := Transact(files, func(f intent.Files) error {
-		specs, err := f.Specs()
-		if err != nil {
-			return err
-		}
-		changes := map[Identity]*yaml.Node{}
-		seen := map[Identity]bool{}
-		var creates []Operation
-		for _, op := range ops {
-			id := Identity{Kind: op.Kind, Name: op.Name}
-			if seen[id] {
-				return errors.New("multiple operations on the same resource")
-			}
-			seen[id] = true
-			node, exists := specs[id]
-			switch {
-			case op.Op == "create" && !exists && op.Spec != nil && op.Patch == nil:
-				creates = append(creates, op)
-			case op.Op == "delete" && exists && op.Patch == nil && op.Spec == nil:
-				changes[id] = nil
-			case op.Op == "patch" && exists && op.Patch != nil && op.Spec == nil:
-				var patch yaml.Node
-				if patch.Encode(op.Patch) != nil {
-					return errors.New("invalid spec patch")
-				}
-				if merge(&node, &patch) {
-					changes[id] = &node
-				}
-			default:
-				return errors.New("invalid resource operation or unexpected resource existence")
-			}
-		}
-		if len(changes) != 0 {
-			if err := f.StageSpecs(changes); err != nil {
-				return err
-			}
-		}
-		for _, op := range creates {
-			if _, err := f.StageDeclaration(op.Kind, op.Name, op.Spec); err != nil {
-				return err
-			}
-		}
-		return nil
+		return Stage(f, ops...)
 	})
 	return next, err
+}
+
+// Stage applies operations within an open Transact callback. This lets CLI
+// editors combine spec patches with typed declarations before validation.
+func Stage(f intent.Files, ops ...Operation) error {
+	if len(ops) == 0 || len(ops) > intent.MaxFiles {
+		return errors.New("invalid transaction size")
+	}
+	specs, err := f.Specs()
+	if err != nil {
+		return err
+	}
+	changes := map[Identity]*yaml.Node{}
+	seen := map[Identity]bool{}
+	var creates []Operation
+	for _, op := range ops {
+		id := Identity{Kind: op.Kind, Name: op.Name}
+		if seen[id] {
+			return errors.New("multiple operations on the same resource")
+		}
+		seen[id] = true
+		node, exists := specs[id]
+		switch {
+		case op.Op == "create" && !exists && op.Spec != nil && op.Patch == nil:
+			creates = append(creates, op)
+		case op.Op == "delete" && exists && op.Patch == nil && op.Spec == nil:
+			changes[id] = nil
+		case op.Op == "patch" && exists && op.Patch != nil && op.Spec == nil:
+			var patch yaml.Node
+			if patch.Encode(op.Patch) != nil {
+				return errors.New("invalid spec patch")
+			}
+			if merge(&node, &patch) {
+				changes[id] = &node
+			}
+		default:
+			return errors.New("invalid resource operation or unexpected resource existence")
+		}
+	}
+	if len(changes) != 0 {
+		if err := f.StageSpecs(changes); err != nil {
+			return err
+		}
+	}
+	for _, op := range creates {
+		if _, err := f.StageDeclaration(op.Kind, op.Name, op.Spec); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Merge into the original syntax tree to keep key order, comments and style.

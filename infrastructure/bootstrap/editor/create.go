@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	editing "github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
@@ -24,6 +25,7 @@ A private Registry includes its encrypted pull credential. For the selected
 Registry, propose the first missing platform release and offer an UpdatePolicy.
 For ghcr.io, gh can help set up a read-only token.
 UpdatePolicy tracks a release range or OCI tag for one or more Applications.
+Automatic policies for Chomage offer separate grants to publish and deploy pins.
 `
 
 func Edit(ctx context.Context, args []string, out io.Writer) error {
@@ -81,6 +83,21 @@ func (t form) askDefault(ctx context.Context, label, fallback string) (string, e
 		return fallback, nil
 	}
 	return answer, err
+}
+
+func (t form) optIn(ctx context.Context, question string) (bool, error) {
+	answer, err := t.ask(ctx, question+" [y/N]")
+	if err != nil {
+		return false, err
+	}
+	switch strings.ToLower(answer) {
+	case "", "n", "no":
+		return false, nil
+	case "y", "yes":
+		return true, nil
+	default:
+		return false, errors.New("expected yes or no")
+	}
 }
 
 func soleName[T any](resources map[string]T) string {
@@ -291,16 +308,44 @@ func (t form) updatePolicy(ctx context.Context, files intent.Files, c intent.Con
 	if err != nil {
 		return err
 	}
+	if _, err := files.StageDeclaration("UpdatePolicy", name, p); err != nil {
+		return err
+	}
 	if p.Mode == "Automatic" && slices.Contains(applications, intent.PlatformName) {
-		if !c.Cluster.Updater.Platform {
-			fmt.Fprintln(t.Out, "To publish Chomage updates, enable Cluster.spec.updater.platform in Git and run chomage.")
+		return t.platformDelegation(ctx, files, c.Cluster)
+	}
+	return nil
+}
+
+func (t form) platformDelegation(ctx context.Context, files intent.Files, cluster intent.Cluster) error {
+	patch := map[string]any{}
+	if !cluster.Updater.Platform {
+		yes, err := t.optIn(ctx, "Allow the updater to publish Chomage pins to Git (Cluster.spec.updater.platform)?")
+		if err != nil {
+			return err
 		}
-		if !c.Cluster.Operator.SelfUpdate {
-			fmt.Fprintln(t.Out, "Run chomage to deploy each new pin or enable Cluster.spec.operator.selfUpdate and run chomage once.")
+		if yes {
+			patch["updater"] = map[string]any{"platform": true}
+		} else {
+			fmt.Fprintln(t.Out, "Automatic publication will stay blocked until the updater has this grant.")
 		}
 	}
-	_, err = files.StageDeclaration("UpdatePolicy", name, p)
-	return err
+	if !cluster.Operator.SelfUpdate {
+		yes, err := t.optIn(ctx, "Allow the operator to deploy any Chomage pin committed to Git (Cluster.spec.operator.selfUpdate)?")
+		if err != nil {
+			return err
+		}
+		if yes {
+			patch["operator"] = map[string]any{"selfUpdate": true}
+		} else {
+			fmt.Fprintln(t.Out, "Run chomage to deploy each new platform pin.")
+		}
+	}
+	if len(patch) == 0 {
+		return nil
+	}
+	fmt.Fprintln(t.Out, "After publishing, run chomage to apply the new grants.")
+	return editing.Stage(files, editing.Operation{Op: "patch", Kind: "Cluster", Name: cluster.Name, Patch: patch})
 }
 
 func (t form) kubernetesAccess(ctx context.Context) (intent.KubernetesAccess, error) {

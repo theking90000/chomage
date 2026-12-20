@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	editing "github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -28,7 +29,7 @@ func TestInitialReleasePolicy(t *testing.T) {
 	}{
 		{[]string{""}, "", intent.UpdateTrack{}},
 		{[]string{"yes", "patch", "", ""}, "Notify", intent.UpdateTrack{Semver: "patch"}},
-		{[]string{"y", "", "main", "", "Automatic"}, "Automatic", intent.UpdateTrack{Tag: "main"}},
+		{[]string{"y", "", "main", "", "Automatic", "", ""}, "Automatic", intent.UpdateTrack{Tag: "main"}},
 	} {
 		next := maps.Clone(files)
 		ui := answers(test.input...)
@@ -52,7 +53,70 @@ func TestInitialReleasePolicy(t *testing.T) {
 			t.Fatalf("unexpected platform policy %+v", p)
 		}
 		if test.mode == "Automatic" && !strings.Contains(out.String(), "Cluster.spec.updater.platform") {
-			t.Fatal("missing delegation guidance")
+			t.Fatal("missing delegation prompt")
+		}
+	}
+
+	// A single review may enable both grants alongside the first pin.
+	// Interrupting the second decision must discard all three edits.
+	for _, accept := range []bool{false, true} {
+		input := []string{"y", "patch", "", "Automatic", "y"}
+		if accept {
+			input = append(input, "yes")
+		}
+		next, got, err := editing.Transact(files, func(draft intent.Files) error {
+			return (form{answers(input...)}).initialRelease(t.Context(), draft, c, app)
+		})
+		if !bytes.Equal(files[path], cluster) {
+			t.Fatal("modified original Cluster before review")
+		}
+		if !accept {
+			if err == nil || next != nil {
+				t.Fatal("interruption retained a partial grant")
+			}
+			continue
+		}
+		must(t, err)
+		if !got.Cluster.Updater.Platform || !got.Cluster.Operator.SelfUpdate || got.UpdatePolicies["chomage"].Mode != "Automatic" ||
+			got.Applications["chomage"].Digest != app.Digest || len(next) != len(files) {
+			t.Fatal("expected the Cluster grants, pin and policy in one proposal")
+		}
+	}
+}
+
+func TestExistingPlatformDelegation(t *testing.T) {
+	const path = "nested/cluster.yaml"
+	files := intent.Files{path: []byte(`apiVersion: chomage.dev/v1
+kind: Cluster
+metadata: {name: home}
+spec:
+  repository: ssh://git@git.example.org/group/instance.git
+  registry: packages
+  talos: v1.14.8
+  kubernetes: v1.37.1
+  flux: v2.10.2
+  operator: {selfUpdate: true}
+  updater:
+    platform: false # preserve this note
+`)}
+	must(t, files.Put("Registry", "packages", "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
+	_, err := files.StageDeclaration("Application", "chomage", intent.Application{
+		Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64),
+	})
+	must(t, err)
+	c, err := files.Draft()
+	must(t, err)
+	for _, answer := range []string{"y", "n"} {
+		ui := answers("weekly", "", "patch", "", "Automatic", answer)
+		var out bytes.Buffer
+		ui.Out = &out
+		next, got, err := editing.Transact(files, func(draft intent.Files) error {
+			return (form{ui}).declare(t.Context(), draft, c, nil, "updatepolicy")
+		})
+		must(t, err)
+		if strings.Contains(out.String(), "operator.selfUpdate") || !got.Cluster.Operator.SelfUpdate ||
+			got.Cluster.Updater.Platform != (answer == "y") || !bytes.Contains(next[path], []byte("# preserve this note")) {
+			t.Fatal("expected an independent choice for the missing updater grant")
 		}
 	}
 }
