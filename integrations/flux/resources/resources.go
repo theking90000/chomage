@@ -31,16 +31,16 @@ func CRDNames() []string {
 }
 
 // Flux may apply only our namespaced APIs, and must never take over a foreign CRD.
-func crdValidation() string {
+func crdValidation(names []string) string {
 	return fmt.Sprintf(`object.metadata.name in ['%s'] &&
  object.spec.group == 'chomage.dev' && object.spec.scope == 'Namespaced' &&
  (!has(object.spec.conversion) || object.spec.conversion.strategy == 'None') &&
  (oldObject == null ||
   (oldObject.metadata.labels[?'kustomize.toolkit.fluxcd.io/name'].orValue('') == '%s' &&
-   oldObject.metadata.labels[?'kustomize.toolkit.fluxcd.io/namespace'].orValue('') == '%s'))`, strings.Join(CRDNames(), "', '"), intent.CRDSource, intent.PlatformNamespace)
+   oldObject.metadata.labels[?'kustomize.toolkit.fluxcd.io/namespace'].orValue('') == '%s'))`, strings.Join(names, "', '"), intent.CRDSource, intent.PlatformNamespace)
 }
 
-func crdResources() []kubernetes.Object {
+func crdResources(names []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const rbac = "rbac.authorization.k8s.io/v1"
 	const admission = "admissionregistration.k8s.io/v1"
@@ -54,7 +54,7 @@ func crdResources() []kubernetes.Object {
 			"matchConstraints": fields{"matchPolicy": "Equivalent", "objectSelector": fields{}, "namespaceSelector": fields{},
 				"resourceRules": []fields{{"apiGroups": []string{group}, "apiVersions": []string{"v1"}, "resources": []string{"customresourcedefinitions"}, "operations": []string{"CREATE", "UPDATE"}, "scope": "Cluster"}}},
 			"matchConditions": []fields{{"name": "installer", "expression": "request.userInfo.username == '" + sa + "'"}},
-			"validations":     []fields{{"expression": crdValidation(), "reason": "Forbidden", "message": "Only the dedicated Chomage API definitions may be installed"}},
+			"validations":     []fields{{"expression": crdValidation(names), "reason": "Forbidden", "message": "Only the dedicated Chomage API definitions may be installed"}},
 		}}),
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", CRDInstaller, fields{"spec": fields{
 			"policyName": CRDInstaller, "validationActions": []string{"Deny"},
@@ -62,8 +62,29 @@ func crdResources() []kubernetes.Object {
 		kubernetes.Resource("v1", "ServiceAccount", intent.PlatformNamespace, CRDInstaller, fields{"automountServiceAccountToken": false}),
 		kubernetes.Resource(rbac, "ClusterRole", "", CRDInstaller, fields{"rules": []fields{
 			{"apiGroups": []string{group}, "resources": []string{"customresourcedefinitions"}, "verbs": []string{"create", "list", "watch"}},
-			{"apiGroups": []string{group}, "resources": []string{"customresourcedefinitions"}, "resourceNames": CRDNames(), "verbs": []string{"get", "patch", "update"}},
+			{"apiGroups": []string{group}, "resources": []string{"customresourcedefinitions"}, "resourceNames": names, "verbs": []string{"get", "patch", "update"}},
 		}}),
 		kubernetes.Resource(rbac, "ClusterRoleBinding", "", CRDInstaller, binding),
 	}
+}
+
+// PreviousAPIScope renders the exact permissions before the most recent
+// append to ResourceKinds. Never infer a previous scope from live rules.
+func PreviousAPIScope(c intent.Config, o kubernetes.Object) (kubernetes.Object, string) {
+	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == Reconciler {
+		resources := instanceResources()
+		return Owned(c, []kubernetes.Object{instanceRole(c, resources[:len(resources)-1])})[0], "rules"
+	}
+	if o.Metadata.Name == CRDInstaller && (o.Kind == "ClusterRole" || o.Kind == "ValidatingAdmissionPolicy") {
+		names := CRDNames()
+		for _, previous := range Owned(c, crdResources(names[:len(names)-1])) {
+			if previous.Kind == o.Kind {
+				if o.Kind == "ClusterRole" {
+					return previous, "rules"
+				}
+				return previous, "spec"
+			}
+		}
+	}
+	return kubernetes.Object{}, ""
 }

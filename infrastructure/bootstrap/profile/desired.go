@@ -8,6 +8,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
@@ -162,4 +163,25 @@ func (s *Session) GatewayProfiles(ctx context.Context, c intent.Config) (map[str
 	wipe(s.wire)
 	s.master, s.operator = nil, nil
 	return configs, dirs, nil
+}
+
+// KubernetesClient opens the private API with the temporary operator profile.
+func (s *Session) KubernetesClient(c intent.Config) (*observe.Kubernetes, error) {
+	if !s.matches(c) {
+		return nil, errDesired
+	}
+	return observe.NewKubernetes(s.files["kubeconfig"])
+}
+
+// UserConfig issues only a named, verified KubernetesAccess client. The
+// caller supplies the observed UID and clears the exported file after use.
+func (s *Session) UserConfig(ctx context.Context, c intent.Config, name, uid string) ([]byte, error) {
+	if !s.matches(c) {
+		return nil, errDesired
+	}
+	r, err := clientRequest(c, s.files["talos-secrets.yaml"])
+	if err != nil {
+		return nil, err
+	}
+	return talosconfig.UserConfig(ctx, r, name, uid, c.KubernetesAccess[name])
 }

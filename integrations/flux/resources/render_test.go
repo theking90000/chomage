@@ -75,8 +75,10 @@ func TestScopeAndCredentials(t *testing.T) {
 }
 
 func TestPermissionDelivery(t *testing.T) {
-	if !slices.Contains(instanceResources(), "permissions") || !slices.Contains(CRDNames(), "permissions.chomage.dev") {
-		t.Fatal("missing Permission API or instance reconciler grant")
+	for _, resource := range []string{"permissions", "kubernetesaccesses"} {
+		if !slices.Contains(instanceResources(), resource) || !slices.Contains(CRDNames(), resource+".chomage.dev") {
+			t.Fatal("missing API or instance reconciler grant", resource)
+		}
 	}
 }
 

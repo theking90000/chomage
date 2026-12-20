@@ -13,6 +13,7 @@ func ResourceKinds() []ResourceKind {
 		{"Machine", "machines"}, {"RetiredMachine", "retiredmachines"},
 		{"ClusterMember", "clustermembers"}, {"ClusterAccess", "clusteraccesses"},
 		{"Network", "networks"}, {"NetworkMember", "networkmembers"}, {"Key", "keys"}, {"Permission", "permissions"},
+		{"KubernetesAccess", "kubernetesaccesses"},
 	}
 }
 

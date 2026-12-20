@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	case "create":
 		err = editor.Edit(ctx, args[1:], out)
 	case "export":
-		err = exportWireGuard(ctx, args[1:], out)
+		err = exportConfig(ctx, args[1:], out)
 	case "watch":
 		switch {
 		case len(args) == 5 && args[1] == "relays" && args[3] == "--probe-namespace" && intent.Name(args[4]):

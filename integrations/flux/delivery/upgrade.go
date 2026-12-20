@@ -231,8 +231,8 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 	}
 	// A dormant ClusterRoleBinding could silently grant a different
-	// principal access as soon as the new installer role is created.
-	if slices.ContainsFunc(changes, func(a action) bool { return a.create && a.object.Kind == "ClusterRole" }) {
+	// principal access when an installer role is created or extended.
+	if slices.ContainsFunc(changes, func(a action) bool { return a.object.Kind == "ClusterRole" }) {
 		bindings, err := k.list(ctx, rbac, "ClusterRoleBinding", "/apis/"+rbac+"/clusterrolebindings")
 		if err != nil {
 			return err
@@ -248,7 +248,13 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 				continue
 			}
 			if slices.ContainsFunc(changes, func(a action) bool {
-				return a.create && a.object.Kind == "ClusterRole" && a.object.Metadata.Name == field(b, "roleRef", "name")
+				name := field(b, "roleRef", "name")
+				if a.object.Kind != "ClusterRole" || a.object.Metadata.Name != name {
+					return false
+				}
+				// Only the original binding may inherit an extended grant.
+				return a.create || field(b, "metadata", "namespace") != "" || field(b, "metadata", "name") != name ||
+					field(b, "metadata", "uid") == "" || k.uids["ClusterRoleBinding//"+name] != field(b, "metadata", "uid")
 			}) {
 				return errRole
 			}
@@ -392,7 +398,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 	}
 	if slices.ContainsFunc(changes, func(a action) bool {
-		return a.create && a.object.Metadata.Name == flux.CRDInstaller && k.uids["Namespace//"+intent.PlatformNamespace] != ""
+		return a.object.Metadata.Name == flux.CRDInstaller && k.uids["Namespace//"+intent.PlatformNamespace] != ""
 	}) {
 		pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+intent.PlatformNamespace+"/pods?fieldSelector=spec.serviceAccountName%3D"+flux.CRDInstaller+"&limit=1")
 		if err != nil || len(pods) != 0 {

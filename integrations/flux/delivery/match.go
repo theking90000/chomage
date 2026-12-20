@@ -33,10 +33,14 @@ func (a action) description() string {
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
 	}
-	if permissionObject(a.object) {
+	if permissionObject(a.object) || userGrantObject(a.object) {
 		if a.object.Kind == "Role" {
 			rules, _ := json.Marshal(a.object.Fields["rules"])
-			return "set editor rules for " + name + " to " + string(rules)
+			scope := "editor"
+			if userGrantObject(a.object) {
+				scope = "Kubernetes"
+			}
+			return "set " + scope + " rules for " + name + " to " + string(rules)
 		}
 		subjects, _ := json.Marshal(a.object.Fields["subjects"])
 		return "grant " + name + " to " + string(subjects)
@@ -253,6 +257,20 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
+	// All fields including ownership must match the preceding API inventory.
+	// Patch each object independently so an interrupted expansion can resume.
+	if c.GitOps != nil {
+		if prior, field := flux.PreviousAPIScope(c, o); field != "" {
+			previous, err := declared(prior)
+			if err == nil && reflect.DeepEqual(previous, got) {
+				a := conditional(o, live)
+				a.patch = append(a.patch,
+					kubernetes.Fields{"op": "test", "path": "/" + field, "value": previous[field]},
+					kubernetes.Fields{"op": "replace", "path": "/" + field, "value": want[field]})
+				return a, nil
+			}
+		}
+	}
 	if o.Kind == "RoleBinding" && o.Metadata.Namespace == intent.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}
 		if got["subjects"] == nil && want["subjects"] != nil {
@@ -276,7 +294,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync ||
+	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync || userGrantObject(o) ||
 		o.Metadata.Name == intent.Provisioner && o.Metadata.Namespace == intent.DefaultWorkloads && sameProvisionerRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {

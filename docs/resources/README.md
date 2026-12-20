@@ -9,6 +9,7 @@ Instance documents use `chomage.dev/v1`. Kubernetes resource names link to names
 | [ClusterAccess](cluster-access.md) | [clusteraccesses](../../applications/chomage/crds/clusteraccesses.yaml) | Additional network access to control plane APIs |
 | [ClusterMember](cluster-member.md) | [clustermembers](../../applications/chomage/crds/clustermembers.yaml) | One machine's Kubernetes role |
 | [Key](key.md) | [keys](../../applications/chomage/crds/keys.yaml) | One encrypted credential |
+| [KubernetesAccess](kubernetes-access.md) | [kubernetesaccesses](../../applications/chomage/crds/kubernetesaccesses.yaml) | A Kubernetes client and its namespace-scoped permissions |
 | [Machine](machine.md) | [machines](../../applications/chomage/crds/machines.yaml) | A host with optional provisioning settings and hardware constraints |
 | [Network](network.md) | [networks](../../applications/chomage/crds/networks.yaml) | A private WireGuard subnet |
 | [NetworkMember](network-member.md) | [networkmembers](../../applications/chomage/crds/networkmembers.yaml) | One WireGuard peer, its address and its routes |

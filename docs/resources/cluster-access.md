@@ -1,6 +1,6 @@
 # ClusterAccess
 
-A ClusterAccess permits one peer to connect to selected control plane APIs. The grant covers network traffic only. API authentication and authorization still apply.
+A ClusterAccess permits one peer to connect to selected control plane APIs. The grant covers network traffic only. API authentication and authorization still apply. Use [KubernetesAccess](kubernetes-access.md) to grant a client permissions and export its kubeconfig.
 
 ## Spec
 

@@ -14,10 +14,11 @@ import (
 )
 
 const createUsage = `Usage
-  chomage create machine|network|networkmember|clustermember|clusteraccess|registry
+  chomage create machine|network|networkmember|clustermember|clusteraccess|kubernetesaccess|registry
 
 Review one diff, commit and push. The first Network becomes the Cluster's
 management network. A NetworkMember includes a new WireGuard Key.
+KubernetesAccess grants namespaced access. Run chomage to apply it before export.
 A private Registry includes its encrypted pull credential. For the selected
 Registry, also propose the first platform release if it is missing.
 For ghcr.io, gh can help set up a read-only token.
@@ -33,7 +34,7 @@ func Edit(ctx context.Context, args []string, out io.Writer) error {
 	}
 	kind := strings.ToLower(args[0])
 	switch kind {
-	case "machine", "network", "networkmember", "clustermember", "clusteraccess", "registry":
+	case "machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry":
 	default:
 		return errors.New(createUsage)
 	}
@@ -198,6 +199,16 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		}
 		_, err = files.StageDeclaration(kind, name, member, key)
 		return err
+	case "kubernetesaccess":
+		kind = "KubernetesAccess"
+		name, err = t.ask(ctx, "KubernetesAccess name")
+		if err != nil {
+			return err
+		}
+		spec, err = t.kubernetesAccess(ctx, c.Cluster.Name)
+		if err != nil {
+			return err
+		}
 	case "clusteraccess":
 		kind = "ClusterAccess"
 		member, e := t.askDefault(ctx, "NetworkMember name", soleName(c.NetworkMembers))
@@ -241,4 +252,43 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 	}
 	_, err = files.StageDeclaration(kind, name, spec)
 	return err
+}
+
+func (t form) kubernetesAccess(ctx context.Context, cluster string) (intent.KubernetesAccess, error) {
+	a := intent.KubernetesAccess{Cluster: cluster}
+	split := func(value string) []string {
+		parts := strings.Split(value, ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return parts
+	}
+	for {
+		ns, err := t.ask(ctx, "Workload namespaces (comma-separated, blank to finish after the first rule)")
+		if err != nil || ns == "" {
+			return a, err
+		}
+		group, err := t.askDefault(ctx, "API group (core, apps or batch)", "core")
+		if err != nil {
+			return a, err
+		}
+		if group == "core" {
+			group = ""
+		}
+		choices := intent.KubernetesResources(group)
+		if len(choices) == 0 {
+			return a, errors.New("expected core, apps or batch")
+		}
+		resources, err := t.ask(ctx, "Resources ("+strings.Join(choices, ", ")+")")
+		if err != nil {
+			return a, err
+		}
+		verbs, err := t.askDefault(ctx, "Verbs (get, list, watch or get, patch, update for scale)", "get")
+		if err != nil {
+			return a, err
+		}
+		a.Rules = append(a.Rules, intent.KubernetesRule{
+			Namespaces: split(ns), APIGroups: []string{group}, Resources: split(resources), Verbs: split(verbs),
+		})
+	}
 }

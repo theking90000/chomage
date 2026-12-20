@@ -103,3 +103,40 @@ func TestRejectInvalidAdminInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestKubernetesAccessClient(t *testing.T) {
+	r := synthetic(t)
+	r.NodeCount = 2
+	const uid = "11223344-5566-7788-9900-aabbccddeeff"
+	grant := intent.KubernetesAccess{Cluster: r.Name, Rules: []intent.KubernetesRule{{
+		Namespaces: []string{"development"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"},
+	}}}
+	before := time.Now().Truncate(time.Second)
+	cfg, err := UserConfig(t.Context(), r, "alice", uid, grant)
+	must(t, err)
+	defer clear(cfg)
+	s, err := parseSecrets(r.Secrets)
+	must(t, err)
+	doc := documents(cfg)[0]
+	cluster := members(doc, "clusters")[0]
+	user := members(doc, "users")[0]
+	client := (ca{text(user, "user", "client-certificate-data"), text(user, "user", "client-key-data")}).pair()
+	if !s.excludesSigners(cfg) || client == nil || client.CheckSignatureFrom(s.Certs.K8s.pair()) != nil ||
+		client.Subject.CommonName != intent.KubernetesUser(uid) || len(client.Subject.Organization) != 0 || client.IsCA ||
+		!slices.Equal(client.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}) ||
+		client.NotAfter.Before(before.Add(24*time.Hour)) || client.NotAfter.After(time.Now().Add(24*time.Hour)) ||
+		text(cluster, "cluster", "server") != r.clusterEndpoint() || text(cluster, "cluster", "tls-server-name") != intent.KubernetesServerName ||
+		text(cluster, "cluster", "certificate-authority-data") != s.Certs.K8s.Crt ||
+		doc["current-context"] != "access-alice@"+r.Name || text(members(doc, "contexts")[0], "context", "namespace") != "development" {
+		t.Fatal("invalid user client, trust or credential scope")
+	}
+	for _, bad := range []string{"", "system:masters", "admin"} {
+		if raw, err := UserConfig(t.Context(), r, "alice", bad, grant); err == nil || raw != nil {
+			t.Fatal("invalid identity signed")
+		}
+	}
+	grant.Cluster = "other"
+	if raw, err := UserConfig(t.Context(), r, "alice", uid, grant); err == nil || raw != nil {
+		t.Fatal("foreign grant signed")
+	}
+}

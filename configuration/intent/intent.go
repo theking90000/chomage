@@ -29,21 +29,22 @@ type Config struct {
 	// declaration map for references outside the enrolled machine set.
 	declaredMachines map[string]Machine
 
-	Cluster        Cluster
-	Tunnel         *ResolvedNetwork            `yaml:"-"`          // Management network resolved at bootstrap.
-	Additional     map[string]*ResolvedNetwork `json:"-" yaml:"-"` // Other resolved networks on managed machines.
-	Machines       map[string]Machine
-	Networks       map[string]Network
-	NetworkMembers map[string]NetworkMember
-	ClusterMembers map[string]ClusterMember
-	ClusterAccess  map[string]ClusterAccess
-	Retired        map[string]string // name -> previous system UUID
-	GitOps         *GitOps
-	Applications   map[string]Application
-	Permissions    map[string]Permission
-	Charts         string
-	Registries     map[string]Registry
-	Registry       string
+	Cluster          Cluster
+	Tunnel           *ResolvedNetwork            `yaml:"-"`          // Management network resolved at bootstrap.
+	Additional       map[string]*ResolvedNetwork `json:"-" yaml:"-"` // Other resolved networks on managed machines.
+	Machines         map[string]Machine
+	Networks         map[string]Network
+	NetworkMembers   map[string]NetworkMember
+	ClusterMembers   map[string]ClusterMember
+	ClusterAccess    map[string]ClusterAccess
+	KubernetesAccess map[string]KubernetesAccess
+	Retired          map[string]string // name -> previous system UUID
+	GitOps           *GitOps
+	Applications     map[string]Application
+	Permissions      map[string]Permission
+	Charts           string
+	Registries       map[string]Registry
+	Registry         string
 }
 
 type OperatorConfig struct {
@@ -369,6 +370,11 @@ func (c Config) ValidateCredentials() error {
 }
 
 func (c Config) validate(draft bool) error {
+	for name, access := range c.KubernetesAccess {
+		if err := access.Validate(c.Cluster.Name, name); err != nil {
+			return fmt.Errorf("KubernetesAccess %s, %w", name, err)
+		}
+	}
 	if err := c.validateClusterAccess(); err != nil {
 		return err
 	}

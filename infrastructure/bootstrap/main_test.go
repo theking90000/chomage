@@ -73,3 +73,18 @@ func TestLiveCommandsRequirePinBeforeSession(t *testing.T) {
 		}
 	}
 }
+
+func TestKubernetesAccessCLI(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"create", "--help"}, {"export", "--help"}, {"export", "kubeconfig", "--help"}} {
+		var out bytes.Buffer
+		if run(t.Context(), args, &out, &out) != 0 || !strings.Contains(strings.ToLower(out.String()), "kubernetesaccess") && !strings.Contains(out.String(), "kubeconfig <name>") {
+			t.Fatalf("missing help for %v", args)
+		}
+	}
+	for _, args := range [][]string{{"export", "kubeconfig"}, {"export", "kubeconfig", "../admin"}, {"export", "kubeconfig", "alice", "extra"}} {
+		var out, logs bytes.Buffer
+		if run(t.Context(), args, &out, &logs) == 0 || out.Len() != 0 || !strings.Contains(logs.String(), "kubeconfig <name>") {
+			t.Fatalf("unexpected export for %v", args)
+		}
+	}
+}

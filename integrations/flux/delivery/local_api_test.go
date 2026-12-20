@@ -209,6 +209,7 @@ func TestLocalAPI(t *testing.T) {
 		api.transition(t, k)
 	})
 	t.Run("controller-access", api.controllerAccess)
+	t.Run("kubernetes-access", api.kubernetesAccess)
 }
 
 func (a localAPI) intervalDrift(t *testing.T, k *client) action {
@@ -362,6 +363,7 @@ func (a localAPI) transition(t *testing.T, k client) {
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "applications", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "get", "", "secrets", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "permissions", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "kubernetesaccesses", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, syncNS, "create", "rbac.authorization.k8s.io", "roles", false)
 	pending, err := k.postconditions(ctx, k.revision)
 	must(t, err)
@@ -497,4 +499,72 @@ func (a localAPI) schemaAccess(t *testing.T) {
 	if err := apply(); err == nil || !strings.Contains(err.Error(), "Forbidden") {
 		t.Fatalf("expected refusal to take over a foreign definition, got %v", err)
 	}
+}
+
+func (a localAPI) kubernetesAccess(t *testing.T) {
+	ctx := t.Context()
+	k := a.binding(t)
+	raw, err := os.ReadFile("/crds/kubernetesaccesses.yaml")
+	must(t, err)
+	_, err = a.run(ctx, raw, "create", "--validate=strict", "--as=system:serviceaccount:"+intent.PlatformNamespace+":"+flux.CRDInstaller, "-f", "-")
+	must(t, err)
+	_, err = a.run(ctx, nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/kubernetesaccesses.chomage.dev")
+	must(t, err)
+	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{"alice": {Cluster: k.config.Cluster.Name, Rules: []intent.KubernetesRule{{
+		Namespaces: []string{"default"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"},
+	}}}}
+	// Even non-strict clients must be denied a workload mutation.
+	unsafe := accessDeclaration(k.config, "unsafe")
+	unsafe.Fields["spec"] = obj{"cluster": k.config.Cluster.Name, "rules": []obj{{
+		"namespaces": []string{"default"}, "apiGroups": []string{"apps"}, "resources": []string{"deployments"}, "verbs": []string{"patch"},
+	}}}
+	if _, err := a.run(ctx, encode(t, unsafe), "create", "--dry-run=server", "--validate=ignore", "-f", "-"); err == nil {
+		t.Fatal("KubernetesAccess schema allowed workload edits")
+	}
+	o := accessDeclaration(k.config, "alice")
+	o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
+	_, err = a.run(ctx, encode(t, o), "create", "--validate=strict", "-f", "-")
+	must(t, err)
+	ns, err := k.get(ctx, kubernetes.Resource("v1", "Namespace", "", intent.DefaultWorkloads, nil))
+	must(t, err)
+	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: field(ns, "metadata", "uid")}
+	reconcile := func(plan bool, changes int) {
+		t.Helper()
+		must(t, k.bindScope())
+		var out Result
+		must(t, k.reconcileAccess(ctx, plan, &out))
+		if out.Pending != "" || len(out.Proposed) != changes || plan && len(out.Applied) > 0 || !plan && len(out.Applied) != changes {
+			t.Fatal("wrong access change count", out)
+		}
+	}
+	reconcile(true, 2)
+	if _, err := k.verifyUser(ctx, "alice"); err == nil {
+		t.Fatal("issued client before reconciliation")
+	}
+	reconcile(false, 2)
+	reconcile(false, 0)
+	uid, err := k.verifyUser(ctx, "alice")
+	must(t, err)
+	check := func(resource string, allowed bool) {
+		t.Helper()
+		sar := obj{"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": obj{
+			"user": intent.KubernetesUser(uid), "groups": []string{"system:authenticated"},
+			"resourceAttributes": obj{"namespace": "default", "verb": "get", "resource": resource},
+		}}
+		b, err := a.request(ctx, "POST", "/apis/authorization.k8s.io/v1/subjectaccessreviews", encode(t, sar))
+		must(t, err)
+		var result obj
+		must(t, json.Unmarshal(b, &result))
+		if child(result, "status")["allowed"] != allowed {
+			t.Fatal("unexpected RBAC decision", resource)
+		}
+	}
+	check("pods", true)
+	check("secrets", false)
+	_, err = a.run(ctx, nil, "delete", "kubernetesaccesses.chomage.dev/alice", "-n", intent.DefaultWorkloads)
+	must(t, err)
+	delete(k.config.KubernetesAccess, "alice")
+	reconcile(false, 2)
+	reconcile(false, 0)
+	check("pods", false)
 }

@@ -61,20 +61,28 @@ func matchesMachine(name string, want, got intent.Machine) bool {
 		(want.NeedsDiscovery() || want.Identity == got.Identity)
 }
 
-// Client profiles combine the declared endpoint with credentials issued by
-// the existing signers. These profiles live only for this invocation.
-func issueClients(ctx context.Context, c *intent.Config, signers []byte, dst map[string][]byte) error {
+func clientRequest(c intent.Config, signers []byte) (talosconfig.Request, error) {
 	if !c.Tunnel.HasManagementPeer() || len(signers) == 0 {
-		return errOwner
+		return talosconfig.Request{}, errOwner
 	}
 	endpoint, err := netip.ParseAddr(c.NodeAddress(c.Tunnel.Hub))
 	if err != nil || !endpoint.Is4() {
-		return errOwner
+		return talosconfig.Request{}, errOwner
 	}
-	pins, tc, kc, err := talosconfig.InitialClients(ctx, talosconfig.Request{
+	return talosconfig.Request{
 		Name: c.Cluster.Name, TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes,
 		Role: "controlplane", Endpoint: endpoint, NodeCount: len(c.ControlPlanes()), Secrets: signers,
-	})
+	}, nil
+}
+
+// Client profiles combine the declared endpoint with credentials issued by
+// the existing signers. These profiles live only for this invocation.
+func issueClients(ctx context.Context, c *intent.Config, signers []byte, dst map[string][]byte) error {
+	r, err := clientRequest(*c, signers)
+	if err != nil {
+		return err
+	}
+	pins, tc, kc, err := talosconfig.InitialClients(ctx, r)
 	if err != nil {
 		return err
 	}

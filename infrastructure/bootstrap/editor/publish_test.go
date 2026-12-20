@@ -398,3 +398,29 @@ func TestTerminalSafety(t *testing.T) {
 		t.Fatal("wrong guest")
 	}
 }
+
+func TestCreateKubernetesAccess(t *testing.T) {
+	c, keys, s, remote := fixture(t)
+	root := s.checkout.Directory()
+	files, err := intent.ReadFiles(root)
+	must(t, err)
+	ctx := t.Context()
+	ui := answers("alice", "development, qa", "", "pods, pods/log", "get, list", "qa", "apps", "deployments/scale", "get, patch", "")
+	next, updated, err := proposal(ctx, ui, files, c, keys, "kubernetesaccess")
+	must(t, err)
+	grant := updated.KubernetesAccess["alice"]
+	if len(grant.Rules) != 2 || len(grant.Rules[0].Namespaces) != 2 || grant.Cluster != c.Cluster.Name ||
+		len(updated.ClusterAccess) != 0 || len(next) != len(files)+1 || !bytes.Equal(next["beacon.yaml"], files["beacon.yaml"]) {
+		t.Fatal("unexpected access edit")
+	}
+	if _, _, err := proposal(ctx, answers("alice", "qa", "", "secrets", "get", ""), files, c, keys, "kubernetesaccess"); err == nil {
+		t.Fatal("unsafe proposal accepted")
+	}
+	if err := s.publish(ctx, answers("n"), files, next, updated); !errors.Is(err, review.ErrDeclined) || remote.writes != 0 {
+		t.Fatal("decline published a change", err)
+	}
+	must(t, s.publish(ctx, answers("y"), files, next, updated))
+	if remote.writes != 1 {
+		t.Fatal("expected a single reviewed publication")
+	}
+}

@@ -118,6 +118,10 @@ func (f Files) compile(draft bool) (Config, error) {
 			if err := decodeNamed(r, &c.NetworkMembers); err != nil {
 				return Config{}, err
 			}
+		case "KubernetesAccess":
+			if err := decodeNamed(r, &c.KubernetesAccess); err != nil {
+				return Config{}, err
+			}
 		case "ClusterAccess":
 			if err := decodeNamed(r, &c.ClusterAccess); err != nil {
 				return Config{}, err
@@ -228,6 +232,11 @@ func Split(c Config) (Files, error) {
 	for name, n := range c.NetworkMembers {
 		if e := add("NetworkMember", name, "networkmember-"+name+".yaml", n); e != nil {
 			return nil, e
+		}
+	}
+	for name, grant := range c.KubernetesAccess {
+		if err := add("KubernetesAccess", name, "kubernetesaccess-"+name+".yaml", grant); err != nil {
+			return nil, err
 		}
 	}
 	for name, grant := range c.ClusterAccess {

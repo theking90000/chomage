@@ -45,7 +45,7 @@ func collection(o kubernetes.Object) string {
 		"CustomResourceDefinition": "customresourcedefinitions",
 		"ClusterRole":              "clusterroles", "ClusterRoleBinding": "clusterrolebindings",
 		"ValidatingAdmissionPolicy": "validatingadmissionpolicies", "ValidatingAdmissionPolicyBinding": "validatingadmissionpolicybindings",
-		"Cluster": "clusters", "Application": "applications",
+		"Cluster": "clusters", "Application": "applications", "KubernetesAccess": "kubernetesaccesses",
 		"Deployment": "deployments", "Namespace": "namespaces", "ServiceAccount": "serviceaccounts", "Secret": "secrets", "ConfigMap": "configmaps", "Role": "roles", "RoleBinding": "rolebindings",
 		"GitRepository": "gitrepositories", "Kustomization": "kustomizations", "HelmRepository": "helmrepositories", "OCIRepository": "ocirepositories", "HelmRelease": "helmreleases",
 	}[o.Kind]
@@ -86,7 +86,7 @@ func (k client) readAll(ctx context.Context, objects []kubernetes.Object) ([]kub
 	byPath := make(map[string]int)
 	for i, o := range objects {
 		switch o.Kind {
-		case "Namespace", "ServiceAccount", "Role", "RoleBinding", "Application":
+		case "Namespace", "ServiceAccount", "Role", "RoleBinding", "Application", "KubernetesAccess":
 			path := collection(o)
 			if n, ok := byPath[path]; ok {
 				groups[n] = append(groups[n], i)

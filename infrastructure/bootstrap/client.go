@@ -23,43 +23,65 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 		fmt.Fprintf(errOut, "Usage\n  chomage %s <native arguments...>\nRun from your private instance checkout.\n", tool)
 		return 2
 	}
-	files, err := intent.ReadFiles(".")
-	if err != nil {
-		return fail(err)
-	}
-	c, err := files.Draft()
-	if err != nil {
-		return fail(err)
-	}
-	session, err := profile.OpenDesired(ctx, ".", c)
-	if err != nil {
-		return fail(err)
-	}
-	defer session.Close()
-	c, err = session.Bootstrap(ctx)
-	if err != nil {
-		return fail(err)
-	}
-	ctx, stop, err := management.Open(ctx, c, session)
-	if err != nil {
-		return fail(err)
-	}
-	defer stop()
 	port := uint16(50000)
 	if tool == "kubectl" {
 		port = 6443
 	}
+	err := withPlatform(ctx, port, func(ctx context.Context, c intent.Config, session *profile.Session) error {
+		return runNative(ctx, tool, args, out, errOut, c, session)
+	})
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() > 0 {
+			return exit.ExitCode()
+		}
+		if ctx.Err() != nil {
+			return 130
+		}
+		return fail(err)
+	}
+	return 0
+}
+
+// Clients and exports use the same authenticated private endpoint selection.
+func withPlatform(ctx context.Context, port uint16, use func(context.Context, intent.Config, *profile.Session) error) error {
+	files, err := intent.ReadFiles(".")
+	if err != nil {
+		return err
+	}
+	c, err := files.Draft()
+	if err != nil {
+		return err
+	}
+	session, err := profile.OpenDesired(ctx, ".", c)
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	c, err = session.Bootstrap(ctx)
+	if err != nil {
+		return err
+	}
+	ctx, stop, err := management.Open(ctx, c, session)
+	if err != nil {
+		return err
+	}
+	defer stop()
 	gateway, err := management.Select(ctx, c, port)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	c, err = session.SelectGateway(ctx, gateway)
 	if err != nil {
-		return fail(err)
+		return err
 	}
+	return use(ctx, c, session)
+}
+
+func runNative(ctx context.Context, tool string, args []string, out, errOut io.Writer, c intent.Config, session *profile.Session) error {
 	credential, err := session.ClientFile(c, tool)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	defer credential.Close()
 	executable, variable := "talosctl", "TALOSCONFIG"
@@ -68,11 +90,11 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
 	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
-		return fail(fmt.Errorf("required client %s is unavailable", executable))
+		return fmt.Errorf("required client %s is unavailable", executable)
 	}
 	home, err := session.Scratch()
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, errOut
 	cmd.ExtraFiles = []*os.File{credential}
@@ -80,15 +102,5 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 	cmd.Env = management.Environment(ctx, []string{
 		"HOME=" + home, "TMPDIR=" + home, "PATH=/usr/bin:/bin", "LC_ALL=C", "TERM=" + os.Getenv("TERM"), variable + "=/proc/self/fd/3",
 	})
-	if err = cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() > 0 {
-			return exit.ExitCode()
-		}
-		if ctx.Err() != nil {
-			return 130
-		}
-		return fail(errors.New("could not run the platform client"))
-	}
-	return 0
+	return cmd.Run()
 }

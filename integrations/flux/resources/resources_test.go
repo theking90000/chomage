@@ -16,7 +16,7 @@ func TestSchemaInstaller(t *testing.T) {
 	type fields = kubernetes.Fields
 	var names []string
 	var expression string
-	for _, o := range crdResources() {
+	for _, o := range crdResources(CRDNames()) {
 		switch o.Kind {
 		case "ClusterRole":
 			for _, rule := range o.Fields["rules"].([]fields) {

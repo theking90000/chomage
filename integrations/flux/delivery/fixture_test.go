@@ -241,8 +241,16 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 					}
 				}
 			}
-		case "/apis/rbac.authorization.k8s.io/v1/rolebindings":
+		case "/apis/rbac.authorization.k8s.io/v1/rolebindings", "/apis/rbac.authorization.k8s.io/v1/roles":
 			items, api, kind = []any{}, rbac, "RoleBindingList"
+			if strings.HasSuffix(path, "/roles") {
+				kind = "RoleList"
+			}
+			for _, o := range f.live {
+				if o["kind"] == strings.TrimSuffix(kind, "List") {
+					items = append(items, o)
+				}
+			}
 		case "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-apps/rolebindings":
 			items = append([]any{}, f.bindings...)
 			for _, o := range f.live {
@@ -307,7 +315,7 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 				desired, err := declared(o)
 				must(t, err)
 				rules := desired["rules"].([]any)
-				op := obj{"op": "replace", "path": "/rules/0/resources", "value": rules[0].(obj)["resources"]}
+				op := obj{"op": "replace", "path": "/rules", "value": rules}
 				if len(rules) == 2 && o.Metadata.Name == flux.Reconciler && len(live["rules"].([]any)) == 1 {
 					op = obj{"op": "add", "path": "/rules/-", "value": rules[1]}
 				}

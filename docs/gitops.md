@@ -33,7 +33,7 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 | Controller | What it compares | What it changes |
 |---|---|---|
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
-| Bootstrap | Registries, platform trust and [Permissions](resources/permission.md) in the verified checkout | Chart sources, source credentials, admission policies, platform and editor grants |
+| Bootstrap | Registries, platform trust, [Permissions](resources/permission.md) and [KubernetesAccess](resources/kubernetes-access.md) in the verified checkout | Chart sources, source credentials, admission policies, platform, editor and Kubernetes client grants |
 | Chomage provisioner | Application UID, trusted Registry and existing installer | Restricted namespace, installer and runtime accounts, installer binding and image pull Secret |
 | Chomage Permission controller | Permission rules and application identity against the live Role and RoleBinding | Permission status |
 | Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` |

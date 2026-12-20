@@ -37,7 +37,8 @@ func InitialClients(ctx context.Context, r Request) (trust intent.Trust, talosCl
 	if err != nil {
 		return intent.Trust{}, nil, nil, err
 	}
-	kube, err := s.kubeAdmin(r, kubeCA)
+	// Talos GenerateAdmin uses system:masters for the installing operator only.
+	kube, err := s.kubeClient(r, kubeCA, pkix.Name{CommonName: "admin", Organization: []string{"system:masters"}}, "admin", "default", 365*24*time.Hour)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -52,19 +53,33 @@ func InitialClients(ctx context.Context, r Request) (trust intent.Trust, talosCl
 	}, talos, kube, nil
 }
 
-// Talos v1.14.8 GenerateAdmin uses admin@<cluster> and the default
-// system:masters group. This client is for the installing operator only.
-// https://github.com/siderolabs/talos/blob/v1.14.8/pkg/kubeconfig/generate.go
-func (s *secrets) kubeAdmin(r Request, issuer *tls.Certificate) ([]byte, error) {
+// UserConfig never accepts a caller-selected certificate subject or groups.
+// The live declaration UID is the same identity bootstrap binds in RBAC.
+func UserConfig(ctx context.Context, r Request, name, uid string, grant intent.KubernetesAccess) ([]byte, error) {
+	if !intent.UUID(uid) || grant.Validate(r.Name, name) != nil {
+		return nil, errInput
+	}
+	s, err := clientSecrets(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	issuer := s.Certs.K8s.keyPair()
+	if issuer == nil || issuer.Leaf.PublicKeyAlgorithm != x509.ECDSA {
+		return nil, errInput
+	}
+	return s.kubeClient(r, issuer, pkix.Name{CommonName: intent.KubernetesUser(uid)}, "access-"+name, grant.Rules[0].Namespaces[0], 24*time.Hour)
+}
+
+func (s *secrets) kubeClient(r Request, issuer *tls.Certificate, subject pkix.Name, user, namespace string, duration time.Duration) ([]byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, errGenerate
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	template := &x509.Certificate{
-		Subject:     pkix.Name{CommonName: "admin", Organization: []string{"system:masters"}},
+		Subject:     subject,
 		NotBefore:   now.Add(-10 * time.Second),
-		NotAfter:    now.Add(365 * 24 * time.Hour),
+		NotAfter:    now.Add(duration),
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
@@ -93,7 +108,7 @@ func (s *secrets) kubeAdmin(r Request, issuer *tls.Certificate) ([]byte, error) 
 		Key: base64.StdEncoding.EncodeToString(secret),
 	}
 	leaf := credentials.pair()
-	if leaf == nil || leaf.IsCA || leaf.Subject.CommonName != "admin" ||
+	if leaf == nil || leaf.IsCA || leaf.Subject.CommonName != subject.CommonName ||
 		!slices.Equal(leaf.Subject.Organization, template.Subject.Organization) ||
 		leaf.KeyUsage != template.KeyUsage || !slices.Equal(leaf.ExtKeyUsage, template.ExtKeyUsage) ||
 		!leaf.NotAfter.Equal(template.NotAfter) || !leaf.NotAfter.After(time.Now()) {
@@ -104,7 +119,7 @@ func (s *secrets) kubeAdmin(r Request, issuer *tls.Certificate) ([]byte, error) 
 	if _, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: template.ExtKeyUsage}); err != nil {
 		return nil, errVerify
 	}
-	name := "admin@" + r.Name
+	name := user + "@" + r.Name
 	cluster := object{"certificate-authority-data": s.Certs.K8s.Crt, "server": r.clusterEndpoint()}
 	if r.NodeCount > 1 {
 		cluster["tls-server-name"] = intent.KubernetesServerName
@@ -113,7 +128,7 @@ func (s *secrets) kubeAdmin(r Request, issuer *tls.Certificate) ([]byte, error) 
 		"apiVersion": "v1", "kind": "Config", "current-context": name,
 		"clusters": []object{{"name": r.Name, "cluster": cluster}},
 		"contexts": []object{{"name": name, "context": object{
-			"cluster": r.Name, "namespace": "default", "user": name,
+			"cluster": r.Name, "namespace": namespace, "user": name,
 		}}},
 		"users": []object{{"name": name, "user": object{
 			"client-certificate-data": credentials.Crt, "client-key-data": credentials.Key,
