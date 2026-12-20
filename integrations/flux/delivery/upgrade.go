@@ -16,7 +16,7 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-const releaseAccount = "chomage-release"
+const releaseAccount = flux.ApplicationInstaller
 const rbac = "rbac.authorization.k8s.io/v1"
 
 var (
@@ -78,6 +78,7 @@ func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*acti
 	base := c
 	base.Charts = ""
 	base.Applications = nil
+	base.Permissions = nil
 	for _, original := range flux.BindingResources(base, nil, nil) {
 		if key(original) != key(o) {
 			continue
@@ -163,7 +164,6 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		{intent.OperatorNamespace, flux.Editor, intent.PlatformSource, platformSync},
 		{flux.Editor, flux.Editor, flux.EditorInstaller, platformSync},
 		{flux.Editor, flux.Editor, flux.Editor, platformSync},
-		{flux.Editor, flux.Editor, flux.EditorClient, platformSync},
 		{flux.Editor, syncNS, flux.Editor, platformSync},
 		{flux.CRDs, flux.CRDs, flux.CRDInstaller, platformSync},
 		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, platformSync},
@@ -178,6 +178,9 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	editorBound := uids["ClusterRoleBinding//"+flux.Editor] != ""
 	if editorBound && (uids["ClusterRole//"+flux.Editor] == "" || uids["ServiceAccount/"+flux.Editor+"/"+flux.Editor] == "") || !editorBound && uids[platformSync] != "" {
 		return inventoryPlan{}, fmt.Errorf("%w, incomplete editor authentication boundary", errRole)
+	}
+	if uids["RoleBinding/"+apps+"/"+flux.Operator] != "" && (uids["ValidatingAdmissionPolicy//"+flux.Operator] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.Operator] == "") {
+		return inventoryPlan{}, fmt.Errorf("%w, incomplete operator admission boundary", errRole)
 	}
 	if uids["ClusterRoleBinding//"+flux.CRDInstaller] != "" {
 		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + flux.CRDs + "/"} {
@@ -231,7 +234,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if k.uids["Namespace//"+flux.Editor] != "" && slices.ContainsFunc(changes, func(a action) bool {
 		return a.object.Metadata.Namespace == flux.Editor && (a.object.Kind == "ServiceAccount" || a.provisionsEditorGit())
 	}) {
-		if err := k.checkEditorWorkloads(ctx); err != nil {
+		if err := k.checkWorkloads(ctx, flux.Editor); err != nil {
 			return err
 		}
 	}
@@ -322,7 +325,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}, {flux.Editor, flux.Editor}, {flux.Editor, flux.EditorInstaller}, {flux.Editor, flux.EditorClient}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}, {flux.Editor, flux.Editor}, {flux.Editor, flux.EditorInstaller}}
 	seen := map[string]bool{}
 	for _, o := range bindings {
 		m := child(o, "metadata")
@@ -493,7 +496,7 @@ func (a action) provisionsEditorGit() bool {
 
 // A pending pod or controller could mount the writer as soon as it exists.
 // Never restore credentials underneath an existing workload.
-func (k client) checkEditorWorkloads(ctx context.Context) error {
+func (k client) checkWorkloads(ctx context.Context, space string) error {
 	checks := []struct{ api, kind string }{
 		{"v1", "Pod"}, {"v1", "ReplicationController"},
 		{"apps/v1", "Deployment"}, {"apps/v1", "ReplicaSet"}, {"apps/v1", "StatefulSet"}, {"apps/v1", "DaemonSet"},
@@ -505,10 +508,10 @@ func (k client) checkEditorWorkloads(ctx context.Context) error {
 		if check.api == "v1" {
 			prefix = "/api/v1"
 		}
-		path := prefix + "/namespaces/" + flux.Editor + "/" + strings.ToLower(check.kind) + "s?limit=1"
+		path := prefix + "/namespaces/" + space + "/" + strings.ToLower(check.kind) + "s?limit=1"
 		items, err := k.list(ctx, check.api, check.kind, path)
 		if err != nil || len(items) > 0 {
-			return fmt.Errorf("cannot provision Git credentials in %s, review existing or unverifiable %s workloads", flux.Editor, check.kind)
+			return fmt.Errorf("cannot provision credentials in %s, review existing or unverifiable %s workloads", space, check.kind)
 		}
 		return nil
 	})

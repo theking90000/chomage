@@ -114,6 +114,9 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
 		installer := a.object.Kind == "ClusterRoleBinding"
 		required := installer && (o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor && o.Kind != "ClusterRoleBinding")
+		if principals[flux.Operator] && o.Metadata.Name == flux.Operator && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") {
+			required = true
+		}
 		if restricting && o.Kind == "ValidatingAdmissionPolicyBinding" && o.Metadata.Name == flux.CRDInstaller {
 			required = true
 		}
@@ -238,7 +241,7 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	if err != nil {
 		return err
 	}
-	if !a.create && a.object.Kind == "OCIRepository" {
+	if !a.create && (a.object.Kind == "OCIRepository" || a.object.Kind == "Kustomization") {
 		// Flux status can advance between the plan and the guarded patch.
 		if next == nil {
 			return nil

@@ -24,7 +24,7 @@ func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 	g := k.config.GitOps
 	var apps []kubernetes.Object
 	for name := range k.config.Applications {
-		if name != intent.PlatformName {
+		if name != intent.PlatformName && !k.config.HasPermissions(name) {
 			apps = append(apps, kubernetes.Resource(intent.LocalAPIVersion, "Application", g.WorkloadNamespace, name, nil))
 		}
 	}

@@ -51,8 +51,15 @@ func (s *server) check(ctx context.Context, subject authz.SubjectAccessReviewSpe
 	if resource == "" {
 		return errAccess
 	}
+	// Grants live with the calling workload. The request never chooses the
+	// namespace in which Kubernetes evaluates its permissions.
+	identity, ok := strings.CutPrefix(subject.User, "system:serviceaccount:")
+	space, account, found := strings.Cut(identity, ":")
+	if !ok || !found || space == "" || account == "" || strings.Contains(account, ":") {
+		return errAccess
+	}
 	subject.ResourceAttributes = &authz.ResourceAttributes{
-		Namespace: namespace, Group: intent.EditorGroup, Version: "v1", Verb: p.verb,
+		Namespace: space, Group: intent.EditorGroup, Version: "v1", Verb: p.verb,
 		Resource: resource, Name: p.id.Name, Subresource: p.subresource,
 	}
 	review := authz.SubjectAccessReview{Spec: subject}

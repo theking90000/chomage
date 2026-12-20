@@ -186,6 +186,9 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			}
 		}
 		for key := range child(want, "spec") {
+			if spec[key] == nil && clientField(o, key) {
+				continue
+			}
 			if !owned(live, "spec", key) {
 				return nil, foreign
 			}
@@ -201,6 +204,9 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		delete(got, "data")
 	case "Secret", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "ServiceAccount":
 		for key := range o.Fields {
+			if live[key] == nil && clientField(o, key) {
+				continue
+			}
 			if o.Kind == "RoleBinding" && o.Metadata.Name == flux.SelfUpdate && key == "subjects" && live[key] == nil {
 				continue
 			}
@@ -307,11 +313,24 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
+	if strings.HasPrefix(o.Metadata.Namespace, intent.ClientPrefix) {
+		return clientChange(o, live, got, want)
+	}
 	if !fluxKind(o.Kind) {
 		return nil, fmt.Errorf("protected %s %s drifted, inspect before repair", o.Kind, o.Metadata.Name)
 	}
 	a := conditional(o, live)
 	spec := child(got, "spec")
+	if o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding && c.GitOps != nil && o.Metadata.Namespace == c.GitOps.SyncNamespace {
+		desired := child(want, "spec")["patches"]
+		if _, ok := flux.ProtectedApplications(spec["patches"]); !ok {
+			return nil, errors.New("unverified instance isolation patches")
+		}
+		if !reflect.DeepEqual(spec["patches"], desired) {
+			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/spec/patches", "value": desired})
+			spec["patches"] = desired
+		}
+	}
 	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == intent.PlatformSource {
 		ref := maps.Clone(child(spec, "ref"))
 		pin := field(want, "spec", "ref", "digest")

@@ -48,7 +48,7 @@ func TestEditorBoundary(t *testing.T) {
 	api.decide = func(spec authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus {
 		a := spec.ResourceAttributes
 		if spec.User != user.Username || spec.UID != user.UID || len(spec.Groups) != 1 || spec.Groups[0] != user.Groups[0] || len(spec.Extra["example"]) != 1 || spec.Extra["example"][0] != "value" ||
-			a.Namespace != namespace || a.Group != intent.EditorGroup || a.Version != "v1" {
+			a.Namespace != "trusted" || a.Group != intent.EditorGroup || a.Version != "v1" {
 			t.Fatal("incorrect review subject or scope")
 		}
 		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == "networkmembers" && a.Verb == "list" || a.Resource == "keys" && a.Name == "peer" && a.Verb == "get" && a.Subresource == ""}
@@ -110,6 +110,7 @@ func TestProtectedTransitions(t *testing.T) {
 		want              string
 	}{
 		{"Application", "chomage", "version", "1.0.0", "1.1.0", "platform"},
+		{"Permission", "reader", "application", "one", "two", ""},
 		{"Application", "ordinary", "version", "1.0.0", "1.1.0", ""},
 		{"Cluster", "main", "repository", "old", "new", "deny"},
 		{"Cluster", "main", "operator", nil, map[string]any{"selfUpdate": true}, "deny"},
