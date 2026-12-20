@@ -108,9 +108,9 @@ func TestProvisionerRegistry(t *testing.T) {
 	ns.SetName("apps")
 	ns.SetUID(uid)
 	ns.SetLabels(map[string]string{ownerLabel: "bootstrap", instanceLabel: uid})
-	repo := resource("HelmRepository")
+	repo := resource("ConfigMap")
 	repo.SetNamespace("apps")
-	repo.SetName("packages")
+	repo.SetName(intent.RegistryApprovals)
 	repo.SetUID(uid)
 	repo.SetLabels(map[string]string{ownerLabel: "bootstrap", instanceLabel: uid, intent.RegistryCredentialLabel: "pull"})
 	secret := &object{Object: fields{"apiVersion": "v1", "kind": "Secret", "type": dockerType}}
@@ -119,7 +119,7 @@ func TestProvisionerRegistry(t *testing.T) {
 	secret.SetUID(uid)
 	secret.SetLabels(repo.GetLabels())
 	secret.Object["data"] = fields{dockerKey: base64.StdEncoding.EncodeToString([]byte(`{"auths":{"example.org":{"auth":"synthetic"}}}`))}
-	repo.Object["spec"] = fields{"url": "oci://example.org/team", "type": "oci", "secretRef": fields{"name": secret.GetName()}}
+	repo.Object["data"] = fields{"packages": "example.org/team", "packages.credential": "pull"}
 	lookup := func() (string, string, error) {
 		api := fake.NewClientBuilder().WithObjects(registry, ns, repo, secret).Build()
 		return (provisioner{live: api}).registry(t.Context(), app, intent.Package{Registry: "packages", Name: "web"})

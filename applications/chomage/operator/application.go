@@ -70,8 +70,7 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 		return diagnostic("read-application", err)
 	}
 	declaration := fluxsource.Application(app.Object)
-	desired := releaseFor(app, declaration)
-	if desired == nil && (app.GetName() != intent.PlatformName || !declaration.ValidPlatform()) {
+	if !ordinaryApplication(app, declaration) && (key.Name != intent.PlatformName || !declaration.ValidPlatform()) {
 		return c.status(ctx, app, "False", "InvalidApplication")
 	}
 	registry := resource("Registry")
@@ -87,7 +86,9 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 	if !ok {
 		return c.status(ctx, app, "False", "InvalidPackage")
 	}
-	if desired != nil {
+	var desired *object
+	if key.Name != intent.PlatformName {
+		desired = releaseFor(app, declaration, r, path)
 		if ok, err := c.machineReady(ctx, app, declaration); !ok {
 			return err
 		}
@@ -125,6 +126,10 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 	default:
 		switch fluxsource.Health(current.Object) {
 		case fluxsource.Ready:
+			status, _ := current.Object["status"].(fields)
+			if declaration.Digest != "" && status["lastAttemptedRevisionDigest"] != declaration.Digest {
+				return c.status(ctx, app, "Unknown", "WaitingForHelm")
+			}
 			return c.status(ctx, app, "True", "ReleaseReady")
 		case fluxsource.Failed, fluxsource.Stalled:
 			return c.status(ctx, app, "False", "ReleaseNotReady")
@@ -165,10 +170,22 @@ func (c applicationController) machineReady(ctx context.Context, app *object, de
 	return true, nil
 }
 
-func releaseFor(app metav1.Object, a intent.Application) *object {
+func ordinaryApplication(app metav1.Object, a intent.Application) bool {
+	return app.GetName() != intent.PlatformName && intent.UUID(string(app.GetUID())) &&
+		intent.ValidApplication(app.GetName(), a.Package, a.Version) && (a.Digest == "" || intent.Digest(a.Digest))
+}
+
+// Flux owns the generated OCIRepository. Changing the chart and its values
+// together requires only one conditional HelmRelease write.
+func releaseFor(app metav1.Object, a intent.Application, registry intent.Registry, path string) *object {
 	name := app.GetName()
-	if !intent.UUID(string(app.GetUID())) || a.Digest != "" || name == intent.PlatformName || !intent.ValidApplication(name, a.Package, a.Version) {
-		return nil
+	ref := fields{"tag": a.Version}
+	if a.Digest != "" {
+		ref = fields{"digest": a.Digest}
+	}
+	source := fields{"url": "oci://" + path, "ref": ref}
+	if registry.Credential != "" {
+		source["secretRef"] = fields{"name": intent.ChartSecret(a.Package.Registry)}
 	}
 	identity := intent.IdentityForApplication(name, string(app.GetUID()))
 	release := &object{Object: fields{
@@ -176,8 +193,12 @@ func releaseFor(app metav1.Object, a intent.Application) *object {
 		"spec": fields{
 			"interval": "10m", "releaseName": name, "serviceAccountName": identity.Installer,
 			"targetNamespace": identity.Namespace, "storageNamespace": identity.Namespace,
-			"postRenderers":  []any{fields{"kustomize": fields{"patches": workloadPatches(identity.Runtime)}}},
-			"chart":          fields{"spec": fields{"chart": a.Package.Name, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": a.Package.Registry}}},
+			"postRenderers": []any{fields{"kustomize": fields{"patches": workloadPatches(identity.Runtime)}}},
+			"chart": fields{
+				"kind":     "OCIRepository",
+				"metadata": fields{"labels": fields{intent.RegistryLabel: a.Package.Registry}},
+				"spec":     source,
+			},
 			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
 		},
 	}}

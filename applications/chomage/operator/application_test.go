@@ -89,8 +89,8 @@ func applicationInstaller(app *object) *object {
 func TestPlatformNameReserved(t *testing.T) {
 	for _, name := range []string{"chomage-operator", intent.PlatformName, "chomage-crds", "chomage-editor"} {
 		app := &metav1.ObjectMeta{Name: name, UID: testApplicationUID}
-		hr := releaseFor(app, intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"})
-		if (hr == nil) != (name == intent.PlatformName) {
+		valid := ordinaryApplication(app, intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"})
+		if valid == (name == intent.PlatformName) {
 			t.Fatal("unexpected application reservation", name)
 		}
 	}
@@ -153,7 +153,7 @@ func TestApplication(t *testing.T) {
 	target := intent.ApplicationNamespace(key.Name)
 	if !metav1.IsControlledBy(h, app) || spec["serviceAccountName"] != target ||
 		spec["targetNamespace"] != target || spec["storageNamespace"] != target || spec["kubeConfig"] != nil ||
-		spec["values"].(fields)["replicas"] != int64(2) || chart["chart"] != "charts/http" || chart["sourceRef"].(fields)["name"] != "packages" || chart["version"] != "1.0.0" {
+		spec["values"].(fields)["replicas"] != int64(2) || spec["chart"].(fields)["kind"] != "OCIRepository" || chart["url"] != "oci://registry.example.org/team/charts/http" || chart["ref"].(fields)["tag"] != "1.0.0" || chart["secretRef"] != nil {
 		t.Fatal("incorrect release")
 	}
 	patches := spec["postRenderers"].([]any)[0].(fields)["kustomize"].(fields)["patches"].([]any)
@@ -194,6 +194,28 @@ func TestApplication(t *testing.T) {
 		if got := reason(); got != tc.want {
 			t.Fatalf("release status %v, got %s, want %s", h.Object["status"], got, tc.want)
 		}
+	}
+	// Keep the same version but select a specific build. Flux readiness
+	// alone does not establish that it deployed the requested digest.
+	digest := "sha256:" + strings.Repeat("a", 64)
+	updated := readApp()
+	updated.Object["spec"].(fields)["digest"] = digest
+	check(api.Update(ctx, updated))
+	reconcile()
+	h = get()
+	ref := h.Object["spec"].(fields)["chart"].(fields)["spec"].(fields)["ref"].(fields)
+	if len(ref) != 1 || ref["digest"] != digest {
+		t.Fatal("wrong chart pin")
+	}
+	reconcile()
+	if reason() != "WaitingForHelm" {
+		t.Fatal("missing digest reported ready")
+	}
+	h.Object["status"].(fields)["lastAttemptedRevisionDigest"] = digest
+	check(api.Update(ctx, h))
+	reconcile()
+	if reason() != "ReleaseReady" {
+		t.Fatal("matching pin did not converge")
 	}
 	rev, hrRev := readApp().GetResourceVersion(), get().GetResourceVersion()
 	reconcile()

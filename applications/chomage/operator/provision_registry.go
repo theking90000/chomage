@@ -44,34 +44,26 @@ func (p provisioner) registry(ctx context.Context, app *object, pkg intent.Packa
 		return "", "", err
 	}
 	trusted := func(o *object) bool {
-		credential, ok := o.GetLabels()[intent.RegistryCredentialLabel]
-		return ok && credential == r.Credential && managedSource(o) && o.GetLabels()[instanceLabel] == ns.GetLabels()[instanceLabel]
+		return managedSource(o) && o.GetLabels()[instanceLabel] == ns.GetLabels()[instanceLabel]
 	}
-	repo := resource("HelmRepository")
-	if err := p.live.Get(ctx, key, repo); err != nil {
+	approvals := resource("ConfigMap")
+	key.Name = intent.RegistryApprovals
+	if err := p.live.Get(ctx, key, approvals); err != nil {
 		return "", "", err
 	}
-	spec, _ := repo.Object["spec"].(fields)
-	if !managedSource(ns) || !trusted(repo) || !fluxsource.ReconciliationEnabled(spec) ||
-		spec["type"] != "oci" || spec["url"] != "oci://"+r.Repository {
+	data, _, err := unstructured.NestedStringMap(approvals.Object, "data")
+	if err != nil || !managedSource(ns) || !trusted(approvals) || !intent.ApprovedRegistry(data, pkg.Registry, r) {
 		return "", "", invalid
 	}
 	if r.Credential == "" {
-		if _, found := spec["secretRef"]; found {
-			return "", "", invalid
-		}
 		return registryRevision(registry), "", nil
 	}
 	key.Name = intent.ChartSecret(pkg.Registry)
-	ref, _ := spec["secretRef"].(fields)
-	if len(ref) != 1 || ref["name"] != key.Name {
-		return "", "", invalid
-	}
 	secret := &object{Object: fields{"apiVersion": "v1", "kind": "Secret"}}
 	if err := p.live.Get(ctx, key, secret); err != nil {
 		return "", "", err
 	}
-	if !trusted(secret) || secret.Object["type"] != dockerType {
+	if !trusted(secret) || secret.GetLabels()[intent.RegistryCredentialLabel] != r.Credential || secret.Object["type"] != dockerType {
 		return "", "", invalid
 	}
 	encoded, _, _ := unstructured.NestedString(secret.Object, "data", dockerKey)

@@ -69,7 +69,7 @@ func (p provisioner) reconcile(ctx context.Context, key client.ObjectKey) (bool,
 	var revision, pull string
 	if active {
 		a := fluxsource.Application(app.Object)
-		if !intent.UUID(string(app.GetUID())) || !intent.ValidApplication(key.Name, a.Package, a.Version) || a.Digest != "" {
+		if !ordinaryApplication(app, a) {
 			return false, nil
 		}
 		if _, valid := a.MachineReference(); !valid {

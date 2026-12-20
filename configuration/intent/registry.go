@@ -50,12 +50,23 @@ func (r Registry) Valid() bool {
 	return validRepositoryPrefix(r.Repository) && (r.Credential == "" || Name(r.Credential))
 }
 
-// Bootstrap establishes each registry as a chart source before its first use.
+// Bootstrap approves each Registry before its first use.
 func (c Config) ChartRegistries() []string {
 	return slices.Sorted(maps.Keys(c.Registries))
 }
 
-const RegistryCredentialLabel = "chomage.dev/registry-credential"
+const (
+	RegistryCredentialLabel = "chomage.dev/registry-credential"
+	RegistryLabel           = "chomage.dev/registry"
+	RegistryApprovals       = "chomage-registries"
+)
+
+// A public Registry has an explicit empty credential. Missing approval
+// cannot silently downgrade an authenticated source to anonymous access.
+func ApprovedRegistry(data map[string]string, name string, r Registry) bool {
+	credential, present := data[name+".credential"]
+	return present && r.Valid() && data[name] == r.Repository && credential == r.Credential
+}
 
 func ChartSecret(name string) string { return "chomage-registry-" + name }
 

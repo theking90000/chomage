@@ -25,10 +25,10 @@ import (
 func resource(kind string) *object {
 	obj := &object{}
 	obj.SetAPIVersion(intent.LocalAPIVersion)
-	if kind == "ServiceAccount" {
+	if kind == "ServiceAccount" || kind == "ConfigMap" {
 		obj.SetAPIVersion("v1")
 	}
-	if kind == "OCIRepository" || kind == "HelmRepository" {
+	if kind == "OCIRepository" {
 		obj.SetAPIVersion("source.toolkit.fluxcd.io/v1")
 	}
 	if kind == "Kustomization" {
