@@ -139,7 +139,7 @@ func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, inte
 			return nil, nil, err
 		}
 		recipients := []age.Recipient{master.Recipient()}
-		if role == "git-writer" || role == "git-reader" {
+		if role == "git-reader" {
 			recipients = append(recipients, operator.Recipient())
 		}
 		ring[role], err = seal("ssh", key, recipients...)
@@ -196,7 +196,7 @@ func (s *Session) read(c intent.Config) error {
 		if name == "master" || name == "operator" {
 			continue
 		}
-		shared := name == "git-reader" || name == "git-writer" || k.Type == "registry" || k.Type == "wireguard" && name != "recovery-wireguard"
+		shared := name == "git-reader" || k.Type == "registry" || k.Type == "wireguard" && name != "recovery-wireguard"
 		count := 1
 		if shared {
 			count = 2

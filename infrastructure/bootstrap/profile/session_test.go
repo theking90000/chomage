@@ -70,7 +70,7 @@ func TestRecipientBoundaries(t *testing.T) {
 		// Exercise the underlying age identities directly, independent of CLI policy.
 		for _, id := range []*age.X25519Identity{s.master, s.operator} {
 			r, e := age.Decrypt(bytes.NewReader(cipher), id)
-			want := id == s.master && name != "master" || name == "git-reader" || name == "git-writer" || name == "peer" || name == registry.Credential
+			want := id == s.master && name != "master" || name == "git-reader" || name == "peer" || name == registry.Credential
 			if (e == nil) != want {
 				t.Fatalf("incorrect recipient for Key %s", name)
 			}

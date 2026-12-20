@@ -16,7 +16,8 @@ A Key holds one encrypted credential. Its `metadata.name` identifies the credent
 | `age` | `master`, the instance's root identity | Master password |
 | `age` | `operator`, the in-cluster identity | Master identity |
 | `ssh` | `machine` for Debian login or `git-bootstrap` for CLI edits | Master identity |
-| `ssh` | `git-reader` for repository reads or `git-writer` for in-cluster edits | Master or operator identity |
+| `ssh` | `git-reader` for repository reads | Master or operator identity |
+| `ssh` | `git-writer` for editor publication, projected by bootstrap | Master identity |
 | `known-hosts` | `git-host`, the Git server's pinned Ed25519 host key | Master identity |
 | `registry` | Pull credential for one registry host | Master or operator identity |
 | `wireguard` | `recovery-wireguard`, the workstation recovery key | Master identity |
