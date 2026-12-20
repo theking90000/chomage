@@ -24,24 +24,3 @@ All `chomage.dev/v1` resources are namespaced. Each kind links to its field refe
 | `kind` | string | Exact, case-sensitive kind from the index. |
 | `metadata.name` | string | Unique within the kind. Names contain 1–63 lowercase letters, digits or hyphens, start with a letter and end with a letter or digit. Some kinds impose shorter limits. |
 | `spec` | object | Desired configuration. References use the target's `metadata.name`. |
-
-These four fields form the entire Git document. Flux supplies the workload namespace. The pair `kind` and `metadata.name` identifies the resource across files.
-
-The [instance loader](../../configuration/intent/) reads `*.yaml` files recursively. A line containing only `---` separates documents. Strings such as `"on"` and `"yes"` need quotes. Booleans use unquoted `true` or `false`. Optional fields can be omitted. Nulls, anchors, aliases, merges and explicit YAML tags are invalid.
-
-The references include instance validation rules in addition to the Kubernetes schema. `chomage --validate` checks the collection offline. Requirements specific to installation or delivery are marked separately.
-
-## Status conditions
-
-`status` exists only in Kubernetes. Application and Network report a `Ready` condition. A current result has both observed generations equal to `metadata.generation`.
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `status.observedGeneration` | integer | Most recent resource generation the controller evaluated. |
-| `status.conditions` | list of objects | Observations keyed by condition type. |
-| `status.conditions[].type` | string | Name of the observation, such as `Ready`. |
-| `status.conditions[].status` | string | `True`, `False` or `Unknown`. |
-| `status.conditions[].observedGeneration` | integer | Resource generation this condition describes. |
-| `status.conditions[].lastTransitionTime` | timestamp | When the condition last changed between states. |
-| `status.conditions[].reason` | string | Machine-readable reason for the state. |
-| `status.conditions[].message` | string | Additional detail, which may be empty. |
