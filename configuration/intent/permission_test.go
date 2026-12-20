@@ -9,7 +9,7 @@ import (
 
 func TestEditorPermissions(t *testing.T) {
 	c, files := splitFixture(t)
-	if c.HasPermissions("welcome") || c.EditorRules("welcome") != nil {
+	if len(c.Permissions) != 0 {
 		t.Fatal("editor access enabled without a Permission")
 	}
 	path, err := files.Lookup("Application", "welcome")
@@ -30,27 +30,18 @@ func TestEditorPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules := c.EditorRules("welcome")
-	if !c.HasPermissions("welcome") || len(c.ChartRegistries()) != 0 || len(rules) != 2 || !slices.Equal(rules[0].ResourceNames, []string{"example"}) {
-		t.Fatal("missing or misplaced editor grant")
-	}
-	if len(rules[1].Resources) != len(ResourceKinds()) || !slices.Contains(rules[1].Resources, "keys") {
-		t.Fatal("wildcard did not expand to base resources")
-	}
-	for _, resource := range rules[1].Resources {
-		if strings.ContainsAny(resource, "*/") {
-			t.Fatal("wildcard included a sensitive subresource")
-		}
+	if len(c.Permissions) != 2 || !slices.Equal(c.ChartRegistries(), []string{"packages"}) {
+		t.Fatal("permission changed chart delivery")
 	}
 	split, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := split.Compile()
-	if err != nil || !reflect.DeepEqual(got.Permissions, c.Permissions) || !reflect.DeepEqual(got.EditorRules("welcome"), rules) {
+	if err != nil || !reflect.DeepEqual(got.Permissions, c.Permissions) {
 		t.Fatal("permission round trip changed the effective grant", err)
 	}
-	c.GitOps.WorkloadNamespace = ClientNamespace("welcome")
+	c.GitOps.WorkloadNamespace = ApplicationNamespace("welcome")
 	if c.Validate() == nil {
 		t.Fatal("ordinary workloads may not use a client namespace")
 	}

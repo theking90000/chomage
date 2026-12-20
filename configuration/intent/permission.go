@@ -5,56 +5,58 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-
-	rbacv1 "k8s.io/api/rbac/v1"
 )
 
-// Each editor client has its own workload boundary. ValidApplication limits
+// Each application has its own workload boundary. ValidApplication limits
 // the application name to 48 characters, so the result fits a DNS label.
-const ClientPrefix = "chomage-app-"
+const ApplicationAccount = "chomage-app"
+const ApplicationPrefix = "chomage-app-"
 
-func ClientNamespace(application string) string { return ClientPrefix + application }
+func ApplicationNamespace(application string) string { return ApplicationPrefix + application }
 
 // Permission delegates editor operations to one application. Bootstrap is
 // the only writer of the corresponding Kubernetes role and binding.
 type Permission struct {
-	Application string           `yaml:"application"`
-	Rules       []PermissionRule `yaml:"rules"`
+	Application string           `yaml:"application" json:"application"`
+	Rules       []PermissionRule `yaml:"rules" json:"rules"`
 }
 
 // PolicyRule has JSON tags only. Preserve strict YAML field validation and
 // exclude non-resource URLs, which cannot authorize editor operations.
 type PermissionRule struct {
-	APIGroups     []string `yaml:"apiGroups"`
-	Resources     []string `yaml:"resources"`
-	Verbs         []string `yaml:"verbs"`
-	ResourceNames []string `yaml:"resourceNames,omitempty"`
+	APIGroups     []string `yaml:"apiGroups" json:"apiGroups"`
+	Resources     []string `yaml:"resources" json:"resources"`
+	Verbs         []string `yaml:"verbs" json:"verbs"`
+	ResourceNames []string `yaml:"resourceNames,omitempty" json:"resourceNames,omitempty"`
 }
 
 func (c Config) permissionNames() []string { return slices.Sorted(maps.Keys(c.Permissions)) }
 
-func (c Config) HasPermissions(application string) bool {
-	for _, p := range c.Permissions {
-		if p.Application == application {
-			return true
-		}
-	}
-	return false
-}
-
 func (c Config) validatePermissions() error {
 	for _, name := range c.permissionNames() {
 		p := c.Permissions[name]
-		if _, ok := c.Applications[p.Application]; !Name(name) || !ok || BootstrapApplication(p.Application) {
-			return fmt.Errorf("Permission %s must reference a declared ordinary Application", name)
+		if _, ok := c.Applications[p.Application]; !Name(name) || !ok {
+			return fmt.Errorf("Permission %s must reference a declared Application", name)
 		}
-		if len(p.Rules) == 0 {
-			return fmt.Errorf("Permission %s requires at least one rule", name)
+		if err := p.Validate(); err != nil {
+			return fmt.Errorf("Permission %s, %w", name, err)
 		}
-		for i, r := range p.Rules {
-			if err := r.validate(); err != nil {
-				return fmt.Errorf("Permission %s rule %d, %w", name, i+1, err)
-			}
+	}
+	return nil
+}
+
+// Validate checks a single declaration. The caller verifies the referenced
+// Application against the complete collection or the Kubernetes API.
+func (p Permission) Validate() error {
+	if !Name(p.Application) || len(p.Application) > 48 || BootstrapApplication(p.Application) {
+		return errors.New("expected an ordinary Application name")
+	}
+	if len(p.Rules) == 0 {
+		return errors.New("expected at least one rule")
+	}
+	for i, r := range p.Rules {
+		if err := r.validate(); err != nil {
+			return fmt.Errorf("rule %d, %w", i+1, err)
 		}
 	}
 	return nil
@@ -109,27 +111,4 @@ func (r PermissionRule) validate() error {
 		}
 	}
 	return nil
-}
-
-// EditorRules combines validated declarations in a stable order. Expand
-// '*' before granting access so it never implicitly grants subresources.
-func (c Config) EditorRules(application string) []rbacv1.PolicyRule {
-	var rules []rbacv1.PolicyRule
-	for _, name := range c.permissionNames() {
-		p := c.Permissions[name]
-		if p.Application != application {
-			continue
-		}
-		for _, r := range p.Rules {
-			rule := rbacv1.PolicyRule{APIGroups: slices.Clone(r.APIGroups), Resources: slices.Clone(r.Resources), Verbs: slices.Clone(r.Verbs), ResourceNames: slices.Clone(r.ResourceNames)}
-			if slices.Contains(rule.Resources, "*") {
-				rule.Resources = nil
-				for _, kind := range ResourceKinds() {
-					rule.Resources = append(rule.Resources, kind.Resource)
-				}
-			}
-			rules = append(rules, rule)
-		}
-	}
-	return rules
 }
