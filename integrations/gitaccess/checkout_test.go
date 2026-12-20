@@ -15,7 +15,7 @@ func demo(t *testing.T) intent.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "applications"}
+	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}
 	m := c.Machines["beacon"]
 	m.Hostname = "node-one"
 	c.Machines["beacon"] = m

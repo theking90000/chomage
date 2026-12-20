@@ -32,7 +32,7 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 		hubNodeIP: {Address: hubNodeIP, Machine: "beacon", Endpoint: network.Endpoint, Relay: true},
 	}
 	c.Tunnel = &network
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "apps"}
+	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
 	if err = c.Validate(); err != nil {
 		t.Fatal(err)
 	}

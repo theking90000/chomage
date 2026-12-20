@@ -42,7 +42,7 @@ func main() {
 
 func serve() error {
 	ns, name, ok := strings.Cut(os.Getenv("BINDING"), "/")
-	if !ok || !intent.Name(ns) || !intent.Name(name) {
+	if !ok || ns != intent.DefaultSync || !intent.Name(name) {
 		return errors.New("invalid binding")
 	}
 	cfg, err := rest.InClusterConfig()

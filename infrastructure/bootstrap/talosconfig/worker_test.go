@@ -32,8 +32,7 @@ func queued(t *testing.T) *joinFixture {
 	f.c = intent.Config{
 		Cluster: intent.Cluster{Name: "synthetic", Talos: Version, Kubernetes: "v1.37.1", Flux: "v2.10.2",
 			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Prepared}},
-		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main",
-			SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads},
+		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"},
 		Tunnel: &intent.ResolvedNetwork{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Peers: map[string]intent.WireGuardPeer{}},
 		Machines: map[string]intent.Machine{
 			"beacon": {Role: "controlplane", Address: "192.0.2.10"},

@@ -41,10 +41,6 @@ func TestEditorPermissions(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got.Permissions, c.Permissions) {
 		t.Fatal("permission round trip changed the effective grant", err)
 	}
-	c.GitOps.WorkloadNamespace = ApplicationNamespace("welcome")
-	if c.Validate() == nil {
-		t.Fatal("ordinary workloads may not use a client namespace")
-	}
 }
 
 func TestRefuseInvalidPermission(t *testing.T) {

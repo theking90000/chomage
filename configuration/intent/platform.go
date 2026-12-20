@@ -6,18 +6,17 @@ import (
 )
 
 const (
+	DefaultSync       = "chomage-sync"
+	DefaultWorkloads  = "chomage-apps"
 	PlatformName      = "chomage"
 	PlatformSource    = "chomage-platform"
 	OperatorName      = "chomage-operator"
 	OperatorPackage   = "operator"
 	OperatorNamespace = "chomage-system"
 	EditorNamespace   = "chomage-editor"
-	CRDNamespace      = "chomage-crds"
+	PlatformNamespace = DefaultSync
+	CRDSource         = "chomage-crds"
 )
-
-func BootstrapApplication(name string) bool {
-	return name == PlatformName || name == OperatorName || name == CRDNamespace || name == EditorNamespace
-}
 
 func (a Application) ValidPlatform() bool {
 	return ValidApplication(PlatformName, a.Package, a.Version) &&

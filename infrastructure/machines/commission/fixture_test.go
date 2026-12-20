@@ -41,7 +41,7 @@ func inventory(t *testing.T) intent.Config {
 	}
 	c := intent.Config{
 		Cluster: intent.Cluster{Name: "synthetic", Talos: artifacts.Version, Kubernetes: kubernetes, Flux: "v2.10.2", Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Installing}},
-		GitOps:  &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads},
+		GitOps:  &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"},
 		Machines: map[string]intent.Machine{"first": {
 			Hostname: "example", Role: "controlplane", Address: ip, Arch: "amd64", Firmware: "bios",
 			Identity:     intent.Identity{UUID: hardwareID, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 8 << 30},

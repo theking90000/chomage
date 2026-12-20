@@ -127,7 +127,7 @@ func expectedGit(c intent.Config) (map[string]object, error) {
 	}
 	pair := map[string]object{}
 	for _, kind := range []string{"GitRepository", "Kustomization"} {
-		doc := all[kind+"/"+c.GitOps.SyncNamespace+"/"+flux.Binding]
+		doc := all[kind+"/"+intent.DefaultSync+"/"+flux.Binding]
 		if doc == nil {
 			return nil, errExport
 		}

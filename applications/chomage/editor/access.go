@@ -18,9 +18,9 @@ var errAccess = errors.New("editor access unavailable")
 // Ignore status churn, but invalidate review on credential rotation, object
 // replacement or any change to the live source or sync specification.
 type grant struct {
-	URL, Workloads, SourceUID, SyncUID string
-	SourceGeneration, SyncGeneration   int64
-	Credentials                        [32]byte
+	URL, SourceUID, SyncUID          string
+	SourceGeneration, SyncGeneration int64
+	Credentials                      [32]byte
 }
 
 func (s *server) resolve(ctx context.Context, profile string) (grant, error) {
@@ -35,10 +35,10 @@ func (s *server) resolve(ctx context.Context, profile string) (grant, error) {
 		ref == nil || *ref != (source.GitRepositoryRef{Branch: "main"}) || repo.Spec.SecretRef == nil || repo.Spec.SecretRef.Name != "git-reader" ||
 		from.Kind != "GitRepository" || from.Name != repo.Name || (from.Namespace != "" && from.Namespace != repo.Namespace) ||
 		sync.Spec.Path != "./" || sync.Spec.ServiceAccountName != "chomage-reconcile" ||
-		!intent.Name(sync.Spec.TargetNamespace) || sync.Spec.SourceRef.APIVersion != "" && sync.Spec.SourceRef.APIVersion != "source.toolkit.fluxcd.io/v1" {
+		sync.Spec.TargetNamespace != intent.DefaultWorkloads || sync.Spec.SourceRef.APIVersion != "" && sync.Spec.SourceRef.APIVersion != "source.toolkit.fluxcd.io/v1" {
 		return grant{}, errAccess
 	}
-	g := grant{URL: repo.Spec.URL, Workloads: sync.Spec.TargetNamespace, SourceUID: string(repo.UID), SyncUID: string(sync.UID), SourceGeneration: repo.Generation, SyncGeneration: sync.Generation}
+	g := grant{URL: repo.Spec.URL, SourceUID: string(repo.UID), SyncUID: string(sync.UID), SourceGeneration: repo.Generation, SyncGeneration: sync.Generation}
 	h := sha256.New()
 	var reader, hosts []byte
 	for _, role := range []string{"git-reader", "git-writer"} {

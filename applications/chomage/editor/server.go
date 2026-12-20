@@ -115,11 +115,6 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	defer repo.Close()
 	base := repo.Revision()
 	files := repo.Files()
-	config, err := files.Draft()
-	if err != nil || config.GitOps == nil || config.GitOps.SyncNamespace != s.binding.Namespace || config.GitOps.WorkloadNamespace != g.Workloads {
-		http.Error(w, "instance does not match the live binding", 409)
-		return
-	}
 	before, err := editor.List(files)
 	if err != nil {
 		http.Error(w, "invalid declarations", 422)
@@ -188,7 +183,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		deny(w, err)
 		return
 	}
-	revision, err := repo.Publish(ctx, "Update "+config.Cluster.Name+" resources")
+	revision, err := repo.Publish(ctx, "Update "+repo.ClusterName()+" resources")
 	if errors.Is(err, gitaccess.ErrRevision) {
 		http.Error(w, "main changed, refresh and review again", 409)
 		return

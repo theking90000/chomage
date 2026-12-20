@@ -162,7 +162,7 @@ func additional(before, after specs, ops []editor.Operation) ([]permission, erro
 		switch id.Kind {
 		case "Cluster":
 			// Only the workstation can move trust, repository or delegation boundaries.
-			for _, field := range []string{"trust", "operator", "repository", "syncNamespace", "workloadNamespace", "registry", "charts"} {
+			for _, field := range []string{"trust", "operator", "repository", "registry", "charts"} {
 				if !reflect.DeepEqual(old[field], next[field]) {
 					return nil, errAccess
 				}

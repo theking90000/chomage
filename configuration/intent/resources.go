@@ -9,22 +9,15 @@ import (
 )
 
 type ClusterSpec struct {
-	Network           string         `yaml:"network,omitempty"`
-	Operator          OperatorConfig `yaml:"operator,omitempty"`
-	Registry          string         `yaml:"registry,omitempty"`
-	Repository        string         `yaml:"repository,omitempty"`
-	Charts            string         `yaml:"charts,omitempty"`
-	Talos             string         `yaml:"talos"`
-	Kubernetes        string         `yaml:"kubernetes"`
-	Flux              string         `yaml:"flux"`
-	SyncNamespace     string         `yaml:"syncNamespace,omitempty"`
-	WorkloadNamespace string         `yaml:"workloadNamespace,omitempty"`
+	Network    string         `yaml:"network,omitempty"`
+	Operator   OperatorConfig `yaml:"operator,omitempty"`
+	Registry   string         `yaml:"registry,omitempty"`
+	Repository string         `yaml:"repository,omitempty"`
+	Charts     string         `yaml:"charts,omitempty"`
+	Talos      string         `yaml:"talos"`
+	Kubernetes string         `yaml:"kubernetes"`
+	Flux       string         `yaml:"flux"`
 }
-
-const (
-	DefaultSync      = "chomage-sync"
-	DefaultWorkloads = "chomage-apps"
-)
 
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
@@ -35,12 +28,6 @@ func (c Config) ClusterResource() ClusterSpec {
 	}
 	if g := c.GitOps; g != nil {
 		s.Repository = g.Repository
-		if g.SyncNamespace != DefaultSync {
-			s.SyncNamespace = g.SyncNamespace
-		}
-		if g.WorkloadNamespace != DefaultWorkloads {
-			s.WorkloadNamespace = g.WorkloadNamespace
-		}
 	}
 	return s
 }
@@ -107,8 +94,6 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, errors.New("only one Cluster is allowed per instance")
 			}
 			var s offlineCluster
-			// Default only omitted fields. Explicit values must pass namespace validation.
-			s.SyncNamespace, s.WorkloadNamespace = DefaultSync, DefaultWorkloads
 			if err := content(r, &s); err != nil {
 				return Config{}, err
 			}
@@ -119,9 +104,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			c.Charts = s.Charts
 			c.Registry = s.Registry
 			if s.Repository != "" {
-				c.GitOps = &GitOps{Repository: s.Repository, Branch: "main", SyncNamespace: s.SyncNamespace, WorkloadNamespace: s.WorkloadNamespace}
-			} else if r.hasSpecField("syncNamespace") || r.hasSpecField("workloadNamespace") {
-				return Config{}, errors.New("namespaces require a repository")
+				c.GitOps = &GitOps{Repository: s.Repository, Branch: "main"}
 			}
 		case "Registry":
 			if err := decodeNamed(r, &c.Registries); err != nil {

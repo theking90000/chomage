@@ -21,7 +21,7 @@ func splitFixture(t *testing.T) (Config, Files) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &GitOps{Repository: repository, Branch: "main", SyncNamespace: DefaultSync, WorkloadNamespace: DefaultWorkloads}
+	c.GitOps = &GitOps{Repository: repository, Branch: "main"}
 	c.Charts = "oci://charts.example.org/project"
 	c.Registries = map[string]Registry{"packages": {Repository: "registry.example.org/project"}}
 	c.Applications = map[string]Application{"welcome": {
@@ -248,9 +248,8 @@ func TestStrictResourceStreams(t *testing.T) {
 		{"ambiguous-machine-name", "name: beacon", "name: on"},
 		{"boolean-retired-name", "name: former", "name: false"},
 		{"boolean-hostname", "role: controlplane", "role: controlplane\n  hostname: true"},
-		{"boolean-namespace", "talos:", "syncNamespace: true\n  talos:"},
-		{"empty-sync-namespace", "talos:", "syncNamespace: \"\"\n  talos:"},
-		{"empty-workload-namespace", "talos:", "workloadNamespace: \"\"\n  talos:"},
+		{"sync-namespace", "talos:", "syncNamespace: my-sync\n  talos:"},
+		{"workload-namespace", "talos:", "workloadNamespace: my-apps\n  talos:"},
 		{"empty-application-digest", "version: 1.2.3", "version: 1.2.3\n  digest: \"\""},
 		{"scalar-package", "package:\n    registry: packages\n    name: http", "package: http"},
 		{"missing-registry", "    registry: packages\n", ""},

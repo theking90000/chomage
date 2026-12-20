@@ -44,7 +44,8 @@ func (b *Bare) Close() error {
 	return os.RemoveAll(dir)
 }
 
-func (b *Bare) Revision() string { return b.repo.commit }
+func (b *Bare) Revision() string    { return b.repo.commit }
+func (b *Bare) ClusterName() string { return b.cluster }
 
 func (b *Bare) Files() intent.Files {
 	result := intent.Files{}

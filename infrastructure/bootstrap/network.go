@@ -83,7 +83,7 @@ func recordNetworkVerification(ctx context.Context, a observe.Access, desired in
 	if err != nil {
 		return err
 	}
-	ns := desired.GitOps.WorkloadNamespace
+	const ns = intent.DefaultWorkloads
 	path := "/apis/" + intent.LocalAPIVersion + "/namespaces/" + ns + "/networks/" + name
 	b, err := a.Kubernetes(ctx, "GET", path, nil, 1<<20)
 	if err != nil {

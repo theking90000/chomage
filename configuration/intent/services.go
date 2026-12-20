@@ -12,10 +12,8 @@ import (
 )
 
 type GitOps struct {
-	Repository        string `yaml:"repository"`
-	Branch            string `yaml:"branch"`
-	SyncNamespace     string `yaml:"syncNamespace"`
-	WorkloadNamespace string `yaml:"workloadNamespace"`
+	Repository string `yaml:"repository"`
+	Branch     string `yaml:"branch"`
 }
 
 // Application selects an exact package version. Bootstrap resolves the
@@ -97,20 +95,6 @@ func (g GitOps) validate() error {
 	if !g.SingleBranch() {
 		return errors.New("the instance must use main")
 	}
-	if g.SyncNamespace == CRDNamespace || g.WorkloadNamespace == CRDNamespace {
-		return errors.New("chomage-crds is reserved for the schema installer")
-	}
-	if g.SyncNamespace == OperatorNamespace || g.WorkloadNamespace == OperatorNamespace {
-		return errors.New("chomage-system is reserved for bootstrap")
-	}
-	if g.SyncNamespace == g.WorkloadNamespace {
-		return errors.New("isolate sync credentials from the workload namespace")
-	}
-	for _, ns := range []string{g.SyncNamespace, g.WorkloadNamespace} {
-		if !Name(ns) || ns == EditorNamespace || ns == "default" || ns == "flux-system" || strings.HasPrefix(ns, "kube-") || strings.HasPrefix(ns, ApplicationPrefix) {
-			return errors.New("dedicated sync and workload namespaces required")
-		}
-	}
 	return nil
 }
 
@@ -159,10 +143,7 @@ func (c Config) validateApplications() error {
 		if _, ok := c.PackagePath(a.Package); !ok {
 			return fmt.Errorf("application %s requires a declared package.registry and valid OCI path", name)
 		}
-		if BootstrapApplication(name) {
-			if name != PlatformName {
-				return errors.New("platform component release names are reserved")
-			}
+		if name == PlatformName {
 			if err := c.DeliveryPrerequisites(); err != nil {
 				return err
 			}

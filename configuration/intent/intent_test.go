@@ -32,7 +32,7 @@ func TestCollisions(t *testing.T) {
 	}
 }
 
-func TestRepositoryAndNamespaces(t *testing.T) {
+func TestRepository(t *testing.T) {
 	for _, source := range []string{"git@git.example.org:group/instance.git", "https://git.example.org/group/instance.git", repository} {
 		normalized, err := SSHRepository(source)
 		if err != nil || normalized != repository {
@@ -51,20 +51,13 @@ func TestRepositoryAndNamespaces(t *testing.T) {
 		t.Fatal("wrong host")
 	}
 	c.GitOps.Repository = "ssh://git@git.example.org:2222/group/instance.git"
-	c.GitOps.SyncNamespace, c.GitOps.WorkloadNamespace = "git-reader", "apps"
 	f, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.Compile()
 	if err != nil || got.GitOps == nil || *got.GitOps != *c.GitOps || got.GitOps.Host() != "[git.example.org]:2222" {
-		t.Fatal("custom namespace or SSH port changed", err)
-	}
-	for _, ns := range []string{"default", "flux-system", "kube-system", "git-reader", "INVALID"} {
-		c.GitOps.WorkloadNamespace = ns
-		if c.Validate() == nil {
-			t.Fatal("accepted unsafe namespace")
-		}
+		t.Fatal("SSH port changed", err)
 	}
 	c.GitOps = nil
 	if c.Validate() == nil {

@@ -76,7 +76,7 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *transaction, *upst
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	c := intent.Config{Machines: map[string]intent.Machine{},
 		Cluster: intent.Cluster{Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
-		GitOps:  &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads, Branch: "main"}}
+		GitOps:  &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}}
 	s, k, err := profile.New(t.Context(), c, profile.InitialKeys{})
 	must(t, err)
 	t.Cleanup(s.Close)

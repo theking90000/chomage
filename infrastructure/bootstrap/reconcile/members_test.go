@@ -14,7 +14,7 @@ import (
 
 func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T) {
 	c, s := sample(t)
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "apps"}
+	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
 	hubKey, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
 	if err != nil {
 		t.Fatal(err)

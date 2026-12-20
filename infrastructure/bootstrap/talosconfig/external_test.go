@@ -13,7 +13,7 @@ import (
 func TestExternalPeerChangesPreserveRecovery(t *testing.T) {
 	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "apps"}
+	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
 	public := func(b byte) string {
 		key, e := networking.PublicKey(bytes.Repeat([]byte{b}, 32))
 		must(t, e)

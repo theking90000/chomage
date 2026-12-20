@@ -24,7 +24,7 @@ Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. E
 | Edit a Registry with a credential before or after the change | Also require the same verb on `registries/credential`. |
 | Retrieve encrypted Key material | Named `get` on both `keys` and `keys/ciphertext`. Lists and ordinary reads expose only the Key type. Previews show the type and SHA-256 of the encoded ciphertext. |
 
-Even a broad grant cannot replace machine identity pins, change Cluster trust, repository, namespaces, registry selection or operator delegation, or alter foundational Keys. Only non-recovery WireGuard and registry Keys may be edited with explicit Key write permissions. Supply already encrypted material. Collection validation checks format and references. Only the workstation can run the full recovery check.
+Even a broad grant cannot replace machine identity pins, change Cluster trust, repository, registry selection or operator delegation, or alter foundational Keys. Only non-recovery WireGuard and registry Keys may be edited with explicit Key write permissions. Supply already encrypted material. Collection validation checks format and references. Only the workstation can run the full recovery check.
 
 ## One edit
 

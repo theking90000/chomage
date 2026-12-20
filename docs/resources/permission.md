@@ -20,7 +20,7 @@ spec:
 
 ## Rules
 
-- `application` names a declared Application outside the reserved platform releases. Multiple Permissions for the same application add their rules together.
+- `application` names a declared Application other than `Application/chomage`. Multiple Permissions for the same application add their rules together.
 - `rules` requires at least one entry. Each entry requires `apiGroups: [editor.chomage.dev]`, a list of plural `resources` and a list of `verbs`. This group authorizes editor requests only.
 - Use `get`, `list`, `create`, `patch` and `delete`. Patching or deleting also requires `get`. Optional `resourceNames` restricts individual operations to the listed names. Give `list` its own unrestricted rule if needed.
 - Use `resources: ["*"]` alone for reads across base kinds. It excludes [sensitive subresources](../../applications/chomage/editor/README.md#permissions). Writes require explicit resource names.
@@ -30,9 +30,9 @@ spec:
 
 Flux applies each Permission alongside its Application. The operator compares the declared rules and subject with the live Role and RoleBinding. It can read these objects and update Permission status. Only bootstrap can change the grants.
 
-1. Commit and push the declaration. Inspect it with `chomage kubectl -n chomage-apps describe permission edit-laptop` using your configured workload namespace.
+1. Commit and push the declaration. Inspect it with `chomage kubectl -n chomage-apps describe permission edit-laptop`.
 2. Review the committed rules and run `chomage --plan`. Run `chomage` to apply the change with master authority.
-3. Bootstrap creates a Role and RoleBinding named `permission-edit-laptop` in the Cluster's sync namespace. The binding selects `chomage-app-<Application UID>` in `chomage-app-console`. The operator checks again within 30 seconds.
+3. Bootstrap creates a Role and RoleBinding named `permission-edit-laptop` in `chomage-sync`. The binding selects `chomage-app-<Application UID>` in `chomage-app-console`. The operator checks again within 30 seconds.
 
 Removing a rule or deleting the Permission in Git leaves the old access effective until bootstrap runs. The CLI inventories the managed Roles and bindings even after Flux deletes the Permission. Changing a grant leaves the Application, namespace, accounts and HelmRelease in place.
 

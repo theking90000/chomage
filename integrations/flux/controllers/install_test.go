@@ -29,7 +29,6 @@ func withCharts(t *testing.T, c intent.Config) intent.Config {
 	t.Helper()
 	c.GitOps = &intent.GitOps{
 		Repository: "ssh://git@example.org/owner/instance.git", Branch: "main",
-		SyncNamespace: "chomage-sync", WorkloadNamespace: "chomage-apps",
 	}
 	c.Charts = "oci://registry.example.org/charts"
 	if err := c.Validate(); err != nil {

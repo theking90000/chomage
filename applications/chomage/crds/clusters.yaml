@@ -36,9 +36,6 @@ spec:
                   type: string
                 repository:
                   type: string
-                syncNamespace:
-                  pattern: ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
-                  type: string
                 talos:
                   type: string
                 # Keep stored values readable through upgrades. Reject input
@@ -47,9 +44,6 @@ spec:
                   description: Reserved for reading historical objects only.
                   type: object
                   x-kubernetes-preserve-unknown-fields: true
-                workloadNamespace:
-                  pattern: ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
-                  type: string
               x-kubernetes-validations:
                 - rule: "!has(self.trust)"
                   message: Omit spec.trust. Bootstrap derives CA pins and observes cluster identity.

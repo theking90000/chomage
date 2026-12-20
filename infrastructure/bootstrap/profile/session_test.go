@@ -14,7 +14,7 @@ func TestRecipientBoundaries(t *testing.T) {
 
 	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
 	c := intent.Config{Cluster: intent.Cluster{Name: "example", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
-		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main", SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads}}
+		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}}
 	s, ring, err := New(t.Context(), c, InitialKeys{})
 	if err != nil {
 		t.Fatal(err)

@@ -41,7 +41,7 @@ func (c Config) validatePermissions() error {
 // Validate checks a single declaration. The caller verifies the referenced
 // Application against the complete collection or the Kubernetes API.
 func (p Permission) Validate() error {
-	if !Name(p.Application) || len(p.Application) > 48 || BootstrapApplication(p.Application) {
+	if !Name(p.Application) || len(p.Application) > 48 || p.Application == PlatformName {
 		return errors.New("expected an ordinary Application name")
 	}
 	if len(p.Rules) == 0 {

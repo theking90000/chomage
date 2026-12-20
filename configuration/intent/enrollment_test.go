@@ -31,7 +31,7 @@ func enrollment(t *testing.T) Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &GitOps{Repository: repository, Branch: "main", SyncNamespace: DefaultSync, WorkloadNamespace: DefaultWorkloads}
+	c.GitOps = &GitOps{Repository: repository, Branch: "main"}
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon-node"
 	m.Provisioning = &Provisioning{Address: "192.0.2.10", User: "debian", Port: 2222, HostKey: syntheticHostKey(t, 1), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"}
