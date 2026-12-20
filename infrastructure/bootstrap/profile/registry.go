@@ -1,32 +1,12 @@
 package profile
 
-import (
-	"bytes"
-	"encoding/base64"
-	"encoding/json"
-	"errors"
-	"strings"
-
-	"github.com/theking90000/chomage/configuration/intent"
-)
-
-type login struct {
-	Auth string `json:"auth"`
-}
-type dockerConfig struct {
-	Auths map[string]login `json:"auths"`
-}
+import "github.com/theking90000/chomage/configuration/intent"
 
 // Seal only this registry login. Never import an entire workstation Docker config.
 func (s *Session) AddRegistryCredential(files intent.Files, name string, r intent.Registry, username string, token []byte) error {
-	if !r.Valid() || r.Credential == "" || username == "" || strings.ContainsAny(username, ":\r\n\x00") || len(token) == 0 || len(token) > 16384 || bytes.ContainsAny(token, "\r\n\x00") {
-		return errors.New("invalid registry login")
-	}
-	pair := append([]byte(username+":"), token...)
-	defer clear(pair)
-	raw, err := json.Marshal(dockerConfig{map[string]login{r.Host(): {base64.StdEncoding.EncodeToString(pair)}}})
+	raw, err := intent.EncodeRegistryLogin(r, username, token)
 	if err != nil {
-		return errOwner
+		return err
 	}
 	defer clear(raw)
 	key, err := seal("registry", raw, s.master.Recipient(), s.operator.Recipient())
@@ -57,30 +37,16 @@ func (s *Session) PullLogin() (string, []byte, error) {
 }
 
 func decodeLogin(c intent.Config, name string, raw []byte) (string, []byte, bool) {
-	var config dockerConfig
-	if json.Unmarshal(raw, &config) != nil || len(config.Auths) != 1 {
-		return "", nil, false
-	}
-	canonical, err := json.Marshal(config)
-	defer clear(canonical)
-	if err != nil || !bytes.Equal(raw, canonical) {
-		return "", nil, false
-	}
-	for host, login := range config.Auths {
-		b, err := base64.StdEncoding.Strict().DecodeString(login.Auth)
-		defer clear(b)
-		user, token, ok := bytes.Cut(b, []byte(":"))
-		if err != nil || !ok || len(user) == 0 || len(token) == 0 || bytes.ContainsAny(b, "\r\n\x00") {
-			return "", nil, false
-		}
-		for _, r := range c.Registries {
-			if r.Credential == name && host != r.Host() {
+	var host string
+	for _, r := range c.Registries {
+		if r.Credential == name {
+			if host != "" && host != r.Host() {
 				return "", nil, false
 			}
+			host = r.Host()
 		}
-		return string(user), bytes.Clone(token), true
 	}
-	return "", nil, false
+	return intent.DecodeRegistryLogin(raw, host)
 }
 
 // RegistryAuth projects the credentials of the declared registries.
