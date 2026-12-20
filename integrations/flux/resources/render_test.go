@@ -22,7 +22,7 @@ func config(t *testing.T) intent.Config {
 	if e != nil {
 		t.Fatal(e)
 	}
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "applications"}
+	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}
 	return c
 }
 
@@ -48,14 +48,14 @@ func TestScopeAndCredentials(t *testing.T) {
 			}
 			raw := string(b)
 			if o.Kind == "Role" {
-				if strings.Contains(raw, `"*"`) || strings.Contains(raw, "persistentvolumeclaims") || o.Metadata.Namespace != c.GitOps.WorkloadNamespace {
+				if strings.Contains(raw, `"*"`) || strings.Contains(raw, "persistentvolumeclaims") || o.Metadata.Namespace != intent.DefaultWorkloads {
 					t.Fatal("excess privilege")
 				}
 				if o.Metadata.Name == Reconciler && (strings.Contains(raw, "secrets") || strings.Contains(raw, "deployments") || strings.Contains(raw, "helmreleases") || strings.Contains(raw, "configmaps") || !strings.Contains(raw, "chomage.dev")) {
 					t.Fatal("reconciler privilege")
 				}
 			}
-			if o.Kind == "Secret" && (!strings.Contains(raw, `"immutable":true`) || o.Metadata.Namespace != c.GitOps.SyncNamespace) {
+			if o.Kind == "Secret" && (!strings.Contains(raw, `"immutable":true`) || o.Metadata.Namespace != intent.DefaultSync) {
 				t.Fatal("secret scope")
 			}
 			if o.Kind == "GitRepository" && (!strings.Contains(raw, `"branch":"main"`) || !strings.Contains(raw, "!*.yaml") || strings.Contains(raw, "sparseCheckout")) {
@@ -67,7 +67,7 @@ func TestScopeAndCredentials(t *testing.T) {
 					t.Fatal("unsafe reconciliation")
 				}
 			}
-			if o.Kind == "HelmRepository" && (!strings.Contains(raw, repo) || o.Metadata.Namespace != "applications") {
+			if o.Kind == "HelmRepository" && (!strings.Contains(raw, repo) || o.Metadata.Namespace != intent.DefaultWorkloads) {
 				t.Fatal("wrong chart source")
 			}
 		}
@@ -128,7 +128,7 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 `
 	p := filepath.Join(dir, "é #2, group.yaml")
 	run := func() (string, error) {
-		cmd := exec.CommandContext(t.Context(), "flux", "build", "kustomization", Binding, "--namespace", "sync", "--dry-run", "--in-memory-build", "--kustomization-file", binding, "--path", src)
+		cmd := exec.CommandContext(t.Context(), "flux", "build", "kustomization", Binding, "--namespace", intent.DefaultSync, "--dry-run", "--in-memory-build", "--kustomization-file", binding, "--path", src)
 		cmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
 		out, e := cmd.CombinedOutput()
 		return string(out), e
@@ -148,7 +148,7 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 		if err == io.EOF {
 			break
 		}
-		if err != nil || o.APIVersion != intent.LocalAPIVersion || o.Metadata.Namespace != "applications" {
+		if err != nil || o.APIVersion != intent.LocalAPIVersion || o.Metadata.Namespace != intent.DefaultWorkloads {
 			t.Fatalf("unexpected resource %v %v", o, err)
 		}
 		got[o.Kind+"/"+o.Metadata.Name] = true

@@ -150,17 +150,7 @@ func component(obj map[string]any) bool {
 			field(spec, "layerSelector", "mediaType") == "application/vnd.cncf.helm.chart.content.v1.tar+gzip" &&
 			field(spec, "layerSelector", "operation") == "copy"
 	case "HelmRelease":
-		if field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" ||
-			field(spec, "releaseName") != name || field(spec, "serviceAccountName") != c.Installer ||
-			!source.PlatformChartRef(spec, name, c.Namespace) {
-			return false
-		}
-		for _, key := range []string{"targetNamespace", "storageNamespace"} {
-			if ns, set := spec[key]; set && ns != c.Namespace {
-				return false
-			}
-		}
-		if field(spec, "install", "crds") != "Skip" || field(spec, "upgrade", "crds") != "Skip" {
+		if field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec) {
 			return false
 		}
 		if field(spec, "values", "image", "repository") != "${registry}/images/"+c.Chart || !intent.Digest(field(spec, "values", "image", "digest")) {

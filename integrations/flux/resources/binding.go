@@ -4,7 +4,6 @@ package resources
 import (
 	"encoding/base64"
 	"encoding/json"
-	"slices"
 	"time"
 
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
@@ -73,15 +72,22 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		return nil
 	}
 	g := c.GitOps
-	syncNS, apps := g.SyncNamespace, g.WorkloadNamespace
+	const syncNS, apps = intent.DefaultSync, intent.DefaultWorkloads
 	verbs := resourceVerbs()
 	const rbac = "rbac.authorization.k8s.io"
 	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": instanceResources(), "verbs": verbs}}
 	if c.Charts != "" {
 		rules = append(rules, kubernetes.Fields{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": verbs})
 	}
-	objects := []kubernetes.Object{
-		namespace(syncNS), namespace(apps),
+	objects := []kubernetes.Object{namespace(syncNS), namespace(apps)}
+	var dependencies []kustomizev1.DependencyReference
+	if c.PlatformRef() != "" {
+		for _, ns := range PlatformNamespaces() {
+			objects = append(objects, namespace(ns))
+		}
+		dependencies = []kustomizev1.DependencyReference{{Name: intent.CRDSource}}
+	}
+	objects = append(objects,
 		kubernetes.Resource("v1", "ServiceAccount", syncNS, Reconciler, kubernetes.Fields{"automountServiceAccountToken": false}),
 		kubernetes.Resource(rbac+"/v1", "Role", apps, Reconciler, kubernetes.Fields{
 			"rules": rules,
@@ -97,7 +103,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		kubernetes.Resource(sourcev1.GroupVersion.String(), "GitRepository", syncNS, Binding, kubernetes.Fields{
 			"spec": fluxSpec(sourcev1.GitRepositorySpec{URL: g.Repository, Ignore: new(ignore), Interval: metav1.Duration{Duration: time.Minute}, Reference: &sourcev1.GitRepositoryRef{Branch: g.Branch}, SecretRef: &meta.LocalObjectReference{Name: KeySecret}}),
 		}),
-	}
+	)
 	if c.Charts != "" {
 		names := c.ChartRegistries()
 		if c.Registry == "" && c.PlatformRef() == "" && len(names) == 0 {
@@ -107,20 +113,18 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			objects = append(objects, ChartSource(apps, name, c.Registries[name]))
 		}
 		if c.PlatformRef() != "" {
-			objects = slices.Insert(objects, 2, namespace(CRDs), namespace(intent.OperatorNamespace), namespace(Editor))
-			objects = append(objects, crdResources(verbs)...)
-			objects = append(objects, operatorResources(c, verbs)...)
+			objects = append(objects, crdResources()...)
+			objects = append(objects, operatorResources(verbs)...)
 			objects = append(objects, provisionerResources(c, verbs)...)
 			objects = append(objects, editorResources(syncNS, verbs)...)
 			objects = append(objects, platformResources(c)...)
 			objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
 		}
 	}
-	// Delivery activates this binding after the APIs and accounts exist, before the operator rollout.
 	objects = append(objects, kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", syncNS, Binding, kubernetes.Fields{
 		"spec": fluxSpec(kustomizev1.KustomizationSpec{
 			Interval: metav1.Duration{Duration: time.Minute}, Timeout: &metav1.Duration{Duration: 2 * time.Minute}, Path: "./", Prune: true, DeletionPolicy: "Orphan",
-			ServiceAccountName: Reconciler, TargetNamespace: apps,
+			ServiceAccountName: Reconciler, TargetNamespace: apps, DependsOn: dependencies,
 			SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
 		}),
 	}))

@@ -20,7 +20,7 @@ func TestProvisionerScope(t *testing.T) {
 		if o.Kind == "Role" {
 			rules := o.Fields["rules"].([]fields)
 			last := rules[len(rules)-1]
-			if o.Metadata.Namespace != c.GitOps.WorkloadNamespace || !slices.Equal(last["resourceNames"].([]string), []string{intent.ChartSecret("private")}) || !slices.Equal(last["verbs"].([]string), []string{"get"}) {
+			if o.Metadata.Namespace != intent.DefaultWorkloads || !slices.Equal(last["resourceNames"].([]string), []string{intent.ChartSecret("private")}) || !slices.Equal(last["verbs"].([]string), []string{"get"}) {
 				t.Fatal("unexpected chart credential scope")
 			}
 		}

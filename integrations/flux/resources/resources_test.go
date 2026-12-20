@@ -16,7 +16,7 @@ func TestSchemaInstaller(t *testing.T) {
 	type fields = kubernetes.Fields
 	var names []string
 	var expression string
-	for _, o := range crdResources(nil) {
+	for _, o := range crdResources() {
 		switch o.Kind {
 		case "ClusterRole":
 			for _, rule := range o.Fields["rules"].([]fields) {
@@ -34,9 +34,9 @@ func TestSchemaInstaller(t *testing.T) {
 			t.Fatal("bootstrap must not install schemas directly")
 		}
 	}
-	files, err := filepath.Glob("../../../applications/chomage/crds/chart/crds/*.yaml")
+	files, err := filepath.Glob("../../../applications/chomage/crds/*.yaml")
 	if err != nil || len(files) == 0 || len(names) != len(files) {
-		t.Fatal("chart and installer grants disagree", err)
+		t.Fatal("schema files and installer grants disagree", err)
 	}
 	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType))
 	if err != nil {
@@ -64,19 +64,19 @@ func TestSchemaInstaller(t *testing.T) {
 		}
 		var o kubernetes.Object
 		if e = yaml.Unmarshal(raw, &o); e != nil || o.Kind != "CustomResourceDefinition" || !slices.Contains(names, o.Metadata.Name) {
-			t.Fatal("unapproved chart entry", path, e)
+			t.Fatal("unapproved schema entry", path, e)
 		}
 		var crd struct {
 			Spec struct{ Names struct{ Kind, Plural string } }
 		}
 		if err := yaml.Unmarshal(raw, &crd); err != nil || intent.ResourceName(crd.Spec.Names.Kind) != crd.Spec.Names.Plural || crd.Spec.Names.Plural+".chomage.dev" != o.Metadata.Name {
-			t.Fatal("editor and chart resource names disagree", path)
+			t.Fatal("editor and schema resource names disagree", path)
 		}
 		check(o, nil, true)
 		prior := fields{OwnerLabel: "unrelated"}
 		old := fields{"metadata": fields{"labels": prior}}
 		check(o, old, false)
-		prior["helm.toolkit.fluxcd.io/name"], prior["helm.toolkit.fluxcd.io/namespace"] = CRDs, CRDs
+		prior["kustomize.toolkit.fluxcd.io/name"], prior["kustomize.toolkit.fluxcd.io/namespace"] = intent.CRDSource, intent.PlatformNamespace
 		check(o, old, true)
 		o.Metadata.Name = "others.chomage.dev"
 		check(o, nil, false)
@@ -85,7 +85,7 @@ func TestSchemaInstaller(t *testing.T) {
 
 func TestBundleApplyScope(t *testing.T) {
 	c := config(t)
-	want := map[string]string{CRDs: CRDs, intent.OperatorNamespace: Operator, Editor: Editor}
+	want := map[string]string{intent.OperatorNamespace: Operator, Editor: Editor}
 	for _, o := range platformResources(c) {
 		if o.Kind != "Role" {
 			continue
@@ -111,14 +111,13 @@ func TestBundleApplyScope(t *testing.T) {
 }
 
 func TestControllerReadsAndDelegation(t *testing.T) {
-	c := config(t)
 	reads := map[string][]string{
 		Operator:          {"applications", "clusters", "machines", "registries", "permissions"},
 		NetworkController: {"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"},
 		OperatorSync:      {"kustomizations"},
 		SelfUpdate:        {"ocirepositories"},
 	}
-	for _, o := range append(operatorResources(c, nil), selfUpdateResources(true)...) {
+	for _, o := range append(operatorResources(nil), selfUpdateResources(true)...) {
 		want, ok := reads[o.Metadata.Name]
 		if o.Kind != "Role" || !ok {
 			continue
@@ -126,17 +125,17 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		rules := o.Fields["rules"].([]kubernetes.Fields)
 		rule := rules[0]
 		verbs := []string{"get", "list", "watch"}
-		ns := c.GitOps.WorkloadNamespace
+		ns := intent.DefaultWorkloads
 		named := ""
 		switch o.Metadata.Name {
 		case OperatorSync:
-			ns, named, verbs = c.GitOps.SyncNamespace, Binding, []string{"get"}
+			ns, named, verbs = intent.DefaultSync, Binding, []string{"get"}
 			if len(rules) != 2 || !slices.Equal(rules[1]["resources"].([]string), []string{"roles", "rolebindings"}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
 				t.Fatal("permission observations require exact read-only access")
 			}
 			rules = rules[:1]
 		case SelfUpdate:
-			ns, named, verbs = intent.OperatorNamespace, intent.PlatformSource, []string{"get", "patch"}
+			ns, named, verbs = intent.PlatformNamespace, intent.PlatformSource, []string{"get", "patch"}
 		}
 		if o.Metadata.Namespace != ns || !slices.Equal(rule["resources"].([]string), want) || !slices.Equal(rule["verbs"].([]string), verbs) ||
 			named != "" && (len(rules) != 1 || !slices.Equal(rule["resourceNames"].([]string), []string{named})) {

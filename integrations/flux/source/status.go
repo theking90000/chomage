@@ -52,14 +52,6 @@ func ReconciliationEnabled(spec map[string]any) bool {
 	return !present || suspended == false
 }
 
-// PlatformChartRef requires the component's own OCIRepository. Flux resolves
-// an omitted chartRef namespace in the HelmRelease's namespace.
-func PlatformChartRef(spec map[string]any, name, namespace string) bool {
-	ref, _ := spec["chartRef"].(map[string]any)
-	ns, present := ref["namespace"]
-	return ref["kind"] == "OCIRepository" && ref["name"] == name && (!present || ns == namespace)
-}
-
 // SyncedBy checks Flux ownership independently of a resource's file path.
 func SyncedBy(live map[string]any, name, namespace string) bool {
 	meta, _ := live["metadata"].(map[string]any)
