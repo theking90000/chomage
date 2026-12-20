@@ -31,7 +31,7 @@ func PlatformComponents() []PlatformComponent {
 
 // ValidRelease applies the same installer and placement constraints to a
 // candidate bundle and the live Flux release. Omitted namespaces are local.
-func (c PlatformComponent) ValidRelease(spec map[string]any, registry string) bool {
+func (c PlatformComponent) ValidRelease(spec map[string]any, registry intent.Registry) bool {
 	if spec["releaseName"] != c.Name || spec["serviceAccountName"] != c.Installer || spec["kubeConfig"] != nil {
 		return false
 	}
@@ -48,10 +48,24 @@ func (c PlatformComponent) ValidRelease(spec map[string]any, registry string) bo
 	}
 	chart, _ := spec["chart"].(map[string]any)
 	src, _ := chart["spec"].(map[string]any)
+	// Only bootstrap adds a pull secret. The bundle must leave the Helm
+	// layer selection and registry authentication to Flux and bootstrap.
+	for key := range src {
+		switch key {
+		case "url", "ref", "suspend", "secretRef":
+		default:
+			return false
+		}
+	}
+	secret, _ := src["secretRef"].(map[string]any)
+	if registry.Credential == "" && src["secretRef"] != nil ||
+		registry.Credential != "" && secret["name"] != RegistrySecret {
+		return false
+	}
 	ref, _ := src["ref"].(map[string]any)
 	digest, _ := ref["digest"].(string)
 	return spec["chartRef"] == nil && chart["kind"] == "OCIRepository" &&
-		src["url"] == "oci://"+registry+"/charts/"+c.Chart && src["suspend"] != true &&
+		src["url"] == "oci://"+registry.Repository+"/charts/"+c.Chart && (src["suspend"] == nil || src["suspend"] == false) &&
 		len(ref) == 1 && intent.Digest(digest)
 }
 

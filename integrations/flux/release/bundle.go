@@ -142,7 +142,7 @@ func component(obj map[string]any) bool {
 	if !source.ReconciliationEnabled(spec) {
 		return false
 	}
-	if field(obj, "kind") != "HelmRelease" || field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec, "${registry}") {
+	if field(obj, "kind") != "HelmRelease" || field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec, intent.Registry{Repository: "${registry}"}) {
 		return false
 	}
 	if field(spec, "values", "image", "repository") != "${registry}/images/"+c.Chart || !intent.Digest(field(spec, "values", "image", "digest")) {

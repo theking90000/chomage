@@ -131,7 +131,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 		}
 		pin := field(release, "spec", "chart", "spec", "ref", "digest")
 		spec := child(release, "spec")
-		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || !component.ValidRelease(spec, k.config.PullRegistry().Repository)) {
+		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || !component.ValidRelease(spec, k.config.PullRegistry())) {
 			return deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + name, blocked}, nil
 		}
 		if !fluxsource.ReconciliationEnabled(spec) || !current(release, "HelmRelease", pin) {

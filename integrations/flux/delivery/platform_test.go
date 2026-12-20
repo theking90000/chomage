@@ -45,9 +45,14 @@ func (f *fakeAPI) platformChildren(k *client) {
 	pin := "sha256:" + strings.Repeat("b", 64)
 	for _, component := range flux.PlatformComponents() {
 		space, name, installer := component.Namespace, component.Name, component.Installer
+		registry := k.config.PullRegistry()
+		source := obj{"url": "oci://" + registry.Repository + "/charts/" + component.Chart, "ref": obj{"digest": pin}}
+		if registry.Credential != "" {
+			source["secretRef"] = obj{"name": flux.RegistrySecret}
+		}
 		hr := live("helm.toolkit.fluxcd.io/v2", "HelmRelease", space, name, obj{
 			"releaseName": name, "serviceAccountName": installer,
-			"chart":   obj{"kind": "OCIRepository", "spec": obj{"url": "oci://" + k.config.PullRegistry().Repository + "/charts/" + component.Chart, "ref": obj{"digest": pin}}},
+			"chart":   obj{"kind": "OCIRepository", "spec": source},
 			"install": obj{"crds": "Skip"}, "upgrade": obj{"crds": "Skip"},
 		})
 		labels(hr, intent.PlatformSource, intent.PlatformNamespace)
@@ -114,6 +119,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 		{"updater", "Deployment/chomage-updater", blocked}, {"foreign namespace", "chart for HelmRelease", blocked}, {"foreign storage", "chart for HelmRelease", blocked},
 		{"suspended source", "chart for HelmRelease", blocked}, {"suspended release", "HelmRelease/chomage-operator", ""},
 		{"alternate source", "chart for HelmRelease", blocked}, {"wrong chart", "chart for HelmRelease", blocked},
+		{"wrong secret", "chart for HelmRelease", blocked}, {"wrong layer", "chart for HelmRelease", blocked},
 		{"observation", "operator to observe", ""}, {"grant", "delegation unavailable", ""},
 		{"operator down", "operator unavailable", blocked}, {"artifact", "Chomage OCI artifact", ""},
 		{"sync", "platform Kustomization", ""}, {"schema", "retry CRD Kustomization", ""},
@@ -174,6 +180,10 @@ func TestPlatformDiagnostics(t *testing.T) {
 				child(f.live[operatorRelease], "spec")["chartRef"] = obj{"kind": "OCIRepository", "name": "foreign"}
 			case "wrong chart":
 				chartSpec["url"] = "oci://registry.example.org/charts/other"
+			case "wrong secret":
+				chartSpec["secretRef"] = obj{"name": "other"}
+			case "wrong layer":
+				chartSpec["layerSelector"] = obj{"mediaType": "text/plain"}
 			case "cluster":
 				child(child(f.live["Cluster/chomage-apps/"+k.config.Cluster.Name], "spec"), "operator")["selfUpdate"] = false
 			case "observation":
