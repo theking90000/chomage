@@ -9,7 +9,7 @@ Start in a protected instance checkout. Run `chomage` or its equivalent `bootstr
 - Linux with Git, OpenSSH, a private terminal and writable tmpfs at `/dev/shm`. Install `squashfs-tools` with `/usr/bin/mksquashfs` supporting tar, PAX xattrs and Zstandard. The pinned Kubernetes version is v1.37.1.
 - An [initialized](../scaffold/README.md) private repository on `main`. Register the `git-bootstrap` public key for CLI writes and `git-reader` for reads. The Git origin may use SSH or HTTPS. Bootstrap uses pinned SSH for publication and readback.
 - A fresh Debian 13 KVM guest, one plain system disk, a stable SSH path and either DHCPv4 or a [static IPv4 uplink configured with ifupdown](../../machines/debian/README.md#read-only-inspection). Use 64-bit UEFI with Secure Boot off on amd64 or arm64. Legacy BIOS also works on amd64. Register the `machine` public key for `debian` with passwordless sudo or for `root`. See [guest requirements](../../machines/debian/README.md).
-- Access to [verified boot assets](../artifacts/README.md), installer images and component registries. The first [NetworkMember](../../../docs/resources/network.md) needs a reachable public WireGuard UDP endpoint.
+- Access to [verified boot assets](../artifacts/README.md), installer images and component registries. The first [NetworkMember](../../../docs/resources/network-member.md) needs a reachable public WireGuard UDP endpoint.
 
 ## Typical workflow
 
@@ -42,7 +42,7 @@ On a verified boot from STATE, Talos can expose only the active `v1alpha1` Machi
 
 ## Adding control planes
 
-Start with a running control plane. Add two [ClusterMembers](../../../docs/resources/network.md#clustermember) with role `controlplane`, separate Machines, and separate management NetworkMembers. A joining control plane can be outbound only. For workstation failover, keep at least two control planes with reachable WireGuard endpoints. Keep the existing Cluster and its Keys. Commit and push, then run `chomage --plan` and `chomage`. Check the identity and disk of each Debian guest before approving erasure.
+Start with a running control plane. Add two [ClusterMembers](../../../docs/resources/cluster-member.md) with role `controlplane`, separate Machines, and separate management NetworkMembers. A joining control plane can be outbound only. For workstation failover, keep at least two control planes with reachable WireGuard endpoints. Keep the existing Cluster and its Keys. Commit and push, then run `chomage --plan` and `chomage`. Check the identity and disk of each Debian guest before approving erasure.
 
 The installer compares Kubernetes registration with Talos hardware, the local etcd IDs and the voting list. It prepares the existing hosts for one member at a time. Talos joins using the existing cluster credentials. Only the original single-node installation can initialize etcd. During the two-voter transition both machines must stay healthy. Wait for all three voters before taking any host down.
 

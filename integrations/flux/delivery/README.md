@@ -26,7 +26,7 @@ Once the Git source has the intended revision and any required HTTP chart index 
 
 ## Delegating access to one repository client
 
-An explicit [RepositoryApplication](../../../docs/resources/README.md#repositoryapplication) selects one protected release, a chart digest and read or write access. Delivery checks capacity and revalidates the source independently of the ordinary binding. A five-minute deadline bounds the write sequence including the OCI wait. Before each write it verifies the object sequence, both namespace boundaries, the underlying binding and cluster identity.
+An explicit [RepositoryApplication](../../../docs/resources/repository-application.md) selects one protected release, a chart digest and read or write access. Delivery checks capacity and revalidates the source independently of the ordinary binding. A five-minute deadline bounds the write sequence including the OCI wait. Before each write it verifies the object sequence, both namespace boundaries, the underlying binding and cluster identity.
 
 The isolated [resources](../resources/repository.go) include a digest-pinned OCIRepository, separate installer and runtime accounts, and immutable Git Secrets. A mismatched live object blocks further delegation. Once Flux reports success, delivery checks the observed chart digest and release version, compares the full HelmRelease spec and rechecks the ordinary binding. The installer can create Deployments and read Secrets throughout this one namespace. Kubernetes [cannot restrict top-level create by object name](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources). Protect all installer permissions accordingly. Removing the declaration requires explicit review of retained access.
 

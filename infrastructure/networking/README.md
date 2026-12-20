@@ -6,7 +6,7 @@ no deployment, credential storage, remote calls or live network checks.
 
 ## Starting with one control plane
 
-Ordinary peers use the [NetworkMember routing rules](../../docs/resources/network.md#how-members-reach-each-other). Each control plane advertising a WireGuard endpoint is a recovery API gateway. Its `wg0` keeps a separate route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. The recovery credential grants no ordinary member routes.
+Ordinary peers use the [NetworkMember routing rules](../../docs/resources/network-member.md#endpoint-and-relay-selection). Each control plane advertising a WireGuard endpoint is a recovery API gateway. Its `wg0` keeps a separate route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. The recovery credential grants no ordinary member routes.
 
 The [workstation management transport](management/management.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private addresses of these control planes at TCP 50000 or 6443. Mutual TLS remains between the native clients and the selected control plane. No host interface or persistent route is created. The workstation cannot route to a worker directly. The selected control plane proxies authenticated Talos requests to enrolled peers.
 
@@ -37,6 +37,22 @@ the inner traffic and is a single point of failure. Verify forwarding,
 reverse-path filtering, MTU and provider reachability before relying on
 this path. The patch sets no forwarding sysctls or forwarding policy.
 
+## Applying peer changes
+
+A Git change updates the declarations. Running `chomage` from the published checkout applies peer keys, routes and [API grants](../../docs/resources/cluster-access.md) on the managed nodes. A removed key may still work until bootstrap has removed the peer from every affected node.
+
+For a [LAN route](../../docs/resources/network-member.md#spec), the advertising machine forwards traffic to its LAN. The LAN router needs a return route to the WireGuard subnet via the machine's LAN address unless that machine is already the gateway. Chomage does not configure NAT or the router. A machine on multiple networks blocks transit between them. The host firewall governs access to local services.
+
+## Export a client configuration
+
+`chomage export wireguard <member>` produces a wg-quick configuration for an external NetworkMember from the private checkout and master password. **The output contains the member's private key.** The following command creates a private file outside the repository and refuses to overwrite an existing file.
+
+```sh
+(umask 077; set -C; chomage export wireguard laptop > "$HOME/laptop.conf")
+```
+
+The export includes public keys for direct peers and a `ListenPort` for a member with an endpoint. After topology or key changes, the affected external devices need a fresh export.
+
 ## Watching managed peers
 
 Run the watcher on a trusted host outside Kubernetes with the private checkout, master password and `kubectl-1.37`. All relays must be enrolled. The workstation verifies Talos hardware, enrolled Nodes and WireGuard layouts. Only the workstation can apply a conditional, no-reboot Talos edit. Each trial requires a fresh check of the published revision. A kernel readback and new traffic probes precede a recovery report.
@@ -57,7 +73,7 @@ If the watcher loses the Kubernetes API, management access, the probe or the abi
 
 ## Watching an external Linux peer
 
-An outbound-only peer with multiple authorized relays and indirect routes gets a public policy comment in its [wg-quick export](../../docs/resources/network.md#export-a-client-configuration). Keep the entire file private (mode 0600). Bring up the exported interface and run the watcher on each external outbound peer, for example as a service after wg-quick starts.
+An outbound-only peer with multiple authorized relays and indirect routes gets a public policy comment in its [wg-quick export](#export-a-client-configuration). Keep the entire file private (mode 0600). Bring up the exported interface and run the watcher on each external outbound peer, for example as a service after wg-quick starts.
 
 ```sh
 chomage watch wireguard wg0 /etc/wireguard/wg0.conf

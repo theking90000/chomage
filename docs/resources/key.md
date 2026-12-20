@@ -1,25 +1,40 @@
 # Key
 
-Each credential has its own document. The example uses abbreviated ciphertext.
+A Key holds one encrypted credential. Its `metadata.name` identifies the credential's role or serves as the name referenced by a registry or network member.
+
+## Spec
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `spec.type` | string | Yes | Kind of credential inside the encrypted file. The supported types appear below. |
+| `spec.encrypted` | string | Yes | Standard base64 encoding of a binary age file, on one line. The decoded file can be at most 4 MiB. |
+
+## Credential types
+
+| `spec.type` | Credential | Decrypted by |
+| --- | --- | --- |
+| `age` | `master`, the instance's root identity | Master password |
+| `age` | `operator`, the in-cluster identity | Master identity |
+| `ssh` | `machine` for Debian login or `git-bootstrap` for CLI edits | Master identity |
+| `ssh` | `git-reader` for repository reads or `git-writer` for in-cluster edits | Master or operator identity |
+| `known-hosts` | `git-host`, the Git server's pinned Ed25519 host key | Master identity |
+| `registry` | Pull credential for one registry host | Master or operator identity |
+| `wireguard` | `recovery-wireguard`, the workstation recovery key | Master identity |
+| `wireguard` | Private key dedicated to one network member | Master or operator identity |
+| `talos` | One [Talos credential](../../infrastructure/bootstrap/talosconfig/keys.go), such as a token or a CA certificate and signing key | Master identity |
+
+Any collection containing Keys requires at least `master`, `operator` and `machine`. Validation checks the ciphertext format. [Recovery checks](../recovery.md) also verify the decrypted credentials and recipients.
+
+## Example
+
+The ciphertext is abbreviated and cannot be used for recovery.
 
 ```yaml
 apiVersion: chomage.dev/v1
 kind: Key
-metadata: {name: master}
+metadata:
+  name: master
 spec:
   type: age
   encrypted: YWdlLWVuY3J5cHRpb24ub3JnL3Yx...
 ```
-
-`encrypted` is standard base64 of a binary age file. Managed SSH, WireGuard and age public keys are derived on demand. The SSH host pin for the external Git server is stored separately as `git-host`. Talos CA documents retain the corresponding certificate with its signing key.
-
-| Credential | Who can decrypt it |
-|---|---|
-| `master` | Master password using age scrypt |
-| `operator` | Master identity |
-| `machine`, `git-bootstrap`, `git-host`, `recovery-wireguard` and Talos credentials | Master identity |
-| `git-reader`, `git-writer`, registry pull credentials and managed WireGuard member keys | Either master or operator |
-
-Flux uses `git-reader`. Bootstrap seeds the separate `git-writer` Secret in the sync namespace. Neither Flux nor the Application controller gets write access to Git. Register the writer as a repository deploy key with write access when enabling a trusted in-cluster editor. The CLI uses `git-bootstrap` for explicit edits and never copies it to Kubernetes.
-
-Only `init` and explicit editors create keys. A topology edit keeps existing ciphertext intact. Use `chomage recovery check` to verify the credentials and derive the SSH public keys. See [recovery](../recovery.md).

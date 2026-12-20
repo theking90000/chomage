@@ -6,15 +6,19 @@ An instance is a set of [resources](resources/README.md) on one Git branch. The 
 
 The [ownership matrix](ownership.md) lists responsibilities that belong to bootstrap, the cluster or both.
 
-Bootstrap establishes trust, networking, Flux and scoped permissions. It seeds the [platform OCI source and Kustomization](gitops.md#chomage-api-definitions) and handles any [repository access grant](resources/README.md#repositoryapplication). Flux reconciles the two platform releases from the [pinned bundle](resources/application.md#reserved-application).
+Bootstrap establishes trust, networking, Flux and scoped permissions. It seeds the [platform OCI source and Kustomization](gitops.md#chomage-api-definitions) and handles any [repository access grant](resources/repository-application.md). Flux reconciles the two platform releases from the [pinned bundle](resources/application.md#reserved-application).
 
 Flux applies Chomage resources directly. The [Application controller](../applications/chomage/operator/) translates ordinary Applications into HelmReleases in the workload namespace. Flux's Helm controller manages the resulting releases. See the [reconciliation flow](gitops.md#ownership) for how each controller detects changes.
 
 ## Management and cluster networking
 
-[Machine](resources/machine.md) has one address for Debian SSH. [NetworkMember](resources/network.md) attaches a machine or external peer to a Network. ClusterMember assigns Kubernetes roles separately. Declare a WireGuard endpoint on each control plane that should provide a direct recovery path. It reserves the last usable address for the recovery peer.
+[Machine](resources/machine.md) has one address for Debian SSH. [NetworkMember](resources/network-member.md) attaches a machine or external peer to a [Network](resources/network.md). [ClusterMember](resources/cluster-member.md) assigns a Kubernetes role. Each control plane with a WireGuard endpoint provides a direct recovery path. The last usable address in the management subnet belongs to the recovery peer.
 
 The [workstation management transport](../infrastructure/networking/management/) uses an in-process network stack. A temporary loopback proxy passes native TLS streams to the selected private control plane on TCP 50000 or 6443. The workstation probes declared WireGuard paths and issues the temporary client profile for a reachable control plane. Talos can proxy requests to other nodes over the management network. The native clients still verify the certificates. Only those clients receive the proxy settings. No host routing changes, Git credentials in the proxy, DNS resolution or persistent tunnel device are needed.
+
+With multiple control planes, nodes use `https://api.chomage.invalid:6443`. Talos static host entries resolve that name to the control planes' private addresses. New connections can try another server independently of CoreDNS or a workstation. Bootstrap preserves the verified service account issuer when updating the endpoint. The issuer identifies tokens and can still contain an older server address.
+
+Talos owns the WireGuard interfaces. Changing them on an installed machine requires [Talos administrator access](https://github.com/siderolabs/talos/blob/v1.14.8/internal/app/machined/pkg/system/services/machined.go#L50-L60). Only the trusted workstation holds this authority. The Network controller [reports the last verification](resources/network.md#status) using encrypted declarations.
 
 ## Identity and interruption
 

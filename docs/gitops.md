@@ -36,7 +36,7 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
 | Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` by default |
 | Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
-| Chomage Network controller | [Network](resources/network.md#network-status) and referenced declarations against the last CLI verification | Network status. [Only the CLI changes Talos WireGuard configuration](resources/network.md#why-wireguard-changes-stay-outside-kubernetes). |
+| Chomage Network controller | [Network](resources/network.md#status) and referenced declarations against the last CLI verification | Network status. [Only the CLI changes Talos WireGuard configuration](architecture.md#management-and-cluster-networking). |
 | Flux `helm-controller` | Chart and values against the installed Helm release, then rendered manifests against live resources | The Helm release and the Kubernetes objects it manages |
 | Kubernetes Deployment controller | The Pod template and desired replica count against existing ReplicaSets | Which ReplicaSets run and how many replicas each should have |
 
@@ -61,9 +61,15 @@ chomage kubectl -n chomage-sync get gitrepositories,kustomizations
 chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
 ```
 
+## Platform updates
+
+Bootstrap creates the platform source from the [reserved Application](resources/application.md#reserved-application). With [`Cluster.spec.operator.selfUpdate`](resources/cluster.md#spec) disabled, running `chomage` revokes any previous delegation before applying a new digest. Enabling delegation also requires a CLI run to grant permission. The operator can then change only `spec.ref.digest` on `chomage-system/chomage-platform`.
+
+The operator reads the live Cluster and Application between two reads of the same completed Flux sync. It checks the source UID and resource version before patching and verifies the result. A previously authorized request can still finish as a new sync begins. For a strict handoff, [revoke delegation and verify it](recovery.md#recover-platform-delivery) before publishing a different pin. Removing the platform declaration leaves the protected releases in place and blocks bootstrap.
+
 ## Operator
 
-With [self-update delegated](resources/application.md#updating-chomage), the CLI checks the fetched and applied Git revisions, Cluster delegation, live Application and operator availability when the source has yet to select the requested pin. Only bootstrap can seed a missing source. An unavailable operator cannot trigger an automatic takeover.
+With [self-update delegated](#platform-updates), the CLI checks the fetched and applied Git revisions, Cluster delegation, live Application and operator availability when the source has yet to select the requested pin. Only bootstrap can seed a missing source. An unavailable operator cannot trigger an automatic takeover.
 
 Once the source selects the pin, check the OCI artifact and platform Kustomization. During installation, the instance sync may itself be waiting for CRDs. During a bundle health check, the platform Kustomization may have attempted the new revision while still reporting the previous applied revision. The CLI checks the CRD chart and release first, then the operator chart and release. It compares current generations and chart digests, then verifies the image pin, service account, controller mode and workload namespace for each operator Deployment.
 
@@ -78,9 +84,13 @@ chomage kubectl -n chomage-system get ocirepositories,kustomizations,helmrelease
 
 Controller retries include the controller, namespace and resource name. Look for `err.operation` and `err.reason` in the operator logs. For example, `read-helmrelease` with `Forbidden` points to the controller's read permissions. Unrecognized errors use `Unknown`. The operator omits server messages and submitted values from retry diagnostics.
 
+The [operator chart](../applications/chomage/operator/chart/templates/deployment.yaml) runs the Application and Network controllers in separate single-replica Deployments with distinct service accounts. A rolling update needs capacity for the replacement Pod. On port 8081, `/livez` checks process health and `/readyz` checks that all required watch caches have synchronized. Reconciliation metrics are available on each Pod's loopback interface at `127.0.0.1:8080/metrics`.
+
 ## Repository access
 
-[RepositoryApplication](resources/README.md#repositoryapplication) uses a separate bootstrap grant. Its release lives in `chomage-repository`, outside the Application controller's authority.
+[RepositoryApplication](resources/repository-application.md) uses a separate bootstrap grant. Its release lives in `chomage-repository`, outside the Application controller's authority. Bootstrap rechecks the committed grant, chart digest, isolation and available memory before installation.
+
+Removing the resource leaves the release and credentials in place. The CLI reports retained access. Revocation requires confirming that the workload has stopped, revoking any dedicated writer at the Git host and reviewing the isolated Secrets and roles.
 
 ## Publishing
 
