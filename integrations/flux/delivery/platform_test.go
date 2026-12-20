@@ -44,11 +44,8 @@ func (f *fakeAPI) platformChildren(k *client) {
 	ready(app, "SourceReconciled")
 	const ns = intent.OperatorNamespace
 	pin := "sha256:" + strings.Repeat("b", 64)
-	for _, name := range []string{flux.CRDs, flux.Operator} {
-		space, installer := ns, flux.OperatorInstaller
-		if name == flux.CRDs {
-			space, installer = flux.CRDs, flux.CRDInstaller
-		}
+	for _, component := range flux.PlatformComponents() {
+		space, name, installer := component.Namespace, component.Name, component.Installer
 		chart := live("source.toolkit.fluxcd.io/v1", "OCIRepository", space, name, obj{"ref": obj{"digest": pin}})
 		labels(chart, intent.PlatformSource, ns)
 		ready(chart, "Succeeded")
@@ -58,6 +55,11 @@ func (f *fakeAPI) platformChildren(k *client) {
 		ready(hr, "Succeeded")
 		child(hr, "status")["lastAttemptedRevisionDigest"] = pin
 	}
+	editorRepo := "registry.example.org/images/editor"
+	child(f.live["HelmRelease/chomage-editor/chomage-editor"], "spec")["values"] = obj{"binding": g.SyncNamespace + "/" + flux.Binding, "image": obj{"repository": editorRepo, "digest": pin}}
+	container := obj{"name": "editor", "image": editorRepo + "@" + pin}
+	deploy := live("apps/v1", "Deployment", flux.Editor, flux.Editor, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": flux.Editor, "containers": []any{container}}}})
+	deploy["status"] = obj{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
 	repo := "registry.example.org/images/operator"
 	child(f.live[operatorRelease], "spec")["values"] = obj{"workloadNamespace": g.WorkloadNamespace, "image": obj{"repository": repo, "digest": pin}}
 	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController} {
@@ -99,7 +101,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 		name, want string
 		stop       stopCode
 	}{
-		{"healthy", "", ""}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
+		{"healthy", "", ""}, {"editor", "Deployment/chomage-editor", blocked}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
 		{"declaration", "Application/chomage", ""}, {"cluster", "stale Cluster", blocked},
 		{"local chart", "", ""}, {"foreign namespace", "chart for HelmRelease", blocked},
 		{"suspended source", "chomage-crds chart artifact", ""}, {"suspended release", "HelmRelease/chomage-operator", ""},
@@ -142,6 +144,8 @@ func TestPlatformDiagnostics(t *testing.T) {
 			case "declaration":
 				old()
 				delete(f.live, platformApp)
+			case "editor":
+				delete(f.live, "Deployment/chomage-editor/chomage-editor")
 			case "local chart":
 				child(child(f.live[operatorRelease], "spec"), "chartRef")["namespace"] = intent.OperatorNamespace
 			case "foreign namespace":

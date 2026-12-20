@@ -156,7 +156,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if sourceIndex < 0 || sourceIndex >= platformIndex || platformIndex >= syncIndex {
 		t.Fatal("platform delivery order", api.writes)
 	}
-	if field(api.live["Secret/sync/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
+	if api.live["Secret/sync/git-writer"] != nil || field(api.live["Secret/chomage-editor/git-reader"], "data", "identity") != base64.StdEncoding.EncodeToString(k.credentials.identity) || field(api.live["Secret/chomage-editor/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
 		t.Fatal("Git identity separation")
 	}
 	if field(api.live["HelmRepository/applications/packages"], "spec", "secretRef", "name") != "chomage-registry-packages" {
@@ -167,11 +167,12 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if field(source, "spec", "secretRef", "name") != flux.RegistrySecret || len(child(sync, "spec")["patches"].([]any)) != 2 {
 		t.Fatal("missing registry credentials for private bundle, charts or image")
 	}
-	for _, ns := range []string{"chomage-system", "chomage-crds"} {
+	for _, ns := range []string{"chomage-system", "chomage-crds", "chomage-editor"} {
 		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth["pull"]) {
 			t.Fatal("registry projection", ns)
 		}
 	}
+	api.live["ConfigMap/chomage-editor/chomage-editor-tls"]["data"] = obj{"ca.crt": "public certificate"}
 	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("second reconciliation", err)
 	}

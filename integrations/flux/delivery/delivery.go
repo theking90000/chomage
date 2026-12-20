@@ -108,10 +108,8 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	for _, ch := range changes {
 		out.Proposed = append(out.Proposed, ch.description())
 	}
-	if planOnly {
-		if len(out.Proposed) > 0 {
-			return out, nil
-		}
+	if planOnly && len(out.Proposed) > 0 {
+		return out, nil
 	}
 	if len(changes) > 0 {
 		if err = k.checkSource(ctx); err != nil {
@@ -186,7 +184,7 @@ func deliveryGroups(changes []action) ([][]action, error) {
 	kinds := []string{
 		"Namespace", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
 		"ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding",
-		"Secret", "GitRepository", "HelmRepository", "OCIRepository",
+		"ConfigMap", "Secret", "GitRepository", "HelmRepository", "OCIRepository",
 	}
 	groups := make([][]action, len(kinds))
 	var platform, instance, access, delegation []action

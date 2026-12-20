@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -112,7 +113,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		}
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
 		installer := a.object.Kind == "ClusterRoleBinding"
-		required := installer && o.Metadata.Name == flux.CRDInstaller
+		required := installer && (o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor && o.Kind != "ClusterRoleBinding")
 		if restricting && o.Kind == "ValidatingAdmissionPolicyBinding" && o.Metadata.Name == flux.CRDInstaller {
 			required = true
 		}
@@ -167,6 +168,12 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if err := k.verifySourceGuard(ctx); err != nil {
 			return err
 		}
+	}
+	if slices.ContainsFunc(group, action.provisionsEditorGit) {
+		if err := k.checkSource(ctx); err != nil {
+			return err
+		}
+		return k.guardBindings(ctx, group)
 	}
 	if a.requiresCurrentSources() || a.object.Kind == "ClusterRole" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
 		return k.guardBindings(ctx, group)
@@ -265,13 +272,6 @@ func (k client) checkDispatch(ctx context.Context) error {
 		return err
 	}
 	return k.checkUID(ctx)
-}
-
-func (k client) submit(ctx context.Context, a action) error {
-	if err := k.checkDispatch(ctx); err != nil {
-		return err
-	}
-	return k.write(ctx, a)
 }
 
 func (k client) write(ctx context.Context, a action) error {

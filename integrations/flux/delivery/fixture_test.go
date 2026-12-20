@@ -189,11 +189,33 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 		var items []any
 		var api, kind string
 		switch path {
+		case "/api/v1/namespaces/chomage-editor/pods?limit=1":
+			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
+		case "/api/v1/namespaces/chomage-editor/replicationcontrollers?limit=1":
+			items, api, kind = []any{}, "v1", "ReplicationControllerList"
+		case "/apis/apps/v1/namespaces/chomage-editor/deployments?limit=1":
+			items, api, kind = []any{}, "apps/v1", "DeploymentList"
+		case "/apis/apps/v1/namespaces/chomage-editor/replicasets?limit=1":
+			items, api, kind = []any{}, "apps/v1", "ReplicaSetList"
+		case "/apis/apps/v1/namespaces/chomage-editor/statefulsets?limit=1":
+			items, api, kind = []any{}, "apps/v1", "StatefulSetList"
+		case "/apis/apps/v1/namespaces/chomage-editor/daemonsets?limit=1":
+			items, api, kind = []any{}, "apps/v1", "DaemonSetList"
+		case "/apis/batch/v1/namespaces/chomage-editor/jobs?limit=1":
+			items, api, kind = []any{}, "batch/v1", "JobList"
+		case "/apis/batch/v1/namespaces/chomage-editor/cronjobs?limit=1":
+			items, api, kind = []any{}, "batch/v1", "CronJobList"
 		case "/api/v1/namespaces/chomage-system/pods":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-crds/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1", "/api/v1/namespaces/applications/pods?fieldSelector=spec.serviceAccountName%3Dchomage-release&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/apis/chomage.dev/v1/namespaces/applications/clusters", "/apis/chomage.dev/v1/namespaces/applications/applications",
+		case "/api/v1/namespaces/chomage-editor/serviceaccounts",
+			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-editor/kustomizations",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-editor/roles",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-editor/rolebindings",
+			"/apis/rbac.authorization.k8s.io/v1/namespaces/sync/roles",
+			"/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-editor/helmreleases",
+			"/apis/chomage.dev/v1/namespaces/applications/clusters", "/apis/chomage.dev/v1/namespaces/applications/applications",
 			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-crds/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-system/kustomizations",
 			"/api/v1/namespaces", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", "/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-crds/rolebindings",

@@ -192,6 +192,13 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		}
 		got["spec"] = spec
 		delete(got, "status")
+	case "ConfigMap":
+		// The editor publishes its ephemeral public certificate. Bootstrap
+		// owns the named object and labels, never the rotating contents.
+		if o.Metadata.Namespace != flux.Editor || o.Metadata.Name != flux.EditorTLS {
+			return nil, foreign
+		}
+		delete(got, "data")
 	case "Secret", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "ServiceAccount":
 		for key := range o.Fields {
 			if o.Kind == "RoleBinding" && o.Metadata.Name == flux.SelfUpdate && key == "subjects" && live[key] == nil {

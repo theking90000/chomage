@@ -14,7 +14,7 @@ Before applying changes, delivery rechecks the clean checkout and exact remote r
 
 ## Platform releases
 
-The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux manages both component releases. Bootstrap checks the selected artifact, Kustomization, both chart sources, HelmRelease generations and chart digests, and both controller rollouts. See [platform diagnostics](../../../docs/gitops.md#operator).
+The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux manages the CRD, operator and editor releases. Bootstrap checks the selected artifact, Kustomization, chart sources, HelmRelease generations and chart digests, and controller and editor rollouts. See [platform diagnostics](../../../docs/gitops.md#operator).
 
 Bootstrap waits for the applied Git revision, verifies the live Cluster and Application and tests admission before delegating the OCI digest to the operator. Revocation precedes a manual digest update. Controller Roles can gain the exact missing declaration reads under UID, resource version and prior rule checks. The sync reader can get only the instance Kustomization.
 
@@ -23,6 +23,10 @@ Bootstrap waits for the applied Git revision, verifies the live Cluster and Appl
 Delivery checks the selected Registry or canonical chart URL, a healthy Helm controller and the complete owned core binding. An existing repository URL cannot be replaced automatically. The installer verifies the release account, Role, RoleBinding and source in order, including surviving grants after interruption. It checks RoleBindings and pods using the dedicated accounts and rejects unexpected existing releases.
 
 Once the Git source has the intended revision and any required HTTP chart index is ready, delivery can append the Application rule to the `chomage-reconcile` Role. The JSON patch tests the UID, resource version and exact previous rules. Only the Application controller manages ordinary HelmReleases. The Git reader, reconciler and workload installer remain separate. The installer can manage workloads and Helm storage Secrets in its namespace. No general RBAC repair or downgrade is attempted.
+
+## Editor isolation
+
+Bootstrap sets up a dedicated `chomage-editor` namespace. Only the editor installer may deploy the service there. The runtime can review projected tokens, read the named Git source and instance sync, and update the named ConfigMap containing its public certificate. The client account can read that certificate. Only the editor namespace receives a writer. Bootstrap refuses to seed Git credentials under existing workloads. Selection of a platform bundle authorizes its editor executable to use that writer.
 
 ## Verification limits
 

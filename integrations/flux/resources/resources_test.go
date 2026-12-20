@@ -79,7 +79,7 @@ func TestSchemaInstaller(t *testing.T) {
 
 func TestBundleApplyScope(t *testing.T) {
 	c := config(t)
-	want := map[string]string{CRDs: CRDs, intent.OperatorNamespace: Operator}
+	want := map[string]string{CRDs: CRDs, intent.OperatorNamespace: Operator, Editor: Editor}
 	for _, o := range platformResources(c) {
 		if o.Kind != "Role" {
 			continue

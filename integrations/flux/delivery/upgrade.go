@@ -29,17 +29,24 @@ func (k client) desired() []kubernetes.Object {
 	g := k.config.GitOps
 	var secrets []kubernetes.Object
 	encode := base64.StdEncoding.EncodeToString
-	add := func(name string, data kubernetes.Fields) {
-		secrets = append(secrets, kubernetes.Resource("v1", "Secret", g.SyncNamespace, name, kubernetes.Fields{"type": "Opaque", "immutable": true, "data": data}))
+	add := func(space, name string, data kubernetes.Fields) {
+		secrets = append(secrets, kubernetes.Resource("v1", "Secret", space, name, kubernetes.Fields{"type": "Opaque", "immutable": true, "data": data}))
 	}
-	if len(k.clusterWriter) > 0 {
-		add(flux.WriterSecret, kubernetes.Fields{"identity": encode(k.clusterWriter), "known_hosts": encode(k.credentials.knownHosts), "repository": encode([]byte(g.Repository))})
+	if len(k.clusterWriter) > 0 && k.config.PlatformRef() != "" {
+		for _, credential := range []struct {
+			name string
+			key  []byte
+		}{{flux.KeySecret, k.credentials.identity}, {flux.WriterSecret, k.clusterWriter}} {
+			add(flux.Editor, credential.name, kubernetes.Fields{"identity": encode(credential.key), "known_hosts": encode(k.credentials.knownHosts), "repository": encode([]byte(g.Repository))})
+		}
 	}
 	if len(k.operatorIdentity) > 0 {
-		add("chomage-operator-age", kubernetes.Fields{"identity": encode(k.operatorIdentity)})
+		add(g.SyncNamespace, "chomage-operator-age", kubernetes.Fields{"identity": encode(k.operatorIdentity)})
 	}
 	if auth := k.registryAuth[k.config.PullRegistry().Credential]; len(auth) > 0 && k.config.PlatformRef() != "" {
-		secrets = append(secrets, flux.PullSecret(intent.OperatorNamespace, auth), flux.PullSecret(flux.CRDs, auth))
+		for _, component := range flux.PlatformComponents() {
+			secrets = append(secrets, flux.PullSecret(component.Namespace, auth))
+		}
 	}
 	for _, name := range k.config.ChartRegistries() {
 		if ref := k.config.Registries[name].Credential; ref != "" {
@@ -98,7 +105,7 @@ func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*acti
 }
 
 func releaseObject(o kubernetes.Object) bool {
-	return o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs || o.Kind == "Namespace" && o.Metadata.Name == flux.CRDs ||
+	return o.Metadata.Name == flux.Editor || o.Metadata.Namespace == flux.Editor || o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs || o.Kind == "Namespace" && o.Metadata.Name == flux.CRDs ||
 		o.Kind == "Secret" && isRegistrySecret(o.Metadata.Name) ||
 		o.Metadata.Name == flux.OperatorSync || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
 		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace ||
@@ -153,6 +160,11 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		{intent.OperatorNamespace, apps, flux.Operator, platformSync},
 		{intent.OperatorNamespace, intent.OperatorNamespace, intent.PlatformSource, platformSync},
 		{intent.OperatorNamespace, flux.CRDs, intent.PlatformSource, platformSync},
+		{intent.OperatorNamespace, flux.Editor, intent.PlatformSource, platformSync},
+		{flux.Editor, flux.Editor, flux.EditorInstaller, platformSync},
+		{flux.Editor, flux.Editor, flux.Editor, platformSync},
+		{flux.Editor, flux.Editor, flux.EditorClient, platformSync},
+		{flux.Editor, syncNS, flux.Editor, platformSync},
 		{flux.CRDs, flux.CRDs, flux.CRDInstaller, platformSync},
 		{intent.OperatorNamespace, intent.OperatorNamespace, flux.OperatorInstaller, platformSync},
 	} {
@@ -162,6 +174,10 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		if bound && !role || role && !account || !bound && pair.consumer != "" && uids[pair.consumer] != "" {
 			return inventoryPlan{}, fmt.Errorf("%w, incomplete permissions for %s", errRole, pair.name)
 		}
+	}
+	editorBound := uids["ClusterRoleBinding//"+flux.Editor] != ""
+	if editorBound && (uids["ClusterRole//"+flux.Editor] == "" || uids["ServiceAccount/"+flux.Editor+"/"+flux.Editor] == "") || !editorBound && uids[platformSync] != "" {
+		return inventoryPlan{}, fmt.Errorf("%w, incomplete editor authentication boundary", errRole)
 	}
 	if uids["ClusterRoleBinding//"+flux.CRDInstaller] != "" {
 		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + flux.CRDs + "/"} {
@@ -212,6 +228,13 @@ func (k *client) planInventory(ctx context.Context, objects []kubernetes.Object,
 func (k client) guardBindings(ctx context.Context, changes []action) error {
 	g := k.config.GitOps
 	apps := g.WorkloadNamespace
+	if k.uids["Namespace//"+flux.Editor] != "" && slices.ContainsFunc(changes, func(a action) bool {
+		return a.object.Metadata.Namespace == flux.Editor && (a.object.Kind == "ServiceAccount" || a.provisionsEditorGit())
+	}) {
+		if err := k.checkEditorWorkloads(ctx); err != nil {
+			return err
+		}
+	}
 	if k.uids["Namespace//"+apps] == "" {
 		return nil
 	}
@@ -236,7 +259,9 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return err
 		}
 		for _, b := range bindings {
-			if field(b, "roleRef", "name") == flux.CRDInstaller {
+			if slices.ContainsFunc(changes, func(a action) bool {
+				return a.create && a.object.Kind == "ClusterRole" && a.object.Metadata.Name == field(b, "roleRef", "name")
+			}) {
 				return errRole
 			}
 		}
@@ -248,14 +273,15 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return err
 		}
 		for _, b := range bindings {
-			if field(b, "roleRef", "name") == flux.OperatorSync &&
-				(field(b, "metadata", "name") != flux.OperatorSync || field(b, "metadata", "uid") != k.uids["RoleBinding/"+g.SyncNamespace+"/"+flux.OperatorSync]) {
+			role := field(b, "roleRef", "name")
+			if (role == flux.OperatorSync || role == flux.Editor) && (field(b, "metadata", "name") != role || field(b, "metadata", "uid") != k.uids["RoleBinding/"+g.SyncNamespace+"/"+role]) {
 				return errRole
 			}
 		}
 	}
 	// A waiting HelmRelease or binding must not inherit the installer identity.
-	for _, space := range []string{intent.OperatorNamespace, flux.CRDs} {
+	for _, component := range flux.PlatformComponents() {
+		space, name, installer := component.Namespace, component.Name, component.Installer
 		if k.uids["Namespace//"+space] == "" {
 			continue
 		}
@@ -263,10 +289,6 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		releases, err := k.list(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", "/apis/helm.toolkit.fluxcd.io/v2/namespaces/"+space+"/helmreleases")
 		if err != nil {
 			return err
-		}
-		name, installer := flux.Operator, flux.OperatorInstaller
-		if space == flux.CRDs {
-			name, installer = flux.CRDs, flux.CRDInstaller
 		}
 		for _, hr := range releases {
 			labels := child(child(hr, "metadata"), "labels")
@@ -300,7 +322,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if err != nil {
 		return err
 	}
-	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}}
+	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}, {flux.Editor, flux.Editor}, {flux.Editor, flux.EditorInstaller}, {flux.Editor, flux.EditorClient}}
 	seen := map[string]bool{}
 	for _, o := range bindings {
 		m := child(o, "metadata")
@@ -462,4 +484,32 @@ func (k client) list(ctx context.Context, api, kind, path string) ([]kubernetes.
 		return nil, fmt.Errorf("cannot verify complete %s inventory", kind)
 	}
 	return list.Items, nil
+}
+
+func (a action) provisionsEditorGit() bool {
+	o := a.object
+	return o.Kind == "Secret" && o.Metadata.Namespace == flux.Editor && (o.Metadata.Name == flux.KeySecret || o.Metadata.Name == flux.WriterSecret)
+}
+
+// A pending pod or controller could mount the writer as soon as it exists.
+// Never restore credentials underneath an existing workload.
+func (k client) checkEditorWorkloads(ctx context.Context) error {
+	checks := []struct{ api, kind string }{
+		{"v1", "Pod"}, {"v1", "ReplicationController"},
+		{"apps/v1", "Deployment"}, {"apps/v1", "ReplicaSet"}, {"apps/v1", "StatefulSet"}, {"apps/v1", "DaemonSet"},
+		{"batch/v1", "Job"}, {"batch/v1", "CronJob"},
+	}
+	return kubernetes.Parallel(ctx, len(checks), func(i int) error {
+		check := checks[i]
+		prefix := "/apis/" + check.api
+		if check.api == "v1" {
+			prefix = "/api/v1"
+		}
+		path := prefix + "/namespaces/" + flux.Editor + "/" + strings.ToLower(check.kind) + "s?limit=1"
+		items, err := k.list(ctx, check.api, check.kind, path)
+		if err != nil || len(items) > 0 {
+			return fmt.Errorf("cannot provision Git credentials in %s, review existing or unverifiable %s workloads", flux.Editor, check.kind)
+		}
+		return nil
+	})
 }
