@@ -1,0 +1,8 @@
+**
+!go.mod
+!go.sum
+!configuration/intent/*.go
+!configuration/editor/*.go
+!integrations/gitaccess/*.go
+!applications/chomage/editor/*.go
+**/*_test.go
