@@ -144,9 +144,16 @@ func TestInstanceAPIExpansion(t *testing.T) {
 	ctx := t.Context()
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
-	if len(changes) != 3 {
-		t.Fatalf("expected exactly three schema permissions, got %d", len(changes))
+	if len(changes) != 4 {
+		t.Fatalf("expected schema and platform read grants, got %d", len(changes))
 	}
+	role := f.live["Role/chomage-sync/"+flux.OperatorSync]
+	rule := role["rules"].([]any)[0].(obj)
+	rule["verbs"] = []any{"patch"}
+	if _, err := k.inspectAll(ctx, k.desired()); err == nil {
+		t.Fatal("accepted drifted operator grant")
+	}
+	rule["verbs"] = []any{"get"}
 	rogue := kubernetes.Resource(rbac, "ClusterRoleBinding", "", "rogue", obj{"roleRef": obj{"kind": "ClusterRole", "name": flux.CRDInstaller}})
 	f.expected[key(rogue)] = rogue
 	f.live[key(rogue)] = serverObject(t, rogue)

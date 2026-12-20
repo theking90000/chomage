@@ -68,9 +68,12 @@ func crdResources(names []string) []kubernetes.Object {
 	}
 }
 
-// PreviousAPIScope renders the exact permissions before the most recent
-// append to ResourceKinds. Never infer a previous scope from live rules.
+// PreviousAPIScope renders the exact preceding scope of each changed grant.
+// Never infer a previous scope from live rules.
 func PreviousAPIScope(c intent.Config, o kubernetes.Object) (kubernetes.Object, string) {
+	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == OperatorSync {
+		return Owned(c, []kubernetes.Object{operatorSyncRole(false)})[0], "rules"
+	}
 	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == Reconciler {
 		resources := instanceResources()
 		return Owned(c, []kubernetes.Object{instanceRole(c, resources[:len(resources)-1])})[0], "rules"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -25,13 +24,11 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 	switch kind {
 	case "GitRepository":
 		return revision != "" && field(status, "artifact", "revision") == revision
-	case "Kustomization":
-		return revision != "" && field(status, "lastAppliedRevision") == revision &&
-			(status["lastAttemptedRevision"] == nil || status["lastAttemptedRevision"] == revision)
-	case "OCIRepository":
-		pin := field(live, "spec", "ref", "digest")
-		got := field(status, "artifact", "revision")
-		return intent.Digest(pin) && (got == pin || strings.HasSuffix(got, "@"+pin))
+	case "OCIRepository", "Kustomization":
+		if kind == "OCIRepository" {
+			revision = field(live, "spec", "ref", "digest")
+		}
+		return fluxsource.RevisionMatches(live, kind, revision)
 	case "HelmRelease":
 		return intent.Digest(revision) && field(status, "lastAttemptedRevisionDigest") == revision
 	case "HelmRepository":
@@ -155,7 +152,7 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 	}
 	revision := k.fluxRevision(k.revision)
 	if !current(git, "GitRepository", revision) {
-		return fluxWait(git, "GitRepository fetch of the published revision"), nil
+		return fluxWait(git, "", "GitRepository fetch of the published revision"), nil
 	}
 	pin := k.config.Applications[intent.PlatformName].Digest
 	selected := field(source, "spec", "ref", "digest") == pin
@@ -173,7 +170,7 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 		}
 	}
 	if instance != nil && !gitApplied {
-		return fluxWait(instance, "instance Kustomization at the published Git revision"), nil
+		return fluxWait(instance, revision, "instance Kustomization at the published Git revision"), nil
 	}
 	if source != nil {
 		app, state, err := k.liveDeclarations(ctx)
@@ -187,7 +184,7 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 		}
 	}
 	if pendingChart != nil {
-		return fluxWait(pendingChart, "the trusted Helm repository index"), nil
+		return fluxWait(pendingChart, "", "the trusted Helm repository index"), nil
 	}
 	return deliveryState{}, nil
 }
@@ -204,9 +201,12 @@ func condition(live kubernetes.Fields, typ string) kubernetes.Fields {
 	return nil
 }
 
-func fluxWait(live kubernetes.Fields, dependency string) deliveryState {
-	if fluxsource.Health(live) == fluxsource.Failed {
-		return deliveryState{dependency + " failed, inspect Flux conditions and rerun chomage", failed}
+func fluxWait(live kubernetes.Fields, revision, dependency string) deliveryState {
+	switch fluxsource.HealthAtRevision(live, revision) {
+	case fluxsource.Stalled:
+		return deliveryState{dependency + " stalled, inspect Flux conditions and rerun chomage", failed}
+	case fluxsource.Failed:
+		return deliveryState{message: "waiting for Flux to retry " + dependency + " after a failed attempt"}
 	}
 	return deliveryState{message: "waiting for " + dependency}
 }

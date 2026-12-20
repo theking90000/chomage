@@ -40,7 +40,7 @@ func (f *fakeAPI) platformChildren(k *client) {
 	want := k.config.Applications[intent.PlatformName]
 	app := live(intent.LocalAPIVersion, "Application", intent.DefaultWorkloads, intent.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
 	labels(app, flux.Binding, intent.DefaultSync)
-	ready(app, "SourceReconciled")
+	ready(app, "Reconciled")
 	const ns = intent.OperatorNamespace
 	pin := "sha256:" + strings.Repeat("b", 64)
 	for _, component := range flux.PlatformComponents() {
@@ -106,14 +106,16 @@ func TestPlatformDiagnostics(t *testing.T) {
 		name, want string
 		stop       stopCode
 	}{
-		{"healthy", "", ""}, {"editor", "Deployment/chomage-editor", blocked}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
+		{"healthy", "", ""}, {"recovered", "observe the platform rollout", ""}, {"editor", "Deployment/chomage-editor", blocked}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
 		{"declaration", "Application/chomage", ""}, {"cluster", "stale Cluster", blocked},
 		{"local chart", "", ""}, {"foreign namespace", "chart for HelmRelease", blocked}, {"foreign storage", "chart for HelmRelease", blocked},
 		{"suspended source", "chomage-operator chart artifact", ""}, {"suspended release", "HelmRelease/chomage-operator", ""},
 		{"foreign chart", "unverified Flux ownership", blocked}, {"wrong chart", "chart for HelmRelease", blocked},
 		{"observation", "operator to observe", ""}, {"grant", "delegation unavailable", ""},
 		{"operator down", "operator unavailable", blocked}, {"artifact", "Chomage OCI artifact", ""},
-		{"sync", "platform Kustomization", ""}, {"schema", "CRD Kustomization", failed},
+		{"sync", "platform Kustomization", ""}, {"schema", "retry CRD Kustomization", ""},
+		{"stalled", "CRD Kustomization at the selected bundle revision stalled", failed},
+		{"old stall", "waiting for CRD Kustomization", ""}, {"release retry", "retry HelmRelease/chomage-operator", ""},
 		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chomage-operator chart artifact", ""},
 		{"wrong mode", "unexpected controller", blocked}, {"wrong namespace", "unexpected controller", blocked},
 		{"release namespace", "unexpected workload namespace", blocked},
@@ -139,6 +141,9 @@ func TestPlatformDiagnostics(t *testing.T) {
 				child(child(f.live[bundleSource], "spec"), "ref")["digest"] = "sha256:" + strings.Repeat("c", 64)
 			}
 			switch test.name {
+			case "recovered":
+				condition(app, "Ready")["status"] = "False"
+				condition(app, "Ready")["reason"] = "ReconciliationFailed"
 			case "fetch":
 				old()
 				delete(f.live[gitRepo], "status")
@@ -183,6 +188,14 @@ func TestPlatformDiagnostics(t *testing.T) {
 				delete(f.live[bundleSource], "status")
 			case "sync":
 				sync["lastAttemptedRevision"] = "older"
+			case "stalled", "old stall":
+				status := child(f.live[schemaSync], "status")
+				status["conditions"] = []any{obj{"type": "Stalled", "status": "True", "observedGeneration": status["observedGeneration"]}}
+				if test.name == "old stall" {
+					status["lastAttemptedRevision"] = "older"
+				}
+			case "release retry":
+				condition(f.live[operatorRelease], "Ready")["status"] = "False"
 			case "schema":
 				sync["lastAppliedRevision"] = "older"
 				condition(f.live[bundleSync], "Ready")["status"] = "Unknown"

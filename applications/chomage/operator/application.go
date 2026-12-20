@@ -49,7 +49,7 @@ func (c applicationController) referencingMachine(ctx context.Context, machine c
 	return requestsFor(ctx, c.Client, "Application", machine.GetNamespace(), client.MatchingFields{"machine": machine.GetName()})
 }
 
-// Delegated platform updates depend on the OCI source outside our watch namespace.
+// Platform health and digest drift depend on Flux objects outside our watch namespace.
 func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	if err := runOnce(ctx, req, c.reconcile); err != nil {
 		return ctrl.Result{}, err
@@ -126,7 +126,7 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 		switch fluxsource.Health(current.Object) {
 		case fluxsource.Ready:
 			return c.status(ctx, app, "True", "ReleaseReady")
-		case fluxsource.Failed:
+		case fluxsource.Failed, fluxsource.Stalled:
 			return c.status(ctx, app, "False", "ReleaseNotReady")
 		}
 	}

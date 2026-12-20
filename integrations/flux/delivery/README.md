@@ -2,7 +2,7 @@
 
 Bootstrap calls `Reconcile` after authenticating the platform and checking the [Flux controllers](../controllers/). It supplies the same read-only Git source used for machine reconciliation, authenticated API access and credentials from the unlocked master session. `--plan` compares the bindings without writing. Delivery has no Git publication capability.
 
-With `--json`, look for `gitops` in the plan. A proposed correction (`drift`) or a dependency still progressing (`pending`) appears in `plan.changes` and gives exit 2. A current failure (`failed`), a refusal requiring intervention (`blocked`) or an unavailable observation (`unknown`) appears in `plan.blockers` and gives exit 3. Only progress can populate `delivery.pending`.
+With `--json`, look for `gitops` in the plan. A proposed correction (`drift`) or a dependency still progressing (`pending`) appears in `plan.changes` and gives exit 2. A terminal failure (`failed`), a refusal requiring intervention (`blocked`) or an unavailable observation (`unknown`) appears in `plan.blockers` and gives exit 3. Bootstrap waits for Flux to retry a failed attempt within the existing deadline. A current `Stalled=True` stops verification unless the attempt belongs to an older revision. Bootstrap never triggers the retry.
 
 ## Authority for one invocation
 
@@ -16,7 +16,7 @@ Before applying changes, delivery rechecks the clean checkout and exact remote r
 
 The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux applies API definitions directly and manages the operator and editor releases. Bootstrap checks the selected artifact, schema and component Kustomizations, chart sources, HelmRelease generations and chart digests, and controller and editor rollouts. See [platform diagnostics](../../../docs/gitops.md#operator).
 
-Bootstrap waits for the applied Git revision, verifies the live Cluster and Application and tests admission before delegating the OCI digest to the operator. Revocation precedes a manual digest update. The sync reader can get only the instance Kustomization.
+Bootstrap waits for the applied Git revision, verifies the live Cluster and Application and tests admission before delegating the OCI digest to the operator. Revocation precedes a manual digest update. The operator retains named read access to the platform source and the instance, schema and component Kustomizations after revocation.
 
 ## Enabling Applications on an existing binding
 

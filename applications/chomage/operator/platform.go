@@ -27,15 +27,12 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 	if !valid {
 		return c.status(ctx, app, "False", "InvalidCluster")
 	}
-	if !enabled {
-		return ready(ctx, c.Client, app, "Unknown", "BootstrapManaged", "Run chomage to reconcile the platform source and permissions")
-	}
 	source := resource("OCIRepository")
 	target := client.ObjectKey{Namespace: intent.PlatformNamespace, Name: intent.PlatformSource}
 	sourceErr := c.live.Get(ctx, target, source)
 	switch {
 	case apierrors.IsForbidden(sourceErr):
-		return c.awaitDelegation(ctx, app)
+		return c.platformReadRequired(ctx, app)
 	case apierrors.IsNotFound(sourceErr), source.GetDeletionTimestamp() != nil:
 		return ready(ctx, c.Client, app, "Unknown", "SourceMissing", "Run chomage to seed the platform source")
 	case sourceErr != nil:
@@ -55,6 +52,9 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 		return c.status(ctx, app, "False", "InvalidSource")
 	}
 	if change != nil {
+		if !enabled {
+			return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to select the declared platform digest")
+		}
 		if ok, err := c.stableDeclarations(ctx, app, cluster, registry, source.GetLabels()["chomage.dev/instance"]); !ok {
 			return err
 		}
@@ -86,8 +86,60 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 			_ = c.status(ctx, app, "Unknown", "SourceWriteUnconfirmed")
 			return errors.New("platform source update unconfirmed")
 		}
+		source = actual
 	}
-	return ready(ctx, c.Client, app, "True", "SourceReconciled", "The source selects the declared digest. Check the platform Kustomization for rollout health")
+	return c.platformHealth(ctx, app, source, digest)
+}
+
+func (c applicationController) platformReadRequired(ctx context.Context, app *object) error {
+	return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to grant read access to platform rollout status")
+}
+
+// Both Kustomizations wait for their children. Follow the same artifact
+// through schema and component delivery, even when bootstrap owns the pin.
+func (c applicationController) platformHealth(ctx context.Context, app, source *object, digest string) error {
+	check := func(o *object, revision string) (bool, error) {
+		spec, _, _ := unstructured.NestedMap(o.Object, "spec")
+		name := o.GetKind() + "/" + o.GetName()
+		if !fluxsource.ReconciliationEnabled(spec) {
+			return false, ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Check suspended "+name)
+		}
+		health := fluxsource.HealthAtRevision(o.Object, revision)
+		if health == fluxsource.Failed || health == fluxsource.Stalled {
+			return false, ready(ctx, c.Client, app, "False", "ReconciliationFailed", "Inspect Flux conditions on "+name)
+		}
+		if health != fluxsource.Ready || !fluxsource.RevisionMatches(o.Object, o.GetKind(), revision) {
+			return false, ready(ctx, c.Client, app, "Unknown", "Progressing", "Waiting for "+name+" at the declared bundle revision")
+		}
+		return true, nil
+	}
+	if ok, err := check(source, digest); !ok {
+		return err
+	}
+	revision, _, _ := unstructured.NestedString(source.Object, "status", "artifact", "revision")
+	for _, name := range []string{intent.CRDSource, intent.PlatformSource} {
+		sync := resource("Kustomization")
+		err := c.live.Get(ctx, client.ObjectKey{Namespace: intent.PlatformNamespace, Name: name}, sync)
+		switch {
+		case apierrors.IsForbidden(err):
+			return c.platformReadRequired(ctx, app)
+		case apierrors.IsNotFound(err), sync.GetDeletionTimestamp() != nil:
+			return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to restore Kustomization/"+name)
+		case err != nil:
+			_ = c.status(ctx, app, "Unknown", "RolloutReadFailed")
+			return diagnostic("read-kustomization", err)
+		}
+		ref, _, _ := unstructured.NestedMap(sync.Object, "spec", "sourceRef")
+		wait, _, _ := unstructured.NestedBool(sync.Object, "spec", "wait")
+		if sync.GetLabels()["chomage.dev/owner"] != "bootstrap" || sync.GetLabels()["chomage.dev/instance"] != source.GetLabels()["chomage.dev/instance"] ||
+			ref["kind"] != "OCIRepository" || ref["name"] != intent.PlatformSource || ref["namespace"] != nil || !wait {
+			return c.status(ctx, app, "False", "OwnershipConflict")
+		}
+		if ok, err := check(sync, revision); !ok {
+			return err
+		}
+	}
+	return ready(ctx, c.Client, app, "True", "Reconciled", "Flux applied the declared bundle and verified platform health")
 }
 
 func (c applicationController) awaitDelegation(ctx context.Context, app *object) error {

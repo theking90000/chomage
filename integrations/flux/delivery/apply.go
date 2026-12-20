@@ -64,7 +64,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 			if grant && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return fmt.Errorf("%w, %s", errOperatorPending, state.message)
 			}
-			return ctx.Err()
+			return fmt.Errorf("%w while %s", ctx.Err(), state.message)
 		case <-time.After(5 * time.Second):
 		}
 	}
@@ -146,7 +146,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		grantSource := a.grantsSelfUpdate() && (o.Kind == "GitRepository" || o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding)
 		upgradeSource := a.upgrade && (o.Kind == "HelmRepository" || o.Kind == "GitRepository")
 		if (grantSource || upgradeSource) && !current(live, o.Kind, k.fluxRevision(k.revision)) {
-			if state := fluxWait(live, o.Kind); state.stop != "" {
+			if state := fluxWait(live, k.fluxRevision(k.revision), o.Kind); state.stop != "" {
 				return state
 			}
 			if grantSource {

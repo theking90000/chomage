@@ -279,11 +279,13 @@ func appReason(t *testing.T, api client.Reader, key client.ObjectKey) string {
 
 func TestPlatformTransition(t *testing.T) {
 	for _, tc := range []struct{ name, reason string }{
-		{"disabled", "BootstrapManaged"}, {"revoked during read", "WaitingForGit"}, {"lost response", "SourceWriteUnconfirmed"}, {"missing", "ClusterNotReady"}, {"ambiguous", "ClusterNotReady"},
+		{"disabled", "BootstrapRequired"}, {"manual ready", "Reconciled"}, {"delegated ready", "Reconciled"},
+		{"old schema", "Progressing"}, {"old failure", "Progressing"}, {"failed rollout", "ReconciliationFailed"}, {"foreign sync", "OwnershipConflict"},
+		{"revoked during read", "WaitingForGit"}, {"lost response", "SourceWriteUnconfirmed"}, {"missing", "ClusterNotReady"}, {"ambiguous", "ClusterNotReady"},
 		{"invalid", "InvalidCluster"}, {"app first", "WaitingForGit"}, {"new attempt", "WaitingForGit"},
 		{"patch forbidden", "AwaitingDelegation"}, {"changed during read", "WaitingForGit"},
 		{"changed path", "SourcePathChanged"}, {"missing source", "SourceMissing"}, {"foreign source", "OwnershipConflict"},
-		{"release conflict", "ReleaseNameConflict"}, {"unconfirmed", "SourceWriteUnconfirmed"}, {"resync", "SourceReconciled"},
+		{"release conflict", "ReleaseNameConflict"}, {"unconfirmed", "SourceWriteUnconfirmed"}, {"resync", "Progressing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -305,6 +307,35 @@ func TestPlatformTransition(t *testing.T) {
 				release.SetName(app.GetName())
 				release.SetNamespace(app.GetNamespace())
 				builder.WithObjects(release)
+			case "manual ready", "delegated ready", "old schema", "old failure", "failed rollout", "foreign sync":
+				cluster.Object["spec"].(fields)["operator"] = fields{"selfUpdate": tc.name == "delegated ready"}
+				pin := specString(app, "digest")
+				source.Object["spec"].(fields)["ref"] = fields{"digest": pin}
+				source.SetGeneration(2)
+				revision := "1.0.0@" + pin
+				source.Object["status"] = fields{"artifact": fields{"revision": revision}, "observedGeneration": int64(2), "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(2)}}}
+				for _, name := range []string{intent.CRDSource, intent.PlatformSource} {
+					child := sync.DeepCopy()
+					child.SetName(name)
+					child.Object["spec"] = fields{"sourceRef": fields{"kind": "OCIRepository", "name": intent.PlatformSource}, "wait": true}
+					status := child.Object["status"].(fields)
+					status["lastAppliedRevision"], status["lastAttemptedRevision"] = revision, revision
+					if name == intent.CRDSource && tc.name == "old schema" {
+						status["lastAppliedRevision"] = "older"
+					}
+					if name == intent.PlatformSource {
+						switch tc.name {
+						case "foreign sync":
+							child.SetLabels(nil)
+						case "old failure", "failed rollout":
+							if tc.name == "old failure" {
+								status["lastAttemptedRevision"] = "older"
+							}
+							status["conditions"].([]any)[0].(fields)["status"] = "False"
+						}
+					}
+					builder.WithObjects(child)
+				}
 			case "disabled":
 				cluster.Object["spec"].(fields)["operator"] = fields{"selfUpdate": false}
 			case "invalid":
@@ -394,7 +425,7 @@ func TestPlatformTransition(t *testing.T) {
 					t.Fatal("drift or no-op failed", patches)
 				}
 			case "lost response":
-				if _, err := c.Reconcile(ctx, req); err != nil || patches != 1 || appReason(t, api, req.NamespacedName) != "SourceReconciled" {
+				if _, err := c.Reconcile(ctx, req); err != nil || patches != 1 || appReason(t, api, req.NamespacedName) != "Progressing" {
 					t.Fatal("lost response replayed or left unresolved", err)
 				}
 			case "patch forbidden", "unconfirmed":

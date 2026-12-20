@@ -65,10 +65,7 @@ func operatorResources(verbs []string) []kubernetes.Object {
 			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
 		}}),
 		binding(apps, Operator, Operator),
-		kubernetes.Resource(group+"/v1", "Role", intent.DefaultSync, OperatorSync, fields{"rules": []fields{
-			{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": []string{"get"}},
-			{"apiGroups": []string{group}, "resources": []string{"roles", "rolebindings"}, "verbs": []string{"get"}},
-		}}),
+		operatorSyncRole(true),
 		binding(intent.DefaultSync, OperatorSync, Operator),
 		kubernetes.Resource("v1", "ServiceAccount", ns, NetworkController, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(group+"/v1", "Role", apps, NetworkController, fields{"rules": []fields{
@@ -85,4 +82,21 @@ func operatorResources(verbs []string) []kubernetes.Object {
 		}}),
 		binding(ns, OperatorInstaller, OperatorInstaller),
 	}
+}
+
+func operatorSyncRole(platformReads bool) kubernetes.Object {
+	type fields = kubernetes.Fields
+	const group = "rbac.authorization.k8s.io"
+	syncs := []string{Binding}
+	if platformReads {
+		syncs = append(syncs, intent.CRDSource, intent.PlatformSource)
+	}
+	rules := []fields{
+		{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": syncs, "verbs": []string{"get"}},
+		{"apiGroups": []string{group}, "resources": []string{"roles", "rolebindings"}, "verbs": []string{"get"}},
+	}
+	if platformReads {
+		rules = append(rules, fields{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "resourceNames": []string{intent.PlatformSource}, "verbs": []string{"get"}})
+	}
+	return kubernetes.Resource(group+"/v1", "Role", intent.DefaultSync, OperatorSync, fields{"rules": rules})
 }

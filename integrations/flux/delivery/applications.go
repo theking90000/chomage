@@ -45,7 +45,7 @@ func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 		switch fluxsource.Health(obj) {
 		case fluxsource.Ready:
 			counts.Ready++
-		case fluxsource.Failed:
+		case fluxsource.Failed, fluxsource.Stalled:
 			counts.Failed++
 		}
 	}

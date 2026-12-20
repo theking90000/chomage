@@ -1,6 +1,10 @@
 package source
 
-import "github.com/theking90000/chomage/configuration/intent"
+import (
+	"strings"
+
+	"github.com/theking90000/chomage/configuration/intent"
+)
 
 // Application returns an invalid declaration for malformed optional fields
 // so they cannot silently select a different release.
@@ -59,6 +63,22 @@ func SyncedBy(live map[string]any, name, namespace string) bool {
 	return labels["kustomize.toolkit.fluxcd.io/name"] == name && labels["kustomize.toolkit.fluxcd.io/namespace"] == namespace
 }
 
+// RevisionMatches checks the artifact or applied revision independently of health.
+func RevisionMatches(live map[string]any, kind, revision string) bool {
+	status, _ := live["status"].(map[string]any)
+	switch kind {
+	case "OCIRepository":
+		artifact, _ := status["artifact"].(map[string]any)
+		got, _ := artifact["revision"].(string)
+		return intent.Digest(revision) && (got == revision || strings.HasSuffix(got, "@"+revision))
+	case "Kustomization":
+		return revision != "" && status["lastAppliedRevision"] == revision &&
+			(status["lastAttemptedRevision"] == nil || status["lastAttemptedRevision"] == revision)
+	default:
+		return false
+	}
+}
+
 type HealthState uint8
 
 const (
@@ -66,6 +86,7 @@ const (
 	Progressing
 	Ready
 	Failed
+	Stalled
 )
 
 // Health reads Flux conditions from CLI JSON or an unstructured informer.
@@ -99,7 +120,7 @@ func Health(live map[string]any) HealthState {
 	}
 	if stalled := byType["Stalled"]; stalled != nil && stalled["status"] != "False" {
 		if stalled["status"] == "True" && stalled["observedGeneration"] == generation {
-			return Failed
+			return Stalled
 		}
 		return Unknown
 	}
@@ -120,4 +141,20 @@ func Health(live map[string]any) HealthState {
 		return Ready
 	}
 	return Unknown
+}
+
+// HealthAtRevision ignores a previous attempt when the upstream artifact
+// changed without changing the dependent object's generation.
+func HealthAtRevision(live map[string]any, revision string) HealthState {
+	if revision != "" {
+		status, _ := live["status"].(map[string]any)
+		attempted, _ := status["lastAttemptedRevision"].(string)
+		if live["kind"] == "HelmRelease" {
+			attempted, _ = status["lastAttemptedRevisionDigest"].(string)
+		}
+		if attempted != "" && attempted != revision {
+			return Progressing
+		}
+	}
+	return Health(live)
 }

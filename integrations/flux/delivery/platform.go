@@ -62,16 +62,20 @@ func (k client) delegatedStatus(ctx context.Context, app kubernetes.Fields, sele
 		return deliveryState{message: "waiting for the operator to observe Application/chomage at the applied Git revision" + recovery}, nil
 	}
 	health := fluxsource.Health(app)
-	if health == fluxsource.Failed {
+	// Flux may already have recovered since the operator last observed it.
+	if ready["reason"] == "ReconciliationFailed" || ready["reason"] == "Progressing" {
+		return deliveryState{message: "waiting for the operator to observe the platform rollout"}, nil
+	}
+	if health == fluxsource.Failed || health == fluxsource.Stalled {
 		return deliveryState{"operator refused the platform declaration or source ownership, inspect Application/chomage" + recovery, blocked}, nil
 	}
 	switch field(ready, "reason") {
 	case "SourcePatchRejected":
 		return deliveryState{message: "platform digest patch rejected, check for concurrent source changes and the admission policy" + recovery}, nil
-	case "BootstrapManaged", "AwaitingDelegation":
+	case "BootstrapRequired", "BootstrapManaged", "AwaitingDelegation":
 		// The operator may still be observing the grant just applied by bootstrap.
 		return deliveryState{message: "self-update delegation unavailable, check the operator RoleBinding and admission policy" + recovery}, nil
-	case "SourceReconciled":
+	case "Reconciled", "SourceReconciled":
 		if selected && health == fluxsource.Ready {
 			return deliveryState{}, nil
 		}
@@ -93,18 +97,18 @@ func (k client) delegatedStatus(ctx context.Context, app kubernetes.Fields, sele
 // children in that window to expose the cause of the wait.
 func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernetes.Fields) (deliveryState, error) {
 	if !current(source, "OCIRepository", "") {
-		return fluxWait(source, "the pinned Chomage OCI artifact"), nil
+		return fluxWait(source, "", "the pinned Chomage OCI artifact"), nil
 	}
 	revision := field(source, "status", "artifact", "revision")
 	if !current(schemas, "Kustomization", revision) {
-		return fluxWait(schemas, "CRD Kustomization at the selected bundle revision"), nil
+		return fluxWait(schemas, revision, "CRD Kustomization at the selected bundle revision"), nil
 	}
 	applied := current(sync, "Kustomization", revision)
 	if !applied {
 		ready := condition(sync, "Ready")
-		if field(sync, "status", "lastAttemptedRevision") != revision ||
+		if fluxsource.Health(sync) == fluxsource.Stalled || field(sync, "status", "lastAttemptedRevision") != revision ||
 			ready["status"] == "False" && ready["reason"] != "HealthCheckFailed" {
-			return fluxWait(sync, platformSync), nil
+			return fluxWait(sync, revision, platformSync), nil
 		}
 	}
 	const ns = intent.PlatformNamespace
@@ -130,7 +134,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 			return deliveryState{"unverified Flux ownership of OCIRepository/" + name, blocked}, nil
 		}
 		if !current(chart, "OCIRepository", "") || !fluxsource.ReconciliationEnabled(child(chart, "spec")) {
-			return fluxWait(chart, name+" chart artifact"), nil
+			return fluxWait(chart, "", name+" chart artifact"), nil
 		}
 		pin := field(chart, "spec", "ref", "digest")
 		spec := child(release, "spec")
@@ -138,7 +142,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 			return deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + name, blocked}, nil
 		}
 		if !fluxsource.ReconciliationEnabled(spec) || !current(release, "HelmRelease", pin) {
-			state := fluxWait(release, "HelmRelease/"+name+" at the selected chart digest")
+			state := fluxWait(release, pin, "HelmRelease/"+name+" at the selected chart digest")
 			if state.stop == "" {
 				state = k.scheduling(ctx, space, state)
 			}
@@ -147,7 +151,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 		values[name] = child(spec, "values")
 	}
 	if !applied {
-		return fluxWait(sync, platformSync), nil
+		return fluxWait(sync, revision, platformSync), nil
 	}
 	return k.rollout(ctx, values)
 }

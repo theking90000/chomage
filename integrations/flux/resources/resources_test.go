@@ -129,11 +129,12 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		named := ""
 		switch o.Metadata.Name {
 		case OperatorSync:
-			ns, named, verbs = intent.DefaultSync, Binding, []string{"get"}
-			if len(rules) != 2 || !slices.Equal(rules[1]["resources"].([]string), []string{"roles", "rolebindings"}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
-				t.Fatal("permission observations require exact read-only access")
+			ns, verbs = intent.DefaultSync, []string{"get"}
+			if len(rules) != 3 || !slices.Equal(rule["resourceNames"].([]string), []string{Binding, intent.CRDSource, intent.PlatformSource}) ||
+				!slices.Equal(rules[2]["resources"].([]string), []string{"ocirepositories"}) || !slices.Equal(rules[2]["resourceNames"].([]string), []string{intent.PlatformSource}) || !slices.Equal(rules[2]["verbs"].([]string), verbs) ||
+				!slices.Equal(rules[1]["resources"].([]string), []string{"roles", "rolebindings"}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
+				t.Fatal("operator observations require exact read-only access")
 			}
-			rules = rules[:1]
 		case SelfUpdate:
 			ns, named, verbs = intent.PlatformNamespace, intent.PlatformSource, []string{"get", "patch"}
 		}

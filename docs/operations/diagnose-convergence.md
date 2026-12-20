@@ -32,7 +32,7 @@ chomage kubectl -n chomage-editor get ocirepositories,helmreleases,deployments
 
 1. **Sources.** Compare GitRepository `status.artifact.revision` with remote `main`. Compare the platform OCIRepository's `spec.ref.digest` and artifact revision with `Application/chomage.spec.digest`.
 2. **Sync.** Check Kustomization `status.lastAppliedRevision`. `chomage-crds` and `chomage-platform` must match the same OCI revision. `chomage` must match Git. For `DependencyNotReady`, check the schema sync first.
-3. **Declarations.** `WaitingForInstaller` points to provisioning and Registry trust. `BootstrapRequired` points to a CLI-owned change. `BootstrapManaged` is expected for a platform pin with delegation disabled.
+3. **Declarations.** `WaitingForInstaller` points to provisioning and Registry trust. `BootstrapRequired` points to a CLI-owned change. For `Application/chomage`, `Progressing` identifies the pending Flux resource. A failed attempt can recover while bootstrap waits. Check `Stalled=True` against the current generation and attempted revision before intervening.
 4. **Release and rollout.** Inspect the affected HelmRelease and workload separately. The platform exit code can be zero while an ordinary Application is failing.
 
 ```sh
