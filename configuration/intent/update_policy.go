@@ -37,18 +37,25 @@ func (t UpdateTrack) Range(current semver.Version) (semver.Range, error) {
 	case "stable":
 		return func(semver.Version) bool { return true }, nil
 	}
-	// ParseRange can accept empty alternatives, producing a nil predicate.
-	if len(t.Semver) <= 128 {
-		for _, part := range strings.Split(t.Semver, "||") {
-			if len(strings.TrimSpace(part)) < 2 {
-				return nil, errors.New("expected a semantic version constraint")
-			}
+	// Parse alternatives independently. ParseRange can otherwise accept
+	// an empty alternative and build an OR with a nil predicate.
+	invalid := errors.New("expected patch, minor, stable or a semantic version constraint")
+	if len(t.Semver) > 128 {
+		return nil, invalid
+	}
+	var match semver.Range
+	for part := range strings.SplitSeq(t.Semver, "||") {
+		r, err := semver.ParseRange(strings.TrimSpace(part))
+		if err != nil || r == nil {
+			return nil, invalid
 		}
-		if r, err := semver.ParseRange(t.Semver); err == nil && r != nil {
-			return r, nil
+		if match == nil {
+			match = r
+		} else {
+			match = match.OR(r)
 		}
 	}
-	return nil, errors.New("expected patch, minor, stable or a semantic version constraint")
+	return match, nil
 }
 
 func (t UpdateTrack) Validate() error {

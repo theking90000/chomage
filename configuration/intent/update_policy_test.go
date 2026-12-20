@@ -44,7 +44,8 @@ spec:
   mode: Automatic
 `
 	for _, change := range [][2]string{
-		{"[welcome]", "[]"}, {"[welcome]", "[welcome, welcome]"}, {"1.x", "not-a-version"}, {"semver: \"1.x\"", "tag: latest, semver: minor"},
+		{"[welcome]", "[]"}, {"[welcome]", "[welcome, welcome]"}, {"1.x", "not-a-version"},
+		{"1.x", "1.x || a b || 2.x"}, {"semver: \"1.x\"", "tag: latest, semver: minor"},
 		{"12h", "0s"}, {"Automatic", "Review"}, {"semver: \"1.x\"", "tag: host/tag"},
 	} {
 		files["policy.yaml"] = []byte(strings.Replace(policy, change[0], change[1], 1))
