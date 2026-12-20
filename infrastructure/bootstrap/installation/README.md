@@ -36,6 +36,8 @@ If SSH disconnected during the disk handoff, check the guest console and allow t
 
 Run `chomage` again to observe the current state. The CLI rediscovers the machine and cluster. If it cannot establish identity or verify a safe operation, it stops. An unreachable machine does not authorize an install. Git stores declarations and encrypted keys. Installation progress stays out of the repository.
 
+On a verified boot from STATE, Talos can expose only the active `v1alpha1` MachineConfig at version 1. Chomage accepts that initial configuration without writing anything to establish persistence. During its own trial it expects the next version on the same boot. After saving a change it requires matching active and persistent records. If a trial was interrupted, allow five minutes for rollback and inspect `chomage talosctl --nodes <private-ip> get machineconfig`. A later active version alone cannot establish what was saved, so a new run stops.
+
 ## Adding control planes
 
 Start with a running control plane. Add two [ClusterMembers](../../../docs/resources/network.md#clustermember) with role `controlplane`, separate Machines, and separate management NetworkMembers. A joining control plane can be outbound only. For workstation failover, keep at least two control planes with reachable WireGuard endpoints. Keep the existing Cluster and its Keys. Commit and push, then run `chomage --plan` and `chomage`. Check the identity and disk of each Debian guest before approving erasure.

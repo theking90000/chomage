@@ -43,13 +43,13 @@ func (cl client) networks(ctx context.Context, hosts map[string]observe.HostNetw
 		if !ok || evidence == nil {
 			return snapshot{}, nil, errObservation
 		}
-		// Before a join verify persistence on every existing member.
+		// Before a join verify the configuration on every existing member.
 		// Check grants on control planes and the complete private API
 		// address list on every node in a multi-control-plane cluster.
 		if host.Boot == "" && c.Machines[name].Role != "controlplane" && len(c.ControlPlanes()) == 1 && !evidence.Additional && evidence.Previous == nil {
 			return snapshot{}, nil, nil
 		}
-		now, raw, err := cl.readConfig(ctx, name, host.Boot != "")
+		now, raw, err := cl.inspect(ctx, name)
 		defer clear(raw)
 		if err != nil {
 			return snapshot{}, nil, err
@@ -57,8 +57,8 @@ func (cl client) networks(ctx context.Context, hosts map[string]observe.HostNetw
 		if host.Boot != "" && now.boot != host.Boot {
 			return snapshot{}, nil, errIdentity
 		}
-		if now.active != now.persistent {
-			return snapshot{}, nil, errConflict
+		if err = now.baseline(); err != nil {
+			return snapshot{}, nil, err
 		}
 		out, err := edit(name, raw, host)
 		if err == nil && out == nil && (evidence.Previous != nil || evidence.AdditionalDrift) {
@@ -90,7 +90,7 @@ func (cl client) networks(ctx context.Context, hosts map[string]observe.HostNetw
 				err = errConflict
 			}
 			if err == nil {
-				err = cl.noReboot(ctx, name, now, desired[name], out, hosts[name].Boot != "", authorize)
+				err = cl.noReboot(ctx, name, now, desired[name], out, authorize)
 			}
 			clear(out)
 			if err != nil {
@@ -102,10 +102,13 @@ func (cl client) networks(ctx context.Context, hosts map[string]observe.HostNetw
 }
 
 // One preview and at most one dispatch, conditional on the same source,
-// hardware, boot and both config digests. Read back even after a lost reply.
-func (cl client) noReboot(ctx context.Context, name string, start snapshot, desired [32]byte, payload []byte, requirePersistent bool, authorize func(context.Context, string) error) error {
+// hardware, boot and configuration records. Read back even after a lost reply.
+func (cl client) noReboot(ctx context.Context, name string, start snapshot, desired [32]byte, payload []byte, authorize func(context.Context, string) error) error {
+	if err := start.baseline(); err != nil {
+		return err
+	}
 	digest, err := talosconfig.ConfigDigest(payload)
-	if err != nil || digest != desired || start.active != start.persistent || start.active == desired {
+	if err != nil || digest != desired || start.active == desired {
 		return errConflict
 	}
 	if err = cl.apply(ctx, name, payload, previewNoReboot); err != nil {
@@ -115,7 +118,7 @@ func (cl client) noReboot(ctx context.Context, name string, start snapshot, desi
 		return err
 	}
 	check := func(want snapshot) error {
-		now, raw, err := cl.readConfig(ctx, name, requirePersistent)
+		now, raw, err := cl.inspect(ctx, name)
 		clear(raw)
 		if err != nil {
 			return err
@@ -126,7 +129,7 @@ func (cl client) noReboot(ctx context.Context, name string, start snapshot, desi
 		return err
 	}
 	dispatched := cl.apply(ctx, name, payload, persist)
-	if err = check(snapshot{start.boot, desired, desired}); err != nil {
+	if err = check(snapshot{boot: start.boot, active: desired, persistent: desired}); err != nil {
 		return errors.Join(errUnconfirmed, dispatched, err)
 	}
 	return dispatched
@@ -151,13 +154,13 @@ func (cl client) controlPlaneRequests(ctx context.Context, name string, verify f
 	if m.Role != "controlplane" || verify == nil {
 		return errRequest
 	}
-	now, raw, err := cl.readConfig(ctx, name, false)
+	now, raw, err := cl.inspect(ctx, name)
 	defer clear(raw)
 	if err != nil {
 		return err
 	}
-	if now.active != now.persistent {
-		return errConflict
+	if err = now.baseline(); err != nil {
+		return err
 	}
 	out, err := talosconfig.WithControlPlaneRequests(raw, m.Hostname)
 	defer clear(out)
@@ -168,7 +171,7 @@ func (cl client) controlPlaneRequests(ctx context.Context, name string, verify f
 	if err != nil || now.active == sum {
 		return err
 	}
-	return cl.noReboot(ctx, name, now, sum, out, false, func(ctx context.Context, _ string) error { return verify(ctx) })
+	return cl.noReboot(ctx, name, now, sum, out, func(ctx context.Context, _ string) error { return verify(ctx) })
 }
 
 // SwitchRelay uses the same conditional protocol as a normal network edit.
@@ -179,9 +182,12 @@ func SwitchRelay(ctx context.Context, c intent.Config, a observe.Access, name st
 		return err
 	}
 	defer closeClient()
-	start, raw, err := cl.readConfig(ctx, name, false)
+	start, raw, err := cl.inspect(ctx, name)
 	defer clear(raw)
 	if err != nil {
+		return err
+	}
+	if err = start.baseline(); err != nil {
 		return err
 	}
 	out, err := talosconfig.WithRelay(raw, c, name, t, from, to)
@@ -193,5 +199,5 @@ func SwitchRelay(ctx context.Context, c intent.Config, a observe.Access, name st
 	if err != nil {
 		return err
 	}
-	return cl.noReboot(ctx, name, start, sum, out, false, func(ctx context.Context, _ string) error { return verify(ctx) })
+	return cl.noReboot(ctx, name, start, sum, out, func(ctx context.Context, _ string) error { return verify(ctx) })
 }

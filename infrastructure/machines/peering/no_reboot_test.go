@@ -15,7 +15,7 @@ import (
 )
 
 func TestNoRebootConditionalUpdates(t *testing.T) {
-	for _, test := range []string{"apply", "plan", "staged", "boot", "stale", "source", "lost-reply", "missing-persistent", "kernel-only"} {
+	for _, test := range []string{"apply", "plan", "initial-apply", "initial-plan", "unconfirmed", "staged", "boot", "stale", "source", "lost-reply", "missing-persistent", "kernel-only"} {
 		t.Run(test, func(t *testing.T) {
 			r := setup(t)
 			hosts := map[string]observe.HostNetwork{}
@@ -47,6 +47,12 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 					saved := active
 					if name == "hub" && test == "staged" {
 						saved = string(content(name, "other"))
+					}
+					if (test == "initial-plan" || test == "initial-apply" || test == "unconfirmed") && configs[name] == "before" {
+						return []byte(versionedResource(t, ip, ns, kind, "v1alpha1", "1", active)), nil
+					}
+					if test == "unconfirmed" {
+						return []byte(versionedResource(t, ip, ns, kind, "v1alpha1", "2", active)), nil
 					}
 					data := resource(t, ip, ns, kind, "v1alpha1", active)
 					if test != "missing-persistent" {
@@ -91,7 +97,7 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 				}
 				return ctx.Err()
 			}
-			if test == "plan" {
+			if test == "plan" || test == "initial-plan" {
 				authorize = nil
 			}
 			if test == "kernel-only" {
@@ -99,8 +105,8 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 			}
 			changes, err := cl.networks(t.Context(), hosts, edit, authorize)
 			switch test {
-			case "apply", "lost-reply":
-				if test == "apply" && (err != nil || !slices.Equal(events, []string{"edge/preview", "edge/write", "hub/preview", "hub/write"})) {
+			case "apply", "initial-apply", "lost-reply":
+				if test != "lost-reply" && (err != nil || !slices.Equal(events, []string{"edge/preview", "edge/write", "hub/preview", "hub/write"})) {
 					t.Fatal(events, err)
 				}
 				if test == "lost-reply" && (!errors.Is(err, errUnconfirmed) || len(events) != 2 || readsAfterWrite != 1) {
@@ -118,7 +124,11 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 				if err != nil || len(events) != 0 {
 					t.Fatal("non-empty second pass", events, err)
 				}
-			case "plan":
+			case "unconfirmed":
+				if !errors.Is(err, errUnconfirmed) || !slices.Equal(events, []string{"edge/preview", "edge/write"}) {
+					t.Fatal("accepted active configuration as persistence", events, err)
+				}
+			case "plan", "initial-plan":
 				if err != nil || len(events) != 0 || len(changes) != 2 {
 					t.Fatal("plan dispatched a request or suppressed drift", events, err)
 				}
