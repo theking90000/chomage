@@ -263,6 +263,12 @@ func Address(s string) bool {
 	return err == nil && a.IsGlobalUnicast() && !a.Is4In6() && a.Zone() == "" && a.String() == s
 }
 
+// SupportedFirmware checks a fully specified machine, including observed guests.
+func SupportedFirmware(arch, firmware string) bool {
+	return arch == "amd64" && (firmware == "bios" || firmware == "uefi") ||
+		arch == "arm64" && firmware == "uefi"
+}
+
 // NeedsDiscovery distinguishes a new request from enrolled hardware.
 // A partially populated identity is invalid and can never fall back to discovery.
 func (m Machine) NeedsDiscovery() bool { return m.Identity == (Identity{}) }
@@ -300,7 +306,7 @@ func (m Machine) validate(discover bool) error {
 	if m.Arch != "amd64" && m.Arch != "arm64" {
 		return errors.New("arch must be amd64 or arm64")
 	}
-	if m.Firmware != "uefi" && (m.Firmware != "bios" || m.Arch != "amd64") {
+	if !SupportedFirmware(m.Arch, m.Firmware) {
 		return errors.New("firmware incompatible with arch")
 	}
 	if m.ObservedLink != "" && (!uplink.MatchString(m.ObservedLink) || m.ObservedLink == "lo" || m.Uplink() != m.ObservedLink) {

@@ -103,6 +103,29 @@ func TestUplinkRequiresUniqueMAC(t *testing.T) {
 	}
 }
 
+func TestAMD64UEFI(t *testing.T) {
+	host, _ := syntheticKey(t)
+	req := bootRequest()
+	req.Target.Firmware, req.Target.HostKey = "uefi", hostLine(host)
+	v := bootSample(false)
+	v["firmware"], v["secureboot"] = "uefi", "disabled"
+	f, err := parse(req.Target, envelope(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := req.Pin(f); err != nil {
+		t.Fatal(err)
+	}
+	v["secureboot"], v["lockdown"] = "enabled", "none [integrity] confidentiality"
+	f, err = parse(req.Target, envelope(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := req.Pin(f); !errors.Is(err, ErrPrerequisite) || !strings.Contains(err.Error(), "Secure Boot is enabled") {
+		t.Fatal("expected explicit Secure Boot rejection before lockdown", err)
+	}
+}
+
 func TestARM64MissingSecureBootVariable(t *testing.T) {
 	host, _ := syntheticKey(t)
 	req := bootRequest()

@@ -36,9 +36,9 @@ def command(*args):
     return subprocess.check_output(args, timeout=5)
 
 
-def detect():
+def detect(arch, uefi, platform):
     def metadata(path):
-        kind = stat.S_IFDIR if path in ("/boot", GRUB, GRUB + "/i386-pc") else stat.S_IFREG
+        kind = stat.S_IFDIR if path in ("/boot", GRUB, GRUB + "/" + platform) else stat.S_IFREG
         return SimpleNamespace(st_mode=kind|0o755, st_uid=0, st_dev=1, st_size=1024)
 
     files = {GRUB + "/grub.cfg": b'  source ${config_directory}/custom.cfg\n',
@@ -48,7 +48,8 @@ def detect():
 
     with patch("builtins.open", synthetic), patch.object(os, "stat", metadata), \
          patch.object(os, "lstat", metadata), patch.object(os.path, "lexists", lambda p: p in files), \
-         patch.object(os, "access", lambda *a: True), patch.object(os, "uname", lambda: SimpleNamespace(machine="x86_64")), \
+         patch.object(os, "access", lambda *a: True), patch.object(os, "uname", lambda: SimpleNamespace(machine=arch)), \
+         patch.object(os.path, "isdir", lambda p: p == "/sys/firmware/efi" and uefi), \
          patch.object(os, "statvfs", lambda p: SimpleNamespace(f_bavail=65536, f_frsize=4096, f_favail=20)), \
          patch.object(subprocess, "check_output", lambda *a, **k: b"ext4\n"):
         assert grub_probe() == hashlib.sha256(files[GRUB + "/grub.cfg"]).hexdigest()
@@ -103,6 +104,8 @@ def verify():
     assert spent_stage(trusted) is None
 
 
+detect("x86_64", False, "i386-pc")
+detect("x86_64", True, "x86_64-efi")
+detect("aarch64", True, "arm64-efi")
 if CHECK and EDITENV:
-    detect()
     verify()

@@ -46,7 +46,7 @@ The name is arbitrary. Bootstrap discovers the architecture. Each guest needs th
 | `spec.provisioning.user` | Optional SSH account, `debian` with passwordless sudo or `root`. Defaults to `debian`. |
 | `spec.provisioning.port` | Optional numeric SSH port. Defaults to 22. |
 | `spec.arch` | Optional hardware constraint. Set `amd64` or `arm64` to require a match. |
-| `spec.firmware` | Optional boot constraint. First installation supports amd64 with `bios` and arm64 with `uefi`, subject to [the preflight checks](../../infrastructure/machines/debian/README.md). |
+| `spec.firmware` | Optional boot constraint. First installation supports `bios` on amd64 and 64-bit `uefi` on amd64 or arm64 with Secure Boot off, subject to [the preflight checks](../../infrastructure/machines/debian/README.md). |
 
 For a nonstandard SSH port or a preselected account, add this block inside `spec`.
 

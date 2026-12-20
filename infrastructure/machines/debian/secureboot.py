@@ -15,7 +15,7 @@ def secure_boot():
         try:
             var = open(root + "/SecureBoot" + guid, "rb")
         except FileNotFoundError:
-            # Some ARM firmware omits Secure Boot entirely. Require a populated,
+            # Some virtual firmware omits Secure Boot entirely. Require a populated,
             # readable store and reject partial or contradictory evidence.
             names = set(os.listdir(root))
             if not {"BootCurrent" + guid, "BootOrder" + guid} <= names:

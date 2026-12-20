@@ -30,12 +30,12 @@ class File(io.BytesIO):
         return self.fd
 
 
-def simulate(arch, mode):
+def simulate(arch, mode, uefi):
     calls, files, replies = [], {}, []
     loaded = False
     boot = b"synthetic"
     command = "/usr/bin/systemctl"
-    secure = b"not-applicable" if arch == "amd64" else b"disabled"
+    secure = b"disabled" if uefi else b"not-applicable"
     if mode.startswith("absent"):
         secure = b"absent"
     stdin = (b"synthetic 198.51.100.40 192.0.2.10 22 " + arch.encode()
@@ -70,6 +70,7 @@ def simulate(arch, mode):
         return {
             "/proc/sys/kernel/kexec_load_disabled": b"0",
             "/sys/kernel/kexec_loaded": b"1" if loaded or mode == "busy" or (mode == "late-load" and len(replies) == 2) else b"0",
+            "/sys/firmware/efi/fw_platform_size": b"32" if mode == "efi32" else b"64",
             "/sys/kernel/security/lockdown": b"[none] integrity confidentiality",
             "/proc/meminfo": b"MemAvailable: 1550000 kB\nSwapTotal: 0 kB\n",
             "/boot/config-fake": b"CONFIG_KEXEC_FILE=y\n" if mode != "no-support" else b"",
@@ -179,7 +180,8 @@ def simulate(arch, mode):
         return mode == "scheduled" or (mode == "late-shutdown" and len(replies) == 2)
 
     os = Obj(open=open_writer, O_TMPFILE=1, O_RDWR=2, fdopen=lambda fd, _: files[fd],
-             fstat=fstat, path=Obj(samestat=lambda a, b: a.st_ino == b.st_ino, exists=lambda _: False, lexists=scheduled),
+             fstat=fstat, path=Obj(samestat=lambda a, b: a.st_ino == b.st_ino, exists=lambda p: p == "/sys/firmware/efi" and uefi,
+                                   lexists=scheduled),
              umask=Mock(), geteuid=lambda: 0, mkdir=Mock(), rmdir=Mock(),
              sync=lambda: calls.append("sync"),
              environ={"SSH_CONNECTION": "198.51.100.40 30100 192.0.2.10 22"},
@@ -248,8 +250,9 @@ for case in ("ok", "grub", "rejected-load", "rejected-queue", "missing-decision"
              "pending", "unknown-jobs", "scheduled", "late-job", "late-shutdown", "late-load", "concurrent", "replaced-guard",
              "changed-link", "changed-mac", "changed-prefix", "changed-gateway", "duplicate-default", "tampered-args",
              "wrong-peer", "new-boot", "full", "disk", "no-support", "busy", "tampered"):
-    simulate("amd64", case)
-    simulate("arm64", case)
-for case in ("unknown-efi", "enabled", "absent", "absent-changed", "absent-denied",
+    simulate("amd64", case, False)
+    simulate("arm64", case, True)
+for case in ("ok", "grub", "efi32", "unknown-efi", "enabled", "absent", "absent-changed", "absent-denied",
              "absent-mount", "absent-empty", "absent-partial", "absent-malformed"):
-    simulate("arm64", case)
+    simulate("amd64", case, True)
+    simulate("arm64", case, True)

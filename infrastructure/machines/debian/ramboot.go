@@ -305,15 +305,17 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 		return fmt.Errorf("%w, unresolved handoff guard or system transition", ErrPrerequisite)
 	case f.grub == "pending":
 		return fmt.Errorf("%w, pending GRUB boot or previous /boot/grub/chomage staging, inspect the guest before another handoff", ErrPrerequisite)
-	case f.KexecLoaded || f.Lockdown != "none":
-		return fmt.Errorf("%w, kernel loading state", ErrPrerequisite)
-	case !f.useGRUB() && (!f.KexecConfigured || !f.KexecFileConfigured || f.KexecDisabled):
-		return fmt.Errorf("%w, no usable GRUB one-shot or kexec file loading", ErrPrerequisite)
 	case f.SecureBoot == "enabled":
-		return fmt.Errorf("%w, Secure Boot is enabled", ErrPrerequisite)
+		return fmt.Errorf("%w, Secure Boot is enabled, this installer requires it off in the guest firmware", ErrPrerequisite)
 	case f.Firmware == "bios" && f.SecureBoot != "not-applicable" ||
 		f.Firmware == "uefi" && f.SecureBoot != "disabled" && f.SecureBoot != "absent":
 		return fmt.Errorf("%w, cannot verify Secure Boot state, check the guest's EFI variables", ErrPrerequisite)
+	case f.Lockdown != "none":
+		return fmt.Errorf("%w, kernel lockdown is active or unknown, check /sys/kernel/security/lockdown", ErrPrerequisite)
+	case f.KexecLoaded:
+		return fmt.Errorf("%w, a kexec kernel is already loaded", ErrPrerequisite)
+	case !f.useGRUB() && (!f.KexecConfigured || !f.KexecFileConfigured || f.KexecDisabled):
+		return fmt.Errorf("%w, no usable GRUB one-shot or kexec file loading", ErrPrerequisite)
 	case f.SwapTotalBytes != 0 || f.AvailableBytes < required:
 		return fmt.Errorf("%w, swap or available memory", ErrPrerequisite)
 	}

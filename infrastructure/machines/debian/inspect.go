@@ -101,14 +101,10 @@ func (t Target) validate(full bool) (ssh.PublicKey, error) {
 		(full || t.Firmware != "") && t.Firmware != "bios" && t.Firmware != "uefi" {
 		return nil, ErrInvalidTarget
 	}
-	if t.Arch != "" && t.Firmware != "" && !supportedPlatform(t.Arch, t.Firmware) {
+	if t.Arch != "" && t.Firmware != "" && !intent.SupportedFirmware(t.Arch, t.Firmware) {
 		return nil, ErrUnsupported
 	}
 	return pin, nil
-}
-
-func supportedPlatform(arch, firmware string) bool {
-	return arch == "amd64" && firmware == "bios" || arch == "arm64" && firmware == "uefi"
 }
 
 // Inspect requires a complete hardware identity, a pinned host key and the

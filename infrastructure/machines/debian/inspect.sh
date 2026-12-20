@@ -7,7 +7,13 @@ awk -F= '/^(ID|VERSION_ID)=/ { print }' /etc/os-release
 printf '\000arch\000'
 uname -m
 printf '\000firmware\000'
-if [ -d /sys/firmware/efi ]; then printf uefi; else printf bios; fi
+if [ ! -d /sys/firmware/efi ]; then
+    printf bios
+elif [ "$(cat /sys/firmware/efi/fw_platform_size)" = 64 ]; then
+    printf uefi
+else
+    printf unsupported
+fi
 printf '\000virtualization\000'
 systemd-detect-virt || :
 printf '\000kvm\000'

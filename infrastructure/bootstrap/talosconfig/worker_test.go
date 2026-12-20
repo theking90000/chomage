@@ -118,6 +118,17 @@ func TestTunnelMeshEnrolledMembers(t *testing.T) {
 	verify(4, cidr("198.51.100.9/32"), cidr("198.51.100.100/32"))
 }
 
+func TestAMD64UEFIWorker(t *testing.T) {
+	f := queued(t)
+	f.enroll(t, "west", "198.51.100.7")
+	m := f.c.Machines["west"]
+	m.Firmware = "uefi"
+	f.c.Machines["west"] = m
+	r, err := WorkerRequest(f.c, f.keys["west"])
+	must(t, err)
+	clear(r.NetworkPatch)
+}
+
 func TestWorkerRequestTargets(t *testing.T) {
 	f := queued(t)
 	f.enroll(t, "west", "198.51.100.7")

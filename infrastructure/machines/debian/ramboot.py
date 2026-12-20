@@ -81,11 +81,12 @@ def preflight(boot, arch, needed, grub, secure):
     if not grub or os.path.exists("/sys/kernel/kexec_loaded"):
         require(read("/sys/kernel/kexec_loaded").strip() == b"0")
     require(b"[none]" in read("/sys/kernel/security/lockdown").split())
-    if arch == "arm64":
-        require(secure in ("disabled", "absent"))
-        require(secure_boot() == secure, "identity")
+    if secure == "not-applicable":
+        require(arch == "amd64" and not os.path.exists("/sys/firmware/efi"))
     else:
-        require(secure == "not-applicable" and not os.path.exists("/sys/firmware/efi"))
+        require(secure in ("disabled", "absent"))
+        require(read("/sys/firmware/efi/fw_platform_size").strip() == b"64", "identity")
+        require(secure_boot() == secure, "identity")
     mem = {p[0]: int(p[1])*1024 for p in (line.split() for line in
            read("/proc/meminfo", 65536).splitlines()) if len(p) == 3 and p[2] == b"kB"}
     require(mem[b"MemAvailable:"] >= needed and mem[b"SwapTotal:"] == 0)

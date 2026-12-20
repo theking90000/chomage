@@ -157,8 +157,13 @@ func (f *Facts) platform(t Target, v sections) error {
 	if f.Hypervisor == "qemu" && slices.Contains(strings.Fields(v["kvm"]), "kvm") {
 		f.Hypervisor = "kvm"
 	}
-	if f.OSID != "debian" || f.Version != "13" || f.Hypervisor != "kvm" || !supportedPlatform(f.Arch, f.Firmware) {
-		return fmt.Errorf("%w, require Debian 13 KVM with amd64 BIOS or arm64 UEFI", ErrUnsupported)
+	switch {
+	case f.OSID != "debian" || f.Version != "13":
+		return fmt.Errorf("%w, require Debian 13", ErrUnsupported)
+	case f.Hypervisor != "kvm":
+		return fmt.Errorf("%w, require a KVM guest", ErrUnsupported)
+	case !intent.SupportedFirmware(f.Arch, f.Firmware):
+		return fmt.Errorf("%w, require 64-bit UEFI on amd64 or arm64, or BIOS on amd64", ErrUnsupported)
 	}
 	return f.hardwareUUID(v["uuid"], t.Identity.UUID)
 }

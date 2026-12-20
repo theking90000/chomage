@@ -107,7 +107,13 @@ def grub_config(staged):
         return "none"
     if not os.access(GRUB, os.W_OK):
         return "none"
-    platform = "arm64-efi" if os.uname().machine == "aarch64" else "i386-pc"
+    platform = {
+        ("x86_64", False): "i386-pc",
+        ("x86_64", True): "x86_64-efi",
+        ("aarch64", True): "arm64-efi",
+    }.get((os.uname().machine, os.path.isdir("/sys/firmware/efi")))
+    if not platform:
+        return "none"
     modules = GRUB + "/" + platform
     try:
         if not trusted(modules, stat.S_ISDIR):

@@ -115,7 +115,7 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Request, error) {
 	m := c.Machines[name]
 	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
-	if err != nil || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" || m.Arch == "amd64" && m.Firmware != "bios" ||
+	if err != nil || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" || !intent.SupportedFirmware(m.Arch, m.Firmware) ||
 		m.Provisioning == nil && mesh.Operator == nil || m.Provisioning != nil && m.Address+"/32" == m.Provisioning.AdminIPv4 {
 		return Request{}, errRequest
 	}
