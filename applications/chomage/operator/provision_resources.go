@@ -108,29 +108,30 @@ func matchesChild(want, live *object) bool {
 	return true
 }
 
-func (p provisioner) ensure(ctx context.Context, want, live *object) error {
+func (p provisioner) ensure(ctx context.Context, want, live *object) (*object, error) {
 	if matchesChild(want, live) {
-		return nil
+		return live, nil
 	}
 	update := want.DeepCopy()
 	if live == nil {
 		if err := p.Create(ctx, update); err != nil {
-			return diagnostic("create-"+want.GetKind(), err)
+			return nil, diagnostic("create-"+want.GetKind(), err)
 		}
 	} else {
 		if want.GetKind() == "Namespace" || want.GetKind() == "RoleBinding" {
-			return errors.New("application boundary changed")
+			return nil, errors.New("application boundary changed")
 		}
 		update.SetResourceVersion(live.GetResourceVersion())
 		update.SetUID(live.GetUID())
 		if err := p.Update(ctx, update); err != nil {
-			return diagnostic("update-"+want.GetKind(), err)
+			return nil, diagnostic("update-"+want.GetKind(), err)
 		}
 	}
-	if !matchesChild(want, update) {
-		return errors.New("application boundary write unconfirmed")
+	labels := want.GetLabels()
+	if !ownedChild(update, labels[intent.ApplicationLabel], labels[intent.ApplicationUIDLabel]) || !matchesChild(want, update) {
+		return nil, errors.New("application boundary write unconfirmed")
 	}
-	return nil
+	return update, nil
 }
 
 func (p provisioner) deleteChild(ctx context.Context, o *object) error {
@@ -151,16 +152,26 @@ func (p provisioner) deleteChild(ctx context.Context, o *object) error {
 	return nil
 }
 
-// Mark the installer ready only after the runtime identity and its isolation
-// are complete. If interrupted, a watched installer survives to drive repair.
-func (p provisioner) install(ctx context.Context, b applicationBoundary, installer, app *object, revision string) error {
+// Inspect the whole namespace before granting or withdrawing any access.
+// The caller already checked the installer in the declaration namespace.
+func (p provisioner) observeBoundary(ctx context.Context, b applicationBoundary) (map[*object]*object, error) {
 	observed := map[*object]*object{}
 	for _, want := range []*object{b.namespace, b.pullSecret, b.runtime, b.binding} {
 		current, err := p.observe(ctx, want)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		observed[want] = current
+	}
+	return observed, nil
+}
+
+// Mark the installer ready only after the runtime identity and its isolation
+// are complete. If interrupted, a watched installer survives to drive repair.
+func (p provisioner) install(ctx context.Context, b applicationBoundary, installer, app *object, revision string) error {
+	observed, err := p.observeBoundary(ctx, b)
+	if err != nil {
+		return err
 	}
 	// A pre-existing release must not acquire our installer simply because
 	// somebody later declares an Application with the same name.
@@ -184,60 +195,44 @@ func (p provisioner) install(ctx context.Context, b applicationBoundary, install
 		return errors.New("application changed during provisioning")
 	}
 	if installer == nil {
-		if err := p.ensure(ctx, b.installer, nil); err != nil {
+		installer, err = p.ensure(ctx, b.installer, nil)
+		if err != nil {
 			return err
 		}
 	}
-	if err := p.ensure(ctx, b.namespace, observed[b.namespace]); err != nil {
-		return err
+	// Create the pull credential before referencing it and remove it only
+	// after the runtime account stops referencing it.
+	required := []*object{b.namespace}
+	private := b.pullSecret.Object["data"] != nil
+	if private {
+		required = append(required, b.pullSecret)
 	}
-	if b.pullSecret.Object["data"] != nil {
-		if err := p.ensure(ctx, b.pullSecret, observed[b.pullSecret]); err != nil {
+	for _, want := range append(required, b.runtime, b.binding) {
+		if _, err := p.ensure(ctx, want, observed[want]); err != nil {
 			return err
 		}
 	}
-	for _, want := range []*object{b.runtime, b.binding} {
-		if err := p.ensure(ctx, want, observed[want]); err != nil {
-			return err
-		}
-	}
-	if b.pullSecret.Object["data"] == nil {
+	if !private {
 		if err := p.deleteChild(ctx, observed[b.pullSecret]); err != nil {
 			return err
 		}
 	}
-	if installer == nil {
-		current, err := p.observe(ctx, b.installer)
-		if err != nil {
-			return err
-		}
-		if current == nil {
-			return errors.New("installer disappeared")
-		}
-		installer = current
-	}
 	labels := b.installer.GetLabels()
 	labels[readyLabel] = revision
 	b.installer.SetLabels(labels)
-	return p.ensure(ctx, b.installer, installer)
+	_, err = p.ensure(ctx, b.installer, installer)
+	return err
 }
 
 // Never remove the namespace. Releasing the installer last leaves a durable
 // way to find the old UID's account even if cleanup has to be resumed.
 func (p provisioner) remove(ctx context.Context, b applicationBoundary, installer *object) error {
-	if _, err := p.observe(ctx, b.namespace); err != nil {
+	observed, err := p.observeBoundary(ctx, b)
+	if err != nil {
 		return err
 	}
-	var children []*object
 	for _, want := range []*object{b.binding, b.runtime, b.pullSecret} {
-		o, err := p.observe(ctx, want)
-		if err != nil {
-			return err
-		}
-		children = append(children, o)
-	}
-	for _, o := range children {
-		if err := p.deleteChild(ctx, o); err != nil {
+		if err := p.deleteChild(ctx, observed[want]); err != nil {
 			return err
 		}
 	}

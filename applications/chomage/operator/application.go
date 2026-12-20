@@ -51,10 +51,7 @@ func (c applicationController) referencingMachine(ctx context.Context, machine c
 
 // Delegated platform updates depend on the OCI source outside our watch namespace.
 func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	err := runOnce(ctx, req, func(ctx context.Context, key client.ObjectKey) error {
-		return c.reconcile(ctx, key)
-	})
-	if err != nil {
+	if err := runOnce(ctx, req, c.reconcile); err != nil {
 		return ctrl.Result{}, err
 	}
 	if req.Name == intent.PlatformName {

@@ -36,11 +36,11 @@ func registryRevision(registry *object) string {
 }
 
 func installerReady(installer, app, registry *object) bool {
-	labels := installer.GetLabels()
-	return installer.GetDeletionTimestamp() == nil && installer.GetUID() != "" && app.GetUID() != "" && registry.GetUID() != "" &&
-		installer.GetNamespace() == app.GetNamespace() && installer.GetName() == intent.IdentityForApplication(app.GetName(), string(app.GetUID())).Installer &&
-		labels[ownerLabel] == intent.Provisioner && labels[intent.ApplicationLabel] == app.GetName() &&
-		labels[intent.ApplicationUIDLabel] == string(app.GetUID()) && labels[readyLabel] == registryRevision(registry)
+	uid := string(app.GetUID())
+	identity := intent.IdentityForApplication(app.GetName(), uid)
+	return uid != "" && registry.GetUID() != "" && ownedChild(installer, app.GetName(), uid) &&
+		installer.GetNamespace() == app.GetNamespace() && installer.GetName() == identity.Installer &&
+		installer.GetLabels()[readyLabel] == registryRevision(registry)
 }
 
 func (p provisioner) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
