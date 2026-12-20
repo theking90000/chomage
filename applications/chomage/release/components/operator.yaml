@@ -1,13 +1,13 @@
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
-  name: chomage-crds
-  namespace: chomage-crds
+  name: chomage-operator
+  namespace: chomage-system
 spec:
   interval: 10m
-  url: oci://${registry}/charts/chomage-crds
+  url: oci://${registry}/charts/operator
   ref:
-    digest: __CRDS_CHART_DIGEST__
+    digest: __OPERATOR_CHART_DIGEST__
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
@@ -15,24 +15,29 @@ spec:
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
-  name: chomage-crds
-  namespace: chomage-crds
+  name: chomage-operator
+  namespace: chomage-system
 spec:
   interval: 10m
-  releaseName: chomage-crds
-  serviceAccountName: chomage-crds-install
+  releaseName: chomage-operator
+  serviceAccountName: chomage-operator-install
   chartRef:
     kind: OCIRepository
-    name: chomage-crds
+    name: chomage-operator
   driftDetection:
     mode: enabled
   install:
-    crds: CreateReplace
+    crds: Skip
     strategy:
       name: RetryOnFailure
       retryInterval: 1m
   upgrade:
-    crds: CreateReplace
+    crds: Skip
     strategy:
       name: RetryOnFailure
       retryInterval: 1m
+  values:
+    workloadNamespace: ${workloadNamespace}
+    image:
+      repository: ${registry}/images/operator
+      digest: __OPERATOR_IMAGE_DIGEST__

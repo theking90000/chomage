@@ -1,5 +1,0 @@
-apiVersion: v2
-name: chomage-crds
-description: Namespaced Chomage API definitions
-type: application
-version: 6.0.0
