@@ -104,19 +104,16 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 		if ok, err := c.machineReady(ctx, app, declaration); !ok {
 			return err
 		}
-		installer := &object{Object: fields{"apiVersion": "v1", "kind": "ServiceAccount"}}
+		installer := resource("ServiceAccount")
 		account := client.ObjectKey{Namespace: key.Namespace, Name: intent.ApplicationNamespace(key.Name)}
 		err := c.live.Get(ctx, account, installer)
-		switch {
-		case apierrors.IsNotFound(err), installer.GetDeletionTimestamp() != nil:
-			result.RequeueAfter = 30 * time.Second
-			return ready(ctx, c.Client, app, "Unknown", "BootstrapRequired", "Run chomage to provision the application namespace and installer")
-		case err != nil:
+		if err != nil && !apierrors.IsNotFound(err) {
 			_ = c.status(ctx, app, "Unknown", "InstallerReadFailed")
 			return diagnostic("read-installer", err)
-		case !managedSource(installer):
-			result.RequeueAfter = 30 * time.Second
-			return c.status(ctx, app, "False", "OwnershipConflict")
+		}
+		if err != nil || !installerReady(installer, app, registry) {
+			result.RequeueAfter = 5 * time.Second
+			return ready(ctx, c.Client, app, "Unknown", "WaitingForInstaller", "Waiting for the provisioner to prepare this Application and Registry")
 		}
 	}
 	// A valid declaration owns either one same-name workload release or none.
@@ -193,16 +190,17 @@ func (c applicationController) machineReady(ctx context.Context, app *object, de
 
 func releaseFor(app metav1.Object, a intent.Application) *object {
 	name := app.GetName()
-	if app.GetUID() == "" || a.Digest != "" || intent.BootstrapApplication(name) || !intent.ValidApplication(name, a.Package, a.Version) {
+	if !intent.UUID(string(app.GetUID())) || a.Digest != "" || intent.BootstrapApplication(name) || !intent.ValidApplication(name, a.Package, a.Version) {
 		return nil
 	}
 	target := intent.ApplicationNamespace(name)
+	account := intent.ApplicationAccount(string(app.GetUID()))
 	release := &object{Object: fields{
 		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
 		"spec": fields{
 			"interval": "10m", "releaseName": name, "serviceAccountName": target,
 			"targetNamespace": target, "storageNamespace": target,
-			"postRenderers":  []any{fields{"kustomize": fields{"patches": workloadPatches()}}},
+			"postRenderers":  []any{fields{"kustomize": fields{"patches": workloadPatches(account)}}},
 			"chart":          fields{"spec": fields{"chart": a.Package.Name, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": a.Package.Registry}}},
 			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
 		},
@@ -220,9 +218,9 @@ func releaseFor(app metav1.Object, a intent.Application) *object {
 
 // Keep the runtime account independent of chart values. Charts that need
 // an audience-specific token must explicitly project one into their pods.
-func workloadPatches() []any {
-	const patch = `[
-  {"op":"add","path":"/spec/template/spec/serviceAccountName","value":"` + intent.ApplicationAccount + `"},
+func workloadPatches(account string) []any {
+	patch := `[
+  {"op":"add","path":"/spec/template/spec/serviceAccountName","value":"` + account + `"},
   {"op":"add","path":"/spec/template/spec/automountServiceAccountToken","value":false}
 ]`
 	var patches []any

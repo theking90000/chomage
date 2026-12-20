@@ -21,11 +21,13 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
+const testApplicationUID = "11223344-5566-7788-9900-aabbccddeeff"
+
 func TestRetryDiagnostics(t *testing.T) {
 	app := resource("Application")
 	app.SetName("web")
 	app.SetNamespace("apps")
-	app.SetUID("app")
+	app.SetUID(testApplicationUID)
 	app.SetGeneration(1)
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 	var readErr error
@@ -68,24 +70,25 @@ func packageRegistry(app *object) *object {
 	r := resource("Registry")
 	r.SetName("packages")
 	r.SetNamespace(app.GetNamespace())
-	r.SetUID("registry")
+	r.SetUID("3503924c-5577-4133-9ca1-939a2263ebea")
+	r.SetGeneration(1)
 	r.SetLabels(app.GetLabels())
 	r.Object["spec"] = fields{"repository": "registry.example.org/team"}
 	return r
 }
 
 func applicationInstaller(app *object) *object {
-	sa := &object{Object: fields{"apiVersion": "v1", "kind": "ServiceAccount"}}
-	sa.SetName(intent.ApplicationNamespace(app.GetName()))
-	sa.SetNamespace(app.GetNamespace())
+	sa := boundary(client.ObjectKeyFromObject(app), string(app.GetUID()), "").installer
 	sa.SetUID("installer")
-	sa.SetLabels(map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"})
+	labels := sa.GetLabels()
+	labels[readyLabel] = registryRevision(packageRegistry(app))
+	sa.SetLabels(labels)
 	return sa
 }
 
 func TestPlatformNamesAreReserved(t *testing.T) {
 	for _, name := range []string{"chomage-operator", "chomage", "chomage-crds", "chomage-editor"} {
-		app := &metav1.ObjectMeta{Name: name, UID: "example"}
+		app := &metav1.ObjectMeta{Name: name, UID: testApplicationUID}
 		if releaseFor(app, intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"}) != nil {
 			t.Fatal("reserved release reached ordinary reconciliation")
 		}
@@ -179,7 +182,7 @@ func TestApplication(t *testing.T) {
 	ctx := t.Context()
 	app := &object{Object: fields{
 		"apiVersion": "chomage.dev/v1", "kind": "Application",
-		"metadata": fields{"name": "web", "namespace": "apps", "uid": "original", "generation": int64(1)},
+		"metadata": fields{"name": "web", "namespace": "apps", "uid": testApplicationUID, "generation": int64(1)},
 		"spec":     fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"replicas": int64(2)}, "serviceAccountName": "other", "kubeConfig": fields{}},
 	}}
 	check := func(err error) {
@@ -202,18 +205,25 @@ func TestApplication(t *testing.T) {
 	}
 	result, err := c.Reconcile(ctx, req)
 	check(err)
-	if reason() != "BootstrapRequired" || result.RequeueAfter <= 0 || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
-		t.Fatal("created a release before bootstrap")
+	if reason() != "WaitingForInstaller" || result.RequeueAfter <= 0 || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+		t.Fatal("created a release before provisioning")
 	}
 	installer := applicationInstaller(app)
 	labels := installer.GetLabels()
 	installer.SetLabels(nil)
 	check(api.Create(ctx, installer))
 	reconcile()
-	if reason() != "OwnershipConflict" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+	if reason() != "WaitingForInstaller" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
 		t.Fatal("used an unowned installer")
 	}
+	labels[intent.ApplicationUIDLabel] = "30384f4d-bd1f-46a9-9b06-128ec2fae63d"
 	installer.SetLabels(labels)
+	check(api.Update(ctx, installer))
+	reconcile()
+	if reason() != "WaitingForInstaller" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+		t.Fatal("used the installer of a previous Application")
+	}
+	installer.SetLabels(applicationInstaller(app).GetLabels())
 	check(api.Update(ctx, installer))
 	reconcile()
 	h := get()
@@ -231,7 +241,7 @@ func TestApplication(t *testing.T) {
 		kind := p.(fields)["target"].(fields)["kind"].(string)
 		var patch []fields
 		if !kinds[kind] || json.Unmarshal([]byte(p.(fields)["patch"].(string)), &patch) != nil || len(patch) != 2 ||
-			patch[0]["path"] != "/spec/template/spec/serviceAccountName" || patch[0]["value"] != intent.ApplicationAccount ||
+			patch[0]["path"] != "/spec/template/spec/serviceAccountName" || patch[0]["value"] != intent.ApplicationAccount(testApplicationUID) ||
 			patch[1]["path"] != "/spec/template/spec/automountServiceAccountToken" || patch[1]["value"] != false {
 			t.Fatal("invalid workload identity patch", kind)
 		}
@@ -359,7 +369,7 @@ func TestPlatformTransition(t *testing.T) {
 			app := resource("Application")
 			app.SetNamespace("apps")
 			app.SetName(intent.PlatformName)
-			app.SetUID("app")
+			app.SetUID(testApplicationUID)
 			app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "releases/chomage"}, "digest": "sha256:" + strings.Repeat("d", 64), "version": "1.0.0"}
 			source := resource("OCIRepository")
 			source.SetNamespace(intent.OperatorNamespace)
@@ -479,7 +489,7 @@ func TestMachineDependency(t *testing.T) {
 	app := resource("Application")
 	app.SetName("welcome")
 	app.SetNamespace("apps")
-	app.SetUID("app")
+	app.SetUID(testApplicationUID)
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"machine": "one"}}
 	machine := resource("Machine")
 	machine.SetName("one")
