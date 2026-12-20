@@ -59,23 +59,59 @@ def manifest(ref, optional=False):
     return digest, json.loads(result.stdout)
 
 
+GO_FLAGS = ["-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w"]
+PACKAGES = {
+    "editor": ["configuration/editor", "integrations/gitaccess"],
+    "operator": ["integrations/flux/source"],
+}
+
+
+def image_paths(name):
+    packages = [ROOT / name, "configuration/intent", *PACKAGES[name]]
+    return ["go.mod", "go.sum", *(f":(glob){pkg}/*.go" for pkg in packages),
+            ":(glob,exclude)**/*_test.go"]
+
+
 def image_tag(name):
-    # The Docker contexts use an explicit file allowlist followed by test exclusions.
-    # Fail on a new pattern syntax rather than accidentally omitting a build input.
-    dockerfile = ROOT / name / "Dockerfile"
-    ignore = dockerfile.with_suffix(".dockerignore")
-    patterns = ignore.read_text().splitlines()
-    require(patterns[0] == "**", f"Expected an allowlist in {ignore}")
-    paths = [str(dockerfile), str(ignore)]
-    for pattern in patterns[1:]:
-        require(re.fullmatch(r"!?[a-zA-Z0-9_./*-]+", pattern), f"Unsupported {ignore} rule")
-        if pattern.startswith("!"):
-            paths.append(":(glob)" + pattern[1:])
-        else:
-            paths.append(":(glob,exclude)" + pattern)
-    # Index records include the executable bit, blob ID and path.
-    files = subprocess.check_output(["git", "ls-files", "-s", "-z", "--", *paths])
-    return "src-" + hashlib.sha256(files).hexdigest()
+    # Hash the same tracked inputs that build() checks out for this binary.
+    files = subprocess.check_output(["git", "ls-files", "-s", "-z", "--",
+                                     ".github/go-version", ROOT / name / "Dockerfile",
+                                     *image_paths(name)])
+    return "src-" + hashlib.sha256(json.dumps(GO_FLAGS).encode() + files).hexdigest()
+
+
+def build(arch):
+    require(output("go", "env", "GOARCH") == arch, f"Expected a native {arch} runner")
+    digests = {}
+    for name in json.loads(os.environ["IMAGES"]):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            context = Path(tmp) / "image"
+            context.mkdir()
+            files = subprocess.check_output(["git", "ls-files", "-z", "--", *image_paths(name)])
+            run("git", "checkout-index", "--stdin", "-z", f"--prefix={src}/", input=files)
+            run("go", "build", *GO_FLAGS, "-o", context / name, "./" + str(ROOT / name),
+                cwd=src, env=dict(os.environ, CGO_ENABLED="0"))
+            metadata = Path(tmp) / "metadata.json"
+            run("docker", "buildx", "build", "--platform", f"linux/{arch}",
+                "--file", ROOT / name / "Dockerfile", "--metadata-file", metadata,
+                "--label", "org.opencontainers.image.source=https://github.com/" + os.environ["GITHUB_REPOSITORY"],
+                "--output", f"type=image,name={REGISTRY}/images/{name},push-by-digest=true,name-canonical=true,push=true",
+                context)
+            digests[name] = json.loads(metadata.read_text())["containerimage.digest"]
+    with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+        print(f"{arch}={json.dumps(digests)}", file=f)
+
+
+def assemble_images():
+    for name in json.loads(os.environ["IMAGES"]):
+        repo = f"{REGISTRY}/images/{name}"
+        sources = []
+        for arch in ("amd64", "arm64"):
+            digest = json.loads(os.environ[arch.upper()])[name]
+            require(re.fullmatch(r"sha256:[0-9a-f]{64}", digest), f"Invalid {name} {arch} digest")
+            sources.append(f"{repo}@{digest}")
+        run("docker", "buildx", "imagetools", "create", "--tag", f"{repo}:{image_tag(name)}", *sources)
 
 
 def chart_version(name):
@@ -106,7 +142,7 @@ def verify_candidate(digest, descriptor, version):
 def plan():
     before = os.environ["BEFORE"]
     cli = before == "0" * 40 or bool(output(
-        "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum",
+        "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum", ".github/go-version",
         "configuration", "integrations", "infrastructure", ".github/workflows/ci.yml",
         ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"))
     current_digest, current = manifest(f"{REPO}:main", optional=True)
@@ -118,7 +154,7 @@ def plan():
             tag = image_tag(name)
             digest, _ = manifest(f"{REGISTRY}/images/{name}:{tag}", optional=True)
             if not digest:
-                builds.append({"name": name, "tag": tag})
+                builds.append(name)
             summary(f"- {name} image — " + (f"reuse `{digest}`" if digest else "build amd64 and arm64"))
     else:
         verify_candidate(current_digest, current, (ROOT / "VERSION").read_text().strip())
@@ -201,6 +237,7 @@ def tag(digest, target):
 
 
 def publish(work):
+    assemble_images()
     version = check_version((ROOT / "VERSION").read_text().strip())
     summary(f"## Chomage {version} candidate\n\n| Component | Result | Digest |\n|---|---|---|")
     pins, archives = {}, {}
@@ -263,6 +300,8 @@ def promote():
 if __name__ == "__main__":
     if sys.argv[1] == "plan":
         plan()
+    elif sys.argv[1] == "build":
+        build(sys.argv[2])
     elif sys.argv[1] == "publish":
         os.environ["HELM_REGISTRY_CONFIG"] = str(Path.home() / ".docker/config.json")
         with tempfile.TemporaryDirectory() as work:
@@ -270,4 +309,4 @@ if __name__ == "__main__":
     elif sys.argv[1] == "promote":
         promote()
     else:
-        sys.exit("Expected plan, publish or promote")
+        sys.exit("Expected plan, build, publish or promote")

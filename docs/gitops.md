@@ -122,7 +122,9 @@ Bootstrap projects the reader and writer into the isolated `chomage-editor` name
 | `sha-<commit>` | The exact bundle produced for a platform change. |
 | `X.Y.Z` | A manually promoted stable build. Initial release discovery considers only these tags. |
 
-[Build planning](../.github/platform.py) hashes tracked files selected by each image's Dockerfile and adjacent ignore file, including the module files. Keep image allowlists explicit and test exclusions last. Images use `src-<hash>` tags. Platform chart versions are derived from each chart's Git tree at packaging time. A missing component is built once, then reused by digest. An inaccessible registry stops publication. Keep the referenced images, charts and bundles when setting retention rules.
+[Build planning](../.github/platform.py) hashes each component's tracked Go sources, module files, Go version, build flags and runtime Dockerfile. Add new local package dependencies to `image_paths` or `PACKAGES`. CI compiles only the selected files, excluding tests.
+
+Native Linux amd64 and arm64 jobs each share one Go module and compilation cache across the missing components. Docker receives only the compiled binary as its build context. Each runner pushes by digest, then the publish job combines those digests and verifies both platforms before pinning the index. Images use `src-<hash>` tags. Platform chart versions are derived from each chart's Git tree at packaging time. A missing component is built once, then reused by digest. An inaccessible registry stops publication. Keep the referenced images, charts and bundles when setting retention rules.
 
 Changes to [API definitions](../applications/chomage/crds/), [release templates](../applications/chomage/release/) or the [candidate version](../applications/chomage/VERSION) can produce a new bundle without rebuilding components. Unchanged platform inputs skip publication. CI verifies both image architectures, pulls the packaged charts, renders them with the resolved image digests, then pulls and compares the Flux bundle before advancing `main`.
 
