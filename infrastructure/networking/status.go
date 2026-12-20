@@ -193,6 +193,26 @@ func publicPeers(t *intent.Tunnel, status []PeerStatus) ([]peer, error) {
 
 // CheckPeers compares every key, endpoint and exact set of allowed hosts.
 func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
+	_, err := ActiveRelay(t, name, status)
+	return err
+}
+
+// ActiveRelay accepts only a complete layout from the same planner as the
+// watcher. An authorized next hop is a runtime choice, not declared drift.
+func ActiveRelay(t *intent.Tunnel, name string, status []PeerStatus) (string, error) {
+	if t == nil {
+		return "", ErrLinkMismatch
+	}
+	for _, relay := range t.Members.Relays() {
+		if CheckPeersVia(t, name, status, relay) == nil {
+			return relay, nil
+		}
+	}
+	// The zero-relay case includes offline and single-listener networks.
+	return "", CheckPeersVia(t, name, status, "")
+}
+
+func CheckPeersVia(t *intent.Tunnel, name string, status []PeerStatus, relay string) error {
 	if t == nil || t.Peers[name].PublicKey == "" || t.Hub != "" && t.Peers[t.Hub].PublicKey == "" {
 		return ErrLinkMismatch
 	}
@@ -202,7 +222,7 @@ func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
 			return ErrLinkMismatch
 		}
 	}
-	want, err := Plan(t, name)
+	want, err := PlanVia(t, name, relay)
 	if err != nil {
 		return err
 	}

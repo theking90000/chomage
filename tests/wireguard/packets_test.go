@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/netip"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"go.yaml.in/yaml/v3"
 	"golang.zx2c4.com/wireguard/conn"
@@ -21,7 +23,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 )
 
-func topology(t *testing.T) (networking.Mesh, map[string][]byte) {
+func topology(t *testing.T, extra ...string) (networking.Mesh, map[string][]byte) {
 	t.Helper()
 	m := networking.Mesh{
 		Hub: "hub", Endpoint: netip.MustParseAddrPort("192.0.2.10:51820"),
@@ -32,7 +34,7 @@ func topology(t *testing.T) (networking.Mesh, map[string][]byte) {
 	}
 	keys := map[string][]byte{}
 	ip := netip.MustParseAddr("10.68.0.1")
-	for _, name := range []string{"hub", "first", "second"} {
+	for _, name := range append([]string{"hub", "first", "second"}, extra...) {
 		key := make([]byte, 32)
 		rand.Read(key)
 		keys[name] = key
@@ -110,16 +112,17 @@ func start(t *testing.T, m networking.Mesh, name string, key []byte) (*tuntest.C
 	var u strings.Builder
 	fmt.Fprintf(&u, "private_key=%x\n", decode(wg.PrivateKey))
 	// Ephemeral UDP ports on the worker side stand in for NAT source ports.
-	if name == m.Hub {
+	if name == m.Hub || m.Members[m.Nodes[name].Tunnel.String()].Endpoint != "" {
 		fmt.Fprintf(&u, "listen_port=%d\n", wg.ListenPort)
 	}
 	for _, p := range wg.Peers {
 		fmt.Fprintf(&u, "public_key=%x\n", decode(p.PublicKey))
 		if p.Endpoint != "" {
-			if p.Endpoint != m.Endpoint.String() || p.Keepalive != "25s" {
+			ep, err := netip.ParseAddrPort(p.Endpoint)
+			if err != nil || m.Members == nil && ep != m.Endpoint || p.Keepalive != "25s" {
 				t.Fatal("bad egress")
 			}
-			fmt.Fprintf(&u, "endpoint=127.0.0.1:%d\npersistent_keepalive_interval=25\n", m.Endpoint.Port())
+			fmt.Fprintf(&u, "endpoint=127.0.0.1:%d\npersistent_keepalive_interval=25\n", ep.Port())
 		}
 		for _, cidr := range p.AllowedIPs {
 			fmt.Fprintf(&u, "allowed_ip=%s\n", cidr)
@@ -146,11 +149,16 @@ func rebind(t *testing.T, dev *device.Device) {
 	t.Fatal("the socket kept its original port")
 }
 
-func TestTunnelLoop(t *testing.T) {
+func isolated(t *testing.T) {
+	t.Helper()
 	links, err := net.Interfaces()
 	if err != nil || len(links) != 1 || links[0].Flags&net.FlagLoopback == 0 {
 		t.Fatal("requires an isolated loopback namespace")
 	}
+}
+
+func TestTunnelLoop(t *testing.T) {
+	isolated(t)
 	m, keys := topology(t)
 	host := map[string]*tuntest.ChannelTUN{}
 	peer := map[string]*device.Device{}
@@ -205,4 +213,223 @@ func TestTunnelLoop(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	t.Log("The hub accepted only the assigned private source per peer.")
+}
+
+// Resolve the loopback transport back to its fixture endpoint, retaining
+// the real WireGuard public keys and installed allowed prefixes.
+func livePeers(t *testing.T, m networking.Mesh, dev *device.Device) []networking.PeerStatus {
+	t.Helper()
+	raw, err := dev.IpcGet()
+	if err != nil {
+		t.Fatal("reading test interface")
+	}
+	var peers []networking.PeerStatus
+	for line := range strings.SplitSeq(raw, "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		switch key {
+		case "public_key":
+			data, err := hex.DecodeString(value)
+			if err != nil {
+				t.Fatal("invalid public key")
+			}
+			peers = append(peers, networking.PeerStatus{PublicKey: base64.StdEncoding.EncodeToString(data)})
+		case "endpoint":
+			ep := netip.MustParseAddrPort(value)
+			for _, relay := range m.Members {
+				if relay.Endpoint != "" && ep.Port() == netip.MustParseAddrPort(relay.Endpoint).Port() {
+					peers[len(peers)-1].Endpoint = relay.Endpoint
+				}
+			}
+		case "allowed_ip":
+			p := &peers[len(peers)-1]
+			p.AllowedIPs = append(p.AllowedIPs, value)
+		case "persistent_keepalive_interval":
+			peers[len(peers)-1].PersistentKeepaliveInterval = value + "s"
+		}
+	}
+	return peers
+}
+
+func TestRelayFailover(t *testing.T) {
+	isolated(t)
+	m, keys := topology(t, "backup", "laptop", "third", "fourth")
+	// The laptop has a valid grant but no running WireGuard device.
+	laptop := m.Nodes["laptop"]
+	delete(m.Nodes, "laptop")
+	sleeping := laptop.Tunnel.String()
+	m.External = map[string]string{sleeping: laptop.PublicKey}
+	m.Members = intent.Topology{sleeping: {Address: sleeping}}
+	tun := &intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), Members: m.Members, External: m.External, Peers: map[string]intent.TunnelPeer{}}
+	for name, n := range m.Nodes {
+		ip := n.Tunnel.String()
+		endpoint := map[string]string{"hub": m.Endpoint.String(), "backup": "192.0.2.11:51821"}[name]
+		m.Members[ip] = intent.NetworkMember{Address: ip, Machine: name, Endpoint: endpoint, Relay: endpoint != ""}
+		tun.Peers[name] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: ip}
+	}
+	host := map[string]*tuntest.ChannelTUN{}
+	peer := map[string]*device.Device{}
+	workers := []string{"first", "second", "third", "fourth"}
+	for _, name := range append([]string{"hub", "backup"}, workers...) {
+		host[name], peer[name] = start(t, m, name, keys[name])
+	}
+	ping := func(a, b string) []byte { return tuntest.Ping(m.Nodes[b].Tunnel, m.Nodes[a].Tunnel) }
+	hop := func(a, b string, p []byte) {
+		t.Helper()
+		select {
+		case host[a].Outbound <- p:
+		case <-time.After(time.Second):
+			t.Fatal("send timeout", a)
+		}
+		select {
+		case got := <-host[b].Inbound:
+			if !bytes.Equal(got, p) {
+				t.Fatal("unexpected packet", a, b)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("delivery timeout", a, b)
+		}
+	}
+	direct := func() {
+		for _, w := range workers {
+			for _, r := range []string{"hub", "backup"} {
+				hop(w, r, ping(w, r))
+				hop(r, w, ping(r, w))
+			}
+		}
+	}
+	relays := m.Members.Relays()
+	trial := func(minute int64, primaryUp bool, wantDelivered int) string {
+		t.Helper()
+		// Check direct traffic and read the actual next hops and exact grants.
+		direct()
+		via := map[string]string{}
+		for _, w := range workers {
+			active, err := networking.ActiveRelay(tun, w, livePeers(t, m, peer[w]))
+			if err != nil {
+				t.Fatal("invalid WireGuard layout", w, err)
+			}
+			via[w] = active
+		}
+		var traffic networking.RelayTraffic
+		delivered := 0
+		for _, src := range workers {
+			relay := m.Members[via[src]].Machine
+			err := traffic.Probe(m.Members, tun.Peers[src].Address, via[src], func(ip string) (bool, error) {
+				if ip == sleeping {
+					hop(src, relay, tuntest.Ping(laptop.Tunnel, m.Nodes[src].Tunnel))
+					return false, nil
+				}
+				dst := m.Members[ip].Machine
+				p := ping(src, dst)
+				hop(src, relay, p)
+				if relay == "hub" && !primaryUp {
+					return false, nil // primary drops transit traffic
+				}
+				if via[src] != via[dst] {
+					// Forward normally. The receiver only accepts this source
+					// through its own selected relay.
+					select {
+					case host[relay].Outbound <- p:
+					case <-time.After(time.Second):
+						t.Fatal("forwarding timeout", relay)
+					}
+					select {
+					case <-host[dst].Inbound:
+						t.Fatal("accepted a source through the wrong relay", src, dst)
+					case <-time.After(50 * time.Millisecond):
+					}
+					return false, nil
+				}
+				hop(relay, dst, p)
+				delivered++
+				return true, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if delivered != wantDelivered {
+			t.Fatalf("minute %d delivered %d directions, want %d", minute, delivered, wantDelivered)
+		}
+		next, status, err := traffic.Trial(relays, time.Unix(minute*60, 0), func(string) (bool, error) { return true, nil })
+		if err != nil || !strings.Contains(status, sleeping) || delivered > 0 && !strings.Contains(status, "partial") {
+			t.Fatal("missing peer not reported", status, err)
+		}
+		return next
+	}
+	move := func(w, next string) {
+		t.Helper()
+		links, err := m.Members.LinksVia(tun.Peers[w].Address, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range links {
+			if link.Peer.Address == next {
+				key, _ := base64.StdEncoding.DecodeString(tun.Peers[link.Peer.Machine].PublicKey)
+				u := fmt.Sprintf("public_key=%x\nreplace_allowed_ips=true\n", key)
+				for _, prefix := range link.AllowedIPs {
+					u += "allowed_ip=" + prefix + "\n"
+				}
+				if peer[w].IpcSet(u) != nil {
+					t.Fatal("failed to move indirect routes")
+				}
+			}
+		}
+	}
+	if trial(0, true, 12) != "" {
+		t.Fatal("unrelated laptop changed a healthy route")
+	}
+	next := trial(1, false, 0)
+	if next != relays[1] {
+		t.Fatal("no backup trial")
+	}
+	// The watcher stops halfway through the switch. The primary recovers
+	// before restart. Only the two pairs on matching relays can communicate.
+	for _, w := range workers[:2] {
+		move(w, next)
+	}
+	common := trial(2, true, 4)
+	if common != relays[0] {
+		t.Fatal("no common relay selected after restart", common)
+	}
+	for _, w := range workers[:2] {
+		move(w, common)
+	}
+	if trial(3, true, 12) != "" || trial(4, true, 12) != "" {
+		t.Fatal("another change after recovering all four workers")
+	}
+	// Repeat the failure without interruption and leave the laptop asleep.
+	next = trial(5, false, 0)
+	if next != relays[1] {
+		t.Fatal("no backup trial")
+	}
+	for _, w := range workers {
+		move(w, next)
+	}
+	if trial(6, false, 12) != "" {
+		t.Fatal("working backup displaced by the sleeping laptop")
+	}
+	for _, w := range workers {
+		got := livePeers(t, m, peer[w])
+		if networking.CheckPeers(tun, w, got) != nil {
+			t.Fatal("normal reconciliation rejected the backup")
+		}
+		got[0].AllowedIPs = append(got[0].AllowedIPs, "0.0.0.0/0")
+		if networking.CheckPeers(tun, w, got) == nil {
+			t.Fatal("accepted expanded access")
+		}
+	}
+	// The original relay remains reachable. The window would prefer it
+	// on every even minute. Verify packets, direct peers and grants each time.
+	for minute := int64(7); minute <= 10; minute++ {
+		if trial(minute, true, 12) != "" {
+			t.Fatal("unexpected failback", minute)
+		}
+		for _, w := range workers {
+			active, err := networking.ActiveRelay(tun, w, livePeers(t, m, peer[w]))
+			if err != nil || active != next {
+				t.Fatal("relay, direct routes or grants changed", w, err)
+			}
+		}
+	}
 }

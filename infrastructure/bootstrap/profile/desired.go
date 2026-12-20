@@ -131,3 +131,35 @@ func (s *Session) clientsFor(ctx context.Context, c intent.Config) (intent.Confi
 	s.runtime = &c
 	return c, nil
 }
+
+// GatewayProfiles prepares independent private client files so the watcher
+// can change proxies without keeping the master identity or signers unlocked.
+func (s *Session) GatewayProfiles(ctx context.Context, c intent.Config) (map[string]intent.Config, map[string]string, error) {
+	configs := map[string]intent.Config{}
+	dirs := map[string]string{}
+	for _, name := range c.ControlPlanes() {
+		if !c.Tunnel.RecoveryEndpoint(name) {
+			continue
+		}
+		base := c
+		t := *c.Tunnel
+		t.DefaultEndpoint = t.Endpoint
+		t.Hub, t.Endpoint = name, t.Members[c.NodeAddress(name)].Endpoint
+		base.Tunnel = &t
+		clear(s.files["talosconfig"])
+		clear(s.files["kubeconfig"])
+		base, err := s.clientsFor(ctx, base)
+		if err != nil {
+			return nil, nil, err
+		}
+		dir, err := s.project("gateway-"+name, "talosconfig", "kubeconfig", "known_hosts", "git-reader")
+		if err != nil {
+			return nil, nil, err
+		}
+		configs[name], dirs[name] = base, dir
+	}
+	wipe(s.files)
+	wipe(s.wire)
+	s.master, s.operator = nil, nil
+	return configs, dirs, nil
+}
