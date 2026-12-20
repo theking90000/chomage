@@ -113,9 +113,23 @@ Bootstrap projects the reader and writer into the isolated `chomage-editor` name
 
 ## Publishing
 
-Publish new component versions with the [image and chart workflows](../.github/workflows/). Dispatch **Publish Chomage release** on `main` with a fresh version and the reviewed SHA-256 digests for the CRD, operator and editor charts and both images. The workflow renders [the release templates](../applications/chomage/release/) in a temporary directory, verifies each artifact, and publishes only the pinned manifests. A new compatible release is available to the same CLI on the next initial selection. No CLI rebuild or repackaging is needed. To upgrade an existing instance, review and commit the exact version and returned artifact digest together. The release workflow never edits Git.
+[Build Chomage](../.github/workflows/ci.yml) runs on pushes to `main`. Its summary shows image builds, chart reuse and the verified bundle digest. Expand the render groups in the publication job to inspect the Helm resources with representative namespaces. Publication never edits the instance or contacts a cluster.
 
-Images use `ghcr.io/<owner>/<repo>/images/<name>:sha-<commit>` for Linux amd64 and arm64. Copy the digest from the workflow summary. Charts use `ghcr.io/<owner>/<repo>/charts/<name>`. Bump the version in the chart's `Chart.yaml` before publishing a change. The workflow skips versions it can already pull.
+| Reference under `ghcr.io/<owner>/<repo>/releases/chomage` | Meaning |
+| --- | --- |
+| `main` | Latest verified development bundle. Several builds can share the same candidate version. |
+| `sha-<commit>` | The exact bundle produced for a platform change. |
+| `X.Y.Z` | A manually promoted stable build. Initial release discovery considers only these tags. |
+
+[Build planning](../.github/platform.py) hashes tracked files selected by each image's Dockerfile and adjacent ignore file, including the module files. Keep image allowlists explicit and test exclusions last. Images use `src-<hash>` tags. Platform chart versions are derived from each chart's Git tree at packaging time. A missing component is built once, then reused by digest. An inaccessible registry stops publication. Keep the referenced images, charts and bundles when setting retention rules.
+
+Changes to [release templates](../applications/chomage/release/) or the [candidate version](../applications/chomage/VERSION) can produce a new bundle without rebuilding components. Unchanged platform inputs skip publication. CI verifies both image architectures, pulls the packaged charts, renders them with the resolved image digests, then pulls and compares the Flux bundle before advancing `main`.
+
+### Promote a stable build
+
+1. Choose a successful **Build Chomage** run and review the published digest and candidate version.
+2. Run [Promote Chomage release](../.github/workflows/release.yml) on `main` with that exact digest and version. Promotion verifies the commit tag and version and adds the stable tag to the same artifact. A different digest cannot replace an existing stable version.
+3. Set `applications/chomage/VERSION` to the next intended version when starting the next release. To upgrade an existing instance, review and commit the selected version and digest in its Application.
 
 ## Registry
 

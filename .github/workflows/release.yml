@@ -1,52 +1,28 @@
-name: Publish Chomage release
+name: Promote Chomage release
 on:
   workflow_dispatch:
     inputs:
+      digest:
+        description: Verified platform bundle digest (sha256:…)
+        required: true
+        type: string
       version:
-        description: Exact platform version
+        description: Stable version recorded in that bundle (X.Y.Z)
         required: true
         type: string
-      crds_chart:
-        description: crds chart sha256 digest
-        required: true
-        type: string
-      operator_chart:
-        description: operator chart sha256 digest
-        required: true
-        type: string
-      operator_image:
-        description: operator image sha256 digest
-        required: true
-        type: string
-      editor_chart:
-        description: editor chart sha256 digest
-        required: true
-        type: string
-      editor_image:
-        description: editor image sha256 digest
-        required: true
-        type: string
-      verify_only:
-        description: Verify the existing tag without publishing
-        type: boolean
-        default: false
 
 permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: chomage-stable
+  cancel-in-progress: false
+
 jobs:
-  publish:
+  promote:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ inputs.version }}
-      CRDS_CHART: ${{ inputs.crds_chart }}
-      OPERATOR_CHART: ${{ inputs.operator_chart }}
-      OPERATOR_IMAGE: ${{ inputs.operator_image }}
-      EDITOR_CHART: ${{ inputs.editor_chart }}
-      EDITOR_IMAGE: ${{ inputs.editor_image }}
-      VERIFY_ONLY: ${{ inputs.verify_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,47 +30,13 @@ jobs:
       - uses: fluxcd/flux2/action@efb8df68d7ecc2ad693d86f8472d27f6b65236ac # v2.10.2
         with:
           version: 2.10.2
-      - name: Publish the pinned Flux resources
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify and tag the exact build
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
-          repo="$registry/releases/chomage"
-          bundle="$RUNNER_TEMP/release"
-          cp -R applications/chomage/release "$bundle"
-          for pin in CRDS_CHART OPERATOR_CHART OPERATOR_IMAGE EDITOR_CHART EDITOR_IMAGE; do
-            [[ "${!pin}" =~ ^sha256:[a-f0-9]{64}$ ]]
-            sed -i "s/__${pin}_DIGEST__/${!pin}/g" "$bundle"/*.yaml
-          done
-          if [[ "$VERIFY_ONLY" != true ]] && docker buildx imagetools inspect "$repo:$VERSION" >/dev/null 2>&1; then
-            echo "Release $VERSION already exists"
-            exit 1
-          fi
-          for name in chomage-crds operator editor; do
-            chart=$(yq 'select(.kind == "OCIRepository") | .spec.ref.digest' "$bundle/$name.yaml")
-            [[ "$chart" =~ ^sha256:[a-f0-9]{64}$ ]]
-            docker buildx imagetools inspect "$registry/charts/$name@$chart" --raw |
-              jq -e 'any(.layers[]; .mediaType == "application/vnd.cncf.helm.chart.content.v1.tar+gzip")'
-            [[ "$name" != chomage-crds ]] || continue
-            image=$(yq 'select(.kind == "HelmRelease") | .spec.values.image.digest' "$bundle/$name.yaml")
-            [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
-            docker buildx imagetools inspect "$registry/images/$name@$image" --raw |
-              jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | contains(["amd64","arm64"])'
-          done
-          if [[ "$VERIFY_ONLY" != true ]]; then
-            pushed=$(flux push artifact "oci://$repo:$VERSION" \
-              --path="$bundle" \
-              --source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-              --revision="$VERSION@sha1:$GITHUB_SHA" \
-              --output=json | jq -er .digest)
-          fi
-          digest=sha256:$(docker buildx imagetools inspect "$repo:$VERSION" --raw | sha256sum | cut -d' ' -f1)
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          [[ "$VERIFY_ONLY" == true || "$digest" == "${pushed:-}" ]]
-          mkdir "$RUNNER_TEMP/verified-release"
-          flux pull artifact "oci://$repo@$digest" --output "$RUNNER_TEMP/verified-release"
-          diff -r "$bundle" "$RUNNER_TEMP/verified-release"
-          echo "$repo:$VERSION@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          BUNDLE: ${{ inputs.digest }}
+          VERSION: ${{ inputs.version }}
+        run: python3 .github/platform.py promote

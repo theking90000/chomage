@@ -8,6 +8,9 @@ on:
       file:
         required: true
         type: string
+      tag:
+        description: Content-addressed platform image tag
+        type: string
 
 permissions:
   contents: read
@@ -17,7 +20,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      PUBLISH: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+      PUBLISH: ${{ inputs.tag != '' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +40,9 @@ jobs:
           file: ${{ inputs.file }}
           platforms: linux/amd64,linux/arm64
           push: ${{ env.PUBLISH == 'true' }}
-          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          tags: ${{ env.IMAGE }}:${{ inputs.tag || format('sha-{0}', github.sha) }}
+          cache-from: type=gha,scope=${{ inputs.name }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.name }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - if: env.PUBLISH == 'true'
         run: echo "$IMAGE@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

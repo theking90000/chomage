@@ -4,15 +4,13 @@ on:
     branches: [main]
     tags: ['v*']
     paths:
-      - applications/**/chart/**
-      - '!applications/chomage/dashboard/chart/**'
+      - applications/catalog/http/chart/**
       - .github/workflows/charts.yml
-      - .github/workflows/ci.yml
   workflow_dispatch:
     inputs:
       chart:
         type: choice
-        options: [all, platform, http, dashboard, operator, editor, chomage-crds]
+        options: [all, http, dashboard]
         default: all
 
 permissions:
@@ -34,23 +32,15 @@ jobs:
           CHART: ${{ inputs.chart || 'all' }}
         run: |
           mkdir packages
-          for chart in applications/catalog/http/chart applications/chomage/dashboard/chart \
-                       applications/chomage/operator/chart applications/chomage/editor/chart applications/chomage/crds/chart; do
+          for chart in applications/catalog/http/chart applications/chomage/dashboard/chart; do
             name=$(awk '/^name:/{print $2}' "$chart/Chart.yaml")
             # The dashboard is paused unless explicitly selected by a manual dispatch.
             [[ "$name" != dashboard || "$CHART" == dashboard ]] || continue
-            [[ "$CHART" == all || "$CHART" == "$name" ||
-               ( "$CHART" == platform && ( "$name" == operator || "$name" == editor || "$name" == chomage-crds ) ) ]] || continue
+            [[ "$CHART" == all || "$CHART" == "$name" ]] || continue
             args=()
-            if [[ "$name" == operator || "$name" == editor || "$name" == dashboard ]]; then
+            if [[ "$name" == dashboard ]]; then
               args+=(--set image.repository="ghcr.io/example/chomage/images/$name"
                      --set image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
-            fi
-            if [[ "$name" == operator ]]; then
-              args+=(--set workloadNamespace=chomage-apps)
-            elif [[ "$name" == editor ]]; then
-              args+=(--set binding=chomage-sync/chomage)
-            elif [[ "$name" == dashboard ]]; then
               args+=(--set binding=chomage-sync/chomage --set git.readerSecret=git-reader)
             fi
             helm lint "$chart" "${args[@]}"

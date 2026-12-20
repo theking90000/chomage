@@ -1,0 +1,262 @@
+"""Build the Chomage platform on main and promote an exact OCI bundle by digest."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path("applications/chomage")
+REGISTRY = "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower()
+REPO = REGISTRY + "/releases/chomage"
+COMMIT = os.environ["GITHUB_SHA"]
+IMAGES = ("operator", "editor")
+CHARTS = {"chomage-crds": "crds", "operator": "operator", "editor": "editor"}
+VERSION = "org.opencontainers.image.version"
+INPUTS = "dev.chomage.inputs"
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def summary(line):
+    print(line, flush=True)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+        print(line, file=f)
+
+
+def require(ok, message):
+    if not ok:
+        sys.exit(message)
+
+
+def check_version(version):
+    require(re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", version, re.ASCII),
+            "Expected an exact X.Y.Z version")
+    return version
+
+
+def manifest(ref, optional=False):
+    """Only a confirmed missing tag is a cache miss. Preserve the registry bytes."""
+    result = subprocess.run(["docker", "buildx", "imagetools", "inspect", ref, "--raw"],
+                            capture_output=True)
+    if result.returncode:
+        error = result.stderr.decode().strip()
+        if optional and error.endswith(f"{ref}: not found"):
+            return None, {}
+        sys.exit(error or f"Could not inspect {ref}")
+    digest = "sha256:" + hashlib.sha256(result.stdout).hexdigest()
+    if "@" in ref:
+        require(ref.endswith("@" + digest), f"Digest mismatch for {ref}")
+    return digest, json.loads(result.stdout)
+
+
+def image_tag(name):
+    # The Docker contexts use an explicit file allowlist followed by test exclusions.
+    # Fail on a new pattern syntax rather than accidentally omitting a build input.
+    dockerfile = ROOT / name / "Dockerfile"
+    ignore = dockerfile.with_suffix(".dockerignore")
+    patterns = ignore.read_text().splitlines()
+    require(patterns[0] == "**", f"Expected an allowlist in {ignore}")
+    paths = [str(dockerfile), str(ignore)]
+    for pattern in patterns[1:]:
+        require(re.fullmatch(r"!?[a-zA-Z0-9_./*-]+", pattern), f"Unsupported {ignore} rule")
+        if pattern.startswith("!"):
+            paths.append(":(glob)" + pattern[1:])
+        else:
+            paths.append(":(glob,exclude)" + pattern)
+    # Index records include the executable bit, blob ID and path.
+    files = subprocess.check_output(["git", "ls-files", "-s", "-z", "--", *paths])
+    return "src-" + hashlib.sha256(files).hexdigest()
+
+
+def chart_version(name):
+    tree = output("git", "rev-parse", f"HEAD:{ROOT}/{CHARTS[name]}/chart")
+    return "0.0.0-h" + tree
+
+
+def inputs():
+    parts = [check_version((ROOT / "VERSION").read_text().strip()),
+             output("git", "rev-parse", f"HEAD:{ROOT}/release")]
+    parts.extend(image_tag(name) for name in IMAGES)
+    parts.extend(chart_version(name) for name in CHARTS)
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def plan():
+    before = os.environ["BEFORE"]
+    cli = before == "0" * 40 or bool(output(
+        "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum",
+        "configuration", "integrations", "infrastructure", ".github/workflows/ci.yml",
+        ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"))
+    _, current = manifest(f"{REPO}:main", optional=True)
+    changed = current.get("annotations", {}).get(INPUTS) != inputs()
+    builds = []
+    summary("## Platform build plan\n")
+    if changed:
+        for name in IMAGES:
+            tag = image_tag(name)
+            digest, _ = manifest(f"{REGISTRY}/images/{name}:{tag}", optional=True)
+            if not digest:
+                builds.append({"name": name, "tag": tag})
+            summary(f"- {name} image — " + (f"reuse `{digest}`" if digest else "build amd64 and arm64"))
+    else:
+        summary("The platform inputs match the published main bundle. No publication needed.")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+        print("cli=" + json.dumps(cli), file=f)
+        print("platform=" + json.dumps(changed), file=f)
+        print("images=" + json.dumps(builds), file=f)
+
+
+def verify_image(name, ref):
+    digest, index = manifest(f"{REGISTRY}/images/{name}{ref}")
+    platforms = [item["platform"] for item in index["manifests"] if "platform" in item]
+    require({"amd64", "arm64"} <= {p["architecture"] for p in platforms if p["os"] == "linux"},
+            f"Missing Linux architecture for {name}")
+    return digest
+
+
+def chart(name, work):
+    version = chart_version(name)
+    repo = f"{REGISTRY}/charts/{name}"
+    ref = f"{repo}:{version}"
+    digest, descriptor = manifest(ref, optional=True)
+    filename = f"{name}-{version}.tgz"
+    status = "reused"
+    if not digest:
+        status = "published"
+        run("helm", "package", ROOT / CHARTS[name] / "chart", "--version", version, "-d", work)
+        run("helm", "push", work / filename, f"oci://{REGISTRY}/charts")
+        digest, descriptor = manifest(ref)
+    # Render the actual registry artifact, including on a cache hit.
+    target = work / "verified"
+    target.mkdir(exist_ok=True)
+    run("helm", "pull", f"oci://{repo}", "--version", version, "-d", target)
+    archive = target / filename
+    layer = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
+    require(any(item["digest"] == layer and item["mediaType"] == "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+                for item in descriptor["layers"]), f"Unexpected chart content for {name}")
+    if status == "published":
+        require(archive.read_bytes() == (work / filename).read_bytes(), f"Chart upload mismatch for {name}")
+    summary(f"| {name} chart | {status} | `{digest}` |")
+    return digest, archive
+
+
+def render(bundle, pins, archives):
+    """Use the same substitutions as bootstrap with representative namespace names."""
+    for name in CHARTS:
+        path = bundle / (name + ".yaml")
+        text = path.read_text()
+        for key, pin in pins.items():
+            text = text.replace(f"__{key}_DIGEST__", pin)
+        require("_DIGEST__" not in text, f"Unresolved digest in {path}")
+        path.write_text(text)
+        source, release = map(json.loads, output("yq", "-o=json", "-I=0", "--no-doc", ".", path).splitlines())
+        spec = release["spec"]
+        key = CHARTS[name].upper()
+        require(source["spec"]["ref"]["digest"] == pins[key + "_CHART"] and
+                source["spec"]["url"] == "oci://${registry}/charts/" + name and
+                spec["chartRef"]["name"] == source["metadata"]["name"], f"Wrong source for {name}")
+        values = json.dumps(spec.get("values", {}))
+        values = values.replace("${registry}", REGISTRY).replace("${workloadNamespace}", "chomage-apps")
+        values = values.replace("${binding}", "chomage-sync/chomage")
+        require("${" not in values, f"Unresolved template variable for {name}")
+        if name in IMAGES:
+            image = json.loads(values)["image"]
+            require(image["repository"] == f"{REGISTRY}/images/{name}" and
+                    image["digest"] == pins[key + "_IMAGE"], f"Wrong image for {name}")
+        run("helm", "lint", ROOT / CHARTS[name] / "chart", "-f", "-", input=values, text=True)
+        rendered = run("helm", "template", spec["releaseName"], archives[name], "--include-crds",
+                       "--namespace", release["metadata"]["namespace"], "-f", "-",
+                       input=values, stdout=subprocess.PIPE, text=True).stdout
+        require(rendered.strip(), f"Empty Helm render for {name}")
+        print(f"::group::Rendered {name}\n{rendered}\n::endgroup::")
+
+
+def tag(digest, target):
+    run("flux", "tag", "artifact", f"oci://{REPO}@{digest}", "--tag", target)
+    actual, _ = manifest(f"{REPO}:{target}")
+    require(actual == digest, f"Failed to verify {target} after tagging")
+    summary(f"\n**{target}** — `{REPO}@{digest}`")
+
+
+def publish(work):
+    version = check_version((ROOT / "VERSION").read_text().strip())
+    summary(f"## Chomage {version} candidate\n\n| Component | Result | Digest |\n|---|---|---|")
+    pins, archives = {}, {}
+    for name in IMAGES:
+        digest = verify_image(name, ":" + image_tag(name))
+        pins[name.upper() + "_IMAGE"] = digest
+        summary(f"| {name} image | verified amd64 + arm64 | `{digest}` |")
+    for name, component in CHARTS.items():
+        pins[component.upper() + "_CHART"], archives[name] = chart(name, work)
+
+    bundle = work / "bundle"
+    shutil.copytree(ROOT / "release", bundle)
+    render(bundle, pins, archives)
+    key = inputs()
+    ref = f"{REPO}:sha-{COMMIT}"
+    digest, _ = manifest(ref, optional=True)
+    if not digest:
+        pushed = json.loads(output(
+            "flux", "push", "artifact", "oci://" + ref, "--path", bundle, "--reproducible",
+            "--source", "https://github.com/" + os.environ["GITHUB_REPOSITORY"],
+            "--revision", f"main@sha1:{COMMIT}", "--annotations", f"{VERSION}={version}",
+            "--annotations", f"{INPUTS}={key}", "--output=json"))
+        digest = pushed["digest"]
+    actual, descriptor = manifest(ref)
+    annotations = descriptor["annotations"]
+    require(actual == digest and annotations[INPUTS] == key and annotations[VERSION] == version,
+            "Commit tag does not match the selected inputs")
+    verified = work / "verified-bundle"
+    verified.mkdir()
+    run("flux", "pull", "artifact", f"oci://{REPO}@{digest}", "--output", verified)
+    run("diff", "-r", bundle, verified)
+    summary("\nAll charts rendered. Bundle verified by digest.")
+    # A queued run or a retry of an old commit must never roll main back.
+    head = output("gh", "api", "repos/" + os.environ["GITHUB_REPOSITORY"] + "/commits/main", "--jq", ".sha")
+    if head == COMMIT:
+        tag(digest, "main")
+    else:
+        summary("A newer commit is on main. Leaving channel publication to its build.")
+
+
+def promote():
+    version = check_version(os.environ["VERSION"])
+    digest = os.environ["BUNDLE"]
+    require(re.fullmatch(r"sha256:[0-9a-f]{64}", digest), "Expected an exact bundle digest")
+    _, descriptor = manifest(f"{REPO}@{digest}")
+    annotations = descriptor["annotations"]
+    revision = annotations["org.opencontainers.image.revision"]
+    require(re.fullmatch(r"main@sha1:[0-9a-f]{40}", revision) and annotations[VERSION] == version
+            and annotations.get(INPUTS), "Select a main build for the requested version")
+    commit = revision.split(":")[1]
+    require(manifest(f"{REPO}:sha-{commit}")[0] == digest, "Commit tag does not match the candidate")
+    existing, _ = manifest(f"{REPO}:{version}", optional=True)
+    if existing:
+        require(existing == digest, f"Refusing to overwrite stable version {version}")
+        summary(f"{version} already selects `{digest}`.")
+        return
+    tag(digest, version)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "plan":
+        plan()
+    elif sys.argv[1] == "publish":
+        os.environ["HELM_REGISTRY_CONFIG"] = str(Path.home() / ".docker/config.json")
+        with tempfile.TemporaryDirectory() as work:
+            publish(Path(work))
+    elif sys.argv[1] == "promote":
+        promote()
+    else:
+        sys.exit("Expected plan, publish or promote")

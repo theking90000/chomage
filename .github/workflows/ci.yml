@@ -1,24 +1,42 @@
-name: Build CLI and operator
+name: Build Chomage
 on:
   push:
     branches: [main]
-    paths:
-      - .github/workflows/ci.yml
-      - applications/chomage/**
-      - '!applications/chomage/dashboard/**'
-      - configuration/**
-      - infrastructure/**
-      - integrations/**
-      - Makefile
-      - go.mod
-      - go.sum
-  workflow_dispatch:
+
+# Resolve and publish under one lock. A later push can reuse completed work.
+concurrency:
+  group: chomage-main
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
-  build:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.plan.outputs.cli }}
+      platform: ${{ steps.plan.outputs.platform }}
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 .github/platform.py plan
+
+  cli:
+    needs: plan
+    if: needs.plan.outputs.cli == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,4 +45,50 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.11'
-      - run: make build operator
+      - run: make build
+
+  images:
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
+    uses: ./.github/workflows/image.yml
+    with:
+      name: ${{ matrix.name }}
+      file: applications/chomage/${{ matrix.name }}/Dockerfile
+      tag: ${{ matrix.tag }}
+
+  publish:
+    needs: [plan, cli, images]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.platform == 'true' &&
+      (needs.cli.result == 'success' || needs.plan.outputs.cli == 'false') &&
+      (needs.images.result == 'success' || needs.plan.outputs.images == '[]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.19.0
+      - uses: fluxcd/flux2/action@efb8df68d7ecc2ad693d86f8472d27f6b65236ac # v2.10.2
+        with:
+          version: 2.10.2
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify components, render charts and publish main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/platform.py publish
