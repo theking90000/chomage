@@ -7,7 +7,7 @@ spec:
   interval: 10m
   url: oci://${registry}/charts/chomage-crds
   ref:
-    digest: sha256:1f16bac871997a8b64bb045dc89b12754ab371ed11962a0fb50284ee077bca2a
+    digest: sha256:d4b9a5e4d0522ea91dc2ce8fecbd7154d3a76ab620d7f7f269a02ce0d4c7a4b0
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
