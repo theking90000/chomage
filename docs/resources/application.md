@@ -36,11 +36,13 @@ spec:
 
 ## Workload identity
 
-For a new application, commit the declaration and run `chomage`. Bootstrap creates the restricted namespace `chomage-app-<name>`, its runtime ServiceAccount `chomage-app` and an installer scoped to this namespace. For private registries it supplies the image pull credential. An application awaiting its installer reports `BootstrapRequired`.
+Commit and push an Application that uses a [trusted Registry](registry.md). Flux applies the declaration and the [provisioner](../gitops.md#application-provisioning) creates a restricted namespace named `chomage-app-<name>`, a runtime ServiceAccount named `chomage-app-<Application UID>` and a scoped Helm installer. For private registries it copies the approved pull credential. Ordinary installs require no CLI run.
+
+While the provisioner prepares the installer, the Application reports `WaitingForInstaller`. If this persists, check the provisioner logs and verify that bootstrap has established the selected Registry and credential.
 
 The Application and its owned HelmRelease stay together in the Cluster's `workloadNamespace`. Flux impersonates the installer named `chomage-app-<name>` there. It installs resources and stores release history in the application's namespace. The operator assigns the runtime account to Deployments, StatefulSets and DaemonSets with token automount disabled.
 
-Commit chart version and values changes to update an installed application. A [Permission](permission.md) changes editor access independently of the workload. On removal Kubernetes collects the HelmRelease. Run bootstrap after Helm finishes uninstalling to retire the identities and grants. The namespace stays in place to preserve unrelated data.
+Commit chart version and values changes to update an installed application. A [Permission](permission.md) changes editor access independently of the workload. On removal Kubernetes collects the HelmRelease. After Helm finishes uninstalling, the provisioner removes the installer binding, accounts and managed pull credential. It retains the namespace and any remaining data. Run bootstrap to revoke obsolete editor grants. Recreating an Application with the same name gives it a new runtime account.
 
 ## Status
 

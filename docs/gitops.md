@@ -35,7 +35,8 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 | Controller | What it compares | What it changes |
 |---|---|---|
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
-| Bootstrap | Applications and [Permissions](resources/permission.md) in the verified checkout | Application namespaces, ServiceAccounts and RBAC |
+| Bootstrap | Registries, platform trust and [Permissions](resources/permission.md) in the verified checkout | Chart sources, source credentials, admission policies, platform and editor grants |
+| Chomage provisioner | Application UID, trusted Registry and existing installer | Restricted namespace, installer and runtime accounts, installer binding and image pull Secret |
 | Chomage Permission controller | Permission rules and application identity against the live Role and RoleBinding | Permission status |
 | Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` by default |
 | Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
@@ -87,11 +88,26 @@ chomage kubectl -n chomage-system get ocirepositories,kustomizations,helmrelease
 
 Controller retries include the controller, namespace and resource name. Look for `err.operation` and `err.reason` in the operator logs. For example, `read-helmrelease` with `Forbidden` points to the controller's read permissions. Unrecognized errors use `Unknown`. The operator omits server messages and submitted values from retry diagnostics.
 
-The [operator chart](../applications/chomage/operator/chart/templates/deployment.yaml) runs the Application and Network controllers in separate single-replica Deployments with distinct service accounts. A rolling update needs capacity for the replacement Pod. On port 8081, `/livez` checks process health and `/readyz` checks that all required watch caches have synchronized. Reconciliation metrics are available on each Pod's loopback interface at `127.0.0.1:8080/metrics`.
+The [operator chart](../applications/chomage/operator/chart/templates/deployment.yaml) uses one image for three single-replica Deployments with distinct ServiceAccounts. The Application and Permission controllers run together. Network and provisioning each have their own process. Provisioning uses the Recreate rollout strategy to stop the previous worker before starting its replacement. On port 8081, `/livez` checks process health and `/readyz` checks that all required watch caches have synchronized. Reconciliation metrics are available on each Pod's loopback interface at `127.0.0.1:8080/metrics`.
+
+## Application provisioning
+
+The [provisioner](../applications/chomage/operator/provision.go) watches Applications and installer accounts in the declaration namespace. It checks the Registry against the bootstrap-owned HelmRepository and any named private login. It prepares the [workload identity](resources/application.md#workload-identity) and marks the installer ready for the current Application UID and Registry revision. The Application controller waits for this signal before writing a HelmRelease.
+
+Bootstrap verifies admission with two namespace dry runs before granting provisioning access. Kubernetes RBAC permits binding only the `chomage-application-installer` ClusterRole. [Admission](../integrations/flux/resources/provisioner_admission.go) checks the resource shape, owner, namespace and exact installer subject. Provisioning cannot create Roles, bind editor permissions, request ServiceAccount tokens or delete namespaces.
+
+Reserve the `chomage-app-` namespace prefix and the Secret name `chomage-application-pull` for Chomage. Admission constrains writes. Kubernetes RBAC allows this trusted controller to get namespaces and ServiceAccounts, and to get that exact Secret name and the `chomage-release` RoleBinding across namespaces. Source logins are restricted to individually named Secrets in the declaration namespace.
+
+The provisioner rechecks active identities every minute. After deletion it waits for the HelmRelease to disappear so Helm can still uninstall. It removes the installer account last so cleanup can resume after a restart. To diagnose a prolonged `WaitingForInstaller`, check the application and controller logs.
+
+```sh
+chomage kubectl -n chomage-apps describe application welcome
+chomage kubectl -n chomage-system logs deployment/chomage-operator-provision
+```
 
 ## Repository access
 
-Bootstrap projects the reader and writer into the isolated `chomage-editor` namespace. Only the [editor](../applications/chomage/editor/) publishes changes from the cluster. The [client Role](../applications/chomage/editor/README.md#permissions) grants access to Git declarations independently of live Kubernetes objects. The editor checks native RBAC before publishing. Only bootstrap translates [Permission](resources/permission.md) declarations into live grants. The operator cannot write RBAC. Admission ties each HelmRelease to its own installer, target and Helm storage namespace. [Application updates](resources/application.md#workload-identity) retain the existing grants. Reconciliation never edits Git.
+Bootstrap projects the reader and writer into the isolated `chomage-editor` namespace. Only the [editor](../applications/chomage/editor/) publishes changes from the cluster. The [client Role](../applications/chomage/editor/README.md#permissions) grants access to Git declarations independently of live Kubernetes objects. The editor checks native RBAC before publishing. Only bootstrap translates [Permission](resources/permission.md) declarations into live grants. The Application and Permission controllers have read-only access to the editor bindings. Admission ties each HelmRelease to its own installer, target and Helm storage namespace. [Application updates](resources/application.md#workload-identity) retain the existing grants. Reconciliation never edits Git.
 
 **Selecting a platform bundle selects the code holding Git write access.** Delegating self-update authorizes the operator to install the editor from the Git-selected bundle. Review bundle provenance and the writer's repository scope before enabling it.
 
@@ -115,4 +131,4 @@ For `ghcr.io`, you can opt into GitHub CLI setup. Chomage checks the active acco
 
 Without `gh`, or if you decline, enter the registry username and read-only password or token manually. Credentials are bound to one host. The token service must use that same host. Leave the username blank to defer selection or use anonymous pulls. Run the editor later with a credential or commit a [handwritten pin](resources/application.md) for a public registry.
 
-Run `chomage` for each new Application and whenever it first uses a Registry. Bootstrap creates a [Flux chart source](https://fluxcd.io/flux/components/source/helmrepositories/#secret-reference) with that Registry name and a dedicated pull Secret for private access. Applications using the same Registry share the source. Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source requires separate review.
+Run `chomage` to establish each declared [Registry](resources/registry.md) before first use. Bootstrap creates a [Flux chart source](https://fluxcd.io/flux/components/source/helmrepositories/#secret-reference) with that Registry name and a dedicated pull Secret for private access. Applications using the same Registry share the source. Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source requires separate review.

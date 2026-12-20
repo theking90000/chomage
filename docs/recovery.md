@@ -44,4 +44,4 @@ Run `chomage --plan` from the published checkout. Check the [first pending depen
 1. Disable `Cluster.spec.operator.selfUpdate` in Git. For a [strict handoff](gitops.md#platform-updates), keep the current pin until the grant is revoked.
 2. Run `chomage` from the published revision. Check that the `chomage-operator-self-update` RoleBinding in `chomage-system` is absent or has no subjects.
 3. Publish a known-good version and digest in `Application/chomage` and run `chomage` again. A single recovery commit can include both edits when the running operator implements the stable sync check. Bootstrap revokes the grant before applying a manual change.
-4. Verify the platform Kustomization, both releases and both controller rollouts. Re-enable delegation only through another published edit and CLI run.
+4. Verify the platform Kustomization, the CRD, operator and editor releases, and [all controller rollouts](gitops.md#operator). Re-enable delegation only through another published edit and CLI run.

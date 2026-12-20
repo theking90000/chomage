@@ -16,11 +16,11 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 | `ClusterAccess`, inferred node rules and recovery access | Bootstrap only | Derive the Talos firewall from membership and explicit API grants. Reconcile grant removal from Git. These grants confer connectivity only. |
 | Control plane and CoreDNS memory requests | Bootstrap only | Apply [targeted adjustments](../infrastructure/bootstrap/memory.go) to recognized configurations. Verify the control plane and the CoreDNS Deployment generation and rollout before Flux installation. |
 | Flux installation and Flux's **own** CRDs | Bootstrap only | Install the [pinned Flux controllers and prerequisites](../integrations/flux/controllers/) needed before a HelmRelease can exist. |
-| Trust boundaries | Bootstrap only | Own platform namespaces, service accounts, RBAC, admission policies and the operator self-update grant. |
-| Git, operator age and `Registry` credentials | Bootstrap only | Project scoped Secrets for the Git reader, separate writer, operator identity and private package pulls. Only the editor namespace receives the writer. |
-| Platform trust and sync | Bootstrap only | Seed the GitRepository, both Kustomizations, the platform OCIRepository and one HelmRepository per Registry used by ordinary Applications. Lock the platform source URL and grant only scoped installer access. The digest handoff is described below. |
+| Trust boundaries | Bootstrap only | Own platform namespaces, controller accounts, privileged RBAC, the shared installer ClusterRole, admission policies and the operator self-update grant. |
+| Git, operator age and source `Registry` credentials | Bootstrap only | Project scoped Secrets for the Git reader, separate writer, operator identity and private package pulls. Only the editor namespace receives the writer. |
+| Platform trust and sync | Bootstrap only | Seed the GitRepository, both Kustomizations, the platform OCIRepository and one HelmRepository per declared Registry. Lock the platform source URL and grant only scoped installer access. The digest handoff is described below. |
 | Platform chart sources and HelmReleases | Cluster only | Flux kustomize-controller applies the [pinned bundle](../applications/chomage/release/), checks health and prunes obsolete resources within its permissions. |
-| Application identities | Bootstrap only | Create a namespace, runtime account and scoped Helm installer for each application. Retire managed identities after Helm uninstalls the release. |
+| [Application provisioning](gitops.md#application-provisioning) | Cluster only | The provisioner creates the restricted namespace, runtime account and installer, binds the shared installer role and copies the approved pull Secret. It removes its children after uninstall and retains the namespace. |
 | [Permission](resources/permission.md) | Both | The operator observes each Role and binding and reports status. Only bootstrap creates, changes or removes grants. |
 | Editor API | Cluster only | Authenticate the client, check each [resource permission](../applications/chomage/editor/README.md#permissions) through SubjectAccessReview, validate the entire collection and publish one reviewed transaction. The editor publishes its public CA in the bootstrap-provisioned ConfigMap. |
 | Git and OCI artifact retrieval | Cluster only | Flux source-controller fetches the configured revision or digest and publishes artifact status. |
@@ -39,7 +39,7 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 ## When to run the CLI
 
 - **An editor grant changes.** Review the committed rules and application, then run bootstrap. The previous grant remains effective until bootstrap withdraws it.
-- **An application changes.** Run bootstrap for initial identity provisioning and cleanup after removal. The running controllers handle chart and values updates.
+- **An application changes.** Commit and push to install, update or remove an Application using an established Registry. Bootstrap handles new registry trust and changes to editor grants.
 - **A laptop gains cluster access.** Commit and push, then run `chomage`. The object can appear in Kubernetes before the firewall changes.
 - **A new Chomage API ships.** Commit the new platform version and digest. Run `chomage` if updates are manual or the API requires new grants. Bootstrap can seed a missing source directly from Git.
 - **The cluster is gone.** Recover the [private instance](recovery.md), restore access to external dependencies and run `chomage` against verified replacement machines.

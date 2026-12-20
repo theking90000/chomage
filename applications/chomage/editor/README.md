@@ -46,7 +46,7 @@ Even a broad grant cannot replace machine identity pins, change Cluster trust, r
 ```
 
 3. Review the returned `changes` containing before and after specs. Submit the same body with the returned `approval` added at the top level to `POST /v1/transactions`. The approval binds the ServiceAccount name and UID, base revision, entire Git diff and live binding. The editor repeats authentication and authorization before publication. The API omits neighboring YAML and comments from previews to protect unrelated declarations. A caller that can preview can also submit a change.
-4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. Bootstrap provisions new application identities and reconciles grants.
+4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. The provisioner prepares application identities. Bootstrap reconciles editor grants against the current Application UID.
 
 Use one operation per kind and name. A `patch` is a merge patch on the spec, with null removing a field and arrays replaced as a whole. A `create` takes a complete `spec`. A `delete` takes only the operation and identity. The editor picks the file, preserves untouched documents and may normalize formatting in edited documents. All operations must leave a valid collection. An unchanged proposal creates no commit.
 

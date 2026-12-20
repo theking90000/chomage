@@ -32,9 +32,11 @@ Flux applies each Permission alongside its Application. The operator compares th
 
 1. Commit and push the declaration. Inspect it with `chomage kubectl -n chomage-apps describe permission edit-laptop` using your configured workload namespace.
 2. Review the committed rules and run `chomage --plan`. Run `chomage` to apply the change with master authority.
-3. Bootstrap creates a Role and RoleBinding named `permission-edit-laptop` in the Cluster's sync namespace. The binding selects `chomage-app` in `chomage-app-console`. The operator checks again within 30 seconds.
+3. Bootstrap creates a Role and RoleBinding named `permission-edit-laptop` in the Cluster's sync namespace. The binding selects `chomage-app-<Application UID>` in `chomage-app-console`. The operator checks again within 30 seconds.
 
 Removing a rule or deleting the Permission in Git leaves the old access effective until bootstrap runs. The CLI inventories the managed Roles and bindings even after Flux deletes the Permission. Changing a grant leaves the Application, namespace, accounts and HelmRelease in place.
+
+Kubernetes binds a ServiceAccount by namespace and name. The runtime account includes the live Application UID so a replacement cannot inherit access through a reused name. If the Application is deleted and recreated, review the new identity and run bootstrap again to restore its declared permissions.
 
 **Trust the code running as this Application.** Someone who can change the chart, image or executable configuration can use its existing privileges. Review who may change its Application and Registry before granting access.
 
