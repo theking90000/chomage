@@ -89,7 +89,7 @@ The [operator chart](../applications/chomage/operator/chart/templates/deployment
 
 ## Repository access
 
-Bootstrap projects the reader and writer into the isolated `chomage-editor` namespace. Only the [editor](../applications/chomage/editor/) publishes changes from the cluster. The client identity can edit ordinary Applications. Bootstrap creates the identity without assigning it to any workload. Reconciliation never edits Git.
+Bootstrap projects the reader and writer into the isolated `chomage-editor` namespace. Only the [editor](../applications/chomage/editor/) publishes changes from the cluster. The [client Role](../applications/chomage/editor/README.md#permissions) grants access to Git declarations independently of live Kubernetes objects. The editor checks native RBAC before publishing. Bootstrap creates the identity without assigning it to any workload. Reconciliation never edits Git.
 
 **Selecting a platform bundle selects the code holding Git write access.** Delegating self-update authorizes the operator to install the editor from the Git-selected bundle. Review bundle provenance and the writer's repository scope before enabling it.
 
