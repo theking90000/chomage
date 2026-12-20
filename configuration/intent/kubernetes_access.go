@@ -76,7 +76,8 @@ func (r KubernetesRule) validate() error {
 	}
 	for i, ns := range r.Namespaces {
 		if len(validation.IsDNS1123Label(ns)) != 0 || strings.HasPrefix(ns, "kube-") ||
-			ns == DefaultSync || ns == DefaultWorkloads || ns == OperatorNamespace || ns == EditorNamespace || slices.Contains(r.Namespaces[:i], ns) {
+			ns == DefaultSync || ns == DefaultWorkloads || ns == OperatorNamespace || ns == EditorNamespace || ns == UpdaterNamespace ||
+			slices.Contains(r.Namespaces[:i], ns) {
 			return errors.New("expected distinct workload namespaces outside Kubernetes and Chomage system namespaces")
 		}
 	}

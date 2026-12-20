@@ -14,6 +14,7 @@ const (
 	OperatorPackage   = "operator"
 	OperatorNamespace = "chomage-system"
 	EditorNamespace   = "chomage-editor"
+	UpdaterNamespace  = "chomage-updater"
 	PlatformNamespace = DefaultSync
 	CRDSource         = "chomage-crds"
 )

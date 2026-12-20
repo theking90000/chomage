@@ -52,7 +52,7 @@ spec:
 	for _, change := range [][2]string{
 		{"rules:\n", "clusterRole: view\n  rules:\n"},
 		{"rules:\n", "networkMember: laptop\n  rules:\n"},
-		{"[development, qa]", "[]"}, {"development", "chomage-sync"}, {"development", "kube-system"},
+		{"[development, qa]", "[]"}, {"development", "chomage-sync"}, {"development", "chomage-updater"}, {"development", "kube-system"},
 		{"development", "qa"}, {"development", "true"}, {"development", "'*'"}, {"development", "foo/bar"},
 		{"pods/log", "pods/exec"}, {"pods/log", "secrets"}, {"pods/log", "*"}, {"list", "create"},
 		{"[apps]", "[apps, batch]"}, {"[apps]", "[rbac.authorization.k8s.io]"},
