@@ -84,7 +84,10 @@ func (c permissionController) observe(ctx context.Context, obj *object) error {
 	if !ok {
 		return status("False", "InvalidCluster", "Check the Cluster sync namespace")
 	}
-	role, binding := fluxsource.PermissionGrant(syncNS, obj.GetName(), p)
+	if !intent.UUID(string(app.GetUID())) {
+		return status("Unknown", "InvalidApplicationUID", "The Application identity could not be verified")
+	}
+	role, binding := fluxsource.PermissionGrant(syncNS, obj.GetName(), p, string(app.GetUID()))
 	var instance string
 	for _, desired := range []client.Object{&role, &binding} {
 		want, err := runtime.DefaultUnstructuredConverter.ToUnstructured(desired)

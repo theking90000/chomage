@@ -14,7 +14,7 @@ const PermissionPrefix = "permission-"
 
 // PermissionGrant renders one validated Permission. Independent grants to the
 // same application have independent bindings and can be withdrawn separately.
-func PermissionGrant(syncNS, name string, p intent.Permission) (rbacv1.Role, rbacv1.RoleBinding) {
+func PermissionGrant(syncNS, name string, p intent.Permission, applicationUID string) (rbacv1.Role, rbacv1.RoleBinding) {
 	meta := metav1.ObjectMeta{Namespace: syncNS, Name: PermissionPrefix + name}
 	role := rbacv1.Role{
 		TypeMeta:   metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "Role"},
@@ -39,7 +39,7 @@ func PermissionGrant(syncNS, name string, p intent.Permission) (rbacv1.Role, rba
 		TypeMeta:   metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "RoleBinding"},
 		ObjectMeta: meta,
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: meta.Name},
-		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Namespace: intent.ApplicationNamespace(p.Application), Name: intent.ApplicationAccount}},
+		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Namespace: intent.ApplicationNamespace(p.Application), Name: intent.ApplicationAccount(applicationUID)}},
 	}
 	return role, binding
 }

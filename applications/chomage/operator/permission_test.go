@@ -33,6 +33,7 @@ func TestObservePermission(t *testing.T) {
 	cluster.SetName("home")
 	cluster.Object["spec"] = fields{"syncNamespace": "sync"}
 	app.SetName(p.Application)
+	app.SetUID(testApplicationUID)
 	api := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj, cluster, app).Build()
 	c := permissionController{Client: api, live: api}
 	key := client.ObjectKeyFromObject(obj)
@@ -50,7 +51,7 @@ func TestObservePermission(t *testing.T) {
 		}
 	}
 	check("BootstrapRequired")
-	role, binding := fluxsource.PermissionGrant("sync", obj.GetName(), p)
+	role, binding := fluxsource.PermissionGrant("sync", obj.GetName(), p, testApplicationUID)
 	for _, name := range role.Rules[0].Resources {
 		if strings.ContainsAny(name, "*/") {
 			t.Fatal("base resource grant includes a wildcard or subresource")
@@ -69,7 +70,7 @@ func TestObservePermission(t *testing.T) {
 	if obj.GetResourceVersion() != version {
 		t.Fatal("unchanged status was rewritten")
 	}
-	binding.Subjects[0].Namespace = "foreign"
+	binding.Subjects[0].Name = intent.ApplicationAccount("30384f4d-bd1f-46a9-9b06-128ec2fae63d")
 	if err := api.Update(ctx, &binding); err != nil {
 		t.Fatal(err)
 	}

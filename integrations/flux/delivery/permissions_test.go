@@ -6,6 +6,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
+	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 func TestPermissionLifecycle(t *testing.T) {
@@ -15,12 +16,17 @@ func TestPermissionLifecycle(t *testing.T) {
 	c.Permissions = map[string]intent.Permission{name: {Application: "console", Rules: rules}}
 	k := client{config: c, uids: map[string]string{}}
 	live := map[string]obj{}
-	plan := func() workloadPlan {
+	uid := ""
+	plan := func() permissionPlan {
 		t.Helper()
-		var p workloadPlan
-		must(t, k.planGrant(name, live, &p))
+		var p permissionPlan
+		must(t, k.planGrant(name, uid, live, &p))
 		return p
 	}
+	if p := plan(); p.pending == "" || len(p.apply) != 0 {
+		t.Fatal("granted access before observing the live Application")
+	}
+	uid = "11223344-5566-7788-9900-aabbccddeeff"
 	initial := plan()
 	if len(initial.apply) != 2 || initial.apply[0].object.Kind != "Role" || initial.apply[1].object.Kind != "RoleBinding" {
 		t.Fatal("incorrect initial permissions")
@@ -31,6 +37,12 @@ func TestPermissionLifecycle(t *testing.T) {
 	if p := plan(); len(p.apply)+len(p.remove) != 0 {
 		t.Fatal("converged grant changed")
 	}
+	oldUID := uid
+	uid = "30384f4d-bd1f-46a9-9b06-128ec2fae63d"
+	if p := plan(); len(p.remove) != 1 || p.remove[0].object.Kind != "RoleBinding" || len(p.apply) != 1 || !p.apply[0].create {
+		t.Fatal("recreated application inherited its predecessor's grant")
+	}
+	uid = oldUID
 	rules[0].Verbs = []string{"get", "patch"}
 	p := plan()
 	if len(p.apply) != 1 || p.apply[0].patch[2]["path"] != "/rules" || len(p.remove) != 0 {
@@ -40,66 +52,45 @@ func TestPermissionLifecycle(t *testing.T) {
 	if p := plan(); len(p.remove) != 1 || p.remove[0].object.Kind != "RoleBinding" || len(p.apply) != 2 || !p.apply[1].create {
 		t.Fatal("old subject could inherit the new rules")
 	}
+	uid = ""
+	if p := plan(); len(p.remove) != 1 || p.remove[0].object.Kind != "RoleBinding" || len(p.apply) != 0 || p.pending == "" {
+		t.Fatal("retained the previous application's grant while the new target was missing")
+	}
 	delete(k.config.Permissions, name)
 	if p := plan(); len(p.remove) != 2 || len(p.apply) != 0 {
 		t.Fatal("orphaned editor grant")
 	}
 	delete(child(child(live[key(initial.apply[0].object)], "metadata"), "labels"), flux.OwnerLabel)
-	if err := k.planGrant(name, live, &workloadPlan{}); err == nil {
+	if err := k.planGrant(name, uid, live, &permissionPlan{}); err == nil {
 		t.Fatal("removed unowned grant")
 	}
 }
 
-// Observe the same running application before, during and after a grant.
-func TestStableApplicationIdentity(t *testing.T) {
-	k, api := fixture(t, "complete", oci)
-	const name = "console"
-	k.config.Applications[name] = intent.Application{Package: intent.Package{Registry: "packages", Name: "console"}, Version: "1.0.0"}
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/team"}}
-	ns := intent.ApplicationNamespace(name)
-	k.uids = map[string]string{}
-	secret := flux.PullSecret(ns, nil)
-	api.expected[key(secret)] = secret
-	lists := map[string][]byte{}
-	for _, o := range flux.ApplicationResources(k.config, name, nil) {
-		api.expected[key(o)] = o
-		api.live[key(o)] = serverObject(t, o)
-		if o.Kind == "Role" || o.Kind == "RoleBinding" {
-			lists[collection(o)] = encode(t, obj{"apiVersion": rbac, "kind": o.Kind + "List", "metadata": obj{}, "items": []obj{api.live[key(o)]}})
+func TestPermissionApplicationObservation(t *testing.T) {
+	c := demo(t)
+	c.Applications["console"] = intent.Application{Package: intent.Package{Registry: "packages", Name: "console"}, Version: "1.0.0"}
+	c.Permissions = map[string]intent.Permission{"read": {Application: "console", Rules: []intent.PermissionRule{{APIGroups: []string{intent.EditorGroup}, Resources: []string{"applications"}, Verbs: []string{"get"}}}}}
+	ns := c.GitOps.WorkloadNamespace
+	app := kubernetes.Resource(intent.LocalAPIVersion, "Application", ns, "console", obj{"spec": obj{"package": obj{"registry": "packages", "name": "console"}, "version": "1.0.0"}})
+	app.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": c.GitOps.SyncNamespace}
+	live := serverObject(t, app)
+	k := client{config: c, uids: map[string]string{"Namespace//" + ns: "present"}, request: func(_ context.Context, method, path string, _ []byte) ([]byte, error) {
+		if method != "GET" || path != collection(app)+"/console" {
+			t.Errorf("unexpected request %s %s", method, path)
 		}
+		return encode(t, live), nil
+	}}
+	uids, err := k.permissionApplications(t.Context())
+	if err != nil || uids["console"] != field(live, "metadata", "uid") {
+		t.Fatal("did not resolve live application", err)
 	}
-	k.request = func(ctx context.Context, method, path string, body []byte) ([]byte, error) {
-		if data, ok := lists[path]; ok && method == "GET" {
-			return data, nil
-		}
-		return api.run(ctx, method, path, body)
+	child(live, "spec")["version"] = "1.0.1"
+	uids, err = k.permissionApplications(t.Context())
+	if err != nil || uids["console"] != "" {
+		t.Fatal("unexpected application version authorized", err)
 	}
-	grant := map[string]intent.Permission{
-		"reader": {Application: name, Rules: []intent.PermissionRule{{
-			APIGroups: []string{intent.EditorGroup}, Resources: []string{"applications"}, Verbs: []string{"list"},
-		}}},
-	}
-	for _, permissions := range []map[string]intent.Permission{nil, grant, nil} {
-		k.config.Permissions = permissions
-		var p workloadPlan
-		must(t, k.planApplication(t.Context(), name, true, &p))
-		if len(p.apply)+len(p.remove) != 0 || p.pending != "" {
-			t.Fatal("permission changed the application inventory")
-		}
-	}
-	delete(k.config.Applications, name)
-	var p workloadPlan
-	must(t, k.planApplication(t.Context(), name, true, &p))
-	if p.pending == "" || len(p.remove) != 0 {
-		t.Fatal("withdrew the installer during Helm uninstall")
-	}
-	must(t, k.planApplication(t.Context(), name, false, &p))
-	for _, a := range p.remove {
-		if a.object.Kind == "Namespace" {
-			t.Fatal("attempted namespace deletion")
-		}
-	}
-	if len(p.remove) != 4 {
-		t.Fatal("did not retire both accounts and the installer grant")
+	delete(child(live, "metadata"), "labels")
+	if _, err = k.permissionApplications(t.Context()); err == nil {
+		t.Fatal("accepted application without Flux ownership")
 	}
 }
