@@ -1,5 +1,6 @@
-// Package release verifies OCI artifacts for bootstrap and discovers the
-// initial platform pin only during an explicit Registry edit.
+// Package release discovers the first Git pin for an explicit registry edit.
+// A future public-registry init could reuse the same selection and checks
+// without credentials. Today init and reconciliation never call this package.
 package release
 
 import (
@@ -53,31 +54,6 @@ func (t pullTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(req)
 }
 
-func pullRepository(host, path, user string, token []byte, transport http.RoundTripper) (*remote.Repository, error) {
-	repo, err := remote.NewRepository(path)
-	if err != nil {
-		return nil, errors.New("invalid OCI repository")
-	}
-	client := &http.Client{
-		Transport: pullTransport{host: host, scope: auth.ScopeRepository(repo.Reference.Repository, auth.ActionPull), base: transport},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("too many redirects")
-			}
-			if req.URL.Host != host {
-				req.Header.Del("Authorization")
-			}
-			return nil
-		},
-	}
-	repo.Client = &auth.Client{
-		Client:     client,
-		Credential: auth.StaticCredential(host, auth.Credential{Username: user, Password: string(token)}),
-		Cache:      auth.NewCache(),
-	}
-	return repo, nil
-}
-
 // Discover proposes the highest stable release this installer can consume.
 func Discover(ctx context.Context, r intent.Registry, pkg intent.Package, user string, token []byte) (intent.Application, error) {
 	return discover(ctx, r, pkg, user, token, http.DefaultTransport)
@@ -89,9 +65,26 @@ func discover(ctx context.Context, r intent.Registry, pkg intent.Package, user s
 	if !ok || user == "" || len(token) == 0 {
 		return none, errors.New("release discovery requires a registry and pull login")
 	}
-	repo, err := pullRepository(r.Host(), path, user, token, transport)
+	repo, err := remote.NewRepository(path)
 	if err != nil {
-		return none, err
+		return none, errors.New("invalid OCI release repository")
+	}
+	client := &http.Client{
+		Transport: pullTransport{host: r.Host(), scope: auth.ScopeRepository(repo.Reference.Repository, auth.ActionPull), base: transport},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			if req.URL.Host != r.Host() {
+				req.Header.Del("Authorization")
+			}
+			return nil
+		},
+	}
+	repo.Client = &auth.Client{
+		Client:     client,
+		Credential: auth.StaticCredential(r.Host(), auth.Credential{Username: user, Password: string(token)}),
+		Cache:      auth.NewCache(),
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -141,29 +134,22 @@ func failure(ctx context.Context, err error, action string) error {
 	return fmt.Errorf("cannot %s, check registry connectivity, pull access and artifact integrity", action)
 }
 
-// Read the manifest at the immutable digest advertised for this exact tag.
-// A valid artifact of another kind cannot supply a compatible manifest.
-func manifest(ctx context.Context, repo *remote.Repository, version string) (string, oci.Manifest, error) {
-	var m oci.Manifest
-	desc, err := repo.Resolve(ctx, version)
-	if err != nil {
-		return "", m, err
-	}
-	raw, err := fetch(ctx, repo.Manifests(), desc)
-	if err != nil || desc.MediaType != oci.MediaTypeImageManifest {
-		return "", m, err
-	}
-	if json.Unmarshal(raw, &m) != nil {
-		return "", m, errors.New("invalid OCI manifest")
-	}
-	return desc.Digest.String(), m, nil
-}
-
 // Only a verified, incompatible artifact allows trying the next tag.
 func inspect(ctx context.Context, repo *remote.Repository, version string) (string, error) {
-	digest, m, err := manifest(ctx, repo, version)
+	desc, err := repo.Resolve(ctx, version)
 	if err != nil {
 		return "", err
+	}
+	raw, err := fetch(ctx, repo.Manifests(), desc)
+	if err != nil {
+		return "", err
+	}
+	if desc.MediaType != oci.MediaTypeImageManifest {
+		return "", nil
+	}
+	var m oci.Manifest
+	if json.Unmarshal(raw, &m) != nil {
+		return "", errors.New("invalid OCI manifest")
 	}
 	if m.SchemaVersion != 2 || m.Config.MediaType != "application/vnd.cncf.flux.config.v1+json" ||
 		len(m.Layers) != 1 || m.Layers[0].MediaType != "application/vnd.cncf.flux.content.v1.tar+gzip" {
@@ -183,7 +169,7 @@ func inspect(ctx context.Context, repo *remote.Repository, version string) (stri
 	if !ok {
 		return "", nil
 	}
-	return digest, nil
+	return desc.Digest.String(), nil
 }
 
 func fetch(ctx context.Context, source content.Fetcher, desc oci.Descriptor) ([]byte, error) {

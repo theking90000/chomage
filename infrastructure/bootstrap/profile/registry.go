@@ -1,15 +1,32 @@
 package profile
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/integrations/flux/release"
 )
+
+type login struct {
+	Auth string `json:"auth"`
+}
+type dockerConfig struct {
+	Auths map[string]login `json:"auths"`
+}
 
 // Seal only this registry login. Never import an entire workstation Docker config.
 func (s *Session) AddRegistryCredential(files intent.Files, name string, r intent.Registry, username string, token []byte) error {
-	raw, err := release.EncodeLogin(r, username, token)
+	if !r.Valid() || r.Credential == "" || username == "" || strings.ContainsAny(username, ":\r\n\x00") || len(token) == 0 || len(token) > 16384 || bytes.ContainsAny(token, "\r\n\x00") {
+		return errors.New("invalid registry login")
+	}
+	pair := append([]byte(username+":"), token...)
+	defer clear(pair)
+	raw, err := json.Marshal(dockerConfig{map[string]login{r.Host(): {base64.StdEncoding.EncodeToString(pair)}}})
 	if err != nil {
-		return err
+		return errOwner
 	}
 	defer clear(raw)
 	key, err := seal("registry", raw, s.master.Recipient(), s.operator.Recipient())
@@ -20,7 +37,7 @@ func (s *Session) AddRegistryCredential(files intent.Files, name string, r inten
 }
 
 func validLogin(c intent.Config, name string, raw []byte) bool {
-	_, token, ok := release.DecodeLogin(c, name, raw)
+	_, token, ok := decodeLogin(c, name, raw)
 	clear(token)
 	return ok
 }
@@ -32,11 +49,38 @@ func (s *Session) PullLogin() (string, []byte, error) {
 		return "", nil, errOwner
 	}
 	name := s.desired.PullRegistry().Credential
-	user, token, ok := release.DecodeLogin(*s.desired, name, s.files["registry/"+name])
+	user, token, ok := decodeLogin(*s.desired, name, s.files["registry/"+name])
 	if !ok {
 		return "", nil, errOwner
 	}
 	return user, token, nil
+}
+
+func decodeLogin(c intent.Config, name string, raw []byte) (string, []byte, bool) {
+	var config dockerConfig
+	if json.Unmarshal(raw, &config) != nil || len(config.Auths) != 1 {
+		return "", nil, false
+	}
+	canonical, err := json.Marshal(config)
+	defer clear(canonical)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return "", nil, false
+	}
+	for host, login := range config.Auths {
+		b, err := base64.StdEncoding.Strict().DecodeString(login.Auth)
+		defer clear(b)
+		user, token, ok := bytes.Cut(b, []byte(":"))
+		if err != nil || !ok || len(user) == 0 || len(token) == 0 || bytes.ContainsAny(b, "\r\n\x00") {
+			return "", nil, false
+		}
+		for _, r := range c.Registries {
+			if r.Credential == name && host != r.Host() {
+				return "", nil, false
+			}
+		}
+		return string(user), bytes.Clone(token), true
+	}
+	return "", nil, false
 }
 
 // RegistryAuth projects only credentials referenced by declared packages.

@@ -36,7 +36,7 @@ func TestEditorBoundary(t *testing.T) {
 	ctx := t.Context()
 	user := auth.UserInfo{Username: "system:serviceaccount:trusted:client", UID: "client-uid", Groups: []string{"system:serviceaccounts"}, Extra: map[string]auth.ExtraValue{"example": {"value"}}}
 	api := &reviewer{status: auth.TokenReviewStatus{Authenticated: true, User: user}}
-	s := server{kube: api}
+	s := server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}
 	if _, err := s.authenticate(ctx, "Bearer token"); err == nil {
 		t.Fatal("accepted default API audience")
 	}
@@ -48,7 +48,7 @@ func TestEditorBoundary(t *testing.T) {
 	api.decide = func(spec authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus {
 		a := spec.ResourceAttributes
 		if spec.User != user.Username || spec.UID != user.UID || len(spec.Groups) != 1 || spec.Groups[0] != user.Groups[0] || len(spec.Extra["example"]) != 1 || spec.Extra["example"][0] != "value" ||
-			a.Namespace != "trusted" || a.Group != intent.EditorGroup || a.Version != "v1" {
+			a.Namespace != "sync" || a.Group != intent.EditorGroup || a.Version != "v1" {
 			t.Fatal("incorrect review subject or scope")
 		}
 		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == "networkmembers" && a.Verb == "list" || a.Resource == "keys" && a.Name == "peer" && a.Verb == "get" && a.Subresource == ""}
@@ -78,7 +78,7 @@ func TestEditorBoundary(t *testing.T) {
 
 func TestDeniedTransaction(t *testing.T) {
 	api := &reviewer{status: auth.TokenReviewStatus{Authenticated: true, Audiences: []string{namespace}, User: auth.UserInfo{Username: "system:serviceaccount:trusted:writer", UID: "id"}}}
-	s := server{kube: api, busy: make(chan struct{}, 1)}
+	s := server{binding: client.ObjectKey{Namespace: "sync"}, kube: api, busy: make(chan struct{}, 1)}
 	// The second operation must stop the entire request before any Git access.
 	body := `{"baseRevision":"base","operations":[{"op":"create","kind":"Network","name":"home","spec":{}},{"op":"delete","kind":"Machine","name":"server"}]}`
 	for _, code := range []int{403, 503} {
