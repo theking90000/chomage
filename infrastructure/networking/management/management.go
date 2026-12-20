@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -188,7 +190,7 @@ func Select(ctx context.Context, c intent.Config, port uint16) (string, error) {
 	if !ok {
 		return "", errTransport
 	}
-	return selectEndpoint(ctx, c, port, ready, true)
+	return selectEndpoint(ctx, c, port, ready, port == 50000)
 }
 
 // SelectForEnrollment also requires a working Talos proxy. An incoming
@@ -229,10 +231,17 @@ type readiness func(context.Context, netip.AddrPort) (bool, error)
 type talosKey struct{}
 type readinessKey struct{}
 
-func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready readiness, preferHub bool) (string, error) {
+const probeTimeout = 4 * time.Second
+
+func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready readiness, needsTalos bool) (string, error) {
 	t := c.Tunnel
 	planes := c.ControlPlanes()
-	wait, cancel := context.WithTimeout(ctx, 4*time.Second)
+	timeout := probeTimeout
+	if !needsTalos {
+		timeout = 2 * probeTimeout
+		ready = retryAPI(ready)
+	}
+	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	type probe struct {
 		name string
@@ -253,13 +262,21 @@ func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready rea
 		}()
 	}
 	var candidate string
+	var failures []string
 	for range pending {
 		result := <-results
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if failure, ok := result.err.(apiFailure); ok {
+			failures = append(failures, result.name+" "+failure.reason)
+			continue
+		}
 		if result.err != nil {
 			return "", fmt.Errorf("control plane %s, %w", result.name, result.err)
 		}
 		if result.up {
-			if !preferHub || result.name == t.Hub {
+			if !needsTalos || result.name == t.Hub {
 				return result.name, nil
 			}
 			if candidate == "" || result.name < candidate {
@@ -273,6 +290,10 @@ func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready rea
 	if candidate == "" {
 		if port == 50000 {
 			return "", errors.New("control plane state unknown, no authenticated Talos version read succeeded on private port 50000, verify WireGuard endpoints and recovery access")
+		}
+		if pending > 0 && len(failures) == pending {
+			slices.Sort(failures)
+			return "", fmt.Errorf("control plane state unknown, Kubernetes /readyz failed (%s), verify the declared WireGuard endpoints and recovery access", strings.Join(failures, ", "))
 		}
 		return "", errors.New("control plane state unknown, no candidate passed the required API checks, verify the declared WireGuard endpoints and recovery access")
 	}
