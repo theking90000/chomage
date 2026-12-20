@@ -13,9 +13,9 @@ An [Application](application.md) selects the registry by name and appends `spec.
 
 ## Trust and access
 
-Run `chomage` after declaring a Registry. Bootstrap prepares its chart source and any private login before the first Application uses it. Treat every declared Registry as available to ordinary Applications. Use a read-only token scoped to packages those workloads may access. A workload can read a pull Secret mounted into its Pod.
+Run `chomage` after declaring a Registry. Bootstrap approves the repository prefix and prepares any private login before the first Application uses it. Treat every declared Registry as available to ordinary Applications. Use a read-only token scoped to packages those workloads may access. A workload can read a pull Secret mounted into its Pod.
 
-Bootstrap projects credential rotations and withdraws managed sources and logins for removed Registries. An existing source is pinned to its repository and credential reference. To switch either, declare a new Registry, run bootstrap, then move the Applications. A change to the platform source requires [separate review](../gitops.md#platform-updates).
+Bootstrap projects credential rotations and withdraws approvals and logins for removed Registries. An existing approval is pinned to its repository and credential reference. To switch either, declare a new Registry, run bootstrap, then move the Applications. A change to the platform source requires [separate review](../gitops.md#platform-updates).
 
 ## Example
 

@@ -15,6 +15,7 @@ A Cluster defines the Git source, component versions and platform settings for o
 | `spec.charts` | string | No | Direct `oci://` or `https://` chart repository URL without credentials, query or fragment. Available only without `spec.registry` or a platform package. |
 | `spec.operator` | object | No | Settings for the Chomage operator. |
 | `spec.operator.selfUpdate` | boolean | No | Defaults to `false`. When enabled and authorized by bootstrap, the operator can update the existing platform source to the digest declared in Git. |
+| `spec.updater.platform` | boolean | No | Defaults to `false`. Bootstrap can authorize the [updater](update-policy.md) to publish a new platform pin through the editor. Deployment requires separate operator delegation or bootstrap. |
 
 Version pins constrain installation and verification. Changing a version does not schedule an upgrade.
 

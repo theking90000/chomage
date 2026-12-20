@@ -46,7 +46,7 @@ Give each rule at least one distinct namespace, exactly one API group, one or mo
 | `batch` | `jobs`, `cronjobs` | `get`, `list`, `watch` |
 | `apps` | `deployments/scale`, `statefulsets/scale` | `get`, `patch`, `update` |
 
-Every verb must be valid for every resource in its rule. Wildcards, `kube-*`, `chomage-apps`, `chomage-sync`, `chomage-system` and `chomage-editor` are excluded. Grant log access carefully. Logs can contain sensitive data. Scaling can stop a workload.
+Every verb must be valid for every resource in its rule. Wildcards, `kube-*`, `chomage-apps`, `chomage-sync`, `chomage-system`, `chomage-editor` and `chomage-updater` are excluded. Grant log access carefully. Logs can contain sensitive data. Scaling can stop a workload.
 
 ## Create and export
 

@@ -6,9 +6,11 @@ An instance is a set of [resources](resources/README.md) on one Git branch. The 
 
 The [ownership matrix](ownership.md) lists responsibilities that belong to bootstrap, the cluster or both.
 
-Bootstrap establishes trust, networking, Flux and scoped permissions. It seeds the [platform OCI source and Kustomizations](gitops.md#chomage-api-definitions) and isolates the Git writer. Flux applies API definitions and reconciles the operator and editor releases from the [pinned bundle](resources/application.md).
+Bootstrap establishes trust, networking, Flux and scoped permissions. It seeds the [platform OCI source and Kustomizations](gitops.md#chomage-api-definitions) and isolates the Git writer. Flux applies API definitions and reconciles the operator, editor and updater releases from the [pinned bundle](resources/application.md).
 
 Flux applies all instance declarations directly. Bootstrap and the [Permission controller](../applications/chomage/operator/permission.go) share [RBAC generation and comparison](../integrations/flux/source/permission.go). The controller reports differences through status. Only bootstrap changes editor grants. A separate [provisioning controller](../applications/chomage/operator/provision.go) prepares the namespace, runtime account and scoped Helm access for each ordinary Application using a trusted Registry. The [Application controller](../applications/chomage/operator/) translates ordinary Applications into HelmReleases in `chomage-apps`. Flux's Helm controller installs each release into its [dedicated application namespace](resources/application.md#workload-identity). See the [reconciliation flow](gitops.md#ownership) for how each controller detects changes.
+
+The [updater](../applications/chomage/updater/) observes registries and [UpdatePolicies](resources/update-policy.md). It proposes changes to exact Application pins through the editor. Delivery still follows Git, so a replacement cluster can use the committed pins without rediscovering releases.
 
 ## Management and cluster networking
 

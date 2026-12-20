@@ -16,6 +16,7 @@ Instance documents use `chomage.dev/v1`. Kubernetes resource names link to names
 | [Permission](permission.md) | [permissions](../../applications/chomage/crds/permissions.yaml) | An Application's access to the editor |
 | [Registry](registry.md) | [registries](../../applications/chomage/crds/registries.yaml) | An OCI repository prefix and optional pull credential |
 | [RetiredMachine](retired-machine.md) | [retiredmachines](../../applications/chomage/crds/retiredmachines.yaml) | The name and hardware UUID of a withdrawn host |
+| [UpdatePolicy](update-policy.md) | [updatepolicies](../../applications/chomage/crds/updatepolicies.yaml) | Artifact selection and publication for one or more Applications |
 
 ## Document fields
 

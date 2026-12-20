@@ -46,7 +46,7 @@ Check the exit status and verify absence after each step. On a conflict, timeout
 
 1. Check `spec.deletionPolicy=Orphan` on each sync and `prune=false` on the schema sync. Remove the instance and platform Kustomizations, then the schema Kustomization. Confirm reconciliation has stopped.
 2. Remove ordinary Application declarations. Wait for owned HelmReleases to uninstall and provisioning cleanup to finish. Resolve any remaining controller finalizers before stopping their controllers.
-3. Remove the editor and then operator HelmReleases. Keep Flux, installer permissions, accounts and sources available until Helm finishes.
+3. Remove the updater, editor and then operator HelmReleases. Keep Flux, installer permissions, accounts and sources available until Helm finishes.
 4. Remove reviewed remaining declarations, sources and dedicated Chomage namespaces. Verify each Chomage and Flux API has zero instances cluster-wide before removing its CRD. Retire `flux-system` only after Flux has finalized all its objects.
 5. Remove the reviewed cluster bindings before their roles and admission bindings before their policies. Remove only the verified empty, dedicated CRDs.
 

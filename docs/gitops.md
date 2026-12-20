@@ -9,12 +9,12 @@ Bootstrap reads [Application/chomage](resources/application.md) before the Kuber
 | Kustomization | Input | Authority |
 |---|---|---|
 | `chomage-crds` | [Definitions](../applications/chomage/crds/) in the bundle's `crds/` directory | `chomage-crds-install` applies only approved namespaced `chomage.dev` definitions. Admission checks ownership on update. Pruning is disabled and the installer has no delete grant. |
-| `chomage-platform` | [Releases](../applications/chomage/release/components/) in the same bundle's `components/` directory | `chomage-platform` manages only named chart sources and HelmReleases in the authorized component namespaces. |
+| `chomage-platform` | [Releases](../applications/chomage/release/components/) in the same bundle's `components/` directory | `chomage-platform` manages only named HelmReleases in the authorized component namespaces. |
 | `chomage` | The instance Git checkout | `chomage-reconcile` applies the declarations after the APIs are ready. |
 
 Both the component and instance syncs depend on `chomage-crds`. Bootstrap verifies both bundle paths against the same OCI revision and the instance sync against its Git revision. A schema missing from a future bundle remains installed. Removing an API and its stored data requires a separate decision.
 
-The [platform inventory](../integrations/flux/resources/platform.go) authorizes release placement, installers and expected Deployments. Bootstrap groups named grants and registry credentials by namespace. Operator workloads run in `chomage-system`. Only the editor gets a Git writer, in `chomage-editor`. Neither Helm installer has workload access to `chomage-sync`. The component charts skip CRD installation.
+The [platform inventory](../integrations/flux/resources/platform.go) authorizes release placement, installers and expected Deployments. Bootstrap groups named grants and registry credentials by namespace. Operator workloads run in `chomage-system`. Only the editor gets a Git writer, in `chomage-editor`. The updater runs in `chomage-updater`. No component installer has workload access to `chomage-sync`. The component charts skip CRD installation.
 
 ```sh
 chomage kubectl -n chomage-sync get gitrepositories,ocirepositories,kustomizations
@@ -33,11 +33,12 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 | Controller | What it compares | What it changes |
 |---|---|---|
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
-| Bootstrap | Registries, platform trust, [Permissions](resources/permission.md) and [KubernetesAccess](resources/kubernetes-access.md) in the verified checkout | Chart sources, source credentials, admission policies, platform, editor and Kubernetes client grants |
+| Bootstrap | Registries, platform trust, [Permissions](resources/permission.md) and [KubernetesAccess](resources/kubernetes-access.md) in the verified checkout | Registry approvals, source credentials, admission policies, platform, editor and Kubernetes client grants |
 | Chomage provisioner | Application UID, trusted Registry and existing installer | Restricted namespace, installer and runtime accounts, installer binding and image pull Secret |
 | Chomage Permission controller | Permission rules and application identity against the live Role and RoleBinding | Permission status |
 | Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` |
 | Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
+| Chomage updater | [UpdatePolicy](resources/update-policy.md), approved OCI artifacts and current pins | Policy status and authorized Application edits through the editor |
 | Chomage Network controller | [Network](resources/network.md#status) and referenced declarations against the last CLI verification | Network status. [Only the CLI changes Talos WireGuard configuration](architecture.md#management-and-cluster-networking). |
 | Flux `helm-controller` | Chart and values against the installed Helm release, then rendered manifests against live resources | The Helm release and the Kubernetes objects it manages |
 | Kubernetes Deployment controller | The Pod template and desired replica count against existing ReplicaSets | Which ReplicaSets run and how many replicas each should have |
@@ -65,9 +66,13 @@ chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
 
 ## Platform updates
 
+**Version 6 changes the installation layout.** Use the matching CLI and bundle on a fresh platform. Bootstrap rejects the previous protected grants and admission layout. Changing a 5.x bundle digest alone cannot install the updater. There is no automatic in-place migration. Keep existing installations on their compatible version until planning a separately authorized reinstall with recovery material and application backups.
+
+An [UpdatePolicy](resources/update-policy.md) can select a new platform build when bootstrap grants `Cluster.spec.updater.platform`. Changing the running platform is a separate decision.
+
 Bootstrap creates the platform source from [Application/chomage](resources/application.md). With [`Cluster.spec.operator.selfUpdate`](resources/cluster.md#spec) disabled, running `chomage` revokes any previous delegation before applying a new digest. Enabling delegation also requires a CLI run to grant permission. The operator can then change only `spec.ref.digest` on `chomage-sync/chomage-platform`.
 
-Run the updated CLI once to grant existing operators the additional reads. The operator reports `Ready=True` after Flux fetches the selected digest and both platform Kustomizations apply that artifact and pass their health checks. This works with either update policy.
+The operator reports `Ready=True` after Flux fetches the selected digest and both platform Kustomizations apply that artifact and pass their health checks. This works with or without operator delegation.
 
 Before changing a digest, the operator reads the live Cluster, Registry and Application between two reads of the same completed Flux sync. It checks the source UID and resource version before patching and verifies the result. A previously authorized request can still finish as a new sync begins. For a strict handoff, [revoke delegation and verify it](recovery.md#recover-platform-delivery) before publishing a different pin. Removing the platform declaration leaves the protected releases in place and blocks bootstrap.
 
@@ -75,7 +80,7 @@ Before changing a digest, the operator reads the live Cluster, Registry and Appl
 
 With [self-update delegated](#platform-updates), the CLI checks the fetched and applied Git revisions, Cluster delegation, live Application and operator availability when the source has yet to select the requested pin. Only bootstrap can seed a missing source. An unavailable operator cannot trigger an automatic takeover.
 
-Once the source selects the pin, check the OCI artifact and platform Kustomization. During installation, the instance sync may itself be waiting for CRDs. During a bundle health check, the platform Kustomization may have attempted the new revision while still reporting the previous applied revision. The CLI checks the CRD sync first, then the operator and editor charts and releases. It compares current generations and chart digests, then verifies the image pin, service account, controller mode and workload namespace for each operator Deployment.
+Once the source selects the pin, check the OCI artifact and platform Kustomization. During installation, the instance sync may itself be waiting for CRDs. During a bundle health check, the platform Kustomization may have attempted the new revision while still reporting the previous applied revision. The CLI checks the CRD sync first, then the operator, editor and updater HelmReleases. It compares current generations and chart digests, then verifies the image pin, service account, controller mode and workload namespace for each component Deployment.
 
 For both Flux and Chomage controllers, the CLI checks that the Deployment has observed its current generation and completed its rollout. All desired replicas must be updated, ready and available, with no extra or unavailable replicas. An old Pod can still serve traffic while its replacement is failing.
 
@@ -85,6 +90,7 @@ Inspect the rollout with
 chomage kubectl -n chomage-sync get ocirepositories,kustomizations
 chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
 chomage kubectl -n chomage-editor get ocirepositories,helmreleases,deployments
+chomage kubectl -n chomage-updater get ocirepositories,helmreleases,deployments
 ```
 
 Controller retries include the controller, namespace and resource name. Look for `err.operation` and `err.reason` in the operator logs. For example, `read-helmrelease` with `Forbidden` points to the controller's read permissions. Unrecognized errors use `Unknown`. The operator omits server messages and submitted values from retry diagnostics.
@@ -93,7 +99,7 @@ The [operator chart](../applications/chomage/operator/chart/templates/deployment
 
 ## Application provisioning
 
-The [provisioner](../applications/chomage/operator/provision.go) watches Applications, referenced Registries and installer accounts in the declaration namespace. It checks the Registry against the bootstrap-owned HelmRepository and any named private login. It prepares the [workload identity](resources/application.md#workload-identity) and marks the installer ready for the current Application UID and Registry revision. The Application controller waits for this signal before writing a HelmRelease.
+The [provisioner](../applications/chomage/operator/provision.go) watches Applications, referenced Registries and installer accounts in the declaration namespace. It checks the Registry against the bootstrap-owned `chomage-registries` ConfigMap and any named private login. It prepares the [workload identity](resources/application.md#workload-identity) and marks the installer ready for the current Application UID and Registry revision. The Application controller waits for this signal before writing a HelmRelease.
 
 Bootstrap verifies admission with two namespace dry runs before granting provisioning access. Kubernetes RBAC permits binding only the `chomage-application-installer` ClusterRole. [Admission](../integrations/flux/resources/provisioner_admission.go) checks the resource shape, owner, namespace and exact installer subject. Provisioning cannot create Roles, bind editor permissions, request ServiceAccount tokens or delete namespaces.
 
@@ -108,7 +114,7 @@ chomage kubectl -n chomage-system logs deployment/chomage-operator-provision
 
 ## Repository access
 
-Bootstrap projects the reader and writer into the isolated `chomage-editor` namespace. Only the [editor](../applications/chomage/editor/) publishes changes from the cluster. The [client Role](../applications/chomage/editor/README.md#permissions) grants access to Git declarations independently of live Kubernetes objects. The editor checks native RBAC before publishing. Only bootstrap translates [Permission](resources/permission.md) declarations into live grants. The Application and Permission controllers have read-only access to the editor bindings. Admission ties each HelmRelease to its own installer, target and Helm storage namespace. [Application updates](resources/application.md#workload-identity) retain the existing grants. Reconciliation never edits Git.
+Bootstrap projects the reader and writer into the isolated `chomage-editor` namespace. Only the [editor](../applications/chomage/editor/) publishes changes from the cluster. The [client Role](../applications/chomage/editor/README.md#permissions) grants access to Git declarations independently of live Kubernetes objects. The editor checks native RBAC before publishing. Only bootstrap translates [Permission](resources/permission.md) declarations into live grants. The Application and Permission controllers have read-only access to the editor bindings. Admission ties each HelmRelease to its own installer, target and Helm storage namespace. [Application updates](resources/application.md#workload-identity) retain the existing grants. Only the editor publishes the updater’s transactions. Infrastructure reconciliation reads Git.
 
 **Selecting a platform bundle selects the code holding Git write access.** Delegating self-update authorizes the operator to install the editor from the Git-selected bundle. Review bundle provenance and the writer's repository scope before enabling it.
 
@@ -122,7 +128,7 @@ Bootstrap projects the reader and writer into the isolated `chomage-editor` name
 | `sha-<commit>` | The exact bundle produced for a platform change. |
 | `X.Y.Z` | A manually promoted stable build. Initial release discovery considers only these tags. |
 
-[Build planning](../.github/platform.py) hashes each component's tracked Go sources, module files, Go version, Makefile and runtime Dockerfile. Add new local package dependencies to `image_paths` or `PACKAGES`. CI runs the same `make editor` and `make operator` targets as local builds in a checkout containing only the selected inputs, excluding tests.
+[Build planning](../.github/platform.py) hashes each component's tracked Go sources, module files, Go version, Makefile and runtime Dockerfile. Add new local package dependencies to `image_paths` or `PACKAGES`. CI runs the same `make editor`, `make operator` and `make updater` targets as local builds in a checkout containing only the selected inputs, excluding tests.
 
 Native Linux amd64 and arm64 jobs each share one Go module and compilation cache across the missing components. Docker receives only the compiled binary as its build context. Each runner pushes by digest, then the publish job combines those digests and verifies both platforms before pinning the index. Images use `src-<hash>` tags. Platform chart versions are derived from each chart's Git tree at packaging time. A missing component is built once, then reused by digest. An inaccessible registry stops publication. Keep the referenced images, charts and bundles when setting retention rules.
 
@@ -140,7 +146,7 @@ An Application names its Registry in `spec.package.registry`. The pull location 
 
 The initial [Registry](resources/registry.md) points to `ghcr.io/theking90000/chomage`. For a mirror, set its repository prefix in Git before selection. Initialization does not contact the registry.
 
-Run `chomage create registry` and accept the Cluster’s selected Registry name. With a private pull credential, the editor lists all tags under `<prefix>/releases/chomage` over HTTPS. It tries stable `MAJOR.MINOR.PATCH` tags in descending numeric order, resolving each tag once. It verifies the manifest and Flux layer by digest and checks the bundle for the complete set of API definitions, both named chart sources, matching HelmReleases, scoped installers and pinned chart and image digests. This is a structural check. It cannot prove publisher trust, child artifact access or runtime compatibility. There is no CLI version matrix.
+Run `chomage create registry` and accept the Cluster’s selected Registry name. With a private pull credential, the editor lists all tags under `<prefix>/releases/chomage` over HTTPS. It tries stable `MAJOR.MINOR.PATCH` tags in descending numeric order, resolving each tag once. It verifies the manifest and Flux layer by digest and checks the bundle for the complete set of API definitions, the three expected HelmReleases with inline OCI sources, scoped installers and pinned chart and image digests. This is a structural check. It cannot prove publisher trust, child artifact access or runtime compatibility. There is no CLI version matrix.
 
 Discovery skips a readable bundle if a chart source or release is suspended, a release references a chart outside its namespace or an expected API is missing. A failed listing, denied read, digest mismatch or unreadable archive stops the edit. Review the release and any new credential reference and encrypted Key in one diff. On retry the editor reuses the existing credential. It writes the selected Registry name and `releases/chomage` into the initial Application. An existing Application keeps its package, version and digest. Subsequent reads use its declared location. A delegated digest update requires the same source URL. Changing an installed platform source requires a separate bootstrap review.
 
@@ -148,4 +154,4 @@ For `ghcr.io`, you can opt into GitHub CLI setup. Chomage checks the active acco
 
 Without `gh`, or if you decline, enter the registry username and read-only password or token manually. Credentials are bound to one host. The token service must use that same host. Leave the username blank to defer selection or use anonymous pulls. Run the editor later with a credential or commit a [handwritten pin](resources/application.md) for a public registry.
 
-Run `chomage` to establish each declared [Registry](resources/registry.md) before first use. Bootstrap creates a [Flux chart source](https://fluxcd.io/flux/components/source/helmrepositories/#secret-reference) with that Registry name and a dedicated pull Secret for private access. Applications using the same Registry share the source. Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source requires separate review.
+Run `chomage` to establish each declared [Registry](resources/registry.md) before first use. Bootstrap approves the repository prefix and credential reference and creates a dedicated pull Secret for private access. Each HelmRelease declares its own [OCI chart template](https://fluxcd.io/flux/components/helm/helmreleases/#chart-template). Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source requires separate review.

@@ -25,9 +25,10 @@ Run only the checks needed. Compare the desired revision and generation with obs
 
 ```sh
 chomage kubectl -n chomage-sync get gitrepositories,ocirepositories,kustomizations
-chomage kubectl -n chomage-apps get applications.chomage.dev,permissions.chomage.dev,networks.chomage.dev,helmreleases
+chomage kubectl -n chomage-apps get applications.chomage.dev,updatepolicies.chomage.dev,permissions.chomage.dev,networks.chomage.dev,helmreleases
 chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
 chomage kubectl -n chomage-editor get ocirepositories,helmreleases,deployments
+chomage kubectl -n chomage-updater get ocirepositories,helmreleases,deployments
 ```
 
 1. **Sources.** Compare GitRepository `status.artifact.revision` with remote `main`. Compare the platform OCIRepository's `spec.ref.digest` and artifact revision with `Application/chomage.spec.digest`.
