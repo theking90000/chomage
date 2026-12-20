@@ -14,7 +14,7 @@ const (
 
 // Only the installer runs workloads in this namespace. The editor verifies
 // audience-bound tokens and publishes its current public certificate. The
-// client identity can read that certificate but cannot obtain Git credentials.
+// client receives editor permissions only, never Git credentials.
 func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const group = "rbac.authorization.k8s.io"
@@ -28,6 +28,7 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	objects := []kubernetes.Object{
 		kubernetes.Resource("v1", "ConfigMap", Editor, EditorTLS, nil),
 		kubernetes.Resource(api, "ClusterRole", "", Editor, fields{"rules": []fields{
+			{"apiGroups": []string{"authorization.k8s.io"}, "resources": []string{"subjectaccessreviews"}, "verbs": []string{"create"}},
 			{"apiGroups": []string{"authentication.k8s.io"}, "resources": []string{"tokenreviews"}, "verbs": []string{"create"}},
 		}}),
 		kubernetes.Resource(api, "ClusterRoleBinding", "", Editor, fields{"roleRef": roleRef("ClusterRole", Editor), "subjects": subject(Editor)}),
@@ -46,7 +47,14 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 		fields{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"gitrepositories"}, "resourceNames": []string{Binding}, "verbs": get},
 		fields{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": get})
 	grant(Editor, Editor, fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{EditorTLS}, "verbs": []string{"get", "update"}})
-	grant(Editor, EditorClient, fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{EditorTLS}, "verbs": get})
+	var readable []string
+	for _, d := range intent.ResourceKinds() {
+		readable = append(readable, d.Resource)
+	}
+	grant(Editor, EditorClient,
+		fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{EditorTLS}, "verbs": get},
+		fields{"apiGroups": []string{intent.EditorGroup}, "resources": readable, "verbs": []string{"get", "list"}},
+		fields{"apiGroups": []string{intent.EditorGroup}, "resources": []string{"applications", "machines", "networks", "networkmembers", "clustermembers", "clusteraccesses", "registries"}, "verbs": []string{"create", "patch", "delete"}})
 	grant(Editor, EditorInstaller,
 		fields{"apiGroups": []string{""}, "resources": []string{"secrets", "services"}, "verbs": verbs},
 		fields{"apiGroups": []string{"apps"}, "resources": []string{"deployments"}, "verbs": verbs},

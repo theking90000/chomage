@@ -64,7 +64,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	verbs := []string{"get", "list", "watch", "create", "patch", "update", "delete"}
 	const rbac = "rbac.authorization.k8s.io"
-	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": instanceResources, "verbs": verbs}}
+	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": instanceResources(), "verbs": verbs}}
 	if c.Charts != "" {
 		rules = append(rules, kubernetes.Fields{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": verbs})
 	}

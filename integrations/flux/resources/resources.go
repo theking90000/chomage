@@ -13,18 +13,22 @@ const (
 	CRDInstaller = "chomage-crds-install"
 )
 
-// The chart owns schemas. This is the instance reconciler's permission list.
-// Applications have their own grant because they delegate workload creation.
-var instanceResources = []string{
-	"clusters", "registries", "machines", "retiredmachines", "clustermembers", "clusteraccesses",
-	"networks", "networkmembers", "keys",
+// Applications have a separate grant because they delegate workload creation.
+func instanceResources() []string {
+	var names []string
+	for _, d := range intent.ResourceKinds() {
+		if d.Kind != "Application" {
+			names = append(names, d.Resource)
+		}
+	}
+	return names
 }
 
 // CRDNames is the exact set authorized in both RBAC and admission.
 func CRDNames() []string {
-	names := []string{"applications.chomage.dev"}
-	for _, resource := range instanceResources {
-		names = append(names, resource+".chomage.dev")
+	var names []string
+	for _, d := range intent.ResourceKinds() {
+		names = append(names, d.Resource+".chomage.dev")
 	}
 	return names
 }

@@ -66,6 +66,12 @@ func TestSchemaInstaller(t *testing.T) {
 		if e = yaml.Unmarshal(raw, &o); e != nil || o.Kind != "CustomResourceDefinition" || !slices.Contains(names, o.Metadata.Name) {
 			t.Fatal("unapproved chart entry", path, e)
 		}
+		var crd struct {
+			Spec struct{ Names struct{ Kind, Plural string } }
+		}
+		if err := yaml.Unmarshal(raw, &crd); err != nil || intent.ResourceName(crd.Spec.Names.Kind) != crd.Spec.Names.Plural || crd.Spec.Names.Plural+".chomage.dev" != o.Metadata.Name {
+			t.Fatal("editor and chart resource names disagree", path)
+		}
 		check(o, nil, true)
 		prior := fields{OwnerLabel: "unrelated"}
 		old := fields{"metadata": fields{"labels": prior}}

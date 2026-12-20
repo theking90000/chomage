@@ -220,9 +220,7 @@ func (f Files) resources() ([]location, error) {
 					return nil, fmt.Errorf("%s, metadata only accepts name", path)
 				}
 			}
-			switch doc.Kind {
-			case "Registry", "Cluster", "Machine", "Network", "NetworkMember", "ClusterMember", "ClusterAccess", "Application", "RetiredMachine", "Key":
-			default:
+			if ResourceName(doc.Kind) == "" {
 				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
 			}
 			id := [2]string{doc.Kind, doc.Metadata.Name}
