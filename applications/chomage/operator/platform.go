@@ -14,7 +14,7 @@ import (
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
-func (c applicationController) reconcileSource(ctx context.Context, app *object, digest string) error {
+func (c applicationController) reconcileSource(ctx context.Context, app, registry *object, url, digest string) error {
 	cluster, err := instanceCluster(ctx, c.live, app.GetNamespace())
 	if err != nil {
 		_ = c.status(ctx, app, "Unknown", "ClusterReadFailed")
@@ -43,15 +43,18 @@ func (c applicationController) reconcileSource(ctx context.Context, app *object,
 		return diagnostic("read-source", sourceErr)
 	}
 	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, syncNS) ||
-		!fluxsource.SyncedBy(cluster.Object, intent.PlatformName, syncNS) || !managedSource(source) {
+		!fluxsource.SyncedBy(cluster.Object, intent.PlatformName, syncNS) || !fluxsource.SyncedBy(registry.Object, intent.PlatformName, syncNS) || !managedSource(source) {
 		return c.status(ctx, app, "False", "OwnershipConflict")
+	}
+	if specString(source, "url") != url {
+		return ready(ctx, c.Client, app, "Unknown", "SourcePathChanged", "Run chomage to reconcile the declared package location")
 	}
 	change, err := fluxsource.DigestChange(sourceDigest(source), digest)
 	if err != nil {
 		return c.status(ctx, app, "False", "InvalidSource")
 	}
 	if change != nil {
-		if ok, err := c.stableDeclarations(ctx, app, cluster, syncNS, source.GetLabels()["chomage.dev/instance"]); !ok {
+		if ok, err := c.stableDeclarations(ctx, app, cluster, registry, syncNS, source.GetLabels()["chomage.dev/instance"]); !ok {
 			return err
 		}
 		uid := source.GetUID()
@@ -109,7 +112,7 @@ func sourceDigest(source *object) string {
 // fresh reads of BOTH declarations with the same completed sync, so neither
 // apply order can pair a new digest with the old delegation. There is no
 // cross-object transaction with the final source patch.
-func (c applicationController) stableDeclarations(ctx context.Context, app, cluster *object, ns, instance string) (bool, error) {
+func (c applicationController) stableDeclarations(ctx context.Context, app, cluster, registry *object, ns, instance string) (bool, error) {
 	wait := func() (bool, error) {
 		return false, c.status(ctx, app, "Unknown", "WaitingForGit")
 	}
@@ -131,6 +134,13 @@ func (c applicationController) stableDeclarations(ctx context.Context, app, clus
 	latest := resource("Application")
 	if err := c.live.Get(ctx, client.ObjectKeyFromObject(app), latest); err != nil {
 		return false, diagnostic("read-application", client.IgnoreNotFound(err))
+	}
+	currentRegistry := resource("Registry")
+	if err := c.live.Get(ctx, client.ObjectKeyFromObject(registry), currentRegistry); err != nil {
+		return false, diagnostic("read-registry", client.IgnoreNotFound(err))
+	}
+	if registry.GetUID() != currentRegistry.GetUID() || registry.GetResourceVersion() != currentRegistry.GetResourceVersion() {
+		return wait()
 	}
 	current, err := instanceCluster(ctx, c.live, app.GetNamespace())
 	if err != nil {

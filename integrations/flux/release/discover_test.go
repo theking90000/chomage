@@ -80,7 +80,7 @@ func TestDiscoveryFailures(t *testing.T) {
 			}))
 			defer server.Close()
 			registry := intent.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
-			app, err := discover(ctx, registry, "reader", []byte(token), server.Client().Transport)
+			app, err := discover(ctx, registry, intent.Package{Registry: "packages", Name: "releases/chomage"}, "reader", []byte(token), server.Client().Transport)
 			if err == nil || app.Digest != "" || strings.Contains(err.Error(), token) {
 				t.Fatal("expected a safe error without a pin")
 			}
@@ -122,7 +122,7 @@ func TestBearerPullScope(t *testing.T) {
 	}))
 	defer server.Close()
 	registry := intent.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/team"}
-	_, err := discover(t.Context(), registry, "reader", []byte(password), server.Client().Transport)
+	_, err := discover(t.Context(), registry, intent.Package{Registry: "packages", Name: "releases/chomage"}, "reader", []byte(password), server.Client().Transport)
 	if err == nil || !strings.Contains(err.Error(), "no compatible") {
 		t.Fatal("failed to read authenticated listing")
 	}

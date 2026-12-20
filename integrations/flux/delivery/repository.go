@@ -40,7 +40,7 @@ func (k client) planRepository(ctx context.Context, writer []byte, state reconci
 		return p, errBoundary
 	}
 	var err error
-	p.objects, err = flux.RepositoryResources(k.config, k.credentials.identity, writer, k.credentials.knownHosts, k.registryAuth)
+	p.objects, err = flux.RepositoryResources(k.config, k.credentials.identity, writer, k.credentials.knownHosts, k.registryAuth[k.config.Registries[a.Package.Registry].Credential])
 	if err != nil {
 		return p, err
 	}
@@ -58,9 +58,10 @@ func (k client) planRepository(ctx context.Context, writer []byte, state reconci
 		return p, err
 	}
 	image, _ := a.RepositoryImage()
+	path, _ := k.config.PackagePath(a.Package)
 	p.summary = []string{
 		"Isolate " + name + " in " + flux.RepositoryNamespace + " with " + a.Repository.Access + " access to this private Git repository",
-		"Approve " + a.Package + " " + a.Version + " · OCI chart " + a.Repository.ChartDigest,
+		"Approve " + path + " " + a.Version + " · OCI chart " + a.Repository.ChartDigest,
 		"Image " + image,
 		"The installer can manage this namespace's deployments, network policies and Helm storage Secrets",
 		"The runtime can read the two named Flux objects and use the repository reader through a Secret mount",

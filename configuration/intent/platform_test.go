@@ -11,7 +11,7 @@ func TestOptionalPlatform(t *testing.T) {
 	c.Charts = ""
 	c.Registry = "mirror"
 	const prefix = "mirror.example.org/team/product"
-	c.Registries = map[string]Registry{"mirror": {Repository: prefix}}
+	c.Registries["mirror"] = Registry{Repository: prefix}
 	files, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +29,7 @@ func TestOptionalPlatform(t *testing.T) {
 	stream := "nested/custom.yaml"
 	files[stream] = files[RootFile]
 	delete(files, RootFile)
-	app := Application{Package: PlatformName, Version: "123.4.5", Digest: "sha256:" + strings.Repeat("f", 64)}
+	app := Application{Package: Package{Registry: "mirror", Name: "releases/chomage"}, Version: "123.4.5", Digest: "sha256:" + strings.Repeat("f", 64)}
 	path, err := files.Declare("Application", PlatformName, app)
 	if err != nil || path != stream {
 		t.Fatal("expected the Cluster stream", err)
@@ -39,7 +39,7 @@ func TestOptionalPlatform(t *testing.T) {
 		t.Fatal("wrong platform reference", err)
 	}
 	original := files[stream]
-	for _, bad := range [][2]string{{app.Digest, "latest"}, {app.Version, "edge"}, {"package: chomage", "package: other"}} {
+	for _, bad := range [][2]string{{app.Digest, "latest"}, {app.Version, "edge"}, {"registry: mirror", "registry: missing"}} {
 		files[stream] = bytes.Replace(original, []byte(bad[0]), []byte(bad[1]), 1)
 		if _, err = files.Draft(); err == nil {
 			t.Error("accepted invalid platform", bad)
@@ -52,5 +52,42 @@ func TestOptionalPlatform(t *testing.T) {
 	}
 	if _, err = files.Draft(); err == nil {
 		t.Fatal("accepted duplicate pin")
+	}
+}
+
+func TestExplicitPackageLocation(t *testing.T) {
+	c, _ := splitFixture(t)
+	c.Charts = ""
+	c.Registry = "packages"
+	c.Registries["mirror"] = Registry{Repository: "registry.example.org/other"}
+	pin := Application{Package: Package{Registry: "mirror", Name: "custom/production/stack"}, Version: "3.1.0", Digest: "sha256:" + strings.Repeat("a", 64)}
+	c.Applications[PlatformName] = pin
+	files, err := Split(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := files.Compile()
+	if err != nil || got.PlatformRef() != "registry.example.org/other/custom/production/stack@"+pin.Digest {
+		t.Fatal("package location was inferred from the Cluster or application name", err)
+	}
+	if path, ok := got.PackagePath(Package{Registry: "packages", Name: "releases/chomage"}); !ok || path != "registry.example.org/project/releases/chomage" {
+		t.Fatal("registry prefix ignored", path)
+	}
+	got.Registry = ""
+	roundTrip, err := Split(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPackage, err := roundTrip.Compile()
+	if err != nil || withPackage.PlatformRef() != got.PlatformRef() || withPackage.Registry != "" {
+		t.Fatal("package location changed without an editor default", err)
+	}
+	for _, name := range []string{"", "/charts/foo", "a//b", "a/../b", "a/", "oci://elsewhere.test/chart", "a@sha256:abc", "foo:1.0.0", "a?q", "a%2fb"} {
+		if _, ok := got.PackagePath(Package{Registry: "packages", Name: name}); ok {
+			t.Errorf("accepted invalid package path %q", name)
+		}
+	}
+	if _, ok := got.PackagePath(Package{Registry: "missing", Name: "charts/foo"}); ok {
+		t.Fatal("accepted an undeclared registry")
 	}
 }

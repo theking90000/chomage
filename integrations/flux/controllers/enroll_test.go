@@ -199,7 +199,7 @@ func TestPlatformAndInstanceBindings(t *testing.T) {
 	c := withCharts(t, synthetic())
 	c.Registry = "packages"
 	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
-	c.Applications = map[string]intent.Application{intent.PlatformName: {Package: intent.PlatformName, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}}
+	c.Applications = map[string]intent.Application{intent.PlatformName: {Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}}
 	all, err := expectedBindings(c)
 	if err != nil || all["Kustomization/chomage-system/chomage-platform"] == nil {
 		t.Fatal("missing platform reconciliation", err)

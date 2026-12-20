@@ -16,12 +16,13 @@ func repoFixture(t *testing.T, access string) (intent.Config, []kubernetes.Objec
 	t.Helper()
 	c := config(t)
 	c.Charts = "oci://registry.example.invalid/charts"
-	c.Applications = map[string]intent.Application{"ordinary": {Package: "http", Version: "1.0.0", Values: map[string]any{"message": "ordinary-payload"}}}
+	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/project"}}
+	c.Applications = map[string]intent.Application{"ordinary": {Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"message": "ordinary-payload"}}}
 	f, err := intent.Split(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile("../../../applications/chomage/dashboard/examples/console.yaml")
+	b, err := os.ReadFile("../../../tests/fixtures/repository-application.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestRepositorySeparation(t *testing.T) {
 					}
 				}
 			}
-			if o.Kind == "OCIRepository" && (!strings.Contains(raw, c.Charts+"/dashboard") || !strings.Contains(raw, c.Applications["console"].Repository.ChartDigest) || !strings.Contains(raw, `"operation":"copy"`)) {
+			if o.Kind == "OCIRepository" && (!strings.Contains(raw, "oci://registry.example.org/project/charts/console") || !strings.Contains(raw, c.Applications["console"].Repository.ChartDigest) || !strings.Contains(raw, `"operation":"copy"`)) {
 				t.Fatal("missing chart pin")
 			}
 		}

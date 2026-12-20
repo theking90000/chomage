@@ -36,7 +36,7 @@ func installedPlatform(t *testing.T) intent.Config {
 	c.Registry = "packages"
 	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	c.Applications = map[string]intent.Application{}
-	app := intent.Application{Package: intent.PlatformName, Version: "9.0.0", Digest: "sha256:" + strings.Repeat("b", 64)}
+	app := intent.Application{Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "9.0.0", Digest: "sha256:" + strings.Repeat("b", 64)}
 	for _, enabled := range []bool{false, true} {
 		c.Cluster.Operator.SelfUpdate = enabled
 		c.Applications[intent.PlatformName] = app

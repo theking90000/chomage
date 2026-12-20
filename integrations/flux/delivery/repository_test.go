@@ -138,7 +138,7 @@ func TestRepositoryDelegation(t *testing.T) {
 			d.public(summary)
 			app := c.Applications["console"]
 			image, _ := app.RepositoryImage()
-			for _, item := range []string{clientNS, access + " access", app.Package, app.Version, app.Repository.ChartDigest, image, "control plane"} {
+			for _, item := range []string{clientNS, access + " access", app.Package.Name, app.Version, app.Repository.ChartDigest, image, "control plane"} {
 				if !strings.Contains(summary, item) {
 					t.Fatal("missing plan detail", item)
 				}

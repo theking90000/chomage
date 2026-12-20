@@ -27,7 +27,7 @@ const oci = "oci://registry.example.org/product"
 const marker = "SYNTHETIC-PRIVATE"
 
 func testPlatform() intent.Application {
-	return intent.Application{Package: intent.PlatformName, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}
+	return intent.Application{Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}
 }
 
 type obj = kubernetes.Fields

@@ -26,7 +26,8 @@ func platformResources(c intent.Config) []kubernetes.Object {
 			}))
 	}
 	registry := c.PullRegistry()
-	source := fields{"interval": "10m", "url": "oci://" + registry.Repository + "/releases/chomage",
+	path, _ := c.PackagePath(c.Applications[intent.PlatformName].Package)
+	source := fields{"interval": "10m", "url": "oci://" + path,
 		"ref": fields{"digest": c.Applications[intent.PlatformName].Digest}}
 	sync := fields{
 		"interval": "1m", "timeout": "5m", "path": "./", "prune": true, "wait": true, "deletionPolicy": "Orphan",

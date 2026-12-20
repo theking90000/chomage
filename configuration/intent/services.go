@@ -21,7 +21,7 @@ type GitOps struct {
 // Application selects an exact package version. Bootstrap resolves the
 // platform package, and the controller resolves ordinary workload charts.
 type Application struct {
-	Package string         `yaml:"package"`
+	Package Package        `yaml:"package"`
 	Version string         `yaml:"version"`
 	Digest  string         `yaml:"digest,omitempty"`
 	Values  map[string]any `yaml:"values,omitempty"`
@@ -59,7 +59,7 @@ func (c Config) RepositoryClient() (string, Application, bool) {
 	return "", Application{}, false
 }
 
-var imagePath = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[1-9][0-9]{0,4})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+$`)
+var repositoryPrefix = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[1-9][0-9]{0,4})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)*$`)
 
 // RepositoryImage returns an immutable, tag-free reference. No service
 // account, projected credentials or registry secret can be supplied in Git.
@@ -81,7 +81,11 @@ func pinnedImage(repo, digest string) (string, bool) {
 }
 
 func validImagePath(repo string) bool {
-	if len(repo) > 255 || strings.Contains(repo, "..") || !imagePath.MatchString(repo) {
+	return strings.Contains(repo, "/") && validRepositoryPrefix(repo)
+}
+
+func validRepositoryPrefix(repo string) bool {
+	if len(repo) > 255 || strings.Contains(repo, "..") || !repositoryPrefix.MatchString(repo) {
 		return false
 	}
 	host, _, _ := strings.Cut(repo, "/")
@@ -95,12 +99,12 @@ func validImagePath(repo string) bool {
 	return true
 }
 
-func (a Application) checkGrant(charts string) error {
+func (a Application) checkGrant() error {
 	g := a.Repository
 	if g == nil || (g.Access != "read" && g.Access != "write") {
 		return errors.New("repository access must be read or write")
 	}
-	if !strings.HasPrefix(charts, "oci://") || !Digest(g.ChartDigest) {
+	if !Digest(g.ChartDigest) {
 		return errors.New("repository access requires a pinned chartDigest and an OCI chart source")
 	}
 	if _, ok := a.RepositoryImage(); !ok {
@@ -188,8 +192,8 @@ var chartVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-
 var chartPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9_.-]*)*/?$`)
 
 // ValidApplication is shared by the Git reader and the in-cluster controller.
-func ValidApplication(name, pkg, version string) bool {
-	return Name(name) && len(name) <= 48 && Name(pkg) && len(version) <= 128 && chartVersion.MatchString(version)
+func ValidApplication(name string, pkg Package, version string) bool {
+	return Name(name) && len(name) <= 48 && pkg.Valid() && len(version) <= 128 && chartVersion.MatchString(version)
 }
 
 // MachineReference distinguishes an omitted placement from an invalid value.
@@ -222,9 +226,15 @@ func (c Config) validateApplications() error {
 	hasClient := false
 	for _, name := range c.ApplicationNames() {
 		a := c.Applications[name]
-		if BootstrapApplication(name, a.Package) {
-			if name != PlatformName || a.Package != PlatformName {
-				return errors.New("use Application chomage with package chomage for the platform, its component charts are reserved")
+		if !ValidApplication(name, a.Package, a.Version) {
+			return fmt.Errorf("application %s requires a valid package.registry, relative package.name and exact version", name)
+		}
+		if _, ok := c.PackagePath(a.Package); !ok {
+			return fmt.Errorf("application %s requires a declared package.registry and valid OCI path", name)
+		}
+		if BootstrapApplication(name) {
+			if name != PlatformName {
+				return errors.New("platform component release names are reserved")
 			}
 			if err := c.DeliveryPrerequisites(); err != nil {
 				return err
@@ -237,13 +247,10 @@ func (c Config) validateApplications() error {
 			if hasClient {
 				return errors.New("only one RepositoryApplication can use the dedicated repository identity")
 			}
-			if err := a.checkGrant(c.Charts); err != nil {
+			if err := a.checkGrant(); err != nil {
 				return fmt.Errorf("application %s, %w", name, err)
 			}
 			hasClient = true
-		}
-		if !ValidApplication(name, a.Package, a.Version) {
-			return errors.New("expected a short application name, package and exact chart version")
 		}
 		if n, ok := a.MachineReference(); !ok || n != "" {
 			declarations := c.Machines

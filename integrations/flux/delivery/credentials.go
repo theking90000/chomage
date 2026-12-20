@@ -76,9 +76,9 @@ func privateFile(path string) ([]byte, error) {
 // deliveryScope is a value snapshot. A shared map or pointer in Config
 // must not allow a changed destination to inherit a verified write.
 type deliveryScope struct {
-	cluster                                   intent.Cluster
-	git                                       intent.GitOps
-	revision, controlPlanes, charts, platform string
+	cluster                                             intent.Cluster
+	git                                                 intent.GitOps
+	revision, controlPlanes, charts, platform, packages string
 }
 
 func (k client) scope() (deliveryScope, error) {
@@ -92,7 +92,16 @@ func (k client) scope() (deliveryScope, error) {
 	for i, name := range planes {
 		planes[i] = name + "=" + c.Machines[name].Identity.UUID
 	}
-	return deliveryScope{c.Cluster, *c.GitOps, k.revision, strings.Join(planes, ","), c.Charts, c.PlatformRef()}, nil
+	var packages strings.Builder
+	for _, name := range c.ApplicationNames() {
+		pkg := c.Applications[name].Package
+		r := c.Registries[pkg.Registry]
+		packages.WriteString(name + "=" + pkg.Registry + ":" + r.Repository + "/" + pkg.Name + "@" + r.Credential + "\n")
+	}
+	return deliveryScope{
+		cluster: c.Cluster, git: *c.GitOps, revision: k.revision, controlPlanes: strings.Join(planes, ","),
+		charts: c.Charts, platform: c.PlatformRef(), packages: packages.String(),
+	}, nil
 }
 
 // Snapshot the session before observing resources. A later source check

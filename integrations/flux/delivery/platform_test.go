@@ -39,7 +39,7 @@ func (f *fakeAPI) platformChildren(k *client) {
 	cluster := live(intent.LocalAPIVersion, "Cluster", g.WorkloadNamespace, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}, "syncNamespace": g.SyncNamespace})
 	labels(cluster, flux.Binding, g.SyncNamespace)
 	want := k.config.Applications[intent.PlatformName]
-	app := live(intent.LocalAPIVersion, "Application", g.WorkloadNamespace, intent.PlatformName, obj{"package": want.Package, "version": want.Version, "digest": want.Digest})
+	app := live(intent.LocalAPIVersion, "Application", g.WorkloadNamespace, intent.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
 	labels(app, flux.Binding, g.SyncNamespace)
 	ready(app, "SourceReconciled")
 	const ns = intent.OperatorNamespace
@@ -78,9 +78,9 @@ func TestApplicationHealth(t *testing.T) {
 		"console":           {Repository: &intent.RepositoryGrant{}},
 	}
 	for _, name := range []string{"ready", "failed", "stale", "changed"} {
-		k.config.Applications[name] = intent.Application{Package: "http", Version: "1.0.0", Values: obj{"count": 2}}
+		k.config.Applications[name] = intent.Application{Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: obj{"count": 2}}
 		o := kubernetes.Resource(intent.LocalAPIVersion, "Application", "applications", name, obj{
-			"spec":   obj{"package": "http", "version": "1.0.0", "values": obj{"count": 2}},
+			"spec":   obj{"package": obj{"registry": "packages", "name": "http"}, "version": "1.0.0", "values": obj{"count": 2}},
 			"status": obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1}}},
 		})
 		o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": "sync"}

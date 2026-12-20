@@ -8,7 +8,9 @@ A RepositoryApplication declares a Helm release with read or write access to the
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `spec.package` | string | Yes | Chart name in the configured OCI chart repository. Follows the [resource naming rules](README.md#document-fields). The packages `chomage`, `operator` and `chomage-crds` are reserved. |
+| `spec.package` | object | Yes | OCI package location. |
+| `spec.package.registry` | string | Yes | Name of the [Registry](registry.md) that supplies the repository prefix and optional pull credential. |
+| `spec.package.name` | string | Yes | Path relative to that prefix, including any subdirectories. Omit the scheme, tag and digest. |
 | `spec.version` | string | Yes | Exact chart version in `X.Y.Z` form with an optional prerelease suffix. Maximum 128 characters, without a leading `v`. |
 | `spec.access` | string | Yes | `read` supplies the `git-reader` credential. `write` also supplies the separate `git-writer` credential for pushes. |
 | `spec.chartDigest` | string | Yes | OCI manifest digest of the Helm chart. |
@@ -37,13 +39,15 @@ kind: RepositoryApplication
 metadata:
   name: console
 spec:
-  package: dashboard
+  package:
+    registry: chomage
+    name: charts/console
   version: 1.0.0
   access: read
   chartDigest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   values:
     image:
-      repository: registry.example.org/chomage/dashboard
+      repository: ghcr.io/theking90000/chomage/images/console
       digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     resources:
       requests:

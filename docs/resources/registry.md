@@ -1,15 +1,15 @@
 # Registry
 
-A Registry defines the common OCI repository prefix for Chomage release bundles, Helm charts and container images.
+A Registry names an OCI repository prefix and its optional pull credential.
 
 ## Spec
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `spec.repository` | string | Yes | Registry host, optional port and repository prefix, without a scheme, tag or digest. For example, `registry.example.org:5000/team/chomage`. |
+| `spec.repository` | string | Yes | Registry host with an optional port and path prefix, without a scheme, tag or digest. For example, `registry.example.org:5000/team/chomage`. |
 | `spec.credential` | string | No | Name of a [Key](key.md) of type `registry` for the same host and port. Omission selects anonymous pulls. |
 
-The platform bundle lives under `<repository>/releases/chomage`, charts under `<repository>/charts` and the operator image under `<repository>/images/operator`.
+An [Application](application.md) selects the registry by name and appends `spec.package.name` to this prefix. Several registries can share a host and use different credentials.
 
 ## Example
 

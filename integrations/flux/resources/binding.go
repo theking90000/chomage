@@ -40,6 +40,8 @@ func fluxSpec(spec any) kubernetes.Fields {
 	return result
 }
 
+func ChartSecret(name string) string { return RegistrySecret + "-" + name }
+
 func PullSecret(namespace string, auth []byte) kubernetes.Object {
 	return kubernetes.Resource("v1", "Secret", namespace, RegistrySecret, kubernetes.Fields{
 		"type": "kubernetes.io/dockerconfigjson",
@@ -85,7 +87,19 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		}),
 	}
 	if c.Charts != "" {
-		objects = append(objects, charts(apps, c.Charts, verbs, c.PullRegistry().Credential != "")...)
+		objects = append(objects, charts(apps, verbs)...)
+		names := c.ChartRegistries()
+		if c.Registry == "" && c.PlatformRef() == "" && len(names) == 0 {
+			objects = append(objects, chartRepository(apps, Binding, c.Charts, ""))
+		}
+		for _, name := range names {
+			registry := c.Registries[name]
+			var secret string
+			if registry.Credential != "" {
+				secret = ChartSecret(name)
+			}
+			objects = append(objects, chartRepository(apps, name, "oci://"+registry.Repository, secret))
+		}
 		if c.PlatformRef() != "" {
 			objects = slices.Insert(objects, 2, namespace(CRDs), namespace(intent.OperatorNamespace))
 			objects = append(objects, crdResources(verbs)...)

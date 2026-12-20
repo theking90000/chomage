@@ -71,7 +71,7 @@ func RepositoryResources(c intent.Config, reader, writer, knownHosts, registryAu
 	namespace := kubernetes.Resource("v1", "Namespace", "", ns, nil)
 	namespace.Metadata.Labels = map[string]string{"pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/audit": "restricted"}
 	objects := []object{namespace}
-	if c.PullRegistry().Credential != "" {
+	if c.Registries[a.Package.Registry].Credential != "" {
 		if len(registryAuth) == 0 {
 			return nil, errors.New("missing private registry login")
 		}
@@ -126,7 +126,7 @@ func RepositoryRelease(c intent.Config) kubernetes.Object {
 		return kubernetes.Object{}
 	}
 	spec := repositorySpec(name, a, c.GitOps.SyncNamespace)
-	if registry := c.PullRegistry(); registry.Credential != "" {
+	if registry := c.Registries[a.Package.Registry]; registry.Credential != "" {
 		if image, ok := a.RepositoryImage(); ok && strings.HasPrefix(image, registry.Host()+"/") {
 			values := maps.Clone(a.Values["image"].(map[string]any))
 			values["pullSecrets"] = []string{RegistrySecret}
@@ -156,14 +156,15 @@ func repositorySpec(name string, a intent.Application, syncNS string) kubernetes
 	return pinnedRelease(name, RepositoryInstaller, RepositoryBinding, values)
 }
 
-func chartSource(c intent.Config, ns, name, pkg, digest string) kubernetes.Object {
+func chartSource(c intent.Config, ns, name string, pkg intent.Package, digest string) kubernetes.Object {
+	path, _ := c.PackagePath(pkg)
 	type fields = kubernetes.Fields
 	source := fields{
-		"interval": "10m0s", "url": strings.TrimSuffix(c.Charts, "/") + "/" + pkg,
+		"interval": "10m0s", "url": "oci://" + path,
 		"ref":           fields{"digest": digest},
 		"layerSelector": fields{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"},
 	}
-	if c.PullRegistry().Credential != "" {
+	if c.Registries[pkg.Registry].Credential != "" {
 		source["secretRef"] = fields{"name": RegistrySecret}
 	}
 	return kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", ns, name, fields{"spec": source})

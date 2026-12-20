@@ -29,7 +29,7 @@ chomage --plan
 chomage
 ```
 
-For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. Review the encrypted Key and [Application/chomage](docs/resources/application.md#reserved-application) together. The manifest digest pins the bundle containing both chart sources and the CRD and operator HelmReleases. See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
+For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. Review the encrypted Key and [Application/chomage](docs/resources/application.md) together. The manifest digest pins the bundle containing both chart sources and the CRD and operator HelmReleases. See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
 
 Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each editor shows one complete Git diff before committing and pushing to `main`.
 

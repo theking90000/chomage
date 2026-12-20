@@ -3,10 +3,37 @@ package intent
 import (
 	"errors"
 	"maps"
+	"regexp"
+	"slices"
 	"strings"
 )
 
 const DefaultRegistry = "ghcr.io/theking90000/chomage"
+
+// Package names an OCI repository relative to one declared Registry.
+type Package struct {
+	Registry string `yaml:"registry"`
+	Name     string `yaml:"name"`
+}
+
+var packagePath = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*(/[a-z0-9]+([.-][a-z0-9]+)*)*$`)
+
+func (p Package) Valid() bool {
+	return Name(p.Registry) && len(p.Name) <= 255 && packagePath.MatchString(p.Name)
+}
+
+// Path joins only validated components. Tags and digests are separate fields.
+func (r Registry) Path(p Package) (string, bool) {
+	path := r.Repository + "/" + p.Name
+	if !r.Valid() || !p.Valid() || !validImagePath(path) {
+		return "", false
+	}
+	return path, true
+}
+
+func (c Config) PackagePath(p Package) (string, bool) {
+	return c.Registries[p.Registry].Path(p)
+}
 
 // Repository is a registry host and path prefix, without a scheme, tag or digest.
 type Registry struct {
@@ -20,10 +47,27 @@ func (r Registry) Host() string {
 }
 
 func (r Registry) Valid() bool {
-	return validImagePath(r.Repository+"/images/operator") && (r.Credential == "" || Name(r.Credential))
+	return validRepositoryPrefix(r.Repository) && (r.Credential == "" || Name(r.Credential))
 }
 
-func (c Config) PullRegistry() Registry { return c.Registries[c.Registry] }
+// ChartRegistries lists the sources needed by ordinary Helm releases.
+// RepositoryApplication and platform credentials live in dedicated namespaces.
+func (c Config) ChartRegistries() []string {
+	names := map[string]bool{}
+	for name, app := range c.Applications {
+		if name != PlatformName && app.Repository == nil {
+			names[app.Package.Registry] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(names))
+}
+
+func (c Config) PullRegistry() Registry {
+	if app, ok := c.Applications[PlatformName]; ok {
+		return c.Registries[app.Package.Registry]
+	}
+	return c.Registries[c.Registry]
+}
 
 // PutRegistryCredential updates the reference and appends its encrypted Key
 // to the same YAML stream as one validated edit.
@@ -55,19 +99,22 @@ func (f Files) PutRegistryCredential(name string, r Registry, key Key) error {
 func (c *Config) resolveRegistry(keys KeySet) error {
 	for _, r := range c.Registries {
 		if !r.Valid() {
-			return errors.New("Registry needs a host and repository prefix without a scheme, tag or digest")
+			return errors.New("Registry needs a host and optional repository prefix without a scheme, tag or digest")
 		}
 		if r.Credential != "" && keys[r.Credential].Type != "registry" {
 			return errors.New("Registry.credential must reference a registry Key")
 		}
 	}
-	if c.Registry == "" {
-		return nil
+	if c.Registry != "" {
+		if _, ok := c.Registries[c.Registry]; !ok || c.Charts != "" {
+			return errors.New("reference a declared Registry and omit charts")
+		}
 	}
-	r, ok := c.Registries[c.Registry]
-	if !ok || c.Charts != "" {
-		return errors.New("reference a declared Registry and omit charts")
+	if registry := c.PullRegistry(); registry.Valid() {
+		if c.Charts != "" {
+			return errors.New("omit Cluster.spec.charts when using a platform package")
+		}
+		c.Charts = "oci://" + registry.Repository
 	}
-	c.Charts = "oci://" + r.Repository + "/charts"
 	return nil
 }

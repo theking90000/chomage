@@ -120,7 +120,7 @@ func (k client) verifyObserved(ctx context.Context, objects []kubernetes.Object,
 // Check the entire ownership boundary even if a dependency is pending.
 // Select the first unmet dependency independently of manifest order.
 func (k client) readiness(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields, beforeGrant bool) (deliveryState, error) {
-	var git, instance, source, platform, charts kubernetes.Fields
+	var git, instance, source, platform, pendingChart kubernetes.Fields
 	for i, o := range objects {
 		live := observed[i]
 		if k.uids[key(o)] != field(live, "metadata", "uid") {
@@ -137,7 +137,9 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 		case "GitRepository":
 			git = live
 		case "HelmRepository":
-			charts = live
+			if pendingChart == nil && !current(live, o.Kind, "") {
+				pendingChart = live
+			}
 		case "OCIRepository":
 			source = live
 		case "Kustomization":
@@ -181,8 +183,8 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 			}
 		}
 	}
-	if charts != nil && !current(charts, "HelmRepository", "") {
-		return fluxWait(charts, "the trusted Helm repository index"), nil
+	if pendingChart != nil {
+		return fluxWait(pendingChart, "the trusted Helm repository index"), nil
 	}
 	return deliveryState{}, nil
 }

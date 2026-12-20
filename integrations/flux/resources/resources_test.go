@@ -107,7 +107,7 @@ func TestBundleApplyScope(t *testing.T) {
 func TestControllerReadsAndDelegation(t *testing.T) {
 	c := config(t)
 	reads := map[string][]string{
-		Operator:          {"applications", "clusters", "machines"},
+		Operator:          {"applications", "clusters", "machines", "registries"},
 		NetworkController: {"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"},
 		OperatorSync:      {"kustomizations"},
 		SelfUpdate:        {"ocirepositories"},

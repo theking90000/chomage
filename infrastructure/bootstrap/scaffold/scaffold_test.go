@@ -219,7 +219,7 @@ func TestEmptyClone(t *testing.T) {
 		t.Fatal("origin missing from template")
 	}
 	if c.Registry != "chomage" || c.PullRegistry() != (intent.Registry{Repository: intent.DefaultRegistry}) ||
-		c.Charts != "oci://"+intent.DefaultRegistry+"/charts" || c.DeliveryPrerequisites() == nil ||
+		c.Charts != "oci://"+intent.DefaultRegistry || c.DeliveryPrerequisites() == nil ||
 		c.PlatformRef() != "" || len(c.Applications) != 0 || bytes.Contains(files[intent.RootFile], []byte("---")) {
 		t.Fatal("expected a selected Registry without an initial release")
 	}

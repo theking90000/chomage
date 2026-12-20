@@ -104,7 +104,7 @@ spec: {type: ssh, encrypted: ciphertext}
 apiVersion: chomage.dev/v1
 kind: Application
 metadata: {name: reader}
-spec: {package: news, version: 3.2.1, values: {message: "Hello from Git"}}
+spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {message: "Hello from Git"}}
 `
 	p := filepath.Join(dir, "é #2, group.yaml")
 	run := func() (string, error) {

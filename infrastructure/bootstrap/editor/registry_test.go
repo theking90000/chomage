@@ -31,7 +31,7 @@ spec: {subnet: 10.77.0.0/24}`
 apiVersion: chomage.dev/v1
 kind: Application
 metadata: {name: chomage}
-spec: {package: chomage, version: 1.0.0, digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+spec: {package: {registry: chomage, name: releases/chomage}, version: 1.0.0, digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 `)
 	c, err = files.Draft()
 	must(t, err)

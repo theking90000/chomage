@@ -83,14 +83,22 @@ func decodeLogin(c intent.Config, name string, raw []byte) (string, []byte, bool
 	return "", nil, false
 }
 
-func (s *Session) RegistryAuth(c intent.Config) ([]byte, error) {
-	ref := c.PullRegistry().Credential
-	if ref == "" {
-		return nil, nil
-	}
-	raw := s.files["registry/"+ref]
-	if !s.matches(c) || !validLogin(c, ref, raw) {
+// RegistryAuth projects only credentials referenced by declared packages.
+func (s *Session) RegistryAuth(c intent.Config) (map[string][]byte, error) {
+	if !s.matches(c) {
 		return nil, errOwner
 	}
-	return bytes.Clone(raw), nil
+	auth := map[string][]byte{}
+	for _, app := range c.Applications {
+		ref := c.Registries[app.Package.Registry].Credential
+		if ref == "" || auth[ref] != nil {
+			continue
+		}
+		raw := s.files["registry/"+ref]
+		if !validLogin(c, ref, raw) {
+			return nil, errOwner
+		}
+		auth[ref] = raw
+	}
+	return auth, nil
 }

@@ -132,7 +132,8 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage", Credential: "pull"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.clusterWriter = []byte("fixture writer")
-	k.registryAuth = []byte(`{"auths":{"registry.example.org":{"auth":"dTpw"}}}`)
+	k.registryAuth = map[string][]byte{"pull": []byte(`{"auths":{"registry.example.org":{"auth":"dTpw"}}}`)}
+	k.config.Applications["hello"] = intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/hello"}, Version: "1.0.0"}
 	ctx := t.Context()
 	desired := k.desired()
 	for _, o := range desired {
@@ -158,7 +159,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if field(api.live["Secret/sync/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
 		t.Fatal("Git identity separation")
 	}
-	if field(api.live["HelmRepository/applications/chomage"], "spec", "secretRef", "name") != "chomage-registry" {
+	if field(api.live["HelmRepository/applications/packages"], "spec", "secretRef", "name") != "chomage-registry-packages" {
 		t.Fatal("missing chart credential")
 	}
 	source := api.live["OCIRepository/chomage-system/chomage-platform"]
@@ -166,15 +167,15 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if field(source, "spec", "secretRef", "name") != flux.RegistrySecret || len(child(sync, "spec")["patches"].([]any)) != 2 {
 		t.Fatal("missing registry credentials for private bundle, charts or image")
 	}
-	for _, ns := range []string{"chomage-system", "applications", "chomage-crds"} {
-		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth) {
+	for _, ns := range []string{"chomage-system", "chomage-crds"} {
+		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth["pull"]) {
 			t.Fatal("registry projection", ns)
 		}
 	}
 	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("second reconciliation", err)
 	}
-	const pull = "Secret/applications/chomage-registry"
+	const pull = "Secret/applications/chomage-registry-packages"
 	delete(api.live, pull)
 	changes, err = k.inspectAll(ctx, k.desired())
 	if err != nil || len(changes) != 1 || key(changes[0].object) != pull {
@@ -267,7 +268,7 @@ func TestControllerObservationUpgrade(t *testing.T) {
 			api.live[key(o)] = serverObject(t, o)
 		}
 	}
-	for name, resources := range map[string][]any{flux.Operator: {"applications"}, flux.NetworkController: {"networks", "networkmembers", "machines", "keys"}} {
+	for name, resources := range map[string][]any{flux.Operator: {"applications", "clusters", "machines"}, flux.NetworkController: {"networks", "networkmembers", "machines", "keys"}} {
 		rule := api.live["Role/applications/"+name]["rules"].([]any)[0].(obj)
 		rule["resources"] = resources
 		verbs := rule["verbs"]
@@ -287,5 +288,53 @@ func TestControllerObservationUpgrade(t *testing.T) {
 	must(t, k.applyChanges(t.Context(), changes, nil, &Result{}))
 	if changes, err = k.inspectAll(t.Context(), k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("unstable observer permissions", err)
+	}
+}
+
+func TestChartRegistryIsolation(t *testing.T) {
+	k, _ := fixture(t, "empty", oci)
+	k.config.Registries = map[string]intent.Registry{
+		"first":  {Repository: "registry.example.org/first", Credential: "alpha"},
+		"second": {Repository: "registry.example.org/second", Credential: "beta"},
+		"public": {Repository: "registry.example.org"},
+		"unused": {Repository: "registry.example.org/unused", Credential: "other"},
+	}
+	k.registryAuth = map[string][]byte{"alpha": []byte("first login"), "beta": []byte("second login")}
+	for app, registry := range map[string]string{"one": "first", "two": "second", "another": "first", "three": "public"} {
+		k.config.Applications[app] = intent.Application{Package: intent.Package{Registry: registry, Name: "charts/http"}, Version: "1.0.0"}
+	}
+	must(t, k.bindScope())
+	sources, credentials := 0, 0
+	for _, o := range k.desired() {
+		name := o.Metadata.Name
+		switch o.Kind {
+		case "HelmRepository":
+			sources++
+			r := k.config.Registries[name]
+			var secret string
+			if r.Credential != "" {
+				secret = flux.ChartSecret(name)
+			}
+			if name == "unused" || field(o.Fields, "spec", "url") != "oci://"+r.Repository || field(o.Fields, "spec", "secretRef", "name") != secret {
+				t.Fatal("incorrect chart source for", name)
+			}
+		case "Secret":
+			if o.Metadata.Namespace != k.config.GitOps.WorkloadNamespace {
+				continue
+			}
+			credentials++
+			registry := k.config.Registries[strings.TrimPrefix(name, flux.RegistrySecret+"-")]
+			login := k.registryAuth[registry.Credential]
+			if len(login) == 0 || field(o.Fields, "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(login) {
+				t.Fatal("registry credential crossed a source boundary")
+			}
+		}
+	}
+	if sources != 3 || credentials != 2 {
+		t.Fatalf("got %d sources and %d credentials", sources, credentials)
+	}
+	k.config.Registries["first"] = k.config.Registries["second"]
+	if k.checkScope() == nil {
+		t.Fatal("changed registry inherited the approval for a different source")
 	}
 }

@@ -93,7 +93,8 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 		"arm":    {Machine: "arm", Network: "backbone", Address: "10.68.0.3", Key: "arm"},
 		"laptop": {Network: "backbone", Address: "10.68.0.4", Key: "laptop"},
 	}
-	c.Applications = map[string]Application{"app": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "west"}}}
+	c.Registries = map[string]Registry{"packages": {Repository: "registry.example.org/project"}}
+	c.Applications = map[string]Application{"app": {Package: Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "west"}}}
 	public := map[string]string{}
 	keys := KeySet{}
 	for i, name := range []string{"hub", "west", "arm", "laptop", "recovery-wireguard"} {
@@ -120,7 +121,7 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 	if len(base.Tunnel.Peers) != 3 || len(view.Tunnel.Peers) != 1 || view.Tunnel.External["10.68.0.4"] != public["laptop"] || c.Tunnel != nil || c.Cluster.Trust != (Trust{}) {
 		t.Fatal("incorrect projection or mutated intent")
 	}
-	view.Applications = map[string]Application{"app": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "missing"}}}
+	view.Applications = map[string]Application{"app": {Package: Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "missing"}}}
 	if view.Validate() == nil {
 		t.Fatal("accepted a reference absent from the declaration")
 	}

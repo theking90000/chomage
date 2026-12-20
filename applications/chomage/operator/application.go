@@ -27,11 +27,19 @@ func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
 	if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Application"), "machine", applicationMachines); err != nil {
 		return err
 	}
+	if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Application"), "registry", func(o client.Object) []string {
+		return []string{fluxsource.Application(o.(*object).Object).Package.Registry}
+	}); err != nil {
+		return err
+	}
 	// Requeue by name even when an existing release loses its owner reference.
 	return setupController(ctx, mgr, "Application", c, map[string]handler.EventHandler{
 		"HelmRelease": &handler.EnqueueRequestForObject{},
 		"Machine":     handler.EnqueueRequestsFromMapFunc(c.referencingMachine),
-		"Cluster":     handler.EnqueueRequestsFromMapFunc(platformRequest),
+		"Registry": handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
+			return requestsFor(ctx, c.Client, "Application", o.GetNamespace(), client.MatchingFields{"registry": o.GetName()})
+		}),
+		"Cluster": handler.EnqueueRequestsFromMapFunc(platformRequest),
 	})
 }
 
@@ -75,6 +83,19 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 	if desired == nil && (app.GetName() != intent.PlatformName || !declaration.ValidPlatform()) {
 		return c.status(ctx, app, "False", "InvalidApplication")
 	}
+	registry := resource("Registry")
+	err = c.live.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: declaration.Package.Registry}, registry)
+	if apierrors.IsNotFound(err) || registry.GetDeletionTimestamp() != nil {
+		return c.status(ctx, app, "Unknown", "RegistryNotFound")
+	}
+	if err != nil {
+		return diagnostic("read-registry", err)
+	}
+	r := intent.Registry{Repository: specString(registry, "repository"), Credential: specString(registry, "credential")}
+	path, ok := r.Path(declaration.Package)
+	if !ok {
+		return c.status(ctx, app, "False", "InvalidPackage")
+	}
 	if desired != nil {
 		if ok, err := c.machineReady(ctx, app, declaration); !ok {
 			return err
@@ -86,7 +107,7 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 	err = c.live.Get(ctx, key, current)
 	switch {
 	case apierrors.IsNotFound(err) && desired == nil:
-		return c.reconcileSource(ctx, app, declaration.Digest)
+		return c.reconcileSource(ctx, app, registry, "oci://"+path, declaration.Digest)
 	case apierrors.IsNotFound(err):
 		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
 	case err != nil:
@@ -154,14 +175,14 @@ func (c applicationController) machineReady(ctx context.Context, app *object, de
 
 func releaseFor(app metav1.Object, a intent.Application) *object {
 	name := app.GetName()
-	if app.GetUID() == "" || a.Digest != "" || intent.BootstrapApplication(name, a.Package) || !intent.ValidApplication(name, a.Package, a.Version) {
+	if app.GetUID() == "" || a.Digest != "" || intent.BootstrapApplication(name) || !intent.ValidApplication(name, a.Package, a.Version) {
 		return nil
 	}
 	release := &object{Object: fields{
 		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
 		"spec": fields{
 			"interval": "10m", "releaseName": name, "serviceAccountName": "chomage-release",
-			"chart":          fields{"spec": fields{"chart": a.Package, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": "chomage"}}},
+			"chart":          fields{"spec": fields{"chart": a.Package.Name, "version": a.Version, "sourceRef": fields{"kind": "HelmRepository", "name": a.Package.Registry}}},
 			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
 		},
 	}}

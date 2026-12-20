@@ -19,7 +19,7 @@ func demo(t *testing.T) intent.Config {
 	m.Hostname = "node-one"
 	c.Machines["beacon"] = m
 	c.Charts = "https://charts.example.org/chomage"
-	c.Applications = map[string]intent.Application{"welcome": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "beacon", "message": "First"}}}
+	c.Applications = map[string]intent.Application{}
 	return c
 }
 

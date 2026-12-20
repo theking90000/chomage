@@ -11,7 +11,7 @@ import (
 
 func TestRepositoryApplication(t *testing.T) {
 	_, f := splitFixture(t)
-	doc, err := os.ReadFile("../../applications/chomage/dashboard/examples/console.yaml")
+	doc, err := os.ReadFile("../../tests/fixtures/repository-application.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,10 +42,10 @@ func TestRepositoryApplication(t *testing.T) {
 		{"RepositoryApplication", "Application"},
 		{"name: console", "name: welcome"},
 		{"sha256:bbbb", "sha512:bbbb"},
-		{"registry.example.invalid/chomage/dashboard", "registry.example.invalid/chomage/dashboard:latest"},
-		{"registry.example.invalid/chomage/dashboard", "registry.example.invalid:99999/chomage/dashboard"},
-		{"registry.example.invalid/chomage/dashboard", "registry.example.invalid/../dashboard"},
-		{"registry.example.invalid/chomage/dashboard", "shortname/dashboard"},
+		{"registry.example.invalid/chomage/console", "registry.example.invalid/chomage/console:latest"},
+		{"registry.example.invalid/chomage/console", "registry.example.invalid:99999/chomage/console"},
+		{"registry.example.invalid/chomage/console", "registry.example.invalid/../console"},
+		{"registry.example.invalid/chomage/console", "shortname/console"},
 		{"sha256:aaaa", "sha256:zzzz"},
 		{"    resources:", "    git: {writerSecret: injected}\n    resources:"},
 		{"    image:", "    binding: evil/evil\n    image:"},
@@ -66,8 +66,8 @@ func TestRepositoryApplication(t *testing.T) {
 	if _, err := protected.Compile(); err == nil {
 		t.Error("shared repository identity between clients")
 	}
-	f[RootFile] = bytes.Replace(f[RootFile], []byte("oci://"), []byte("https://"), 1)
+	f[path] = bytes.Replace(doc, []byte("registry: packages"), []byte("registry: absent"), 1)
 	if _, err := f.Draft(); err == nil {
-		t.Error("repository client accepted a mutable chart")
+		t.Error("repository client accepted an unknown chart registry")
 	}
 }

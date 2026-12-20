@@ -7,7 +7,12 @@ import "github.com/theking90000/chomage/configuration/intent"
 func Application(live map[string]any) intent.Application {
 	spec, _ := live["spec"].(map[string]any)
 	var app intent.Application
-	app.Package, _ = spec["package"].(string)
+	pkg, _ := spec["package"].(map[string]any)
+	if len(pkg) != 2 {
+		return intent.Application{}
+	}
+	app.Package.Registry, _ = pkg["registry"].(string)
+	app.Package.Name, _ = pkg["name"].(string)
 	app.Version, _ = spec["version"].(string)
 	app.Digest, _ = spec["digest"].(string)
 	app.Values, _ = spec["values"].(map[string]any)

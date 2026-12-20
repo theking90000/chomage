@@ -19,7 +19,8 @@ func demo(t *testing.T) intent.Config {
 	m := c.Machines["beacon"]
 	m.Hostname = "node-one"
 	c.Machines["beacon"] = m
-	c.Applications = map[string]intent.Application{"welcome": {Package: "http", Version: "1.0.0", Values: map[string]any{"machine": "beacon", "message": "First"}}}
+	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/project"}}
+	c.Applications = map[string]intent.Application{"welcome": {Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "beacon", "message": "First"}}}
 	return c
 }
 

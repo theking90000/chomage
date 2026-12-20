@@ -221,7 +221,7 @@ exit 1
         assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
         assert b"# keep" in registry.read_bytes() and token not in registry.read_bytes()
         _, app = yaml.safe_load_all(cluster.read_bytes())
-        assert app["spec"] == {"package": "chomage", "version": version,
+        assert app["spec"] == {"package": {"registry": "chomage", "name": "releases/chomage"}, "version": version,
                                "digest": digest(manifest(version, server.layers[version]))}
         if not instances:
             # Retry a missing pin using the committed credential without touching its ciphertext.

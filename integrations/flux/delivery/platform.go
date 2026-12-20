@@ -41,7 +41,7 @@ func (k client) liveDeclarations(ctx context.Context) (kubernetes.Fields, delive
 	}
 	want := k.config.Applications[intent.PlatformName]
 	got := fluxsource.Application(app)
-	if !fluxsource.SyncedBy(app, flux.Binding, g.SyncNamespace) || !got.ValidPlatform() || got.Digest != want.Digest || got.Version != want.Version {
+	if !fluxsource.SyncedBy(app, flux.Binding, g.SyncNamespace) || !got.ValidPlatform() || got.Package != want.Package || got.Digest != want.Digest || got.Version != want.Version {
 		return nil, deliveryState{message: "waiting for Git to publish the declared Application/chomage in Kubernetes"}, nil
 	}
 	return app, deliveryState{}, nil

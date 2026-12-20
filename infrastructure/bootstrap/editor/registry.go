@@ -70,8 +70,13 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 	if !selectRelease {
 		return nil
 	}
-	fmt.Fprintln(t.Out, "Looking for the first Chomage release in", r.Repository+"/releases/chomage")
-	app, err := release.Discover(ctx, r, user, token)
+	pkg := intent.Package{Registry: name, Name: "releases/chomage"}
+	path, ok := r.Path(pkg)
+	if !ok {
+		return errors.New("invalid initial Chomage release path")
+	}
+	fmt.Fprintln(t.Out, "Looking for the first Chomage release in", path)
+	app, err := release.Discover(ctx, r, pkg, user, token)
 	if err != nil {
 		return err
 	}

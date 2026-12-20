@@ -42,7 +42,7 @@ type Options struct {
 	Detail             func(string)
 	Access             observe.Access
 	ClusterWriter      []byte
-	RegistryAuth       []byte
+	RegistryAuth       map[string][]byte
 	OperatorIdentity   []byte
 }
 
@@ -71,8 +71,10 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	if len(options.ClusterWriter) == 0 || bytes.Equal(options.ClusterWriter, options.Reader) || len(options.OperatorIdentity) == 0 {
 		return out, errors.New("a distinct cluster Git writer and operator identity are required")
 	}
-	if (c.PullRegistry().Credential != "") != (len(options.RegistryAuth) > 0) {
-		return out, errors.New("registry login does not match the selected Registry")
+	for _, app := range c.Applications {
+		if ref := c.Registries[app.Package.Registry].Credential; ref != "" && len(options.RegistryAuth[ref]) == 0 {
+			return out, errors.New("missing package registry login")
+		}
 	}
 	if err := options.Access.Recheck(c); err != nil {
 		return out, err

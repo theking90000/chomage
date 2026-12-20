@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -221,6 +222,10 @@ func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	return compareObject(intent.Config{}, o, live)
 }
 
+func isRegistrySecret(name string) bool {
+	return name == flux.RegistrySecret || strings.HasPrefix(name, flux.RegistrySecret+"-")
+}
+
 func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	if live == nil {
 		// Check for an existing grant to revoke, without creating dormant RBAC.
@@ -251,7 +256,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 		case flux.Reconciler:
 			additions = []any{"clusteraccesses"}
 		case flux.Operator:
-			additions = []any{"clusters", "machines"}
+			additions = []any{"registries"}
 		case flux.NetworkController:
 			additions = []any{"clusters", "clustermembers"}
 		}
@@ -287,7 +292,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret && want["type"] == "kubernetes.io/dockerconfigjson" && len(child(got, "data")) == 1 && owned(live, "data", ".dockerconfigjson") {
+	if o.Kind == "Secret" && isRegistrySecret(o.Metadata.Name) && want["type"] == "kubernetes.io/dockerconfigjson" && len(child(got, "data")) == 1 && owned(live, "data", ".dockerconfigjson") {
 		got["data"] = want["data"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)

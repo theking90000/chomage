@@ -11,8 +11,8 @@ A Cluster defines the Git source, component versions and platform settings for o
 | `spec.kubernetes` | string | Yes | Kubernetes version for the cluster, in `vX.Y.Z` form. |
 | `spec.flux` | string | Yes | Flux distribution version, in `vX.Y.Z` form. |
 | `spec.network` | string | For installation or with multiple networks | Name of the management [Network](network.md) for node addresses, control plane traffic and recovery. Installation requires an explicit selection even with a single network. |
-| `spec.registry` | string | For installation | Name of the [Registry](registry.md) that supplies the platform bundle, images and charts. Excludes `spec.charts`. |
-| `spec.charts` | string | No | Direct `oci://` or `https://` chart repository URL without credentials, query or fragment. Available only when `spec.registry` is absent. |
+| `spec.registry` | string | No | [Registry](registry.md) used for initial platform release discovery. Each Application selects its own registry. Excludes `spec.charts`. |
+| `spec.charts` | string | No | Direct `oci://` or `https://` chart repository URL without credentials, query or fragment. Available only without `spec.registry` or a platform package. |
 | `spec.syncNamespace` | string | No | Namespace for instance synchronization and Git credentials. Defaults to `chomage-sync`. |
 | `spec.workloadNamespace` | string | No | Namespace for instance resources and ordinary releases. Defaults to `chomage-apps`. |
 | `spec.operator` | object | No | Settings for the Chomage operator. |

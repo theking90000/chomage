@@ -52,7 +52,7 @@ func TestRecipientBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolved, err := files.Draft()
-	if err != nil || resolved.Charts != "oci://ghcr.io/example/chomage/charts" || resolved.ClusterResource() != c.ClusterResource() {
+	if err != nil || resolved.Charts != "oci://ghcr.io/example/chomage" || resolved.ClusterResource() != c.ClusterResource() {
 		t.Fatal("registry resolution or round trip", err)
 	}
 	if err = s.CheckProposal(files, resolved); err != nil {

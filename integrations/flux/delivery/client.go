@@ -15,7 +15,7 @@ import (
 )
 
 type client struct {
-	registryAuth     []byte
+	registryAuth     map[string][]byte
 	operatorIdentity []byte
 	clusterWriter    []byte
 	access           observe.Access

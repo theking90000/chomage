@@ -29,7 +29,7 @@ const (
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
 	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Charts: c.Charts}
-	if c.Registry != "" {
+	if c.Registry != "" || c.PlatformRef() != "" {
 		s.Registry = c.Registry
 		s.Charts = ""
 	}

@@ -36,10 +36,14 @@ func (k client) desired() []kubernetes.Object {
 	if len(k.operatorIdentity) > 0 {
 		add("chomage-operator-age", kubernetes.Fields{"identity": encode(k.operatorIdentity)})
 	}
-	if len(k.registryAuth) > 0 {
-		secrets = append(secrets, flux.PullSecret(g.WorkloadNamespace, k.registryAuth))
-		if k.config.PlatformRef() != "" {
-			secrets = append(secrets, flux.PullSecret(intent.OperatorNamespace, k.registryAuth), flux.PullSecret(flux.CRDs, k.registryAuth))
+	if auth := k.registryAuth[k.config.PullRegistry().Credential]; len(auth) > 0 && k.config.PlatformRef() != "" {
+		secrets = append(secrets, flux.PullSecret(intent.OperatorNamespace, auth), flux.PullSecret(flux.CRDs, auth))
+	}
+	for _, name := range k.config.ChartRegistries() {
+		if ref := k.config.Registries[name].Credential; ref != "" {
+			secret := flux.PullSecret(g.WorkloadNamespace, k.registryAuth[ref])
+			secret.Metadata.Name = flux.ChartSecret(name)
+			secrets = append(secrets, secret)
 		}
 	}
 	for i := range secrets {
@@ -93,7 +97,7 @@ func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*acti
 
 func releaseObject(o kubernetes.Object) bool {
 	return o.Metadata.Name == flux.CRDInstaller || o.Metadata.Namespace == flux.CRDs || o.Kind == "Namespace" && o.Metadata.Name == flux.CRDs ||
-		o.Kind == "Secret" && o.Metadata.Name == flux.RegistrySecret ||
+		o.Kind == "Secret" && isRegistrySecret(o.Metadata.Name) ||
 		o.Metadata.Name == flux.OperatorSync || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.NetworkController || o.Kind == "HelmRepository" ||
 		o.Metadata.Namespace == intent.OperatorNamespace || o.Kind == "Namespace" && o.Metadata.Name == intent.OperatorNamespace ||
 		o.Metadata.Name == releaseAccount && (o.Kind == "ServiceAccount" || o.Kind == "Role" || o.Kind == "RoleBinding")
@@ -112,6 +116,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	uids := make(map[string]string, len(objects))
 	var changes []action
 	var upgrade *action
+	var chartSource string
 	for i, o := range objects {
 		live := observed[i]
 		a, err := review(c, o, live)
@@ -120,6 +125,9 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		}
 		if live != nil {
 			uids[key(o)] = field(live, "metadata", "uid")
+			if o.Kind == "HelmRepository" {
+				chartSource = key(o)
+			}
 		}
 		if a == nil {
 			continue
@@ -136,7 +144,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	const platformSync = "Kustomization/" + intent.OperatorNamespace + "/" + intent.PlatformSource
 	for _, pair := range []struct{ account, roles, name, consumer string }{
 		{syncNS, apps, flux.Reconciler, "Kustomization/" + syncNS + "/" + flux.Binding},
-		{apps, apps, releaseAccount, "HelmRepository/" + apps + "/" + flux.Binding},
+		{apps, apps, releaseAccount, chartSource},
 		// The network controller is a separate Deployment in the same release.
 		// Its service account is checked against that workload below.
 		{intent.OperatorNamespace, apps, flux.NetworkController, ""},

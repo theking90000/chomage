@@ -23,8 +23,9 @@ func splitFixture(t *testing.T) (Config, Files) {
 	}
 	c.GitOps = &GitOps{Repository: repository, Branch: "main", SyncNamespace: DefaultSync, WorkloadNamespace: DefaultWorkloads}
 	c.Charts = "oci://charts.example.org/project"
+	c.Registries = map[string]Registry{"packages": {Repository: "registry.example.org/project"}}
 	c.Applications = map[string]Application{"welcome": {
-		Package: "http", Version: "1.2.3",
+		Package: Package{Registry: "packages", Name: "http"}, Version: "1.2.3",
 		Values: map[string]any{"machine": "beacon", "message": "First\n---\nSecond\n", "nested": map[string]any{"active": true}},
 	}}
 	c.Retired = map[string]string{"former": "cfed32c6-0580-427c-8e97-2f96d821fa74"}
@@ -88,7 +89,7 @@ func TestExampleStream(t *testing.T) {
 
 func TestStreamOrderAndGrouping(t *testing.T) {
 	want, f := splitFixture(t)
-	if len(f) != 4 {
+	if len(f) != 5 {
 		t.Fatal("expected one resource per default output file")
 	}
 	paths := f.Names()
@@ -152,6 +153,7 @@ func TestPutPreservesNeighbors(t *testing.T) {
 		resource(t, f, "Application", "welcome"),
 		resource(t, f, "Cluster", "workshop"),
 		resource(t, f, "Machine", "beacon"),
+		resource(t, f, "Registry", "packages"),
 	}
 	const path = "team/one-stream.yaml"
 	const fallback = "not-the-input.yaml"
@@ -161,7 +163,7 @@ func TestPutPreservesNeighbors(t *testing.T) {
 		kind, name string
 		spec       any
 	}{
-		{"Application", "welcome", Application{Package: "http", Version: "2.0.0"}},
+		{"Application", "welcome", Application{Package: Package{Registry: "packages", Name: "http"}, Version: "2.0.0"}},
 		{"Cluster", "workshop", offlineCluster{ClusterSpec{Repository: repository, Talos: "v1.14.9", Kubernetes: c.Cluster.Kubernetes, Flux: c.Cluster.Flux}, c.Cluster.Trust}},
 		{"Machine", "beacon", machine},
 	} {
@@ -223,6 +225,7 @@ func TestStrictResourceStreams(t *testing.T) {
 	stream := string(bytes.Join([][]byte{
 		resource(t, f, "Cluster", "workshop"), resource(t, f, "Machine", "beacon"),
 		resource(t, f, "Application", "welcome"), resource(t, f, "RetiredMachine", "former"),
+		resource(t, f, "Registry", "packages"),
 	}, []byte("---\n")))
 	if _, err := (Files{"valid.yaml": []byte(stream)}).Compile(); err != nil {
 		t.Fatal(err)
@@ -248,9 +251,13 @@ func TestStrictResourceStreams(t *testing.T) {
 		{"boolean-namespace", "talos:", "syncNamespace: true\n  talos:"},
 		{"empty-sync-namespace", "talos:", "syncNamespace: \"\"\n  talos:"},
 		{"empty-workload-namespace", "talos:", "workloadNamespace: \"\"\n  talos:"},
-		{"empty-application-digest", "package: http", "package: http\n  digest: \"\""},
-		{"boolean-package", "package: http", "package: true"},
-		{"ambiguous-package", "package: http", "package: no"},
+		{"empty-application-digest", "version: 1.2.3", "version: 1.2.3\n  digest: \"\""},
+		{"scalar-package", "package:\n    registry: packages\n    name: http", "package: http"},
+		{"missing-registry", "    registry: packages\n", ""},
+		{"unknown-registry", "registry: packages", "registry: unknown"},
+		{"boolean-registry", "registry: packages", "registry: false"},
+		{"boolean-package", "name: http", "name: true"},
+		{"ambiguous-package", "name: http", "name: no"},
 		{"float-disk-size", "42949672960", "42949672960.0"},
 		{"scalar-spec", "spec:\n  repository:", "spec: UNPRINTABLE\n  repository:"},
 		{"unknown-cluster", "talos:", "mistake: UNPRINTABLE\n  talos:"},
@@ -273,7 +280,7 @@ func TestStrictResourceStreams(t *testing.T) {
 		{"unknown-application", "package:", "unknown: UNPRINTABLE\n  package:"},
 		{"duplicate-values", "active: true", "active: true\n      active: false"},
 		{"unknown-retirement", "uuid: cfed", "secret: UNPRINTABLE\n  uuid: cfed"},
-		{"invalid-package", "package: http", "package: UNPRINTABLE"},
+		{"invalid-package", "name: http", "name: UNPRINTABLE"},
 		{"unversioned", "version: 1.2.3", "version: latest"},
 		{"unknown-machine-reference", "machine: beacon", "machine: UNPRINTABLE"},
 		{"non-string-machine-reference", "machine: beacon", "machine: [beacon]"},
@@ -347,7 +354,7 @@ func TestChartScalars(t *testing.T) {
 kind: Application
 metadata: {name: "true"}
 spec:
-  package: "off"
+  package: {registry: packages, name: "off"}
   version: 1.2.3
   values:
     options: [{enabled: true, disabled: false}, 0.1, 1.25e-2, 0, "on", "no"]
@@ -362,7 +369,7 @@ spec:
 		t.Fatal(err)
 	}
 	a := c.Applications["true"]
-	if a.Package != "off" || a.Values["yes"] != "2026-01-02" || a.Values["identifier"] != "9007199254740993" ||
+	if a.Package.Name != "off" || a.Values["yes"] != "2026-01-02" || a.Values["identifier"] != "9007199254740993" ||
 		!reflect.DeepEqual(a.Values["options"], []any{map[string]any{"enabled": true, "disabled": false}, 0.1, 0.0125, 0, "on", "no"}) {
 		t.Fatal("quoted strings or chart scalar types changed")
 	}
@@ -453,7 +460,7 @@ func TestResourceLimits(t *testing.T) {
 	var stream bytes.Buffer
 	for i := range maxFiles + 1 {
 		name := fmt.Sprintf("resource-%d", i)
-		raw, err := Encode(NewResource("Application", name, Application{Package: "http", Version: "1.2.3"}))
+		raw, err := Encode(NewResource("Application", name, Application{Package: Package{Registry: "packages", Name: "http"}, Version: "1.2.3"}))
 		if err != nil {
 			t.Fatal(err)
 		}

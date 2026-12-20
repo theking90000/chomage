@@ -55,16 +55,17 @@ func (t pullTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // Discover proposes the highest stable release this installer can consume.
-func Discover(ctx context.Context, r intent.Registry, user string, token []byte) (intent.Application, error) {
-	return discover(ctx, r, user, token, http.DefaultTransport)
+func Discover(ctx context.Context, r intent.Registry, pkg intent.Package, user string, token []byte) (intent.Application, error) {
+	return discover(ctx, r, pkg, user, token, http.DefaultTransport)
 }
 
-func discover(ctx context.Context, r intent.Registry, user string, token []byte, transport http.RoundTripper) (intent.Application, error) {
+func discover(ctx context.Context, r intent.Registry, pkg intent.Package, user string, token []byte, transport http.RoundTripper) (intent.Application, error) {
 	var none intent.Application
-	if !r.Valid() || user == "" || len(token) == 0 {
+	path, ok := r.Path(pkg)
+	if !ok || user == "" || len(token) == 0 {
 		return none, errors.New("release discovery requires a registry and pull login")
 	}
-	repo, err := remote.NewRepository(r.Repository + "/releases/chomage")
+	repo, err := remote.NewRepository(path)
 	if err != nil {
 		return none, errors.New("invalid OCI release repository")
 	}
@@ -107,7 +108,7 @@ func discover(ctx context.Context, r intent.Registry, user string, token []byte,
 			return none, failure(ctx, err, "verify release "+version+" in "+repo.Reference.String())
 		}
 		if digest != "" {
-			return intent.Application{Package: intent.PlatformName, Version: version, Digest: digest}, ctx.Err()
+			return intent.Application{Package: pkg, Version: version, Digest: digest}, ctx.Err()
 		}
 	}
 	return none, errors.New("no compatible stable Chomage release found in " + repo.Reference.String())

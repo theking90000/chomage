@@ -41,8 +41,9 @@ func delegated(t *testing.T, access string) *delegation {
 	if access == "write" {
 		d.writer = []byte("-----BEGIN OPENSSH PRIVATE KEY-----\nSYNTHETIC-WRITER")
 	}
+	k.config.Registries = map[string]intent.Registry{"packages": {Repository: strings.TrimPrefix(oci, "oci://")}}
 	k.config.Applications["console"] = intent.Application{
-		Package: "console-chart", Version: "1.2.3",
+		Package: intent.Package{Registry: "packages", Name: "console-chart"}, Version: "1.2.3",
 		Repository: &intent.RepositoryGrant{Access: access, ChartDigest: "sha256:" + strings.Repeat("b", 64)},
 		Values: obj{
 			"image":                obj{"repository": "registry.example.org/product/console", "digest": "sha256:" + strings.Repeat("c", 64)},
@@ -54,7 +55,8 @@ func delegated(t *testing.T, access string) *delegation {
 		Ready: true, Healthy: true, Memory: &reconcile.Capacity{AllocatableMiB: 1024, RequestedMiB: 992},
 	}}
 	var err error
-	d.objects, err = flux.RepositoryResources(k.config, k.credentials.identity, d.writer, k.credentials.knownHosts, k.registryAuth)
+	must(t, k.bindScope())
+	d.objects, err = flux.RepositoryResources(k.config, k.credentials.identity, d.writer, k.credentials.knownHosts, nil)
 	must(t, err)
 	for _, o := range d.objects {
 		f.expected[key(o)] = o

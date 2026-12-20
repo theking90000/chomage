@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func TestDeliveryScope(t *testing.T) {
@@ -32,6 +34,8 @@ func TestDeliveryScope(t *testing.T) {
 		}
 	}
 	c := demo(t)
+	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/project"}}
+	c.Applications = map[string]intent.Application{"welcome": {Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"}}
 	c.Charts = ""
 	if validScope(c) {
 		t.Fatal("application without a chart source")

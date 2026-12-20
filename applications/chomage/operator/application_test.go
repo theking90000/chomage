@@ -26,9 +26,9 @@ func TestRetryDiagnostics(t *testing.T) {
 	app.SetNamespace("apps")
 	app.SetUID("app")
 	app.SetGeneration(1)
-	app.Object["spec"] = fields{"package": "http", "version": "1.0.0"}
+	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 	var readErr error
-	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, packageRegistry(app)).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 			if readErr != nil && o.GetObjectKind().GroupVersionKind().Kind == "HelmRelease" {
 				return readErr
@@ -63,10 +63,20 @@ func TestRetryDiagnostics(t *testing.T) {
 	check("read-helmrelease", "Unknown")
 }
 
+func packageRegistry(app *object) *object {
+	r := resource("Registry")
+	r.SetName("packages")
+	r.SetNamespace(app.GetNamespace())
+	r.SetUID("registry")
+	r.SetLabels(app.GetLabels())
+	r.Object["spec"] = fields{"repository": "registry.example.org/team"}
+	return r
+}
+
 func TestBootstrapOwnsOperator(t *testing.T) {
-	for name, pkg := range map[string]string{"chomage-operator": "http", "another": "operator", "chomage": "http", "other": "chomage", "third": "chomage-crds"} {
+	for _, name := range []string{"chomage-operator", "chomage", "chomage-crds"} {
 		app := &metav1.ObjectMeta{Name: name, UID: "example"}
-		if releaseFor(app, intent.Application{Package: pkg, Version: "1.0.0"}) != nil {
+		if releaseFor(app, intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"}) != nil {
 			t.Fatal("reserved release reached ordinary reconciliation")
 		}
 	}
@@ -77,7 +87,7 @@ func TestPlatformReconciliation(t *testing.T) {
 	key := client.ObjectKey{Namespace: "apps", Name: intent.PlatformName}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	app := &object{Object: fields{"apiVersion": intent.LocalAPIVersion, "kind": "Application", "metadata": fields{"name": key.Name, "namespace": key.Namespace, "uid": "application"},
-		"spec": fields{"package": "chomage", "version": "9.2.0", "digest": digest}}}
+		"spec": fields{"package": fields{"registry": "packages", "name": "releases/chomage"}, "version": "9.2.0", "digest": digest}}}
 	source := resource("OCIRepository")
 	source.SetName(intent.PlatformSource)
 	source.SetNamespace(intent.OperatorNamespace)
@@ -102,7 +112,7 @@ func TestPlatformReconciliation(t *testing.T) {
 				a.Object["spec"].(fields)["digest"] = "latest"
 			}
 			deletes, writes := 0, 0
-			api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(a, source.DeepCopy(), hr, cluster.DeepCopy(), sync.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
+			api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(a, packageRegistry(a), source.DeepCopy(), hr, cluster.DeepCopy(), sync.DeepCopy()).WithInterceptorFuncs(interceptor.Funcs{
 				Get: func(ctx context.Context, cl client.WithWatch, k client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 					if k.Namespace == intent.OperatorNamespace && tc == "disabled" {
 						return apierrors.NewForbidden(schema.GroupResource{Resource: "ocirepositories"}, k.Name, nil)
@@ -160,7 +170,7 @@ func TestApplication(t *testing.T) {
 	app := &object{Object: fields{
 		"apiVersion": "chomage.dev/v1", "kind": "Application",
 		"metadata": fields{"name": "web", "namespace": "apps", "uid": "original", "generation": int64(1)},
-		"spec":     fields{"package": "http", "version": "1.0.0", "values": fields{"replicas": int64(2)}, "serviceAccountName": "other", "kubeConfig": fields{}},
+		"spec":     fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"replicas": int64(2)}, "serviceAccountName": "other", "kubeConfig": fields{}},
 	}}
 	check := func(err error) {
 		t.Helper()
@@ -168,7 +178,7 @@ func TestApplication(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	api := fake.NewClientBuilder().WithStatusSubresource(resource("Application")).WithObjects(app).Build()
+	api := fake.NewClientBuilder().WithStatusSubresource(resource("Application")).WithObjects(app, packageRegistry(app)).Build()
 	c := applicationController{Client: api, live: api}
 	key := client.ObjectKeyFromObject(app)
 	reconcile := func() { t.Helper(); check(c.reconcile(ctx, key)) }
@@ -184,7 +194,7 @@ func TestApplication(t *testing.T) {
 	spec := h.Object["spec"].(fields)
 	chart := spec["chart"].(fields)["spec"].(fields)
 	if !metav1.IsControlledBy(h, app) || spec["serviceAccountName"] != "chomage-release" || spec["kubeConfig"] != nil ||
-		spec["values"].(fields)["replicas"] != int64(2) || chart["chart"] != "http" || chart["sourceRef"].(fields)["name"] != "chomage" || chart["version"] != "1.0.0" {
+		spec["values"].(fields)["replicas"] != int64(2) || chart["chart"] != "charts/http" || chart["sourceRef"].(fields)["name"] != "packages" || chart["version"] != "1.0.0" {
 		t.Fatal("incorrect release")
 	}
 	if reason() != "WaitingForHelm" {
@@ -261,6 +271,7 @@ func TestApplication(t *testing.T) {
 func platformInputs(app, source *object) (*object, *object) {
 	labels := map[string]string{"kustomize.toolkit.fluxcd.io/name": "chomage", "kustomize.toolkit.fluxcd.io/namespace": "sync"}
 	app.SetLabels(labels)
+	source.Object["spec"].(fields)["url"] = "oci://registry.example.org/team/releases/chomage"
 	source.SetLabels(map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"})
 	cluster := resource("Cluster")
 	cluster.SetName("workshop")
@@ -297,7 +308,7 @@ func TestPlatformTransition(t *testing.T) {
 		{"disabled", "BootstrapManaged"}, {"revoked during read", "WaitingForGit"}, {"lost response", "SourceWriteUnconfirmed"}, {"missing", "ClusterNotReady"}, {"ambiguous", "ClusterNotReady"},
 		{"invalid", "InvalidCluster"}, {"app first", "WaitingForGit"}, {"new attempt", "WaitingForGit"},
 		{"patch forbidden", "AwaitingDelegation"}, {"changed during read", "WaitingForGit"},
-		{"missing source", "SourceMissing"}, {"foreign source", "OwnershipConflict"},
+		{"changed path", "SourcePathChanged"}, {"missing source", "SourceMissing"}, {"foreign source", "OwnershipConflict"},
 		{"unconfirmed", "SourceWriteUnconfirmed"}, {"resync", "SourceReconciled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -306,14 +317,14 @@ func TestPlatformTransition(t *testing.T) {
 			app.SetNamespace("apps")
 			app.SetName(intent.PlatformName)
 			app.SetUID("app")
-			app.Object["spec"] = fields{"package": "chomage", "digest": "sha256:" + strings.Repeat("d", 64), "version": "1.0.0"}
+			app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "releases/chomage"}, "digest": "sha256:" + strings.Repeat("d", 64), "version": "1.0.0"}
 			source := resource("OCIRepository")
 			source.SetNamespace(intent.OperatorNamespace)
 			source.SetName(intent.PlatformSource)
 			source.SetUID("source")
 			source.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("a", 64)}}
 			cluster, sync := platformInputs(app, source)
-			builder := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, sync)
+			builder := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, packageRegistry(app), sync)
 			switch tc.name {
 			case "disabled":
 				cluster.Object["spec"].(fields)["operator"] = fields{"selfUpdate": false}
@@ -332,6 +343,9 @@ func TestPlatformTransition(t *testing.T) {
 			}
 			if tc.name != "missing" {
 				builder.WithObjects(cluster)
+			}
+			if tc.name == "changed path" {
+				source.Object["spec"].(fields)["url"] = "oci://registry.example.org/team/elsewhere"
 			}
 			if tc.name != "missing source" {
 				builder.WithObjects(source)
@@ -388,7 +402,7 @@ func TestPlatformTransition(t *testing.T) {
 				if err := api.Get(ctx, client.ObjectKeyFromObject(source), got); err != nil {
 					t.Fatal(err)
 				}
-				got.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("b", 64)}}
+				got.Object["spec"].(fields)["ref"] = fields{"digest": "sha256:" + strings.Repeat("b", 64)}
 				if err := api.Update(ctx, got); err != nil {
 					t.Fatal(err)
 				}
@@ -423,14 +437,14 @@ func TestMachineDependency(t *testing.T) {
 	app.SetName("welcome")
 	app.SetNamespace("apps")
 	app.SetUID("app")
-	app.Object["spec"] = fields{"package": "http", "version": "1.0.0", "values": fields{"machine": "one"}}
+	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"machine": "one"}}
 	machine := resource("Machine")
 	machine.SetName("one")
 	machine.SetNamespace("apps")
 	machine.Object["spec"] = fields{}
 	unavailable := false
 	api := fake.NewClientBuilder().WithIndex(resource("Application"), "machine", applicationMachines).
-		WithStatusSubresource(app).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+		WithStatusSubresource(app).WithObjects(app, packageRegistry(app)).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 			if unavailable && key.Name == "one" {
 				return context.DeadlineExceeded
