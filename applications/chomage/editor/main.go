@@ -17,6 +17,7 @@ import (
 	source "github.com/fluxcd/source-controller/api/v1"
 	"github.com/theking90000/chomage/configuration/intent"
 	auth "k8s.io/api/authentication/v1"
+	authz "k8s.io/api/authorization/v1"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
@@ -50,7 +51,7 @@ func serve() error {
 	}
 	cfg.Timeout = 10 * time.Second
 	scheme := runtime.NewScheme()
-	for _, register := range []func(*runtime.Scheme) error{auth.AddToScheme, core.AddToScheme, source.AddToScheme, kustomize.AddToScheme} {
+	for _, register := range []func(*runtime.Scheme) error{auth.AddToScheme, authz.AddToScheme, core.AddToScheme, source.AddToScheme, kustomize.AddToScheme} {
 		if err := register(scheme); err != nil {
 			return err
 		}

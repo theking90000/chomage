@@ -7,30 +7,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	kustomize "github.com/fluxcd/kustomize-controller/api/v1"
 	source "github.com/fluxcd/source-controller/api/v1"
 	"github.com/theking90000/chomage/configuration/intent"
-	auth "k8s.io/api/authentication/v1"
 )
 
 var errAccess = errors.New("editor access unavailable")
-
-func (s *server) authorized(ctx context.Context, header string) bool {
-	token, ok := strings.CutPrefix(header, "Bearer ")
-	if !ok || token == "" {
-		return false
-	}
-	review := auth.TokenReview{Spec: auth.TokenReviewSpec{Token: token, Audiences: []string{namespace}}}
-	if s.kube.Create(ctx, &review) != nil {
-		return false
-	}
-	status := review.Status
-	return status.Authenticated && status.Error == "" && slices.Contains(status.Audiences, namespace) &&
-		status.User.Username == "system:serviceaccount:"+namespace+":"+namespace+"-client"
-}
 
 // Ignore status churn, but invalidate review on credential rotation, object
 // replacement or any change to the live source or sync specification.

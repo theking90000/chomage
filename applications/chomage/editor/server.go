@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"reflect"
@@ -19,6 +18,7 @@ import (
 	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/gitaccess"
+	authz "k8s.io/api/authorization/v1"
 	strict "sigs.k8s.io/json"
 )
 
@@ -49,29 +49,44 @@ func (s *server) routes() http.Handler {
 	return mux
 }
 
+func deny(w http.ResponseWriter, err error) {
+	if errors.Is(err, errReview) {
+		http.Error(w, "cannot verify editor access", http.StatusServiceUnavailable)
+		return
+	}
+	http.Error(w, "editor access denied", http.StatusForbidden)
+}
+
 func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second)
 	defer cancel()
 	auth := r.Header.Get("Authorization")
-	if !s.authorized(ctx, auth) {
-		http.Error(w, "editor client identity required", 403)
+	subject, err := s.authenticate(ctx, auth)
+	if err != nil {
+		deny(w, err)
 		return
 	}
 	var req request
+	var checks []permission
+	var view visibility
 	if r.Method == http.MethodPost {
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, intent.MaxBundle))
+		data, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, intent.MaxBundle))
 		problems, decode := strict.UnmarshalStrict(data, &req)
-		if err != nil || decode != nil || len(problems) != 0 || req.Base == "" || len(req.Operations) == 0 || gitaccess.ContainsPrivateKey(data) {
+		if readErr != nil || decode != nil || len(problems) != 0 || req.Base == "" || len(req.Operations) == 0 || gitaccess.ContainsPrivateKey(data) {
 			http.Error(w, "invalid transaction", 400)
 			return
 		}
-		for _, op := range req.Operations {
-			if !editable(editor.Identity{Kind: op.Kind, Name: op.Name}) {
-				http.Error(w, "protected declaration", 403)
-				return
-			}
+		checks, err = requested(req.Operations)
+		if err == nil {
+			err = s.require(ctx, subject, checks)
 		}
+	} else {
+		view, err = s.reads(ctx, subject, editor.Identity{Kind: r.PathValue("kind"), Name: r.PathValue("name")})
+	}
+	if err != nil {
+		deny(w, err)
+		return
 	}
 	// Bound scratch usage. Cross-process concurrency is resolved by Git.
 	select {
@@ -111,7 +126,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		list(w, r, base, before)
+		view.list(w, r, base, before)
 		return
 	}
 	if req.Base != base {
@@ -124,8 +139,16 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	after, err := editor.List(next)
-	if err != nil || !permitted(before, after, req.Operations) {
+	if err != nil {
 		http.Error(w, "unexpected declaration changes", 403)
+		return
+	}
+	extra, err := additional(before, after, req.Operations)
+	if err == nil {
+		err = s.require(ctx, subject, extra)
+	}
+	if err != nil {
+		deny(w, err)
 		return
 	}
 	diff, err := repo.Prepare(ctx, next)
@@ -133,13 +156,13 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot prepare a reviewable Git change", 422)
 		return
 	}
-	approval := s.approval(g, base, diff)
+	approval := s.approval(subject, g, base, diff)
 	if r.Pattern == "POST /v1/transactions/preview" {
 		changes := []map[string]any{}
 		for _, op := range req.Operations {
 			id := editor.Identity{Kind: op.Kind, Name: op.Name}
 			if !reflect.DeepEqual(before[id], after[id]) {
-				changes = append(changes, map[string]any{"kind": id.Kind, "name": id.Name, "before": before[id], "after": after[id]})
+				changes = append(changes, map[string]any{"kind": id.Kind, "name": id.Name, "before": previewSpec(id, before[id]), "after": previewSpec(id, after[id])})
 			}
 		}
 		answer(w, map[string]any{"baseRevision": base, "changes": changes, "approval": approval})
@@ -150,11 +173,22 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fresh, err := s.resolve(ctx, "")
-	if err != nil || fresh != g || !s.authorized(ctx, auth) {
+	if err != nil || fresh != g {
 		http.Error(w, "access changed, refresh and review again", 403)
 		return
 	}
-	revision, err := repo.Publish(ctx, "Update "+config.Cluster.Name+" applications")
+	current, err := s.authenticate(ctx, auth)
+	if err == nil && (current.User != subject.User || current.UID != subject.UID) {
+		err = errAccess
+	}
+	if err == nil {
+		err = s.require(ctx, current, append(checks, extra...))
+	}
+	if err != nil {
+		deny(w, err)
+		return
+	}
+	revision, err := repo.Publish(ctx, "Update "+config.Cluster.Name+" resources")
 	if errors.Is(err, gitaccess.ErrRevision) {
 		http.Error(w, "main changed, refresh and review again", 409)
 		return
@@ -166,50 +200,53 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	answer(w, map[string]any{"revision": revision, "changed": revision != base})
 }
 
-func (s *server) approval(g grant, base string, diff []byte) string {
+func (s *server) approval(subject authz.SubjectAccessReviewSpec, g grant, base string, diff []byte) string {
 	// Bind approval to the entire diff. Show only authorized resource changes,
 	// never the raw patch context of a document adjacent to a Key.
 	mac := hmac.New(sha256.New, s.reviewKey[:])
+	_ = json.NewEncoder(mac).Encode([]string{subject.User, subject.UID})
 	_ = json.NewEncoder(mac).Encode(g)
 	mac.Write([]byte(base))
 	mac.Write(diff)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func list(w http.ResponseWriter, r *http.Request, base string, declarations map[editor.Identity]map[string]any) {
+func (view visibility) list(w http.ResponseWriter, r *http.Request, base string, declarations specs) {
 	resources := []declaration{}
-	kind, name := r.PathValue("kind"), r.PathValue("name")
+	name := r.PathValue("name")
 	for id, spec := range declarations {
-		if editable(id) && (kind == "" || kind == id.Kind) && (name == "" || name == id.Name) {
-			resources = append(resources, intent.NewResource(id.Kind, id.Name, spec))
+		if view.kinds[id.Kind] && (name == "" || name == id.Name) {
+			resources = append(resources, intent.NewResource(id.Kind, id.Name, visibleSpec(id, spec, view.ciphertext)))
 		}
 	}
 	if name != "" && len(resources) == 0 {
 		http.NotFound(w, r)
 		return
 	}
-	slices.SortFunc(resources, func(a, b declaration) int { return strings.Compare(a.Metadata.Name, b.Metadata.Name) })
+	slices.SortFunc(resources, func(a, b declaration) int {
+		if a.Kind != b.Kind {
+			return strings.Compare(a.Kind, b.Kind)
+		}
+		return strings.Compare(a.Metadata.Name, b.Metadata.Name)
+	})
 	answer(w, map[string]any{"revision": base, "resources": resources})
 }
 
-// A client controls ordinary application code. It cannot change the platform,
-// a registry, credentials, or the bootstrap-owned identities and permissions.
-func editable(id editor.Identity) bool {
-	return id.Kind == "Application" && !intent.BootstrapApplication(id.Name)
+// Key previews never echo encrypted credentials, even when a caller can
+// retrieve ciphertext separately. Show a fingerprint so rotations are visible.
+func previewSpec(id editor.Identity, spec map[string]any) map[string]any {
+	visible := visibleSpec(id, spec, false)
+	if id.Kind == "Key" && spec != nil {
+		value, _ := spec["encrypted"].(string)
+		digest := sha256.Sum256([]byte(value))
+		visible["encryptedSHA256"] = hex.EncodeToString(digest[:])
+	}
+	return visible
 }
 
-func permitted(before, after map[editor.Identity]map[string]any, ops []editor.Operation) bool {
-	remaining := maps.Clone(before)
-	for _, op := range ops {
-		id := editor.Identity{Kind: op.Kind, Name: op.Name}
-		if !editable(id) {
-			return false
-		}
-		if spec, exists := after[id]; exists {
-			remaining[id] = spec
-		} else {
-			delete(remaining, id)
-		}
+func visibleSpec(id editor.Identity, spec map[string]any, ciphertext bool) map[string]any {
+	if spec == nil || id.Kind != "Key" || ciphertext {
+		return spec
 	}
-	return reflect.DeepEqual(remaining, after)
+	return map[string]any{"type": spec["type"]}
 }

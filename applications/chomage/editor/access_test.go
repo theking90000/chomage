@@ -2,51 +2,139 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/editor"
+	"github.com/theking90000/chomage/configuration/intent"
 	auth "k8s.io/api/authentication/v1"
+	authz "k8s.io/api/authorization/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type reviewer struct {
 	client.Client
 	status auth.TokenReviewStatus
+	decide func(authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus
 }
 
-func (r reviewer) Create(_ context.Context, obj client.Object, _ ...client.CreateOption) error {
-	review := obj.(*auth.TokenReview)
-	if len(review.Spec.Audiences) == 1 && review.Spec.Audiences[0] == namespace {
-		review.Status = r.status
+func (r *reviewer) Create(_ context.Context, obj client.Object, _ ...client.CreateOption) error {
+	switch review := obj.(type) {
+	case *auth.TokenReview:
+		if len(review.Spec.Audiences) == 1 && review.Spec.Audiences[0] == namespace {
+			review.Status = r.status
+		}
+	case *authz.SubjectAccessReview:
+		review.Status = r.decide(review.Spec)
 	}
 	return nil
 }
 
 func TestEditorBoundary(t *testing.T) {
-	status := auth.TokenReviewStatus{Authenticated: true, Audiences: []string{namespace}, User: auth.UserInfo{Username: "system:serviceaccount:chomage-editor:chomage-editor-client"}}
-	allowed := func() bool {
-		s := server{kube: reviewer{status: status}}
-		return s.authorized(t.Context(), "Bearer token")
-	}
-	if !allowed() {
-		t.Fatal("client refused")
-	}
-	status.Audiences = nil
-	if allowed() {
+	ctx := t.Context()
+	user := auth.UserInfo{Username: "system:serviceaccount:trusted:client", UID: "client-uid", Groups: []string{"system:serviceaccounts"}, Extra: map[string]auth.ExtraValue{"example": {"value"}}}
+	api := &reviewer{status: auth.TokenReviewStatus{Authenticated: true, User: user}}
+	s := server{kube: api}
+	if _, err := s.authenticate(ctx, "Bearer token"); err == nil {
 		t.Fatal("accepted default API audience")
 	}
-	status.Audiences = []string{namespace}
-	status.User.Username = "system:serviceaccount:chomage-apps:chomage-editor-client"
-	if allowed() {
-		t.Fatal("accepted workload identity")
+	api.status.Audiences = []string{namespace}
+	subject, err := s.authenticate(ctx, "Bearer token")
+	if err != nil {
+		t.Fatal(err)
 	}
-	id := editor.Identity{Kind: "Application", Name: "example"}
-	ops := []editor.Operation{{Kind: id.Kind, Name: id.Name, Op: "delete"}}
-	before := map[editor.Identity]map[string]any{id: {"version": "1.0.0"}, {Kind: "Application", Name: "chomage"}: {"version": "1.0.0"}}
-	if permitted(before, map[editor.Identity]map[string]any{}, ops) {
-		t.Fatal("allowed collateral platform deletion")
+	api.decide = func(spec authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus {
+		a := spec.ResourceAttributes
+		if spec.User != user.Username || spec.UID != user.UID || len(spec.Groups) != 1 || spec.Groups[0] != user.Groups[0] || len(spec.Extra["example"]) != 1 || spec.Extra["example"][0] != "value" ||
+			a.Namespace != namespace || a.Group != intent.EditorGroup || a.Version != "v1" {
+			t.Fatal("incorrect review subject or scope")
+		}
+		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == "networkmembers" && a.Verb == "list" || a.Resource == "keys" && a.Name == "peer" && a.Verb == "get" && a.Subresource == ""}
 	}
-	if editable(editor.Identity{Kind: "Key", Name: "example"}) || editable(editor.Identity{Kind: "Application", Name: "chomage"}) {
-		t.Fatal("protected resource exposed")
+	view, err := s.reads(ctx, subject, editor.Identity{})
+	if err != nil || len(view.kinds) != 1 || !view.kinds["NetworkMember"] {
+		t.Fatal("incorrect aggregate list", err)
+	}
+	if _, err = s.reads(ctx, subject, editor.Identity{Kind: "NetworkMember", Name: "peer"}); err != errAccess {
+		t.Fatal("list granted get")
+	}
+	key := editor.Identity{Kind: "Key", Name: "peer"}
+	view, err = s.reads(ctx, subject, key)
+	if err != nil || view.ciphertext {
+		t.Fatal("unexpected ciphertext permission", err)
+	}
+	spec := map[string]any{"type": "wireguard", "encrypted": "withheld"}
+	if visibleSpec(key, spec, view.ciphertext)["encrypted"] != nil || previewSpec(key, spec)["encrypted"] != nil || visibleSpec(key, spec, true)["encrypted"] != "withheld" {
+		t.Fatal("incorrect key projection")
+	}
+	approval := s.approval(subject, grant{}, "base", nil)
+	subject.UID = "replaced"
+	if s.approval(subject, grant{}, "base", nil) == approval {
+		t.Fatal("replaced account inherited review")
+	}
+}
+
+func TestDeniedTransaction(t *testing.T) {
+	api := &reviewer{status: auth.TokenReviewStatus{Authenticated: true, Audiences: []string{namespace}, User: auth.UserInfo{Username: "system:serviceaccount:trusted:writer", UID: "id"}}}
+	s := server{kube: api, busy: make(chan struct{}, 1)}
+	// The second operation must stop the entire request before any Git access.
+	body := `{"baseRevision":"base","operations":[{"op":"create","kind":"Network","name":"home","spec":{}},{"op":"delete","kind":"Machine","name":"server"}]}`
+	for _, code := range []int{403, 503} {
+		calls := 0
+		api.decide = func(spec authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus {
+			calls++
+			if spec.ResourceAttributes.Verb == "delete" {
+				if code == 503 {
+					return authz.SubjectAccessReviewStatus{Allowed: true, EvaluationError: "uncertain"}
+				}
+				return authz.SubjectAccessReviewStatus{}
+			}
+			return authz.SubjectAccessReviewStatus{Allowed: true}
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/transactions/preview", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, req)
+		if w.Code != code || calls != 3 {
+			t.Fatalf("got %d after %d reviews", w.Code, calls)
+		}
+	}
+}
+
+func TestProtectedTransitions(t *testing.T) {
+	for _, test := range []struct {
+		kind, name, field string
+		old, next         any
+		want              string
+	}{
+		{"Application", "chomage", "version", "1.0.0", "1.1.0", "platform"},
+		{"Application", "ordinary", "version", "1.0.0", "1.1.0", ""},
+		{"Cluster", "main", "repository", "old", "new", "deny"},
+		{"Cluster", "main", "operator", nil, map[string]any{"selfUpdate": true}, "deny"},
+		{"Registry", "mirror", "credential", "a", "b", "credential"},
+		{"Key", "master", "type", "age", "wireguard", "deny"},
+		{"Key", "recovery-wireguard", "type", "wireguard", "wireguard", "deny"},
+		{"Key", "peer", "type", "wireguard", "wireguard", ""},
+	} {
+		id := editor.Identity{Kind: test.kind, Name: test.name}
+		before := specs{id: {test.field: test.old}}
+		after := specs{id: {test.field: test.next}}
+		ops := []editor.Operation{{Op: "patch", Kind: id.Kind, Name: id.Name}}
+		extra, err := additional(before, after, ops)
+		got := ""
+		if err != nil {
+			got = "deny"
+		} else if len(extra) != 0 {
+			got = extra[0].subresource
+		}
+		if got != test.want {
+			t.Errorf("%v %s got %q want %q", id, test.field, got, test.want)
+		}
+		after[editor.Identity{Kind: "Network", Name: "unexpected"}] = map[string]any{}
+		if _, err := additional(before, after, ops); err == nil {
+			t.Fatal("allowed unrelated creation")
+		}
 	}
 }
