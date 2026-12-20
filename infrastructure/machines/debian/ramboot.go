@@ -68,7 +68,7 @@ var handoff string
 //go:embed grubboot.py
 var grubBoot string
 
-var helper = string(grubProbe) + "\n" + grubBoot + "\n" + handoff
+var helper = bootProbes + "\n" + grubBoot + "\n" + handoff
 
 const (
 	reserveBytes     = 512 << 20
@@ -309,8 +309,11 @@ func (req RAMBootRequest) check(f Facts, required int64) error {
 		return fmt.Errorf("%w, kernel loading state", ErrPrerequisite)
 	case !f.useGRUB() && (!f.KexecConfigured || !f.KexecFileConfigured || f.KexecDisabled):
 		return fmt.Errorf("%w, no usable GRUB one-shot or kexec file loading", ErrPrerequisite)
-	case f.Firmware == "bios" && f.SecureBoot != "not-applicable" || f.Firmware == "uefi" && f.SecureBoot != "disabled":
-		return fmt.Errorf("%w, Secure Boot active or unknown", ErrPrerequisite)
+	case f.SecureBoot == "enabled":
+		return fmt.Errorf("%w, Secure Boot is enabled", ErrPrerequisite)
+	case f.Firmware == "bios" && f.SecureBoot != "not-applicable" ||
+		f.Firmware == "uefi" && f.SecureBoot != "disabled" && f.SecureBoot != "absent":
+		return fmt.Errorf("%w, cannot verify Secure Boot state, check the guest's EFI variables", ErrPrerequisite)
 	case f.SwapTotalBytes != 0 || f.AvailableBytes < required:
 		return fmt.Errorf("%w, swap or available memory", ErrPrerequisite)
 	}
@@ -382,9 +385,9 @@ func startRAM(ctx context.Context, req RAMBootRequest, privateKey []byte, dial d
 		if req.UsesGRUB() {
 			grub = " " + req.pins.facts.grub
 		}
-		manifest := fmt.Sprintf("%s %s %s %d %s %s %s %s %d %s%s\n%d %s\n%d %s\n%d %s\n%s\n",
+		manifest := fmt.Sprintf("%s %s %s %d %s %s %s %s %d %s %s%s\n%d %s\n%d %s\n%d %s\n%s\n",
 			req.ExpectedBootID, req.AdminIPv4.Addr(), req.Target.Address, req.Target.port(), req.Target.Arch, req.Version,
-			link.Name, link.MAC, link.PrefixLength, link.Gateway, grub, k.Size, k.SHA256, i.Size, i.SHA256, len(tail), tailHash, args)
+			link.Name, link.MAC, link.PrefixLength, link.Gateway, req.pins.facts.SecureBoot, grub, k.Size, k.SHA256, i.Size, i.SHA256, len(tail), tailHash, args)
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(manifest)))
 		if _, err := io.WriteString(in, manifest); err != nil {
 			return ErrStaging

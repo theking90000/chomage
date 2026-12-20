@@ -148,7 +148,7 @@ func TestDeviceTreeAndIPv6(t *testing.T) {
 	v := sample(true)
 	v["uuid"] = "/sys/firmware/devicetree/base/vm,uuid " + strings.ReplaceAll(uuid, "-", "")
 	v["virtualization"], v["kvm"] = "qemu", "kvm"
-	v["secureboot"], v["lockdown"] = "1", "none [integrity] confidentiality"
+	v["secureboot"], v["lockdown"] = "enabled", "none [integrity] confidentiality"
 	v["loaded"], v["disabled"], v["tool"] = "1", "1", "1"
 	pin := Target{Address: "2001:db8::10"}
 	v["ssh"] = "2001:db8::1 30100 2001:db8::10 22"

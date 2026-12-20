@@ -272,10 +272,8 @@ func (f *Facts) kernel(v sections) bool {
 		if f.Firmware == "bios" {
 			f.SecureBoot = "not-applicable"
 		}
-	case "0":
-		f.SecureBoot = "disabled"
-	case "1":
-		f.SecureBoot = "enabled"
+	case "disabled", "enabled", "absent", "unknown":
+		f.SecureBoot = v["secureboot"]
 	default:
 		return false
 	}

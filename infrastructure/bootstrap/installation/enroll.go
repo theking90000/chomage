@@ -113,7 +113,7 @@ func (i *installer) discoverDebian(ctx context.Context, name string) (intent.Mac
 		}
 	}
 	if err = request(i.desired, m, f.BootID).Preflight(f); err != nil {
-		return intent.Machine{}, err
+		return intent.Machine{}, fmt.Errorf("%s, %w", name, err)
 	}
 	return m, ctx.Err()
 }

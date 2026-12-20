@@ -71,7 +71,7 @@ def network(server, name, mac, prefix, gateway):
             and not {"dead", "linkdown"}.intersection(route.get("flags", [])), "identity")
 
 
-def preflight(boot, arch, needed, grub):
+def preflight(boot, arch, needed, grub, secure):
     require(read("/proc/sys/kernel/random/boot_id").strip() == boot.encode(), "identity")
     require(os.uname().machine == {"amd64": "x86_64", "arm64": "aarch64"}[arch], "identity")
     if grub:
@@ -82,10 +82,10 @@ def preflight(boot, arch, needed, grub):
         require(read("/sys/kernel/kexec_loaded").strip() == b"0")
     require(b"[none]" in read("/sys/kernel/security/lockdown").split())
     if arch == "arm64":
-        var = read("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c")
-        require(len(var) == 5 and var[4] == 0)
+        require(secure in ("disabled", "absent"))
+        require(secure_boot() == secure, "identity")
     else:
-        require(not os.path.exists("/sys/firmware/efi"))
+        require(secure == "not-applicable" and not os.path.exists("/sys/firmware/efi"))
     mem = {p[0]: int(p[1])*1024 for p in (line.split() for line in
            read("/proc/meminfo", 65536).splitlines()) if len(p) == 3 and p[2] == b"kB"}
     require(mem[b"MemAvailable:"] >= needed and mem[b"SwapTotal:"] == 0)
@@ -139,10 +139,10 @@ def run():
     require(ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0)  # PR_SET_DUMPABLE, this process only.
     manifest = hashlib.sha256()
     fields = field(manifest).split()
-    grub = fields.pop() if len(fields) == 11 else None
+    grub = fields.pop() if len(fields) == 12 else None
     if grub is not None:
         require(re.fullmatch("[0-9a-f]{64}", grub))
-    boot, peer, server, port, arch, version, name, mac, prefix, gateway = fields
+    boot, peer, server, port, arch, version, name, mac, prefix, gateway, secure = fields
     ssh = os.environ["SSH_CONNECTION"].split()
     require(len(ssh) == 4 and [ssh[0], ssh[2], ssh[3]] == [peer, server, port], "identity")
     kernel, initrd, tail = asset(manifest), asset(manifest), asset(manifest)
@@ -159,7 +159,7 @@ def run():
     require(stat.S_ISDIR(root.st_mode) and root.st_uid == 0 and not root.st_mode & 0o022)
     fs = os.statvfs("/run")
     require(fs.f_bavail * fs.f_frsize >= total + 32*MIB)
-    preflight(boot, arch, 512*MIB + 3*total, grub)
+    preflight(boot, arch, 512*MIB + 3*total, grub, secure)
     network(server, name, mac, prefix, gateway)
     os.mkdir(GUARD, 0o700)
     lock = os.lstat(GUARD)
@@ -172,7 +172,7 @@ def run():
         i, (ihash, thash) = stage(root.st_dev, initrd, tail)
         print("verified", khash, ihash, thash, digest, flush=True)
         require(stream.readline(74) == b"handoff " + digest.encode("ascii") + b"\n" and stream.read(1) == b"")
-        preflight(boot, arch, 512*MIB + 2*total, grub)
+        preflight(boot, arch, 512*MIB + 2*total, grub, secure)
         network(server, name, mac, prefix, gateway)
         if grub:
             require(os.path.samestat(lock, os.lstat(GUARD)))

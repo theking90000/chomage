@@ -25,7 +25,7 @@ func bootSample(arm bool) sections {
 	v := sample(arm)
 	v["memory"] = "MemTotal: 2048000 kB\nMemAvailable: 1600000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"
 	if arm {
-		v["secureboot"] = "0"
+		v["secureboot"] = "disabled"
 	}
 	return v
 }
@@ -100,6 +100,29 @@ func TestUplinkRequiresUniqueMAC(t *testing.T) {
 		if _, err := parse(req.Target, envelope(duplicate)); !errors.Is(err, ErrIdentity) {
 			t.Fatal("accepted ambiguous uplink", err)
 		}
+	}
+}
+
+func TestARM64MissingSecureBootVariable(t *testing.T) {
+	host, _ := syntheticKey(t)
+	req := bootRequest()
+	req.Target.Arch, req.Target.Firmware, req.Target.HostKey = "arm64", "uefi", hostLine(host)
+	v := bootSample(true)
+	v["secureboot"] = "absent"
+	f, err := parse(req.Target, envelope(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := req.Pin(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pinned.Preflight(f); err != nil {
+		t.Fatal(err)
+	}
+	f.SecureBoot = "disabled"
+	if !errors.Is(pinned.Preflight(f), ErrIdentity) {
+		t.Fatal("accepted changed firmware evidence")
 	}
 }
 

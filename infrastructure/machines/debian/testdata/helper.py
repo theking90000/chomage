@@ -15,7 +15,7 @@ source = ast.parse(sys.stdin.read())
 functions = [node for node in source.body if isinstance(node, ast.FunctionDef)]
 code = compile(ast.Module(body=functions, type_ignores=[]), "<test>", "exec")
 safe = {name: vars(builtins)[name] for name in
-        ("SystemExit", "set", "len", "int", "min", "any")}
+        ("SystemExit", "set", "len", "int", "min", "any", "FileNotFoundError", "OSError")}
 MIB = 1 << 20
 KERNEL, INITRD, TAIL = b"kernel\0", b"rd\xff", b"\0private-config\xff\n"
 ARGS = b"talos.platform=metal"
@@ -35,8 +35,11 @@ def simulate(arch, mode):
     loaded = False
     boot = b"synthetic"
     command = "/usr/bin/systemctl"
+    secure = b"not-applicable" if arch == "amd64" else b"disabled"
+    if mode.startswith("absent"):
+        secure = b"absent"
     stdin = (b"synthetic 198.51.100.40 192.0.2.10 22 " + arch.encode()
-             + b" v1.14.8 eth0 02:00:00:00:00:10 24 192.0.2.1\n")
+             + b" v1.14.8 eth0 02:00:00:00:00:10 24 192.0.2.1 " + secure + b"\n")
     if mode == "grub":
         stdin = stdin[:-1] + b" " + b"a"*64 + b"\n"
     hashes = []
@@ -64,8 +67,6 @@ def simulate(arch, mode):
     def read(path, *args):
         if path.endswith("boot_id"):
             return b"other" if mode == "new-boot" and len(replies) == 2 else boot
-        if path.startswith("/sys/firmware"):
-            return bytes(4 if mode == "unknown-efi" else 5)
         return {
             "/proc/sys/kernel/kexec_load_disabled": b"0",
             "/sys/kernel/kexec_loaded": b"1" if loaded or mode == "busy" or (mode == "late-load" and len(replies) == 2) else b"0",
@@ -115,7 +116,33 @@ def simulate(arch, mode):
         files[fd] = File(fd, b"")
         return fd
 
+    root = "/sys/firmware/efi/efivars"
+    guid = "-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    variables = {"BootCurrent" + guid: bytes(6), "BootOrder" + guid: bytes(8)}
+    if mode == "absent-empty":
+        variables.clear()
+    if mode == "absent-partial":
+        variables["SetupMode" + guid] = bytes(5)
+    if mode == "absent-malformed":
+        variables["BootOrder" + guid] = bytes(5)
+
+    def findmnt(args, **kwargs):
+        assert args == ["/usr/bin/findmnt", "-rn", "-o", "FSTYPE,FSROOT", "--mountpoint", root]
+        return b"efivarfs /subdir\n" if mode == "absent-mount" else b"efivarfs /\n"
+
     def open_reader(path, access):
+        if path.startswith(root + "/"):
+            assert access == "rb"
+            name = path.removeprefix(root + "/")
+            if name != "SecureBoot" + guid:
+                return io.BytesIO(variables[name])
+            if mode == "absent-denied":
+                raise PermissionError()
+            if secure == b"absent" and not (mode == "absent-changed" and len(replies) == 2):
+                raise FileNotFoundError()
+            if mode == "enabled":
+                return io.BytesIO(bytes(4) + b"\x01")
+            return io.BytesIO(bytes(4 if mode == "unknown-efi" else 5))
         assert path.startswith("/proc/self/fd/") and access == "rb"
         fd = int(path.rsplit("/", 1)[1])
         data = files[fd].getvalue()
@@ -157,7 +184,7 @@ def simulate(arch, mode):
              sync=lambda: calls.append("sync"),
              environ={"SSH_CONNECTION": "198.51.100.40 30100 192.0.2.10 22"},
              statvfs=lambda _: Obj(f_bavail=0 if mode == "full" else 128*MIB, f_frsize=1),
-             lstat=lstat,
+             lstat=lstat, listdir=lambda _: variables,
              uname=lambda: Obj(machine={"amd64":"x86_64", "arm64":"aarch64"}[arch], release="fake"))
     if mode == "wrong-peer":
         os.environ["SSH_CONNECTION"] = "198.51.100.41 30100 192.0.2.10 22"
@@ -179,6 +206,7 @@ def simulate(arch, mode):
         return -1 if mode == "dumpable" else 0
 
     env = dict(__builtins__=safe, SYSTEMCTL=command, GUARD="/run/test", MIB=MIB,
+               subprocess=Obj(check_output=findmnt, DEVNULL=None, SubprocessError=RuntimeError),
                stream=io.BytesIO(stdin), os=os, sys=Obj(version_info=(3, 13)), hashlib=hashlib, json=json,
                signal=Obj(alarm=Mock()), open=open_reader, stat=Obj(S_ISREG=lambda _: True, S_ISDIR=lambda _: True),
                ctypes=Obj(sizeof=lambda _: 8, c_long=None, c_char_p=None,
@@ -194,16 +222,19 @@ def simulate(arch, mode):
     env.update(read=read, command=invoke, re=re, grub_probe=lambda: "a"*64, grub_boot=stage_grub)
     try:
         env["run"]()
-        assert mode in ("ok", "grub") and replies == ["ready", "verified", "queued"]
+        assert mode in ("ok", "grub", "absent") and replies == ["ready", "verified", "queued"]
     except SystemExit as exc:
-        assert mode not in ("ok", "grub", "rejected-queue") and exc.code == 1
+        assert mode not in ("ok", "grub", "absent", "rejected-queue") and exc.code == 1
     except FileExistsError:
         assert mode == "concurrent"
     except OSError:
         assert mode == "rejected-queue"
     expected = {"grub": ["grub"], "ok": ["load", "sync", "queue"], "rejected-load": ["load"],
                 "rejected-queue": ["load", "sync", "queue"]}
+    expected["absent"] = expected["ok"]
     assert calls == expected.get(mode, []), mode
+    if mode == "absent-changed":
+        assert replies == ["ready", "verified", "identity"]
     if mode in ("empty-tail", "large-tail", "large-total", "dumpable"):
         assert not os.mkdir.called and not files and replies == ["prerequisite"]
     if mode in ("stored-tail", "stored-initrd", "tampered-tail", "tampered"):
@@ -219,4 +250,6 @@ for case in ("ok", "grub", "rejected-load", "rejected-queue", "missing-decision"
              "wrong-peer", "new-boot", "full", "disk", "no-support", "busy", "tampered"):
     simulate("amd64", case)
     simulate("arm64", case)
-simulate("arm64", "unknown-efi")
+for case in ("unknown-efi", "enabled", "absent", "absent-changed", "absent-denied",
+             "absent-mount", "absent-empty", "absent-partial", "absent-malformed"):
+    simulate("arm64", case)
