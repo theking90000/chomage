@@ -2,8 +2,8 @@
 {{- fail "image.digest must be a SHA-256 digest" }}
 {{- end }}
 {{- $root := . }}
-{{- range $controller := list "application" "network" }}
-{{- $name := ternary $root.Release.Name (printf "%s-network" $root.Release.Name) (eq $controller "application") }}
+{{- range $controller, $account := dict "application" "chomage-operator" "network" "chomage-network" "provision" "chomage-provisioner" }}
+{{- $name := ternary $root.Release.Name (printf "%s-%s" $root.Release.Name $controller) (eq $controller "application") }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -11,6 +11,10 @@ metadata:
   name: {{ $name }}
 spec:
   replicas: 1
+  {{- if eq $controller "provision" }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ $name }}
@@ -19,7 +23,7 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name }}
     spec:
-      serviceAccountName: {{ ternary "chomage-operator" "chomage-network" (eq $controller "application") }}
+      serviceAccountName: {{ $account }}
       securityContext:
         runAsNonRoot: true
         seccompProfile:
