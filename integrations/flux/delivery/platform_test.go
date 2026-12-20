@@ -75,7 +75,6 @@ func TestApplicationHealth(t *testing.T) {
 	k, f := fixture(t, "empty", oci)
 	k.config.Applications = map[string]intent.Application{
 		intent.PlatformName: testPlatform(),
-		"console":           {Repository: &intent.RepositoryGrant{}},
 	}
 	for _, name := range []string{"ready", "failed", "stale", "changed"} {
 		k.config.Applications[name] = intent.Application{Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: obj{"count": 2}}

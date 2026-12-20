@@ -11,7 +11,6 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
-	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -57,9 +56,6 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 		return out, errors.New("healthy verified platform required")
 	}
 	if err := c.DeliveryPrerequisites(); err != nil {
-		return out, err
-	}
-	if err := flux.CheckRepositoryClient(c); err != nil {
 		return out, err
 	}
 	if !validScope(c) {
@@ -109,19 +105,10 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	if err != nil {
 		return out, err
 	}
-	var delegated []byte
-	if _, app, ok := c.RepositoryClient(); ok && app.Repository.Access == "write" {
-		delegated = options.ClusterWriter
-	}
-	isolated, err := k.planRepository(ctx, delegated, state)
-	if err != nil {
-		return out, err
-	}
 	for _, ch := range changes {
 		out.Proposed = append(out.Proposed, ch.description())
 	}
 	if planOnly {
-		out.Proposed = append(out.Proposed, isolated.summary...)
 		if len(out.Proposed) > 0 {
 			return out, nil
 		}
@@ -151,12 +138,6 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			return out, err
 		}
 		if state.message == "" {
-			if len(isolated.objects) > 0 {
-				step("Checking repository application delivery")
-			}
-			if err = k.deliverRepository(ctx, isolated, planOnly, &out); err != nil || out.Pending != "" {
-				return out, err
-			}
 			if err = k.checkSource(ctx); err != nil {
 				return out, err
 			}
@@ -165,7 +146,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			return out, nil
 		}
 		// Poll only the delivery chain. A final full inventory must still
-		// pass before convergence or repository delegation.
+		// pass before convergence.
 		var chain []kubernetes.Object
 		for _, o := range objects {
 			if fluxKind(o.Kind) {

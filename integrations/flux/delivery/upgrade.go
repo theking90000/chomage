@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -299,9 +301,6 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		return err
 	}
 	accounts := [][2]string{{g.SyncNamespace, flux.Reconciler}, {apps, releaseAccount}, {intent.OperatorNamespace, flux.Operator}, {intent.OperatorNamespace, flux.NetworkController}, {intent.OperatorNamespace, flux.OperatorInstaller}, {intent.OperatorNamespace, intent.PlatformSource}, {flux.CRDs, flux.CRDInstaller}}
-	if name, _, ok := k.config.RepositoryClient(); ok {
-		accounts = append(accounts, [2]string{g.SyncNamespace, flux.RepositoryBinding}, [2]string{flux.RepositoryNamespace, flux.RepositoryInstaller}, [2]string{flux.RepositoryNamespace, name})
-	}
 	seen := map[string]bool{}
 	for _, o := range bindings {
 		m := child(o, "metadata")
@@ -420,6 +419,27 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		if err != nil || len(pending) != 0 {
 			return errors.New("pre-existing or unverifiable HelmReleases, review before enabling delivery")
 		}
+	}
+	return nil
+}
+
+// Refuse unreviewed grants or releases in a dedicated namespace.
+func (k client) checkInventory(ctx context.Context, space, api, kind string, approved map[string]string) error {
+	items, err := k.list(ctx, api, kind, "/apis/"+api+"/namespaces/"+space+"/"+strings.ToLower(kind)+"s")
+	if err != nil {
+		return err
+	}
+	found := map[string]string{}
+	for _, item := range items {
+		id := field(item, "metadata", "name")
+		uid := field(item, "metadata", "uid")
+		if id == "" || uid == "" || found[id] != "" || field(item, "metadata", "namespace") != space || child(item, "metadata")["deletionTimestamp"] != nil {
+			return errRole
+		}
+		found[id] = uid
+	}
+	if !maps.Equal(found, approved) {
+		return errRole
 	}
 	return nil
 }

@@ -208,7 +208,6 @@ func TestLocalAPI(t *testing.T) {
 		api.verify(t, &k)
 	})
 	t.Run("core-to-helm", api.transition)
-	t.Run("repository", api.repository)
 	t.Run("controller-access", api.controllerAccess)
 	t.Run("installer-handoff", api.installerHandoff)
 }
@@ -276,17 +275,12 @@ func (a localAPI) ready(t *testing.T, k *client, o kubernetes.Object) {
 	switch o.Kind {
 	case "Kustomization":
 		status["lastAttemptedRevision"], status["lastAppliedRevision"] = rev, rev
-	case "HelmRelease":
-		_, app, _ := k.config.RepositoryClient()
-		status["lastAttemptedRevisionDigest"] = app.Repository.ChartDigest
-		status["lastAttemptedRevision"] = app.Version + "+" + strings.TrimPrefix(app.Repository.ChartDigest, "sha256:")[:12]
 	default:
 		digest := "sha256:" + strings.Repeat("a", 64)
 		if o.Kind == "HelmRepository" {
 			rev = digest
 		} else if o.Kind == "OCIRepository" {
-			_, app, _ := k.config.RepositoryClient()
-			rev = app.Version + "@" + app.Repository.ChartDigest
+			rev = field(o.Fields, "spec", "ref", "digest")
 		}
 		status["artifact"] = obj{"revision": rev, "digest": digest, "lastUpdateTime": now, "path": "index", "url": "https://example.invalid/index"}
 	}

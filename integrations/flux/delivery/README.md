@@ -10,7 +10,7 @@ A reviewed commit on the instance's `main` branch declares what to reconcile. Th
 
 Delivery binds the plan to the cluster, CA pins, observed system UID, the name and hardware UUID of every control plane, Git URL and revision, namespaces, chart source and platform pin. It locks the temporary session directory and compares the private reader and SSH host pin files with the unlocked credentials. The cluster writer is distinct from the reader. The bootstrap publisher stays outside delivery.
 
-Before applying changes, delivery rechecks the clean checkout and exact remote revision. It repeats the remote check before expanding Application permissions, granting self-update, starting repository delegation, resuming after a chart wait and reporting convergence. Each write group rechecks the local revision, system UID and dependencies. Each submission checks the bound scope and session files. A conflict requires another observation. A missing reply alone never proves that an object is absent.
+Before applying changes, delivery rechecks the clean checkout and exact remote revision. It repeats the remote check before expanding Application permissions, granting self-update, resuming after a chart wait and reporting convergence. Each write group rechecks the local revision, system UID and dependencies. Each submission checks the bound scope and session files. A conflict requires another observation. A missing reply alone never proves that an object is absent.
 
 ## Platform releases
 
@@ -23,12 +23,6 @@ Bootstrap waits for the applied Git revision, verifies the live Cluster and Appl
 Delivery checks the selected Registry or canonical chart URL, a healthy Helm controller and the complete owned core binding. An existing repository URL cannot be replaced automatically. The installer verifies the release account, Role, RoleBinding and source in order, including surviving grants after interruption. It checks RoleBindings and pods using the dedicated accounts and rejects unexpected existing releases.
 
 Once the Git source has the intended revision and any required HTTP chart index is ready, delivery can append the Application rule to the `chomage-reconcile` Role. The JSON patch tests the UID, resource version and exact previous rules. Only the Application controller manages ordinary HelmReleases. The Git reader, reconciler and workload installer remain separate. The installer can manage workloads and Helm storage Secrets in its namespace. No general RBAC repair or downgrade is attempted.
-
-## Delegating access to one repository client
-
-An explicit [RepositoryApplication](../../../docs/resources/repository-application.md) selects one protected release, a chart digest and read or write access. Delivery checks capacity and revalidates the source independently of the ordinary binding. A five-minute deadline bounds the write sequence including the OCI wait. Before each write it verifies the object sequence, both namespace boundaries, the underlying binding and cluster identity.
-
-The isolated [resources](../resources/repository.go) include a digest-pinned OCIRepository, separate installer and runtime accounts, and immutable Git Secrets. A mismatched live object blocks further delegation. Once Flux reports success, delivery checks the observed chart digest and release version, compares the full HelmRelease spec and rechecks the ordinary binding. The installer can create Deployments and read Secrets throughout this one namespace. Kubernetes [cannot restrict top-level create by object name](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources). Protect all installer permissions accordingly. Removing the declaration requires explicit review of retained access.
 
 ## Verification limits
 

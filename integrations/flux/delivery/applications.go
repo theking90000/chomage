@@ -23,8 +23,8 @@ type ApplicationHealth struct {
 func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 	g := k.config.GitOps
 	var apps []kubernetes.Object
-	for name, app := range k.config.Applications {
-		if name != intent.PlatformName && app.Repository == nil {
+	for name := range k.config.Applications {
+		if name != intent.PlatformName {
 			apps = append(apps, kubernetes.Resource(intent.LocalAPIVersion, "Application", g.WorkloadNamespace, name, nil))
 		}
 	}
