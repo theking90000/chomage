@@ -23,18 +23,16 @@ func TestObservePermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	obj, cluster, app := resource("Permission"), resource("Cluster"), resource("Application")
-	for _, item := range []*object{obj, cluster, app} {
+	obj, app := resource("Permission"), resource("Application")
+	for _, item := range []*object{obj, app} {
 		item.SetNamespace("apps")
 	}
 	obj.SetName("read")
 	obj.SetGeneration(1)
 	obj.Object["spec"] = spec
-	cluster.SetName("home")
-	cluster.Object["spec"] = fields{"syncNamespace": "sync"}
 	app.SetName(p.Application)
 	app.SetUID(testApplicationUID)
-	api := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj, cluster, app).Build()
+	api := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj, app).Build()
 	c := permissionController{Client: api, live: api}
 	key := client.ObjectKeyFromObject(obj)
 	check := func(reason string) {
@@ -51,7 +49,7 @@ func TestObservePermission(t *testing.T) {
 		}
 	}
 	check("BootstrapRequired")
-	role, binding := fluxsource.PermissionGrant("sync", obj.GetName(), p, testApplicationUID)
+	role, binding := fluxsource.PermissionGrant(intent.DefaultSync, obj.GetName(), p, testApplicationUID)
 	for _, name := range role.Rules[0].Resources {
 		if strings.ContainsAny(name, "*/") {
 			t.Fatal("base resource grant includes a wildcard or subresource")

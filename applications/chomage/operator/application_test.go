@@ -243,7 +243,7 @@ func TestApplication(t *testing.T) {
 }
 
 func platformInputs(app, source *object) (*object, *object) {
-	labels := map[string]string{"kustomize.toolkit.fluxcd.io/name": "chomage", "kustomize.toolkit.fluxcd.io/namespace": "sync"}
+	labels := map[string]string{"kustomize.toolkit.fluxcd.io/name": "chomage", "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
 	app.SetLabels(labels)
 	source.Object["spec"].(fields)["url"] = "oci://registry.example.org/team/releases/chomage"
 	source.SetLabels(map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"})
@@ -252,10 +252,10 @@ func platformInputs(app, source *object) (*object, *object) {
 	cluster.SetNamespace(app.GetNamespace())
 	cluster.SetUID("cluster")
 	cluster.SetLabels(labels)
-	cluster.Object["spec"] = fields{"operator": fields{"selfUpdate": true}, "syncNamespace": "sync"}
+	cluster.Object["spec"] = fields{"operator": fields{"selfUpdate": true}}
 	sync := resource("Kustomization")
 	sync.SetName("chomage")
-	sync.SetNamespace("sync")
+	sync.SetNamespace(intent.DefaultSync)
 	sync.SetGeneration(2)
 	sync.SetLabels(source.GetLabels())
 	sync.Object["spec"] = fields{"targetNamespace": app.GetNamespace(), "sourceRef": fields{"kind": "GitRepository", "name": "chomage"}}
@@ -293,7 +293,7 @@ func TestPlatformTransition(t *testing.T) {
 			app.SetUID(testApplicationUID)
 			app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "releases/chomage"}, "digest": "sha256:" + strings.Repeat("d", 64), "version": "1.0.0"}
 			source := resource("OCIRepository")
-			source.SetNamespace(intent.OperatorNamespace)
+			source.SetNamespace(intent.PlatformNamespace)
 			source.SetName(intent.PlatformSource)
 			source.SetUID("source")
 			source.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("a", 64)}}
@@ -342,7 +342,7 @@ func TestPlatformTransition(t *testing.T) {
 				},
 				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 					err := cl.Get(ctx, key, o, opts...)
-					if key.Namespace == "sync" {
+					if key == client.ObjectKeyFromObject(sync) {
 						reads++
 						if tc.name == "changed during read" && reads == 2 {
 							o.SetResourceVersion("new")

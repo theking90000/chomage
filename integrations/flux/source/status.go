@@ -27,31 +27,22 @@ func Application(live map[string]any) intent.Application {
 
 // Delegation reads the defaults shared with the Git loader. An ill-typed
 // declaration cannot enable a grant or masquerade as an explicit revocation.
-func Delegation(cluster map[string]any) (syncNS string, enabled, valid bool) {
+func Delegation(cluster map[string]any) (enabled, valid bool) {
 	spec, _ := cluster["spec"].(map[string]any)
 	if spec == nil {
-		return "", false, false
-	}
-	syncNS = intent.DefaultSync
-	if value, found := spec["syncNamespace"]; found {
-		syncNS, _ = value.(string)
-		if !intent.Name(syncNS) {
-			return "", false, false
-		}
+		return false, false
 	}
 	if raw, found := spec["operator"]; found {
 		operator, ok := raw.(map[string]any)
 		if !ok {
-			return "", false, false
+			return false, false
 		}
 		if value, found := operator["selfUpdate"]; found {
-			enabled, ok = value.(bool)
-			if !ok {
-				return "", false, false
-			}
+			enabled, valid = value.(bool)
+			return enabled, valid
 		}
 	}
-	return syncNS, enabled, true
+	return false, true
 }
 
 // ReconciliationEnabled accepts the Flux default and explicit false.

@@ -30,9 +30,6 @@ func setupPermission(ctx context.Context, mgr ctrl.Manager) error {
 		"Application": handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, app client.Object) []ctrl.Request {
 			return requestsFor(ctx, c.Client, "Permission", app.GetNamespace(), client.MatchingFields{"application": app.GetName()})
 		}),
-		"Cluster": handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, cluster client.Object) []ctrl.Request {
-			return requestsFor(ctx, c.Client, "Permission", cluster.GetNamespace())
-		}),
 	})
 }
 
@@ -72,22 +69,10 @@ func (c permissionController) observe(ctx context.Context, obj *object) error {
 		_ = status("Unknown", "ApplicationReadFailed", "")
 		return diagnostic("read-application", err)
 	}
-	cluster, err := instanceCluster(ctx, c.Client, obj.GetNamespace())
-	if err != nil {
-		_ = status("Unknown", "ClusterReadFailed", "")
-		return err
-	}
-	if cluster == nil {
-		return status("Unknown", "ClusterNotReady", "Expected one active Cluster in the workload namespace")
-	}
-	syncNS, _, ok := fluxsource.Delegation(cluster.Object)
-	if !ok {
-		return status("False", "InvalidCluster", "Check the Cluster sync namespace")
-	}
 	if !intent.UUID(string(app.GetUID())) {
 		return status("Unknown", "InvalidApplicationUID", "The Application identity could not be verified")
 	}
-	role, binding := fluxsource.PermissionGrant(syncNS, obj.GetName(), p, string(app.GetUID()))
+	role, binding := fluxsource.PermissionGrant(intent.DefaultSync, obj.GetName(), p, string(app.GetUID()))
 	var instance string
 	for _, desired := range []client.Object{&role, &binding} {
 		want, err := runtime.DefaultUnstructuredConverter.ToUnstructured(desired)

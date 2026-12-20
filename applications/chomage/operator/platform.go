@@ -23,7 +23,7 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 	if cluster == nil {
 		return ready(ctx, c.Client, app, "Unknown", "ClusterNotReady", "Expected one active Cluster in the workload namespace")
 	}
-	syncNS, enabled, valid := fluxsource.Delegation(cluster.Object)
+	enabled, valid := fluxsource.Delegation(cluster.Object)
 	if !valid {
 		return c.status(ctx, app, "False", "InvalidCluster")
 	}
@@ -31,7 +31,7 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 		return ready(ctx, c.Client, app, "Unknown", "BootstrapManaged", "Run chomage to reconcile the platform source and permissions")
 	}
 	source := resource("OCIRepository")
-	target := client.ObjectKey{Namespace: intent.OperatorNamespace, Name: intent.PlatformSource}
+	target := client.ObjectKey{Namespace: intent.PlatformNamespace, Name: intent.PlatformSource}
 	sourceErr := c.live.Get(ctx, target, source)
 	switch {
 	case apierrors.IsForbidden(sourceErr):
@@ -42,8 +42,9 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 		_ = c.status(ctx, app, "Unknown", "SourceReadFailed")
 		return diagnostic("read-source", sourceErr)
 	}
-	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, syncNS) ||
-		!fluxsource.SyncedBy(cluster.Object, intent.PlatformName, syncNS) || !fluxsource.SyncedBy(registry.Object, intent.PlatformName, syncNS) || !managedSource(source) {
+	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, intent.DefaultSync) ||
+		!fluxsource.SyncedBy(cluster.Object, intent.PlatformName, intent.DefaultSync) ||
+		!fluxsource.SyncedBy(registry.Object, intent.PlatformName, intent.DefaultSync) || !managedSource(source) {
 		return c.status(ctx, app, "False", "OwnershipConflict")
 	}
 	if specString(source, "url") != url {
@@ -54,7 +55,7 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 		return c.status(ctx, app, "False", "InvalidSource")
 	}
 	if change != nil {
-		if ok, err := c.stableDeclarations(ctx, app, cluster, registry, syncNS, source.GetLabels()["chomage.dev/instance"]); !ok {
+		if ok, err := c.stableDeclarations(ctx, app, cluster, registry, source.GetLabels()["chomage.dev/instance"]); !ok {
 			return err
 		}
 		uid := source.GetUID()
@@ -112,11 +113,11 @@ func sourceDigest(source *object) string {
 // fresh reads of BOTH declarations with the same completed sync, so neither
 // apply order can pair a new digest with the old delegation. There is no
 // cross-object transaction with the final source patch.
-func (c applicationController) stableDeclarations(ctx context.Context, app, cluster, registry *object, ns, instance string) (bool, error) {
+func (c applicationController) stableDeclarations(ctx context.Context, app, cluster, registry *object, instance string) (bool, error) {
 	wait := func() (bool, error) {
 		return false, c.status(ctx, app, "Unknown", "WaitingForGit")
 	}
-	key := client.ObjectKey{Namespace: ns, Name: intent.PlatformName}
+	key := client.ObjectKey{Namespace: intent.DefaultSync, Name: intent.PlatformName}
 	before := resource("Kustomization")
 	if err := c.live.Get(ctx, key, before); err != nil {
 		if apierrors.IsForbidden(err) {

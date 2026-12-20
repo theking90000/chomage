@@ -22,7 +22,7 @@ object.metadata.?finalizers == oldObject.metadata.?finalizers
 
 func selfUpdateResources(enabled bool) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	const ns = intent.OperatorNamespace
+	const ns = intent.PlatformNamespace
 	const group = "rbac.authorization.k8s.io"
 	const admission = "admissionregistration.k8s.io/v1"
 	binding := fields{"roleRef": fields{"apiGroup": group, "kind": "Role", "name": SelfUpdate}}
@@ -36,7 +36,7 @@ func selfUpdateResources(enabled bool) []kubernetes.Object {
 	if !enabled {
 		return objects
 	}
-	binding["subjects"] = []fields{{"kind": "ServiceAccount", "name": Operator, "namespace": ns}}
+	binding["subjects"] = []fields{{"kind": "ServiceAccount", "name": Operator, "namespace": intent.OperatorNamespace}}
 	return append(objects,
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", SelfUpdate, fields{"spec": fields{
 			"failurePolicy": "Fail",
@@ -48,8 +48,8 @@ func selfUpdateResources(enabled bool) []kubernetes.Object {
 				}},
 			},
 			"matchConditions": []fields{
-				{"name": "system", "expression": "request.namespace == '" + ns + "'"},
-				{"name": "operator", "expression": "request.userInfo.username == 'system:serviceaccount:" + ns + ":" + Operator + "' || (request.dryRun == true && object.spec.ref.digest == '" + ProbeDigest + "')"},
+				{"name": "source", "expression": "request.namespace == '" + ns + "'"},
+				{"name": "operator", "expression": "request.userInfo.username == 'system:serviceaccount:" + intent.OperatorNamespace + ":" + Operator + "' || (request.dryRun == true && object.spec.ref.digest == '" + ProbeDigest + "')"},
 			},
 			"validations": []fields{{"expression": digestOnly, "reason": "Invalid", "message": "Only the platform source digest may change"}},
 		}}),
