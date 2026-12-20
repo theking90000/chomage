@@ -170,6 +170,10 @@ func (f Files) compile(draft bool) (Config, error) {
 				c.Retired = map[string]string{}
 			}
 			c.Retired[name] = s.UUID
+		case "Permission":
+			if err := decodeNamed(r, &c.Permissions); err != nil {
+				return Config{}, err
+			}
 		case "Application":
 			if _, duplicate := c.Applications[name]; duplicate {
 				return Config{}, fmt.Errorf("duplicate application named %s", name)
@@ -273,6 +277,12 @@ func Split(c Config) (Files, error) {
 		}
 		if e := add("Application", name, path, a); e != nil {
 			return nil, e
+		}
+	}
+	for _, name := range c.permissionNames() {
+		p := c.Permissions[name]
+		if err := add("Permission", name, "app-"+p.Application+".yaml", p); err != nil {
+			return nil, err
 		}
 	}
 	return f, nil

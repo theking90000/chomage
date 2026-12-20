@@ -40,6 +40,7 @@ type Config struct {
 	Retired        map[string]string // name -> previous system UUID
 	GitOps         *GitOps
 	Applications   map[string]Application
+	Permissions    map[string]Permission
 	Charts         string
 	Registries     map[string]Registry
 	Registry       string
@@ -448,7 +449,10 @@ func (c Config) validate(draft bool) error {
 			return err
 		}
 	}
-	return c.validateApplications()
+	if err := c.validateApplications(); err != nil {
+		return err
+	}
+	return c.validatePermissions()
 }
 
 func (c Config) ControlPlanes() []string {

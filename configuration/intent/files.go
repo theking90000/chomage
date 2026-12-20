@@ -357,15 +357,20 @@ func (f Files) StageDeclaration(kind, name string, spec any, keys ...Resource[Ke
 	var owner Resource[struct {
 		Machine       string `yaml:"machine"`
 		NetworkMember string `yaml:"networkMember"`
+		Application   string `yaml:"application"`
 	}]
 	var parent ResourceID
-	if kind == "NetworkMember" || kind == "ClusterMember" || kind == "ClusterAccess" {
+	if kind == "NetworkMember" || kind == "ClusterMember" || kind == "ClusterAccess" || kind == "Permission" {
 		if yaml.Unmarshal(doc, &owner) != nil {
-			return "", errors.New("invalid membership declaration")
+			return "", errors.New("invalid owner reference")
 		}
-		parent = ResourceID{"Machine", owner.Spec.Machine}
-		if kind == "ClusterAccess" {
+		switch kind {
+		case "ClusterAccess":
 			parent = ResourceID{"NetworkMember", owner.Spec.NetworkMember}
+		case "Permission":
+			parent = ResourceID{"Application", owner.Spec.Application}
+		default:
+			parent = ResourceID{"Machine", owner.Spec.Machine}
 		}
 	}
 	var path string

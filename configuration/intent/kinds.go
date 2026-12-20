@@ -12,7 +12,7 @@ func ResourceKinds() []ResourceKind {
 		{"Application", "applications"}, {"Cluster", "clusters"}, {"Registry", "registries"},
 		{"Machine", "machines"}, {"RetiredMachine", "retiredmachines"},
 		{"ClusterMember", "clustermembers"}, {"ClusterAccess", "clusteraccesses"},
-		{"Network", "networks"}, {"NetworkMember", "networkmembers"}, {"Key", "keys"},
+		{"Network", "networks"}, {"NetworkMember", "networkmembers"}, {"Key", "keys"}, {"Permission", "permissions"},
 	}
 }
 

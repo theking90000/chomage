@@ -107,7 +107,7 @@ func (g GitOps) validate() error {
 		return errors.New("isolate sync credentials from the workload namespace")
 	}
 	for _, ns := range []string{g.SyncNamespace, g.WorkloadNamespace} {
-		if !Name(ns) || ns == EditorNamespace || ns == "default" || ns == "flux-system" || strings.HasPrefix(ns, "kube-") {
+		if !Name(ns) || ns == EditorNamespace || ns == "default" || ns == "flux-system" || strings.HasPrefix(ns, "kube-") || strings.HasPrefix(ns, ClientPrefix) {
 			return errors.New("dedicated sync and workload namespaces required")
 		}
 	}
