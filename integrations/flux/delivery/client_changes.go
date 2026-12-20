@@ -12,21 +12,24 @@ import (
 
 // These are the only fields controlled by the Application and Permission
 // declarations. Installer identities, post-renderers and subjects stay fixed.
-func clientField(o kubernetes.Object, name string) bool {
-	if !strings.HasPrefix(o.Metadata.Namespace, intent.ClientPrefix) {
-		return false
+func clientFields(o kubernetes.Object) []string {
+	if strings.HasPrefix(o.Metadata.Namespace, intent.ClientPrefix) {
+		switch o.Kind {
+		case "Role":
+			if o.Metadata.Name == flux.ClientAccount {
+				return []string{"rules"}
+			}
+		case "ServiceAccount":
+			if o.Metadata.Name == flux.ClientAccount {
+				return []string{"imagePullSecrets"}
+			}
+		case "HelmRelease":
+			return []string{"values"}
+		case "OCIRepository":
+			return []string{"url", "ref", "secretRef"}
+		}
 	}
-	switch o.Kind {
-	case "Role":
-		return o.Metadata.Name == flux.ClientAccount && name == "rules"
-	case "ServiceAccount":
-		return o.Metadata.Name == flux.ClientAccount && name == "imagePullSecrets"
-	case "HelmRelease":
-		return name == "values"
-	case "OCIRepository":
-		return name == "url" || name == "ref" || name == "secretRef"
-	}
-	return false
+	return nil
 }
 
 func clientChange(o kubernetes.Object, live, got, want kubernetes.Fields) (*action, error) {
@@ -35,11 +38,11 @@ func clientChange(o kubernetes.Object, live, got, want kubernetes.Fields) (*acti
 	if o.Kind == "HelmRelease" || o.Kind == "OCIRepository" {
 		old, desired, prefix = child(got, "spec"), child(want, "spec"), "/spec"
 	}
-	for _, name := range []string{"rules", "imagePullSecrets", "values", "url", "ref", "secretRef"} {
-		if !clientField(o, name) || reflect.DeepEqual(old[name], desired[name]) {
+	for _, name := range clientFields(o) {
+		if reflect.DeepEqual(old[name], desired[name]) {
 			continue
 		}
-		if _, exists := old[name]; exists && !owned(live, strings.Split(strings.TrimPrefix(prefix+"/"+name, "/"), "/")...) {
+		if _, exists := old[name]; exists && (prefix == "" && !owned(live, name) || prefix != "" && !owned(live, "spec", name)) {
 			return nil, errRole
 		}
 		op := kubernetes.Fields{"path": prefix + "/" + name}

@@ -11,6 +11,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -105,11 +106,49 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	if err != nil {
 		return out, err
 	}
+	var previous []string
+	for i, o := range objects {
+		if o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding && observed[i] != nil {
+			var ok bool
+			previous, ok = flux.ProtectedApplications(child(observed[i], "spec")["patches"])
+			if !ok {
+				return out, errors.New("unverified editor client isolation")
+			}
+		}
+	}
+	clients, err := k.planClients(ctx, previous)
+	if err != nil {
+		return out, err
+	}
+	for _, p := range clients {
+		for _, a := range p.remove {
+			out.Proposed = append(out.Proposed, "remove "+key(a.object))
+		}
+	}
 	for _, ch := range changes {
 		out.Proposed = append(out.Proposed, ch.description())
 	}
+	for _, p := range clients {
+		for _, a := range slices.Concat(p.install, p.grant) {
+			out.Proposed = append(out.Proposed, a.description())
+		}
+	}
 	if planOnly && len(out.Proposed) > 0 {
 		return out, nil
+	}
+	for _, p := range clients {
+		if len(p.remove) == 0 {
+			continue
+		}
+		if err = k.checkSource(ctx); err != nil {
+			return out, err
+		}
+		for _, a := range p.remove {
+			if err = k.withdraw(ctx, a); err != nil {
+				return out, err
+			}
+			out.Applied = append(out.Applied, "removed "+key(a.object))
+		}
 	}
 	if len(changes) > 0 {
 		if err = k.checkSource(ctx); err != nil {
@@ -138,6 +177,14 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 		if state.message == "" {
 			if err = k.checkSource(ctx); err != nil {
 				return out, err
+			}
+			for _, p := range clients {
+				if p.pin == "" {
+					continue
+				}
+				if err = k.activateClient(ctx, p, planOnly, step, &out); err != nil || out.Pending != "" {
+					return out, err
+				}
 			}
 			out.Verified = true
 			out.Applications = k.applicationHealth(ctx)

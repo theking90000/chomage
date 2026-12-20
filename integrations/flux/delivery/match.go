@@ -186,7 +186,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			}
 		}
 		for key := range child(want, "spec") {
-			if spec[key] == nil && clientField(o, key) {
+			if spec[key] == nil && slices.Contains(clientFields(o), key) {
 				continue
 			}
 			if !owned(live, "spec", key) {
@@ -204,7 +204,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		delete(got, "data")
 	case "Secret", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "ServiceAccount":
 		for key := range o.Fields {
-			if live[key] == nil && clientField(o, key) {
+			if live[key] == nil && slices.Contains(clientFields(o), key) {
 				continue
 			}
 			if o.Kind == "RoleBinding" && o.Metadata.Name == flux.SelfUpdate && key == "subjects" && live[key] == nil {
