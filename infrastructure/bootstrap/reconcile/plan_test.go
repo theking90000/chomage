@@ -71,13 +71,17 @@ func TestNoop(t *testing.T) {
 }
 
 func TestOperatorEvidenceCannotBeReplayedOnAnotherTunnel(t *testing.T) {
-	c := intent.Config{Tunnel: &intent.Tunnel{
+	c := intent.Config{Tunnel: &intent.ResolvedNetwork{
 		Endpoint: "203.0.113.8:51920", Hub: "beacon",
-		Peers: map[string]intent.TunnelPeer{
+		Members: intent.Topology{
+			"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: "203.0.113.8:51920"},
+			"10.68.0.2": {Address: "10.68.0.2", Machine: "east"},
+		},
+		Peers: map[string]intent.WireGuardPeer{
 			"beacon": {Address: "10.68.0.1", PublicKey: "hub"},
 			"east":   {Address: "10.68.0.2", PublicKey: "worker"},
 		},
-		Operator: &intent.TunnelPeer{Address: "10.68.0.254", PublicKey: "operator"},
+		Operator: &intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: "operator"},
 	}}
 	hub := TunnelEvidence{Address: "10.68.0.1", InternalIP: "10.68.0.1", PublicKey: "hub", ListenPort: 51920, PeerCount: 2, OperatorKey: "operator", OperatorAddress: "10.68.0.254"}
 	worker := TunnelEvidence{Address: "10.68.0.2", InternalIP: "10.68.0.2", PublicKey: "worker", ListenPort: 51920, PeerCount: 1}
@@ -102,7 +106,7 @@ func TestOperatorEvidenceCannotBeReplayedOnAnotherTunnel(t *testing.T) {
 	c.Tunnel.Operator = nil
 	hub.PeerCount--
 	if matchesTunnel(c, "beacon", &hub) {
-		t.Fatal("legacy hub claimed the operator")
+		t.Fatal("accepted recovery evidence without a recovery peer")
 	}
 }
 

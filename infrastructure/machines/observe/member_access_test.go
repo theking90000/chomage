@@ -15,17 +15,9 @@ import (
 )
 
 func TestNativeMemberObservationUsesOnlyTheVerifiedHub(t *testing.T) {
-	t.Run("legacy", func(t *testing.T) { checkHubClients(t, hubIP) })
-	t.Run("operator", func(t *testing.T) { checkHubClients(t, hubNodeIP) })
-}
-
-func checkHubClients(t *testing.T, endpoint string) {
-	t.Helper()
 	ctx := t.Context()
 	c := memberIntent(t, intent.Installing)
-	if endpoint == hubNodeIP {
-		c.Tunnel.Operator = testOperator(t)
-	}
+	endpoint := hubNodeIP
 	secrets, err := talosconfig.NewSecrets(ctx, c.Cluster.Talos)
 	mustMember(t, err)
 	defer clear(secrets)
@@ -38,9 +30,7 @@ func checkHubClients(t *testing.T, endpoint string) {
 	defer clear(kc)
 	c.Cluster.Trust.TalosCA, c.Cluster.Trust.KubernetesCA = trust.TalosCA, trust.KubernetesCA
 	prior, desired := memberViews(t, c)
-	if endpoint == hubNodeIP {
-		checkOperatorProfiles(t, c, tc, kc)
-	}
+	checkOperatorProfiles(t, c, tc, kc)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "talosconfig")
 	mustMember(t, os.WriteFile(path, tc, 0600))
@@ -122,7 +112,6 @@ func checkOperatorProfiles(t *testing.T, c intent.Config, tc, kc []byte) {
 
 func TestOperatorHubRejectsManagementAsRPCSource(t *testing.T) {
 	c := memberIntent(t, intent.Prepared)
-	c.Tunnel.Operator = testOperator(t)
 	prior, _ := memberViews(t, c)
 	for _, kind := range []string{bootQuery, "version --json", observedLinks, observedAddresses, observedRoutes, voterQuery, "etcd members"} {
 		t.Run(kind, func(t *testing.T) {

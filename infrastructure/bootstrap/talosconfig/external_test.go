@@ -19,9 +19,13 @@ func TestExternalPeerChangesPreserveRecovery(t *testing.T) {
 		must(t, e)
 		return key
 	}
-	hub := intent.TunnelPeer{Address: "10.68.0.1", PublicKey: public(1)}
-	op := intent.TunnelPeer{Address: "10.68.0.254", PublicKey: public(2)}
-	c.Tunnel = &intent.Tunnel{Name: "backbone", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Hub: "beacon", Peers: map[string]intent.TunnelPeer{"beacon": hub}, Operator: &op}
+	hub := intent.WireGuardPeer{Address: "10.68.0.1", PublicKey: public(1)}
+	op := intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: public(2)}
+	c.Tunnel = &intent.ResolvedNetwork{Name: "backbone", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Hub: "beacon", Peers: map[string]intent.WireGuardPeer{"beacon": hub}, Operator: &op}
+	c.Tunnel.Members = intent.Topology{
+		hub.Address:   {Address: hub.Address, Machine: "beacon", Endpoint: c.Tunnel.Endpoint},
+		"10.68.0.253": {Address: "10.68.0.253"},
+	}
 	add := map[string]string{"10.68.0.253": public(3)}
 	c.Tunnel.External = add
 	must(t, c.Validate())

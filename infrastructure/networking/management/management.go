@@ -162,7 +162,7 @@ func recoveryPeers(c intent.Config) (destinations, []byte, error) {
 		key, keyErr := base64.StdEncoding.Strict().DecodeString(peer.PublicKey)
 		if err != nil || !ip.Is4() || !ip.IsPrivate() || m.Machine != name || m.Address != peer.Address ||
 			parseErr != nil || !intent.TransportSource(ep.Addr().String()) || !intent.TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 ||
-			keyErr != nil || len(key) != 32 || c.ClientAddress(name) != peer.Address {
+			keyErr != nil || len(key) != 32 || c.NodeAddress(name) != peer.Address {
 			return nil, nil, errTransport
 		}
 		targets[ip] = true
@@ -251,7 +251,7 @@ func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready rea
 	results := make(chan probe, len(planes))
 	pending := 0
 	for _, name := range planes {
-		ip, err := netip.ParseAddr(c.ClientAddress(name))
+		ip, err := netip.ParseAddr(c.NodeAddress(name))
 		if err != nil || t.Members[ip.String()].Machine != name || t.Members[ip.String()].Endpoint == "" {
 			continue
 		}

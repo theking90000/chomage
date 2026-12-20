@@ -53,7 +53,7 @@ func localEtcdID(ctx context.Context, r reader, ip string) (uint64, error) {
 }
 
 func memberVoters(ctx context.Context, r reader, c intent.Config, name, hostname, joining string) (map[string]uint64, error) {
-	ip := talosTarget(c, name)
+	ip := c.NodeAddress(name)
 	id, err := localEtcdID(ctx, r, ip)
 	if err != nil {
 		return nil, err
@@ -147,7 +147,7 @@ func joiningError(err error) error {
 func (check *memberCheck) probe(ctx context.Context, r *memberReader, name string, registered node) (talosNode, string, error) {
 	c := check.members.Expected(name)
 	m := c.Machines[name]
-	ip := talosTarget(c, name)
+	ip := c.NodeAddress(name)
 	boot, err := memberBoot(ctx, r, ip)
 	if err == nil && registered.Metadata.UID != "" && registered.Status.NodeInfo.BootID != boot {
 		return talosNode{}, "", fmt.Errorf("%w, Kubernetes boot identity", errMembers)

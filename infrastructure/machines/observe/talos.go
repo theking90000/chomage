@@ -117,24 +117,15 @@ func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (ta
 	return probeNetwork(ctx, r, c, name, nil)
 }
 
-// A spoke is selected by its private node IP through the hub in both
-// Tunnel modes. The operator changes the hub address used by the client.
-func talosTarget(c intent.Config, name string) string {
-	if c.Tunnel != nil && name != c.Tunnel.Hub {
-		return c.NodeAddress(name)
-	}
-	return c.ClientAddress(name)
-}
-
 // A baseline is supplied only during the strict member checks. Ordinary
 // discovery reports role drift through the existing reconciliation plan.
-func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.Tunnel) (talosNode, string) {
+func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.ResolvedNetwork) (talosNode, string) {
 	return probeWithRoutes(ctx, r, c, name, baseline, nil)
 }
 
-func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.Tunnel, routes map[string]networking.RouteStatus) (talosNode, string) {
+func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.ResolvedNetwork, routes map[string]networking.RouteStatus) (talosNode, string) {
 	m := c.Machines[name]
-	ip := talosTarget(c, name)
+	ip := c.NodeAddress(name)
 	out := talosNode{machine: reconcile.Machine{Phase: reconcile.Partial}}
 	a := &out.machine
 	si, err := one[struct{ UUID string }](ctx, r, ip, "systeminformation")

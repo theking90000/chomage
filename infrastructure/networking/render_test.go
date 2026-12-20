@@ -233,12 +233,12 @@ func TestNATSpokeAndOnLinkGateway(t *testing.T) {
 }
 
 func TestDeclaredTopologyRequiresMatchingMembers(t *testing.T) {
-	tunnel := &intent.Tunnel{
+	tunnel := &intent.ResolvedNetwork{
 		Hub: "gateway", Endpoint: "192.0.2.10:51820",
-		Peers:   map[string]intent.TunnelPeer{"gateway": {Address: "10.68.0.1"}},
+		Peers:   map[string]intent.WireGuardPeer{"gateway": {Address: "10.68.0.1"}},
 		Members: intent.Topology{},
 	}
-	for _, members := range []intent.Topology{{}, {"10.68.0.1": {Address: "10.68.0.2"}}} {
+	for _, members := range []intent.Topology{nil, {}, {"10.68.0.1": {Address: "10.68.0.2"}}} {
 		tunnel.Members = members
 		if _, err := Plan(tunnel, "gateway"); err == nil {
 			t.Fatal("synthesized a missing management peer")

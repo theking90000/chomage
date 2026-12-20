@@ -181,7 +181,7 @@ func verifyPeerChange(previous, desired []byte, prior, next intent.Config, name,
 	return PeerChange{Previous: oldHash, Desired: newHash, Payload: desired}, nil
 }
 
-func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join intent.TunnelPeer, controlPlane bool) bool {
+func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join intent.WireGuardPeer, controlPlane bool) bool {
 	host := join.Address + "/32"
 	if !subtractIngress(docs, "overlay", "udp", hubOverlayPort, host) {
 		return false
@@ -197,18 +197,8 @@ func subtractNodeRules(docs map[string]object, previous networking.Mesh, name st
 	if !previous.Nodes[name].ControlPlane {
 		return true
 	}
-	if !subtractIngress(docs, "trustd", "tcp", 50001, host) || !subtractIngress(docs, "kube-api", "tcp", 6443, host) {
-		return false
-	}
-	if previous.Operator != nil {
-		return true
-	}
-	for _, source := range previous.TransportCIDRs {
-		if source.Addr().String() == join.Source {
-			return true // Existing NAT source. The transport rule must be unchanged.
-		}
-	}
-	return subtractIngress(docs, "wireguard", "udp", int(previous.Endpoint.Port()), join.Source+"/32")
+	return subtractIngress(docs, "trustd", "tcp", 50001, host) &&
+		subtractIngress(docs, "kube-api", "tcp", 6443, host)
 }
 
 func subtractIngress(docs map[string]object, label, protocol string, port int, source string) bool {

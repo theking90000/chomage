@@ -10,7 +10,7 @@ Ordinary peers use the [NetworkMember routing rules](../../docs/resources/networ
 
 The [workstation management transport](management/management.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private addresses of these control planes at TCP 50000 or 6443. Mutual TLS remains between the native clients and the selected control plane. No host interface or persistent route is created. The workstation cannot route to a worker directly. The selected control plane proxies authenticated Talos requests to enrolled peers.
 
-Live bootstrap requires an explicit management topology and recovery peer. Every active peer must have a matching NetworkMember. Only the offline format and lower-level meshes without a topology use the single hub as an implicit relay. Meshes without an operator retain explicit transport source ranges when spokes are present. Never discard such restrictions during a migration.
+Live bootstrap requires an explicit management topology and recovery peer. Every active peer must have a matching NetworkMember. Only members with an explicit endpoint and relay permission can forward traffic between outbound peers.
 
 ## Example with a single reachable relay
 
@@ -136,7 +136,7 @@ explicit exceptions. Peer addresses always use individual tunnel /32s.
 
 `AdminCIDRs` require explicit private management prefixes or individual
 public /32 or /128 addresses. `APICIDRs` and `PodCIDRs` must be private.
-Portable peers can roam. A fixed source pin, when present, must still match.
+WireGuard learns the return address of a roaming peer from authenticated traffic.
 Default MTU is 1420. A full-size packet with the IPv4, UDP and WireGuard headers needs a physical MTU of at least 1480. A local interface check cannot confirm the complete path MTU. Keep the ports for [host DNS](https://docs.siderolabs.com/talos/v1.14/networking/host-dns) (53) and the [DHCPv4 client](https://www.rfc-editor.org/rfc/rfc2131.html#section-4.1) (68) free. The overlay default is UDP 4789, matching the generated
 Flannel VXLAN configuration. Match the chosen CNI and its inner MTU.
 

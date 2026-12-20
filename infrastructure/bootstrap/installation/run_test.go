@@ -58,10 +58,10 @@ func installedPlatform(t *testing.T) intent.Config {
 		must(t, err)
 		return k
 	}
-	c.Tunnel = &intent.Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24",
-		Operator: &intent.TunnelPeer{PublicKey: pub(1), Address: "10.68.0.254"},
+	c.Tunnel = &intent.ResolvedNetwork{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24",
+		Operator: &intent.WireGuardPeer{PublicKey: pub(1), Address: "10.68.0.254"},
 		Members:  intent.Topology{"10.68.0.1": {Address: "10.68.0.1", Endpoint: "192.0.2.10:51820", Relay: true}},
-		Peers:    map[string]intent.TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: pub(3)}}}
+		Peers:    map[string]intent.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: pub(3)}}}
 	return c
 }
 
@@ -166,8 +166,8 @@ func TestMemberOrder(t *testing.T) {
 			"hub": {Role: "controlplane"}, "west": worker, "east": worker,
 			"beta": worker, "arm": worker, "done": worker,
 		},
-		Tunnel: &intent.Tunnel{
-			Peers: map[string]intent.TunnelPeer{"west": {Address: "10.68.0.2"}, "east": {Address: "10.68.0.3"}},
+		Tunnel: &intent.ResolvedNetwork{
+			Peers: map[string]intent.WireGuardPeer{"west": {Address: "10.68.0.2"}, "east": {Address: "10.68.0.3"}},
 			Members: intent.Topology{
 				"10.68.0.2": {Relay: true, Endpoint: "192.0.2.20:51820"},
 				"10.68.0.3": {Relay: true, Endpoint: "192.0.2.30:51820"},
@@ -194,7 +194,7 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 	must(t, err)
 	external, err := networking.PublicKey(bytes.Repeat([]byte{2}, 32))
 	must(t, err)
-	c.Tunnel.Peers["west"] = intent.TunnelPeer{Address: "10.68.0.2", PublicKey: workerKey}
+	c.Tunnel.Peers["west"] = intent.WireGuardPeer{Address: "10.68.0.2", PublicKey: workerKey}
 	c.Tunnel.External = map[string]string{"10.68.0.42": external}
 	for _, ip := range []string{"10.68.0.2", "10.68.0.42"} {
 		c.Tunnel.Members[ip] = intent.NetworkMember{Address: ip}
@@ -270,7 +270,7 @@ func TestResumeControlPlaneBeforeNodeRegistration(t *testing.T) {
 	public, err := networking.PublicKey(bytes.Repeat([]byte{7}, 32))
 	must(t, err)
 	c.Tunnel.ControlPlanes = map[string]bool{"beacon": true, "east": true}
-	c.Tunnel.Peers["east"] = intent.TunnelPeer{PublicKey: public, Address: "10.68.0.2"}
+	c.Tunnel.Peers["east"] = intent.WireGuardPeer{PublicKey: public, Address: "10.68.0.2"}
 	// This joining control plane initiates WireGuard to the registered gateway.
 	c.Tunnel.Members["10.68.0.2"] = intent.NetworkMember{Machine: "east", Address: "10.68.0.2"}
 	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}

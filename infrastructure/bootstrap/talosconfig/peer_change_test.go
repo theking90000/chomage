@@ -66,14 +66,14 @@ func checkedPeerPlan(t *testing.T, f *joinFixture, name string, secrets, origina
 func TestNativePeerChanges(t *testing.T) {
 	f, secrets := peerFixture(t)
 	hub := initialPayload(t, f, secrets)
-	f.enroll(t, "west", "198.51.100.9")
+	f.enroll(t, "west")
 	first := checkedPeerPlan(t, f, "beacon", secrets, hub)
 	repeat := checkedPeerPlan(t, f, "beacon", secrets, hub)
 	if first.Desired != repeat.Desired || !bytes.Equal(first.Payload, repeat.Payload) {
 		t.Fatal("native configuration is not reproducible")
 	}
 	west := initialPayload(t, f, secrets)
-	f.enroll(t, "east", "198.51.100.9")
+	f.enroll(t, "east")
 	second := checkedPeerPlan(t, f, "beacon", secrets, first.Payload)
 	prior := checkedPeerPlan(t, f, "west", secrets, west)
 	hubDocs, err := configDocuments(second.Payload)
@@ -83,7 +83,7 @@ func TestNativePeerChanges(t *testing.T) {
 	ex, err := parseSecrets(secrets)
 	must(t, err)
 	transport := "NetworkRuleConfig/chomage-wireguard"
-	if len(list(hubDocs[transport], "ingress")) != 1 || len(members(hubDocs["WireguardConfig/wg0"], "peers")) != 2 ||
+	if len(list(hubDocs[transport], "ingress")) != 1 || len(members(hubDocs["WireguardConfig/wg0"], "peers")) != 3 ||
 		!ex.excludesSigners(prior.Payload) || !bytes.Contains(second.Payload, []byte(ex.Certs.OS.Key)) {
 		t.Fatal("wrong hub transport sources, peer count or role key custody")
 	}
@@ -91,15 +91,6 @@ func TestNativePeerChanges(t *testing.T) {
 	if len(peers) != 1 || peers[0]["publicKey"] != f.c.Tunnel.Peers["beacon"].PublicKey ||
 		!stringsMatch(list(peers[0], "allowedIPs"), []string{f.c.NodeAddress("beacon") + "/32", f.c.NodeAddress("east") + "/32"}) {
 		t.Fatal("the previous worker must route exactly the hub and new peer through the hub")
-	}
-	peer := f.c.Tunnel.Peers["east"]
-	peer.Source = "198.51.100.10"
-	f.c.Tunnel.Peers["east"] = peer
-	distinct := checkedPeerPlan(t, f, "beacon", secrets, first.Payload)
-	more, err := configDocuments(distinct.Payload)
-	must(t, err)
-	if distinct.Desired == second.Desired || len(list(more[transport], "ingress")) != 2 {
-		t.Fatal("distinct peer source did not receive an exact transport rule")
 	}
 }
 
@@ -117,7 +108,7 @@ func TestAdmissionKeepsExistingNamedLink(t *testing.T) {
 	raw, err := Generate(t.Context(), r)
 	must(t, err)
 	defer clear(raw)
-	f.enroll(t, "west", "198.51.100.9")
+	f.enroll(t, "west")
 	change := checkedPeerPlan(t, f, "beacon", secrets, raw)
 	docs, err := configDocuments(change.Payload)
 	must(t, err)
@@ -129,7 +120,7 @@ func TestAdmissionKeepsExistingNamedLink(t *testing.T) {
 func TestStaticUplinkSurvivesAdmission(t *testing.T) {
 	f, secrets := controlPlaneFixture(t, "")
 	f.c.Cluster.Trust.ServiceAccountIssuer = "https://10.68.0.1:6443"
-	f.enroll(t, "west", "")
+	f.enroll(t, "west")
 	m := f.c.Machines["west"]
 	m.Role, m.Address = "controlplane", "192.0.2.20"
 	static := &intent.StaticIPv4{
@@ -163,7 +154,7 @@ func TestStaticUplinkSurvivesAdmission(t *testing.T) {
 	if VerifySingle(f.c, r.Installer, raw) == nil {
 		t.Fatal("accepted a static payload for a DHCP target")
 	}
-	f.enroll(t, "east", "")
+	f.enroll(t, "east")
 	east := f.c.Machines["east"]
 	east.Role = "controlplane"
 	f.c.Machines["east"] = east
@@ -195,7 +186,7 @@ func TestPeerPlanRefusals(t *testing.T) {
 		}
 	}
 	refuse(t.Context(), valid, "beacon", key, secrets)
-	f.enroll(t, "west", "198.51.100.9")
+	f.enroll(t, "west")
 	valid = f.c
 	for _, name := range []string{"", "west", "ahead", "missing"} {
 		refuse(t.Context(), valid, name, f.keys[name], secrets)
@@ -227,7 +218,7 @@ func TestPeerPlanRefusals(t *testing.T) {
 func TestPeerDeltaRejectsOtherEdits(t *testing.T) {
 	f, secrets := peerFixture(t)
 	hub := initialPayload(t, f, secrets)
-	f.enroll(t, "west", "198.51.100.9")
+	f.enroll(t, "west")
 	first := checkedPeerPlan(t, f, "beacon", secrets, hub)
 	type edit struct {
 		id     string
@@ -276,7 +267,7 @@ func TestPeerDeltaRejectsOtherEdits(t *testing.T) {
 		"missing ingress":   {rule + "kube-api", func(d object) { delete(d, "ingress") }},
 	})
 	west := initialPayload(t, f, secrets)
-	f.enroll(t, "east", "198.51.100.9")
+	f.enroll(t, "east")
 	prior := checkedPeerPlan(t, f, "west", secrets, west)
 	check("west", west, prior.Payload, map[string]edit{
 		"endpoint swap": {wg, func(d object) { members(d, "peers")[0]["endpoint"] = "192.0.2.11:51820" }},
@@ -296,7 +287,7 @@ func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
 	laptop, err := networking.PublicKey(bytes.Repeat([]byte{52}, 32))
 	must(t, err)
 	tun := f.c.Tunnel
-	tun.Operator = &intent.TunnelPeer{PublicKey: op, Address: "10.68.0.254"}
+	tun.Operator = &intent.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
 	tun.External = map[string]string{"10.68.0.42": laptop}
 	tun.Members = intent.Topology{
 		"10.68.0.1":  {Address: "10.68.0.1", Endpoint: tun.Endpoint},
@@ -308,13 +299,13 @@ func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
 	f.c.NetworkMembers = map[string]intent.NetworkMember{"west": {Machine: "west", Network: "backbone", Address: "10.68.0.2"}}
 	f.c.ClusterAccess = map[string]intent.ClusterAccess{"west": {Cluster: f.c.Cluster.Name, NetworkMember: "west", APIs: []string{"kubernetes", "talos"}}}
 	first := initialPayload(t, f, secrets)
-	f.enroll(t, "west", "")
+	f.enroll(t, "west")
 	plane := checkedPeerPlan(t, f, "beacon", secrets, first)
 	if !bytes.Contains(plane.Payload, []byte("chomage-access-talos")) || bytes.Contains(plane.Payload, []byte("chomage-access-kubernetes")) {
 		t.Fatal("only Talos needs an explicit rule for a worker")
 	}
 	west := initialPayload(t, f, secrets)
-	f.enroll(t, "east", "")
+	f.enroll(t, "east")
 	checkedPeerPlan(t, f, "beacon", secrets, plane.Payload)
 	checkedPeerPlan(t, f, "west", secrets, west)
 	east := initialPayload(t, f, secrets)
@@ -358,13 +349,13 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 	tunnel := f.c.Tunnel
 	operator, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
-	tunnel.Operator = &intent.TunnelPeer{PublicKey: operator, Address: "10.68.0.254"}
+	tunnel.Operator = &intent.WireGuardPeer{PublicKey: operator, Address: "10.68.0.254"}
 	tunnel.Members = intent.Topology{
 		"10.68.0.1": {Address: "10.68.0.1", Endpoint: tunnel.Endpoint, Relay: true},
 		"10.68.0.2": {Address: "10.68.0.2"},
 	}
 	hub := initialPayload(t, f, secrets)
-	f.enroll(t, "west", "")
+	f.enroll(t, "west")
 	f.c.Networks = map[string]intent.Network{"backbone": {Subnet: tunnel.Subnet}}
 	f.c.NetworkMembers = map[string]intent.NetworkMember{
 		"laptop": {Network: "backbone", Address: "10.68.0.42"},
@@ -449,7 +440,7 @@ func controlPlaneFixture(t *testing.T, eastEndpoint string) (*joinFixture, []byt
 	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
 	tun := f.c.Tunnel
-	tun.Operator = &intent.TunnelPeer{PublicKey: op, Address: "10.68.0.254"}
+	tun.Operator = &intent.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
 	tun.Members = intent.Topology{
 		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint, Relay: true},
 		"10.68.0.2": {Address: "10.68.0.2", Machine: "west", Endpoint: "192.0.2.20:51999"},
@@ -464,14 +455,14 @@ func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
 	f, secrets := controlPlaneFixture(t, eastEndpoint)
 	tun := f.c.Tunnel
 	existing := initialPayload(t, f, secrets)
-	f.enroll(t, "ahead", "")
+	f.enroll(t, "ahead")
 	existing = checkedPeerPlan(t, f, "beacon", secrets, existing).Payload
 	worker := initialPayload(t, f, secrets)
 	const issuer = "https://10.68.0.1:6443"
 	f.c.Cluster.Trust.ServiceAccountIssuer = issuer
 	survivors := map[string][]byte{}
 	for _, name := range []string{"west", "east"} {
-		f.enroll(t, name, "")
+		f.enroll(t, name)
 		m := f.c.Machines[name]
 		m.Role = "controlplane"
 		f.c.Machines[name] = m

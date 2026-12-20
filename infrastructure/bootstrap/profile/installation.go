@@ -73,7 +73,7 @@ func issueClients(ctx context.Context, c *intent.Config, signers []byte, dst map
 	if !c.Tunnel.HasManagementPeer() || len(signers) == 0 {
 		return errOwner
 	}
-	endpoint, err := netip.ParseAddr(c.ClientAddress(c.Tunnel.Hub))
+	endpoint, err := netip.ParseAddr(c.NodeAddress(c.Tunnel.Hub))
 	if err != nil || !endpoint.Is4() {
 		return errOwner
 	}

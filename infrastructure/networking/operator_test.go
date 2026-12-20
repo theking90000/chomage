@@ -22,7 +22,7 @@ func operatorMesh(t testing.TB) (Mesh, map[string][]byte) {
 	}
 	keys["operator"] = key
 	t.Cleanup(func() { clear(key) })
-	m.Operator = &intent.TunnelPeer{PublicKey: public, Address: "10.68.0.254"}
+	m.Operator = &intent.WireGuardPeer{PublicKey: public, Address: "10.68.0.254"}
 	m.AdminCIDRs = []netip.Prefix{prefix("10.68.0.254/32")}
 	m.AdminAPI = true
 	m.APICIDRs, m.TransportCIDRs = nil, nil
@@ -80,23 +80,14 @@ func TestOperatorHub(t *testing.T) {
 
 func TestOperatorAbsentFromSpokes(t *testing.T) {
 	m, keys := operatorMesh(t)
-	legacy := m
-	legacy.Operator = nil
-	legacy.AdminCIDRs = []netip.Prefix{prefix("203.0.113.8/32")}
-	legacy.TransportCIDRs = []netip.Prefix{prefix("198.51.100.40/32")}
 	for _, name := range []string{"nat", "metal"} {
-		before, err := legacy.Render(name, keys[name])
+		patch, err := m.Render(name, keys[name])
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer clear(before)
-		after, err := m.Render(name, keys[name])
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer clear(after)
-		if !bytes.Equal(before, after) || bytes.Contains(after, []byte(m.Operator.PublicKey)) || bytes.Contains(after, []byte(m.Operator.Address)) {
-			t.Fatal("operator access changed a spoke")
+		defer clear(patch)
+		if bytes.Contains(patch, []byte(m.Operator.PublicKey)) || bytes.Contains(patch, []byte(m.Operator.Address)) {
+			t.Fatal("recovery peer leaked into a worker configuration")
 		}
 		_, rules := inspectPatch(t, m, name, keys)
 		if rules["udp/51820"] != "[192.0.2.10/32]" || rules["tcp/50000"] != "[10.68.0.1/32]" || rules["tcp/10250"] != "[10.68.0.1/32]" {
@@ -122,11 +113,9 @@ func TestOperatorRequiresDedicatedIdentityAndRestrictedAPIs(t *testing.T) {
 		"resolver":               func(m *Mesh) { m.Nodes["hub"].Resolvers[0] = addr(m.Operator.Address) },
 		"invalid key":            func(m *Mesh) { m.Operator.PublicKey = "" },
 		"node key":               func(m *Mesh) { m.Operator.PublicKey = m.Nodes["metal"].PublicKey },
-		"operator source":        func(m *Mesh) { m.Operator.Source = "203.0.113.8" },
 		"transport sources":      func(m *Mesh) { m.TransportCIDRs = []netip.Prefix{prefix("203.0.113.8/32")} },
 		"nonpublic transport":    func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("100.64.1.1:51820") },
 		"IPv6 transport":         func(m *Mesh) { m.Endpoint = netip.MustParseAddrPort("[2001:db8:18::10]:51820") },
-		"second control plane":   func(m *Mesh) { n := m.Nodes["nat"]; n.ControlPlane = true; m.Nodes["nat"] = n },
 		"worker hub":             func(m *Mesh) { m.Hub = "nat" },
 		"missing administrator":  func(m *Mesh) { m.AdminCIDRs = nil },
 		"wrong administrator":    func(m *Mesh) { m.AdminCIDRs[0] = prefix("203.0.113.8/32") },

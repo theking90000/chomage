@@ -240,7 +240,7 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 	}
 	endpoint := func(ip string) bool {
 		if c.Tunnel != nil {
-			return ip != "" && ip == c.ClientAddress(c.Tunnel.Hub)
+			return ip != "" && ip == c.NodeAddress(c.Tunnel.Hub)
 		}
 		return c.UsesAddress(ip)
 	}
@@ -252,7 +252,7 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 	for _, node := range tc.Nodes {
 		found := false
 		for name := range c.Machines {
-			if node != "" && c.ClientAddress(name) == node {
+			if node != "" && c.NodeAddress(name) == node {
 				found = true
 				break
 			}
@@ -279,8 +279,8 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 		return Access{}, errors.New("unexpected or expired Kubernetes CA or certificate")
 	}
 	if c.Tunnel != nil {
-		hub := c.ClientAddress(c.Tunnel.Hub)
-		if len(tc.Endpoints) != 1 || c.Tunnel.Operator != nil && cl.Cluster.Server != "https://"+hub+":6443" {
+		hub := c.NodeAddress(c.Tunnel.Hub)
+		if len(tc.Endpoints) != 1 || cl.Cluster.Server != "https://"+hub+":6443" {
 			return Access{}, errors.New("installed clients must target the enrolled hub address")
 		}
 		a.talosHub = hub

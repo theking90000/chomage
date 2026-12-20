@@ -23,7 +23,7 @@ func TestKubernetesSingleSurvivingGateway(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := gatewayFixture()
 		c.Machines["c"] = intent.Machine{Role: "controlplane"}
-		c.Tunnel.Peers["c"] = intent.TunnelPeer{Address: "10.68.0.4"}
+		c.Tunnel.Peers["c"] = intent.WireGuardPeer{Address: "10.68.0.4"}
 		c.Tunnel.Members["10.68.0.4"] = intent.NetworkMember{Machine: "c", Address: "10.68.0.4"}
 		hub := netip.MustParseAddrPort("10.68.0.1:6443")
 		survivor := netip.MustParseAddrPort("10.68.0.2:6443")
@@ -114,7 +114,7 @@ func TestKubernetesProbeDeadline(t *testing.T) {
 func TestKubernetesReconnect(t *testing.T) {
 	c := gatewayFixture()
 	c.Machines["c"] = intent.Machine{Role: "controlplane"}
-	c.Tunnel.Peers["c"] = intent.TunnelPeer{Address: "10.68.0.4"}
+	c.Tunnel.Peers["c"] = intent.WireGuardPeer{Address: "10.68.0.4"}
 	c.Tunnel.Members["10.68.0.4"] = intent.NetworkMember{Machine: "c", Address: "10.68.0.4", Endpoint: "192.0.2.4:51820"}
 	identity := testTLS(t)
 	client := identity.Clone()
@@ -125,7 +125,7 @@ func TestKubernetesReconnect(t *testing.T) {
 	var writes atomic.Int32
 	var value atomic.Value
 	for _, name := range c.ControlPlanes() {
-		ip := netip.MustParseAddr(c.ClientAddress(name))
+		ip := netip.MustParseAddr(c.NodeAddress(name))
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if len(r.TLS.VerifiedChains) == 0 {
 				t.Error("missing verified client certificate")
@@ -176,7 +176,7 @@ func TestKubernetesReconnect(t *testing.T) {
 	defer tr.CloseIdleConnections()
 	const url = "https://10.68.0.1:6443/api/v1/namespaces/test/configmaps"
 	for _, name := range c.ControlPlanes() {
-		ip := netip.MustParseAddr(c.ClientAddress(name))
+		ip := netip.MustParseAddr(c.NodeAddress(name))
 		for _, failure := range []string{"offline", "unready"} {
 			t.Run(name+"/"+failure, func(t *testing.T) {
 				if failure == "offline" {

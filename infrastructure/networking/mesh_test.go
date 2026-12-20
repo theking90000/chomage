@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/configuration/intent"
 )
 
 var (
@@ -22,6 +24,11 @@ func example(t testing.TB) (Mesh, map[string][]byte) {
 		APICIDRs:       []netip.Prefix{prefix("10.55.0.0/28")},
 		PodCIDRs:       []netip.Prefix{prefix("10.244.0.0/16")},
 		TransportCIDRs: []netip.Prefix{prefix("198.51.100.40/32"), prefix("203.0.113.17/32")},
+		Members: intent.Topology{
+			"10.68.0.1": {Address: "10.68.0.1", Machine: "hub", Endpoint: "192.0.2.10:51820", Relay: true},
+			"10.68.0.2": {Address: "10.68.0.2", Machine: "nat"},
+			"10.68.0.3": {Address: "10.68.0.3", Machine: "metal"},
+		},
 		Nodes: map[string]Node{
 			"hub":   {Link: "ens3", ControlPlane: true, IPv4: prefix("192.0.2.10/32"), Gateway4: addr("192.0.2.254"), IPv6: prefix("2001:db8:18::10/128"), Gateway6: addr("fe80::1"), Resolvers: []netip.Addr{addr("192.0.2.53"), addr("2001:db8:18::53")}, Tunnel: addr("10.68.0.1")},
 			"nat":   {Link: "eth0", DHCP4: true, Tunnel: addr("10.68.0.2")},

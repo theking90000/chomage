@@ -176,7 +176,7 @@ func (cl client) controlPlaneRequests(ctx context.Context, name string, verify f
 
 // SwitchRelay uses the same conditional protocol as a normal network edit.
 // The caller has verified the target hardware and current WireGuard layout.
-func SwitchRelay(ctx context.Context, c intent.Config, a observe.Access, name string, t *intent.Tunnel, from, to string, verify func(context.Context) error) error {
+func SwitchRelay(ctx context.Context, c intent.Config, a observe.Access, name string, t *intent.ResolvedNetwork, from, to string, verify func(context.Context) error) error {
 	cl, closeClient, err := open(ctx, c, a)
 	if err != nil {
 		return err

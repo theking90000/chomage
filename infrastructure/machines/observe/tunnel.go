@@ -10,8 +10,11 @@ import (
 )
 
 // Collect only public network status, never the WireGuard configuration.
-func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.Tunnel, routes map[string]networking.RouteStatus) error {
+func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.ResolvedNetwork, routes map[string]networking.RouteStatus) error {
 	t := c.Tunnel
+	if !t.HasManagementPeer() {
+		return errShape
+	}
 	plan, err := networking.Plan(t, name)
 	if err != nil {
 		return errShape
@@ -50,7 +53,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	// The recovery socket must already be reachable. For an enrolled
 	// worker, verify the live port against stored config before editing it.
 	port := plan.ListenPort
-	if live := ifaces["wg0"].Wireguard; live != nil && !t.RecoveryEndpoint(name) && t.Operator != nil && (previous == nil || previous == t) {
+	if live := ifaces["wg0"].Wireguard; live != nil && !t.RecoveryEndpoint(name) && (previous == nil || previous == t) {
 		if !intent.TunnelUDPPort(int(live.ListenPort)) || live.ListenPort == 4789 {
 			return networking.ErrLinkMismatch
 		}
@@ -65,8 +68,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	// topology. A mixed pair still requires another verified observation.
 	extending := previous != nil && previous != t
 	// A member extension never enrolls, removes or rotates the operator.
-	if extending && ((t.Operator == nil) != (previous.Operator == nil) ||
-		t.Operator != nil && *t.Operator != *previous.Operator) {
+	if extending && (!previous.HasManagementPeer() || *t.Operator != *previous.Operator) {
 		return networking.ErrLinkMismatch
 	}
 	if routes == nil {
@@ -76,7 +78,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 		return err
 	}
 	var drift *networking.WireGuard
-	if err = networking.CheckPeers(t, name, wg.Peers); (err != nil || port != plan.ListenPort) && !extending && t.Operator != nil {
+	if err = networking.CheckPeers(t, name, wg.Peers); (err != nil || port != plan.ListenPort) && !extending {
 		drift, err = networking.ObservedWireGuard(t, name, ifaces["wg0"], routes)
 		if err != nil {
 			return err

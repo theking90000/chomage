@@ -58,7 +58,7 @@ type Mesh struct {
 	AdminCIDRs, APICIDRs, PodCIDRs, TransportCIDRs []netip.Prefix
 	AdminAPI                                       bool
 	OverlayPort, MTU                               uint16
-	Operator                                       *intent.TunnelPeer
+	Operator                                       *intent.WireGuardPeer
 }
 
 // PublicKey derives a canonical WireGuard public key. The caller supplies
@@ -185,8 +185,7 @@ func (n Node) checkTunnelAddress(a netip.Addr) error {
 	return nil
 }
 
-// The signed Tunnel owns the address pool. Require the selected operator
-// lease and both APIs to agree exactly before enabling a roaming endpoint.
+// The recovery address and both API grants must agree exactly.
 func (m Mesh) validateOperator() error {
 	op := m.Operator
 	if !intent.TransportSource(m.Endpoint.Addr().String()) || len(m.TransportCIDRs) != 0 {
@@ -198,13 +197,13 @@ func (m Mesh) validateOperator() error {
 	}
 	a := m.AdminCIDRs[0].Addr()
 	if !a.Is4() || !a.IsPrivate() || m.AdminCIDRs[0].Bits() != 32 || op.Address != a.String() ||
-		op.Source != "" || !intent.TunnelKey(op.PublicKey) {
-		return errors.New("expected an independent operator public key and private IPv4 host address without a source")
+		!intent.TunnelKey(op.PublicKey) {
+		return errors.New("expected an independent operator public key and private IPv4 host address")
 	}
-	for name, n := range m.Nodes {
-		if name == m.Hub && !n.ControlPlane || m.Members == nil && name != m.Hub && n.ControlPlane {
-			return errors.New("operator access requires a control plane gateway and explicit memberships for additional control planes")
-		}
+	if !m.Nodes[m.Hub].ControlPlane {
+		return errors.New("operator access requires a control plane gateway")
+	}
+	for _, n := range m.Nodes {
 		if n.PublicKey == op.PublicKey {
 			return errKey
 		}
@@ -221,6 +220,9 @@ func (m Mesh) Validate() error {
 	hub, ok := m.Nodes[m.Hub]
 	if !ok || len(m.Nodes) > 256 {
 		return errors.New("expected a named hub and between 1 and 256 mesh nodes")
+	}
+	if m.Members[hub.Tunnel.String()].Endpoint != m.Endpoint.String() {
+		return errors.New("the gateway requires a matching NetworkMember endpoint")
 	}
 	if m.Operator != nil {
 		if err := m.validateOperator(); err != nil {
@@ -279,6 +281,9 @@ func (m Mesh) Validate() error {
 		}
 		if !n.Tunnel.Is4() || !n.Tunnel.IsPrivate() || tunnels[n.Tunnel] {
 			return errors.New("unique private IPv4 tunnel addresses required")
+		}
+		if m.Members[n.Tunnel.String()].Address != n.Tunnel.String() {
+			return errors.New("each node requires a matching NetworkMember")
 		}
 		if !intent.TunnelKey(n.PublicKey) || keys[n.PublicKey] {
 			return errKey

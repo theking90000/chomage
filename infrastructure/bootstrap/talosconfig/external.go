@@ -100,12 +100,12 @@ func verifiedMachine(raw []byte, c intent.Config, name string) (map[string]objec
 // WithNetworks makes a single verified edit for all interfaces. Only the
 // peer, route and UDP fields may change on the management interface.
 func WithNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
-	return ExistingNetworks(raw, c, name, observed, keys, "", intent.TunnelPeer{})
+	return ExistingNetworks(raw, c, name, observed, keys, "", intent.WireGuardPeer{})
 }
 
 // ExistingNetworks preserves a previously admitted peer on this host. The
 // caller authenticates its assignment from the full, unlocked inventory.
-func ExistingNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte, prepared string, peer intent.TunnelPeer) ([]byte, error) {
+func ExistingNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte, prepared string, peer intent.WireGuardPeer) ([]byte, error) {
 	if c.Tunnel == nil || c.Tunnel.Operator == nil || c.Validate() != nil {
 		return nil, errExternal
 	}
@@ -137,7 +137,7 @@ func networkEdit(raw []byte, c intent.Config, name string, observed *networking.
 	if observed == nil {
 		observed = &desired
 	}
-	if !matchesWireGuard(wg, *observed) || c.Tunnel.Operator != nil && !reflect.DeepEqual(before[udpID], wireRule(*observed)) {
+	if !matchesWireGuard(wg, *observed) || !reflect.DeepEqual(before[udpID], wireRule(*observed)) {
 		return nil, errExternal
 	}
 
@@ -177,15 +177,13 @@ func networkEdit(raw []byte, c intent.Config, name string, observed *networking.
 		}
 		same = same && reflect.DeepEqual(before[id], doc)
 	}
-	if !matchesWireGuard(wg, desired) || c.Tunnel.Operator != nil && !reflect.DeepEqual(before[udpID], wireRule(desired)) {
+	if !matchesWireGuard(wg, desired) || !reflect.DeepEqual(before[udpID], wireRule(desired)) {
 		fields := wireFields(desired)
 		if fields == nil {
 			return nil, errExternal
 		}
 		maps.Copy(wg, fields)
-		if c.Tunnel.Operator != nil {
-			before[udpID] = wireRule(desired)
-		}
+		before[udpID] = wireRule(desired)
 	} else if same {
 		return nil, nil
 	}

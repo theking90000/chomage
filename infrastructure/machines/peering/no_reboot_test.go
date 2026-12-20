@@ -24,7 +24,7 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 				hosts[name] = observe.HostNetwork{Boot: bootID, Evidence: &reconcile.TunnelEvidence{}}
 				configs[name] = "before"
 			}
-			ipName := map[string]string{"192.0.2.10": "hub", "10.68.0.2": "edge"}
+			ipName := map[string]string{"10.68.0.1": "hub", "10.68.0.2": "edge"}
 			var events []string
 			boot := bootID
 			readsAfterWrite := 0
@@ -151,7 +151,7 @@ func TestControlPlaneRequestsOnlyChangeSelectedMachine(t *testing.T) {
 		"b":      {Role: "controlplane", Address: "192.0.2.11", Identity: intent.Identity{UUID: bootID}, Hostname: "cp-two"},
 		"c":      {Role: "controlplane", Address: "192.0.2.12"},
 		"worker": {Role: "worker"},
-	}, Tunnel: &intent.Tunnel{Hub: "a", Peers: map[string]intent.TunnelPeer{
+	}, Tunnel: &intent.ResolvedNetwork{Hub: "a", Peers: map[string]intent.WireGuardPeer{
 		"a": {Address: "10.68.0.1"}, "b": {Address: "10.68.0.2"}, "c": {Address: "10.68.0.3"},
 	}}}
 	raw := `version: v1alpha1

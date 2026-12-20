@@ -114,14 +114,12 @@ func TestPrivateInputBoundaries(t *testing.T) {
 func TestPublicCommissioningUsesPrivateOperatorEndpoint(t *testing.T) {
 	c, dir := syntheticClientsAt(t, nodeIP)
 	c = withTunnel(t, c)
-	s, _ := operatorFixture(t, false)
-	c.Tunnel.Operator = s.m.tunnel.Operator
 	ctx := t.Context()
 	t.Setenv("PATH", t.TempDir())
 	native, err := open(ctx, c, dir, intent.Installing)
 	must(t, err)
 	defer native.close()
-	if native.m.clientIP != nodeIP {
+	if native.m.nodeIP != nodeIP {
 		t.Fatal("wrong native endpoint")
 	}
 	c.Cluster.Trust.Pending = intent.StartingEtcd

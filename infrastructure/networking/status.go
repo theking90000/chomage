@@ -86,7 +86,7 @@ var (
 // CheckLink verifies a public network snapshot. On virtual links Talos
 // accepts up or unknown. ethtool can report carrier=false while the kernel
 // confirms the link is running. Positive flags and the exact /32 matter.
-func CheckLink(t *intent.Tunnel, name string, port uint16, links map[string]LinkStatus, addresses map[string]AddressStatus) error {
+func CheckLink(t *intent.ResolvedNetwork, name string, port uint16, links map[string]LinkStatus, addresses map[string]AddressStatus) error {
 	if t == nil || t.Peers[name].PublicKey == "" {
 		return ErrLinkMismatch
 	}
@@ -142,7 +142,7 @@ func CheckLink(t *intent.Tunnel, name string, port uint16, links map[string]Link
 
 // The operator identity belongs to a remote client. No machine can own its
 // address or key, or grant it access through a second WireGuard interface.
-func operatorAlias(op intent.TunnelPeer, links map[string]LinkStatus, addresses map[string]AddressStatus) bool {
+func operatorAlias(op intent.WireGuardPeer, links map[string]LinkStatus, addresses map[string]AddressStatus) bool {
 	ip, err := netip.ParseAddr(op.Address)
 	if err != nil || !ip.Is4() {
 		return true
@@ -185,13 +185,9 @@ const RoutedMetric = 3072
 
 // Strip learned roaming endpoints. Only configured destinations have
 // keepalives. Never retain client transport addresses in observations.
-func publicPeers(t *intent.Tunnel, status []PeerStatus) ([]peer, error) {
+func publicPeers(status []PeerStatus) ([]peer, error) {
 	if status == nil {
 		return nil, ErrLinkMismatch
-	}
-	sources := map[string]string{}
-	for _, node := range t.Peers {
-		sources[node.PublicKey] = node.Source
 	}
 	seen := map[string]bool{}
 	var peers []peer
@@ -208,10 +204,7 @@ func publicPeers(t *intent.Tunnel, status []PeerStatus) ([]peer, error) {
 		}
 		switch got.PersistentKeepaliveInterval {
 		case "0s":
-			source := sources[got.PublicKey]
-			if got.Endpoint != "" && (t.Operator == nil && t.Hub != "" || source != "") && (ep.Addr().String() != source || !intent.TransportSource(source)) {
-				return nil, ErrLinkMismatch
-			}
+			// WireGuard learns the return endpoint for outbound peers.
 		case "25s":
 			if err != nil || !intent.TransportSource(ep.Addr().String()) {
 				return nil, ErrLinkMismatch
@@ -226,14 +219,14 @@ func publicPeers(t *intent.Tunnel, status []PeerStatus) ([]peer, error) {
 }
 
 // CheckPeers compares every key, endpoint and exact set of allowed hosts.
-func CheckPeers(t *intent.Tunnel, name string, status []PeerStatus) error {
+func CheckPeers(t *intent.ResolvedNetwork, name string, status []PeerStatus) error {
 	_, err := ActiveRelay(t, name, status)
 	return err
 }
 
 // ActiveRelay accepts only a complete layout from the same planner as the
 // watcher. An authorized next hop is a runtime choice, not declared drift.
-func ActiveRelay(t *intent.Tunnel, name string, status []PeerStatus) (string, error) {
+func ActiveRelay(t *intent.ResolvedNetwork, name string, status []PeerStatus) (string, error) {
 	if t == nil {
 		return "", ErrLinkMismatch
 	}
@@ -242,17 +235,17 @@ func ActiveRelay(t *intent.Tunnel, name string, status []PeerStatus) (string, er
 			return relay, nil
 		}
 	}
-	// The zero-relay case includes offline and single-listener networks.
+	// Direct links need no relay.
 	return "", CheckPeersVia(t, name, status, "")
 }
 
-func CheckPeersVia(t *intent.Tunnel, name string, status []PeerStatus, relay string) error {
+func CheckPeersVia(t *intent.ResolvedNetwork, name string, status []PeerStatus, relay string) error {
 	if t == nil || t.Peers[name].PublicKey == "" || t.Hub != "" && t.Peers[t.Hub].PublicKey == "" {
 		return ErrLinkMismatch
 	}
 	if op := t.Operator; op != nil {
 		addr, err := t.OperatorAddress()
-		if err != nil || op.Address != addr || op.Source != "" || !intent.TunnelKey(op.PublicKey) {
+		if err != nil || op.Address != addr || !intent.TunnelKey(op.PublicKey) {
 			return ErrLinkMismatch
 		}
 	}
@@ -263,7 +256,7 @@ func CheckPeersVia(t *intent.Tunnel, name string, status []PeerStatus, relay str
 	if t.Hub == "" && len(want.Peers) == 0 && len(status) == 0 {
 		return nil
 	}
-	got, err := publicPeers(t, status)
+	got, err := publicPeers(status)
 	if err != nil || len(got) != len(want.Peers) {
 		return ErrLinkMismatch
 	}
@@ -283,12 +276,12 @@ func CheckPeersVia(t *intent.Tunnel, name string, status []PeerStatus, relay str
 // ObservedWireGuard admits a change only from an identifiable managed
 // layout. All node routes and the isolated recovery pair must still exist.
 // External hosts are distinguished by a dedicated kernel route metric.
-func ObservedWireGuard(t *intent.Tunnel, name string, link LinkStatus, routes map[string]RouteStatus) (*WireGuard, error) {
+func ObservedWireGuard(t *intent.ResolvedNetwork, name string, link LinkStatus, routes map[string]RouteStatus) (*WireGuard, error) {
 	op := t.Operator
 	if op == nil || link.Wireguard == nil {
 		return nil, ErrLinkMismatch
 	}
-	peers, err := publicPeers(t, link.Wireguard.Peers)
+	peers, err := publicPeers(link.Wireguard.Peers)
 	pool, e := netip.ParsePrefix(t.Subnet)
 	if err != nil || e != nil {
 		return nil, ErrLinkMismatch
@@ -404,7 +397,7 @@ func (r RouteStatus) kernelLocal(id, own, device string) bool {
 // Talos v1.14.8 installs each rendered IPv4 destination with link scope
 // and DefaultRouteMetric (1024). Its main-table IPv4 RouteID omits the
 // outgoing interface, so also check both the link name and kernel index.
-func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]RouteStatus) bool {
+func RoutesMatch(t *intent.ResolvedNetwork, name string, index uint32, routes map[string]RouteStatus) bool {
 	if t == nil || t.Peers[name].Address == "" || len(routes) == 0 {
 		return false
 	}
@@ -412,7 +405,7 @@ func RoutesMatch(t *intent.Tunnel, name string, index uint32, routes map[string]
 	return err == nil && matchRoutes(t, name, index, routes, plan.Routes)
 }
 
-func matchRoutes(t *intent.Tunnel, name string, index uint32, routes map[string]RouteStatus, expected []route) bool {
+func matchRoutes(t *intent.ResolvedNetwork, name string, index uint32, routes map[string]RouteStatus, expected []route) bool {
 	device := t.LinkName()
 	pool, err := netip.ParsePrefix(t.Subnet)
 	if err != nil || index == 0 {

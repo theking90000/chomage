@@ -15,7 +15,6 @@ All `chomage.dev/v1` resources are namespaced. Each kind links to its field refe
 | [Registry](registry.md) | [registries](../../applications/chomage/crds/chart/crds/registries.yaml) | An OCI repository prefix and optional pull credential |
 | [RepositoryApplication](repository-application.md) | [repositoryapplications](../../applications/chomage/crds/chart/crds/repositoryapplications.yaml) | A release with explicit access to the instance repository |
 | [RetiredMachine](retired-machine.md) | [retiredmachines](../../applications/chomage/crds/chart/crds/retiredmachines.yaml) | The name and hardware UUID of a withdrawn host |
-| [Tunnel](tunnel.md) | [tunnels](../../applications/chomage/crds/chart/crds/tunnels.yaml) | Historical WireGuard assignments, retained for inspection only |
 
 ## Document fields
 

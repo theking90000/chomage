@@ -154,7 +154,7 @@ func fixture(t *testing.T, ready bool) (*session, *transcript) {
 	s.voters = func() ([]*machine.EtcdMember, error) {
 		f.reads.Add(1)
 		fields := strings.Fields(f.talos["etcd members"])
-		if len(fields) != 14 || fields[8] != s.m.clientIP {
+		if len(fields) != 14 || fields[8] != s.m.nodeIP {
 			return nil, ErrIdentity
 		}
 		id, err := strconv.ParseUint(fields[9], 16, 64)
@@ -167,7 +167,7 @@ func fixture(t *testing.T, ready bool) (*session, *transcript) {
 			return nil, ErrPending
 		}
 		lines := strings.Split(strings.TrimSpace(raw), "\n")
-		if len(lines) < 5 || strings.Join(strings.Fields(lines[0]), " ") != "NODE "+s.m.clientIP {
+		if len(lines) < 5 || strings.Join(strings.Fields(lines[0]), " ") != "NODE "+s.m.nodeIP {
 			return nil, ErrUnsafe
 		}
 		svc := &machine.ServiceInfo{Id: "etcd", State: strings.Fields(lines[2])[1], Health: &machine.ServiceHealth{Unknown: strings.Contains(lines[3], "?")}, Events: &machine.ServiceEvents{}}
@@ -209,7 +209,7 @@ func fixture(t *testing.T, ready bool) (*session, *transcript) {
 			return nil, nil
 		}
 		row := strings.Fields(lines[1])
-		if len(row) != 10 || row[0] != s.m.clientIP {
+		if len(row) != 10 || row[0] != s.m.nodeIP {
 			return nil, nil
 		}
 		info := &machine.FileInfo{RelativeName: row[9], Xattrs: []*machine.Xattr{{Name: "security.selinux", Data: []byte(row[8])}}}

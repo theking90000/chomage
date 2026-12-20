@@ -24,7 +24,7 @@ func apiRecord(ip string) object {
 	return kind("StaticHostConfig", object{"name": ip, "hostnames": []any{privateAPIHost}})
 }
 
-func apiRecords(t *intent.Tunnel) []object {
+func apiRecords(t *intent.ResolvedNetwork) []object {
 	var records []object
 	// Include all control planes in this host's verified peer set, even
 	// outbound peers. Waiting declarations have no prepared route here.

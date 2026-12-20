@@ -95,7 +95,7 @@ func removeVoter(ctx context.Context, c intent.Config, a observe.Access, id uint
 	if err != nil {
 		return err
 	}
-	ip := c.ClientAddress(c.Tunnel.Hub)
+	ip := c.NodeAddress(c.Tunnel.Hub)
 	api, err := clients.NewTalos(ctx, raw, cluster, ip)
 	if err != nil {
 		return err

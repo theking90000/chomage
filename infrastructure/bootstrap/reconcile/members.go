@@ -15,7 +15,7 @@ type Members struct {
 	extended         map[string]bool
 }
 
-var errMembers = errors.New("expected a bound Tunnel or a verified member network transition")
+var errMembers = errors.New("expected a bound management network or a verified member network transition")
 
 // NewMembers accepts a complete bound inventory or an authenticated member
 // projection before installation. Only current members can be extended.
@@ -70,7 +70,7 @@ func (m Members) Compare(s State) Plan { return compare(m.current, s, &m) }
 
 // Retain includes a declared member only on a host that already routes to
 // it. It grants no membership or permission to contact the pending machine.
-func (m *Members) Retain(host, worker string, declared *intent.Tunnel) error {
+func (m *Members) Retain(host, worker string, declared *intent.ResolvedNetwork) error {
 	if m.desired.Tunnel == nil {
 		m.desired = m.current
 		m.desired.Tunnel = m.current.Tunnel.WithPreparedPeer(worker, declared.Peers[worker])

@@ -85,7 +85,9 @@ func memberIntent(t *testing.T, phase string) intent.Config {
 			m.Identity.MAC = fmt.Sprintf("02:00:00:00:00:%d", 10+i)
 			key, err := networking.PublicKey(bytes.Repeat([]byte{byte(0x60 + i)}, 32))
 			mustMember(t, err)
-			c.Tunnel.Peers[name] = intent.TunnelPeer{Address: fmt.Sprintf("10.68.0.%d", i+1), PublicKey: key, Source: fmt.Sprintf("203.0.113.%d", 10+i)}
+			address := fmt.Sprintf("10.68.0.%d", i+1)
+			c.Tunnel.Peers[name] = intent.WireGuardPeer{Address: address, PublicKey: key}
+			c.Tunnel.Members[address] = intent.NetworkMember{Machine: name, Address: address}
 		}
 		c.Machines[name] = m
 	}
@@ -133,14 +135,10 @@ func memberTranscript(t *testing.T, c intent.Config) *memberFake {
 	nodes := []string{}
 	for i, name := range c.Names() {
 		m := c.Machines[name]
-		memberIP := c.NodeAddress(name)
-		ip := memberIP
-		if name == c.Tunnel.Hub && c.Tunnel.Operator == nil {
-			ip = m.Address
-		}
+		ip := c.NodeAddress(name)
 		d := map[string]string{}
 		f.talosData[ip] = d
-		replace := strings.NewReplacer(hubIP, ip, "59e927e5-2450-46c9-8682-07af5d6e0fd8", m.Identity.UUID, "talos-alpha", m.Hostname, "controlplane", m.Role, "123abc", "123abc123abc123a")
+		replace := strings.NewReplacer(hubNodeIP, ip, "59e927e5-2450-46c9-8682-07af5d6e0fd8", m.Identity.UUID, "talos-alpha", m.Hostname, "controlplane", m.Role, "123abc", "123abc123abc123a")
 		for key, value := range base.ts {
 			if (key == "etcd members" || key == observedListeners || key == "get services --output json") && m.Role == "worker" {
 				continue
@@ -166,13 +164,13 @@ func memberTranscript(t *testing.T, c intent.Config) *memberFake {
 				d[imageQuery] = record("UnattendedInstallStatuses.runtime.talos.dev", "runtime", "unattended-install", `{"phase":"installed","image":"`+release.Installer+`"}`)
 			}
 		}
-		d[observedAddresses] = strings.NewReplacer(`"node":"`+hubIP+`"`, `"node":"`+ip+`"`, hubIP, m.Address, "10.68.0.1", memberIP).Replace(base.ts[observedAddresses])
+		d[observedAddresses] = strings.NewReplacer(hubNodeIP, ip, hubIP, m.Address).Replace(base.ts[observedAddresses])
 		f.setPeers(c, name)
 		nodes = append(nodes, fmt.Sprintf(`{"metadata":{"name":%q,"uid":"9127637a-7789-4bb3-b366-%012d","labels":{%s"kubernetes.io/hostname":%q,"kubernetes.io/arch":%q}},"status":{
 			"addresses":[{"type":"InternalIP","address":%q}],"allocatable":{"memory":"1Gi"},
 			"nodeInfo":{"systemUUID":%q,"bootID":%q,"architecture":%q,"kubeletVersion":"v1.37.1","operatingSystem":"linux"},
 			"conditions":[{"type":"Ready","status":"True"},{"type":"MemoryPressure","status":"False"},{"type":"DiskPressure","status":"False"},{"type":"PIDPressure","status":"False"}]}}`,
-			m.Hostname, i+1, controlLabel, m.Hostname, m.Arch, memberIP, m.Identity.UUID, boot, m.Arch))
+			m.Hostname, i+1, controlLabel, m.Hostname, m.Arch, ip, m.Identity.UUID, boot, m.Arch))
 	}
 	f.kubeData[nodesPath] = `{"apiVersion":"v1","kind":"NodeList","items":[` + strings.Join(nodes, ",") + `]}`
 	return f
@@ -183,12 +181,8 @@ func (f *memberFake) setPeers(c intent.Config, name string) {
 	ip := c.NodeAddress(name)
 	peers := []networking.PeerStatus{}
 	if name == hub {
-		if c.Tunnel.Operator == nil {
-			ip = c.Machines[hub].Address
-		}
-		if op := c.Tunnel.Operator; op != nil {
-			peers = append(peers, networking.PeerStatus{PublicKey: op.PublicKey, AllowedIPs: []string{op.Address + "/32"}, PersistentKeepaliveInterval: "0s"})
-		}
+		op := c.Tunnel.Operator
+		peers = append(peers, networking.PeerStatus{PublicKey: op.PublicKey, AllowedIPs: []string{op.Address + "/32"}, PersistentKeepaliveInterval: "0s"})
 		for _, other := range c.Names() {
 			if other != name {
 				p := c.Tunnel.Peers[other]

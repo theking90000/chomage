@@ -198,7 +198,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 				expected[t.name] = c.NodeAddress(name)
 			}
 			if leaderIP == "" || t.etcdHealthy {
-				leaderIP = c.ClientAddress(name)
+				leaderIP = c.NodeAddress(name)
 			}
 		}
 	}

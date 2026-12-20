@@ -39,7 +39,7 @@ func (s *session) network() error {
 	if m.tunnel == nil {
 		return nil
 	}
-	t := &m.tunnel.Tunnel
+	t := &m.tunnel.ResolvedNetwork
 	err = networking.CheckLink(t, t.Hub, m.tunnel.listenPort, ifaces, addresses)
 	if errors.Is(err, networking.ErrLinkPending) {
 		return fmt.Errorf("%w, WireGuard interface", ErrPending)
@@ -48,14 +48,12 @@ func (s *session) network() error {
 	if err != nil || networking.CheckPeers(t, t.Hub, link.Wireguard.Peers) != nil {
 		return fmt.Errorf("%w, WireGuard hub or peer identity", ErrIdentity)
 	}
-	if t.Operator != nil {
-		status, err := list[networking.RouteStatus](s, routes)
-		if err != nil {
-			return err
-		}
-		if !networking.RoutesMatch(t, t.Hub, link.Index, status) {
-			return fmt.Errorf("%w, WireGuard operator route", ErrIdentity)
-		}
+	status, err := list[networking.RouteStatus](s, routes)
+	if err != nil {
+		return err
+	}
+	if !networking.RoutesMatch(t, t.Hub, link.Index, status) {
+		return fmt.Errorf("%w, WireGuard operator route", ErrIdentity)
 	}
 	return nil
 }

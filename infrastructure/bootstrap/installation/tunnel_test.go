@@ -8,7 +8,7 @@ import (
 )
 
 func TestTunnelChecksPhysicalRoutesAndMTU(t *testing.T) {
-	c := intent.Config{Tunnel: &intent.Tunnel{Hub: "beacon", Subnet: "10.68.0.0/24"}, Machines: map[string]intent.Machine{"beacon": {Address: "10.2.0.1"}}}
+	c := intent.Config{Tunnel: &intent.ResolvedNetwork{Hub: "beacon", Subnet: "10.68.0.0/24"}, Machines: map[string]intent.Machine{"beacon": {Address: "10.2.0.1"}}}
 	link := debian.Link{Address: "10.2.0.1", PrefixLength: 32, Gateway: "10.2.0.2", MTU: 1480, Routes: []debian.Route{
 		{Destination: "0.0.0.0/0", Gateway: "10.2.0.2"},
 		{Destination: "10.2.0.2/32"},

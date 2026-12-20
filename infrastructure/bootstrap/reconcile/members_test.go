@@ -19,11 +19,20 @@ func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	network := intent.Tunnel{Name: "backbone", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	network.Peers = map[string]intent.TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: hubKey}}
+	network := intent.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24", Hub: "beacon"}
+	network.Peers = map[string]intent.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: hubKey}}
+	op, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.Operator = &intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: op}
+	network.Members = intent.Topology{
+		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: network.Endpoint},
+		"10.68.0.2": {Address: "10.68.0.2", Machine: "west"},
+	}
 	c.Tunnel = &network
 	observed := s.Machines["beacon"]
-	observed.Tunnel = &TunnelEvidence{PublicKey: hubKey, Address: "10.68.0.1", InternalIP: "10.68.0.1", ListenPort: 51920}
+	observed.Tunnel = &TunnelEvidence{PublicKey: hubKey, Address: "10.68.0.1", InternalIP: "10.68.0.1", ListenPort: 51920, PeerCount: 1, OperatorKey: op, OperatorAddress: network.Operator.Address}
 	s.Machines["beacon"] = observed
 	s.Flux = Flux{}
 	current, err := NewMembers(c, nil)
@@ -43,7 +52,7 @@ func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Tunnel.Peers["west"] = intent.TunnelPeer{Address: "10.68.0.2", PublicKey: key, Source: "203.0.113.11"}
+	c.Tunnel.Peers["west"] = intent.WireGuardPeer{Address: "10.68.0.2", PublicKey: key}
 	c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = "west", intent.Prepared
 	selected := map[string]bool{"beacon": true}
 	updated, err := NewMembers(c, selected)
@@ -55,7 +64,7 @@ func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T)
 	if len(updated.Current().Machines) != 1 || updated.Compare(s).Converged() || !previous.Compare(s).Converged() {
 		t.Fatal("selection changed or old membership accepted")
 	}
-	observed.Tunnel.PeerCount = 1
+	observed.Tunnel.PeerCount = 2
 	if !updated.Compare(s).Converged() || previous.Compare(s).Converged() {
 		t.Fatal("approved additional peer was not required")
 	}

@@ -7,17 +7,17 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
-func TestOnlyTheEnrolledOperatorCanRoam(t *testing.T) {
+func TestRecoveryAndOutboundPeersCanRoam(t *testing.T) {
 	m, keys := example(t)
 	for _, k := range keys {
 		defer clear(k)
 	}
-	op := intent.TunnelPeer{PublicKey: m.Nodes["metal"].PublicKey, Address: "10.68.0.254"}
-	hub := intent.TunnelPeer{PublicKey: m.Nodes["hub"].PublicKey, Address: "10.68.0.1"}
-	spoke := intent.TunnelPeer{PublicKey: m.Nodes["nat"].PublicKey, Address: "10.68.0.2", Source: "198.51.100.40"}
-	network := &intent.Tunnel{
-		Endpoint: m.Endpoint.String(), Subnet: "10.68.0.0/24", Hub: "hub", Operator: &op,
-		Peers: map[string]intent.TunnelPeer{"hub": hub, "nat": spoke},
+	op := intent.WireGuardPeer{PublicKey: m.Nodes["metal"].PublicKey, Address: "10.68.0.254"}
+	hub := intent.WireGuardPeer{PublicKey: m.Nodes["hub"].PublicKey, Address: "10.68.0.1"}
+	spoke := intent.WireGuardPeer{PublicKey: m.Nodes["nat"].PublicKey, Address: "10.68.0.2"}
+	network := &intent.ResolvedNetwork{
+		Members: m.Members, Endpoint: m.Endpoint.String(), Subnet: "10.68.0.0/24", Hub: "hub", Operator: &op,
+		Peers: map[string]intent.WireGuardPeer{"hub": hub, "nat": spoke},
 	}
 	peers := []PeerStatus{
 		{PublicKey: op.PublicKey, PersistentKeepaliveInterval: "0s", AllowedIPs: []string{op.Address + "/32"}},
@@ -25,6 +25,7 @@ func TestOnlyTheEnrolledOperatorCanRoam(t *testing.T) {
 	}
 	for _, endpoint := range []string{"", "198.51.100.40:9877", "203.0.113.11:65535", "192.168.10.11:1"} {
 		peers[0].Endpoint = endpoint
+		peers[1].Endpoint = endpoint
 		if err := CheckPeers(network, "hub", peers); err != nil {
 			t.Fatal("legitimate operator roaming", err)
 		}
@@ -41,7 +42,6 @@ func TestOnlyTheEnrolledOperatorCanRoam(t *testing.T) {
 		func(p []PeerStatus) { p[0].PresharedKeyConfigured = true },
 		func(p []PeerStatus) { p[0].AllowedIPs = []string{op.Address + "/32", spoke.Address + "/32"} },
 		func(p []PeerStatus) { p[0].PublicKey = p[1].PublicKey },
-		func(p []PeerStatus) { p[1].Endpoint = "203.0.113.7:1234" },
 	} {
 		changed := slices.Clone(peers)
 		change(changed)
@@ -55,9 +55,5 @@ func TestOnlyTheEnrolledOperatorCanRoam(t *testing.T) {
 	}
 	if CheckPeers(network, "nat", []PeerStatus{worker, peers[0]}) == nil {
 		t.Fatal("extra operator accepted on worker")
-	}
-	op.Source = spoke.Source
-	if CheckPeers(network, "hub", peers) == nil {
-		t.Fatal("operator with worker source accepted")
 	}
 }

@@ -27,7 +27,7 @@ type HostNetwork struct {
 
 // ExistingNetworks verifies registered members before enrollment. Only
 // supported network drift may remain. Flux need not yet be installed.
-func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, declared *intent.Tunnel) (map[string]HostNetwork, error) {
+func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, declared *intent.ResolvedNetwork) (map[string]HostNetwork, error) {
 	m, err := reconcile.NewMembers(current, nil)
 	if err != nil || declared == nil {
 		return nil, errMembers
@@ -40,7 +40,7 @@ func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, dec
 	return networks, nil
 }
 
-// CheckMembers verifies the current Tunnel platform without requiring Flux.
+// CheckMembers verifies the current cluster membership without requiring Flux.
 // For a prepared or installing member, extended marks the existing machines
 // that must already have the new peer set. The joining member is never read.
 func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[string]bool) error {
@@ -73,7 +73,7 @@ func (a Access) Joined(ctx context.Context, c intent.Config) (string, error) {
 type memberCheck struct {
 	members  reconcile.Members
 	joining  string
-	declared *intent.Tunnel
+	declared *intent.ResolvedNetwork
 	networks map[string]HostNetwork
 }
 

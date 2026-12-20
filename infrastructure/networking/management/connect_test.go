@@ -79,10 +79,10 @@ func TestCancelStalledTunnel(t *testing.T) {
 func gatewayFixture() intent.Config {
 	return intent.Config{
 		Machines: map[string]intent.Machine{"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "worker": {Role: "worker"}},
-		Tunnel: &intent.Tunnel{
-			Operator: &intent.TunnelPeer{Address: "10.68.0.254"},
+		Tunnel: &intent.ResolvedNetwork{
+			Operator: &intent.WireGuardPeer{Address: "10.68.0.254"},
 			Hub:      "a", Endpoint: "192.0.2.1:51820",
-			Peers: map[string]intent.TunnelPeer{"a": {Address: "10.68.0.1"}, "b": {Address: "10.68.0.2"}, "worker": {Address: "10.68.0.3"}},
+			Peers: map[string]intent.WireGuardPeer{"a": {Address: "10.68.0.1"}, "b": {Address: "10.68.0.2"}, "worker": {Address: "10.68.0.3"}},
 			Members: intent.Topology{
 				"10.68.0.1": {Machine: "a", Address: "10.68.0.1", Endpoint: "192.0.2.1:51820"},
 				"10.68.0.2": {Machine: "b", Address: "10.68.0.2", Endpoint: "192.0.2.2:51820"},

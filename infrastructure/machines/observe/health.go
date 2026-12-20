@@ -140,7 +140,7 @@ func combineVoters(names []string, reports []voterReport) (Health, error) {
 
 func voterHealth(ctx context.Context, a Access, c intent.Config, name string) (voterReport, error) {
 	var v voterReport
-	ip := c.ClientAddress(name)
+	ip := c.NodeAddress(name)
 	r := a.reader()
 	defer r.close()
 	r.talosHub = ip

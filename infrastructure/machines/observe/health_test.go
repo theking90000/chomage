@@ -46,7 +46,7 @@ func TestControlPlaneHealth(t *testing.T) {
 
 func TestPostRemovalVoters(t *testing.T) {
 	c := intent.Config{Machines: map[string]intent.Machine{"a": {Role: "controlplane", Hostname: "alpha"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"}},
-		Tunnel: &intent.Tunnel{Peers: map[string]intent.TunnelPeer{"a": {Address: hubNodeIP}, "b": {Address: eastIP}, "c": {Address: westIP}}}}
+		Tunnel: &intent.ResolvedNetwork{Peers: map[string]intent.WireGuardPeer{"a": {Address: hubNodeIP}, "b": {Address: eastIP}, "c": {Address: westIP}}}}
 	members := []*machine.EtcdMember{
 		{Hostname: "alpha", Id: 1, PeerUrls: []string{"https://10.68.0.1:2380"}, ClientUrls: []string{"https://10.68.0.1:2379"}},
 		{Hostname: "b", Id: 2, PeerUrls: []string{"https://10.68.0.2:2380"}, ClientUrls: []string{"https://10.68.0.2:2379"}},

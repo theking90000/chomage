@@ -1,9 +1,7 @@
 package intent
 
 import (
-	"bytes"
 	"maps"
-	"reflect"
 	"testing"
 )
 
@@ -15,13 +13,13 @@ func TestOperatorAddress(t *testing.T) {
 		"10.0.0.0/10":      "10.63.255.254",
 		"172.16.0.0/12":    "172.31.255.254",
 	} {
-		got, err := (Tunnel{Subnet: subnet}).OperatorAddress()
+		got, err := (ResolvedNetwork{Subnet: subnet}).OperatorAddress()
 		if err != nil || got != want {
 			t.Fatal("wrong last host", subnet, got, err)
 		}
 	}
 	for _, invalid := range []string{"", "10.68.0.1/24", "10.68.0.0/31", "10.0.0.0/8", "192.0.2.0/24", "fd00::/64"} {
-		if got, err := (Tunnel{Subnet: invalid}).OperatorAddress(); err == nil || got != "" {
+		if got, err := (ResolvedNetwork{Subnet: invalid}).OperatorAddress(); err == nil || got != "" {
 			t.Fatal("operator allocated from invalid subnet", invalid)
 		}
 	}
@@ -29,63 +27,30 @@ func TestOperatorAddress(t *testing.T) {
 
 func TestOperatorCapacityWithExplicitAddresses(t *testing.T) {
 	c := enrollment(t)
-	trust := c.Cluster.Trust
-	c.Cluster.Trust = Trust{}
-	n := Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/30"}
-	c.Tunnel = &n
-	if _, err := Split(c); err != nil {
-		t.Fatal(err)
-	}
-	worker := Machine{Role: "worker", Address: "192.168.10.11"}
-	c.Machines["west"] = worker
-	if _, err := Split(c); err == nil {
-		t.Fatal("new /30 Tunnel had no room for an operator")
-	}
-	delete(c.Machines, "west")
-	op := TunnelPeer{Address: "10.68.0.2", PublicKey: testTunnelKey(t, 3)}
-	n.Operator = &op
-	if _, err := Split(c); err == nil {
-		t.Fatal("preseeded operator")
-	}
-	n.Peers = map[string]TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: testTunnelKey(t, 1)}}
-	c.Cluster.Trust = trust
+	c.Tunnel = managementNetwork(t)
+	c.Tunnel.Subnet = "10.68.0.0/30"
+	c.Tunnel.Operator.Address = "10.68.0.2"
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	c.Machines["west"] = worker
+	c.Machines["west"] = Machine{Role: "worker", Address: "192.168.10.11"}
 	if c.ValidateCredentials() == nil {
-		t.Fatal("queued worker overcommitted enrolled Tunnel")
+		t.Fatal("queued worker overcommitted management network")
 	}
-	n.Operator = nil
-	if err := c.ValidateCredentials(); err != nil {
-		t.Fatal("legacy /30 lost its second machine slot", err)
-	}
-
 }
 
-func TestTunnelOperatorIsSeparateAndStable(t *testing.T) {
+func TestRecoveryPeerIsSeparate(t *testing.T) {
 	c := waitingWorkers(t)
-	op := TunnelPeer{Address: "10.68.0.254", PublicKey: testTunnelKey(t, 3)}
-	c.Tunnel.Operator = &op
-	docs, err := Split(c)
-	if err != nil {
-		t.Fatal(err)
+	op := *c.Tunnel.Operator
+	if c.NodeAddress("operator") != "" || len(c.Enrolled().Machines) != 1 || len(c.Tunnel.Peers) != 1 {
+		t.Fatal("operator became a machine")
 	}
-	parsed, err := docs.Draft()
-	if err != nil || !reflect.DeepEqual(c, parsed) || parsed.NodeAddress("operator") != "" ||
-		len(parsed.Enrolled().Machines) != 1 || len(parsed.Tunnel.Peers) != 1 {
-		t.Fatal("operator became a machine or broke the resource round trip", err)
-	}
-	if !bytes.Contains(docs["tunnel.yaml"], []byte("operator:")) || bytes.Contains(docs["machine-beacon.yaml"], []byte(op.PublicKey)) {
-		t.Fatal("operator declared in wrong resource")
-	}
-	reused := c.Tunnel.WithPreparedPeer("west", TunnelPeer{Address: "10.68.0.2", PublicKey: op.PublicKey})
+	reused := c.Tunnel.WithPreparedPeer("west", WireGuardPeer{Address: "10.68.0.2", PublicKey: op.PublicKey})
 	if reused.validate(c, true) == nil {
 		t.Fatal("worker reused the operator key")
 	}
-	for _, bad := range []TunnelPeer{
+	for _, bad := range []WireGuardPeer{
 		{}, {Address: op.Address, PublicKey: "invalid"}, {Address: op.Address, PublicKey: c.Tunnel.Peers["beacon"].PublicKey},
-		{Address: op.Address, PublicKey: op.PublicKey, Source: "203.0.113.12"},
 		{Address: "10.68.0.1", PublicKey: op.PublicKey}, {Address: "10.68.0.25", PublicKey: op.PublicKey},
 	} {
 		n := *c.Tunnel

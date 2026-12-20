@@ -30,7 +30,7 @@ func topology(t *testing.T, extra ...string) (networking.Mesh, map[string][]byte
 		AdminCIDRs:     []netip.Prefix{netip.MustParsePrefix("203.0.113.8/32")},
 		PodCIDRs:       []netip.Prefix{netip.MustParsePrefix("10.244.0.0/16")},
 		TransportCIDRs: []netip.Prefix{netip.MustParsePrefix("198.51.100.40/32")},
-		Nodes:          map[string]networking.Node{},
+		Nodes:          map[string]networking.Node{}, Members: intent.Topology{},
 	}
 	keys := map[string][]byte{}
 	ip := netip.MustParseAddr("10.68.0.1")
@@ -44,6 +44,11 @@ func topology(t *testing.T, extra ...string) (networking.Mesh, map[string][]byte
 			t.Fatal(err)
 		}
 		m.Nodes[name] = networking.Node{Link: "eth0", DHCP4: true, ControlPlane: name == m.Hub, PublicKey: public, Tunnel: ip}
+		member := intent.NetworkMember{Machine: name, Address: ip.String()}
+		if name == m.Hub {
+			member.Endpoint, member.Relay = m.Endpoint.String(), true
+		}
+		m.Members[member.Address] = member
 		ip = ip.Next()
 	}
 	return m, keys
@@ -112,14 +117,14 @@ func start(t *testing.T, m networking.Mesh, name string, key []byte) (*tuntest.C
 	var u strings.Builder
 	fmt.Fprintf(&u, "private_key=%x\n", decode(wg.PrivateKey))
 	// Ephemeral UDP ports on the worker side stand in for NAT source ports.
-	if name == m.Hub || m.Members[m.Nodes[name].Tunnel.String()].Endpoint != "" {
+	if m.Members[m.Nodes[name].Tunnel.String()].Endpoint != "" {
 		fmt.Fprintf(&u, "listen_port=%d\n", wg.ListenPort)
 	}
 	for _, p := range wg.Peers {
 		fmt.Fprintf(&u, "public_key=%x\n", decode(p.PublicKey))
 		if p.Endpoint != "" {
 			ep, err := netip.ParseAddrPort(p.Endpoint)
-			if err != nil || m.Members == nil && ep != m.Endpoint || p.Keepalive != "25s" {
+			if err != nil || p.Keepalive != "25s" {
 				t.Fatal("bad egress")
 			}
 			fmt.Fprintf(&u, "endpoint=127.0.0.1:%d\npersistent_keepalive_interval=25\n", ep.Port())
@@ -259,12 +264,12 @@ func TestRelayFailover(t *testing.T) {
 	sleeping := laptop.Tunnel.String()
 	m.External = map[string]string{sleeping: laptop.PublicKey}
 	m.Members = intent.Topology{sleeping: {Address: sleeping}}
-	tun := &intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), Members: m.Members, External: m.External, Peers: map[string]intent.TunnelPeer{}}
+	tun := &intent.ResolvedNetwork{Hub: m.Hub, Endpoint: m.Endpoint.String(), Members: m.Members, External: m.External, Peers: map[string]intent.WireGuardPeer{}}
 	for name, n := range m.Nodes {
 		ip := n.Tunnel.String()
 		endpoint := map[string]string{"hub": m.Endpoint.String(), "backup": "192.0.2.11:51821"}[name]
 		m.Members[ip] = intent.NetworkMember{Address: ip, Machine: name, Endpoint: endpoint, Relay: endpoint != ""}
-		tun.Peers[name] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: ip}
+		tun.Peers[name] = intent.WireGuardPeer{PublicKey: n.PublicKey, Address: ip}
 	}
 	host := map[string]*tuntest.ChannelTUN{}
 	peer := map[string]*device.Device{}

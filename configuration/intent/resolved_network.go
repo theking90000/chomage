@@ -12,36 +12,32 @@ import (
 	"regexp"
 )
 
-// Tunnel is the resolved WireGuard interface for one network. The unkeyed
-// offline format can also supply explicit peer addresses and a single hub.
-type Tunnel struct {
-	Name     string                `yaml:"-"`
-	Hub      string                `yaml:"hub"`
-	Endpoint string                `yaml:"endpoint"`
-	Subnet   string                `yaml:"subnet"`
-	Peers    map[string]TunnelPeer `yaml:"peers,omitempty"`
-	// Hub and Endpoint identify the private API gateway for recovery.
-	// Ordinary peer routing follows the NetworkMember declarations.
-	Members       Topology        `yaml:"-" json:"-"`
-	ControlPlanes map[string]bool `yaml:"-" json:"-"`
-	// Keep outbound listen ports stable when using a different API gateway.
-	DefaultEndpoint string `yaml:"-" json:"-"`
-	// External peers never receive node permissions.
-	External map[string]string `yaml:"-" json:"-"`
-	// Operator is independent of the machine inventory. Omission preserves
-	// the authenticated JSON encoding of previously enrolled Tunnels.
-	Operator *TunnelPeer `yaml:"operator,omitempty" json:",omitempty"`
+// ResolvedNetwork is the in-memory WireGuard configuration derived from
+// Network and NetworkMember declarations. Peers contains only active nodes.
+type ResolvedNetwork struct {
+	Name     string
+	Subnet   string
+	Members  Topology
+	Peers    map[string]WireGuardPeer
+	External map[string]string // Address to public key, without node permissions.
+
+	// Only the management network has a recovery peer and API gateway.
+	Operator      *WireGuardPeer
+	ControlPlanes map[string]bool
+	Hub           string
+	Endpoint      string
+	// Keep outbound listen ports stable when switching gateways.
+	DefaultEndpoint string
 }
 
 // RecoveryEndpoint reports whether the workstation can dial a node directly.
-func (t *Tunnel) RecoveryEndpoint(name string) bool {
+func (t *ResolvedNetwork) RecoveryEndpoint(name string) bool {
 	return t != nil && t.Operator != nil && (name == t.Hub ||
 		t.ControlPlanes[name] && t.Members[t.Peers[name].Address].Endpoint != "")
 }
 
-// HasManagementPeer requires both the recovery identity and the declared
-// control plane endpoint. A serialized offline hub cannot authorize live access.
-func (t *Tunnel) HasManagementPeer() bool {
+// HasManagementPeer checks that the recovery gateway has an explicit endpoint.
+func (t *ResolvedNetwork) HasManagementPeer() bool {
 	if t == nil || t.Operator == nil || t.Endpoint == "" {
 		return false
 	}
@@ -52,8 +48,8 @@ func (t *Tunnel) HasManagementPeer() bool {
 
 // The Kubernetes interface stays wg0. Other names are stable across
 // membership changes and fit Linux's 15-byte interface name limit.
-func (t Tunnel) LinkName() string {
-	if t.Hub != "" || t.Members == nil {
+func (t ResolvedNetwork) LinkName() string {
+	if t.Hub != "" {
 		return "wg0"
 	}
 	sum := sha256.Sum256([]byte(t.Name))
@@ -64,13 +60,10 @@ var additionalLink = regexp.MustCompile("^cwg[0-9a-f]{12}$")
 
 func AdditionalLink(name string) bool { return additionalLink.MatchString(name) }
 
-// Peer assignments are desired addresses and public identities. They are
-// independent of which hosts are currently installed or reachable.
-type TunnelPeer struct {
-	Address   string `yaml:"address"`
-	PublicKey string `yaml:"publicKey"`
-	// Source pins a fixed egress when the hub uses a restricted UDP allowlist.
-	Source string `yaml:"source,omitempty" json:",omitempty"`
+// WireGuardPeer binds one private host address to a public key.
+type WireGuardPeer struct {
+	Address   string
+	PublicKey string
 }
 
 var (
@@ -113,17 +106,17 @@ func (c Config) NodeAddress(name string) string {
 	return c.Machines[name].Address
 }
 
-func (t Tunnel) subnet() (netip.Prefix, error) {
-	p, err := netip.ParsePrefix(t.Subnet)
-	if err != nil || p.String() != t.Subnet || !RoutedPrefix(p) || p.Bits() > 30 {
-		return netip.Prefix{}, errors.New("Tunnel subnet must be a canonical private IPv4 network disjoint from pods and services, with at least two host addresses")
+func parseSubnet(subnet string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(subnet)
+	if err != nil || p.String() != subnet || !RoutedPrefix(p) || p.Bits() > 30 {
+		return netip.Prefix{}, errors.New("Network subnet must be a canonical private IPv4 network disjoint from pods and services, with at least two host addresses")
 	}
 	return p, nil
 }
 
 // OperatorAddress reserves the highest usable host for private recovery.
-func (t Tunnel) OperatorAddress() (string, error) {
-	p, err := t.subnet()
+func (t ResolvedNetwork) OperatorAddress() (string, error) {
+	p, err := parseSubnet(t.Subnet)
 	if err != nil {
 		return "", err
 	}
@@ -146,8 +139,8 @@ func TunnelUDPPort(port int) bool {
 // Overlaps reports conflicts with any of the cluster's private IPv4
 // networks. Invalid inputs are unsafe. Callers handle default routes
 // separately because they cover every destination by design.
-func (t Tunnel) Overlaps(prefix netip.Prefix) bool {
-	pool, err := t.subnet()
+func (t ResolvedNetwork) Overlaps(prefix netip.Prefix) bool {
+	pool, err := parseSubnet(t.Subnet)
 	return err != nil || !prefix.IsValid() || prefix.Addr().Is4In6() ||
 		prefix.Overlaps(pool) || prefix.Overlaps(clusterPods) || prefix.Overlaps(clusterServices)
 }
@@ -159,25 +152,21 @@ func TransportSource(raw string) bool {
 		!sharedTransport.Contains(a) && a.As4()[0] != 0 && a.As4()[0] < 240 && a.String() == raw
 }
 
-func (t Tunnel) validate(c Config, draft bool) error {
-	if !Name(t.Name) || c.GitOps == nil || c.Machines[t.Hub].Role != "controlplane" || t.Members == nil && len(c.ControlPlanes()) != 1 {
-		return errors.New("Tunnel requires a named control plane and an instance repository")
+// validate checks a management network after selecting the active machines.
+func (t ResolvedNetwork) validate(c Config, draft bool) error {
+	if !Name(t.Name) || c.GitOps == nil || c.Machines[t.Hub].Role != "controlplane" || !t.HasManagementPeer() {
+		return errors.New("management network requires a control plane gateway, recovery peer and instance repository")
 	}
 	ep, err := netip.ParseAddrPort(t.Endpoint)
 	if err != nil || !TransportSource(ep.Addr().String()) || !TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 || ep.String() != t.Endpoint {
-		return errors.New("Tunnel endpoint requires a canonical public IPv4 address and UDP port outside DNS (53), DHCP (68) and VXLAN (4789)")
+		return errors.New("management endpoint requires a canonical public IPv4 address and UDP port outside DNS (53), DHCP (68) and VXLAN (4789)")
 	}
-	p, err := t.subnet()
+	p, err := parseSubnet(t.Subnet)
 	if err != nil {
 		return err
 	}
-	fresh := c.Cluster.Trust == (Trust{}) && len(t.Peers) == 0
-	need := len(c.Machines) + len(t.External)
-	if fresh || t.Operator != nil {
-		need++ // Existing Tunnels without an operator keep their full pool.
-	}
-	if len(c.Machines) > 256 || need > (1<<(32-p.Bits()))-2 {
-		return errors.New("Tunnel has insufficient space for the declared machines and reserved addresses")
+	if len(c.Machines) > 256 || len(c.Machines)+len(t.External)+1 > (1<<(32-p.Bits()))-2 {
+		return errors.New("management network has insufficient space for the machines and reserved addresses")
 	}
 	for name, m := range c.Machines {
 		host, err := netip.ParseAddr(m.Address)
@@ -193,29 +182,19 @@ func (t Tunnel) validate(c Config, draft bool) error {
 				return fmt.Errorf("machine %s has an administration source overlapping cluster networking", name)
 			}
 		}
-	}
-	if fresh {
-		if t.Peers != nil || t.Operator != nil {
-			return errors.New("a Tunnel operator requires a declared hub peer")
-		}
-		return nil
-	}
-	for name := range c.Machines {
-		if _, ok := t.Peers[name]; !ok && !(draft && name != t.Hub && (c.Cluster.Trust == (Trust{}) || c.waiting(name))) {
-			return errors.New("Tunnel membership differs from declared machines")
+		if _, ok := t.Peers[name]; !ok && !(draft && c.waiting(name)) {
+			return errors.New("management network is missing a machine assignment")
 		}
 	}
-	addresses, keys := map[netip.Addr]bool{}, map[string]bool{}
-	if operator := t.Operator; operator != nil {
-		ip := highestHost(p)
-		if operator.Address != ip.String() || operator.Source != "" || !TunnelKey(operator.PublicKey) {
-			return errors.New("the enrolled Tunnel operator needs the highest usable host address, an independent public key and no source")
-		}
-		addresses[ip], keys[operator.PublicKey] = true, true
+	ip := highestHost(p)
+	if t.Operator.Address != ip.String() || !TunnelKey(t.Operator.PublicKey) {
+		return errors.New("recovery requires the highest usable host address and an independent public key")
 	}
+	addresses := map[netip.Addr]bool{ip: true}
+	keys := map[string]bool{t.Operator.PublicKey: true}
 	for address, key := range t.External {
 		ip, err := netip.ParseAddr(address)
-		if err != nil || !p.Contains(ip) || ip == p.Addr() || !p.Contains(ip.Next()) || addresses[ip] || keys[key] || !TunnelKey(key) {
+		if err != nil || t.Members[address].Address != address || !p.Contains(ip) || ip == p.Addr() || !p.Contains(ip.Next()) || addresses[ip] || keys[key] || !TunnelKey(key) {
 			return errors.New("invalid or duplicate external WireGuard peer")
 		}
 		addresses[ip], keys[key] = true, true
@@ -223,20 +202,14 @@ func (t Tunnel) validate(c Config, draft bool) error {
 	for name, peer := range t.Peers {
 		ip, err := netip.ParseAddr(peer.Address)
 		_, exists := c.Machines[name]
-		if name == t.Hub && peer.Source != "" || name != t.Hub && !t.validSource(peer.Source) {
-			return errors.New("invalid WireGuard source constraint")
+		if t.Members[peer.Address].Address != peer.Address {
+			return errors.New("managed WireGuard peer requires a matching NetworkMember")
 		}
 		if !exists || err != nil || !p.Contains(ip) || ip == p.Addr() || !p.Contains(ip.Next()) || addresses[ip] ||
 			!TunnelKey(peer.PublicKey) || keys[peer.PublicKey] {
-			return errors.New("Tunnel peers need unique assigned host addresses and public keys for enrolled machines")
+			return errors.New("WireGuard peers need unique assigned host addresses and public keys for enrolled machines")
 		}
 		addresses[ip], keys[peer.PublicKey] = true, true
 	}
 	return nil
-}
-
-// Operator hubs already accept authenticated WireGuard traffic from any
-// source. Workers behind NAT can roam just like the operator.
-func (t Tunnel) validSource(source string) bool {
-	return t.Operator != nil && source == "" || TransportSource(source)
 }

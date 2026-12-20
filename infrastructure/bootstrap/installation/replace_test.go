@@ -25,7 +25,7 @@ import (
 
 func TestReplacementRequiresTwoSurvivors(t *testing.T) {
 	const third = "78591405-c5b9-453b-a553-186dc2b343a5"
-	c := intent.Config{Tunnel: &intent.Tunnel{Hub: "b"}, Machines: map[string]intent.Machine{
+	c := intent.Config{Tunnel: &intent.ResolvedNetwork{Hub: "b"}, Machines: map[string]intent.Machine{
 		"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"},
 	}}
 	r := replacement{
@@ -92,7 +92,7 @@ func TestReplacementRecovery(t *testing.T) {
 		pub, err := networking.PublicKey(bytes.Repeat([]byte{byte(j + 4)}, 32))
 		must(t, err)
 		ip := fmt.Sprintf("10.68.0.%d", 2+j)
-		c.Tunnel.Peers[name] = intent.TunnelPeer{PublicKey: pub, Address: ip}
+		c.Tunnel.Peers[name] = intent.WireGuardPeer{PublicKey: pub, Address: ip}
 		c.Tunnel.Members[ip] = intent.NetworkMember{Machine: name, Address: ip, Endpoint: m.Address + ":51820"}
 	}
 	// The original gateway is fenced. Recovery runs through east.

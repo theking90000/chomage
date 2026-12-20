@@ -143,19 +143,6 @@ func (f Files) compile(draft bool) (Config, error) {
 			if err := decodeNamed(r, &c.ClusterMembers); err != nil {
 				return Config{}, err
 			}
-		case "Tunnel":
-			if keys != nil {
-				return Config{}, errors.New("Tunnel is only supported offline, declare Network and NetworkMember resources with explicit addresses")
-			}
-			if c.Tunnel != nil {
-				return Config{}, errors.New("only one Tunnel is allowed per instance")
-			}
-			var network Tunnel
-			if err := content(r, &network); err != nil {
-				return Config{}, err
-			}
-			network.Name = name
-			c.Tunnel = &network
 		case "Machine":
 			var m Machine
 			if err := content(r, &m); err != nil {
@@ -207,9 +194,6 @@ func (f Files) compile(draft bool) (Config, error) {
 	if keys != nil && c.GitOps == nil {
 		return Config{}, errors.New("an encrypted instance requires a Cluster repository")
 	}
-	if c.Tunnel != nil && len(c.Networks) > 0 {
-		return Config{}, errors.New("cannot combine an offline Tunnel with Network declarations")
-	}
 	if err := c.resolveRegistry(keys); err != nil {
 		return Config{}, err
 	}
@@ -228,7 +212,7 @@ func (f Files) compile(draft bool) (Config, error) {
 // Split chooses convenient names for new files. Reading never assumes them.
 func Split(c Config) (Files, error) {
 	if c.Cluster.Trust.Pending != "" || c.Cluster.Trust.Joining != "" || c.declaredMachines != nil ||
-		c.Additional != nil || c.Tunnel != nil && (c.Tunnel.Members != nil || c.Tunnel.External != nil) {
+		c.Additional != nil || c.Tunnel != nil {
 		return nil, errors.New("cannot serialize a runtime projection, use the original declarations")
 	}
 	if e := c.validate(true); e != nil {
@@ -247,11 +231,6 @@ func Split(c Config) (Files, error) {
 	}
 	if e := add("Cluster", c.Cluster.Name, RootFile, offlineCluster{c.ClusterResource(), c.Cluster.Trust}); e != nil {
 		return nil, e
-	}
-	if t := c.Tunnel; t != nil {
-		if e := add("Tunnel", t.Name, "tunnel.yaml", t); e != nil {
-			return nil, e
-		}
 	}
 	for name, r := range c.Registries {
 		if err := add("Registry", name, "registry-"+name+".yaml", r); err != nil {

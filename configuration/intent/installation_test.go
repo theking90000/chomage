@@ -1,17 +1,11 @@
 package intent
 
-import (
-	"maps"
-	"reflect"
-	"testing"
-)
+import "testing"
 
 func waitingWorkers(t *testing.T) Config {
 	t.Helper()
 	c := enrollment(t)
-	n := Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24"}
-	n.Peers = map[string]TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: testTunnelKey(t, 1)}}
-	c.Tunnel = &n
+	c.Tunnel = managementNetwork(t)
 	c.Machines["west"] = Machine{Role: "worker", Address: "192.168.10.11"}
 	c.Machines["arm"] = Machine{Role: "worker", Address: "192.168.10.12"}
 	return c
@@ -19,15 +13,10 @@ func waitingWorkers(t *testing.T) Config {
 
 func TestWaitingWorkersAreNotMembers(t *testing.T) {
 	c := waitingWorkers(t)
-	f, err := Split(c)
-	if err != nil {
-		t.Fatal(err)
+	if !c.NeedsInstallation() || c.InstallTarget() != "" || c.NodeAddress("arm") != "" {
+		t.Fatal("waiting worker became a target or network member")
 	}
-	reread, err := f.Draft()
-	if err != nil || !reflect.DeepEqual(reread, c) || !c.NeedsInstallation() || c.InstallTarget() != "" || c.NodeAddress("arm") != "" {
-		t.Fatal("waiting worker became a target or network member", err)
-	}
-	if _, err := f.Compile(); err == nil || c.Validate() == nil || c.ValidateCredentials() != nil {
+	if c.Validate() == nil || c.ValidateCredentials() != nil {
 		t.Fatal("only the installer may handle the incomplete inventory")
 	}
 	active := c.Enrolled()
@@ -39,14 +28,6 @@ func TestWaitingWorkersAreNotMembers(t *testing.T) {
 		t.Fatal("mutated the desired inventory")
 	}
 
-	fresh := c
-	network := *fresh.Tunnel
-	network.Peers = nil
-	fresh.Tunnel = &network
-	fresh.Cluster.Trust = Trust{}
-	if _, err := Split(fresh); err != nil || fresh.InstallTarget() != "beacon" || fresh.ValidateCredentials() == nil {
-		t.Fatal("first boot must select the control plane", err)
-	}
 	c.Cluster.Trust.SystemUID = ""
 	c.Cluster.Trust.Pending = Prepared
 	if c.ValidateCredentials() != nil || c.InstallTarget() != "beacon" {
@@ -64,10 +45,10 @@ func TestWorkerProjectionPreservesClusterIdentity(t *testing.T) {
 	m.Role, m.Hostname, m.Address = "worker", "west", c.Machines["west"].Address
 	m.Identity.UUID, m.Identity.MAC = "59e927e5-2450-46c9-8682-07af5d6e0fd9", "02:00:00:00:00:11"
 	c.Machines["west"] = m
-	if _, err := Split(c); err == nil {
+	if err := c.ValidateCredentials(); err == nil {
 		t.Fatal("lost worker peer was treated as a fresh declaration")
 	}
-	c.Tunnel.Peers["west"] = TunnelPeer{Address: "10.68.0.2", PublicKey: testTunnelKey(t, 2), Source: "203.0.113.11"}
+	c.Tunnel.Peers["west"] = WireGuardPeer{Address: "10.68.0.2", PublicKey: testTunnelKey(t, 2)}
 	c.Cluster.Trust.Joining = "west"
 	for _, stage := range []string{Prepared, Installing} {
 		c.Cluster.Trust.Pending = stage
@@ -78,7 +59,6 @@ func TestWorkerProjectionPreservesClusterIdentity(t *testing.T) {
 		if e != nil || len(a.Machines) != 1 || len(b.Machines) != 2 || a.NodeAddress("west") != "" || b.NodeAddress("west") != "10.68.0.2" || a.Cluster.Trust != b.Cluster.Trust || b.Cluster.Trust.SystemUID != c.Cluster.Trust.SystemUID {
 			t.Fatal("inconsistent old or new membership", e)
 		}
-
 	}
 	for _, alter := range []func(*Config){
 		func(x *Config) { x.Cluster.Trust.Joining = "beacon" },
@@ -93,18 +73,6 @@ func TestWorkerProjectionPreservesClusterIdentity(t *testing.T) {
 		alter(&x)
 		if _, e := Split(x); e == nil || x.ValidateCredentials() == nil {
 			t.Fatal("accepted a mismatched worker projection")
-		}
-	}
-	for _, ip := range []string{"", "10.0.0.4", "::1", "100.64.0.2", "203.0.113.1/32", "0.1.1.1", "255.255.255.255", "240.0.0.2"} {
-		bad := *c.Tunnel
-		bad.Peers = maps.Clone(c.Tunnel.Peers)
-		p := bad.Peers["west"]
-		p.Source = ip
-		bad.Peers["west"] = p
-		x := c
-		x.Tunnel = &bad
-		if x.ValidateCredentials() == nil {
-			t.Fatal("invalid public transport source", ip)
 		}
 	}
 }

@@ -34,7 +34,7 @@ func open(ctx context.Context, prior intent.Config, a observe.Access) (client, f
 	if err != nil || name != prior.Cluster.Name || prior.Tunnel == nil {
 		return client{}, nil, observe.ErrProfile
 	}
-	hub := prior.ClientAddress(prior.Tunnel.Hub)
+	hub := prior.NodeAddress(prior.Tunnel.Hub)
 	if hub == "" {
 		return client{}, nil, errRequest
 	}
@@ -55,7 +55,7 @@ func (cl client) target(name string) (string, error) {
 	if c.Tunnel == nil || c.Tunnel.Peers[name].Address == "" || c.Machines[name].Address == "" {
 		return "", errRequest
 	}
-	hub := c.ClientAddress(c.Tunnel.Hub)
+	hub := c.NodeAddress(c.Tunnel.Hub)
 	if hub == "" {
 		return "", errRequest
 	}

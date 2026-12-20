@@ -43,7 +43,7 @@ func InspectMachine(ctx context.Context, c intent.Config, dir, name string) (int
 
 func inspectMachine(ctx context.Context, r reader, c intent.Config, name string) (intent.Machine, error) {
 	want, ok := c.Machines[name]
-	ip := talosTarget(c, name)
+	ip := c.NodeAddress(name)
 	if !ok || !intent.Address(ip) {
 		return intent.Machine{}, errShape
 	}

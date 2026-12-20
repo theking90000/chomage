@@ -264,12 +264,6 @@ func TestEncryptedInstancesRejectOfflineFields(t *testing.T) {
 		edited[test.path] = bytes.Replace(edited[test.path], []byte("spec:\n"), []byte("spec:\n  "+test.field+"\n"), 1)
 		reject(t, edited)
 	}
-	var err error
-	f["extra.yaml"], err = Encode(NewResource("Tunnel", "backbone", Tunnel{Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reject(t, f)
 	c.Cluster.Trust = enrollment(t).Cluster.Trust
 	doc, err := Encode(NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
 	if err != nil || bytes.Contains(doc, []byte("trust:")) {

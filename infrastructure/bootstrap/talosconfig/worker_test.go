@@ -34,7 +34,7 @@ func queued(t *testing.T) *joinFixture {
 			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Prepared}},
 		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main",
 			SyncNamespace: intent.DefaultSync, WorkloadNamespace: intent.DefaultWorkloads},
-		Tunnel: &intent.Tunnel{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Peers: map[string]intent.TunnelPeer{}},
+		Tunnel: &intent.ResolvedNetwork{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Peers: map[string]intent.WireGuardPeer{}},
 		Machines: map[string]intent.Machine{
 			"beacon": {Role: "controlplane", Address: "192.0.2.10"},
 			"west":   {Role: "worker", Address: "192.168.10.11"},
@@ -42,11 +42,20 @@ func queued(t *testing.T) *joinFixture {
 			"ahead":  {Role: "worker", Address: "192.168.10.13"},
 		},
 	}
-	f.enroll(t, "beacon", "")
+	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
+	must(t, err)
+	f.c.Tunnel.Operator = &intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: op}
+	f.c.Tunnel.Members = intent.Topology{
+		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: f.c.Tunnel.Endpoint, Relay: true},
+		"10.68.0.2": {Address: "10.68.0.2", Machine: "west"},
+		"10.68.0.3": {Address: "10.68.0.3", Machine: "east"},
+		"10.68.0.4": {Address: "10.68.0.4", Machine: "ahead"},
+	}
+	f.enroll(t, "beacon")
 	return f
 }
 
-func (f *joinFixture) enroll(t *testing.T, name, source string) {
+func (f *joinFixture) enroll(t *testing.T, name string) {
 	t.Helper()
 	k := make([]byte, 32)
 	rand.Read(k)
@@ -55,7 +64,7 @@ func (f *joinFixture) enroll(t *testing.T, name, source string) {
 	key, err := networking.PublicKey(k)
 	must(t, err)
 	address := map[string]string{"beacon": "10.68.0.1", "west": "10.68.0.2", "east": "10.68.0.3", "ahead": "10.68.0.4"}[name]
-	f.c.Tunnel = f.c.Tunnel.WithPreparedPeer(name, intent.TunnelPeer{Address: address, PublicKey: key, Source: source})
+	f.c.Tunnel = f.c.Tunnel.WithPreparedPeer(name, intent.WireGuardPeer{Address: address, PublicKey: key})
 	host, _, err := ed25519.GenerateKey(nil)
 	must(t, err)
 	public, err := ssh.NewPublicKey(host)
@@ -80,7 +89,7 @@ func (f *joinFixture) enroll(t *testing.T, name, source string) {
 
 func TestTunnelMeshEnrolledMembers(t *testing.T) {
 	f := queued(t)
-	verify := func(nodes int, sources ...netip.Prefix) {
+	verify := func(nodes int) {
 		t.Helper()
 		mesh, err := TunnelMesh(f.c)
 		must(t, err)
@@ -88,8 +97,8 @@ func TestTunnelMeshEnrolledMembers(t *testing.T) {
 		must(t, err)
 		if !reflect.DeepEqual(mesh, projected) || len(f.c.Machines) != 4 || len(mesh.Nodes) != nodes ||
 			mesh.Hub != "beacon" || !mesh.AdminAPI || !mesh.Nodes["beacon"].ControlPlane ||
-			!slices.Equal(mesh.AdminCIDRs, []netip.Prefix{cidr("203.0.113.8/32")}) ||
-			!slices.Equal(mesh.PodCIDRs, []netip.Prefix{pods}) || !slices.Equal(mesh.TransportCIDRs, sources) {
+			!slices.Equal(mesh.AdminCIDRs, []netip.Prefix{cidr("10.68.0.254/32")}) ||
+			!slices.Equal(mesh.PodCIDRs, []netip.Prefix{pods}) || len(mesh.TransportCIDRs) != 0 {
 			t.Fatal("wrong tunnel membership, administrator or transport sources")
 		}
 		for name, n := range mesh.Nodes {
@@ -108,19 +117,19 @@ func TestTunnelMeshEnrolledMembers(t *testing.T) {
 	}
 	f.c.Cluster.Trust.SystemUID, f.c.Cluster.Trust.Pending = systemUID, ""
 	verify(1)
-	f.enroll(t, "west", "198.51.100.100")
-	verify(2, cidr("198.51.100.100/32"))
-	f.enroll(t, "east", "198.51.100.9")
-	verify(3, cidr("198.51.100.9/32"), cidr("198.51.100.100/32"))
-	f.enroll(t, "ahead", "198.51.100.9")
+	f.enroll(t, "west")
+	verify(2)
+	f.enroll(t, "east")
+	verify(3)
+	f.enroll(t, "ahead")
 	f.c.Cluster.Trust.Joining, f.c.Cluster.Trust.Pending = "", ""
 	must(t, f.c.Validate())
-	verify(4, cidr("198.51.100.9/32"), cidr("198.51.100.100/32"))
+	verify(4)
 }
 
 func TestAMD64UEFIWorker(t *testing.T) {
 	f := queued(t)
-	f.enroll(t, "west", "198.51.100.7")
+	f.enroll(t, "west")
 	m := f.c.Machines["west"]
 	m.Firmware = "uefi"
 	f.c.Machines["west"] = m
@@ -131,7 +140,7 @@ func TestAMD64UEFIWorker(t *testing.T) {
 
 func TestWorkerRequestTargets(t *testing.T) {
 	f := queued(t)
-	f.enroll(t, "west", "198.51.100.7")
+	f.enroll(t, "west")
 	for _, stage := range []string{intent.Prepared, intent.Installing} {
 		f.c.Cluster.Trust.Pending = stage
 		r, err := WorkerRequest(f.c, f.keys["west"])
@@ -192,7 +201,7 @@ func TestNativeWorkerEnrollment(t *testing.T) {
 	must(t, VerifySingle(f.c, hub.Installer, header))
 	var previous []byte
 	for _, name := range []string{"west", "east"} {
-		f.enroll(t, name, "198.51.100.9")
+		f.enroll(t, name)
 		r, err := WorkerRequest(f.c, f.keys[name])
 		must(t, err)
 		defer clear(r.NetworkPatch)
@@ -236,7 +245,7 @@ func TestWorkerTransportRejectsTampering(t *testing.T) {
 	clear(tc)
 	clear(kc)
 	f.c.Cluster.Trust = trust
-	f.enroll(t, "west", "198.51.100.7")
+	f.enroll(t, "west")
 	f.c.Cluster.Trust.Pending = intent.Installing
 	r, err := WorkerRequest(f.c, f.keys["west"])
 	must(t, err)

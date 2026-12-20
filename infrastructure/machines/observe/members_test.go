@@ -65,7 +65,7 @@ func TestPreviousPeerStatusRequiresHealthyMembers(t *testing.T) {
 	}
 }
 
-func TestFirstWorkerKeepsPeerlessHubUntilExplicitlyExtended(t *testing.T) {
+func TestFirstWorkerKeepsRecoveryPeerUntilExplicitlyExtended(t *testing.T) {
 	c := memberIntent(t, intent.Installing)
 	delete(c.Machines, "east")
 	delete(c.Tunnel.Peers, "east")
@@ -73,11 +73,11 @@ func TestFirstWorkerKeepsPeerlessHubUntilExplicitlyExtended(t *testing.T) {
 	f := memberTranscript(t, prior)
 	first := extensionCheck(t, c, nil)
 	if _, err := first.observe(t.Context(), f); err != nil {
-		t.Fatal("previous peerless hub", err)
+		t.Fatal("previous hub with only the recovery peer", err)
 	}
 	extended := buildCheck(t, c, map[string]bool{"beacon": true})
 	if _, err := extended.observe(t.Context(), f); !errors.Is(err, ErrJoinPending) {
-		t.Fatal("peerless hub must wait for first peer", err)
+		t.Fatal("hub with only the recovery peer must wait for first peer", err)
 	}
 	f.setPeers(desired, "beacon")
 	if _, err := extended.observe(t.Context(), f); err != nil {
@@ -146,7 +146,7 @@ func TestClusterIdentityGatesEverySpoke(t *testing.T) {
 	// Even a proven previous peer set cannot hide a platform conflict.
 	check := buildCheck(t, c, map[string]bool{"beacon": true})
 	for _, tc := range []struct{ name, key, before, after string }{
-		{"wrong RPC source", bootQuery, hubIP, eastIP},
+		{"wrong RPC source", bootQuery, hubNodeIP, eastIP},
 		{"platform", "version --json", "metal", "cloud"},
 		{"Talos release", "get version --output json", "v1.14.8", "v1.14.7"},
 		{"role", "get machinetype --output json", "controlplane", "worker"},
@@ -178,7 +178,7 @@ func TestClusterIdentityGatesEverySpoke(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := memberTranscript(t, prior)
-			data := f.talosData[hubIP]
+			data := f.talosData[hubNodeIP]
 			if strings.HasPrefix(tc.key, "/") {
 				data = f.kubeData
 			}
@@ -283,7 +283,7 @@ func TestJoiningControlPlaneWaitsForRoleLabel(t *testing.T) {
 	west := c.Machines["west"]
 	west.Role = "controlplane"
 	c.Machines["west"] = west
-	c.Tunnel.Members = intent.Topology{}
+	c.Tunnel.ControlPlanes = map[string]bool{"beacon": true, "west": true}
 	check := extensionCheck(t, c, nil)
 	check.joining = "west"
 	read := func(want error) {

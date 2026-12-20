@@ -10,7 +10,7 @@ import (
 // InspectRelayPeer verifies one enrolled boot without requiring unrelated
 // hosts (including a failed relay) to answer. Only complete, authorized
 // layouts count, even during a partially completed switch.
-func InspectRelayPeer(ctx context.Context, c intent.Config, dir, name string, t *intent.Tunnel) (intent.Machine, Access, string, error) {
+func InspectRelayPeer(ctx context.Context, c intent.Config, dir, name string, t *intent.ResolvedNetwork) (intent.Machine, Access, string, error) {
 	var zero intent.Machine
 	r, err := inventoryReader(c, dir)
 	if err != nil {
@@ -21,7 +21,7 @@ func InspectRelayPeer(ctx context.Context, c intent.Config, dir, name string, t 
 	if err != nil {
 		return zero, Access{}, "", err
 	}
-	ip := talosTarget(c, name)
+	ip := c.NodeAddress(name)
 	links, err := get[networking.LinkStatus](ctx, r, ip, "links")
 	if err != nil {
 		return zero, Access{}, "", err

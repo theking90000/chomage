@@ -3,6 +3,7 @@ package commission
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -18,8 +19,15 @@ func withTunnel(t *testing.T, c intent.Config) intent.Config {
 	t.Helper()
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
 	must(t, err)
-	network := intent.Tunnel{Name: "backbone", Hub: "first", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24"}
-	network.Peers = map[string]intent.TunnelPeer{"first": {Address: "10.68.0.1", PublicKey: key}}
+	network := intent.ResolvedNetwork{Name: "backbone", Hub: "first", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24"}
+	network.Peers = map[string]intent.WireGuardPeer{"first": {Address: "10.68.0.1", PublicKey: key}}
+	op, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
+	must(t, err)
+	network.Operator = &intent.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
+	network.Members = intent.Topology{
+		nodeIP:      {Address: nodeIP, Machine: "first", Endpoint: network.Endpoint},
+		"10.68.0.2": {Address: "10.68.0.2", Machine: "west"},
+	}
 	c.Tunnel = &network
 	must(t, c.ValidateCredentials())
 	return c
@@ -43,18 +51,7 @@ func tunnelFixture(t *testing.T, ready bool) (*session, *transcript) {
 		f.talos["etcd members"] = strings.ReplaceAll(f.talos["etcd members"], "https://"+ip, "https://"+nodeIP)
 		f.kube[mainNode] = strings.ReplaceAll(f.kube[mainNode], ip, nodeIP)
 	}
-	return s, f
-}
-
-func operatorFixture(t *testing.T, ready bool) (*session, *transcript) {
-	t.Helper()
-	s, f := tunnelFixture(t, ready)
-	c := withTunnel(t, inventory(t))
-	key, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
-	must(t, err)
-	c.Tunnel.Operator = &intent.TunnelPeer{PublicKey: key, Address: "10.68.0.254"}
-	s.m, s.binding.intent, err = target(c, intent.Installing)
-	must(t, err)
+	key := c.Tunnel.Operator.PublicKey
 	mutate(t, f.talos, links, `"peers":[]`, `"peers":[{"publicKey":"`+key+`","allowedIPs":["10.68.0.254/32"],"persistentKeepaliveInterval":"0s"}]`)
 	f.talos[routes] = resource(routes, "inet4//10.68.0.254/32/1024",
 		`{"family":"inet4","dst":"10.68.0.254/32","src":"10.68.0.1","outLinkIndex":7,"outLinkName":"wg0",
@@ -73,7 +70,7 @@ func operatorFixture(t *testing.T, ready bool) (*session, *transcript) {
 }
 
 func TestCommissionWithOperator(t *testing.T) {
-	s, f := operatorFixture(t, false)
+	s, f := tunnelFixture(t, false)
 	p, err := s.check()
 	must(t, err)
 	mutate(t, f.talos, links, `"allowedIPs":`, `"endpoint":"192.168.10.11:1234","allowedIPs":`)
@@ -81,14 +78,14 @@ func TestCommissionWithOperator(t *testing.T) {
 	if f.dispatch.Load() != 1 || namespace(routes) != "network" {
 		t.Fatal("commissioning with a roaming operator")
 	}
-	s, _ = operatorFixture(t, true)
+	s, _ = tunnelFixture(t, true)
 	if uid, err := s.ready(); uid != namespaceID || err != nil {
 		t.Fatal("readiness with an unknown operator endpoint", err)
 	}
 }
 
 func TestOperatorDriftStopsCommissioning(t *testing.T) {
-	s, f := operatorFixture(t, false)
+	s, f := tunnelFixture(t, false)
 	f.talos[routes] = strings.Replace(resource(routes, "inet4/192.0.2.1//1024", `{"family":"inet4","dst":"","gateway":"192.0.2.1","outLinkName":"enp1s0"}`), ip, nodeIP, 1)
 	if p, err := s.check(); p != nil || !errors.Is(err, ErrIdentity) {
 		t.Fatal("a physical default route cannot replace the operator route", err)
@@ -107,14 +104,14 @@ func TestOperatorDriftStopsCommissioning(t *testing.T) {
 		{"wrong route origin", routes, `{"node":`, `{"unverified":`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, f := operatorFixture(t, false)
+			s, f := tunnelFixture(t, false)
 			p, err := s.check()
 			must(t, err)
 			mutate(t, f.talos, tc.kind, tc.before, tc.after)
 			if err := s.bootstrap(p, currentReservation); err == nil || errors.Is(err, ErrPending) || f.dispatch.Load() != 0 {
 				t.Fatal("unsafe operator dispatch", err)
 			}
-			s, f = operatorFixture(t, true)
+			s, f = tunnelFixture(t, true)
 			mutate(t, f.talos, tc.kind, tc.before, tc.after)
 			if uid, err := s.ready(); uid != "" || err == nil || errors.Is(err, ErrPending) {
 				t.Fatal("operator drift at readiness", err)
@@ -127,7 +124,7 @@ func TestOperatorRejectsPublicEtcdMetadata(t *testing.T) {
 	for _, kind := range []string{etcdStatus, etcdDir, "etcd members"} {
 		t.Run(kind, func(t *testing.T) {
 			ready := kind == "etcd members"
-			s, f := operatorFixture(t, ready)
+			s, f := tunnelFixture(t, ready)
 			mutate(t, f.talos, kind, nodeIP, ip)
 			if _, err := s.inspect(ready); err == nil || errors.Is(err, ErrPending) {
 				t.Fatal("management node label on a private client", err)
@@ -136,8 +133,8 @@ func TestOperatorRejectsPublicEtcdMetadata(t *testing.T) {
 	}
 }
 
-func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
-	c, dir := syntheticClients(t)
+func TestCommissioningThroughPrivateClients(t *testing.T) {
+	c, dir := syntheticClientsAt(t, nodeIP)
 	c = withTunnel(t, c)
 	// A waiting worker sorts before the hub but has no address on wg0.
 	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.11"}
@@ -148,7 +145,7 @@ func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	native, err := open(ctx, c, dir, intent.Installing)
 	must(t, err)
 	defer native.close()
-	if native.m.clientIP != ip {
+	if native.m.nodeIP != nodeIP {
 		t.Fatal("wrong endpoint")
 	}
 	s.binding = native.binding
@@ -164,6 +161,8 @@ func TestTunnelCommissioningThroughManagementClients(t *testing.T) {
 	c.Machines["ahead"] = waiting
 	changed, other := c, *c.Tunnel
 	other.Endpoint = "203.0.113.9:51920"
+	other.Members = maps.Clone(other.Members)
+	other.Members[nodeIP] = intent.NetworkMember{Address: nodeIP, Machine: "first", Endpoint: other.Endpoint}
 	changed.Tunnel = &other
 	if err := Bootstrap(ctx, changed, dir, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a different public endpoint", err)
@@ -190,7 +189,7 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 	c.Machines["west"] = w
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))
 	must(t, err)
-	c.Tunnel.Peers["west"] = intent.TunnelPeer{Address: "10.68.0.2", PublicKey: key, Source: "203.0.113.11"}
+	c.Tunnel.Peers["west"] = intent.WireGuardPeer{Address: "10.68.0.2", PublicKey: key}
 	c.Cluster.Trust.SystemUID, c.Cluster.Trust.Joining = namespaceID, "west"
 	must(t, c.ValidateCredentials())
 
@@ -222,8 +221,7 @@ func TestTunnelDriftBlocksDispatchAndReadiness(t *testing.T) {
 	different, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))
 	must(t, err)
 	for _, tc := range []struct{ name, kind, before, after string }{
-		{"wrong RPC source", links, `"node":"192.0.2.10"`, `"node":"10.68.0.1"`},
-		{"wrong RPC metadata", "version --json", `"features":`, `"metadata":{"hostname":"10.68.0.1"},"features":`},
+
 		{"management moved", addrs, `"linkName":"enp1s0"`, `"linkName":"wg0"`},
 		{"different valid public key", links, expected, different},
 		{"missing public key", links, `"publicKey"`, `"other"`},
@@ -236,10 +234,10 @@ func TestTunnelDriftBlocksDispatchAndReadiness(t *testing.T) {
 		{"not up", links, "UP,POINTTOPOINT", "POINTTOPOINT"},
 		{"no carrier", links, ",LOWER_UP", ""},
 		{"not running", links, ",RUNNING", ""},
-		{"unknown peers", links, `"peers":[]`, `"peers":null`},
-		{"missing peer evidence", links, `,"peers":[]`, ""},
-		{"unexpected peer", links, `"peers":[]`, `"peers":[{"publicKey":"SECRET"}]`},
-		{"unexpected secret", links, `"peers":[]`, `"peers":[],"privateKey":"SECRET"`},
+		{"unknown peers", links, `"peers":[`, `"peers":null,"other":[`},
+		{"missing peer evidence", links, `"peers":[`, `"other":[`},
+		{"unexpected peer", links, `"peers":[`, `"peers":[{"publicKey":"SECRET"},`},
+		{"unexpected secret", links, `"peers":[`, `"privateKey":"SECRET","peers":[`},
 		{"packet mark", links, `"firewallMark":0`, `"firewallMark":1`},
 		{"missing packet mark", links, `"firewallMark":0,`, ""},
 		{"wrong link index", addrs, `"linkIndex":7`, `"linkIndex":8`},
@@ -305,9 +303,9 @@ func TestTunnelRequiresPositiveAndUniqueEvidence(t *testing.T) {
 			s, f := tunnelFixture(t, false)
 			if tc.extra == "" {
 				_, direct := fixture(t, false)
-				f.talos[tc.kind] = direct.talos[tc.kind]
+				f.talos[tc.kind] = strings.ReplaceAll(direct.talos[tc.kind], `"node":"`+ip+`"`, `"node":"`+nodeIP+`"`)
 			} else {
-				f.talos[tc.kind] += strings.Replace(tc.extra, "KEY", s.m.tunnel.Peers["first"].PublicKey, 1)
+				f.talos[tc.kind] += strings.NewReplacer("KEY", s.m.tunnel.Peers["first"].PublicKey, `"node":"`+ip+`"`, `"node":"`+nodeIP+`"`).Replace(tc.extra)
 			}
 			if p, err := s.check(); p != nil || !errors.Is(err, tc.want) || f.dispatch.Load() != 0 {
 				t.Fatal("invalid tunnel evidence", err)
@@ -318,7 +316,7 @@ func TestTunnelRequiresPositiveAndUniqueEvidence(t *testing.T) {
 
 func TestTunnelReadinessSeparatesManagementAndNodeAddresses(t *testing.T) {
 	for _, tc := range []struct{ name, kind, before, after string }{
-		{"management metadata", "etcd members", ip, nodeIP},
+		{"management metadata", "etcd members", nodeIP, ip},
 		{"public peer URL", "etcd members", nodeIP + ":2380", ip + ":2380"},
 		{"public client URL", "etcd members", nodeIP + ":2379", ip + ":2379"},
 		{"transport endpoint", "etcd members", nodeIP + ":2379", "203.0.113.8:2379"},

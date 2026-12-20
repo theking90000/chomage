@@ -13,7 +13,7 @@ func TestPreserveWorkingRelay(t *testing.T) {
 	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
 	tun := f.c.Tunnel
-	tun.Operator = &intent.TunnelPeer{PublicKey: op, Address: "10.68.0.254"}
+	tun.Operator = &intent.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
 	laptop, err := networking.PublicKey(bytes.Repeat([]byte{52}, 32))
 	must(t, err)
 	tun.External = map[string]string{"10.68.0.42": laptop}
@@ -25,7 +25,7 @@ func TestPreserveWorkingRelay(t *testing.T) {
 		"10.68.0.4":  {Address: "10.68.0.4", Machine: "ahead"},
 	}
 	for _, name := range []string{"west", "east", "ahead"} {
-		f.enroll(t, name, "")
+		f.enroll(t, name)
 	}
 	raw := initialPayload(t, f, secrets)
 	_, c, err := f.c.JoinNetworks()
@@ -44,7 +44,7 @@ func TestPreserveWorkingRelay(t *testing.T) {
 	}
 
 	// Add a second network while the management network uses the backup.
-	home := &intent.Tunnel{Name: "home", Subnet: "10.69.0.0/24", Peers: map[string]intent.TunnelPeer{}, Members: intent.Topology{}}
+	home := &intent.ResolvedNetwork{Name: "home", Subnet: "10.69.0.0/24", Peers: map[string]intent.WireGuardPeer{}, Members: intent.Topology{}}
 	keys := map[string][]byte{}
 	for i, id := range []string{"beacon", "west", "east", "ahead"} {
 		m := tun.Members[c.NodeAddress(id)]
@@ -52,10 +52,10 @@ func TestPreserveWorkingRelay(t *testing.T) {
 		keys[id] = bytes.Repeat([]byte{byte(40 + i)}, 32)
 		pub, err := networking.PublicKey(keys[id])
 		must(t, err)
-		home.Peers[id] = intent.TunnelPeer{Address: m.Address, PublicKey: pub}
+		home.Peers[id] = intent.WireGuardPeer{Address: m.Address, PublicKey: pub}
 		home.Members[m.Address] = m
 	}
-	c.Additional = map[string]*intent.Tunnel{"home": home}
+	c.Additional = map[string]*intent.ResolvedNetwork{"home": home}
 	both, err := WithNetworks(backup, c, "ahead", nil, keys)
 	must(t, err)
 	defer clear(both)
@@ -65,7 +65,7 @@ func TestPreserveWorkingRelay(t *testing.T) {
 	if next, err := WithNetworks(switched, c, "ahead", nil, keys); err != nil || next != nil {
 		t.Fatal("ordinary reconciliation disturbed a secondary network", err)
 	}
-	for _, net := range []*intent.Tunnel{c.Tunnel, home} {
+	for _, net := range []*intent.ResolvedNetwork{c.Tunnel, home} {
 		hops := net.Members.Relays()
 		if _, err := WithRelay(switched, c, "ahead", net, hops[0], hops[1]); err == nil {
 			t.Fatal("accepted a stale kernel observation")

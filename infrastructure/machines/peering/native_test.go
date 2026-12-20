@@ -29,16 +29,12 @@ func versionedResource(t *testing.T, ip, ns, kind, id, version string, spec any)
 }
 
 func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
-	for _, test := range []string{"hub", "edge", "operator-hub", "operator-edge", "operator-wrong-source", "missing-persistent", "foreign", "boot-change", "unknown-node", "sensitive-error", "truncated", "wrong-source"} {
+	for _, test := range []string{"hub", "edge", "operator-wrong-source", "missing-persistent", "foreign", "boot-change", "unknown-node", "sensitive-error", "truncated", "wrong-source"} {
 		t.Run(test, func(t *testing.T) {
 			r := setup(t)
-			hub := "192.0.2.10"
-			if strings.HasPrefix(test, "operator-") {
-				r.prior.Tunnel.Operator = &intent.TunnelPeer{Address: "10.68.0.254"}
-				hub = "10.68.0.1"
-			}
+			hub := "10.68.0.1"
 			host, ip := "hub", hub
-			if test == "edge" || test == "operator-edge" {
+			if test == "edge" {
 				host, ip = "edge", "10.68.0.2"
 			}
 			if test == "unknown-node" {
@@ -46,7 +42,7 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 			}
 			boots, reads := 0, 0
 			cl := client{prior: r.prior, list: func(ctx context.Context, node, ns, kind string) ([]byte, error) {
-				if node != ip || r.prior.ClientAddress(r.prior.Tunnel.Hub) != hub {
+				if node != ip || r.prior.NodeAddress(r.prior.Tunnel.Hub) != hub {
 					t.Fatal("unverified client endpoint")
 				}
 				var data string
@@ -89,7 +85,7 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 			}}
 			got, raw, err := cl.inspect(t.Context(), host)
 			defer clear(raw)
-			if test == "hub" || test == "edge" || test == "operator-hub" || test == "operator-edge" {
+			if test == "hub" || test == "edge" {
 				if err != nil || got.boot != bootID || got.active != sum(t, content(host, "after")) || got.persistent != sum(t, content(host, "before")) || boots != 2 || reads != 1 {
 					t.Fatal("could not authenticate both views", err)
 				}
@@ -102,7 +98,7 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 
 func TestOperatorPeeringCannotFallBackToManagement(t *testing.T) {
 	r := setup(t)
-	r.prior.Tunnel.Operator = &intent.TunnelPeer{Address: "10.68.0.254"}
+	r.prior.Tunnel.Operator = &intent.WireGuardPeer{Address: "10.68.0.254"}
 	for name, ip := range map[string]string{"hub": "10.68.0.1", "edge": "10.68.0.2"} {
 		cl := client{prior: r.prior, applyConfig: func(_ context.Context, node string, req *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error) {
 			if node != ip || req.Mode != machine.ApplyConfigurationRequest_NO_REBOOT {

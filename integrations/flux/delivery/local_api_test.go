@@ -119,9 +119,8 @@ func (a localAPI) instanceSchemas(t *testing.T) {
 	legacy := map[string]obj{
 		"clusters": {"talos": "v1.14.8", "kubernetes": "v1.37.1", "flux": "v2.10.2", "trust": obj{"systemUID": "old", "joining": "west", "pending": "installing"}},
 		"machines": {"address": "192.0.2.10", "role": "controlplane"},
-		"tunnels":  {"hub": "example", "endpoint": "192.0.2.10:51820", "subnet": "10.68.0.0/24", "peers": obj{"example": obj{"address": "10.68.0.1", "publicKey": "synthetic"}}},
 	}
-	for _, name := range []string{"clusters", "machines", "clustermembers", "tunnels"} {
+	for _, name := range []string{"clusters", "machines", "clustermembers"} {
 		raw, err := os.ReadFile("/crds/" + name + ".yaml")
 		must(t, err)
 		var schema obj
@@ -173,7 +172,6 @@ func (a localAPI) instanceSchemas(t *testing.T) {
 	for _, role := range []string{"controlplane", "worker", "other"} {
 		check("ClusterMember", obj{"machine": "example", "cluster": "example", "role": role}, role != "other")
 	}
-	check("Tunnel", obj{"hub": "example", "endpoint": "192.0.2.10:51820", "subnet": "10.68.0.0/24"}, false)
 }
 
 func TestLocalAPI(t *testing.T) {
@@ -493,7 +491,7 @@ func (a localAPI) installerHandoff(t *testing.T) {
 	if err := k.checkCRDOwners(ctx); err == nil {
 		t.Fatal("accepted unmanaged definitions")
 	}
-	for _, name := range []string{"clusters", "machines", "clustermembers", "tunnels"} {
+	for _, name := range []string{"clusters", "machines", "clustermembers"} {
 		_, err := a.run(ctx, nil, "label", "crd/"+name+".chomage.dev",
 			"helm.toolkit.fluxcd.io/name="+flux.CRDs, "helm.toolkit.fluxcd.io/namespace="+flux.CRDs)
 		must(t, err)

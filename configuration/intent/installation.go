@@ -18,7 +18,7 @@ func (s Installation) View(c Config) Config {
 	if c.Tunnel != nil {
 		t := *c.Tunnel
 		t.Peers = maps.Clone(t.Peers)
-		maps.DeleteFunc(t.Peers, func(name string, _ TunnelPeer) bool {
+		maps.DeleteFunc(t.Peers, func(name string, _ WireGuardPeer) bool {
 			_, present := s.Machines[name]
 			return !present
 		})
@@ -30,10 +30,10 @@ func (s Installation) View(c Config) Config {
 
 // WithPreparedPeer adds only a network assignment to a host's target
 // topology. The worker is still outside the authenticated machine set.
-func (t Tunnel) WithPreparedPeer(name string, peer TunnelPeer) *Tunnel {
+func (t ResolvedNetwork) WithPreparedPeer(name string, peer WireGuardPeer) *ResolvedNetwork {
 	t.Peers = maps.Clone(t.Peers)
 	if t.Peers == nil {
-		t.Peers = map[string]TunnelPeer{}
+		t.Peers = map[string]WireGuardPeer{}
 	}
 	t.Peers[name] = peer
 	return &t

@@ -27,15 +27,13 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 		AdminAPI: true, PodCIDRs: []netip.Prefix{pods},
 	}
 	mesh.External = t.External
-	if t.Operator != nil {
-		operator := *t.Operator
-		mesh.Operator = &operator
-		mesh.AdminCIDRs = []netip.Prefix{netip.MustParsePrefix(operator.Address + "/32")}
-	}
+	operator := *t.Operator
+	mesh.Operator = &operator
+	mesh.AdminCIDRs = []netip.Prefix{netip.MustParsePrefix(operator.Address + "/32")}
 	for name, m := range c.Machines {
 		p := m.Provisioning
 		if m.Hostname == "" || m.Uplink() == "" || m.Uplink() == "siderolinktun" ||
-			p == nil && mesh.Operator == nil || p != nil && p.AdminIPv4 == m.Address+"/32" {
+			p != nil && p.AdminIPv4 == m.Address+"/32" {
 			return networking.Mesh{}, errRequest
 		}
 		peer := t.Peers[name]
@@ -56,19 +54,7 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 			node.IPv4, node.Gateway4, node.Resolvers = ip.Prefix, ip.Gateway, ip.Resolvers
 		}
 		mesh.Nodes[name] = node
-		if mesh.Operator != nil {
-			continue
-		}
-		if name == t.Hub {
-			mesh.AdminCIDRs = []netip.Prefix{netip.MustParsePrefix(p.AdminIPv4)}
-		} else {
-			// Several workers may share the same NAT egress address.
-			src := netip.PrefixFrom(netip.MustParseAddr(peer.Source), 32)
-			mesh.TransportCIDRs = append(mesh.TransportCIDRs, src)
-		}
 	}
-	slices.SortFunc(mesh.TransportCIDRs, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })
-	mesh.TransportCIDRs = slices.Compact(mesh.TransportCIDRs)
 	if err := mesh.Validate(); err != nil {
 		return networking.Mesh{}, err
 	}
@@ -182,24 +168,22 @@ func (r Request) withNetwork(mesh networking.Mesh, name string, private []byte) 
 		if err != nil {
 			return Request{}, err
 		}
-		if mesh.Members != nil {
-			r.meshHash = sha256.Sum256(r.NetworkPatch)
-			for id, n := range mesh.Nodes {
-				if id != name {
-					peer := n.Tunnel.String() + "/32"
-					r.nodeIPs = append(r.nodeIPs, peer)
-					if n.ControlPlane {
-						r.controlIPs = append(r.controlIPs, peer)
-					}
+		r.meshHash = sha256.Sum256(r.NetworkPatch)
+		for id, n := range mesh.Nodes {
+			if id != name {
+				peer := n.Tunnel.String() + "/32"
+				r.nodeIPs = append(r.nodeIPs, peer)
+				if n.ControlPlane {
+					r.controlIPs = append(r.controlIPs, peer)
 				}
 			}
-			plan, err := mesh.WireGuard(name)
-			if err != nil {
-				clear(r.NetworkPatch)
-				return Request{}, err
-			}
-			r.wireIngress = wireRule(plan)
 		}
+		plan, err := mesh.WireGuard(name)
+		if err != nil {
+			clear(r.NetworkPatch)
+			return Request{}, err
+		}
+		r.wireIngress = wireRule(plan)
 	} else if len(private) != 0 {
 		return Request{}, errNetwork
 	}

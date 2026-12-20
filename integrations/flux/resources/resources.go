@@ -17,7 +17,7 @@ const (
 // Applications have their own grant because they delegate workload creation.
 var instanceResources = []string{
 	"clusters", "registries", "machines", "retiredmachines", "clustermembers", "clusteraccesses",
-	"networks", "networkmembers", "tunnels", "keys", "repositoryapplications",
+	"networks", "networkmembers", "keys", "repositoryapplications",
 }
 
 // CRDNames is the exact set authorized in both RBAC and admission.

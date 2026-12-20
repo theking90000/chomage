@@ -48,7 +48,7 @@ func TestPartialTalosEvidenceNeverSuggestsDebian(t *testing.T) {
 	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
 	for _, step := range []string{bootQuery, "get hostname --output json", "get systemdisk --output json", observedAddresses} {
 		f := memberTranscript(t, c)
-		f.talosData[hubIP][step] = ""
+		f.talosData[hubNodeIP][step] = ""
 		if _, err := inspectMachine(t.Context(), f, c, "beacon"); err == nil || errors.Is(err, ErrTalosUnavailable) != (step == bootQuery) {
 			t.Fatalf("unsafe fallback for %s, %v", step, err)
 		}

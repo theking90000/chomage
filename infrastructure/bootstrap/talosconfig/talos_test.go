@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -42,6 +43,10 @@ func network(t *testing.T, r Request) (Request, Request) {
 	t.Helper()
 	m := networking.Mesh{
 		Hub: "hub", Endpoint: netip.MustParseAddrPort("192.0.2.10:51820"),
+		Members: intent.Topology{
+			"10.68.0.1": {Address: "10.68.0.1", Machine: "hub", Endpoint: "192.0.2.10:51820"},
+			"10.68.0.2": {Address: "10.68.0.2", Machine: "spoke"},
+		},
 		Nodes: map[string]networking.Node{
 			"hub":   {Link: "ens3", ControlPlane: true, IPv4: cidr("192.0.2.10/32"), Gateway4: ip("192.0.2.1"), Tunnel: ip("10.68.0.1")},
 			"spoke": {Link: "eth0", DHCP4: true, Tunnel: ip("10.68.0.2")},

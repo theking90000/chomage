@@ -30,8 +30,8 @@ type Config struct {
 	declaredMachines map[string]Machine
 
 	Cluster        Cluster
-	Tunnel         *Tunnel
-	Additional     map[string]*Tunnel `json:"-" yaml:"-"` // Other resolved networks on managed machines.
+	Tunnel         *ResolvedNetwork            `yaml:"-"`          // Management network resolved at bootstrap.
+	Additional     map[string]*ResolvedNetwork `json:"-" yaml:"-"` // Other resolved networks on managed machines.
 	Machines       map[string]Machine
 	Networks       map[string]Network
 	NetworkMembers map[string]NetworkMember

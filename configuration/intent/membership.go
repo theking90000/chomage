@@ -94,7 +94,7 @@ func (c Config) validateNetworks(keys KeySet) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Networks)) {
 		n := c.Networks[name]
-		p, err := (Tunnel{Subnet: n.Subnet}).subnet()
+		p, err := parseSubnet(n.Subnet)
 		if err != nil {
 			return fmt.Errorf("Network %s needs a private IPv4 subnet outside pod and service ranges", name)
 		}
@@ -223,13 +223,13 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 			active[m.Network] = true
 		}
 	}
-	c.Additional = map[string]*Tunnel{}
+	c.Additional = map[string]*ResolvedNetwork{}
 	for id := range active {
 		plan, err := all.PlanNetwork(id, keys)
 		if err != nil {
 			return Config{}, fmt.Errorf("Network %s, %w", id, err)
 		}
-		t := &Tunnel{Name: id, Subnet: c.Networks[id].Subnet, Members: plan.Members, Peers: map[string]TunnelPeer{}, External: map[string]string{}}
+		t := &ResolvedNetwork{Name: id, Subnet: c.Networks[id].Subnet, Members: plan.Members, Peers: map[string]WireGuardPeer{}, External: map[string]string{}}
 		for _, m := range plan.Members {
 			key := public[m.Key]
 			if !TunnelKey(key) {
@@ -239,7 +239,7 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 				t.External[m.Address] = key
 				continue
 			}
-			t.Peers[m.Machine] = TunnelPeer{Address: m.Address, PublicKey: key}
+			t.Peers[m.Machine] = WireGuardPeer{Address: m.Address, PublicKey: key}
 		}
 		if id == network {
 			preferred := c.managementEndpoint(network)
@@ -264,7 +264,7 @@ func (c Config) Bootstrap(public map[string]string, keys KeySet) (Config, error)
 	if err != nil {
 		return Config{}, err
 	}
-	t.Operator = &TunnelPeer{Address: address, PublicKey: public["recovery-wireguard"]}
+	t.Operator = &WireGuardPeer{Address: address, PublicKey: public["recovery-wireguard"]}
 	if err := t.validate(c, true); err != nil {
 		return Config{}, err
 	}

@@ -106,9 +106,9 @@ func profiles(c intent.Config, m enrollment, t, k []byte) bool {
 		return false
 	}
 	tc := talos.Contexts[c.Cluster.Name]
-	if !slices.Equal(tc.Endpoints, []string{m.clientIP}) || len(tc.Nodes) != 0 ||
+	if !slices.Equal(tc.Endpoints, []string{m.nodeIP}) || len(tc.Nodes) != 0 ||
 		kube.Current != "admin@"+c.Cluster.Name || kube.Users[0].Name != kube.Current ||
-		kube.Clusters[0].Cluster.Server != "https://"+m.clientIP+":6443" {
+		kube.Clusters[0].Cluster.Server != "https://"+m.nodeIP+":6443" {
 		return false
 	}
 	role := func(raw, cn, org string) bool {
@@ -141,7 +141,7 @@ func open(ctx context.Context, c intent.Config, dir, phase string) (*session, er
 	if !profiles(c, m, t, k) {
 		return nil, ErrProfile
 	}
-	node := m.clientIP
+	node := m.nodeIP
 	api, err := observe.NewKubernetes(k)
 	if err != nil {
 		return nil, ErrProfile

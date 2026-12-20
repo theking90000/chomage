@@ -211,7 +211,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if !intent.TunnelKey(runtime.Tunnel.External["10.68.0.42"]) || len(runtime.Tunnel.Peers) != 1 {
 		t.Fatal("expected an independent external peer")
 	}
-	if runtime.ClientAddress("beacon") != "10.68.0.1" || runtime.Tunnel.Operator.Address != "10.68.0.254" {
+	if runtime.NodeAddress("beacon") != "10.68.0.1" || runtime.Tunnel.Operator.Address != "10.68.0.254" {
 		t.Fatal("wrong private management endpoint")
 	}
 	dir, e := recovered.Runtime()
@@ -339,7 +339,7 @@ func checkClusterAccess(t *testing.T, cfg []byte, runtime intent.Config) {
 	}
 }
 
-func checkExternalExport(t *testing.T, root string, tunnel *intent.Tunnel) {
+func checkExternalExport(t *testing.T, root string, tunnel *intent.ResolvedNetwork) {
 	t.Helper()
 	cfg, e := profile.WireGuardConfig(root, "laptop")
 	must(t, e)

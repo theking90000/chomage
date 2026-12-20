@@ -101,7 +101,7 @@ func routeAPI(c intent.Config, ready readiness, direct dialer) dialer {
 			if err != nil {
 				return nil, err
 			}
-			dst = netip.AddrPortFrom(netip.MustParseAddr(c.ClientAddress(name)), 6443)
+			dst = netip.AddrPortFrom(netip.MustParseAddr(c.NodeAddress(name)), 6443)
 		}
 		return direct(ctx, dst)
 	}

@@ -12,8 +12,8 @@ import (
 
 func TestManagedRelayTrial(t *testing.T) {
 	const primary, backup, a, b = "10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"
-	tun := &intent.Tunnel{
-		Peers: map[string]intent.TunnelPeer{"a": {Address: a}, "b": {Address: b}},
+	tun := &intent.ResolvedNetwork{
+		Peers: map[string]intent.WireGuardPeer{"a": {Address: a}, "b": {Address: b}},
 		Members: intent.Topology{
 			primary: {Address: primary, Endpoint: "192.0.2.1:51820", Relay: true},
 			backup:  {Address: backup, Endpoint: "192.0.2.2:51820", Relay: true},
@@ -78,8 +78,8 @@ func TestRelayProbeOutput(t *testing.T) {
 
 func TestSleepingPeerDoesNotDisplaceWorkingRelay(t *testing.T) {
 	const primary, backup, laptop, a, b = "10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"
-	tun := &intent.Tunnel{
-		Peers: map[string]intent.TunnelPeer{"a": {Address: a}, "b": {Address: b}},
+	tun := &intent.ResolvedNetwork{
+		Peers: map[string]intent.WireGuardPeer{"a": {Address: a}, "b": {Address: b}},
 		Members: intent.Topology{
 			primary: {Address: primary, Endpoint: "192.0.2.1:51820", Relay: true, Key: "primary"},
 			backup:  {Address: backup, Endpoint: "192.0.2.2:51820", Relay: true, Key: "backup"},
@@ -159,8 +159,8 @@ func TestSleepingPeerDoesNotDisplaceWorkingRelay(t *testing.T) {
 // recovers both pairs can communicate internally, but not with each other.
 func TestPartialRelaySwitch(t *testing.T) {
 	const primary, backup = "10.0.0.1", "10.0.0.2"
-	tun := &intent.Tunnel{
-		Peers: map[string]intent.TunnelPeer{},
+	tun := &intent.ResolvedNetwork{
+		Peers: map[string]intent.WireGuardPeer{},
 		Members: intent.Topology{
 			primary: {Address: primary, Endpoint: "192.0.2.1:51820", Relay: true},
 			backup:  {Address: backup, Endpoint: "192.0.2.2:51820", Relay: true},
@@ -168,7 +168,7 @@ func TestPartialRelaySwitch(t *testing.T) {
 	}
 	for _, ip := range []string{"10.0.0.3", "10.0.0.4", "10.0.0.5", "10.0.0.6"} {
 		tun.Members[ip] = intent.NetworkMember{Address: ip}
-		tun.Peers[ip] = intent.TunnelPeer{Address: ip}
+		tun.Peers[ip] = intent.WireGuardPeer{Address: ip}
 	}
 	for _, tc := range []struct {
 		name                              string

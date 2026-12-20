@@ -117,13 +117,16 @@ type WireGuard struct {
 
 // Plan uses only enrolled machines and the external members in this view.
 // Each listening control plane has its own direct recovery route.
-func Plan(t *intent.Tunnel, name string) (WireGuard, error) {
+func Plan(t *intent.ResolvedNetwork, name string) (WireGuard, error) {
 	return PlanVia(t, name, "")
 }
 
-func PlanVia(t *intent.Tunnel, name, relay string) (WireGuard, error) {
+func PlanVia(t *intent.ResolvedNetwork, name, relay string) (WireGuard, error) {
 	var wg WireGuard
 	own := t.Peers[name].Address
+	if own == "" {
+		return wg, errors.New("missing WireGuard peer assignment")
+	}
 	keys := maps.Clone(t.External)
 	if keys == nil {
 		keys = map[string]string{}
@@ -134,14 +137,7 @@ func PlanVia(t *intent.Tunnel, name, relay string) (WireGuard, error) {
 	active := intent.Topology{}
 	for ip := range keys {
 		m, ok := t.Members[ip]
-		if t.Members == nil {
-			// Only unkeyed offline fixtures and low-level meshes use a single
-			// implicit relay. Never synthesize a missing declared member.
-			m.Address = ip
-			if ip == t.Peers[t.Hub].Address {
-				m.Endpoint, m.Relay = t.Endpoint, true
-			}
-		} else if !ok || m.Address != ip {
+		if !ok || m.Address != ip {
 			return wg, errors.New("WireGuard peer has no matching NetworkMember")
 		}
 		active[ip] = m
@@ -191,11 +187,11 @@ func PlanVia(t *intent.Tunnel, name, relay string) (WireGuard, error) {
 }
 
 func (m Mesh) WireGuard(name string) (WireGuard, error) {
-	t := intent.Tunnel{Hub: m.Hub, Endpoint: m.Endpoint.String(), DefaultEndpoint: m.DefaultEndpoint, Operator: m.Operator, Members: m.Members, External: m.External, Peers: map[string]intent.TunnelPeer{}}
+	t := intent.ResolvedNetwork{Hub: m.Hub, Endpoint: m.Endpoint.String(), DefaultEndpoint: m.DefaultEndpoint, Operator: m.Operator, Members: m.Members, External: m.External, Peers: map[string]intent.WireGuardPeer{}}
 	t.ControlPlanes = map[string]bool{}
 	for id, n := range m.Nodes {
 		t.ControlPlanes[id] = n.ControlPlane
-		t.Peers[id] = intent.TunnelPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
+		t.Peers[id] = intent.WireGuardPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
 	}
 	return Plan(&t, name)
 }

@@ -186,7 +186,7 @@ type relayTarget struct {
 	access     observe.Access
 }
 
-func runTrial(t *intent.Tunnel, targets []relayTarget, now time.Time, probe func(string, string) (bool, error), reachable func(string) (bool, error), change func(string) error) (string, error) {
+func runTrial(t *intent.ResolvedNetwork, targets []relayTarget, now time.Time, probe func(string, string) (bool, error), reachable func(string) (bool, error), change func(string) error) (string, error) {
 	// Probe each ordered pair. An unavailable monitoring dependency must
 	// never become a failure vote against a functioning network.
 	var traffic networking.RelayTraffic

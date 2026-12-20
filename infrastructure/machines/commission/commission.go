@@ -165,16 +165,16 @@ func (s *session) ready() (string, error) {
 	return uid, nil
 }
 
-// The physical uplink always retains Machine.Address. RPC metadata follows
-// the installed client endpoint, while etcd and Kubernetes use the node IP.
+// Only the physical uplink uses Machine.Address on a managed network.
+// The clients, RPC metadata, etcd and Kubernetes use the node IP.
 type enrollment struct {
 	intent.Machine
-	clientIP, nodeIP string
-	tunnel           *tunnel
+	nodeIP string
+	tunnel *tunnel
 }
 
 type tunnel struct {
-	intent.Tunnel
+	intent.ResolvedNetwork
 	listenPort uint16
 }
 
@@ -186,7 +186,7 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
 	name := c.InstallTarget()
-	m := enrollment{Machine: c.Machines[name], clientIP: c.ClientAddress(name), nodeIP: c.NodeAddress(name)}
+	m := enrollment{Machine: c.Machines[name], nodeIP: c.NodeAddress(name)}
 	if m.Role != "controlplane" || m.Uplink() == "" ||
 		!netip.MustParseAddr(m.Address).Is4() || m.Provisioning != nil && m.Provisioning.AdminIPv4 == m.Address+"/32" {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
@@ -197,14 +197,12 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 			return enrollment{}, [sha256.Size]byte{}, ErrRequest
 		}
 		// Freeze the public identities used during remote checks.
-		m.tunnel = &tunnel{Tunnel: *c.Tunnel, listenPort: endpoint.Port()}
+		m.tunnel = &tunnel{ResolvedNetwork: *c.Tunnel, listenPort: endpoint.Port()}
 		m.tunnel.Peers = maps.Clone(c.Tunnel.Peers)
 		m.tunnel.External = maps.Clone(c.Tunnel.External)
 		m.tunnel.Members = maps.Clone(c.Tunnel.Members)
-		if c.Tunnel.Operator != nil {
-			op := *c.Tunnel.Operator
-			m.tunnel.Operator = &op
-		}
+		op := *c.Tunnel.Operator
+		m.tunnel.Operator = &op
 	}
 	// Bind the entire inventory, including waiting worker declarations.
 	// The phase transition is the only permitted change between check and use.

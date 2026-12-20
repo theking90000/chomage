@@ -109,7 +109,7 @@ func TestJoinedWorkerCannotInheritOperator(t *testing.T) {
 func TestRouteAndPeerUpdatesConvergeIndependently(t *testing.T) {
 	c := memberIntent(t, intent.Prepared)
 	prior, desired := memberViews(t, c)
-	for name, ip := range map[string]string{"beacon": hubIP, "east": eastIP} {
+	for name, ip := range map[string]string{"beacon": hubNodeIP, "east": eastIP} {
 		for _, slow := range []string{observedLinks, observedRoutes} {
 			f := memberTranscript(t, prior)
 			old := f.talosData[ip][slow]
@@ -138,12 +138,12 @@ func TestTrialRejectsConflictingRoutesEvenWhilePeersLag(t *testing.T) {
 	c := memberIntent(t, intent.Installing)
 	prior, desired := memberViews(t, c)
 	check := buildCheck(t, c, map[string]bool{"beacon": true})
-	routes := routeTranscript(desired, "beacon", hubIP)
+	routes := routeTranscript(desired, "beacon", hubNodeIP)
 	own := c.NodeAddress("beacon")
 	for _, tc := range []struct{ name, before, after string }{
-		{"missing existing peer", peerRoute(hubIP, own, eastIP), ""},
-		{"duplicate route", "", peerRoute(hubIP, own, eastIP)},
-		{"unassigned address", "", peerRoute(hubIP, own, "10.68.0.9")},
+		{"missing existing peer", peerRoute(hubNodeIP, own, eastIP), ""},
+		{"duplicate route", "", peerRoute(hubNodeIP, own, eastIP)},
+		{"unassigned address", "", peerRoute(hubNodeIP, own, "10.68.0.9")},
 		{"other uplink", `"outLinkName":"wg0"`, `"outLinkName":"ens3"`},
 		{"wrong index", `"outLinkIndex":7`, `"outLinkIndex":2`},
 		{"absent source", `"src":"10.68.0.1",`, ""},
@@ -165,18 +165,18 @@ func TestTrialRejectsConflictingRoutesEvenWhilePeersLag(t *testing.T) {
 		{"wrong namespace", `"namespace":"network"`, `"namespace":"network-config"`},
 		{"wrong kind", "RouteStatuses", "RouteSpecs"},
 		{"deleted", `"phase":"running"`, `"phase":"tearingDown"`},
-		{"wrong target", hubIP, eastIP},
+		{"wrong target", hubNodeIP, eastIP},
 		{"duplicate field", `"src":`, `"Src":"UNPRINTABLE","src":`},
-		{"competing physical route", "", routeRecord(hubIP, "inet4//10.68.0.2/32/5", `"family":"inet4","dst":"10.68.0.2/32","outLinkName":"ens3","outLinkIndex":2,"priority":5`)},
-		{"competing aggregate", "", routeRecord(hubIP, "inet4//10.68.0.0/24/5", `"family":"inet4","dst":"10.68.0.0/24","outLinkName":"ens3","outLinkIndex":2,"priority":5`)},
-		{"tunnel default", "", routeRecord(hubIP, "inet4///9", `"family":"inet4","dst":"0.0.0.0/0","outLinkName":"wg0","outLinkIndex":7`)},
-		{"hidden nexthop", "", routeRecord(hubIP, "inet4///9", `"family":"inet4","dst":"","nextHops":[{"outLinkName":"wg0"}]`)},
-		{"IPv6 default", "", routeRecord(hubIP, "wg0/inet6///9", `"family":"inet6","dst":"::/0","outLinkName":"wg0","outLinkIndex":7`)},
+		{"competing physical route", "", routeRecord(hubNodeIP, "inet4//10.68.0.2/32/5", `"family":"inet4","dst":"10.68.0.2/32","outLinkName":"ens3","outLinkIndex":2,"priority":5`)},
+		{"competing aggregate", "", routeRecord(hubNodeIP, "inet4//10.68.0.0/24/5", `"family":"inet4","dst":"10.68.0.0/24","outLinkName":"ens3","outLinkIndex":2,"priority":5`)},
+		{"tunnel default", "", routeRecord(hubNodeIP, "inet4///9", `"family":"inet4","dst":"0.0.0.0/0","outLinkName":"wg0","outLinkIndex":7`)},
+		{"hidden nexthop", "", routeRecord(hubNodeIP, "inet4///9", `"family":"inet4","dst":"","nextHops":[{"outLinkName":"wg0"}]`)},
+		{"IPv6 default", "", routeRecord(hubNodeIP, "wg0/inet6///9", `"family":"inet6","dst":"::/0","outLinkName":"wg0","outLinkIndex":7`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := memberTranscript(t, prior)
-			f.talosData[hubIP][observedRoutes] = routes
-			replaceMember(t, f.talosData[hubIP], observedRoutes, tc.before, tc.after)
+			f.talosData[hubNodeIP][observedRoutes] = routes
+			replaceMember(t, f.talosData[hubNodeIP], observedRoutes, tc.before, tc.after)
 			requireMemberFailure(t, check, f)
 		})
 	}
@@ -195,23 +195,24 @@ func TestInstalledSpokeNeedsSiblingRoute(t *testing.T) {
 	}
 }
 
-func TestPeerlessHubPermitsOnlyLocalKernelRoutes(t *testing.T) {
+func TestHubPermitsLocalKernelRoutesAlongsideRecovery(t *testing.T) {
 	c, f := tunnelReady(t)
-	multicast := routeRecord(hubIP, "local/wg0/inet6//ff00::/8/256", `"family":"inet6","dst":"ff00::/8","outLinkName":"wg0","outLinkIndex":7,"protocol":"kernel","table":"local","scope":"global","type":"multicast","priority":256`)
+	multicast := routeRecord(hubNodeIP, "local/wg0/inet6//ff00::/8/256", `"family":"inet6","dst":"ff00::/8","outLinkName":"wg0","outLinkIndex":7,"protocol":"kernel","table":"local","scope":"global","type":"multicast","priority":256`)
 	for _, local := range []bool{false, true} {
-		routes := routeTranscript(c, "beacon", hubIP)
+		routes := routeTranscript(c, "beacon", hubNodeIP)
+		recovery, routes, _ := strings.Cut(routes, "\n")
 		if local {
 			routes = strings.Replace(routes, `"src":"10.68.0.1",`, "", 1) + multicast
 		} else {
 			_, routes, _ = strings.Cut(routes, "\n")
 		}
-		f.ts[observedRoutes] = routes
+		f.ts[observedRoutes] = recovery + "\n" + routes
 		if _, issue := probeTalos(t.Context(), f, c, "beacon"); issue != "" {
-			t.Fatal("valid peerless hub", issue)
+			t.Fatal("valid recovery routes", issue)
 		}
 	}
 	routes := f.ts[observedRoutes]
-	for _, raw := range []string{"", " ", "{}", routes + peerRoute(hubIP, c.NodeAddress("beacon"), eastIP),
+	for _, raw := range []string{"", " ", "{}", routes + peerRoute(hubNodeIP, c.NodeAddress("beacon"), eastIP),
 		strings.Replace(routes, `"type":"multicast"`, `"type":"unicast"`, 1),
 		strings.Replace(routes, `"type":"local"`, `"type":"local","src":"10.68.0.2"`, 1),
 	} {
@@ -232,6 +233,7 @@ func TestObserveIndependentChangesAcrossPartialAdmission(t *testing.T) {
 	laptop, err := networking.PublicKey(bytes.Repeat([]byte{91}, 32))
 	mustMember(t, err)
 	prior.Tunnel.External = map[string]string{"10.68.0.42": laptop}
+	prior.Tunnel.Members["10.68.0.42"] = intent.NetworkMember{Address: "10.68.0.42"}
 	check := buildCheck(t, prior, nil)
 	check.networks = map[string]HostNetwork{}
 	check.declared = extended.Tunnel

@@ -80,6 +80,9 @@ func TestTalosMetal(t *testing.T) {
 	// Exercise bracketed IPv6 transport endpoints, static IPv6 alongside
 	// DHCPv4, and the multi-control-plane etcd rule in the actual parser.
 	m.Endpoint = netip.MustParseAddrPort("[2001:db8:18::10]:51820")
+	gateway := m.Members["10.68.0.1"]
+	gateway.Endpoint = m.Endpoint.String()
+	m.Members[gateway.Address] = gateway
 	m.TransportCIDRs = []netip.Prefix{prefix("2001:db8:20::2/128"), prefix("2001:db8:30::3/128")}
 	for i, name := range []string{"nat", "metal"} {
 		n := m.Nodes[name]

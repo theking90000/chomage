@@ -25,30 +25,35 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	network := intent.Tunnel{Name: "backbone", Endpoint: "203.0.113.31:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	network.Peers = map[string]intent.TunnelPeer{"beacon": {Address: "10.68.0.1", PublicKey: key}}
+	network := intent.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.31:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
+	network.Peers = map[string]intent.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: key}}
+	network.Operator = testOperator(t)
+	network.Members = intent.Topology{
+		hubNodeIP: {Address: hubNodeIP, Machine: "beacon", Endpoint: network.Endpoint, Relay: true},
+	}
 	c.Tunnel = &network
 	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main", SyncNamespace: "sync", WorkloadNamespace: "apps"}
 	if err = c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	f.ts[observedRoutes] = routeTranscript(c, "beacon", hubIP)
+	f.ts[observedRoutes] = routeTranscript(c, "beacon", hubNodeIP)
 	res := func(id, spec string) string {
 		return fmt.Sprintf(`{"node":"192.0.2.10","metadata":{"id":%q},"spec":%s}`+"\n", id, spec)
 	}
-	f.ts[observedLinks] = res("ens3", `{"hardwareAddr":"02:00:00:00:00:10","operationalState":"up","index":2}`) + res("wg0", `{"index":7,"type":"nohdr","kind":"wireguard","mtu":1420,"flags":"UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP","operationalState":"unknown","linkState":false,"wireguard":{"publicKey":"`+key+`","listenPort":51820,"firewallMark":0,"peers":[]}}`)
+	f.ts[observedLinks] = res("ens3", `{"hardwareAddr":"02:00:00:00:00:10","operationalState":"up","index":2}`) + res("wg0", `{"index":7,"type":"nohdr","kind":"wireguard","mtu":1420,"flags":"UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP","operationalState":"unknown","linkState":false,"wireguard":{"publicKey":"`+key+`","listenPort":51820,"firewallMark":0,"peers":[{"publicKey":"`+network.Operator.PublicKey+`","allowedIPs":["10.68.0.254/32"],"persistentKeepaliveInterval":"0s"}]}}`)
 	f.ts[observedAddresses] = res("ens3/192.0.2.10/24", `{"address":"192.0.2.10/24","linkName":"ens3"}`) + res("wg0/10.68.0.1/32", `{"address":"10.68.0.1/32","linkName":"wg0","linkIndex":7,"family":"inet4","scope":"global","flags":"permanent"}`)
 	f.ts[observedListeners] = res("etcd", `{"name":"talos-alpha","advertisedAddresses":["10.68.0.1"],"listenPeerAddresses":["10.68.0.1"],"listenClientAddresses":["127.0.0.1","10.68.0.1"],"extraArgs":{}}`)
 	f.ts["etcd members"] = strings.ReplaceAll(f.ts["etcd members"], "https://192.0.2.10", "https://10.68.0.1")
 	f.ks["/api/v1/nodes"] = strings.Replace(f.ks["/api/v1/nodes"], `"allocatable"`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"}],"allocatable"`, 1)
+	f.clientTarget(hubNodeIP)
 	return c, f
 }
 
-func testOperator(t *testing.T) *intent.TunnelPeer {
+func testOperator(t *testing.T) *intent.WireGuardPeer {
 	t.Helper()
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
 	mustMember(t, err)
-	return &intent.TunnelPeer{PublicKey: key, Address: "10.68.0.254"}
+	return &intent.WireGuardPeer{PublicKey: key, Address: "10.68.0.254"}
 }
 
 func (f *fake) clientTarget(target string) {
@@ -64,12 +69,8 @@ func (f *fake) clientTarget(target string) {
 
 func TestOperatorEvidenceBelongsOnlyToHub(t *testing.T) {
 	c, f := tunnelReady(t)
-	op := testOperator(t)
-	c.Tunnel.Operator = op
-	mustMember(t, c.Validate())
-	original := f.ts[observedRoutes]
-	f.clientTarget(hubNodeIP)
-	replaceMember(t, f.ts, observedLinks, `"peers":[]`, `"peers":[{"publicKey":"`+op.PublicKey+`","endpoint":"198.51.100.40:42514","allowedIPs":["10.68.0.254/32"],"persistentKeepaliveInterval":"0s"}]`)
+	op := c.Tunnel.Operator
+	f.ts[observedRoutes] = strings.Replace(f.ts[observedRoutes], peerRoute(hubNodeIP, hubNodeIP, op.Address), "", 1)
 	if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
 		t.Fatal("missing operator route")
 	}
@@ -82,14 +83,9 @@ func TestOperatorEvidenceBelongsOnlyToHub(t *testing.T) {
 	if ev == nil || ev.OperatorKey != op.PublicKey || ev.OperatorAddress != op.Address || ev.PeerCount != 1 {
 		t.Fatal("missing independent operator evidence")
 	}
-	c.Tunnel.Operator = nil
-	f.clientTarget(hubIP)
+	replaceMember(t, f.ts, observedLinks, op.PublicKey, "invalid")
 	if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
-		t.Fatal("operator accepted on a legacy hub")
-	}
-	f.ts[observedRoutes] = original
-	if d := discover(t.Context(), f, c); reconcile.Compare(c, d.State).Converged() {
-		t.Fatal("unapproved operator accepted without its route")
+		t.Fatal("unapproved operator accepted")
 	}
 }
 
@@ -109,11 +105,11 @@ func TestTunnelNeedsIndependentNodeEvidence(t *testing.T) {
 		t.Fatal("unobserved tunnel accepted offline")
 	}
 	for _, tc := range [][3]string{
-		{observedLinks, `"peers":[]`, `"Peers":[{"publicKey":"other"}],"peers":[]`},
+		{observedLinks, `"peers":[`, `"Peers":[{"publicKey":"other"}],"peers":[`},
 		{observedAddresses, `"linkName":"wg0"`, `"LinkName":"ens3","linkName":"wg0"`},
-		{observedLinks, `"node":"192.0.2.10"`, `"node":"10.68.0.1","node":"192.0.2.10"`},
+		{observedLinks, `"node":"10.68.0.1"`, `"node":"192.0.2.10","node":"10.68.0.1"`},
 		{observedLinks, "51820", "51821"}, {observedLinks, "1420", "1380"}, {observedLinks, "LOWER_UP", "DORMANT"},
-		{observedLinks, `"peers":[]`, `"peers":[{}]`}, {observedLinks, `"publicKey"`, `"privateKey"`},
+		{observedLinks, `"peers":[`, `"peers":[{},`}, {observedLinks, `"publicKey"`, `"privateKey"`},
 		{observedAddresses, "wg0/10.68.0.1/32", "wg0/10.68.0.1/24"}, {observedAddresses, "ens3/192", "eth0/192"},
 		{observedListeners, "127.0.0.1", "0.0.0.0"}, {observedListeners, "10.68.0.1", "192.0.2.10"},
 		{"etcd members", "https://10.68.0.1", "https://192.0.2.10"},

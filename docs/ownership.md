@@ -45,6 +45,4 @@ The matrix classifies the **effect** of a declaration. For example, Flux can syn
 
 [`chomage init`](../infrastructure/bootstrap/scaffold/), [`chomage create`](../infrastructure/bootstrap/editor/), manual Git edits and an authorized dashboard are explicit editors. They can propose changes to Git. The selected private Registry editor proposes the first missing platform pin. Only an explicit Git edit changes an existing selection. Installation and delivery share a [read-only source](../integrations/gitaccess/source.go) that verifies the checkout and remote revision. `--validate`, `--plan`, `recovery check` and WireGuard export are inspection or recovery tools. The `kubectl` and `talosctl` wrappers run the user's requested client commands.
 
-The chart retains historical fields and the [Tunnel API](resources/tunnel.md) for inspection. Bootstrap derives a runtime tunnel from `Network` and `NetworkMember` declarations. No controller migrates or deletes historical assignments on schema upgrade.
-
 Git hosting, registry availability, provider lifecycle, external devices and application backups remain external responsibilities. Product workflows publish artifacts separately. No controller currently selects newer OCI versions and writes them back to Git.

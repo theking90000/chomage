@@ -39,8 +39,8 @@ type rig struct {
 func setup(t *testing.T) *rig {
 	t.Helper()
 	c := intent.Config{Cluster: intent.Cluster{Name: "example", Trust: intent.Trust{Joining: "arm", Pending: intent.Prepared}},
-		Tunnel: &intent.Tunnel{Name: "backbone", Endpoint: "203.0.113.8:51820", Hub: "hub", Peers: map[string]intent.TunnelPeer{
-			"hub": {Address: "10.68.0.1"}, "edge": {Address: "10.68.0.2"}, "arm": {Address: "10.68.0.3", Source: "203.0.113.49"},
+		Tunnel: &intent.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.8:51820", Hub: "hub", Peers: map[string]intent.WireGuardPeer{
+			"hub": {Address: "10.68.0.1"}, "edge": {Address: "10.68.0.2"}, "arm": {Address: "10.68.0.3"},
 		}}, Machines: map[string]intent.Machine{"hub": {Address: "192.0.2.10", Identity: intent.Identity{UUID: bootID}}, "edge": {Address: "192.168.10.11", Identity: intent.Identity{UUID: bootID}}}}
 	r := &rig{c: c, prior: c, nodes: map[string]snapshot{}}
 	for _, h := range c.Names() {
