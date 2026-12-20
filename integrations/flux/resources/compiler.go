@@ -3,6 +3,7 @@ package resources
 import (
 	"strings"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -23,28 +24,41 @@ func chartRepository(namespace, name, repository, secret string) kubernetes.Obje
 	return kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", namespace, name, kubernetes.Fields{"spec": source})
 }
 
-const ApplicationInstaller = "chomage-release"
+const (
+	ApplicationInstaller = "chomage-release"
+	ApplicationLabel     = "chomage.dev/application"
+)
 
-// The release identity has no privileges outside its own namespace. Helm's
-// release history uses Secrets. The repository reader lives in a separate
-// namespace with a separate service account.
-func charts(namespace string, verbs []string) []kubernetes.Object {
-	const name = ApplicationInstaller
+// ApplicationResources separates the Helm impersonation identity in the
+// declaration namespace from the runtime identity in the application's own
+// namespace. Only the latter namespace grants installer permissions.
+func ApplicationResources(c intent.Config, name string, auth []byte) []kubernetes.Object {
+	type fields = kubernetes.Fields
 	const group = "rbac.authorization.k8s.io"
-	resource := func(api, kind string, fields kubernetes.Fields) kubernetes.Object {
-		return kubernetes.Resource(api, kind, namespace, name, fields)
+	const api = group + "/v1"
+	target := intent.ApplicationNamespace(name)
+	source := c.GitOps.WorkloadNamespace
+	space := namespace(target)
+	space.Metadata.Labels[ApplicationLabel] = name
+	objects := []kubernetes.Object{space}
+	runtime := fields{"automountServiceAccountToken": false}
+	if c.Registries[c.Applications[name].Package.Registry].Credential != "" {
+		objects = append(objects, PullSecret(target, auth))
+		runtime["imagePullSecrets"] = []fields{{"name": RegistrySecret}}
 	}
-	return []kubernetes.Object{
-		resource("v1", "ServiceAccount", kubernetes.Fields{"automountServiceAccountToken": false}),
-		resource(group+"/v1", "Role", kubernetes.Fields{"rules": []kubernetes.Fields{
+	verbs := resourceVerbs()
+	objects = append(objects,
+		kubernetes.Resource("v1", "ServiceAccount", target, intent.ApplicationAccount, runtime),
+		kubernetes.Resource("v1", "ServiceAccount", source, target, fields{"automountServiceAccountToken": false}),
+		kubernetes.Resource(api, "Role", target, ApplicationInstaller, fields{"rules": []fields{
 			{"apiGroups": []string{""}, "resources": []string{"configmaps", "services", "secrets"}, "verbs": verbs},
 			{"apiGroups": []string{"apps"}, "resources": []string{"deployments", "statefulsets", "daemonsets"}, "verbs": verbs},
 			{"apiGroups": []string{"networking.k8s.io"}, "resources": []string{"networkpolicies"}, "verbs": verbs},
 			{"apiGroups": []string{""}, "resources": []string{"pods", "events"}, "verbs": []string{"get", "list", "watch"}},
 		}}),
-		resource(group+"/v1", "RoleBinding", kubernetes.Fields{
-			"roleRef":  kubernetes.Fields{"apiGroup": group, "kind": "Role", "name": name},
-			"subjects": []kubernetes.Fields{{"kind": "ServiceAccount", "name": name, "namespace": namespace}},
-		}),
-	}
+		kubernetes.Resource(api, "RoleBinding", target, ApplicationInstaller, fields{
+			"roleRef":  fields{"apiGroup": group, "kind": "Role", "name": ApplicationInstaller},
+			"subjects": []fields{{"kind": "ServiceAccount", "name": target, "namespace": source}},
+		}))
+	return Owned(c, objects)
 }

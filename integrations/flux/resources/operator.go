@@ -12,12 +12,14 @@ const (
 	OperatorInstaller = "chomage-operator-install"
 )
 
-// Only bootstrap may choose the installer identities for privileged clients.
-// Ordinary releases use a local chart and install into their own namespace.
+// A release cannot select a different application's installer, workload or
+// Helm storage namespace, even if its controller sends a malformed request.
 const localApplication = `
-object.spec.serviceAccountName == '` + ApplicationInstaller + `' &&
-!has(object.spec.kubeConfig) && !has(object.spec.targetNamespace) &&
-!has(object.spec.storageNamespace) && !has(object.spec.chartRef) &&
+object.spec.releaseName == object.metadata.name &&
+object.spec.serviceAccountName == '` + intent.ApplicationPrefix + `' + object.metadata.name &&
+object.spec.targetNamespace == object.spec.serviceAccountName &&
+object.spec.storageNamespace == object.spec.serviceAccountName &&
+!has(object.spec.kubeConfig) && !has(object.spec.chartRef) &&
 object.spec.chart.spec.sourceRef.kind == 'HelmRepository' &&
 !has(object.spec.chart.spec.sourceRef.namespace) &&
 !has(object.spec.chart.spec.serviceAccountName)
@@ -49,21 +51,23 @@ func operatorResources(c intent.Config, verbs []string) []kubernetes.Object {
 				}},
 			},
 			"matchConditions": []fields{{"name": "operator", "expression": "request.userInfo.username == 'system:serviceaccount:" + ns + ":" + Operator + "'"}},
-			"validations":     []fields{{"expression": "request.namespace == '" + apps + "' && " + localApplication, "reason": "Forbidden", "message": "The Application operator must use the local workload installer and chart source"}},
+			"validations":     []fields{{"expression": "request.namespace == '" + apps + "' && " + localApplication, "reason": "Forbidden", "message": "Application releases must use their own installer and target namespace with a local chart source"}},
 		}}),
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", Operator, fields{"spec": fields{
 			"policyName": Operator, "validationActions": []string{"Deny"},
 		}}),
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(group+"/v1", "Role", apps, Operator, fields{"rules": []fields{
-			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "clusters", "machines", "registries"}, "verbs": read},
-			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
+			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "clusters", "machines", "registries", "permissions"}, "verbs": read},
+			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status", "permissions/status"}, "verbs": []string{"update"}},
+			{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": []string{"get"}},
 			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
 			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "resourceNames": []string{intent.PlatformName}, "verbs": []string{"delete"}},
 		}}),
 		binding(apps, Operator, Operator),
 		kubernetes.Resource(group+"/v1", "Role", c.GitOps.SyncNamespace, OperatorSync, fields{"rules": []fields{
 			{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": []string{"get"}},
+			{"apiGroups": []string{group}, "resources": []string{"roles", "rolebindings"}, "verbs": []string{"get"}},
 		}}),
 		binding(c.GitOps.SyncNamespace, OperatorSync, Operator),
 		kubernetes.Resource("v1", "ServiceAccount", ns, NetworkController, fields{"automountServiceAccountToken": true}),

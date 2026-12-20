@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/cel-go/cel"
+	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func TestPlatformDigestPolicy(t *testing.T) {
@@ -64,9 +65,10 @@ func TestLocalApplicationPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	type fields = map[string]any
-	for _, change := range []string{"local", "serviceAccountName", "kubeConfig", "storageNamespace", "targetNamespace", "chartRef", "source"} {
+	for _, change := range []string{"local", "releaseName", "serviceAccountName", "kubeConfig", "storageNamespace", "targetNamespace", "chartRef", "source"} {
 		source := fields{"kind": "HelmRepository"}
-		spec := fields{"serviceAccountName": ApplicationInstaller, "chart": fields{"spec": fields{"sourceRef": source}}}
+		ns := intent.ApplicationNamespace("console")
+		spec := fields{"releaseName": "console", "serviceAccountName": ns, "storageNamespace": ns, "targetNamespace": ns, "chart": fields{"spec": fields{"sourceRef": source}}}
 		switch change {
 		case "local":
 		case "source":
@@ -74,7 +76,7 @@ func TestLocalApplicationPolicy(t *testing.T) {
 		default:
 			spec[change] = "other"
 		}
-		result, _, err := program.Eval(fields{"object": fields{"spec": spec}})
+		result, _, err := program.Eval(fields{"object": fields{"metadata": fields{"name": "console"}, "spec": spec}})
 		if err != nil || result.Value() != (change == "local") {
 			t.Errorf("%s returned %v, %v", change, result, err)
 		}

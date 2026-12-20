@@ -82,7 +82,6 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		}),
 	}
 	if c.Charts != "" {
-		objects = append(objects, charts(apps, verbs)...)
 		names := c.ChartRegistries()
 		if c.Registry == "" && c.PlatformRef() == "" && len(names) == 0 {
 			objects = append(objects, chartRepository(apps, Binding, c.Charts, ""))
@@ -108,11 +107,11 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	objects = append(objects, kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", syncNS, Binding, kubernetes.Fields{
 		"spec": fluxSpec(kustomizev1.KustomizationSpec{
 			Interval: metav1.Duration{Duration: time.Minute}, Timeout: &metav1.Duration{Duration: 2 * time.Minute}, Path: "./", Prune: true, DeletionPolicy: "Orphan",
-			ServiceAccountName: Reconciler, TargetNamespace: apps, Patches: instancePatches(c),
+			ServiceAccountName: Reconciler, TargetNamespace: apps,
 			SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
 		}),
 	}))
-	return owned(c, objects)
+	return Owned(c, objects)
 }
 
 func namespace(name string) kubernetes.Object {
@@ -125,7 +124,8 @@ func resourceVerbs() []string {
 	return []string{"get", "list", "watch", "create", "patch", "update", "delete"}
 }
 
-func owned(c intent.Config, objects []kubernetes.Object) []kubernetes.Object {
+// Owned labels the complete set of objects managed by bootstrap for this instance.
+func Owned(c intent.Config, objects []kubernetes.Object) []kubernetes.Object {
 	for i := range objects {
 		labels := objects[i].Metadata.Labels
 		if labels == nil {

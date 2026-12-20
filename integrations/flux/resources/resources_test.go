@@ -113,7 +113,7 @@ func TestBundleApplyScope(t *testing.T) {
 func TestControllerReadsAndDelegation(t *testing.T) {
 	c := config(t)
 	reads := map[string][]string{
-		Operator:          {"applications", "clusters", "machines", "registries"},
+		Operator:          {"applications", "clusters", "machines", "registries", "permissions"},
 		NetworkController: {"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"},
 		OperatorSync:      {"kustomizations"},
 		SelfUpdate:        {"ocirepositories"},
@@ -131,6 +131,10 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		switch o.Metadata.Name {
 		case OperatorSync:
 			ns, named, verbs = c.GitOps.SyncNamespace, Binding, []string{"get"}
+			if len(rules) != 2 || !slices.Equal(rules[1]["resources"].([]string), []string{"roles", "rolebindings"}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
+				t.Fatal("permission observations require exact read-only access")
+			}
+			rules = rules[:1]
 		case SelfUpdate:
 			ns, named, verbs = intent.OperatorNamespace, intent.PlatformSource, []string{"get", "patch"}
 		}

@@ -22,8 +22,9 @@ spec:
   ingress:
     - from:
         - namespaceSelector:
-            matchLabels:
-              chomage.dev/editor-client: "true"
+            matchExpressions:
+              - key: chomage.dev/application
+                operator: Exists
       ports:
         - protocol: TCP
           port: 8443

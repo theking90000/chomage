@@ -33,7 +33,7 @@ func TestScopeAndCredentials(t *testing.T) {
 		objs := BindingResources(c, []byte("synthetic"), []byte("host"))
 		want := 8
 		if repo != "" {
-			want += 4
+			want++
 		}
 		if len(objs) != want {
 			t.Fatal(len(objs))
@@ -63,8 +63,7 @@ func TestScopeAndCredentials(t *testing.T) {
 			}
 			if o.Kind == "Kustomization" {
 				spec := o.Fields["spec"].(kubernetes.Fields)
-				names, ok := ProtectedApplications(spec["patches"])
-				if !ok || len(names) != 0 || spec["path"] != "./" || spec["serviceAccountName"] != Reconciler || spec["deletionPolicy"] != "Orphan" {
+				if spec["patches"] != nil || spec["path"] != "./" || spec["serviceAccountName"] != Reconciler || spec["deletionPolicy"] != "Orphan" {
 					t.Fatal("unsafe reconciliation")
 				}
 			}
@@ -75,29 +74,9 @@ func TestScopeAndCredentials(t *testing.T) {
 	}
 }
 
-func TestProtectedApplications(t *testing.T) {
-	c := config(t)
-	c.Permissions = map[string]intent.Permission{
-		"one":   {Application: "zulu"},
-		"two":   {Application: "alpha"},
-		"three": {Application: "alpha"},
-	}
-	objects := BindingResources(c, nil, nil)
-	patches := objects[len(objects)-1].Fields["spec"].(kubernetes.Fields)["patches"].([]any)
-	if names, ok := ProtectedApplications(patches); !ok || !slices.Equal(names, []string{"alpha", "zulu"}) {
-		t.Fatalf("unexpected exclusions: %v", names)
-	}
-	for _, bad := range [][]any{patches[1:], {patches[0], patches[2], patches[1]}, {patches[0], patches[1], patches[1]}, {patches[0], fluxSpec(exclude("Application", ".*"))}} {
-		if _, ok := ProtectedApplications(bad); ok {
-			t.Fatal("accepted foreign exclusion")
-		}
-	}
-	patches[1].(kubernetes.Fields)["patch"] = "arbitrary"
-	if _, ok := ProtectedApplications(patches); ok {
-		t.Fatal("accepted foreign patch")
-	}
-	if slices.Contains(instanceResources(), "permissions") || slices.Contains(CRDNames(), "permissions.chomage.dev") {
-		t.Fatal("bootstrap-only permissions reached Kubernetes")
+func TestPermissionDelivery(t *testing.T) {
+	if !slices.Contains(instanceResources(), "permissions") || !slices.Contains(CRDNames(), "permissions.chomage.dev") {
+		t.Fatal("missing Permission API or instance reconciler grant")
 	}
 }
 
@@ -107,7 +86,6 @@ func TestDirectResources(t *testing.T) {
 	}
 	c := config(t)
 	c.Charts = "oci://registry.example.org/team"
-	c.Permissions = map[string]intent.Permission{"console-access": {Application: "console"}}
 	objs := BindingResources(c, nil, nil)
 	rendered, err := yaml.Marshal(objs[len(objs)-1])
 	if err != nil {
@@ -131,17 +109,12 @@ func TestDirectResources(t *testing.T) {
 apiVersion: chomage.dev/v1
 kind: Permission
 metadata: {name: console-access}
-spec: {application: console}
----
-apiVersion: chomage.dev/v1
-kind: Permission
-metadata: {name: another-access}
-spec: {application: console}
----
-apiVersion: chomage.dev/v1
-kind: Application
-metadata: {name: console}
-spec: {package: {registry: packages, name: console}, version: 3.2.1}
+spec:
+  application: reader
+  rules:
+    - apiGroups: [editor.chomage.dev]
+      resources: [applications]
+      verbs: [list]
 ---
 apiVersion: chomage.dev/v1
 kind: Key
@@ -180,7 +153,7 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 		}
 		got[o.Kind+"/"+o.Metadata.Name] = true
 	}
-	if len(got) != 4 || !got["Cluster/workshop"] || !got["Key/workshop"] || !got["Machine/beacon"] || !got["Application/reader"] || !strings.Contains(out, "ciphertext") || !strings.Contains(out, "Hello from Git") {
+	if len(got) != 5 || !got["Permission/console-access"] || !got["Cluster/workshop"] || !got["Key/workshop"] || !got["Machine/beacon"] || !got["Application/reader"] || !strings.Contains(out, "ciphertext") || !strings.Contains(out, "Hello from Git") {
 		t.Fatal(out)
 	}
 }

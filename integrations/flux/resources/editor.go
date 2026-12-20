@@ -6,10 +6,9 @@ import (
 )
 
 const (
-	Editor            = intent.EditorNamespace
-	EditorInstaller   = "chomage-editor-install"
-	EditorClientLabel = "chomage.dev/editor-client"
-	EditorTLS         = "chomage-editor-tls"
+	Editor          = intent.EditorNamespace
+	EditorInstaller = "chomage-editor-install"
+	EditorTLS       = "chomage-editor-tls"
 )
 
 // Only the installer runs workloads in this namespace. The editor verifies
