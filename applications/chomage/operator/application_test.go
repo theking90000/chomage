@@ -73,8 +73,8 @@ func packageRegistry(app *object) *object {
 	return r
 }
 
-func TestBootstrapOwnsOperator(t *testing.T) {
-	for _, name := range []string{"chomage-operator", "chomage", "chomage-crds"} {
+func TestPlatformNamesAreReserved(t *testing.T) {
+	for _, name := range []string{"chomage-operator", "chomage", "chomage-crds", "chomage-editor"} {
 		app := &metav1.ObjectMeta{Name: name, UID: "example"}
 		if releaseFor(app, intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"}) != nil {
 			t.Fatal("reserved release reached ordinary reconciliation")

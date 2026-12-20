@@ -5,13 +5,17 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-// PlatformComponents defines the release boundaries enforced by bootstrap
-// and verified against the live bundle.
-func PlatformComponents() []struct{ Namespace, Name, Installer string } {
-	return []struct{ Namespace, Name, Installer string }{
-		{CRDs, CRDs, CRDInstaller},
-		{intent.OperatorNamespace, Operator, OperatorInstaller},
-		{Editor, Editor, EditorInstaller},
+type PlatformComponent struct {
+	Namespace, Name, Installer, Chart string
+}
+
+// PlatformComponents defines the release boundaries checked during discovery,
+// granted by bootstrap and verified against the live bundle.
+func PlatformComponents() []PlatformComponent {
+	return []PlatformComponent{
+		{CRDs, CRDs, CRDInstaller, CRDs},
+		{intent.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage},
+		{Editor, Editor, EditorInstaller, "editor"},
 	}
 }
 

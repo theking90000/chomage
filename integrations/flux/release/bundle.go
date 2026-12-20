@@ -7,11 +7,13 @@ import (
 	"errors"
 	"io"
 	"path"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 )
 
@@ -45,7 +47,7 @@ func validResources(raw []byte) (bool, error) {
 	for {
 		h, err := archive.Next()
 		if err == io.EOF {
-			return valid && len(seen) == 4, nil
+			return valid && len(seen) == 2*len(resources.PlatformComponents()), nil
 		}
 		if err != nil {
 			return false, err
@@ -106,17 +108,12 @@ func field(obj map[string]any, keys ...string) string {
 
 func component(obj map[string]any) bool {
 	name := field(obj, "metadata", "name")
-	namespace, chart := intent.CRDNamespace, intent.CRDNamespace
-	switch name {
-	case intent.OperatorName:
-		namespace, chart = intent.OperatorNamespace, intent.OperatorPackage
-	case intent.CRDNamespace:
-	default:
+	components := resources.PlatformComponents()
+	i := slices.IndexFunc(components, func(c resources.PlatformComponent) bool { return c.Name == name })
+	if i < 0 || field(obj, "metadata", "namespace") != components[i].Namespace {
 		return false
 	}
-	if field(obj, "metadata", "namespace") != namespace {
-		return false
-	}
+	c := components[i]
 	spec, _ := obj["spec"].(map[string]any)
 	if !source.ReconciliationEnabled(spec) {
 		return false
@@ -124,14 +121,14 @@ func component(obj map[string]any) bool {
 	switch field(obj, "kind") {
 	case "OCIRepository":
 		return field(obj, "apiVersion") == "source.toolkit.fluxcd.io/v1" &&
-			field(spec, "url") == "oci://${registry}/charts/"+chart &&
+			field(spec, "url") == "oci://${registry}/charts/"+c.Chart &&
 			intent.Digest(field(spec, "ref", "digest")) &&
 			field(spec, "layerSelector", "mediaType") == "application/vnd.cncf.helm.chart.content.v1.tar+gzip" &&
 			field(spec, "layerSelector", "operation") == "copy"
 	case "HelmRelease":
 		if field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" ||
-			field(spec, "releaseName") != name || field(spec, "serviceAccountName") != name+"-install" ||
-			!source.PlatformChartRef(spec, name, namespace) {
+			field(spec, "releaseName") != name || field(spec, "serviceAccountName") != c.Installer ||
+			!source.PlatformChartRef(spec, name, c.Namespace) {
 			return false
 		}
 		if name == intent.CRDNamespace {
@@ -143,8 +140,15 @@ func component(obj map[string]any) bool {
 			policy, explicit := install["crds"]
 			return !explicit || policy == "Create" || policy == "CreateReplace"
 		}
-		return field(spec, "values", "image", "repository") == "${registry}/images/operator" &&
-			intent.Digest(field(spec, "values", "image", "digest")) && field(spec, "values", "workloadNamespace") == "${workloadNamespace}"
+		if field(spec, "values", "image", "repository") != "${registry}/images/"+c.Chart || !intent.Digest(field(spec, "values", "image", "digest")) {
+			return false
+		}
+		switch name {
+		case intent.OperatorName:
+			return field(spec, "values", "workloadNamespace") == "${workloadNamespace}"
+		case resources.Editor:
+			return field(spec, "values", "binding") == "${binding}"
+		}
 	}
 	return false
 }

@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
+import re
 import secrets
 import ssl
 import subprocess
@@ -96,7 +97,8 @@ def archive(component=None, kind=None, **changes):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
         for path in BUNDLE.glob("*.yaml"):
-            data = path.read_bytes()
+            # Supply deterministic fixture digests in place of release inputs.
+            data = re.sub(rb"__[A-Z_]+_DIGEST__", lambda match: digest(match[0]).encode(), path.read_bytes())
             if path.stem == component:
                 docs = list(yaml.safe_load_all(data))
                 spec = next(doc["spec"] for doc in docs if doc["kind"] == kind)
@@ -117,6 +119,7 @@ def exercise(root, server):
     server.auth = "Basic " + base64.b64encode(b"reader:" + token).decode()
     server.layers = {
         "1.9.9": archive(),
+        "2.5.0": archive("editor", "HelmRelease", values={"binding": "wrong"}),
         "3.0.0": archive("operator", "HelmRelease", chartRef={"namespace": "unrelated"}),
         "4.0.0": archive("operator", "HelmRelease", suspend=True),
         "5.0.0": archive("chomage-crds", "OCIRepository", suspend=True),
