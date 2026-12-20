@@ -14,8 +14,7 @@ ROOT = Path("applications/chomage")
 REGISTRY = "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower()
 REPO = REGISTRY + "/releases/chomage"
 COMMIT = os.environ["GITHUB_SHA"]
-IMAGES = ("operator", "editor")
-CHARTS = {"chomage-crds": "crds", "operator": "operator", "editor": "editor"}
+COMPONENTS = sorted(path.stem for path in (ROOT / "release/components").glob("*.yaml"))
 VERSION = "org.opencontainers.image.version"
 INPUTS = "dev.chomage.inputs"
 
@@ -80,15 +79,17 @@ def image_tag(name):
 
 
 def chart_version(name):
-    tree = output("git", "rev-parse", f"HEAD:{ROOT}/{CHARTS[name]}/chart")
+    tree = output("git", "rev-parse", f"HEAD:{ROOT}/{name}/chart")
     return "0.0.0-h" + tree
 
 
 def inputs():
+    require(COMPONENTS and all(re.fullmatch(r"[a-z][a-z0-9-]*", name) for name in COMPONENTS),
+            "Expected component files named after their charts")
     parts = [check_version((ROOT / "VERSION").read_text().strip()),
-             output("git", "rev-parse", f"HEAD:{ROOT}/release")]
-    parts.extend(image_tag(name) for name in IMAGES)
-    parts.extend(chart_version(name) for name in CHARTS)
+             output("git", "rev-parse", f"HEAD:{ROOT}/release", f"HEAD:{ROOT}/crds")]
+    parts.extend(image_tag(name) for name in COMPONENTS)
+    parts.extend(chart_version(name) for name in COMPONENTS)
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
@@ -113,7 +114,7 @@ def plan():
     builds = []
     summary("## Platform build plan\n")
     if changed:
-        for name in IMAGES:
+        for name in COMPONENTS:
             tag = image_tag(name)
             digest, _ = manifest(f"{REGISTRY}/images/{name}:{tag}", optional=True)
             if not digest:
@@ -121,7 +122,7 @@ def plan():
             summary(f"- {name} image — " + (f"reuse `{digest}`" if digest else "build amd64 and arm64"))
     else:
         verify_candidate(current_digest, current, (ROOT / "VERSION").read_text().strip())
-        summary("\nPlatform inputs unchanged. Reused both images, all three charts and the bundle.")
+        summary("\nPlatform inputs unchanged. Reused all images, charts and the bundle.")
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
         print("cli=" + json.dumps(cli), file=f)
         print("platform=" + json.dumps(changed), file=f)
@@ -145,7 +146,7 @@ def chart(name, work):
     status = "reused"
     if not digest:
         status = "published"
-        run("helm", "package", ROOT / CHARTS[name] / "chart", "--version", version, "-d", work)
+        run("helm", "package", ROOT / name / "chart", "--version", version, "-d", work)
         run("helm", "push", work / filename, f"oci://{REGISTRY}/charts")
         digest, descriptor = manifest(ref)
     # Render the actual registry artifact, including on a cache hit.
@@ -164,8 +165,8 @@ def chart(name, work):
 
 def render(bundle, pins, archives):
     """Use the same substitutions as bootstrap with representative namespace names."""
-    for name in CHARTS:
-        path = bundle / (name + ".yaml")
+    for name in COMPONENTS:
+        path = bundle / "components" / (name + ".yaml")
         text = path.read_text()
         for key, pin in pins.items():
             text = text.replace(f"__{key}_DIGEST__", pin)
@@ -173,7 +174,7 @@ def render(bundle, pins, archives):
         path.write_text(text)
         source, release = map(json.loads, output("yq", "-o=json", "-I=0", "--no-doc", ".", path).splitlines())
         spec = release["spec"]
-        key = CHARTS[name].upper()
+        key = name.upper()
         require(source["spec"]["ref"]["digest"] == pins[key + "_CHART"] and
                 source["spec"]["url"] == "oci://${registry}/charts/" + name and
                 spec["chartRef"]["name"] == source["metadata"]["name"], f"Wrong source for {name}")
@@ -181,12 +182,11 @@ def render(bundle, pins, archives):
         values = values.replace("${registry}", REGISTRY).replace("${workloadNamespace}", "chomage-apps")
         values = values.replace("${binding}", "chomage-sync/chomage")
         require("${" not in values, f"Unresolved template variable for {name}")
-        if name in IMAGES:
-            image = json.loads(values)["image"]
-            require(image["repository"] == f"{REGISTRY}/images/{name}" and
-                    image["digest"] == pins[key + "_IMAGE"], f"Wrong image for {name}")
-        run("helm", "lint", ROOT / CHARTS[name] / "chart", "-f", "-", input=values, text=True)
-        rendered = run("helm", "template", spec["releaseName"], archives[name], "--include-crds",
+        image = json.loads(values)["image"]
+        require(image["repository"] == f"{REGISTRY}/images/{name}" and
+                image["digest"] == pins[key + "_IMAGE"], f"Wrong image for {name}")
+        run("helm", "lint", ROOT / name / "chart", "-f", "-", input=values, text=True)
+        rendered = run("helm", "template", spec["releaseName"], archives[name],
                        "--namespace", release["metadata"]["namespace"], "-f", "-",
                        input=values, stdout=subprocess.PIPE, text=True).stdout
         require(rendered.strip(), f"Empty Helm render for {name}")
@@ -204,15 +204,20 @@ def publish(work):
     version = check_version((ROOT / "VERSION").read_text().strip())
     summary(f"## Chomage {version} candidate\n\n| Component | Result | Digest |\n|---|---|---|")
     pins, archives = {}, {}
-    for name in IMAGES:
+    for name in COMPONENTS:
         digest = verify_image(name, ":" + image_tag(name))
         pins[name.upper() + "_IMAGE"] = digest
         summary(f"| {name} image | verified amd64 + arm64 | `{digest}` |")
-    for name, component in CHARTS.items():
-        pins[component.upper() + "_CHART"], archives[name] = chart(name, work)
+        pins[name.upper() + "_CHART"], archives[name] = chart(name, work)
 
     bundle = work / "bundle"
     shutil.copytree(ROOT / "release", bundle)
+    shutil.copytree(ROOT / "crds", bundle / "crds")
+    definitions = sorted((bundle / "crds").glob("*.yaml"))
+    require(definitions, "Missing Chomage API definitions")
+    print("::group::Bundled API definitions", flush=True)
+    run("yq", "eval", ".", *definitions)
+    print("::endgroup::", flush=True)
     render(bundle, pins, archives)
     key = inputs()
     ref = f"{REPO}:sha-{COMMIT}"

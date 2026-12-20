@@ -21,7 +21,7 @@ import yaml
 from init_recovery import TOOL, environment, invoke
 
 PREFIX = "/v2/mirror/team/releases/chomage/"
-BUNDLE = Path(__file__).resolve().parents[1] / "applications/chomage/release"
+ROOT = Path(__file__).resolve().parents[1] / "applications/chomage"
 
 
 def digest(data):
@@ -96,7 +96,7 @@ class Registry(BaseHTTPRequestHandler):
 def archive(component=None, kind=None, **changes):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
-        for path in BUNDLE.glob("*.yaml"):
+        for path in [*(ROOT / "release/components").glob("*.yaml"), *(ROOT / "crds").glob("*.yaml")]:
             # Supply deterministic fixture digests in place of release inputs.
             data = re.sub(rb"__[A-Z_]+_DIGEST__", lambda match: digest(match[0]).encode(), path.read_bytes())
             if path.stem == component:
@@ -108,7 +108,7 @@ def archive(component=None, kind=None, **changes):
                     else:
                         spec[key] = value
                 data = yaml.safe_dump_all(docs).encode()
-            entry = tarfile.TarInfo(path.name)
+            entry = tarfile.TarInfo(f"{path.parent.name}/{path.name}")
             entry.size = len(data)
             tar.addfile(entry, io.BytesIO(data))
     return stream.getvalue()
@@ -122,8 +122,8 @@ def exercise(root, server):
         "2.5.0": archive("editor", "HelmRelease", values={"binding": "wrong"}),
         "3.0.0": archive("operator", "HelmRelease", chartRef={"namespace": "unrelated"}),
         "4.0.0": archive("operator", "HelmRelease", suspend=True),
-        "5.0.0": archive("chomage-crds", "OCIRepository", suspend=True),
-        "6.0.0": archive("chomage-crds", "HelmRelease", install={"crds": "Skip"}),
+        "5.0.0": archive("editor", "OCIRepository", suspend=True),
+        "6.0.0": archive("machines", "CustomResourceDefinition", scope="Cluster"),
     }
     server.resolved = []
     server.requests = 0
@@ -219,7 +219,7 @@ exit 1
             assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
         server.resolved.clear()
         edit(b"y", login=True)
-        assert server.resolved == ["6.0.0", "5.0.0", "4.0.0", "3.0.0", version]
+        assert server.resolved == ["6.0.0", "5.0.0", "4.0.0", "3.0.0", "2.5.0", version]
         assert invoke(remote, env, "git", "rev-list", "--count", "main") == b"3\n"
         assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
         assert b"# keep" in registry.read_bytes() and token not in registry.read_bytes()

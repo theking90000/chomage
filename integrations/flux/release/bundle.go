@@ -19,9 +19,8 @@ import (
 
 const maxArchiveSize = 8 << 20
 
-// Check the layout consumed by the platform Kustomization and its named
-// installer Roles. This establishes structural compatibility, not a version
-// matrix, publisher trust or the availability of the pinned child artifacts.
+// Check the layout consumed by the schema and component Kustomizations.
+// Publisher trust and the availability of child artifacts are separate checks.
 func compatible(layer []byte) (bool, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(layer))
 	if err != nil {
@@ -40,6 +39,7 @@ func compatible(layer []byte) (bool, error) {
 
 func validResources(raw []byte) (bool, error) {
 	archive := tar.NewReader(bytes.NewReader(raw))
+	layout := map[string]func(map[string]any) bool{"crds": definition, "components": component}
 	seen := map[string]bool{}
 	files := map[string]bool{}
 	valid := true
@@ -47,7 +47,7 @@ func validResources(raw []byte) (bool, error) {
 	for {
 		h, err := archive.Next()
 		if err == io.EOF {
-			return valid && len(seen) == 2*len(resources.PlatformComponents()), nil
+			return valid && len(seen) == len(intent.ResourceKinds())+2*len(resources.PlatformComponents()), nil
 		}
 		if err != nil {
 			return false, err
@@ -57,11 +57,13 @@ func validResources(raw []byte) (bool, error) {
 		if !valid {
 			continue
 		}
-		if h.Typeflag == tar.TypeDir && path.Clean(h.Name) == "." {
+		name := strings.TrimPrefix(h.Name, "./")
+		if h.Typeflag == tar.TypeDir && (name == "" || name == "." || layout[strings.TrimSuffix(name, "/")] != nil) {
 			continue
 		}
-		name := strings.TrimPrefix(h.Name, "./")
-		if h.Typeflag != tar.TypeReg || path.Base(name) != name || files[name] || (!strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml")) {
+		validate := layout[path.Dir(name)]
+		if h.Typeflag != tar.TypeReg || path.Clean(name) != name || validate == nil ||
+			files[name] || strings.HasPrefix(path.Base(name), ".") || !strings.HasSuffix(name, ".yaml") {
 			valid = false
 			continue
 		}
@@ -75,11 +77,11 @@ func validResources(raw []byte) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		valid = validDocuments(data, seen)
+		valid = validDocuments(data, seen, validate)
 	}
 }
 
-func validDocuments(data []byte, seen map[string]bool) bool {
+func validDocuments(data []byte, seen map[string]bool, validate func(map[string]any) bool) bool {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	for {
 		var obj map[string]any
@@ -89,11 +91,33 @@ func validDocuments(data []byte, seen map[string]bool) bool {
 			return false
 		}
 		id := field(obj, "kind") + "/" + field(obj, "metadata", "name")
-		if seen[id] || !component(obj) {
+		if seen[id] || !validate(obj) {
 			return false
 		}
 		seen[id] = true
 	}
+}
+
+// Each declared kind must be served by its own namespaced API definition.
+func definition(obj map[string]any) bool {
+	spec, _ := obj["spec"].(map[string]any)
+	plural := intent.ResourceName(field(spec, "names", "kind"))
+	if plural == "" || field(obj, "apiVersion") != "apiextensions.k8s.io/v1" || field(obj, "kind") != "CustomResourceDefinition" ||
+		field(obj, "metadata", "name") != plural+".chomage.dev" || field(spec, "names", "plural") != plural ||
+		field(spec, "scope") != "Namespaced" || field(spec, "group") != "chomage.dev" {
+		return false
+	}
+	if _, ok := spec["conversion"]; ok && field(spec, "conversion", "strategy") != "None" {
+		return false
+	}
+	versions, _ := spec["versions"].([]any)
+	for _, v := range versions {
+		version, _ := v.(map[string]any)
+		if version["name"] == "v1" && version["served"] == true {
+			return true
+		}
+	}
+	return false
 }
 
 func field(obj map[string]any, keys ...string) string {
@@ -131,14 +155,13 @@ func component(obj map[string]any) bool {
 			!source.PlatformChartRef(spec, name, c.Namespace) {
 			return false
 		}
-		if name == intent.CRDNamespace {
-			// Flux defaults install.crds to Create. Skip cannot bootstrap the APIs.
-			install, ok := spec["install"].(map[string]any)
-			if _, present := spec["install"]; present && !ok {
+		for _, key := range []string{"targetNamespace", "storageNamespace"} {
+			if ns, set := spec[key]; set && ns != c.Namespace {
 				return false
 			}
-			policy, explicit := install["crds"]
-			return !explicit || policy == "Create" || policy == "CreateReplace"
+		}
+		if field(spec, "install", "crds") != "Skip" || field(spec, "upgrade", "crds") != "Skip" {
+			return false
 		}
 		if field(spec, "values", "image", "repository") != "${registry}/images/"+c.Chart || !intent.Digest(field(spec, "values", "image", "digest")) {
 			return false
@@ -149,6 +172,7 @@ func component(obj map[string]any) bool {
 		case resources.Editor:
 			return field(spec, "values", "binding") == "${binding}"
 		}
+		return true
 	}
 	return false
 }
