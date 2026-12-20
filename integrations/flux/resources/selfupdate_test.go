@@ -52,7 +52,7 @@ func TestPlatformDigestPolicy(t *testing.T) {
 }
 
 func TestLocalApplicationPolicy(t *testing.T) {
-	env, err := cel.NewEnv(cel.Variable("object", cel.DynType))
+	env, err := cel.NewEnv(cel.Variable("object", cel.DynType), cel.Variable("params", cel.DynType), cel.Variable("variables", cel.DynType))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,19 +65,37 @@ func TestLocalApplicationPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	type fields = map[string]any
-	for _, change := range []string{"local", "releaseName", "serviceAccountName", "kubeConfig", "storageNamespace", "targetNamespace", "chartRef", "source"} {
-		source := fields{"kind": "HelmRepository"}
+	for _, change := range []string{"private", "public", "releaseName", "serviceAccountName", "kubeConfig", "storageNamespace", "targetNamespace", "chartRef", "url", "sourceRef", "proxySecretRef", "secretRef", "path", "ref", "credential"} {
+		source := fields{"url": "oci://example.org/team/http", "ref": fields{"tag": "1.0.0"}, "secretRef": fields{"name": intent.ChartSecret("packages")}}
+		data := fields{"packages": "example.org/team", "packages.credential": "pull"}
 		ns := intent.ApplicationNamespace("console")
-		spec := fields{"releaseName": "console", "serviceAccountName": ns, "storageNamespace": ns, "targetNamespace": ns, "chart": fields{"spec": fields{"sourceRef": source}}}
+		spec := fields{"releaseName": "console", "serviceAccountName": ns, "storageNamespace": ns, "targetNamespace": ns, "chart": fields{"kind": "OCIRepository", "spec": source}}
+		allowed := change == "private" || change == "public"
 		switch change {
-		case "local":
-		case "source":
-			source["namespace"] = Editor
+		case "private":
+		case "public":
+			delete(source, "secretRef")
+			data["packages.credential"] = ""
+			source["ref"] = fields{"digest": ProbeDigest}
+		case "url":
+			source["url"] = "oci://example.org/team2/http"
+		case "path":
+			source["url"] = "oci://example.org/team/../http"
+		case "sourceRef", "secretRef", "proxySecretRef":
+			source[change] = fields{"name": "other"}
+		case "ref":
+			source["ref"] = fields{"tag": "main"}
+		case "credential":
+			data["packages.credential"] = ""
 		default:
 			spec[change] = "other"
 		}
-		result, _, err := program.Eval(fields{"object": fields{"metadata": fields{"name": "console"}, "spec": spec}})
-		if err != nil || result.Value() != (change == "local") {
+		result, _, err := program.Eval(fields{
+			"object":    fields{"metadata": fields{"name": "console"}, "spec": spec},
+			"variables": fields{"registry": "packages", "source": source},
+			"params":    fields{"data": data},
+		})
+		if err != nil || result.Value() != allowed {
 			t.Errorf("%s returned %v, %v", change, result, err)
 		}
 	}

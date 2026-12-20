@@ -118,7 +118,11 @@ func TestProvisionerRegistry(t *testing.T) {
 	secret.SetName(intent.ChartSecret("packages"))
 	secret.SetUID(uid)
 	secret.SetLabels(repo.GetLabels())
-	secret.Object["data"] = fields{dockerKey: base64.StdEncoding.EncodeToString([]byte(`{"auths":{"example.org":{"auth":"synthetic"}}}`))}
+	login, err := intent.EncodeRegistryLogin(intent.Registry{Repository: "example.org/team", Credential: "pull"}, "fixture", []byte("synthetic"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret.Object["data"] = fields{dockerKey: base64.StdEncoding.EncodeToString(login)}
 	repo.Object["data"] = fields{"packages": "example.org/team", "packages.credential": "pull"}
 	lookup := func() (string, string, error) {
 		api := fake.NewClientBuilder().WithObjects(registry, ns, repo, secret).Build()

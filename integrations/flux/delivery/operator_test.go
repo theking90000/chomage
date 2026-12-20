@@ -158,15 +158,18 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if api.live["Secret/chomage-sync/git-writer"] != nil || field(api.live["Secret/chomage-editor/git-reader"], "data", "identity") != base64.StdEncoding.EncodeToString(k.credentials.identity) || field(api.live["Secret/chomage-editor/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/chomage-sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
 		t.Fatal("Git identity separation")
 	}
-	if field(api.live["HelmRepository/chomage-apps/packages"], "spec", "secretRef", "name") != "chomage-registry-packages" {
+	if field(api.live["ConfigMap/chomage-apps/"+intent.RegistryApprovals], "data", "packages.credential") != "pull" {
 		t.Fatal("missing chart credential")
 	}
 	source := api.live["OCIRepository/chomage-sync/chomage-platform"]
 	sync := api.live["Kustomization/chomage-sync/chomage-platform"]
-	if field(source, "spec", "secretRef", "name") != flux.RegistrySecret || len(child(sync, "spec")["patches"].([]any)) != 2 {
+	patches := child(sync, "spec")["patches"].([]any)
+	if field(source, "spec", "secretRef", "name") != flux.RegistrySecret || len(patches) != 1 ||
+		!strings.Contains(field(patches[0].(obj), "patch"), "/spec/chart/spec/secretRef") ||
+		!strings.Contains(field(patches[0].(obj), "patch"), "/spec/values/image/pullSecrets") {
 		t.Fatal("missing registry credentials for private bundle, charts or image")
 	}
-	for _, ns := range []string{"chomage-system", "chomage-sync", "chomage-editor"} {
+	for _, ns := range []string{"chomage-system", "chomage-sync", "chomage-editor", "chomage-updater"} {
 		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth["pull"]) {
 			t.Fatal("registry projection", ns)
 		}
@@ -288,15 +291,15 @@ func TestChartRegistryIsolation(t *testing.T) {
 	for _, o := range k.desired() {
 		name := o.Metadata.Name
 		switch o.Kind {
-		case "HelmRepository":
-			sources++
-			r := k.config.Registries[name]
-			var secret string
-			if r.Credential != "" {
-				secret = intent.ChartSecret(name)
+		case "ConfigMap":
+			if name != intent.RegistryApprovals {
+				continue
 			}
-			if field(o.Fields, "spec", "url") != "oci://"+r.Repository || field(o.Fields, "spec", "secretRef", "name") != secret {
-				t.Fatal("incorrect chart source for", name)
+			for n, r := range k.config.Registries {
+				sources++
+				if field(o.Fields, "data", n) != r.Repository || child(o.Fields, "data")[n+".credential"] != r.Credential {
+					t.Fatal("incorrect registry approval", n)
+				}
 			}
 		case "Secret":
 			if o.Metadata.Namespace != intent.DefaultWorkloads {
@@ -332,12 +335,22 @@ func TestRegistryWithdrawal(t *testing.T) {
 	k.uids = map[string]string{"Namespace//" + ns: "present"}
 	objects := map[string]obj{}
 	for _, o := range k.desired() {
-		if o.Metadata.Namespace == ns && (o.Metadata.Name == "former" || o.Metadata.Name == intent.ChartSecret("former") || o.Kind == "Role" && o.Metadata.Name == intent.Provisioner) {
+		if o.Metadata.Namespace == ns && (o.Metadata.Name == intent.RegistryApprovals || o.Metadata.Name == intent.ChartSecret("former") || o.Kind == "Role" && o.Metadata.Name == intent.Provisioner) {
 			objects[o.Kind] = serverObject(t, o)
 		}
 	}
 	delete(c.Registries, "former")
 	for _, o := range k.desired() {
+		if o.Metadata.Name == intent.RegistryApprovals {
+			change, err := compareObject(*c, o, objects["ConfigMap"])
+			if err != nil || change == nil || change.patch[2]["path"] != "/data" {
+				t.Fatal("failed to withdraw registry approval", err)
+			}
+			child(objects["ConfigMap"], "data")["packages"] = "other.example.org/team"
+			if _, err := compareObject(*c, o, objects["ConfigMap"]); err == nil {
+				t.Fatal("redirected an approved registry")
+			}
+		}
 		if o.Metadata.Name == intent.Provisioner && o.Kind == "Role" {
 			change, err := compareObject(*c, o, objects["Role"])
 			if err != nil || change == nil || change.patch[2]["path"] != "/rules" {
@@ -349,15 +362,12 @@ func TestRegistryWithdrawal(t *testing.T) {
 		if method != "GET" || !strings.Contains(path, "?labelSelector=") {
 			t.Fatal("unexpected inventory", method, path)
 		}
-		kind := "HelmRepository"
-		if strings.Contains(path, "/secrets?") {
-			kind = "Secret"
-		}
+		kind := "Secret"
 		return encode(t, obj{"kind": kind + "List", "apiVersion": objects[kind]["apiVersion"], "metadata": obj{}, "items": []any{objects[kind]}}), nil
 	}
 	actions, err := k.retiredRegistries(t.Context())
-	if err != nil || len(actions) != 2 || actions[0].object.Kind != "Secret" || actions[1].object.Kind != "HelmRepository" {
-		t.Fatal("did not withdraw both projections", err)
+	if err != nil || len(actions) != 1 || actions[0].object.Kind != "Secret" {
+		t.Fatal("did not remove obsolete login", err)
 	}
 	delete(child(child(objects["Secret"], "metadata"), "labels"), flux.OwnerLabel)
 	if _, err := k.retiredRegistries(t.Context()); err == nil {

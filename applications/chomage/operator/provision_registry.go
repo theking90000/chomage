@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -69,10 +68,9 @@ func (p provisioner) registry(ctx context.Context, app *object, pkg intent.Packa
 	encoded, _, _ := unstructured.NestedString(secret.Object, "data", dockerKey)
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	defer clear(raw)
-	var login struct {
-		Auths map[string]struct{ Auth string }
-	}
-	if err != nil || json.Unmarshal(raw, &login) != nil || len(login.Auths) != 1 || login.Auths[r.Host()].Auth == "" {
+	_, token, ok := intent.DecodeRegistryLogin(raw, r.Host())
+	clear(token)
+	if err != nil || !ok {
 		return "", "", invalid
 	}
 	return registryRevision(registry), encoded, nil

@@ -39,16 +39,15 @@ func fluxSpec(spec any) kubernetes.Fields {
 	return result
 }
 
-// Keep the approved Key reference with both sides of the binding. A Git
-// edit to a Registry must never silently select an old login.
-func ChartSource(namespace, name string, registry intent.Registry) kubernetes.Object {
-	var secret string
-	if registry.Credential != "" {
-		secret = intent.ChartSecret(name)
+// Kubernetes admission and registry clients consume the same bootstrap
+// decision. Never copy a credential or its contents into the approval map.
+func registryApprovals(c intent.Config) kubernetes.Object {
+	data := kubernetes.Fields{}
+	for name, r := range c.Registries {
+		data[name] = r.Repository
+		data[name+".credential"] = r.Credential
 	}
-	o := chartRepository(namespace, name, "oci://"+registry.Repository, secret)
-	o.Metadata.Labels = map[string]string{intent.RegistryCredentialLabel: registry.Credential}
-	return o
+	return kubernetes.Resource("v1", "ConfigMap", intent.DefaultWorkloads, intent.RegistryApprovals, kubernetes.Fields{"data": data})
 }
 
 func ChartCredential(namespace, name, ref string, auth []byte) kubernetes.Object {
@@ -112,14 +111,15 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		if c.Registry == "" && c.PlatformRef() == "" && len(names) == 0 {
 			objects = append(objects, chartRepository(apps, Binding, c.Charts, ""))
 		}
-		for _, name := range names {
-			objects = append(objects, ChartSource(apps, name, c.Registries[name]))
+		if len(names) != 0 {
+			objects = append(objects, registryApprovals(c))
 		}
 		if c.PlatformRef() != "" {
 			objects = append(objects, crdResources(CRDNames())...)
 			objects = append(objects, operatorResources(verbs)...)
 			objects = append(objects, provisionerResources(c, verbs)...)
 			objects = append(objects, editorResources(syncNS, verbs)...)
+			objects = append(objects, updaterResources(c, verbs)...)
 			objects = append(objects, platformResources(c)...)
 			objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
 		}

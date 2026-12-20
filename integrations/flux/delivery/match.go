@@ -205,10 +205,16 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 	case "ConfigMap":
 		// The editor publishes its ephemeral public certificate. Bootstrap
 		// owns the named object and labels, never the rotating contents.
-		if o.Metadata.Namespace != flux.Editor || o.Metadata.Name != flux.EditorTLS {
+		switch {
+		case o.Metadata.Namespace == flux.Editor && o.Metadata.Name == flux.EditorTLS:
+			delete(got, "data")
+		case o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == intent.RegistryApprovals:
+			if !owned(live, "data") {
+				return nil, foreign
+			}
+		default:
 			return nil, foreign
 		}
-		delete(got, "data")
 	case "Secret", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding", "ServiceAccount":
 		for key := range o.Fields {
 			if o.Kind == "RoleBinding" && o.Metadata.Name == flux.SelfUpdate && key == "subjects" && live[key] == nil {
@@ -291,6 +297,17 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
+	if o.Kind == "ConfigMap" && o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == intent.RegistryApprovals {
+		if err := checkRegistryChanges(child(got, "data"), child(want, "data")); err != nil {
+			return nil, err
+		}
+		got["data"] = want["data"]
+		if reflect.DeepEqual(want, got) {
+			a := conditional(o, live)
+			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/data", "value": want["data"]})
+			return a, nil
+		}
+	}
 	if o.Kind == "Secret" && isRegistrySecret(o.Metadata.Name) && want["type"] == "kubernetes.io/dockerconfigjson" && len(child(got, "data")) == 1 && owned(live, "data", ".dockerconfigjson") {
 		got["data"] = want["data"]
 		if reflect.DeepEqual(want, got) {
@@ -300,7 +317,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 		}
 	}
 	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync || userGrantObject(o) ||
-		o.Metadata.Name == intent.Provisioner && o.Metadata.Namespace == intent.DefaultWorkloads && sameProvisionerRules(want, got)) {
+		(o.Metadata.Name == intent.Provisioner || o.Metadata.Name == flux.Updater) && o.Metadata.Namespace == intent.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
@@ -351,7 +368,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 }
 
 // Only the set of named private registry credentials can change on this Role.
-func sameProvisionerRules(want, got kubernetes.Fields) bool {
+func sameRegistryReaderRules(want, got kubernetes.Fields) bool {
 	fixed := func(o kubernetes.Fields) []any {
 		rules, _ := o["rules"].([]any)
 		if len(rules) == 0 {

@@ -21,9 +21,21 @@ object.spec.serviceAccountName == '` + intent.ApplicationPrefix + `' + object.me
 object.spec.targetNamespace == object.spec.serviceAccountName &&
 object.spec.storageNamespace == object.spec.serviceAccountName &&
 !has(object.spec.kubeConfig) && !has(object.spec.chartRef) &&
-object.spec.chart.spec.sourceRef.kind == 'HelmRepository' &&
-!has(object.spec.chart.spec.sourceRef.namespace) &&
-!has(object.spec.chart.spec.serviceAccountName)
+object.spec.chart.kind == 'OCIRepository' &&
+!has(variables.source.serviceAccountName) && !has(variables.source.insecure) &&
+!has(variables.source.provider) && !has(variables.source.proxySecretRef) &&
+!has(variables.source.certSecretRef) && !has(variables.source.verify) &&
+!has(variables.source.layerSelector) && !has(variables.source.ignore) &&
+!has(variables.source.suspend) && !has(variables.source.sourceRef) &&
+!has(variables.source.ref.semver) && !has(variables.source.ref.semverFilter) &&
+(has(variables.source.ref.digest)
+ ? !has(variables.source.ref.tag) && variables.source.ref.digest.matches('^sha256:[a-f0-9]{64}$')
+ : variables.source.ref.tag.matches('^[0-9]+[.][0-9]+[.][0-9]+(-[0-9a-zA-Z.-]+)?$')) &&
+variables.source.url.startsWith('oci://' + params.data[variables.registry] + '/') &&
+variables.source.url.matches('^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+$') &&
+(params.data[variables.registry + '.credential'] == ''
+ ? !has(variables.source.secretRef)
+ : variables.source.secretRef.name == '` + RegistrySecret + `-' + variables.registry)
 `
 
 // The chart owns only controller Deployments. Neither the Helm installer nor the
@@ -44,6 +56,11 @@ func operatorResources(verbs []string) []kubernetes.Object {
 	return []kubernetes.Object{
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", Operator, fields{"spec": fields{
 			"failurePolicy": "Fail",
+			"paramKind":     fields{"apiVersion": "v1", "kind": "ConfigMap"},
+			"variables": []fields{
+				{"name": "registry", "expression": "object.spec.chart.metadata.labels['" + intent.RegistryLabel + "']"},
+				{"name": "source", "expression": "object.spec.chart.spec"},
+			},
 			"matchConstraints": fields{
 				"matchPolicy": "Equivalent", "objectSelector": fields{}, "namespaceSelector": fields{},
 				"resourceRules": []fields{{
@@ -56,6 +73,7 @@ func operatorResources(verbs []string) []kubernetes.Object {
 		}}),
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", Operator, fields{"spec": fields{
 			"policyName": Operator, "validationActions": []string{"Deny"},
+			"paramRef": fields{"name": intent.RegistryApprovals, "namespace": apps, "parameterNotFoundAction": "Deny"},
 		}}),
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(group+"/v1", "Role", apps, Operator, fields{"rules": []fields{
@@ -63,6 +81,7 @@ func operatorResources(verbs []string) []kubernetes.Object {
 			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status", "permissions/status"}, "verbs": []string{"update"}},
 			{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": read},
 			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
+			registryApprovalRule(),
 		}}),
 		binding(apps, Operator, Operator),
 		operatorSyncRole(true),
