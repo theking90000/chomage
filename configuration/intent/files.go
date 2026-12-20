@@ -355,12 +355,14 @@ func (f Files) StageDeclaration(kind, name string, spec any, keys ...Resource[Ke
 	// Inspect the serialized declaration so typed and untyped callers
 	// agree on ownership. This information only affects placement.
 	var owner Resource[struct {
-		Machine       string `yaml:"machine"`
-		NetworkMember string `yaml:"networkMember"`
-		Application   string `yaml:"application"`
+		Machine       string   `yaml:"machine"`
+		NetworkMember string   `yaml:"networkMember"`
+		Application   string   `yaml:"application"`
+		Applications  []string `yaml:"applications"`
 	}]
 	var parent ResourceID
-	if kind == "NetworkMember" || kind == "ClusterMember" || kind == "ClusterAccess" || kind == "Permission" {
+	switch kind {
+	case "NetworkMember", "ClusterMember", "ClusterAccess", "Permission", "UpdatePolicy":
 		if yaml.Unmarshal(doc, &owner) != nil {
 			return "", errors.New("invalid owner reference")
 		}
@@ -369,6 +371,10 @@ func (f Files) StageDeclaration(kind, name string, spec any, keys ...Resource[Ke
 			parent = ResourceID{"NetworkMember", owner.Spec.NetworkMember}
 		case "Permission":
 			parent = ResourceID{"Application", owner.Spec.Application}
+		case "UpdatePolicy":
+			if len(owner.Spec.Applications) == 1 {
+				parent = ResourceID{"Application", owner.Spec.Applications[0]}
+			}
 		default:
 			parent = ResourceID{"Machine", owner.Spec.Machine}
 		}

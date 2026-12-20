@@ -80,8 +80,33 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 	if err != nil {
 		return err
 	}
-	_, err = files.StageDeclaration("Application", intent.PlatformName, app)
-	return err
+	return t.initialRelease(ctx, files, c, app)
+}
+
+func (t form) initialRelease(ctx context.Context, files intent.Files, c intent.Config, app intent.Application) error {
+	if _, err := files.StageDeclaration("Application", intent.PlatformName, app); err != nil {
+		return err
+	}
+	fmt.Fprintln(t.Out, "Selected Chomage", app.Version, app.Digest)
+	answer, err := t.ask(ctx, "Create an UpdatePolicy to check for Chomage updates? [y/N]")
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(answer) {
+	case "", "n", "no":
+		return nil
+	case "y", "yes":
+		name := intent.PlatformName
+		if _, exists := c.UpdatePolicies[name]; exists {
+			name, err = t.ask(ctx, "UpdatePolicy name (chomage is already taken)")
+			if err != nil {
+				return err
+			}
+		}
+		return t.updatePolicy(ctx, files, c, name, []string{intent.PlatformName})
+	default:
+		return errors.New("expected yes or no")
+	}
 }
 
 func (t form) registryLogin(ctx context.Context, host string) (string, []byte, error) {

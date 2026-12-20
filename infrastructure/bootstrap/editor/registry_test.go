@@ -5,11 +5,57 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
+
+func TestInitialReleasePolicy(t *testing.T) {
+	c := intent.Config{Registry: "packages", Cluster: intent.Cluster{Name: "home", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
+		GitOps: &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}}
+	const path = "nested/cluster.yaml"
+	cluster, err := intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
+	must(t, err)
+	files := intent.Files{path: cluster}
+	must(t, files.Put("Registry", c.Registry, "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
+	app := intent.Application{Package: intent.Package{Registry: c.Registry, Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64)}
+	for _, test := range []struct {
+		input []string
+		mode  string
+		track intent.UpdateTrack
+	}{
+		{[]string{""}, "", intent.UpdateTrack{}},
+		{[]string{"yes", "patch", "", ""}, "Notify", intent.UpdateTrack{Semver: "patch"}},
+		{[]string{"y", "", "main", "", "Automatic"}, "Automatic", intent.UpdateTrack{Tag: "main"}},
+	} {
+		next := maps.Clone(files)
+		ui := answers(test.input...)
+		var out bytes.Buffer
+		ui.Out = &out
+		must(t, (form{ui}).initialRelease(t.Context(), next, c, app))
+		got, err := next.Draft()
+		must(t, err)
+		if got.Applications["chomage"].Digest != app.Digest || got.Cluster.Updater.Platform || got.Cluster.Operator.SelfUpdate ||
+			len(next) != len(files) || !bytes.HasPrefix(next[path], files[path]) || !strings.Contains(out.String(), "Create an UpdatePolicy") {
+			t.Fatal("expected a platform pin with unchanged grants in the original stream")
+		}
+		if test.mode == "" {
+			if len(got.UpdatePolicies) != 0 {
+				t.Fatal("default answer must leave updates disabled")
+			}
+			continue
+		}
+		p := got.UpdatePolicies["chomage"]
+		if !slices.Equal(p.Applications, []string{"chomage"}) || p.Track != test.track || p.Mode != test.mode || p.Interval != "12h" {
+			t.Fatalf("unexpected platform policy %+v", p)
+		}
+		if test.mode == "Automatic" && !strings.Contains(out.String(), "Cluster.spec.updater.platform") {
+			t.Fatal("missing delegation guidance")
+		}
+	}
+}
 
 func TestGHCRSetup(t *testing.T) {
 	c, s, source, _ := fixture(t)

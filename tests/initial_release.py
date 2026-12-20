@@ -151,7 +151,7 @@ exit 1
 """)
     ssh.chmod(0o700)
 
-    def edit(answer=None, login=False, change=None, denied=False, broken=False):
+    def edit(answer=None, login=False, change=None, denied=False, broken=False, policy=False):
         child = pexpect.spawn(str(TOOL), ["create", "registry"], cwd=str(work),
                               env=dict(env, CHOMAGE_PASSPHRASE=password.decode()), timeout=30)
         transcript = io.BytesIO()
@@ -164,6 +164,16 @@ exit 1
             child.expect_exact(b"Read-only registry token or password ")
             child.sendline(secrets.token_urlsafe(24).encode() if denied else token)
         if answer:
+            child.expect_exact(b"Create an UpdatePolicy to check for Chomage updates? [y/N] ")
+            child.sendline(b"y" if policy else b"")
+            if policy:
+                child.expect_exact(b"Stable versions")
+                child.sendline(b"patch")
+                child.expect_exact(b"Check interval [12h] ")
+                child.sendline()
+                child.expect_exact(b"Mode (Notify or Automatic) [Notify] ")
+                child.sendline()
+            child.expect_exact(b"Commit and push main")
             child.expect_exact(b"[y/N] ")
             if change:
                 change()
@@ -221,12 +231,19 @@ exit 1
             assert registry.read_bytes() == original
             assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
         server.resolved.clear()
-        edit(b"y", login=True)
+        edit(b"y", login=True, policy=bool(instances))
         assert server.resolved == ["6.0.0", "5.0.0", "4.0.0", "3.0.0", "2.5.0", version]
         assert invoke(remote, env, "git", "rev-list", "--count", "main") == b"3\n"
         assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
         assert b"# keep" in registry.read_bytes() and token not in registry.read_bytes()
-        _, app = yaml.safe_load_all(cluster.read_bytes())
+        _, app, *policies = yaml.safe_load_all(cluster.read_bytes())
+        if instances:
+            policy, = policies
+            assert policy["kind"] == "UpdatePolicy" and policy["metadata"]["name"] == "chomage"
+            assert policy["spec"] == {"applications": ["chomage"], "track": {"semver": "patch"},
+                                      "interval": "12h", "mode": "Notify"}
+        else:
+            assert not policies
         assert app["spec"] == {"package": {"registry": "chomage", "name": "releases/chomage"}, "version": version,
                                "digest": digest(manifest(version, server.layers[version]))}
         if not instances:

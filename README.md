@@ -29,7 +29,7 @@ chomage --plan
 chomage
 ```
 
-For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. Review the encrypted Key and [Application/chomage](docs/resources/application.md) together. The manifest digest pins the bundle containing the API definitions and the HelmReleases for the operator, [editor](applications/chomage/editor/) and [updater](applications/chomage/updater/). See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
+For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. The CLI offers an optional [UpdatePolicy](docs/resources/update-policy.md) for the first Chomage release. Review the encrypted Key, [Application/chomage](docs/resources/application.md) and any policy together. The manifest digest pins the bundle containing the API definitions and the HelmReleases for the operator, [editor](applications/chomage/editor/) and [updater](applications/chomage/updater/). See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
 
 Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each CLI editor shows one complete Git diff before committing and pushing to `main`.
 

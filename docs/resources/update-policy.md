@@ -2,6 +2,10 @@
 
 An UpdatePolicy selects releases for one or more [Applications](application.md). Without a policy the updater leaves the Git pin alone. Add a YAML document anywhere in the instance or run `chomage create updatepolicy`. The CLI suggests `Notify` and `12h`.
 
+When `chomage create registry` selects the first Chomage release, it offers to create an UpdatePolicy for `Application/chomage` in the same review. Press Enter to skip it. The CLI leaves [platform delegation](#platform-authority) unchanged.
+
+The CLI and editor append a new single-target policy to its Application's YAML file when it fits. A shared policy gets a separate file. Editing the target list leaves the policy in place.
+
 ```yaml
 apiVersion: chomage.dev/v1
 kind: UpdatePolicy

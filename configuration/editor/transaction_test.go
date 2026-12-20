@@ -36,6 +36,21 @@ kind: Registry
 metadata: {name: packages}
 spec: {repository: registry.example.org/team}
 `)}
+	policy := Operation{Op: "create", Kind: "UpdatePolicy", Name: "weekly", Spec: map[string]any{
+		"applications": []any{"welcome"}, "mode": "Notify", "interval": "168h", "track": map[string]any{"semver": "minor"},
+	}}
+	single, err := Prepare(files, []Operation{policy})
+	if err != nil || len(single) != len(files) || !bytes.HasPrefix(single[path], []byte(source+"---\napiVersion: chomage.dev/v1\nkind: UpdatePolicy\n")) {
+		t.Fatal("expected policy appended to its Application's stream", err)
+	}
+	second := Operation{Op: "create", Kind: "Application", Name: "console", Spec: map[string]any{
+		"package": map[string]any{"registry": "packages", "name": "console"}, "version": "1.0.0",
+	}}
+	policy.Spec["applications"] = []any{"welcome", "console"}
+	shared, err := Prepare(files, []Operation{second, policy})
+	if err != nil || len(shared) != len(files)+2 || string(shared[path]) != source {
+		t.Fatal("shared policy should have its own stream", err)
+	}
 	remove := Operation{Op: "delete", Kind: "Registry", Name: "packages"}
 	if candidate, err := Prepare(files, []Operation{remove}); err == nil || candidate != nil {
 		t.Fatal("allowed dangling package reference")

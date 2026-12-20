@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -20,7 +21,7 @@ Review one diff, commit and push. The first Network becomes the Cluster's
 management network. A NetworkMember includes a new WireGuard Key.
 KubernetesAccess grants namespaced or cluster-wide access. Run chomage to apply it before export.
 A private Registry includes its encrypted pull credential. For the selected
-Registry, also propose the first platform release if it is missing.
+Registry, propose the first missing platform release and offer an UpdatePolicy.
 For ghcr.io, gh can help set up a read-only token.
 UpdatePolicy tracks a release range or OCI tag for one or more Applications.
 `
@@ -201,7 +202,6 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		_, err = files.StageDeclaration(kind, name, member, key)
 		return err
 	case "updatepolicy":
-		kind = "UpdatePolicy"
 		name, err = t.ask(ctx, "UpdatePolicy name")
 		if err != nil {
 			return err
@@ -210,29 +210,11 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if err != nil {
 			return err
 		}
-		var p intent.UpdatePolicy
-		for _, app := range strings.Split(apps, ",") {
-			p.Applications = append(p.Applications, strings.TrimSpace(app))
+		names := strings.Split(apps, ",")
+		for i := range names {
+			names[i] = strings.TrimSpace(names[i])
 		}
-		p.Track.Semver, err = t.ask(ctx, "Stable versions (patch, minor, stable or constraint, blank to follow an OCI tag)")
-		if err != nil {
-			return err
-		}
-		if p.Track.Semver == "" {
-			p.Track.Tag, err = t.ask(ctx, "OCI tag")
-			if err != nil {
-				return err
-			}
-		}
-		p.Interval, err = t.askDefault(ctx, "Check interval", "12h")
-		if err != nil {
-			return err
-		}
-		p.Mode, err = t.askDefault(ctx, "Mode (Notify or Automatic)", "Notify")
-		if err != nil {
-			return err
-		}
-		spec = p
+		return t.updatePolicy(ctx, files, c, name, names)
 	case "kubernetesaccess":
 		kind = "KubernetesAccess"
 		name, err = t.ask(ctx, "KubernetesAccess name")
@@ -285,6 +267,39 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		return errors.New(createUsage)
 	}
 	_, err = files.StageDeclaration(kind, name, spec)
+	return err
+}
+
+func (t form) updatePolicy(ctx context.Context, files intent.Files, c intent.Config, name string, applications []string) error {
+	p := intent.UpdatePolicy{Applications: applications}
+	var err error
+	p.Track.Semver, err = t.ask(ctx, "Stable versions (patch, minor, stable or constraint, blank to follow an OCI tag)")
+	if err != nil {
+		return err
+	}
+	if p.Track.Semver == "" {
+		p.Track.Tag, err = t.ask(ctx, "OCI tag")
+		if err != nil {
+			return err
+		}
+	}
+	p.Interval, err = t.askDefault(ctx, "Check interval", "12h")
+	if err != nil {
+		return err
+	}
+	p.Mode, err = t.askDefault(ctx, "Mode (Notify or Automatic)", "Notify")
+	if err != nil {
+		return err
+	}
+	if p.Mode == "Automatic" && slices.Contains(applications, intent.PlatformName) {
+		if !c.Cluster.Updater.Platform {
+			fmt.Fprintln(t.Out, "To publish Chomage updates, enable Cluster.spec.updater.platform in Git and run chomage.")
+		}
+		if !c.Cluster.Operator.SelfUpdate {
+			fmt.Fprintln(t.Out, "Run chomage to deploy each new pin or enable Cluster.spec.operator.selfUpdate and run chomage once.")
+		}
+	}
+	_, err = files.StageDeclaration("UpdatePolicy", name, p)
 	return err
 }
 
