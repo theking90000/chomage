@@ -334,6 +334,13 @@ func TestOperatorSelfUpdateYAML(t *testing.T) {
 		t.Fatal(err)
 	}
 	cluster := string(files[path])
+	for _, field := range []string{"selfUpgrade: true", "UNPRINTABLE: false", "upgrade: UNPRINTABLE"} {
+		files[path] = []byte(strings.Replace(cluster, "spec:\n", "spec:\n  operator:\n    "+field+"\n", 1))
+		_, err := files.Compile()
+		if err == nil || !strings.Contains(err.Error(), "unknown field in spec.operator, expected spec.operator.selfUpdate") || strings.Contains(err.Error(), "UNPRINTABLE") {
+			t.Fatalf("expected a safe operator field diagnostic, got %v", err)
+		}
+	}
 	for _, value := range []string{"true", "false", `"true"`, "yes", "1"} {
 		files[path] = []byte(strings.Replace(cluster, "spec:\n", "spec:\n  operator:\n    selfUpdate: "+value+"\n", 1))
 		c, err := files.Compile()

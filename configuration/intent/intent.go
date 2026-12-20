@@ -206,6 +206,10 @@ func checkTree(node *yaml.Node, path ...string) error {
 				if c.Tag != "!!str" {
 					return fmt.Errorf("line %d, expected a string key", c.Line)
 				}
+				// Check the key before a boolean value can trigger the ambiguous-string diagnostic.
+				if slices.Equal(path, []string{"spec", "operator"}) && c.Value != "selfUpdate" {
+					return fmt.Errorf("line %d, unknown field in spec.operator, expected spec.operator.selfUpdate", c.Line)
+				}
 			} else {
 				sub = append(path, node.Content[i-1].Value)
 			}
