@@ -237,6 +237,7 @@ func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[s
 		want[m.Identity.UUID] = name
 	}
 	found := map[string]node{}
+	waitingForRole := false
 	uids, names := map[string]bool{}, map[string]bool{}
 	for _, n := range items.Items {
 		meta, info := n.Metadata, n.Status.NodeInfo
@@ -250,8 +251,16 @@ func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[s
 			meta.Labels["kubernetes.io/hostname"] != meta.Name || meta.Labels["kubernetes.io/arch"] != m.Arch ||
 			info.Architecture != m.Arch || info.OperatingSystem != "linux" || info.KubeletVersion != c.Cluster.Kubernetes ||
 			!intent.UUID(info.BootID) || boots[name] != "" && info.BootID != boots[name] ||
-			cp != (m.Role == "controlplane") || !unique || ip != c.NodeAddress(name) {
+			!unique || ip != c.NodeAddress(name) {
 			return nil, fmt.Errorf("%w, Kubernetes node identity", errMembers)
+		}
+		// Talos applies the control-plane label after kubelet registers the Node.
+		// Only its absence on the approved joining control plane can be transient.
+		if cp != (m.Role == "controlplane") {
+			if name != check.joining || cp {
+				return nil, fmt.Errorf("%w, %s Kubernetes node role", errMembers, name)
+			}
+			waitingForRole = true
 		}
 		conditions := map[string]bool{}
 		for _, condition := range n.Status.Conditions {
@@ -269,6 +278,9 @@ func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[s
 		if name != check.joining && found[name].Metadata.UID == "" {
 			return nil, fmt.Errorf("%w, missing existing member", errMembers)
 		}
+	}
+	if waitingForRole {
+		return nil, fmt.Errorf("%s, Kubernetes control-plane label not yet present, %w", check.joining, ErrJoinPending)
 	}
 	return found, nil
 }

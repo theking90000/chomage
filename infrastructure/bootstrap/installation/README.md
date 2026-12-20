@@ -46,6 +46,8 @@ Start with a running control plane. Add two [ClusterMembers](../../../docs/resou
 
 The installer compares Kubernetes registration with Talos hardware, the local etcd IDs and the voting list. It prepares the existing hosts for one member at a time. Talos joins using the existing cluster credentials. Only the original single-node installation can initialize etcd. During the two-voter transition both machines must stay healthy. Wait for all three voters before taking any host down.
 
+Talos can apply the control-plane label after Kubernetes registers a Node. Chomage repeats the read-only checks while the joining control plane awaits that label. A missing label on an existing control plane or a control-plane label on a worker stops admission.
+
 After an interruption run the same command again. A verified Talos installation awaiting registration goes through the read-only join checks. If membership, identity or quorum cannot be confirmed, restore connectivity and inspect `chomage talosctl etcd members` before proceeding.
 
 ## Adding workers and peers together
