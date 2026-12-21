@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -25,12 +26,19 @@ type controller struct {
 }
 
 type observation struct {
-	Name             string `json:"name"`
-	CurrentVersion   string `json:"currentVersion,omitempty"`
-	CurrentDigest    string `json:"currentDigest,omitempty"`
-	AvailableVersion string `json:"availableVersion,omitempty"`
-	AvailableDigest  string `json:"availableDigest,omitempty"`
-	Reason           string `json:"reason"`
+	Name             string                 `json:"name"`
+	CurrentVersion   string                 `json:"currentVersion,omitempty"`
+	CurrentDigest    string                 `json:"currentDigest,omitempty"`
+	AvailableVersion string                 `json:"availableVersion,omitempty"`
+	AvailableDigest  string                 `json:"availableDigest,omitempty"`
+	Status           metav1.ConditionStatus `json:"status"`
+	Reason           string                 `json:"reason"`
+	Message          string                 `json:"message"`
+}
+
+func (o observation) with(status, reason, message string) observation {
+	o.Status, o.Reason, o.Message = metav1.ConditionStatus(status), reason, message
+	return o
 }
 
 type policyStatus struct {
@@ -61,8 +69,7 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	}
 	var approved core.ConfigMap
 	key := client.ObjectKey{Namespace: req.Namespace, Name: intent.RegistryApprovals}
-	verified := c.live.Get(ctx, key, &approved) == nil && approved.DeletionTimestamp == nil &&
-		approved.Labels["chomage.dev/owner"] == "bootstrap" && intent.UUID(approved.Labels["chomage.dev/instance"])
+	approvalErr := c.live.Get(ctx, key, &approved)
 	// A broken registry or stalled rollout cannot prevent other discoveries.
 	results := make([]observation, len(p.Applications))
 	apps := make([]*object, len(results))
@@ -70,13 +77,10 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	var reads errgroup.Group
 	reads.SetLimit(4)
 	for i, name := range p.Applications {
-		if !verified {
-			results[i] = observation{Name: name, Reason: "RegistryUnapproved"}
-			continue
-		}
 		reads.Go(func() error {
 			apps[i], registries[i] = resource("Application"), resource("Registry")
-			results[i] = c.observe(ctx, name, p.Track, apps[i], registries[i], &approved)
+			target := client.ObjectKey{Namespace: req.Namespace, Name: name}
+			results[i] = c.observe(ctx, target, p.Track, apps[i], registries[i], &approved, approvalErr)
 			return nil
 		})
 	}
@@ -84,14 +88,24 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	interval, _ := time.ParseDuration(p.Interval)
 	for i, result := range results {
 		if p.Mode == "Automatic" && result.Reason == "UpdateAvailable" {
-			if source.Health(apps[i].Object) != source.Ready {
-				results[i].Reason = "ApplicationNotReady"
+			state, _, message := source.ApplicationStatus(apps[i].Object)
+			if state == "Ready" {
+				results[i] = c.publish(ctx, policy, apps[i], registries[i], &approved, result)
 			} else {
-				results[i].Reason = c.publish(ctx, policy, apps[i], registries[i], &approved, result)
+				switch state {
+				case "Failed", "Blocked":
+					results[i] = result.with("False", "ApplicationNotReady", message)
+				case "Progressing":
+					results[i] = result.with("Unknown", "ApplicationProgressing", message)
+				default:
+					results[i] = result.with("Unknown", "ApplicationUnknown", message)
+				}
 			}
 		}
+		// Application changes already enqueue the policy. Avoid repeatedly
+		// fetching artifacts just because a deployment takes time.
 		switch results[i].Reason {
-		case "UpToDate", "UpdateAvailable", "ApplicationNotReady", "Published":
+		case "UpToDate", "UpdateAvailable", "Published", "ApplicationProgressing", "ApplicationNotReady", "ApplicationUnknown":
 		default:
 			interval = min(interval, time.Minute)
 		}
@@ -99,62 +113,82 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	return ctrl.Result{RequeueAfter: interval}, c.status(ctx, policy, results)
 }
 
-func (c controller) observe(ctx context.Context, name string, track intent.UpdateTrack, app, registry *object, approved *core.ConfigMap) observation {
-	result := observation{Name: name, Reason: "ApplicationUnavailable"}
-	key := client.ObjectKey{Namespace: approved.Namespace, Name: name}
-	if c.live.Get(ctx, key, app) != nil || !synced(app) {
-		return result
+func (c controller) observe(ctx context.Context, key client.ObjectKey, track intent.UpdateTrack, app, registry *object, approved *core.ConfigMap, approvalErr error) observation {
+	name := key.Name
+	result := observation{Name: name}
+	if err := c.live.Get(ctx, key, app); apierrors.IsNotFound(err) {
+		return result.with("False", "ApplicationMissing", "Check the target name and Flux synchronization")
+	} else if err != nil {
+		return result.with("Unknown", "ApplicationReadFailed", "Could not read the Application. Retrying")
+	}
+	if !synced(app) {
+		return result.with("False", "ApplicationUnavailable", "Check that Flux manages the active Application")
 	}
 	a := source.Application(app.Object)
 	if !intent.ValidApplication(name, a.Package, a.Version) || a.Digest != "" && !intent.Digest(a.Digest) ||
 		name == intent.PlatformName && !a.ValidPlatform() {
-		return result
+		return result.with(source.ConditionFor("InvalidApplication", ""))
 	}
 	result.CurrentVersion, result.CurrentDigest = a.Version, a.Digest
-	result.Reason = "RegistryUnapproved"
 	key.Name = a.Package.Registry
-	if c.live.Get(ctx, key, registry) != nil || !synced(registry) {
-		return result
+	if err := c.live.Get(ctx, key, registry); apierrors.IsNotFound(err) {
+		return result.with(source.ConditionFor("RegistryNotFound", key.Name))
+	} else if err != nil {
+		return result.with(source.ConditionFor("RegistryReadFailed", key.Name))
+	}
+	if !synced(registry) {
+		return result.with(source.ConditionFor("RegistryOwnershipConflict", key.Name))
 	}
 	spec, _ := registry.Object["spec"].(fields)
 	var r intent.Registry
 	r.Repository, _ = spec["repository"].(string)
 	r.Credential, _ = spec["credential"].(string)
-	if spec["credential"] != nil && r.Credential == "" || !intent.ApprovedRegistry(approved.Data, key.Name, r) {
-		return result
+	if !r.Valid() || spec["credential"] != nil && r.Credential == "" {
+		return result.with(source.ConditionFor("RegistryInvalid", key.Name))
+	}
+	if _, ok := r.Path(a.Package); !ok {
+		return result.with(source.ConditionFor("InvalidPackage", key.Name))
+	}
+	if status, reason, message := source.RegistryApproval(approved, approvalErr, key.Name, r); status != "True" {
+		return result.with(status, reason, message)
 	}
 	var user string
 	var token []byte
 	if r.Credential != "" {
-		result.Reason = "CredentialsUnavailable"
 		key.Name = intent.ChartSecret(key.Name)
 		var secret core.Secret
-		if c.live.Get(ctx, key, &secret) != nil || secret.DeletionTimestamp != nil ||
+		err := c.live.Get(ctx, key, &secret)
+		if apierrors.IsNotFound(err) {
+			return result.with(source.ConditionFor("CredentialsMissing", a.Package.Registry))
+		}
+		if err != nil {
+			return result.with(source.ConditionFor("CredentialsReadFailed", a.Package.Registry))
+		}
+		if secret.DeletionTimestamp != nil ||
 			secret.Labels["chomage.dev/owner"] != "bootstrap" ||
 			secret.Labels["chomage.dev/instance"] != approved.Labels["chomage.dev/instance"] ||
 			secret.Labels[intent.RegistryCredentialLabel] != r.Credential || secret.Type != core.SecretTypeDockerConfigJson {
-			return result
+			return result.with(source.ConditionFor("CredentialsInvalid", a.Package.Registry))
 		}
 		var ok bool
 		user, token, ok = intent.DecodeRegistryLogin(secret.Data[core.DockerConfigJsonKey], r.Host())
 		if !ok {
-			return result
+			return result.with(source.ConditionFor("CredentialsInvalid", a.Package.Registry))
 		}
 		defer clear(token)
 	}
 	candidate, err := c.selectArtifact(ctx, r, a, track, name == intent.PlatformName, user, token)
 	switch {
 	case err != nil:
-		result.Reason = "DiscoveryFailed"
+		return result.with("False", "DiscoveryFailed", "Check artifact availability, registry access and the update track")
 	case candidate.Version == a.Version && candidate.Digest == a.Digest:
-		result.Reason = "UpToDate"
+		return result.with("True", "UpToDate", "The declared version and digest match the selected artifact")
 	case !intent.Digest(candidate.Digest) || !intent.ValidApplication(name, a.Package, candidate.Version):
-		result.Reason = "InvalidArtifact"
+		return result.with("False", "InvalidArtifact", "Check the published artifact version and digest")
 	default:
-		result.Reason = "UpdateAvailable"
 		result.AvailableVersion, result.AvailableDigest = candidate.Version, candidate.Digest
+		return result.with("True", "UpdateAvailable", "A new pin is available for review")
 	}
-	return result
 }
 
 func (c controller) status(ctx context.Context, policy *object, results []observation) error {
@@ -164,16 +198,24 @@ func (c controller) status(ctx context.Context, policy *object, results []observ
 		return errors.New("invalid policy status")
 	}
 	state.ObservedGeneration, state.Applications = policy.GetGeneration(), results
-	condition := metav1.Condition{Type: "Ready", ObservedGeneration: state.ObservedGeneration, Status: metav1.ConditionTrue, Reason: "Checked"}
+	condition := metav1.Condition{
+		Type: "Ready", ObservedGeneration: state.ObservedGeneration, Status: metav1.ConditionTrue,
+		Reason: "Checked", Message: "All targets checked. See status.applications for results",
+	}
 	if len(results) == 0 {
 		condition.Status, condition.Reason = metav1.ConditionFalse, "InvalidPolicy"
+		condition.Message = "Check the target Applications, mode, track and interval"
 	}
+	// A confirmed blocker takes priority over an incomplete observation.
+	// Keep every target's result, including available pins, in the same snapshot.
 	for _, app := range results {
-		switch app.Reason {
-		case "UpdateAvailable", "UpToDate", "Published":
-		default:
-			condition.Status, condition.Reason = metav1.ConditionFalse, "UpdateBlocked"
-			condition.Message = "Check status.applications for blocked updates"
+		if app.Status == metav1.ConditionTrue || app.Status == condition.Status {
+			continue
+		}
+		condition.Status, condition.Reason = app.Status, app.Reason
+		condition.Message = "Application/" + app.Name + " · " + app.Message
+		if app.Status == metav1.ConditionFalse {
+			break
 		}
 	}
 	meta.SetStatusCondition(&state.Conditions, condition)

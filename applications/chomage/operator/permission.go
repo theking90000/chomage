@@ -64,9 +64,9 @@ func (c permissionController) observe(ctx context.Context, obj *object) error {
 	err := c.Get(ctx, client.ObjectKey{Namespace: obj.GetNamespace(), Name: p.Application}, app)
 	switch {
 	case apierrors.IsNotFound(err), app.GetDeletionTimestamp() != nil:
-		return status("False", "ApplicationMissing", "The referenced Application is absent or terminating")
+		return status("False", "ApplicationMissing", "Application/"+p.Application+" is absent or terminating. Check the reference and Flux sync")
 	case err != nil:
-		_ = status("Unknown", "ApplicationReadFailed", "")
+		_ = status("Unknown", "ApplicationReadFailed", "Cannot read Application/"+p.Application+". Retrying the grant check")
 		return diagnostic("read-application", err)
 	}
 	if !intent.UUID(string(app.GetUID())) {
@@ -81,14 +81,24 @@ func (c permissionController) observe(ctx context.Context, obj *object) error {
 		}
 		live := &object{}
 		live.SetGroupVersionKind(desired.GetObjectKind().GroupVersionKind())
+		name := live.GetKind() + "/" + desired.GetName()
 		err = c.live.Get(ctx, client.ObjectKeyFromObject(desired), live)
-		if err != nil && !apierrors.IsNotFound(err) {
-			_ = status("Unknown", "GrantReadFailed", "")
+		if apierrors.IsNotFound(err) {
+			return status("False", "BootstrapRequired", name+" is missing. Run chomage to create the editor grant")
+		}
+		if err != nil {
+			_ = status("Unknown", "GrantReadFailed", "Cannot read "+name+". Retrying the grant check")
 			return diagnostic("read-permission-grant", err)
 		}
 		uid := live.GetLabels()["chomage.dev/instance"]
-		if err != nil || !managedSource(live) || instance != "" && instance != uid || !fluxsource.PermissionMatches(want, live.Object) {
-			return status("False", "BootstrapRequired", "Run chomage to reconcile the editor Role and RoleBinding")
+		if live.GetDeletionTimestamp() != nil {
+			return status("Unknown", "GrantTerminating", name+" is terminating. The operator will recheck the grant")
+		}
+		if !managedSource(live) || instance != "" && instance != uid {
+			return status("False", "OwnershipConflict", "Inspect bootstrap ownership of "+name+" in "+intent.DefaultSync)
+		}
+		if !fluxsource.PermissionMatches(want, live.Object) {
+			return status("False", "GrantDrift", name+" differs from this Permission. Review chomage --plan and run chomage")
 		}
 		instance = uid
 	}

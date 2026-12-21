@@ -10,6 +10,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -19,6 +20,7 @@ const (
 	ownerLabel    = "chomage.dev/owner"
 	instanceLabel = "chomage.dev/instance"
 	readyLabel    = "chomage.dev/ready"
+	problemLabel  = "chomage.dev/provisioning"
 )
 
 type provisioner struct {
@@ -28,6 +30,9 @@ type provisioner struct {
 
 func setupProvision(ctx context.Context, mgr ctrl.Manager) error {
 	p := provisioner{Client: mgr.GetClient(), live: mgr.GetAPIReader()}
+	if err := ctrl.NewControllerManagedBy(mgr).For(resource("Registry")).Complete(reconcile.Func(p.registryStatus)); err != nil {
+		return err
+	}
 	return watchApplications(ctx, mgr, p, map[string]handler.EventHandler{})
 }
 
@@ -40,7 +45,7 @@ func installerReady(installer, app, registry *object) bool {
 	identity := intent.IdentityForApplication(app.GetName(), uid)
 	return uid != "" && registry.GetUID() != "" && ownedChild(installer, app.GetName(), uid) &&
 		installer.GetNamespace() == app.GetNamespace() && installer.GetName() == identity.Installer &&
-		installer.GetLabels()[readyLabel] == registryRevision(registry)
+		installer.GetLabels()[problemLabel] == "" && installer.GetLabels()[readyLabel] == registryRevision(registry)
 }
 
 func (p provisioner) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

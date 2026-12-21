@@ -91,21 +91,38 @@ func TestApplicationHealth(t *testing.T) {
 	k.config.Applications = map[string]intent.Application{
 		intent.PlatformName: testPlatform(),
 	}
-	for _, name := range []string{"ready", "failed", "stale", "changed"} {
+	for _, name := range []string{"ready", "failed", "stale", "changed", "blocked", "deploying"} {
 		k.config.Applications[name] = intent.Application{Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: obj{"count": 2}}
 		o := kubernetes.Resource(intent.LocalAPIVersion, "Application", "chomage-apps", name, obj{
 			"spec":   obj{"package": obj{"registry": "packages", "name": "http"}, "version": "1.0.0", "values": obj{"count": 2}},
-			"status": obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1}}},
+			"status": obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "reason": "ReleaseReady", "observedGeneration": 1}}},
 		})
 		o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": "chomage-sync"}
 		f.expected[key(o)], f.live[key(o)] = o, serverObject(t, o)
 		child(f.live[key(o)], "metadata")["generation"] = 1
 	}
-	condition(f.live["Application/chomage-apps/failed"], "Ready")["status"] = "False"
+	for _, tc := range []struct{ name, status, reason string }{
+		{"failed", "False", "ReleaseNotReady"},
+		{"deploying", "Unknown", "WaitingForHelm"},
+		{"blocked", "False", "RegistryUnapproved"},
+	} {
+		c := condition(f.live["Application/chomage-apps/"+tc.name], "Ready")
+		c["status"], c["reason"], c["message"] = tc.status, tc.reason, "untrusted diagnostic"
+	}
 	child(f.live["Application/chomage-apps/stale"], "metadata")["generation"] = 2
 	child(f.live["Application/chomage-apps/changed"], "spec")["version"] = "2.0.0"
-	if got := k.applicationHealth(t.Context()); got == nil || *got != (ApplicationHealth{Ready: 1, Failed: 1, Unknown: 2}) || len(f.writes) > 0 {
+	got := k.applicationHealth(t.Context())
+	if got == nil || got.Ready != 1 || got.Failed != 1 || got.Unknown != 2 || got.Progressing != 1 || got.Blocked != 1 || len(got.Details) != 5 || len(f.writes) > 0 {
 		t.Fatal("incorrect Application snapshot", got)
+	}
+	for i, name := range []string{"blocked", "changed", "deploying", "failed", "stale"} {
+		d := got.Details[i]
+		if d.Name != name || d.Reason == "" || d.Message == "" || strings.Contains(d.Message, "untrusted") {
+			t.Fatal("incorrect Application detail", d)
+		}
+	}
+	if d := got.Details[0]; d.State != "Blocked" || d.Reason != "RegistryUnapproved" || !strings.Contains(d.Message, "Registry/packages") {
+		t.Fatal("missing registry diagnosis", d)
 	}
 }
 
@@ -117,7 +134,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 		{"healthy", "", ""}, {"recovered", "observe the platform rollout", ""}, {"editor", "Deployment/chomage-editor", blocked}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
 		{"declaration", "Application/chomage", ""}, {"cluster", "stale Cluster", blocked},
 		{"updater", "Deployment/chomage-updater", blocked}, {"foreign namespace", "chart for HelmRelease", blocked}, {"foreign storage", "chart for HelmRelease", blocked},
-		{"suspended source", "chart for HelmRelease", blocked}, {"suspended release", "HelmRelease/chomage-operator", ""},
+		{"suspended source", "chart for HelmRelease", blocked}, {"suspended release", "HelmRelease/chomage-operator", blocked},
 		{"alternate source", "chart for HelmRelease", blocked}, {"wrong chart", "chart for HelmRelease", blocked},
 		{"wrong secret", "chart for HelmRelease", blocked}, {"wrong layer", "chart for HelmRelease", blocked},
 		{"observation", "operator to observe", ""}, {"grant", "delegation unavailable", ""},

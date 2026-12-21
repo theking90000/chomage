@@ -232,10 +232,10 @@ func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string
 		}
 		return out, "Talos or system volumes starting"
 	}
-	a.Healthy = st.Status.Ready != nil && *st.Status.Ready
-	if baseline != nil && (st.Status.Ready == nil || a.Healthy && len(st.Status.UnmetConditions) != 0) {
+	if baseline != nil && (st.Status.Ready == nil || *st.Status.Ready && len(st.Status.UnmetConditions) != 0) {
 		return out, "inconsistent Talos health"
 	}
+	a.Healthy = st.Status.Ready
 	if role == "controlplane" {
 		if c.Tunnel != nil && !checkListeners(ctx, r, ip, c.NodeAddress(name), out.name) {
 			return out, "etcd is not bound to the approved tunnel address"

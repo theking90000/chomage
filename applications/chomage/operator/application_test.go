@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -19,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/flux/source"
 )
 
 const testApplicationUID = "11223344-5566-7788-9900-aabbccddeeff"
@@ -28,6 +30,7 @@ func TestRetryDiagnostics(t *testing.T) {
 	app.SetName("web")
 	app.SetNamespace("apps")
 	app.SetUID(testApplicationUID)
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
 	app.SetGeneration(1)
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 	var readErr error
@@ -72,6 +75,9 @@ func packageRegistry(app *object) *object {
 	r.SetNamespace(app.GetNamespace())
 	r.SetUID("3503924c-5577-4133-9ca1-939a2263ebea")
 	r.SetGeneration(1)
+	r.Object["status"] = fields{"observedGeneration": int64(1), "conditions": []any{fields{
+		"type": "Ready", "status": "True", "observedGeneration": int64(1), "reason": "RegistryApproved",
+	}}}
 	r.SetLabels(app.GetLabels())
 	r.Object["spec"] = fields{"repository": "registry.example.org/team"}
 	return r
@@ -103,6 +109,7 @@ func TestApplication(t *testing.T) {
 		"metadata": fields{"name": "web", "namespace": "apps", "uid": testApplicationUID, "generation": int64(1)},
 		"spec":     fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"replicas": int64(2)}, "serviceAccountName": "other", "kubeConfig": fields{}},
 	}}
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -134,14 +141,14 @@ func TestApplication(t *testing.T) {
 	installer.SetLabels(nil)
 	check(api.Create(ctx, installer))
 	reconcile()
-	if reason() != "WaitingForInstaller" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+	if reason() != "InstallerOwnershipConflict" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
 		t.Fatal("used an unowned installer")
 	}
 	labels[intent.ApplicationUIDLabel] = "30384f4d-bd1f-46a9-9b06-128ec2fae63d"
 	installer.SetLabels(labels)
 	check(api.Update(ctx, installer))
 	reconcile()
-	if reason() != "WaitingForInstaller" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+	if reason() != "WaitingForUninstall" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
 		t.Fatal("used the installer of a previous Application")
 	}
 	installer.SetLabels(applicationInstaller(app).GetLabels())
@@ -185,7 +192,7 @@ func TestApplication(t *testing.T) {
 		{1, []any{ready}, "WaitingForHelm"},
 		{2, []any{ready, ready}, "WaitingForHelm"},
 		{2, []any{ready, fields{"type": "Reconciling", "status": "True", "observedGeneration": int64(2)}}, "WaitingForHelm"},
-		{2, []any{fields{"type": "Stalled", "status": "True", "observedGeneration": int64(2)}}, "ReleaseNotReady"},
+		{2, []any{fields{"type": "Stalled", "status": "True", "observedGeneration": int64(2)}}, "ReleaseStalled"},
 		{2, []any{ready}, "ReleaseReady"},
 	} {
 		h.Object["status"] = fields{"observedGeneration": tc.observed, "conditions": tc.conditions}
@@ -222,14 +229,19 @@ func TestApplication(t *testing.T) {
 	if rev != readApp().GetResourceVersion() || hrRev != get().GetResourceVersion() {
 		t.Fatal("unnecessary write")
 	}
+	unreadable := "Registry"
 	c.live = interceptor.NewClient(api, interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
-			if o.GetObjectKind().GroupVersionKind().Kind == "HelmRelease" {
+			if o.GetObjectKind().GroupVersionKind().Kind == unreadable {
 				return context.DeadlineExceeded
 			}
 			return cl.Get(ctx, key, o, opts...)
 		},
 	})
+	if _, err := c.Reconcile(ctx, req); err == nil || reason() != "RegistryReadFailed" || source.Health(readApp().Object) != source.Unknown {
+		t.Fatal("unreadable registry left prior success visible")
+	}
+	unreadable = "HelmRelease"
 	if _, err := c.Reconcile(ctx, req); err == nil || reason() != "ReleaseReadFailed" {
 		t.Fatal("unavailable release still reported ready")
 	}
@@ -469,6 +481,7 @@ func TestMachineDependency(t *testing.T) {
 	app.SetName("welcome")
 	app.SetNamespace("apps")
 	app.SetUID(testApplicationUID)
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"machine": "one"}}
 	machine := resource("Machine")
 	machine.SetName("one")
@@ -541,5 +554,60 @@ func TestMachineDependency(t *testing.T) {
 	}
 	if err := api.Get(ctx, key, hr); err != nil || hr.GetResourceVersion() != version {
 		t.Fatal("modified last valid release", err)
+	}
+}
+
+func TestRegistryApprovalAndDelivery(t *testing.T) {
+	ctx := t.Context()
+	app := resource("Application")
+	app.SetNamespace("apps")
+	app.SetName("web")
+	app.SetUID(testApplicationUID)
+	app.SetGeneration(1)
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
+	registry := packageRegistry(app)
+	delete(registry.Object, "status")
+	ns := &core.Namespace{}
+	ns.Name, ns.UID = app.GetNamespace(), testApplicationUID
+	ns.Labels = map[string]string{ownerLabel: "bootstrap", instanceLabel: testApplicationUID}
+	approval := &core.ConfigMap{}
+	approval.Name, approval.Namespace, approval.UID = intent.RegistryApprovals, ns.Name, testApplicationUID
+	approval.Labels = ns.Labels
+	api := fake.NewClientBuilder().WithStatusSubresource(app, registry).WithObjects(app, registry, ns, approval).Build()
+	p := provisioner{Client: api, live: api}
+	c := applicationController{Client: api, live: api}
+	key := client.ObjectKeyFromObject(app)
+	check := func(wantState, wantReason string) {
+		t.Helper()
+		if _, err := p.registryStatus(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(registry)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.reconcile(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+		if err := api.Get(ctx, key, app); err != nil {
+			t.Fatal(err)
+		}
+		state, reason, message := source.ApplicationStatus(app.Object)
+		if state != wantState || reason != wantReason || message == "" || wantReason == "RegistryUnapproved" && !strings.Contains(message, "Registry/packages") {
+			t.Fatal(state, reason, message)
+		}
+	}
+	check("Blocked", "RegistryUnapproved")
+	if err := api.Create(ctx, applicationInstaller(app)); err != nil {
+		t.Fatal(err)
+	}
+	check("Blocked", "RegistryUnapproved")
+	if !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+		t.Fatal("installer bypassed registry blocker")
+	}
+	approval.Data = map[string]string{"packages": "registry.example.org/team", "packages.credential": ""}
+	if err := api.Update(ctx, approval); err != nil {
+		t.Fatal(err)
+	}
+	check("Progressing", "WaitingForHelm")
+	if err := api.Get(ctx, key, resource("HelmRelease")); err != nil {
+		t.Fatal(err)
 	}
 }

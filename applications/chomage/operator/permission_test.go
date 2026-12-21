@@ -44,7 +44,7 @@ func TestObservePermission(t *testing.T) {
 			t.Fatal(err)
 		}
 		conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
-		if len(conditions) != 1 || conditions[0].(fields)["reason"] != reason {
+		if len(conditions) != 1 || conditions[0].(fields)["reason"] != reason || conditions[0].(fields)["message"] == "" {
 			t.Fatalf("want %s, got %v", reason, conditions)
 		}
 	}
@@ -72,5 +72,10 @@ func TestObservePermission(t *testing.T) {
 	if err := api.Update(ctx, &binding); err != nil {
 		t.Fatal(err)
 	}
-	check("BootstrapRequired")
+	check("GrantDrift")
+	binding.SetLabels(nil)
+	if err := api.Update(ctx, &binding); err != nil {
+		t.Fatal(err)
+	}
+	check("OwnershipConflict")
 }

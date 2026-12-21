@@ -83,7 +83,7 @@ func (k client) planKubernetesAccess(ctx context.Context, live map[string]kubern
 	}
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if _, active := k.config.KubernetesAccess[name]; active && uids[name] == "" {
-			p.pending = "KubernetesAccess " + name + " requires bootstrap after Flux applies the declaration"
+			p.pending = append(p.pending, "Run chomage after Flux applies KubernetesAccess/"+name)
 			continue
 		}
 		if err := k.planUser(name, uids[name], live, p); err != nil {

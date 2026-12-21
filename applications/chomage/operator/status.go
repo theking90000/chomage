@@ -43,6 +43,10 @@ func ready(ctx context.Context, api client.Client, obj *object, state, reason, m
 	} else {
 		maps.Copy(raw, update)
 	}
-	err = api.Status().Update(ctx, obj, client.FieldOwner(intent.OperatorName))
+	owner := intent.OperatorName
+	if obj.GetKind() == "Registry" {
+		owner = intent.Provisioner
+	}
+	err = api.Status().Update(ctx, obj, client.FieldOwner(owner))
 	return diagnostic("update-status", err)
 }

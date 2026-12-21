@@ -30,16 +30,16 @@ type editorClient struct {
 // Bootstrap grants the updater read access to the editor's public CA only.
 // Refresh both the CA and the projected, audience-specific token on every
 // transaction. Redirects must never receive the token.
-func (c controller) publish(ctx context.Context, policy, app, registry *object, approved *core.ConfigMap, result observation) string {
+func (c controller) publish(ctx context.Context, policy, app, registry *object, approved *core.ConfigMap, result observation) observation {
 	var cm core.ConfigMap
 	key := client.ObjectKey{Namespace: intent.EditorNamespace, Name: "chomage-editor-tls"}
 	pool := x509.NewCertPool()
 	if c.live.Get(ctx, key, &cm) != nil || cm.DeletionTimestamp != nil || !pool.AppendCertsFromPEM([]byte(cm.Data["ca.crt"])) {
-		return "EditorUnavailable"
+		return result.with("Unknown", "EditorUnavailable", "Check the editor CA and updater access to it")
 	}
 	token, err := os.ReadFile("/var/run/chomage-editor/token")
 	if err != nil || len(token) == 0 {
-		return "EditorUnavailable"
+		return result.with("Unknown", "EditorUnavailable", "Check the updater's projected editor token")
 	}
 	defer clear(token)
 	h := &http.Client{
@@ -125,13 +125,20 @@ func matches(declaration fields, obj *object) bool {
 
 // Read all visible declarations at one revision. A stale policy or pin never
 // authorizes an edit against newer Git intent, including after a lost response.
-func (e editorClient) update(ctx context.Context, result observation, current func() bool, policy, registry, app *object) string {
+func (e editorClient) update(ctx context.Context, result observation, current func() bool, policy, registry, app *object) observation {
 	var snapshot struct {
 		Revision  string
 		Resources []intent.Resource[fields]
 	}
-	if e.request(ctx, "resources", nil, &snapshot) != http.StatusOK || snapshot.Revision == "" {
-		return "EditorUnavailable"
+	denied := result.with("False", "EditorDenied", "Check the updater's editor grants and bootstrap permissions")
+	wait := result.with("Unknown", "WaitingForGit", "Rechecking Git and Flux after a change to the declarations")
+	mismatch := result.with("False", "PreviewMismatch", "Editor preview differs from the intended pin change. Inspect the declarations")
+	code := e.request(ctx, "resources", nil, &snapshot)
+	if code == http.StatusForbidden {
+		return denied
+	}
+	if code != http.StatusOK || snapshot.Revision == "" {
+		return result.with("Unknown", "EditorUnavailable", "Could not read main through the editor. Check editor health and Git access")
 	}
 	specs := map[editor.Identity]fields{}
 	var platform bool
@@ -144,11 +151,11 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	// Honor revocation in Git even before bootstrap removes the corresponding
 	// live grant. The editor still checks the separate platform permission.
 	if result.Name == intent.PlatformName && !platform {
-		return "PlatformUpdatesDisabled"
+		return result.with("False", "PlatformUpdatesDisabled", "Platform publication requires spec.updater.platform on the Cluster")
 	}
 	for _, o := range []*object{policy, registry, app} {
 		if !matches(specs[editor.Identity{Kind: o.GetKind(), Name: o.GetName()}], o) {
-			return "WaitingForGit"
+			return wait
 		}
 	}
 	before := specs[editor.Identity{Kind: "Application", Name: result.Name}]
@@ -165,22 +172,22 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	}
 	switch e.request(ctx, "transactions/preview", tx, &preview) {
 	case http.StatusForbidden:
-		return "EditorDenied"
+		return denied
 	case http.StatusConflict:
-		return "WaitingForGit"
+		return wait
 	case http.StatusOK:
 	default:
-		return "PreviewFailed"
+		return result.with("False", "PreviewFailed", "Editor preview failed. Check the declarations and editor health")
 	}
 	if preview.BaseRevision != tx.Base || preview.Approval == "" || len(preview.Changes) != 1 {
-		return "PreviewMismatch"
+		return mismatch
 	}
 	change := preview.Changes[0]
 	if change.Kind != "Application" || change.Name != result.Name || !reflect.DeepEqual(before, change.Before) || !reflect.DeepEqual(after, change.After) {
-		return "PreviewMismatch"
+		return mismatch
 	}
 	if !current() {
-		return "ObservationChanged"
+		return result.with("Unknown", "ObservationChanged", "Could not verify unchanged inputs after preview. Rechecking before publication")
 	}
 	tx.Approval = preview.Approval
 	var receipt struct {
@@ -189,13 +196,13 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	}
 	switch e.request(ctx, "transactions", tx, &receipt) {
 	case http.StatusForbidden:
-		return "EditorDenied"
+		return denied
 	case http.StatusConflict:
-		return "WaitingForGit"
+		return wait
 	case http.StatusOK:
 		if receipt.Changed && receipt.Revision != "" && receipt.Revision != tx.Base {
-			return "Published"
+			return result.with("True", "Published", "Published to Git. Check Application readiness for deployment")
 		}
 	}
-	return "PublicationUnconfirmed"
+	return result.with("Unknown", "PublicationUnconfirmed", "Check remote main before retrying. The editor may have published the pin")
 }

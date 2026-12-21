@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -51,7 +53,8 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	for _, field := range []string{"network", "key", "machine"} {
 		builder.WithIndex(resource("NetworkMember"), field, func(o client.Object) []string { return []string{specString(o, field)} })
 	}
-	n := networkController{builder.Build()}
+	api := builder.Build()
+	n := networkController{api}
 	name := client.ObjectKeyFromObject(net)
 	check := func(want string) {
 		t.Helper()
@@ -62,8 +65,11 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 		cond, _, _ := unstructured.NestedSlice(net.Object, "status", "conditions")
-		if len(cond) == 0 || cond[0].(fields)["reason"] != want {
+		if len(cond) == 0 || cond[0].(fields)["reason"] != want || cond[0].(fields)["message"] == "" {
 			t.Fatalf("expected %s, got %v", want, cond)
+		}
+		if want == "BootstrapRequired" && cond[0].(fields)["status"] != "False" {
+			t.Fatal("bootstrap must be reported as a blocker")
 		}
 	}
 	if requests := n.referencing("machine")(ctx, machine); len(requests) != 1 || requests[0].NamespacedName != name {
@@ -114,6 +120,24 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	if net.GetResourceVersion() != version {
 		t.Fatal("unchanged status written")
 	}
+	// Losing access to the members invalidates readiness, but cannot erase
+	// the bootstrap evidence needed when observation recovers.
+	broken := networkController{interceptor.NewClient(api, interceptor.Funcs{
+		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+			return context.DeadlineExceeded
+		},
+	})}
+	if _, err := broken.Reconcile(ctx, ctrl.Request{NamespacedName: name}); err == nil {
+		t.Fatal("expected a retry for an unavailable member list")
+	}
+	if err := api.Get(ctx, name, net); err != nil {
+		t.Fatal(err)
+	}
+	cond := net.Object["status"].(fields)["conditions"].([]any)[0].(fields)
+	if cond["status"] != "Unknown" || cond["reason"] != "DependencyReadFailed" {
+		t.Fatalf("stale network readiness: %v", cond)
+	}
+	check("VerifiedByBootstrap")
 	if err := n.Get(ctx, client.ObjectKeyFromObject(cluster), cluster); err != nil {
 		t.Fatal(err)
 	}

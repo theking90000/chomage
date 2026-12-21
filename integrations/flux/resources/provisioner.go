@@ -38,6 +38,7 @@ func provisionerResources(c intent.Config, verbs []string) []kubernetes.Object {
 	}
 	local := []fields{
 		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "registries"}, "verbs": []string{"get", "list", "watch"}},
+		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"registries/status"}, "verbs": []string{"update"}},
 		{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get"}},
 		{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": []string{"list", "watch"}},
 	}

@@ -34,7 +34,7 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 |---|---|---|
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
 | Bootstrap | Registries, platform trust, [Permissions](resources/permission.md) and [KubernetesAccess](resources/kubernetes-access.md) in the verified checkout | Registry approvals, source credentials, admission policies, platform, editor and Kubernetes client grants |
-| Chomage provisioner | Application UID, trusted Registry and existing installer | Restricted namespace, installer and runtime accounts, installer binding and image pull Secret |
+| Chomage provisioner | Application UID, Registry approval, named login and existing installer | Registry status, restricted namespace, installer and runtime accounts, installer binding and image pull Secret |
 | Chomage Permission controller | Permission rules and application identity against the live Role and RoleBinding | Permission status |
 | Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` |
 | Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
@@ -53,7 +53,9 @@ The [controllers](../applications/chomage/operator/main.go) use controller-runti
 
 ### Where to look for drift
 
-After verifying platform delivery, the CLI reports ordinary Application conditions separately. `delivery.applications` in JSON counts ready, failed and unknown declarations. Missing, stale, unreadable or still converging Applications count as unknown. These counts describe the controller's observations of the declared releases. They do not change the platform exit code. The platform has its own delivery checks.
+The CLI reports ordinary [Application conditions](resources/application.md#status) after platform verification and alongside proposed bootstrap changes in a delivery plan. JSON `delivery.applications` counts `ready`, `progressing`, `blocked`, `failed` and `unknown`. Its `details` array lists each non-ready application's name, state, reason and safe message. Application status does not change the platform exit code. Consumers that previously counted all `False` conditions as failed or all `Unknown` conditions as unknown should account for the two new categories.
+
+The CLI reports Kubernetes node readiness and Talos health independently. In JSON, `nodes[].ready` and `nodes[].healthy` can now be `null` when the evidence is inconclusive. A confirmed problem is `false`. Either prevents a healthy platform verdict.
 
 For an ordinary Application, a direct edit to the HelmRelease spec is corrected by Chomage. An edit to the rendered Deployment is corrected by [Flux drift detection](https://fluxcd.io/flux/components/helm/helmreleases/#drift-detection), which compares the stored Helm manifest with live resources using server-side dry-run apply.
 
@@ -99,7 +101,9 @@ The [operator chart](../applications/chomage/operator/chart/templates/deployment
 
 ## Application provisioning
 
-The [provisioner](../applications/chomage/operator/provision.go) watches Applications, referenced Registries and installer accounts in the declaration namespace. It checks the Registry against the bootstrap-owned `chomage-registries` ConfigMap and any named private login. It prepares the [workload identity](resources/application.md#workload-identity) and marks the installer ready for the current Application UID and Registry revision. The Application controller waits for this signal before writing a HelmRelease.
+The [provisioner](../applications/chomage/operator/provision.go) watches Applications, referenced Registries and installer accounts in the declaration namespace. It checks the Registry against the bootstrap-owned `chomage-registries` ConfigMap and any named private login. It prepares the [workload identity](resources/application.md#workload-identity) and marks the installer ready for the current Application UID and Registry revision. The Application controller requires a current approved Registry and a matching installer signal before writing a HelmRelease. The provisioner checks approval and credentials directly on every install. A status condition alone cannot grant access.
+
+**Upgrading an existing instance.** Use the matching CLI to review `chomage --plan` and run `chomage` when adopting this bundle. Bootstrap grants the provisioner update access only to `registries/status` for registry reporting and updates installer admission to accept a fixed set of failure labels in place of readiness. Until that upgrade, new controllers can report `RegistryPending` and pause ordinary release changes. Existing workloads are retained.
 
 Bootstrap verifies admission with two namespace dry runs before granting provisioning access. Kubernetes RBAC permits binding only the `chomage-application-installer` ClusterRole. [Admission](../integrations/flux/resources/provisioner_admission.go) checks the resource shape, owner, namespace and exact installer subject. Provisioning cannot create Roles, bind editor permissions, request ServiceAccount tokens or delete namespaces.
 

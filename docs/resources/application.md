@@ -44,7 +44,7 @@ For a manual upgrade, change the digest with the version or deliberately remove 
 
 Commit and push an Application that uses a [trusted Registry](registry.md). Flux applies the declaration and the [provisioner](../gitops.md#application-provisioning) creates a restricted namespace named `chomage-app-<name>`, a runtime ServiceAccount named `chomage-app-<Application UID>` and a scoped Helm installer. For private registries it copies the approved pull credential. Ordinary installs require no CLI run.
 
-While the provisioner prepares the installer, the Application reports `WaitingForInstaller`. Both controllers watch the selected Registry and installer account so a change triggers reconciliation. If the wait persists, check the provisioner logs and verify that bootstrap has established the selected Registry and credential.
+The Application reports the selected [Registry's blocker](registry.md#status) before waiting for its installer. Both controllers watch the Registry and installer, so approval or a repair can resume delivery without another Application edit. If the provisioner cannot verify an existing installer boundary, it replaces the ready signal on its own account with a diagnostic. It never creates or adopts an account just to report an error.
 
 The Application and its owned HelmRelease stay together in `chomage-apps`. Flux impersonates the installer named `chomage-app-<name>` there. It installs resources and stores release history in the application's namespace. The operator assigns the runtime account to Deployments, StatefulSets and DaemonSets with token automount disabled.
 
@@ -57,4 +57,21 @@ Commit the chart selection and values together to update an installed applicatio
 | `status.observedGeneration` | integer | Application generation evaluated by the controller. |
 | `status.conditions` | list of objects | The `Ready` condition reports the result of reconciliation. |
 
-`Ready=True` with `ReleaseReady` means the HelmRelease is ready at its current generation. `ReleaseRejected` means a write was refused. `ReleaseWriteUnconfirmed` means its outcome is unknown.
+Read the condition's **status** and **reason** together. Both observed generations must match `metadata.generation`. The CLI and dashboard show these states for a matching declaration.
+
+| State | Ready | Examples |
+| --- | --- | --- |
+| Ready | `True` | `ReleaseReady` confirms the HelmRelease at the current generation and any selected digest. |
+| Progressing | `Unknown` | `WaitingForInstaller`, `WaitingForUninstall` or `WaitingForHelm`. Check the named controller if progress stops. |
+| Blocked | `False` | `RegistryUnapproved`, `MachineNotFound` or `InstallerBindingConflict`. Resolve the prerequisite in the message. |
+| Failed | `False` | `ReleaseRejected`, `ReleaseNotReady` or `ReleaseStalled`. Inspect HelmRelease conditions and admission. |
+| Unknown | `Unknown` or stale | `RegistryReadFailed` or `ReleaseWriteUnconfirmed`. The controller rechecks before writing. |
+
+For example, Flux can successfully apply both a new public Registry and its Application while bootstrap approval is outstanding.
+
+```text
+NAME    READY   REASON
+web     False   RegistryUnapproved
+```
+
+The previous release can continue serving during a blocked update. Application status describes delivery of the declared release. Check Pods separately for runtime health.

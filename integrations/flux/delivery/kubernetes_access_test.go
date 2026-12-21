@@ -38,12 +38,12 @@ func TestKubernetesAccessLifecycle(t *testing.T) {
 		}
 		return p
 	}
-	if p := plan(); p.pending == "" || len(p.apply) != 0 {
+	if p := plan(); len(p.pending) == 0 || len(p.apply) != 0 {
 		t.Fatal("granted before Flux")
 	}
 	sync()
 	p := plan()
-	if len(p.apply) != 4 || p.pending != "" {
+	if len(p.apply) != 4 || len(p.pending) != 0 {
 		t.Fatal("expected exactly one pair per namespace", p.pending)
 	}
 	for _, a := range p.apply {
@@ -72,7 +72,7 @@ func TestKubernetesAccessLifecycle(t *testing.T) {
 	if k.checkScope() == nil {
 		t.Fatal("scope did not bind access declarations")
 	}
-	if p := plan(); p.pending == "" || len(p.remove)+len(p.apply) != 0 {
+	if p := plan(); len(p.pending) == 0 || len(p.remove)+len(p.apply) != 0 {
 		t.Fatal("used stale declaration")
 	}
 	sync()
@@ -137,6 +137,10 @@ func TestInstanceAPIExpansion(t *testing.T) {
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
 		f.live[key(o)] = serverObject(t, o)
+		if o.Kind == "Role" && o.Metadata.Name == intent.Provisioner {
+			rules := f.live[key(o)]["rules"].([]any)
+			f.live[key(o)]["rules"] = append(rules[:1], rules[2:]...)
+		}
 		if prior, field := flux.PreviousAPIScope(k.config, o); field != "" {
 			f.live[key(o)] = serverObject(t, prior)
 		}
@@ -145,8 +149,8 @@ func TestInstanceAPIExpansion(t *testing.T) {
 	ctx := t.Context()
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
-	if len(changes) != 5 {
-		t.Fatalf("expected schema, platform read and updater grant changes, got %d", len(changes))
+	if len(changes) != 7 {
+		t.Fatalf("expected schema, provisioner admission and status, platform read and updater grant changes, got %d", len(changes))
 	}
 	role := f.live["Role/chomage-sync/"+flux.OperatorSync]
 	rule := role["rules"].([]any)[0].(obj)

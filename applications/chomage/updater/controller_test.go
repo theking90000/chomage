@@ -15,6 +15,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -61,15 +62,29 @@ func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(policy.Object["status"].(fields), &state); err != nil {
 			t.Fatal(err)
 		}
-		if state.ObservedGeneration != 2 || len(state.Applications) != 2 || state.Applications[0].Reason != "ApplicationUnavailable" || state.Applications[1].Reason != reason {
+		if state.ObservedGeneration != 2 || len(state.Applications) != 2 || state.Applications[0].Reason != "ApplicationMissing" || state.Applications[1].Reason != reason ||
+			len(state.Conditions) != 1 || state.Conditions[0].Status != "False" || state.Conditions[0].Reason != "ApplicationMissing" ||
+			!strings.Contains(state.Conditions[0].Message, "Application/removed") {
 			t.Fatalf("unexpected status %+v", state)
 		}
 	}
-	check("ApplicationNotReady")
+	check("ApplicationUnknown")
 	version := policy.GetResourceVersion()
-	check("ApplicationNotReady")
+	check("ApplicationUnknown")
 	if policy.GetResourceVersion() != version {
 		t.Fatal("rewrote unchanged status")
+	}
+	for _, tc := range []struct{ status, reason, want string }{
+		{"Unknown", "WaitingForHelm", "ApplicationProgressing"},
+		{"False", "ReleaseNotReady", "ApplicationNotReady"},
+	} {
+		app.Object["status"] = fields{"observedGeneration": int64(2), "conditions": []any{fields{
+			"type": "Ready", "observedGeneration": int64(2), "status": tc.status, "reason": tc.reason,
+		}}}
+		if err := k.Update(t.Context(), app); err != nil {
+			t.Fatal(err)
+		}
+		check(tc.want)
 	}
 	policy.Object["spec"].(fields)["mode"] = "Notify"
 	if err := k.Update(t.Context(), policy); err != nil {
@@ -81,6 +96,40 @@ func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("RegistryUnapproved")
+}
+
+func TestApprovalReadFailure(t *testing.T) {
+	policy, registry, app := declarations()
+	k := fake.NewClientBuilder().WithStatusSubresource(policy).WithObjects(policy, registry, app).Build()
+	c := controller{Client: k, live: interceptor.NewClient(k, interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+			if _, ok := o.(*core.ConfigMap); ok {
+				return context.DeadlineExceeded
+			}
+			return cl.Get(ctx, key, o, opts...)
+		},
+	})}
+	key := client.ObjectKeyFromObject(policy)
+	check := func(status, reason string) {
+		t.Helper()
+		if _, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatal(err)
+		}
+		if err := k.Get(t.Context(), key, policy); err != nil {
+			t.Fatal(err)
+		}
+		var state policyStatus
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(policy.Object["status"].(fields), &state); err != nil {
+			t.Fatal(err)
+		}
+		if len(state.Conditions) != 1 || string(state.Conditions[0].Status) != status || state.Conditions[0].Reason != reason ||
+			len(state.Applications) != 1 || state.Applications[0].Reason != reason || state.Applications[0].Message == "" {
+			t.Fatalf("unexpected status %+v", state)
+		}
+	}
+	check("Unknown", "ApprovalReadFailed")
+	c.live = k
+	check("False", "RegistryUnapproved")
 }
 
 // A lost submit response must result in a fresh read before another attempt.
@@ -137,8 +186,9 @@ func TestEditorTransaction(t *testing.T) {
 	})}}
 	check := func(current bool, want string) {
 		t.Helper()
-		if reason := api.update(t.Context(), result, func() bool { return current }, policy, registry, app); reason != want {
-			t.Fatalf("got %s, expected %s", reason, want)
+		got := api.update(t.Context(), result, func() bool { return current }, policy, registry, app)
+		if got.Reason != want || got.Message == "" || want == "PublicationUnconfirmed" && got.Status != "Unknown" {
+			t.Fatalf("got %+v, expected %s", got, want)
 		}
 	}
 	gitPolicy["mode"] = "Notify"

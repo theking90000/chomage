@@ -27,3 +27,17 @@ metadata:
 spec:
   repository: ghcr.io/theking90000/chomage
 ```
+
+## Status
+
+The provisioner reports a `Ready` condition even when no Application uses the Registry. Compare `status.observedGeneration` with `metadata.generation`. The check covers local approval, ownership and the format and host of a required login. A successful check does not establish remote reachability, authentication or chart availability.
+
+| Ready | Reason | Action |
+| --- | --- | --- |
+| `True` | `RegistryApproved` | Applications can proceed to provisioning. |
+| `False` | `RegistryUnapproved` | Review the repository and credential in Git, check `chomage --plan` and run `chomage` to approve a new Registry. |
+| `False` | `CredentialsMissing`, `CredentialsInvalid` | Check the declared login and bootstrap projection. |
+| `False` | `RegistryInvalid`, `RegistryOwnershipConflict`, `ApprovalOwnershipConflict` | Check the declaration, Flux ownership and bootstrap resources before attempting a repair. |
+| `Unknown` | `ApprovalReadFailed`, `CredentialsReadFailed` | The provisioner will retry. Check read access if the condition persists. |
+
+Registry changes trigger a fresh check. The provisioner also rechecks bootstrap resources by name every 30 seconds. Unchanged observations leave status untouched.

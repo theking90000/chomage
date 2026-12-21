@@ -48,7 +48,18 @@ chomage kubectl -n chomage-apps describe updatepolicy stable-apps
 chomage kubectl -n chomage-apps describe application welcome
 ```
 
-Check `status.observedGeneration` and `status.applications` for current and available versions, digests and reasons. `Published` confirms a Git change. Check Application readiness for deployment. `RegistryUnapproved` requires checking bootstrap registry approval. `ApplicationNotReady` waits for delivery. For `PublicationUnconfirmed`, inspect remote main. Each retry starts with fresh observations.
+## Status
+
+Compare `status.observedGeneration` with `metadata.generation`. Each entry in `status.applications` reports a status, reason and message alongside current and available versions and digests.
+
+| Target status | Examples | What to check |
+| --- | --- | --- |
+| `True` | `UpToDate`, `UpdateAvailable`, `Published` | The policy completed its work for this target. `Published` confirms a Git change. Check the Application for deployment. |
+| `False` | `RegistryUnapproved`, `ApplicationNotReady`, `EditorDenied` | Follow the target message to review registry approval, resolve a deployment failure or check editor grants. |
+| `Unknown` | `ApplicationProgressing`, `WaitingForGit` | Check the Application or Flux rollout. The updater rechecks when declarations change. |
+| `Unknown` | `ApprovalReadFailed`, `ApplicationUnknown`, `PublicationUnconfirmed` | An observation is missing or stale. For an unconfirmed publication, inspect remote main before retrying. |
+
+The policy's `Ready` condition names the first target with a confirmed failure or blocker, then an unresolved target if there are no failures. This replaces the generic `UpdateBlocked` reason. Other targets continue independently. `Ready=True` with `Checked` means all target checks succeeded.
 
 ## Platform authority
 

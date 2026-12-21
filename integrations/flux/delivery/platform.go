@@ -62,28 +62,27 @@ func (k client) delegatedStatus(ctx context.Context, app kubernetes.Fields, sele
 		return deliveryState{message: "waiting for the operator to observe Application/chomage at the applied Git revision" + recovery}, nil
 	}
 	health := fluxsource.Health(app)
-	// Flux may already have recovered since the operator last observed it.
-	if ready["reason"] == "ReconciliationFailed" || ready["reason"] == "Progressing" {
-		return deliveryState{message: "waiting for the operator to observe the platform rollout"}, nil
-	}
-	if health == fluxsource.Failed || health == fluxsource.Stalled {
-		return deliveryState{"operator refused the platform declaration or source ownership, inspect Application/chomage" + recovery, blocked}, nil
-	}
+	// The CLI checks Flux directly before reading Application status. Wait
+	// for the operator to catch up after a recovery or a new bootstrap grant.
 	switch field(ready, "reason") {
+	case "ReconciliationFailed", "ReconciliationStalled", "ReconciliationSuspended", "Progressing":
+		return deliveryState{message: "waiting for the operator to observe the platform rollout"}, nil
 	case "SourcePatchRejected":
 		return deliveryState{message: "platform digest patch rejected, check for concurrent source changes and the admission policy" + recovery}, nil
 	case "BootstrapRequired", "BootstrapManaged", "AwaitingDelegation":
-		// The operator may still be observing the grant just applied by bootstrap.
-		return deliveryState{message: "self-update delegation unavailable, check the operator RoleBinding and admission policy" + recovery}, nil
+		return deliveryState{message: "self-update delegation unavailable, check the bootstrap resources and operator grants" + recovery}, nil
 	case "Reconciled", "SourceReconciled":
 		if selected && health == fluxsource.Ready {
 			return deliveryState{}, nil
 		}
-	case "WaitingForGit", "ClusterNotReady":
+	case "WaitingForGit", "GitSyncFailed", "GitSyncStalled", "GitSyncSuspended", "ClusterNotReady":
 		return deliveryState{message: "waiting for the operator to observe the applied Git revision and Cluster"}, nil
-	case "Terminating", "SourceMissing":
+	case "Terminating", "SourceMissing", "SourcePathChanged":
 		return deliveryState{message: "waiting for the operator to observe the platform source"}, nil
 	default:
+		if health == fluxsource.Failed || health == fluxsource.Stalled {
+			return deliveryState{"operator refused the platform declaration or source ownership, inspect Application/chomage" + recovery, blocked}, nil
+		}
 		return deliveryState{"operator could not confirm the platform source, inspect Application/chomage", unknown}, nil
 	}
 	if !selected {
@@ -106,7 +105,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 	applied := current(sync, "Kustomization", revision)
 	if !applied {
 		ready := condition(sync, "Ready")
-		if fluxsource.Health(sync) == fluxsource.Stalled || field(sync, "status", "lastAttemptedRevision") != revision ||
+		if !fluxsource.ReconciliationEnabled(child(sync, "spec")) || fluxsource.Health(sync) == fluxsource.Stalled || field(sync, "status", "lastAttemptedRevision") != revision ||
 			ready["status"] == "False" && ready["reason"] != "HealthCheckFailed" {
 			return fluxWait(sync, revision, platformSync), nil
 		}
@@ -134,7 +133,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || !component.ValidRelease(spec, k.config.PullRegistry())) {
 			return deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + name, blocked}, nil
 		}
-		if !fluxsource.ReconciliationEnabled(spec) || !current(release, "HelmRelease", pin) {
+		if !current(release, "HelmRelease", pin) {
 			state := fluxWait(release, pin, "HelmRelease/"+name+" at the selected chart digest")
 			if state.stop == "" {
 				state = k.scheduling(ctx, space, state)

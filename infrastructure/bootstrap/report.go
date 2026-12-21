@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -81,8 +82,8 @@ type nodeSummary struct {
 	Name    string              `json:"name"`
 	Phase   reconcile.Phase     `json:"phase"`
 	Talos   string              `json:"talos,omitempty"`
-	Ready   bool                `json:"ready"`
-	Healthy bool                `json:"healthy"`
+	Ready   *bool               `json:"ready"`
+	Healthy *bool               `json:"healthy"`
 	Memory  *reconcile.Capacity `json:"memory,omitempty"`
 }
 
@@ -108,24 +109,34 @@ func summarize(c intent.Config, s reconcile.State, p reconcile.Plan, mode string
 	return r
 }
 
+func healthValue(value *bool) string {
+	if value == nil {
+		return "unknown"
+	}
+	return strconv.FormatBool(*value)
+}
+
 func (r summary) print(w io.Writer, asJSON bool) error {
 	if asJSON {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
 	}
-	var applications string
+	var applications strings.Builder
 	if r.Delivery != nil && r.Delivery.Applications != nil {
 		a := r.Delivery.Applications
-		applications = fmt.Sprintf("Applications · %d ready · %d failed · %d unknown\n", a.Ready, a.Failed, a.Unknown)
+		fmt.Fprintf(&applications, "Applications · %d ready · %d progressing · %d blocked · %d failed · %d unknown\n", a.Ready, a.Progressing, a.Blocked, a.Failed, a.Unknown)
+		for _, app := range a.Details {
+			fmt.Fprintf(&applications, "  %s · %s · %s\n", app.Name, app.State, app.Message)
+		}
 	}
 	if r.Mode == "reconcile" && r.Converged && r.Delivery != nil && r.Delivery.Verified {
-		_, err := fmt.Fprintf(w, "Platform ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n%s", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision, applications)
+		_, err := fmt.Fprintf(w, "Platform ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n%s", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision, applications.String())
 		return err
 	}
 	fmt.Fprintf(w, "Chomage · %s\n", r.Mode)
 	for _, n := range r.Nodes {
-		fmt.Fprintf(w, "%s · %s %s · ready %t · healthy %t\n", n.Name, n.Phase, n.Talos, n.Ready, n.Healthy)
+		fmt.Fprintf(w, "%s · %s %s · Kubernetes ready %s · Talos healthy %s\n", n.Name, n.Phase, n.Talos, healthValue(n.Ready), healthValue(n.Healthy))
 		if m := n.Memory; m != nil {
 			fmt.Fprintf(w, "  Memory requests %d / %d MiB allocatable\n", m.RequestedMiB, m.AllocatableMiB)
 		}
@@ -156,7 +167,7 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 		}
 		fmt.Fprintf(w, "DRIFT    %s · %s\n", ch.Target, ch.Reason)
 	}
-	fmt.Fprint(w, applications)
+	fmt.Fprint(w, applications.String())
 	if r.Converged {
 		if r.Controllers != nil && len(r.Controllers.Applied) > 0 || r.Delivery != nil && len(r.Delivery.Applied) > 0 {
 			_, err := fmt.Fprintln(w, "Changes applied and verified")

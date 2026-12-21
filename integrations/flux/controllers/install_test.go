@@ -56,7 +56,7 @@ func fresh() *fake {
 		SystemUID: systemUID, Kubernetes: c.Cluster.Kubernetes, Voters: 1, HealthyVoters: 1,
 		Machines: map[string]reconcile.Machine{"hub": {
 			Phase: reconcile.Installed, Identity: m.Identity, Arch: m.Arch, Firmware: m.Firmware, Role: m.Role,
-			Talos: c.Cluster.Talos, Ready: true, Healthy: true, Memory: &reconcile.Capacity{AllocatableMiB: 1290, RequestedMiB: 1100},
+			Talos: c.Cluster.Talos, Ready: new(true), Healthy: new(true), Memory: &reconcile.Capacity{AllocatableMiB: 1290, RequestedMiB: 1100},
 		}},
 	}}
 }

@@ -1,9 +1,7 @@
 package delivery
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -13,16 +11,26 @@ import (
 )
 
 type ApplicationHealth struct {
-	Ready   int `json:"ready"`
-	Failed  int `json:"failed"`
-	Unknown int `json:"unknown"`
+	Ready       int                 `json:"ready"`
+	Progressing int                 `json:"progressing"`
+	Blocked     int                 `json:"blocked"`
+	Failed      int                 `json:"failed"`
+	Unknown     int                 `json:"unknown"`
+	Details     []ApplicationStatus `json:"details,omitempty"`
+}
+
+type ApplicationStatus struct {
+	Name    string `json:"name"`
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
 }
 
 // Take one snapshot of ordinary Applications. Bootstrap neither waits for
 // their releases nor changes its convergence decision based on this report.
 func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 	var apps []kubernetes.Object
-	for name := range k.config.Applications {
+	for _, name := range k.config.ApplicationNames() {
 		if name != intent.PlatformName {
 			apps = append(apps, kubernetes.Resource(intent.LocalAPIVersion, "Application", intent.DefaultWorkloads, name, nil))
 		}
@@ -30,36 +38,39 @@ func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 	if len(apps) == 0 {
 		return nil
 	}
-	counts := &ApplicationHealth{Unknown: len(apps)}
+	counts := &ApplicationHealth{}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	live, err := k.readAll(ctx, apps)
-	if err != nil {
-		return counts
-	}
-	for i, obj := range live {
-		want := k.config.Applications[apps[i].Metadata.Name]
-		if !fluxsource.SyncedBy(obj, flux.Binding, intent.DefaultSync) || !sameApplication(want, fluxsource.Application(obj)) {
-			continue
+	for i, app := range apps {
+		name := app.Metadata.Name
+		status := ApplicationStatus{Name: name, State: "Unknown"}
+		switch {
+		case err != nil:
+			status.Reason, status.Message = "ApplicationReadFailed", "Cannot read Application status. Check Kubernetes access."
+		case live[i] == nil:
+			status.Reason, status.Message = "ApplicationMissing", "Check whether Flux applied the Application."
+		case !fluxsource.SyncedBy(live[i], flux.Binding, intent.DefaultSync):
+			status.Reason, status.Message = "OwnershipUnverified", "Check Flux ownership of the Application."
+		case !fluxsource.SameApplication(k.config.Applications[name], fluxsource.Application(live[i])):
+			status.Reason, status.Message = "DeclarationMismatch", "The live declaration differs from this checkout. Check the revision applied by Flux."
+		default:
+			status.State, status.Reason, status.Message = fluxsource.ApplicationStatus(live[i])
 		}
-		switch fluxsource.Health(obj) {
-		case fluxsource.Ready:
+		switch status.State {
+		case "Ready":
 			counts.Ready++
-		case fluxsource.Failed, fluxsource.Stalled:
+			continue
+		case "Progressing":
+			counts.Progressing++
+		case "Blocked":
+			counts.Blocked++
+		case "Failed":
 			counts.Failed++
+		default:
+			counts.Unknown++
 		}
+		counts.Details = append(counts.Details, status)
 	}
-	counts.Unknown = len(apps) - counts.Ready - counts.Failed
 	return counts
-}
-
-// Compare the wire representation so a YAML integer and its JSON number
-// compare equally, including inside arbitrary chart values.
-func sameApplication(want, got intent.Application) bool {
-	a, err := json.Marshal(want)
-	if err != nil {
-		return false
-	}
-	b, err := json.Marshal(got)
-	return err == nil && bytes.Equal(a, b)
 }

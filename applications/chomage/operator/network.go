@@ -86,9 +86,13 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 	if net.GetDeletionTimestamp() != nil {
 		return nil
 	}
+	readFailed := func(kind, operation string, err error) error {
+		_ = ready(ctx, n.Client, net, "Unknown", "DependencyReadFailed", "Cannot read "+kind+" declarations. Retrying the topology check")
+		return diagnostic(operation, err)
+	}
 	members, err := n.members(ctx, key.Namespace, "network", key.Name)
 	if err != nil {
-		return diagnostic("list-networkmembers", err)
+		return readFailed("NetworkMember", "list-networkmembers", err)
 	}
 	c := intent.Config{Networks: map[string]intent.Network{key.Name: {Subnet: specString(net, "subnet")}}, Machines: map[string]intent.Machine{}, NetworkMembers: map[string]intent.NetworkMember{}}
 	keys := intent.KeySet{}
@@ -97,21 +101,28 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 		if o.GetDeletionTimestamp() != nil {
 			continue
 		}
-		relay, _, _ := unstructured.NestedBool(o.Object, "spec", "relay")
+		relay, _, err := unstructured.NestedBool(o.Object, "spec", "relay")
+		if err != nil {
+			return ready(ctx, n.Client, net, "False", "InvalidNetwork", "Check the relay flag on NetworkMember/"+o.GetName())
+		}
 		m := intent.NetworkMember{Network: key.Name, Machine: specString(o, "machine"), Key: specString(o, "key"), Address: specString(o, "address"), Endpoint: specString(o, "endpoint"), Relay: relay}
 		m.Routes, _, err = unstructured.NestedStringSlice(o.Object, "spec", "routes")
 		if err != nil {
-			return err
+			return ready(ctx, n.Client, net, "False", "InvalidNetwork", "Check the routes on NetworkMember/"+o.GetName())
 		}
 		c.NetworkMembers[o.GetName()] = m
-		for kind, name := range map[string]string{"Machine": m.Machine, "Key": m.Key} {
+		for _, kind := range []string{"Machine", "Key"} {
+			name := m.Machine
+			if kind == "Key" {
+				name = m.Key
+			}
 			if name == "" {
 				continue
 			}
 			dep := resource(kind)
 			if err := n.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: name}, dep); err != nil {
 				if client.IgnoreNotFound(err) != nil {
-					return diagnostic("read-network-dependency", err)
+					return readFailed(kind, "read-network-dependency", err)
 				}
 				continue
 			}
@@ -130,17 +141,17 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 	if len(c.Machines) > 0 {
 		cluster, err := instanceCluster(ctx, n.Client, key.Namespace)
 		if err != nil {
-			return err
+			return readFailed("Cluster", "list-clusters", err)
 		}
 		if cluster == nil {
-			return ready(ctx, n.Client, net, "Unknown", "DependencyNotReady", "Expected one active Cluster")
+			return ready(ctx, n.Client, net, "False", "DependencyNotReady", "Check that Flux applied exactly one active Cluster")
 		}
 		c.Cluster.Network = specString(cluster, "network")
 		c.ClusterMembers = map[string]intent.ClusterMember{}
 		var roles unstructured.UnstructuredList
 		roles.SetGroupVersionKind(resource("ClusterMemberList").GroupVersionKind())
 		if err := n.List(ctx, &roles, client.InNamespace(key.Namespace)); err != nil {
-			return diagnostic("list-clustermembers", err)
+			return readFailed("ClusterMember", "list-clustermembers", err)
 		}
 		for i := range roles.Items {
 			o := &roles.Items[i]
@@ -155,7 +166,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 	}
 	plan, err := c.PlanNetwork(key.Name, keys)
 	if errors.Is(err, intent.ErrNetworkDependency) {
-		return ready(ctx, n.Client, net, "Unknown", "DependencyNotReady", err.Error())
+		return ready(ctx, n.Client, net, "False", "DependencyNotReady", err.Error()+". Check the declarations and Flux sync")
 	}
 	if err != nil {
 		return ready(ctx, n.Client, net, "False", "InvalidNetwork", err.Error())
@@ -165,7 +176,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 	}
 	verified, _, _ := unstructured.NestedString(net.Object, "status", "verifiedPlan")
 	if verified != plan.Fingerprint {
-		return ready(ctx, n.Client, net, "Unknown", "BootstrapRequired", "Run chomage to reconcile and verify the WireGuard peers")
+		return ready(ctx, n.Client, net, "False", "BootstrapRequired", "Run chomage to reconcile and verify the WireGuard peers")
 	}
 	return ready(ctx, n.Client, net, "True", "VerifiedByBootstrap", "The last Talos verification matches the declared network")
 }

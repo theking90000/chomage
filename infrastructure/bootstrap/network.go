@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,15 +41,17 @@ func (live liveSession) reconcileNetwork(ctx context.Context, c intent.Config, a
 		return d, p, err
 	}
 	if opts.PlanOnly {
-		for _, name := range changes {
+		for _, name := range changes.Hosts {
 			before := hosts[name].Evidence
-			if before.Previous == nil && !before.AdditionalDrift {
-				p.Change(name, "network", "Reconcile managed network and API ingress rules")
+			if apis := changes.ClusterAPIs[name]; len(apis) > 0 {
+				p.Change(name, "cluster-access", "Reconcile managed network and ClusterAccess ingress for "+strings.Join(apis, ", "))
+			} else if before.Previous == nil && !before.AdditionalDrift {
+				p.Change(name, "network", "Reconcile managed network configuration")
 			}
 		}
 		return d, p, nil
 	}
-	if len(changes) == 0 {
+	if len(changes.Hosts) == 0 {
 		return d, p, nil
 	}
 	targets := c.Names()

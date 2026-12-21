@@ -120,19 +120,45 @@ func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 	f.Reconcilers = len(ks)
 	return f
 }
+
 func (n node) ready(role string) bool {
+	ready := n.readiness(role)
+	return ready != nil && *ready
+}
+
+func (n node) readiness(role string) *bool {
 	if n.Metadata.DeletionTimestamp != "" || n.Spec.Unschedulable {
-		return false
+		return new(false)
 	}
 	_, cp := n.Metadata.Labels["node-role.kubernetes.io/control-plane"]
 	if cp != (role == "controlplane") {
-		return false
+		return new(false)
 	}
 	conditions := map[string]string{}
 	for _, c := range n.Status.Conditions {
+		if _, duplicate := conditions[c.Type]; duplicate {
+			return nil
+		}
 		conditions[c.Type] = c.Status
 	}
-	return conditions["Ready"] == "True" && conditions["MemoryPressure"] == "False" && conditions["PIDPressure"] == "False" && conditions["DiskPressure"] == "False" && (conditions["NetworkUnavailable"] == "" || conditions["NetworkUnavailable"] == "False")
+	if conditions["Ready"] == "False" {
+		return new(false)
+	}
+	known := conditions["Ready"] == "True"
+	for _, name := range []string{"MemoryPressure", "PIDPressure", "DiskPressure", "NetworkUnavailable"} {
+		status, present := conditions[name]
+		if !present && name == "NetworkUnavailable" {
+			continue
+		}
+		if status == "True" {
+			return new(false)
+		}
+		known = known && status == "False"
+	}
+	if !known {
+		return nil
+	}
+	return new(true)
 }
 
 func (n node) internalIP() (string, bool) {
@@ -307,7 +333,7 @@ func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, no
 		}
 		matched[name] = true
 		a.Arch = n.Status.NodeInfo.Architecture
-		a.Ready = n.ready(a.Role)
+		a.Ready = n.readiness(a.Role)
 		if podsOK {
 			var err error
 			a.Memory, err = capacity(n, pods)

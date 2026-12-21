@@ -321,7 +321,9 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
-			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/rules", "value": want["rules"]})
+			a.patch = append(a.patch,
+				kubernetes.Fields{"op": "test", "path": "/rules", "value": live["rules"]},
+				kubernetes.Fields{"op": "replace", "path": "/rules", "value": want["rules"]})
 			return a, nil
 		}
 	}
@@ -390,5 +392,12 @@ func sameRegistryReaderRules(want, got kubernetes.Fields) bool {
 		}
 		return rules[:len(rules)-1]
 	}
-	return reflect.DeepEqual(fixed(want), fixed(got))
+	desired, current := fixed(want), fixed(got)
+	// The preceding provisioner role lacked exactly the Registry status rule.
+	// Registry login names can change in the same bootstrap transaction.
+	if field(want, "metadata", "name") == intent.Provisioner && len(desired) == len(current)+1 && len(current) > 0 &&
+		reflect.DeepEqual(desired[1], kubernetes.Fields{"apiGroups": []any{"chomage.dev"}, "resources": []any{"registries/status"}, "verbs": []any{"update"}}) {
+		return reflect.DeepEqual(desired[0], current[0]) && reflect.DeepEqual(desired[2:], current[1:])
+	}
+	return reflect.DeepEqual(desired, current)
 }

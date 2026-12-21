@@ -37,6 +37,7 @@ spec:
 | `True` | `VerifiedByBootstrap` | The declared topology matches the last verified plan. |
 | `False` | `InvalidNetwork` | The topology is invalid, such as two outbound peers without a relay. |
 | `False` | `InvalidMembership` | A participating machine has an invalid or conflicting cluster assignment. |
-| `Unknown` | `DependencyNotReady` | A required declaration or reachable endpoint is missing. |
+| `False` | `DependencyNotReady` | Check Flux sync and the missing declaration or reachable endpoint. |
+| `False` | `BootstrapRequired` | Run `chomage` to reconcile and verify the current topology. |
+| `Unknown` | `DependencyReadFailed` | The controller cannot currently compare the topology with the last verified plan. It retries automatically. |
 | `Unknown` | `NoManagedMembers` | The network has no peer with a cluster role. |
-| `Unknown` | `BootstrapRequired` | The current topology has no matching verification. |

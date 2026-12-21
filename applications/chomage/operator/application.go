@@ -71,36 +71,60 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 	}
 	declaration := fluxsource.Application(app.Object)
 	if !ordinaryApplication(app, declaration) && (key.Name != intent.PlatformName || !declaration.ValidPlatform()) {
-		return c.status(ctx, app, "False", "InvalidApplication")
+		return c.status(ctx, app, "InvalidApplication")
 	}
 	registry := resource("Registry")
 	err = c.live.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: declaration.Package.Registry}, registry)
 	if apierrors.IsNotFound(err) || registry.GetDeletionTimestamp() != nil {
-		return c.status(ctx, app, "Unknown", "RegistryNotFound")
+		return c.status(ctx, app, "RegistryNotFound")
 	}
 	if err != nil {
+		_ = c.status(ctx, app, "RegistryReadFailed")
 		return diagnostic("read-registry", err)
 	}
 	r := intent.Registry{Repository: specString(registry, "repository"), Credential: specString(registry, "credential")}
+	if !r.Valid() {
+		return c.status(ctx, app, "RegistryInvalid")
+	}
 	path, ok := r.Path(declaration.Package)
 	if !ok {
-		return c.status(ctx, app, "False", "InvalidPackage")
+		return c.status(ctx, app, "InvalidPackage")
 	}
 	var desired *object
 	if key.Name != intent.PlatformName {
+		if !fluxsource.SyncedBy(app.Object, intent.PlatformName, intent.DefaultSync) {
+			return c.status(ctx, app, "ApplicationOwnershipConflict")
+		}
 		desired = releaseFor(app, declaration, r, path)
 		if ok, err := c.machineReady(ctx, app, declaration); !ok {
 			return err
+		}
+		if reason := fluxsource.RegistryBlocker(registry.Object); reason != "" {
+			return c.status(ctx, app, reason)
 		}
 		installer := resource("ServiceAccount")
 		account := client.ObjectKey{Namespace: key.Namespace, Name: specString(desired, "serviceAccountName")}
 		err := c.live.Get(ctx, account, installer)
 		if err != nil && !apierrors.IsNotFound(err) {
-			_ = c.status(ctx, app, "Unknown", "InstallerReadFailed")
+			_ = c.status(ctx, app, "InstallerReadFailed")
 			return diagnostic("read-installer", err)
 		}
-		if err != nil || !installerReady(installer, app, registry) {
-			return ready(ctx, c.Client, app, "Unknown", "WaitingForInstaller", "Waiting for the provisioner to prepare this Application and Registry")
+		if err != nil {
+			return c.status(ctx, app, "WaitingForInstaller")
+		}
+		if !installerReady(installer, app, registry) {
+			uid := installer.GetLabels()[intent.ApplicationUIDLabel]
+			switch {
+			case !intent.UUID(uid) || !ownedChild(installer, app.GetName(), uid):
+				return c.status(ctx, app, "InstallerOwnershipConflict")
+			case uid != string(app.GetUID()):
+				return c.status(ctx, app, "WaitingForUninstall")
+			}
+			switch reason := installer.GetLabels()[problemLabel]; reason {
+			case "InstallerBindingConflict", "ProvisioningConflict", "ProvisioningDenied", "ProvisioningUnconfirmed":
+				return c.status(ctx, app, reason)
+			}
+			return c.status(ctx, app, "WaitingForInstaller")
 		}
 	}
 	// A valid declaration owns either one same-name workload release or none.
@@ -113,45 +137,47 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 	case apierrors.IsNotFound(err):
 		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
 	case err != nil:
-		_ = c.status(ctx, app, "Unknown", "ReleaseReadFailed")
+		_ = c.status(ctx, app, "ReleaseReadFailed")
 		return diagnostic("read-helmrelease", err)
 	case current.GetDeletionTimestamp() != nil:
-		return c.status(ctx, app, "Unknown", "Terminating")
+		return c.status(ctx, app, "Terminating")
 	case desired == nil || !ownedRelease(current, app):
-		return c.status(ctx, app, "False", "ReleaseNameConflict")
+		return c.status(ctx, app, "ReleaseNameConflict")
 	case !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]):
 		// Preserve Flux finalizers and use the observed resourceVersion for concurrency.
 		current.Object["spec"] = desired.Object["spec"]
 		err = c.Update(ctx, current, client.FieldOwner(intent.OperatorName))
 	default:
-		switch fluxsource.Health(current.Object) {
+		switch fluxsource.HealthAtRevision(current.Object, declaration.Digest) {
 		case fluxsource.Ready:
 			status, _ := current.Object["status"].(fields)
 			if declaration.Digest != "" && status["lastAttemptedRevisionDigest"] != declaration.Digest {
-				return c.status(ctx, app, "Unknown", "WaitingForHelm")
+				return c.status(ctx, app, "WaitingForHelm")
 			}
-			return c.status(ctx, app, "True", "ReleaseReady")
-		case fluxsource.Failed, fluxsource.Stalled:
-			return c.status(ctx, app, "False", "ReleaseNotReady")
+			return c.status(ctx, app, "ReleaseReady")
+		case fluxsource.Stalled:
+			return c.status(ctx, app, "ReleaseStalled")
+		case fluxsource.Failed:
+			return c.status(ctx, app, "ReleaseNotReady")
 		}
 	}
 	if err != nil {
 		// A lost response can follow a committed write. Reobserve on retry.
 		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) {
-			_ = c.status(ctx, app, "False", "ReleaseRejected")
+			_ = c.status(ctx, app, "ReleaseRejected")
 		} else {
-			_ = c.status(ctx, app, "Unknown", "ReleaseWriteUnconfirmed")
+			_ = c.status(ctx, app, "ReleaseWriteUnconfirmed")
 		}
 		return diagnostic("write-helmrelease", err)
 	}
-	return c.status(ctx, app, "Unknown", "WaitingForHelm")
+	return c.status(ctx, app, "WaitingForHelm")
 }
 
 // A bad reference never authorizes a change to the last owned release.
 func (c applicationController) machineReady(ctx context.Context, app *object, declaration intent.Application) (bool, error) {
 	name, valid := declaration.MachineReference()
 	if !valid {
-		return false, c.status(ctx, app, "False", "InvalidMachineReference")
+		return false, c.status(ctx, app, "InvalidMachineReference")
 	}
 	if name == "" {
 		return true, nil
@@ -160,12 +186,12 @@ func (c applicationController) machineReady(ctx context.Context, app *object, de
 	err := c.live.Get(ctx, client.ObjectKey{Namespace: app.GetNamespace(), Name: name}, machine)
 	switch {
 	case apierrors.IsNotFound(err):
-		return false, c.status(ctx, app, "Unknown", "MachineNotFound")
+		return false, c.status(ctx, app, "MachineNotFound")
 	case err != nil:
-		_ = c.status(ctx, app, "Unknown", "MachineReadFailed")
+		_ = c.status(ctx, app, "MachineReadFailed")
 		return false, diagnostic("read-machine", err)
 	case machine.GetDeletionTimestamp() != nil:
-		return false, c.status(ctx, app, "Unknown", "MachineTerminating")
+		return false, c.status(ctx, app, "MachineTerminating")
 	}
 	return true, nil
 }
@@ -236,6 +262,7 @@ func ownedRelease(hr, app *object) bool {
 		ref.Name == app.GetName() && ref.UID != "" && ref.UID == app.GetUID()
 }
 
-func (c applicationController) status(ctx context.Context, app *object, state, reason string) error {
-	return ready(ctx, c.Client, app, state, reason, "")
+func (c applicationController) status(ctx context.Context, app *object, reason string) error {
+	state, reason, message := fluxsource.ConditionFor(reason, fluxsource.Application(app.Object).Package.Registry)
+	return ready(ctx, c.Client, app, state, reason, message)
 }

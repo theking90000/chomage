@@ -31,8 +31,8 @@ type Machine struct {
 	Firmware string          `json:"firmware"`
 	Talos    string          `json:"talos"`
 	Role     string          `json:"role"`
-	Ready    bool            `json:"ready"`
-	Healthy  bool            `json:"healthy"`
+	Ready    *bool           `json:"ready"`   // Kubernetes node, nil without a conclusive observation
+	Healthy  *bool           `json:"healthy"` // Talos machine status
 	Memory   *Capacity       `json:"memory,omitempty"`
 	Tunnel   *TunnelEvidence `json:"tunnel,omitempty"`
 }
@@ -286,7 +286,9 @@ func (p *Plan) machine(n string, m intent.Machine, a Machine, talos string) {
 		if a.Role != m.Role {
 			p.Block(n, "role", "role mismatch, check topology before intervention")
 		}
-		if !a.Healthy || !a.Ready {
+		if a.Healthy == nil || a.Ready == nil {
+			p.Block(n, "unknown", "cannot verify Talos health and Kubernetes node readiness")
+		} else if !*a.Healthy || !*a.Ready {
 			p.Block(n, "unhealthy", "check Talos and node conditions, no implicit reboot")
 		}
 		if a.Talos == "" {

@@ -62,7 +62,7 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 		if !source.SyncedBy(obj, flux.Binding, intent.DefaultSync) {
 			return nil, fmt.Errorf("cannot verify Flux ownership of Application %s", name)
 		}
-		if sameApplication(k.config.Applications[name], source.Application(obj)) {
+		if source.SameApplication(k.config.Applications[name], source.Application(obj)) {
 			uids[name] = field(obj, "metadata", "uid")
 		}
 	}
@@ -138,7 +138,7 @@ func (k client) planGrant(name, applicationUID string, live map[string]kubernete
 	grant, active := k.config.Permissions[name]
 	pending := active && applicationUID == ""
 	if pending {
-		p.pending = "Permission " + name + " requires bootstrap after Flux applies Application " + grant.Application
+		p.pending = append(p.pending, "Run chomage to reconcile Permission/"+name+" after Flux applies Application/"+grant.Application)
 	} else if active && !intent.UUID(applicationUID) {
 		return errRole
 	}

@@ -54,6 +54,33 @@ func TestProvisionedIdentity(t *testing.T) {
 	if read(b.installer).GetResourceVersion() != first.GetResourceVersion() {
 		t.Fatal("unexpected second write")
 	}
+	// A conflicting binding invalidates the installer until it is repaired.
+	drift := read(b.binding)
+	subjects := drift.Object["subjects"]
+	drift.Object["subjects"] = []any{}
+	if err := api.Update(ctx, drift); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		before := read(b.installer)
+		version := before.GetResourceVersion()
+		if err := p.install(ctx, b, before, app, registryRevision(registry)); err != errBindingConflict {
+			t.Fatal("accepted a conflicting binding", err)
+		}
+		blocked := read(b.installer)
+		if installerReady(blocked, app, registry) || blocked.GetLabels()[problemLabel] != "InstallerBindingConflict" ||
+			i == 1 && version != blocked.GetResourceVersion() {
+			t.Fatal("stale or repeatedly written installer condition")
+		}
+	}
+	drift.Object["subjects"] = subjects
+	if err := api.Update(ctx, drift); err != nil {
+		t.Fatal(err)
+	}
+	install()
+	if !installerReady(read(b.installer), app, registry) {
+		t.Fatal("installer did not recover")
+	}
 	registry.SetGeneration(3)
 	if installerReady(first, app, registry) {
 		t.Fatal("accepted changed Registry")

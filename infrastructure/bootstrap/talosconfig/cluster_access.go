@@ -20,6 +20,27 @@ var clusterAPIs = []struct {
 	{intent.TalosAPI, constants.ApidPort},
 }
 
+// ChangedClusterAPIs summarizes a verified network edit without exposing
+// peer addresses or machine configuration. Several grants can share a rule.
+func ChangedClusterAPIs(current, proposed []byte) ([]string, error) {
+	before, err := configDocuments(current)
+	if err != nil {
+		return nil, err
+	}
+	after, err := configDocuments(proposed)
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for _, api := range clusterAPIs {
+		id := "NetworkRuleConfig/chomage-access-" + api.name
+		if !reflect.DeepEqual(before[id], after[id]) {
+			changed = append(changed, api.name)
+		}
+	}
+	return changed, nil
+}
+
 func accessRule(api string, port int, hosts []string) object {
 	var ingress []any
 	for _, host := range hosts {

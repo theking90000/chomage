@@ -318,6 +318,7 @@ func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
 		"10.68.0.3":  {Address: "10.68.0.3"},
 		"10.68.0.42": {Address: "10.68.0.42"},
 	}
+	f.c.Cluster.Network = tun.Name
 	f.c.Networks = map[string]intent.Network{"backbone": {Subnet: tun.Subnet}}
 	f.c.NetworkMembers = map[string]intent.NetworkMember{"west": {Machine: "west", Network: "backbone", Address: "10.68.0.2"}}
 	f.c.ClusterAccess = map[string]intent.ClusterAccess{"west": {Cluster: f.c.Cluster.Name, NetworkMember: "west", APIs: []string{"kubernetes", "talos"}}}
@@ -379,6 +380,7 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 	}
 	hub := initialPayload(t, f, secrets)
 	f.enroll(t, "west")
+	f.c.Cluster.Network = tunnel.Name
 	f.c.Networks = map[string]intent.Network{"backbone": {Subnet: tunnel.Subnet}}
 	f.c.NetworkMembers = map[string]intent.NetworkMember{
 		"laptop": {Network: "backbone", Address: "10.68.0.42"},
@@ -442,6 +444,11 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 	revoked, err := ExistingNetworks(join.Payload, current, "beacon", nil, nil, "west", worker)
 	must(t, err)
 	defer clear(revoked)
+	apis, err := ChangedClusterAPIs(join.Payload, revoked)
+	must(t, err)
+	if !reflect.DeepEqual(apis, []string{intent.KubernetesAPI}) {
+		t.Fatal("incorrect ClusterAccess revocation plan", apis)
+	}
 	if bytes.Contains(revoked, []byte("chomage-access-kubernetes")) || !bytes.Contains(revoked, []byte(worker.PublicKey)) || !bytes.Contains(revoked, []byte("chomage-access-talos")) {
 		t.Fatal("revocation damaged prepared worker")
 	}

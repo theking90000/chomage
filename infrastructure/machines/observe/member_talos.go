@@ -192,10 +192,11 @@ func (check *memberCheck) probe(ctx context.Context, r *memberReader, name strin
 		t.name != "" && (m.Hostname != "" && m.Hostname != t.name || registered.Metadata.UID != "" && registered.Metadata.Name != t.name) {
 		return talosNode{}, "", errMembers
 	}
-	if name == check.joining && (r.lostConnection || t.starting || a.Phase == reconcile.Installed && !a.Healthy) {
+	healthy := a.Healthy != nil && *a.Healthy
+	if name == check.joining && (r.lostConnection || t.starting || a.Phase == reconcile.Installed && !healthy) {
 		return talosNode{}, "", ErrJoinPending
 	}
-	if issue != "" || a.Phase != reconcile.Installed || !a.Healthy || m.Role == "controlplane" && !t.etcdHealthy {
+	if issue != "" || a.Phase != reconcile.Installed || !healthy || m.Role == "controlplane" && !t.etcdHealthy {
 		return talosNode{}, "", errMembers
 	}
 	return t, boot, nil

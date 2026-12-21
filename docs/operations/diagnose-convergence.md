@@ -25,15 +25,15 @@ Run only the checks needed. Compare the desired revision and generation with obs
 
 ```sh
 chomage kubectl -n chomage-sync get gitrepositories,ocirepositories,kustomizations
-chomage kubectl -n chomage-apps get applications.chomage.dev,updatepolicies.chomage.dev,permissions.chomage.dev,networks.chomage.dev,helmreleases
+chomage kubectl -n chomage-apps get applications.chomage.dev,registries.chomage.dev,updatepolicies.chomage.dev,permissions.chomage.dev,networks.chomage.dev -o wide
 chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
 chomage kubectl -n chomage-editor get ocirepositories,helmreleases,deployments
 chomage kubectl -n chomage-updater get ocirepositories,helmreleases,deployments
 ```
 
 1. **Sources.** Compare GitRepository `status.artifact.revision` with remote `main`. Compare the platform OCIRepository's `spec.ref.digest` and artifact revision with `Application/chomage.spec.digest`.
-2. **Sync.** Check Kustomization `status.lastAppliedRevision`. `chomage-crds` and `chomage-platform` must match the same OCI revision. `chomage` must match Git. For `DependencyNotReady`, check the schema sync first.
-3. **Declarations.** `WaitingForInstaller` points to provisioning and Registry trust. `BootstrapRequired` points to a CLI-owned change. For `Application/chomage`, `Progressing` identifies the pending Flux resource. A failed attempt can recover while bootstrap waits. Check `Stalled=True` against the current generation and attempted revision before intervening.
+2. **Sync.** Check Kustomization `status.lastAppliedRevision`. `chomage-crds` and `chomage-platform` must match the same OCI revision. `chomage` must match Git. For `DependencyNotReady` on a Kustomization, check the schema sync first. A suspended or stalled Git sync requires inspection. A new revision still being applied can resolve automatically.
+3. **Declarations.** Check `Ready`, `Reason` and the wide output's `Message`. For `RegistryUnapproved`, review the new source before running bootstrap. For `WaitingForInstaller`, check the provisioner if the wait persists, especially before it has an owned ServiceAccount to report a conflict on. `BootstrapRequired` identifies a CLI-owned change. For `Application/chomage`, `Progressing` identifies the pending Flux resource. A failed attempt can recover while bootstrap waits. Check `Stalled=True` against the current generation and attempted revision before intervening.
 4. **Release and rollout.** Inspect the affected HelmRelease and workload separately. The platform exit code can be zero while an ordinary Application is failing.
 
 ```sh
@@ -42,5 +42,7 @@ chomage kubectl -n chomage-apps get helmrelease "${app:?}" \
   -o jsonpath='{.metadata.generation}{" / "}{.status.observedGeneration}{"\n"}{range .status.conditions[*]}{.type}{" "}{.status}{" "}{.reason}{"\n"}{end}'
 chomage kubectl -n "chomage-app-$app" get deployments,statefulsets,daemonsets,pods
 ```
+
+For pending grants, `chomage --plan` identifies the affected Permission or KubernetesAccess. For ClusterAccess, look for the affected control plane and API. Flux applying or removing a declaration cannot confirm the corresponding RBAC or firewall change.
 
 Fix the [owning layer](../ownership.md). Allow in-flight work to finish. For authorized bootstrap changes, review the plan, run `chomage -v` and verify with a fresh plan. After a timeout, observe the target before retrying. Avoid patching managed children to make a symptom disappear.

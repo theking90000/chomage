@@ -109,8 +109,14 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 		out.Proposed = append(out.Proposed, ch.description())
 	}
 	if planOnly {
-		if err := k.reconcileAccess(ctx, true, &out); err != nil || len(out.Proposed) > 0 || out.Pending != "" {
+		if err := k.reconcileAccess(ctx, true, &out); err != nil {
 			return out, err
+		}
+		// New approvals and grants can be the reason an Application is blocked.
+		// Show that observation alongside the proposed bootstrap changes.
+		if len(out.Proposed) > 0 || out.Pending != "" {
+			out.Applications = k.applicationHealth(ctx)
+			return out, nil
 		}
 	}
 	if len(changes) > 0 {

@@ -45,9 +45,12 @@ Kubernetes binds a ServiceAccount by namespace and name. The runtime account inc
 | Ready | Reason | Meaning |
 | --- | --- | --- |
 | `True` | `GrantReady` | The managed Role and RoleBinding match this declaration. Other grants can add permissions. |
-| `False` | `BootstrapRequired` | A grant is missing or differs. Inspect the plan and run bootstrap. |
+| `False` | `BootstrapRequired` | A grant is missing. Review the plan and run bootstrap. |
+| `False` | `GrantDrift` | A managed Role or RoleBinding differs. Review the plan and run bootstrap. |
+| `False` | `OwnershipConflict` | Inspect ownership of the named RBAC object in `chomage-sync`. |
 | `False` | `InvalidPermission` or `ApplicationMissing` | Correct the declaration or its reference. |
-| `Unknown` | `GrantReadFailed` | The operator could not observe RBAC. Check its read access. |
+| `Unknown` | `GrantReadFailed` or `ApplicationReadFailed` | The operator will retry. Check read access if the error persists. |
+| `Unknown` | `GrantTerminating` or `InvalidApplicationUID` | The grant is being removed or its subject cannot be verified. The operator will recheck. |
 
 Check `status.observedGeneration` against `metadata.generation` before relying on the condition.
 

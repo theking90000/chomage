@@ -7,6 +7,11 @@ import (
 
 const uuidPattern = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
 
+const readySignal = `o.metadata.labels['chomage.dev/ready'].matches('^` + uuidPattern + `-[1-9][0-9]*$')`
+const installerSignal = `('chomage.dev/ready' in o.metadata.labels
+       ? ` + readySignal + `
+       : o.metadata.labels['chomage.dev/provisioning'] in ['InstallerBindingConflict', 'ProvisioningConflict', 'ProvisioningDenied', 'ProvisioningUnconfirmed'])`
+
 // Check both versions on UPDATE. A request cannot turn an unrelated object
 // into an owned child, move it between application identities, or bypass the
 // guard by using DELETE, where object is null.
@@ -22,7 +27,7 @@ variables.app.matches('^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$') &&
     variables.uid.matches('^` + uuidPattern + `$') &&
     (size(o.metadata.labels) == 3 ||
      (variables.installer && size(o.metadata.labels) == 4 &&
-      o.metadata.labels['chomage.dev/ready'].matches('^` + uuidPattern + `-[1-9][0-9]*$')))))
+      ` + installerSignal + `))))
 ))
 `
 

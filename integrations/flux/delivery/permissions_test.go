@@ -23,7 +23,7 @@ func TestPermissionLifecycle(t *testing.T) {
 		must(t, k.planGrant(name, uid, live, &p))
 		return p
 	}
-	if p := plan(); p.pending == "" || len(p.apply) != 0 {
+	if p := plan(); len(p.pending) == 0 || len(p.apply) != 0 {
 		t.Fatal("granted access before observing the live Application")
 	}
 	uid = "11223344-5566-7788-9900-aabbccddeeff"
@@ -53,7 +53,7 @@ func TestPermissionLifecycle(t *testing.T) {
 		t.Fatal("old subject could inherit the new rules")
 	}
 	uid = ""
-	if p := plan(); len(p.remove) != 1 || p.remove[0].object.Kind != "RoleBinding" || len(p.apply) != 0 || p.pending == "" {
+	if p := plan(); len(p.remove) != 1 || p.remove[0].object.Kind != "RoleBinding" || len(p.apply) != 0 || len(p.pending) == 0 {
 		t.Fatal("retained the previous application's grant while the new target was missing")
 	}
 	delete(k.config.Permissions, name)

@@ -12,6 +12,9 @@ import (
 )
 
 func current(live kubernetes.Fields, kind, revision string) bool {
+	if !fluxsource.ReconciliationEnabled(child(live, "spec")) {
+		return false
+	}
 	status := child(live, "status")
 	// Flux does not publish an index for an OCI HelmRepository. The pinned
 	// CRD may supply only its unobserved generation sentinel on admission.
@@ -202,6 +205,9 @@ func condition(live kubernetes.Fields, typ string) kubernetes.Fields {
 }
 
 func fluxWait(live kubernetes.Fields, revision, dependency string) deliveryState {
+	if !fluxsource.ReconciliationEnabled(child(live, "spec")) {
+		return deliveryState{dependency + " is suspended, inspect spec.suspend before resuming reconciliation", blocked}
+	}
 	switch fluxsource.HealthAtRevision(live, revision) {
 	case fluxsource.Stalled:
 		return deliveryState{dependency + " stalled, inspect Flux conditions and rerun chomage", failed}

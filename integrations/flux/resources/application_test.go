@@ -126,6 +126,17 @@ func TestProvisionerAdmission(t *testing.T) {
 	installer["metadata"].(fields)["labels"].(fields)["chomage.dev/ready"] = uid + "-1"
 	check("ServiceAccount", "CREATE", apps, nil, installer, true)
 	check("ServiceAccount", "CREATE", "sync", nil, installer, false)
+	blocked := child(ns, Provisioner)
+	blocked["automountServiceAccountToken"] = false
+	problems := blocked["metadata"].(fields)["labels"].(fields)
+	problems["chomage.dev/provisioning"] = "InstallerBindingConflict"
+	check("ServiceAccount", "UPDATE", apps, installer, blocked, true)
+	check("ServiceAccount", "UPDATE", apps, blocked, installer, true)
+	problems["chomage.dev/ready"] = uid + "-1"
+	check("ServiceAccount", "UPDATE", apps, installer, blocked, false)
+	delete(problems, "chomage.dev/ready")
+	problems["chomage.dev/provisioning"] = "unexpected"
+	check("ServiceAccount", "UPDATE", apps, installer, blocked, false)
 	runtime := child(intent.ApplicationAccount(uid), Provisioner)
 	runtime["automountServiceAccountToken"] = false
 	check("ServiceAccount", "CREATE", ns, nil, runtime, true)

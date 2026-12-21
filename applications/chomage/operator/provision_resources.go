@@ -11,6 +11,11 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
+var (
+	errBindingConflict  = errors.New("installer binding conflict")
+	errBoundaryConflict = errors.New("application boundary conflict")
+)
+
 type applicationBoundary struct {
 	namespace, installer, runtime, pullSecret, binding *object
 }
@@ -76,11 +81,12 @@ func (p provisioner) observe(ctx context.Context, want *object) (*object, error)
 		return nil, diagnostic("read-"+want.GetKind(), err)
 	}
 	labels := want.GetLabels()
-	if !ownedChild(current, labels[intent.ApplicationLabel], labels[intent.ApplicationUIDLabel]) {
-		return nil, errors.New("application resource ownership conflict")
-	}
-	if (want.GetKind() == "Namespace" || want.GetKind() == "RoleBinding") && !matchesChild(want, current) {
-		return nil, errors.New("application boundary changed")
+	if !ownedChild(current, labels[intent.ApplicationLabel], labels[intent.ApplicationUIDLabel]) ||
+		(want.GetKind() == "Namespace" || want.GetKind() == "RoleBinding") && !matchesChild(want, current) {
+		if want.GetKind() == "RoleBinding" {
+			return nil, errBindingConflict
+		}
+		return nil, errBoundaryConflict
 	}
 	return current, nil
 }
@@ -119,7 +125,7 @@ func (p provisioner) ensure(ctx context.Context, want, live *object) (*object, e
 		}
 	} else {
 		if want.GetKind() == "Namespace" || want.GetKind() == "RoleBinding" {
-			return nil, errors.New("application boundary changed")
+			return nil, errBoundaryConflict
 		}
 		update.SetResourceVersion(live.GetResourceVersion())
 		update.SetUID(live.GetUID())
@@ -169,9 +175,19 @@ func (p provisioner) observeBoundary(ctx context.Context, b applicationBoundary)
 // Mark the installer ready only after the runtime identity and its isolation
 // are complete. If interrupted, a watched installer survives to drive repair.
 func (p provisioner) install(ctx context.Context, b applicationBoundary, installer, app *object, revision string) error {
+	// Report failures only on an installer already verified for this UID.
+	// Never create an account to report a conflict.
+	fail := func(cause error) error {
+		if installer != nil {
+			if err := p.installerProblem(ctx, installer, cause); err != nil {
+				return err
+			}
+		}
+		return cause
+	}
 	observed, err := p.observeBoundary(ctx, b)
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	// A pre-existing release must not acquire our installer simply because
 	// somebody later declares an Application with the same name.
@@ -179,17 +195,17 @@ func (p provisioner) install(ctx context.Context, b applicationBoundary, install
 		release := resource("HelmRelease")
 		err := p.live.Get(ctx, client.ObjectKeyFromObject(app), release)
 		if err != nil && !apierrors.IsNotFound(err) {
-			return diagnostic("verify-release", err)
+			return fail(diagnostic("verify-release", err))
 		}
 		if err == nil && (!ownedRelease(release, app) || specString(release, "serviceAccountName") != b.installer.GetName()) {
-			return errors.New("unverified HelmRelease")
+			return fail(errBoundaryConflict)
 		}
 	}
 	// A stale queue item must not restore a runtime identity for an
 	// Application that has been deleted or replaced.
 	fresh := resource("Application")
 	if err := p.live.Get(ctx, client.ObjectKeyFromObject(app), fresh); err != nil {
-		return diagnostic("verify-application", err)
+		return fail(diagnostic("verify-application", err))
 	}
 	if fresh.GetUID() != app.GetUID() || fresh.GetGeneration() != app.GetGeneration() || fresh.GetDeletionTimestamp() != nil {
 		return errors.New("application changed during provisioning")
@@ -209,12 +225,12 @@ func (p provisioner) install(ctx context.Context, b applicationBoundary, install
 	}
 	for _, want := range append(required, b.runtime, b.binding) {
 		if _, err := p.ensure(ctx, want, observed[want]); err != nil {
-			return err
+			return fail(err)
 		}
 	}
 	if !private {
 		if err := p.deleteChild(ctx, observed[b.pullSecret]); err != nil {
-			return err
+			return fail(err)
 		}
 	}
 	labels := b.installer.GetLabels()
@@ -222,6 +238,28 @@ func (p provisioner) install(ctx context.Context, b applicationBoundary, install
 	b.installer.SetLabels(labels)
 	_, err = p.ensure(ctx, b.installer, installer)
 	return err
+}
+
+func (p provisioner) installerProblem(ctx context.Context, installer *object, err error) error {
+	problem := "ProvisioningUnconfirmed"
+	var retry retryError
+	switch {
+	case errors.Is(err, errBindingConflict):
+		problem = "InstallerBindingConflict"
+	case errors.Is(err, errBoundaryConflict):
+		problem = "ProvisioningConflict"
+	case errors.As(err, &retry) && (retry.reason == "Forbidden" || retry.reason == "Unauthorized"):
+		problem = "ProvisioningDenied"
+	}
+	labels := installer.GetLabels()
+	if labels[problemLabel] == problem && labels[readyLabel] == "" {
+		return nil
+	}
+	delete(labels, readyLabel)
+	labels[problemLabel] = problem
+	// Preserve the observed resourceVersion and all other fields.
+	installer.SetLabels(labels)
+	return diagnostic("report-installer", p.Update(ctx, installer))
 }
 
 // Never remove the namespace. Releasing the installer last leaves a durable

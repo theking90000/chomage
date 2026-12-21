@@ -162,6 +162,23 @@ func TestIncompleteReadsNeverConverge(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeReadinessEvidence(t *testing.T) {
+	for _, state := range []string{"False", "Unknown"} {
+		c, f := newFake(t)
+		const path = "/api/v1/nodes"
+		f.ks[path] = strings.Replace(f.ks[path], `"Ready","status":"True"`, `"Ready","status":"`+state+`"`, 1)
+		d := discover(t.Context(), f, c)
+		ready := d.State.Machines["beacon"].Ready
+		if (ready == nil) != (state == "Unknown") || ready != nil && *ready {
+			t.Fatal("lost node readiness", state)
+		}
+		if p := reconcile.Compare(c, d.State); p.Converged() || p.AllowsFlux(c, d.State) {
+			t.Fatal("unconfirmed node allowed a change", state)
+		}
+	}
+}
+
 func TestWrongSystemStops(t *testing.T) {
 	c, f := newFake(t)
 	key := "get systeminformation --output json"
