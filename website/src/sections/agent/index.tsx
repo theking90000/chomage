@@ -29,7 +29,7 @@ export function Agent() {
         className="scene board"
         data-active={active}
         role="img"
-        aria-label="An agent scans your plan, spots a missing orange key on the server, fits it into place and checks that the server now matches your plan."
+        aria-label="The orange key from your plan passes under the agent’s scanner. The agent checks the empty socket, fits the key and verifies that the server matches your plan."
       >
         <div className="plan">
           <Image
@@ -66,8 +66,7 @@ export function Agent() {
             width={500}
             height={500}
           />
-          <i className="beam read" />
-          <i className="beam inspect" />
+          <i className="beam" />
         </div>
       </div>
     </section>

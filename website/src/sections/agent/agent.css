@@ -62,6 +62,10 @@
     left: 6%;
     width: 40%;
     height: 34%;
+    /* Offsets from the socket to the printed key and the scanner. */
+    --blueprint: -58cqw 2.7cqw;
+    --scanner: -19.75cqw 13.5cqw;
+    --arc: 4cqw;
     rotate: -5deg;
     filter: drop-shadow(0 0.3cqw 0.22cqw #39144263);
   }
@@ -88,17 +92,17 @@
   }
 
   .technician {
-    --plan-x: -10cqw;
-    --server-x: 8cqw;
-    --lift: -7cqw;
-    width: 17%;
-    left: 41.5%;
-    top: 10cqw;
+    width: 18%;
+    left: 41%;
+    top: 5.5cqw;
   }
 
   /* The scanner lens is at (800, 511) in the 887px square illustration. */
   .beam {
     position: absolute;
+    --read: rotate(102deg) scaleX(0.6);
+    --inspect: rotate(-5deg);
+    width: 100%;
     left: 90.2%;
     top: 57.6%;
     height: 42%;
@@ -110,53 +114,16 @@
     opacity: 0;
   }
 
-  .technician::before,
-  .technician::after {
-    content: "";
-    position: absolute;
-    top: 89%;
-    left: 21%;
-    width: 9%;
-    height: 17%;
-    background: radial-gradient(
-      ellipse at top,
-      #edffff,
-      #4fe9ff8c 36%,
-      transparent 70%
-    );
-    rotate: 14deg;
-    z-index: -1;
-  }
-  .technician::after {
-    left: 40%;
-    top: 92%;
-  }
-
-  .read {
-    width: 97%;
-    rotate: 9deg;
-  }
-
-  .inspect {
-    width: 60%;
-    rotate: 8deg;
-  }
-
-  /* A single clock keeps the flight, scans and repair in sync. */
   .scene[data-active="true"] {
-    --cycle: 11s ease-in-out infinite;
+    --cycle: 9s ease-in-out infinite;
 
-    .technician {
-      animation: agent-flight var(--cycle);
-    }
-    .read {
-      animation: read-plan var(--cycle);
-    }
-    .inspect {
-      animation: inspect-server var(--cycle);
+    .beam {
+      animation: scan-key var(--cycle);
     }
     .keycap {
-      animation: fit-key var(--cycle);
+      animation:
+        pass-key var(--cycle),
+        lift-key var(--cycle);
     }
     .verified {
       animation: confirm-match var(--cycle);
@@ -193,136 +160,103 @@
     }
 
     .technician {
-      --plan-x: -6cqw;
-      --server-x: 4cqw;
-      --lift: -5cqw;
-      width: 27%;
-      left: 36.5%;
-      top: 9cqw;
+      width: 29%;
+      left: 35%;
+      top: 3cqw;
     }
 
-    .read {
-      width: 113%;
-      rotate: 65deg;
+    .server .keycap {
+      --blueprint: -47cqw 4.5cqw;
+      --scanner: -16.4cqw -1.5cqw;
+      --arc: -9cqw;
     }
 
-    .inspect {
-      width: 99%;
-      rotate: 84deg;
+    .beam {
+      --read: rotate(116deg);
+      --inspect: rotate(77deg) scaleX(1.05);
+      width: 87%;
     }
   }
 }
 
-@keyframes agent-flight {
+@keyframes pass-key {
   0%,
-  100% {
-    transform: translateY(0);
-  }
-  2% {
-    transform: translateY(-1cqw) rotate(-5deg);
-  }
-  2.01% {
-    transform: translateY(-1cqw) rotate(-5deg) scaleX(-1);
-  }
-  11%,
-  23% {
-    transform: translate(var(--plan-x), var(--lift)) scaleX(-1);
-  }
-  25% {
-    transform: translate(var(--plan-x), calc(var(--lift) - 1cqw)) scaleX(-1);
-  }
-  25.01% {
-    transform: translate(var(--plan-x), calc(var(--lift) - 1cqw));
-  }
-  33% {
-    transform: translateY(-2cqw) rotate(6deg);
-  }
-  41%,
-  52%,
-  69%,
-  78% {
-    transform: translate(var(--server-x), var(--lift));
-  }
-  61% {
-    transform: translate(var(--server-x), -2cqw) rotate(5deg);
-  }
-  88% {
-    transform: translateY(0);
-  }
-  94% {
-    transform: translateY(-1.5cqw);
-  }
-}
-
-@keyframes read-plan {
-  0%,
-  11%,
-  23%,
+  96%,
   100% {
     opacity: 0;
   }
-  13% {
-    opacity: 1;
-    transform: rotate(-10deg);
+  0%,
+  10% {
+    translate: var(--blueprint);
   }
-  21% {
+  7%,
+  92% {
     opacity: 1;
-    transform: rotate(10deg);
+  }
+  29%,
+  53% {
+    translate: var(--scanner);
+  }
+  66%,
+  100% {
+    translate: 0;
   }
 }
 
-@keyframes inspect-server {
+/* Lift the key independently of its travel so it clears the server rim. */
+@keyframes lift-key {
   0%,
-  41%,
-  52%,
+  10% {
+    transform: scale(0.68);
+  }
+  21% {
+    transform: translateY(var(--arc)) rotate(-9deg);
+  }
+  29%,
+  53% {
+    transform: rotate(6deg);
+  }
+  62% {
+    transform: translateY(-60%);
+  }
+  68% {
+    transform: translateY(3%);
+  }
+  70%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes scan-key {
+  0%,
+  29%,
+  54%,
   69%,
   78%,
   100% {
     opacity: 0;
   }
-  43%,
-  71% {
+  32%,
+  51%,
+  72%,
+  75% {
     opacity: 1;
-    transform: rotate(-10deg);
   }
-  50%,
-  76% {
-    opacity: 1;
-    transform: rotate(10deg);
-  }
-}
-
-@keyframes fit-key {
   0%,
-  52% {
-    opacity: 0;
-    transform: translate(-84%, -20%) scale(0.25);
+  39% {
+    transform: var(--read);
   }
-  56% {
-    opacity: 1;
-    transform: translate(-50%, -68%) scale(0.85);
-  }
-  61% {
-    transform: translateY(-55%);
-  }
-  65% {
-    transform: translateY(3%);
-  }
-  67%,
-  96% {
-    opacity: 1;
-    transform: none;
-  }
+  47%,
   100% {
-    opacity: 0;
-    transform: translateY(-35%);
+    transform: var(--inspect);
   }
 }
 
 @keyframes confirm-match {
   0%,
   77%,
-  97%,
+  96%,
   100% {
     transform: scale(0);
   }
@@ -330,7 +264,7 @@
     transform: scale(1.15);
   }
   82%,
-  94% {
+  92% {
     transform: scale(1);
   }
 }
