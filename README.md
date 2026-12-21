@@ -24,10 +24,11 @@
 - **[Talos Linux](infrastructure/machines/debian/README.md)**, a minimal OS built for Kubernetes, replaces Debian 13 on KVM guests.
 - **[WireGuard](docs/resources/network-member.md)** connects servers and laptops over an encrypted private network.
 - The **[Chomage operator](docs/gitops.md#ownership)** keeps HelmReleases in sync with your YAML and flags changes that need the CLI.
+- The **[Chomage CLI](docs/ownership.md)** handles privileged cluster operations and configures networking on physical and virtual Talos machines.
 - **[Age encryption](docs/resources/key.md)** protects credentials in Git while your master key stays outside the cluster.
 - **[Flux and Helm](docs/gitops.md)** provide GitOps by default, deploying apps from the main branch and correcting drift.
 
-The [CLI](docs/ownership.md) handles privileged changes. App deployments and [automatic updates](docs/resources/update-policy.md) can continue while your laptop is offline.
+App deployments and [automatic updates](docs/resources/update-policy.md) can continue while your laptop is offline.
 
 ## Recover access from Git
 
