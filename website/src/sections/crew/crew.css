@@ -1,0 +1,114 @@
+#operators {
+  .num {
+    background: #ffd1b6;
+  }
+
+  .crew {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3%;
+    padding: 4%;
+    background:
+      radial-gradient(#a44f291c 1px, transparent 1px) 0 0 / 18px 18px,
+      linear-gradient(#ffe5d4, #fff2df);
+  }
+
+  .agent {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: clamp(24px, 2.5vw, 42px);
+  }
+
+  .agent p {
+    position: relative;
+    margin-top: auto;
+    max-width: 22ch;
+    padding: 0.8em 1em;
+    border: 1px solid;
+    border-radius: 1.1em;
+    background: #fffefa;
+    text-align: center;
+    text-wrap: balance;
+    font-size: clamp(17px, 1.5vw, 25px);
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.035em;
+  }
+
+  .agent p::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    width: 0.85em;
+    height: 0.85em;
+    translate: -50% -50%;
+    rotate: 45deg;
+    background: inherit;
+    border-right: 1px solid;
+    border-bottom: 1px solid;
+  }
+
+  .agent i {
+    width: 64%;
+    aspect-ratio: 1;
+    filter: drop-shadow(0 12px 9px #652a241f);
+    content-visibility: auto;
+  }
+
+  .agent i::before {
+    content: "";
+    display: block;
+    aspect-ratio: 1;
+    background: url(/images/models/operators.webp) 0 0 / 300% 100% no-repeat;
+    background-position-x: inherit;
+  }
+
+  .agent:nth-child(2) i {
+    background-position-x: 50%;
+    animation-delay: -2s;
+  }
+
+  .agent:last-child i {
+    background-position-x: 100%;
+    animation-delay: -4s;
+  }
+
+  .crew[data-active="true"] i {
+    animation-name: bob;
+    animation-duration: 6s;
+    animation-iteration-count: infinite;
+  }
+
+  @media (max-width: 740px) {
+    .crew {
+      grid-template-columns: 1fr;
+      gap: 22px;
+      padding: 6% 4%;
+    }
+
+    .agent {
+      flex-direction: row-reverse;
+      justify-content: center;
+      gap: 6%;
+    }
+
+    .agent i {
+      width: 34%;
+      max-width: 145px;
+      flex-shrink: 0;
+    }
+
+    .agent p {
+      margin-top: 0;
+      font-size: clamp(15px, 4vw, 20px);
+    }
+
+    .agent p::after {
+      top: 50%;
+      left: 0;
+      rotate: 135deg;
+    }
+  }
+}

@@ -35,7 +35,7 @@ export function Security() {
     >
       <div className="head spread">
         <div>
-          <Kicker number="07">Security &amp; recovery</Kicker>
+          <Kicker number="08">Security &amp; recovery</Kicker>
           <h2 id="security-title">Who holds the keys?</h2>
         </div>
         <p>Your master key stays on your computer.</p>
