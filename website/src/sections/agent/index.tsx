@@ -44,8 +44,8 @@ export function Agent() {
             className="check-loop"
             alt=""
             src="/images/agent/loop.webp"
-            width={960}
-            height={960}
+            width={840}
+            height={840}
           />
           <Image
             alt=""

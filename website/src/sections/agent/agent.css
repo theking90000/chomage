@@ -69,9 +69,9 @@
   .technician {
     display: grid;
     place-items: center;
-    width: 34%;
-    left: 33%;
-    top: 2cqw;
+    width: 28%;
+    left: 36%;
+    top: 4cqw;
   }
 
   .check-loop {
@@ -80,7 +80,7 @@
   }
 
   .technician img:not(.check-loop) {
-    width: 49%;
+    width: 60%;
   }
 
   .scene[data-active="true"] {
@@ -124,9 +124,9 @@
     }
 
     .technician {
-      width: 46%;
-      left: 27%;
-      top: 2cqw;
+      width: 42%;
+      left: 29%;
+      top: 3cqw;
     }
   }
 }
