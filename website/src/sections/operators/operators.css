@@ -1,0 +1,248 @@
+#operators .num {
+  background: #ffbc93;
+}
+#operators .head p {
+  max-width: 29ch;
+}
+#operators {
+  .flowboard {
+    padding: clamp(18px, 2.6vw, 42px);
+    background-color: #f5f4f0;
+  }
+  .flowboard > .spread {
+    padding-bottom: 22px;
+    border-bottom: 1px solid #cbc9c4;
+  }
+  .rail {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 56px 1%;
+    margin: 36px 0;
+    position: relative;
+  }
+  .stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0 6px;
+    position: relative;
+    min-width: 0;
+  }
+  .stage:nth-child(n + 5) {
+    grid-row: 2;
+  }
+  .stage:nth-child(5) {
+    grid-column: 4;
+  }
+  .stage:nth-child(6) {
+    grid-column: 3;
+  }
+  .stage:nth-child(7) {
+    grid-column: 2;
+  }
+  .stage:nth-child(8) {
+    grid-column: 1;
+  }
+  .stage .icon {
+    width: clamp(90px, 9vw, 146px);
+    transition: transform 0.35s;
+  }
+  .stage:hover .icon,
+  .stage.selected .icon {
+    transform: translateY(-7px) scale(1.08);
+  }
+  .stage .badge {
+    position: absolute;
+    top: 0;
+    left: 13%;
+    font: 13px var(--mono);
+    width: 29px;
+    height: 29px;
+    border: 1px solid #bfbeb8;
+    background: #fffefa;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+  }
+  .stage.selected .badge,
+  .stage.done .badge {
+    background: var(--blue);
+    color: white;
+    border-color: var(--blue);
+  }
+  .stage .actor {
+    font: 700 clamp(18px, 1.48vw, 25px)/1.2 var(--display);
+    letter-spacing: -0.03em;
+    margin: 8px 0 5px;
+  }
+  .stage.selected .actor {
+    color: var(--blue);
+  }
+  .stage small {
+    font-size: clamp(13px, 1.04vw, 17px);
+    line-height: 1.35;
+    color: #565458;
+    letter-spacing: -0.015em;
+  }
+  .way {
+    position: absolute;
+    left: 78%;
+    width: 48%;
+    top: calc(clamp(90px, 9vw, 146px) / 2);
+    border-top: 2px dashed #a4a39e;
+    pointer-events: none;
+  }
+  .way:after {
+    content: "";
+    position: absolute;
+    top: -6px;
+    right: 0;
+    width: 8px;
+    height: 8px;
+    border-top: 2px solid #767573;
+    border-right: 2px solid #767573;
+    transform: rotate(45deg);
+  }
+  .stage:nth-child(n + 5) .way {
+    left: -26%;
+    transform: rotate(180deg);
+  }
+  .stage:nth-child(4) .way {
+    width: 34px;
+    top: calc(100% + 28px);
+    left: calc(50% - 17px);
+    transform: rotate(90deg);
+  }
+  .playing .selected .way:before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: -6px;
+    width: 10px;
+    height: 10px;
+    background: var(--blue);
+    box-shadow: 0 0 0 5px #503df727;
+    border-radius: 50%;
+    animation: handoff-pass var(--duration) linear infinite;
+  }
+
+  .done .way,
+  .selected .way {
+    border-color: var(--blue);
+  }
+  .flowstatus {
+    padding: 18px 22px;
+    background: #e6dfff;
+    border-radius: 15px;
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    min-height: 80px;
+  }
+  .flowstatus .micro {
+    white-space: nowrap;
+    font-weight: 600;
+    color: #4438bf;
+  }
+  #handoff {
+    font-size: 16px;
+  }
+  @media (max-width: 1100px) {
+    .stage .badge {
+      left: 4%;
+    }
+  }
+  @media (max-width: 900px) {
+    .stage .badge {
+      left: 0;
+      font-size: 11px;
+      width: 23px;
+      height: 23px;
+    }
+    .stage .icon {
+      width: 82px;
+    }
+    .stage small {
+      max-width: 14ch;
+      min-height: 2.7em;
+    }
+    .way {
+      top: 40px;
+      width: 38%;
+      left: 84%;
+    }
+    .stage:nth-child(n + 5) .way {
+      left: -22%;
+    }
+  }
+  @media (max-width: 680px) {
+    .rail {
+      grid-template-columns: 1fr 1fr;
+      gap: 46px 8px;
+      margin: 25px 0 18px;
+    }
+    .rail .stage:nth-child(n) {
+      grid-row: auto;
+      grid-column: auto;
+    }
+    .rail .stage:nth-child(3) {
+      grid-area: 2/2;
+    }
+    .rail .stage:nth-child(4) {
+      grid-area: 2/1;
+    }
+    .rail .stage:nth-child(7) {
+      grid-area: 4/2;
+    }
+    .rail .stage:nth-child(8) {
+      grid-area: 4/1;
+    }
+    .rail .stage:nth-child(odd) .way {
+      width: 34%;
+      left: 86%;
+      transform: none;
+    }
+    .rail .stage:nth-child(4n + 3) .way {
+      left: -20%;
+      transform: rotate(180deg);
+    }
+    .rail .stage:nth-child(even) .way {
+      left: calc(50% - 13px);
+      width: 26px;
+      top: calc(100% + 21px);
+      transform: rotate(90deg);
+    }
+    .stage .icon {
+      width: 76px;
+    }
+    .stage .actor {
+      font-size: 17px;
+    }
+    .stage small {
+      font-size: 13px;
+    }
+    .flowboard {
+      padding: 15px 10px;
+    }
+    .flowboard > .spread {
+      flex-direction: column;
+      gap: 13px;
+      padding-bottom: 15px;
+    }
+    .flowstatus {
+      flex-direction: column;
+      align-items: start;
+      gap: 5px;
+      padding: 14px;
+      min-height: 125px;
+    }
+    #handoff {
+      font-size: 14px;
+    }
+  }
+}
+@keyframes handoff-pass {
+  to {
+    left: 100%;
+  }
+}
