@@ -1,67 +1,84 @@
-# Chomage
+<h1 align="center">
+  <a href="https://chomage.dev/"><img src="website/public/images/social/chomage.png" width="640" alt="Chomage — Your stack, in sync."></a>
+</h1>
 
-Chomage manages a Talos and Kubernetes platform from a private Git instance. This repository contains the reusable product. Each installation has its own repository of YAML resources. The CLI and the in-cluster delivery layer consume the same branch.
+**Chomage manages self-hosted servers, WireGuard networks and Kubernetes apps from one private Git repository.** Describe a rented server and a worker at home in ordinary YAML. The CLI replaces Debian with Talos Linux on each KVM guest and brings up Kubernetes over the private network.
 
-```text
-                     instance on main
-                   /                  \
-       bootstrap on demand         Flux continuously
-       machines · trust · network  releases · services · dashboard
+Close your laptop and Flux keeps deploying changes from Git. Lose the laptop and you can recover administrative access with **a trusted checkout and one master password**.
+
+[Get started](#start) · [Resource reference](docs/resources/README.md) · [Architecture](docs/architecture.md) · [Recovery](docs/recovery.md) · [chomage.dev](https://chomage.dev/)
+
+## From a commit to an HTTP response
+
+Flux reads Chomage resources directly from `main` in your private repository. You choose the directory layout. A resource's kind and name identify it wherever you put its `.yaml` file.
+
+Try a small internal web service. This example assumes a worker is available and the cluster can pull the [HTTP chart](applications/catalog/http/chart/) from the approved `chomage` registry.
+
+**`apps/welcome.yaml`**
+
+```yaml
+apiVersion: chomage.dev/v1
+kind: Application
+metadata:
+  name: welcome
+spec:
+  package:
+    registry: chomage
+    name: charts/http
+  version: 1.0.0
+  values:
+    message: Hello from the homelab
 ```
 
-See the [ownership matrix](docs/ownership.md) for what needs a CLI run and what the cluster reconciles continuously. Start with the [resource reference](docs/resources/README.md) to see what each declaration controls and [how a change reaches a Pod](docs/gitops.md#ownership).
+Push the file to `main`. Chomage's [Application controller](applications/chomage/operator/application.go) creates a HelmRelease, Flux installs the chart and Kubernetes starts a BusyBox web server. From another Pod in the same namespace, `http://welcome/message.txt` returns `Hello from the homelab`.
+
+Change `message` and push again. Flux updates the ConfigMap. Once Kubernetes refreshes the mounted file, the same URL serves the new text without a Pod restart.
+
+For an exact build of an OCI chart, [pin its digest](docs/resources/application.md#pins-and-updates). With an [UpdatePolicy](docs/resources/update-policy.md), the updater can report new releases or, when authorized, ask the editor to commit the new version and digest to Git.
+
+## A home server behind NAT
+
+<img align="right" width="34%" src="website/public/images/network/diorama.webp" alt="A home network behind a firewall connected to rented servers in Paris and Berlin.">
+
+Run the control plane on a rented server with a reachable WireGuard UDP port. For the worker at home, declare a private address and omit the endpoint. The worker initiates the tunnel, so you can leave inbound ports closed at home.
+
+A [NetworkMember](docs/resources/network-member.md) gives a machine its address. A separate [ClusterMember](docs/resources/cluster-member.md) gives it a Kubernetes role. A laptop can join the same network without becoming a node.
+
+If both the laptop and worker can only connect outbound, set `relay: true` on the rented server's membership. Only use a [relay](infrastructure/networking/README.md#example-with-a-single-reachable-relay) you trust. It can read the traffic it forwards inside the tunnel.
+
+## When is a push enough?
+
+**Push to deploy an app.** Once the registry and workload group are approved, the cluster [keeps the release in sync](docs/gitops.md#ownership). Removing the Application from Git tells Flux to uninstall it. Chomage retains the namespace.
+
+**Run the CLI to change machines, networking or trust.** Adding a node, changing peers, approving a registry or creating a workload group requires a trusted workstation. Review `chomage --plan`, then run `chomage`. Removing a grant from Git leaves access in place until the CLI revokes it.
+
+The CLI checks your clean checkout against remote `main` and reads live state before applying changes. The [in-cluster controllers](docs/ownership.md) never receive the master password or Talos administrator credentials.
+
+> [!IMPORTANT]
+> Apps share a namespace by default. [Choose placement](docs/resources/application.md#workload-identity) before installing. Only group charts you trust with each other's Secrets and storage.
 
 ## Start
 
-Build on Linux with Go 1.26.5 or later and Make. Put `bin/` on your PATH. Initialization and reconciliation use the built-in Talos and Kubernetes clients and embedded Flux manifests. Only the optional `chomage kubectl` and `chomage talosctl` commands require their respective executables. Start with an empty private Git remote. You can select a release before preparing a Debian 13 guest. [Installation prerequisites](infrastructure/bootstrap/installation/README.md) include the additional tools used for installation.
+You can test recovery before provisioning a server. Start in this source checkout on Linux with Git, Make and Go 1.26.5 or later. Have the URL of an empty private Git repository ready.
 
 ```sh
 make build
 export PATH="$PWD/bin:$PATH"
-chomage init workshop
-cd workshop
-chomage create registry
-chomage create machine
-chomage create network
-chomage create networkmember
-chomage create clustermember
-chomage --plan
-chomage
+chomage init ../workshop --no-push
+cd ../workshop
+chomage --validate
+chomage recovery check
 ```
 
-For private packages, accept the selected Registry name (`chomage`) and enter a read-only pull credential. The CLI offers an optional [UpdatePolicy](docs/resources/update-policy.md) for the first Chomage release. Review the encrypted Key, [Application/chomage](docs/resources/application.md) and any policy together. The manifest digest pins the bundle containing the API definitions and the HelmReleases for the operator, [editor](applications/chomage/editor/) and [updater](applications/chomage/updater/). See [registry setup](docs/gitops.md#registry) for mirrors, public packages and deferred selection.
+Approve the diff to create a local commit with the cluster settings, default registry and encrypted [Keys](docs/resources/key.md). The last two commands validate the YAML and verify the credentials offline. Keep the master password outside Git.
 
-Use an empty private remote. During [init](infrastructure/bootstrap/scaffold/), register `git-reader` for reads and `git-bootstrap` for writes. Install the machine public key on Debian. Register `git-writer` separately when enabling cluster edits. Keep the master password. Each CLI editor shows one complete Git diff before committing and pushing to `main`.
+Before editing the instance, [finish publishing it](infrastructure/bootstrap/scaffold/README.md) with `chomage init --resume`. Then [select a platform release](docs/gitops.md#registry) and follow the [first installation guide](infrastructure/bootstrap/installation/README.md).
 
-A [Machine](docs/resources/machine.md) names a host. Set `spec.provisioning.address` for a fresh Debian installation. `chomage create network` sets `Cluster.spec.network` when it creates the first network. A [NetworkMember](docs/resources/network-member.md) declares a fixed private address and optional public WireGuard endpoint. Use a reachable IPv4 endpoint such as `192.0.2.10:51820` for the first control plane. A [ClusterMember](docs/resources/cluster-member.md) assigns its role. Edit ordinary YAML anywhere in the repository. You can group documents with `---` and commit and push them yourself. The network member editor generates its encrypted key in the same commit.
+> [!WARNING]
+> The [Debian installer](infrastructure/machines/debian/README.md) requires a fresh Debian 13 KVM guest. Bare-metal installation is unsupported. Approving disk erasure replaces Debian and can destroy all data on the selected disk. Verify the SSH fingerprint, target disk, backups and provider recovery access first.
 
-**Running `chomage` only reads Git.** It checks the clean checkout against remote `main`, observes the platform and reconciles it. The [installer](infrastructure/bootstrap/installation/README.md#adding-control-planes) starts with one control plane and can grow a running cluster to three using the same private management network. Give each control plane a WireGuard endpoint for recovery. **Approving disk erasure replaces Debian and can destroy the selected disk.** Flux applies Chomage resources directly. The [Application controller](applications/chomage/operator/) watches ordinary [Applications](docs/resources/application.md) and manages their HelmReleases. An optional [UpdatePolicy](docs/resources/update-policy.md) can report new releases or publish exact pins through the editor. Bootstrap establishes [workload namespaces](docs/resources/application.md#workload-identity). Ordinary Applications share a default namespace, so only deploy mutually trusted charts there. Choose a separate group with `spec.namespace` and run bootstrap once to establish it. See [GitOps setup](docs/gitops.md) for image publication and chart delivery.
+## On a replacement workstation
 
-On a new workstation, clone the private instance and run `chomage recovery check`. The [encrypted keys](docs/resources/key.md) and master password supply all bootstrap credentials. Set `CHOMAGE_PASSPHRASE` to skip interactive password input. See [recovery](docs/recovery.md) for native client commands.
+Clone a trusted copy of the instance and run `chomage recovery check`. The master password unlocks the encrypted SSH and WireGuard keys and the Talos and Kubernetes signers. The CLI can issue fresh client credentials without your old kubeconfig or a running cluster.
 
-For a short-lived client kubeconfig, use [KubernetesAccess](docs/resources/kubernetes-access.md). Manage private API connectivity separately with [ClusterAccess](docs/resources/cluster-access.md).
-
-## Product map
-
-| Area | Contents |
-|---|---|
-| [Applications](applications/) | [Chomage operator](applications/chomage/operator/), [CRDs](applications/chomage/crds/), [release bundle](applications/chomage/release/), [optional dashboard](applications/chomage/dashboard/) and [HTTP catalog example](applications/catalog/http/) |
-| [Infrastructure](infrastructure/) | [Bootstrap](infrastructure/bootstrap/), [machine discovery](infrastructure/machines/) and [pre-cluster networking](infrastructure/networking/) |
-| [Integrations](integrations/) | Git, Kubernetes, [Flux resources](integrations/flux/resources/), [delivery](integrations/flux/delivery/) and encrypted recovery |
-| [Configuration](configuration/intent/) | Shared, strict parser for instance documents |
-
-## Develop offline
-
-```sh
-bin/bootstrap --config tests/fixtures/offline/chomage.yaml --offline tests/fixtures/offline/observed.json
-make check
-python3 tests/init_recovery.py
-python3 applications/chomage/dashboard/chart-tests/check.py
-python3 applications/catalog/http/chart-tests/check.py
-make cross
-make arm-test
-```
-
-The [offline fixture](tests/fixtures/offline/) uses historical YAML and synthetic observations. For a new instance, use the [current resource examples](docs/resources/README.md). The CLI reports exit code 0 for successful validation or convergence, 1 for invalid input or a local failure, 2 for pending changes and 3 for a blocked plan. `--json` excludes machine addresses, MACs, UUIDs and keys. The arm64 tests use user-mode QEMU. The [frontend](applications/chomage/dashboard/frontend/) has its own Node build and tests.
-
-[Architecture and ownership](docs/architecture.md) · [Coverage of the reference infrastructure](docs/coverage.md) · [Recovery](docs/recovery.md)
+Keep independent access to your Git host, server provider and registry, and retain the pinned artifacts. **Back up application data and persistent volumes separately.** The [recovery guide](docs/recovery.md) covers restoring access and replacing a failed control plane.
