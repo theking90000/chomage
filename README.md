@@ -15,9 +15,11 @@
   <a href="https://chomage.dev/">chomage.dev</a>
 </p>
 
-**Your entire infrastructure in one private Git repository**
+<h3 align="center">Your entire infrastructure in one private Git repository</h3>
 
-Describe your servers, networks and applications in YAML. Chomage installs Talos Linux, sets up a Kubernetes cluster on your own servers and deploys your applications with Flux and Helm.
+Describe your servers, networks and applications in plain YAML.
+
+Chomage sets up a complete Kubernetes cluster on your own servers and continuously deploys your applications from Git.
 
 ## Chomage components
 
