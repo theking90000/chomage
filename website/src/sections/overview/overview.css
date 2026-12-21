@@ -1,4 +1,14 @@
 /* Site navigation */
+.skip-link {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+}
+.skip-link:not(:focus) {
+  transform: translateY(calc(-100% - 24px));
+  transition: none;
+}
 .brand {
   font-family: var(--display);
   line-height: 1;
@@ -127,7 +137,7 @@
   z-index: -1;
   transform: rotate(6deg);
 }
-.device > img {
+.device img {
   animation: bob 7s ease-in-out infinite;
   height: auto;
   width: 91%;

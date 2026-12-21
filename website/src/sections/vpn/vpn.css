@@ -112,12 +112,12 @@
 .connected .tunnel {
   box-shadow: 0 0 0 6px #47c78626;
 }
-.cafe {
+.cafe .model {
   transition:
     opacity 0.6s,
     translate 0.65s;
 }
-#map.waiting .cafe {
+#map.waiting .cafe .model {
   opacity: 0.25;
   translate: 0 12px;
 }

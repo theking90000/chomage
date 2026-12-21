@@ -7,7 +7,6 @@
   --orange: #ff5924;
   --display: "Inter Tight", Arial, sans-serif;
   --mono: "SFMono-Regular", "Liberation Mono", monospace;
-  --objects: url(/images/models/objects.webp);
 }
 * {
   box-sizing: border-box;
@@ -47,7 +46,7 @@ button:disabled {
 a:focus-visible,
 button:focus-visible,
 summary:focus-visible {
-  outline: 3px solid #fc7529;
+  outline: 3px solid #bc410f;
   outline-offset: 4px;
 }
 h1,
@@ -160,9 +159,17 @@ h3,
   width: 110px;
   aspect-ratio: 1;
   flex-shrink: 0;
-  background: var(--objects) 0 0/300% 300% no-repeat;
+  content-visibility: auto;
   mix-blend-mode: multiply;
   vertical-align: middle;
+}
+/* Keep the sprite inside the reserved square so offscreen icons can defer loading. */
+.icon::before {
+  content: "";
+  display: block;
+  aspect-ratio: 1;
+  background: url(/images/models/objects.webp) 0 0/300% 300% no-repeat;
+  background-position: inherit;
 }
 .obj1,
 .obj4,

@@ -33,14 +33,21 @@ const layers = [
 function StackIllustration() {
   return (
     <div className="device">
-      <Image
-        src="/images/hero/stack.webp"
-        alt="Three layers of a personal cluster, with apps on top, a WireGuard router and a Talos server"
-        width={1254}
-        height={1254}
-        unoptimized
-        preload
-      />
+      <picture>
+        <source
+          media="(max-width: 740px)"
+          srcSet="/images/hero/stack-mobile.webp"
+        />
+        <Image
+          src="/images/hero/stack.webp"
+          alt="Three layers of a personal cluster, with apps on top, a WireGuard router and a Talos server"
+          width={1254}
+          height={1254}
+          unoptimized
+          loading="eager"
+          fetchPriority="high"
+        />
+      </picture>
       <svg viewBox="0 0 550 500" className="leads" aria-hidden="true">
         {layers.map(({ href, x, y, lead }) => (
           <g key={href}>

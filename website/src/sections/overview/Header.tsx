@@ -52,6 +52,9 @@ export function Header() {
 
   return (
     <header className="site-header wrap spread">
+      <a className="btn skip-link" href="#main">
+        Skip to content
+      </a>
       <Brand />
       <nav
         id="links"

@@ -21,6 +21,9 @@
   width: 85%;
   margin: 0 auto 1.4vw;
   animation: bob 6s ease infinite;
+  transition:
+    opacity 0.55s,
+    translate 0.65s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .machine .mini {
   animation-delay: -2s;
@@ -67,11 +70,6 @@
     left: calc(100% - 12px);
   }
 }
-.machine {
-  transition:
-    opacity 0.55s,
-    translate 0.65s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
 .cable:before {
   transform-origin: left;
   transition: transform 0.65s ease;
@@ -87,8 +85,8 @@
 .fleet[data-count="2"] .second i {
   opacity: 0;
 }
-.fleet[data-count="1"] .cable + .machine,
-.fleet[data-count="2"] .second + .machine {
+.fleet[data-count="1"] .cable + .machine .model,
+.fleet[data-count="2"] .second + .machine .model {
   opacity: 0.35;
   translate: 0 10px;
 }

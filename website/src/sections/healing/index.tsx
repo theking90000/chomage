@@ -82,10 +82,7 @@ export function SelfHealing() {
           <b id="count">
             <span>Copies running</span> {phase.ready} / {target}
           </b>
-          <span
-            role="status"
-            className={phase.ready === target ? "pill" : "pill alert"}
-          >
+          <span className={phase.ready === target ? "pill" : "pill alert"}>
             <i className="dot" aria-hidden="true" />
             {phase.label}
           </span>
