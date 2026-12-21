@@ -14,6 +14,7 @@ export interface Machine {
 }
 
 export interface Application {
+  namespace?: string
   name: string
   package: string
   version: string
@@ -38,6 +39,7 @@ interface GitOps {
 }
 
 export interface ConfigFile {
+  readOnly?: boolean
   documents?: { kind: string; name: string }[]
   path: string
   content: string
@@ -59,7 +61,6 @@ export interface Instance extends Plan {
   revision: string
   canEdit: boolean
   csrf: string
-  push: boolean
   files: ConfigFile[]
   machines: Machine[]
   applications: Application[]
@@ -70,7 +71,6 @@ export interface Instance extends Plan {
 
 interface Edit extends ConfigFile {
   revision: string
-  message: string
 }
 
 export type Kind = 'machines' | 'applications'
@@ -86,14 +86,10 @@ export function sourceFile(s: Instance, kind: Kind, name: string) {
   return path && s.files.some(file => file.path === path) ? path : ''
 }
 
-// Keep path admission aligned with configuration/intent.ResourcePath.
-// A filename carries no information about the resources in the stream.
+// Virtual YAML views always identify one resource, regardless of Git layout.
 export function allowedPath(path: string) {
-  const size = (text: string) => new TextEncoder().encode(text).length
-  const parts = path.split('/')
-  return path.endsWith('.yaml') && size(path) <= 1024 && !/[\\:\p{Cc}]/u.test(path) &&
-    parts.at(-1)?.toLowerCase() !== 'kustomization.yaml' &&
-    parts.every(p => p !== '' && !p.startsWith('.') && p.trim() === p && size(p) <= 255)
+  const match = /^(Cluster|Machine|Application|Registry|RetiredMachine)\/([a-z0-9-]+)\.yaml$/.exec(path)
+  return Boolean(match && validName(match[2]))
 }
 
 function malformed(): never {
@@ -135,7 +131,7 @@ export function instance(data: ObjectData): Instance {
   return {
     ...plan(data),
     instance: text(data.instance), revision: text(data.revision),
-    canEdit: data.canEdit === true, csrf: text(data.csrf ?? ''), push: data.push === true,
+    canEdit: data.canEdit === true, csrf: text(data.csrf ?? ''),
     observedAt: text(data.observedAt ?? ''),
     cluster: fields(data.cluster, ['talos', 'kubernetes', 'flux', 'source']),
     gitops: {
@@ -145,12 +141,12 @@ export function instance(data: ObjectData): Instance {
     },
     files: array(data.files).flatMap(f => {
       const documents = array(f.documents).map(d => ({ name: text(d.name), kind: text(d.kind) }))
-      if (!allowedPath(text(f.path)) || !documents.length || documents.some(d =>
-        !validName(d.name) || !['Cluster', 'Machine', 'Application', 'Registry', 'RetiredMachine'].includes(d.kind))) return []
-      return [{ path: text(f.path), content: text(f.content), documents }]
+      const [doc] = documents
+      if (documents.length !== 1 || !allowedPath(text(f.path)) || f.path !== doc.kind + '/' + doc.name + '.yaml') return []
+      return [{ path: text(f.path), content: text(f.content), readOnly: doc.kind !== 'Application' || f.readOnly === true, documents }]
     }),
     applications: array(data.applications).map(a => ({
-      name: text(a.name), ...fields(a, ['package', 'version', 'machine', 'observedAt', 'source', 'templateSpec',
+      name: text(a.name), ...fields(a, ['package', 'version', 'namespace', 'machine', 'observedAt', 'source', 'templateSpec',
         'state', 'reason', 'message']),
     })),
     machines: array(data.machines).map(m => ({
@@ -169,7 +165,7 @@ export function errorText(error: unknown) {
 async function request(endpoint: 'state' | 'validate' | 'commit', edit?: Edit, csrf?: string) {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (edit) {
-    if (!csrf || !edit.revision || !allowedPath(edit.path)) throw new Error('This file cannot be edited.')
+    if (!csrf || !edit.revision || !allowedPath(edit.path)) throw new Error('This resource cannot be edited.')
     headers['Content-Type'] = 'application/json'
     headers['X-Chomage-CSRF'] = csrf
   }
@@ -190,7 +186,7 @@ async function request(endpoint: 'state' | 'validate' | 'commit', edit?: Edit, c
   }
   const body: unknown = await response.json().catch(() => null)
   if (response.status === 409) {
-    throw new Error('The Git revision changed. Copy your draft, refresh the instance, then review the latest file.')
+    throw new Error('The revision or pending review changed. Refresh and validate your draft again.')
   }
   const data = record(body)
   if (typeof data.error === 'string' && data.error) throw new Error(data.error)
@@ -203,13 +199,13 @@ export async function fetchInstance() {
 }
 
 export async function validate(s: Instance, file: ConfigFile) {
-  const data = await request('validate', { path: file.path, content: file.content, revision: s.revision, message: '' }, s.csrf)
+  const data = await request('validate', { path: file.path, content: file.content, revision: s.revision }, s.csrf)
   if (data.valid !== true) throw new Error('Validation failed. Check your configuration.')
   return plan(data)
 }
 
-export async function commit(s: Instance, file: ConfigFile, message: string) {
-  const data = await request('commit', { path: file.path, content: file.content, revision: s.revision, message }, s.csrf)
+export async function commit(s: Instance, file: ConfigFile) {
+  const data = await request('commit', { path: file.path, content: file.content, revision: s.revision }, s.csrf)
   if (data.valid !== true) throw new Error('The server rejected this change. Return to the editor and validate again.')
   return text(data.revision ?? '')
 }

@@ -69,11 +69,8 @@ func replies() map[string]string {
 
 func observedState(t *testing.T, api map[string]string) stateView {
 	t.Helper()
-	snapshot, err := readSnapshot(sample(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	state := snapshot.view(strings.Repeat("a", 40), "", false)
+	snapshot := readSnapshot(sample())
+	state := snapshot.view(strings.Repeat("a", 40), "")
 	k := fakeClient(t, api)
 	scope, live, err := k.binding(t.Context(), "sync/chomage")
 	if err != nil {

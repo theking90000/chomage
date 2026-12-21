@@ -43,7 +43,7 @@ export function Header({ section, dirty, state, copy }: {
   section: Section; dirty: boolean; state?: Instance; copy: (text: string) => void
 }) {
   const editable = state && canEdit(state)
-  const role = editable ? (state.push ? 'Git push enabled' : 'Local commits') : 'Read only'
+  const role = editable ? 'Editor enabled' : 'Read only'
   return <header className="masthead">
     <div className="frame">
       <div className="topline">
@@ -71,7 +71,7 @@ export function Header({ section, dirty, state, copy }: {
           return <a key={key} href={'#' + key} aria-label={title} aria-current={section === key ? 'page' : undefined}>
             <Icon name={glyph} />
             <span className="nav-title">{title}</span>
-            <span className="nav-short">{key === 'plan' ? 'Plan' : key === 'config' ? 'Files' : key === 'applications' ? 'Apps' : title}</span>
+            <span className="nav-short">{key === 'plan' ? 'Plan' : key === 'config' ? 'YAML' : key === 'applications' ? 'Apps' : title}</span>
             {(key === 'machines' || key === 'applications') && <span className="nav-count">{state[key].length}</span>}
             {key === 'plan' && state.blockers.length > 0 && <span className="nav-alert">{state.blockers.length}</span>}
             {key === 'config' && dirty && <span className="unsaved">Draft</span>}
@@ -132,8 +132,9 @@ export function Definitions({ rows }: { rows: [string, ReactNode][] }) {
 
 export function FileAction({ path, small }: { path: string; small?: boolean }) {
   const { state } = useDashboard()
-  if (!state.files.some(f => f.path === path)) return null
-  const editing = canEdit(state)
+  const resource = state.files.find(f => f.path === path)
+  if (!resource) return null
+  const editing = canEdit(state) && !resource.readOnly
   const label = editing ? 'Edit configuration' : 'View configuration'
   return small ? <a href={fileLink(path)} className="icon-button" title={label} aria-label={label}>
     <Icon name={editing ? 'edit' : 'file'} />

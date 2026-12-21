@@ -411,21 +411,6 @@ input::placeholder { color: #647777 }
 }
 .editor-head code { margin-right: auto; font-size: .93rem }
 .editor-head .status { flex: none; white-space: nowrap }
-.stream-resources {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 var(--pad) 14px;
-}
-.stream-resources span {
-  padding: 4px 8px;
-  font-size: .82rem;
-  color: var(--muted);
-  border-radius: 6px;
-  background: var(--wash);
-  overflow-wrap: anywhere;
-}
-.stream-resources strong { color: var(--accent-strong) }
 .editor-body {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

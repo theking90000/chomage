@@ -73,7 +73,7 @@ def audit(layout, expected):
         settings = cfg["config"]
         require(settings["User"] == "65532:65532" and settings["Entrypoint"] == [SERVER]
                 and not settings.get("Cmd") and not settings.get("ExposedPorts"), "unsafe image defaults")
-        paths = {SERVER[1:], "usr/bin/git", "usr/bin/ssh", "opt/chomage/web/index.html"}
+        paths = {SERVER[1:], "opt/chomage/web/index.html"}
         for layer, diff in zip(manifest["layers"], cfg["rootfs"]["diff_ids"], strict=True):
             path = blob(layer, LAYER)
             with gzip.open(path) as stream:
@@ -85,6 +85,7 @@ def audit(layout, expected):
                     require(not name.is_absolute() and ".." not in name.parts and not entry.mode & 0o6000
                             and not name.name.startswith(".wh.") and not FORBIDDEN.intersection(name.parts)
                             and name.suffix not in {".key", ".agekey"}, "unexpected runtime file")
+                    require(entry.name not in {"usr/bin/git", "usr/bin/ssh"}, "unexpected Git tooling")
                     if entry.name not in paths:
                         continue
                     require(entry.isfile() and entry.uid == 0, f"invalid runtime file {entry.name}")

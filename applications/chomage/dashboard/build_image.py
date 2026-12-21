@@ -98,8 +98,6 @@ def smoke(image, arch, host, temp):
                     raise
                 time.sleep(0.25)
         require(execute("/bin/busybox", "id", "-u") == b"65532", "unexpected dashboard UID")
-        execute("/usr/bin/git", "init", "-q", "--bare", "/tmp/smoke.git")
-        execute("/usr/bin/ssh", "-V")
         page = get("").decode()
         assets = re.findall(r'"\./(assets/[\w-]+\.(?:css|js))"', page)
         require({Path(p).suffix for p in assets} == {".css", ".js"} and all(get(p) for p in assets),

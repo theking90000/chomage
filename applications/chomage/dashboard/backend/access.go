@@ -3,46 +3,25 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"io"
+	"net/http"
+	"os"
 	"strings"
+	"time"
+
+	strict "sigs.k8s.io/json"
 
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
-var errBinding = errors.New("The Flux binding or Git access is unavailable or changed. Verify access and refresh.")
+var errBinding = errors.New("Cannot verify the editor or Flux connection.")
 
-type platform struct {
-	dir    string
-	client func() (kubeReader, error)
-}
-
-// Stable across status updates. A replacement object, changed spec or rotated
-// credential invalidates a previous review even if the Git SHA is identical.
 type grant struct {
-	Reference, URL, Target           string
-	SyncUID, SourceUID               string
-	SyncGeneration, SourceGeneration int64
-	Reader, Writer                   string
-	HostKeys                         [32]byte
-}
-
-type access struct {
-	grant  grant
-	live   gitOpsView
-	client kubeReader
-	git    repository
-	writer credential
-	token  string
-}
-
-func (a *access) close() {
-	clear(a.git.reader.key)
-	clear(a.writer.key)
+	Reference, Target string
 }
 
 func splitRef(ref string) (namespace, name string, ok bool) {
@@ -50,53 +29,66 @@ func splitRef(ref string) (namespace, name string, ok bool) {
 	return namespace, name, ok && intent.Name(namespace) && intent.Name(name)
 }
 
-func (d *dashboard) resolve(ctx context.Context) (access, error) {
-	if d.opt.git.local != "" {
-		return access{git: d.opt.git, token: d.token}, nil
-	}
-	p := d.opt.platform
-	ref, err := smallFile(filepath.Join(p.dir, "binding"), "kustomization", 127, false)
-	if err != nil || p.client == nil {
-		return access{}, errBinding
-	}
-	k, err := p.client()
-	if err != nil {
-		return access{}, errBinding
-	}
-	binding, g, err := k.binding(ctx, string(ref))
-	if err != nil {
-		return access{}, errBinding
-	}
-	reader, err := projected(filepath.Join(p.dir, "reader"), binding.URL)
-	if err != nil {
-		return access{}, errBinding
-	}
-	binding.Reader = reader.public
-	binding.HostKeys = sha256.Sum256(reader.hosts)
-	a := access{grant: binding, live: g, client: k, git: repository{url: binding.URL, reader: reader}}
-	writer, err := projected(filepath.Join(p.dir, "writer"), binding.URL)
-	if err != nil || writer.public == reader.public || !bytes.Equal(reader.hosts, writer.hosts) {
-		clear(writer.key)
-		return a, nil
-	}
-	a.writer = writer
-	a.grant.Writer = writer.public
-	mac := hmac.New(sha256.New, []byte(d.token))
-	_ = json.NewEncoder(mac).Encode(a.grant)
-	a.token = hex.EncodeToString(mac.Sum(nil))
-	return a, nil
+type connection struct {
+	kube   kubeReader
+	client *http.Client
+	token  string
 }
 
-func (a *access) recheck(ctx context.Context, d *dashboard) error {
-	if a.git.local != "" {
-		return nil
+// Read both short-lived projections and the editor CA at request time.
+func connect(ctx context.Context) (connection, error) {
+	k, err := inCluster()
+	if err != nil {
+		return connection{}, err
 	}
-	fresh, err := d.resolve(ctx)
-	defer fresh.close()
-	if err != nil || fresh.grant != a.grant {
-		return errBinding
+	var cm struct {
+		Data     map[string]string
+		Metadata objectMeta
 	}
-	a.live = fresh.live
-	a.client = fresh.client
-	return nil
+	ca := x509.NewCertPool()
+	if !k.get(ctx, "/api/v1/namespaces/"+intent.EditorNamespace+"/configmaps/chomage-editor-tls", &cm) || cm.Metadata.DeletionTimestamp != "" || !ca.AppendCertsFromPEM([]byte(cm.Data["ca.crt"])) {
+		return connection{}, errBinding
+	}
+	token, err := os.ReadFile(accountDir + "/editor")
+	if err != nil || len(token) == 0 {
+		return connection{}, errBinding
+	}
+	defer clear(token)
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: ca, MinVersion: tls.VersionTLS13}}
+	return connection{k, &http.Client{Transport: transport, Timeout: 60 * time.Second, CheckRedirect: noRedirect}, string(token)}, nil
+}
+
+// Neither the projected tokens, the editor's approval nor raw errors leave
+// the backend. The browser only sees normalized public declarations.
+func (c connection) call(ctx context.Context, path string, tx *transaction, result any) int {
+	method := http.MethodGet
+	var body io.Reader
+	if tx != nil {
+		data, err := json.Marshal(tx)
+		if err != nil {
+			return 422
+		}
+		body = bytes.NewReader(data)
+		method = http.MethodPost
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://chomage-editor.chomage-editor.svc/v1/"+path, body)
+	if err != nil {
+		return 502
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", "application/json")
+	r, err := c.client.Do(req)
+	if err != nil {
+		return 502
+	}
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		return r.StatusCode
+	}
+	const limit = 4 * intent.MaxBundle
+	b, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil || len(b) > limit || strict.UnmarshalCaseSensitivePreserveInts(b, result) != nil {
+		return 502
+	}
+	return 200
 }

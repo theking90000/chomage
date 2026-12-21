@@ -115,7 +115,7 @@ export function App() {
   }
 
   function committed(revision: string) {
-    const message = state?.push ? 'Committed and pushed' : 'Committed locally'
+    const message = 'Committed and pushed'
     notify(revision ? message + ' ' + short(revision) : message)
     setDraft(null)
     setReset(id => id + 1)
@@ -151,7 +151,7 @@ export function App() {
           <Icon name="revision" />
           <div><strong>{incoming.revision === state.revision ? 'Instance settings changed'
             : 'New Git revision ' + short(incoming.revision)}</strong>
-            <p>{retain ? 'This file is unchanged upstream. You can keep your draft and validate it against the new revision.'
+            <p>{retain ? 'This resource is unchanged upstream. You can keep your draft and validate it against the new revision.'
               : draft ? 'Your draft is preserved. Copy it before loading the new version.'
               : 'Load the latest instance to continue editing.'}</p>
           </div>

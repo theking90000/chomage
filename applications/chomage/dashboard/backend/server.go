@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"io"
 	"mime"
 	"net"
@@ -16,19 +15,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
 type dashboard struct {
-	opt       options
+	connect   func(context.Context) (connection, error)
+	reviewed  editRequest
+	pending   transaction
 	web       *os.Root
 	token     string
 	operation chan struct{}
 }
 
-func newDashboard(opt options, web *os.Root) *dashboard {
-	d := &dashboard{opt: opt, web: web, operation: make(chan struct{}, 1)}
-	if opt.git.local == "" || opt.edit {
+func newDashboard(web *os.Root, edit bool) *dashboard {
+	d := &dashboard{connect: connect, web: web, operation: make(chan struct{}, 1)}
+	if edit {
 		d.token = rand.Text()
 	}
 	return d
@@ -154,12 +156,11 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Reject duplicate, unknown and case-folded keys. The editor sends only four
-// strings, with an empty message at validation time.
+// Reject duplicate, unknown and case-folded keys. The editor sends only three strings.
 func decodeEdit(reader io.Reader) (editRequest, bool) {
 	var edit editRequest
 	decoder := json.NewDecoder(reader)
-	fields := map[string]*string{"revision": &edit.Revision, "content": &edit.Content, "path": &edit.Path, "message": &edit.Message}
+	fields := map[string]*string{"revision": &edit.Revision, "content": &edit.Content, "path": &edit.Path}
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return edit, false
 	}
@@ -191,7 +192,7 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 	var edit editRequest
 	if !reading {
 		tokens := r.Header.Values("X-Chomage-CSRF")
-		if len(tokens) != 1 || tokens[0] == "" || d.opt.git.local != "" && subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(d.token)) != 1 {
+		if len(tokens) != 1 || tokens[0] == "" || subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(d.token)) != 1 {
 			failure(w, 403, "Editing requires authorization.")
 			return
 		}
@@ -202,16 +203,15 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 		}
 		var ok bool
 		edit, ok = decodeEdit(http.MaxBytesReader(w, r.Body, 2<<20))
-		if !ok || !edit.valid(commit) {
-			failure(w, 400, "Invalid edit. Check the file, revision, content and commit message.")
+		if !ok || !oidPattern.MatchString(edit.Revision) || len(edit.Path) > 128 || !publicText([]byte(edit.Content)) {
+			failure(w, 400, "Invalid resource or revision.")
 			return
 		}
-		edit.Message = strings.TrimSpace(edit.Message)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	// One disposable shallow repository at a time bounds scratch use. Each
-	// submission re-fetches main and validates the complete snapshot again.
+	// Serialize access to the pending preview. The editor checks the approval,
+	// revision, and current authorizations again on every submission.
 	select {
 	case d.operation <- struct{}{}:
 		defer func() { <-d.operation }()
@@ -219,76 +219,99 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "The dashboard is busy. Retry shortly.")
 		return
 	}
-	var state stateView
-	var revision string
-	var validation error
-	a, err := d.resolve(ctx)
+
+	c, err := d.connect(ctx)
 	if err != nil {
 		failure(w, 503, errBinding.Error())
 		return
 	}
-	defer a.close()
-	if !reading && (a.token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Chomage-CSRF")), []byte(a.token)) != 1) {
-		failure(w, 403, "Editing requires current authorization. Refresh and review the change again.")
+	defer c.client.CloseIdleConnections()
+	if c.kube.client != nil {
+		defer c.kube.client.CloseIdleConnections()
+	}
+	if commit {
+		if edit != d.reviewed || d.pending.Approval == "" {
+			failure(w, 409, "Validate this exact draft before committing.")
+			return
+		}
+		tx := d.pending
+		d.pending = transaction{}
+		d.reviewed = editRequest{}
+		var receipt struct {
+			Revision string `json:"revision"`
+			Changed  bool   `json:"changed"`
+		}
+		status := c.call(ctx, "transactions", &tx, &receipt)
+		if status != 200 || !receipt.Changed || !oidPattern.MatchString(receipt.Revision) || receipt.Revision == edit.Revision {
+			editorFailure(w, status)
+			return
+		}
+		answer(w, 200, map[string]any{"valid": true, "revision": receipt.Revision})
 		return
 	}
-	err = a.git.withSession(ctx, func(s *gitSession) error {
-		if !reading && edit.Revision != s.head {
-			return errConflict
-		}
-		files, err := s.documents(ctx)
-		if err != nil {
-			return err
-		}
-		snapshot, err := readSnapshot(files)
-		if err != nil {
-			return err
-		}
-		if reading {
-			state = snapshot.view(s.head, a.token, a.git.local == "")
-			if a.git.local == "" {
-				a.client.applications(ctx, state.Applications, a.grant, snapshot.config.Applications)
-				if err := a.recheck(ctx, d); err != nil {
-					return err
-				}
-				state.GitOps = a.live
-				if state.GitOps.Applied != state.Revision && state.GitOps.Ready != nil && *state.GitOps.Ready {
+	var collection collection
+	status := c.call(ctx, "resources", nil, &collection)
+	if status != 200 || !oidPattern.MatchString(collection.Revision) {
+		editorFailure(w, status)
+		return
+	}
+	s := readSnapshot(collection.Resources)
+	if reading {
+		state := s.view(collection.Revision, d.token)
+		if c.kube.client != nil {
+			scope := grant{Reference: intent.DefaultSync + "/chomage", Target: intent.DefaultWorkloads}
+			if _, live, err := c.kube.binding(ctx, scope.Reference); err == nil && live.Repository == state.GitOps.Repository && live.Workload == scope.Target {
+				state.GitOps = live
+				if live.Applied != state.Revision && live.Ready != nil && *live.Ready {
 					state.GitOps.Ready = nil
 				}
 			}
-			return nil
+			c.kube.applications(ctx, state.Applications, scope, s.config.Applications)
 		}
-		validation = snapshot.validate(edit, commit)
-		if validation == nil && commit {
-			s.recheck = func(ctx context.Context) error { return a.recheck(ctx, d) }
-			s.writer = a.writer
-			revision, err = s.publish(ctx, edit)
-		} else {
-			err = a.recheck(ctx, d)
-		}
-		return err
-	})
-	switch {
-	case errors.Is(err, errBinding):
-		failure(w, 503, errBinding.Error())
-	case errors.Is(err, errConflict):
-		failure(w, 409, errConflict.Error())
-	case errors.Is(err, errPush):
-		failure(w, 502, errPush.Error())
-	case errors.Is(err, errDocument), errors.Is(err, errSize):
-		failure(w, 422, err.Error())
-	case err != nil:
-		failure(w, 502, errGit.Error())
-	case validation != nil:
-		failure(w, 422, validation.Error())
-	case reading:
 		answer(w, 200, state)
+		return
+	}
+	if edit.Revision != collection.Revision {
+		editorFailure(w, 409)
+		return
+	}
+	op, after, err := s.prepare(edit)
+	if err != nil {
+		failure(w, 422, err.Error())
+		return
+	}
+	tx := transaction{Base: edit.Revision, Operations: []editor.Operation{op}}
+	var planned preview
+	status = c.call(ctx, "transactions/preview", &tx, &planned)
+	if status != 200 {
+		editorFailure(w, status)
+		return
+	}
+	if planned.Base != edit.Revision || planned.Approval == "" || len(planned.Changes) != 1 || planned.Changes[0].Kind != op.Kind || planned.Changes[0].Name != op.Name ||
+		!sameSpec(planned.Changes[0].Before, s.specs[edit.Path]) || !sameSpec(planned.Changes[0].After, after) {
+		failure(w, 422, "Editor preview differs from the requested change.")
+		return
+	}
+	tx.Approval = planned.Approval
+	d.reviewed, d.pending = edit, tx
+	answer(w, 200, map[string]any{"valid": true})
+}
+
+func editorFailure(w http.ResponseWriter, status int) {
+	switch status {
+	case 403:
+		failure(w, status, "Editor access denied.")
+	case 409:
+		failure(w, status, "Refresh and review the current revision.")
+	case 400, 422:
+		failure(w, 422, "Check the Application and its references.")
 	default:
-		answer(w, 200, map[string]any{"valid": true, "revision": revision, "blockers": []any{}, "changes": []any{}})
+		failure(w, 502, "Cannot confirm editor operation. Check the Git revision before retrying.")
 	}
 }
 
 type fileView struct {
+	ReadOnly  bool       `json:"readOnly"`
 	Path      string     `json:"path"`
 	Content   string     `json:"content"`
 	Documents []document `json:"documents"`
@@ -304,6 +327,7 @@ type machineView struct {
 }
 type applicationView struct {
 	Name         string `json:"name"`
+	Namespace    string `json:"namespace,omitempty"`
 	Package      string `json:"package"`
 	Version      string `json:"version"`
 	Machine      string `json:"machine,omitempty"`
@@ -329,7 +353,6 @@ type stateView struct {
 	Revision     string            `json:"revision"`
 	CSRF         string            `json:"csrf"`
 	CanEdit      bool              `json:"canEdit"`
-	Push         bool              `json:"push"`
 	Files        []fileView        `json:"files"`
 	Machines     []machineView     `json:"machines"`
 	Applications []applicationView `json:"applications"`
@@ -340,25 +363,26 @@ type stateView struct {
 	Changes      []any             `json:"changes"`
 }
 
-func (s snapshot) view(revision, token string, push bool) stateView {
+func (s snapshot) view(revision, token string) stateView {
 	c := s.config
 	cl := c.Cluster
-	v := stateView{Instance: cl.Name, Revision: revision, CSRF: token, CanEdit: token != "", Push: push && token != "",
+	v := stateView{Instance: cl.Name, Revision: revision, CSRF: token, CanEdit: token != "",
 		Files: []fileView{}, Machines: []machineView{}, Applications: []applicationView{}, Blockers: []any{}, Changes: []any{},
-		Cluster: map[string]string{"talos": cl.Talos, "kubernetes": cl.Kubernetes, "flux": cl.Flux, "source": s.sources[identity{"Cluster", cl.Name}]}}
+		Cluster: map[string]string{"talos": cl.Talos, "kubernetes": cl.Kubernetes, "flux": cl.Flux, "source": s.sources[editor.Identity{Kind: "Cluster", Name: cl.Name}]}}
 	for _, path := range s.files.Names() {
-		v.Files = append(v.Files, fileView{path, string(s.files[path]), s.docs[path]})
+		v.Files = append(v.Files, fileView{s.docs[path][0].Kind != "Application", path, string(s.files[path]), s.docs[path]})
 	}
 	for _, name := range c.Names() {
 		m := c.Machines[name]
-		v.Machines = append(v.Machines, machineView{Name: name, Role: m.Role, Address: m.Address, Arch: m.Arch, Firmware: m.Firmware, Hostname: m.Hostname, Source: s.sources[identity{"Machine", name}]})
+		v.Machines = append(v.Machines, machineView{Name: name, Role: m.Role, Address: m.Address, Arch: m.Arch, Firmware: m.Firmware, Hostname: m.Hostname, Source: s.sources[editor.Identity{Kind: "Machine", Name: name}]})
 	}
 	for _, name := range c.ApplicationNames() {
 		app := c.Applications[name]
-		item := applicationView{Name: name, Package: app.Package.Name, Version: app.Version, Source: s.sources[identity{"Application", name}]}
+		item := applicationView{Name: name, Namespace: app.Namespace, Package: app.Package.Name, Version: app.Version, Source: s.sources[editor.Identity{Kind: "Application", Name: name}]}
 		if item.Source != "" {
 			item.Machine, _ = app.Values["machine"].(string)
 			if _, ok := s.templates[name]; ok && v.CanEdit {
+				app.Namespace = ""
 				spec, err := intent.Encode(app)
 				if err == nil && publicText(spec) {
 					item.TemplateSpec = string(spec)

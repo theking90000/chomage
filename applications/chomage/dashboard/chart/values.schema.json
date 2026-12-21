@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "binding", "git", "resources", "scratchSize"],
+  "required": ["image", "editing", "resources"],
   "properties": {
     "image": {
       "type": "object",
@@ -24,20 +24,7 @@
         }
       }
     },
-    "binding": {
-      "type": "string",
-      "description": "Flux Kustomization namespace/name",
-      "pattern": "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?/[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
-    },
-    "git": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["readerSecret", "writerSecret"],
-      "properties": {
-        "readerSecret": { "$ref": "#/definitions/secretName" },
-        "writerSecret": { "oneOf": [{ "const": "" }, { "$ref": "#/definitions/secretName" }] }
-      }
-    },
+    "editing": { "type": "boolean" },
     "resources": {
       "type": "object",
       "additionalProperties": false,
@@ -47,7 +34,6 @@
         "limits": { "$ref": "#/definitions/quantities" }
       }
     },
-    "scratchSize": { "$ref": "#/definitions/size" },
     "tolerateControlPlane": { "type": "boolean" }
   },
   "definitions": {

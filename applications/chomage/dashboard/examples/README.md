@@ -1,11 +1,22 @@
-# Request an isolated dashboard
+# Deploy the dashboard
 
-[console.yaml](console.yaml) is a single `chomage.dev/v1` RepositoryApplication. Add it anywhere in the instance repository, either as a standalone YAML file or as a document separated by `---` from its neighbors. The resource name `console` identifies this installation regardless of the path.
+[console.yaml](console.yaml) selects an isolated Application. Replace the sample registry, package and synthetic OCI digests with verified artifacts before use. The dashboard chart and image are published independently of the platform.
 
-1. Make the `dashboard` chart at version `1.0.0` available from the OCI repository selected by `Cluster.spec.charts`. Set `spec.chartDigest` to the verified OCI chart manifest digest. The [chart](../chart/) lives in the product repository.
-2. **Replace the synthetic image repository and digest** in `spec.values.image` with the published dashboard OCI image and its immutable manifest digest.
-3. Use the platform's [runtime access contract](../chart/README.md#platform-contract) to authorize this release separately. The platform provisions the account and supplies the binding and repository reader at reconciliation. `access: read` is the default in the example. Write access requires `access: write`, a dedicated dashboard writer in the Key and a new authorization.
+An editor grant can give the console read access to selected resources.
 
-Keep the resource limited to public settings. On a single control plane `values.tolerateControlPlane: true` allows scheduling on the control plane. Verify available memory first. Copying or renaming this document grants no access. The chart requires the platform's binding and reader references to render.
+```yaml
+apiVersion: chomage.dev/v1
+kind: Permission
+metadata:
+  name: console-read
+spec:
+  application: console
+  rules:
+    - apiGroups: [editor.chomage.dev]
+      resources: [applications, clusters, machines, registries]
+      verbs: [list]
+```
 
-From `applications/chomage/dashboard`, run `python3 chart-tests/check.py` with Helm and PyYAML to lint, package and render these values offline with synthetic platform references.
+Review and run bootstrap to prepare the dedicated namespace and apply the grant for the live Application UID. Open the console through a [private port forward](../chart/README.md).
+
+For editing, set `spec.values.editing: true` and review additional [Permission](../../../../docs/resources/permission.md) rules. Patching an application needs `get` and `patch` on `applications`. Creating one requires `create`. Named groups additionally need the corresponding verb on `applications/namespace` with the group in `resourceNames`. Grant only the intended resources. The editor grant authorizes changing deployed code, even when the dashboard UI presents a narrower form.

@@ -9,7 +9,7 @@ export function canRetain(current: Instance, incoming: Instance, draft: ConfigFi
   const source = (state: Instance) => state.files.find(f => f.path === draft.path)?.content
   return current.instance === incoming.instance && current.gitops.repository === incoming.gitops.repository &&
     current.gitops.branch === incoming.gitops.branch && canEdit(incoming) &&
-    current.push === incoming.push && source(current) === source(incoming)
+    source(current) === source(incoming)
 }
 
 export function useInstance(locked: boolean, saving: boolean) {
@@ -49,10 +49,9 @@ export function useInstance(locked: boolean, saving: boolean) {
       if (writing && !afterCommit) return
       setConfirmed(new Date().toISOString())
       setError('')
-      // The server binds the review token to the live Flux objects and both
-      // projected Git keys. A rotation can leave the Git revision unchanged.
+      // A server restart discards pending editor approvals even at the same revision.
       const changed = current && (latest.csrf !== current.csrf || latest.revision !== current.revision || latest.instance !== current.instance ||
-        latest.push !== current.push || canEdit(latest) !== canEdit(current))
+        canEdit(latest) !== canEdit(current))
       if (!afterCommit && protect && changed) {
         setIncoming(latest)
       } else {

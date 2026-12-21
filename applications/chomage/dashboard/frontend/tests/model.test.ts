@@ -35,15 +35,13 @@ test('a lagging source cannot hide the current main revision', () => {
   expect(fluxTarget(state)).toBe('def')
 })
 
-test('location does not define document identity or authorize protected streams', () => {
-  const paths = ['one.yaml', 'site/production.yaml', 'a/b/c/d/space #2.yaml', 'région/ö.yaml']
+test('the editor only displays one public resource matching its identity', () => {
   const documents = [{ kind: 'Machine', name: 'alpha' }]
-  const files = paths.map(path => ({ path, content: '', documents }))
-  files.push({ path: 'protected.yaml', content: '', documents: [...documents, { kind: 'Key', name: 'keys' }] })
+  const files = ['Machine/alpha.yaml', 'Machine/other.yaml', 'elsewhere.yaml'].map(path => ({ path, content: '', documents }))
+  files.push({ path: 'Machine/alpha.yaml', content: '', documents: [...documents, { kind: 'Key', name: 'keys' }] })
   const state = instance({ instance: 'test', revision: 'abc', files })
-  expect(state.files.map(f => f.path)).toEqual(paths)
-  for (const path of ['unapproved.yml', '/path.yaml', '.git/config.yaml', 'foo/../secret.yaml', 'a//file.yaml',
-    'dir/kustomization.yaml', 'a:b.yaml', 'a\\b.yaml', 'a\nb.yaml', 'a'.repeat(251) + '.yaml']) {
-    expect(allowedPath(path)).toBe(false)
-  }
+  expect(state.files.map(f => f.path)).toEqual(['Machine/alpha.yaml'])
+  expect(state.files[0].readOnly).toBe(true)
+  expect(allowedPath('Application/kustomization.yaml')).toBe(true)
+  expect(allowedPath('Key/secret.yaml')).toBe(false)
 })

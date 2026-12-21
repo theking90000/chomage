@@ -104,7 +104,7 @@ export function Listing({ kind }: { kind: Kind }) {
   const machine = kind === 'machines'
   const query = search.trim().toLowerCase()
   const matches = state[kind].filter(item => {
-    const values = 'package' in item ? [item.name, item.package, item.version, item.machine, item.source || '']
+    const values = 'package' in item ? [item.name, item.package, item.version, item.namespace || 'default', item.machine, item.source || '']
       : [item.name, item.hostname, item.address, item.arch, item.firmware, item.role, role(item.role),
         machineStatus(item, observed(state))[1]]
     return values.some(value => value.toLowerCase().includes(query))
@@ -142,7 +142,7 @@ function MachineDetails({ item, path }: { item: Machine; path: string }) {
       <Panel title="Desired configuration"><Definitions rows={[
         ['Role', role(item.role)], ['Hostname', <code>{item.hostname || '—'}</code>],
         ['Address', <code>{item.address || '—'}</code>], ['Architecture', <code>{item.arch}</code>],
-        ['Firmware', item.firmware.toUpperCase()], ['Source file', path ? <code>{path}</code> : 'Protected stream'],
+        ['Firmware', item.firmware.toUpperCase()], ['Resource', path ? <code>{path}</code> : 'Protected resource'],
       ]} /></Panel>
       <Panel title="Observed state">
         {observed(state) && item.phase ? <Definitions rows={[
@@ -169,9 +169,10 @@ function ApplicationDetails({ item, path }: { item: Application; path: string })
     <div className="columns balanced">
       <Panel title="Desired configuration"><Definitions rows={[
         ['Package', <code>{item.package}</code>],
+        ['Namespace', item.name === 'chomage' ? 'Platform' : item.namespace || 'default'],
         ['Chart version', <code>{item.version}</code>],
         ['Machine', machine ? <a href={'#machines/' + machine.name} className="link">{item.machine}</a> : item.source ? 'Unassigned' : 'Unknown'],
-        ['Source file', path ? <code>{path}</code> : 'Protected stream'],
+        ['Resource', path ? <code>{path}</code> : 'Protected resource'],
       ]} /></Panel>
       <Panel title="Observed state"><Definitions rows={[
         ['Application', <Readiness item={item} />],

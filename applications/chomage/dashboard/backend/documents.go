@@ -2,22 +2,25 @@ package main
 
 import (
 	"bytes"
-	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
-	"reflect"
 	"regexp"
-	"strconv"
-	"strings"
-	"unicode"
 	"unicode/utf8"
 
+	"go.yaml.in/yaml/v3"
+
+	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
-const maxPublicBytes = 4 << 20
-const maxBundleBytes = 12 << 20
+func sameSpec(a, b fields) bool {
+	x, e := json.Marshal(a)
+	y, f := json.Marshal(b)
+	return e == nil && f == nil && bytes.Equal(x, y)
+}
+
+var oidPattern = regexp.MustCompile("^[0-9a-f]{40}$")
 
 var (
 	errDocument = errors.New("Invalid or non-public dashboard document.")
@@ -30,233 +33,145 @@ func publicText(data []byte) bool {
 	return len(data) > 0 && len(data) <= intent.MaxDocument && utf8.Valid(data) && !bytes.ContainsRune(data, '\x00') && !sensitive.Match(data)
 }
 
-type editRequest struct{ Revision, Path, Content, Message string }
-
-func (edit editRequest) valid(commit bool) bool {
-	return oidPattern.MatchString(edit.Revision) && intent.ResourcePath(edit.Path) &&
-		publicText([]byte(edit.Content)) && (!commit || strings.TrimSpace(edit.Message) != "") &&
-		utf8.RuneCountInString(edit.Message) <= 120 && strings.IndexFunc(edit.Message, unicode.IsControl) < 0 && !sensitive.MatchString(edit.Message)
+type editRequest struct{ Revision, Path, Content string }
+type fields = map[string]any
+type resource = intent.Resource[fields]
+type collection struct {
+	Revision  string     `json:"revision"`
+	Resources []resource `json:"resources"`
 }
 
-type blob struct {
-	name, id string
-	size     int
+type transaction struct {
+	Base       string             `json:"baseRevision"`
+	Operations []editor.Operation `json:"operations"`
+	Approval   string             `json:"approval,omitempty"`
 }
 
-func treeEntries(data []byte) ([]blob, error) {
-	var entries []blob
-	var size, total int64
-	var count int
-	for len(data) > 0 {
-		raw, rest, ok := bytes.Cut(data, []byte{0})
-		data = rest
-		head, filename, split := bytes.Cut(raw, []byte{'\t'})
-		fields := strings.Fields(string(head))
-		count++
-		if !ok || !split || len(fields) != 4 || fields[1] != "blob" || !oidPattern.MatchString(fields[2]) {
-			return nil, errDocument
-		}
-		n, err := strconv.ParseInt(fields[3], 10, 64)
-		if err != nil || n < 0 || n > maxRepoBytes || count > maxEntries {
-			return nil, errSize
-		}
-		size += n
-		if size > maxRepoBytes {
-			return nil, errSize
-		}
-		name := string(filename)
-		if !intent.ResourcePath(name) {
-			continue
-		}
-		if fields[0] != "100644" {
-			return nil, errDocument
-		}
-		total += n
-		if len(entries) >= 512 || n > intent.MaxResourceFile || total > maxBundleBytes {
-			return nil, errSize
-		}
-		entries = append(entries, blob{name, fields[2], int(n)})
-	}
-	return entries, nil
+type preview struct {
+	Base     string `json:"baseRevision"`
+	Approval string `json:"approval"`
+	Changes  []struct {
+		Kind   string `json:"kind"`
+		Name   string `json:"name"`
+		Before fields `json:"before"`
+		After  fields `json:"after"`
+	} `json:"changes"`
 }
 
-func (s *gitSession) entries(ctx context.Context, id string) ([]blob, error) {
-	tree, err := s.command(ctx, 1<<20, nil, "ls-tree", "-r", "-l", "-z", "--full-tree", id)
-	if err != nil {
-		return nil, errGit
-	}
-	return treeEntries(tree)
-}
-
-// Fetch selected object IDs in one bounded batch. Do not populate a working
-// tree, interpret attributes, or send unrelated paths to the browser.
-func (s *gitSession) documents(ctx context.Context) (intent.Files, error) {
-	entries, err := s.entries(ctx, s.head)
-	if err != nil {
-		return nil, err
-	}
-	var input bytes.Buffer
-	for _, entry := range entries {
-		fmt.Fprintln(&input, entry.id)
-	}
-	data, err := s.command(ctx, maxBundleBytes+(64<<10), input.Bytes(), "cat-file", "--batch")
-	if err != nil {
-		return nil, errGit
-	}
-	files := intent.Files{}
-	for _, entry := range entries {
-		header, rest, ok := bytes.Cut(data, []byte{'\n'})
-		if !ok || string(header) != fmt.Sprintf("%s blob %d", entry.id, entry.size) || len(rest) <= entry.size || rest[entry.size] != '\n' {
-			return nil, errGit
-		}
-		files[entry.name] = rest[:entry.size:entry.size]
-		data = rest[entry.size+1:]
-	}
-	if len(data) > 0 || len(files) == 0 {
-		return nil, errDocument
-	}
-	return files, nil
-}
-
-type identity struct{ kind, name string }
 type snapshot struct {
-	config intent.Config
-	// The full bundle is for shared validation only. It can contain an encrypted
-	// Key. Only the files and documents below can pass the HTTP boundary.
-	all       intent.Files
+	config    intent.Config
 	files     intent.Files
+	specs     map[string]fields
 	docs      map[string][]document
-	sources   map[identity]string
+	sources   map[editor.Identity]string
 	templates map[string]document
 }
 
-func readSnapshot(data intent.Files) (snapshot, error) {
-	config, err := data.Draft()
-	if err != nil {
-		return snapshot{}, errDocument
-	}
-	s := snapshot{config: config, all: data, files: intent.Files{}, docs: map[string][]document{}, sources: map[identity]string{}, templates: map[string]document{}}
-	// Withhold the whole stream when a declared grant could give code
-	// installed by the dashboard access to the editor.
-	granted := map[string]bool{}
-	for _, permission := range config.Permissions {
-		granted[permission.Application] = true
-	}
-	var publicBytes int
-files:
-	for path, content := range data {
-		docs, ok := publicDocuments(content)
-		if !ok {
+// Paths are only display keys for the YAML editor. Git layout, comments and
+// adjacent documents never travel over this API. A partial authorized view
+// cannot validate the instance, so the editor checks the whole collection.
+func readSnapshot(resources []resource) snapshot {
+	s := snapshot{config: intent.Config{Applications: map[string]intent.Application{}, Machines: map[string]intent.Machine{}},
+		files: intent.Files{}, specs: map[string]fields{}, docs: map[string][]document{}, sources: map[editor.Identity]string{}, templates: map[string]document{}}
+	for _, r := range resources {
+		name := r.Metadata.Name
+		if !intent.Name(name) || r.APIVersion != intent.LocalAPIVersion {
 			continue
 		}
-		for _, doc := range docs {
-			if doc.Kind == "Application" && granted[doc.Name] {
-				continue files
-			}
-		}
-		publicBytes += len(content)
-		if publicBytes > maxPublicBytes {
-			return snapshot{}, errSize
-		}
-		s.files[path] = content
-		s.docs[path] = docs
-		for _, doc := range docs {
-			s.sources[identity{doc.Kind, doc.Name}] = path
-			if doc.Kind == "Application" && doc.copyable {
-				s.templates[doc.Name] = doc
-			}
-		}
-	}
-	return s, nil
-}
-
-func (s snapshot) allowed(path string, docs []document) bool {
-	before := s.docs[path]
-	if len(before) == 0 {
-		// New files may contain one application using an existing approved
-		// package, version and protected value set. Never replace a hidden file.
-		if _, exists := s.all[path]; exists || len(docs) != 1 || docs[0].Kind != "Application" || !docs[0].copyable {
-			return false
-		}
-		for _, template := range s.templates {
-			if maps.Equal(template.fixed, docs[0].fixed) {
-				return true
-			}
-		}
-		return false
-	}
-	if len(before) != len(docs) {
-		return false
-	}
-	for i, doc := range docs {
-		old := before[i]
-		if old.Kind != doc.Kind || old.Name != doc.Name || !maps.Equal(old.fixed, doc.fixed) {
-			return false
-		}
-	}
-	return true
-}
-
-func protected(before, after intent.Config) bool {
-	if !reflect.DeepEqual(before.Applications[intent.PlatformName], after.Applications[intent.PlatformName]) || !maps.Equal(before.Registries, after.Registries) || !reflect.DeepEqual(before.Tunnel, after.Tunnel) || before.Cluster.Name != after.Cluster.Name || before.ClusterResource() != after.ClusterResource() || !maps.Equal(before.Retired, after.Retired) {
-		return true
-	}
-	// Runtime credentials must never authorize changing the code or
-	// permissions of the process that holds them.
-	for name, app := range before.Applications {
-		if app.Values["git"] == nil && app.Values["binding"] == nil {
+		var node yaml.Node
+		if node.Encode(r.Spec) != nil {
 			continue
 		}
-		next := after.Applications[name]
-		for _, key := range []string{"image", "git", "binding"} {
-			if !reflect.DeepEqual(app.Values[key], next.Values[key]) {
-				return true
+		switch r.Kind {
+		case "Cluster":
+			var cl intent.ClusterSpec
+			if node.Decode(&cl) != nil {
+				continue
 			}
+			s.config.Cluster = intent.Cluster{Name: name, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux}
+			if repo, err := intent.SSHRepository(cl.Repository); err == nil {
+				s.config.GitOps = &intent.GitOps{Repository: repo, Branch: "main"}
+			}
+		case "Machine":
+			var m intent.Machine
+			if node.Decode(&m) != nil {
+				continue
+			}
+			if m.Provisioning != nil {
+				m.Address = m.Provisioning.Address
+			}
+			s.config.Machines[name] = m
+		case "Registry", "RetiredMachine":
+		case "Application":
+			var a intent.Application
+			if node.Decode(&a) != nil {
+				continue
+			}
+			s.config.Applications[name] = a
+			if a.Namespace == intent.IsolatedNamespace || name == intent.PlatformName {
+				continue
+			}
+		default:
+			continue
+		}
+		data, err := intent.Encode(r)
+		if err != nil {
+			continue
+		}
+		docs, ok := publicDocuments(data)
+		if !ok || len(docs) != 1 {
+			continue
+		}
+		path := r.Kind + "/" + name + ".yaml"
+		s.files[path], s.docs[path], s.specs[path] = data, docs, r.Spec
+		s.sources[editor.Identity{Kind: r.Kind, Name: name}] = path
+		if docs[0].copyable {
+			s.templates[name] = docs[0]
 		}
 	}
-	for name, m := range before.Machines {
-		current, ok := after.Machines[name]
-		if !ok || m.Identity != current.Identity || !reflect.DeepEqual(m.Provisioning, current.Provisioning) {
-			return true
-		}
-	}
-	return false
+	return s
 }
 
-func (s snapshot) validate(edit editRequest, commit bool) error {
-	old := s.files[edit.Path]
-	if commit && string(old) == edit.Content {
-		return errNoChange
+// Only approved Application values may change. The editor additionally
+// enforces namespace access and validates all references against current Git.
+func (s snapshot) prepare(edit editRequest) (editor.Operation, fields, error) {
+	var op editor.Operation
+	data := []byte(edit.Content)
+	docs, ok := publicDocuments(data)
+	var r resource
+	if !ok || len(docs) != 1 || docs[0].Kind != "Application" || docs[0].Name == intent.PlatformName ||
+		edit.Path != "Application/"+docs[0].Name+".yaml" || yaml.Unmarshal(data, &r) != nil {
+		return op, nil, errDocument
 	}
-	total := len(edit.Content) - len(old)
-	for _, content := range s.all {
-		total += len(content)
+	doc := docs[0]
+	op.Kind, op.Name = doc.Kind, doc.Name
+	before := s.specs[edit.Path]
+	if before != nil {
+		if !maps.Equal(doc.fixed, s.docs[edit.Path][0].fixed) {
+			return op, nil, errLocked
+		}
+		if sameSpec(before, r.Spec) {
+			return op, nil, errNoChange
+		}
+		op.Op = "patch"
+		op.Patch = fields{"values": r.Spec["values"]}
+		if op.Patch["values"] == nil {
+			return op, nil, errLocked
+		}
+		return op, r.Spec, nil
 	}
-	if total > maxBundleBytes || old == nil && len(s.all) >= 512 {
-		return errSize
+	if _, taken := s.config.Applications[op.Name]; taken || !doc.copyable {
+		return op, nil, errLocked
 	}
-	total = len(edit.Content) - len(old)
-	for _, content := range s.files {
-		total += len(content)
+	// A named group requires the editor's additional namespace check.
+	delete(doc.fixed, "spec.namespace")
+	for _, t := range s.templates {
+		fixed := maps.Clone(t.fixed)
+		delete(fixed, "spec.namespace")
+		if maps.Equal(fixed, doc.fixed) {
+			op.Op, op.Spec = "create", r.Spec
+			return op, r.Spec, nil
+		}
 	}
-	if total > maxPublicBytes {
-		return errSize
-	}
-	docs, ok := publicDocuments([]byte(edit.Content))
-	if !ok {
-		return errDocument
-	}
-	if !s.allowed(edit.Path, docs) {
-		return errLocked
-	}
-	candidate := maps.Clone(s.all)
-	candidate[edit.Path] = []byte(edit.Content)
-	next, err := candidate.Draft()
-	if err != nil {
-		return errDocument
-	}
-	if protected(s.config, next) {
-		return errLocked
-	}
-	return nil
+	return op, nil, errLocked
 }

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "chart"
 EXAMPLE = ROOT / "examples" / "console.yaml"
 RELEASE = "console"
-NAMESPACE = "dashboard-system"
+NAMESPACE = "chomage-app-console"
 VERSION = "1.37.1"
 
 
@@ -52,23 +52,11 @@ def container(resources):
     return item
 
 
-def credential_volume(role, name):
-    return {"name": role, "projected": {"defaultMode": 0o440, "sources": [{"secret": {
-        "name": name, "optional": False,
-        "items": [{"key": k, "path": k} for k in ("repository", "identity", "known_hosts")],
-    }}]}}
-
-
 class DashboardChart(unittest.TestCase):
     def setUp(self):
         self.instance = yaml.safe_load(EXAMPLE.read_text())
         self.public = self.instance["spec"]["values"]
-        # The platform adds these references only to an authorized release.
-        self.values = {
-            **copy.deepcopy(self.public),
-            "binding": "chomage-sync/chomage",
-            "git": {"readerSecret": "console-reader"},
-        }
+        self.values = copy.deepcopy(self.public)
 
     def test_packaged_chart_keeps_validation_and_templates(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "chart-tests") as temp:
@@ -97,8 +85,8 @@ class DashboardChart(unittest.TestCase):
         self.assertEqual(policy["policyTypes"], ["Ingress"])
         self.assertEqual(policy["ingress"], [])
         pod = spec["template"]["spec"]
-        self.assertTrue(pod["automountServiceAccountToken"])
-        self.assertEqual(pod["serviceAccountName"], RELEASE)
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertNotIn("serviceAccountName", pod)
         self.assertFalse(pod["enableServiceLinks"])
         for key in ["hostNetwork", "hostPID", "hostIPC", "initContainers"]:
             self.assertFalse(pod.get(key))
@@ -119,52 +107,22 @@ class DashboardChart(unittest.TestCase):
             self.assertCountEqual(app["resources"][key], ["cpu", "memory", "ephemeral-storage"])
         self.assertNotIn("env", app)
         self.assertNotIn("envFrom", app)
-        self.assertEqual(spec["template"]["metadata"]["annotations"], {
-            "chomage.dev/kustomization": self.values["binding"],
-        })
         self.assertEqual(app["volumeMounts"], [
-            {"name": "binding", "mountPath": "/var/run/chomage/binding", "readOnly": True},
-            {"name": "reader", "mountPath": "/var/run/chomage/reader", "readOnly": True},
-            {"name": "scratch", "mountPath": "/tmp"},
+            {"name": "identity", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": True},
         ])
-        self.assertEqual(pod["volumes"], [
-            {"name": "binding", "downwardAPI": {"defaultMode": 0o440, "items": [{
-                "path": "kustomization",
-                "fieldRef": {"fieldPath": "metadata.annotations['chomage.dev/kustomization']"},
-            }]}},
-            credential_volume("reader", self.values["git"]["readerSecret"]),
-            {"name": "scratch", "emptyDir": {"sizeLimit": "128Mi"}},
-        ])
+        [identity] = pod["volumes"]
+        self.assertEqual(identity["projected"], {"defaultMode": 0o440, "sources": [
+            {"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}},
+            {"serviceAccountToken": {"path": "editor", "audience": "chomage-editor", "expirationSeconds": 3600}},
+            {"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}},
+        ]})
 
-    def test_git_writer_is_separate_and_has_no_extra_api_access(self):
+    def test_editing_enables_ui_only(self):
         default = render(self.values)
-        self.values["git"]["writerSecret"] = "dashboard-writer"
-        self.values["image"]["pullSecrets"] = ["read-registry"]
+        self.values["editing"] = True
         resources = render(self.values)
-        self.assertCountEqual([doc["kind"] for doc in resources], ["Deployment", "NetworkPolicy"])
-        self.assertEqual(one(default, "NetworkPolicy"), one(resources, "NetworkPolicy"))
-        pod = one(resources, "Deployment")["spec"]["template"]["spec"]
-        self.assertEqual(pod["serviceAccountName"], RELEASE)
-        self.assertEqual(pod["imagePullSecrets"], [{"name": "read-registry"}])
-        self.assertIn(credential_volume("reader", self.values["git"]["readerSecret"]), pod["volumes"])
-        self.assertIn(credential_volume("writer", "dashboard-writer"), pod["volumes"])
-        self.assertIn({"name": "writer", "mountPath": "/var/run/chomage/writer", "readOnly": True},
-                      container(resources)["volumeMounts"])
-        self.assertNotIn("env", container(resources))
-        self.assertNotIn("envFrom", container(resources))
-
-    def test_requires_platform_references_and_reuses_runtime_identity(self):
-        self.assertCountEqual(self.public, ["image", "resources"])
-        self.assertCountEqual(self.public["image"], ["repository", "digest"])
-        self.assertIn("schema", render(self.public, reject=True))
-        for missing in ("binding", "git"):
-            self.assertIn("schema", render({k: v for k, v in self.values.items() if k != missing}, reject=True))
-        self.values["binding"] = "my-sync/my-source"
-        resources = render(self.values, release="another-console")
-        self.assertCountEqual([doc["kind"] for doc in resources], ["Deployment", "NetworkPolicy"])
-        pod = one(resources, "Deployment")["spec"]["template"]
-        self.assertEqual(pod["spec"]["serviceAccountName"], "another-console")
-        self.assertEqual(pod["metadata"]["annotations"]["chomage.dev/kustomization"], "my-sync/my-source")
+        self.assertEqual(container(resources).pop("env"), [{"name": "CHOMAGE_ALLOW_EDITS", "value": "true"}])
+        self.assertEqual(default, resources)
 
     def test_invalid_values_are_rejected_before_deployment(self):
         invalid = [
@@ -172,7 +130,7 @@ class DashboardChart(unittest.TestCase):
             ("image.repository", "example.invalid/platform/dashboard:latest"),
             ("image.pullSecrets", ["bad name"]), ("git.readerSecret", ""),
             ("git.allowEdits", True), ("git.repository", "ssh://git@git.example.invalid/owner/repo"),
-            ("git.writerSecret", self.values["git"]["readerSecret"]),
+            ("git.writerSecret", "reader"),
             ("git.writerSecret", "../other"), ("git.writerSecret", True),
             ("git.privateKey", "unsupported"), ("telemetry.enabled", True),
             ("binding", "missing"), ("binding", "a/b/c"), ("binding", "sync/*"),
@@ -209,11 +167,11 @@ class DashboardChart(unittest.TestCase):
     def test_application_selects_this_exact_package(self):
         chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
         self.assertEqual(self.instance["apiVersion"], "chomage.dev/v1")
-        self.assertEqual(self.instance["kind"], "RepositoryApplication")
-        self.assertEqual(self.instance["spec"]["access"], "read")
-        self.assertRegex(self.instance["spec"]["chartDigest"], "^sha256:[a-f0-9]{64}$")
+        self.assertEqual(self.instance["kind"], "Application")
+        self.assertEqual(self.instance["spec"]["namespace"], "isolated")
+        self.assertRegex(self.instance["spec"]["digest"], "^sha256:[a-f0-9]{64}$")
         self.assertEqual(self.instance["metadata"]["name"], RELEASE)
-        self.assertEqual(self.instance["spec"]["package"], chart["name"])
+        self.assertEqual(self.instance["spec"]["package"]["name"], "charts/" + chart["name"])
         self.assertEqual(self.instance["spec"]["version"], chart["version"])
         original = render(self.values)
         self.values["image"]["digest"] = "sha256:" + "c" * 64

@@ -21,8 +21,7 @@ var (
 	simpleKey    = regexp.MustCompile("^[A-Za-z][A-Za-z0-9-]*$")
 )
 
-// A file is public only when every document is an approved public resource.
-// Never split a protected stream or hand its bytes to a diff renderer.
+// Only one public declaration can be viewed or submitted at a time.
 type document struct {
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
@@ -43,7 +42,7 @@ func publicDocuments(data []byte) ([]document, bool) {
 		if err == io.EOF {
 			return docs, len(docs) > 0
 		}
-		if err != nil || len(docs) >= 512 || obj.APIVersion != intent.LocalAPIVersion || !intent.Name(obj.Metadata.Name) || obj.Spec.Kind != yaml.MappingNode {
+		if err != nil || len(docs) > 0 || obj.APIVersion != intent.LocalAPIVersion || !intent.Name(obj.Metadata.Name) || obj.Spec.Kind != yaml.MappingNode {
 			return nil, false
 		}
 		doc := document{Kind: obj.Kind, Name: obj.Metadata.Name}
@@ -62,6 +61,11 @@ func publicDocuments(data []byte) ([]document, bool) {
 				}
 				seen[k] = true
 				switch k {
+				case "namespace":
+					if v.Tag != "!!str" || !intent.ValidNamespace(v.Value) || v.Value == intent.IsolatedNamespace {
+						return nil, false
+					}
+					doc.fixed["spec.namespace"] = v.Value
 				case "package":
 					var pkg intent.Package
 					if v.Kind != yaml.MappingNode || len(v.Content) != 4 || v.Decode(&pkg) != nil || !pkg.Valid() {
@@ -80,7 +84,7 @@ func publicDocuments(data []byte) ([]document, bool) {
 						return nil, false
 					}
 					for key, value := range values {
-						if key == "binding" || strings.HasPrefix(key, "git.") || key == "image.pullSecrets" {
+						if key == "image.pullSecrets" {
 							doc.copyable = false
 						}
 						doc.fixed[key] = value
@@ -170,11 +174,6 @@ func publicValues(doc *yaml.Node) (map[string]string, bool) {
 			return node.Tag == "!!bool"
 		case "image.repository":
 			return registryPath.MatchString(value) && !strings.Contains(value, "..")
-		case "binding":
-			_, _, ok := splitRef(value)
-			return node.Tag == "!!str" && ok
-		case "git.readerSecret", "git.writerSecret":
-			return node.Tag == "!!str" && (intent.Name(value) || key == "git.writerSecret" && value == "")
 		}
 		fixed[key] = node.Tag
 		switch key {

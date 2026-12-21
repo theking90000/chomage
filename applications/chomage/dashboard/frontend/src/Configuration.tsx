@@ -29,12 +29,12 @@ function FileList({ active, draft }: { active: string; draft: ConfigFile | null 
       <select aria-label="Configuration file" value={active} onChange={event => {
         location.hash = fileLink(event.currentTarget.value)
       }}>
-        {!files.includes(active) && <option value={active}>Choose a file</option>}
+        {!files.includes(active) && <option value={active}>Choose a resource</option>}
         {files.map(path => <option value={path} key={path}>{path}</option>)}
       </select>
     </label>
     <aside className="card explorer">
-      <div className="card-heading"><h2>Files</h2></div>
+      <div className="card-heading"><h2>Resources</h2></div>
       <nav className="files" aria-label="Configuration files">
         {folders.map(folder => {
           const entries = files.filter(path => folderOf(path) === folder)
@@ -58,18 +58,17 @@ interface ReviewProps extends Pick<FileProps, 'file' | 'original' | 'onSaving' |
 
 function Review({ file, original, plan, close, onSaving, onCommitted }: ReviewProps) {
   const { state, changed } = useDashboard()
-  const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const changes = useMemo(() => diff(original ?? '', file.content), [original, file.content])
 
   async function submit() {
-    if (saving || changed || !message.trim() || !canEdit(state)) return
+    if (saving || changed || !canEdit(state)) return
     setSaving(true)
     onSaving(true)
     setError('')
     try {
-      const revision = await commit(state, file, message.trim())
+      const revision = await commit(state, file)
       onCommitted(revision)
     } catch (e) {
       setError(errorText(e))
@@ -93,22 +92,16 @@ function Review({ file, original, plan, close, onSaving, onCommitted }: ReviewPr
       {plan.changes.length > 0 && <div className="review-findings">
         <h3>Proposed changes</h3><Findings list={plan.changes} />
       </div>}
-      <label className="field">Commit message
-        <input data-focus maxLength={120} required autoComplete="off" placeholder="Describe the intended change"
-          value={message} disabled={saving} onChange={event => setMessage(event.currentTarget.value)} />
-      </label>
       <div className="note">
         <Icon name="info" />
-        <p>{state.push ? 'This commits and pushes this file to the instance repository. '
-          : 'This creates a local commit in the instance checkout. '}
-          {state.push && state.gitops.branch === 'main' && 'Flux can apply changes to watched workloads automatically. '}
-          Run <code>chomage</code> separately to reconcile host changes.</p>
+        <p>The editor will publish the reviewed resource changes to main. It preserves the file location and neighboring documents.
+          Flux applies changes automatically. Formatting and comments in this preview are for display only.</p>
       </div>
       <div className="error-text" role="alert">{changed ? 'The instance changed. Return to the editor to review the latest revision.' : error}</div>
       <div className="actions end">
         <button type="button" className="button" onClick={close} disabled={saving}>Back to editor</button>
-        <button type="submit" className="button primary" disabled={saving || changed || !message.trim()}>
-          <Icon name="revision" />{saving ? 'Committing…' : state.push ? 'Commit and push' : 'Commit changes'}
+        <button type="submit" className="button primary" disabled={saving || changed}>
+          <Icon name="revision" />{saving ? 'Committing…' : 'Commit and push'}
         </button>
       </div>
     </form>
@@ -119,7 +112,7 @@ type Validation = { status: 'pending' } | { status: 'valid'; plan: Plan } | { st
 
 function Feedback({ result, dirty }: { result?: Validation; dirty: boolean }) {
   if (!result) return null
-  if (result.status === 'pending') return <div className="feedback neutral"><Icon name="clock" />Validating this file with the instance…</div>
+  if (result.status === 'pending') return <div className="feedback neutral"><Icon name="clock" />Validating this resource with the instance…</div>
   if (result.status === 'error') return <div className="feedback warning"><Icon name="warning" />{result.error}</div>
   const blockers = result.plan.blockers.length
   return <div className={'feedback ' + (blockers ? 'warning' : 'success')}>
@@ -131,7 +124,7 @@ function Feedback({ result, dirty }: { result?: Validation; dirty: boolean }) {
 
 function Editor({ file, original, change, discard, onSaving, onCommitted }: FileProps) {
   const { state, copy, changed } = useDashboard()
-  const editable = canEdit(state)
+  const editable = canEdit(state) && !file.readOnly
   const dirty = file.content !== original
   const numbers = useRef<HTMLPreElement>(null)
   const generation = useRef(0)
@@ -167,13 +160,10 @@ function Editor({ file, original, change, discard, onSaving, onCommitted }: File
       <span className={'status ' + (changed ? 'warning' : valid ? 'success' : dirty ? 'pending' : 'neutral')}>
         {changed ? 'Outdated' : !editable ? 'Read only' : valid ? 'Validated' : dirty ? 'Draft' : 'Committed'}
       </span>
-      <button className="icon-button" title="Copy file" aria-label="Copy file" onClick={() => copy(file.content)}>
+      <button className="icon-button" title="Copy resource" aria-label="Copy resource" onClick={() => copy(file.content)}>
         <Icon name="copy" />
       </button>
     </div>
-    {file.documents && file.documents.length > 1 && <div className="stream-resources" aria-label="Resources in this file">
-      {file.documents.map(doc => <span key={doc.kind + '/' + doc.name}>{doc.kind} <strong>{doc.name}</strong></span>)}
-    </div>}
     <div className="editor-body">
       <pre ref={numbers} className="numbers" aria-hidden="true">{lines}</pre>
       <textarea className="source" aria-label="YAML configuration" readOnly={!editable} autoComplete="off"
@@ -221,8 +211,8 @@ export function Configuration({ selected, draft, ...controls }: ConfigurationPro
     <div className="workspace">
       <FileList active={path} draft={draft} />
       {file ? <Editor key={path} {...controls} file={file} original={original?.content} />
-        : <Panel title="File unavailable"><div className="card-body">
-          <p className="hint">{state.files.length ? 'Choose a file from the current revision.' : 'No public YAML files are available. Protected documents stay in Git.'}</p>
+        : <Panel title="Resource unavailable"><div className="card-body">
+          <p className="hint">{state.files.length ? 'Choose a resource from the current revision.' : 'No public YAML resources are available. Protected documents stay in Git.'}</p>
         </div></Panel>}
     </div>
   </>

@@ -22,24 +22,18 @@ The tests use synthetic API responses. The Vite development server only serves t
 - **Git desired** shows the instance revision and its declared inventory.
 - **Flux applied** shows the last reported applied revision. Compare it with the current `main` revision. The reconciliation view also shows which revision Flux has fetched.
 - **Application status** counts the current conditions for applications matching Git. Select an application to see its reason and next action. Missing, stale or unreadable observations appear as unknown.
-- The infrastructure plan lists blockers separately from proposed changes. Machine timestamps are independent of Application and Flux timestamps.
+- The dashboard does not run a bootstrap plan. Machine timestamps are independent of Application and Flux timestamps.
 
 The frontend requests `GET api/state` every 30 seconds while visible and when the page becomes visible again. A failed refresh preserves the last snapshot with a warning and its retrieval time. Observation times come from the API.
 
-## Edit one document
+## Edit an Application
 
-Open **Configuration** or follow a resource’s configuration link. The editor works on complete public YAML files at any permitted path. A file can contain multiple resources separated by `---`. Its resource list shows the names and kinds of the documents that share it. A stream containing a Key or unsupported fields stays outside the editor.
+Open **Configuration** or follow a resource link. Each YAML view represents one public resource from the editor service. Its display path identifies its kind and name. The editor selects the actual Git location. Keys and protected Application specifications stay out of the browser.
 
-Choose **New application** to copy an existing approved application to a new path. Supply a distinct resource name and any unused relative YAML filename. Only applications with public, nonprivileged values are available as templates. New packages and package version changes require review directly in Git.
+Choose **New application** to start from an approved template. Supply a distinct name and an optional authorized namespace. Leave the field blank for the default group. New trust boundaries require bootstrap.
 
-1. Edit the YAML. Keep sensitive values out of the document. The draft stays in page memory.
-2. Select **Validate** or press Ctrl+S or Command+S. The browser sends the file and base revision to `POST api/validate`. Editing the draft invalidates its previous check.
-3. Select **Review changes**, inspect the diff and plan, then enter a commit message. The final action identifies whether the backend will make a local commit or also push it. Only this action sends `POST api/commit`.
+1. Edit public values. Drafts stay in page memory.
+2. Select **Validate** or press Ctrl+S or Command+S. The backend requests an editor preview against the loaded revision.
+3. Select **Review changes** and inspect the resource diff. **Commit and push** publishes the reviewed change through the editor. Only the editor handles Git and its commit message.
 
-A changed Git revision, live Flux binding or Git credential blocks submission. When the repository and underlying document are unchanged, select **Update and keep draft** and validate again. If upstream edited the same document, copy the draft before loading the latest version and reconciling the two edits. Closing or reloading the browser can lose an uncommitted draft.
-
-Flux can reconcile watched workload changes after a push. Use `chomage --plan` and `chomage` in the instance checkout for host operations.
-
-## Integration
-
-The API boundary is in [src/api.ts](src/api.ts). Both write endpoints receive a JSON object containing `revision`, `path`, `content` and `message`, plus the `X-Chomage-CSRF` header. The editor requires a revision, an edit grant and a token. The server owns authentication, authorization, file selection, secret exclusion, validation and optimistic concurrency. The frontend stores no credentials in browser storage.
+The [API client](src/api.ts) sends the resource display key, content and revision with a same-origin CSRF header. The dashboard backend retains the editor approval. If another preview or a revision change invalidates your draft, refresh and validate again. Copy drafts before reloading the browser.

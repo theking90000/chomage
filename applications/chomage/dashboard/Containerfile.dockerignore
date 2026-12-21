@@ -1,7 +1,5 @@
 # build_image.py stages only these exact paths from the Git index. No globs.
 **
-!applications/chomage/dashboard/Containerfile.amd64.sha256
-!applications/chomage/dashboard/Containerfile.arm64.sha256
 !go.mod
 !go.sum
 !configuration/intent/application_identity.go
@@ -28,10 +26,10 @@
 !integrations/flux/source/digest.go
 !integrations/flux/source/permission.go
 !integrations/flux/source/status.go
-!integrations/gitaccess/ssh.go
+!configuration/editor/transaction.go
+!integrations/flux/source/ready.go
 !applications/chomage/dashboard/backend/access.go
 !applications/chomage/dashboard/backend/documents.go
-!applications/chomage/dashboard/backend/git.go
 !applications/chomage/dashboard/backend/main.go
 !applications/chomage/dashboard/backend/server.go
 !applications/chomage/dashboard/backend/telemetry.go

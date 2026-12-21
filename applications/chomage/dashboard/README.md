@@ -1,68 +1,29 @@
 # Chomage dashboard
 
-The [React frontend](frontend/README.md) and [Go backend](backend/) share one OCI image. Dashboard publishing is paused. The legacy deployment examples use the retired RepositoryApplication model and do not describe an installation on the current platform.
-
-The backend reads the configured Flux binding and fetches the instance's `main` branch using a pinned SSH reader. With existing read access to named Applications it reports their current conditions alongside the Git and Flux revisions. Missing access appears as unknown. A separate writer allows reviewed Git edits. The dashboard never runs bootstrap or applies cluster changes.
+The [React frontend](frontend/README.md) and [Go backend](backend/) share one OCI image. Dashboard publishing remains paused. The [example](examples/README.md) uses the current Application and Permission resources.
 
 ## Editing boundaries
 
-- A repository may use any ordinary relative `.yaml` paths. A stream can contain multiple documents separated by `---`. The dashboard identifies each `chomage.dev/v1` resource by `kind` and `metadata.name` and links to the original file.
-- The backend checks the entire instance with the shared intent decoder. The editor receives a file only if every document is a public Cluster, Registry, Machine, RetiredMachine or Application. A Key, an Application with a declared Permission, an unrecognized application field or a suspected credential withholds the entire stream. Mixed streams remain editable in Git. For browser editing, keep public resources in a separate file from the Key.
-- Web edits preserve cluster settings, machine identity, provisioning, membership, package and version pins, permission fields and image repository. Ordinary applications allow changes to image digests, CPU and memory requests and limits, replicas, machine placement and messages. Applications configured with Git access keep their image and access settings locked. The server checks existing values and the shape of the document. It does not execute Helm or prove that a new image exists.
-- **New application** creates one document at an unused path. Choose an existing public template without Git or registry credentials. The backend verifies the package, version and protected value set against the approved instances in Git. Copying an Application carries no platform grants. Review new package pins directly in Git and provision access separately.
-- A draft stays in browser memory. Validation makes no Git changes. The final submission fetches `main` again, checks the base revision, validates the candidate tree, pushes without force and verifies the remote head with the reader.
-- The backend uses a disposable, shallow bare repository with a 32 MiB tracked-content limit, at most 4,096 entries up to 12 MiB of YAML streams and at most 4 MiB of selected public files. Keep large archives outside the instance Git repository.
+The backend connects to the [editor](../editor/README.md) with a short-lived, audience-specific ServiceAccount token. It reads the editor CA from Kubernetes on each request. The browser receives a CSRF nonce. The backend keeps credentials and editor approvals out of responses. The image contains no Git or SSH client.
 
-## Build the image
+- The editor lists authorized resources from one revision of main. The dashboard renders public declarations individually, excluding Keys, isolated applications and unsupported fields from YAML views. Labels like `Application/welcome.yaml` identify a resource in the UI. The editor owns Git placement and preserves surrounding documents.
+- With editing enabled, an ordinary Application can change a supported scalar such as replicas, CPU, memory, image digest or message. Infrastructure declarations remain read-only. Package and version changes, privileged clients and arbitrary chart values require direct review in Git.
+- **New application** starts from an existing public template. A blank namespace selects the default group. Named groups require additional editor permission. Creating a trust boundary requires bootstrap. An installed application cannot change groups in place.
+- **Validate** requests an editor preview against the original revision. The backend requires exactly one change matching the reviewed resource and retains only one pending approval. Submission requires an exact match to the draft. A restart, concurrent review or upstream change may require another validation. The editor rechecks authority and the Git revision before publishing.
+- Live Application conditions and Flux revisions are independent observations. Unavailable read access leaves them unknown. A successful commit records intent and never proves rollout.
 
-From a reviewed product checkout, run [build_image.py](build_image.py) with Linux, Git, Python 3.11+, rootless Podman 5 and a static QEMU executable for the other architecture. An AMD64 workstation needs `qemu-aarch64-static`. An ARM64 workstation needs `qemu-x86_64-static`. Choose a new output directory. The command creates local tags under `localhost/chomage-dashboard:packaging-…` and a portable OCI layout containing a single named `dashboard` index for Linux AMD64 and ARM64. It never publishes images.
+## Build and verification
 
-```sh
-mkdir -p .cache
-python3 applications/chomage/dashboard/build_image.py .cache/dashboard.oci
-```
-
-The [allowlist](Containerfile.dockerignore) selects regular files from the **Git index** into a private staging directory. Review staged edits first. Unstaged edits, untracked files, Git metadata, local dependencies and credential directories stay outside the build context. Add exact paths to the allowlist when adding source files.
-
-The [Containerfile](Containerfile) runs Node and Go natively and cross-compiles the Go server. All base images are pinned by digest. The first build reads public dependencies from Docker Hub, npm, the Go module proxy and Alpine. Each Alpine target supplies its own trusted package keys. The complete [AMD64](Containerfile.amd64.sha256) and [ARM64](Containerfile.arm64.sha256) package sets must match their SHA-256 locks. If the Alpine repository changes, review the new signed packages and refresh both locks before rebuilding. `--offline` requires warmed Podman layers. `--no-cache` rebuilds every stage to check reproducibility on the same toolchain.
-
-Both images must pass the loopback health probe, page and asset retrieval, temporary Git initialization and SSH startup as UID 65532 with a read-only root, no capabilities and no external network. Only the foreign smoke test mounts a private copy of QEMU. The build requires no binfmt registration. User-mode emulation checks individual binaries but cannot exercise nested foreign process launches on a host without binfmt. The smoke tests use no cluster credentials or Git remote.
-
-Keep the printed **Index** digest separately. It identifies the compressed multi-architecture image, which can differ from Podman's local IDs. To check a transferred layout offline, supply that trusted digest to [audit_image.py](audit_image.py).
+Run the following checks from this directory after installing frontend dependencies as described in the [frontend guide](frontend/README.md).
 
 ```sh
-python3 applications/chomage/dashboard/audit_image.py .cache/dashboard.oci "$INDEX_DIGEST"
+go test ./backend
+npm --prefix frontend test
+npm --prefix frontend run build
+python3 chart-tests/check.py
+node tests/dashboard_browser.cjs
 ```
 
-The audit verifies all descriptors and layer hashes, both executable architectures, the entrypoint and the runtime user without running the image. An independent check is `skopeo inspect --raw oci:.cache/dashboard.oci:dashboard | sha256sum`. Before using the digest, confirm the registry serves the same index.
+The browser check uses a synthetic API with Chromium. If Playwright is installed as a standalone CLI, set `PLAYWRIGHT_MODULE="$(dirname "$(realpath "$(command -v playwright)")")"`.
 
-## Test locally
-
-The test suite uses Linux, Go 1.26, Node.js matching [package.json](frontend/package.json), npm, Git, Playwright, Chromium, Helm, Python and PyYAML. Populate the Go and npm caches before an offline run. Set `GOMODCACHE` if your modules live outside the repository cache.
-
-```sh
-export GOMODCACHE="${GOMODCACHE:-$PWD/.cache/go-mod}"
-export GOCACHE="${GOCACHE:-$PWD/.cache/go-build}"
-export npm_config_cache="$PWD/.cache/npm"
-go mod download
-npm --prefix applications/chomage/dashboard/frontend ci --ignore-scripts
-```
-
-With those dependencies present, run the checks without fetching packages.
-
-```sh
-GOPROXY=off GOTOOLCHAIN=local go test -race -count=1 ./applications/chomage/dashboard/backend
-npm --offline --prefix applications/chomage/dashboard/frontend test
-python3 applications/chomage/dashboard/chart-tests/check.py
-node applications/chomage/dashboard/tests/dashboard_browser.cjs
-```
-
-The [browser test](tests/dashboard_browser.cjs) uses a locally installed Playwright module and its Chromium by default. If Playwright is installed as a standalone npm CLI and Chromium is supplied by the operating system, use this equivalent invocation.
-
-```sh
-PLAYWRIGHT_MODULE="$(dirname "$(realpath "$(command -v playwright)")")" \
-CHROMIUM="$(command -v chromium-browser)" \
-node applications/chomage/dashboard/tests/dashboard_browser.cjs
-```
-
-Keep loopback port 8080 free for the test. It builds both components, starts the real backend in read-only and editable modes against a temporary bare Git repository, and blocks browser requests outside the local origin. It checks mobile navigation, denied access changes, a concurrent Git update, draft retention and one-file commits to an application and the dashboard memory request, rejection of changes to its own code and permissions, plus creation at a custom path. It deletes its temporary fixture when finished. No cluster, deploy key, remote repository or public endpoint is used.
+[build_image.py](build_image.py) uses rootless Podman to build and check a portable OCI layout with native and emulated Linux targets. It stages only exact files from the Git index listed in [Containerfile.dockerignore](Containerfile.dockerignore). Inspect the image offline with `python3 audit_image.py <layout> <trusted-index-digest>`.

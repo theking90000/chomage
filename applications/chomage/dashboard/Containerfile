@@ -16,7 +16,7 @@ ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=https://proxy.golang.org
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY configuration/intent/ ./configuration/intent/
-COPY integrations/gitaccess/ ./integrations/gitaccess/
+COPY configuration/editor/ ./configuration/editor/
 COPY integrations/flux/source/ ./integrations/flux/source/
 COPY applications/chomage/dashboard/backend/ ./applications/chomage/dashboard/backend/
 ARG TARGETARCH
@@ -24,27 +24,8 @@ RUN --network=none GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -trimp
     -o /out/dashboard ./applications/chomage/dashboard/backend
 
 FROM ${TARGET_BASE} AS target
-FROM --platform=${BUILDPLATFORM} docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
-COPY --from=target / /rootfs/
-COPY applications/chomage/dashboard/Containerfile.*.sha256 /locked/
-WORKDIR /deps
-ARG TARGETARCH
-# Use the target's trusted signing keys, then match the full dependency set.
-RUN set -eu; \
-    case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac; \
-    test "$(cat /rootfs/etc/apk/arch)" = "$arch"; \
-    apk --root /rootfs --arch "$arch" --repositories-file /dev/null \
-        -X https://cdn.alpinelinux.org/v3.25/main --no-cache fetch --recursive git openssh-client-default; \
-    sha256sum *.apk | cmp - "/locked/Containerfile.$TARGETARCH.sha256"
-RUN --network=none set -eu; \
-    apk --root /rootfs --arch "$(cat /rootfs/etc/apk/arch)" --repositories-file /dev/null \
-        --no-network --no-scripts --no-commit-hooks --no-logfile add /deps/*.apk; \
-    echo 'dashboard:x:65532:' >> /rootfs/etc/group; \
-    echo 'dashboard:x:65532:65532:dashboard:/nonexistent:/sbin/nologin' >> /rootfs/etc/passwd; \
-    test -x /rootfs/usr/bin/git && test -x /rootfs/usr/bin/ssh
-
 FROM scratch
-COPY --from=runtime /rootfs/ /
+COPY --from=target / /
 COPY --from=server /out/dashboard /usr/local/bin/dashboard
 COPY --from=web /src/dist/ /opt/chomage/web/
 USER 65532:65532

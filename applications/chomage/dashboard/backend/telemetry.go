@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -25,12 +26,12 @@ type kubeReader struct {
 // No kubeconfig, proxy, redirects, impersonation, or executable auth plugins.
 // Fetch the projected token anew to follow service-account key rotation.
 func inCluster() (kubeReader, error) {
-	token, e := smallFile(accountDir, "token", 16<<10, false)
+	token, e := os.ReadFile(accountDir + "/token")
 	if e != nil || len(bytes.TrimSpace(token)) == 0 {
 		return kubeReader{}, errBinding
 	}
 	defer clear(token)
-	ca, e := smallFile(accountDir, "ca.crt", 256<<10, false)
+	ca, e := os.ReadFile(accountDir + "/ca.crt")
 	pool := x509.NewCertPool()
 	if e != nil || !pool.AppendCertsFromPEM(ca) {
 		return kubeReader{}, errBinding
@@ -41,7 +42,10 @@ func inCluster() (kubeReader, error) {
 }
 
 func (k kubeReader) get(ctx context.Context, path string, value any) bool {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://kubernetes.default.svc/apis/"+path, nil)
+	if !strings.HasPrefix(path, "/api/") {
+		path = "/apis/" + path
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://kubernetes.default.svc"+path, nil)
 	if err != nil {
 		return false
 	}
@@ -121,7 +125,7 @@ func (k kubeReader) binding(ctx context.Context, reference string) (grant, gitOp
 		return grant{}, gitOpsView{}, errBinding
 	}
 	spec := source.Spec
-	if !validRemote(spec.URL) || len(spec.Ref) != 1 || spec.Ref["branch"] != "main" || spec.RecurseSubmodules || spec.Include != nil || spec.Provider != "" && spec.Provider != "generic" {
+	if canonical, err := intent.SSHRepository(spec.URL); err != nil || canonical != spec.URL || len(spec.Ref) != 1 || spec.Ref["branch"] != "main" || spec.RecurseSubmodules || spec.Include != nil || spec.Provider != "" && spec.Provider != "generic" {
 		return grant{}, gitOpsView{}, errBinding
 	}
 	g := gitOpsView{Repository: spec.URL, Branch: spec.Ref["branch"], Sync: ns, Workload: syncer.Spec.TargetNamespace}
@@ -138,15 +142,11 @@ func (k kubeReader) binding(ctx context.Context, reference string) (grant, gitOp
 	case a == fluxsource.Ready && b == fluxsource.Ready && g.Desired != "" && fluxsource.RevisionMatches(syncer.live(), syncer.Kind, fetched):
 		g.Ready = new(true)
 	}
-	scope := grant{
-		Reference: reference, URL: g.Repository, Target: g.Workload,
-		SyncUID: syncer.Metadata.UID, SourceUID: source.Metadata.UID,
-		SyncGeneration: syncer.Metadata.Generation, SourceGeneration: source.Metadata.Generation,
-	}
+	scope := grant{Reference: reference, Target: g.Workload}
 	return scope, g, nil
 }
 
-// Read only the named declarations from this checkout. A healthy Flux sync
+// Read only the named declarations from this editor snapshot. A healthy Flux sync
 // or a same-name workload is insufficient evidence of Application readiness.
 func (k kubeReader) applications(ctx context.Context, views []applicationView, scope grant, desired map[string]intent.Application) {
 	syncNS, syncName, ok := splitRef(scope.Reference)
