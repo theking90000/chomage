@@ -1,0 +1,438 @@
+#apps {
+  .num {
+    background: #ffe486;
+  }
+  .head p {
+    max-width: 33ch;
+  }
+
+  .dash {
+    display: grid;
+    grid-template-columns: 1.32fr 1fr;
+  }
+  .list {
+    padding: 3.5vw clamp(20px, 2.6vw, 42px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .list h3 {
+    font-size: 24px;
+  }
+  .list .pill {
+    background: #efe8ff;
+    border: none;
+  }
+  table {
+    width: 100%;
+    border-spacing: 0;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 15px;
+    white-space: nowrap;
+    margin: 24px 0;
+  }
+  th {
+    font-size: 12px;
+    color: #666463;
+    font-weight: 500;
+  }
+  td,
+  th {
+    padding: 14px 10px;
+    border-bottom: 1px solid #dfded9;
+  }
+  td:first-child {
+    width: 32%;
+    font-weight: 600;
+  }
+  td:last-child {
+    width: 34px;
+  }
+  tr {
+    position: relative;
+  }
+  /* The button is the only focus target, with a hit area across the row. */
+  td button::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  tbody tr:hover,
+  tr:has([aria-pressed="true"]) {
+    background: #f0edff;
+  }
+  tr:has([aria-pressed="true"]) td:last-child {
+    color: var(--blue);
+  }
+  .appicon {
+    height: 34px;
+    width: 34px;
+    display: grid;
+    place-items: center;
+    background: #ffdd71;
+    border-radius: 9px;
+  }
+  tr:nth-child(2) .appicon {
+    background: #b7e9c2;
+  }
+  tr:nth-child(3) .appicon {
+    background: #c9dcff;
+  }
+  .status {
+    font-size: 13px;
+    gap: 7px;
+  }
+  .dot[data-status="Starting"] {
+    background: #ff762b;
+  }
+
+  .code {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: #fff0c3;
+    align-items: center;
+    text-align: center;
+    padding: 30px;
+  }
+  .code .model {
+    width: clamp(95px, 10vw, 155px);
+    margin-bottom: 16px;
+  }
+  .code p {
+    max-width: 29ch;
+    font-size: 16px;
+    margin: 9px auto 16px;
+  }
+  .code h3 {
+    font-size: clamp(24px, 2vw, 34px);
+  }
+  #inspectFile {
+    border-bottom: 1px solid;
+    font-weight: 600;
+    font-size: 14px;
+  }
+  dialog {
+    border: 1px solid var(--ink);
+    border-radius: 24px;
+    width: min(440px, 90%);
+    padding: 26px;
+    background: #f8f6ff;
+    color: var(--ink);
+    text-align: left;
+  }
+  dialog::backdrop {
+    background: #14111e60;
+    backdrop-filter: blur(4px);
+  }
+  pre {
+    font: clamp(12px, 3vw, 15px)/1.64 var(--mono);
+    letter-spacing: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 18px 0;
+    min-height: 21.1em;
+  }
+  code {
+    font: inherit;
+  }
+  pre b {
+    color: #4b36c4;
+    font-weight: 500;
+  }
+  dialog .micro {
+    font-weight: bold;
+    font-size: 14px;
+  }
+  dialog .btn {
+    font-size: 14px;
+  }
+  dialog .more {
+    font-size: 13px;
+  }
+  dialog .round {
+    height: 35px;
+    width: 35px;
+  }
+
+  .business {
+    display: flex;
+    align-items: center;
+    margin-top: 22px;
+    border-radius: 22px;
+    background: #e5e0ff;
+    padding: 24px 3.2%;
+    gap: 30px;
+  }
+  .businessTitle {
+    flex-shrink: 0;
+  }
+  .businessTitle .kicker {
+    font-size: 11px;
+    margin-bottom: 12px;
+  }
+  .businessFlow {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+  }
+  .businessFlow > div {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    min-width: 108px;
+    text-align: center;
+  }
+  .businessFlow .icon {
+    width: 75px;
+  }
+  .businessFlow small {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .businessFlow b {
+    font-size: 14px;
+  }
+  .businessFlow .pill {
+    min-height: 40px;
+    padding: 8px 18px;
+  }
+  .switch {
+    display: inline-flex;
+    justify-content: center;
+    gap: 4px;
+    padding: 3px;
+    border: 1px solid #ccc9c2;
+    border-radius: 30px;
+    background: var(--white);
+  }
+  .switch button {
+    font-size: 13px;
+    padding: 8px 12px;
+    line-height: 1.3;
+    border-radius: 30px;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .switch button:hover {
+    background: #e8e4da;
+  }
+  .switch button[aria-pressed="true"] {
+    background: var(--ink);
+    color: white;
+  }
+  .line {
+    flex: 1;
+    border-top: 2px dashed #478755;
+    position: relative;
+  }
+  .line::after {
+    content: "";
+    position: absolute;
+    top: -5px;
+    right: 0;
+    width: 7px;
+    height: 7px;
+    border-top: 2px solid #478755;
+    border-right: 2px solid #478755;
+    transform: rotate(45deg);
+  }
+  .busy .line::before {
+    content: "";
+    position: absolute;
+    top: -6px;
+    background: #287a40;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    opacity: 0;
+    animation: album-transfer 0.82s linear;
+  }
+  .busy .line:nth-of-type(2)::before {
+    animation-delay: 0.83s;
+  }
+  .busy .icon {
+    animation: album-check 1.65s ease-in-out;
+  }
+
+  @media (max-width: 1100px) {
+    td,
+    th {
+      padding: 13px 7px;
+    }
+    .version {
+      display: none;
+    }
+  }
+  @media (max-width: 1050px) {
+    .business {
+      display: block;
+    }
+    .businessTitle {
+      text-align: center;
+    }
+    .businessTitle .kicker {
+      justify-content: center;
+    }
+    .businessFlow {
+      margin: 18px auto 0;
+      max-width: 640px;
+    }
+  }
+  @media (max-width: 900px) {
+    .dash {
+      grid-template-columns: 100%;
+    }
+    .head p {
+      max-width: 49ch;
+    }
+    .version {
+      display: table-cell;
+    }
+    .list {
+      padding-inline: 25px;
+    }
+  }
+  @media (max-width: 680px) {
+    .list {
+      padding-inline: 12px;
+    }
+    .list h3 {
+      font-size: 19px;
+    }
+    .list .pill {
+      font-size: 11px;
+      padding: 7px 8px;
+    }
+    .version,
+    .updates {
+      display: none;
+    }
+    .status {
+      gap: 6px;
+      font-size: 12px;
+    }
+    td,
+    th {
+      padding: 12px 4px;
+      font-size: 13px;
+    }
+    .appicon {
+      height: 27px;
+      width: 27px;
+    }
+    td .row {
+      gap: 6px;
+    }
+    td:last-child {
+      width: 20px;
+    }
+    .switch {
+      gap: 1px;
+    }
+  }
+  @media (max-width: 620px) {
+    .code {
+      display: grid;
+      grid-template-columns: 27% 1fr;
+      gap: 6px 15px;
+      padding: 22px 18px;
+      text-align: left;
+      justify-items: start;
+    }
+    .code .model {
+      width: 100%;
+      grid-row: 1/3;
+      margin: 0;
+    }
+    .code h3 {
+      font-size: 20px;
+      margin-bottom: 6px;
+    }
+    .code p {
+      font-size: 14px;
+      margin: 0;
+    }
+    #inspectFile {
+      font-size: 13px;
+    }
+  }
+  @media (max-width: 570px) {
+    .businessFlow {
+      gap: 4px;
+    }
+    .businessFlow > div {
+      min-width: 0;
+      width: 28%;
+    }
+    .businessFlow > div:first-child {
+      width: 31%;
+    }
+    .switch {
+      flex-direction: column;
+      border-radius: 16px;
+    }
+    .businessFlow small,
+    .businessFlow b {
+      font-size: 11px;
+      line-height: 1.2;
+    }
+    .businessFlow .icon {
+      width: 74%;
+    }
+    .switch button {
+      font-size: 12px;
+      padding: 5px 9px;
+    }
+    .businessFlow .pill {
+      padding: 5px 9px;
+      min-height: 30px;
+      gap: 4px;
+    }
+    .businessFlow .dot {
+      width: 6px;
+      height: 6px;
+    }
+    .business {
+      padding: 22px 10px;
+    }
+    .business h3 {
+      font-size: 23px;
+    }
+    pre {
+      min-height: 0;
+    }
+  }
+  @media (max-width: 390px) {
+    .list > .spread {
+      flex-wrap: wrap;
+    }
+    dialog {
+      padding: 18px;
+    }
+    dialog .spread {
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+  }
+}
+
+@keyframes album-transfer {
+  from {
+    left: 0;
+    opacity: 1;
+  }
+  to {
+    left: 100%;
+    opacity: 1;
+  }
+}
+
+@keyframes album-check {
+  to {
+    transform: rotate(360deg);
+  }
+}

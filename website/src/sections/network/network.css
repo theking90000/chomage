@@ -1,0 +1,278 @@
+#mesh {
+  display: grid;
+  grid-template-columns: 37% 62%;
+  gap: 1%;
+  align-items: center;
+  padding-block: clamp(64px, 7.8vw, 130px);
+}
+#mesh .num {
+  background: #dcd3ff;
+}
+#mesh h2 {
+  max-width: 11ch;
+}
+#mesh p {
+  text-wrap: balance;
+  max-width: 26ch;
+  margin-bottom: 0;
+}
+#fabric {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  aspect-ratio: 1280/1024;
+  align-self: center;
+  justify-self: center;
+  max-width: max(600px, 132svh);
+}
+#fabric::before {
+  content: "";
+  position: absolute;
+  inset: 73% 10% 3%;
+  border-radius: 50%;
+  background: #32244e40;
+  filter: blur(clamp(10px, 1.35vw, 25px));
+}
+#fabric .maquette,
+#fabric .ports {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: auto;
+}
+#fabric .maquette {
+  filter: drop-shadow(0 5px 3px #331e5614);
+}
+#fabric .cut {
+  stroke-width: 10;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#fabric .parcel {
+  filter: drop-shadow(0 5px 2px #240e39ad) drop-shadow(4px 11px 6px #1609314d);
+}
+#fabric .parcel use {
+  transform: translateX(-112px);
+}
+#fabric .leftLink {
+  --movement: toParis;
+  transform: translate(448px, 241px);
+}
+#fabric .rightLink {
+  --movement: toBerlin;
+  transform: translate(850px, 248px);
+}
+#fabric .homeLink {
+  --movement: homeTransit;
+  opacity: 0;
+}
+#fabric .stranger {
+  --movement: deniedTransit;
+  transform: translate(651px, 260px);
+}
+#fabric .refused {
+  --movement: blockShield;
+}
+#fabric .allowed {
+  --movement: acceptShield;
+  opacity: 0;
+}
+#fabric .rightLink use {
+  transform: translateX(-2128px);
+}
+#fabric[data-active="true"] :is(.parcel, .refused, .allowed) {
+  animation: var(--movement) 9s linear 0.92s infinite both;
+}
+#fabric[data-active="true"] .parcel use {
+  animation: turnPacket 2.25s steps(18) 0.92s infinite alternate both;
+}
+#fabric[data-active="true"] .rightLink use {
+  animation-direction: alternate-reverse;
+}
+@keyframes turnPacket {
+  from {
+    transform: translateX(-112px);
+  }
+  to {
+    transform: translateX(-2128px);
+  }
+}
+/* A lock travels up from the house, through the gateway and out to the two sites.
+   Its return follows the same connections in reverse. */
+@keyframes homeTransit {
+  0%,
+  72%,
+  100% {
+    opacity: 0;
+    transform: translate(651px, 482px) scale(0.3);
+  }
+  3%,
+  69% {
+    opacity: 1;
+    transform: translate(651px, 451px);
+  }
+  8%,
+  64% {
+    opacity: 1;
+    transform: translate(651px, 420px) scale(0.85);
+  }
+  10%,
+  62% {
+    opacity: 0;
+    transform: translate(651px, 387px) scale(0.25);
+  }
+  12%,
+  60% {
+    opacity: 0;
+    transform: translate(651px, 308px) scale(0.25);
+  }
+  15%,
+  57% {
+    opacity: 1;
+    transform: translate(651px, 277px);
+  }
+  18%,
+  54% {
+    opacity: 1;
+    transform: translate(651px, 260px) scale(0.87);
+  }
+  21%,
+  51% {
+    opacity: 0;
+    transform: translate(651px, 235px) scale(0.3);
+  }
+}
+@keyframes toParis {
+  0%,
+  21%,
+  51%,
+  100% {
+    opacity: 0;
+    transform: translate(544px, 208px) scale(0.35);
+  }
+  24%,
+  48% {
+    opacity: 1;
+    transform: translate(500px, 222px);
+  }
+  28%,
+  44% {
+    opacity: 1;
+    transform: translate(448px, 241px);
+  }
+  32%,
+  40% {
+    opacity: 1;
+    transform: translate(408px, 264px);
+  }
+  35%,
+  37% {
+    opacity: 0;
+    transform: translate(353px, 302px) scale(0.4);
+  }
+}
+@keyframes toBerlin {
+  0%,
+  21%,
+  51%,
+  100% {
+    opacity: 0;
+    transform: translate(760px, 212px) scale(0.35);
+  }
+  24%,
+  48% {
+    opacity: 1;
+    transform: translate(800px, 226px);
+  }
+  28%,
+  44% {
+    opacity: 1;
+    transform: translate(850px, 248px);
+  }
+  32%,
+  40% {
+    opacity: 1;
+    transform: translate(888px, 270px);
+  }
+  35%,
+  37% {
+    opacity: 0;
+    transform: translate(916px, 298px) scale(0.4);
+  }
+}
+@keyframes acceptShield {
+  0%,
+  8%,
+  21%,
+  59%,
+  72%,
+  100% {
+    opacity: 0;
+  }
+  10%,
+  18%,
+  61%,
+  69% {
+    opacity: 1;
+  }
+}
+@keyframes deniedTransit {
+  0%,
+  77% {
+    opacity: 0;
+    transform: translate(651px, 235px) scale(0.35);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(651px, 270px);
+  }
+  85% {
+    opacity: 1;
+    transform: translate(651px, 288px);
+  }
+  88% {
+    opacity: 1;
+    transform: translate(651px, 271px) rotate(12deg);
+  }
+  91%,
+  100% {
+    opacity: 0;
+    transform: translate(651px, 239px) rotate(20deg) scale(0.55);
+  }
+}
+@keyframes blockShield {
+  0%,
+  84%,
+  99%,
+  100% {
+    opacity: 0;
+  }
+  86%,
+  96% {
+    opacity: 1;
+  }
+}
+@media (max-width: 850px) {
+  #mesh {
+    grid-template-columns: 100%;
+    gap: 32px;
+  }
+  #fabric {
+    width: 100%;
+    max-width: 590px;
+    margin: auto;
+  }
+  #mesh h2 {
+    max-width: 100%;
+  }
+  #mesh p {
+    max-width: 38ch;
+    margin-top: 16px;
+  }
+}
+@media (max-width: 540px) {
+  #mesh h2 {
+    max-width: 11ch;
+  }
+}

@@ -1,0 +1,170 @@
+#how .num {
+  background: #dccfff;
+}
+#how .side > p {
+  max-width: 31ch;
+}
+#how {
+  #loop {
+    padding: clamp(22px, 2.4vw, 36px);
+    background-color: #e4ddff;
+    background-image: radial-gradient(#3822b31c 0.9px, transparent 1px);
+    background-size: 16px 16px;
+  }
+  #count {
+    font-size: clamp(20px, 1.8vw, 30px);
+    letter-spacing: -0.04em;
+  }
+  #count span {
+    font-size: 16px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+  .pods {
+    gap: 4%;
+    padding: 42px 0 30px;
+  }
+  .pod {
+    position: relative;
+    width: 24%;
+    max-width: 145px;
+    transition:
+      opacity 0.4s,
+      transform 0.4s;
+    aspect-ratio: 104/112;
+    background: url("./pod.svg") center/contain no-repeat;
+    filter: drop-shadow(0 11px 6px #59389930);
+  }
+  :is([data-action="Detect"], [data-action="Compare"]) .pod:last-child {
+    opacity: 0.15;
+    transform: translateY(12px) scale(0.9);
+    filter: grayscale(1);
+  }
+  [data-action="Replace"] .pod:last-child {
+    animation: pod-land 1.1s ease both;
+  }
+
+  .steps {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: clamp(13px, 1.08vw, 17px);
+  }
+  .steps b {
+    font-weight: 600;
+    border-radius: 8px;
+    padding: 6px 9px;
+    transition: background 0.3s;
+  }
+  .steps b.on {
+    background: var(--ink);
+    color: white;
+  }
+  .steps .i {
+    width: 1em;
+  }
+  .plot {
+    margin: 18px 0 0;
+    background: #ffffffa8;
+    border-radius: 14px;
+    padding: 13px 18px;
+  }
+  .plot svg {
+    width: 100%;
+    height: 78px;
+  }
+  .trace {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0.86;
+    animation: plot-draw 5s linear forwards;
+  }
+
+  .legend {
+    gap: 18px;
+    font-size: 12px;
+  }
+  .legend span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend span:before {
+    content: "";
+    width: 16px;
+    border-top: 3px solid var(--blue);
+  }
+  .legend span + span:before {
+    border-top: 2px dashed #21194085;
+  }
+  @media (max-width: 1100px) {
+    .steps b {
+      padding: 5px;
+    }
+  }
+  @media (max-width: 900px) {
+    .steps {
+      font-size: 16px;
+    }
+    .steps b {
+      padding: 6px 10px;
+    }
+  }
+  @media (max-width: 680px) {
+    #loop {
+      padding: 16px;
+    }
+    .steps {
+      font-size: clamp(11px, 3.35vw, 15px);
+    }
+    .steps b {
+      padding: 5px 4px;
+    }
+    .steps .i {
+      width: 12px;
+    }
+    .pods {
+      padding: 26px 0 20px;
+    }
+    .plot {
+      padding: 12px;
+    }
+    .plot svg {
+      height: 52px;
+    }
+    #count {
+      font-size: 18px;
+    }
+    #count span {
+      font-size: 14px;
+    }
+  }
+  @media (max-width: 400px) {
+    #count span {
+      display: block;
+    }
+    .legend {
+      gap: 8px;
+    }
+    .legend span {
+      gap: 3px;
+    }
+    .legend span:before {
+      width: 12px;
+    }
+  }
+}
+@keyframes plot-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes pod-land {
+  from {
+    opacity: 0;
+    transform: translateY(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
