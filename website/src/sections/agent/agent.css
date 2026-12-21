@@ -66,27 +66,6 @@
     filter: drop-shadow(0 0.3cqw 0.22cqw #39144263);
   }
 
-  .verified {
-    position: absolute;
-    right: 3%;
-    top: 3%;
-    width: 19%;
-    aspect-ratio: 1;
-    display: grid;
-    place-items: center;
-    background: #128453;
-    color: white;
-    border-radius: 50%;
-    border: 0.28cqw solid white;
-    box-shadow: 0 0.35cqw 0.65cqw #142a173d;
-  }
-
-  .verified svg {
-    width: 65%;
-    height: auto;
-    stroke-width: 3;
-  }
-
   .technician {
     display: grid;
     place-items: center;
@@ -100,22 +79,18 @@
     width: 100%;
   }
 
-  .technician img {
-    width: 52%;
+  .technician img:not(.check-loop) {
+    width: 49%;
   }
 
   .scene[data-active="true"] {
     .check-loop {
-      animation: agent-check 7s linear infinite;
+      animation: agent-check 20s linear infinite;
     }
 
     /* Repair once on entry. Checks continue even when nothing changes. */
     .keycap {
       animation: restore-key 0.8s 1.4s ease-in both;
-    }
-
-    .verified {
-      animation: confirm-match 0.45s 2.45s ease-out both;
     }
   }
 
@@ -176,17 +151,5 @@
   }
   100% {
     transform: none;
-  }
-}
-
-@keyframes confirm-match {
-  0% {
-    transform: scale(0);
-  }
-  75% {
-    transform: scale(1.15);
-  }
-  100% {
-    transform: scale(1);
   }
 }
