@@ -73,6 +73,7 @@ export function Reconciliation() {
       <GitOps />
       <Panel title="Flux reconciliation"><Definitions rows={[
         ['Desired revision', <Revision value={fluxTarget(state)} />],
+        ['Fetched revision', <Revision value={gitops.desiredRevision} />],
         ['Applied revision', <Revision value={gitops.appliedRevision} />],
         ['Reconciler', <Readiness item={gitops} />],
         ['Last observation', recorded(gitops.observedAt) ? <Timestamp at={gitops.observedAt} /> : 'Unknown'],
@@ -80,7 +81,7 @@ export function Reconciliation() {
     </div>}
     <div className="note">
       <Icon name="info" />
-      <p>Run <code>bootstrap --plan</code> from the instance checkout for a fresh plan, then <code>bootstrap</code> to reconcile authorized changes.</p>
+      <p>Run <code>chomage --plan</code> from the instance checkout for a fresh plan, then <code>chomage</code> to reconcile authorized changes.</p>
     </div>
   </>
 }

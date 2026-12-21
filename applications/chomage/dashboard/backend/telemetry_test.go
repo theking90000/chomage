@@ -43,42 +43,28 @@ func fakeClient(t *testing.T, api map[string]string) kubeReader {
 }
 
 const (
-	sourcePath   = "/apis/source.toolkit.fluxcd.io/v1/namespaces/sync/gitrepositories/chomage"
-	syncPath     = "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/sync/kustomizations/chomage"
-	apps         = "/apis/apps/v1/namespaces/apps/"
-	deployments  = apps + "deployments/welcome"
-	daemonsets   = apps + "daemonsets/welcome"
-	statefulsets = apps + "statefulsets/custom"
-	releases     = "/apis/helm.toolkit.fluxcd.io/v2/namespaces/apps/helmreleases/widget"
+	sourcePath = "/apis/source.toolkit.fluxcd.io/v1/namespaces/sync/gitrepositories/chomage"
+	syncPath   = "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/sync/kustomizations/chomage"
+	appPath    = "/apis/chomage.dev/v1/namespaces/apps/applications/welcome"
+	widgetPath = "/apis/chomage.dev/v1/namespaces/apps/applications/widget"
 )
 
 func replies() map[string]string {
-	data := map[string]string{
-		"/apis/helm.toolkit.fluxcd.io/v2/namespaces/apps/helmreleases/welcome": "denied",
+	return map[string]string{
 		sourcePath: `{"apiVersion":"source.toolkit.fluxcd.io/v1","kind":"GitRepository","metadata":{"name":"chomage","namespace":"sync","generation":2,"uid":"source-id"},
  "spec":{"url":"` + sampleRepo + `","ref":{"branch":"main"}},
- "status":{"artifact":{"revision":"main@sha1:` + strings.Repeat("a", 40) + `"},
+ "status":{"artifact":{"revision":"main@sha1:` + strings.Repeat("a", 40) + `"},"observedGeneration":2,
  "conditions":[{"type":"Ready","status":"True","observedGeneration":2}]}}`,
 		syncPath: `{"apiVersion":"kustomize.toolkit.fluxcd.io/v1","kind":"Kustomization","metadata":{"name":"chomage","namespace":"sync","generation":3,"uid":"sync-id"},
  "spec":{"sourceRef":{"name":"chomage","kind":"GitRepository"},"targetNamespace":"apps"},
- "status":{"lastAppliedRevision":"main@sha1:` + strings.Repeat("b", 40) + `",
+ "status":{"lastAppliedRevision":"main@sha1:` + strings.Repeat("a", 40) + `","observedGeneration":3,
  "conditions":[{"type":"Ready","status":"True","observedGeneration":3}]}}`,
-		deployments: `{"kind":"Deployment","metadata":{"name":"welcome","namespace":"apps","generation":2},
- "spec":{"replicas":1,"private":"` + hidden + `"},
- "status":{"observedGeneration":2,"updatedReplicas":1,"readyReplicas":1,"availableReplicas":1}}`,
-		statefulsets: `{"kind":"StatefulSet","metadata":{"name":"custom","namespace":"apps","generation":5},
- "spec":{"replicas":2},"status":{"observedGeneration":5,"updatedReplicas":2,"readyReplicas":1}}`,
-		releases: `{"kind":"HelmRelease","metadata":{"name":"widget","namespace":"apps"},"spec":{"releaseName":"custom"}}`,
+		appPath: `{"apiVersion":"chomage.dev/v1","kind":"Application","metadata":{"name":"welcome","namespace":"apps","generation":2,
+ "uid":"11223344-5566-7788-9900-aabbccddeeff","labels":{"kustomize.toolkit.fluxcd.io/name":"chomage","kustomize.toolkit.fluxcd.io/namespace":"sync"}},
+ "spec":{"package":{"registry":"packages","name":"http"},"version":"1.0.0","values":{"machine":"beacon","message":"Example"}},
+ "status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True","observedGeneration":2,"reason":"ReleaseReady","message":"` + hidden + `"}]}}`,
+		widgetPath: "denied",
 	}
-	for _, kind := range []string{"deployments", "daemonsets", "statefulsets"} {
-		for _, name := range []string{"welcome", "custom", "widget"} {
-			path := apps + kind + "/" + name
-			if data[path] == "" {
-				data[path] = "missing"
-			}
-		}
-	}
-	return data
 }
 
 func observedState(t *testing.T, api map[string]string) stateView {
@@ -87,13 +73,14 @@ func observedState(t *testing.T, api map[string]string) stateView {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := snapshot.view(strings.Repeat("c", 40), "", false)
+	state := snapshot.view(strings.Repeat("a", 40), "", false)
 	k := fakeClient(t, api)
-	_, state.GitOps, err = k.binding(t.Context(), "sync/chomage")
+	scope, live, err := k.binding(t.Context(), "sync/chomage")
 	if err != nil {
 		t.Fatal(err)
 	}
-	k.workloads(t.Context(), state.Applications, state.GitOps.Workload)
+	state.GitOps = live
+	k.applications(t.Context(), state.Applications, scope, snapshot.config.Applications)
 	body, _ := json.Marshal(state)
 	if strings.Contains(string(body), hidden) || strings.Contains(string(body), "synthetic-only") {
 		t.Fatal("telemetry returned raw values")
@@ -101,71 +88,54 @@ func observedState(t *testing.T, api map[string]string) stateView {
 	return state
 }
 
-func TestIndependentFluxAndWorkloadObservations(t *testing.T) {
-	v := observedState(t, replies())
+func TestIndependentFluxAndApplicationObservations(t *testing.T) {
+	api := replies()
+	v := observedState(t, api)
 	g := v.GitOps
-	if g.Desired != strings.Repeat("a", 40) || g.Applied != strings.Repeat("b", 40) || g.Ready == nil || !*g.Ready || g.ObservedAt == "" ||
+	if g.Desired != v.Revision || g.Applied != v.Revision || g.Ready == nil || !*g.Ready || g.ObservedAt == "" ||
 		g.Repository != sampleRepo || g.Branch != "main" || g.Sync != "sync" || g.Workload != "apps" {
 		t.Fatal("Flux binding, revisions or health missing")
 	}
-	if v.ObservedAt != "" {
-		t.Fatal("fabricated a machine observation")
+	if v.ObservedAt != "" || v.Applications[1].ObservedAt != "" || v.Applications[0].State != "Ready" {
+		t.Fatal("incorrect observation scope")
 	}
-	welcome, widget := v.Applications[0], v.Applications[1]
-	if welcome.Ready == nil || !*welcome.Ready || widget.Ready == nil || *widget.Ready || widget.ObservedAt == "" {
-		t.Fatal("controller status did not describe workload health")
+	api[appPath] = strings.NewReplacer("ReleaseReady", "RegistryUnapproved", "True", "False").Replace(api[appPath])
+	v = observedState(t, api)
+	welcome := v.Applications[0]
+	if v.GitOps.Ready == nil || !*v.GitOps.Ready || welcome.State != "Blocked" || welcome.Reason != "RegistryUnapproved" ||
+		!strings.Contains(welcome.Message, "Registry/packages") || welcome.ObservedAt == "" {
+		t.Fatal("a successful Flux sync hid an application blocker")
 	}
 }
 
 func TestOptionalReadsRemainUnknownDuringOutages(t *testing.T) {
-	for _, issue := range []string{"offline", "denied", "redirect", "malformed"} {
+	for _, issue := range []string{"offline", "denied", "redirect", "malformed", "missing"} {
 		t.Run(issue, func(t *testing.T) {
 			api := replies()
-			api[deployments] = issue
-			api[releases] = issue
+			api[appPath] = issue
 			v := observedState(t, api)
-			if v.GitOps.Ready == nil || !*v.GitOps.Ready {
-				t.Fatal("optional read denied hid Flux binding")
-			}
-			for _, s := range v.Applications {
-				if s.Ready != nil || s.ObservedAt != "" {
-					t.Fatal("reported a missing application as observed")
-				}
+			if v.GitOps.Ready == nil || !*v.GitOps.Ready || v.Applications[0].ObservedAt != "" {
+				t.Fatal("confused a missing application observation with Flux health")
 			}
 		})
-	}
-	api := replies()
-	api[releases] = "denied"
-	v := observedState(t, api)
-	if v.Applications[0].Ready == nil || !*v.Applications[0].Ready {
-		t.Fatal("a denied optional read hid an independent observation")
 	}
 }
 
 func TestMismatchedAndStaleObservations(t *testing.T) {
-	api := replies()
-	api[syncPath] = strings.Replace(api[syncPath], `"observedGeneration":3`, `"observedGeneration":1`, 1)
-	api[deployments] = strings.Replace(api[deployments], `"observedGeneration":2`, `"observedGeneration":1`, 1)
-	v := observedState(t, api)
-	if v.GitOps.Ready != nil || v.Applications[0].Ready != nil {
-		t.Fatal("trusted stale observations")
-	}
-	api = replies()
-	api[sourcePath] = strings.Replace(api[sourcePath], "main@sha1:", "alternate@sha1:", 1)
-	api[deployments] = strings.Replace(api[deployments], `"namespace":"apps"`, `"namespace":"other"`, 1)
-	api[releases] = strings.Replace(api[releases], `"releaseName":`, `"targetNamespace":"other","releaseName":`, 1)
-	v = observedState(t, api)
-	if v.GitOps.Desired != "" || v.Applications[0].Ready != nil || v.Applications[1].Ready != nil {
-		t.Fatal("accepted incorrect source or unrelated controllers")
-	}
-}
-
-func TestDaemonSetAndMultipleControllers(t *testing.T) {
-	api := replies()
-	api[daemonsets] = `{"kind":"DaemonSet","metadata":{"name":"welcome","namespace":"apps","generation":7},
- "status":{"observedGeneration":7,"desiredNumberScheduled":3,"updatedNumberScheduled":3,"numberReady":2,"numberAvailable":2}}`
-	v := observedState(t, api)
-	if v.Applications[0].Ready == nil || *v.Applications[0].Ready {
-		t.Fatal("one ready deployment hid an unready daemonset")
+	for _, tc := range []struct{ path, from, to string }{
+		{syncPath, `"observedGeneration":3`, `"observedGeneration":1`},
+		{syncPath, strings.Repeat("a", 40), strings.Repeat("b", 40)},
+		{syncPath, `"conditions":[`, `"conditions":[{"type":"Reconciling","status":"True","observedGeneration":3},`},
+		{appPath, `"observedGeneration":2`, `"observedGeneration":1`},
+		{appPath, `"namespace":"apps"`, `"namespace":"other"`},
+		{appPath, `"chomage"`, `"another"`},
+		{appPath, `"message":"Example"`, `"message":"old"`},
+	} {
+		api := replies()
+		api[tc.path] = strings.Replace(api[tc.path], tc.from, tc.to, 1)
+		v := observedState(t, api)
+		if tc.path == syncPath && v.GitOps.Ready != nil || tc.path == appPath && v.Applications[0].State == "Ready" {
+			t.Fatalf("trusted stale or mismatched %s in %s", tc.from, tc.path)
+		}
 	}
 }

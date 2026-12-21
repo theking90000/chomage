@@ -20,7 +20,9 @@ export interface Application {
   machine: string
   source?: string
   templateSpec?: string
-  ready?: boolean
+  state?: string
+  reason?: string
+  message?: string
   observedAt?: string
 }
 
@@ -144,12 +146,12 @@ export function instance(data: ObjectData): Instance {
     files: array(data.files).flatMap(f => {
       const documents = array(f.documents).map(d => ({ name: text(d.name), kind: text(d.kind) }))
       if (!allowedPath(text(f.path)) || !documents.length || documents.some(d =>
-        !validName(d.name) || !['Cluster', 'Machine', 'Application', 'RepositoryApplication', 'RetiredMachine'].includes(d.kind))) return []
+        !validName(d.name) || !['Cluster', 'Machine', 'Application', 'Registry', 'RetiredMachine'].includes(d.kind))) return []
       return [{ path: text(f.path), content: text(f.content), documents }]
     }),
     applications: array(data.applications).map(a => ({
-      name: text(a.name), ...fields(a, ['package', 'version', 'machine', 'observedAt', 'source', 'templateSpec']),
-      ready: flag(a.ready),
+      name: text(a.name), ...fields(a, ['package', 'version', 'machine', 'observedAt', 'source', 'templateSpec',
+        'state', 'reason', 'message']),
     })),
     machines: array(data.machines).map(m => ({
       name: text(m.name), ...fields(m, ['role', 'arch', 'firmware', 'hostname', 'address', 'phase', 'source']),

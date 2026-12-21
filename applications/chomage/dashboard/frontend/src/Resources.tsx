@@ -53,7 +53,7 @@ function ResourceName({ item }: { item: Resource }) {
 
 function Table({ kind, items }: { kind: Kind; items: Resource[] }) {
   const machine = kind === 'machines'
-  const columns = machine ? ['Machine', 'Platform', 'Memory requests', 'Health'] : ['Application', 'Placement', 'Workload']
+  const columns = machine ? ['Machine', 'Platform', 'Memory requests', 'Health'] : ['Application', 'Placement', 'Status']
   const row = machine ? 'machine-row' : 'application-row'
   return <div className="resource-table">
     <div className={'column-labels ' + row}>{columns.map(col => <span key={col}>{col}</span>)}</div>
@@ -117,7 +117,7 @@ export function Listing({ kind }: { kind: Kind }) {
   const title = <>{machine ? 'Inventory' : 'Placements'}<span className="total" aria-live="polite">{matches.length}</span></>
   return <>
     <Heading title={sections[kind][0]} extra={machine ? undefined : <AddButton />}>
-      {machine ? <ObservedAt /> : <p className="hint">Desired placement and last reported workload readiness.</p>}
+      {machine ? <ObservedAt /> : <p className="hint">Desired placement and last reported Application status.</p>}
     </Heading>
     <Panel title={title} extra={box}>
       {!state[kind].length ? <Empty kind={kind} /> : matches.length ? <Table kind={kind} items={matches} />
@@ -174,8 +174,10 @@ function ApplicationDetails({ item, path }: { item: Application; path: string })
         ['Source file', path ? <code>{path}</code> : 'Protected stream'],
       ]} /></Panel>
       <Panel title="Observed state"><Definitions rows={[
-        ['Workload', <Readiness item={item} />],
-        ['Workload observed', recorded(item.observedAt) ? <Timestamp at={item.observedAt} /> : 'Unknown'],
+        ['Application', <Readiness item={item} />],
+        ['Reason', recorded(item.observedAt) && item.reason ? <code>{item.reason}</code> : 'Unknown'],
+        ['Details', recorded(item.observedAt) && item.message ? item.message : 'No Application observation available'],
+        ['Observed', recorded(item.observedAt) ? <Timestamp at={item.observedAt} /> : 'Unknown'],
         ['Flux applied', <Revision value={state.gitops.appliedRevision} />],
         ['Flux reconciler', <Readiness item={state.gitops} />],
         ['Flux observed', recorded(state.gitops.observedAt) ? <Timestamp at={state.gitops.observedAt} /> : 'Unknown'],

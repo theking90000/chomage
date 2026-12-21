@@ -26,10 +26,12 @@ test('large replacements do not allocate a quadratic diff matrix', () => {
   expect(entries.map(line => line.type)).toEqual(['removed', 'added'])
 })
 
-test('the live source target takes precedence over the current Git head', () => {
+test('a lagging source cannot hide the current main revision', () => {
   const state = instance({ instance: 'test', revision: 'abc', gitops: { branch: 'main' } })
   expect(fluxTarget(state)).toBe('abc')
   state.gitops.desiredRevision = 'def'
+  expect(fluxTarget(state)).toBe('abc')
+  state.gitops.branch = 'other'
   expect(fluxTarget(state)).toBe('def')
 })
 

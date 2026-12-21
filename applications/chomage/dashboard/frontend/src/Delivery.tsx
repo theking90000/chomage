@@ -1,17 +1,17 @@
 import { recorded, type Instance, type Application } from './api'
 import { count, Icon, short, Timestamp, useDashboard } from './ui'
 
-type Observation = Pick<Application, 'observedAt' | 'ready'>
-
-function lastReadiness(item: Observation) {
-  return recorded(item.observedAt) ? item.ready : undefined
+function applicationState(item: Application) {
+  return recorded(item.observedAt) && item.state && ['Ready', 'Blocked', 'Failed', 'Progressing'].includes(item.state)
+    ? item.state : 'Unknown'
 }
 
-export function Readiness({ item }: { item: Observation }) {
-  const ready = lastReadiness(item)
-  const tone = ready == null ? 'neutral' : ready ? 'success' : 'warning'
+export function Readiness({ item }: { item: Application | Instance['gitops'] }) {
+  const label = 'package' in item ? applicationState(item)
+    : !recorded(item.observedAt) || item.ready == null ? 'Unknown' : item.ready ? 'Ready' : 'Not ready'
+  const tone = label === 'Ready' ? 'success' : label === 'Progressing' ? 'pending' : label === 'Unknown' ? 'neutral' : 'warning'
   return <span className={'status ' + tone} title={recorded(item.observedAt) ? 'Observed ' + item.observedAt : undefined}>
-    <span className="dot" />{ready == null ? 'Unknown' : ready ? 'Ready' : 'Not ready'}
+    <span className="dot" />{label}
   </span>
 }
 
@@ -19,9 +19,8 @@ export function Revision({ value }: { value?: string }) {
   return value ? <code title={value}>{short(value)}</code> : <span className="muted">Unknown</span>
 }
 
-// Flux reports its own target. The current main revision is the fallback.
 export function fluxTarget({ gitops, revision }: Instance) {
-  return gitops.desiredRevision || (gitops.branch === 'main' ? revision : undefined)
+  return gitops.branch === 'main' ? revision : gitops.desiredRevision
 }
 
 function FluxSummary({ state }: { state: Instance }) {
@@ -39,16 +38,19 @@ function FluxSummary({ state }: { state: Instance }) {
   </>
 }
 
-function Workloads({ applications }: { applications: Application[] }) {
-  const ready = applications.filter(app => lastReadiness(app) === true).length
-  const failed = applications.filter(app => lastReadiness(app) === false).length
-  const unknown = applications.length - ready - failed
-  const observations = [failed && failed + ' not ready', unknown && unknown + ' unknown'].filter(Boolean)
-  const status = !applications.length ? 'No applications' : unknown === applications.length ? 'Unknown'
+function Applications({ applications }: { applications: Application[] }) {
+  const states = applications.map(applicationState)
+  const ready = states.filter(state => state === 'Ready').length
+  const observations = ['Blocked', 'Failed', 'Progressing', 'Unknown'].flatMap(label => {
+    const n = states.filter(state => state === label).length
+    return n ? [n + ' ' + label.toLowerCase()] : []
+  })
+  const observed = applications.some(app => recorded(app.observedAt))
+  const status = !applications.length ? 'No applications' : !observed ? 'Unknown'
     : ready + ' of ' + applications.length + ' ready'
   return <>
     <div className="delivery-value">{status}</div>
-    <div className="minor">{!applications.length ? 'No workload declarations' : unknown === applications.length
+    <div className="minor">{!applications.length ? 'No declarations' : !observed
       ? 'No readiness observations' : observations.join(' · ') || 'At last observation'}</div>
   </>
 }
@@ -69,8 +71,8 @@ export function Delivery() {
       </>}
     </a>
     <a className="stage" href="#applications">
-      <span className="stage-heading"><Icon name="application" />Workload health</span>
-      <Workloads applications={state.applications} />
+      <span className="stage-heading"><Icon name="application" />Application status</span>
+      <Applications applications={state.applications} />
     </a>
   </section>
 }

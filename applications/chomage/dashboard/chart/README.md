@@ -41,11 +41,11 @@ Give the reader only Git read access. Enabling edits requires a different key wi
 
 The backend rechecks the live binding and the mounted credentials before pushing. A replaced Flux object, changed spec or rotated key invalidates the previous review. Revoke a writer at the Git provider first. Removing the application cannot revoke that key. The current installer refuses to overwrite an existing credential or change access in place. The read key also serves the main Flux source. A Git push can trigger Flux reconciliation of watched paths. It never directly applies host changes.
 
-## Optional workload observations
+## Optional Application observations
 
-The default binding grants no workload reads. Additional grants require a coordinated change to the platform policy. The delivery checks reject unrecognized bindings. If extending the policy, grant the release ServiceAccount read access in the Kustomization's target namespace. Use a namespaced Role with verb `get` and explicit `resourceNames` for only the relevant Deployments, StatefulSets or DaemonSets in the `apps` API group. For example, an HTTP application named `welcome` needs only `get` on the Deployment named `welcome`. The subject is the ServiceAccount named after the Helm release in the release namespace.
+The dashboard uses individual `get` requests for `applications.chomage.dev` in the Kustomization's target namespace. It checks each declaration against Git and its Flux ownership labels, then displays the current Application condition. The chart grants no access. Missing or denied reads appear as unknown. Reads have a four-second budget and cover up to 64 declared applications per refresh.
 
-For a native release, optional `get` on the named `helmreleases.helm.toolkit.fluxcd.io` lets the dashboard follow its local `spec.releaseName`. Grant the corresponding controller name as well. The dashboard inspects controllers with the application or release name and does not enumerate the namespace. Workloads with other names require a separate mapping. Unobserved applications remain unknown. Reads have a four-second budget and cover up to 64 declared applications per refresh.
+Application readiness describes controller reconciliation. Inspect individual workloads separately for Pod health.
 
 The NetworkPolicy leaves egress unchanged. Existing egress restrictions must allow DNS, SSH to the approved Git host and the Kubernetes API. The image contains the backend at `/usr/local/bin/dashboard` and frontend at `/opt/chomage/web`. All probes execute `/usr/local/bin/dashboard health` inside the container.
 

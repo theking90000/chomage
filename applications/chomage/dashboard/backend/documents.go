@@ -136,11 +136,23 @@ func readSnapshot(data intent.Files) (snapshot, error) {
 		return snapshot{}, errDocument
 	}
 	s := snapshot{config: config, all: data, files: intent.Files{}, docs: map[string][]document{}, sources: map[identity]string{}, templates: map[string]document{}}
+	// Withhold the whole stream when a declared grant could give code
+	// installed by the dashboard access to the editor.
+	granted := map[string]bool{}
+	for _, permission := range config.Permissions {
+		granted[permission.Application] = true
+	}
 	var publicBytes int
+files:
 	for path, content := range data {
 		docs, ok := publicDocuments(content)
 		if !ok {
 			continue
+		}
+		for _, doc := range docs {
+			if doc.Kind == "Application" && granted[doc.Name] {
+				continue files
+			}
 		}
 		publicBytes += len(content)
 		if publicBytes > maxPublicBytes {
@@ -192,12 +204,14 @@ func protected(before, after intent.Config) bool {
 	// Runtime credentials must never authorize changing the code or
 	// permissions of the process that holds them.
 	for name, app := range before.Applications {
-		if app.Repository == nil {
+		if app.Values["git"] == nil && app.Values["binding"] == nil {
 			continue
 		}
 		next := after.Applications[name]
-		if !reflect.DeepEqual(app.Repository, next.Repository) || !reflect.DeepEqual(app.Values["image"], next.Values["image"]) {
-			return true
+		for _, key := range []string{"image", "git", "binding"} {
+			if !reflect.DeepEqual(app.Values[key], next.Values[key]) {
+				return true
+			}
 		}
 	}
 	for name, m := range before.Machines {

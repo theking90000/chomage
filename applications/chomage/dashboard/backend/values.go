@@ -48,12 +48,12 @@ func publicDocuments(data []byte) ([]document, bool) {
 		}
 		doc := document{Kind: obj.Kind, Name: obj.Metadata.Name}
 		switch obj.Kind {
-		case "Registry", "Cluster", "Machine", "Tunnel", "RetiredMachine":
+		case "Registry", "Cluster", "Machine", "RetiredMachine":
 			// The shared intent decoder strictly validates each typed spec.
-		case "Application", "RepositoryApplication":
+		case "Application":
 			spec := &obj.Spec
 			doc.fixed = map[string]string{}
-			doc.copyable = obj.Kind == "Application"
+			doc.copyable = doc.Name != intent.PlatformName
 			seen := map[string]bool{}
 			for i := 0; i < len(spec.Content); i += 2 {
 				k, v := spec.Content[i].Value, spec.Content[i+1]
@@ -62,10 +62,14 @@ func publicDocuments(data []byte) ([]document, bool) {
 				}
 				seen[k] = true
 				switch k {
-				case "package", "version", "chartDigest", "access":
-					if (k == "chartDigest" || k == "access") && obj.Kind != "RepositoryApplication" {
+				case "package":
+					var pkg intent.Package
+					if v.Kind != yaml.MappingNode || len(v.Content) != 4 || v.Decode(&pkg) != nil || !pkg.Valid() {
 						return nil, false
 					}
+					doc.fixed["spec.package.registry"] = pkg.Registry
+					doc.fixed["spec.package.name"] = pkg.Name
+				case "version", "digest":
 					if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
 						return nil, false
 					}

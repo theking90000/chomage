@@ -17,6 +17,7 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY configuration/intent/ ./configuration/intent/
 COPY integrations/gitaccess/ ./integrations/gitaccess/
+COPY integrations/flux/source/ ./integrations/flux/source/
 COPY applications/chomage/dashboard/backend/ ./applications/chomage/dashboard/backend/
 ARG TARGETARCH
 RUN --network=none GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" \

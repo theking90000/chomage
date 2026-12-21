@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
 const accountDir = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -74,27 +75,14 @@ type fluxObject struct {
 		SourceRef                           struct{ Kind, Namespace, Name, APIVersion string }
 		KubeConfig, ProxySecretRef, Include json.RawMessage
 	}
-	Status struct {
-		Artifact            struct{ Revision string }
-		LastAppliedRevision string
-		Conditions          []struct {
-			Type, Status       string
-			ObservedGeneration int64
-		}
-	}
+	Status map[string]any
 }
 
-func (f *fluxObject) ready() *bool {
-	if f.Spec.Suspend || f.Metadata.Generation < 1 || f.Metadata.DeletionTimestamp != "" {
-		return nil
+func (f fluxObject) live() map[string]any {
+	return map[string]any{
+		"metadata": map[string]any{"generation": float64(f.Metadata.Generation)},
+		"status":   f.Status,
 	}
-	for _, cond := range f.Status.Conditions {
-		if cond.Type == "Ready" && cond.ObservedGeneration == f.Metadata.Generation && (cond.Status == "False" || cond.Status == "True") {
-			ready := cond.Status == "True"
-			return &ready
-		}
-	}
-	return nil
 }
 
 func revision(raw, branch string) string {
@@ -137,13 +125,18 @@ func (k kubeReader) binding(ctx context.Context, reference string) (grant, gitOp
 		return grant{}, gitOpsView{}, errBinding
 	}
 	g := gitOpsView{Repository: spec.URL, Branch: spec.Ref["branch"], Sync: ns, Workload: syncer.Spec.TargetNamespace}
-	g.Desired = revision(source.Status.Artifact.Revision, g.Branch)
-	g.Applied = revision(syncer.Status.LastAppliedRevision, g.Branch)
+	artifact, _ := source.Status["artifact"].(map[string]any)
+	fetched, _ := artifact["revision"].(string)
+	applied, _ := syncer.Status["lastAppliedRevision"].(string)
+	g.Desired = revision(fetched, g.Branch)
+	g.Applied = revision(applied, g.Branch)
 	g.ObservedAt = time.Now().UTC().Format(time.RFC3339)
-	a, b := source.ready(), syncer.ready()
-	if a != nil && b != nil {
-		ready := *a && *b
-		g.Ready = &ready
+	a, b := fluxsource.Health(source.live()), fluxsource.HealthAtRevision(syncer.live(), fetched)
+	switch {
+	case a == fluxsource.Failed || a == fluxsource.Stalled || b == fluxsource.Failed || b == fluxsource.Stalled:
+		g.Ready = new(false)
+	case a == fluxsource.Ready && b == fluxsource.Ready && g.Desired != "" && fluxsource.RevisionMatches(syncer.live(), syncer.Kind, fetched):
+		g.Ready = new(true)
 	}
 	scope := grant{
 		Reference: reference, URL: g.Repository, Target: g.Workload,
@@ -153,100 +146,41 @@ func (k kubeReader) binding(ctx context.Context, reference string) (grant, gitOp
 	return scope, g, nil
 }
 
-type controller struct {
-	Kind     string
-	Metadata objectMeta
-	Spec     struct {
-		Replicas                     *int
-		ReleaseName, TargetNamespace string
-		KubeConfig                   json.RawMessage
+// Read only the named declarations from this checkout. A healthy Flux sync
+// or a same-name workload is insufficient evidence of Application readiness.
+func (k kubeReader) applications(ctx context.Context, views []applicationView, scope grant, desired map[string]intent.Application) {
+	syncNS, syncName, ok := splitRef(scope.Reference)
+	if !ok || !intent.Name(scope.Target) {
+		return
 	}
-	Status struct {
-		ObservedGeneration                                                           int64
-		UpdatedReplicas, ReadyReplicas, AvailableReplicas                            int
-		DesiredNumberScheduled, UpdatedNumberScheduled, NumberReady, NumberAvailable int
-	}
-}
-
-func (o controller) ready() *bool {
-	s := o.Status
-	if o.Metadata.Generation <= 0 || s.ObservedGeneration != o.Metadata.Generation || o.Metadata.DeletionTimestamp != "" {
-		return nil
-	}
-	var result bool
-	if o.Kind == "DaemonSet" {
-		n := s.DesiredNumberScheduled
-		if n <= 0 {
-			return nil
-		}
-		result = s.NumberReady >= n && s.UpdatedNumberScheduled >= n && s.NumberAvailable >= n
-	} else {
-		if o.Spec.Replicas == nil || *o.Spec.Replicas <= 0 {
-			return nil
-		}
-		n := *o.Spec.Replicas
-		result = s.ReadyReplicas >= n && s.UpdatedReplicas >= n && (o.Kind != "Deployment" || s.AvailableReplicas >= n)
-	}
-	return &result
-}
-
-func (k kubeReader) controller(ctx context.Context, group, kind, namespace, name string) (controller, bool) {
-	var c controller
-	if !intent.Name(namespace) || !intent.Name(name) {
-		return c, false
-	}
-	path := group + "/namespaces/" + namespace + "/" + strings.ToLower(kind) + "s/" + name
-	if !k.get(ctx, path, &c) || c.Kind != kind || c.Metadata.Namespace != namespace || c.Metadata.Name != name || c.Metadata.DeletionTimestamp != "" {
-		return controller{}, false
-	}
-	return c, true
-}
-
-// Names come only from declared applications and their same-namespace releases.
-// Controllers with unrelated names need an explicit mapping before this
-// dashboard can report them. A release alone never proves workload health.
-func (k kubeReader) workloads(ctx context.Context, applications []applicationView, namespace string) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	for i := range applications {
+	for i := range views {
 		if ctx.Err() != nil || i >= 64 {
 			return
 		}
-		item := &applications[i]
-		// Isolated releases do not live in the regular workload namespace.
-		// A namesake in that namespace would give misleading health results.
-		if item.isolated {
+		item := &views[i]
+		want, ok := desired[item.Name]
+		if !ok || !intent.Name(item.Name) {
 			continue
 		}
-		name := item.Name
-		if release, ok := k.controller(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", namespace, name); ok {
-			spec := release.Spec
-			if spec.KubeConfig != nil || spec.TargetNamespace != "" && spec.TargetNamespace != namespace {
-				continue
-			}
-			if spec.ReleaseName != "" {
-				name = spec.ReleaseName
-			}
+		path := intent.LocalAPIVersion + "/namespaces/" + scope.Target + "/applications/" + item.Name
+		var live map[string]any
+		if !k.get(ctx, path, &live) {
+			continue
 		}
-		var result *bool
-		unknown := false
-		for _, kind := range []string{"Deployment", "StatefulSet", "DaemonSet"} {
-			c, ok := k.controller(ctx, "apps/v1", kind, namespace, name)
-			if !ok {
-				continue
-			}
-			ready := c.ready()
-			if ready == nil {
-				unknown = true
-				continue
-			}
-			result = ready
-			if !*ready {
-				break
-			}
+		meta, _ := live["metadata"].(map[string]any)
+		uid, _ := meta["uid"].(string)
+		if live["apiVersion"] != intent.LocalAPIVersion || live["kind"] != "Application" ||
+			meta["namespace"] != scope.Target || meta["name"] != item.Name || !intent.UUID(uid) ||
+			meta["deletionTimestamp"] != nil || !fluxsource.SyncedBy(live, syncName, syncNS) {
+			continue
 		}
-		if result != nil && (!*result || !unknown) {
-			item.observation = observation{Ready: result, ObservedAt: time.Now().UTC().Format(time.RFC3339)}
+		item.ObservedAt = time.Now().UTC().Format(time.RFC3339)
+		if !fluxsource.SameApplication(want, fluxsource.Application(live)) {
+			item.State, item.Reason, item.Message = "Unknown", "DeclarationMismatch", "The live declaration differs from Git. Check Flux synchronization"
+			continue
 		}
+		item.State, item.Reason, item.Message = fluxsource.ApplicationStatus(live)
 	}
 }

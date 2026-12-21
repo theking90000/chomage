@@ -1,14 +1,14 @@
 # Chomage dashboard
 
-The [React frontend](frontend/README.md) and [Go backend](backend/) ship as one OCI image. The [Helm chart](chart/README.md) runs it in Kubernetes, accessible by a local port forward. The [RepositoryApplication example](examples/README.md) selects the chart package and version and pins the image by digest.
+The [React frontend](frontend/README.md) and [Go backend](backend/) share one OCI image. Dashboard publishing is paused. The legacy deployment examples use the retired RepositoryApplication model and do not describe an installation on the current platform.
 
-The [platform](chart/README.md#platform-contract) provisions access in an isolated namespace. The dashboard reads the active Flux binding and fetches the instance's `main` branch using a pinned SSH reader. With a separate writer it can validate and publish one reviewed file per commit. It never runs bootstrap, applies Kubernetes resources or writes to the cluster. A change to a watched path can trigger Flux reconciliation.
+The backend reads the configured Flux binding and fetches the instance's `main` branch using a pinned SSH reader. With existing read access to named Applications it reports their current conditions alongside the Git and Flux revisions. Missing access appears as unknown. A separate writer allows reviewed Git edits. The dashboard never runs bootstrap or applies cluster changes.
 
 ## Editing boundaries
 
 - A repository may use any ordinary relative `.yaml` paths. A stream can contain multiple documents separated by `---`. The dashboard identifies each `chomage.dev/v1` resource by `kind` and `metadata.name` and links to the original file.
-- The backend checks the entire instance with the shared intent decoder. The editor receives a file only if every document is a public Cluster, Machine, RetiredMachine, Application or RepositoryApplication. A Key, unrecognized application field or suspected credential withholds the entire stream. Mixed streams remain editable in Git. For browser editing, keep public resources in a separate file from the Key.
-- Web edits preserve cluster settings, machine identity, provisioning, membership, package and version pins, permission fields and image repository. Ordinary applications allow changes to image digests, CPU and memory requests and limits, replicas, machine placement and messages. The isolated repository client permits sizing changes and locks its own image, chart, placement and access. The server checks existing values and the shape of the document. It does not execute Helm or prove that a new image exists.
+- The backend checks the entire instance with the shared intent decoder. The editor receives a file only if every document is a public Cluster, Registry, Machine, RetiredMachine or Application. A Key, an Application with a declared Permission, an unrecognized application field or a suspected credential withholds the entire stream. Mixed streams remain editable in Git. For browser editing, keep public resources in a separate file from the Key.
+- Web edits preserve cluster settings, machine identity, provisioning, membership, package and version pins, permission fields and image repository. Ordinary applications allow changes to image digests, CPU and memory requests and limits, replicas, machine placement and messages. Applications configured with Git access keep their image and access settings locked. The server checks existing values and the shape of the document. It does not execute Helm or prove that a new image exists.
 - **New application** creates one document at an unused path. Choose an existing public template without Git or registry credentials. The backend verifies the package, version and protected value set against the approved instances in Git. Copying an Application carries no platform grants. Review new package pins directly in Git and provision access separately.
 - A draft stays in browser memory. Validation makes no Git changes. The final submission fetches `main` again, checks the base revision, validates the candidate tree, pushes without force and verifies the remote head with the reader.
 - The backend uses a disposable, shallow bare repository with a 32 MiB tracked-content limit, at most 4,096 entries up to 12 MiB of YAML streams and at most 4 MiB of selected public files. Keep large archives outside the instance Git repository.
@@ -34,7 +34,7 @@ Keep the printed **Index** digest separately. It identifies the compressed multi
 python3 applications/chomage/dashboard/audit_image.py .cache/dashboard.oci "$INDEX_DIGEST"
 ```
 
-The audit verifies all descriptors and layer hashes, both executable architectures, the entrypoint and the runtime user without running the image. An independent check is `skopeo inspect --raw oci:.cache/dashboard.oci:dashboard | sha256sum`. Before using the digest in a RepositoryApplication, confirm the registry serves the same index.
+The audit verifies all descriptors and layer hashes, both executable architectures, the entrypoint and the runtime user without running the image. An independent check is `skopeo inspect --raw oci:.cache/dashboard.oci:dashboard | sha256sum`. Before using the digest, confirm the registry serves the same index.
 
 ## Test locally
 

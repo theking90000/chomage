@@ -225,7 +225,7 @@ test('initial load failures can be retried without reloading the browser', async
   await waitFor(() => expect(screen.getByText('Infrastructure overview')).toBeTruthy())
 })
 
-test('workload readiness is independent of Flux and an application links to its full stream', async () => {
+test('application readiness is independent of Flux and an application links to its full stream', async () => {
   state.gitops = { ...state.gitops, appliedRevision: 'fedcba9876543210', ready: true, observedAt: state.observedAt }
   const source = 'any/folder #1/placements.yaml'
   const content = 'kind: Application\nmetadata: {name: edge}\n---\nkind: Application\nmetadata: {name: stale}\n'
@@ -233,16 +233,20 @@ test('workload readiness is independent of Flux and an application links to its 
     { kind: 'Application', name: 'edge' }, { kind: 'Application', name: 'stale' },
   ] })
   state.applications = [
-    { name: 'edge', package: 'gateway', version: '1.2.3', machine: 'alpha', ready: false, observedAt: state.observedAt, source },
-    { name: 'stale', package: 'http', version: '1.0.0', machine: '', ready: true, source },
+    { name: 'edge', package: 'gateway', version: '1.2.3', machine: 'alpha', state: 'Blocked',
+      reason: 'RegistryUnapproved', message: 'Registry/packages · Run chomage to approve it', observedAt: state.observedAt, source },
+    { name: 'stale', package: 'http', version: '1.0.0', machine: '', state: 'Ready', source },
   ]
   render(<App />)
   await screen.findByText('0 of 2 ready')
-  expect(screen.getByText('1 not ready · 1 unknown')).toBeTruthy()
+  expect(screen.getByText('1 blocked · 1 unknown')).toBeTruthy()
   expect(screen.getByText('fedcba987')).toBeTruthy()
   expect(link(/Flux applied.*Target 012345678/)).toBeTruthy()
   await user.click(link(/edge/))
   await screen.findByText('Application declaration')
+  expect(screen.getByText('Blocked')).toBeTruthy()
+  expect(screen.getByText('RegistryUnapproved')).toBeTruthy()
+  expect(screen.getByText('Registry/packages · Run chomage to approve it')).toBeTruthy()
   expect(screen.getByText('gateway')).toBeTruthy()
   expect(screen.getByText('1.2.3')).toBeTruthy()
   expect(link('Edit configuration').getAttribute('href')).toBe('#config/any/folder%20%231/placements.yaml')

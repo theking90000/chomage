@@ -29,24 +29,24 @@ kind: Cluster
 metadata: {name: workshop}
 spec:
   repository: ` + sampleRepo + `
-  charts: oci://registry.example.invalid/team
+  registry: packages
   talos: v1.14.8
   kubernetes: v1.37.1
   flux: v2.10.2
-  syncNamespace: sync
-  workloadNamespace: apps
-  trust:
-    talosCA: sha256:` + strings.Repeat("a", 64) + `
-    kubernetesCA: sha256:` + strings.Repeat("b", 64) + `
-    systemUID: 9d1c26df-b04f-4e16-adf5-5bcfaf045d1f
+---
+apiVersion: chomage.dev/v1
+kind: Registry
+metadata: {name: packages}
+spec:
+  repository: registry.example.invalid/team
 ---
 apiVersion: chomage.dev/v1
 kind: Machine
 metadata: {name: beacon}
 spec:
-  role: controlplane
   hostname: beacon
-  address: 192.0.2.10
+  provisioning:
+    address: 192.0.2.10
   arch: amd64
   firmware: bios
   identity:
@@ -59,7 +59,7 @@ spec:
 kind: Application
 metadata: {name: welcome}
 spec:
-  package: http
+  package: {registry: packages, name: http}
   version: 1.0.0
   values:
     machine: beacon
@@ -69,8 +69,9 @@ spec:
 kind: Application
 metadata: {name: widget}
 spec:
-  package: dashboard
+  package: {registry: packages, name: dashboard}
   version: 1.0.0
+  digest: sha256:` + strings.Repeat("b", 64) + `
   values:
     image:
       repository: registry.example.invalid/team/widget
@@ -78,7 +79,7 @@ spec:
     resources:
       requests:
         memory: 32Mi
-    binding: sync/chomage
+    binding: chomage-sync/chomage
     git:
       readerSecret: git-reader
       writerSecret: ""
@@ -344,8 +345,7 @@ func TestNewApplicationAndSelfReferentialUpdate(t *testing.T) {
 	}
 	content = git(t, d.opt.git.local, "show", "main:"+dashboardFile)
 	content = strings.Replace(content, "32Mi", "48Mi", 1)
-	content = strings.Replace(content, strings.Repeat("a", 64), strings.Repeat("b", 64), 1)
-	submit(t, d, "commit", editRequest{state.Revision, dashboardFile, content + "\n", "Increase the memory request and pin a new image"}, 200)
+	submit(t, d, "commit", editRequest{state.Revision, dashboardFile, content + "\n", "Increase the memory request"}, 200)
 	if git(t, d.opt.git.local, "show", "main:"+dashboardFile) != content {
 		t.Fatal("application values were not preserved")
 	}

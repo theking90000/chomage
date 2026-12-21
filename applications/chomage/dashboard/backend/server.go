@@ -247,11 +247,14 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 		if reading {
 			state = snapshot.view(s.head, a.token, a.git.local == "")
 			if a.git.local == "" {
-				a.client.workloads(ctx, state.Applications, a.live.Workload)
+				a.client.applications(ctx, state.Applications, a.grant, snapshot.config.Applications)
 				if err := a.recheck(ctx, d); err != nil {
 					return err
 				}
 				state.GitOps = a.live
+				if state.GitOps.Applied != state.Revision && state.GitOps.Ready != nil && *state.GitOps.Ready {
+					state.GitOps.Ready = nil
+				}
 			}
 			return nil
 		}
@@ -299,19 +302,17 @@ type machineView struct {
 	Source   string `json:"source,omitempty"`
 	Hostname string `json:"hostname"`
 }
-type observation struct {
-	Ready      *bool  `json:"ready,omitempty"`
-	ObservedAt string `json:"observedAt,omitempty"`
-}
 type applicationView struct {
-	isolated     bool
 	Name         string `json:"name"`
 	Package      string `json:"package"`
 	Version      string `json:"version"`
 	Machine      string `json:"machine,omitempty"`
 	Source       string `json:"source,omitempty"`
 	TemplateSpec string `json:"templateSpec,omitempty"`
-	observation
+	State        string `json:"state,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Message      string `json:"message,omitempty"`
+	ObservedAt   string `json:"observedAt,omitempty"`
 }
 type gitOpsView struct {
 	Repository string `json:"repository"`
@@ -320,7 +321,8 @@ type gitOpsView struct {
 	Workload   string `json:"workloadNamespace"`
 	Desired    string `json:"desiredRevision,omitempty"`
 	Applied    string `json:"appliedRevision,omitempty"`
-	observation
+	Ready      *bool  `json:"ready,omitempty"`
+	ObservedAt string `json:"observedAt,omitempty"`
 }
 type stateView struct {
 	Instance     string            `json:"instance"`
@@ -353,7 +355,7 @@ func (s snapshot) view(revision, token string, push bool) stateView {
 	}
 	for _, name := range c.ApplicationNames() {
 		app := c.Applications[name]
-		item := applicationView{Name: name, Package: app.Package, Version: app.Version, Source: s.sources[identity{app.Kind(), name}], isolated: app.Repository != nil}
+		item := applicationView{Name: name, Package: app.Package.Name, Version: app.Version, Source: s.sources[identity{"Application", name}]}
 		if item.Source != "" {
 			item.Machine, _ = app.Values["machine"].(string)
 			if _, ok := s.templates[name]; ok && v.CanEdit {
@@ -366,7 +368,7 @@ func (s snapshot) view(revision, token string, push bool) stateView {
 		v.Applications = append(v.Applications, item)
 	}
 	if g := c.GitOps; g != nil {
-		v.GitOps = gitOpsView{Repository: g.Repository, Branch: g.Branch, Sync: g.SyncNamespace, Workload: g.WorkloadNamespace}
+		v.GitOps = gitOpsView{Repository: g.Repository, Branch: g.Branch, Sync: intent.DefaultSync, Workload: intent.DefaultWorkloads}
 	}
 	return v
 }

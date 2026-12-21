@@ -102,7 +102,7 @@ function Review({ file, original, plan, close, onSaving, onCommitted }: ReviewPr
         <p>{state.push ? 'This commits and pushes this file to the instance repository. '
           : 'This creates a local commit in the instance checkout. '}
           {state.push && state.gitops.branch === 'main' && 'Flux can apply changes to watched workloads automatically. '}
-          Run <code>bootstrap</code> separately to reconcile host changes.</p>
+          Run <code>chomage</code> separately to reconcile host changes.</p>
       </div>
       <div className="error-text" role="alert">{changed ? 'The instance changed. Return to the editor to review the latest revision.' : error}</div>
       <div className="actions end">

@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/ecdh"
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -21,14 +19,13 @@ func TestProtectedBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pin := strings.Repeat("a", 64)
 	for _, tc := range []struct{ name, from, to string }{
-		{siteFile, "workshop", "replacement"}, {siteFile, pin, strings.Repeat("c", 64)},
-		{siteFile, "git.example.invalid", "unreviewed.invalid"}, {siteFile, "syncNamespace: sync", "syncNamespace: hijack"},
+		{siteFile, "workshop", "replacement"}, {siteFile, "192.0.2.10", "192.0.2.11"},
+		{siteFile, "git.example.invalid", "unreviewed.invalid"}, {dashboardFile, "registry: packages", "registry: hijack"},
 		{siteFile, "v1.14.8", "v1.14.9"}, {siteFile, "59e927e5", "99e927e5"},
 		{siteFile, "registry.example.invalid", "another.invalid"},
 		{dashboardFile, "team/widget", "team/other"}, {dashboardFile, "1.0.0", "1.0.1"},
-		{dashboardFile, "package: dashboard", "package: other"}, {appFile, "name: welcome", "name: other"},
+		{dashboardFile, "name: dashboard", "name: other"}, {appFile, "name: welcome", "name: other"},
 	} {
 		body := string(s.files[tc.name])
 		changed := strings.Replace(body, tc.from, tc.to, 1)
@@ -42,59 +39,68 @@ func TestProtectedBoundaries(t *testing.T) {
 	if err = s.validate(editRequest{Path: "another.yaml", Content: strings.Replace(string(files[dashboardFile]), "name: widget", "name: other", 1)}, true); err == nil {
 		t.Fatal("cloned an application with privileged settings")
 	}
-	if err = s.validate(editRequest{Path: "new.yaml", Content: strings.ReplaceAll(strings.Replace(string(files[appFile]), "name: welcome", "name: other", 1), "package: http", "package: foreign")}, true); err == nil {
+	if err = s.validate(editRequest{Path: "new.yaml", Content: strings.ReplaceAll(strings.Replace(string(files[appFile]), "name: welcome", "name: other", 1), "name: http", "name: foreign")}, true); err == nil {
 		t.Fatal("created an application with an unapproved package")
 	}
 }
 
-func TestTunnelRetainsAuthorityInMixedStream(t *testing.T) {
+func TestGrantedApplicationStaysProtected(t *testing.T) {
 	files := sample(t)
-	k, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(files[appFile]) + "---\n" + `apiVersion: chomage.dev/v1
-kind: Tunnel
-metadata: {name: backbone}
+	files["permission.yaml"] = []byte(`apiVersion: chomage.dev/v1
+kind: Permission
+metadata: {name: edit}
 spec:
-  hub: beacon
-  endpoint: 192.0.2.99:51820
-  subnet: 10.68.0.0/24
-  peers:
-    beacon:
-      address: 10.68.0.1
-      publicKey: ` + base64.StdEncoding.EncodeToString(k.PublicKey().Bytes()) + "\n"
-	files[appFile] = []byte(body)
+  application: welcome
+  rules:
+    - apiGroups: [editor.chomage.dev]
+      resources: [applications]
+      verbs: [get]
+`)
 	s, err := readSnapshot(files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.validate(editRequest{Path: appFile, Content: strings.Replace(body, "Example", "Another message", 1)}, true); err != nil {
+	if s.files[appFile] != nil || s.templates["welcome"].copyable {
+		t.Fatal("exposed an Application holding an editor grant")
+	}
+}
+
+func TestNetworkStaysProtectedInMixedStream(t *testing.T) {
+	files := sample(t)
+	files[appFile] = append(files[appFile], []byte(`---
+apiVersion: chomage.dev/v1
+kind: Network
+metadata: {name: backbone}
+spec:
+  subnet: 10.68.0.0/24
+`)...)
+	s, err := readSnapshot(files)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range [][2]string{{"192.0.2.99", "192.0.2.98"}, {"10.68.0.1", "10.68.0.2"}, {"backbone", "renamed"}} {
-		if err := s.validate(editRequest{Path: appFile, Content: strings.Replace(body, change[0], change[1], 1)}, true); !errors.Is(err, errLocked) {
-			t.Fatal("allowed network change", err)
-		}
+	if s.files[appFile] != nil {
+		t.Fatal("exposed a mixed stream containing a network declaration")
+	}
+	if err := s.validate(editRequest{Path: appFile, Content: string(sample(t)[appFile])}, true); !errors.Is(err, errLocked) {
+		t.Fatal("allowed replacing a protected stream", err)
 	}
 }
 
 func TestApplicationPublicValues(t *testing.T) {
-	public, err := os.ReadFile("../examples/console.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	files := sample(t)
-	files[dashboardFile] = public
+	public := files[dashboardFile]
 	s, err := readSnapshot(files)
 	if err != nil || s.files[dashboardFile] == nil {
 		t.Fatal("public dashboard values not recognized")
 	}
-	if _, ok := s.templates["console"]; ok {
+	if _, ok := s.templates["widget"]; ok {
 		t.Fatal("privileged applications must not be copied as templates")
 	}
 	for _, change := range [][2]string{
-		{"access: read", "access: write"},
+		{"readerSecret: git-reader", "readerSecret: other"},
+		{"writerSecret: \"\"", "writerSecret: unauthorized"},
+		{"binding: chomage-sync/chomage", "binding: another-namespace/chomage"},
+		{"registry.example.invalid", "elsewhere.invalid"},
 		{strings.Repeat("a", 64), strings.Repeat("c", 64)},
 		{strings.Repeat("b", 64), strings.Repeat("d", 64)},
 		{"version: 1.0.0", "version: 1.0.1"},
@@ -104,25 +110,8 @@ func TestApplicationPublicValues(t *testing.T) {
 			t.Fatalf("permitted a protected application change: %v", err)
 		}
 	}
-	if err := s.validate(editRequest{Path: dashboardFile, Content: strings.Replace(string(public), "kind: RepositoryApplication", "kind: Application", 1)}, true); !errors.Is(err, errDocument) {
-		t.Fatal("accepted repository access on an ordinary application", err)
-	}
 	if err := s.validate(editRequest{Path: dashboardFile, Content: strings.Replace(string(public), "memory: 32Mi", "memory: 48Mi", 1)}, true); err != nil {
 		t.Fatal("resource changes should remain editable", err)
-	}
-	for _, field := range []string{
-		"git: {writerSecret: unauthorized}",
-		"git: {readerSecret: different-identity}",
-		"binding: another-namespace/chomage",
-	} {
-		changed := strings.Replace(string(public), "  values:\n", "  values:\n    "+field+"\n", 1)
-		if err := s.validate(editRequest{Path: dashboardFile, Content: changed}, true); !errors.Is(err, errLocked) {
-			t.Fatalf("unprotected chart setting %s: %v", field, err)
-		}
-	}
-	changed := strings.Replace(string(public), "registry.example.invalid", "elsewhere.invalid", 1)
-	if err := s.validate(editRequest{Path: dashboardFile, Content: changed}, true); !errors.Is(err, errLocked) {
-		t.Fatal("unprotected chart image repository", err)
 	}
 	for _, data := range []string{
 		"kind: Secret", "token: hidden", "apiVersion: example/v1", "unknown: value",
@@ -133,7 +122,7 @@ func TestApplicationPublicValues(t *testing.T) {
 		"resources: {requests: {cpu: unlimited}}", "image: {pullSecrets: [{name: bad}]}",
 		"serviceAccount: admin", "securityContext: {privileged: true}", "resources.requests.cpu: 10m",
 	} {
-		body := "apiVersion: chomage.dev/v1\nkind: Application\nmetadata: {name: x}\nspec:\n  package: http\n  version: 1.0.0\n  values:\n    " + strings.ReplaceAll(data, "\n", "\n    ") + "\n"
+		body := "apiVersion: chomage.dev/v1\nkind: Application\nmetadata: {name: x}\nspec:\n  package: {registry: packages, name: http}\n  version: 1.0.0\n  values:\n    " + strings.ReplaceAll(data, "\n", "\n    ") + "\n"
 		if _, ok := publicDocuments([]byte(body)); ok {
 			t.Errorf("unsafe public values accepted: %s", data)
 		}
@@ -221,16 +210,9 @@ func TestMixedKeyringNeverLeavesGit(t *testing.T) {
 	d, work := local(t, true)
 	secret := keyring(t)
 	site := string(sample(t)[siteFile])
-	cluster, _, _ := strings.Cut(site, "  trust:")
-	_, machine, _ := strings.Cut(site, "---\n")
-	mixed := cluster + "---\n" + strings.Replace(machine, "  role: controlplane\n", "", 1) + "---\n" + `apiVersion: chomage.dev/v1
-kind: ClusterMember
-metadata: {name: beacon-workshop}
-spec: {cluster: workshop, machine: beacon, role: controlplane}
----
-` + string(secret)
+	mixed := site + "---\n" + string(secret)
 	put(t, work, siteFile, []byte(mixed))
-	put(t, work, "some other name.yaml", []byte("apiVersion: chomage.dev/v1\nkind: Application\nmetadata: {name: unknown}\nspec: {package: custom, version: 1.0.0, values: {token: "+hidden+"}}\n"))
+	put(t, work, "some other name.yaml", []byte("apiVersion: chomage.dev/v1\nkind: Application\nmetadata: {name: unknown}\nspec: {package: {registry: packages, name: custom}, version: 1.0.0, values: {token: "+hidden+"}}\n"))
 	git(t, work, "add", "--all")
 	git(t, work, "commit", "-m", "Test a mixed resource stream")
 	git(t, work, "push", d.opt.git.local, "main")
