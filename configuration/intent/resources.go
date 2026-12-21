@@ -177,6 +177,9 @@ func (f Files) compile(draft bool) (Config, error) {
 			if a.Digest == "" && r.hasSpecField("digest") {
 				return Config{}, fmt.Errorf("%s %s, spec.digest cannot be empty", r.doc.Kind, name)
 			}
+			if a.Namespace == "" && r.hasSpecField("namespace") {
+				return Config{}, fmt.Errorf("Application %s, omit spec.namespace to use the default", name)
+			}
 			if c.Applications == nil {
 				c.Applications = map[string]Application{}
 			}

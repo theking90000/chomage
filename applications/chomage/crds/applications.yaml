@@ -29,7 +29,14 @@ spec:
         openAPIV3Schema:
           properties:
             spec:
+              x-kubernetes-validations:
+                - rule: 'has(self.__namespace__) == has(oldSelf.__namespace__) && (!has(self.__namespace__) || self.__namespace__ == oldSelf.__namespace__)'
+                  message: Application placement is immutable. Migrate the workload and data explicitly.
               properties:
+                namespace:
+                  type: string
+                  maxLength: 48
+                  pattern: ^[a-z]([a-z0-9-]*[a-z0-9])?$
                 digest:
                   type: string
                   pattern: '^sha256:[a-f0-9]{64}$'
@@ -87,6 +94,9 @@ spec:
                         type: string
           required:
             - spec
+          x-kubernetes-validations:
+            - rule: 'self.metadata.name != "chomage" || !has(self.spec.__namespace__)'
+              message: Application/chomage cannot select a workload namespace.
           type: object
       served: true
       storage: true

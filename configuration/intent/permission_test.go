@@ -7,8 +7,49 @@ import (
 	"testing"
 )
 
+func TestApplicationPlacement(t *testing.T) {
+	c, _ := splitFixture(t)
+	for group, want := range map[string]string{
+		"":                      "chomage-work-default",
+		"default":               "chomage-work-default",
+		"monitoring":            "chomage-work-monitoring",
+		"isolated":              "chomage-app-welcome",
+		"../system":             "",
+		strings.Repeat("x", 49): "",
+	} {
+		a := c.Applications["welcome"]
+		a.Namespace = group
+		c.Applications["welcome"] = a
+		files, err := Split(c)
+		if want == "" {
+			if err == nil {
+				t.Fatal("accepted invalid namespace", group)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := files.Compile()
+		if err != nil || got.Applications["welcome"].Namespace != group || got.Applications["welcome"].WorkloadNamespace("welcome") != want {
+			t.Fatal("changed application placement", group, err)
+		}
+	}
+}
+
 func TestEditorPermissions(t *testing.T) {
 	c, files := splitFixture(t)
+	rule := PermissionRule{APIGroups: []string{EditorGroup}, Resources: []string{"applications/namespace"}, Verbs: []string{"create"}, ResourceNames: []string{"monitoring"}}
+	if _, err := files.Declare("Permission", "deploy", Permission{Application: "welcome", Rules: []PermissionRule{rule}}); err == nil {
+		t.Fatal("allowed an editor grant in a shared namespace")
+	}
+	app := c.Applications["welcome"]
+	app.Namespace = IsolatedNamespace
+	c.Applications["welcome"] = app
+	files, err := Split(c)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(c.Permissions) != 0 {
 		t.Fatal("editor access enabled without a Permission")
 	}
@@ -17,8 +58,9 @@ func TestEditorPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, rule := range map[string]PermissionRule{
-		"read": {APIGroups: []string{EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
-		"edit": {APIGroups: []string{EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"patch"}, ResourceNames: []string{"example"}},
+		"deploy": rule,
+		"read":   {APIGroups: []string{EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
+		"edit":   {APIGroups: []string{EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"patch"}, ResourceNames: []string{"example"}},
 	} {
 		p := Permission{Application: "welcome", Rules: []PermissionRule{rule}}
 		got, err := files.Declare("Permission", name, p)
@@ -30,7 +72,7 @@ func TestEditorPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Permissions) != 2 || !slices.Equal(c.ChartRegistries(), []string{"packages"}) {
+	if len(c.Permissions) != 3 || !slices.Equal(c.ChartRegistries(), []string{"packages"}) {
 		t.Fatal("permission changed chart delivery")
 	}
 	split, err := Split(c)
@@ -44,7 +86,14 @@ func TestEditorPermissions(t *testing.T) {
 }
 
 func TestRefuseInvalidPermission(t *testing.T) {
-	_, files := splitFixture(t)
+	c, _ := splitFixture(t)
+	app := c.Applications["welcome"]
+	app.Namespace = IsolatedNamespace
+	c.Applications["welcome"] = app
+	files, err := Split(c)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const permission = `apiVersion: chomage.dev/v1
 kind: Permission
 metadata: {name: grant}

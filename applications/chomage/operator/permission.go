@@ -69,6 +69,9 @@ func (c permissionController) observe(ctx context.Context, obj *object) error {
 		_ = status("Unknown", "ApplicationReadFailed", "Cannot read Application/"+p.Application+". Retrying the grant check")
 		return diagnostic("read-application", err)
 	}
+	if specString(app, "namespace") != intent.IsolatedNamespace {
+		return status("False", "IsolationRequired", "Editor access requires an isolated Application namespace")
+	}
 	if !intent.UUID(string(app.GetUID())) {
 		return status("Unknown", "InvalidApplicationUID", "The Application identity could not be verified")
 	}

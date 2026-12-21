@@ -13,7 +13,7 @@ An [Application](application.md) selects the registry by name and appends `spec.
 
 ## Trust and access
 
-Run `chomage` after declaring a Registry. Bootstrap approves the repository prefix and prepares any private login before the first Application uses it. Treat every declared Registry as available to ordinary Applications. Use a read-only token scoped to packages those workloads may access. A workload can read a pull Secret mounted into its Pod.
+Run `chomage` after declaring a Registry. Bootstrap approves the repository prefix and prepares any private login before the first Application uses it. Treat every declared Registry as available to ordinary Applications. Use a read-only token scoped to the approved packages. The chart login stays in the declaration namespace for Flux and the updater. For private workload images, arrange a separate [image pull Secret](https://kubernetes.io/docs/concepts/containers/images/#specifying-imagepullsecrets-on-a-pod) in the target namespace and reference it through chart values. Keep plaintext credentials out of Git.
 
 Bootstrap projects credential rotations and withdraws approvals and logins for removed Registries. An existing approval is pinned to its repository and credential reference. To switch either, declare a new Registry, run bootstrap, then move the Applications. A change to the platform source requires [separate review](../gitops.md#platform-updates).
 
@@ -30,14 +30,14 @@ spec:
 
 ## Status
 
-The provisioner reports a `Ready` condition even when no Application uses the Registry. Compare `status.observedGeneration` with `metadata.generation`. The check covers local approval, ownership and the format and host of a required login. A successful check does not establish remote reachability, authentication or chart availability.
+The updater reports a `Ready` condition even when no Application uses the Registry. Compare `status.observedGeneration` with `metadata.generation`. The check covers local approval, ownership and the format and host of a required login. A successful check does not establish remote reachability, authentication or chart availability.
 
 | Ready | Reason | Action |
 | --- | --- | --- |
-| `True` | `RegistryApproved` | Applications can proceed to provisioning. |
+| `True` | `RegistryApproved` | Bootstrap approval and any required local login passed verification. |
 | `False` | `RegistryUnapproved` | Review the repository and credential in Git, check `chomage --plan` and run `chomage` to approve a new Registry. |
 | `False` | `CredentialsMissing`, `CredentialsInvalid` | Check the declared login and bootstrap projection. |
 | `False` | `RegistryInvalid`, `RegistryOwnershipConflict`, `ApprovalOwnershipConflict` | Check the declaration, Flux ownership and bootstrap resources before attempting a repair. |
-| `Unknown` | `ApprovalReadFailed`, `CredentialsReadFailed` | The provisioner will retry. Check read access if the condition persists. |
+| `Unknown` | `ApprovalReadFailed`, `CredentialsReadFailed` | The updater will retry. Check read access if the condition persists. |
 
-Registry changes trigger a fresh check. The provisioner also rechecks bootstrap resources by name every 30 seconds. Unchanged observations leave status untouched.
+Registry changes trigger a fresh check. The updater also rechecks bootstrap resources by name every 30 seconds. Unchanged observations leave status untouched.

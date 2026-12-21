@@ -140,3 +140,33 @@ func TestProtectedTransitions(t *testing.T) {
 		}
 	}
 }
+
+func TestNamespaceAuthority(t *testing.T) {
+	id := editor.Identity{Kind: "Application", Name: "metrics"}
+	group := editor.Identity{Kind: "Application", Name: "monitoring"}
+	before := specs{id: {"namespace": group.Name, "version": "1.0.0"}}
+	after := specs{id: {"namespace": group.Name, "version": "1.1.0", "digest": "sha256:" + strings.Repeat("a", 64)}}
+	check := func(old, next specs, verb, scope string) {
+		t.Helper()
+		extra, err := additional(old, next, []editor.Operation{{Kind: id.Kind, Name: id.Name, Op: verb}})
+		if err != nil || len(extra) != 1 || extra[0] != (permission{group, verb, scope}) {
+			t.Fatal("wrong deployment check", extra, err)
+		}
+	}
+	check(nil, before, "create", "namespace")
+	check(before, nil, "delete", "namespace")
+	check(before, after, "patch", "pin")
+	after[id]["values"] = map[string]any{"replicas": 3}
+	check(before, after, "patch", "namespace")
+
+	policy := editor.Identity{Kind: "UpdatePolicy", Name: "automatic"}
+	after[policy] = map[string]any{"applications": []any{id.Name}, "mode": "Automatic"}
+	extra, err := additional(specs{id: after[id]}, after, []editor.Operation{{Kind: policy.Kind, Name: policy.Name, Op: "create"}})
+	if err != nil || len(extra) != 2 || extra[0] != (permission{id, "patch", ""}) || extra[1] != (permission{group, "patch", "namespace"}) {
+		t.Fatal("automatic track bypassed application authorization", extra, err)
+	}
+	before[id]["namespace"] = intent.IsolatedNamespace
+	if _, err := additional(before, nil, []editor.Operation{{Kind: id.Kind, Name: id.Name, Op: "delete"}}); err != errAccess {
+		t.Fatal("allowed deleting an isolated client", err)
+	}
+}

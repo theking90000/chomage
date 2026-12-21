@@ -168,12 +168,21 @@ func (k client) verifyUser(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var p permissionPlan
-	if err := k.planUser(name, uid, live, &p); err != nil {
+	if err := k.confirmUser(name, uid, live); err != nil {
 		return "", err
 	}
-	if len(p.apply)+len(p.remove) > 0 {
-		return "", fmt.Errorf("KubernetesAccess %s is not reconciled, run chomage before export", name)
-	}
 	return uid, nil
+}
+
+// Verification and export both require current, exclusive ownership and
+// the complete set of grants, including any that should have been removed.
+func (k client) confirmUser(name, uid string, live map[string]kubernetes.Fields) error {
+	var p permissionPlan
+	if err := k.planUser(name, uid, live, &p); err != nil {
+		return err
+	}
+	if len(p.apply)+len(p.remove) > 0 {
+		return fmt.Errorf("KubernetesAccess %s is not reconciled, run chomage before export", name)
+	}
+	return nil
 }

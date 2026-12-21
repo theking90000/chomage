@@ -150,6 +150,9 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 				if err = k.reconcileAccess(ctx, false, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
+				if err = k.recordAccessStatus(ctx); err != nil {
+					return out, err
+				}
 			}
 			if err = k.checkSource(ctx); err != nil {
 				return out, err

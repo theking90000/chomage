@@ -28,16 +28,21 @@ func grantObjects(c intent.Config, name, applicationUID string) []kubernetes.Obj
 	})
 }
 
-// Resolve only referenced Applications. A recreated object with the same name
+// Resolve only isolated Applications. A recreated object with the same name
 // has a different runtime account and cannot use its predecessor's grant.
 func (k client) permissionApplications(ctx context.Context) (map[string]string, error) {
 	uids := map[string]string{}
 	for name, p := range k.config.Permissions {
 		a, ok := k.config.Applications[p.Application]
-		if !intent.Name(name) || p.Validate() != nil || !ok || !intent.ValidApplication(p.Application, a.Package, a.Version) || a.Digest != "" {
+		if !intent.Name(name) || p.Validate() != nil || !ok || !intent.ValidApplication(p.Application, a.Package, a.Version) || a.Namespace != intent.IsolatedNamespace || a.Digest != "" && !intent.Digest(a.Digest) {
 			return nil, fmt.Errorf("invalid Permission %s or referenced Application", name)
 		}
 		uids[p.Application] = ""
+	}
+	for name, a := range k.config.Applications {
+		if a.Namespace == intent.IsolatedNamespace {
+			uids[name] = ""
+		}
 	}
 	if len(uids) == 0 || k.uids["Namespace//"+intent.DefaultWorkloads] == "" {
 		return uids, nil
@@ -86,7 +91,30 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 				ns == intent.DefaultSync && strings.HasPrefix(ref, source.PermissionPrefix)) {
 				return nil, fmt.Errorf("unexpected RoleBinding %s/%s references managed role %s", ns, id, ref)
 			}
+			if kind == "RoleBinding" && workloadInstaller(ns) && ref == intent.ApplicationInstaller && id != ref {
+				return nil, fmt.Errorf("unexpected binding to installer Role in %s", ns)
+			}
+			if kind != "Role" {
+				subjects, _ := item["subjects"].([]any)
+				for _, subject := range subjects {
+					s, _ := subject.(kubernetes.Fields)
+					name := field(s, "name")
+					if s["kind"] == "Group" && name == "system:serviceaccounts:"+intent.DefaultWorkloads {
+						return nil, errRole
+					}
+					if s["kind"] == "User" && strings.HasPrefix(name, "system:serviceaccount:"+intent.DefaultWorkloads+":") && workloadInstaller(strings.TrimPrefix(name, "system:serviceaccount:"+intent.DefaultWorkloads+":")) {
+						return nil, errRole
+					}
+					if s["kind"] == "ServiceAccount" && (s["namespace"] == intent.DefaultWorkloads || (s["namespace"] == nil && ns == intent.DefaultWorkloads)) && workloadInstaller(name) && (name != ns || id != intent.ApplicationInstaller) {
+						return nil, fmt.Errorf("unauthorized binding for installer %s", name)
+					}
+				}
+			}
 			name, ok := strings.CutPrefix(id, accessPrefix)
+			if id == formerProvisioner && (kind == "RoleBinding" && ns == intent.DefaultWorkloads || kind == "ClusterRoleBinding" && ns == "") {
+				name, ok = id, true
+			}
+
 			if !ok && ns == intent.DefaultSync {
 				name, ok = strings.CutPrefix(id, source.PermissionPrefix)
 			}
@@ -121,8 +149,16 @@ func (k client) planPermissions(ctx context.Context, p *permissionPlan) error {
 			names[name] = true
 		}
 	}
+	if k.config.PlatformRef() != "" {
+		if err := k.retireProvisioner(ctx, live, p); err != nil || len(p.pending) != 0 {
+			return err
+		}
+	}
 	apps, err := k.permissionApplications(ctx)
 	if err != nil {
+		return err
+	}
+	if err := k.planWorkloads(ctx, apps, p); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(names)) {

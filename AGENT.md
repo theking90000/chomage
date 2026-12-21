@@ -67,15 +67,15 @@ Privileged effects still follow the ordinary resource model. A `Permission` has 
 ## Assign authority
 
 **One authoritative writer per managed field.** Reserve bootstrap for work that needs its authority.
-An ordinary Application using a trusted Registry needs only a Git change. Granting it editor access requires bootstrap.
+An ordinary Application using a trusted Registry and an established workload group needs only a Git change. Granting it editor access requires bootstrap.
 
 | Owner | Responsibility |
 |---|---|
-| Bootstrap CLI | Verify committed `main`, machines and trust. Install and recover without a working cluster. Manage Talos networking, platform identities, privileged grants and admission. |
+| Bootstrap CLI | Verify committed `main`, machines and trust. Install and recover without a working cluster. Manage Talos networking, platform identities, workload namespaces and installers, privileged grants and admission. Retain namespaces after uninstall. |
 | CLI editors | Prepare and publish explicit local resource transactions. |
 | Flux | Fetch Git and OCI artifacts, sync schemas and declarations, and install HelmReleases with scoped identities. |
 | Application controller | Derive and maintain each ordinary Application's HelmRelease and report status. |
-| Provisioner | Prepare each application's namespace, runtime and installer accounts, installer binding and approved pull credentials. Retain the namespace after uninstall. |
+| Updater | Observe approved Registries, report Registry and UpdatePolicy status and request authorized pin changes through the editor. |
 | Permission controller | Compare declared grants with live Roles and bindings. Report differences. |
 | Network controller | Share the [network plan](configuration/intent/network_plan.go) with the CLI and report status. Only the CLI verifies and changes Talos interfaces. |
 | Editor service | Authenticate callers and publish authorized resource transactions against Git. |
@@ -113,7 +113,7 @@ Update the [ownership matrix](docs/ownership.md) when a responsibility moves. Di
 - `chomage init` creates recovery material without a platform pin. Editing the selected private Registry with `chomage create registry` can propose the first missing pin. Preserve existing pins during discovery.
 - Keep charts portable. Declare placement in the [bundle](applications/chomage/release/components/). Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
 - Flux Kustomizations in `chomage-sync` apply cluster-wide CRDs without pruning before syncing components and declarations.
-- Operator workloads run in `chomage-system` and the editor in `chomage-editor`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads run in `chomage-app-<name>`.
+- Operator workloads run in `chomage-system` and the editor in `chomage-editor`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
 - Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
 - Product pushes to `main` trigger incremental builds. Changed platform inputs publish a verified candidate. Several digests can share a version. Stable promotion tags the selected artifact by digest without rebuilding.
 

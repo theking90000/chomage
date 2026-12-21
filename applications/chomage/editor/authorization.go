@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -137,7 +138,14 @@ func requested(ops []editor.Operation) ([]permission, error) {
 
 func (s *server) require(ctx context.Context, subject authz.SubjectAccessReviewSpec, checks []permission) error {
 	for _, p := range checks {
-		if err := s.check(ctx, subject, p); err != nil {
+		err := s.check(ctx, subject, p)
+		// In named groups the updater can only advance pins. A caller
+		// authorized to deploy into the group can also make that edit.
+		if err == errAccess && p.subresource == "pin" {
+			p.subresource = "namespace"
+			err = s.check(ctx, subject, p)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -145,6 +153,38 @@ func (s *server) require(ctx context.Context, subject authz.SubjectAccessReviewS
 }
 
 type specs = map[editor.Identity]map[string]any
+
+// Omission and default select the same shared boundary. An isolated
+// application's code may exercise editor grants, so only change it offline.
+func applicationAccess(id editor.Identity, old, next map[string]any, verb string) (permission, error) {
+	if old != nil && next != nil && !reflect.DeepEqual(old["namespace"], next["namespace"]) {
+		return permission{}, errAccess
+	}
+	if id.Name == intent.PlatformName {
+		return permission{id, verb, "platform"}, nil
+	}
+	spec := next
+	if spec == nil {
+		spec = old
+	}
+	if _, exists := spec["namespace"]; !exists || spec["namespace"] == intent.DefaultNamespace {
+		return permission{}, nil
+	}
+	group, _ := spec["namespace"].(string)
+	if group == "" || group == intent.IsolatedNamespace || !intent.ValidNamespace(group) {
+		return permission{}, errAccess
+	}
+	access := permission{editor.Identity{Kind: "Application", Name: group}, verb, "namespace"}
+	if old != nil && next != nil && verb == "patch" {
+		// Only the resulting pin change qualifies for the narrower grant.
+		pinned := maps.Clone(old)
+		pinned["version"], pinned["digest"] = next["version"], next["digest"]
+		if digest, _ := next["digest"].(string); intent.Digest(digest) && reflect.DeepEqual(pinned, next) {
+			access.subresource = "pin"
+		}
+	}
+	return access, nil
+}
 
 // Validate the actual transition as well as the request. New side effects
 // must be explicit operations, each with its own permission check.
@@ -168,8 +208,38 @@ func additional(before, after specs, ops []editor.Operation) ([]permission, erro
 				}
 			}
 		case "Application":
-			if id.Name == intent.PlatformName {
-				extra = append(extra, permission{id, op.Op, "platform"})
+			if check, err := applicationAccess(id, old, next, op.Op); err != nil {
+				return nil, err
+			} else if check.verb != "" {
+				extra = append(extra, check)
+			}
+		case "UpdatePolicy":
+			// Choosing an automatic track changes what code runs. Check both
+			// sides so adding or removing targets requires the same authority.
+			for _, all := range []specs{before, after} {
+				if all[id]["mode"] != "Automatic" {
+					continue
+				}
+				targets, ok := all[id]["applications"].([]any)
+				if !ok {
+					return nil, errAccess
+				}
+				for _, target := range targets {
+					name, _ := target.(string)
+					app := editor.Identity{Kind: "Application", Name: name}
+					if all[app] == nil {
+						return nil, errAccess
+					}
+					check, err := applicationAccess(app, nil, all[app], "patch")
+					if err != nil {
+						return nil, err
+					}
+					for _, p := range []permission{{app, "patch", ""}, check} {
+						if p.verb != "" && !slices.Contains(extra, p) {
+							extra = append(extra, p)
+						}
+					}
+				}
 			}
 		case "Registry":
 			if platformRegistry(before, id.Name) || platformRegistry(after, id.Name) {

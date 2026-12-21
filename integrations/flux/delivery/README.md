@@ -24,7 +24,9 @@ Delivery checks the selected Registry or canonical chart URL, a healthy Helm con
 
 Once the Git source has the intended revision and any required HTTP chart index is ready, delivery can append the Application rule to the `chomage-reconcile` Role. The JSON patch tests the UID, resource version and exact previous rules. Only the Application controller manages ordinary HelmReleases. The Git reader, reconciler and workload installer remain separate. The installer can manage workloads and Helm storage Secrets in its namespace. No general RBAC repair or downgrade is attempted.
 
-Bootstrap verifies the [provisioning policy](../resources/provisioner_admission.go) before granting the controller its cluster permissions. The [provisioner](../../../applications/chomage/operator/provision.go) owns per-Application identities and installer bindings. Bootstrap records approved repository prefixes and credential references in ConfigMap `chomage-apps/chomage-registries`. The [HelmRelease admission policy](../resources/operator.go) uses that map to constrain each inline OCI chart source and its pull Secret. The provisioner and updater check the same approval before using a login. Adding and withdrawing whole Registries requires bootstrap. To change an approved repository or credential reference, declare a new Registry and move its consumers.
+Bootstrap derives [namespace grants](../resources/workload.go) from Application placement. It establishes the default group, one installer per named group and a dedicated runtime and installer for each isolated client. It retains grants until Helm has finished uninstalling, then removes obsolete grants and identities on a subsequent bootstrap. Namespaces and their data remain. See [version 7 upgrades](../../../docs/gitops.md#platform-updates).
+
+Bootstrap records approved repository prefixes and credential references in ConfigMap `chomage-apps/chomage-registries`. The [HelmRelease admission policy](../resources/operator.go) uses that map to constrain each inline OCI chart source and its pull Secret. The Application controller and updater check the same approval. Adding and withdrawing whole Registries requires bootstrap. To change an approved repository or credential reference, declare a new Registry and move its consumers.
 
 ## Editor isolation
 
@@ -32,7 +34,7 @@ Bootstrap sets up a dedicated `chomage-editor` namespace. Only the editor instal
 
 ## Updater authority
 
-The [updater](../resources/updater.go) runs in `chomage-updater` with its own installer and runtime accounts. Its only Kubernetes writes are to UpdatePolicy status. It can read approved pull credentials and request Application edits through the editor. Its ordinary Application patch grant includes package and values changes, so trust the updater code with that authority. Bootstrap grants access to patch `Application/chomage` only with `Cluster.spec.updater.platform` enabled. The operator's separate `Cluster.spec.operator.selfUpdate` delegation controls whether it can deploy a Git-selected platform digest.
+The [updater](../resources/updater.go) runs in `chomage-updater` with its own installer and runtime accounts. It writes Registry and UpdatePolicy status. It can read approved pull credentials and request Application edits through the editor. Its default-group Application patch grant includes package and values changes. The editor limits its named-group changes to pins and rejects changes to isolated clients. Bootstrap grants access to patch `Application/chomage` only with `Cluster.spec.updater.platform` enabled. The operator's separate `Cluster.spec.operator.selfUpdate` delegation controls whether it can deploy a Git-selected platform digest.
 
 ## Verification limits
 

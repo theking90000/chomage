@@ -73,12 +73,10 @@ func (f *fakeAPI) platformChildren(k *client) {
 	}
 	repo := "registry.example.org/images/operator"
 	child(f.live[operatorRelease], "spec")["values"] = obj{"workloadNamespace": intent.DefaultWorkloads, "image": obj{"repository": repo, "digest": pin}}
-	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController, flux.Operator + "-provision": intent.Provisioner} {
+	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController} {
 		mode := "application"
 		if account == flux.NetworkController {
 			mode = "network"
-		} else if account == intent.Provisioner {
-			mode = "provision"
 		}
 		container := obj{"name": "operator", "image": repo + "@" + pin, "args": []any{mode, intent.DefaultWorkloads}}
 		deploy := live("apps/v1", "Deployment", ns, name, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": account, "containers": []any{container}}}})
@@ -339,6 +337,16 @@ func TestUpdaterPlatformGrant(t *testing.T) {
 		}
 		if change, err = compareObject(k.config, after, serverObject(t, after)); err != nil || change != nil {
 			t.Fatal("grant did not converge", err)
+		}
+		// v6 lacked the named-group pin grant. Upgrading and changing
+		// platform delegation in the same transaction must be safe.
+		for _, old := range []kubernetes.Object{ordinary, platform} {
+			legacy := serverObject(t, old)
+			rules := legacy["rules"].([]any)
+			legacy["rules"] = append(rules[:2], rules[3:]...)
+			if change, err := compareObject(k.config, after, legacy); err != nil || change == nil || len(change.patch) != 4 {
+				t.Fatal("expected conditional v6 updater grant migration", err)
+			}
 		}
 		live["rules"] = append(live["rules"].([]any), obj{"verbs": []any{"*"}})
 		if _, err = compareObject(k.config, after, live); err == nil {

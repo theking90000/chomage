@@ -335,7 +335,7 @@ func TestRegistryWithdrawal(t *testing.T) {
 	k.uids = map[string]string{"Namespace//" + ns: "present"}
 	objects := map[string]obj{}
 	for _, o := range k.desired() {
-		if o.Metadata.Namespace == ns && (o.Metadata.Name == intent.RegistryApprovals || o.Metadata.Name == intent.ChartSecret("former") || o.Kind == "Role" && o.Metadata.Name == intent.Provisioner) {
+		if o.Metadata.Namespace == ns && (o.Metadata.Name == intent.RegistryApprovals || o.Metadata.Name == intent.ChartSecret("former") || o.Kind == "Role" && o.Metadata.Name == flux.Updater) {
 			objects[o.Kind] = serverObject(t, o)
 		}
 	}
@@ -351,7 +351,7 @@ func TestRegistryWithdrawal(t *testing.T) {
 				t.Fatal("redirected an approved registry")
 			}
 		}
-		if o.Metadata.Name == intent.Provisioner && o.Kind == "Role" {
+		if o.Metadata.Namespace == ns && o.Metadata.Name == flux.Updater && o.Kind == "Role" {
 			change, err := compareObject(*c, o, objects["Role"])
 			if err != nil || change == nil || change.patch[2]["path"] != "/rules" {
 				t.Fatal("failed to withdraw named secret access", err)

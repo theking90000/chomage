@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/release"
@@ -77,6 +78,9 @@ func run(ctx context.Context) error {
 		}
 	}
 	c := controller{Client: mgr.GetClient(), live: mgr.GetAPIReader(), selectArtifact: release.Select}
+	if err := ctrl.NewControllerManagedBy(mgr).For(registry).Complete(reconcile.Func(c.registryStatus)); err != nil {
+		return err
+	}
 	enqueue := handler.EnqueueRequestsFromMapFunc(c.affected)
 	if err := ctrl.NewControllerManagedBy(mgr).
 		For(policy, builder.WithPredicates(predicate.GenerationChangedPredicate{})).

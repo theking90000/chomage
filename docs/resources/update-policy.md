@@ -12,7 +12,7 @@ kind: UpdatePolicy
 metadata:
   name: stable-apps
 spec:
-  applications: [welcome, console]
+  applications: [welcome, metrics]
   track:
     semver: minor
   interval: 12h
@@ -23,7 +23,7 @@ This checks each Application against its own current version. A chart at `1.4.2`
 
 ## Selection
 
-All four fields are required. List distinct existing Applications. Each Application can appear in at most one policy across the collection. Use a positive duration such as `10m` or `12h`. Changes to a policy, Application or Registry also trigger evaluation.
+All four fields are required. List distinct existing Applications. Each Application can appear in at most one policy across the collection. Use `Notify` for isolated Applications. Use a positive duration such as `10m` or `12h`. Changes to a policy, Application or Registry also trigger evaluation.
 
 Choose exactly one track.
 
@@ -72,4 +72,4 @@ When an `Automatic` policy includes `chomage`, both `chomage create registry` an
 
 Review these grants with `chomage --plan` and run `chomage` to establish or revoke live access. With only the first enabled, bootstrap must deploy a new pin. With only the second enabled, a manual Git change can deploy a new bundle. Ordinary policy edits need no bootstrap run after installation.
 
-**Trust the updater and anyone who can edit update policies.** Bootstrap grants the updater general Application patch access through the editor, including package and values. The updater limits its own edits to version and digest. Policy membership controls its behavior, while live editor grants define its authority. There is no per-target Permission to maintain.
+**Trust the updater and anyone who can change automatic policies.** Selecting a new artifact changes the code running in the target namespace. The updater submits only version and digest edits. In named groups, the editor enforces that limit through `applications/pin`. In the default group the updater holds general Application patch access. The editor also checks the caller's Application patch authority for every target when changing an automatic policy, including targets being removed.

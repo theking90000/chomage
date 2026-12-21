@@ -137,7 +137,7 @@ func TestInstanceAPIExpansion(t *testing.T) {
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
 		f.live[key(o)] = serverObject(t, o)
-		if o.Kind == "Role" && o.Metadata.Name == intent.Provisioner {
+		if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == flux.Updater {
 			rules := f.live[key(o)]["rules"].([]any)
 			f.live[key(o)]["rules"] = append(rules[:1], rules[2:]...)
 		}
@@ -150,7 +150,7 @@ func TestInstanceAPIExpansion(t *testing.T) {
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
 	if len(changes) != 7 {
-		t.Fatalf("expected schema, provisioner admission and status, platform read and updater grant changes, got %d", len(changes))
+		t.Fatalf("expected schema, placement admission and registry status, platform read and updater grant changes, got %d", len(changes))
 	}
 	role := f.live["Role/chomage-sync/"+flux.OperatorSync]
 	rule := role["rules"].([]any)[0].(obj)

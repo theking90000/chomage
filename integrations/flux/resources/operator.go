@@ -12,12 +12,15 @@ const (
 	OperatorInstaller = "chomage-operator-install"
 )
 
-// A release cannot select a different application's installer, workload or
-// Helm storage namespace, even if its controller sends a malformed request.
+// A shared installer is bound in exactly one bootstrap-owned workload
+// namespace. Isolated editor clients retain a dedicated installer.
+const dedicatedTarget = `object.spec.serviceAccountName == '` + intent.ApplicationPrefix + `' + object.metadata.name`
+const workloadTarget = `(` + dedicatedTarget + ` ||
+ object.spec.serviceAccountName.matches('^` + intent.WorkloadPrefix + `[a-z]([a-z0-9-]{0,46}[a-z0-9])?$'))`
 const localApplication = `
 object.metadata.name != '` + intent.PlatformName + `' &&
 object.spec.releaseName == object.metadata.name &&
-object.spec.serviceAccountName == '` + intent.ApplicationPrefix + `' + object.metadata.name &&
+` + workloadTarget + ` &&
 object.spec.targetNamespace == object.spec.serviceAccountName &&
 object.spec.storageNamespace == object.spec.serviceAccountName &&
 !has(object.spec.kubeConfig) && !has(object.spec.chartRef) &&
@@ -69,7 +72,10 @@ func operatorResources(verbs []string) []kubernetes.Object {
 				}},
 			},
 			"matchConditions": []fields{{"name": "operator", "expression": "request.userInfo.username == 'system:serviceaccount:" + ns + ":" + Operator + "'"}},
-			"validations":     []fields{{"expression": "request.namespace == '" + apps + "' && " + localApplication, "reason": "Forbidden", "message": "Application releases must use their own installer and target namespace with a local chart source"}},
+			"validations": []fields{
+				{"expression": "request.namespace == '" + apps + "' && " + localApplication, "reason": "Forbidden", "message": "Application releases must use their own installer and target namespace with a local chart source"},
+				{"expression": "oldObject == null || (oldObject.spec.targetNamespace == object.spec.targetNamespace && oldObject.spec.storageNamespace == object.spec.storageNamespace && oldObject.spec.serviceAccountName == object.spec.serviceAccountName)", "reason": "Forbidden", "message": "Changing the destination would uninstall the release"},
+			},
 		}}),
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", Operator, fields{"spec": fields{
 			"policyName": Operator, "validationActions": []string{"Deny"},

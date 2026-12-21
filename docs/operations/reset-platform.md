@@ -30,7 +30,7 @@ chomage kubectl api-resources --verbs=list --namespaced -o name
 ```
 
 - List every discovered namespaced type in the target namespaces with `chomage kubectl -n "$ns" get "$type" -o name`. Check each affected CRD's instances across **all** namespaces. Inspect finalizers, Helm hooks, storage, retained application namespaces and grants elsewhere.
-- Match bootstrap ownership (`chomage.dev/owner=bootstrap` and `chomage.dev/instance=<cluster UID>`) with the [inventory](../../integrations/flux/resources/). Verify provisioner, Flux Kustomization and Helm ownership separately. A name prefix alone proves nothing.
+- Match bootstrap ownership (`chomage.dev/owner=bootstrap` and `chomage.dev/instance=<cluster UID>`) with the [inventory](../../integrations/flux/resources/). Verify Flux Kustomization, Helm and any legacy provisioner ownership separately. A name prefix alone proves nothing.
 - Record exact resource paths and UIDs. Stop for shared Flux, foreign objects, persistent data at risk, uncertain ownership, missing observations or dependencies outside the approved scope.
 
 ## 3. Remove in dependency order
@@ -45,7 +45,7 @@ printf '{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"%s"}}'
 Check the exit status and verify absence after each step. On a conflict, timeout or stuck finalizer, inspect the object and its controller. Never force deletion or strip finalizers.
 
 1. Check `spec.deletionPolicy=Orphan` on each sync and `prune=false` on the schema sync. Remove the instance and platform Kustomizations, then the schema Kustomization. Confirm reconciliation has stopped.
-2. Remove ordinary Application declarations. Wait for owned HelmReleases to uninstall and provisioning cleanup to finish. Resolve any remaining controller finalizers before stopping their controllers.
+2. Remove ordinary Application declarations. Wait for owned HelmReleases to uninstall. Preserve shared workload namespaces and retained data. Resolve any remaining controller finalizers before stopping their controllers.
 3. Remove the updater, editor and then operator HelmReleases. Keep Flux, installer permissions, accounts and sources available until Helm finishes.
 4. Remove reviewed remaining declarations, sources and dedicated Chomage namespaces. Verify each Chomage and Flux API has zero instances cluster-wide before removing its CRD. Retire `flux-system` only after Flux has finalized all its objects.
 5. Remove the reviewed cluster bindings before their roles and admission bindings before their policies. Remove only the verified empty, dedicated CRDs.

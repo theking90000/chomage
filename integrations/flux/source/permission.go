@@ -35,12 +35,11 @@ func PermissionGrant(syncNS, name string, p intent.Permission, applicationUID st
 		}
 		role.Rules = append(role.Rules, rule)
 	}
-	identity := intent.IdentityForApplication(p.Application, applicationUID)
 	binding := rbacv1.RoleBinding{
 		TypeMeta:   metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "RoleBinding"},
 		ObjectMeta: meta,
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: meta.Name},
-		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Namespace: identity.Namespace, Name: identity.Runtime}},
+		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Namespace: intent.ApplicationNamespace(p.Application), Name: intent.ApplicationAccount(applicationUID)}},
 	}
 	return role, binding
 }

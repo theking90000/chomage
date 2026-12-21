@@ -87,7 +87,9 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	_ = reads.Wait()
 	interval, _ := time.ParseDuration(p.Interval)
 	for i, result := range results {
-		if p.Mode == "Automatic" && result.Reason == "UpdateAvailable" {
+		if p.Mode == "Automatic" && source.Application(apps[i].Object).Namespace == intent.IsolatedNamespace {
+			results[i] = result.with("False", "InvalidPolicy", "Use Notify for an isolated Application")
+		} else if p.Mode == "Automatic" && result.Reason == "UpdateAvailable" {
 			state, _, message := source.ApplicationStatus(apps[i].Object)
 			if state == "Ready" {
 				results[i] = c.publish(ctx, policy, apps[i], registries[i], &approved, result)
@@ -136,46 +138,13 @@ func (c controller) observe(ctx context.Context, key client.ObjectKey, track int
 	} else if err != nil {
 		return result.with(source.ConditionFor("RegistryReadFailed", key.Name))
 	}
-	if !synced(registry) {
-		return result.with(source.ConditionFor("RegistryOwnershipConflict", key.Name))
-	}
-	spec, _ := registry.Object["spec"].(fields)
-	var r intent.Registry
-	r.Repository, _ = spec["repository"].(string)
-	r.Credential, _ = spec["credential"].(string)
-	if !r.Valid() || spec["credential"] != nil && r.Credential == "" {
-		return result.with(source.ConditionFor("RegistryInvalid", key.Name))
+	r, user, token, reason := c.registryAccess(ctx, registry, approved, approvalErr)
+	defer clear(token)
+	if reason != "RegistryApproved" {
+		return result.with(source.ConditionFor(reason, key.Name))
 	}
 	if _, ok := r.Path(a.Package); !ok {
 		return result.with(source.ConditionFor("InvalidPackage", key.Name))
-	}
-	if status, reason, message := source.RegistryApproval(approved, approvalErr, key.Name, r); status != "True" {
-		return result.with(status, reason, message)
-	}
-	var user string
-	var token []byte
-	if r.Credential != "" {
-		key.Name = intent.ChartSecret(key.Name)
-		var secret core.Secret
-		err := c.live.Get(ctx, key, &secret)
-		if apierrors.IsNotFound(err) {
-			return result.with(source.ConditionFor("CredentialsMissing", a.Package.Registry))
-		}
-		if err != nil {
-			return result.with(source.ConditionFor("CredentialsReadFailed", a.Package.Registry))
-		}
-		if secret.DeletionTimestamp != nil ||
-			secret.Labels["chomage.dev/owner"] != "bootstrap" ||
-			secret.Labels["chomage.dev/instance"] != approved.Labels["chomage.dev/instance"] ||
-			secret.Labels[intent.RegistryCredentialLabel] != r.Credential || secret.Type != core.SecretTypeDockerConfigJson {
-			return result.with(source.ConditionFor("CredentialsInvalid", a.Package.Registry))
-		}
-		var ok bool
-		user, token, ok = intent.DecodeRegistryLogin(secret.Data[core.DockerConfigJsonKey], r.Host())
-		if !ok {
-			return result.with(source.ConditionFor("CredentialsInvalid", a.Package.Registry))
-		}
-		defer clear(token)
 	}
 	candidate, err := c.selectArtifact(ctx, r, a, track, name == intent.PlatformName, user, token)
 	switch {

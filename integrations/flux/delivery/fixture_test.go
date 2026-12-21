@@ -189,29 +189,29 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 		var items []any
 		var api, kind string
 		switch path {
-		case "/api/v1/namespaces/chomage-editor/pods?limit=1":
+		case "/api/v1/namespaces/chomage-editor/pods?limit=1", "/api/v1/namespaces/chomage-app-console/pods?limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/api/v1/namespaces/chomage-editor/replicationcontrollers?limit=1":
+		case "/api/v1/namespaces/chomage-editor/replicationcontrollers?limit=1", "/api/v1/namespaces/chomage-app-console/replicationcontrollers?limit=1":
 			items, api, kind = []any{}, "v1", "ReplicationControllerList"
-		case "/apis/apps/v1/namespaces/chomage-editor/deployments?limit=1":
+		case "/apis/apps/v1/namespaces/chomage-editor/deployments?limit=1", "/apis/apps/v1/namespaces/chomage-app-console/deployments?limit=1":
 			items, api, kind = []any{}, "apps/v1", "DeploymentList"
-		case "/apis/apps/v1/namespaces/chomage-editor/replicasets?limit=1":
+		case "/apis/apps/v1/namespaces/chomage-editor/replicasets?limit=1", "/apis/apps/v1/namespaces/chomage-app-console/replicasets?limit=1":
 			items, api, kind = []any{}, "apps/v1", "ReplicaSetList"
-		case "/apis/apps/v1/namespaces/chomage-editor/statefulsets?limit=1":
+		case "/apis/apps/v1/namespaces/chomage-editor/statefulsets?limit=1", "/apis/apps/v1/namespaces/chomage-app-console/statefulsets?limit=1":
 			items, api, kind = []any{}, "apps/v1", "StatefulSetList"
-		case "/apis/apps/v1/namespaces/chomage-editor/daemonsets?limit=1":
+		case "/apis/apps/v1/namespaces/chomage-editor/daemonsets?limit=1", "/apis/apps/v1/namespaces/chomage-app-console/daemonsets?limit=1":
 			items, api, kind = []any{}, "apps/v1", "DaemonSetList"
-		case "/apis/batch/v1/namespaces/chomage-editor/jobs?limit=1":
+		case "/apis/batch/v1/namespaces/chomage-editor/jobs?limit=1", "/apis/batch/v1/namespaces/chomage-app-console/jobs?limit=1":
 			items, api, kind = []any{}, "batch/v1", "JobList"
-		case "/apis/batch/v1/namespaces/chomage-editor/cronjobs?limit=1":
+		case "/apis/batch/v1/namespaces/chomage-editor/cronjobs?limit=1", "/apis/batch/v1/namespaces/chomage-app-console/cronjobs?limit=1":
 			items, api, kind = []any{}, "batch/v1", "CronJobList"
 		case "/api/v1/namespaces/chomage-system/pods":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/api/v1/namespaces/chomage-updater/pods?fieldSelector=spec.serviceAccountName%3Dchomage-updater&limit=1",
 			"/api/v1/namespaces/chomage-updater/pods?fieldSelector=spec.serviceAccountName%3Dchomage-updater-install&limit=1",
-			"/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-provisioner&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
+			"/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
-		case "/api/v1/namespaces/chomage-updater/serviceaccounts",
+		case "/api/v1/namespaces/chomage-apps/serviceaccounts", "/api/v1/namespaces/chomage-updater/serviceaccounts",
 			"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-updater/kustomizations",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-updater/roles",
 			"/apis/rbac.authorization.k8s.io/v1/namespaces/chomage-updater/rolebindings",
@@ -269,7 +269,7 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 				}
 			}
 			api, kind = rbac, "RoleBindingList"
-		case "/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-apps/helmreleases?limit=1":
+		case "/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-apps/helmreleases", "/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-apps/helmreleases?limit=1":
 			items, api, kind = f.releases, "helm.toolkit.fluxcd.io/v2", "HelmReleaseList"
 		default:
 			t.Fatal("unexpected list", path)
@@ -279,15 +279,6 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			meta["continue"] = "more"
 		}
 		return encode(t, obj{"items": items, "apiVersion": api, "kind": kind, "metadata": meta}), nil
-	}
-	if method == "POST" && path == "/api/v1/namespaces?dryRun=All" {
-		if f.live["ValidatingAdmissionPolicyBinding//"+intent.Provisioner] == nil || f.live["ClusterRoleBinding//"+intent.Provisioner] != nil {
-			t.Fatal("provisioner activation order")
-		}
-		if strings.Contains(string(b), "chomage.dev/probe") {
-			return nil, apierrors.NewForbidden(schema.GroupResource{}, "", errors.New("probe"))
-		}
-		return b, nil
 	}
 	path, params, _ := strings.Cut(path, "?")
 	if params != "fieldManager="+manager+"&fieldValidation=Strict" {

@@ -71,11 +71,17 @@ func crdResources(names []string) []kubernetes.Object {
 // PreviousAPIScope renders the exact preceding scope of each changed grant.
 // Never infer a previous scope from live rules.
 func PreviousAPIScope(c intent.Config, o kubernetes.Object) (kubernetes.Object, string) {
-	if o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == Provisioner {
-		previous := provisionerAdmission(intent.DefaultWorkloads)[0]
-		checks := previous.Fields["spec"].(kubernetes.Fields)["validations"].([]kubernetes.Fields)
-		checks[0]["expression"] = strings.Replace(provisionerMetadata, installerSignal, readySignal, 1)
-		return Owned(c, []kubernetes.Object{previous})[0], "spec"
+	if o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == Operator {
+		for _, previous := range operatorResources(resourceVerbs()) {
+			if previous.Kind != o.Kind {
+				continue
+			}
+			spec := previous.Fields["spec"].(kubernetes.Fields)
+			checks := spec["validations"].([]kubernetes.Fields)
+			checks[0]["expression"] = strings.Replace(checks[0]["expression"].(string), workloadTarget, dedicatedTarget, 1)
+			spec["validations"] = checks[:1]
+			return Owned(c, []kubernetes.Object{previous})[0], "spec"
+		}
 	}
 	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == Updater {
 		return Owned(c, []kubernetes.Object{updaterEditorRole(!c.Cluster.Updater.Platform)})[0], "rules"

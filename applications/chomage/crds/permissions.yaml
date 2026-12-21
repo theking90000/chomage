@@ -71,6 +71,7 @@ spec:
                             - updatepolicies
                             - "*"
                             - applications/platform
+                            - applications/namespace
                             - registries/platform
                             - registries/credential
                             - keys/ciphertext

@@ -37,7 +37,7 @@ spec:
       verbs: [get, patch, update]
 ```
 
-Give each rule at least one distinct namespace, exactly one API group, one or more resources and one or more verbs. Rules add together. The first namespace of the first rule becomes the kubeconfig default. The editor suggests `get` and uses `core` for the empty API group.
+Use physical Kubernetes namespace names, such as `chomage-work-monitoring` for the `monitoring` Application group. Give each rule at least one distinct namespace, exactly one API group, one or more resources and one or more verbs. Rules add together. The first namespace of the first rule becomes the kubeconfig default. The editor suggests `get` and uses `core` for the empty API group.
 
 | API group | Resources | Allowed verbs |
 | --- | --- | --- |
@@ -62,6 +62,10 @@ chomage
 Flux syncs the declaration. Only bootstrap manages the `chomage-access-<name>` ClusterRoleBinding or the Role and RoleBinding in each target namespace. It withdraws obsolete bindings before granting the new scope. Chomage leaves the built-in ClusterRoles unchanged. The export needs the master password and a reachable cluster. It checks the live declaration and managed grants, then issues a fresh client certificate valid for up to 24 hours, capped by CA expiry. It writes the kubeconfig including its **private key** to stdout. Keep it outside Git. Repeat the export to renew.
 
 With the private API reachable, the recipient can run `kubectl --kubeconfig "$HOME/alice.kubeconfig" get pods`. The client connects to the private control plane selected during export. Export again if that endpoint changes.
+
+## Status
+
+Bootstrap records `Verified=True` with reason `GrantsVerified` after confirming the live UID and grants. Compare `status.observedGeneration` and the condition's observed generation with `metadata.generation`. A stale or missing observation cannot confirm the current declaration. This is the last successful CLI verification. Use `chomage --plan` for a fresh read of the grants. Plan and export leave status unchanged.
 
 ## Revocation
 

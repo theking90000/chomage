@@ -1,6 +1,6 @@
 # Permission
 
-A Permission grants one [Application](application.md) access to Git declarations through the [editor](../../applications/chomage/editor/README.md#permissions). No application gets access by default. Keep the Application unchanged and add a separate YAML document anywhere in the instance.
+A Permission grants one [Application](application.md) access to Git declarations through the [editor](../../applications/chomage/editor/README.md#permissions). No application gets access by default. Create the client with `spec.namespace: isolated` and add a separate Permission document anywhere in the instance.
 
 For example, an existing Application named `console` can read and patch the declaration for a single peer with this grant.
 
@@ -26,6 +26,24 @@ spec:
 - Use `resources: ["*"]` alone for reads across base kinds. It excludes [sensitive subresources](../../applications/chomage/editor/README.md#permissions). Writes require explicit resource names.
 - The plural for Permission is `permissions`. A caller with the appropriate verbs can propose grants or revocations in Git, including changes to its own declaration. The editor checks each request against **live** RBAC. A proposed grant cannot authorize another operation in the same transaction.
 
+### Editing Applications
+
+An Application edit needs the usual permission on `applications` by Application name. For named groups, grant the same write verb on `applications/namespace` by **logical group name**. For example, to edit an existing Application named `metrics` in the `monitoring` group, give its editor client these rules.
+
+```yaml
+rules:
+  - apiGroups: [editor.chomage.dev]
+    resources: [applications]
+    resourceNames: [metrics]
+    verbs: [get, patch]
+  - apiGroups: [editor.chomage.dev]
+    resources: [applications/namespace]
+    resourceNames: [monitoring]
+    verbs: [patch]
+```
+
+The default group needs only the base permission. The editor refuses changes to isolated clients. Edit those directly in trusted Git. The platform has its [own delegation](update-policy.md#platform-authority).
+
 ## Activation and removal
 
 Flux applies each Permission alongside its Application. The operator compares the declared rules and subject with the live Role and RoleBinding. It can read these objects and update Permission status. Only bootstrap can change the grants.
@@ -48,7 +66,7 @@ Kubernetes binds a ServiceAccount by namespace and name. The runtime account inc
 | `False` | `BootstrapRequired` | A grant is missing. Review the plan and run bootstrap. |
 | `False` | `GrantDrift` | A managed Role or RoleBinding differs. Review the plan and run bootstrap. |
 | `False` | `OwnershipConflict` | Inspect ownership of the named RBAC object in `chomage-sync`. |
-| `False` | `InvalidPermission` or `ApplicationMissing` | Correct the declaration or its reference. |
+| `False` | `InvalidPermission`, `IsolationRequired` or `ApplicationMissing` | Correct the declaration or its reference. |
 | `Unknown` | `GrantReadFailed` or `ApplicationReadFailed` | The operator will retry. Check read access if the error persists. |
 | `Unknown` | `GrantTerminating` or `InvalidApplicationUID` | The grant is being removed or its subject cannot be verified. The operator will recheck. |
 

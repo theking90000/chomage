@@ -204,3 +204,50 @@ func TestEditorTransaction(t *testing.T) {
 		t.Fatalf("submitted %d times", submits)
 	}
 }
+
+func TestRegistryWithoutPolicy(t *testing.T) {
+	_, registry, _ := declarations()
+	registry.Object["spec"].(fields)["credential"] = "pull"
+	approval := &core.ConfigMap{Data: map[string]string{"community": "example.org/team", "community.credential": "pull"}}
+	approval.Name, approval.Namespace = intent.RegistryApprovals, intent.DefaultWorkloads
+	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
+	k := fake.NewClientBuilder().WithStatusSubresource(registry).WithObjects(registry, approval).Build()
+	c := controller{Client: k, live: k}
+	key := client.ObjectKeyFromObject(registry)
+	check := func(reason string) {
+		t.Helper()
+		result, err := c.registryStatus(t.Context(), ctrl.Request{NamespacedName: key})
+		if err != nil || result.RequeueAfter <= 0 {
+			t.Fatal(err, result)
+		}
+		if err := k.Get(t.Context(), key, registry); err != nil {
+			t.Fatal(err)
+		}
+		s := registry.Object["status"].(fields)
+		if s["observedGeneration"] != registry.GetGeneration() || s["conditions"].([]any)[0].(fields)["reason"] != reason {
+			t.Fatal(s)
+		}
+	}
+	check("CredentialsMissing")
+	login, err := intent.EncodeRegistryLogin(intent.Registry{Repository: "example.org/team", Credential: "pull"}, "fixture", []byte("synthetic"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := &core.Secret{Type: core.SecretTypeDockerConfigJson, Data: map[string][]byte{core.DockerConfigJsonKey: login}}
+	secret.Name, secret.Namespace = intent.ChartSecret(registry.GetName()), intent.DefaultWorkloads
+	secret.Labels = maps.Clone(approval.Labels)
+	if err := k.Create(t.Context(), secret); err != nil {
+		t.Fatal(err)
+	}
+	check("CredentialsInvalid")
+	secret.Labels[intent.RegistryCredentialLabel] = "pull"
+	if err := k.Update(t.Context(), secret); err != nil {
+		t.Fatal(err)
+	}
+	check("RegistryApproved")
+	version := registry.GetResourceVersion()
+	check("RegistryApproved")
+	if version != registry.GetResourceVersion() {
+		t.Fatal("wrote an unchanged Registry status")
+	}
+}

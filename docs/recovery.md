@@ -24,7 +24,7 @@ Talos gateway selection requires an authenticated version read. If a gateway fai
 
 Bootstrap seeds `Secret/chomage-operator-age` in the sync namespace. It contains only the operator identity. Protect access to that namespace and its backups. Compromise of this identity also exposes historical ciphertext addressed to it.
 
-Git recovers declared infrastructure and credentials. Application data, provider access, persistent volumes and backups remain separate. Earlier lab formats require a fresh instance. Preserve any previous repository needed to administer existing machines.
+Git recovers declared infrastructure and credentials. Application data, provider access, persistent volumes and backups remain separate. During recovery, bootstrap derives [workload namespaces](resources/application.md#workload-identity) from Applications and rebuilds their installer grants. Check target namespaces, private image pull credentials and data restoration before resuming stateful workloads. Review [version 7 migration](gitops.md#platform-updates) before changing an existing release. Earlier lab formats require a fresh instance. Preserve any previous repository needed to administer existing machines.
 
 ## Replace a failed control plane
 

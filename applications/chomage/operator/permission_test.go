@@ -48,6 +48,11 @@ func TestObservePermission(t *testing.T) {
 			t.Fatalf("want %s, got %v", reason, conditions)
 		}
 	}
+	check("IsolationRequired")
+	app.Object["spec"] = fields{"namespace": intent.IsolatedNamespace}
+	if err := api.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
 	check("BootstrapRequired")
 	role, binding := fluxsource.PermissionGrant(intent.DefaultSync, obj.GetName(), p, testApplicationUID)
 	for _, name := range role.Rules[0].Resources {

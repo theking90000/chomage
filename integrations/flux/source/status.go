@@ -19,6 +19,10 @@ func Application(live map[string]any) intent.Application {
 	app.Package.Name, _ = pkg["name"].(string)
 	app.Version, _ = spec["version"].(string)
 	app.Digest, _ = spec["digest"].(string)
+	app.Namespace, _ = spec["namespace"].(string)
+	if _, present := spec["namespace"]; present && (app.Namespace == "" || !intent.ValidNamespace(app.Namespace)) {
+		return intent.Application{}
+	}
 	app.Values, _ = spec["values"].(map[string]any)
 	if _, present := spec["digest"]; present && app.Digest == "" {
 		return intent.Application{}
@@ -123,6 +127,12 @@ func Health(live map[string]any) HealthState {
 			return Stalled
 		}
 		return Unknown
+	}
+	// Helm can keep retrying while the current installation or upgrade has
+	// already failed. Preserve that failure until Flux observes recovery.
+	if ready := byType["Ready"]; live["kind"] == "HelmRelease" && ready["observedGeneration"] == generation &&
+		ready["status"] == "False" && (ready["reason"] == "InstallFailed" || ready["reason"] == "UpgradeFailed") {
+		return Failed
 	}
 	if active := byType["Reconciling"]; active != nil && active["status"] != "False" {
 		if active["status"] == "True" && active["observedGeneration"] == generation {

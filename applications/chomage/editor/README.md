@@ -12,7 +12,7 @@ Use `https://chomage-editor.chomage-editor.svc` with `ca.crt` from ConfigMap `ch
 
 ### Permissions
 
-Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. Each binding selects a runtime ServiceAccount in its own application namespace. The `permissions` resource follows the same checks as any other declaration. Only a bootstrap run changes live grants.
+Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. Each binding selects the UID-specific runtime ServiceAccount of an isolated Application. The `permissions` resource follows the same checks as any other declaration. Only a bootstrap run changes live grants.
 
 | Request | Required access |
 | --- | --- |
@@ -20,6 +20,9 @@ Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. E
 | List a kind or read a named declaration | `list` on the kind or `get` on the name, respectively. |
 | Create | `create` on the requested resource. |
 | Patch or delete | `get` and the corresponding `patch` or `delete` on the name. |
+| Edit a named-group Application | Also require the same write verb on `applications/namespace` for the logical group. The updater can patch just the version and digest with `applications/pin`. |
+| Edit an isolated Application | Use trusted Git directly. The editor rejects changes. |
+| Edit an Automatic UpdatePolicy | Also require Application patch authority for the old and new automatic targets, including their namespace or platform checks. |
 | Edit `Application/chomage` or a selected platform Registry | Also require the same verb on `applications/platform` or `registries/platform`. |
 | Edit a Registry with a credential before or after the change | Also require the same verb on `registries/credential`. |
 | Retrieve encrypted Key material | Named `get` on both `keys` and `keys/ciphertext`. Lists and ordinary reads expose only the Key type. Previews show the type and SHA-256 of the encoded ciphertext. |
@@ -46,7 +49,7 @@ Even a broad grant cannot replace machine identity pins, change Cluster trust, r
 ```
 
 3. Review the returned `changes` containing before and after specs. Submit the same body with the returned `approval` added at the top level to `POST /v1/transactions`. The approval binds the ServiceAccount name and UID, base revision, entire Git diff and live binding. The editor repeats authentication and authorization before publication. The API omits neighboring YAML and comments from previews to protect unrelated declarations. A caller that can preview can also submit a change.
-4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. The provisioner prepares application identities. Bootstrap reconciles editor grants against the current Application UID.
+4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. Bootstrap establishes new workload namespaces and reconciles isolated client grants against the current Application UID.
 
 Use one operation per kind and name. A `patch` is a merge patch on the spec, with null removing a field and arrays replaced as a whole. A `create` takes a complete `spec`. A `delete` takes only the operation and identity. The editor picks the file, preserves untouched documents and may normalize formatting in edited documents. All operations must leave a valid collection. An unchanged proposal creates no commit.
 

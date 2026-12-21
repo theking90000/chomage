@@ -34,11 +34,11 @@ Git → Application → HelmRelease → Deployment → ReplicaSet → Pod
 |---|---|---|
 | Flux `source-controller` | Remote `main` and the fetched Git revision | The source artifact available to Flux |
 | Bootstrap | Registries, platform trust, [Permissions](resources/permission.md) and [KubernetesAccess](resources/kubernetes-access.md) in the verified checkout | Registry approvals, source credentials, admission policies, platform, editor and Kubernetes client grants |
-| Chomage provisioner | Application UID, Registry approval, named login and existing installer | Registry status, restricted namespace, installer and runtime accounts, installer binding and image pull Secret |
+| Bootstrap | Workload groups and isolated client UIDs against managed namespaces and grants | Restricted workload namespaces, installers, scoped bindings and isolated runtime accounts |
 | Chomage Permission controller | Permission rules and application identity against the live Role and RoleBinding | Permission status |
 | Flux `kustomize-controller` | YAML in that artifact and live Chomage resources | Resource declarations in `chomage-apps` |
 | Chomage Application controller | The HelmRelease derived from an [Application](resources/application.md) and the owned release's live spec | The HelmRelease spec and Application status |
-| Chomage updater | [UpdatePolicy](resources/update-policy.md), approved OCI artifacts and current pins | Policy status and authorized Application edits through the editor |
+| Chomage updater | [UpdatePolicy](resources/update-policy.md), approved OCI artifacts and current pins | Registry and policy status, authorized Application edits through the editor |
 | Chomage Network controller | [Network](resources/network.md#status) and referenced declarations against the last CLI verification | Network status. [Only the CLI changes Talos WireGuard configuration](architecture.md#management-and-cluster-networking). |
 | Flux `helm-controller` | Chart and values against the installed Helm release, then rendered manifests against live resources | The Helm release and the Kubernetes objects it manages |
 | Kubernetes Deployment controller | The Pod template and desired replica count against existing ReplicaSets | Which ReplicaSets run and how many replicas each should have |
@@ -49,7 +49,7 @@ For a Deployment, the ReplicaSet controller maintains the Pods. The scheduler as
 
 The Git source polls `main` every minute. A push just after a poll can wait almost a minute for discovery. The interval sets the polling frequency. Scheduling and image pulls can take longer. A [new source revision](https://fluxcd.io/flux/components/kustomize/kustomizations/#interval) triggers the Kustomization without waiting for its next periodic check.
 
-The [controllers](../applications/chomage/operator/main.go) use controller-runtime with separate work queues and namespace-scoped caches. Kubernetes watches enqueue changes and failed reconciliations retry with backoff. The Application controller watches Applications, their HelmReleases, installer accounts, referenced Registries and Machines in `chomage-apps`. Cluster changes enqueue `Application/chomage`. The Permission controller watches Permissions and Applications. It also checks the two named RBAC objects every 30 seconds. The general cache resync interval is ten minutes. The platform Application also requeues after 30 seconds to check the grant and correct delegated source drift. The operator reads the instance, schema and component Kustomizations and the platform OCIRepository by name. Only delegation permits patching the digest. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
+The [controllers](../applications/chomage/operator/main.go) use controller-runtime with separate work queues and namespace-scoped caches. Kubernetes watches enqueue changes and failed reconciliations retry with backoff. The Application controller watches Applications, their HelmReleases, installer accounts, referenced Registries and Machines in `chomage-apps`. Cluster changes enqueue `Application/chomage`. The Permission controller watches Permissions and Applications. It also checks the two named RBAC objects every 30 seconds. The general cache resync interval is ten minutes. Every Application rechecks bootstrap approvals or platform delivery after 30 seconds. The updater also observes each Registry on that interval, even without an UpdatePolicy. The operator reads the instance, schema and component Kustomizations and the platform OCIRepository by name. Only delegation permits patching the digest. A [HelmRelease spec change](https://fluxcd.io/flux/components/helm/helmreleases/#interval) triggers Flux immediately, even though its normal reconciliation interval is ten minutes.
 
 ### Where to look for drift
 
@@ -57,7 +57,7 @@ The CLI reports ordinary [Application conditions](resources/application.md#statu
 
 The CLI reports Kubernetes node readiness and Talos health independently. In JSON, `nodes[].ready` and `nodes[].healthy` can now be `null` when the evidence is inconclusive. A confirmed problem is `false`. Either prevents a healthy platform verdict.
 
-For an ordinary Application, a direct edit to the HelmRelease spec is corrected by Chomage. An edit to the rendered Deployment is corrected by [Flux drift detection](https://fluxcd.io/flux/components/helm/helmreleases/#drift-detection), which compares the stored Helm manifest with live resources using server-side dry-run apply.
+Chomage repairs drift in an owned HelmRelease spec except for placement. A different target, storage namespace or installer blocks reconciliation to avoid a destructive move. An edit to the rendered Deployment is corrected by [Flux drift detection](https://fluxcd.io/flux/components/helm/helmreleases/#drift-detection), which compares the stored Helm manifest with live resources using server-side dry-run apply.
 
 Check the first layer that has not caught up. The GitRepository shows the fetched revision, the Kustomization shows the applied revision, and the HelmRelease shows whether the installation or upgrade succeeded. A running Pod and a failed Helm release can coexist if the Pod started after Helm timed out.
 
@@ -68,7 +68,11 @@ chomage kubectl -n chomage-apps get applications.chomage.dev,helmreleases
 
 ## Platform updates
 
-**Version 6 changes the installation layout.** Use the matching CLI and bundle on a fresh platform. Bootstrap rejects the previous protected grants and admission layout. Changing a 5.x bundle digest alone cannot install the updater. There is no automatic in-place migration. Keep existing installations on their compatible version until planning a separately authorized reinstall with recovery material and application backups.
+**Version 7 changes workload placement and installer grants.** Pair the 7.0.0 bundle with its matching CLI. A platform self-update can deploy the new code but cannot establish new trust boundaries. Review `chomage --plan`, run `chomage` and inspect a fresh plan. Bootstrap retires obsolete provisioner access only after the old provisioner Deployment is gone.
+
+Before upgrading from 6.x, inventory each existing HelmRelease's target, installer, storage and data. A release in its former per-Application namespace stays there. The controller reports `ReleasePlacementConflict` instead of moving it into the default group. Do not remove the old declaration until you have a verified backup and a migration plan. Removing it asks Helm to uninstall the release.
+
+Use a fresh Application name to deploy a replacement in the intended group. Existing editor clients require a fresh name and `spec.namespace: isolated`. Move the Permission reference in a reviewed change, use `Notify` for isolated clients and run bootstrap to reconcile grants. Restore data and verify the replacement before retiring the old release. Legacy namespaces are retained. Review their data, grants and credentials separately. New installations do not adopt legacy provisioner-owned namespaces.
 
 An [UpdatePolicy](resources/update-policy.md) can select a new platform build when bootstrap grants `Cluster.spec.updater.platform`. Changing the running platform is a separate decision.
 
@@ -97,24 +101,17 @@ chomage kubectl -n chomage-updater get ocirepositories,helmreleases,deployments
 
 Controller retries include the controller, namespace and resource name. Look for `err.operation` and `err.reason` in the operator logs. For example, `read-helmrelease` with `Forbidden` points to the controller's read permissions. Unrecognized errors use `Unknown`. The operator omits server messages and submitted values from retry diagnostics.
 
-The [operator chart](../applications/chomage/operator/chart/templates/deployment.yaml) uses one image for three single-replica Deployments with distinct ServiceAccounts. The Application and Permission controllers run together. Network and provisioning each have their own process. Provisioning uses the Recreate rollout strategy to stop the previous worker before starting its replacement. On port 8081, `/livez` checks process health and `/readyz` checks that all required watch caches have synchronized. Reconciliation metrics are available on each Pod's loopback interface at `127.0.0.1:8080/metrics`.
+The [operator chart](../applications/chomage/operator/chart/templates/deployment.yaml) runs two single-replica Deployments with distinct ServiceAccounts. The Application and Permission controllers run together. The Network controller runs separately. On port 8081, `/livez` checks process health and `/readyz` checks that all required watch caches have synchronized. Reconciliation metrics are available on each Pod's loopback interface at `127.0.0.1:8080/metrics`.
 
 ## Application provisioning
 
-The [provisioner](../applications/chomage/operator/provision.go) watches Applications, referenced Registries and installer accounts in the declaration namespace. It checks the Registry against the bootstrap-owned `chomage-registries` ConfigMap and any named private login. It prepares the [workload identity](resources/application.md#workload-identity) and marks the installer ready for the current Application UID and Registry revision. The Application controller requires a current approved Registry and a matching installer signal before writing a HelmRelease. The provisioner checks approval and credentials directly on every install. A status condition alone cannot grant access.
+Bootstrap derives [workload namespaces](resources/application.md#workload-identity) from the committed Applications. The default group is always available after bootstrap. To create a separate group, set `spec.namespace` on its first Application, commit, review `chomage --plan` and run `chomage`. Further Applications using that group and trusted Registries need only a Git change. Reserve the `chomage-work-` and `chomage-app-` namespace prefixes for Chomage.
 
-**Upgrading an existing instance.** Use the matching CLI to review `chomage --plan` and run `chomage` when adopting this bundle. Bootstrap grants the provisioner update access only to `registries/status` for registry reporting and updates installer admission to accept a fixed set of failure labels in place of readiness. Until that upgrade, new controllers can report `RegistryPending` and pause ordinary release changes. Existing workloads are retained.
+The [Application controller](../applications/chomage/operator/application.go) checks the selected Registry against the live bootstrap approval and verifies the installer identity before writing the HelmRelease. The [updater](../applications/chomage/updater/registry.go) reports Registry status independently. A missing status cannot override an approval or hide a Helm failure. Flux retries failed installs and upgrades every minute. A current failure remains visible while Flux retries.
 
-Bootstrap verifies admission with two namespace dry runs before granting provisioning access. Kubernetes RBAC permits binding only the `chomage-application-installer` ClusterRole. [Admission](../integrations/flux/resources/provisioner_admission.go) checks the resource shape, owner, namespace and exact installer subject. Provisioning cannot create Roles, bind editor permissions, request ServiceAccount tokens or delete namespaces.
+The [installer Role](../integrations/flux/resources/workload.go) is local to the workload namespace. It supports ordinary workloads, Services, disruption budgets, autoscalers, Ingresses and chart-managed ServiceAccounts in shared groups. Restricted Pod Security applies. Ordinary charts cannot grant RBAC, install CRDs or manage cluster-wide resources. Disable unsupported chart features or arrange independently administered infrastructure before installation. The installer cannot delete PVCs directly. Review claim retention, StatefulSet lifecycle and storage backups before relying on an uninstall.
 
-Reserve the `chomage-app-` namespace prefix and the Secret name `chomage-application-pull` for Chomage. Admission constrains writes. Kubernetes RBAC allows this trusted controller to get namespaces and ServiceAccounts, and to get that exact Secret name and the `chomage-release` RoleBinding across namespaces. Source logins are restricted to individually named Secrets in the declaration namespace.
-
-Cache resync revisits active identities about every ten minutes without a cluster-wide watch on Secrets. After deletion it waits for the HelmRelease to disappear so Helm can still uninstall. It removes the installer account last so cleanup can resume after a restart. To diagnose a prolonged `WaitingForInstaller`, check the application and controller logs.
-
-```sh
-chomage kubectl -n chomage-apps describe application welcome
-chomage kubectl -n chomage-system logs deployment/chomage-operator-provision
-```
+Removing an Application from Git lets Kubernetes collect the owned HelmRelease. Flux uninstalls the release using the existing installer. After the last release leaves a non-default group, run bootstrap to retire that group's installer and grants. Bootstrap retains the namespace. Review any remaining data before reusing a group name.
 
 ## Repository access
 
@@ -158,4 +155,4 @@ For `ghcr.io`, you can opt into GitHub CLI setup. Chomage checks the active acco
 
 Without `gh`, or if you decline, enter the registry username and read-only password or token manually. Credentials are bound to one host. The token service must use that same host. Leave the username blank to defer selection or use anonymous pulls. Run the editor later with a credential or commit a [handwritten pin](resources/application.md) for a public registry.
 
-Run `chomage` to establish each declared [Registry](resources/registry.md) before first use. Bootstrap approves the repository prefix and credential reference and creates a dedicated pull Secret for private access. Each HelmRelease declares its own [OCI chart template](https://fluxcd.io/flux/components/helm/helmreleases/#chart-template). Use a pull token scoped to packages safe for workloads to read. A new token needs another CLI reconciliation. Changing an installed chart source requires separate review.
+Run `chomage` to establish each declared [Registry](resources/registry.md) before first use. Bootstrap approves the repository prefix and credential reference and creates a dedicated pull Secret for private access. Each HelmRelease declares its own [OCI chart template](https://fluxcd.io/flux/components/helm/helmreleases/#chart-template). Use a read-only chart pull token. Configure private workload image pulls separately through the chart. A new token needs another CLI reconciliation. Changing an installed chart source requires separate review.

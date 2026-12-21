@@ -40,7 +40,7 @@ func TestPlatformGitBlockers(t *testing.T) {
 			}
 			api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, sync).Build()
 			c := applicationController{Client: api, live: api}
-			ok, err := c.stableDeclarations(t.Context(), app, cluster, packageRegistry(app), source.GetLabels()[instanceLabel])
+			ok, err := c.stableDeclarations(t.Context(), app, cluster, packageRegistry(app), source.GetLabels()["chomage.dev/instance"])
 			if ok || err != nil {
 				t.Fatalf("unexpected delegation result %v %v", ok, err)
 			}

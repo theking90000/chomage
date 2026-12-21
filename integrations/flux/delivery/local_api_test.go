@@ -429,7 +429,6 @@ func (a localAPI) controllerAccess(t *testing.T) {
 		}
 		if o.Kind == "Namespace" || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.OperatorSync ||
 			o.Metadata.Name == flux.NetworkController || o.Metadata.Name == flux.SelfUpdate ||
-			o.Metadata.Name == intent.Provisioner || o.Metadata.Name == intent.ApplicationInstallerRole ||
 			o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == intent.CRDSource ||
 			o.Kind == "OCIRepository" && o.Metadata.Name == intent.PlatformSource {
 			create(o)
@@ -443,14 +442,19 @@ func (a localAPI) controllerAccess(t *testing.T) {
 		a.checkAccess(t, ns, account, intent.DefaultSync, "get", "", "secrets", false)
 		a.namedAccess(t, ns, account, intent.DefaultSync, "get", "kustomize.toolkit.fluxcd.io", "kustomizations", flux.Binding, account == flux.Operator)
 	}
-	must(t, k.verifyProvisionerGuard(ctx))
-	a.checkAccess(t, ns, intent.Provisioner, "", "create", "", "namespaces", true)
-	a.checkAccess(t, ns, intent.Provisioner, "", "delete", "", "namespaces", false)
-	a.checkAccess(t, ns, intent.Provisioner, intent.DefaultSync, "list", "", "secrets", false)
-	a.checkAccess(t, ns, intent.Provisioner, intent.DefaultSync, "create", "", "serviceaccounts/token", false)
-	a.checkAccess(t, ns, intent.Provisioner, intent.DefaultSync, "create", "rbac.authorization.k8s.io", "roles", false)
-	a.namedAccess(t, ns, intent.Provisioner, "", "bind", "rbac.authorization.k8s.io", "clusterroles", intent.ApplicationInstallerRole, true)
-	a.namedAccess(t, ns, intent.Provisioner, "", "bind", "rbac.authorization.k8s.io", "clusterroles", "cluster-admin", false)
+	for _, account := range []string{flux.Operator, flux.NetworkController} {
+		a.checkAccess(t, ns, account, "", "create", "", "namespaces", false)
+		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "create", "rbac.authorization.k8s.io", "rolebindings", false)
+	}
+	const target = intent.WorkloadPrefix + intent.DefaultNamespace
+	for _, o := range flux.WorkloadAccess(k.config, target, "") {
+		create(o)
+	}
+	a.checkAccess(t, intent.DefaultWorkloads, target, target, "create", "apps", "deployments", true)
+	a.checkAccess(t, intent.DefaultWorkloads, target, target, "create", "rbac.authorization.k8s.io", "roles", false)
+	a.checkAccess(t, intent.DefaultWorkloads, target, target, "delete", "", "persistentvolumeclaims", false)
+	a.checkAccess(t, intent.DefaultWorkloads, target, intent.DefaultWorkloads, "get", "", "secrets", false)
+	a.checkAccess(t, intent.DefaultWorkloads, target, "", "create", "apiextensions.k8s.io", "customresourcedefinitions", false)
 	a.checkAccess(t, ns, flux.Operator, intent.DefaultWorkloads, "update", "chomage.dev", "permissions/status", true)
 	for _, resource := range []string{"roles", "rolebindings"} {
 		a.checkAccess(t, ns, flux.Operator, intent.DefaultSync, "get", "rbac.authorization.k8s.io", resource, true)

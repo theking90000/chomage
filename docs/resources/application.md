@@ -12,6 +12,7 @@ An Application selects a package version and supplies values for its Helm releas
 | `spec.package.registry` | string | Yes | Name of the [Registry](registry.md) that supplies the repository prefix and optional pull credential. |
 | `spec.package.name` | string | Yes | Path relative to that prefix, including any subdirectories. Omit the scheme, tag and digest. |
 | `spec.version` | string | Yes | Exact package version, up to 128 characters. Accepts `X.Y.Z` with an optional prerelease suffix, such as `1.2.0-rc.1`. No leading `v` or version range. |
+| `spec.namespace` | string | No | Immutable workload group. Omit for `default`, use a name such as `monitoring` to share a new namespace or choose `isolated` for a dedicated client. Omit on `Application/chomage`. |
 | `spec.values` | object | No | Helm values that override chart defaults. The chart defines their meaning. |
 | `spec.values.machine` | string | No | Name of a declared [Machine](machine.md), including a standalone host. The chart determines whether this affects Pod placement. |
 | `spec.digest` | string | Required for `chomage`, optional for charts | OCI manifest digest. Uses `sha256:` followed by 64 lowercase hexadecimal digits. |
@@ -26,6 +27,7 @@ kind: Application
 metadata:
   name: welcome
 spec:
+  namespace: monitoring
   package:
     registry: chomage
     name: charts/http
@@ -33,6 +35,8 @@ spec:
   values:
     message: Hello from Git
 ```
+
+Any other Application with `spec.namespace: monitoring` shares this workload namespace. After bootstrap establishes the group and Registry, a Git commit suffices to add, update or remove ordinary releases there.
 
 ## Pins and updates
 
@@ -42,13 +46,19 @@ For a manual upgrade, change the digest with the version or deliberately remove 
 
 ## Workload identity
 
-Commit and push an Application that uses a [trusted Registry](registry.md). Flux applies the declaration and the [provisioner](../gitops.md#application-provisioning) creates a restricted namespace named `chomage-app-<name>`, a runtime ServiceAccount named `chomage-app-<Application UID>` and a scoped Helm installer. For private registries it copies the approved pull credential. Ordinary installs require no CLI run.
+**Choose placement before installation.** Applications in one namespace must trust one another. A chart that creates workloads can use the namespace's ServiceAccounts, Secrets and storage. Treat permission to change a chart or its values as access to the whole group. See [Kubernetes workload creation](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
 
-The Application reports the selected [Registry's blocker](registry.md#status) before waiting for its installer. Both controllers watch the Registry and installer, so approval or a repair can resume delivery without another Application edit. If the provisioner cannot verify an existing installer boundary, it replaces the ready signal on its own account with a diagnostic. It never creates or adopts an account just to report an error.
+| `spec.namespace` | Kubernetes target and Helm storage | Runtime identity |
+| --- | --- | --- |
+| Omitted or `default` | `chomage-work-default` | Chart or Kubernetes default |
+| Named group, e.g. `monitoring` | `chomage-work-monitoring` | Chart or Kubernetes default |
+| `isolated` | `chomage-app-<application name>` | Bootstrap creates `chomage-app-<Application UID>` |
 
-The Application and its owned HelmRelease stay together in `chomage-apps`. Flux impersonates the installer named `chomage-app-<name>` there. It installs resources and stores release history in the application's namespace. The operator assigns the runtime account to Deployments, StatefulSets and DaemonSets with token automount disabled.
+Group names start with a lowercase letter, end with a lowercase letter or digit and contain up to 48 lowercase letters, digits or hyphens. The group is a logical name. Chomage derives the physical namespace and installer, so instance YAML needs no Namespace, RoleBinding or HelmRelease.
 
-Commit the chart selection and values together to update an installed application. A [Permission](permission.md) changes editor access independently of the workload. On removal Kubernetes collects the HelmRelease. After Helm finishes uninstalling, the provisioner removes the installer binding, accounts and managed pull credential. It retains the namespace and any remaining data. Run bootstrap to revoke obsolete editor grants. Recreating an Application with the same name gives it a new runtime account.
+The Application and owned HelmRelease live in `chomage-apps`. Flux impersonates the bootstrap installer there whose name matches the target namespace. Only isolated Applications can receive [editor permissions](permission.md). For those, the operator assigns the runtime account to Deployments, StatefulSets and DaemonSets and disables token automount. Recreating an isolated Application requires bootstrap to authorize its new UID.
+
+Changing placement can [cause Flux to uninstall the release](https://fluxcd.io/flux/components/helm/helmreleases/#target-namespace). Chomage rejects in-place changes, including adding an explicit default where the field was omitted. Plan a separate installation and data migration instead. See [upgrading to version 7](../gitops.md#platform-updates).
 
 ## Status
 
@@ -62,8 +72,8 @@ Read the condition's **status** and **reason** together. Both observed generatio
 | State | Ready | Examples |
 | --- | --- | --- |
 | Ready | `True` | `ReleaseReady` confirms the HelmRelease at the current generation and any selected digest. |
-| Progressing | `Unknown` | `WaitingForInstaller`, `WaitingForUninstall` or `WaitingForHelm`. Check the named controller if progress stops. |
-| Blocked | `False` | `RegistryUnapproved`, `MachineNotFound` or `InstallerBindingConflict`. Resolve the prerequisite in the message. |
+| Progressing | `Unknown` | `WaitingForHelm` or `Terminating`. Check the owned HelmRelease if progress stops. |
+| Blocked | `False` | `BootstrapRequired` means the installer or isolated identity needs bootstrap. For `RegistryUnapproved`, review the source. For `ReleasePlacementConflict`, check the existing release before planning migration. |
 | Failed | `False` | `ReleaseRejected`, `ReleaseNotReady` or `ReleaseStalled`. Inspect HelmRelease conditions and admission. |
 | Unknown | `Unknown` or stale | `RegistryReadFailed` or `ReleaseWriteUnconfirmed`. The controller rechecks before writing. |
 

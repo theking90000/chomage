@@ -22,7 +22,6 @@ func PlatformComponents() []PlatformComponent {
 		{intent.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, []PlatformDeployment{
 			{Operator, Operator, "application"},
 			{Operator + "-network", NetworkController, "network"},
-			{Operator + "-provision", Provisioner, "provision"},
 		}},
 		{Editor, Editor, EditorInstaller, "editor", []PlatformDeployment{{Editor, Editor, ""}}},
 		{Updater, Updater, UpdaterInstaller, "updater", []PlatformDeployment{{Updater, Updater, ""}}},

@@ -49,7 +49,8 @@ func List(files intent.Files) (map[Identity]map[string]any, error) {
 // which replace streams without mutating shared bytes. The intermediate
 // collection may have unresolved references.
 func Transact(files intent.Files, stage func(intent.Files) error) (intent.Files, intent.Config, error) {
-	if _, err := files.Draft(); err != nil {
+	before, err := files.Draft()
+	if err != nil {
 		return nil, intent.Config{}, err
 	}
 	next := maps.Clone(files)
@@ -59,6 +60,12 @@ func Transact(files intent.Files, stage func(intent.Files) error) (intent.Files,
 	c, err := next.Draft()
 	if err != nil {
 		return nil, intent.Config{}, err
+	}
+	// Flux uninstalls a release when its target namespace changes.
+	for name, app := range c.Applications {
+		if old, exists := before.Applications[name]; exists && old.Namespace != app.Namespace {
+			return nil, intent.Config{}, errors.New("Application placement is immutable. Migrate the workload and data explicitly")
+		}
 	}
 	return next, c, nil
 }

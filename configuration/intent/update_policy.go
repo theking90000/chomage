@@ -103,6 +103,9 @@ func (c Config) validateUpdatePolicies() error {
 			if _, ok := c.Applications[app]; !ok {
 				return fmt.Errorf("UpdatePolicy %s references missing Application %s", name, app)
 			}
+			if p.Mode == "Automatic" && c.Applications[app].Namespace == IsolatedNamespace {
+				return fmt.Errorf("UpdatePolicy %s must use Notify for isolated Application %s", name, app)
+			}
 			if owner := owners[app]; owner != "" {
 				return fmt.Errorf("Application %s belongs to both UpdatePolicy %s and %s", app, owner, name)
 			}

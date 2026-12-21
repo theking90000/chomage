@@ -273,6 +273,22 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	if c.GitOps != nil {
 		if prior, field := flux.PreviousAPIScope(c, o); field != "" {
 			previous, err := declared(prior)
+			// v6 had the same two authority levels without the narrow
+			// named-group pin grant. Accept only the exact old inventory.
+			if o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultSync {
+				for _, expected := range []kubernetes.Fields{previous, want} {
+					rules, _ := expected["rules"].([]any)
+					if len(rules) < 3 || !reflect.DeepEqual(rules[2], kubernetes.Fields{"apiGroups": []any{intent.EditorGroup}, "resources": []any{"applications/pin"}, "verbs": []any{"patch"}}) {
+						continue
+					}
+					legacy := maps.Clone(expected)
+					legacy["rules"] = append([]any{rules[0], rules[1]}, rules[3:]...)
+					if reflect.DeepEqual(legacy, got) {
+						previous = legacy
+						break
+					}
+				}
+			}
 			if err == nil && reflect.DeepEqual(previous, got) {
 				a := conditional(o, live)
 				a.patch = append(a.patch,
@@ -317,7 +333,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 		}
 	}
 	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync || userGrantObject(o) ||
-		(o.Metadata.Name == intent.Provisioner || o.Metadata.Name == flux.Updater) && o.Metadata.Namespace == intent.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
+		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
@@ -393,9 +409,8 @@ func sameRegistryReaderRules(want, got kubernetes.Fields) bool {
 		return rules[:len(rules)-1]
 	}
 	desired, current := fixed(want), fixed(got)
-	// The preceding provisioner role lacked exactly the Registry status rule.
-	// Registry login names can change in the same bootstrap transaction.
-	if field(want, "metadata", "name") == intent.Provisioner && len(desired) == len(current)+1 && len(current) > 0 &&
+	// Registry observation moved to the updater alongside its existing named reads.
+	if len(desired) == len(current)+1 && len(current) > 0 &&
 		reflect.DeepEqual(desired[1], kubernetes.Fields{"apiGroups": []any{"chomage.dev"}, "resources": []any{"registries/status"}, "verbs": []any{"update"}}) {
 		return reflect.DeepEqual(desired[0], current[0]) && reflect.DeepEqual(desired[2:], current[1:])
 	}

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"time"
 
+	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -23,14 +24,24 @@ type applicationController struct {
 
 func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
 	c := applicationController{Client: mgr.GetClient(), live: mgr.GetAPIReader()}
-	if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Application"), "machine", applicationMachines); err != nil {
-		return err
+	for field, index := range map[string]client.IndexerFunc{
+		"machine": applicationMachines,
+		"registry": func(o client.Object) []string {
+			return []string{fluxsource.Application(o.(*object).Object).Package.Registry}
+		},
+		"installer": applicationInstallerIndex,
+	} {
+		if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Application"), field, index); err != nil {
+			return err
+		}
 	}
 	// Requeue by name even when an existing release loses its owner reference.
-	return watchApplications(ctx, mgr, c, map[string]handler.EventHandler{
-		"HelmRelease": &handler.EnqueueRequestForObject{},
-		"Machine":     handler.EnqueueRequestsFromMapFunc(c.referencingMachine),
-		"Cluster":     handler.EnqueueRequestsFromMapFunc(platformRequest),
+	return setupController(ctx, mgr, "Application", c, map[string]handler.EventHandler{
+		"Registry":       c.dependency("registry"),
+		"ServiceAccount": c.dependency("installer"),
+		"HelmRelease":    &handler.EnqueueRequestForObject{},
+		"Machine":        c.dependency("machine"),
+		"Cluster":        handler.EnqueueRequestsFromMapFunc(platformRequest),
 	})
 }
 
@@ -45,36 +56,45 @@ func applicationMachines(o client.Object) []string {
 	return nil
 }
 
-func (c applicationController) referencingMachine(ctx context.Context, machine client.Object) []ctrl.Request {
-	return requestsFor(ctx, c.Client, "Application", machine.GetNamespace(), client.MatchingFields{"machine": machine.GetName()})
-}
-
-// Platform health and digest drift depend on Flux objects outside our watch namespace.
-func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	if err := runOnce(ctx, req, c.reconcile); err != nil {
-		return ctrl.Result{}, err
-	}
-	if req.Name == intent.PlatformName {
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
-	}
-	return ctrl.Result{}, nil
-}
-
-func (c applicationController) reconcile(ctx context.Context, key client.ObjectKey) error {
-	app := resource("Application")
-	err := c.live.Get(ctx, key, app)
-	if apierrors.IsNotFound(err) {
+// A single installer serves all Applications in the same workload namespace.
+func applicationInstallerIndex(o client.Object) []string {
+	if o.GetName() == intent.PlatformName {
 		return nil
-	} // Kubernetes collects the dependent.
-	if err != nil || app.GetDeletionTimestamp() != nil {
-		return diagnostic("read-application", err)
 	}
+	return []string{fluxsource.Application(o.(*object).Object).WorkloadNamespace(o.GetName())}
+}
+
+func (c applicationController) dependency(field string) handler.EventHandler {
+	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
+		return requestsFor(ctx, c.Client, "Application", o.GetNamespace(), client.MatchingFields{field: o.GetName()})
+	})
+}
+
+// Bootstrap approvals and platform delivery depend on get-only resources.
+func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var result ctrl.Result
+	err := runOnce(ctx, req, func(ctx context.Context, key client.ObjectKey) error {
+		app := resource("Application")
+		if err := c.live.Get(ctx, key, app); err != nil || app.GetDeletionTimestamp() != nil {
+			return diagnostic("read-application", client.IgnoreNotFound(err))
+		}
+		if err := c.reconcile(ctx, app); err != nil {
+			return err
+		}
+		result.RequeueAfter = 30 * time.Second
+		return nil
+	})
+	return result, err
+}
+
+func (c applicationController) reconcile(ctx context.Context, app *object) error {
+	key := client.ObjectKeyFromObject(app)
 	declaration := fluxsource.Application(app.Object)
 	if !ordinaryApplication(app, declaration) && (key.Name != intent.PlatformName || !declaration.ValidPlatform()) {
 		return c.status(ctx, app, "InvalidApplication")
 	}
 	registry := resource("Registry")
-	err = c.live.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: declaration.Package.Registry}, registry)
+	err := c.live.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: declaration.Package.Registry}, registry)
 	if apierrors.IsNotFound(err) || registry.GetDeletionTimestamp() != nil {
 		return c.status(ctx, app, "RegistryNotFound")
 	}
@@ -83,66 +103,49 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 		return diagnostic("read-registry", err)
 	}
 	r := intent.Registry{Repository: specString(registry, "repository"), Credential: specString(registry, "credential")}
-	if !r.Valid() {
+	if spec, _ := registry.Object["spec"].(fields); !r.Valid() || spec["credential"] != nil && r.Credential == "" {
 		return c.status(ctx, app, "RegistryInvalid")
 	}
 	path, ok := r.Path(declaration.Package)
 	if !ok {
 		return c.status(ctx, app, "InvalidPackage")
 	}
-	var desired *object
-	if key.Name != intent.PlatformName {
-		if !fluxsource.SyncedBy(app.Object, intent.PlatformName, intent.DefaultSync) {
-			return c.status(ctx, app, "ApplicationOwnershipConflict")
-		}
-		desired = releaseFor(app, declaration, r, path)
-		if ok, err := c.machineReady(ctx, app, declaration); !ok {
-			return err
-		}
-		if reason := fluxsource.RegistryBlocker(registry.Object); reason != "" {
-			return c.status(ctx, app, reason)
-		}
-		installer := resource("ServiceAccount")
-		account := client.ObjectKey{Namespace: key.Namespace, Name: specString(desired, "serviceAccountName")}
-		err := c.live.Get(ctx, account, installer)
-		if err != nil && !apierrors.IsNotFound(err) {
-			_ = c.status(ctx, app, "InstallerReadFailed")
-			return diagnostic("read-installer", err)
-		}
-		if err != nil {
-			return c.status(ctx, app, "WaitingForInstaller")
-		}
-		if !installerReady(installer, app, registry) {
-			uid := installer.GetLabels()[intent.ApplicationUIDLabel]
-			switch {
-			case !intent.UUID(uid) || !ownedChild(installer, app.GetName(), uid):
-				return c.status(ctx, app, "InstallerOwnershipConflict")
-			case uid != string(app.GetUID()):
-				return c.status(ctx, app, "WaitingForUninstall")
-			}
-			switch reason := installer.GetLabels()[problemLabel]; reason {
-			case "InstallerBindingConflict", "ProvisioningConflict", "ProvisioningDenied", "ProvisioningUnconfirmed":
-				return c.status(ctx, app, reason)
-			}
-			return c.status(ctx, app, "WaitingForInstaller")
-		}
-	}
-	// A valid declaration owns either one same-name workload release or none.
-	// An invalid declaration is never evidence that a workload should be removed.
+	// Never move an installed release. Flux would uninstall it before
+	// installing in the new namespace, risking the application's data.
 	current := resource("HelmRelease")
 	err = c.live.Get(ctx, key, current)
+	missing := apierrors.IsNotFound(err)
 	switch {
-	case apierrors.IsNotFound(err) && desired == nil:
+	case missing && key.Name == intent.PlatformName:
 		return c.reconcileSource(ctx, app, registry, "oci://"+path, declaration.Digest)
-	case apierrors.IsNotFound(err):
-		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
-	case err != nil:
+	case err != nil && !missing:
 		_ = c.status(ctx, app, "ReleaseReadFailed")
 		return diagnostic("read-helmrelease", err)
-	case current.GetDeletionTimestamp() != nil:
+	case !missing && current.GetDeletionTimestamp() != nil:
 		return c.status(ctx, app, "Terminating")
-	case desired == nil || !ownedRelease(current, app):
+	case !missing && (key.Name == intent.PlatformName || !ownedRelease(current, app)):
 		return c.status(ctx, app, "ReleaseNameConflict")
+	}
+	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, intent.DefaultSync) {
+		return c.status(ctx, app, "ApplicationOwnershipConflict")
+	}
+	target := declaration.WorkloadNamespace(key.Name)
+	if !missing && (specString(current, "targetNamespace") != target || specString(current, "storageNamespace") != target || specString(current, "serviceAccountName") != target) {
+		return c.status(ctx, app, "ReleasePlacementConflict")
+	}
+	if !fluxsource.SyncedBy(registry.Object, intent.PlatformName, intent.DefaultSync) {
+		return c.status(ctx, app, "RegistryOwnershipConflict")
+	}
+	if ok, err := c.machineReady(ctx, app, declaration); !ok {
+		return err
+	}
+	if ok, err := c.authorized(ctx, app, declaration, r, target); !ok {
+		return err
+	}
+	desired := releaseFor(app, declaration, r, path)
+	switch {
+	case missing:
+		err = c.Create(ctx, desired, client.FieldOwner(intent.OperatorName))
 	case !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]):
 		// Preserve Flux finalizers and use the observed resourceVersion for concurrency.
 		current.Object["spec"] = desired.Object["spec"]
@@ -173,6 +176,37 @@ func (c applicationController) reconcile(ctx context.Context, key client.ObjectK
 	return c.status(ctx, app, "WaitingForHelm")
 }
 
+// Read the actual bootstrap decision. Registry status is diagnostic and
+// cannot authorize a release or conceal a failed Helm installation.
+func (c applicationController) authorized(ctx context.Context, app *object, a intent.Application, r intent.Registry, target string) (bool, error) {
+	var approval core.ConfigMap
+	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: intent.RegistryApprovals}
+	err := c.live.Get(ctx, key, &approval)
+	if state, reason, _ := fluxsource.RegistryApproval(&approval, err, a.Package.Registry, r); state != "True" {
+		if client.IgnoreNotFound(err) != nil {
+			_ = c.status(ctx, app, reason)
+			return false, diagnostic("read-approval", err)
+		}
+		return false, c.status(ctx, app, reason)
+	}
+	key.Name = target
+	installer := resource("ServiceAccount")
+	if err := c.live.Get(ctx, key, installer); apierrors.IsNotFound(err) {
+		return false, c.status(ctx, app, "BootstrapRequired")
+	} else if err != nil {
+		_ = c.status(ctx, app, "InstallerReadFailed")
+		return false, diagnostic("read-installer", err)
+	}
+	labels := installer.GetLabels()
+	if !managedSource(installer) || labels["chomage.dev/instance"] != approval.Labels["chomage.dev/instance"] || installer.Object["automountServiceAccountToken"] != false {
+		return false, c.status(ctx, app, "InstallerOwnershipConflict")
+	}
+	if a.Namespace == intent.IsolatedNamespace && labels[intent.ApplicationUIDLabel] != string(app.GetUID()) {
+		return false, c.status(ctx, app, "BootstrapRequired")
+	}
+	return true, nil
+}
+
 // A bad reference never authorizes a change to the last owned release.
 func (c applicationController) machineReady(ctx context.Context, app *object, declaration intent.Application) (bool, error) {
 	name, valid := declaration.MachineReference()
@@ -197,7 +231,7 @@ func (c applicationController) machineReady(ctx context.Context, app *object, de
 }
 
 func ordinaryApplication(app metav1.Object, a intent.Application) bool {
-	return app.GetName() != intent.PlatformName && intent.UUID(string(app.GetUID())) &&
+	return app.GetName() != intent.PlatformName && intent.UUID(string(app.GetUID())) && intent.ValidNamespace(a.Namespace) &&
 		intent.ValidApplication(app.GetName(), a.Package, a.Version) && (a.Digest == "" || intent.Digest(a.Digest))
 }
 
@@ -213,21 +247,28 @@ func releaseFor(app metav1.Object, a intent.Application, registry intent.Registr
 	if registry.Credential != "" {
 		source["secretRef"] = fields{"name": intent.ChartSecret(a.Package.Registry)}
 	}
-	identity := intent.IdentityForApplication(name, string(app.GetUID()))
+	target := a.WorkloadNamespace(name)
+	// Let Flux recover after a delayed binding or an unavailable dependency.
+	action := func() fields {
+		return fields{"crds": "Skip", "strategy": fields{"name": "RetryOnFailure", "retryInterval": "1m"}}
+	}
 	release := &object{Object: fields{
 		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
 		"spec": fields{
-			"interval": "10m", "releaseName": name, "serviceAccountName": identity.Installer,
-			"targetNamespace": identity.Namespace, "storageNamespace": identity.Namespace,
-			"postRenderers": []any{fields{"kustomize": fields{"patches": workloadPatches(identity.Runtime)}}},
+			"interval": "10m", "releaseName": name, "serviceAccountName": target,
+			"targetNamespace": target, "storageNamespace": target,
 			"chart": fields{
 				"kind":     "OCIRepository",
 				"metadata": fields{"labels": fields{intent.RegistryLabel: a.Package.Registry}},
 				"spec":     source,
 			},
-			"driftDetection": fields{"mode": "enabled"}, "install": fields{"crds": "Skip"}, "upgrade": fields{"crds": "Skip"},
+			"driftDetection": fields{"mode": "enabled"}, "install": action(), "upgrade": action(),
 		},
 	}}
+	if a.Namespace == intent.IsolatedNamespace {
+		account := intent.ApplicationAccount(string(app.GetUID()))
+		release.Object["spec"].(fields)["postRenderers"] = []any{fields{"kustomize": fields{"patches": workloadPatches(account)}}}
+	}
 	if a.Values != nil {
 		release.Object["spec"].(fields)["values"] = a.Values
 	}
@@ -239,7 +280,7 @@ func releaseFor(app metav1.Object, a intent.Application, registry intent.Registr
 	return release
 }
 
-// Keep the runtime account independent of chart values. Charts that need
+// Only isolated clients have a bootstrap-bound runtime account. Charts needing
 // an audience-specific token must explicitly project one into their pods.
 func workloadPatches(account string) []any {
 	patch := `[

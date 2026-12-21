@@ -36,6 +36,10 @@ kind: Registry
 metadata: {name: packages}
 spec: {repository: registry.example.org/team}
 `)}
+	move := Operation{Op: "patch", Kind: "Application", Name: "welcome", Patch: map[string]any{"namespace": "other"}}
+	if _, err := Prepare(files, []Operation{move}); err == nil {
+		t.Fatal("allowed an in-place namespace change")
+	}
 	policy := Operation{Op: "create", Kind: "UpdatePolicy", Name: "weekly", Spec: map[string]any{
 		"applications": []any{"welcome"}, "mode": "Notify", "interval": "168h", "track": map[string]any{"semver": "minor"},
 	}}

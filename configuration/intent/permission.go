@@ -31,6 +31,9 @@ func (c Config) validatePermissions() error {
 		if _, ok := c.Applications[p.Application]; !Name(name) || !ok {
 			return fmt.Errorf("Permission %s must reference a declared Application", name)
 		}
+		if c.Applications[p.Application].Namespace != IsolatedNamespace {
+			return fmt.Errorf("Permission %s requires Application %s to use the isolated namespace", name, p.Application)
+		}
 		if err := p.Validate(); err != nil {
 			return fmt.Errorf("Permission %s, %w", name, err)
 		}
@@ -93,9 +96,9 @@ func (r PermissionRule) validate() error {
 			if write || slices.Contains(r.Verbs, "list") {
 				return errors.New("keys/ciphertext supports named get only")
 			}
-		case "applications/platform", "registries/platform", "registries/credential":
+		case "applications/namespace", "applications/platform", "registries/platform", "registries/credential":
 			if read {
-				return errors.New("platform and credential subresources require write verbs")
+				return errors.New("namespace, platform and credential subresources require write verbs")
 			}
 		default:
 			if !slices.ContainsFunc(ResourceKinds(), func(k ResourceKind) bool { return k.Resource == resource }) {

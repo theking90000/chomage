@@ -19,10 +19,11 @@ type GitOps struct {
 // Application selects an exact package version. Bootstrap resolves the
 // platform package, and the controller resolves ordinary workload charts.
 type Application struct {
-	Package Package        `yaml:"package"`
-	Version string         `yaml:"version"`
-	Digest  string         `yaml:"digest,omitempty"`
-	Values  map[string]any `yaml:"values,omitempty"`
+	Namespace string         `yaml:"namespace,omitempty"`
+	Package   Package        `yaml:"package"`
+	Version   string         `yaml:"version"`
+	Digest    string         `yaml:"digest,omitempty"`
+	Values    map[string]any `yaml:"values,omitempty"`
 }
 
 var repositoryPrefix = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[1-9][0-9]{0,4})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)*$`)
@@ -137,6 +138,9 @@ func (c Config) validateApplications() error {
 	}
 	for _, name := range c.ApplicationNames() {
 		a := c.Applications[name]
+		if !ValidNamespace(a.Namespace) {
+			return fmt.Errorf("application %s requires a namespace of up to 48 lowercase DNS label characters", name)
+		}
 		if !ValidApplication(name, a.Package, a.Version) {
 			return fmt.Errorf("application %s requires a valid package.registry, relative package.name and exact version", name)
 		}

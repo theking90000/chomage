@@ -2,16 +2,12 @@ package main
 
 import (
 	"context"
-	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
 type fields = map[string]any
@@ -49,28 +45,4 @@ func requestsFor(ctx context.Context, reader client.Reader, kind, ns string, opt
 		requests = append(requests, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
 	}
 	return requests
-}
-
-// Both controllers run in separate managers watching the declaration namespace.
-// Installer events signal readiness and let the provisioner resume cleanup
-// even if an Application disappeared while it was offline.
-func watchApplications(ctx context.Context, mgr ctrl.Manager, r reconcile.Reconciler, watches map[string]handler.EventHandler) error {
-	if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Application"), "registry", func(o client.Object) []string {
-		return []string{fluxsource.Application(o.(*object).Object).Package.Registry}
-	}); err != nil {
-		return err
-	}
-	watches["Registry"] = handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []ctrl.Request {
-		return requestsFor(ctx, mgr.GetClient(), "Application", o.GetNamespace(), client.MatchingFields{"registry": o.GetName()})
-	})
-	watches["ServiceAccount"] = handler.EnqueueRequestsFromMapFunc(installerRequest)
-	return setupController(ctx, mgr, "Application", r, watches)
-}
-
-func installerRequest(_ context.Context, sa client.Object) []ctrl.Request {
-	name, ok := strings.CutPrefix(sa.GetName(), intent.ApplicationPrefix)
-	if !ok || !intent.Name(name) {
-		return nil
-	}
-	return []ctrl.Request{{NamespacedName: client.ObjectKey{Namespace: sa.GetNamespace(), Name: name}}}
 }

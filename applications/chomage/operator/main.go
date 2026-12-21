@@ -107,10 +107,6 @@ func run(ctx context.Context) error {
 		return err
 	}
 	switch os.Args[1] {
-	case "provision":
-		if err := setupProvision(ctx, mgr); err != nil {
-			return err
-		}
 	case "network":
 		if err := setupNetwork(ctx, mgr); err != nil {
 			return err

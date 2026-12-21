@@ -21,7 +21,7 @@ const (
 
 func (a Application) ValidPlatform() bool {
 	return ValidApplication(PlatformName, a.Package, a.Version) &&
-		Digest(a.Digest) && len(a.Values) == 0
+		Digest(a.Digest) && len(a.Values) == 0 && a.Namespace == ""
 }
 
 func (c Config) PlatformRef() string {
@@ -41,7 +41,7 @@ func (c Config) DeliveryPrerequisites() error {
 		return fmt.Errorf("installation requires Application/chomage. Run chomage create registry and select %s with a pull credential, or declare the release version and digest in Git", c.Registry)
 	}
 	if c.PlatformRef() == "" {
-		return errors.New("bootstrap requires Application chomage with a declared package registry, an exact version, a release digest and no values")
+		return errors.New("bootstrap requires Application chomage with a declared package registry, an exact version, a release digest and no values or namespace")
 	}
 	return nil
 }

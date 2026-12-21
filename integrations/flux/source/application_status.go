@@ -36,7 +36,6 @@ var registryReasons = map[string]diagnosis{
 	"ApprovalReadFailed":        {"Unknown", "Cannot read ConfigMap/chomage-registries. Retrying"},
 	"RegistryReadFailed":        {"Unknown", "Cannot read the registry. Retrying"},
 	"RegistryNotFound":          {"Blocked", "Check the registry declaration and Flux sync"},
-	"RegistryPending":           {"Unknown", "No current verification. Check the provisioner and run chomage to reconcile its permissions"},
 	"RegistryInvalid":           {"Blocked", "Check the registry repository and credential reference"},
 	"RegistryOwnershipConflict": {"Blocked", "Verify Flux ownership of the registry"},
 	"CredentialsMissing":        {"Blocked", "Run chomage to supply the approved pull credential"},
@@ -46,20 +45,15 @@ var registryReasons = map[string]diagnosis{
 
 var applicationReasons = map[string]diagnosis{
 	"ApplicationOwnershipConflict": {"Blocked", "Verify Flux ownership of the Application"},
-	"InvalidApplication":           {"Blocked", "Check the Application package, version and digest"},
+	"InvalidApplication":           {"Blocked", "Check the Application package, namespace, version and digest"},
 	"InvalidPackage":               {"Blocked", "Check the package path and registry repository"},
 	"InvalidMachineReference":      {"Blocked", "Check spec.values.machine"},
 	"MachineReadFailed":            {"Unknown", "Cannot read the referenced Machine. Retrying"},
 	"MachineNotFound":              {"Blocked", "Check the referenced Machine and Flux sync"},
 	"MachineTerminating":           {"Blocked", "The referenced Machine is being deleted. Check spec.values.machine"},
 	"InstallerReadFailed":          {"Unknown", "Cannot read the installer ServiceAccount. Retrying"},
-	"WaitingForInstaller":          {"Progressing", "Waiting for the installer. Check provisioner logs if this persists"},
 	"InstallerOwnershipConflict":   {"Blocked", "Verify ownership of the installer ServiceAccount"},
-	"InstallerBindingConflict":     {"Blocked", "Verify the installer RoleBinding in the workload namespace"},
-	"ProvisioningConflict":         {"Blocked", "Verify ownership and isolation of the workload namespace and accounts"},
-	"ProvisioningDenied":           {"Blocked", "Check the provisioner's permissions and admission policies"},
-	"ProvisioningUnconfirmed":      {"Unknown", "The provisioner could not verify the workload resources. Retrying"},
-	"WaitingForUninstall":          {"Progressing", "Waiting for the previous HelmRelease to be removed"},
+	"ReleasePlacementConflict":     {"Blocked", "The HelmRelease uses a different namespace or installer. Review data migration before reinstalling"},
 	"ReleaseReadFailed":            {"Unknown", "Cannot read the HelmRelease. Retrying"},
 	"ReleaseWriteUnconfirmed":      {"Unknown", "Cannot confirm the HelmRelease write. Rechecking before retry"},
 	"ReleaseRejected":              {"Failed", "HelmRelease write rejected. Check admission and installer permissions"},
@@ -71,7 +65,7 @@ var applicationReasons = map[string]diagnosis{
 	"ReleaseReady":                 {"Ready", "Flux reports the selected HelmRelease ready"},
 	"WaitingForGit":                {"Progressing", "Waiting for Flux to apply consistent declarations"},
 	"Progressing":                  {"Progressing", "Waiting for Flux to verify the selected bundle"},
-	"BootstrapRequired":            {"Blocked", "Run chomage to reconcile platform resources"},
+	"BootstrapRequired":            {"Blocked", "Run chomage to reconcile the namespace, installer and platform permissions"},
 	"AwaitingDelegation":           {"Blocked", "Run chomage to verify self-update delegation"},
 	"GitSyncSuspended":             {"Blocked", "Inspect the suspended instance Kustomization"},
 	"GitSyncFailed":                {"Failed", "Inspect the failed instance Kustomization"},
@@ -145,19 +139,6 @@ func currentCondition(live map[string]any) (reason, state string) {
 		state, _ = c["status"].(string)
 	}
 	return reason, state
-}
-
-// RegistryBlocker is a prerequisite for reporting application delivery.
-// An installer still has to match both resource identities independently.
-func RegistryBlocker(live map[string]any) string {
-	reason, status := currentCondition(live)
-	if reason == "RegistryApproved" && Health(live) == Ready {
-		return ""
-	}
-	if d, ok := registryReasons[reason]; ok && d.state != "Ready" && d.status() == status {
-		return reason
-	}
-	return "RegistryPending"
 }
 
 func ApplicationStatus(live map[string]any) (state, reason, message string) {

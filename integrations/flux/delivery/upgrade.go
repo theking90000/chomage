@@ -168,20 +168,15 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	if uids["RoleBinding/"+apps+"/"+flux.Operator] != "" && (uids["ValidatingAdmissionPolicy//"+flux.Operator] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.Operator] == "") {
 		return inventoryPlan{}, fmt.Errorf("%w, incomplete operator admission boundary", errRole)
 	}
-	for name, namespace := range map[string]string{flux.CRDInstaller: intent.PlatformNamespace, intent.Provisioner: intent.OperatorNamespace} {
-		if uids["ClusterRoleBinding//"+name] == "" {
-			if uids[platformSync] != "" || name == flux.CRDInstaller && uids["Kustomization/"+intent.PlatformNamespace+"/"+intent.CRDSource] != "" {
-				return inventoryPlan{}, fmt.Errorf("%w, missing %s binding", errRole, name)
-			}
-			continue
+	if uids["ClusterRoleBinding//"+flux.CRDInstaller] == "" {
+		if uids[platformSync] != "" || uids["Kustomization/"+intent.PlatformNamespace+"/"+intent.CRDSource] != "" {
+			return inventoryPlan{}, fmt.Errorf("%w, missing CRD installer binding", errRole)
 		}
-		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + namespace + "/"} {
-			if uids[dependency+name] == "" {
-				return inventoryPlan{}, fmt.Errorf("%w, incomplete %s boundary", errRole, name)
+	} else {
+		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + intent.PlatformNamespace + "/"} {
+			if uids[dependency+flux.CRDInstaller] == "" {
+				return inventoryPlan{}, fmt.Errorf("%w, incomplete CRD installer boundary", errRole)
 			}
-		}
-		if name == intent.Provisioner && (uids["ClusterRole//"+intent.ApplicationInstallerRole] == "" || uids["RoleBinding/"+apps+"/"+name] == "") {
-			return inventoryPlan{}, fmt.Errorf("%w, incomplete provisioning boundary", errRole)
 		}
 	}
 	if upgrade != nil {
@@ -377,8 +372,9 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			if accountNS == "" {
 				accountNS = apps
 			}
-			if s["kind"] == "ServiceAccount" && accountNS == apps && strings.HasPrefix(field(s, "name"), intent.ApplicationPrefix) ||
-				s["kind"] == "User" && strings.HasPrefix(field(s, "name"), "system:serviceaccount:"+apps+":"+intent.ApplicationPrefix) ||
+			user, isSA := strings.CutPrefix(field(s, "name"), "system:serviceaccount:"+apps+":")
+			if s["kind"] == "ServiceAccount" && accountNS == apps && workloadInstaller(field(s, "name")) ||
+				s["kind"] == "User" && isSA && workloadInstaller(user) ||
 				s["kind"] == "Group" && s["name"] == "system:serviceaccounts:"+apps {
 				return errRole
 			}

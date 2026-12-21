@@ -9,7 +9,7 @@ const Updater = intent.UpdaterNamespace
 const UpdaterInstaller = Updater + "-install"
 
 // The updater edits Applications through the editor. Its live Kubernetes
-// writes are restricted to UpdatePolicy status. Only bootstrap can delegate
+// writes are restricted to Registry and UpdatePolicy status. Only bootstrap can delegate
 // the additional authority to select the platform itself.
 func updaterEditorRole(platform bool) kubernetes.Object {
 	type fields = kubernetes.Fields
@@ -17,6 +17,7 @@ func updaterEditorRole(platform bool) kubernetes.Object {
 	rules := []fields{
 		{"apiGroups": group, "resources": []string{"applications", "registries", "updatepolicies", "clusters"}, "verbs": []string{"list"}},
 		{"apiGroups": group, "resources": []string{"applications"}, "verbs": []string{"get", "patch"}},
+		{"apiGroups": group, "resources": []string{"applications/pin"}, "verbs": []string{"patch"}},
 	}
 	if platform {
 		rules = append(rules, fields{"apiGroups": group, "resources": []string{"applications/platform"}, "resourceNames": []string{intent.PlatformName}, "verbs": []string{"patch"}})
@@ -38,6 +39,7 @@ func updaterResources(c intent.Config, verbs []string) []kubernetes.Object {
 	read := []string{"get", "list", "watch"}
 	local := registryReadRules(c, []fields{
 		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "registries", "updatepolicies"}, "verbs": read},
+		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"registries/status"}, "verbs": []string{"update"}},
 		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"updatepolicies/status"}, "verbs": []string{"update"}},
 	})
 	return []kubernetes.Object{
@@ -55,4 +57,23 @@ func updaterResources(c intent.Config, verbs []string) []kubernetes.Object {
 		updaterEditorRole(c.Cluster.Updater.Platform),
 		binding(intent.DefaultSync, Updater),
 	}
+}
+
+func registryReadRules(c intent.Config, local []kubernetes.Fields) []kubernetes.Fields {
+	type fields = kubernetes.Fields
+	local = append(local, registryApprovalRule())
+	var secrets []string
+	for _, name := range c.ChartRegistries() {
+		if c.Registries[name].Credential != "" {
+			secrets = append(secrets, intent.ChartSecret(name))
+		}
+	}
+	if len(secrets) > 0 {
+		local = append(local, fields{"apiGroups": []string{""}, "resources": []string{"secrets"}, "resourceNames": secrets, "verbs": []string{"get"}})
+	}
+	return local
+}
+
+func registryApprovalRule() kubernetes.Fields {
+	return kubernetes.Fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{intent.RegistryApprovals}, "verbs": []string{"get"}}
 }

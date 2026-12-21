@@ -2,7 +2,7 @@
 {{- fail "image.digest must be a SHA-256 digest" }}
 {{- end }}
 {{- $root := . }}
-{{- range $controller, $account := dict "application" "chomage-operator" "network" "chomage-network" "provision" "chomage-provisioner" }}
+{{- range $controller, $account := dict "application" "chomage-operator" "network" "chomage-network" }}
 {{- $name := ternary $root.Release.Name (printf "%s-%s" $root.Release.Name $controller) (eq $controller "application") }}
 ---
 apiVersion: apps/v1
@@ -11,10 +11,6 @@ metadata:
   name: {{ $name }}
 spec:
   replicas: 1
-  {{- if eq $controller "provision" }}
-  strategy:
-    type: Recreate
-  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ $name }}
