@@ -32,8 +32,6 @@ Chomage sets up a complete Kubernetes cluster on your own servers and continuous
 - **[Age encryption](docs/resources/key.md)** protects credentials in Git while your master key stays outside the cluster.
 - **[Flux and Helm](docs/gitops.md)** provide GitOps by default, deploying apps from the main branch and correcting drift.
 
-App deployments and [automatic updates](docs/resources/update-policy.md) can continue while your laptop is offline.
-
 ## Recover access from Git
 
 On a new laptop, **a trusted checkout and one master password** unlock your SSH, WireGuard, Talos and Kubernetes credentials offline.
