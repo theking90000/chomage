@@ -15,7 +15,9 @@
   <a href="https://chomage.dev/">chomage.dev</a>
 </p>
 
-**Chomage turns home and rented servers into one Kubernetes cluster.** One private Git repository holds your [encrypted keys](docs/resources/key.md) and plain YAML describing your machines, networks and apps.
+**Your entire infrastructure in one private Git repository**
+
+Describe your servers, networks and applications in YAML. Chomage installs Talos Linux, sets up a Kubernetes cluster on your own servers and deploys your applications with Flux and Helm.
 
 ## Chomage components
 
