@@ -32,8 +32,11 @@ Chomage sets up a complete Kubernetes cluster on your own servers and continuous
 - **[Age encryption](docs/resources/key.md)** protects credentials in Git while your master key stays outside the cluster.
 - **[Flux and Helm](docs/gitops.md)** provide GitOps by default, deploying apps from the main branch and correcting drift.
 
-## Recover access from Git
+## What you can do with Chomage
 
-On a new laptop, **a trusted checkout and one master password** unlock your SSH, WireGuard, Talos and Kubernetes credentials offline.
-
-Keep provider access and application backups separate. [Read the recovery guide](docs/recovery.md).
+- **[Choose your Git host](infrastructure/bootstrap/scaffold/README.md)** for your YAML and encrypted keys. Use GitHub or another provider with SSH deploy keys.
+- **[Recover access offline](docs/recovery.md)** on a new laptop with a trusted checkout and one master password. Keep provider access and application backups separate.
+- **[Deploy Helm charts](docs/resources/application.md)** from approved OCI registries. The catalog includes a [small HTTP service](applications/catalog/http/chart/) as an example.
+- **[Configure app integrations](docs/resources/application.md#spec)** through Helm values when a chart supports authentication, storage, dashboards or metrics.
+- **[Control updates per app](docs/resources/update-policy.md)** by pinning a release, reviewing available versions or automating patch updates.
+- **[Limit cluster access](docs/resources/kubernetes-access.md)** to specific namespaces, independently of which devices can [reach the API](docs/resources/cluster-access.md).
