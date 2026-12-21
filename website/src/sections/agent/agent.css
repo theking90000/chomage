@@ -3,218 +3,334 @@
     background: #ffd1b6;
   }
 
+  .head p {
+    max-width: 29ch;
+  }
+
   .scene {
-    display: grid;
-    grid-template-columns: 29% 30% 29%;
-    justify-content: space-between;
-    align-items: center;
-    padding: 4% 5%;
+    container-type: inline-size;
+    position: relative;
+    aspect-ratio: 100 / 39;
     background:
       radial-gradient(#a44f291c 1px, transparent 1px) 0 0 / 18px 18px,
       linear-gradient(#ffe5d4, #fff2df);
-    text-align: center;
   }
 
-  .icon {
-    width: 52%;
-  }
-
-  h3 {
-    margin: 0.3em 0 0.65em;
-    font-size: clamp(20px, 2vw, 34px);
-  }
-
-  .apps {
-    display: grid;
-    grid-template-rows: repeat(2, 2.8em);
-    gap: 0.4em;
-    font-size: clamp(15px, 1.36vw, 23px);
-    font-weight: 600;
-  }
-
-  .apps div:not([hidden]) {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 0.85em;
-    border-radius: 0.7em;
-    border: 1px solid #2419053d;
-    background: #fffefa;
-  }
-
-  .apps .i {
-    color: var(--blue);
-  }
-
-  .apps span {
-    display: flex;
-    align-items: center;
-    gap: 0.4em;
-    color: #116547;
-    font-size: 0.82em;
-  }
-
-  .apps span::before {
-    content: "";
-    width: 0.55em;
-    height: 0.55em;
-    background: currentColor;
-    border-radius: 50%;
-  }
-
-  [data-state="Missing"] .server .photos {
-    border-style: dashed;
-    background: #ffffff52;
-  }
-
-  [data-state="Missing"] .photos span {
-    color: #a63c0b;
-  }
-
-  [data-state="Installing"] .photos span {
-    color: var(--blue);
-  }
-
-  .photos {
-    position: relative;
-  }
-
-  .scene:not([data-state]) .source .photos,
-  [data-state="Installing"] .server .photos {
-    background: #e9e3ff;
-    border-color: var(--blue);
-  }
-
-  [data-state="Running"] .server .photos {
-    background: #daf6e7;
-    border-color: #60ad8e;
-  }
-
-  @media (min-width: 741px) {
-    .photos::after {
-      content: "";
-      position: absolute;
-      width: 40%;
-      left: 100%;
-      height: 4px;
-      background: radial-gradient(circle, var(--blue) 1.8px, transparent 2px) 0
-        center / 12px 4px;
-      animation: agent-transfer 0.6s linear infinite;
-    }
-
-    .server .photos::after {
-      left: auto;
-      right: 100%;
-    }
-
-    [data-state="Missing"] .server .photos::after {
-      animation-direction: reverse;
-    }
-
-    [data-state] .source .photos::after,
-    [data-state="Running"] .server .photos::after {
-      animation: none;
-      opacity: 0.35;
-    }
-  }
-
-  .agent {
-    display: grid;
-    justify-items: center;
-    gap: clamp(24px, 2.5vw, 42px);
-  }
-
-  .agent img {
-    width: 70%;
-    height: auto;
-    filter: drop-shadow(0 12px 9px #652a241f);
-    transition: translate 0.6s;
-  }
-
-  [data-state="Installing"] .agent img {
-    translate: 8% -4%;
-  }
-
-  .agent p {
-    position: relative;
+  .scene img {
+    display: block;
     width: 100%;
-    max-width: 22ch;
-    min-height: calc(4.1em + 2px);
-    display: grid;
-    align-items: center;
-    padding: 0.8em;
-    border: 1px solid;
-    border-radius: 1.1em;
-    background: #fffefa;
-    text-wrap: balance;
-    font-size: clamp(17px, 1.5vw, 25px);
-    font-weight: 600;
-    line-height: 1.25;
+    height: auto;
+  }
+
+  .plan,
+  .server,
+  .technician {
+    position: absolute;
+    aspect-ratio: 1;
+    filter: drop-shadow(0 1cqw 0.8cqw #63271924);
+  }
+
+  .plan {
+    width: 24%;
+    left: 7%;
+    top: 5cqw;
+  }
+
+  .server {
+    width: 26%;
+    left: 68%;
+    top: 4cqw;
+  }
+
+  .scene span {
+    display: block;
+    position: absolute;
+    top: 27cqw;
+    width: 100%;
+    text-align: center;
+    font: 700 clamp(16px, 2.15cqw, 34px)/1.1 var(--display);
     letter-spacing: -0.035em;
   }
 
-  .agent p::after {
+  .plan span {
+    top: 26cqw;
+  }
+
+  .server .keycap {
+    position: absolute;
+    top: 17.5%;
+    left: 6%;
+    width: 40%;
+    height: 34%;
+    rotate: -5deg;
+    filter: drop-shadow(0 0.3cqw 0.22cqw #39144263);
+  }
+
+  .verified {
+    position: absolute;
+    right: 3%;
+    top: 3%;
+    width: 19%;
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+    background: #128453;
+    color: white;
+    border-radius: 50%;
+    border: 0.28cqw solid white;
+    box-shadow: 0 0.35cqw 0.65cqw #142a173d;
+  }
+
+  .verified svg {
+    width: 65%;
+    height: auto;
+    stroke-width: 3;
+  }
+
+  .technician {
+    --plan-x: -10cqw;
+    --server-x: 8cqw;
+    --lift: -7cqw;
+    width: 17%;
+    left: 41.5%;
+    top: 10cqw;
+  }
+
+  /* The scanner lens is at (800, 511) in the 887px square illustration. */
+  .beam {
+    position: absolute;
+    left: 90.2%;
+    top: 57.6%;
+    height: 42%;
+    translate: 0 -50%;
+    transform-origin: left center;
+    clip-path: polygon(0 47%, 100% 0, 100% 100%, 0 53%);
+    background: linear-gradient(90deg, #f8ffff, #44f7ff80 65%, #17e4ff26);
+    border-right: 0.45cqw solid #70ffff;
+    opacity: 0;
+  }
+
+  .technician::before,
+  .technician::after {
     content: "";
     position: absolute;
-    top: 100%;
-    left: 50%;
-    width: 0.85em;
-    height: 0.85em;
-    translate: -50% -50%;
-    rotate: 45deg;
-    background: inherit;
-    border-right: 1px solid;
-    border-bottom: 1px solid;
+    top: 89%;
+    left: 21%;
+    width: 9%;
+    height: 17%;
+    background: radial-gradient(
+      ellipse at top,
+      #edffff,
+      #4fe9ff8c 36%,
+      transparent 70%
+    );
+    rotate: 14deg;
+    z-index: -1;
+  }
+  .technician::after {
+    left: 40%;
+    top: 92%;
+  }
+
+  .read {
+    width: 97%;
+    rotate: 9deg;
+  }
+
+  .inspect {
+    width: 60%;
+    rotate: 8deg;
+  }
+
+  /* A single clock keeps the flight, scans and repair in sync. */
+  .scene[data-active="true"] {
+    --cycle: 11s ease-in-out infinite;
+
+    .technician {
+      animation: agent-flight var(--cycle);
+    }
+    .read {
+      animation: read-plan var(--cycle);
+    }
+    .inspect {
+      animation: inspect-server var(--cycle);
+    }
+    .keycap {
+      animation: fit-key var(--cycle);
+    }
+    .verified {
+      animation: confirm-match var(--cycle);
+    }
+  }
+
+  @media (max-width: 900px) {
+    .head p {
+      max-width: 49ch;
+    }
   }
 
   @media (max-width: 740px) {
     .scene {
-      grid-template-columns: 48% 48%;
-      gap: 14px 0;
-      padding: 6% 4%;
+      aspect-ratio: 100 / 85;
+    }
+    .plan {
+      width: 36%;
+      left: 5%;
+      top: 32cqw;
     }
 
-    .agent {
-      grid-area: 1 / 1 / 2 / -1;
-      display: flex;
-      flex-direction: row-reverse;
-      justify-content: center;
-      align-items: center;
-      gap: 6%;
+    .server {
+      width: 40%;
+      left: 56%;
+      top: 30cqw;
     }
 
-    .agent img {
-      width: 34%;
-      max-width: 145px;
+    .plan span {
+      top: 41cqw;
+    }
+    .server span {
+      top: 43cqw;
     }
 
-    .agent p {
-      width: 58%;
-      font-size: clamp(15px, 4vw, 20px);
+    .technician {
+      --plan-x: -6cqw;
+      --server-x: 4cqw;
+      --lift: -5cqw;
+      width: 27%;
+      left: 36.5%;
+      top: 9cqw;
     }
 
-    .agent p::after {
-      top: 50%;
-      left: 0;
-      rotate: 135deg;
+    .read {
+      width: 113%;
+      rotate: 65deg;
     }
 
-    h3 {
-      font-size: clamp(16px, 4.5vw, 23px);
-    }
-
-    .apps {
-      font-size: clamp(13px, 3.6vw, 18px);
-    }
-
-    .apps div:not([hidden]) {
-      padding: 0 0.5em;
+    .inspect {
+      width: 99%;
+      rotate: 84deg;
     }
   }
 }
 
-@keyframes agent-transfer {
-  to {
-    background-position-x: 24px;
+@keyframes agent-flight {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  2% {
+    transform: translateY(-1cqw) rotate(-5deg);
+  }
+  2.01% {
+    transform: translateY(-1cqw) rotate(-5deg) scaleX(-1);
+  }
+  11%,
+  23% {
+    transform: translate(var(--plan-x), var(--lift)) scaleX(-1);
+  }
+  25% {
+    transform: translate(var(--plan-x), calc(var(--lift) - 1cqw)) scaleX(-1);
+  }
+  25.01% {
+    transform: translate(var(--plan-x), calc(var(--lift) - 1cqw));
+  }
+  33% {
+    transform: translateY(-2cqw) rotate(6deg);
+  }
+  41%,
+  52%,
+  69%,
+  78% {
+    transform: translate(var(--server-x), var(--lift));
+  }
+  61% {
+    transform: translate(var(--server-x), -2cqw) rotate(5deg);
+  }
+  88% {
+    transform: translateY(0);
+  }
+  94% {
+    transform: translateY(-1.5cqw);
+  }
+}
+
+@keyframes read-plan {
+  0%,
+  11%,
+  23%,
+  100% {
+    opacity: 0;
+  }
+  13% {
+    opacity: 1;
+    transform: rotate(-10deg);
+  }
+  21% {
+    opacity: 1;
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes inspect-server {
+  0%,
+  41%,
+  52%,
+  69%,
+  78%,
+  100% {
+    opacity: 0;
+  }
+  43%,
+  71% {
+    opacity: 1;
+    transform: rotate(-10deg);
+  }
+  50%,
+  76% {
+    opacity: 1;
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes fit-key {
+  0%,
+  52% {
+    opacity: 0;
+    transform: translate(-84%, -20%) scale(0.25);
+  }
+  56% {
+    opacity: 1;
+    transform: translate(-50%, -68%) scale(0.85);
+  }
+  61% {
+    transform: translateY(-55%);
+  }
+  65% {
+    transform: translateY(3%);
+  }
+  67%,
+  96% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-35%);
+  }
+}
+
+@keyframes confirm-match {
+  0%,
+  77%,
+  97%,
+  100% {
+    transform: scale(0);
+  }
+  80% {
+    transform: scale(1.15);
+  }
+  82%,
+  94% {
+    transform: scale(1);
   }
 }
