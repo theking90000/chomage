@@ -1,12 +1,16 @@
 <h1 align="center">
-  <a href="https://chomage.dev/"><img src="website/public/images/social/chomage.png" width="600" alt="Chomage — Your stack, in sync."></a>
+  <a href="https://chomage.dev/"><img src="website/public/images/social/chomage.png" width="100%" alt="Chomage — Your stack, in sync."></a>
 </h1>
 
+<p align="center">
+  <a name="start"></a>
+  <a href="infrastructure/bootstrap/installation/README.md">Installation guide</a> ·
+  <a href="docs/resources/README.md">YAML reference</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="https://chomage.dev/">chomage.dev</a>
+</p>
+
 **Chomage turns home and rented servers into one Kubernetes cluster.** One private Git repository holds your [encrypted keys](docs/resources/key.md) and plain YAML describing your machines, networks and apps.
-
-<a name="start"></a>
-
-[Installation guide](infrastructure/bootstrap/installation/README.md) · [YAML reference](docs/resources/README.md) · [Architecture](docs/architecture.md) · [chomage.dev](https://chomage.dev/)
 
 ## From servers to apps
 
