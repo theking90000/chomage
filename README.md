@@ -2,7 +2,7 @@
   <a href="https://chomage.dev/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="website/public/images/social/chomage-dark.png">
-      <img src="website/public/images/social/chomage.png" width="100%" alt="Chomage — Your stack, in sync.">
+      <img src="website/public/images/social/chomage.png" width="100%" alt="Chomage · Your stack, in sync.">
     </picture>
   </a>
 </h1>
@@ -21,11 +21,11 @@
 
 <img align="right" width="32%" src="website/public/images/network/diorama.webp" alt="A home network linked to rented servers in Paris and Berlin.">
 
-- **[Talos Linux](infrastructure/machines/debian/README.md)** — A minimal OS built for Kubernetes, installed in place of Debian 13 on KVM guests.
-- **[WireGuard](docs/resources/network-member.md)** — Encrypted tunnels connect servers and laptops on one private network.
-- **[Chomage operator](docs/gitops.md#ownership)** — Keeps HelmReleases in sync with your YAML and flags changes that need the CLI.
-- **[Encrypted credentials](docs/resources/key.md)** — Chomage uses age to encrypt credentials in Git. Your master key stays outside the cluster.
-- **[GitOps by default](docs/gitops.md)** — Flux watches the main branch, deploys apps with Helm and corrects drift.
+- **[Talos Linux](infrastructure/machines/debian/README.md)**, a minimal OS built for Kubernetes, replaces Debian 13 on KVM guests.
+- **[WireGuard](docs/resources/network-member.md)** connects servers and laptops over an encrypted private network.
+- The **[Chomage operator](docs/gitops.md#ownership)** keeps HelmReleases in sync with your YAML and flags changes that need the CLI.
+- **[Age encryption](docs/resources/key.md)** protects credentials in Git while your master key stays outside the cluster.
+- **[Flux and Helm](docs/gitops.md)** provide GitOps by default, deploying apps from the main branch and correcting drift.
 
 The [CLI](docs/ownership.md) handles privileged changes. App deployments and [automatic updates](docs/resources/update-policy.md) can continue while your laptop is offline.
 
