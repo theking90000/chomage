@@ -1,5 +1,10 @@
 <h1 align="center">
-  <a href="https://chomage.dev/"><img src="website/public/images/social/chomage.png" width="100%" alt="Chomage — Your stack, in sync."></a>
+  <a href="https://chomage.dev/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="website/public/images/social/chomage-dark.png">
+      <img src="website/public/images/social/chomage.png" width="100%" alt="Chomage — Your stack, in sync.">
+    </picture>
+  </a>
 </h1>
 
 <p align="center">
