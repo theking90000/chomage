@@ -6,7 +6,7 @@ import { Footer } from "@/sections/overview/Footer";
 import { Servers } from "@/sections/servers";
 import { Vpn } from "@/sections/vpn";
 import { Network } from "@/sections/network";
-import { Crew } from "@/sections/crew";
+import { Agent } from "@/sections/agent";
 import { Applications } from "@/sections/applications";
 import { SelfHealing } from "@/sections/healing";
 import { Updates } from "@/sections/updates";
@@ -70,7 +70,7 @@ export default function Home() {
         <Servers />
         <Vpn />
         <Network />
-        <Crew />
+        <Agent />
         <Applications />
         <SelfHealing />
         <Updates />

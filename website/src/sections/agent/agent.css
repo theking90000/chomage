@@ -1,0 +1,220 @@
+#operators {
+  .num {
+    background: #ffd1b6;
+  }
+
+  .scene {
+    display: grid;
+    grid-template-columns: 29% 30% 29%;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4% 5%;
+    background:
+      radial-gradient(#a44f291c 1px, transparent 1px) 0 0 / 18px 18px,
+      linear-gradient(#ffe5d4, #fff2df);
+    text-align: center;
+  }
+
+  .icon {
+    width: 52%;
+  }
+
+  h3 {
+    margin: 0.3em 0 0.65em;
+    font-size: clamp(20px, 2vw, 34px);
+  }
+
+  .apps {
+    display: grid;
+    grid-template-rows: repeat(2, 2.8em);
+    gap: 0.4em;
+    font-size: clamp(15px, 1.36vw, 23px);
+    font-weight: 600;
+  }
+
+  .apps div:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0.85em;
+    border-radius: 0.7em;
+    border: 1px solid #2419053d;
+    background: #fffefa;
+  }
+
+  .apps .i {
+    color: var(--blue);
+  }
+
+  .apps span {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    color: #116547;
+    font-size: 0.82em;
+  }
+
+  .apps span::before {
+    content: "";
+    width: 0.55em;
+    height: 0.55em;
+    background: currentColor;
+    border-radius: 50%;
+  }
+
+  [data-state="Missing"] .server .photos {
+    border-style: dashed;
+    background: #ffffff52;
+  }
+
+  [data-state="Missing"] .photos span {
+    color: #a63c0b;
+  }
+
+  [data-state="Installing"] .photos span {
+    color: var(--blue);
+  }
+
+  .photos {
+    position: relative;
+  }
+
+  .scene:not([data-state]) .source .photos,
+  [data-state="Installing"] .server .photos {
+    background: #e9e3ff;
+    border-color: var(--blue);
+  }
+
+  [data-state="Running"] .server .photos {
+    background: #daf6e7;
+    border-color: #60ad8e;
+  }
+
+  @media (min-width: 741px) {
+    .photos::after {
+      content: "";
+      position: absolute;
+      width: 40%;
+      left: 100%;
+      height: 4px;
+      background: radial-gradient(circle, var(--blue) 1.8px, transparent 2px) 0
+        center / 12px 4px;
+      animation: agent-transfer 0.6s linear infinite;
+    }
+
+    .server .photos::after {
+      left: auto;
+      right: 100%;
+    }
+
+    [data-state="Missing"] .server .photos::after {
+      animation-direction: reverse;
+    }
+
+    [data-state] .source .photos::after,
+    [data-state="Running"] .server .photos::after {
+      animation: none;
+      opacity: 0.35;
+    }
+  }
+
+  .agent {
+    display: grid;
+    justify-items: center;
+    gap: clamp(24px, 2.5vw, 42px);
+  }
+
+  .agent img {
+    width: 70%;
+    height: auto;
+    filter: drop-shadow(0 12px 9px #652a241f);
+    transition: translate 0.6s;
+  }
+
+  [data-state="Installing"] .agent img {
+    translate: 8% -4%;
+  }
+
+  .agent p {
+    position: relative;
+    width: 100%;
+    max-width: 22ch;
+    min-height: calc(4.1em + 2px);
+    display: grid;
+    align-items: center;
+    padding: 0.8em;
+    border: 1px solid;
+    border-radius: 1.1em;
+    background: #fffefa;
+    text-wrap: balance;
+    font-size: clamp(17px, 1.5vw, 25px);
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.035em;
+  }
+
+  .agent p::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    width: 0.85em;
+    height: 0.85em;
+    translate: -50% -50%;
+    rotate: 45deg;
+    background: inherit;
+    border-right: 1px solid;
+    border-bottom: 1px solid;
+  }
+
+  @media (max-width: 740px) {
+    .scene {
+      grid-template-columns: 48% 48%;
+      gap: 14px 0;
+      padding: 6% 4%;
+    }
+
+    .agent {
+      grid-area: 1 / 1 / 2 / -1;
+      display: flex;
+      flex-direction: row-reverse;
+      justify-content: center;
+      align-items: center;
+      gap: 6%;
+    }
+
+    .agent img {
+      width: 34%;
+      max-width: 145px;
+    }
+
+    .agent p {
+      width: 58%;
+      font-size: clamp(15px, 4vw, 20px);
+    }
+
+    .agent p::after {
+      top: 50%;
+      left: 0;
+      rotate: 135deg;
+    }
+
+    h3 {
+      font-size: clamp(16px, 4.5vw, 23px);
+    }
+
+    .apps {
+      font-size: clamp(13px, 3.6vw, 18px);
+    }
+
+    .apps div:not([hidden]) {
+      padding: 0 0.5em;
+    }
+  }
+}
+
+@keyframes agent-transfer {
+  to {
+    background-position-x: 24px;
+  }
+}
