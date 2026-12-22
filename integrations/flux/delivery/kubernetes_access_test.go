@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -147,13 +148,18 @@ func TestRejectDriftedControllerAndInstallerGrants(t *testing.T) {
 		t.Fatal("accepted drifted operator grant")
 	}
 	rule["verbs"] = []any{"get"}
-	policy := "ValidatingAdmissionPolicyBinding//" + flux.PermissionRules
-	binding := f.live[policy]
-	delete(f.live, policy)
-	if _, err := k.inspectAll(ctx, k.desired()); err == nil {
-		t.Fatal("accepted an active CRD installer without Permission admission")
+	for _, name := range []string{flux.CRDInstaller, flux.PermissionRules} {
+		if name == flux.PermissionRules && !distribution.Includes("editor") {
+			continue
+		}
+		policy := "ValidatingAdmissionPolicyBinding//" + name
+		binding := f.live[policy]
+		delete(f.live, policy)
+		if _, err := k.inspectAll(ctx, k.desired()); err == nil {
+			t.Fatal("accepted an active CRD installer without admission", name)
+		}
+		f.live[policy] = binding
 	}
-	f.live[policy] = binding
 	// A larger local catalog cannot authorize expansion of an existing grant.
 	installer := f.live["ClusterRole//"+flux.CRDInstaller]
 	for _, entry := range installer["rules"].([]any) {

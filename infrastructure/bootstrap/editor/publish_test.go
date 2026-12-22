@@ -19,6 +19,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
@@ -249,8 +250,8 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	must(t, e)
 	defer clear(reader)
 	defer clear(writer)
-	if len(writer) == 0 || bytes.Equal(writer, reader) {
-		t.Fatal("expected a dedicated repository writer")
+	if (len(writer) != 0) != distribution.Includes("editor") || bytes.Equal(writer, reader) {
+		t.Fatal("only the editor should receive a dedicated repository writer")
 	}
 	pin, e := os.ReadFile(filepath.Join(gitReader.Dir, "known_hosts"))
 	must(t, e)

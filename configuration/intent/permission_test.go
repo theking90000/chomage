@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func TestApplicationPlacement(t *testing.T) {
@@ -67,6 +68,12 @@ func TestEditorPermissions(t *testing.T) {
 	} {
 		p := editorapi.Permission{Application: "welcome", Rules: []editorapi.PermissionRule{rule}}
 		got, err := files.Declare("Permission", name, p)
+		if !distribution.Includes("editor") {
+			if err == nil {
+				t.Fatal("accepted a grant without an editor")
+			}
+			return
+		}
 		if err != nil || got != path {
 			t.Fatal("permission should share its application stream", err)
 		}
@@ -108,6 +115,10 @@ spec:
       verbs: [patch]
 `
 	files["grant.yaml"] = []byte(permission)
+	if !distribution.Includes("editor") {
+		reject(t, files)
+		return
+	}
 	if _, err := files.Compile(); err != nil {
 		t.Fatal(err)
 	}

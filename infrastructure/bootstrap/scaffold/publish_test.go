@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 )
 
@@ -107,12 +108,18 @@ esac
 			if !strings.Contains(f.diagnostics.String(), "Use gh to register deploy keys on github.com/team/lab") {
 				t.Fatal("missing explicit consent")
 			}
+			want := "title=Chomage git-reader read_only=true\ntitle=Chomage git-bootstrap read_only=false\n"
+			if distribution.Includes("editor") {
+				want += "title=Chomage git-writer read_only=false\n"
+			} else if strings.Contains(f.diagnostics.String(), "git-writer") {
+				t.Fatal("asked to authorize an inactive writer")
+			}
 			got, err := os.ReadFile(filepath.Join(f.root, "registered"))
 			if answer == "n" {
 				if !os.IsNotExist(err) {
 					t.Fatal("unexpected key registration")
 				}
-			} else if err != nil || string(got) != "title=Chomage git-reader read_only=true\ntitle=Chomage git-bootstrap read_only=false\ntitle=Chomage git-writer read_only=false\n" {
+			} else if err != nil || string(got) != want {
 				t.Fatal("unexpected deploy keys", err)
 			}
 		})
@@ -181,7 +188,7 @@ func TestManagedReviewCoversPublicationOnce(t *testing.T) {
 	}
 	notes := f.reviewed(t, "Commit and push main to "+args[2]+"?")
 	instructions, _, _ := strings.Cut(notes, "[y/N]")
-	if strings.Count(instructions, "ssh-ed25519 ") != 4 || !strings.Contains(instructions, "Register the public Git keys") ||
+	if strings.Count(instructions, "ssh-ed25519 ") != len(expectedSSHKeys()) || !strings.Contains(instructions, "Register the public Git keys") ||
 		f.diagnostics.Len() != 0 || git(t, f.remote, "rev-parse", "main") != git(t, f.dir, "rev-parse", "HEAD") {
 		t.Fatal("missing registration instructions or unexpected additional question")
 	}

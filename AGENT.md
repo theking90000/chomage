@@ -75,7 +75,7 @@ The Application controller never runs Helm itself. A missing HelmRelease can be 
 
 Keep the mail example hypothetical and outside this repository. Use the [HTTP example](applications/http/) for any temporary test CRDs.
 
-Start the [resource catalog](configuration/catalog/) with the CRDs [selected by the distribution](distribution/crds/owners.txt). Delegate [definitions supplied by Applications](docs/resources/core/application.md#resources-supplied-by-an-application) to Flux through an OCIRepository and Kustomization for each Application. Use the same digest as the release and retain CRDs on withdrawal. Keep derived definitions out of instance Git. A single commit can declare an Application and resources that depend on its API, even on an empty cluster.
+Start the [resource catalog](configuration/catalog/) with the CRDs [selected by the distribution](distribution/applications.txt). Delegate [definitions supplied by Applications](docs/resources/core/application.md#resources-supplied-by-an-application) to Flux through an OCIRepository and Kustomization for each Application. Use the same digest as the release and retain CRDs on withdrawal. Keep derived definitions out of instance Git. A single commit can declare an Application and resources that depend on its API, even on an empty cluster.
 
 Derive grant targets and online editor schemas from verified, established definitions. Keep typed checks for relationships and behavior Chomage owns. Offline validation checks each declaration’s structure and reports any schema checks it defers. Local schemas are optional and confer no authority. Never accept arbitrary manifests just because an Application supplies them.
 
@@ -114,7 +114,7 @@ Consult the [ownership matrix](.github/OWNERSHIP.md) before changing a writer. U
 - Use dedicated ServiceAccounts, namespace isolation, Kubernetes RBAC and admission policies. Enforce least privilege independently of controller correctness. A recreated Application must never inherit its predecessor's access.
 - [Permission](docs/resources/editor/permission.md) controls editor access. [KubernetesAccess](docs/resources/core/kubernetes-access.md) controls direct client access. Only bootstrap can apply or revoke these grants. Keep grant authority out of the operator.
 - The editor authenticates with TokenReview and checks each operation with SubjectAccessReview. Adding a client requires no editor code. Never hardcode clients or grant implicit access.
-- Separate Flux's `git-reader`, the CLI's `git-bootstrap` and the editor's `git-writer`. Bootstrap decrypts the master-only writer Key and supplies it only to the editor.
+- Separate Flux's `git-reader`, the CLI's `git-bootstrap` and the editor's `git-writer`. Only a distribution with the editor creates or unlocks its master-only writer Key. Bootstrap supplies it only to the editor.
 - The password unlocks the master age identity. The master unlocks the operator identity and all managed credentials. Encrypt to the operator only where needed. Grant decryption and Kubernetes access independently.
 - Keep the master password, master identity, bootstrap Git credentials and Talos admin credentials outside the cluster. Never expose plaintext secrets in Git, logs, errors, fixtures or chat.
 - Create or rotate identities only during explicit initialization or edits. Reconciliation never generates replacements. Preserve independent trust anchors and encrypted recovery material. Recovery must survive loss of workstation state and the dashboard. Provider access and application data backups remain separate dependencies.
@@ -136,9 +136,10 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 `Application/chomage → pinned OCI bundle → CRDs and component releases → Application, access, Network and Permission controllers, editor and updater`
 
 - `chomage init` creates recovery material without a platform pin. Editing the selected private Registry with `chomage create registry` can propose the first missing pin. Preserve existing pins during discovery.
+- Select Applications in [applications.txt](distribution/applications.txt) and keep their component ownership and dependencies in [components.json](distribution/components.json). Build the CLI and bundle from the same selection.
 - Keep charts portable. Declare placement in the [bundle](distribution/components/). Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
 - Flux Kustomizations in `chomage-sync` apply the distribution’s CRDs without pruning before syncing components and declarations. The `chomage` and `chomage-extensions` Kustomizations [select declarations by API group](integrations/flux/resources/split.go) from the same Git revision. A missing third-party API must never block its provider.
-- The Application, access, Network and Permission controllers run separately in `chomage-system`, the editor in `chomage-editor` and the updater in `chomage-updater`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
+- In the official distribution, the Application, access, Network and Permission controllers run separately in `chomage-system`, the editor in `chomage-editor` and the updater in `chomage-updater`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
 - Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
 - Product pushes to `main` trigger incremental builds. Changed platform inputs publish a verified candidate. Several digests can share a version. Stable promotion tags the selected artifact by digest without rebuilding.
 
@@ -166,7 +167,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 
 | Question | Start here |
 |---|---|
-| What can a user declare? | [Resource reference](docs/resources/README.md) · [Loader](configuration/intent/) · [CRDs](distribution/crds/) |
+| What can a user declare? | [Resource reference](docs/resources/README.md) · [Loader](configuration/intent/) · [Distribution](distribution/README.md) |
 | Who acts on a change? | [Components](docs/integrations/README.md) · [Ownership](.github/OWNERSHIP.md) · [Flux delivery](integrations/flux/delivery/README.md) |
 | How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/editor/) · [Transactions](configuration/editor/) · [Git](integrations/gitaccess/) |
 | How does bootstrap work? | [CLI](infrastructure/bootstrap/main.go) · [Installation](infrastructure/bootstrap/installation/) · [Networking](infrastructure/networking/) · [Grants](integrations/flux/resources/) · [Verification](integrations/flux/delivery/) |

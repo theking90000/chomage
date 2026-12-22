@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func TestTransaction(t *testing.T) {
@@ -51,16 +52,22 @@ spec: {repository: registry.example.org/team}
 		t.Fatal("created a policy under the wrong API group")
 	}
 	single, err := Prepare(files, []Operation{policy})
-	if err != nil || len(single) != len(files) || !bytes.HasPrefix(single[path], []byte(source+"---\napiVersion: updater.chomage.dev/v1\nkind: UpdatePolicy\n")) {
-		t.Fatal("expected policy appended to its Application's stream", err)
-	}
-	second := Operation{Op: "create", Group: intent.CoreGroup, Kind: "Application", Name: "console", Spec: map[string]any{
-		"package": map[string]any{"registry": "packages", "name": "console"}, "version": "1.0.0",
-	}}
-	policy.Spec["applications"] = []any{"welcome", "console"}
-	shared, err := Prepare(files, []Operation{second, policy})
-	if err != nil || len(shared) != len(files)+2 || string(shared[path]) != source {
-		t.Fatal("shared policy should have its own stream", err)
+	if !distribution.Includes("updater") {
+		if err == nil || single != nil {
+			t.Fatal("created an UpdatePolicy without an updater")
+		}
+	} else {
+		if err != nil || len(single) != len(files) || !bytes.HasPrefix(single[path], []byte(source+"---\napiVersion: updater.chomage.dev/v1\nkind: UpdatePolicy\n")) {
+			t.Fatal("expected policy appended to its Application's stream", err)
+		}
+		second := Operation{Op: "create", Group: intent.CoreGroup, Kind: "Application", Name: "console", Spec: map[string]any{
+			"package": map[string]any{"registry": "packages", "name": "console"}, "version": "1.0.0",
+		}}
+		policy.Spec["applications"] = []any{"welcome", "console"}
+		shared, err := Prepare(files, []Operation{second, policy})
+		if err != nil || len(shared) != len(files)+2 || string(shared[path]) != source {
+			t.Fatal("shared policy should have its own stream", err)
+		}
 	}
 	remove := Operation{Op: "delete", Group: intent.CoreGroup, Kind: "Registry", Name: "packages"}
 	if candidate, err := Prepare(files, []Operation{remove}); err == nil || candidate != nil {

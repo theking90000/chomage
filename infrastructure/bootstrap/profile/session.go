@@ -91,7 +91,7 @@ func (s *Session) gitProfile(publish bool) (gitaccess.Profile, error) {
 	public := map[string][]byte{"known_hosts": s.files["known_hosts"], "git-reader.pub": []byte(s.public["git-reader"] + "\n")}
 	if publish {
 		if !s.HasPublisher() || s.public["git-bootstrap"] == "" {
-			return gitaccess.Profile{}, errors.New("publication requires the Git writer and Flux reader")
+			return gitaccess.Profile{}, errors.New("publication requires git-bootstrap and git-reader")
 		}
 		p.Dir = filepath.Join(base, "publish")
 		p.Bootstrap = s.files["git-bootstrap"]
@@ -140,11 +140,14 @@ func (s *Session) HasPublisher() bool {
 
 // GitPublicKeys returns only deployable public keys. Machine access remains separate.
 func (s *Session) GitPublicKeys() map[string]string {
-	return map[string]string{
+	keys := map[string]string{
 		"git-reader":    s.public["git-reader"],
 		"git-bootstrap": s.public["git-bootstrap"],
-		"git-writer":    s.public["git-writer"],
 	}
+	if key := s.public["git-writer"]; key != "" {
+		keys["git-writer"] = key
+	}
+	return keys
 }
 
 func (s *Session) Hint(out io.Writer) {

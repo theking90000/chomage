@@ -10,6 +10,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/integrations/flux/release"
@@ -88,6 +89,9 @@ func (t form) initialRelease(ctx context.Context, files intent.Files, c intent.C
 		return err
 	}
 	fmt.Fprintln(t.Out, "Selected Chomage", app.Version, app.Digest)
+	if !distribution.Includes("updater") {
+		return nil
+	}
 	create, err := t.optIn(ctx, "Create an UpdatePolicy to check for Chomage updates?")
 	if err != nil || !create {
 		return err

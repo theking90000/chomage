@@ -36,8 +36,10 @@ func TestPlatformProgress(t *testing.T) {
 	previous := api.live[access]
 	delete(api.live, access)
 	delete(api.live[operatorRelease], "status")
-	const updater = "HelmRelease/chomage-updater/chomage-updater"
-	ready := condition(api.live[updater], "Ready")
+	components := flux.PlatformComponents()
+	last := components[len(components)-1]
+	release := "HelmRelease/" + last.Namespace + "/" + last.Name
+	ready := condition(api.live[release], "Ready")
 	ready["status"], ready["reason"], ready["message"] = "False", "InstallFailed", marker
 	api.pods = []any{obj{"spec": obj{"serviceAccountName": flux.Operator}, "status": obj{
 		"containerStatuses": []any{obj{"state": obj{"waiting": obj{"reason": "ImagePullBackOff", "message": marker}}}},
@@ -46,10 +48,19 @@ func TestPlatformProgress(t *testing.T) {
 	if state.stop != "" || !strings.Contains(state.message, "InstallFailed") {
 		t.Fatal("retry hidden by pending sibling", state)
 	}
-	for name, want := range map[string]string{
-		flux.Operator: "Pending · ImagePullBackOff", flux.AccessController: "Missing",
-		flux.Editor: "Ready", flux.Updater: "Failed · InstallFailed",
-	} {
+	if len(out.Components) != len(components) {
+		t.Fatal("incomplete distribution status", out.Components)
+	}
+	for _, component := range components {
+		name, want := component.Name, "Ready"
+		switch name {
+		case flux.Operator:
+			want = "Pending · ImagePullBackOff"
+		case flux.AccessController:
+			want = "Missing"
+		case last.Name:
+			want = "Failed · InstallFailed"
+		}
 		if !slices.ContainsFunc(lines, func(s string) bool { return strings.HasPrefix(s, name+" · "+want) }) {
 			t.Fatal("missing component status", name, lines)
 		}
@@ -64,8 +75,8 @@ func TestPlatformProgress(t *testing.T) {
 	if !slices.Equal(lines, []string{flux.AccessController + " · Ready"}) {
 		t.Fatal("expected only the restored component", lines)
 	}
-	child(api.live[updater], "spec")["suspend"] = true
-	if state := check(); state.stop != blocked || !strings.Contains(state.message, flux.Updater) {
+	child(api.live[release], "spec")["suspend"] = true
+	if state := check(); state.stop != blocked || !strings.Contains(state.message, last.Name) {
 		t.Fatal("pending component hid a blocker", state)
 	}
 }

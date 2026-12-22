@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -31,7 +32,7 @@ func (k client) desired() []kubernetes.Object {
 	add := func(space, name string, data kubernetes.Fields) {
 		secrets = append(secrets, kubernetes.Resource("v1", "Secret", space, name, kubernetes.Fields{"type": "Opaque", "immutable": true, "data": data}))
 	}
-	if len(k.clusterWriter) > 0 && k.config.PlatformRef() != "" {
+	if distribution.Includes("editor") && len(k.clusterWriter) > 0 && k.config.PlatformRef() != "" {
 		for _, credential := range []struct {
 			name string
 			key  []byte
@@ -136,11 +137,12 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	const platformSync = "Kustomization/" + intent.PlatformNamespace + "/" + intent.PlatformSource
 	// Use the rendered binding itself to find its principal, including cross-namespace grants.
 	for _, o := range objects {
-		if o.Kind != "RoleBinding" {
+		if o.Kind != "RoleBinding" && o.Kind != "ClusterRoleBinding" {
 			continue
 		}
 		name := o.Metadata.Name
-		role := uids["Role/"+o.Metadata.Namespace+"/"+name] != ""
+		ref := child(o.Fields, "roleRef")
+		role := uids[field(ref, "kind")+"/"+o.Metadata.Namespace+"/"+field(ref, "name")] != ""
 		bound := uids[key(o)] != ""
 		consumer := platformSync
 		switch name {
@@ -154,16 +156,12 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 			return inventoryPlan{}, fmt.Errorf("%w, incomplete permissions for %s", errRole, name)
 		}
 		subjects, _ := o.Fields["subjects"].([]kubernetes.Fields)
+		// A ClusterRole may exist before its binding during bootstrap.
+		checkAccount := bound || o.Kind == "RoleBinding" && role
 		for _, subject := range subjects {
-			if subject["kind"] == "ServiceAccount" && role && uids["ServiceAccount/"+field(subject, "namespace")+"/"+field(subject, "name")] == "" {
+			if subject["kind"] == "ServiceAccount" && checkAccount && uids["ServiceAccount/"+field(subject, "namespace")+"/"+field(subject, "name")] == "" {
 				return inventoryPlan{}, fmt.Errorf("%w, missing account for %s", errRole, name)
 			}
-		}
-	}
-	for _, principal := range []struct{ name, ns string }{{flux.AccessController, intent.OperatorNamespace}, {intent.DefinitionInstaller, apps}} {
-		bound := uids["ClusterRoleBinding//"+principal.name] != ""
-		if !bound && uids[platformSync] != "" || bound && (uids["ClusterRole//"+principal.name] == "" || uids["ServiceAccount/"+principal.ns+"/"+principal.name] == "") {
-			return inventoryPlan{}, errRole
 		}
 	}
 	if uids["ClusterRoleBinding//"+flux.AccessController] != "" || uids["ClusterRoleBinding//"+intent.DefinitionInstaller] != "" ||
@@ -175,10 +173,6 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 			}
 		}
 	}
-	editorBound := uids["ClusterRoleBinding//"+flux.Editor] != ""
-	if editorBound && (uids["ClusterRole//"+flux.Editor] == "" || uids["ServiceAccount/"+flux.Editor+"/"+flux.Editor] == "") || !editorBound && uids[platformSync] != "" {
-		return inventoryPlan{}, fmt.Errorf("%w, incomplete editor authentication boundary", errRole)
-	}
 	if uids["RoleBinding/"+apps+"/"+flux.Operator] != "" && (uids["ValidatingAdmissionPolicy//"+flux.Operator] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.Operator] == "") {
 		return inventoryPlan{}, fmt.Errorf("%w, incomplete operator admission boundary", errRole)
 	}
@@ -187,7 +181,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 			return inventoryPlan{}, fmt.Errorf("%w, missing CRD installer binding", errRole)
 		}
 	} else {
-		if uids["ValidatingAdmissionPolicy//"+flux.PermissionRules] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.PermissionRules] == "" {
+		if distribution.Includes("editor") && (uids["ValidatingAdmissionPolicy//"+flux.PermissionRules] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.PermissionRules] == "") {
 			return inventoryPlan{}, fmt.Errorf("%w, incomplete Permission admission boundary", errRole)
 		}
 		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + intent.PlatformNamespace + "/"} {
@@ -272,21 +266,31 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			}
 		}
 	}
+	objects := k.desired()
 	if k.uids["Namespace//"+intent.DefaultSync] != "" && k.config.PlatformRef() != "" {
 		// Never activate an alternate binding by creating the sync reader.
 		bindings, err := k.list(ctx, rbac, "RoleBinding", "/apis/"+rbac+"/namespaces/"+intent.DefaultSync+"/rolebindings")
 		if err != nil {
 			return err
 		}
+		syncRoles := map[string]bool{}
+		for _, o := range objects {
+			if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync {
+				syncRoles[o.Metadata.Name] = true
+			}
+		}
 		for _, b := range bindings {
 			role := field(b, "roleRef", "name")
-			if (role == flux.AccessController || role == flux.OperatorSync || role == flux.PermissionController || role == flux.Updater || role == flux.Editor || role == flux.SelfUpdate) && (field(b, "metadata", "name") != role || field(b, "metadata", "uid") != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
+			// A smaller distribution cannot silently adopt a previous build's grants.
+			editorGrant := distribution.Includes("editor") && strings.HasPrefix(role, fluxsource.PermissionPrefix)
+			managed := field(b, "metadata", "labels", flux.OwnerLabel) == flux.Owner && !editorGrant
+			uid := field(b, "metadata", "uid")
+			if (syncRoles[role] || managed) && (field(b, "metadata", "name") != role || uid == "" || uid != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
 				return errRole
 			}
 		}
 	}
 	// A waiting HelmRelease or binding must not inherit the installer identity.
-	objects := k.desired()
 	spaces := flux.PlatformNamespaces()
 	if k.config.PlatformRef() != "" {
 		spaces = append(spaces, intent.PlatformNamespace)

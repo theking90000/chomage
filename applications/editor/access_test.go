@@ -230,7 +230,7 @@ func TestNamespaceAuthority(t *testing.T) {
 	after[id]["values"] = map[string]any{"replicas": 3}
 	check(before, after, "patch", "namespace")
 
-	policy := intent.ID("UpdatePolicy", "automatic")
+	policy := intent.ResourceID{Group: intent.UpdaterGroup, Kind: "UpdatePolicy", Name: "automatic"}
 	after[policy] = map[string]any{"applications": []any{id.Name}, "mode": "Automatic"}
 	extra, err := additional(specs{id: after[id]}, after, []editor.Operation{{Group: policy.Group, Kind: policy.Kind, Name: policy.Name, Op: "create"}})
 	if err != nil || len(extra) != 2 || extra[0] != (permission{id, "patch", ""}) || extra[1] != (permission{group, "patch", "namespace"}) {

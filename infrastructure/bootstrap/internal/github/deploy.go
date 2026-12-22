@@ -45,7 +45,10 @@ func Register(ctx context.Context, repo string, keys map[string]string) error {
 			existing[k.Key] = k
 		}
 	}
-	roles := []string{"git-reader", "git-bootstrap", "git-writer"}
+	roles := []string{"git-reader", "git-bootstrap"}
+	if _, ok := keys["git-writer"]; ok {
+		roles = append(roles, "git-writer")
+	}
 	for _, role := range roles {
 		key := keys[role]
 		if !strings.HasPrefix(key, "ssh-ed25519 ") {

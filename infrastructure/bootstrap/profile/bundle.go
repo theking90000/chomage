@@ -13,6 +13,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/integrations/recovery"
 	"golang.org/x/crypto/ssh"
@@ -41,7 +42,13 @@ type InitialKeys struct {
 	HostKey string
 }
 
-var sshRoles = map[string]string{"machine": "ssh", "git-bootstrap": "git-bootstrap", "git-reader": "git-reader", "git-writer": "git-writer"}
+func sshRoles() map[string]string {
+	roles := map[string]string{"machine": "ssh", "git-bootstrap": "git-bootstrap", "git-reader": "git-reader"}
+	if distribution.Includes("editor") {
+		roles["git-writer"] = "git-writer"
+	}
+	return roles
+}
 
 // OpenSSH's native private key comment binds a Git role to this instance.
 // It is encrypted with the key and never appears in the public instructions.
@@ -133,7 +140,7 @@ func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, inte
 	if err != nil {
 		return nil, nil, err
 	}
-	for role := range sshRoles {
+	for role := range sshRoles() {
 		key, err := sshKey(c, role)
 		if err != nil {
 			return nil, nil, err
@@ -192,8 +199,13 @@ func (s *Session) read(c intent.Config) error {
 	parts := map[string][]byte{}
 	defer wipe(parts)
 	seen := map[string]bool{}
+	roles := sshRoles()
 	for name, k := range s.ring {
 		if name == "master" || name == "operator" {
+			continue
+		}
+		// Preserve a previous editor's encrypted Key without unlocking it.
+		if name == "git-writer" && k.Type == "ssh" && roles[name] == "" {
 			continue
 		}
 		shared := name == "git-reader" || k.Type == "registry" || k.Type == "wireguard" && name != "recovery-wireguard"
@@ -216,7 +228,7 @@ func (s *Session) read(c intent.Config) error {
 		}
 		switch k.Type {
 		case "ssh":
-			file, ok := sshRoles[name]
+			file, ok := roles[name]
 			key, e := ssh.ParsePrivateKey(raw)
 			block, _ := pem.Decode(raw)
 			if !ok || e != nil || key.PublicKey().Type() != ssh.KeyAlgoED25519 || block == nil || !bytes.Contains(block.Bytes, []byte(sshComment(c, name))) {
@@ -255,7 +267,12 @@ func (s *Session) read(c intent.Config) error {
 			return errOwner
 		}
 	}
-	if !s.HasPublisher() || s.files["git-writer"] == nil || s.files["ssh"] == nil || s.wire["recovery-wireguard"] == nil {
+	for name, file := range roles {
+		if s.files[file] == nil {
+			return fmt.Errorf("this distribution requires SSH Key/%s", name)
+		}
+	}
+	if s.files["known_hosts"] == nil || s.wire["recovery-wireguard"] == nil {
 		return errOwner
 	}
 	raw, err := talosconfig.JoinSecrets(parts, seen)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -136,6 +137,20 @@ func (k client) planPermissions(ctx context.Context, p *permissionPlan) error {
 	if err != nil {
 		return err
 	}
+	if k.config.PlatformRef() != "" {
+		if err := k.retireProvisioner(ctx, live, p); err != nil || len(p.pending) != 0 {
+			return err
+		}
+	}
+	if distribution.Includes("editor") {
+		if err := k.planEditorGrants(ctx, live, p); err != nil {
+			return err
+		}
+	}
+	return k.planKubernetesAccess(ctx, live, p)
+}
+
+func (k client) planEditorGrants(ctx context.Context, live map[string]kubernetes.Fields, p *permissionPlan) error {
 	names := map[string]bool{}
 	for name := range k.config.Permissions {
 		names[name] = true
@@ -143,11 +158,6 @@ func (k client) planPermissions(ctx context.Context, p *permissionPlan) error {
 	for _, item := range live {
 		if name, ok := strings.CutPrefix(field(item, "metadata", "name"), source.PermissionPrefix); ok {
 			names[name] = true
-		}
-	}
-	if k.config.PlatformRef() != "" {
-		if err := k.retireProvisioner(ctx, live, p); err != nil || len(p.pending) != 0 {
-			return err
 		}
 	}
 	apps, err := k.permissionApplications(ctx)
@@ -180,7 +190,7 @@ func (k client) planPermissions(ctx context.Context, p *permissionPlan) error {
 			return fmt.Errorf("inspect Permission %s, %w", name, err)
 		}
 	}
-	return k.planKubernetesAccess(ctx, live, p)
+	return nil
 }
 
 func (k client) planGrant(name, applicationUID string, live map[string]kubernetes.Fields, p *permissionPlan) error {

@@ -83,7 +83,7 @@ func recoverProfile(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer s.Close()
-	fmt.Fprintln(out, "Verified encrypted identities, signers and credentials offline.")
+	fmt.Fprintln(out, "Verified the identities, signers and credentials required by this distribution offline.")
 	s.Hint(out)
 	return nil
 }

@@ -8,12 +8,16 @@ import (
 
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/distribution"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 func (c Config) permissionNames() []string { return slices.Sorted(maps.Keys(c.Permissions)) }
 
 func (c Config) validatePermissions() error {
+	if len(c.Permissions) != 0 && !distribution.Includes("editor") {
+		return errors.New("Permission requires a distribution with the editor")
+	}
 	for _, name := range c.permissionNames() {
 		p := c.Permissions[name]
 		if _, ok := c.Applications[p.Application]; !Name(name) || !ok {

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
@@ -324,6 +325,14 @@ func TestNoCredentialEcho(t *testing.T) {
 	}
 }
 
+func expectedSSHKeys() []string {
+	roles := []string{"machine", "git-bootstrap", "git-reader"}
+	if distribution.Includes("editor") {
+		roles = append(roles, "git-writer")
+	}
+	return roles
+}
+
 func TestInteractiveYAMLOnly(t *testing.T) {
 	f := fresh(t)
 	t.Setenv("CHOMAGE_RECOVERY_IDENTITY", "")
@@ -348,8 +357,9 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	if err != nil || ring == nil || ring["talos-ca"].Encrypted == "" || ring["kubernetes-ca"].Encrypted == "" {
 		t.Fatal("missing keys", err)
 	}
-	for _, role := range []string{"machine", "git-bootstrap", "git-reader", "git-writer"} {
-		if ring[role].Type != "ssh" || strings.Count(notes, "ssh-ed25519 ") != 4 {
+	roles := expectedSSHKeys()
+	for _, role := range roles {
+		if ring[role].Type != "ssh" || strings.Count(notes, "ssh-ed25519 ") != len(roles) {
 			t.Fatal("missing role instructions")
 		}
 	}

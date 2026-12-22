@@ -3,12 +3,14 @@ package profile
 import (
 	"bytes"
 	"io"
+	"maps"
 	"testing"
 
 	"filippo.io/age"
 
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func TestRecipientBoundaries(t *testing.T) {
@@ -21,6 +23,26 @@ func TestRecipientBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	// A checkout may retain the encrypted writer after changing distribution.
+	// Only the editor requires a usable key. Never substitute the CLI publisher.
+	stored := maps.Clone(ring)
+	stored["git-writer"] = ring["git-bootstrap"]
+	other, err := unlock(c, stored, s.master)
+	if distribution.Includes("editor") {
+		if err == nil {
+			other.Close()
+			t.Fatal("accepted bootstrap key in place of editor key")
+		}
+	} else {
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.Close()
+		if _, ok := ring["git-writer"]; ok || other.files["git-writer"] != nil ||
+			other.GitPublicKeys()["git-writer"] != "" || other.ring["git-writer"] != ring["git-bootstrap"] {
+			t.Fatal("generated, exposed or changed the inactive writer")
+		}
+	}
 	files, err := intent.Split(c)
 	if err != nil {
 		t.Fatal(err)

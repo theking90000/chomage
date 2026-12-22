@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
@@ -160,8 +161,16 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	if sourceIndex < 0 || sourceIndex >= platformIndex || platformIndex >= syncIndex {
 		t.Fatal("platform delivery order", api.writes)
 	}
-	if api.live["Secret/chomage-sync/git-writer"] != nil || field(api.live["Secret/chomage-editor/git-reader"], "data", "identity") != base64.StdEncoding.EncodeToString(k.credentials.identity) || field(api.live["Secret/chomage-editor/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) || field(api.live["GitRepository/chomage-sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
+	if api.live["Secret/chomage-sync/git-writer"] != nil || field(api.live["GitRepository/chomage-sync/chomage"], "spec", "secretRef", "name") != "git-reader" {
 		t.Fatal("Git identity separation")
+	}
+	if distribution.Includes("editor") {
+		if field(api.live["Secret/chomage-editor/git-reader"], "data", "identity") != base64.StdEncoding.EncodeToString(k.credentials.identity) || field(api.live["Secret/chomage-editor/git-writer"], "data", "identity") != base64.StdEncoding.EncodeToString(k.clusterWriter) {
+			t.Fatal("missing editor identities")
+		}
+		api.live["ConfigMap/chomage-editor/chomage-editor-tls"]["data"] = obj{"ca.crt": "public certificate"}
+	} else if api.live["Secret/chomage-editor/git-reader"] != nil || api.live["Secret/chomage-editor/git-writer"] != nil {
+		t.Fatal("provisioned Git credentials without the editor")
 	}
 	if field(api.live["ConfigMap/chomage-apps/"+intent.RegistryApprovals], "data", "packages.credential") != "pull" {
 		t.Fatal("missing chart credential")
@@ -174,12 +183,11 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 		!strings.Contains(field(patches[0].(obj), "patch"), "/spec/values/image/pullSecrets") {
 		t.Fatal("missing registry credentials for private bundle, charts or image")
 	}
-	for _, ns := range []string{"chomage-system", "chomage-sync", "chomage-editor", "chomage-updater"} {
+	for _, ns := range append(flux.PlatformNamespaces(), intent.PlatformNamespace) {
 		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth["pull"]) {
 			t.Fatal("registry projection", ns)
 		}
 	}
-	api.live["ConfigMap/chomage-editor/chomage-editor-tls"]["data"] = obj{"ca.crt": "public certificate"}
 	if changes, err = k.inspectAll(ctx, k.desired()); err != nil || len(changes) != 0 {
 		t.Fatal("second reconciliation", err)
 	}
@@ -200,7 +208,14 @@ func TestRejectMissingPlatformGrant(t *testing.T) {
 		api.live[key(o)] = serverObject(t, o)
 	}
 	api.platformChildren(k)
-	for _, id := range []string{"RoleBinding/chomage-apps/chomage-network", "ServiceAccount/chomage-sync/chomage-platform", "ClusterRoleBinding//chomage-crds-install"} {
+	// Each selected cluster grant must keep its role, binding and account.
+	required := []string{"RoleBinding/chomage-apps/chomage-network", "ServiceAccount/chomage-sync/chomage-platform"}
+	for _, o := range k.desired() {
+		if o.Kind == "ClusterRoleBinding" {
+			required = append(required, key(o), "ClusterRole//"+o.Metadata.Name)
+		}
+	}
+	for _, id := range required {
 		live := api.live[id]
 		delete(api.live, id)
 		if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {

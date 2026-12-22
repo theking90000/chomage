@@ -2,9 +2,20 @@
 
 The [distribution](../docs/concepts/distribution.md) defines which components and resource definitions ship together. Each release has a [version](VERSION) and an immutable OCI digest.
 
+- [applications.txt](applications.txt) lists the Applications in the distribution. [components.json](components.json) identifies their components and dependencies.
 - [components/](components/) contains the HelmReleases. The [Application](../applications/core/operator/), [access](../applications/core/access/), [Network](../applications/networking/operator/) and [Permission](../applications/editor/controller/) controllers share the [operator chart](operator/chart/). Each has its own image, HelmRelease and runtime ServiceAccount in `chomage-system`.
-- [crds/owners.txt](crds/owners.txt) lists the Applications that supply resource definitions. The [build](../.github/platform.py) packages each selected `applications/<name>/crds/*.yaml` as `crds/<metadata.name>.yaml`. The binaries embed the same definitions for offline validation.
+- The [build](../.github/platform.py) packages the selected HelmReleases with their resource definitions. It takes each definition from `applications/<name>/crds/*.yaml` and places it in `crds/<metadata.name>.yaml`. The CLI uses the same selection for offline validation, grants and rollout checks.
 - Bootstrap checks the bundle against the [allowed components and installers](../integrations/flux/resources/platform.go) and the [resource catalog](../configuration/catalog/). Adding a component here does not grant it any privileges.
+
+## Selecting Applications
+
+To build a distribution without the updater, remove `updater` from `applications.txt`. You can still select releases in Git. The updater reports Registry status and reconciles UpdatePolicies when included. It needs the editor to publish changes.
+
+To omit the editor as well, remove `editor`. This also leaves out the Permission controller and its API. The CLI still publishes your edits with `git-bootstrap`. It neither creates nor unlocks `git-writer`. An existing encrypted Key stays in Git. A distribution with the editor requires its own `git-writer` Key.
+
+Core and networking are required. Build the CLI and bundle from the same selection. Changing the selection does not migrate an installed cluster or revoke existing grants.
+
+## Resource definitions
 
 Each file defines one namespaced CRD with a single served and stored version and a required object `spec`. The catalog reads the API group, version, kind, plural and OpenAPI schema from the CRD. A declaration can be validated and edited without a Go type. The owning Application reconciles it. An instance can use [resources supplied by Applications](../docs/resources/core/application.md#resources-supplied-by-an-application) from its own Registries independently of this selection.
 

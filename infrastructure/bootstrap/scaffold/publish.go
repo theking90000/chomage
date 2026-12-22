@@ -59,7 +59,7 @@ func (o options) review(ctx context.Context, p prompt, out io.Writer, patch []by
 			return err
 		}
 		if github.Repository(url) != "" && github.Available() {
-			fmt.Fprintln(&details, "\nAfter approval you can use gh to register all three deploy keys. For manual setup, add git-bootstrap and git-reader before the push.")
+			fmt.Fprintln(&details, "\nAfter approval you can use gh to register the deploy keys. For manual setup, add git-bootstrap and git-reader before the push.")
 		} else {
 			fmt.Fprintln(&details, "\nRegister the public Git keys git-bootstrap and git-reader in the empty private repository before continuing.")
 		}
@@ -112,12 +112,17 @@ func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid strin
 		}
 	}
 	if repo := github.Repository(url); !published && repo != "" && github.Available() {
-		answer, e := p.ask("Use gh to register deploy keys on github.com/"+repo+" (git-reader read-only, git-bootstrap and git-writer read/write)?", "y/N")
+		keys := session.GitPublicKeys()
+		writers := "git-bootstrap"
+		if _, ok := keys["git-writer"]; ok {
+			writers += " and git-writer"
+		}
+		answer, e := p.ask("Use gh to register deploy keys on github.com/"+repo+" (git-reader read-only, "+writers+" read/write)?", "y/N")
 		if e != nil {
 			return e
 		}
 		if strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes") {
-			if err = github.Register(ctx, repo, session.GitPublicKeys()); err != nil {
+			if err = github.Register(ctx, repo, keys); err != nil {
 				return fmt.Errorf("%w. Existing keys were left in place. Check registration and run chomage init --resume from this checkout", err)
 			}
 			fmt.Fprintln(out, "Verified GitHub deploy keys on "+repo+".")

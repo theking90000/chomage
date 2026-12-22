@@ -12,6 +12,7 @@ import (
 	"github.com/theking90000/chomage/applications/updater/api"
 	editing "github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func TestInitialReleasePolicy(t *testing.T) {
@@ -40,12 +41,15 @@ func TestInitialReleasePolicy(t *testing.T) {
 		got, err := next.Draft()
 		must(t, err)
 		if got.Applications["chomage"].Digest != app.Digest || got.Cluster.Updater.Platform || got.Cluster.Operator.SelfUpdate ||
-			len(next) != len(files) || !bytes.HasPrefix(next[path], files[path]) || !strings.Contains(out.String(), "Create an UpdatePolicy") {
+			len(next) != len(files) || !bytes.HasPrefix(next[path], files[path]) || strings.Contains(out.String(), "Create an UpdatePolicy") != distribution.Includes("updater") {
 			t.Fatal("expected a platform pin with unchanged grants in the original stream")
 		}
 		if test.mode == "" {
 			if len(got.UpdatePolicies) != 0 {
 				t.Fatal("default answer must leave updates disabled")
+			}
+			if !distribution.Includes("updater") {
+				return
 			}
 			continue
 		}
@@ -86,6 +90,12 @@ func TestInitialReleasePolicy(t *testing.T) {
 }
 
 func TestExistingPlatformDelegation(t *testing.T) {
+	if !distribution.Includes("updater") {
+		if strings.Contains(strings.ToLower(createUsage()), "updatepolicy") {
+			t.Fatal("advertised a missing updater")
+		}
+		return
+	}
 	const path = "nested/cluster.yaml"
 	files := intent.Files{path: []byte(`apiVersion: chomage.dev/v1
 kind: Cluster

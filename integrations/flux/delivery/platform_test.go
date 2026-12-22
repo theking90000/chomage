@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -130,12 +131,16 @@ func TestPlatformDiagnostics(t *testing.T) {
 		{"sync", "platform Kustomization", ""}, {"schema", "retry CRD Kustomization", ""},
 		{"stalled", "CRD Kustomization at the selected bundle revision stalled", failed},
 		{"old stall", "waiting for CRD Kustomization", ""}, {"release retry", "retry HelmRelease/chomage-operator", ""},
-		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chart for HelmRelease", blocked}, {"wrong controller image", "HelmRelease/chomage-permission", blocked},
+		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chart for HelmRelease", blocked}, {"wrong controller image", "HelmRelease/chomage-access", blocked},
 		{"extra argument", "unexpected controller", blocked}, {"wrong namespace", "unexpected controller", blocked},
 		{"release namespace", "unexpected workload namespace", blocked},
 		{"rollout", "Deployment/chomage-network", ""}, {"failure", "rollout failed", failed},
 		{"scheduling", "insufficient schedulable memory", blocked}, {"read", "could not confirm", unknown},
 	} {
+		if test.name == "updater" && !distribution.Includes("updater") ||
+			(test.name == "editor" || test.name == "permission") && !distribution.Includes("editor") {
+			continue
+		}
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
 			k, f := fixture(t, "empty", false)
@@ -171,7 +176,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 			case "editor":
 				delete(f.live, "Deployment/chomage-editor/chomage-editor")
 			case "wrong controller image":
-				spec := child(f.live["HelmRelease/chomage-system/chomage-permission"], "spec")
+				spec := child(f.live["HelmRelease/chomage-system/chomage-access"], "spec")
 				child(child(spec, "values"), "image")["repository"] = k.config.PullRegistry().Repository + "/images/network"
 			case "permission":
 				delete(f.live, "Deployment/chomage-system/chomage-permission")
@@ -302,6 +307,13 @@ func TestUpdaterPlatformGrant(t *testing.T) {
 	k, _ := fixture(t, "empty", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	if !distribution.Includes("updater") {
+		k.config.Cluster.Updater.Platform = true
+		if validScope(k.config) {
+			t.Fatal("accepted a grant without an updater")
+		}
+		return
+	}
 	role := func(enabled bool) kubernetes.Object {
 		k.config.Cluster.Updater.Platform = enabled
 		for _, o := range k.desired() {

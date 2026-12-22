@@ -49,7 +49,7 @@ func TestPlatformInventory(t *testing.T) {
 	check("")
 	condition(sync, "Ready")["status"] = "True"
 
-	// A five-component bundle can be Ready even if the CLI requires six.
+	// Flux can report Ready for a bundle missing a required component.
 	// A surviving HelmRelease from another revision cannot fill that gap.
 	state, err := k.bundleStatus(t.Context(), f.live[bundleSource], f.live[schemaSync], sync)
 	must(t, err)

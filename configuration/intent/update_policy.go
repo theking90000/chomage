@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/updater/api"
+	"github.com/theking90000/chomage/distribution"
 )
 
 // ValidateUpdatePolicy checks one policy before resolving its Applications.
@@ -32,6 +33,9 @@ func ValidateUpdatePolicy(p updaterapi.UpdatePolicy) error {
 }
 
 func (c Config) validateUpdatePolicies() error {
+	if !distribution.Includes("updater") && (c.Cluster.Updater.Platform || len(c.UpdatePolicies) != 0) {
+		return errors.New("Cluster.spec.updater.platform and UpdatePolicy require a distribution with the updater")
+	}
 	owners := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(c.UpdatePolicies)) {
 		p := c.UpdatePolicies[name]

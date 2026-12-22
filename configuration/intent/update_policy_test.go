@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/updater/api"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func TestUpdatePolicy(t *testing.T) {
@@ -15,6 +16,12 @@ func TestUpdatePolicy(t *testing.T) {
 	c.Applications["welcome"] = app
 	c.Applications["second"] = app
 	c.Cluster.Updater.Platform = true
+	if !distribution.Includes("updater") {
+		if _, err := Split(c); err == nil {
+			t.Fatal("accepted platform delegation without an updater")
+		}
+		return
+	}
 	policy := updaterapi.UpdatePolicy{Applications: []string{"welcome", "second"}, Track: updaterapi.UpdateTrack{Semver: "minor"}, Interval: "12h", Mode: "Notify"}
 	c.UpdatePolicies = map[string]updaterapi.UpdatePolicy{"stable": policy}
 	files, err := Split(c)
@@ -46,6 +53,10 @@ spec:
   mode: Automatic
 `
 	files["policy.yaml"] = []byte(policy)
+	if !distribution.Includes("updater") {
+		reject(t, files)
+		return
+	}
 	if _, err := files.Compile(); err != nil {
 		t.Fatal(err)
 	}

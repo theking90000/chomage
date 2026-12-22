@@ -14,9 +14,11 @@ Before applying changes, delivery rechecks the clean checkout and exact remote r
 
 ## Platform releases
 
-The CLI reconciles four Kustomizations in `chomage-sync`. The [platform inventory](../resources/platform.go) limits which releases and installers the bundle can use.
+The CLI reconciles four Kustomizations in `chomage-sync`. The [distribution](../../../distribution/README.md) selects the components. The [platform inventory](../resources/platform.go) limits which releases and installers the bundle can use.
 
-The CLI derives the distribution’s CRD installer grants and admission policies from the [resource catalog](../../../configuration/catalog/). Each definition must match the approved group, kind, plural and version. Admission checks Permission rules for distribution groups against the same catalog. For other groups, it requires explicit resource names. Bootstrap verifies those names against the installed definitions before granting access. Bootstrap stops if the installer is already active without the Permission policy or its binding. Such installations need a separate migration before upgrading.
+The CLI derives the distribution’s CRD installer grants and admission policies from the [resource catalog](../../../configuration/catalog/). Each definition must match the approved group, kind, plural and version.
+
+When the distribution includes the editor, admission checks Permission rules for distribution groups against the same catalog. For other groups, it requires explicit resource names. Bootstrap verifies those names against the installed definitions before granting access. Bootstrap stops if the installer is already active without the Permission policy or its binding. Such installations need a separate migration before upgrading.
 
 | Kustomization | Input | Installer |
 | --- | --- | --- |

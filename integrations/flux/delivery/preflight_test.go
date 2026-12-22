@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -58,7 +59,7 @@ func TestIncompatibleBundleAllowsOnlyRevocation(t *testing.T) {
 	previous := map[string]kubernetes.Object{}
 	for i, enabled := range []bool{false, true, false} {
 		k.config.Cluster.Operator.SelfUpdate = enabled
-		k.config.Cluster.Updater.Platform = enabled
+		k.config.Cluster.Updater.Platform = enabled && distribution.Includes("updater")
 		var changes []action
 		for _, o := range k.desired() {
 			if before, ok := previous[key(o)]; ok &&
@@ -74,7 +75,10 @@ func TestIncompatibleBundleAllowsOnlyRevocation(t *testing.T) {
 			previous[key(o)] = o
 			changes = append(changes, action{object: o, create: true})
 		}
-		want := []int{0, 0, 2}[i]
+		want := []int{0, 0, 1}[i]
+		if i == 2 && distribution.Includes("updater") {
+			want++
+		}
 		if got := platformRevocations(k.config, changes); len(got) != want {
 			t.Fatalf("expected %d revocations, got %d", want, len(got))
 		}

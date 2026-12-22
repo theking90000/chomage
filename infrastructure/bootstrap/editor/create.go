@@ -14,36 +14,54 @@ import (
 	"github.com/theking90000/chomage/applications/updater/api"
 	editing "github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 )
 
-const createUsage = `Usage
-  chomage create machine|network|networkmember|clustermember|clusteraccess|kubernetesaccess|registry|updatepolicy
+func createKinds() []string {
+	kinds := []string{"machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry"}
+	if distribution.Includes("updater") {
+		kinds = append(kinds, "updatepolicy")
+	}
+	return kinds
+}
+
+func CreateCommand() string {
+	return "chomage create " + strings.Join(createKinds(), "|")
+}
+
+func createUsage() string {
+	usage := `Usage
+  ` + CreateCommand() + `
 
 Review one diff, commit and push. The first Network becomes the Cluster's
 management network. A NetworkMember includes a new WireGuard Key.
 KubernetesAccess grants namespaced or cluster-wide access. Run chomage to apply it before export.
 A private Registry includes its encrypted pull credential. For the selected
-Registry, propose the first missing platform release and offer an UpdatePolicy.
+Registry, propose the first missing platform release.
 For ghcr.io, gh can help set up a read-only token.
+`
+	if distribution.Includes("updater") {
+		usage += `You can add an UpdatePolicy when selecting the first release.
 UpdatePolicy tracks a release range or OCI tag for one or more Applications.
 Automatic policies for Chomage offer separate grants to publish and deploy pins.
 `
+	}
+	return usage
+}
 
 func Edit(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		_, err := io.WriteString(out, createUsage)
+		_, err := io.WriteString(out, createUsage())
 		return err
 	}
 	if len(args) != 1 {
-		return errors.New(createUsage)
+		return errors.New(createUsage())
 	}
 	kind := strings.ToLower(args[0])
-	switch kind {
-	case "machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry", "updatepolicy":
-	default:
-		return errors.New(createUsage)
+	if !slices.Contains(createKinds(), kind) {
+		return errors.New(createUsage())
 	}
 	files, err := intent.ReadFiles(".")
 	if err != nil {
@@ -284,7 +302,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		name = machine
 		spec = coreapi.ClusterMember{Machine: machine, Role: role}
 	default:
-		return errors.New(createUsage)
+		return errors.New(createUsage())
 	}
 	_, err = files.StageDeclaration(intent.ID(kind, name), spec)
 	return err

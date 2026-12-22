@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -70,8 +71,11 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	if source == nil || source.Revision() == "" {
 		return out, errors.New("verified instance revision required")
 	}
-	if len(options.ClusterWriter) == 0 || bytes.Equal(options.ClusterWriter, options.Reader) || len(options.OperatorIdentity) == 0 {
-		return out, errors.New("a distinct cluster Git writer and operator identity are required")
+	if len(options.OperatorIdentity) == 0 {
+		return out, errors.New("operator identity required")
+	}
+	if distribution.Includes("editor") && (len(options.ClusterWriter) == 0 || bytes.Equal(options.ClusterWriter, options.Reader)) {
+		return out, errors.New("the editor requires a cluster Git writer distinct from the Flux reader")
 	}
 	for _, registry := range c.Registries {
 		if ref := registry.Credential; ref != "" && len(options.RegistryAuth[ref]) == 0 {
