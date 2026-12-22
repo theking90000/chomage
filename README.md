@@ -17,9 +17,9 @@
 
 ### Your entire infrastructure in one private Git repository
 
-Chomage is a GitOps tool for declarative infrastructure management. You define the desired state in plain YAML.
+Chomage is a declarative GitOps infrastructure management tool that continuously reconciles your infrastructure with its declared state.
 
-Run the CLI to enroll machines and configure encrypted WireGuard networks. Chomage and Flux continuously reconcile your Kubernetes applications with the state declared in Git.
+Chomage continuously reconciles everything from machine enrollment and secure networking to your applications.
 
 ## Chomage components
 
