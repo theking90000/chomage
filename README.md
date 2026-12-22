@@ -17,20 +17,18 @@
 
 <h3 align="center">Your entire infrastructure in one private Git repository</h3>
 
-Chomage is a GitOps tool that continuously reconciles your infrastructure with the state defined in your repository.
-
-The same declarative model governs machine enrollment, secure networking and the lifecycle of your applications.
+Chomage is a GitOps tool that continuously reconciles your infrastructure with the state defined in your repository. The same declarative model governs machine enrollment, secure networking and the lifecycle of your applications.
 
 ## Chomage components
 
 <img align="right" width="32%" src="website/public/images/network/diorama.webp" alt="A home network linked to rented servers in Paris and Berlin.">
 
-- **[Talos Linux](infrastructure/machines/debian/README.md)**, a minimal OS built for Kubernetes, replaces Debian 13 on KVM guests.
-- **[WireGuard](docs/resources/network-member.md)** connects servers and laptops over an encrypted private network.
-- **[Chomage operator](docs/gitops.md#ownership)** keeps HelmReleases in sync with your YAML and flags changes that need the CLI.
-- **[Chomage CLI](docs/ownership.md)** handles privileged cluster operations and configures networking on physical and virtual Talos machines.
-- **[Age encryption](docs/resources/key.md)** protects credentials in Git while your master key stays outside the cluster.
-- **[Flux and Helm](docs/gitops.md)** provide GitOps by default, deploying apps from the main branch and correcting drift.
+- **[Talos Linux](infrastructure/machines/debian/README.md)** as the Kubernetes OS.
+- **[WireGuard](docs/resources/network-member.md)** to securely connect machines across sites.
+- **[Chomage operator](docs/gitops.md#ownership)** to continuously reconcile cluster state.
+- **[Chomage CLI](docs/ownership.md)** to apply privileged changes on demand.
+- **[Age encryption](docs/resources/key.md)** to protect credentials in Git.
+- **[Flux and Helm](docs/gitops.md)** to keep deployments in sync with Git.
 
 ## What you can do with Chomage
 
