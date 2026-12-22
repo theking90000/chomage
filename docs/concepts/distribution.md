@@ -1,19 +1,23 @@
 # The Chomage distribution
 
-The official Chomage distribution includes compatible versions of the [Chomage operator](../applications/core.md), the [access controller](../applications/core.md#workload-access), the [Network controller](../applications/networking.md), the [editor](../applications/editor.md) and its [Permission controller](../applications/editor.md#permissions), and the [updater](../applications/updater.md).
+A Chomage distribution is a curated collection of applications that work together to help you set up and manage your infrastructure. Each distribution brings together compatible versions of the applications so you don’t have to choose them individually.
 
-The [choice of applications](../../distribution/README.md#selecting-applications) is made when building the distribution. The CLI and the release bundle share that choice.
+## Required applications
 
-The [Application named `chomage`](../resources/core/application.md#the-chomage-platform) selects a release by version and digest. [Flux](../integrations/flux.md#chomage-releases) installs the resource definitions and Helm releases from the same bundle.
+Every Chomage distribution needs both of these applications.
 
-## What core provides
+- [Core](../applications/core.md) provides the tools to establish trust, set up and recover your infrastructure, and deploy the applications you declare in Git.
+- [Networking](../applications/networking.md) connects your machines and devices over WireGuard so you can reach and manage your cluster.
 
-Core provides the tools to establish trust, set up and recover your infrastructure, and deploy applications.
+## Optional applications
 
-An application can ship with Chomage without being part of core. For example, the updater checks for new releases, but deploying the version you’ve selected doesn’t depend on it.
+The official Chomage distribution also includes the editor and updater.
 
-## Additional applications
+- The [editor](../applications/editor.md) lets applications read and change specific resources in Git with your permission.
+- The [updater](../applications/updater.md) checks for new releases that match your update policies. If you enable automatic updates, it uses the editor to commit those changes to Git.
 
-You can deploy [Applications](../resources/core/application.md) from other approved [Registries](../resources/core/registry.md) independently of the Chomage release. Each application runs with the access you grant it.
+Without these applications, you can still edit your configuration and select new releases yourself in Git.
 
-An application can supply its own [resource definitions](../resources/core/application.md#resources-supplied-by-an-application) in its Helm chart. You can declare these resources alongside the Application in your repository. Flux keeps the definitions in sync with the chart you’ve selected.
+## Adding your own applications
+
+You can deploy applications from any [Registry](../resources/core/registry.md) you’ve approved. Declare each [Application](../resources/core/application.md) in Git and choose its release independently of the Chomage distribution.
