@@ -4,7 +4,7 @@ The official Chomage distribution brings together a compatible set of applicatio
 
 Each release includes the [Chomage operator](../applications/core.md), the [editor](../applications/editor.md) and the [updater](../applications/updater.md). [Flux](../integrations/flux.md#chomage-releases) installs their resource definitions and Helm releases from the same bundle.
 
-## What belongs in core?
+## What core provides
 
 Core provides what Chomage needs to set up and recover your infrastructure, establish trust and deploy applications. An application can ship by default without being part of core. For example, the updater checks for new releases, but deploying the version you’ve selected doesn’t depend on it.
 
