@@ -8,7 +8,7 @@ Use a clean checkout of `main` that matches the published revision. To check unc
 
 The CLI compares your declarations with what it observes on the machines and in the cluster, without applying changes.
 
-During installation, the plan can stop at the next prerequisite. For example, if it asks you to verify Debian on `beacon`, the next step is [installation](reconcile.md#install-the-cluster). The CLI inspects the host over SSH and asks for your approval before erasing the system disk.
+During installation, the plan can stop at the next prerequisite. For example, if it asks you to verify Debian on `beacon`, the next step is [installation](install.md#install-talos). The CLI inspects the host over SSH and asks for your approval before erasing the system disk.
 
 ## Read the report
 
@@ -16,9 +16,13 @@ During installation, the plan can stop at the next prerequisite. For example, if
 | --- | --- |
 | `DRIFT` | Review the difference. Run [`chomage`](reconcile.md) to apply a privileged change. |
 | `PENDING` | Give the operation time to finish, then check again. |
-| `BLOCKED`, `FAILED` or `UNKNOWN` | [Investigate the reported cause](../operations/diagnose-convergence.md) before proceeding. |
+| `BLOCKED`, `FAILED` or `UNKNOWN` | [Investigate the reported cause](diagnose.md) before proceeding. |
 
 Use `-v` to follow the checks as they run or `-vv` for details about individual resources. Use `--json` to read the report from a script.
+
+In the JSON report, `nodes[].ready` describes Kubernetes readiness and `nodes[].healthy` describes Talos health. A value of `null` means the CLI couldn’t establish the result. A value of `false` means the check found a problem.
+
+When available, `delivery.applications` counts applications by status. Its `details` list explains which applications aren’t ready. These results are independent of the platform exit code.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -29,7 +33,7 @@ Use `-v` to follow the checks as they run or `-vv` for details about individual 
 
 ## Try an offline comparison
 
-From the Chomage source repository, you can compare the [sample configuration](../../tests/fixtures/offline/chomage.yaml) with synthetic observations.
+From the Chomage source repository, you can compare a [historical test fixture](../../tests/fixtures/offline/chomage.yaml) with synthetic observations. For a new instance, use the [current resource examples](../resources/README.md).
 
 ```sh
 chomage --config tests/fixtures/offline/chomage.yaml --offline tests/fixtures/offline/observed.json

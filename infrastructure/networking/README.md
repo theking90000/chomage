@@ -37,51 +37,13 @@ the inner traffic and is a single point of failure. Verify forwarding,
 reverse-path filtering, MTU and provider reachability before relying on
 this path. The patch sets no forwarding sysctls or forwarding policy.
 
-## Applying peer changes
+## Peer configuration
 
-A Git change updates the declarations. Running `chomage` from the published checkout applies peer keys, routes and [API grants](../../docs/resources/cluster-access.md) on the managed nodes. A removed key may still work until bootstrap has removed the peer from every affected node.
+See [NetworkMember](../../docs/resources/network-member.md) for routes and relay selection, [export](../../docs/cli/export.md) for client configurations and [watch](../../docs/cli/watch.md) for probe setup and automatic failover.
 
-For a [LAN route](../../docs/resources/network-member.md#spec), the advertising machine forwards traffic to its LAN. The LAN router needs a return route to the WireGuard subnet via the machine's LAN address unless that machine is already the gateway. Chomage does not configure NAT or the router. A machine on multiple networks blocks transit between them. The host firewall governs access to local services.
+The workstation watcher verifies the probe DaemonSet and Pod ownership before testing indirect paths. Each trial requires a fresh check of the published revision. When a switch is interrupted, groups on different relays may still exchange traffic internally. The watcher checks working relays in order of increasing private IP and moves only peers using another relay. If no indirect probe succeeds, it tries another authorized relay. Kernel readback and fresh probes precede a recovery report.
 
-## Export a client configuration
-
-`chomage export wireguard <member>` produces a wg-quick configuration for an external NetworkMember from the private checkout and master password. **The output contains the member's private key.** The following command creates a private file outside the repository and refuses to overwrite an existing file.
-
-```sh
-(umask 077; set -C; chomage export wireguard laptop > "$HOME/laptop.conf")
-```
-
-The export includes public keys for direct peers and a `ListenPort` for a member with an endpoint. After topology or key changes, the affected external devices need a fresh export.
-
-## Watching managed peers
-
-Run the watcher on a trusted host outside Kubernetes with the private checkout, master password and `kubectl-1.37`. All relays must be enrolled. The workstation verifies Talos hardware, enrolled Nodes and WireGuard layouts. Only the workstation can apply a conditional, no-reboot Talos edit. Each trial requires a fresh check of the published revision. A kernel readback and new traffic probes precede a recovery report.
-
-The optional [probe DaemonSet](relay-probe.yaml) runs a pinned BusyBox image on outbound machines with the label `chomage.dev/relay-probe=true`. Review it before installation. It needs host networking and `NET_RAW` for ICMP, which lets processes in that container create raw packets. Restrict its namespace and Pod execution rights to trusted administrators. It receives no Kubernetes token, Talos credentials, permissions to change routes or service port. Chomage does not install the probes, label machines or change admission or firewall policy.
-
-Install the DaemonSet in a dedicated, trusted namespace that permits those settings. Select every managed outbound node on that network. Verify that ICMP echo works over the WireGuard interfaces in both directions. Then start the watcher from the private checkout, for example with a network named `backbone` and namespace named `relay-monitor`.
-
-```sh
-chomage watch relays backbone --probe-namespace relay-monitor
-```
-
-The watcher checks the DaemonSet and Pod ownership before running `ping` bound to the exact interface from every participating node to every indirect peer. The watcher lists unanswered destinations and their sources separately. When all managed peers use the same relay, a single successful exchange keeps that relay in use.
-
-An interrupted switch can leave groups on different relays. Each group can exchange packets internally while WireGuard rejects packets from the other group. The watcher checks relays that forwarded traffic in order of increasing private IP. It selects the first relay that passes the identity and configuration checks. Only peers using another relay need an update. The next pass probes every direction again. When no indirect probes succeed, the watcher tries another authorized relay.
-
-If the watcher loses the Kubernetes API, management access, the probe or the ability to verify a pending edit against Git, it reports unknown and stops dispatching changes. It keeps checking after the dependency recovers. With the watcher offline there is no automated switching. Keep an independent route for management and Git.
-
-## Watching an external Linux peer
-
-An outbound-only peer with multiple authorized relays and indirect routes gets a public policy comment in its [wg-quick export](#export-a-client-configuration). Keep the entire file private (mode 0600). Bring up the exported interface and run the watcher on each external outbound peer, for example as a service after wg-quick starts.
-
-```sh
-chomage watch wireguard wg0 /etc/wireguard/wg0.conf
-```
-
-The watcher needs permission to configure that interface, Linux wireguard-tools and iputils. Relays and outbound peers must answer ICMP echo on their tunnel addresses. The watcher checks indirect traffic through that interface and verifies a recent WireGuard handshake. If some peers reply, the watcher keeps the current relay and lists the unanswered addresses. An external watcher sees only its local layout and cannot identify separate groups of external peers using different working relays. Only when all indirect peers are silent does it check a candidate relay directly before moving only indirect prefixes between authorized keys. It reads back the new layout and waits for traffic to resume before reporting recovery. Both watchers use common one-minute trial windows. Keep clocks synchronized and make sure both peers can reach a common relay.
-
-Single-relay configurations and direct links work without this process. Restart the interface and watcher with a fresh export after changing keys, routes or relay permissions. The watcher stops if the live keys or allowed IPs differ from every authorized configuration.
+An external watcher sees only the local interface. It checks recent handshakes and uses the policy comment in the export to verify candidate routes. It cannot detect separate groups using different working relays. Both watchers use one-minute trial windows.
 
 ## Physical uplink
 

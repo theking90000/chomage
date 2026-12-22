@@ -55,7 +55,9 @@ Two independent [Cluster](cluster.md#spec) settings control how Chomage updates 
 - `spec.updater.platform` lets the updater request a new version and digest in Git.
 - `spec.operator.selfUpdate` lets the operator apply the digest selected in Git.
 
-Both default to `false`. Run `chomage` to grant or revoke either permission. With only the first enabled, you still run `chomage` to deploy the selected release.
+The selected bundle includes the [editor](../components/editor.md), which can write to your private repository. Review who can select a bundle before delegating deployment.
+
+Both settings default to `false`. Run `chomage` to grant or revoke either permission. With only the first enabled, you still run `chomage` to deploy the selected release.
 
 ## Status
 

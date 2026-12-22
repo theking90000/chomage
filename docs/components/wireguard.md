@@ -8,4 +8,4 @@ In the [`backbone` example](../resources/network-member.md#example), Alice’s l
 
 The nodes in your [Cluster](../resources/cluster.md) use WireGuard to communicate over the management network. [Talos Linux](talos-linux.md) manages the WireGuard interface on each node.
 
-The CLI opens a temporary WireGuard tunnel from your workstation to a control plane. This gives you a way to reach the Talos API during [recovery](../recovery.md), even when Kubernetes is unavailable.
+The CLI opens a temporary WireGuard tunnel from your workstation to a control plane. This gives you a way to reach the Talos API during [recovery](../cli/recovery-check.md), even when Kubernetes is unavailable.

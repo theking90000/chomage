@@ -9,10 +9,11 @@
 
 <p align="center">
   <a name="start"></a>
-  <a href="infrastructure/bootstrap/installation/README.md">Installation guide</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="docs/cli/install.md">Installation guide</a> ·
   <a href="docs/cli/README.md">CLI</a> ·
   <a href="docs/resources/README.md">YAML reference</a> ·
-  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="docs/components/README.md">Components</a> ·
   <a href="https://chomage.dev/">chomage.dev</a>
 </p>
 
@@ -33,12 +34,11 @@ Chomage is a GitOps tool that continuously reconciles your infrastructure with t
 
 ## Chomage Features
 
-- **[Agnostic Git support](infrastructure/bootstrap/scaffold/README.md)** Declare your infrastructure with any Git hosting provider, from GitHub to any SSH system.
-- **[Access recovery](docs/recovery.md)** All the state needed to recover the infra is self-contained in the repository, optionally encrypted with a master password.
-- **[Deploy your applications](docs/resources/application.md)** Configure OCI registries and deploy any Helm application.
-- **[Full-featured app integration](docs/resources/application.md#spec)** Dashboard integrations, managed application states, storage and metrics.
-- **[Automatic updates](docs/resources/update-policy.md)** Automatically update your infrastructure as soon as updates are available.
-- **[Access control](docs/resources/kubernetes-access.md)**
+- **[Git hosting](docs/cli/init.md)** Keep your declarations in a private repository accessible over SSH.
+- **[Access recovery](docs/cli/recovery-check.md)** Recover your credentials on a new workstation with a trusted copy of your repository and your master password.
+- **[Application deployment](docs/resources/application.md)** Deploy Helm charts from approved OCI registries with [namespace-scoped permissions](docs/resources/application.md#chart-requirements).
+- **[Automatic updates](docs/resources/update-policy.md)** Choose which application releases to follow and whether to apply updates automatically.
+- **[Access control](docs/resources/kubernetes-access.md)** Grant access to Kubernetes resources or let [applications edit declarations](docs/resources/permission.md) in Git.
 
 ## In other words, Chomage is…
 

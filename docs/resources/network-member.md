@@ -2,7 +2,7 @@
 
 A NetworkMember connects a [Machine](machine.md) or another device to a [Network](network.md). A machine can belong to several networks, with a separate address and [Key](key.md) on each.
 
-Run `chomage` to apply membership changes to the cluster machines. For a device outside the cluster, [export its WireGuard configuration](../cli/export.md#connect-a-device-to-wireguard) and install it on the device.
+Run `chomage` to apply membership changes to the cluster machines. A removed peer may still connect until the CLI removes its key from each affected machine. For a device outside the cluster, [export its WireGuard configuration](../cli/export.md#connect-a-device-to-wireguard) and install it on the device.
 
 ## Example
 
@@ -48,4 +48,8 @@ Use [`chomage create networkmember`](../cli/create.md) to create a membership an
 
 Every network needs at least one reachable endpoint. Two peers connect directly if either advertises one. Two outbound-only peers need a relay. If several peers offer to relay traffic, Chomage initially selects the one with the lowest private address.
 
-A relay can read the traffic it forwards. Choose a peer you trust.
+A relay can read the traffic it forwards. Choose a peer you trust. If you have several relays, you can [switch between them automatically](../cli/watch.md).
+
+## Advertise a route
+
+To make a private LAN reachable through a member, add its prefix to `routes`. The member forwards traffic to the LAN. Unless it’s already the LAN gateway, configure the LAN router to send traffic for the WireGuard subnet back through that member’s LAN address. Chomage leaves the router and NAT configuration to you.

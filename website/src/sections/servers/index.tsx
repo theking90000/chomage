@@ -80,7 +80,7 @@ function Requirements() {
             </p>
             <a
               className="more"
-              href={`${repository}/blob/main/infrastructure/bootstrap/installation/README.md`}
+              href={`${repository}/blob/main/docs/cli/install.md`}
             >
               Setup guide <Icon name="out" />
             </a>

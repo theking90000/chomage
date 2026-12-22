@@ -24,7 +24,7 @@ Review the proposed Cluster, [Registry](../resources/registry.md) and encrypted 
 
 Register `git-reader` and `git-bootstrap` before approving the push. On GitHub.com, you can instead let Chomage register all three keys through `gh` after approval.
 
-To commit locally and publish later, start with `chomage init workshop --no-push`. Run `chomage init --resume` inside `workshop` before making any edits.
+To commit locally and publish later, start with `chomage init workshop --no-push`. Run `chomage init --resume` inside `workshop` before making any edits. If registration was interrupted, the CLI reuses matching deploy keys and leaves the ones already registered in place.
 
 ## Choose a Chomage release
 
@@ -35,6 +35,8 @@ cd workshop
 chomage create registry
 ```
 
-Keep the default Registry, `chomage`, and supply a read-only credential. Review the proposed Chomage version and digest before approving the commit. If the registry allows anonymous pulls, you can also declare [Application/chomage](../resources/application.md#the-chomage-platform) yourself.
+Keep the default Registry, `chomage`, and supply a read-only credential. For GitHub Container Registry, the CLI can help you set up a token with `read:packages` using `gh`.
+
+The CLI proposes the highest stable release it can use. Review the version, digest and encrypted credential before approving the commit. If the registry allows anonymous pulls, you can leave the username blank and declare [Application/chomage](../resources/application.md#the-chomage-platform) yourself.
 
 You can now [declare your first control plane](create.md#declare-your-first-control-plane).

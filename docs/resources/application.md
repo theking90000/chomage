@@ -48,9 +48,13 @@ An [UpdatePolicy](update-policy.md) can keep the version and digest up to date i
 
 ### The Chomage platform
 
-The Application named `chomage` selects the [platform bundle](../gitops.md#platform-updates). Use `releases/chomage` as the package name, specify both the version and digest, and omit `namespace` and `values`.
+The Application named `chomage` selects the [platform bundle](../cli/update-chomage.md). Use `releases/chomage` as the package name, specify both the version and digest, and omit `namespace` and `values`.
 
-Run [`chomage create registry`](../cli/init.md#choose-a-chomage-release) to [select the first release](../gitops.md#registry), then `chomage` to deploy it. You can [delegate subsequent updates](update-policy.md#platform-authority) to the operator.
+Run `chomage create registry` to [select the first release](../cli/init.md#choose-a-chomage-release), then `chomage` to deploy it. You can [delegate subsequent updates](update-policy.md#platform-authority) to the operator.
+
+## Chart requirements
+
+Choose a chart that can run in a single namespace under the Restricted Pod Security standard. The [installer](../../integrations/flux/resources/workload.go) can manage workloads, Services and Ingresses there. It cannot grant permissions, install CRDs or manage cluster-wide resources. If a chart needs those resources, arrange for them separately and disable their creation in the chart.
 
 ## Workload identity
 
@@ -68,7 +72,7 @@ You cannot change `namespace` after installation. [Moving a release](https://flu
 
 Removing an ordinary Application from Git asks Helm to uninstall it. Chomage retains the namespace. Check the chart’s data retention policy before uninstalling.
 
-See [Application provisioning](../gitops.md#application-provisioning) for the permissions available to charts.
+After the last release in a non-default group has been uninstalled, run `chomage` to remove the group’s installer and grants. Review any remaining data before reusing the group name.
 
 ## Status
 

@@ -1,6 +1,6 @@
 # Key
 
-A Key holds one encrypted credential. Chomage stores Keys alongside the resources that use them. With a trusted copy of your repository and your master password, you can [recover access](../recovery.md) to your infrastructure from another workstation.
+A Key holds one encrypted credential. Chomage stores Keys alongside the resources that use them. With a trusted copy of your repository and your master password, you can [recover access](../cli/recovery-check.md) to your infrastructure from another workstation.
 
 When you run [`chomage init`](../cli/init.md), the CLI creates a master identity and protects it with your password. That identity can decrypt every other Key in the repository.
 

@@ -16,6 +16,6 @@ After updating [`welcome`](../resources/application.md#example), check whether t
 chomage kubectl -n chomage-apps get applications.chomage.dev welcome -o wide
 ```
 
-If the update hasn’t taken effect, [check the release and its workloads](../operations/diagnose-convergence.md#find-the-first-stale-layer).
+If the update hasn’t taken effect, [check the release and its workloads](diagnose.md#an-application-still-serves-the-old-release).
 
 The CLI passes your arguments to `kubectl`. Commands that modify resources act directly on the cluster. To change the declared state, edit the resource in Git.

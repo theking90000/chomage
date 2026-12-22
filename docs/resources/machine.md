@@ -2,7 +2,7 @@
 
 A Machine represents a host in your infrastructure. You can connect it to several [Networks](network.md) and make it a member of your [Cluster](cluster.md).
 
-When you enroll a machine in the cluster, the Chomage CLI discovers its hardware. If you’re [installing Talos Linux](../../infrastructure/bootstrap/installation/README.md) on a Debian host, the CLI connects over SSH and asks for your approval before erasing the system disk.
+When you enroll a machine in the cluster, the Chomage CLI discovers its hardware. If you’re [installing Talos Linux](../cli/install.md) on a Debian host, the CLI connects over SSH and asks for your approval before erasing the system disk.
 
 ## Example
 

@@ -6,12 +6,21 @@
 | [Declare a resource](create.md) | `chomage create` |
 | [Check your YAML before committing](validate.md) | `chomage --validate` |
 | [See what needs to change](plan.md) | `chomage --plan` |
-| [Install or reconcile your infrastructure](reconcile.md) | `chomage` |
-| [Check your recovery credentials](recovery-check.md) | `chomage recovery check` |
+| [Install your first control plane](install.md) | `chomage` |
+| [Apply privileged changes](reconcile.md) | `chomage` |
+| [Recover access on a new workstation](recovery-check.md) | `chomage recovery check` |
 | [Inspect the cluster](kubectl.md) | `chomage kubectl` |
 | [Inspect a machine](talosctl.md) | `chomage talosctl` |
 | [Export a WireGuard configuration or kubeconfig](export.md) | `chomage export` |
 | [Switch WireGuard relays automatically](watch.md) | `chomage watch` |
+
+## Common tasks
+
+- [Add a worker](install.md#add-a-worker) or [add control planes](install.md#add-control-planes)
+- [Find out why a change hasn’t taken effect](diagnose.md)
+- [Update Chomage](update-chomage.md)
+- [Resume an interrupted installation](install.md#if-installation-stops)
+- [Replace a failed control plane](replace-control-plane.md)
 
 ## Getting started
 

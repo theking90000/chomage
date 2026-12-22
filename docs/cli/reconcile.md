@@ -1,25 +1,21 @@
-# Install or reconcile your infrastructure
+# Apply privileged changes
 
-Run `chomage` from your workstation to apply changes that require your privileges. Use a clean checkout of the published `main` branch and [review the plan](plan.md) first.
+Run `chomage` from your workstation when a change requires privileges you keep outside the cluster. For example, adding Alice’s laptop to [`backbone`](../resources/network-member.md#example) requires updating WireGuard on the cluster machines.
+
+Use a clean checkout of the published `main` branch. [Review the plan](plan.md) first. If you’re setting up a new cluster, follow the [installation guide](install.md).
 
 ```sh
 chomage
 ```
 
-The CLI checks the current state, applies the changes it can make and verifies the result. It runs once and leaves Git unchanged.
+The CLI checks the current state, applies the changes it can make and verifies the result. It runs once and leaves Git unchanged. Use `chomage -v` to follow its progress.
 
-## Install the cluster
+For Alice’s laptop, [export the configuration](export.md#connect-a-device-to-wireguard) and install it on the device. Run `chomage --plan` again to check what remains.
 
-For a [first installation](../../infrastructure/bootstrap/installation/README.md), register the `machine` public key on the Debian host. You can display it again with [`chomage recovery check`](recovery-check.md).
+## If a run stops
 
-**Approving installation authorizes the CLI to erase the selected system disk.** Verify your backups, check the SSH fingerprint independently and confirm the machine and disk shown in the prompt before approving. Keep the CLI running through the reboot.
+Check the [reported problem](diagnose.md) before retrying. An operation can succeed even if its reply never arrives. Each new run checks the current state before resuming.
 
-The CLI verifies [Talos Linux](../components/talos-linux.md), establishes the cluster and configures [Flux](../components/flux.md). When the report says `Platform ready`, check the revision it verified and the separate summary of application status.
-
-## Apply a change
-
-After declaring Alice’s laptop as a member of [`backbone`](../resources/network-member.md#example), run `chomage` to configure the new peer on the cluster machines. Then [export the laptop’s configuration](export.md#connect-a-device-to-wireguard).
-
-Run `chomage --plan` again to see what remains. If a run was interrupted, [check the installation state](../../infrastructure/bootstrap/installation/README.md#recovery-after-interruption) before continuing. When you run `chomage` again, the CLI checks the current state before resuming.
-
-Use `--replace-control-plane <machine>` only as part of the [procedure for replacing a permanently failed control plane](../recovery.md#replace-a-failed-control-plane).
+- [Resume an interrupted installation](install.md#if-installation-stops)
+- [Recover a stalled Chomage update](update-chomage.md#if-an-update-stalls)
+- [Replace a permanently failed control plane](replace-control-plane.md)

@@ -17,9 +17,9 @@ After [selecting a Chomage release](init.md#choose-a-chomage-release), run these
 | `chomage create networkmember` | Connect `beacon` to `backbone`. Give it a private address and a reachable WireGuard endpoint. The CLI creates the [NetworkMember](../resources/network-member.md#example) and its encrypted Key together. |
 | `chomage create clustermember` | Choose `beacon` and the `controlplane` role for the [ClusterMember](../resources/cluster-member.md#example). |
 
-Review the [installation requirements](../../infrastructure/bootstrap/installation/README.md#starting-conditions), then [check the plan](plan.md) before installing Talos.
+Review the [installation requirements](install.md#before-you-start), then [check the plan](plan.md) before installing Talos.
 
-To add a worker later, use the existing management network. Create a Machine, a NetworkMember and a ClusterMember with the `worker` role.
+You can [add a worker](install.md#add-a-worker) later using the same management network.
 
 ## Other resources
 

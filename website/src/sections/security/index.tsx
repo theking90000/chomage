@@ -55,7 +55,7 @@ export function Security() {
           <b>New workstation?</b> Recover your keys with your private Git copy
           and master password. Back up app data separately.
         </p>
-        <a className="more" href={`${repository}/blob/main/docs/recovery.md`}>
+        <a className="more" href={`${repository}/blob/main/docs/cli/recovery-check.md`}>
           Recovery guide <Icon name="out" />
         </a>
       </div>
