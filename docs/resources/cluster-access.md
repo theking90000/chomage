@@ -1,16 +1,10 @@
 # ClusterAccess
 
-A ClusterAccess permits one peer to connect to selected control plane APIs. The grant covers network traffic only. API authentication and authorization still apply. Use [KubernetesAccess](kubernetes-access.md) to grant a client permissions and export its kubeconfig.
+ClusterAccess specifies which control plane APIs a [NetworkMember](network-member.md#example) can reach over the cluster’s management network.
 
-## Spec
+The API still authenticates the client and checks its permissions. Use [KubernetesAccess](kubernetes-access.md) to specify what the client can do in Kubernetes.
 
-| Field | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `spec.cluster` | string | Yes | Name of the [Cluster](cluster.md) hosting the APIs. |
-| `spec.networkMember` | string | Yes | Name of a [NetworkMember](network-member.md) on the cluster's management network. The source is that peer's private IPv4 address (`/32`). Advertised LAN routes are excluded. |
-| `spec.apis` | list of strings | Yes | One or both of `kubernetes` (TCP 6443) and `talos` (TCP 50000). Each value can appear once. |
-
-Grants for the same peer combine. Removing a grant leaves access from other grants, cluster membership and recovery rules intact. Bootstrap applies firewall changes, including revocations.
+Run `chomage` to apply changes to the Talos firewall. If you remove a grant, the peer retains any access it has through other grants or cluster membership.
 
 ## Example
 
@@ -24,3 +18,13 @@ spec:
   networkMember: laptop
   apis: [kubernetes]
 ```
+
+Once the CLI applies this grant, `laptop` can reach the Kubernetes API at the control plane’s private address.
+
+## Spec
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cluster` | string | Yes | Name of the [Cluster](cluster.md). |
+| `networkMember` | string | Yes | Name of a peer on the management network. Access covers only the peer’s private address. |
+| `apis` | list of strings | Yes | One or both of `kubernetes` (TCP 6443) and `talos` (TCP 50000). |

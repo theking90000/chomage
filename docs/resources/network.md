@@ -1,16 +1,8 @@
 # Network
 
-A Network defines the private IPv4 address pool for one WireGuard network. Members have fixed addresses within the pool.
+A Network defines a private IPv4 subnet for a group of WireGuard peers. Each [NetworkMember](network-member.md) has a fixed address in that subnet.
 
-## Spec
-
-| Field | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `spec.subnet` | string | Yes | Canonical IPv4 network in CIDR form, wholly within `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. The smallest supported subnet is a `/30`. |
-
-The subnet must be disjoint from other network pools, advertised routes, the Pod range (`10.244.0.0/16`) and the Service range (`10.96.0.0/12`).
-
-The network and broadcast addresses are unavailable. The highest usable host address is reserved for recovery. In `10.68.0.0/24`, members can use `10.68.0.1` through `10.68.0.253`. Recovery reserves `10.68.0.254`.
+When you run `chomage`, the CLI configures and verifies WireGuard on the cluster machines that belong to the network. The Chomage operator continuously compares the declared network with the configuration the CLI last verified.
 
 ## Example
 
@@ -23,21 +15,18 @@ spec:
   subnet: 10.68.0.0/24
 ```
 
+Members of `backbone` can use addresses from `10.68.0.1` through `10.68.0.253`. Chomage reserves the highest usable address, `10.68.0.254`, for recovery.
+
+## Spec
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `subnet` | string | Yes | Private IPv4 network in CIDR notation. The smallest supported subnet is a `/30`. |
+
+Choose a subnet within `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. It must be disjoint from other networks, advertised routes and the Kubernetes Pod and Service ranges (`10.244.0.0/16` and `10.96.0.0/12`).
+
 ## Status
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `status.verifiedPlan` | string | Fingerprint of the last topology verified by bootstrap. Covers the network name, subnet, management network selection, member declarations, machine roles, and encrypted WireGuard keys. |
-| `status.verifiedPlanRecordedAt` | timestamp | UTC time when bootstrap recorded this fingerprint. Rechecking an unchanged plan leaves the time intact. An absent timestamp means the age is unknown. |
-| `status.observedGeneration` | integer | Network generation evaluated by the controller. |
-| `status.conditions` | list of objects | The `Ready` condition compares the declared topology with the last verification. Live handshakes and API firewall grants are outside this check. |
+`Ready=True` means the declared network matches the last verification. If you change a member’s address, routes or [Key](key.md), the operator reports `BootstrapRequired`. Run `chomage` to apply and verify the change.
 
-| Ready | Reason | Meaning |
-| --- | --- | --- |
-| `True` | `VerifiedByBootstrap` | The declared topology matches the last verified plan. |
-| `False` | `InvalidNetwork` | The topology is invalid, such as two outbound peers without a relay. |
-| `False` | `InvalidMembership` | A participating machine has an invalid or conflicting cluster assignment. |
-| `False` | `DependencyNotReady` | Check Flux sync and the missing declaration or reachable endpoint. |
-| `False` | `BootstrapRequired` | Run `chomage` to reconcile and verify the current topology. |
-| `Unknown` | `DependencyReadFailed` | The controller cannot currently compare the topology with the last verified plan. It retries automatically. |
-| `Unknown` | `NoManagedMembers` | The network has no peer with a cluster role. |
+`status.verifiedPlan` identifies the configuration the CLI verified. `status.verifiedPlanRecordedAt` records when that value last changed. The operator cannot infer live connectivity or [API access](cluster-access.md) from this record.
