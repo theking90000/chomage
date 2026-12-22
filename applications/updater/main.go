@@ -65,7 +65,8 @@ func run(ctx context.Context) error {
 		return err
 	}
 	policy, app, registry := resource("UpdatePolicy"), resource("Application"), resource("Registry")
-	for _, kind := range []*object{policy, app, registry} {
+	repo, selection := imageResource("ImageRepository"), imageResource("ImagePolicy")
+	for _, kind := range []*object{policy, app, registry, repo, selection} {
 		informer, err := mgr.GetCache().GetInformer(ctx, kind)
 		if err != nil {
 			return err
@@ -79,7 +80,7 @@ func run(ctx context.Context) error {
 			return err
 		}
 	}
-	c := controller{Client: mgr.GetClient(), live: mgr.GetAPIReader(), selectArtifact: release.Select}
+	c := controller{Client: mgr.GetClient(), live: mgr.GetAPIReader(), metadata: release.Metadata, verifyPlatform: release.VerifyPlatform}
 	if err := ctrl.NewControllerManagedBy(mgr).For(registry).Complete(reconcile.Func(c.registryStatus)); err != nil {
 		return err
 	}
@@ -87,6 +88,7 @@ func run(ctx context.Context) error {
 	if err := ctrl.NewControllerManagedBy(mgr).
 		For(policy, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(app, enqueue).Watches(registry, enqueue).
+		Owns(repo).Owns(selection).
 		Complete(c); err != nil {
 		return err
 	}

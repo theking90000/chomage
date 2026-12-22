@@ -1,4 +1,4 @@
-// Package release selects exact OCI pins for the CLI and the cluster updater.
+// Package release discovers the initial platform release and verifies exact OCI pins.
 package release
 
 import (
@@ -18,7 +18,6 @@ import (
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
@@ -66,16 +65,77 @@ func discover(ctx context.Context, r coreapi.Registry, pkg coreapi.Package, user
 	if user == "" || len(token) == 0 {
 		return coreapi.Application{}, errors.New("release discovery requires a registry and pull login")
 	}
-	return selectArtifact(ctx, r, coreapi.Application{Package: pkg}, updaterapi.UpdateTrack{Semver: "stable"}, true, user, token, transport)
+	var none coreapi.Application
+	repo, err := repository(r, pkg, user, token, transport)
+	if err != nil {
+		return none, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	versions, err := listStable(ctx, repo)
+	if err != nil {
+		return none, err
+	}
+	for _, v := range versions {
+		ref := v.String()
+		version, digest, err := inspectPlatform(ctx, repo, ref)
+		if err != nil && !errors.Is(err, ErrIncompatible) {
+			return none, failure(ctx, err, "verify release "+ref+" in "+repo.Reference.String())
+		}
+		if digest == "" {
+			continue
+		}
+		if ref != version {
+			return none, errors.New("inconsistent package version")
+		}
+		return coreapi.Application{Package: pkg, Version: version, Digest: digest}, ctx.Err()
+	}
+	return none, errors.New("no compatible stable Chomage release found in " + repo.Reference.String())
 }
 
-// Select returns the highest eligible stable release or the current target of a
-// moving tag. Only the version and manifest digest can change.
-func Select(ctx context.Context, r coreapi.Registry, current coreapi.Application, track updaterapi.UpdateTrack, platform bool, user string, token []byte) (coreapi.Application, error) {
-	if current.Version == "" || (r.Credential != "" && (user == "" || len(token) == 0)) {
-		return coreapi.Application{}, errors.New("expected a declared version and approved registry access")
+// Metadata reads the version at the digest selected by Flux. A moving tag
+// may have changed since that observation. No chart or bundle is downloaded.
+func Metadata(ctx context.Context, r coreapi.Registry, pin coreapi.Application, platform bool, user string, token []byte) (string, error) {
+	return metadata(ctx, r, pin, platform, user, token, http.DefaultTransport)
+}
+
+func metadata(ctx context.Context, r coreapi.Registry, pin coreapi.Application, platform bool, user string, token []byte, transport http.RoundTripper) (string, error) {
+	if !coreapi.Digest(pin.Digest) {
+		return "", errors.New("expected a manifest digest")
 	}
-	return selectArtifact(ctx, r, current, track, platform, user, token, http.DefaultTransport)
+	repo, err := repository(r, pin.Package, user, token, transport)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	m, digest, err := manifest(ctx, repo, pin.Digest)
+	if err != nil {
+		return "", failure(ctx, err, "read the selected manifest")
+	}
+	if digest == "" {
+		return "", ErrIncompatible
+	}
+	var version string
+	if platform {
+		if !platformManifest(m) || !coreapi.Digest(m.Layers[0].Digest.String()) || m.Layers[0].Size <= 0 {
+			return "", ErrIncompatible
+		}
+		version = m.Annotations[oci.AnnotationVersion]
+	} else {
+		chart, layer, err := helmChart(ctx, repo, m)
+		if err != nil {
+			return "", failure(ctx, err, "read the Helm chart metadata")
+		}
+		if layer.Digest == "" {
+			return "", ErrIncompatible
+		}
+		version = chart.Version
+	}
+	if version == "" || len(version) > 128 {
+		return "", ErrIncompatible
+	}
+	return version, ctx.Err()
 }
 
 // CheckPlatform inspects only the pinned digest. A release tag can refer to
@@ -86,9 +146,6 @@ func CheckPlatform(ctx context.Context, c instance.Config, registryAuth map[stri
 
 func checkPlatform(ctx context.Context, c instance.Config, registryAuth map[string][]byte, transport http.RoundTripper) error {
 	pin, r := c.Applications[coreapi.PlatformName], c.PullRegistry()
-	if !pin.ValidPlatform() {
-		return errors.New("invalid Application/chomage pin")
-	}
 	var user string
 	var token []byte
 	if r.Credential != "" {
@@ -99,13 +156,25 @@ func checkPlatform(ctx context.Context, c instance.Config, registryAuth map[stri
 		}
 		defer clear(token)
 	}
+	return verifyPlatform(ctx, r, pin, user, token, transport)
+}
+
+// VerifyPlatform checks the exact bundle before automatic platform publication.
+func VerifyPlatform(ctx context.Context, r coreapi.Registry, pin coreapi.Application, user string, token []byte) error {
+	return verifyPlatform(ctx, r, pin, user, token, http.DefaultTransport)
+}
+
+func verifyPlatform(ctx context.Context, r coreapi.Registry, pin coreapi.Application, user string, token []byte, transport http.RoundTripper) error {
+	if !pin.ValidPlatform() {
+		return errors.New("invalid Application/chomage pin")
+	}
 	repo, err := repository(r, pin.Package, user, token, transport)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	version, digest, err := inspect(ctx, repo, pin.Digest, true)
+	version, digest, err := inspectPlatform(ctx, repo, pin.Digest)
 	switch {
 	case errors.Is(err, ErrIncompatible):
 		return err
@@ -120,6 +189,9 @@ func checkPlatform(ctx context.Context, c instance.Config, registryAuth map[stri
 }
 
 func repository(r coreapi.Registry, pkg coreapi.Package, user string, token []byte, transport http.RoundTripper) (*remote.Repository, error) {
+	if r.Credential != "" && (user == "" || len(token) == 0) {
+		return nil, errors.New("missing registry credentials")
+	}
 	path, ok := r.Path(pkg)
 	if !ok {
 		return nil, errors.New("invalid package location")
@@ -146,77 +218,6 @@ func repository(r coreapi.Registry, pkg coreapi.Package, user string, token []by
 		Cache:      auth.NewCache(),
 	}
 	return repo, nil
-}
-
-func selectArtifact(ctx context.Context, r coreapi.Registry, current coreapi.Application, track updaterapi.UpdateTrack, platform bool, user string, token []byte, transport http.RoundTripper) (coreapi.Application, error) {
-	var none coreapi.Application
-	if err := track.Validate(); err != nil {
-		return none, err
-	}
-	repo, err := repository(r, current.Package, user, token, transport)
-	if err != nil {
-		return none, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	var installed semver.Version
-	if current.Version != "" {
-		installed, err = semver.Parse(current.Version)
-		if err != nil {
-			return none, errors.New("invalid current package version")
-		}
-	}
-	refs := []string{track.Tag}
-	if track.Tag == "" {
-		constraint, err := track.Range(installed)
-		if err != nil {
-			return none, err
-		}
-		versions, err := listStable(ctx, repo)
-		if err != nil {
-			return none, err
-		}
-		refs = nil
-		for _, v := range versions {
-			if v.LT(installed) {
-				break
-			}
-			if constraint(v) {
-				refs = append(refs, v.String())
-			}
-		}
-	}
-	for _, ref := range refs {
-		version, digest, err := inspect(ctx, repo, ref, platform)
-		if err != nil && !errors.Is(err, ErrIncompatible) {
-			return none, failure(ctx, err, "verify release "+ref+" in "+repo.Reference.String())
-		}
-		if digest == "" {
-			if track.Tag != "" {
-				return none, errors.New("tag points to an incompatible package")
-			}
-			continue
-		}
-		if len(version) > 128 || track.Tag == "" && ref != version {
-			return none, errors.New("inconsistent package version")
-		}
-		candidate, err := semver.Parse(version)
-		if err != nil || len(candidate.Build) > 0 {
-			return none, errors.New("missing or inconsistent package version")
-		}
-		if candidate.LT(installed) {
-			return none, errors.New("tag would downgrade the package")
-		}
-		if track.Tag == "" && current.Version == version && current.Digest != "" && current.Digest != digest {
-			return none, errors.New("stable version changed digest")
-		}
-		current.Version, current.Digest = version, digest
-		return current, ctx.Err()
-	}
-	if current.Version != "" {
-		return current, ctx.Err()
-	}
-	return none, errors.New("no compatible stable Chomage release found in " + repo.Reference.String())
 }
 
 func listStable(ctx context.Context, repo *remote.Repository) ([]semver.Version, error) {
@@ -277,21 +278,17 @@ func manifest(ctx context.Context, repo *remote.Repository, ref string) (oci.Man
 	return m, desc.Digest.String(), nil
 }
 
-// Only a verified, incompatible artifact allows trying the next tag.
-func inspect(ctx context.Context, repo *remote.Repository, ref string, platform bool) (string, string, error) {
+func platformManifest(m oci.Manifest) bool {
+	return m.Config.MediaType == "application/vnd.cncf.flux.config.v1+json" &&
+		len(m.Layers) == 1 && m.Layers[0].MediaType == "application/vnd.cncf.flux.content.v1.tar+gzip"
+}
+
+func inspectPlatform(ctx context.Context, repo *remote.Repository, ref string) (string, string, error) {
 	m, digest, err := manifest(ctx, repo, ref)
 	if err != nil || digest == "" {
 		return "", "", err
 	}
-	if !platform {
-		chart, layer, err := helmChart(ctx, repo, m)
-		if err != nil || layer.Digest == "" {
-			return "", "", err
-		}
-		return chart.Version, digest, nil
-	}
-	if m.Config.MediaType != "application/vnd.cncf.flux.config.v1+json" ||
-		len(m.Layers) != 1 || m.Layers[0].MediaType != "application/vnd.cncf.flux.content.v1.tar+gzip" {
+	if !platformManifest(m) {
 		return "", "", nil
 	}
 	layer, err := fetch(ctx, repo.Blobs(), m.Layers[0])

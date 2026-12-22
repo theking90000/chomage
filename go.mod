@@ -4,6 +4,7 @@ go 1.26.5
 
 require (
 	filippo.io/age v1.4.0
+	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/blang/semver/v4 v4.0.0
 	github.com/cosi-project/runtime v1.16.3
 	github.com/fluxcd/kustomize-controller/api v1.9.0

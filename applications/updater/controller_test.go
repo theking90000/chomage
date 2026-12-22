@@ -11,6 +11,7 @@ import (
 	"time"
 
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -27,6 +28,7 @@ func declaration(kind, name string, spec fields) *object {
 	o := resource(kind)
 	o.SetNamespace(coreapi.DefaultWorkloads)
 	o.SetName(name)
+	o.SetUID("test-owner")
 	o.SetGeneration(2)
 	o.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": coreapi.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
 	o.Object["spec"] = spec
@@ -59,10 +61,7 @@ func TestPlatformPublicationFollowsPolicyMode(t *testing.T) {
 	approval.Name, approval.Namespace = coreapi.RegistryApprovals, coreapi.DefaultWorkloads
 	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
 	k := fake.NewClientBuilder().WithStatusSubresource(policy).WithObjects(policy, registry, app, approval).Build()
-	c := controller{Client: k, live: k, selectArtifact: func(_ context.Context, _ coreapi.Registry, a coreapi.Application, _ updaterapi.UpdateTrack, _ bool, _ string, _ []byte) (coreapi.Application, error) {
-		a.Digest = "sha256:" + strings.Repeat("b", 64)
-		return a, nil
-	}}
+	c := reflecting(t, k, policy, app)
 	key := client.ObjectKeyFromObject(policy)
 	check := func(reason string) {
 		t.Helper()
@@ -82,6 +81,10 @@ func TestPlatformPublicationFollowsPolicyMode(t *testing.T) {
 	}
 	// Only Automatic should attempt publication. The fixture has no editor CA.
 	check("EditorUnavailable")
+	c.verifyPlatform = func(context.Context, coreapi.Registry, coreapi.Application, string, []byte) error {
+		return context.DeadlineExceeded
+	}
+	check("BundleUnverified")
 	policy.Object["spec"].(fields)["mode"] = "Notify"
 	if err := k.Update(t.Context(), policy); err != nil {
 		t.Fatal(err)
@@ -97,10 +100,7 @@ func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
 	approval.Name, approval.Namespace = coreapi.RegistryApprovals, coreapi.DefaultWorkloads
 	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
 	k := fake.NewClientBuilder().WithStatusSubresource(policy).WithObjects(policy, registry, app, approval).Build()
-	c := controller{Client: k, live: k, selectArtifact: func(_ context.Context, _ coreapi.Registry, a coreapi.Application, _ updaterapi.UpdateTrack, _ bool, _ string, _ []byte) (coreapi.Application, error) {
-		a.Digest = "sha256:" + strings.Repeat("a", 64)
-		return a, nil
-	}}
+	c := reflecting(t, k, policy, app)
 	key := client.ObjectKeyFromObject(policy)
 	check := func(reason string) {
 		t.Helper()
@@ -148,6 +148,11 @@ func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("RegistryUnapproved")
+	for _, kind := range []string{"ImageRepository", "ImagePolicy"} {
+		if err := k.Get(t.Context(), client.ObjectKey{Namespace: coreapi.DefaultWorkloads, Name: imagePrefix + "welcome"}, imageResource(kind)); !apierrors.IsNotFound(err) {
+			t.Fatal("Registry withdrawal left an active scan", err)
+		}
+	}
 }
 
 func TestApprovalReadFailure(t *testing.T) {
@@ -205,10 +210,10 @@ func testTransaction(t *testing.T, policy, registry, app *object) {
 	policy.Object["spec"].(fields)["applications"] = []any{name, "other"}
 	gitPolicy := maps.Clone(policy.Object["spec"].(fields))
 	gitPolicy["applications"] = []any{"other", name}
-	result := observation{Name: name, AvailableVersion: "1.0.0", AvailableDigest: "sha256:" + strings.Repeat("b", 64)}
+	result := observation{Name: name, AvailableVersion: "1.1.0", AvailableDigest: "sha256:" + strings.Repeat("b", 64)}
 	before := app.Object["spec"].(fields)
 	after := maps.Clone(before)
-	after["digest"] = result.AvailableDigest
+	after["version"], after["digest"] = result.AvailableVersion, result.AvailableDigest
 	git := before
 	mismatch := false
 	previewGroup := coreapi.Group
@@ -227,7 +232,8 @@ func testTransaction(t *testing.T, policy, registry, app *object) {
 			return w.Result(), nil
 		}
 		var tx transaction
-		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Identity() != distribution.ID("Application", name) || tx.Operations[0].Patch["digest"] != result.AvailableDigest || len(tx.Operations[0].Patch) != 2 {
+		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Identity() != distribution.ID("Application", name) ||
+			!maps.Equal(tx.Operations[0].Patch, fields{"version": result.AvailableVersion, "digest": result.AvailableDigest}) {
 			t.Fatal("invalid editor transaction")
 		}
 		switch req.URL.Path {
@@ -281,13 +287,13 @@ func testTransaction(t *testing.T, policy, registry, app *object) {
 	}
 }
 
-func TestRegistryWithoutPolicy(t *testing.T) {
-	_, registry, _ := declarations()
+func TestPrivateRegistryDiscovery(t *testing.T) {
+	policy, registry, app := declarations()
 	registry.Object["spec"].(fields)["credential"] = "pull"
 	approval := &core.ConfigMap{Data: map[string]string{"community": "example.org/team", "community.credential": "pull"}}
 	approval.Name, approval.Namespace = coreapi.RegistryApprovals, coreapi.DefaultWorkloads
 	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
-	k := fake.NewClientBuilder().WithStatusSubresource(registry).WithObjects(registry, approval).Build()
+	k := fake.NewClientBuilder().WithStatusSubresource(registry, policy).WithObjects(registry, approval).Build()
 	c := controller{Client: k, live: k}
 	key := client.ObjectKeyFromObject(registry)
 	check := func(reason string) {
@@ -325,5 +331,29 @@ func TestRegistryWithoutPolicy(t *testing.T) {
 	check("RegistryApproved")
 	if version != registry.GetResourceVersion() {
 		t.Fatal("wrote an unchanged Registry status")
+	}
+
+	// Declaring a policy gives Flux a reference to the same approved
+	// Secret. A transient failure reading approvals cannot revoke it.
+	if err := k.Create(t.Context(), app); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Create(t.Context(), policy); err != nil {
+		t.Fatal(err)
+	}
+	reconcileTestPolicy(t, c, policy)
+	repo := imageFor(t, k, "ImageRepository", "welcome")
+	if !maps.Equal(repo.Object["spec"].(fields)["secretRef"].(fields), fields{"name": secret.Name}) {
+		t.Fatal("unexpected Secret reference")
+	}
+	c.live = interceptor.NewClient(k, interceptor.Funcs{Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+		if _, ok := o.(*core.ConfigMap); ok {
+			return context.DeadlineExceeded
+		}
+		return cl.Get(ctx, key, o, opts...)
+	}})
+	reconcileTestPolicy(t, c, policy)
+	if current := imageFor(t, k, "ImageRepository", "welcome"); current.GetResourceVersion() != repo.GetResourceVersion() {
+		t.Fatal("changed discovery after failed approval read")
 	}
 }

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/applications/updater/api"
 )
 
 func TestCandidates(t *testing.T) {
@@ -135,58 +134,48 @@ func TestBearerPullScope(t *testing.T) {
 	}
 }
 
-// Exercise the actual tag, manifest and config requests over TLS. Development
-// tags point at a different digest for the same semantic release.
-func TestChartSelection(t *testing.T) {
-	const base = "/v2/example/charts/news/"
+// The reflector owns tag selection. Only serve manifest digests and the
+// Helm config, so any attempt to list tags or pull content fails.
+func TestSelectedMetadata(t *testing.T) {
+	const base = "/v2/example/packages/news/"
+	const config = `{"version":"1.1.1"}`
+	configDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(config)))
+	layer := "sha256:" + strings.Repeat("a", 64)
 	registry := http.NewServeMux()
-	registry.HandleFunc(base+"tags/list", func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"tags":["1.1.0","1.1.1","1.9.0","2.0.0","3.0.0-rc.1","main"]}`))
+	registry.HandleFunc(base+"blobs/"+configDigest, func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(config))
 	})
-	publish := func(tag, version string) string {
-		config := fmt.Sprintf(`{"version":%q,"description":%q}`, version, tag)
-		configDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(config)))
-		manifest := fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":%q,"size":%d,"mediaType":"application/vnd.cncf.helm.config.v1+json"},"layers":[{"digest":%q,"size":1024,"mediaType":"application/vnd.cncf.helm.chart.content.v1.tar+gzip"}]}`, configDigest, len(config), configDigest)
+	publish := func(kind, annotation string) string {
+		manifest := fmt.Sprintf(`{"schemaVersion":2,"annotations":{"org.opencontainers.image.version":%q},"config":{"digest":%q,"size":%d,"mediaType":"application/vnd.cncf.%s.config.v1+json"},"layers":[{"digest":%q,"size":1024,"mediaType":"application/vnd.cncf.%s.content.v1.tar+gzip"}]}`, annotation, configDigest, len(config), kind, layer, map[string]string{"helm": "helm.chart", "flux": "flux"}[kind])
 		digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(manifest)))
-		respond := func(w http.ResponseWriter, r *http.Request) {
+		registry.HandleFunc(base+"manifests/"+digest, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
 			w.Header().Set("Docker-Content-Digest", digest)
 			w.Write([]byte(manifest))
-		}
-		registry.HandleFunc(base+"manifests/"+tag, respond)
-		registry.HandleFunc(base+"manifests/"+digest, respond)
-		registry.HandleFunc(base+"blobs/"+configDigest, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(config)) })
+		})
 		return digest
 	}
-	digests := map[string]string{}
-	for _, v := range []string{"1.1.0", "1.1.1", "1.9.0", "2.0.0"} {
-		digests[v] = publish(v, v)
-	}
-	dev := publish("main", "1.1.0")
+	chart := publish("helm", "ignored")
+	bundle := publish("flux", "2.0.0")
+	unversioned := publish("flux", "")
 	server := httptest.NewTLSServer(registry)
 	defer server.Close()
 	r := coreapi.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
-	app := coreapi.Application{Package: coreapi.Package{Registry: "example", Name: "charts/news"}, Version: "1.1.0", Digest: digests["1.1.0"]}
-	check := func(track updaterapi.UpdateTrack) (coreapi.Application, error) {
-		return selectArtifact(t.Context(), r, app, track, false, "", nil, server.Client().Transport)
-	}
-	for expr, want := range map[string]string{"patch": "1.1.1", "minor": "1.9.0", "stable": "2.0.0", "1.x": "1.9.0", ">=1.1.0 <1.2.0": "1.1.1", "<1.1.0": "1.1.0"} {
-		next, err := check(updaterapi.UpdateTrack{Semver: expr})
-		if err != nil || next.Version != want || next.Digest != digests[want] {
-			t.Errorf("track %q: got %v, %v", expr, next, err)
+	for _, tc := range []struct {
+		digest   string
+		platform bool
+		want     string
+	}{
+		{chart, false, "1.1.1"},
+		{bundle, true, "2.0.0"},
+		{bundle, false, ""},
+		{chart, true, ""},
+		{unversioned, true, ""},
+	} {
+		pin := coreapi.Application{Package: coreapi.Package{Registry: "example", Name: "packages/news"}, Digest: tc.digest}
+		version, err := metadata(t.Context(), r, pin, tc.platform, "", nil, server.Client().Transport)
+		if version != tc.want || tc.want == "" && !errors.Is(err, ErrIncompatible) || tc.want != "" && err != nil {
+			t.Errorf("metadata for %+v: %q, %v", tc, version, err)
 		}
-	}
-	main := updaterapi.UpdateTrack{Tag: "main"}
-	next, err := check(main)
-	if err != nil || next.Version != app.Version || next.Digest != dev {
-		t.Fatal("did not select same-version rebuild", next, err)
-	}
-	app = next
-	if _, err := check(updaterapi.UpdateTrack{Semver: "1.1.0"}); err == nil {
-		t.Fatal("replaced a stable pin with different content")
-	}
-	app.Version, app.Digest = "1.1.1", digests["1.1.1"]
-	if _, err := check(main); err == nil {
-		t.Fatal("downgraded from a moving tag")
 	}
 }

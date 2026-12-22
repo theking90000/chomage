@@ -34,7 +34,7 @@ All four fields are required.
 
 ### Release selection
 
-Choose one track. The updater evaluates it separately for each Application.
+Choose one track. Flux evaluates it separately for each Application.
 
 | Track | Eligible artifact |
 | --- | --- |
@@ -43,6 +43,10 @@ Choose one track. The updater evaluates it separately for each Application.
 | `semver: stable` | Highest stable version across all majors |
 | `semver: "1.x"` or `semver: ">=1.4.0 <2.0.0"` | Highest stable version satisfying the range |
 | `tag: main` | Artifact currently selected by this OCI tag, including new digests of the same version |
+
+Flux applies [semantic version constraints](https://fluxcd.io/flux/components/image/imagepolicies/#semver) to stable tags such as `1.2.3`. When you follow a tag such as `main`, the updater reads the version from the release metadata. A new build can change the digest alone or both the version and the digest.
+
+The updater keeps the current pin if it can’t verify the selected release, if the version is older or if the digest of a pinned stable tag has changed. It reports the reason in the policy’s status and checks again on the next reconciliation.
 
 Automatic updates require the current release to be ready and the editor to have write access to the repository. To pause updates, switch to `Notify` or remove the policy. The versions and digests already in Git stay in place.
 

@@ -6,11 +6,13 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"golang.org/x/sync/errgroup"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,7 +25,13 @@ import (
 type controller struct {
 	client.Client
 	live           client.Reader
-	selectArtifact func(context.Context, coreapi.Registry, coreapi.Application, updaterapi.UpdateTrack, bool, string, []byte) (coreapi.Application, error)
+	metadata       func(context.Context, coreapi.Registry, coreapi.Application, bool, string, []byte) (string, error)
+	verifyPlatform func(context.Context, coreapi.Registry, coreapi.Application, string, []byte) error
+}
+
+type target struct {
+	app, registry *object
+	images        []*object
 }
 
 type observation struct {
@@ -60,7 +68,7 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 		}
 		return ctrl.Result{}, nil
 	}
-	if !synced(policy) {
+	if !synced(policy) || policy.GetUID() == "" {
 		return ctrl.Result{}, nil
 	}
 	var p updaterapi.UpdatePolicy
@@ -73,35 +81,24 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	approvalErr := c.live.Get(ctx, key, &approved)
 	// A broken registry or stalled rollout cannot prevent other discoveries.
 	results := make([]observation, len(p.Applications))
-	apps := make([]*object, len(results))
-	registries := make([]*object, len(results))
-	var reads errgroup.Group
-	reads.SetLimit(4)
+	targets := make([]target, len(results))
+	var observations errgroup.Group
+	observations.SetLimit(4)
 	for i, name := range p.Applications {
-		reads.Go(func() error {
-			apps[i], registries[i] = resource("Application"), resource("Registry")
-			target := client.ObjectKey{Namespace: req.Namespace, Name: name}
-			results[i] = c.observe(ctx, target, p.Track, apps[i], registries[i], &approved, approvalErr)
+		observations.Go(func() error {
+			targets[i] = target{app: resource("Application"), registry: resource("Registry")}
+			results[i] = c.observe(ctx, policy, p, name, &targets[i], &approved, approvalErr)
 			return nil
 		})
 	}
-	_ = reads.Wait()
+	_ = observations.Wait()
+	if err := c.pruneImages(ctx, policy, results); err != nil {
+		return ctrl.Result{}, err
+	}
 	interval, _ := time.ParseDuration(p.Interval)
 	for i, result := range results {
-		if !p.AllowsNamespace(source.Application(apps[i].Object).Namespace) {
-			results[i] = result.with("False", "InvalidPolicy", "Use Notify for an isolated Application")
-		} else if p.Mode == "Automatic" && result.Reason == "UpdateAvailable" {
-			state, _, message := source.ApplicationStatus(apps[i].Object)
-			switch state {
-			case "Ready":
-				results[i] = c.publish(ctx, policy, apps[i], registries[i], &approved, result)
-			case "Failed", "Blocked":
-				results[i] = result.with("False", "ApplicationNotReady", message)
-			case "Progressing":
-				results[i] = result.with("Unknown", "ApplicationProgressing", message)
-			default:
-				results[i] = result.with("Unknown", "ApplicationUnknown", message)
-			}
+		if p.Mode == "Automatic" && result.Reason == "UpdateAvailable" {
+			results[i] = c.publish(ctx, policy, targets[i], &approved, result)
 		}
 		// Application changes already enqueue the policy. Avoid repeatedly
 		// fetching artifacts just because a deployment takes time.
@@ -114,8 +111,9 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	return ctrl.Result{RequeueAfter: interval}, c.status(ctx, policy, results)
 }
 
-func (c controller) observe(ctx context.Context, key client.ObjectKey, track updaterapi.UpdateTrack, app, registry *object, approved *core.ConfigMap, approvalErr error) observation {
-	name := key.Name
+func (c controller) observe(ctx context.Context, policy *object, p updaterapi.UpdatePolicy, name string, t *target, approved *core.ConfigMap, approvalErr error) observation {
+	key := client.ObjectKey{Namespace: policy.GetNamespace(), Name: name}
+	app, registry := t.app, t.registry
 	result := observation{Name: name}
 	if err := c.live.Get(ctx, key, app); apierrors.IsNotFound(err) {
 		return result.with("False", "ApplicationMissing", "Check the target name and Flux synchronization")
@@ -126,7 +124,11 @@ func (c controller) observe(ctx context.Context, key client.ObjectKey, track upd
 		return result.with("False", "ApplicationUnavailable", "Check that Flux manages the active Application")
 	}
 	a := source.Application(app.Object)
-	if !coreapi.ValidApplication(name, a.Package, a.Version) || a.Digest != "" && !coreapi.Digest(a.Digest) ||
+	if !p.AllowsNamespace(a.Namespace) {
+		return result.with("False", "InvalidPolicy", "Use Notify for an isolated Application")
+	}
+	current, err := semver.StrictNewVersion(a.Version)
+	if err != nil || !coreapi.ValidApplication(name, a.Package, a.Version) || a.Digest != "" && !coreapi.Digest(a.Digest) ||
 		name == coreapi.PlatformName && !a.ValidPlatform() {
 		return result.with(source.ConditionFor("InvalidApplication", ""))
 	}
@@ -142,21 +144,67 @@ func (c controller) observe(ctx context.Context, key client.ObjectKey, track upd
 	if reason != "RegistryApproved" {
 		return result.with(source.ConditionFor(reason, key.Name))
 	}
-	if _, ok := r.Path(a.Package); !ok {
+	path, ok := r.Path(a.Package)
+	if !ok {
 		return result.with(source.ConditionFor("InvalidPackage", key.Name))
 	}
-	candidate, err := c.selectArtifact(ctx, r, a, track, name == coreapi.PlatformName, user, token)
-	switch {
-	case err != nil:
-		return result.with("False", "DiscoveryFailed", "Check artifact availability, registry access and the update track")
-	case candidate.Version == a.Version && candidate.Digest == a.Digest:
-		return result.with("True", "UpToDate", "The declared version and digest match the selected artifact")
-	case !coreapi.Digest(candidate.Digest) || !coreapi.ValidApplication(name, a.Package, candidate.Version):
-		return result.with("False", "InvalidArtifact", "Check the published artifact version and digest")
-	default:
-		result.AvailableVersion, result.AvailableDigest = candidate.Version, candidate.Digest
-		return result.with("True", "UpdateAvailable", "A new pin is available for review")
+	var secret string
+	if r.Credential != "" {
+		secret = coreapi.ChartSecret(key.Name)
 	}
+	t.images = imageChildren(policy, p, name, path, secret, current)
+	result = c.reflectImages(ctx, policy, t.images, result)
+	if result.Reason != "" {
+		return result
+	}
+	ref, _, _ := unstructured.NestedMap(t.images[1].Object, "status", "latestRef")
+	tag, _ := ref["tag"].(string)
+	digest, _ := ref["digest"].(string)
+	if ref["name"] != path || !coreapi.Digest(digest) || tag == "" || p.Track.Tag != "" && tag != p.Track.Tag {
+		return result.with("Unknown", "SelectionPending", "Waiting for a matching Flux image reference and digest")
+	}
+	if digest == a.Digest && (p.Track.Tag != "" || tag == a.Version) {
+		return result.with("True", "UpToDate", "The declared version and digest match the selected artifact")
+	}
+
+	// Only read metadata at the immutable digest Flux selected. A branch
+	// can publish several digests at one version or advance both at once.
+	pin := a
+	pin.Digest = digest
+	platform := name == coreapi.PlatformName
+	pin.Version, err = c.metadata(ctx, r, pin, platform, user, token)
+	if err != nil {
+		return result.with("False", "MetadataUnavailable", "Check the selected artifact type, metadata and registry access")
+	}
+	version, err := semver.StrictNewVersion(pin.Version)
+	if err != nil || !coreapi.ValidApplication(name, a.Package, pin.Version) ||
+		p.Track.Tag == "" && (tag != pin.Version || version.Prerelease() != "") {
+		return result.with("False", "InvalidArtifact", "Check the selected release version and tag")
+	}
+	result.AvailableVersion, result.AvailableDigest = pin.Version, pin.Digest
+	if version.LessThan(current) {
+		return result.with("False", "Downgrade", "The selected version is older than the declared pin")
+	}
+	if p.Track.Tag == "" && pin.Version == a.Version && a.Digest != "" {
+		return result.with("False", "DigestChanged", "The pinned stable version was republished with a different digest")
+	}
+	if p.Mode == "Automatic" {
+		state, _, message := source.ApplicationStatus(app.Object)
+		switch state {
+		case "Ready":
+			// Self-update can activate this pin without CLI preflight.
+			if platform && c.verifyPlatform(ctx, r, pin, user, token) != nil {
+				return result.with("False", "BundleUnverified", "Check the selected platform bundle and registry access")
+			}
+		case "Failed", "Blocked":
+			return result.with("False", "ApplicationNotReady", message)
+		case "Progressing":
+			return result.with("Unknown", "ApplicationProgressing", message)
+		default:
+			return result.with("Unknown", "ApplicationUnknown", message)
+		}
+	}
+	return result.with("True", "UpdateAvailable", "A new pin is available for review")
 }
 
 func (c controller) status(ctx context.Context, policy *object, results []observation) error {

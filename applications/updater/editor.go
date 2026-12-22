@@ -32,7 +32,7 @@ type editorClient struct {
 // Bootstrap grants the updater read access to the editor's public CA only.
 // Refresh both the CA and the projected, audience-specific token on every
 // transaction. Redirects must never receive the token.
-func (c controller) publish(ctx context.Context, policy, app, registry *object, approved *core.ConfigMap, result observation) observation {
+func (c controller) publish(ctx context.Context, policy *object, t target, approved *core.ConfigMap, result observation) observation {
 	var cm core.ConfigMap
 	key := client.ObjectKey{Namespace: coreapi.EditorNamespace, Name: "chomage-editor-tls"}
 	pool := x509.NewCertPool()
@@ -53,18 +53,23 @@ func (c controller) publish(ctx context.Context, policy, app, registry *object, 
 	api := editorClient{http: h, token: string(token)}
 	return api.update(ctx, result, func() bool {
 		// A rollout can fail, or the policy can be removed, during preview.
-		for _, previous := range []*object{policy, registry, app} {
-			now := resource(previous.GetKind())
-			if previous.GetUID() == "" || previous.GetResourceVersion() == "" ||
-				c.live.Get(ctx, client.ObjectKeyFromObject(previous), now) != nil || !synced(now) ||
-				now.GetUID() != previous.GetUID() || now.GetResourceVersion() != previous.GetResourceVersion() {
+		for _, previous := range append([]*object{policy, t.registry, t.app}, t.images...) {
+			if !c.unchanged(ctx, previous) {
 				return false
 			}
 		}
 		var current core.ConfigMap
 		return c.live.Get(ctx, client.ObjectKeyFromObject(approved), &current) == nil &&
 			current.UID == approved.UID && current.ResourceVersion == approved.ResourceVersion
-	}, policy, registry, app)
+	}, policy, t.registry, t.app)
+}
+
+func (c controller) unchanged(ctx context.Context, previous *object) bool {
+	now := &object{}
+	now.SetGroupVersionKind(previous.GroupVersionKind())
+	return previous.GetUID() != "" && previous.GetResourceVersion() != "" &&
+		c.live.Get(ctx, client.ObjectKeyFromObject(previous), now) == nil &&
+		now.GetUID() == previous.GetUID() && now.GetResourceVersion() == previous.GetResourceVersion()
 }
 
 func (e editorClient) request(ctx context.Context, path string, body any, response any) int {
