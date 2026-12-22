@@ -35,10 +35,10 @@ func (f *fakeAPI) platformChildren(k *client) {
 	ready := func(o obj, reason string) {
 		o["status"] = obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1, "reason": reason}}}
 	}
-	cluster := live(intent.CoreAPIVersion, "Cluster", intent.DefaultWorkloads, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}})
+	cluster := live(intent.APIVersion("Cluster"), "Cluster", intent.DefaultWorkloads, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}})
 	labels(cluster, flux.Binding, intent.DefaultSync)
 	want := k.config.Applications[intent.PlatformName]
-	app := live(intent.CoreAPIVersion, "Application", intent.DefaultWorkloads, intent.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
+	app := live(intent.APIVersion("Application"), "Application", intent.DefaultWorkloads, intent.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
 	labels(app, flux.Binding, intent.DefaultSync)
 	ready(app, "Reconciled")
 
@@ -81,7 +81,7 @@ func TestApplicationHealth(t *testing.T) {
 	}
 	for _, name := range []string{"ready", "failed", "stale", "changed", "blocked", "deploying"} {
 		k.config.Applications[name] = intent.Application{Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: obj{"count": 2}}
-		o := kubernetes.Resource(intent.CoreAPIVersion, "Application", "chomage-apps", name, obj{
+		o := kubernetes.Resource(intent.APIVersion("Application"), "Application", "chomage-apps", name, obj{
 			"spec":   obj{"package": obj{"registry": "packages", "name": "http"}, "version": "1.0.0", "values": obj{"count": 2}},
 			"status": obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "reason": "ReleaseReady", "observedGeneration": 1}}},
 		})

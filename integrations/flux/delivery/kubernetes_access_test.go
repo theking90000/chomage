@@ -147,6 +147,25 @@ func TestRejectDriftedControllerAndInstallerGrants(t *testing.T) {
 		t.Fatal("accepted drifted operator grant")
 	}
 	rule["verbs"] = []any{"get"}
+	policy := "ValidatingAdmissionPolicyBinding//" + flux.PermissionRules
+	binding := f.live[policy]
+	delete(f.live, policy)
+	if _, err := k.inspectAll(ctx, k.desired()); err == nil {
+		t.Fatal("accepted an active CRD installer without Permission admission")
+	}
+	f.live[policy] = binding
+	// A larger local catalog cannot authorize expansion of an existing grant.
+	installer := f.live["ClusterRole//"+flux.CRDInstaller]
+	for _, entry := range installer["rules"].([]any) {
+		rule := entry.(obj)
+		if names, ok := rule["resourceNames"].([]any); ok {
+			rule["resourceNames"] = names[:len(names)-1]
+			if _, err := k.inspectAll(ctx, k.desired()); err == nil {
+				t.Fatal("silently expanded the CRD installer scope")
+			}
+			rule["resourceNames"] = names
+		}
+	}
 	// A foreign binding must block the initial grant of the installer role.
 	for _, id := range []string{
 		"ClusterRole//" + flux.CRDInstaller, "ClusterRoleBinding//" + flux.CRDInstaller,

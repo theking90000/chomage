@@ -37,7 +37,19 @@ def stage(context):
     ignore = git("cat-file", "blob", ":" + IGNORE)
     rules = [s for s in ignore.decode().splitlines() if s and not s.startswith("#")]
     require(rules and rules.pop(0) == "**", "expected default-deny context")
-    paths = {IGNORE, RECIPE}
+    owners = "distribution/crds/owners.txt"
+    selection = git("cat-file", "blob", ":" + owners)
+    rules.remove("!" + owners)
+    rules.remove("!applications/*/crds/*.yaml")
+    paths = {IGNORE, RECIPE, owners}
+    for owner in selection.decode().strip().split("\n"):
+        require(re.fullmatch(r"[a-z][a-z0-9-]*", owner), "invalid CRD owner")
+        prefix = f"applications/{owner}/crds/"
+        files = git("ls-files", "-z", "--", prefix).decode().split("\0")[:-1]
+        schemas = [f for f in files if f.endswith(".yaml")]
+        require(schemas and all(re.fullmatch(re.escape(prefix) + r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\.yaml", f)
+                                for f in schemas), "missing or unsafe CRD source")
+        paths.update(schemas)
     for rule in rules:
         require(re.fullmatch(r"!(?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*\."
                              r"(?:go|mod|sum|json|html|tsx?|css|sha256)", rule, re.ASCII),
@@ -52,7 +64,7 @@ def stage(context):
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(git("cat-file", "blob", oid))
         destination.chmod(0o644)
-    require(not paths and (context / IGNORE).read_bytes() == ignore,
+    require(not paths and (context / IGNORE).read_bytes() == ignore and (context / owners).read_bytes() == selection,
             "missing or changed Git index inputs")
     lock = json.loads((context / "applications/dashboard/frontend/package-lock.json").read_bytes())
     for name, package in lock["packages"].items():
@@ -175,11 +187,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new OCI layout directory under an existing parent")
     cache = parser.add_mutually_exclusive_group()
+    cache.add_argument("--stage-only", action="store_true", help="prepare a restricted build context for CI")
     cache.add_argument("--offline", action="store_true", help="use only previously cached build layers")
     cache.add_argument("--no-cache", action="store_true", help="rebuild all layers to check repeatability")
     args = parser.parse_args()
     os.umask(0o022)
     try:
-        build(args.output, args.offline, args.no_cache)
+        if args.stage_only:
+            args.output.mkdir()
+            stage(args.output)
+        else:
+            build(args.output, args.offline, args.no_cache)
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         parser.error(str(err))

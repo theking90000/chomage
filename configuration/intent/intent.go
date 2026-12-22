@@ -34,6 +34,10 @@ type Config struct {
 	// declaration map for references outside the enrolled machine set.
 	declaredMachines map[string]Machine
 
+	// Declarations whose domain logic belongs entirely to an Application.
+	// Keep them available for Split without requiring a Go projection.
+	untyped []Resource[map[string]any]
+
 	Cluster          Cluster
 	Tunnel           *ResolvedNetwork            `yaml:"-"`          // Management network resolved at bootstrap.
 	Additional       map[string]*ResolvedNetwork `json:"-" yaml:"-"` // Other resolved networks on managed machines.
@@ -183,23 +187,23 @@ func badYAML(err error) error {
 	return errors.New(msg)
 }
 
-func checkTree(node *yaml.Node, path ...string) error {
+func checkTree(kind GroupKind, node *yaml.Node, path ...string) error {
 	if node == nil || len(path) > 32 {
 		return errors.New("configuration nesting exceeds the limit")
 	}
 	if node.Anchor != "" || node.Alias != nil || node.Style&yaml.TaggedStyle != 0 || node.Tag == "!!merge" || node.Tag == "!!null" {
 		return fmt.Errorf("line %d, null values, anchors, aliases, merges and tags are forbidden", node.Line)
 	}
-	if slices.Equal(path, []string{"spec", "track"}) && node.Kind == yaml.MappingNode && len(node.Content) != 2 {
+	if kind == (GroupKind{UpdaterGroup, "UpdatePolicy"}) && slices.Equal(path, []string{"spec", "track"}) && node.Kind == yaml.MappingNode && len(node.Content) != 2 {
 		return fmt.Errorf("line %d, expected exactly one of spec.track.semver or spec.track.tag", node.Line)
 	}
 	if node.Kind == yaml.ScalarNode {
-		if slices.Equal(path, []string{"spec", "relay"}) || slices.Equal(path, []string{"spec", "operator", "selfUpdate"}) ||
-			slices.Equal(path, []string{"spec", "updater", "platform"}) {
+		if kind == (GroupKind{NetworkingGroup, "NetworkMember"}) && slices.Equal(path, []string{"spec", "relay"}) ||
+			kind == (GroupKind{CoreGroup, "Cluster"}) && (slices.Equal(path, []string{"spec", "operator", "selfUpdate"}) || slices.Equal(path, []string{"spec", "updater", "platform"})) {
 			if node.Tag != "!!bool" || (node.Value != "true" && node.Value != "false") {
 				return fmt.Errorf("line %d, %s requires unquoted true or false", node.Line, strings.Join(path, "."))
 			}
-		} else if !validScalar(node, path) {
+		} else if !validScalar(kind, node, path) {
 			return fmt.Errorf("line %d, quote ambiguous strings and use lossless decimal numbers", node.Line)
 		}
 	}
@@ -212,7 +216,7 @@ func checkTree(node *yaml.Node, path ...string) error {
 					return fmt.Errorf("line %d, expected a string key", c.Line)
 				}
 				// Check the key before a boolean value can trigger the ambiguous-string diagnostic.
-				if slices.Equal(path, []string{"spec", "operator"}) && c.Value != "selfUpdate" {
+				if kind == (GroupKind{CoreGroup, "Cluster"}) && slices.Equal(path, []string{"spec", "operator"}) && c.Value != "selfUpdate" {
 					return fmt.Errorf("line %d, unknown field in spec.operator, expected spec.operator.selfUpdate", c.Line)
 				}
 			} else {
@@ -221,7 +225,7 @@ func checkTree(node *yaml.Node, path ...string) error {
 		case yaml.SequenceNode:
 			sub = append(path, "")
 		}
-		if err := checkTree(c, sub...); err != nil {
+		if err := checkTree(kind, c, sub...); err != nil {
 			return err
 		}
 	}
@@ -234,21 +238,24 @@ var ambiguousString = regexp.MustCompile(`^(?:[yYnN]|yes|Yes|YES|no|No|NO|on|On|
 
 // Inspect the original tags before yaml.v3 can coerce a boolean into a
 // string identity. checkTree handles the explicitly boolean fields first.
-func validScalar(n *yaml.Node, path []string) bool {
+func validScalar(kind GroupKind, n *yaml.Node, path []string) bool {
 	if n.Tag == "!!str" {
 		return n.Style != 0 || !ambiguousString.MatchString(n.Value)
 	}
-	if len(path) < 3 || path[0] != "spec" {
+	if len(path) < 2 || path[0] != "spec" {
 		return false
 	}
-	path = path[1:]
-	if len(path) == 2 && (path[0] == "identity" && path[1] == "bytes" || path[0] == "provisioning" && path[1] == "port") {
+	if kind == (GroupKind{CoreGroup, "Cluster"}) {
+		return false
+	}
+	if kind == (GroupKind{CoreGroup, "Machine"}) && slices.Equal(path, []string{"spec", "identity", "bytes"}) {
 		return n.Tag == "!!int" && json.Valid([]byte(n.Value))
 	}
-	if path[0] != "values" || len(path) == 2 && path[1] == "machine" {
+	if kind == (GroupKind{CoreGroup, "Application"}) && slices.Equal(path, []string{"spec", "values", "machine"}) {
 		return false
 	}
-	return n.Tag == "!!bool" || (n.Tag == "!!int" || n.Tag == "!!float") && losslessNumber(n.Value)
+	return n.Tag == "!!bool" && (n.Value == "true" || n.Value == "false") ||
+		(n.Tag == "!!int" || n.Tag == "!!float") && losslessNumber(n.Value)
 }
 
 // The JSON patch step uses float64. Reject non-decimal YAML forms and

@@ -25,6 +25,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -107,9 +108,9 @@ func (a localAPI) instanceSchemas(t *testing.T) {
 		"clusters": {"talos": "v1.14.8", "kubernetes": "v1.37.1", "flux": "v2.10.2", "trust": obj{"systemUID": "old", "joining": "west", "pending": "installing"}},
 		"machines": {"role": "controlplane"},
 	}
+	schemas := distribution.Schemas()
 	for _, name := range []string{"clusters", "machines", "clustermembers"} {
-		raw, err := os.ReadFile("/crds/" + name + ".yaml")
-		must(t, err)
+		raw := schemas["core/crds/"+name+".yaml"]
 		var schema obj
 		must(t, yaml.Unmarshal(raw, &schema))
 		version := child(schema, "spec")["versions"].([]any)[0].(obj)
@@ -124,7 +125,7 @@ func (a localAPI) instanceSchemas(t *testing.T) {
 			must(t, err)
 		}
 		apply(encode(t, schema))
-		_, err = a.run(ctx, nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/"+name+".chomage.dev")
+		_, err := a.run(ctx, nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/"+name+".chomage.dev")
 		must(t, err)
 		if stored := legacy[name]; stored != nil {
 			kind := child(child(schema, "spec"), "names")["kind"]
@@ -407,7 +408,7 @@ func (a localAPI) controllerAccess(t *testing.T) {
 		}
 		if o.Kind == "Namespace" || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.OperatorSync ||
 			o.Metadata.Name == flux.NetworkController || o.Metadata.Name == flux.PermissionController || o.Metadata.Name == flux.SelfUpdate ||
-			o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == intent.CRDSource ||
+			o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.PermissionRules || o.Metadata.Name == intent.CRDSource ||
 			o.Kind == "OCIRepository" && o.Metadata.Name == intent.PlatformSource {
 			create(o)
 		}
@@ -470,8 +471,7 @@ func (a localAPI) schemaAccess(t *testing.T) {
 	a.namedAccess(t, ns, flux.CRDInstaller, "", "patch", group, resource, "outside.example.org", false)
 	a.namedAccess(t, ns, flux.CRDInstaller, "", "delete", group, resource, "permissions.editor.chomage.dev", false)
 	a.checkAccess(t, ns, flux.CRDInstaller, ns, "get", "", "secrets", false)
-	raw, err := os.ReadFile("/crds/permissions.yaml")
-	must(t, err)
+	raw := distribution.Schemas()["editor/crds/permissions.yaml"]
 	var schema obj
 	must(t, yaml.Unmarshal(raw, &schema))
 	child(schema, "metadata")["labels"] = obj{
@@ -485,13 +485,13 @@ func (a localAPI) schemaAccess(t *testing.T) {
 	}
 	must(t, apply())
 	must(t, apply())
-	_, err = a.run(t.Context(), nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/permissions.editor.chomage.dev")
+	_, err := a.run(t.Context(), nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/permissions.editor.chomage.dev")
 	must(t, err)
 	for _, target := range []string{intent.NetworkingGroup, intent.CoreGroup} {
 		rule := obj{"apiGroups": []string{target}, "resources": []string{"networkmembers"}, "verbs": []string{"list"}}
 		permission := obj{"apiVersion": intent.APIVersion("Permission"), "kind": "Permission", "metadata": obj{"name": "read", "namespace": "default"}, "spec": obj{"application": "console", "rules": []obj{rule}}}
 		_, err = a.run(t.Context(), encode(t, permission), "create", "--dry-run=server", "--validate=ignore", "-f", "-")
-		if (err == nil) != (target == intent.NetworkingGroup) {
+		if (err == nil) != (target == intent.NetworkingGroup) || err != nil && !strings.Contains(err.Error(), "Forbidden") {
 			t.Fatalf("unexpected Permission admission for group %s: %v", target, err)
 		}
 	}
@@ -505,9 +505,8 @@ func (a localAPI) schemaAccess(t *testing.T) {
 func (a localAPI) kubernetesAccess(t *testing.T) {
 	ctx := t.Context()
 	k := a.binding(t)
-	raw, err := os.ReadFile("/crds/kubernetesaccesses.yaml")
-	must(t, err)
-	_, err = a.run(ctx, raw, "create", "--validate=strict", "--as=system:serviceaccount:"+intent.PlatformNamespace+":"+flux.CRDInstaller, "-f", "-")
+	raw := distribution.Schemas()["core/crds/kubernetesaccesses.yaml"]
+	_, err := a.run(ctx, raw, "create", "--validate=strict", "--as=system:serviceaccount:"+intent.PlatformNamespace+":"+flux.CRDInstaller, "-f", "-")
 	must(t, err)
 	_, err = a.run(ctx, nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/kubernetesaccesses.chomage.dev")
 	must(t, err)

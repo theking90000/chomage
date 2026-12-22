@@ -1,16 +1,55 @@
 package resources
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/google/cel-go/cel"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 	"go.yaml.in/yaml/v3"
 )
+
+func admissionProgram(t *testing.T, expression string) cel.Program {
+	t.Helper()
+	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast, issues := env.Compile(expression)
+	if issues.Err() != nil {
+		t.Fatal(issues.Err())
+	}
+	program, err := env.Program(ast)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return program
+}
+
+func TestPermissionAdmission(t *testing.T) {
+	type fields = kubernetes.Fields
+	spec := permissionAdmission()[0].Fields["spec"].(fields)
+	program := admissionProgram(t, spec["validations"].([]fields)[0]["expression"].(string))
+	check := func(groups, resources []string, want bool) {
+		t.Helper()
+		rules := []fields{{"apiGroups": groups, "resources": resources}}
+		value, _, err := program.Eval(fields{"object": fields{"spec": fields{"rules": rules}}})
+		if err != nil || value.Value() != want {
+			t.Fatalf("admission for %v %v expected %t, got %v (%v)", groups, resources, want, value, err)
+		}
+	}
+	for _, d := range intent.ResourceKinds() {
+		check([]string{d.Group}, []string{d.Resource}, true)
+		check([]string{d.Group}, []string{"*"}, true)
+	}
+	check([]string{intent.CoreGroup}, intent.EditorSubresources(), true)
+	check([]string{intent.EditorGroup}, []string{"keys/ciphertext"}, false)
+	check([]string{intent.CoreGroup}, []string{"machines", "networks"}, false)
+	check([]string{intent.CoreGroup, intent.NetworkingGroup}, []string{"machines"}, false)
+	check([]string{"unknown.example.org"}, []string{"*"}, false)
+}
 
 func TestSchemaInstaller(t *testing.T) {
 	type fields = kubernetes.Fields
@@ -34,22 +73,11 @@ func TestSchemaInstaller(t *testing.T) {
 			t.Fatal("bootstrap must not install schemas directly")
 		}
 	}
-	files, err := filepath.Glob("../../../distribution/crds/*/*.yaml")
-	if err != nil || len(files) == 0 || len(names) != len(files) {
-		t.Fatal("schema files and installer grants disagree", err)
+	files := distribution.Schemas()
+	if len(files) == 0 || len(names) != len(files) {
+		t.Fatal("schema files and installer grants disagree")
 	}
-	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ast, issues := env.Compile(expression)
-	if issues.Err() != nil {
-		t.Fatal(issues.Err())
-	}
-	program, err := env.Program(ast)
-	if err != nil {
-		t.Fatal(err)
-	}
+	program := admissionProgram(t, expression)
 	check := func(o kubernetes.Object, old any, want bool) {
 		t.Helper()
 		value, _, e := program.Eval(fields{"object": fields{"metadata": fields{"name": o.Metadata.Name}, "spec": o.Fields["spec"]}, "oldObject": old})
@@ -57,23 +85,10 @@ func TestSchemaInstaller(t *testing.T) {
 			t.Fatalf("admission for %s expected %t, got %v (%v)", o.Metadata.Name, want, value, e)
 		}
 	}
-	for _, path := range files {
-		raw, e := os.ReadFile(path)
-		if e != nil {
-			t.Fatal(e)
-		}
+	for path, raw := range files {
 		var o kubernetes.Object
-		if e = yaml.Unmarshal(raw, &o); e != nil || o.Kind != "CustomResourceDefinition" || !slices.Contains(names, o.Metadata.Name) {
+		if e := yaml.Unmarshal(raw, &o); e != nil || o.Kind != "CustomResourceDefinition" || !slices.Contains(names, o.Metadata.Name) {
 			t.Fatal("unapproved schema entry", path, e)
-		}
-		var crd struct {
-			Spec struct {
-				Group string
-				Names struct{ Kind, Plural string }
-			}
-		}
-		if err := yaml.Unmarshal(raw, &crd); err != nil || intent.ResourceName(crd.Spec.Group, crd.Spec.Names.Kind) != crd.Spec.Names.Plural || crd.Spec.Names.Plural+"."+crd.Spec.Group != o.Metadata.Name {
-			t.Fatal("editor and schema resource names disagree", path)
 		}
 		check(o, nil, true)
 		prior := fields{OwnerLabel: "unrelated"}
@@ -82,12 +97,28 @@ func TestSchemaInstaller(t *testing.T) {
 		prior["kustomize.toolkit.fluxcd.io/name"], prior["kustomize.toolkit.fluxcd.io/namespace"] = intent.CRDSource, intent.PlatformNamespace
 		check(o, old, true)
 		spec := o.Fields["spec"].(fields)
-		spec["group"] = "foreign.example.org"
+		versions := spec["versions"].([]any)
+		version := versions[0].(fields)
+		spec["versions"] = append(versions, fields{"name": "v2", "served": true, "storage": false})
 		check(o, nil, false)
-		spec["group"] = crd.Spec.Group
-		spec["names"].(fields)["kind"] = "Other"
-		check(o, nil, false)
-		spec["names"].(fields)["kind"] = crd.Spec.Names.Kind
+		spec["versions"] = versions
+		for _, change := range []struct {
+			target fields
+			key    string
+			value  any
+		}{
+			{version, "name", "unapproved"},
+			{version, "served", false},
+			{version, "storage", false},
+			{spec, "group", "foreign.example.org"},
+			{spec["names"].(fields), "kind", "Other"},
+			{spec["names"].(fields), "plural", "others"},
+		} {
+			original := change.target[change.key]
+			change.target[change.key] = change.value
+			check(o, nil, false)
+			change.target[change.key] = original
+		}
 		o.Metadata.Name = "others.chomage.dev"
 		check(o, nil, false)
 	}

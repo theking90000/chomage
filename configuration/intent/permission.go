@@ -44,6 +44,12 @@ func ValidatePermission(p editorapi.Permission) error {
 	return nil
 }
 
+// EditorSubresources lists the additional operations that protect fields of
+// core declarations. They are never included in a wildcard read.
+func EditorSubresources() []string {
+	return []string{"keys/ciphertext", "applications/namespace", "applications/platform", "registries/platform", "registries/credential"}
+}
+
 func validatePermissionRule(r editorapi.PermissionRule) error {
 	if len(r.APIGroups) != 1 {
 		return errors.New("apiGroups must contain exactly one resource group")
@@ -78,16 +84,16 @@ func validatePermissionRule(r editorapi.PermissionRule) error {
 		}
 	}
 	for _, resource := range r.Resources {
-		switch resource {
-		case "*":
+		switch {
+		case resource == "*":
 			if write || len(r.Resources) != 1 {
 				return errors.New("use '*' alone for base resource reads")
 			}
-		case "keys/ciphertext":
+		case resource == "keys/ciphertext":
 			if group != CoreGroup || write || slices.Contains(r.Verbs, "list") {
 				return errors.New("keys/ciphertext supports named get only in the core group")
 			}
-		case "applications/namespace", "applications/platform", "registries/platform", "registries/credential":
+		case slices.Contains(EditorSubresources(), resource):
 			if group != CoreGroup || read {
 				return errors.New("namespace, platform and credential subresources require write verbs in the core group")
 			}

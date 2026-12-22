@@ -16,6 +16,8 @@ Before applying changes, delivery rechecks the clean checkout and exact remote r
 
 The CLI creates three Kustomizations in `chomage-sync`. The [platform inventory](../resources/platform.go) limits which releases and installers the bundle can use.
 
+The CLI derives the CRD installer grants and admission policies from the [resource catalog](../../../configuration/catalog/). Each definition must match the approved group, kind, plural and version. Admission checks the resources in each Permission rule against the same catalog. Bootstrap stops if the installer is already active without the Permission policy or its binding. Such installations need a separate migration before upgrading.
+
 | Kustomization | Input | Installer |
 | --- | --- | --- |
 | `chomage-crds` | Resource definitions from the pinned OCI bundle | `chomage-crds-install` applies approved definitions. Pruning is disabled and the installer cannot delete them. |

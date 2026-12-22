@@ -212,7 +212,7 @@ func (view visibility) list(w http.ResponseWriter, r *http.Request, base string,
 	for id, spec := range declarations {
 		if view.kinds[id.GroupKind()] && (name == "" || name == id.Name) {
 			resources = append(resources, declaration{
-				APIVersion: id.Group + "/v1", Kind: id.Kind, Metadata: intent.Metadata{Name: id.Name},
+				APIVersion: id.GroupKind().APIVersion(), Kind: id.Kind, Metadata: intent.Metadata{Name: id.Name},
 				Spec: visibleSpec(id, spec, view.ciphertext),
 			})
 		}

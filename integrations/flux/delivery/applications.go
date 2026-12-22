@@ -32,7 +32,7 @@ func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 	var apps []kubernetes.Object
 	for _, name := range k.config.ApplicationNames() {
 		if name != intent.PlatformName {
-			apps = append(apps, kubernetes.Resource(intent.CoreAPIVersion, "Application", intent.DefaultWorkloads, name, nil))
+			apps = append(apps, kubernetes.Resource(intent.APIVersion("Application"), "Application", intent.DefaultWorkloads, name, nil))
 		}
 	}
 	if len(apps) == 0 {

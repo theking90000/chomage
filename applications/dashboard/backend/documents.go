@@ -75,7 +75,7 @@ func readSnapshot(resources []resource) snapshot {
 		files: intent.Files{}, specs: map[string]fields{}, docs: map[string][]document{}, sources: map[editor.Identity]string{}, templates: map[string]document{}}
 	for _, r := range resources {
 		name := r.Metadata.Name
-		if !intent.Name(name) || r.APIVersion != intent.CoreAPIVersion {
+		if !intent.Name(name) || r.APIVersion != (intent.GroupKind{Group: intent.CoreGroup, Kind: r.Kind}).APIVersion() {
 			continue
 		}
 		var node yaml.Node

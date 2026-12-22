@@ -15,14 +15,11 @@ WORKDIR /src
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=https://proxy.golang.org
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
-COPY applications/core/api/ ./applications/core/api/
-COPY applications/editor/api/ ./applications/editor/api/
-COPY applications/networking/api/ ./applications/networking/api/
-COPY applications/updater/api/ ./applications/updater/api/
-COPY configuration/intent/ ./configuration/intent/
-COPY configuration/editor/ ./configuration/editor/
-COPY integrations/flux/source/ ./integrations/flux/source/
-COPY applications/dashboard/backend/ ./applications/dashboard/backend/
+# The staged context contains only the approved sources and selected CRDs.
+COPY applications/ ./applications/
+COPY distribution/ ./distribution/
+COPY configuration/ ./configuration/
+COPY integrations/ ./integrations/
 ARG TARGETARCH
 RUN --network=none GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" \
     -o /out/dashboard ./applications/dashboard/backend

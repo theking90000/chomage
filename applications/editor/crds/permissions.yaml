@@ -42,35 +42,7 @@ spec:
                   items:
                     type: object
                     required: [apiGroups, resources, verbs]
-                    oneOf:
-                      - properties:
-                          apiGroups:
-                            items:
-                              enum: [chomage.dev]
-                          resources:
-                            items:
-                              enum: ["*", applications, clusters, registries, machines, retiredmachines, clustermembers, keys, kubernetesaccesses, applications/platform, applications/namespace, registries/platform, registries/credential, keys/ciphertext]
-                      - properties:
-                          apiGroups:
-                            items:
-                              enum: [networking.chomage.dev]
-                          resources:
-                            items:
-                              enum: ["*", networks, networkmembers, clusteraccesses]
-                      - properties:
-                          apiGroups:
-                            items:
-                              enum: [editor.chomage.dev]
-                          resources:
-                            items:
-                              enum: ["*", permissions]
-                      - properties:
-                          apiGroups:
-                            items:
-                              enum: [updater.chomage.dev]
-                          resources:
-                            items:
-                              enum: ["*", updatepolicies]
+                    # Bootstrap checks group and resource membership against the selected CRDs.
                     properties:
                       apiGroups:
                         type: array

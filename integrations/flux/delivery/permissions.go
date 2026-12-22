@@ -49,7 +49,7 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 	}
 	var apps []kubernetes.Object
 	for _, name := range slices.Sorted(maps.Keys(uids)) {
-		apps = append(apps, kubernetes.Resource(intent.CoreAPIVersion, "Application", intent.DefaultWorkloads, name, nil))
+		apps = append(apps, kubernetes.Resource(intent.APIVersion("Application"), "Application", intent.DefaultWorkloads, name, nil))
 	}
 	live, err := k.readAll(ctx, apps)
 	if apierrors.IsNotFound(err) {

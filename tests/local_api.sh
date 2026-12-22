@@ -47,8 +47,6 @@ cp "$cache/kube-apiserver" "$cache/kubectl-1.37" "$tools/"
 tar -xOzf "$cache/etcd.tar.gz" etcd-v3.7.0-linux-amd64/etcd > "$tools/etcd"
 tar -xOzf "$cache/flux.tar.gz" flux > "$tools/flux"
 chmod 0500 "$tools"/*
-mkdir "$tools/crds"
-cp distribution/crds/*/*.yaml "$tools/crds/"
 CGO_ENABLED=0 GOPROXY=off GOENV=off GOTOOLCHAIN=local GOWORK=off go test -buildvcs=false \
     -c -tags localapi -o "$tools/check" ./integrations/flux/delivery
 
@@ -60,7 +58,6 @@ bwrap --unshare-user --unshare-net --unshare-pid --unshare-ipc --unshare-uts \
     --clearenv --setenv PATH /bin --setenv HOME /tmp --setenv GOMAXPROCS 2 \
     --ro-bind "$tools" /bin \
     --ro-bind tests/fixtures/offline/chomage.yaml /tests/fixtures/offline/chomage.yaml \
-    --ro-bind "$tools/crds" /crds \
     --ro-bind applications/dashboard/examples/console.yaml /examples/console.yaml \
     --dev /dev --proc /proc --size 536870912 --tmpfs /tmp --chmod 0700 /tmp \
     --remount-ro / --chdir /tmp /bin/check -test.v -test.run '^TestLocalAPI$' -test.timeout 4m

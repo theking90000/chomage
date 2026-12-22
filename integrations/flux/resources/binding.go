@@ -76,9 +76,11 @@ func PullSecret(namespace string, auth []byte) kubernetes.Object {
 func instanceRole(c intent.Config) kubernetes.Object {
 	verbs := resourceVerbs()
 	var rules []kubernetes.Fields
+	var applications string
 	byGroup := map[string][]string{}
 	for _, d := range intent.ResourceKinds() {
 		if d.Group == intent.CoreGroup && d.Kind == "Application" {
+			applications = d.Resource
 			continue
 		}
 		byGroup[d.Group] = append(byGroup[d.Group], d.Resource)
@@ -87,8 +89,8 @@ func instanceRole(c intent.Config) kubernetes.Object {
 		rules = append(rules, kubernetes.Fields{"apiGroups": []string{group}, "resources": byGroup[group], "verbs": verbs})
 	}
 	// Application writes can delegate workload creation. Grant them separately.
-	if len(c.Applications) != 0 {
-		rules = append(rules, kubernetes.Fields{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications"}, "verbs": verbs})
+	if len(c.Applications) != 0 && applications != "" {
+		rules = append(rules, kubernetes.Fields{"apiGroups": []string{intent.CoreGroup}, "resources": []string{applications}, "verbs": verbs})
 	}
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Reconciler, kubernetes.Fields{"rules": rules})
 }
@@ -131,6 +133,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	if c.PlatformRef() != "" {
 		objects = append(objects, crdResources()...)
+		objects = append(objects, permissionAdmission()...)
 		objects = append(objects, operatorResources(verbs)...)
 		objects = append(objects, statusControllers()...)
 		objects = append(objects, editorResources(syncNS, verbs)...)

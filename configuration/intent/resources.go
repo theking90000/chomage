@@ -8,6 +8,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/configuration/catalog"
 )
 
 func (c Config) ClusterResource() coreapi.ClusterSpec {
@@ -63,6 +64,18 @@ func (f Files) compile(draft bool) (Config, error) {
 	for _, r := range rr {
 		id := r.doc.ID()
 		name := id.Name
+		var spec map[string]any
+		if err := r.doc.Spec.Decode(&spec); err != nil {
+			return Config{}, fmt.Errorf("%s document %d, %w", r.file, r.index+1, badYAML(err))
+		}
+		// An unkeyed offline Cluster has no Git source. Represent its
+		// omitted repository by the typed zero value for schema validation.
+		if id.GroupKind() == (GroupKind{CoreGroup, "Cluster"}) && keys == nil && !r.hasSpecField("repository") {
+			spec["repository"] = ""
+		}
+		if err := schemas.ValidateSpec(catalog.GroupKind(id.GroupKind()), spec); err != nil {
+			return Config{}, fmt.Errorf("%s document %d, %w", r.file, r.index+1, err)
+		}
 		if r.isKey() {
 			continue
 		}
@@ -163,7 +176,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			}
 			c.Applications[name] = a
 		default:
-			return Config{}, errors.New("unsupported resource group or kind")
+			c.untyped = append(c.untyped, Resource[map[string]any]{r.doc.APIVersion, id.Kind, r.doc.Metadata, spec})
 		}
 	}
 	if c.Cluster.Name == "" {
@@ -269,6 +282,13 @@ func Split(c Config) (Files, error) {
 		if err := add("Permission", name, "app-"+p.Application+".yaml", p); err != nil {
 			return nil, err
 		}
+	}
+	for _, doc := range c.untyped {
+		data, err := Encode(doc)
+		if err != nil {
+			return nil, err
+		}
+		f[f.unusedPath(doc.Kind+"-"+doc.Metadata.Name)] = data
 	}
 	return f, nil
 }

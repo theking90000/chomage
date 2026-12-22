@@ -12,6 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
@@ -39,7 +40,8 @@ func compatible(layer []byte) (bool, error) {
 
 func validResources(raw []byte) (bool, error) {
 	archive := tar.NewReader(bytes.NewReader(raw))
-	layout := map[string]func(map[string]any) bool{"crds": definition, "components": component}
+	layout := map[string]bool{"crds": true, "components": true}
+	schemas := map[string][]byte{}
 	seen := map[string]bool{}
 	files := map[string]bool{}
 	valid := true
@@ -47,7 +49,7 @@ func validResources(raw []byte) (bool, error) {
 	for {
 		h, err := archive.Next()
 		if err == io.EOF {
-			return valid && len(seen) == len(intent.ResourceKinds())+len(resources.PlatformComponents()), nil
+			return valid && len(seen) == len(resources.PlatformComponents()) && validSchemas(schemas), nil
 		}
 		if err != nil {
 			return false, err
@@ -58,11 +60,11 @@ func validResources(raw []byte) (bool, error) {
 			continue
 		}
 		name := strings.TrimPrefix(h.Name, "./")
-		if h.Typeflag == tar.TypeDir && (name == "" || name == "." || layout[strings.TrimSuffix(name, "/")] != nil) {
+		if h.Typeflag == tar.TypeDir && (name == "" || name == "." || layout[strings.TrimSuffix(name, "/")]) {
 			continue
 		}
-		validate := layout[path.Dir(name)]
-		if h.Typeflag != tar.TypeReg || path.Clean(name) != name || validate == nil ||
+		dir := path.Dir(name)
+		if h.Typeflag != tar.TypeReg || path.Clean(name) != name || !layout[dir] ||
 			files[name] || strings.HasPrefix(path.Base(name), ".") || !strings.HasSuffix(name, ".yaml") {
 			valid = false
 			continue
@@ -77,11 +79,15 @@ func validResources(raw []byte) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		valid = validDocuments(data, seen, validate)
+		if dir == "crds" {
+			schemas[name] = data
+		} else {
+			valid = validComponents(data, seen)
+		}
 	}
 }
 
-func validDocuments(data []byte, seen map[string]bool, validate func(map[string]any) bool) bool {
+func validComponents(data []byte, seen map[string]bool) bool {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	for {
 		var obj map[string]any
@@ -91,34 +97,18 @@ func validDocuments(data []byte, seen map[string]bool, validate func(map[string]
 			return false
 		}
 		id := field(obj, "kind") + "/" + field(obj, "metadata", "name")
-		if seen[id] || !validate(obj) {
+		if seen[id] || !component(obj) {
 			return false
 		}
 		seen[id] = true
 	}
 }
 
-// Each declared kind must be served by its own namespaced API definition.
-func definition(obj map[string]any) bool {
-	spec, _ := obj["spec"].(map[string]any)
-	group := field(spec, "group")
-	plural := intent.ResourceName(group, field(spec, "names", "kind"))
-	if plural == "" || field(obj, "apiVersion") != "apiextensions.k8s.io/v1" || field(obj, "kind") != "CustomResourceDefinition" ||
-		field(obj, "metadata", "name") != plural+"."+group || field(spec, "names", "plural") != plural ||
-		field(spec, "scope") != "Namespaced" {
-		return false
-	}
-	if _, ok := spec["conversion"]; ok && field(spec, "conversion", "strategy") != "None" {
-		return false
-	}
-	versions, _ := spec["versions"].([]any)
-	for _, v := range versions {
-		version, _ := v.(map[string]any)
-		if version["name"] == "v1" && version["served"] == true {
-			return true
-		}
-	}
-	return false
+// A candidate may refine its schema, but only the APIs in the CLI's
+// catalog have installer and instance permissions.
+func validSchemas(files map[string][]byte) bool {
+	c, err := catalog.New(files)
+	return err == nil && slices.Equal(c.Kinds(), intent.ResourceKinds())
 }
 
 func field(obj map[string]any, keys ...string) string {

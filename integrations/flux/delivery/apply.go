@@ -110,7 +110,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		}
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
 		required := a.object.Kind == "ClusterRoleBinding" && o.Kind != "ClusterRoleBinding" &&
-			(o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor)
+			(o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.PermissionRules || o.Metadata.Name == flux.Editor)
 		if principals[flux.Operator] {
 			if o.Metadata.Name == flux.Operator && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") ||
 				o.Kind == "ConfigMap" && o.Metadata.Name == intent.RegistryApprovals {

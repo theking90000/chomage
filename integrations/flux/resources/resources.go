@@ -2,6 +2,7 @@ package resources
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
@@ -23,15 +24,16 @@ func CRDNames() []string {
 func crdValidation() string {
 	var allowed []string
 	for _, d := range intent.ResourceKinds() {
-		allowed = append(allowed, d.Resource+"."+d.Group+"/"+d.Kind)
+		allowed = append(allowed, strconv.Quote(d.Resource+"."+d.Group+"/"+d.Kind+"/"+d.Version))
 	}
 	return fmt.Sprintf(`object.metadata.name == object.spec.names.plural + '.' + object.spec.group &&
- object.metadata.name + '/' + object.spec.names.kind in ['%s'] &&
+ size(object.spec.versions) == 1 && object.spec.versions[0].served && object.spec.versions[0].storage &&
+ object.metadata.name + '/' + object.spec.names.kind + '/' + object.spec.versions[0].name in [%s] &&
  object.spec.scope == 'Namespaced' &&
  (!has(object.spec.conversion) || object.spec.conversion.strategy == 'None') &&
  (oldObject == null ||
   (oldObject.metadata.labels[?'kustomize.toolkit.fluxcd.io/name'].orValue('') == '%s' &&
-   oldObject.metadata.labels[?'kustomize.toolkit.fluxcd.io/namespace'].orValue('') == '%s'))`, strings.Join(allowed, "', '"), intent.CRDSource, intent.PlatformNamespace)
+   oldObject.metadata.labels[?'kustomize.toolkit.fluxcd.io/namespace'].orValue('') == '%s'))`, strings.Join(allowed, ", "), intent.CRDSource, intent.PlatformNamespace)
 }
 
 func crdResources() []kubernetes.Object {

@@ -1,54 +1,55 @@
 package intent
 
+import (
+	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/distribution"
+)
+
 const (
 	CoreGroup       = "chomage.dev"
 	NetworkingGroup = "networking.chomage.dev"
 	EditorGroup     = "editor.chomage.dev"
 	UpdaterGroup    = "updater.chomage.dev"
-	CoreAPIVersion  = CoreGroup + "/v1"
 )
 
-type ResourceKind struct{ Group, Kind, Resource string }
+type ResourceKind = catalog.ResourceKind
+type GroupKind catalog.GroupKind
 
-// ResourceKinds keeps the loader, editor and generated RBAC and admission
-// rules in sync. Order is significant for comparison with the live rules.
-func ResourceKinds() []ResourceKind {
-	return []ResourceKind{
-		{CoreGroup, "Application", "applications"},
-		{CoreGroup, "Cluster", "clusters"},
-		{CoreGroup, "Registry", "registries"},
-		{CoreGroup, "Machine", "machines"},
-		{CoreGroup, "RetiredMachine", "retiredmachines"},
-		{CoreGroup, "ClusterMember", "clustermembers"},
-		{CoreGroup, "Key", "keys"},
-		{CoreGroup, "KubernetesAccess", "kubernetesaccesses"},
-		{NetworkingGroup, "ClusterAccess", "clusteraccesses"},
-		{NetworkingGroup, "Network", "networks"},
-		{NetworkingGroup, "NetworkMember", "networkmembers"},
-		{EditorGroup, "Permission", "permissions"},
-		{UpdaterGroup, "UpdatePolicy", "updatepolicies"},
+// Invalid embedded schemas are a distribution build error. Never proceed
+// with partial knowledge of what the editor or bootstrap may authorize.
+var schemas = func() *catalog.Catalog {
+	c, err := catalog.New(distribution.Schemas())
+	if err != nil {
+		panic(err)
 	}
+	return c
+}()
+
+func ResourceKinds() []ResourceKind { return schemas.Kinds() }
+
+func (id GroupKind) APIVersion() string {
+	return schemas.Lookup(catalog.GroupKind(id)).APIVersion()
 }
 
-// Group is for callers that know the built-in kind they are constructing.
-// Always validate incoming declarations and requests with their own group.
+// Group is a convenience for unambiguous built-in kinds. Never infer a
+// group for external requests or choose between two owners by list order.
 func Group(kind string) string {
+	group := ""
 	for _, d := range ResourceKinds() {
 		if d.Kind == kind {
-			return d.Group
+			if group != "" {
+				return ""
+			}
+			group = d.Group
 		}
 	}
-	return ""
+	return group
 }
 
 func APIVersion(kind string) string {
-	if group := Group(kind); group != "" {
-		return group + "/v1"
-	}
-	return ""
+	return (GroupKind{Group(kind), kind}).APIVersion()
 }
 
-// GroupResources lists the base resources covered by a group-scoped read.
 func GroupResources(group string) []string {
 	var resources []string
 	for _, d := range ResourceKinds() {
@@ -59,19 +60,8 @@ func GroupResources(group string) []string {
 	return resources
 }
 
-// ResourceName returns the Kubernetes plural, or empty for an unknown pair.
 func ResourceName(group, kind string) string {
-	for _, d := range ResourceKinds() {
-		if d.Group == group && d.Kind == kind {
-			return d.Resource
-		}
-	}
-	return ""
-}
-
-type GroupKind struct {
-	Group string `json:"group"`
-	Kind  string `json:"kind"`
+	return schemas.Lookup(catalog.GroupKind{Group: group, Kind: kind}).Resource
 }
 
 // ResourceID identifies a declaration independently of file layout and API version.

@@ -1,6 +1,8 @@
 package resources
 
 import (
+	"encoding/json"
+
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -9,6 +11,7 @@ const (
 	Editor          = intent.EditorNamespace
 	EditorInstaller = "chomage-editor-install"
 	EditorTLS       = "chomage-editor-tls"
+	PermissionRules = "chomage-permission-rules"
 )
 
 // Only the installer runs workloads in this namespace. The editor verifies
@@ -62,4 +65,42 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 		fields{"apiGroups": []string{"apps"}, "resources": []string{"replicasets"}, "verbs": read},
 		fields{"apiGroups": []string{""}, "resources": []string{"pods", "events"}, "verbs": read})
 	return objects
+}
+
+// The Permission schema belongs to the editor. Only the distribution knows
+// which groups and resources a rule can reference.
+func permissionAdmission() []kubernetes.Object {
+	type fields = kubernetes.Fields
+	const admission = "admissionregistration.k8s.io/v1"
+	var permission intent.ResourceKind
+	groups := map[string][]string{}
+	for _, d := range intent.ResourceKinds() {
+		if d.Group == intent.EditorGroup && d.Kind == "Permission" {
+			permission = d
+		}
+		groups[d.Group] = append(groups[d.Group], d.Resource)
+	}
+	for group := range groups {
+		groups[group] = append(groups[group], "*")
+		if group == intent.CoreGroup {
+			groups[group] = append(groups[group], intent.EditorSubresources()...)
+		}
+	}
+	allowed, err := json.Marshal(groups)
+	if err != nil {
+		panic(err)
+	}
+	check := `object.spec.rules.all(r, size(r.apiGroups) == 1 && size(r.resources) > 0 &&
+ r.resources.all(res, res in ` + string(allowed) + `[?r.apiGroups[0]].orValue([])))`
+	return []kubernetes.Object{
+		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", PermissionRules, fields{"spec": fields{
+			"failurePolicy": "Fail",
+			"matchConstraints": fields{"matchPolicy": "Exact", "objectSelector": fields{}, "namespaceSelector": fields{},
+				"resourceRules": []fields{{"apiGroups": []string{permission.Group}, "apiVersions": []string{permission.Version}, "resources": []string{permission.Resource}, "operations": []string{"CREATE", "UPDATE"}, "scope": "Namespaced"}}},
+			"validations": []fields{{"expression": check, "reason": "Forbidden", "message": "Permission rules must use resources in their declared API group"}},
+		}}),
+		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", PermissionRules, fields{"spec": fields{
+			"policyName": PermissionRules, "validationActions": []string{"Deny"},
+		}}),
+	}
 }

@@ -88,10 +88,16 @@ PACKAGES = {
 }
 
 
+def schema_inputs():
+    return ["applications/schemas.go", "distribution/schemas.go", "distribution/crds/owners.txt",
+            *(f":(glob){source}/*.yaml" for source in schema_sources())]
+
+
 def image_paths(name):
-    packages = [CONTROLLERS.get(name, "applications/" + name), "configuration/intent", *INTENT_APIS, *PACKAGES[name]]
-    return ["Makefile", "go.mod", "go.sum", *(f":(glob){pkg}/*.go" for pkg in packages),
-            ":(glob,exclude)**/*_test.go"]
+    packages = [CONTROLLERS.get(name, "applications/" + name), "configuration/intent",
+                "configuration/catalog", *INTENT_APIS, *PACKAGES[name]]
+    return ["Makefile", "go.mod", "go.sum", *schema_inputs(),
+            *(f":(glob){pkg}/*.go" for pkg in packages), ":(glob,exclude)**/*_test.go"]
 
 
 def image_tag(name):
@@ -140,15 +146,10 @@ def chart_version(name):
 
 
 def schema_sources():
-    # Distribution links select owners independently of how controllers are packaged.
-    sources = []
-    for link in sorted((ROOT / "crds").iterdir()):
-        source = Path("applications") / link.name / "crds"
-        require(link.is_symlink() and link.resolve() == source.resolve() and source.is_dir(),
-                f"Expected {link} to select {source}")
-        sources.append(source)
-    require(sources, "Missing Chomage API definitions")
-    return sources
+    owners = (ROOT / "crds" / "owners.txt").read_text().strip().split("\n")
+    require(owners == sorted(set(owners)) and all(re.fullmatch(r"[a-z][a-z0-9-]*", o) for o in owners),
+            "Expected a sorted list of unique Application names in distribution/crds/owners.txt")
+    return [Path("applications") / owner / "crds" for owner in owners]
 
 
 def assemble_bundle(bundle):
@@ -159,20 +160,20 @@ def assemble_bundle(bundle):
         definitions = sorted(source.glob("*.yaml"))
         require(definitions, f"Missing API definitions in {source}")
         for path in definitions:
-            require(not (target / path.name).exists(), f"Duplicate CRD filename: {path.name}")
-            shutil.copyfile(path, target / path.name)
-    definitions = sorted(target.glob("*.yaml"))
-    names = output("yq", "eval", "-N", ".metadata.name", *definitions).splitlines()
-    require(len(names) == len(definitions) == len(set(names)) and "null" not in names,
-            "Expected one uniquely named CRD per file")
+            require(path.is_file() and not path.is_symlink(), f"Expected a regular CRD file: {path}")
+            name = output("yq", "eval", "-N", ".metadata.name", path)
+            require(re.fullmatch(r"[a-z][a-z0-9-]*(?:[.][a-z0-9-]+)+", name),
+                    f"Expected one named CRD in {path}")
+            destination = target / (name + ".yaml")
+            require(not destination.exists(), f"Duplicate CRD name: {name}")
+            shutil.copyfile(path, destination)
 
 
 def inputs():
     require(COMPONENTS and all(re.fullmatch(r"[a-z][a-z0-9-]*", name) for name in COMPONENTS),
             "Expected component files named after their images")
     parts = [check_version((ROOT / "VERSION").read_text().strip()),
-             output("git", "rev-parse", f"HEAD:{ROOT}/components", f"HEAD:{ROOT}/crds",
-                    *(f"HEAD:{path}" for path in schema_sources()))]
+             output("git", "rev-parse", f"HEAD:{ROOT}/components")]
     parts.extend(image_tag(name) for name in COMPONENTS)
     parts.extend(chart_version(name) for name in CHARTS)
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
@@ -192,7 +193,7 @@ def plan():
     before = os.environ["BEFORE"]
     cli = before == "0" * 40 or bool(output(
         "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum", ".github/go-version",
-        "configuration", *INTENT_APIS, "integrations", "infrastructure", ".github/workflows/ci.yml",
+        "configuration", *INTENT_APIS, *schema_inputs(), "integrations", "infrastructure", ".github/workflows/ci.yml",
         ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"))
     current_digest, current = manifest(f"{REPO}:main", optional=True)
     changed = current.get("annotations", {}).get(INPUTS) != inputs()

@@ -1,0 +1,35 @@
+# Test fixture only. The HTTP chart does not install this API.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: httpmessages.http.example.org
+spec:
+  group: http.example.org
+  names:
+    kind: HTTPMessage
+    plural: httpmessages
+    singular: httpmessage
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                tolerateControlPlane:
+                  type: boolean
+                headers:
+                  type: object
+                  additionalProperties:
+                    type: string

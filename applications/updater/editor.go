@@ -143,7 +143,7 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	specs := map[editor.Identity]fields{}
 	var platform bool
 	for _, item := range snapshot.Resources {
-		if item.APIVersion == intent.CoreAPIVersion && item.Kind == "Cluster" {
+		if item.APIVersion == intent.APIVersion("Cluster") && item.Kind == "Cluster" {
 			platform, _, _ = unstructured.NestedBool(item.Spec, "updater", "platform")
 		}
 		specs[item.ID()] = item.Spec

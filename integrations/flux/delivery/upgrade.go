@@ -172,6 +172,9 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 			return inventoryPlan{}, fmt.Errorf("%w, missing CRD installer binding", errRole)
 		}
 	} else {
+		if uids["ValidatingAdmissionPolicy//"+flux.PermissionRules] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.PermissionRules] == "" {
+			return inventoryPlan{}, fmt.Errorf("%w, incomplete Permission admission boundary", errRole)
+		}
 		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + intent.PlatformNamespace + "/"} {
 			if uids[dependency+flux.CRDInstaller] == "" {
 				return inventoryPlan{}, fmt.Errorf("%w, incomplete CRD installer boundary", errRole)

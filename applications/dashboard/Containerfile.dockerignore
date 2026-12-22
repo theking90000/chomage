@@ -1,7 +1,13 @@
-# build_image.py stages only these exact paths from the Git index. No globs.
+# build_image.py expands the CRD pattern only for owners selected in the index.
 **
 !go.mod
 !go.sum
+!distribution/schemas.go
+!distribution/crds/owners.txt
+!applications/schemas.go
+!applications/*/crds/*.yaml
+!configuration/catalog/catalog.go
+!configuration/catalog/schema.go
 !applications/core/api/cluster.go
 !applications/editor/api/permission.go
 !applications/networking/api/network.go

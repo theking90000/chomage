@@ -14,6 +14,8 @@ The single non-root BusyBox pod uses the pinned multi-architecture digest, reque
 
 If a Machine name and hostname differ, leave `machine` unset. The chart has no separate inventory lookup. A selector with no matching eligible node leaves the pod pending.
 
+The [HTTPMessage definition](testdata/httpmessages.yaml) is a test fixture for the resource catalog. Neither the chart nor the distribution installs it.
+
 ## Offline check
 
 With Helm and PyYAML installed, run the following command from the product repository root.

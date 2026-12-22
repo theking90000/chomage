@@ -45,6 +45,8 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: .github/go-version
+      # Run the embedded catalog against the selected release before publication.
+      - run: CGO_ENABLED=0 go test ./integrations/flux/release -run '^TestPlatformTemplates$'
       - run: make build
 
   images:

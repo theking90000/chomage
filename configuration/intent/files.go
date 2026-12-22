@@ -211,9 +211,6 @@ func (f Files) resources() ([]location, error) {
 			if len(result) >= MaxFiles || len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
 				return nil, fmt.Errorf("%s, expected one resource per YAML document", path)
 			}
-			if err := checkTree(&node); err != nil {
-				return nil, fmt.Errorf("%s, %w", path, err)
-			}
 			var doc Document
 			if node.Decode(&doc) != nil || doc.APIVersion == "" || !Name(doc.Metadata.Name) || doc.Spec.Kind != yaml.MappingNode ||
 				len(node.Content[0].Content) != 8 {
@@ -225,11 +222,14 @@ func (f Files) resources() ([]location, error) {
 				}
 			}
 			id := doc.ID()
-			if doc.APIVersion != id.Group+"/v1" || ResourceName(id.Group, id.Kind) == "" {
+			if doc.APIVersion != id.GroupKind().APIVersion() {
 				if want := APIVersion(id.Kind); want != "" {
 					return nil, fmt.Errorf("%s document %d, %s requires apiVersion %s", path, i+1, id.Kind, want)
 				}
 				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
+			}
+			if err := checkTree(id.GroupKind(), &node); err != nil {
+				return nil, fmt.Errorf("%s, %w", path, err)
 			}
 			if seen[id] {
 				return nil, fmt.Errorf("duplicate %s/%s named %s", id.Group, id.Kind, id.Name)
@@ -353,7 +353,7 @@ func (f Files) StageDeclaration(id ResourceID, spec any, keys ...Resource[Key]) 
 	if err != nil {
 		return "", err
 	}
-	doc, err := Encode(Resource[any]{id.Group + "/v1", kind, Metadata{Name: name}, spec})
+	doc, err := Encode(Resource[any]{id.GroupKind().APIVersion(), kind, Metadata{Name: name}, spec})
 	if err != nil {
 		return "", err
 	}

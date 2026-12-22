@@ -12,3 +12,4 @@ jobs:
     with:
       name: dashboard
       file: applications/dashboard/Containerfile
+      stage: applications/dashboard/build_image.py
