@@ -9,4 +9,8 @@
 | [Editor](editor.md) | Reads and edits resources in Git on behalf of authorized applications |
 | [Dashboard](dashboard.md) | Provides a web interface for Chomage |
 
+## Proposed Applications
+
+- [Edge](edge.md) groups IP entrypoints and optionally publishes them through DNS.
+
 See also [Integrations](../integrations/README.md).
