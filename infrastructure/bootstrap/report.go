@@ -9,6 +9,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
 )
@@ -19,14 +20,25 @@ func (cmd command) stopped(err error) int {
 }
 
 func (cmd command) printValidation(desired intent.Config, draft bool) int {
+	mismatch := versions.Check(desired.Cluster)
 	if cmd.json {
+		result := map[string]any{"valid": true}
 		if draft {
-			fmt.Fprintln(cmd.out, `{"valid":true,"draft":true,"ready":false}`)
-		} else {
-			fmt.Fprintln(cmd.out, `{"valid":true}`)
+			result["draft"], result["ready"] = true, false
 		}
+		if mismatch != nil {
+			result["versionMismatch"], result["ready"] = mismatch.Error(), false
+		}
+		if json.NewEncoder(cmd.out).Encode(result) != nil {
+			return 1
+		}
+	} else if mismatch != nil {
+		fmt.Fprintln(cmd.out, "Valid configuration ·", mismatch)
 	} else {
-		fmt.Fprintf(cmd.out, "Valid configuration · %d machine(s)\n", len(desired.Machines))
+		fmt.Fprintf(cmd.out, "Valid configuration · %d machine(s) · supported platform versions\n", len(desired.Machines))
+	}
+	if mismatch != nil {
+		return 3
 	}
 	return 0
 }

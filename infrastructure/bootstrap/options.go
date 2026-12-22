@@ -37,7 +37,7 @@ func (cmd *command) parse(args []string) error {
 		cmd.replace = name
 		return nil
 	})
-	fs.BoolVar(&cmd.validate, "validate", false, "validate without credentials or network access")
+	fs.BoolVar(&cmd.validate, "validate", false, "check declarations and installation versions offline (exit 3 for unsupported versions)")
 	fs.BoolVar(&cmd.planOnly, "plan", false, "observe and plan without publishing or applying changes")
 	fs.BoolVar(&cmd.verbose, "v", false, "show reconciliation steps and elapsed time on stderr")
 	fs.BoolVar(&cmd.debug, "vv", false, "also show individual resources, verification steps and Kubernetes HTTP counts")

@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
 func TestVerboseProgressLeavesJSONUnchanged(t *testing.T) {
@@ -36,7 +39,7 @@ func TestCLI(t *testing.T) {
 		code int
 		msg  string
 	}{
-		{[]string{"--config", file, "--validate"}, 0, "Valid"},
+		{[]string{"--config", file, "--validate"}, 0, "supported platform versions"},
 		{[]string{"--config", file, "--offline", state, "--json"}, 0, `"converged": true`},
 		{[]string{"--config", file, "--offline", bad}, 1, "invalid observation JSON"},
 		{[]string{"--config", bad}, 1, "rejected"},
@@ -51,25 +54,81 @@ func TestCLI(t *testing.T) {
 	}
 }
 
-func TestLiveCommandsRequirePinBeforeSession(t *testing.T) {
+func TestUnsupportedPlatformVersions(t *testing.T) {
+	base, err := os.ReadFile("../../tests/fixtures/offline/chomage.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ component, supported, requested string }{
+		{"Talos", versions.Talos, "v1.13.4"},
+		{"Kubernetes", versions.Kubernetes, "v1.37.2"},
+		{"Flux", versions.Flux, "v2.10.1"},
+	} {
+		t.Run(tc.component, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "cluster.yaml")
+			data := bytes.Replace(base, []byte(tc.supported), []byte(tc.requested), 1)
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--config", path, "--validate"}
+			var out, logs bytes.Buffer
+			if run(t.Context(), args, &out, &logs) != 3 || logs.Len() != 0 {
+				t.Fatal("expected an offline installation blocker", out.String(), logs.String())
+			}
+			for _, want := range []string{"Valid configuration", tc.component + " " + tc.requested, versions.Talos, versions.Kubernetes, versions.Flux} {
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("missing %q in %s", want, out.String())
+				}
+			}
+			var report map[string]any
+			var raw bytes.Buffer
+			if run(t.Context(), append(args, "--json"), &raw, &logs) != 3 || json.Unmarshal(raw.Bytes(), &report) != nil ||
+				report["valid"] != true || report["ready"] != false {
+				t.Fatal("expected valid declarations with unsupported versions", raw.String())
+			}
+			if reason, _ := report["versionMismatch"].(string); reason == "" || !strings.Contains(out.String(), reason) {
+				t.Fatal("JSON and text disagree", raw.String())
+			}
+			out.Reset()
+			if run(t.Context(), []string{"--config", path, "--offline", "../../tests/fixtures/offline/observed.json", "--json"}, &out, &logs) != 2 ||
+				!strings.Contains(out.String(), strings.ToLower(tc.component)+"-version") {
+				t.Fatal("unexpectedly blocked inspection", out.String(), logs.String())
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(data, after) {
+				t.Fatal("changed the declared versions")
+			}
+		})
+	}
+}
+
+func TestLiveCommandsCheckPrerequisitesBeforeSession(t *testing.T) {
 	dir := t.TempDir()
 	data, err := os.ReadFile("../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	data = bytes.Replace(data, []byte("  talos:"), []byte("  repository: ssh://git@git.example.org/group/instance.git\n  talos:"), 1)
-	if err := os.WriteFile(filepath.Join(dir, "instance.yaml"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	args := []string{"--config", dir}
-	if run(t.Context(), append(args, "--validate"), &out, &out) != 0 {
-		t.Fatal(out.String())
-	}
-	for _, live := range [][]string{append(args, "--plan"), args} {
-		out.Reset()
-		if run(t.Context(), live, &out, &out) != 2 || !strings.Contains(out.String(), "requires Application/chomage") {
-			t.Fatalf("%v should stop at the missing pin, got %s", live, out.String())
+	for _, tc := range []struct {
+		yaml     []byte
+		validate int
+		want     string
+	}{
+		{data, 0, "requires Application/chomage"},
+		{bytes.Replace(data, []byte(versions.Kubernetes), []byte("v1.37.2"), 1), 3, "Kubernetes v1.37.2"},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "instance.yaml"), tc.yaml, 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		args := []string{"--config", dir}
+		if run(t.Context(), append(args, "--validate"), &out, &out) != tc.validate {
+			t.Fatal(out.String())
+		}
+		for _, live := range [][]string{append(args, "--plan"), args} {
+			out.Reset()
+			if run(t.Context(), live, &out, &out) != 2 || !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("%v should report %q, got %s", live, tc.want, out.String())
+			}
 		}
 	}
 }

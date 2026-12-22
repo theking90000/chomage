@@ -14,12 +14,13 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 // Version pins the embedded Flux install manifests.
-const Version = "v2.10.2"
+const Version = versions.Flux
 
 const (
 	namespace           = "flux-system"
@@ -30,7 +31,7 @@ const (
 	helmHash            = "808f5c8ccdae6bcddb24aa68df058edd1fe7079c2b96aa76c481d08ec8a0f4fa"
 )
 
-var errExport = errors.New("invalid embedded Flux v2.10.2 controller manifests")
+var errExport = errors.New("invalid embedded Flux " + Version + " controller manifests")
 
 type object = kubernetes.Fields
 

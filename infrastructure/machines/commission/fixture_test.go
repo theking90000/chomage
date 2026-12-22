@@ -19,6 +19,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
 const (
@@ -40,8 +41,11 @@ func inventory(t *testing.T) intent.Config {
 		t.Fatal(err)
 	}
 	c := intent.Config{
-		Cluster: intent.Cluster{Name: "synthetic", Talos: artifacts.Version, Kubernetes: kubernetes, Flux: "v2.10.2", Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Installing}},
-		GitOps:  &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"},
+		Cluster: intent.Cluster{
+			Name: "synthetic", Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux,
+			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Installing},
+		},
+		GitOps: &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"},
 		Machines: map[string]intent.Machine{"first": {
 			Hostname: "example", Role: "controlplane", Address: ip, Arch: "amd64", Firmware: "bios",
 			Identity:     intent.Identity{UUID: hardwareID, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 8 << 30},
