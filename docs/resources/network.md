@@ -1,6 +1,6 @@
 # Network
 
-A Network connects machines and other devices over WireGuard. Declare a [NetworkMember](network-member.md) for each device you want to connect.
+A Network connects machines and other devices over [WireGuard](../components/wireguard.md). Declare a [NetworkMember](network-member.md) for each device you want to connect.
 
 Run `chomage` to configure and verify WireGuard on the cluster machines. The Chomage operator continuously compares the network you declare in Git with the configuration the CLI last verified.
 

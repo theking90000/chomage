@@ -2,7 +2,7 @@
 
 An Application describes what you want to deploy in your [Cluster](cluster.md).
 
-When you deploy a Helm chart, the Chomage operator keeps the corresponding HelmRelease in sync with your declaration. Flux installs the chart and reconciles the resources it creates.
+When you deploy a Helm chart, the [Chomage operator](../components/operator.md) keeps the corresponding HelmRelease in sync with your declaration. [Flux](../components/flux.md) installs the chart and reconciles the resources it creates.
 
 Once the CLI has approved the [Registry](registry.md) and prepared the workload namespace, you can deploy, update or remove the application through Git alone.
 

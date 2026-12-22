@@ -19,16 +19,16 @@
 
 Chomage is a GitOps tool that continuously reconciles your infrastructure with the state defined in your repository. The same declarative model governs machine enrollment, secure networking and the lifecycle of your applications.
 
-## Chomage components
+## [Chomage components](docs/components/README.md)
 
 <img align="right" width="32%" src="website/public/images/network/diorama.webp" alt="A home network linked to rented servers in Paris and Berlin.">
 
-- **[Talos Linux](infrastructure/machines/debian/README.md)** as the Kubernetes OS.
-- **[WireGuard](docs/resources/network-member.md)** to securely connect machines across sites.
-- **[Chomage operator](docs/gitops.md#ownership)** to continuously reconcile cluster state.
+- **[Talos Linux](docs/components/talos-linux.md)** as the Kubernetes OS.
+- **[WireGuard](docs/components/wireguard.md)** to securely connect machines across sites.
+- **[Chomage operator](docs/components/operator.md)** to continuously reconcile cluster state.
 - **[Chomage CLI](docs/ownership.md)** to apply privileged changes on demand.
 - **[Age encryption](docs/resources/key.md)** to protect credentials in Git.
-- **[Flux and Helm](docs/gitops.md)** to keep deployments in sync with Git.
+- **[Flux and Helm](docs/components/flux.md)** to keep deployments in sync with Git.
 
 ## Chomage Features
 

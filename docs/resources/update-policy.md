@@ -2,7 +2,7 @@
 
 An UpdatePolicy determines how one or more [Applications](application.md) receive updates.
 
-The updater checks each Application’s [Registry](registry.md) for new releases. If you enable automatic updates, the updater asks the [editor](../../applications/chomage/editor/README.md) to commit the new version and digest to Git. The update then follows the same path as an edit you make yourself.
+The [updater](../components/updater.md) checks each Application’s [Registry](registry.md) for new releases. If you enable automatic updates, the updater asks the [editor](../components/editor.md) to commit the new version and digest to Git. The update then follows the same path as an edit you make yourself.
 
 ## Example
 

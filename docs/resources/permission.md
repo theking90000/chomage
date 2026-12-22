@@ -1,6 +1,6 @@
 # Permission
 
-A Permission gives an [Application](application.md) access to Chomage resources in Git through the [editor](../../applications/chomage/editor/README.md#access). Applications have no editor access by default.
+A Permission gives an [Application](application.md) access to Chomage resources in Git through the [editor](../components/editor.md). Applications have no editor access by default.
 
 The Chomage operator continuously checks whether the grant matches the declaration. Only the CLI can grant or revoke access. If you delete a Permission from Git, the grant remains in effect until you run `chomage`.
 
