@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 var domainLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -54,6 +55,15 @@ func validScope(c intent.Config) bool {
 }
 
 func privateFile(path string) ([]byte, error) {
+	if filepath.Base(path) == "git-reader" {
+		if b, ok := host.Memory(path); ok {
+			if len(b) == 0 || len(b) > 65536 {
+				clear(b)
+				return nil, errors.New("invalid delivery identity")
+			}
+			return b, nil
+		}
+	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, errors.New("required delivery session file missing")

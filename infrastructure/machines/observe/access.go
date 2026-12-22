@@ -22,6 +22,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 type talosContext struct {
@@ -78,6 +79,13 @@ type Access struct {
 func credential(path string) ([]byte, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("expected an absolute path to a dedicated profile")
+	}
+	if b, ok := host.Memory(path); ok {
+		if len(b) == 0 || len(b) > intent.MaxDocument {
+			clear(b)
+			return nil, ErrProfile
+		}
+		return b, nil
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {

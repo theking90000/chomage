@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/networking/management"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 const probeName = "chomage-relay-probe"
@@ -74,7 +76,18 @@ func probeForwarding(ctx context.Context, a observe.Access, ns, pod, link, dst s
 	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
 		return false, errProbe
 	}
-	cmd.Env = management.Environment(ctx, []string{"KUBECONFIG=" + path, "HOME=" + filepath.Dir(path), "PATH=/usr/bin:/bin", "LC_ALL=C"})
+	home := filepath.Dir(path)
+	if b, ok := host.Memory(path); ok {
+		defer clear(b)
+		f, err := host.Seal(b)
+		if err != nil {
+			return false, errProbe
+		}
+		defer f.Close()
+		cmd.ExtraFiles = []*os.File{f}
+		path = host.ChildFile
+	}
+	cmd.Env = management.Environment(ctx, []string{"KUBECONFIG=" + path, "HOME=" + home, "PATH=/usr/bin:/bin", "LC_ALL=C"})
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return false, errProbe

@@ -24,6 +24,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"github.com/theking90000/chomage/integrations/gitaccess"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 func must(t testing.TB, err error) {
@@ -251,8 +252,13 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 		t.Fatal("expected a dedicated repository writer")
 	}
 	for name, want := range map[string][]byte{"git-reader": reader, "known_hosts": hosts} {
-		got, err := os.ReadFile(filepath.Join(dir, name))
-		must(t, err)
+		path := filepath.Join(dir, name)
+		got, ok := host.Memory(path)
+		if !ok {
+			var err error
+			got, err = os.ReadFile(path)
+			must(t, err)
+		}
 		defer clear(got)
 		if len(want) == 0 || !bytes.Equal(got, want) {
 			t.Fatal("session projection mismatch", name)

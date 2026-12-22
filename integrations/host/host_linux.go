@@ -8,10 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	ChildFile   = "/proc/self/fd/3"
-	SquashTools = "/usr/bin/"
-)
+const ChildFile = "/proc/self/fd/3"
 
 func RenameExclusive(dir int, from, to string) error {
 	return unix.Renameat2(dir, from, dir, to, unix.RENAME_NOREPLACE)
@@ -24,14 +21,6 @@ func ScratchBase() (string, error) {
 		return "", errors.New("a private temporary profile requires tmpfs at /dev/shm")
 	}
 	return base, nil
-}
-
-func LayerFile() (*os.File, error) {
-	fd, err := unix.MemfdCreate("talos-layer", unix.MFD_CLOEXEC)
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), "talos-layer"), nil
 }
 
 var errClient = errors.New("local platform client failed")

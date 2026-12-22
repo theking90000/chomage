@@ -35,16 +35,9 @@ This adds `chomage` to your current shell’s `PATH`. To cross-compile from Linu
 
 ### Temporary credentials on macOS
 
-Offline validation and recovery checks need no mount. Before opening the management tunnel or projecting credentials for external tools, prepare a private [tmpfs](https://keith.github.io/xcode-man-pages/mount_tmpfs.8.html) once per boot. Start with an unused mount point and run Chomage as your regular user.
+Run Chomage as your regular user. No mount, administrator access or SSH agent setup is required. Private keys and client profiles stay in memory. OpenSSH uses a short-lived signing socket for the selected Git role. Native clients receive their profile through a read-only pipe.
 
-```sh
-sudo mkdir /Volumes/Chomage &&
-  sudo mount_tmpfs -e -s 64m /Volumes/Chomage &&
-  sudo chmod 700 /Volumes/Chomage &&
-  sudo chown "$(id -u)" /Volumes/Chomage
-```
-
-The CLI checks the filesystem, owner and permissions before use. After all sessions exit, you can run `sudo umount /Volumes/Chomage && sudo rmdir /Volumes/Chomage`. The [external WireGuard watcher](watch.md#watch-an-external-linux-device) requires Linux.
+The CLI uses a private temporary directory for public SSH files and sockets. An empty lock file prevents simultaneous use of a WireGuard recovery identity. The [external WireGuard watcher](watch.md#watch-an-external-linux-device) requires Linux.
 
 ### First checks
 

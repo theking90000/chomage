@@ -21,6 +21,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 type session struct {
@@ -51,6 +52,13 @@ func private(dir string) ([]byte, []byte, error) {
 		return nil, nil, ErrProfile
 	}
 	read := func(name string) ([]byte, error) {
+		if b, ok := host.Memory(filepath.Join(dir, name)); ok {
+			if len(b) == 0 || len(b) > intent.MaxDocument {
+				clear(b)
+				return nil, ErrProfile
+			}
+			return b, nil
+		}
 		n, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
 			return nil, ErrProfile

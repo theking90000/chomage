@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"filippo.io/age"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -27,6 +28,10 @@ type Session struct {
 }
 
 func (s *Session) Close() {
+	if s.temp != "" {
+		host.Forget(filepath.Join(s.temp, "platform"))
+		host.Forget(filepath.Join(s.temp, "publisher"))
+	}
 	wipe(s.files)
 	wipe(s.wire)
 	if s.temp != "" {
@@ -60,8 +65,7 @@ func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
 	return host.Seal(raw)
 }
 
-// Runtime projects only the keys used by external clients into a private
-// tmpfs for as long as needed. Machine SSH and all issuing keys stay in memory.
+// Runtime exposes only the client pair and Git reader for this invocation.
 func (s *Session) Runtime() (string, error) {
 	return s.project("platform", "known_hosts", "git-reader", "kubeconfig", "talosconfig")
 }
@@ -74,7 +78,7 @@ func (s *Session) Publisher() (string, error) {
 	return s.project("publisher", "known_hosts", "git-reader", "git-bootstrap")
 }
 
-// Scratch is a private tmpfs directory scoped to the current session.
+// Scratch is a private directory scoped to the current session.
 // Use a dedicated session when launching an interactive platform client.
 func (s *Session) Scratch() (string, error) {
 	if len(s.files) == 0 {
@@ -106,6 +110,9 @@ func (s *Session) project(dir string, names ...string) (string, error) {
 		}
 	}
 	path := filepath.Join(s.temp, dir)
+	if runtime.GOOS == "darwin" {
+		return s.memoryProfile(path, material)
+	}
 	if err := recovery.Install(path, material); err != nil {
 		return "", err
 	}
@@ -146,4 +153,23 @@ func (s *Session) Hint(out io.Writer) {
 			fmt.Fprintf(out, "\n%s\n%s\n", item.description, key)
 		}
 	}
+}
+
+// OpenSSH needs a pinned host file and a public identity to select the
+// corresponding agent key. Only these public values may reach local storage.
+func (s *Session) memoryProfile(path string, material map[string][]byte) (string, error) {
+	public := map[string][]byte{"known_hosts": material["known_hosts"]}
+	for _, role := range []string{"git-reader", "git-bootstrap"} {
+		if material[role] != nil {
+			if s.public[role] == "" {
+				return "", errors.New("missing public Git identity")
+			}
+			public[role] = []byte(s.public[role] + "\n")
+		}
+	}
+	if err := recovery.Install(path, public); err != nil {
+		return "", err
+	}
+	host.Register(path, material)
+	return path, nil
 }

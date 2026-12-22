@@ -60,7 +60,7 @@ def manifest(ref, optional=False):
 
 
 PACKAGES = {
-    "editor": ["configuration/editor", "integrations/gitaccess"],
+    "editor": ["configuration/editor", "integrations/gitaccess", "integrations/host"],
     "operator": ["integrations/flux/source"],
     "updater": ["configuration/editor", "integrations/flux/release", "integrations/flux/resources",
                 "integrations/flux/source", "integrations/kubernetes"],

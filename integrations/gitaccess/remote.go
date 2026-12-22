@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 // Remote connects a local repository to one exact pinned SSH origin. It has
@@ -23,7 +24,16 @@ func (r Remote) command(ctx context.Context, role string, args ...string) ([]byt
 	if canonical, e := intent.SSHRepository(r.URL); !filepath.IsAbs(r.Directory) || e != nil || canonical != r.URL {
 		return nil, errors.New("expected a dedicated repository directory and SSH URL")
 	}
-	env, err := pinned(r.Profile, role, r.reuseReader)
+	key, useAgent := host.Memory(filepath.Join(r.Profile, role))
+	if useAgent {
+		defer clear(key)
+		_, stop, err := serveKey(ctx, r.Profile, key)
+		if err != nil {
+			return nil, err
+		}
+		defer stop()
+	}
+	env, err := pinned(r.Profile, role, r.reuseReader, useAgent)
 	if err != nil {
 		return nil, err
 	}
@@ -57,9 +67,13 @@ func (r Remote) command(ctx context.Context, role string, args ...string) ([]byt
 // ReaderSession is for a single reconciliation with its own private, temporary
 // profile. Share only the SSH transport. Each verification still runs ls-remote.
 func (r Remote) ReaderSession() (head func(context.Context) (string, error), closeReader func()) {
+	// Do not leave an authenticated master connection behind a short-lived signer.
+	if host.HasProfile(r.Profile) {
+		return r.Head, func() {}
+	}
 	r.reuseReader = true
 	return r.Head, func() {
-		env, err := pinned(r.Profile, "git-reader", true)
+		env, err := pinned(r.Profile, "git-reader", true, false)
 		if err != nil {
 			return
 		}

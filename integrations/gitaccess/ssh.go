@@ -32,16 +32,20 @@ func readerSocket(dir string) string { return filepath.Join(dir, "reader-%C") }
 
 // Git interprets GIT_SSH_COMMAND with a shell. Reject any path that could
 // expand in the shell or in an OpenSSH option parser.
-func pinned(dir, role string, reuseReader bool) ([]string, error) {
+func pinned(dir, role string, reuseReader, useAgent bool) ([]string, error) {
 	if role != "git-reader" && role != "git-bootstrap" && role != "git-writer" {
 		return nil, errors.New("invalid Git credential role")
 	}
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, "'\n\r\t\"\\$%*?`") {
 		return nil, errors.New("expected an absolute, stable SSH profile directory")
 	}
+	socket := "none"
+	if useAgent {
+		socket = "'" + filepath.Join(dir, "sign") + "'"
+	}
 	hosts := filepath.Join(dir, "known_hosts")
 	key := filepath.Join(dir, role)
-	command := "ssh -F /dev/null -o BatchMode=yes -o PasswordAuthentication=no -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=12 -o 'UserKnownHostsFile=\"" + hosts + "\"' -i '" + key + "'"
+	command := "ssh -F /dev/null -o BatchMode=yes -o PasswordAuthentication=no -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -o IdentityAgent=" + socket + " -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=12 -o 'UserKnownHostsFile=\"" + hosts + "\"' -i '" + key + "'"
 	if reuseReader && role == "git-reader" {
 		command += " -o ControlMaster=auto -o ControlPersist=10s -S '" + readerSocket(dir) + "'"
 	}
