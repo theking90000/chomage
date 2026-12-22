@@ -8,7 +8,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -21,12 +21,12 @@ type PeerChange struct {
 
 // PlanPeerChange binds a native desired payload to the authenticated
 // configuration on this boot. Only validated uplink settings are reused.
-func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, private, secrets []byte, keys map[string][]byte) (PeerChange, error) {
+func PlanPeerChange(ctx context.Context, c instance.Config, name string, current, private, secrets []byte, keys map[string][]byte) (PeerChange, error) {
 	if err := ctx.Err(); err != nil {
 		return PeerChange{}, err
 	}
 	trust := c.Cluster.Trust
-	if c.Tunnel == nil || trust.Pending != intent.Prepared || trust.Joining == "" || c.ValidateCredentials() != nil {
+	if c.Tunnel == nil || trust.Pending != instance.Prepared || trust.Joining == "" || c.ValidateCredentials() != nil {
 		return PeerChange{}, errRequest
 	}
 	before, after, err := c.JoinNetworks()
@@ -143,7 +143,7 @@ func installedIPv4(docs map[string]object, name string) (*coreapi.StaticIPv4, er
 	return ip, nil
 }
 
-func verifyPeerChange(previous, desired []byte, prior, next intent.Config, name, joining string, keys map[string][]byte) (PeerChange, error) {
+func verifyPeerChange(previous, desired []byte, prior, next instance.Config, name, joining string, keys map[string][]byte) (PeerChange, error) {
 	oldHash, err := ConfigDigest(previous)
 	if err != nil {
 		return PeerChange{}, err

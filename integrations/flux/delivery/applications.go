@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -33,7 +33,7 @@ func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 	var apps []kubernetes.Object
 	for _, name := range k.config.ApplicationNames() {
 		if name != coreapi.PlatformName {
-			apps = append(apps, kubernetes.Resource(intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, name, nil))
+			apps = append(apps, kubernetes.Resource(distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, name, nil))
 		}
 	}
 	if len(apps) == 0 {

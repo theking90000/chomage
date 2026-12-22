@@ -11,7 +11,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -30,7 +29,7 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 		return controller.Ready(ctx, c.Client, app, "False", "InvalidCluster", "Check spec.operator.selfUpdate on Cluster/"+cluster.GetName())
 	}
 	source := controller.Resource("OCIRepository")
-	target := client.ObjectKey{Namespace: intent.PlatformNamespace, Name: intent.PlatformSource}
+	target := client.ObjectKey{Namespace: coreapi.PlatformNamespace, Name: coreapi.PlatformSource}
 	sourceErr := c.live.Get(ctx, target, source)
 	switch {
 	case apierrors.IsForbidden(sourceErr):
@@ -122,9 +121,9 @@ func (c applicationController) platformHealth(ctx context.Context, app, source *
 		return err
 	}
 	revision, _, _ := unstructured.NestedString(source.Object, "status", "artifact", "revision")
-	for _, name := range []string{intent.CRDSource, intent.PlatformSource} {
+	for _, name := range []string{coreapi.CRDSource, coreapi.PlatformSource} {
 		sync := controller.Resource("Kustomization")
-		err := c.live.Get(ctx, client.ObjectKey{Namespace: intent.PlatformNamespace, Name: name}, sync)
+		err := c.live.Get(ctx, client.ObjectKey{Namespace: coreapi.PlatformNamespace, Name: name}, sync)
 		switch {
 		case apierrors.IsForbidden(err):
 			return c.platformReadRequired(ctx, app)
@@ -137,7 +136,7 @@ func (c applicationController) platformHealth(ctx context.Context, app, source *
 		ref, _, _ := unstructured.NestedMap(sync.Object, "spec", "sourceRef")
 		wait, _, _ := unstructured.NestedBool(sync.Object, "spec", "wait")
 		if sync.GetLabels()["chomage.dev/owner"] != "bootstrap" || sync.GetLabels()["chomage.dev/instance"] != source.GetLabels()["chomage.dev/instance"] ||
-			ref["kind"] != "OCIRepository" || ref["name"] != intent.PlatformSource || ref["namespace"] != nil || !wait {
+			ref["kind"] != "OCIRepository" || ref["name"] != coreapi.PlatformSource || ref["namespace"] != nil || !wait {
 			return controller.Ready(ctx, c.Client, app, "False", "OwnershipConflict", "Check bootstrap ownership, source and health checks on Kustomization/"+name)
 		}
 		if ok, err := check(sync, revision); !ok {

@@ -11,7 +11,8 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -24,12 +25,12 @@ const (
 )
 
 type client struct {
-	prior       intent.Config
+	prior       instance.Config
 	list        func(context.Context, string, string, string) ([]byte, error)
 	applyConfig func(context.Context, string, *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error)
 }
 
-func open(ctx context.Context, prior intent.Config, a observe.Access) (client, func(), error) {
+func open(ctx context.Context, prior instance.Config, a observe.Access) (client, func(), error) {
 	raw, name, err := a.TalosClient()
 	defer clear(raw)
 	if err != nil || name != prior.Cluster.Name || prior.Tunnel == nil {
@@ -163,7 +164,7 @@ const (
 // replay the call. A new review checks the boot and current config records.
 func (cl client) apply(ctx context.Context, name string, payload []byte, step mode) error {
 	node, err := cl.target(name)
-	if err != nil || len(payload) == 0 || len(payload) > intent.MaxDocument {
+	if err != nil || len(payload) == 0 || len(payload) > resources.MaxDocument {
 		return errRequest
 	}
 	req := &machine.ApplyConfigurationRequest{Data: payload}

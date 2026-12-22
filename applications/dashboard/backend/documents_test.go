@@ -1,10 +1,28 @@
 package main
 
 import (
-	"github.com/theking90000/chomage/applications/core/api"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/distribution"
 )
+
+func TestSnapshotUsesOnlyVisibleCoreVersions(t *testing.T) {
+	cluster := distribution.NewResource("Cluster", "workshop", fields{"repository": sampleRepo, "talos": "v1.14.8"})
+	machine := distribution.NewResource("Machine", "beacon", fields{"provisioning": fields{"address": "192.0.2.1"}})
+	foreign := cluster
+	foreign.APIVersion, foreign.Spec = "example.org/v1", fields{"talos": "foreign"}
+	stale := machine
+	stale.APIVersion, stale.Spec = coreapi.Group+"/v99", fields{}
+	view := readSnapshot([]resource{cluster, machine, foreign, stale}).view("revision", "")
+	if view.Instance != "workshop" || view.Cluster["talos"] != "v1.14.8" || view.GitOps.Repository != sampleRepo || view.GitOps.Branch != "main" {
+		t.Fatal("cluster declaration lost or replaced by another API group")
+	}
+	if len(view.Machines) != 1 || view.Machines[0].Address != "192.0.2.1" || view.Machines[0].Source != "Machine/beacon.yaml" {
+		t.Fatal("machine declaration lost or replaced by an unsupported API version")
+	}
+}
 
 func TestApplicationPublicValues(t *testing.T) {
 	for _, data := range []string{

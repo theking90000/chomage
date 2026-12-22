@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -45,7 +45,7 @@ func (k client) desired() []kubernetes.Object {
 		add(coreapi.DefaultSync, "chomage-operator-age", kubernetes.Fields{"identity": encode(k.operatorIdentity)})
 	}
 	if auth := k.registryAuth[k.config.PullRegistry().Credential]; len(auth) > 0 && k.config.PlatformRef() != "" {
-		for _, ns := range append(flux.PlatformNamespaces(), intent.PlatformNamespace) {
+		for _, ns := range append(flux.PlatformNamespaces(), coreapi.PlatformNamespace) {
 			secrets = append(secrets, flux.PullSecret(ns, auth))
 		}
 	}
@@ -66,7 +66,7 @@ func key(o kubernetes.Object) string {
 
 // Compare against the actual core renderer. Pin the sole allowed rule
 // separately so a future renderer change cannot broaden this transition.
-func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
+func review(c instance.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	a, err := compareObject(c, o, live)
 	if err == nil || len(c.Applications) == 0 || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
 		o.APIVersion != rbac || o.Metadata.Namespace != coreapi.DefaultWorkloads {
@@ -82,7 +82,7 @@ func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*acti
 		if changed, e := inspect(original, live); e != nil || changed != nil {
 			return nil, errRole
 		}
-		extra := kubernetes.Fields{"apiGroups": []any{intent.CoreGroup}, "resources": []any{"applications"}, "verbs": []any{"get", "list", "watch", "create", "patch", "update", "delete"}}
+		extra := kubernetes.Fields{"apiGroups": []any{coreapi.Group}, "resources": []any{"applications"}, "verbs": []any{"get", "list", "watch", "create", "patch", "update", "delete"}}
 		want, e := declared(o)
 		if e != nil {
 			return nil, e
@@ -107,7 +107,7 @@ type inventoryPlan struct {
 }
 
 // compareAll uses only the supplied snapshot. A nil entry is a confirmed absence.
-func compareAll(c intent.Config, objects []kubernetes.Object, observed []kubernetes.Fields) (inventoryPlan, error) {
+func compareAll(c instance.Config, objects []kubernetes.Object, observed []kubernetes.Fields) (inventoryPlan, error) {
 	if c.GitOps == nil || len(objects) != len(observed) {
 		return inventoryPlan{}, errors.New("incomplete GitOps inventory")
 	}
@@ -135,7 +135,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	// Never recreate a principal or Role under a standing grant. A missing
 	// core Role must not turn a permission expansion into an ordinary create.
 	const apps = coreapi.DefaultWorkloads
-	const platformSync = "Kustomization/" + intent.PlatformNamespace + "/" + intent.PlatformSource
+	const platformSync = "Kustomization/" + coreapi.PlatformNamespace + "/" + coreapi.PlatformSource
 	// Use the rendered binding itself to find its principal, including cross-namespace grants.
 	for _, o := range objects {
 		if o.Kind != "RoleBinding" && o.Kind != "ClusterRoleBinding" {
@@ -178,14 +178,14 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		return inventoryPlan{}, fmt.Errorf("%w, incomplete operator admission boundary", errRole)
 	}
 	if uids["ClusterRoleBinding//"+flux.CRDInstaller] == "" {
-		if uids[platformSync] != "" || uids["Kustomization/"+intent.PlatformNamespace+"/"+intent.CRDSource] != "" {
+		if uids[platformSync] != "" || uids["Kustomization/"+coreapi.PlatformNamespace+"/"+coreapi.CRDSource] != "" {
 			return inventoryPlan{}, fmt.Errorf("%w, missing CRD installer binding", errRole)
 		}
 	} else {
 		if distribution.Includes("editor") && (uids["ValidatingAdmissionPolicy//"+flux.PermissionRules] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.PermissionRules] == "") {
 			return inventoryPlan{}, fmt.Errorf("%w, incomplete Permission admission boundary", errRole)
 		}
-		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + intent.PlatformNamespace + "/"} {
+		for _, dependency := range []string{"ClusterRole//", "ValidatingAdmissionPolicy//", "ValidatingAdmissionPolicyBinding//", "ServiceAccount/" + coreapi.PlatformNamespace + "/"} {
 			if uids[dependency+flux.CRDInstaller] == "" {
 				return inventoryPlan{}, fmt.Errorf("%w, incomplete CRD installer boundary", errRole)
 			}
@@ -294,7 +294,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	// A waiting HelmRelease or binding must not inherit the installer identity.
 	spaces := flux.PlatformNamespaces()
 	if k.config.PlatformRef() != "" {
-		spaces = append(spaces, intent.PlatformNamespace)
+		spaces = append(spaces, coreapi.PlatformNamespace)
 	}
 	err := kubernetes.Parallel(ctx, len(spaces), func(i int) error {
 		space := spaces[i]
@@ -306,12 +306,12 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return err
 		}
 		for _, hr := range releases {
-			if k.uids["Kustomization/"+intent.PlatformNamespace+"/"+intent.PlatformSource] == "" ||
+			if k.uids["Kustomization/"+coreapi.PlatformNamespace+"/"+coreapi.PlatformSource] == "" ||
 				field(hr, "metadata", "namespace") != space ||
 				!slices.ContainsFunc(flux.PlatformComponents(), func(c flux.PlatformComponent) bool {
 					return c.Namespace == space && c.Name == field(hr, "metadata", "name") && c.Installer == field(hr, "spec", "serviceAccountName")
 				}) ||
-				!fluxsource.SyncedBy(hr, intent.PlatformSource, intent.PlatformNamespace) {
+				!fluxsource.SyncedBy(hr, coreapi.PlatformSource, coreapi.PlatformNamespace) {
 				return fmt.Errorf("unverified HelmRelease in %s", space)
 			}
 		}
@@ -376,7 +376,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			// permitted subject and role without taking ownership of it.
 			subjects, _ := o["subjects"].([]any)
 			if roleKind != "Role" || field(o, "roleRef", "name") != name ||
-				field(m, "labels", flux.OwnerLabel) != intent.WorkloadOwner || field(m, "labels", flux.InstanceLabel) != k.config.Cluster.Trust.SystemUID ||
+				field(m, "labels", flux.OwnerLabel) != coreapi.WorkloadOwner || field(m, "labels", flux.InstanceLabel) != k.config.Cluster.Trust.SystemUID ||
 				!reflect.DeepEqual(subjects, []any{kubernetes.Fields{"kind": "ServiceAccount", "namespace": coreapi.DefaultSync, "name": flux.ExtensionReconciler}}) {
 				return errRole
 			}
@@ -434,9 +434,9 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 	}
 	if slices.ContainsFunc(changes, func(a action) bool {
-		return a.object.Metadata.Name == flux.CRDInstaller && k.uids["Namespace//"+intent.PlatformNamespace] != ""
+		return a.object.Metadata.Name == flux.CRDInstaller && k.uids["Namespace//"+coreapi.PlatformNamespace] != ""
 	}) {
-		pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+intent.PlatformNamespace+"/pods?fieldSelector=spec.serviceAccountName%3D"+flux.CRDInstaller+"&limit=1")
+		pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+coreapi.PlatformNamespace+"/pods?fieldSelector=spec.serviceAccountName%3D"+flux.CRDInstaller+"&limit=1")
 		if err != nil || len(pods) != 0 {
 			return errors.New("cannot grant the CRD installer identity to an existing or unverifiable pod")
 		}
@@ -450,7 +450,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
 		principals := [][2]string{{coreapi.DefaultSync, flux.Reconciler}}
-		if k.config.PlatformRef() != "" && k.uids["Kustomization/"+intent.PlatformNamespace+"/"+intent.PlatformSource] == "" {
+		if k.config.PlatformRef() != "" && k.uids["Kustomization/"+coreapi.PlatformNamespace+"/"+coreapi.PlatformSource] == "" {
 			for _, pair := range accounts {
 				// The editor has a stronger precondition covering all workload types.
 				if pair[0] != flux.Editor && pair[1] != flux.Reconciler && pair[1] != flux.CRDInstaller {

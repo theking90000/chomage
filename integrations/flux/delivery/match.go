@@ -12,7 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -55,7 +55,7 @@ func (a action) description() string {
 	if a.upgrade {
 		return "extend Role " + name + " to manage Applications in this namespace"
 	}
-	if a.object.Kind == "RoleBinding" && name == intent.PlatformNamespace+"/"+flux.SelfUpdate {
+	if a.object.Kind == "RoleBinding" && name == coreapi.PlatformNamespace+"/"+flux.SelfUpdate {
 		if a.object.Fields["subjects"] != nil {
 			return "allow the operator to apply the bundle digest selected by Git writers"
 		}
@@ -95,7 +95,7 @@ func owned(live kubernetes.Fields, path ...string) bool {
 		}
 		// The named updater can own only ref.digest on the bootstrap source.
 		if e["manager"] == flux.Operator && live["kind"] == "OCIRepository" &&
-			field(live, "metadata", "namespace") == intent.PlatformNamespace && field(live, "metadata", "name") == intent.PlatformSource &&
+			field(live, "metadata", "namespace") == coreapi.PlatformNamespace && field(live, "metadata", "name") == coreapi.PlatformSource &&
 			len(path) == 2 && path[0] == "spec" && path[1] == "ref" && reflect.DeepEqual(cur, kubernetes.Fields{"f:digest": kubernetes.Fields{}}) {
 			found = true
 			continue
@@ -266,17 +266,17 @@ func conditional(o kubernetes.Object, live kubernetes.Fields) *action {
 }
 
 func inspect(o kubernetes.Object, live kubernetes.Fields) (*action, error) {
-	return compareObject(intent.Config{}, o, live)
+	return compareObject(instance.Config{}, o, live)
 }
 
 func isRegistrySecret(name string) bool {
 	return name == flux.RegistrySecret || strings.HasPrefix(name, flux.RegistrySecret+"-")
 }
 
-func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
+func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	if live == nil {
 		// Check for an existing grant to revoke, without creating dormant RBAC.
-		if o.Metadata.Namespace == intent.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate && !c.Cluster.Operator.SelfUpdate {
+		if o.Metadata.Namespace == coreapi.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate && !c.Cluster.Operator.SelfUpdate {
 			return nil, nil
 		}
 		return &action{object: o, create: true}, nil
@@ -305,7 +305,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if o.Kind == "RoleBinding" && o.Metadata.Namespace == intent.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate {
+	if o.Kind == "RoleBinding" && o.Metadata.Namespace == coreapi.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}
 		if got["subjects"] == nil && want["subjects"] != nil {
 			op["op"], op["value"] = "add", want["subjects"]
@@ -355,7 +355,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	}
 	a := conditional(o, live)
 	spec := child(got, "spec")
-	if o.Kind == "OCIRepository" && o.Metadata.Namespace == intent.PlatformNamespace && o.Metadata.Name == intent.PlatformSource {
+	if o.Kind == "OCIRepository" && o.Metadata.Namespace == coreapi.PlatformNamespace && o.Metadata.Name == coreapi.PlatformSource {
 		ref := maps.Clone(child(spec, "ref"))
 		pin := field(want, "spec", "ref", "digest")
 		change, err := fluxsource.DigestChange(field(ref, "digest"), pin)

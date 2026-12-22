@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -19,7 +19,7 @@ type NetworkEdit func(string, []byte, observe.HostNetwork) ([]byte, error)
 
 // Networks preflights every affected member before changing any of them.
 // A nil authorize function means inspection only, including no server dry run.
-func Networks(ctx context.Context, c intent.Config, a observe.Access, hosts map[string]observe.HostNetwork, edit NetworkEdit, authorize func(context.Context, string) error) ([]string, error) {
+func Networks(ctx context.Context, c instance.Config, a observe.Access, hosts map[string]observe.HostNetwork, edit NetworkEdit, authorize func(context.Context, string) error) ([]string, error) {
 	if err := a.Recheck(c); err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ func (cl client) noReboot(ctx context.Context, name string, start snapshot, desi
 
 // ControlPlaneRequests uses the same guarded no-reboot protocol for the
 // narrow Talos resource adjustment.
-func ControlPlaneRequests(ctx context.Context, c intent.Config, a observe.Access, name string, verify func(context.Context) error) error {
+func ControlPlaneRequests(ctx context.Context, c instance.Config, a observe.Access, name string, verify func(context.Context) error) error {
 	if err := a.Recheck(c); err != nil {
 		return err
 	}
@@ -195,7 +195,7 @@ func (cl client) controlPlaneRequests(ctx context.Context, name string, verify f
 
 // SwitchRelay uses the same conditional protocol as a normal network edit.
 // The caller has verified the target hardware and current WireGuard layout.
-func SwitchRelay(ctx context.Context, c intent.Config, a observe.Access, name string, t *networkplan.ResolvedNetwork, from, to string, verify func(context.Context) error) error {
+func SwitchRelay(ctx context.Context, c instance.Config, a observe.Access, name string, t *networkplan.ResolvedNetwork, from, to string, verify func(context.Context) error) error {
 	cl, closeClient, err := open(ctx, c, a)
 	if err != nil {
 		return err

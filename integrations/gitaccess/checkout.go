@@ -13,7 +13,8 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 type Checkout struct {
@@ -82,7 +83,7 @@ func (r Checkout) gitIndex(ctx context.Context, index string, in []byte, args ..
 	cmd.WaitDelay = time.Second
 	limit := 8 << 20
 	if args[0] == "cat-file" && len(args) > 1 && args[1] == "--batch" {
-		limit = intent.MaxBundle + 128*intent.MaxFiles
+		limit = resources.MaxBundle + 128*resources.MaxFiles
 	}
 	b, err := output(cmd, limit)
 	if err != nil {
@@ -99,17 +100,17 @@ func (r Checkout) text(ctx context.Context, args ...string) (string, error) {
 }
 
 // OpenCheckout requires an exact clean main checkout.
-func OpenCheckout(ctx context.Context, path string, c intent.Config) (Checkout, error) {
+func OpenCheckout(ctx context.Context, path string, c instance.Config) (Checkout, error) {
 	return open(ctx, path, c, false)
 }
 
 // OpenEditable additionally permits a complete set of manual YAML edits.
 // Either all edits must be staged exactly as written, or none may be staged.
-func OpenEditable(ctx context.Context, path string, desired intent.Config) (Checkout, error) {
+func OpenEditable(ctx context.Context, path string, desired instance.Config) (Checkout, error) {
 	return open(ctx, path, desired, true)
 }
 
-func open(ctx context.Context, path string, c intent.Config, editable bool) (Checkout, error) {
+func open(ctx context.Context, path string, c instance.Config, editable bool) (Checkout, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil || c.GitOps == nil || !c.GitOps.SingleBranch() {
 		return Checkout{}, errors.New("use the instance root with a single main branch")
@@ -142,7 +143,7 @@ func open(ctx context.Context, path string, c intent.Config, editable bool) (Che
 	return r, nil
 }
 
-func (r Checkout) Clean(ctx context.Context, c intent.Config) error {
+func (r Checkout) Clean(ctx context.Context, c instance.Config) error {
 	actual, err := OpenCheckout(ctx, r.dir, c)
 	if err != nil {
 		return err
@@ -184,7 +185,7 @@ func entries(raw []byte, prefix, suffix string) (map[string]string, error) {
 		if !ok || !regular || !stage || !gitOID.MatchString(oid) || tracked[name] != "" {
 			return nil, errors.New("unsupported Git entry, conflict or hidden index flag")
 		}
-		if !intent.ResourcePath(name) && name != "README.md" {
+		if !resources.ResourcePath(name) && name != "README.md" {
 			return nil, errors.New("instance Git must contain only YAML resources and an optional README.md")
 		}
 		tracked[name] = oid

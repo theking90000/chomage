@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/networking/management"
@@ -22,7 +22,7 @@ type liveSession struct {
 	keys   coreapi.KeySet
 }
 
-func (cmd command) runLive(ctx context.Context, desired intent.Config, keys coreapi.KeySet) int {
+func (cmd command) runLive(ctx context.Context, desired instance.Config, keys coreapi.KeySet) int {
 	if cmd.debug {
 		var counts observe.HTTPCounts
 		ctx = counts.WithContext(ctx)
@@ -85,7 +85,7 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys core
 	return cmd.reconcile(ctx, live, base)
 }
 
-func (cmd command) diagnose(ctx context.Context, c intent.Config, pair *observe.Profiles, cause error) int {
+func (cmd command) diagnose(ctx context.Context, c instance.Config, pair *observe.Profiles, cause error) int {
 	if len(c.ControlPlanes()) < 2 || ctx.Err() != nil {
 		return cmd.stopped(cause)
 	}

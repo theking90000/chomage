@@ -6,18 +6,21 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"io"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/editor"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/configuration/transactions"
+	"github.com/theking90000/chomage/distribution"
 )
 
 type dashboard struct {
@@ -267,7 +270,7 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 					state.GitOps.Ready = nil
 				}
 			}
-			c.kube.applications(ctx, state.Applications, scope, s.config.Applications)
+			c.kube.applications(ctx, state.Applications, scope, s.applications)
 		}
 		answer(w, 200, state)
 		return
@@ -281,7 +284,7 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 		failure(w, 422, err.Error())
 		return
 	}
-	tx := transaction{Base: edit.Revision, Operations: []editor.Operation{op}}
+	tx := transaction{Base: edit.Revision, Operations: []transactions.Operation{op}}
 	var planned preview
 	status = c.call(ctx, "transactions/preview", &tx, &planned)
 	if status != 200 {
@@ -289,7 +292,7 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if planned.Base != edit.Revision || planned.Approval == "" || len(planned.Changes) != 1 ||
-		planned.Changes[0].Identity != op.Identity() ||
+		planned.Changes[0].ResourceID != op.Identity() ||
 		!sameSpec(planned.Changes[0].Before, s.specs[edit.Path]) || !sameSpec(planned.Changes[0].After, after) {
 		failure(w, 422, "Editor preview differs from the requested change.")
 		return
@@ -366,26 +369,25 @@ type stateView struct {
 }
 
 func (s snapshot) view(revision, token string) stateView {
-	c := s.config
-	cl := c.Cluster
-	v := stateView{Instance: cl.Name, Revision: revision, CSRF: token, CanEdit: token != "",
+	cl := s.cluster
+	v := stateView{Instance: s.clusterName, Revision: revision, CSRF: token, CanEdit: token != "",
 		Files: []fileView{}, Machines: []machineView{}, Applications: []applicationView{}, Blockers: []any{}, Changes: []any{},
-		Cluster: map[string]string{"talos": cl.Talos, "kubernetes": cl.Kubernetes, "flux": cl.Flux, "source": s.sources[intent.ID("Cluster", cl.Name)]}}
+		Cluster: map[string]string{"talos": cl.Talos, "kubernetes": cl.Kubernetes, "flux": cl.Flux, "source": s.sources[distribution.ID("Cluster", s.clusterName)]}}
 	for _, path := range s.files.Names() {
 		v.Files = append(v.Files, fileView{s.docs[path][0].Kind != "Application", path, string(s.files[path]), s.docs[path]})
 	}
-	for _, name := range c.Names() {
-		m := c.Machines[name]
-		v.Machines = append(v.Machines, machineView{Name: name, Role: m.Role, Address: m.Address, Arch: m.Arch, Firmware: m.Firmware, Hostname: m.Hostname, Source: s.sources[intent.ID("Machine", name)]})
+	for _, name := range slices.Sorted(maps.Keys(s.machines)) {
+		m := s.machines[name]
+		v.Machines = append(v.Machines, machineView{Name: name, Role: m.Role, Address: m.Address, Arch: m.Arch, Firmware: m.Firmware, Hostname: m.Hostname, Source: s.sources[distribution.ID("Machine", name)]})
 	}
-	for _, name := range c.ApplicationNames() {
-		app := c.Applications[name]
-		item := applicationView{Name: name, Namespace: app.Namespace, Package: app.Package.Name, Version: app.Version, Source: s.sources[intent.ID("Application", name)]}
+	for _, name := range slices.Sorted(maps.Keys(s.applications)) {
+		app := s.applications[name]
+		item := applicationView{Name: name, Namespace: app.Namespace, Package: app.Package.Name, Version: app.Version, Source: s.sources[distribution.ID("Application", name)]}
 		if item.Source != "" {
 			item.Machine, _ = app.Values["machine"].(string)
 			if _, ok := s.templates[name]; ok && v.CanEdit {
 				app.Namespace = ""
-				spec, err := intent.Encode(app)
+				spec, err := resources.Encode(app)
 				if err == nil && publicText(spec) {
 					item.TemplateSpec = string(spec)
 				}
@@ -393,8 +395,8 @@ func (s snapshot) view(revision, token string) stateView {
 		}
 		v.Applications = append(v.Applications, item)
 	}
-	if g := c.GitOps; g != nil {
-		v.GitOps = gitOpsView{Repository: g.Repository, Branch: g.Branch, Sync: coreapi.DefaultSync, Workload: coreapi.DefaultWorkloads}
+	if repo, err := coreapi.SSHRepository(cl.Repository); err == nil {
+		v.GitOps = gitOpsView{Repository: repo, Branch: "main", Sync: coreapi.DefaultSync, Workload: coreapi.DefaultWorkloads}
 	}
 	return v
 }

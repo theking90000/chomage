@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -37,10 +36,10 @@ func (f *fakeAPI) platformChildren(k *client) {
 	ready := func(o obj, reason string) {
 		o["status"] = obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1, "reason": reason}}}
 	}
-	cluster := live(intent.APIVersion("Cluster"), "Cluster", coreapi.DefaultWorkloads, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}})
+	cluster := live(distribution.APIVersion("Cluster"), "Cluster", coreapi.DefaultWorkloads, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}})
 	labels(cluster, flux.Binding, coreapi.DefaultSync)
 	want := k.config.Applications[coreapi.PlatformName]
-	app := live(intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, coreapi.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
+	app := live(distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, coreapi.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
 	labels(app, flux.Binding, coreapi.DefaultSync)
 	ready(app, "Reconciled")
 
@@ -57,7 +56,7 @@ func (f *fakeAPI) platformChildren(k *client) {
 			"chart":   obj{"kind": "OCIRepository", "spec": source},
 			"install": obj{"crds": "Skip"}, "upgrade": obj{"crds": "Skip"},
 		})
-		labels(hr, intent.PlatformSource, intent.PlatformNamespace)
+		labels(hr, coreapi.PlatformSource, coreapi.PlatformNamespace)
 		ready(hr, "Succeeded")
 		child(hr, "status")["lastAttemptedRevisionDigest"] = pin
 		repo := registry.Repository + "/images/" + component.Image
@@ -66,7 +65,7 @@ func (f *fakeAPI) platformChildren(k *client) {
 		if name == flux.Editor {
 			values["binding"] = coreapi.DefaultSync + "/" + flux.Binding
 		}
-		if component.Chart == intent.OperatorPackage {
+		if component.Chart == coreapi.OperatorPackage {
 			values["workloadNamespace"] = coreapi.DefaultWorkloads
 			container["args"] = []any{coreapi.DefaultWorkloads}
 		}
@@ -83,7 +82,7 @@ func TestApplicationHealth(t *testing.T) {
 	}
 	for _, name := range []string{"ready", "failed", "stale", "changed", "blocked", "deploying"} {
 		k.config.Applications[name] = coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: obj{"count": 2}}
-		o := kubernetes.Resource(intent.APIVersion("Application"), "Application", "chomage-apps", name, obj{
+		o := kubernetes.Resource(distribution.APIVersion("Application"), "Application", "chomage-apps", name, obj{
 			"spec":   obj{"package": obj{"registry": "packages", "name": "http"}, "version": "1.0.0", "values": obj{"count": 2}},
 			"status": obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "reason": "ReleaseReady", "observedGeneration": 1}}},
 		})

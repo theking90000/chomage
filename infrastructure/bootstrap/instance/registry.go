@@ -1,13 +1,13 @@
-package intent
+package instance
 
 import (
 	"maps"
 	"slices"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 )
-
-const DefaultRegistry = "ghcr.io/theking90000/chomage"
 
 func (c Config) PackagePath(p coreapi.Package) (string, bool) {
 	return c.Registries[p.Registry].Path(p)
@@ -24,25 +24,26 @@ func (c Config) PullRegistry() coreapi.Registry {
 
 // PutRegistryCredential updates the reference and appends its encrypted Key
 // to the same YAML stream as one validated edit.
-func (f Files) PutRegistryCredential(name string, r coreapi.Registry, key coreapi.Key) error {
-	path, err := f.Lookup("Registry", name)
+func PutRegistryCredential(f resources.Files, name string, r coreapi.Registry, key coreapi.Key) error {
+	path, err := reader.Lookup(f, distribution.ID("Registry", name))
 	if err != nil {
 		return err
 	}
 	next := maps.Clone(f)
 	if path == "" {
-		path = f.unusedPath(name)
-		if err := next.Put("Registry", name, path, r); err != nil {
+		path = f.UnusedPath(name)
+		if err := reader.Put(next, distribution.ID("Registry", name), path, r); err != nil {
 			return err
 		}
-	} else if err := next.insertSpecField("Registry", name, "credential", r.Credential); err != nil {
+	} else if err := reader.InsertSpecField(next, distribution.ID("Registry", name), "credential", r.Credential); err != nil {
 		return err
 	}
-	next[path], err = appendKey(next[path], NewResource("Key", r.Credential, key))
+	data, err := resources.Encode(distribution.NewResource("Key", r.Credential, key))
 	if err != nil {
 		return err
 	}
-	if _, err := next.Draft(); err != nil {
+	next[path] = slices.Concat(next[path], resources.DocumentSeparator(next[path]), data)
+	if _, err := Draft(next); err != nil {
 		return err
 	}
 	f[path] = next[path]

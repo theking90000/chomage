@@ -14,7 +14,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -34,7 +34,7 @@ type session struct {
 
 // Require the two single-purpose clients issued at installation. The shared
 // verifier checks both trust anchors, chains, key pairs and API endpoints.
-func profiles(c intent.Config, m enrollment, t, k []byte) bool {
+func profiles(c instance.Config, m enrollment, t, k []byte) bool {
 	if observe.CheckProfiles(c, t, k) != nil {
 		return false
 	}
@@ -76,7 +76,7 @@ func profiles(c intent.Config, m enrollment, t, k []byte) bool {
 	return role(tc.Crt, "", "os:admin") && role(kube.Users[0].User.Crt, "admin", "system:masters")
 }
 
-func open(ctx context.Context, c intent.Config, pair *observe.Profiles, phase string) (*session, error) {
+func open(ctx context.Context, c instance.Config, pair *observe.Profiles, phase string) (*session, error) {
 	m, h, err := target(c, phase)
 	if err != nil {
 		return nil, err

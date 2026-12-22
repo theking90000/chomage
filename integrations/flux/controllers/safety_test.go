@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
@@ -36,7 +36,7 @@ func TestRefuseConcurrentChanges(t *testing.T) {
 	docs := resources(t, false)
 	t.Run("identity changed during authorization", func(t *testing.T) {
 		k := fresh()
-		confirm := func(intent.Config, []string) bool { k.uid = "other"; return true }
+		confirm := func(instance.Config, []string) bool { k.uid = "other"; return true }
 		if _, err := install(t.Context(), k, synthetic(), Options{Authorize: confirm}, docs); !errors.Is(err, errIdentity) || len(k.created) != 0 {
 			t.Fatal("stale authorization")
 		}
@@ -127,7 +127,7 @@ func TestEmbeddedExportAndExplicitProfiles(t *testing.T) {
 	if _, err := (client{c: c}).get(t.Context(), "/api/v1/namespaces/kube-system"); !errors.Is(err, observe.ErrProfile) {
 		t.Fatal("used an implicit profile")
 	}
-	if _, err := Run(t.Context(), intent.Config{}, Options{}); !errors.Is(err, errPlatform) {
+	if _, err := Run(t.Context(), instance.Config{}, Options{}); !errors.Is(err, errPlatform) {
 		t.Fatal("accepted unbound inventory")
 	}
 	t.Setenv("PATH", dir)

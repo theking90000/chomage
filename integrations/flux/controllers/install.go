@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -24,7 +24,7 @@ type Options struct {
 	Access       observe.Access
 	Helm         bool
 	PlanOnly     bool
-	Authorize    func(config intent.Config, changes []string) bool
+	Authorize    func(config instance.Config, changes []string) bool
 }
 
 type Result struct {
@@ -43,7 +43,7 @@ var (
 // Run validates the dedicated profile, checks live platform evidence and
 // creates missing resources in dependency order.
 // A callback approves a single plan. PlanOnly sends only read requests.
-func Run(ctx context.Context, c intent.Config, opts Options) (Result, error) {
+func Run(ctx context.Context, c instance.Config, opts Options) (Result, error) {
 	if c.Validate() != nil || !coreapi.UUID(c.Cluster.Trust.SystemUID) || c.Cluster.Flux != Version {
 		return Result{}, errPlatform
 	}
@@ -60,7 +60,7 @@ func Run(ctx context.Context, c intent.Config, opts Options) (Result, error) {
 	return install(ctx, client{c: c, access: a}, c, opts, docs)
 }
 
-func preflight(ctx context.Context, k cluster, c intent.Config, remaining []object) error {
+func preflight(ctx context.Context, k cluster, c instance.Config, remaining []object) error {
 	state, err := k.state(ctx)
 	if err != nil {
 		return err
@@ -68,7 +68,7 @@ func preflight(ctx context.Context, k cluster, c intent.Config, remaining []obje
 	return checkPlatform(c, state, remaining)
 }
 
-func checkPlatform(c intent.Config, state reconcile.State, remaining []object) error {
+func checkPlatform(c instance.Config, state reconcile.State, remaining []object) error {
 	if !reconcile.Compare(c, state).AllowsFlux(c, state) {
 		return errPlatform
 	}
@@ -152,7 +152,7 @@ func createBatch(ctx context.Context, k cluster, systemUID, nsUID string, docs [
 	return uids, nil
 }
 
-func refresh(ctx context.Context, k cluster, c intent.Config, docs []object, previous snapshot) (snapshot, error) {
+func refresh(ctx context.Context, k cluster, c instance.Config, docs []object, previous snapshot) (snapshot, error) {
 	for {
 		live, err := inventory(ctx, k, c.Cluster.Trust.SystemUID)
 		if err != nil {
@@ -176,7 +176,7 @@ func refresh(ctx context.Context, k cluster, c intent.Config, docs []object, pre
 	}
 }
 
-func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs []object) (Result, error) {
+func install(ctx context.Context, k cluster, c instance.Config, opts Options, docs []object) (Result, error) {
 	var out Result
 	uid := c.Cluster.Trust.SystemUID
 	live, err := inventory(ctx, k, uid)

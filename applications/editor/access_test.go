@@ -10,8 +10,13 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
-	"github.com/theking90000/chomage/configuration/editor"
-	"github.com/theking90000/chomage/configuration/intent"
+
+	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/updater/api"
+	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/configuration/transactions"
+	"github.com/theking90000/chomage/distribution"
 	auth "k8s.io/api/authentication/v1"
 	authz "k8s.io/api/authorization/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -39,7 +44,7 @@ func TestEditorBoundary(t *testing.T) {
 	ctx := t.Context()
 	user := auth.UserInfo{Username: "system:serviceaccount:trusted:client", UID: "client-uid", Groups: []string{"system:serviceaccounts"}, Extra: map[string]auth.ExtraValue{"example": {"value"}}}
 	api := &reviewer{status: auth.TokenReviewStatus{Authenticated: true, User: user}}
-	s := authorization{&server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}, intent.DistributionCatalog()}
+	s := authorization{&server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}, distribution.Catalog()}
 	if _, err := s.authenticate(ctx, "Bearer token"); err == nil {
 		t.Fatal("accepted default API audience")
 	}
@@ -56,28 +61,28 @@ func TestEditorBoundary(t *testing.T) {
 		}
 		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == "networkmembers.networking.chomage.dev" && a.Verb == "list" || a.Resource == "keys.chomage.dev" && a.Name == "peer" && a.Verb == "get" && a.Subresource == ""}
 	}
-	view, err := s.reads(ctx, subject, editor.Identity{})
-	if err != nil || len(view.kinds) != 1 || view.kinds[intent.GroupKind{Group: intent.NetworkingGroup, Kind: "NetworkMember"}] == "" {
+	view, err := s.reads(ctx, subject, resources.ResourceID{})
+	if err != nil || len(view.kinds) != 1 || view.kinds[catalog.GroupKind{Group: networkingapi.Group, Kind: "NetworkMember"}] == "" {
 		t.Fatal("incorrect aggregate list", err)
 	}
 	// The same kind and name in a different group must never inherit list access.
 	w := httptest.NewRecorder()
 	view.list(w, httptest.NewRequest(http.MethodGet, "/v1/resources", nil), "base", specs{
-		intent.ID("NetworkMember", "peer"):                             {},
-		{Group: intent.CoreGroup, Kind: "NetworkMember", Name: "peer"}: {"private": true},
+		distribution.ID("NetworkMember", "peer"):                    {},
+		{Group: coreapi.Group, Kind: "NetworkMember", Name: "peer"}: {"private": true},
 	})
 	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "private") || !strings.Contains(w.Body.String(), "networking.chomage.dev/v1") {
 		t.Fatal("aggregate list crossed API groups")
 	}
-	if _, err = s.reads(ctx, subject, intent.ID("NetworkMember", "peer")); err != errAccess {
+	if _, err = s.reads(ctx, subject, distribution.ID("NetworkMember", "peer")); err != errAccess {
 		t.Fatal("list granted get")
 	}
-	for _, group := range []string{"", intent.CoreGroup} {
-		if _, err := s.reads(ctx, subject, editor.Identity{Group: group, Kind: "NetworkMember"}); err != errAccess {
+	for _, group := range []string{"", coreapi.Group} {
+		if _, err := s.reads(ctx, subject, resources.ResourceID{Group: group, Kind: "NetworkMember"}); err != errAccess {
 			t.Fatal("authorized the same kind under another group")
 		}
 	}
-	key := intent.ID("Key", "peer")
+	key := distribution.ID("Key", "peer")
 	view, err = s.reads(ctx, subject, key)
 	if err != nil || view.ciphertext {
 		t.Fatal("unexpected ciphertext permission", err)
@@ -98,13 +103,13 @@ func TestExternalEditorAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemas, err := intent.DistributionCatalog().Extend(map[string][]string{"web": {string(raw)}})
+	schemas, err := distribution.Catalog().Extend(map[string][]string{"web": {string(raw)}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
 	subject := authz.SubjectAccessReviewSpec{}
-	id := editor.Identity{Group: "http.example.org", Kind: "HTTPMessage", Name: "welcome"}
+	id := resources.ResourceID{Group: "http.example.org", Kind: "HTTPMessage", Name: "welcome"}
 	api := &reviewer{}
 	s := authorization{&server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}, schemas}
 	allowed := false
@@ -114,8 +119,8 @@ func TestExternalEditorAccess(t *testing.T) {
 			allowed && a.Group == editorapi.GitGroup && a.Resource == "httpmessages.http.example.org" &&
 				(a.Verb == "list" || a.Name == id.Name && (a.Verb == "get" || a.Verb == "patch"))}
 	}
-	checks, err := requested([]editor.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: "patch"}})
-	if err != nil || len(checks) != 2 || s.preflight(ctx, subject, editor.Identity{}, checks) != nil {
+	checks, err := requested([]transactions.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: "patch"}})
+	if err != nil || len(checks) != 2 || s.preflight(ctx, subject, resources.ResourceID{}, checks) != nil {
 		t.Fatal("external patch should reach the instance catalog", err)
 	}
 	if s.require(ctx, subject, checks) != errAccess {
@@ -128,12 +133,12 @@ func TestExternalEditorAccess(t *testing.T) {
 	if err := s.require(ctx, subject, checks); err != nil {
 		t.Fatal(err)
 	}
-	view, err := s.reads(ctx, subject, editor.Identity{})
+	view, err := s.reads(ctx, subject, resources.ResourceID{})
 	if err != nil || len(view.kinds) != 1 || view.kinds[id.GroupKind()] != "http.example.org/v1alpha1" {
 		t.Fatal("incorrect external visibility", err)
 	}
 	approval := s.approval(subject, grant{}, "base", []byte("diff"))
-	s.schemas, err = intent.DistributionCatalog().Extend(map[string][]string{
+	s.schemas, err = distribution.Catalog().Extend(map[string][]string{
 		"web": {strings.Replace(string(raw), "maxLength: 200", "maxLength: 100", 1)},
 	})
 	if err != nil {
@@ -142,7 +147,7 @@ func TestExternalEditorAccess(t *testing.T) {
 	if s.approval(subject, grant{}, "base", []byte("diff")) == approval {
 		t.Fatal("review survived an external schema change")
 	}
-	s.schemas = intent.DistributionCatalog()
+	s.schemas = distribution.Catalog()
 	if s.require(ctx, subject, checks) != errAccess {
 		t.Fatal("a stale grant authorized an unknown resource")
 	}
@@ -192,10 +197,10 @@ func TestProtectedTransitions(t *testing.T) {
 		{"Key", "recovery-wireguard", "type", "wireguard", "wireguard", "deny"},
 		{"Key", "peer", "type", "wireguard", "wireguard", ""},
 	} {
-		id := intent.ID(test.kind, test.name)
+		id := distribution.ID(test.kind, test.name)
 		before := specs{id: {test.field: test.old}}
 		after := specs{id: {test.field: test.next}}
-		ops := []editor.Operation{{Op: "patch", Group: id.Group, Kind: id.Kind, Name: id.Name}}
+		ops := []transactions.Operation{{Op: "patch", Group: id.Group, Kind: id.Kind, Name: id.Name}}
 		extra, err := additional(before, after, ops)
 		got := ""
 		if err != nil {
@@ -206,7 +211,7 @@ func TestProtectedTransitions(t *testing.T) {
 		if got != test.want {
 			t.Errorf("%v %s got %q want %q", id, test.field, got, test.want)
 		}
-		after[intent.ID("Network", "unexpected")] = map[string]any{}
+		after[distribution.ID("Network", "unexpected")] = map[string]any{}
 		if _, err := additional(before, after, ops); err == nil {
 			t.Fatal("allowed unrelated creation")
 		}
@@ -214,13 +219,13 @@ func TestProtectedTransitions(t *testing.T) {
 }
 
 func TestNamespaceAuthority(t *testing.T) {
-	id := intent.ID("Application", "metrics")
-	group := intent.ID("Application", "monitoring")
+	id := distribution.ID("Application", "metrics")
+	group := distribution.ID("Application", "monitoring")
 	before := specs{id: {"namespace": group.Name, "version": "1.0.0"}}
 	after := specs{id: {"namespace": group.Name, "version": "1.1.0", "digest": "sha256:" + strings.Repeat("a", 64)}}
 	check := func(old, next specs, verb, scope string) {
 		t.Helper()
-		extra, err := additional(old, next, []editor.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: verb}})
+		extra, err := additional(old, next, []transactions.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: verb}})
 		if err != nil || len(extra) != 1 || extra[0] != (permission{group, verb, scope}) {
 			t.Fatal("wrong deployment check", extra, err)
 		}
@@ -231,14 +236,14 @@ func TestNamespaceAuthority(t *testing.T) {
 	after[id]["values"] = map[string]any{"replicas": 3}
 	check(before, after, "patch", "namespace")
 
-	policy := intent.ResourceID{Group: intent.UpdaterGroup, Kind: "UpdatePolicy", Name: "automatic"}
+	policy := resources.ResourceID{Group: updaterapi.Group, Kind: "UpdatePolicy", Name: "automatic"}
 	after[policy] = map[string]any{"applications": []any{id.Name}, "mode": "Automatic"}
-	extra, err := additional(specs{id: after[id]}, after, []editor.Operation{{Group: policy.Group, Kind: policy.Kind, Name: policy.Name, Op: "create"}})
+	extra, err := additional(specs{id: after[id]}, after, []transactions.Operation{{Group: policy.Group, Kind: policy.Kind, Name: policy.Name, Op: "create"}})
 	if err != nil || len(extra) != 2 || extra[0] != (permission{id, "patch", ""}) || extra[1] != (permission{group, "patch", "namespace"}) {
 		t.Fatal("automatic track bypassed application authorization", extra, err)
 	}
 	before[id]["namespace"] = coreapi.IsolatedNamespace
-	if _, err := additional(before, nil, []editor.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: "delete"}}); err != errAccess {
+	if _, err := additional(before, nil, []transactions.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: "delete"}}); err != errAccess {
 		t.Fatal("allowed deleting an isolated client", err)
 	}
 }

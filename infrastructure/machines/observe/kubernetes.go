@@ -10,7 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -163,7 +163,7 @@ func (d *Discovery) warn(n, reason string) {
 	d.Issues = append(d.Issues, reconcile.Finding{Target: n, Code: "observation", Reason: reason})
 }
 
-func (a Access) Live(ctx context.Context, c intent.Config) (Discovery, error) {
+func (a Access) Live(ctx context.Context, c instance.Config) (Discovery, error) {
 	if err := a.Recheck(c); err != nil {
 		return Discovery{}, err
 	}
@@ -172,7 +172,7 @@ func (a Access) Live(ctx context.Context, c intent.Config) (Discovery, error) {
 	return discover(ctx, r, c), nil
 }
 
-func discover(ctx context.Context, r reader, c intent.Config) Discovery {
+func discover(ctx context.Context, r reader, c instance.Config) Discovery {
 	d := Discovery{State: reconcile.State{Machines: map[string]reconcile.Machine{}}}
 	s := &d.State
 	health := map[string]bool{}
@@ -283,7 +283,7 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	return d
 }
 
-func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, nodes []node, pods []pod, podsOK bool) {
+func (d *Discovery) matchNodes(c instance.Config, talosNames map[string]string, nodes []node, pods []pod, podsOK bool) {
 	s := &d.State
 	matched := map[string]bool{}
 	d.ControlPlaneMemory = make(map[string]map[string]string)

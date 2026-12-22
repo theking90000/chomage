@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"bytes"
@@ -12,12 +12,15 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 )
 
-const example = "../../tests/fixtures/offline/chomage.yaml"
+const example = "../../../tests/fixtures/offline/chomage.yaml"
 const repository = "ssh://git@git.example.org/group/instance.git"
 
-func splitFixture(t *testing.T) (Config, Files) {
+func splitFixture(t *testing.T) (Config, resources.Files) {
 	t.Helper()
 	c, err := Load(example)
 	if err != nil {
@@ -37,7 +40,7 @@ func splitFixture(t *testing.T) (Config, Files) {
 	return c, f
 }
 
-func fixtureDir(t *testing.T, files Files) string {
+func fixtureDir(t *testing.T, files resources.Files) string {
 	t.Helper()
 	dir := t.TempDir()
 	for path, b := range files {
@@ -74,16 +77,16 @@ func TestExampleStream(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("example changed machine or trust pins", err)
 	}
-	f, err := ReadFiles(example)
+	f, err := resources.ReadFiles(example)
 	if err != nil || len(f) != 1 {
 		t.Fatal(err)
 	}
 	for kind, name := range map[string]string{"Cluster": "workshop", "Machine": "beacon"} {
-		if path, err := f.Lookup(kind, name); err != nil || path != filepath.Base(example) {
+		if path, err := Lookup(f, kind, name); err != nil || path != filepath.Base(example) {
 			t.Fatal("wrong resource location", err)
 		}
 	}
-	if path, err := f.Lookup("Application", "absent"); err != nil || path != "" {
+	if path, err := Lookup(f, "Application", "absent"); err != nil || path != "" {
 		t.Fatal("unexpected lookup result", err)
 	}
 }
@@ -94,21 +97,21 @@ kind: Network
 metadata: {name: private}
 spec: {subnet: 10.68.0.0/24}
 `
-	f := Files{"group.yaml": []byte(network)}
-	specs, err := f.Specs()
+	f := resources.Files{"group.yaml": []byte(network)}
+	specs, err := reader.Specs(f, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := specs[ResourceID{NetworkingGroup, "Network", "private"}]; !ok {
+	if _, ok := specs[resources.ResourceID{Group: networkingapi.Group, Kind: "Network", Name: "private"}]; !ok {
 		t.Fatal("lost the resource group")
 	}
 	for _, version := range []string{"chomage.dev/v1", "editor.chomage.dev/v1", "networking.chomage.dev/v2", "networking.chomage.dev"} {
-		bad := Files{"group.yaml": []byte(strings.Replace(network, "networking.chomage.dev/v1", version, 1))}
-		if _, err := bad.Specs(); err == nil || !strings.Contains(err.Error(), "networking.chomage.dev/v1") {
+		bad := resources.Files{"group.yaml": []byte(strings.Replace(network, "networking.chomage.dev/v1", version, 1))}
+		if _, err := reader.Specs(bad, nil); err == nil || !strings.Contains(err.Error(), "networking.chomage.dev/v1") {
 			t.Fatal("expected the owning API version in the diagnostic", version, err)
 		}
 	}
-	if _, err := f.StageDeclaration(ResourceID{CoreGroup, "Network", "other"}, map[string]any{}); err == nil || len(f) != 1 {
+	if _, err := StageDeclaration(f, resources.ResourceID{Group: coreapi.Group, Kind: "Network", Name: "other"}, map[string]any{}); err == nil || len(f) != 1 {
 		t.Fatal("created a resource for a group that does not own it")
 	}
 }
@@ -132,7 +135,7 @@ func TestStreamOrderAndGrouping(t *testing.T) {
 			return
 		}
 		for mask := 0; mask < 1<<(len(paths)-1); mask++ {
-			streams := Files{}
+			streams := resources.Files{}
 			name := "deeply/nested/home.yaml"
 			for j, path := range paths {
 				if j > 0 && mask&(1<<(j-1)) != 0 {
@@ -143,14 +146,14 @@ func TestStreamOrderAndGrouping(t *testing.T) {
 				}
 				streams[name] = append(streams[name], f[path]...)
 			}
-			c, err := streams.Compile()
+			c, err := Compile(streams)
 			if err != nil || !reflect.DeepEqual(c, want) {
 				t.Fatalf("order %v grouping %d changed intent, %v", paths, mask, err)
 			}
 		}
 	}
 	permute(0)
-	relocated := Files{}
+	relocated := resources.Files{}
 	for i, path := range paths {
 		relocated[fmt.Sprintf("a/%d/b/whatever.yaml", i)] = f[path]
 	}
@@ -164,9 +167,9 @@ func TestStreamOrderAndGrouping(t *testing.T) {
 	}
 }
 
-func resource(t *testing.T, f Files, kind, name string) []byte {
+func resource(t *testing.T, f resources.Files, kind, name string) []byte {
 	t.Helper()
-	path, err := f.Lookup(kind, name)
+	path, err := Lookup(f, kind, name)
 	if err != nil || path == "" {
 		t.Fatalf("missing %s %s, %v", kind, name, err)
 	}
@@ -196,15 +199,15 @@ func TestPutPreservesNeighbors(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			separator := []byte("---\n")
 			old := bytes.Join(records, separator)
-			stream := Files{path: bytes.Clone(old)}
-			if err := stream.Put(tc.kind, tc.name, fallback, tc.spec); err != nil {
+			stream := resources.Files{path: bytes.Clone(old)}
+			if err := Put(stream, tc.kind, tc.name, fallback, tc.spec); err != nil {
 				t.Fatal(err)
 			}
 			got := stream[path]
 			if len(stream) != 1 || bytes.Equal(old, got) {
 				t.Fatal("updated the wrong file")
 			}
-			fresh, err := Encode(NewResource(tc.kind, tc.name, tc.spec))
+			fresh, err := resources.Encode(distribution.NewResource(tc.kind, tc.name, tc.spec))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -213,33 +216,33 @@ func TestPutPreservesNeighbors(t *testing.T) {
 			if !bytes.Equal(got, bytes.Join(expected, separator)) {
 				t.Fatal("rewrote adjacent documents")
 			}
-			if _, err := stream.Compile(); err != nil {
+			if _, err := Compile(stream); err != nil {
 				t.Fatal("edit broke the stream", err)
 			}
-			if err := stream.Put(tc.kind, tc.name, fallback, tc.spec); err != nil || !bytes.Equal(got, stream[path]) {
+			if err := Put(stream, tc.kind, tc.name, fallback, tc.spec); err != nil || !bytes.Equal(got, stream[path]) {
 				t.Fatal("second edit was not idempotent", err)
 			}
 		})
 	}
-	stream := Files{path: bytes.Join(records, []byte("---\n"))}
+	stream := resources.Files{path: bytes.Join(records, []byte("---\n"))}
 	old := bytes.Clone(stream[path])
 	for _, dest := range []string{path, "../escape.yaml"} {
-		if err := stream.Put("Application", "other", dest, c.Applications["welcome"]); err == nil || !bytes.Equal(old, stream[path]) || len(stream) != 1 {
+		if err := Put(stream, "Application", "other", dest, c.Applications["welcome"]); err == nil || !bytes.Equal(old, stream[path]) || len(stream) != 1 {
 			t.Fatal("addition overwrote an unrelated resource or escaped the instance")
 		}
 	}
-	if err := stream.Put("Application", "other", fallback, c.Applications["welcome"]); err != nil {
+	if err := Put(stream, "Application", "other", fallback, c.Applications["welcome"]); err != nil {
 		t.Fatal(err)
 	}
-	if path, err := stream.Lookup("Application", "other"); err != nil || path != fallback {
+	if path, err := Lookup(stream, "Application", "other"); err != nil || path != fallback {
 		t.Fatal("wrong creation path", err)
 	}
 }
 
-func reject(t *testing.T, f Files) {
+func reject(t *testing.T, f resources.Files) {
 	t.Helper()
-	for _, compile := range []func() (Config, error){f.Compile, f.Draft} {
-		got, err := compile()
+	for _, compile := range []func(resources.Files) (Config, error){Compile, Draft} {
+		got, err := compile(f)
 		if err == nil || !reflect.DeepEqual(got, Config{}) || strings.Contains(err.Error(), "UNPRINTABLE") {
 			t.Fatal("bad input authorized a configuration, exposed partial state, or leaked a raw value")
 		}
@@ -253,7 +256,7 @@ func TestStrictResourceStreams(t *testing.T) {
 		resource(t, f, "Application", "welcome"), resource(t, f, "RetiredMachine", "former"),
 		resource(t, f, "Registry", "packages"),
 	}, []byte("---\n")))
-	if _, err := (Files{"valid.yaml": []byte(stream)}).Compile(); err != nil {
+	if _, err := Compile(resources.Files{"valid.yaml": []byte(stream)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, from, to string }{
@@ -325,7 +328,7 @@ func TestStrictResourceStreams(t *testing.T) {
 			if raw == stream {
 				t.Fatal("fixture no longer exercises this case")
 			}
-			reject(t, Files{"input.yaml": []byte(raw)})
+			reject(t, resources.Files{"input.yaml": []byte(raw)})
 		})
 	}
 	for name, doc := range map[string]string{
@@ -336,18 +339,18 @@ func TestStrictResourceStreams(t *testing.T) {
 		"repeated-stream":   stream + "---\n" + stream,
 		"multiple-clusters": stream + "---\n" + strings.Replace(string(resource(t, f, "Cluster", "workshop")), "workshop", "second", 1),
 	} {
-		t.Run(name, func(t *testing.T) { reject(t, Files{"group.yaml": []byte(doc)}) })
+		t.Run(name, func(t *testing.T) { reject(t, resources.Files{"group.yaml": []byte(doc)}) })
 	}
 	for _, sameFile := range []bool{false, true} {
 		g := maps.Clone(f)
-		path, _ := g.Lookup("Machine", "beacon")
+		path, _ := Lookup(g, "Machine", "beacon")
 		if sameFile {
 			g[path] = bytes.Join([][]byte{g[path], g[path]}, []byte("---\n"))
 		} else {
 			g["secondary/renamed.yaml"] = g[path]
 		}
 		reject(t, g)
-		if path, err := g.Lookup("Cluster", "workshop"); err == nil || path != "" {
+		if path, err := Lookup(g, "Cluster", "workshop"); err == nil || path != "" {
 			t.Fatal("lookup skipped a duplicate later in the input")
 		}
 	}
@@ -355,21 +358,21 @@ func TestStrictResourceStreams(t *testing.T) {
 
 func TestOperatorSelfUpdateYAML(t *testing.T) {
 	_, files := splitFixture(t)
-	path, err := files.Lookup("Cluster", "workshop")
+	path, err := Lookup(files, "Cluster", "workshop")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cluster := string(files[path])
 	for _, field := range []string{"selfUpgrade: true", "UNPRINTABLE: false", "upgrade: UNPRINTABLE"} {
 		files[path] = []byte(strings.Replace(cluster, "spec:\n", "spec:\n  operator:\n    "+field+"\n", 1))
-		_, err := files.Compile()
+		_, err := Compile(files)
 		if err == nil || !strings.Contains(err.Error(), "unknown field in spec.operator, expected spec.operator.selfUpdate") || strings.Contains(err.Error(), "UNPRINTABLE") {
 			t.Fatalf("expected a safe operator field diagnostic, got %v", err)
 		}
 	}
 	for _, value := range []string{"true", "false", `"true"`, "yes", "1"} {
 		files[path] = []byte(strings.Replace(cluster, "spec:\n", "spec:\n  operator:\n    selfUpdate: "+value+"\n", 1))
-		c, err := files.Compile()
+		c, err := Compile(files)
 		if value == "true" || value == "false" {
 			if err != nil || c.Cluster.Operator.SelfUpdate != (value == "true") {
 				t.Fatalf("selfUpdate %s decoded incorrectly, %v", value, err)
@@ -396,7 +399,7 @@ spec:
 `
 	const p = "any folder/another.yaml"
 	base[p] = []byte(app)
-	c, err := base.Compile()
+	c, err := Compile(base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,16 +429,16 @@ func TestFilesystemBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := "inside/original.yaml"
-	dir := fixtureDir(t, Files{entry: b, "README.md": []byte("notes"), ".hidden/other.yaml": []byte("not an input")})
-	f, err := ReadFiles(dir)
-	if err != nil || !reflect.DeepEqual(f, Files{entry: b}) {
+	dir := fixtureDir(t, resources.Files{entry: b, "README.md": []byte("notes"), ".hidden/other.yaml": []byte("not an input")})
+	f, err := resources.ReadFiles(dir)
+	if err != nil || !reflect.DeepEqual(f, resources.Files{entry: b}) {
 		t.Fatal("unexpected inputs", err)
 	}
 	if err := os.Symlink(filepath.Join(dir, entry), filepath.Join(dir, "alias.yaml")); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{dir, filepath.Join(dir, "alias.yaml")} {
-		if files, err := ReadFiles(name); err == nil || files != nil {
+		if files, err := resources.ReadFiles(name); err == nil || files != nil {
 			t.Fatal("accepted a symlink or partial input")
 		}
 	}
@@ -448,8 +451,8 @@ func TestFilesystemBoundaries(t *testing.T) {
 			if name == "empty.yaml" {
 				other = nil
 			}
-			dir := fixtureDir(t, Files{entry: b, name: other})
-			if files, err := ReadFiles(dir); err == nil || files != nil {
+			dir := fixtureDir(t, resources.Files{entry: b, name: other})
+			if files, err := resources.ReadFiles(dir); err == nil || files != nil {
 				t.Fatal("partial discovery despite disallowed entry")
 			}
 		})
@@ -457,19 +460,19 @@ func TestFilesystemBoundaries(t *testing.T) {
 	for _, name := range []string{"", "/a.yaml", "sub/../x.yaml", "sub//x.yaml", "./x.yaml", "x.yml", "C:/x.yaml", "a\\b.yaml",
 		"x\ny.yaml", " leading.yaml", "trailing /file.yaml", "a/.hidden/b.yaml", "sub/KUSTOMIZATION.yaml",
 		strings.Repeat("x", 251) + ".yaml", strings.Repeat("foo/", 256) + "a.yaml"} {
-		if ResourcePath(name) {
+		if resources.ResourcePath(name) {
 			t.Fatal("invalid resource path accepted")
 		}
-		reject(t, Files{name: b})
+		reject(t, resources.Files{name: b})
 	}
-	if files, err := ReadFiles(t.TempDir()); err == nil || files != nil {
+	if files, err := resources.ReadFiles(t.TempDir()); err == nil || files != nil {
 		t.Fatal("accepted empty instance")
 	}
 }
 
 func TestResourceLimits(t *testing.T) {
 	dir := t.TempDir()
-	for i, size := range []int64{MaxResourceFile, MaxResourceFile, 1} {
+	for i, size := range []int64{resources.MaxResourceFile, resources.MaxResourceFile, 1} {
 		path := filepath.Join(dir, fmt.Sprintf("file%d.yaml", i))
 		if err := os.WriteFile(path, []byte("#"), 0600); err != nil {
 			t.Fatal(err)
@@ -478,21 +481,21 @@ func TestResourceLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f, err := ReadFiles(dir); err == nil || f != nil {
+	if f, err := resources.ReadFiles(dir); err == nil || f != nil {
 		t.Fatal("combined limit not enforced")
 	}
 	path := filepath.Join(dir, "file0.yaml")
-	if err := os.Truncate(path, MaxResourceFile+1); err != nil {
+	if err := os.Truncate(path, resources.MaxResourceFile+1); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := ReadFiles(path); err == nil || f != nil {
+	if f, err := resources.ReadFiles(path); err == nil || f != nil {
 		t.Fatal("file limit not enforced")
 	}
-	files := Files{}
+	files := resources.Files{}
 	var stream bytes.Buffer
-	for i := range MaxFiles + 1 {
+	for i := range resources.MaxFiles + 1 {
 		name := fmt.Sprintf("resource-%d", i)
-		raw, err := Encode(NewResource("Application", name, coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.2.3"}))
+		raw, err := resources.Encode(distribution.NewResource("Application", name, coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.2.3"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -500,14 +503,14 @@ func TestResourceLimits(t *testing.T) {
 		stream.WriteString("---\n")
 		stream.Write(raw)
 	}
-	for _, f := range []Files{files, {"combined.yaml": stream.Bytes()}} {
-		if _, err := f.Lookup("Application", "resource-0"); err == nil {
+	for _, f := range []resources.Files{files, {"combined.yaml": stream.Bytes()}} {
+		if _, err := Lookup(f, "Application", "resource-0"); err == nil {
 			t.Fatal("accepted oversized resource set")
 		}
 	}
 	_, f := splitFixture(t)
-	appPath, _ := f.Lookup("Application", "welcome")
-	f[appPath] = bytes.Replace(f[appPath], []byte("First"), bytes.Repeat([]byte("X"), MaxDocument+1), 1)
+	appPath, _ := Lookup(f, "Application", "welcome")
+	f[appPath] = bytes.Replace(f[appPath], []byte("First"), bytes.Repeat([]byte("X"), resources.MaxDocument+1), 1)
 	reject(t, f)
 }
 
@@ -521,8 +524,8 @@ func FuzzResources(f *testing.F) {
 	f.Add(bytes.Join([][]byte{b, b}, []byte("---\n")))
 	f.Add([]byte("apiVersion: chomage.dev/v1\nkind: Cluster\nmetadata: {name: demo}\nspec: {}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		files := Files{"group.yaml": data}
-		c, err := files.Compile()
+		files := resources.Files{"group.yaml": data}
+		c, err := Compile(files)
 		if err != nil {
 			if !reflect.DeepEqual(c, Config{}) {
 				t.Fatal("partial configuration escaped after validation error")
@@ -532,7 +535,7 @@ func FuzzResources(f *testing.F) {
 		if err := c.Validate(); err != nil {
 			t.Fatal("inconsistent validation", err)
 		}
-		if path, err := files.Lookup("Cluster", c.Cluster.Name); err != nil || path != "group.yaml" {
+		if path, err := Lookup(files, "Cluster", c.Cluster.Name); err != nil || path != "group.yaml" {
 			t.Fatal("compiled cluster disappeared", err)
 		}
 	})

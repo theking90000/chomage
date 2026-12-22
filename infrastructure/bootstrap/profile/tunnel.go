@@ -8,15 +8,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"filippo.io/age"
 	"fmt"
 	"net/netip"
 	"strings"
 
-	"filippo.io/age"
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -44,18 +46,18 @@ func (s *Session) addWire(name string, raw []byte, seen map[string]bool) error {
 	return nil
 }
 
-func (s *Session) NewWireKey(name string) (intent.Resource[coreapi.Key], error) {
+func (s *Session) NewWireKey(name string) (resources.Resource[coreapi.Key], error) {
 	if _, exists := s.ring[name]; exists {
-		return intent.Resource[coreapi.Key]{}, errors.New("Key name already in use")
+		return resources.Resource[coreapi.Key]{}, errors.New("Key name already in use")
 	}
 	k, err := wireKey(s.master.Recipient(), s.operator.Recipient())
 	if err != nil {
-		return intent.Resource[coreapi.Key]{}, err
+		return resources.Resource[coreapi.Key]{}, err
 	}
-	return intent.NewResource("Key", name, k), nil
+	return distribution.NewResource("Key", name, k), nil
 }
 
-func (s *Session) tunnelKey(c intent.Config, name string) ([]byte, error) {
+func (s *Session) tunnelKey(c instance.Config, name string) ([]byte, error) {
 	if c.Tunnel == nil {
 		return nil, errTunnel
 	}
@@ -158,21 +160,21 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 
 // OperatorKey implements the existing WireGuard client interface. It is the
 // recovery peer, independent of the cluster's age decryption identity.
-func (s *Session) OperatorKey(c intent.Config) ([]byte, error) {
+func (s *Session) OperatorKey(c instance.Config) ([]byte, error) {
 	if c.Tunnel == nil || c.Tunnel.Operator == nil || !s.matches(c) || c.Tunnel.Operator.PublicKey != s.public["recovery-wireguard"] {
 		return nil, errTunnel
 	}
 	return bytes.Clone(s.wire["recovery-wireguard"]), nil
 }
 
-func (s *Session) WithNetworks(raw []byte, c intent.Config, host string, observed *networking.WireGuard) ([]byte, error) {
+func (s *Session) WithNetworks(raw []byte, c instance.Config, host string, observed *networking.WireGuard) ([]byte, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}
 	return talosconfig.WithNetworks(raw, c, host, observed, s.wire)
 }
 
-func (s *Session) ExistingNetworks(raw []byte, c intent.Config, host, prepared string, observed *networking.WireGuard) ([]byte, error) {
+func (s *Session) ExistingNetworks(raw []byte, c instance.Config, host, prepared string, observed *networking.WireGuard) ([]byte, error) {
 	if prepared == "" {
 		return s.WithNetworks(raw, c, host, observed)
 	}
@@ -183,8 +185,8 @@ func (s *Session) ExistingNetworks(raw []byte, c intent.Config, host, prepared s
 }
 
 // PeerChange uses the verified in-memory subset. The caller clears Payload.
-func (s *Session) PeerChange(ctx context.Context, c intent.Config, host string, current []byte) (talosconfig.PeerChange, error) {
-	if c.Cluster.Trust.Pending != intent.Prepared || c.Cluster.Trust.Joining == "" || c.Cluster.Trust.Joining == host ||
+func (s *Session) PeerChange(ctx context.Context, c instance.Config, host string, current []byte) (talosconfig.PeerChange, error) {
+	if c.Cluster.Trust.Pending != instance.Prepared || c.Cluster.Trust.Joining == "" || c.Cluster.Trust.Joining == host ||
 		c.Tunnel == nil || c.Tunnel.Peers[host].Address == "" || !s.installationMatches(c) {
 		return talosconfig.PeerChange{}, errDesired
 	}

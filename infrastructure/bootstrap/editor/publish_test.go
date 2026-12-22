@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"maps"
 	"os"
@@ -15,14 +16,14 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/declarations"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -47,7 +48,7 @@ func hostKey(t *testing.T) string {
 }
 
 func machine(t *testing.T) coreapi.Machine {
-	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
+	c, err := instance.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon"
@@ -71,7 +72,7 @@ func (r *upstreamStub) Publish(_ context.Context, before, after string) error {
 	return nil
 }
 
-func fixture(t *testing.T) (intent.Config, *profile.Session, *transaction, *upstreamStub) {
+func fixture(t *testing.T) (instance.Config, *profile.Session, *transaction, *upstreamStub) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
@@ -79,16 +80,16 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *transaction, *upst
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	c := intent.Config{Machines: map[string]coreapi.Machine{},
-		Cluster: intent.Cluster{Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
+	c := instance.Config{Machines: map[string]coreapi.Machine{},
+		Cluster: instance.Cluster{Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
 		GitOps:  &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}}
 	s, k, err := profile.New(t.Context(), c, profile.InitialKeys{})
 	must(t, err)
 	t.Cleanup(s.Close)
-	docs := intent.Files{}
-	must(t, docs.PutKeys(k))
-	ring := docs[intent.KeysFile]
-	cluster, err := intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
+	docs := resources.Files{}
+	must(t, instance.PutKeys(docs, k))
+	ring := docs[declarations.KeysFile]
+	cluster, err := resources.Encode(distribution.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
 	must(t, err)
 	// The preferred machine filename is already a multi-document stream.
 	must(t, os.WriteFile(filepath.Join(dir, "beacon.yaml"), bytes.Join([][]byte{ring, cluster}, []byte("---\n")), 0600))
@@ -129,9 +130,9 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	path := filepath.Join(root, declaredPath)
 	must(t, os.MkdirAll(filepath.Dir(path), 0700))
 	must(t, os.WriteFile(path, declaration(t, "\n# Keep this comment"), 0600))
-	original, err := intent.ReadFiles(root)
+	original, err := resources.ReadFiles(root)
 	must(t, err)
-	c, err := original.Draft()
+	c, err := instance.Draft(original)
 	must(t, err)
 	if c.Machines["beacon"].Role != "" {
 		t.Fatal("machine alone joined a cluster")
@@ -167,7 +168,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 		t.Fatal("rewrote the Machine or used its name as a filename")
 	}
 	for kind, name := range map[string]string{"ClusterMember": "beacon", "NetworkMember": "beacon-backbone", "Key": "beacon-backbone-wireguard"} {
-		dest, e := next.Lookup(kind, name)
+		dest, e := instance.Lookup(next, kind, name)
 		must(t, e)
 		if dest != declaredPath {
 			t.Fatalf("%s was written to %q instead of the Machine file", kind, dest)
@@ -197,14 +198,14 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	}
 	next, c, err = proposal(ctx, answers("laptop", "", "kubernetes, talos"), next, c, keys, "clusteraccess")
 	must(t, err)
-	dest, err := next.Lookup("ClusterAccess", "laptop")
+	dest, err := instance.Lookup(next, "ClusterAccess", "laptop")
 	must(t, err)
 	if dest != "laptop.yaml" || c.ClusterAccess["laptop"].NetworkMember != "laptop" {
 		t.Fatal("expected the grant alongside the laptop")
 	}
 	prev := s.checkout.Revision()
 	err = s.publish(ctx, answers("n"), original, next, c)
-	after, e := intent.ReadFiles(root)
+	after, e := resources.ReadFiles(root)
 	must(t, e)
 	if !errors.Is(err, review.ErrDeclined) || prev != s.checkout.Revision() || remote.writes != 0 || !maps.EqualFunc(original, after, bytes.Equal) {
 		t.Fatal("rejection changed the instance", err)
@@ -235,7 +236,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	key, e := recovered.OperatorKey(runtime)
 	clear(key)
 	must(t, e)
-	runtime.Cluster.Trust.Pending = intent.Installing
+	runtime.Cluster.Trust.Pending = instance.Installing
 	runtime.Machines = map[string]coreapi.Machine{"beacon": machine(t)}
 	cfg, e := recovered.MachineConfig(ctx, runtime)
 	defer clear(cfg)
@@ -319,7 +320,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	}
 }
 
-func checkClusterAccess(t *testing.T, cfg []byte, runtime intent.Config) {
+func checkClusterAccess(t *testing.T, cfg []byte, runtime instance.Config) {
 	t.Helper()
 	kube, talos := []byte("chomage-access-kubernetes"), []byte("chomage-access-talos")
 	if !bytes.Contains(cfg, kube) || !bytes.Contains(cfg, talos) || bytes.Count(cfg, []byte("subnet: 10.68.0.42/32")) != 2 {
@@ -415,7 +416,7 @@ func TestTerminalSafety(t *testing.T) {
 func TestCreateKubernetesAccess(t *testing.T) {
 	c, keys, s, remote := fixture(t)
 	root := s.checkout.Directory()
-	files, err := intent.ReadFiles(root)
+	files, err := resources.ReadFiles(root)
 	must(t, err)
 	ctx := t.Context()
 	ui := answers("alice", "", "development, qa", "", "pods, pods/log", "get, list", "qa", "apps", "deployments/scale", "get, patch", "")

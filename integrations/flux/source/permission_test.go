@@ -6,13 +6,13 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/api"
 )
 
 func TestPermissionGrantScopesGitAccess(t *testing.T) {
 	p := editorapi.Permission{Application: "console", Rules: []editorapi.PermissionRule{
-		{APIGroups: []string{intent.NetworkingGroup}, Resources: []string{"*"}, Verbs: []string{"list"}},
-		{APIGroups: []string{intent.CoreGroup}, Resources: []string{"keys/ciphertext"}, Verbs: []string{"get"}, ResourceNames: []string{"peer"}},
+		{APIGroups: []string{networkingapi.Group}, Resources: []string{"*"}, Verbs: []string{"list"}},
+		{APIGroups: []string{coreapi.Group}, Resources: []string{"keys/ciphertext"}, Verbs: []string{"get"}, ResourceNames: []string{"peer"}},
 	}}
 	role, _ := PermissionGrant(coreapi.DefaultSync, "read", p, "11223344-5566-7788-9900-aabbccddeeff")
 	for _, rule := range role.Rules {

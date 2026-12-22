@@ -11,7 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -21,7 +21,7 @@ import (
 
 const controlChange = "Set Talos memory requests to 384Mi for API server, 128Mi for controller manager and 48Mi for scheduler"
 
-func memoryTargets(c intent.Config, d observe.Discovery) []string {
+func memoryTargets(c instance.Config, d observe.Discovery) []string {
 	var targets []string
 	for _, name := range c.ControlPlanes() {
 		if needsControlPlaneRequests(d.ControlPlaneMemory[name]) {
@@ -42,7 +42,7 @@ func planMemory(p *reconcile.Plan, targets []string, dns dnsState) {
 	}
 }
 
-func (live liveSession) applyMemory(ctx context.Context, c intent.Config, access observe.Access, d observe.Discovery, targets []string, dns dnsState, step func(string)) (observe.Discovery, error) {
+func (live liveSession) applyMemory(ctx context.Context, c instance.Config, access observe.Access, d observe.Discovery, targets []string, dns dnsState, step func(string)) (observe.Discovery, error) {
 	var err error
 	for _, name := range targets {
 		// Each successful rollout refreshes observations for every member.
@@ -190,7 +190,7 @@ func controlPlaneRequestsReady(m map[string]string) bool {
 	return m["kube-apiserver"] == "384Mi" && m["kube-controller-manager"] == "128Mi" && m["kube-scheduler"] == "48Mi"
 }
 
-func waitForControlPlane(ctx context.Context, c intent.Config, a observe.Access, name string) (observe.Discovery, error) {
+func waitForControlPlane(ctx context.Context, c instance.Config, a observe.Access, name string) (observe.Discovery, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	for {

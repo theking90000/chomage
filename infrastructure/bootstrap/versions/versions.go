@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 const (
@@ -16,7 +16,7 @@ const (
 	Flux       = "v2.10.2"
 )
 
-func Check(c intent.Cluster) error {
+func Check(c instance.Cluster) error {
 	var unsupported []string
 	for _, pin := range []struct{ component, requested, supported string }{
 		{"Talos", c.Talos, Talos},

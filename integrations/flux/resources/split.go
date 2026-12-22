@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -36,7 +36,7 @@ func declarationSync(name, account string, dependencies []kustomizev1.Dependency
 
 func declarationPatches(name string) []kustomize.Patch {
 	groups := map[string]bool{}
-	for _, d := range intent.ResourceKinds() {
+	for _, d := range distribution.Catalog().Kinds() {
 		groups[regexp.QuoteMeta(d.Group)] = true
 	}
 	distribution := &kustomize.Selector{Group: "^(" + strings.Join(slices.Sorted(maps.Keys(groups)), "|") + ")$"}

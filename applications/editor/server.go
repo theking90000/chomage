@@ -15,20 +15,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/editor"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/gitaccess"
+
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/configuration/transactions"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	authz "k8s.io/api/authorization/v1"
 	strict "sigs.k8s.io/json"
 )
 
 type request struct {
-	Base       string             `json:"baseRevision"`
-	Operations []editor.Operation `json:"operations"`
-	Approval   string             `json:"approval,omitempty"`
+	Base       string                   `json:"baseRevision"`
+	Operations []transactions.Operation `json:"operations"`
+	Approval   string                   `json:"approval,omitempty"`
 }
 
-type declaration = intent.Resource[map[string]any]
+type declaration = resources.Resource[map[string]any]
 
 func answer(w http.ResponseWriter, data any) {
 	b, err := json.Marshal(data)
@@ -69,9 +72,9 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	var req request
 	var checks []permission
-	id := editor.Identity{Group: r.PathValue("group"), Kind: r.PathValue("kind"), Name: r.PathValue("name")}
+	id := resources.ResourceID{Group: r.PathValue("group"), Kind: r.PathValue("kind"), Name: r.PathValue("name")}
 	if r.Method == http.MethodPost {
-		data, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, intent.MaxBundle))
+		data, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, resources.MaxBundle))
 		problems, decode := strict.UnmarshalStrict(data, &req)
 		if readErr != nil || decode != nil || len(problems) != 0 || req.Base == "" || len(req.Operations) == 0 || gitaccess.ContainsPrivateKey(data) {
 			http.Error(w, "invalid transaction", 400)
@@ -124,7 +127,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		deny(w, err)
 		return
 	}
-	before, err := editor.ListWithCatalog(files, access.schemas)
+	before, err := instance.List(files, access.schemas)
 	if err != nil {
 		http.Error(w, "invalid declarations", 422)
 		return
@@ -137,12 +140,12 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "main changed, refresh and review again", 409)
 		return
 	}
-	next, err := editor.PrepareWithCatalog(files, req.Operations, access.schemas)
+	next, err := instance.Prepare(files, req.Operations, access.schemas)
 	if err != nil {
 		http.Error(w, "invalid transaction or inconsistent resulting collection", 422)
 		return
 	}
-	after, err := editor.ListWithCatalog(next, access.schemas)
+	after, err := instance.List(next, access.schemas)
 	if err != nil {
 		http.Error(w, "unexpected declaration changes", 403)
 		return
@@ -216,28 +219,28 @@ func (s authorization) approval(subject authz.SubjectAccessReviewSpec, g grant, 
 	_ = json.NewEncoder(mac).Encode([]string{subject.User, subject.UID})
 	_ = json.NewEncoder(mac).Encode(g)
 	// A provider or contract can change without a Git revision change.
-	_ = json.NewEncoder(mac).Encode(s.schemas.ApplicationDefinitions())
+	_ = json.NewEncoder(mac).Encode(s.schemas.ExternalDefinitions())
 	mac.Write([]byte(base))
 	mac.Write(diff)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func (view visibility) list(w http.ResponseWriter, r *http.Request, base string, declarations specs) {
-	resources := []declaration{}
+	items := []declaration{}
 	name := r.PathValue("name")
 	for id, spec := range declarations {
 		if version := view.kinds[id.GroupKind()]; version != "" && (name == "" || name == id.Name) {
-			resources = append(resources, declaration{
-				APIVersion: version, Kind: id.Kind, Metadata: intent.Metadata{Name: id.Name},
+			items = append(items, declaration{
+				APIVersion: version, Kind: id.Kind, Metadata: resources.Metadata{Name: id.Name},
 				Spec: visibleSpec(id, spec, view.ciphertext),
 			})
 		}
 	}
-	if name != "" && len(resources) == 0 {
+	if name != "" && len(items) == 0 {
 		http.NotFound(w, r)
 		return
 	}
-	slices.SortFunc(resources, func(a, b declaration) int {
+	slices.SortFunc(items, func(a, b declaration) int {
 		if a.APIVersion != b.APIVersion {
 			return strings.Compare(a.APIVersion, b.APIVersion)
 		}
@@ -246,14 +249,14 @@ func (view visibility) list(w http.ResponseWriter, r *http.Request, base string,
 		}
 		return strings.Compare(a.Metadata.Name, b.Metadata.Name)
 	})
-	answer(w, map[string]any{"revision": base, "resources": resources})
+	answer(w, map[string]any{"revision": base, "resources": items})
 }
 
 // Key previews never echo encrypted credentials, even when a caller can
 // retrieve ciphertext separately. Show a fingerprint so rotations are visible.
-func previewSpec(id editor.Identity, spec map[string]any) map[string]any {
+func previewSpec(id resources.ResourceID, spec map[string]any) map[string]any {
 	visible := visibleSpec(id, spec, false)
-	if id.Group == intent.CoreGroup && id.Kind == "Key" && spec != nil {
+	if id.Group == coreapi.Group && id.Kind == "Key" && spec != nil {
 		value, _ := spec["encrypted"].(string)
 		digest := sha256.Sum256([]byte(value))
 		visible["encryptedSHA256"] = hex.EncodeToString(digest[:])
@@ -261,8 +264,8 @@ func previewSpec(id editor.Identity, spec map[string]any) map[string]any {
 	return visible
 }
 
-func visibleSpec(id editor.Identity, spec map[string]any, ciphertext bool) map[string]any {
-	if spec == nil || id.Group != intent.CoreGroup || id.Kind != "Key" || ciphertext {
+func visibleSpec(id resources.ResourceID, spec map[string]any, ciphertext bool) map[string]any {
+	if spec == nil || id.Group != coreapi.Group || id.Kind != "Key" || ciphertext {
 		return spec
 	}
 	return map[string]any{"type": spec["type"]}

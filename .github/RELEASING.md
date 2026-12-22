@@ -10,7 +10,7 @@ A push to `main` can publish a candidate. Promotion assigns a stable version to 
 
 Each Application describes its images and their Go dependencies in `applications/<name>/build.py`. The [editor](../applications/editor/build.py), for example, builds both a service and a controller. Local `make <component>` targets and CI read the same recipes with Python 3.
 
-When adding a local Go dependency to a component, include it in its recipe. The [build helpers](builds.py) supply the dependencies common to controllers. The [image build](images.py) includes the packages shared by all components and checks out only the selected inputs for each binary.
+When adding a local Go dependency to a component, include it in its recipe. The [build helpers](builds.py) supply the dependencies common to controllers and the `INSTANCE_PACKAGES` used by components that validate a complete instance. The [image build](images.py) includes the packages shared by all components and checks out only the selected inputs for each binary.
 
 ## Publish a candidate
 

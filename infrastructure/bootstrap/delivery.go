@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
@@ -13,7 +13,7 @@ import (
 
 // Project only delivery credentials. Keep a failed or pending delivery in
 // the plan and record network verification only after a verified delivery.
-func (live liveSession) deliver(ctx context.Context, cmd command, c intent.Config, access observe.Access, state reconcile.State, p *reconcile.Plan) (*delivery.Result, error) {
+func (live liveSession) deliver(ctx context.Context, cmd command, c instance.Config, access observe.Access, state reconcile.State, p *reconcile.Plan) (*delivery.Result, error) {
 	cmd.detail("Preparing GitOps credentials")
 	operatorIdentity := live.profile.OperatorIdentity()
 	defer clear(operatorIdentity)

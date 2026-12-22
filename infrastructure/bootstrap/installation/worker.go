@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
@@ -15,7 +15,7 @@ import (
 
 // memberOrder uses the same verified membership for planning and joining.
 // Resume an existing transition first, then grow the voting set one node at a time.
-func memberOrder(desired intent.Config, registered map[string]coreapi.Machine, prepared string) []string {
+func memberOrder(desired instance.Config, registered map[string]coreapi.Machine, prepared string) []string {
 	var resume, planes, relays, others []string
 	for _, name := range desired.Names() {
 		if _, ok := registered[name]; ok || desired.Machines[name].Role == "" {
@@ -35,7 +35,7 @@ func memberOrder(desired intent.Config, registered map[string]coreapi.Machine, p
 	return slices.Concat(resume, planes, relays, others)
 }
 
-func (i *installer) join(ctx context.Context, state intent.Installation) error {
+func (i *installer) join(ctx context.Context, state instance.Installation) error {
 	name := state.Joining
 	m, err := i.ops.machine(ctx, i.desired, i.pair, name)
 	fresh := errors.Is(err, observe.ErrTalosUnavailable)
@@ -69,7 +69,7 @@ func (i *installer) join(ctx context.Context, state intent.Installation) error {
 		target := state
 		target.Machines = maps.Clone(state.Machines)
 		target.Machines[name] = m
-		target.Pending = intent.Prepared
+		target.Pending = instance.Prepared
 		boot, err = i.install(ctx, target)
 		if err != nil {
 			return err
@@ -78,12 +78,12 @@ func (i *installer) join(ctx context.Context, state intent.Installation) error {
 	return i.finishJoin(ctx, state, m, boot)
 }
 
-func (i *installer) finishJoin(ctx context.Context, state intent.Installation, m coreapi.Machine, boot string) error {
+func (i *installer) finishJoin(ctx context.Context, state instance.Installation, m coreapi.Machine, boot string) error {
 	name := state.Joining
 	registered := state.Machines
 	state.Machines = maps.Clone(registered)
 	state.Machines[name] = m
-	state.Pending = intent.Installing
+	state.Pending = instance.Installing
 	c := state.View(i.desired)
 	installed, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, i.pair) })
 	if err != nil {
@@ -99,7 +99,7 @@ func (i *installer) finishJoin(ctx context.Context, state intent.Installation, m
 	return nil
 }
 
-func (i *installer) preparePeers(ctx context.Context, c intent.Config) error {
+func (i *installer) preparePeers(ctx context.Context, c instance.Config) error {
 	return i.ops.peers(ctx, c, i.pair, peering.Review{
 		Verify:  i.verify,
 		Confirm: func(ctx context.Context, _, _ string) error { return i.verify(ctx) },
@@ -111,7 +111,7 @@ func (i *installer) preparePeers(ctx context.Context, c intent.Config) error {
 
 // Before interrupting Debian or sending an installer, those members must
 // already have the exact public peer sets that will admit this member.
-func checkExisting(ctx context.Context, c intent.Config, pair *observe.Profiles) error {
+func checkExisting(ctx context.Context, c instance.Config, pair *observe.Profiles) error {
 	existing, _, err := c.JoinNetworks()
 	if err != nil {
 		return err
@@ -127,7 +127,7 @@ func checkExisting(ctx context.Context, c intent.Config, pair *observe.Profiles)
 	return a.CheckMembers(ctx, c, extended)
 }
 
-func joined(ctx context.Context, c intent.Config, pair *observe.Profiles) (string, error) {
+func joined(ctx context.Context, c instance.Config, pair *observe.Profiles) (string, error) {
 	prior, _, err := c.JoinNetworks()
 	if err != nil {
 		return "", err

@@ -20,7 +20,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -40,7 +40,7 @@ func readRelayPolicy(path string) (profile.RelayPolicy, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		return p, errRelayPolicy
 	}
-	line, err := bufio.NewReader(io.LimitReader(f, intent.MaxDocument)).ReadBytes('\n')
+	line, err := bufio.NewReader(io.LimitReader(f, resources.MaxDocument)).ReadBytes('\n')
 	data, ok := bytes.CutPrefix(line, []byte(profile.RelayComment))
 	if err != nil || !ok || json.Unmarshal(data, &p) != nil || !networkplan.TunnelKey(p.PublicKey) ||
 		p.Members[p.Local].Address != p.Local || p.Members[p.Local].Endpoint != "" {

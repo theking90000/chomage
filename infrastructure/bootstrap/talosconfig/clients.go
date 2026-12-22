@@ -18,25 +18,25 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // InitialClients issues the first dedicated operator profiles for a new
 // control plane, offline. Both use the same verified control plane IP.
 // The public CA fingerprints alone are insufficient to authorize live
 // access. The caller must separately authenticate and bind the system UID.
-func InitialClients(ctx context.Context, r Request) (trust intent.Trust, talosClient, kubeClient []byte, err error) {
+func InitialClients(ctx context.Context, r Request) (trust instance.Trust, talosClient, kubeClient []byte, err error) {
 	s, err := clientSecrets(ctx, r)
 	if err != nil {
-		return intent.Trust{}, nil, nil, err
+		return instance.Trust{}, nil, nil, err
 	}
 	osCA, kubeCA := s.Certs.OS.pair(), s.Certs.K8s.keyPair()
 	if osCA == nil || kubeCA == nil || kubeCA.Leaf.PublicKeyAlgorithm != x509.ECDSA {
-		return intent.Trust{}, nil, nil, errInput
+		return instance.Trust{}, nil, nil, errInput
 	}
 	talos, err := s.talosClient(ctx, r)
 	if err != nil {
-		return intent.Trust{}, nil, nil, err
+		return instance.Trust{}, nil, nil, err
 	}
 	// Talos GenerateAdmin uses system:masters for the installing operator only.
 	kube, err := s.kubeClient(r, kubeCA, pkix.Name{CommonName: "admin", Organization: []string{"system:masters"}}, "admin", "default", 365*24*time.Hour)
@@ -46,9 +46,9 @@ func InitialClients(ctx context.Context, r Request) (trust intent.Trust, talosCl
 	if err != nil {
 		clear(talos)
 		clear(kube)
-		return intent.Trust{}, nil, nil, err
+		return instance.Trust{}, nil, nil, err
 	}
-	return intent.Trust{
+	return instance.Trust{
 		TalosCA:      fmt.Sprintf("sha256:%x", sha256.Sum256(osCA.Raw)),
 		KubernetesCA: fmt.Sprintf("sha256:%x", sha256.Sum256(kubeCA.Leaf.Raw)),
 	}, talos, kube, nil
@@ -127,7 +127,7 @@ func (s *secrets) kubeClient(r Request, issuer *tls.Certificate, subject pkix.Na
 	name := user + "@" + r.Name
 	cluster := object{"certificate-authority-data": s.Certs.K8s.Crt, "server": r.clusterEndpoint()}
 	if r.NodeCount > 1 {
-		cluster["tls-server-name"] = intent.KubernetesServerName
+		cluster["tls-server-name"] = instance.KubernetesServerName
 	}
 	doc := object{
 		"apiVersion": "v1", "kind": "Config", "current-context": name,

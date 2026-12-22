@@ -11,7 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -48,7 +48,7 @@ func (c applicationController) reconcileDefinitions(ctx context.Context, app *ob
 		if missing[i] {
 			o.SetName(key.Name)
 			o.SetNamespace(key.Namespace)
-			o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: intent.APIVersion("Application"), Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true)}})
+			o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: distribution.APIVersion("Application"), Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true)}})
 			o.SetLabels(labels)
 			o.Object["spec"] = specs[i]
 			err = c.Create(ctx, o)

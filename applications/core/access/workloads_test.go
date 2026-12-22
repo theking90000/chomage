@@ -15,7 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -82,7 +82,7 @@ func TestIsolatedWorkloadLifecycle(t *testing.T) {
 	release := controller.Resource("HelmRelease")
 	release.SetNamespace(coreapi.DefaultWorkloads)
 	release.SetName("web")
-	release.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: intent.APIVersion("Application"), Kind: "Application", Name: "web", UID: workloadUID, Controller: new(true)}})
+	release.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: distribution.APIVersion("Application"), Kind: "Application", Name: "web", UID: workloadUID, Controller: new(true)}})
 	release.Object["spec"] = map[string]any{"serviceAccountName": target, "storageNamespace": target, "targetNamespace": target}
 	if err := c.Create(ctx, release); err != nil {
 		t.Fatal(err)

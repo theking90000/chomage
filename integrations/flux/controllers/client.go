@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -33,7 +33,7 @@ type cluster interface {
 }
 
 type client struct {
-	c      intent.Config
+	c      instance.Config
 	access observe.Access
 }
 

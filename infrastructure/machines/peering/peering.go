@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -77,9 +77,9 @@ type rollout struct {
 
 // Converge changes one previously enrolled node at a time. Never use a
 // machine configuration read from the network as a write payload.
-func Converge(ctx context.Context, c intent.Config, pair *observe.Profiles, review Review) error {
+func Converge(ctx context.Context, c instance.Config, pair *observe.Profiles, review Review) error {
 	prior, _, err := c.JoinNetworks()
-	if err != nil || c.Cluster.Trust.Pending != intent.Prepared || review.Verify == nil || review.Confirm == nil || review.Plan == nil {
+	if err != nil || c.Cluster.Trust.Pending != instance.Prepared || review.Verify == nil || review.Confirm == nil || review.Plan == nil {
 		return errRequest
 	}
 	access, err := observe.WithProfiles(prior, pair)
@@ -97,7 +97,7 @@ func Converge(ctx context.Context, c intent.Config, pair *observe.Profiles, revi
 	return r.run(ctx, c, prior)
 }
 
-func (r rollout) run(ctx context.Context, c, prior intent.Config) error {
+func (r rollout) run(ctx context.Context, c, prior instance.Config) error {
 	name := c.Cluster.Trust.Joining
 	hub := prior.Tunnel.Hub
 	names := append([]string{hub}, slices.DeleteFunc(prior.Names(), func(n string) bool { return n == hub })...)
@@ -168,7 +168,7 @@ func (r rollout) same(ctx context.Context, host string, want snapshot) error {
 	return got.check(want)
 }
 
-func reviewText(c intent.Config, host string) string {
+func reviewText(c instance.Config, host string) string {
 	name := c.Cluster.Trust.Joining
 	h := c.Machines[host]
 	peer := c.Tunnel.Peers[name]
@@ -181,7 +181,7 @@ func reviewText(c intent.Config, host string) string {
 
 // A verified trial authorizes only the same payload on the same boot.
 // Stop well before automatic rollback to leave time for the final RPC.
-func (r rollout) update(ctx context.Context, c intent.Config, host string, start, saved snapshot, extended map[string]bool) error {
+func (r rollout) update(ctx context.Context, c instance.Config, host string, start, saved snapshot, extended map[string]bool) error {
 	now, raw, err := r.inspect(ctx, host)
 	if err != nil {
 		return err

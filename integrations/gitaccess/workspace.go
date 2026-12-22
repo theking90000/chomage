@@ -15,12 +15,13 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Bind the handle to exact bytes, including comments and file layout. The
 // semantic Config alone cannot identify the operator's original edits.
-func fingerprint(files intent.Files) [32]byte {
+func fingerprint(files resources.Files) [32]byte {
 	h := sha256.New()
 	for _, name := range files.Names() {
 		fmt.Fprintf(h, "%d:%s:%d:", len(name), name, len(files[name]))
@@ -35,7 +36,7 @@ var errWorkspace = errors.New("instance must contain only regular YAML resources
 
 // inspect compares raw files and index entries, without trusting Git's stat
 // cache or invoking a clean filter on a user-controlled worktree.
-func (r *Checkout) inspect(ctx context.Context, c intent.Config, editable bool) error {
+func (r *Checkout) inspect(ctx context.Context, c instance.Config, editable bool) error {
 	tracked, err := r.tree(ctx, r.commit)
 	if err != nil {
 		return err
@@ -51,11 +52,11 @@ func (r *Checkout) inspect(ctx context.Context, c intent.Config, editable bool) 
 	if index["README.md"] != tracked["README.md"] {
 		return errWorkspace
 	}
-	files, err := intent.ReadFiles(r.dir)
+	files, err := resources.ReadFiles(r.dir)
 	if err != nil {
 		return err
 	}
-	source, err := files.Draft()
+	source, err := instance.Draft(files)
 	if err != nil || !reflect.DeepEqual(source, c) {
 		return errors.New("configuration changed during observation, rerun bootstrap")
 	}
@@ -83,7 +84,7 @@ func (r *Checkout) inspect(ctx context.Context, c intent.Config, editable bool) 
 	return nil
 }
 
-func (r Checkout) inventory(ctx context.Context, files intent.Files, readme string) error {
+func (r Checkout) inventory(ctx context.Context, files resources.Files, readme string) error {
 	root, err := os.OpenRoot(r.dir)
 	if err != nil {
 		return errWorkspace
@@ -152,7 +153,7 @@ func (r Checkout) inventory(ctx context.Context, files intent.Files, readme stri
 
 // Git's own checkout must not transform approved bytes through an attribute
 // from .git/info/attributes. System and user attributes are already disabled.
-func (r Checkout) writable(ctx context.Context, files intent.Files) (string, error) {
+func (r Checkout) writable(ctx context.Context, files resources.Files) (string, error) {
 	meta, err := r.text(ctx, "rev-parse", "--absolute-git-dir")
 	if err != nil || !filepath.IsAbs(meta) {
 		return "", errors.New("cannot establish the Git directory")

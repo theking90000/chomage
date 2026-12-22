@@ -17,7 +17,7 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // One preferred gateway is down, one survivor is directly reachable
@@ -76,7 +76,7 @@ func TestKubernetesProbeRefusal(t *testing.T) {
 	}))
 	s.TLS = testTLS(t)
 	client := s.TLS.Clone()
-	client.ServerName = intent.KubernetesServerName
+	client.ServerName = instance.KubernetesServerName
 	s.StartTLS()
 	defer s.Close()
 	targets := destinations{netip.MustParseAddr("10.68.0.1"): true, netip.MustParseAddr("10.68.0.2"): true}
@@ -121,7 +121,7 @@ func TestKubernetesReconnect(t *testing.T) {
 	c.Tunnel.Members["10.68.0.4"] = networkingapi.NetworkMember{Machine: "c", Address: "10.68.0.4", Endpoint: "192.0.2.4:51820"}
 	identity := testTLS(t)
 	client := identity.Clone()
-	client.ServerName = intent.KubernetesServerName
+	client.ServerName = instance.KubernetesServerName
 	targets := destinations{}
 	servers := map[netip.Addr]string{}
 	var offline, unready atomic.Value

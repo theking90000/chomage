@@ -25,7 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/flux/release"
 )
 
@@ -34,7 +34,7 @@ type fields = map[string]any
 
 func resource(kind string) *object {
 	o := &object{}
-	o.SetAPIVersion(intent.APIVersion(strings.TrimSuffix(kind, "List")))
+	o.SetAPIVersion(distribution.APIVersion(strings.TrimSuffix(kind, "List")))
 	o.SetKind(kind)
 	return o
 }
@@ -105,7 +105,7 @@ func (c controller) affected(ctx context.Context, changed client.Object) []ctrl.
 	for i := range policies.Items {
 		p := &policies.Items[i]
 		names, _, _ := unstructured.NestedStringSlice(p.Object, "spec", "applications")
-		if gvk.Group == intent.CoreGroup && gvk.Kind == "Application" && !slices.Contains(names, changed.GetName()) {
+		if gvk.Group == coreapi.Group && gvk.Kind == "Application" && !slices.Contains(names, changed.GetName()) {
 			continue
 		}
 		requests = append(requests, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})

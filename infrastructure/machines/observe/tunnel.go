@@ -5,13 +5,13 @@ import (
 	"slices"
 
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 // Collect only public network status, never the WireGuard configuration.
-func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *networkplan.ResolvedNetwork, routes map[string]networking.RouteStatus) error {
+func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c instance.Config, name string, links []resource[networking.LinkStatus], previous *networkplan.ResolvedNetwork, routes map[string]networking.RouteStatus) error {
 	t := c.Tunnel
 	if !t.HasManagementPeer() {
 		return errShape

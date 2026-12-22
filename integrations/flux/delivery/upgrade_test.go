@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/api"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
@@ -80,7 +80,7 @@ func TestRefuseUnexpectedFluxRoleDrift(t *testing.T) {
 	k, f := fixture(t, "complete", false)
 	var rule obj
 	for _, r := range f.live[baseRole]["rules"].([]any) {
-		if reflect.DeepEqual(r.(obj)["apiGroups"], []any{intent.NetworkingGroup}) {
+		if reflect.DeepEqual(r.(obj)["apiGroups"], []any{networkingapi.Group}) {
 			rule = r.(obj)
 		}
 	}

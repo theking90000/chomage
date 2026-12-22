@@ -5,7 +5,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -13,7 +13,7 @@ const externalGroupPattern = `'^(.*[.])?(chomage[.]dev|k8s[.]io|kubernetes[.]io|
 
 // The definition installer is impersonated by Flux. Workloads and their
 // Helm installers have no access to cluster-wide definitions.
-func definitionResources(c intent.Config) []kubernetes.Object {
+func definitionResources(c instance.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const apps = coreapi.DefaultWorkloads
 	const name = coreapi.DefinitionInstaller

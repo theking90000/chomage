@@ -9,11 +9,11 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func TestVoterEndpoints(t *testing.T) {
-	c := intent.Config{Tunnel: &networkplan.ResolvedNetwork{
+	c := instance.Config{Tunnel: &networkplan.ResolvedNetwork{
 		Hub: "hub", Operator: &networkplan.WireGuardPeer{},
 		ControlPlanes: map[string]bool{"hub": true, "east": true, "west": true},
 		Peers: map[string]networkplan.WireGuardPeer{
@@ -72,7 +72,7 @@ func TestControlPlaneHealth(t *testing.T) {
 }
 
 func TestPostRemovalVoters(t *testing.T) {
-	c := intent.Config{Machines: map[string]coreapi.Machine{"a": {Role: "controlplane", Hostname: "alpha"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"}},
+	c := instance.Config{Machines: map[string]coreapi.Machine{"a": {Role: "controlplane", Hostname: "alpha"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"}},
 		Tunnel: &networkplan.ResolvedNetwork{Peers: map[string]networkplan.WireGuardPeer{"a": {Address: hubNodeIP}, "b": {Address: eastIP}, "c": {Address: westIP}}}}
 	members := []*machine.EtcdMember{
 		{Hostname: "alpha", Id: 1, PeerUrls: []string{"https://10.68.0.1:2380"}, ClientUrls: []string{"https://10.68.0.1:2379"}},

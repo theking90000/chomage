@@ -16,7 +16,7 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -34,7 +34,7 @@ func grantCatalog(t *testing.T, status bool) *catalog.Catalog {
 	if status {
 		crd = strings.Replace(crd, "      schema:", "      subresources: {status: {}}\n      schema:", 1)
 	}
-	selected, err := intent.DistributionCatalog().Extend(map[string][]string{"web": {crd}})
+	selected, err := distribution.Catalog().Extend(map[string][]string{"web": {crd}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestReconcileAPIGrants(t *testing.T) {
 	if err := yaml.Unmarshal(raw, crd); err != nil {
 		t.Fatal(err)
 	}
-	crd.SetLabels(map[string]string{flux.OwnerLabel: catalog.Owner, flux.InstanceLabel: grantInstance, coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: grantUID, "kustomize.toolkit.fluxcd.io/name": id, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultWorkloads})
+	crd.SetLabels(map[string]string{flux.OwnerLabel: definitions.Owner, flux.InstanceLabel: grantInstance, coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: grantUID, "kustomize.toolkit.fluxcd.io/name": id, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultWorkloads})
 	crd.Object["status"] = fields{"conditions": []any{fields{"type": "NamesAccepted", "status": "True"}, fields{"type": "Established", "status": "True"}}}
 	defs.Object["status"].(fields)["inventory"] = fields{"entries": []any{fields{"id": "_" + crd.GetName() + "_apiextensions.k8s.io_CustomResourceDefinition", "v": "v1"}}}
 	for _, obj := range []client.Object{release, src, defs, crd} {
@@ -169,7 +169,7 @@ func TestReconcileAPIGrants(t *testing.T) {
 	if len(original) != 2 || !reflect.DeepEqual(original, run()) || writes != 4 {
 		t.Fatal("grants did not converge")
 	}
-	selected = intent.DistributionCatalog()
+	selected = distribution.Catalog()
 	if !reflect.DeepEqual(original, run()) {
 		t.Fatal("incomplete discovery withdrew grants")
 	}
@@ -185,7 +185,7 @@ func TestReconcileAPIGrants(t *testing.T) {
 	if err := api.Update(ctx, approvals); err != nil {
 		t.Fatal(err)
 	}
-	selected = intent.DistributionCatalog()
+	selected = distribution.Catalog()
 	if err := reconcileGrants(ctx, api, api, grantInstance, apps, ids, selected, complete); err == nil {
 		t.Fatal("accepted a stale identity")
 	}

@@ -6,7 +6,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -14,7 +14,7 @@ import (
 func TestPermissionLifecycle(t *testing.T) {
 	c := demo(t)
 	const name = "read"
-	rules := []editorapi.PermissionRule{{APIGroups: []string{intent.EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"get"}}}
+	rules := []editorapi.PermissionRule{{APIGroups: []string{editorapi.Group}, Resources: []string{"permissions"}, Verbs: []string{"get"}}}
 	c.Permissions = map[string]editorapi.Permission{name: {Application: "console", Rules: rules}}
 	k := client{config: c, uids: map[string]string{}}
 	live := map[string]obj{}
@@ -71,9 +71,9 @@ func TestPermissionLifecycle(t *testing.T) {
 func TestPermissionApplicationObservation(t *testing.T) {
 	c := demo(t)
 	c.Applications["console"] = coreapi.Application{Namespace: "isolated", Package: coreapi.Package{Registry: "packages", Name: "console"}, Version: "1.0.0"}
-	c.Permissions = map[string]editorapi.Permission{"read": {Application: "console", Rules: []editorapi.PermissionRule{{APIGroups: []string{intent.CoreGroup}, Resources: []string{"applications"}, Verbs: []string{"get"}}}}}
+	c.Permissions = map[string]editorapi.Permission{"read": {Application: "console", Rules: []editorapi.PermissionRule{{APIGroups: []string{coreapi.Group}, Resources: []string{"applications"}, Verbs: []string{"get"}}}}}
 	ns := coreapi.DefaultWorkloads
-	app := kubernetes.Resource(intent.APIVersion("Application"), "Application", ns, "console", obj{"spec": obj{"namespace": "isolated", "package": obj{"registry": "packages", "name": "console"}, "version": "1.0.0"}})
+	app := kubernetes.Resource(distribution.APIVersion("Application"), "Application", ns, "console", obj{"spec": obj{"namespace": "isolated", "package": obj{"registry": "packages", "name": "console"}, "version": "1.0.0"}})
 	app.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync}
 	live := serverObject(t, app)
 	k := client{config: c, uids: map[string]string{"Namespace//" + ns: "present"}, request: func(_ context.Context, method, path string, _ []byte) ([]byte, error) {

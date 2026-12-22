@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -99,7 +98,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		if (a.object.Kind == "Kustomization" || a.upgrade) && (action{object: o}).grantsSelfUpdate() {
 			continue
 		}
-		if a.object.Kind == "Kustomization" && (a.object.Metadata.Name == intent.CRDSource || a.object.Metadata.Name == intent.PlatformSource) && (o.Kind == "Kustomization" && (o.Metadata.Name == flux.Binding || o.Metadata.Name == flux.ExtensionBinding) || o.Metadata.Name == flux.Reconciler) {
+		if a.object.Kind == "Kustomization" && (a.object.Metadata.Name == coreapi.CRDSource || a.object.Metadata.Name == coreapi.PlatformSource) && (o.Kind == "Kustomization" && (o.Metadata.Name == flux.Binding || o.Metadata.Name == flux.ExtensionBinding) || o.Metadata.Name == flux.Reconciler) {
 			continue
 		}
 		if target, ok := targets[key(o)]; ok {

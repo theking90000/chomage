@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -55,7 +55,7 @@ type TunnelEvidence struct {
 	OperatorAddress string                `json:"operatorAddress,omitempty"`
 }
 
-func matchesTunnel(c intent.Config, name string, observed *TunnelEvidence) bool {
+func matchesTunnel(c instance.Config, name string, observed *TunnelEvidence) bool {
 	if c.Tunnel == nil {
 		return observed == nil
 	}
@@ -117,7 +117,7 @@ func (p *Plan) Change(t, code, why string) { p.Changes = append(p.Changes, Findi
 
 // AllowsFlux checks the platform before installing or repairing Flux.
 // Flux itself may be absent or unhealthy. Every other finding blocks work.
-func (p Plan) AllowsFlux(c intent.Config, state State) bool {
+func (p Plan) AllowsFlux(c instance.Config, state State) bool {
 	if state.SystemUID == "" || state.SystemUID != c.Cluster.Trust.SystemUID || len(state.Machines) != len(c.Machines) ||
 		state.Flux.Version != "" && state.Flux.Version != c.Cluster.Flux {
 		return false
@@ -163,11 +163,11 @@ func Retirement(retired map[string]string, name, uuid string) *Finding {
 	return nil
 }
 
-func Compare(c intent.Config, s State) Plan {
+func Compare(c instance.Config, s State) Plan {
 	return compare(c, s, nil)
 }
 
-func compare(c intent.Config, s State, members *Members) Plan {
+func compare(c instance.Config, s State, members *Members) Plan {
 	p := Plan{Blockers: []Finding{}, Changes: []Finding{}}
 	if err := c.Validate(); err != nil {
 		p.Block("instance", "invalid", err.Error())

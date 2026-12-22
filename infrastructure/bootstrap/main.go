@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/editor"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -66,8 +68,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	return 0
 }
 
-func validateSchemas(desired intent.Config, path string) error {
-	files, err := intent.ReadFiles(path)
+func validateSchemas(desired instance.Config, path string) error {
+	files, err := resources.ReadFiles(path)
 	if err != nil {
 		return fmt.Errorf("reading local schemas, %w", err)
 	}
@@ -75,7 +77,7 @@ func validateSchemas(desired intent.Config, path string) error {
 	for _, file := range files.Names() {
 		definitions = append(definitions, string(files[file]))
 	}
-	selected, err := intent.DistributionCatalog().Extend(map[string][]string{"local": definitions})
+	selected, err := distribution.Catalog().Extend(map[string][]string{"local": definitions})
 	if err != nil {
 		return err
 	}
@@ -93,13 +95,13 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 	cmd.start = time.Now()
 	defer cmd.step("Finished")
 	cmd.step("Reading and validating YAML resources")
-	files, err := intent.ReadFiles(cmd.path)
-	var desired intent.Config
+	files, err := resources.ReadFiles(cmd.path)
+	var desired instance.Config
 	if err == nil {
 		if cmd.fixture != "" {
-			desired, err = files.Compile()
+			desired, err = instance.Compile(files)
 		} else {
-			desired, err = files.Draft()
+			desired, err = instance.Draft(files)
 		}
 	}
 	if err == nil && cmd.schemas != "" {
@@ -109,7 +111,7 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 		fmt.Fprintln(errOut, "Configuration rejected,", err)
 		return 1
 	}
-	keys, err := files.Keys()
+	keys, err := instance.Keys(files)
 	if err != nil {
 		fmt.Fprintln(errOut, "Invalid Key resources,", err)
 		return 1
@@ -149,7 +151,7 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 }
 
 // Keep the published declarations separate from the authenticated runtime view.
-func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.Config) int {
+func (cmd command) reconcile(ctx context.Context, live liveSession, base instance.Config) int {
 	opts := installation.Options{PlanOnly: cmd.planOnly, Replace: cmd.replace, Progress: cmd.errOut, Step: cmd.step}
 	pair := live.profile.Clients()
 	c, err := installation.Reconcile(ctx, live.source, base, pair, live.profile, opts)

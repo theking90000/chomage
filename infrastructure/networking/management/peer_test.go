@@ -10,7 +10,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -47,14 +47,14 @@ func TestRecoveryPeerAcrossProcesses(t *testing.T) {
 
 type testOperator []byte
 
-func (k testOperator) OperatorKey(intent.Config) ([]byte, error)      { return bytes.Clone(k), nil }
-func (testOperator) TalosTLS(intent.Config) (*tls.Config, error)      { return nil, errTransport }
-func (testOperator) KubernetesTLS(intent.Config) (*tls.Config, error) { return nil, errTransport }
+func (k testOperator) OperatorKey(instance.Config) ([]byte, error)      { return bytes.Clone(k), nil }
+func (testOperator) TalosTLS(instance.Config) (*tls.Config, error)      { return nil, errTransport }
+func (testOperator) KubernetesTLS(instance.Config) (*tls.Config, error) { return nil, errTransport }
 
 // Like watch relays, open one transport and select a gateway on each pass.
 // The single gateway needs no readiness probe, so no client traffic is sent.
 func TestRelayWatcherKeepsRecoveryPeerBetweenChecks(t *testing.T) {
-	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
+	c, err := instance.Load("../../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

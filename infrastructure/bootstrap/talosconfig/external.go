@@ -11,7 +11,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -81,7 +81,7 @@ func wireRule(plan networking.WireGuard) object {
 		"portSelector": object{"protocol": "udp", "ports": []any{int(plan.ListenPort)}}, "ingress": ingress})
 }
 
-func verifiedMachine(raw []byte, c intent.Config, name string) (map[string]object, error) {
+func verifiedMachine(raw []byte, c instance.Config, name string) (map[string]object, error) {
 	before, err := configDocuments(raw)
 	if err != nil || c.Tunnel == nil || text(before[""], "machine", "type") != c.Machines[name].Role || text(before["HostnameConfig"], "hostname") != c.Machines[name].Hostname {
 		return nil, errExternal
@@ -100,13 +100,13 @@ func verifiedMachine(raw []byte, c intent.Config, name string) (map[string]objec
 
 // WithNetworks makes a single verified edit for all interfaces. Only the
 // peer, route and UDP fields may change on the management interface.
-func WithNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
+func WithNetworks(raw []byte, c instance.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
 	return ExistingNetworks(raw, c, name, observed, keys, "", networkplan.WireGuardPeer{})
 }
 
 // ExistingNetworks preserves a previously admitted peer on this host. The
 // caller authenticates its assignment from the full, unlocked inventory.
-func ExistingNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte, prepared string, peer networkplan.WireGuardPeer) ([]byte, error) {
+func ExistingNetworks(raw []byte, c instance.Config, name string, observed *networking.WireGuard, keys map[string][]byte, prepared string, peer networkplan.WireGuardPeer) ([]byte, error) {
 	if c.Tunnel == nil || c.Tunnel.Operator == nil || c.Validate() != nil {
 		return nil, errExternal
 	}
@@ -122,7 +122,7 @@ func ExistingNetworks(raw []byte, c intent.Config, name string, observed *networ
 // networkEdit is the shared ownership check and difference calculation.
 // Admission separately verifies the inferred node rules and every unowned
 // field against the newly generated native payload.
-func networkEdit(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
+func networkEdit(raw []byte, c instance.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
 	before, err := verifiedMachine(raw, c, name)
 	if err != nil {
 		return nil, err

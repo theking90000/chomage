@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"reflect"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/distribution"
 )
 
@@ -34,7 +35,7 @@ func TestApplicationPlacement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := files.Compile()
+		got, err := Compile(files)
 		if err != nil || got.Applications["welcome"].Namespace != group || got.Applications["welcome"].WorkloadNamespace("welcome") != want {
 			t.Fatal("changed application placement", group, err)
 		}
@@ -43,8 +44,8 @@ func TestApplicationPlacement(t *testing.T) {
 
 func TestEditorPermissions(t *testing.T) {
 	c, files := splitFixture(t)
-	rule := editorapi.PermissionRule{APIGroups: []string{CoreGroup}, Resources: []string{"applications/namespace"}, Verbs: []string{"create"}, ResourceNames: []string{"monitoring"}}
-	if _, err := files.Declare("Permission", "deploy", editorapi.Permission{Application: "welcome", Rules: []editorapi.PermissionRule{rule}}); err == nil {
+	rule := editorapi.PermissionRule{APIGroups: []string{coreapi.Group}, Resources: []string{"applications/namespace"}, Verbs: []string{"create"}, ResourceNames: []string{"monitoring"}}
+	if _, err := Declare(files, "Permission", "deploy", editorapi.Permission{Application: "welcome", Rules: []editorapi.PermissionRule{rule}}); err == nil {
 		t.Fatal("allowed an editor grant in a shared namespace")
 	}
 	app := c.Applications["welcome"]
@@ -57,18 +58,18 @@ func TestEditorPermissions(t *testing.T) {
 	if len(c.Permissions) != 0 {
 		t.Fatal("editor access enabled without a Permission")
 	}
-	path, err := files.Lookup("Application", "welcome")
+	path, err := Lookup(files, "Application", "welcome")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, rule := range map[string]editorapi.PermissionRule{
 		"deploy":  rule,
-		"network": {APIGroups: []string{NetworkingGroup}, Resources: []string{"networkmembers"}, Verbs: []string{"get", "patch"}},
-		"read":    {APIGroups: []string{CoreGroup}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
-		"edit":    {APIGroups: []string{EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"patch"}, ResourceNames: []string{"example"}},
+		"network": {APIGroups: []string{networkingapi.Group}, Resources: []string{"networkmembers"}, Verbs: []string{"get", "patch"}},
+		"read":    {APIGroups: []string{coreapi.Group}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
+		"edit":    {APIGroups: []string{editorapi.Group}, Resources: []string{"permissions"}, Verbs: []string{"patch"}, ResourceNames: []string{"example"}},
 	} {
 		p := editorapi.Permission{Application: "welcome", Rules: []editorapi.PermissionRule{rule}}
-		got, err := files.Declare("Permission", name, p)
+		got, err := Declare(files, "Permission", name, p)
 		if !distribution.Includes("editor") {
 			if err == nil {
 				t.Fatal("accepted a grant without an editor")
@@ -79,7 +80,7 @@ func TestEditorPermissions(t *testing.T) {
 			t.Fatal("permission should share its application stream", err)
 		}
 	}
-	c, err = files.Compile()
+	c, err = Compile(files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestEditorPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := split.Compile()
+	got, err := Compile(split)
 	if err != nil || !reflect.DeepEqual(got.Permissions, c.Permissions) {
 		t.Fatal("permission round trip changed the effective grant", err)
 	}
@@ -120,7 +121,7 @@ spec:
 		reject(t, files)
 		return
 	}
-	if _, err := files.Compile(); err != nil {
+	if _, err := Compile(files); err != nil {
 		t.Fatal(err)
 	}
 	for _, edit := range [][2]string{

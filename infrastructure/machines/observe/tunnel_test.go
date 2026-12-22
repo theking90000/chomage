@@ -8,7 +8,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -20,7 +20,7 @@ const (
 	observedListeners = "get EtcdSpecs.etcd.talos.dev --output json"
 )
 
-func tunnelReady(t *testing.T) (intent.Config, *fake) {
+func tunnelReady(t *testing.T) (instance.Config, *fake) {
 	t.Helper()
 	c, f := newFake(t)
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
@@ -70,7 +70,7 @@ func (f *fake) clientTarget(target string) {
 }
 
 func TestDiscoveryRequiresVerifiedProxyBeforeSpokes(t *testing.T) {
-	_, c := memberViews(t, memberIntent(t, intent.Prepared))
+	_, c := memberViews(t, memberIntent(t, instance.Prepared))
 	f := memberTranscript(t, c)
 	const identity = "get systeminformation --output json"
 	hub := f.talosData[hubNodeIP]

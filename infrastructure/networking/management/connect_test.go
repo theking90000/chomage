@@ -11,7 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Both sides are pipes. No DNS, TCP listener or WireGuard peer is needed.
@@ -78,8 +78,8 @@ func TestCancelStalledTunnel(t *testing.T) {
 	}
 }
 
-func gatewayFixture() intent.Config {
-	return intent.Config{
+func gatewayFixture() instance.Config {
+	return instance.Config{
 		Machines: map[string]coreapi.Machine{"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "worker": {Role: "worker"}},
 		Tunnel: &networkplan.ResolvedNetwork{
 			Operator: &networkplan.WireGuardPeer{Address: "10.68.0.254"},

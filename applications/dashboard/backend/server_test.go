@@ -10,7 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/distribution"
 )
 
 const sampleRepo = "ssh://git@git.example.invalid/platform/instance.git"
@@ -101,9 +102,9 @@ func TestSameOriginAndCSRF(t *testing.T) {
 
 func sample() []resource {
 	return []resource{
-		intent.NewResource("Application", "welcome", fields{"package": fields{"registry": "packages", "name": "http"}, "version": "1.0.0", "values": fields{"machine": "beacon", "message": "Example"}}),
-		intent.NewResource("Application", "widget", fields{"package": fields{"registry": "packages", "name": "dashboard"}, "namespace": "isolated", "version": "1.0.0", "values": fields{"message": hidden}}),
-		intent.NewResource("Key", "invisible", fields{"encrypted": hidden}),
+		distribution.NewResource("Application", "welcome", fields{"package": fields{"registry": "packages", "name": "http"}, "version": "1.0.0", "values": fields{"machine": "beacon", "message": "Example"}}),
+		distribution.NewResource("Application", "widget", fields{"package": fields{"registry": "packages", "name": "dashboard"}, "namespace": "isolated", "version": "1.0.0", "values": fields{"message": hidden}}),
+		distribution.NewResource("Key", "invisible", fields{"encrypted": hidden}),
 	}
 }
 
@@ -130,7 +131,7 @@ func TestEditorTransaction(t *testing.T) {
 				t.Fatal("wrong transaction")
 			}
 			op := tx.Operations[0]
-			if op.Group != intent.CoreGroup || op.Kind != "Application" || op.Name != "welcome" || op.Op != "patch" || op.Patch["values"].(fields)["message"] != "Changed" {
+			if op.Group != coreapi.Group || op.Kind != "Application" || op.Name != "welcome" || op.Op != "patch" || op.Patch["values"].(fields)["message"] != "Changed" {
 				t.Fatal("incorrect operation")
 			}
 			if req.URL.Path == "/v1/transactions" {

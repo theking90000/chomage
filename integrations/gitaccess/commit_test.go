@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func accept(ctx context.Context, patch []byte) error { return ctx.Err() }
@@ -24,9 +26,9 @@ func gitText(t *testing.T, r Checkout, args ...string) string {
 	return v
 }
 
-func checkoutFiles(t *testing.T, r Checkout) intent.Files {
+func checkoutFiles(t *testing.T, r Checkout) resources.Files {
 	t.Helper()
-	files, err := intent.ReadFiles(r.dir)
+	files, err := resources.ReadFiles(r.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +39,7 @@ func TestCommitMergedStreams(t *testing.T) {
 	r, c := local(t)
 	const group = "nodes #1, apps.yaml"
 	app := c.Applications["welcome"]
-	neighbor, err := intent.Encode(intent.NewResource("Application", "neighbor", app))
+	neighbor, err := resources.Encode(distribution.NewResource("Application", "neighbor", app))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func TestCommitMergedStreams(t *testing.T) {
 	gitText(t, r, "add", "--all")
 	gitText(t, r, "commit", "-m", "Group application documents")
 	next := checkoutFiles(t, r)
-	c, err = next.Draft()
+	c, err = instance.Draft(next)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,10 +78,10 @@ func TestCommitMergedStreams(t *testing.T) {
 	poison := filepath.Join(t.TempDir(), "index")
 	t.Setenv("GIT_INDEX_FILE", poison)
 	app.Values["message"] = "Second"
-	if err := next.Put("Application", "welcome", "unused.yaml", app); err != nil {
+	if err := instance.Put(next, "Application", "welcome", "unused.yaml", app); err != nil {
 		t.Fatal(err)
 	}
-	if err := next.Put("Application", "new", "arbitrary path/hello, world.yaml", app); err != nil {
+	if err := instance.Put(next, "Application", "new", "arbitrary path/hello, world.yaml", app); err != nil {
 		t.Fatal(err)
 	}
 	out, err := r.Commit(t.Context(), c, checkoutFiles(t, r), next, "Update applications", accept)
@@ -99,7 +101,7 @@ func TestCommitMergedStreams(t *testing.T) {
 	if _, err := os.Stat(poison); !os.IsNotExist(err) || gitText(t, out, "for-each-ref", "refs/remotes") != "" {
 		t.Fatal("external index or tracking refs modified")
 	}
-	target, err := next.Draft()
+	target, err := instance.Draft(next)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,12 +127,12 @@ func TestCommitRefusesUnsafeInput(t *testing.T) {
 			case "delete":
 				delete(next, "app-welcome.yaml")
 			case "rename":
-				next[intent.RootFile] = bytes.Replace(next[intent.RootFile], []byte(c.Cluster.Name), []byte("another-cluster"), 1)
+				next[instance.RootFile] = bytes.Replace(next[instance.RootFile], []byte(c.Cluster.Name), []byte("another-cluster"), 1)
 			case "redirect":
-				next[intent.RootFile] = bytes.Replace(next[intent.RootFile], []byte("instance.git"), []byte("other.git"), 1)
+				next[instance.RootFile] = bytes.Replace(next[instance.RootFile], []byte("instance.git"), []byte("other.git"), 1)
 			case "readme", "path", "collision":
-				path := map[string]string{"readme": "README.md", "path": "../escape.yaml", "collision": intent.RootFile + "/extra.yaml"}[test]
-				next[path], _ = intent.Encode(intent.NewResource("Application", "new", c.Applications["welcome"]))
+				path := map[string]string{"readme": "README.md", "path": "../escape.yaml", "collision": instance.RootFile + "/extra.yaml"}[test]
+				next[path], _ = resources.Encode(distribution.NewResource("Application", "new", c.Applications["welcome"]))
 			case "cancelled":
 				cancelled, cancel := context.WithCancel(ctx)
 				cancel()
@@ -204,7 +206,7 @@ func TestTrackVerifiedPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := checkoutFiles(t, r)
-	next[intent.RootFile] = append(next[intent.RootFile], []byte("# commit\n")...)
+	next[instance.RootFile] = append(next[instance.RootFile], []byte("# commit\n")...)
 	out, err := r.Commit(ctx, c, checkoutFiles(t, r), next, "Update resources", accept)
 	if err != nil {
 		t.Fatal(err)

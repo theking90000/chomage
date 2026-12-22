@@ -9,6 +9,11 @@ import sys
 
 ROOT = Path("distribution")
 
+# Components that read or validate a whole instance also compile its typed projection.
+INSTANCE_PACKAGES = ("infrastructure/bootstrap/instance", "configuration/transactions",
+                     "applications/core/declarations", "applications/networking/api",
+                     "applications/networking/plan", "applications/updater/api")
+
 
 @dataclass(frozen=True)
 class Image:

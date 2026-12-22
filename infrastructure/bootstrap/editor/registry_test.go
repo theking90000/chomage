@@ -11,19 +11,19 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
-	editing "github.com/theking90000/chomage/configuration/editor"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func TestInitialReleasePolicy(t *testing.T) {
-	c := intent.Config{Cluster: intent.Cluster{Name: "home", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
+	c := instance.Config{Cluster: instance.Cluster{Name: "home", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
 		GitOps: &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}}
 	const path = "nested/cluster.yaml"
-	cluster, err := intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
+	cluster, err := resources.Encode(distribution.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
 	must(t, err)
-	files := intent.Files{path: cluster}
-	must(t, files.Put("Registry", "packages", "packages.yaml", coreapi.Registry{Repository: intent.DefaultRegistry}))
+	files := resources.Files{path: cluster}
+	must(t, instance.Put(files, "Registry", "packages", "packages.yaml", coreapi.Registry{Repository: distribution.DefaultRegistry}))
 	app := coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64)}
 	for _, test := range []struct {
 		input []string
@@ -39,7 +39,7 @@ func TestInitialReleasePolicy(t *testing.T) {
 		var out bytes.Buffer
 		ui.Out = &out
 		must(t, (form{ui}).initialRelease(t.Context(), next, c, app))
-		got, err := next.Draft()
+		got, err := instance.Draft(next)
 		must(t, err)
 		if got.Applications["chomage"].Digest != app.Digest || got.Cluster.Updater.Platform || got.Cluster.Operator.SelfUpdate ||
 			len(next) != len(files) || !bytes.HasPrefix(next[path], files[path]) || strings.Contains(out.String(), "Create an UpdatePolicy") != distribution.Includes("updater") {
@@ -70,7 +70,7 @@ func TestInitialReleasePolicy(t *testing.T) {
 		if accept {
 			input = append(input, "yes")
 		}
-		next, got, err := editing.Transact(files, func(draft intent.Files) error {
+		next, got, err := instance.Transact(files, func(draft resources.Files) error {
 			return (form{answers(input...)}).initialRelease(t.Context(), draft, c, app)
 		})
 		if !bytes.Equal(files[path], cluster) {
@@ -98,7 +98,7 @@ func TestExistingPlatformDelegation(t *testing.T) {
 		return
 	}
 	const path = "nested/cluster.yaml"
-	files := intent.Files{path: []byte(`apiVersion: chomage.dev/v1
+	files := resources.Files{path: []byte(`apiVersion: chomage.dev/v1
 kind: Cluster
 metadata: {name: home}
 spec:
@@ -110,18 +110,18 @@ spec:
   updater:
     platform: false # preserve this note
 `)}
-	must(t, files.Put("Registry", "packages", "packages.yaml", coreapi.Registry{Repository: intent.DefaultRegistry}))
-	_, err := files.StageDeclaration(intent.ID("Application", "chomage"), coreapi.Application{
+	must(t, instance.Put(files, "Registry", "packages", "packages.yaml", coreapi.Registry{Repository: distribution.DefaultRegistry}))
+	_, err := instance.StageDeclaration(files, distribution.ID("Application", "chomage"), coreapi.Application{
 		Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64),
 	})
 	must(t, err)
-	c, err := files.Draft()
+	c, err := instance.Draft(files)
 	must(t, err)
 	for _, answer := range []string{"y", "n"} {
 		ui := answers("weekly", "", "patch", "", "Automatic", answer)
 		var out bytes.Buffer
 		ui.Out = &out
-		next, got, err := editing.Transact(files, func(draft intent.Files) error {
+		next, got, err := instance.Transact(files, func(draft resources.Files) error {
 			return (form{ui}).declare(t.Context(), draft, c, nil, "updatepolicy")
 		})
 		must(t, err)
@@ -134,10 +134,10 @@ spec:
 
 func TestGHCRSetup(t *testing.T) {
 	c, s, source, _ := fixture(t)
-	files, err := intent.ReadFiles(source.checkout.Directory())
+	files, err := resources.ReadFiles(source.checkout.Directory())
 	must(t, err)
 	const path = "custom/packages.yaml"
-	must(t, files.Put("Registry", "chomage", path, coreapi.Registry{Repository: intent.DefaultRegistry}))
+	must(t, instance.Put(files, "Registry", "chomage", path, coreapi.Registry{Repository: distribution.DefaultRegistry}))
 	const neighbor = `---
 # Keep this document intact
 apiVersion: networking.chomage.dev/v1
@@ -152,7 +152,7 @@ kind: Application
 metadata: {name: chomage}
 spec: {package: {registry: chomage, name: releases/chomage}, version: 1.0.0, digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 `)
-	c, err = files.Draft()
+	c, err = instance.Draft(files)
 	must(t, err)
 	dir := t.TempDir()
 	script := `#!/bin/sh
@@ -170,7 +170,7 @@ esac`
 	ui.Out = &out
 	result, next, err := proposal(t.Context(), ui, files, c, s, "registry")
 	must(t, err)
-	ring, err := result.Keys()
+	ring, err := instance.Keys(result)
 	must(t, err)
 	if next.PullRegistry().Credential != "chomage-pull" || ring["chomage-pull"].Type != "registry" || c.PullRegistry().Credential != "" {
 		t.Fatal("missing encrypted registry attachment")
@@ -185,7 +185,7 @@ esac`
 	}
 	// An unpinned instance can save a private registry without discovering a release.
 	delete(files, pin)
-	c, err = files.Draft()
+	c, err = instance.Draft(files)
 	must(t, err)
 	ui = answers("", "y", "n")
 	ui.Out = &out
@@ -208,10 +208,10 @@ esac`
 
 func TestRegistryWithoutSelection(t *testing.T) {
 	c, s, source, _ := fixture(t)
-	files, err := intent.ReadFiles(source.checkout.Directory())
+	files, err := resources.ReadFiles(source.checkout.Directory())
 	must(t, err)
-	must(t, files.Put("Registry", "mirror", "nested/r.yaml", coreapi.Registry{Repository: "mirror.example.org/team"}))
-	c, err = files.Draft()
+	must(t, instance.Put(files, "Registry", "mirror", "nested/r.yaml", coreapi.Registry{Repository: "mirror.example.org/team"}))
+	c, err = instance.Draft(files)
 	must(t, err)
 	var out bytes.Buffer
 	ui := answers("", "")

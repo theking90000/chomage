@@ -16,7 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -48,7 +48,7 @@ func reconcileWorkloads(ctx context.Context, live client.Reader, api client.Writ
 	// Retain namespaces, including the ones left by a previous interrupted
 	// pass. An installer may be absent while its binding still needs cleanup.
 	var spaces core.NamespaceList
-	if err := live.List(ctx, &spaces, client.MatchingLabels{flux.OwnerLabel: intent.WorkloadOwner, flux.InstanceLabel: instance}); err != nil {
+	if err := live.List(ctx, &spaces, client.MatchingLabels{flux.OwnerLabel: coreapi.WorkloadOwner, flux.InstanceLabel: instance}); err != nil {
 		return err
 	}
 	if spaces.Continue != "" || spaces.RemainingItemCount != nil && *spaces.RemainingItemCount != 0 {
@@ -85,7 +85,7 @@ func reconcileWorkloads(ctx context.Context, live client.Reader, api client.Writ
 		name := release.GetName()
 		ref := metav1.GetControllerOf(release)
 		app, trusted := apps[name]
-		trusted = trusted && ref != nil && ref.APIVersion == intent.APIVersion("Application") && ref.Kind == "Application" && ref.Name == name && ref.UID != "" && string(ref.UID) == uids[name]
+		trusted = trusted && ref != nil && ref.APIVersion == distribution.APIVersion("Application") && ref.Kind == "Application" && ref.Name == name && ref.UID != "" && string(ref.UID) == uids[name]
 		expected := app.WorkloadNamespace(name)
 		for _, field := range []string{"serviceAccountName", "targetNamespace", "storageNamespace"} {
 			target := controller.SpecString(release, field)

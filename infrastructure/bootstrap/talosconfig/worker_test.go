@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"maps"
 	"net/netip"
 	"reflect"
@@ -13,11 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -25,16 +24,16 @@ import (
 const systemUID = "9d1c26df-b04f-4e16-adf5-5bcfaf045d1f"
 
 type joinFixture struct {
-	c    intent.Config
+	c    instance.Config
 	keys map[string][]byte
 }
 
 func queued(t *testing.T) *joinFixture {
 	t.Helper()
 	f := &joinFixture{keys: map[string][]byte{}}
-	f.c = intent.Config{
-		Cluster: intent.Cluster{Name: "synthetic", Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux,
-			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Prepared}},
+	f.c = instance.Config{
+		Cluster: instance.Cluster{Name: "synthetic", Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux,
+			Trust: instance.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: instance.Prepared}},
 		GitOps: &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"},
 		Tunnel: &networkplan.ResolvedNetwork{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Peers: map[string]networkplan.WireGuardPeer{}},
 		Machines: map[string]coreapi.Machine{
@@ -80,7 +79,7 @@ func (f *joinFixture) enroll(t *testing.T, name string) {
 		Link: "ens3", AdminIPv4: "203.0.113.8/32"}
 	if name != f.c.Tunnel.Hub {
 		m.Provisioning.Link, m.Provisioning.AdminIPv4 = "eth0", "192.168.10.1/32"
-		f.c.Cluster.Trust.SystemUID, f.c.Cluster.Trust.Joining, f.c.Cluster.Trust.Pending = systemUID, name, intent.Prepared
+		f.c.Cluster.Trust.SystemUID, f.c.Cluster.Trust.Joining, f.c.Cluster.Trust.Pending = systemUID, name, instance.Prepared
 	}
 	if name == "east" {
 		m.Arch, m.Firmware, m.Identity.Disk = "arm64", "uefi", "/dev/nvme0n1"
@@ -143,7 +142,7 @@ func TestAMD64UEFIWorker(t *testing.T) {
 func TestWorkerRequestTargets(t *testing.T) {
 	f := queued(t)
 	f.enroll(t, "west")
-	for _, stage := range []string{intent.Prepared, intent.Installing} {
+	for _, stage := range []string{instance.Prepared, instance.Installing} {
 		f.c.Cluster.Trust.Pending = stage
 		r, err := WorkerRequest(f.c, f.keys["west"])
 		must(t, err)
@@ -157,18 +156,18 @@ func TestWorkerRequestTargets(t *testing.T) {
 			t.Fatal("accepted incorrect tunnel scalar")
 		}
 	}
-	for name, edit := range map[string]func(*intent.Config){
-		"no hub pin":       func(c *intent.Config) { m := c.Machines["beacon"]; m.Provisioning = nil; c.Machines["beacon"] = m },
-		"no worker pin":    func(c *intent.Config) { m := c.Machines["west"]; m.Provisioning = nil; c.Machines["west"] = m },
-		"no UID":           func(c *intent.Config) { c.Cluster.Trust.SystemUID = "" },
-		"wrong worker":     func(c *intent.Config) { c.Cluster.Trust.Joining = "ahead" },
-		"etcd stage":       func(c *intent.Config) { c.Cluster.Trust.Pending = intent.StartingEtcd },
-		"already bound":    func(c *intent.Config) { c.Cluster.Trust.Pending, c.Cluster.Trust.Joining = "", "" },
-		"no tunnel":        func(c *intent.Config) { c.Tunnel = nil },
-		"wrong release":    func(c *intent.Config) { c.Cluster.Talos = "v1.14.7" },
-		"wrong Kubernetes": func(c *intent.Config) { c.Cluster.Kubernetes = "v1.36.3" },
-		"wrong Flux":       func(c *intent.Config) { c.Cluster.Flux = "v2.10.1" },
-		"waiting collision": func(c *intent.Config) {
+	for name, edit := range map[string]func(*instance.Config){
+		"no hub pin":       func(c *instance.Config) { m := c.Machines["beacon"]; m.Provisioning = nil; c.Machines["beacon"] = m },
+		"no worker pin":    func(c *instance.Config) { m := c.Machines["west"]; m.Provisioning = nil; c.Machines["west"] = m },
+		"no UID":           func(c *instance.Config) { c.Cluster.Trust.SystemUID = "" },
+		"wrong worker":     func(c *instance.Config) { c.Cluster.Trust.Joining = "ahead" },
+		"etcd stage":       func(c *instance.Config) { c.Cluster.Trust.Pending = instance.StartingEtcd },
+		"already bound":    func(c *instance.Config) { c.Cluster.Trust.Pending, c.Cluster.Trust.Joining = "", "" },
+		"no tunnel":        func(c *instance.Config) { c.Tunnel = nil },
+		"wrong release":    func(c *instance.Config) { c.Cluster.Talos = "v1.14.7" },
+		"wrong Kubernetes": func(c *instance.Config) { c.Cluster.Kubernetes = "v1.36.3" },
+		"wrong Flux":       func(c *instance.Config) { c.Cluster.Flux = "v2.10.1" },
+		"waiting collision": func(c *instance.Config) {
 			m := c.Machines["ahead"]
 			m.Provisioning = &coreapi.Provisioning{Address: c.Machines["west"].Provisioning.Address}
 			c.Machines["ahead"] = m
@@ -192,7 +191,7 @@ func TestNativeWorkerEnrollment(t *testing.T) {
 	must(t, err)
 	clear(tc)
 	clear(kc)
-	trust.Pending = intent.Installing
+	trust.Pending = instance.Installing
 	f.c.Cluster.Trust = trust
 	hub, err := InstallationRequest(f.c, f.keys["beacon"])
 	must(t, err)
@@ -226,9 +225,9 @@ func TestNativeWorkerEnrollment(t *testing.T) {
 		if VerifyWorker(f.c, r.Installer, raw) == nil {
 			t.Fatal("preparation authorized dispatch")
 		}
-		f.c.Cluster.Trust.Pending = intent.Installing
+		f.c.Cluster.Trust.Pending = instance.Installing
 		must(t, VerifyWorker(f.c, r.Installer, raw))
-		f.c.Cluster.Trust.Pending = intent.Installing
+		f.c.Cluster.Trust.Pending = instance.Installing
 		must(t, VerifyWorker(f.c.Enrolled(), r.Installer, raw))
 		if VerifySingle(f.c, r.Installer, raw) == nil || VerifyWorker(f.c, r.Installer, header) == nil ||
 			VerifyWorker(f.c, r.Installer, previous) == nil || VerifyWorker(f.c, s.Installer, raw) == nil {
@@ -249,7 +248,7 @@ func TestWorkerTransportRejectsTampering(t *testing.T) {
 	clear(kc)
 	f.c.Cluster.Trust = trust
 	f.enroll(t, "west")
-	f.c.Cluster.Trust.Pending = intent.Installing
+	f.c.Cluster.Trust.Pending = instance.Installing
 	r, err := WorkerRequest(f.c, f.keys["west"])
 	must(t, err)
 	defer clear(r.NetworkPatch)

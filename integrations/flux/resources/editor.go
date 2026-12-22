@@ -5,7 +5,9 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -19,7 +21,7 @@ const (
 // Only the installer runs workloads in this namespace. The editor verifies
 // audience-bound tokens and publishes its current public certificate. Client grants
 // belong to separately authorized applications.
-func editorResources(_ intent.Config) []kubernetes.Object {
+func editorResources(_ instance.Config) []kubernetes.Object {
 	verbs := resourceVerbs()
 	type fields = kubernetes.Fields
 	const group = "rbac.authorization.k8s.io"
@@ -76,17 +78,17 @@ func editorResources(_ intent.Config) []kubernetes.Object {
 func permissionAdmission() []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const admission = "admissionregistration.k8s.io/v1"
-	var permission intent.ResourceKind
+	var permission catalog.ResourceKind
 	groups := map[string][]string{}
-	for _, d := range intent.ResourceKinds() {
-		if d.Group == intent.EditorGroup && d.Kind == "Permission" {
+	for _, d := range distribution.Catalog().Kinds() {
+		if d.Group == editorapi.Group && d.Kind == "Permission" {
 			permission = d
 		}
 		groups[d.Group] = append(groups[d.Group], d.Resource)
 	}
 	for group := range groups {
 		groups[group] = append(groups[group], "*")
-		if group == intent.CoreGroup {
+		if group == coreapi.Group {
 			groups[group] = append(groups[group], editorapi.Subresources()...)
 		}
 	}

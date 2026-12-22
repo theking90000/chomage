@@ -13,7 +13,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -68,7 +68,7 @@ func (c permissionController) observe(ctx context.Context, obj *unstructured.Uns
 	// Admission has checked external resource names. This controller only
 	// compares the explicit rules with the grants approved by bootstrap.
 	if !coreapi.Name(obj.GetName()) || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil ||
-		p.ValidateDeclaration(intent.DistributionCatalog()) != nil {
+		p.ValidateDeclaration(distribution.Catalog()) != nil {
 		return status("False", "InvalidPermission", "Check the Application name and editor rules")
 	}
 	app := controller.Resource("Application")

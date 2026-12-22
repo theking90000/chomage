@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
@@ -36,17 +36,17 @@ func (o Options) step(label string) {
 // Credentials limits installation to verification and host configuration.
 // Only explicit editors need a Git publishing identity.
 type Credentials interface {
-	Verify(root string, desired intent.Config) error
+	Verify(root string, desired instance.Config) error
 	MachineSSH() []byte
-	MachineConfig(context.Context, intent.Config) ([]byte, error)
-	PeerChange(context.Context, intent.Config, string, []byte) (talosconfig.PeerChange, error)
-	ExistingNetworks([]byte, intent.Config, string, string, *networking.WireGuard) ([]byte, error)
+	MachineConfig(context.Context, instance.Config) ([]byte, error)
+	PeerChange(context.Context, instance.Config, string, []byte) (talosconfig.PeerChange, error)
+	ExistingNetworks([]byte, instance.Config, string, string, *networking.WireGuard) ([]byte, error)
 }
 
 type installer struct {
 	// desired holds the bootstrap projection and observed trust. Source separately
 	// verifies the complete checkout and its encrypted keys.
-	desired           intent.Config
+	desired           instance.Config
 	replacementTarget coreapi.Machine
 	verify            func(context.Context) error
 	keys              Credentials
@@ -56,7 +56,7 @@ type installer struct {
 	opts              Options
 }
 
-func supported(c intent.Config) error {
+func supported(c instance.Config) error {
 	if err := versions.Check(c.Cluster); err != nil {
 		return err
 	}
@@ -72,18 +72,18 @@ func supported(c intent.Config) error {
 // Reconcile verifies membership and returns the authenticated runtime view.
 // PlanOnly reports the next unmet need. Apply can provision hosts and join
 // members after verifying the target and obtaining any required disk approval.
-func Reconcile(ctx context.Context, s gitaccess.Source, c intent.Config, pair *observe.Profiles, keys Credentials, opts Options) (intent.Config, error) {
+func Reconcile(ctx context.Context, s gitaccess.Source, c instance.Config, pair *observe.Profiles, keys Credentials, opts Options) (instance.Config, error) {
 	lock, err := gitaccess.LockCheckout(s.Directory())
 	if err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
 	defer lock.Close()
 	opts.step("Verifying local credentials and remote main")
 	if err = keys.Verify(s.Directory(), s.Desired); err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
 	if err = s.Verify(ctx); err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
 	i := installer{desired: c, keys: keys, pair: pair, verify: s.Verify, ops: realOperations(), ui: review.Terminal{Out: opts.Progress}, opts: opts}
 	return i.run(ctx)
@@ -95,55 +95,55 @@ type Need struct{ Description string }
 
 func (n Need) Error() string { return n.Description }
 
-func (i *installer) run(ctx context.Context) (intent.Config, error) {
+func (i *installer) run(ctx context.Context) (instance.Config, error) {
 	c := i.desired
 	if err := supported(c); err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
 	if err := c.ValidateAccess(); err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
 	if i.opts.Replace != "" {
 		if err := i.replaceControlPlane(ctx, i.opts.Replace); err != nil {
-			return intent.Config{}, err
+			return instance.Config{}, err
 		}
 		c = i.desired
 	}
 	hub := c.Tunnel.Hub
-	state := intent.Installation{Machines: map[string]coreapi.Machine{}}
+	state := instance.Installation{Machines: map[string]coreapi.Machine{}}
 	// Prove the hub before querying spokes through its API. Even if Talos
 	// cannot be reached, an existing Kubernetes identity bars a hub install.
 	i.opts.step("Verifying the Talos control plane")
 	primary, machineErr := i.ops.machine(ctx, c, i.pair, hub)
 	if machineErr != nil && !errors.Is(machineErr, observe.ErrTalosUnavailable) {
-		return intent.Config{}, machineErr
+		return instance.Config{}, machineErr
 	}
 	i.opts.step("Reading Kubernetes cluster membership")
 	live, kubeErr := i.ops.membership(ctx, c, i.pair)
 	if len(c.ControlPlanes()) > 1 && (machineErr != nil || kubeErr != nil || len(live.Nodes) == 0) {
-		return intent.Config{}, errors.Join(errors.New("verify private Talos access, Kubernetes membership and existing quorum before enrollment"), machineErr, kubeErr)
+		return instance.Config{}, errors.Join(errors.New("verify private Talos access, Kubernetes membership and existing quorum before enrollment"), machineErr, kubeErr)
 	}
 	if len(c.Retired) > 0 && errors.Is(kubeErr, observe.ErrKubernetesUnavailable) {
-		return intent.Config{}, fmt.Errorf("retired identities require a complete authenticated Kubernetes node list, %w", kubeErr)
+		return instance.Config{}, fmt.Errorf("retired identities require a complete authenticated Kubernetes node list, %w", kubeErr)
 	}
 	if kubeErr != nil && !errors.Is(kubeErr, observe.ErrKubernetesUnavailable) {
-		return intent.Config{}, fmt.Errorf("cannot verify Kubernetes membership, %w", kubeErr)
+		return instance.Config{}, fmt.Errorf("cannot verify Kubernetes membership, %w", kubeErr)
 	}
 	if machineErr != nil {
 		if kubeErr == nil || c.Cluster.Trust.SystemUID != "" {
-			return intent.Config{}, fmt.Errorf("%s is an existing control plane, refusing replacement while Talos is unavailable", hub)
+			return instance.Config{}, fmt.Errorf("%s is an existing control plane, refusing replacement while Talos is unavailable", hub)
 		}
 		if i.opts.PlanOnly {
 			if err := i.requireProvisioning(hub); err != nil {
-				return intent.Config{}, err
+				return instance.Config{}, err
 			}
-			return intent.Config{}, Need{"Verify Debian on " + hub + " before planning disk installation"}
+			return instance.Config{}, Need{"Verify Debian on " + hub + " before planning disk installation"}
 		}
 		var err error
 		i.opts.step("Checking the Debian installation target over SSH")
 		primary, err = i.discoverDebian(ctx, hub)
 		if err != nil {
-			return intent.Config{}, err
+			return instance.Config{}, err
 		}
 	}
 	state.Machines[hub] = primary
@@ -152,7 +152,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		i.opts.step("Checking control plane initialization")
 		live, err = i.commission(ctx, state, machineErr != nil)
 		if err != nil {
-			return intent.Config{}, err
+			return instance.Config{}, err
 		}
 	} else if len(live.Nodes) == 0 {
 		// The API is answering but the kubelet may still be registering.
@@ -160,14 +160,14 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		var err error
 		live, err = i.waitControlPlane(ctx, state)
 		if err != nil {
-			return intent.Config{}, err
+			return instance.Config{}, err
 		}
 		if live.UID != initialUID {
-			return intent.Config{}, commission.ErrIdentity
+			return instance.Config{}, commission.ErrIdentity
 		}
 	}
 	if !coreapi.UUID(live.UID) || live.Nodes[hub] != primary.Identity.UUID {
-		return intent.Config{}, fmt.Errorf("expected control plane %s with matching Talos identity, Kubernetes reported %d nodes without a verified match", hub, len(live.Nodes))
+		return instance.Config{}, fmt.Errorf("expected control plane %s with matching Talos identity, Kubernetes reported %d nodes without a verified match", hub, len(live.Nodes))
 	}
 	// First verify every registered member. No failed read of an existing
 	// node can put it on the installation path.
@@ -188,7 +188,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	for n, name := range registered {
 		m := verified[n]
 		if m.Identity.UUID == "" || m.Identity.UUID != live.Nodes[name] {
-			return intent.Config{}, fmt.Errorf("cannot verify registered member %s, refusing replacement", name)
+			return instance.Config{}, fmt.Errorf("cannot verify registered member %s, refusing replacement", name)
 		}
 		state.Machines[name] = m
 	}
@@ -207,14 +207,14 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			continue
 		}
 		if err != nil {
-			return intent.Config{}, err
+			return instance.Config{}, err
 		}
 		state.Joining = name
 		if i.opts.PlanOnly {
-			return intent.Config{}, Need{"Wait for existing control plane " + name + " to join etcd and register"}
+			return instance.Config{}, Need{"Wait for existing control plane " + name + " to join etcd and register"}
 		}
 		if err := i.finishJoin(ctx, state, m, ""); err != nil {
-			return intent.Config{}, err
+			return instance.Config{}, err
 		}
 		state.Joining = ""
 	}
@@ -222,21 +222,21 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		i.opts.step("Checking existing networks and API ingress before member admission")
 		prepared, err := i.ops.beforeJoin(ctx, i, state.View(c))
 		if err != nil {
-			return intent.Config{}, err
+			return instance.Config{}, err
 		}
 		// Every successful join verifies the entire extended membership.
 		// The next target starts from that evidence, never a saved stage.
 		for _, name := range memberOrder(c, state.Machines, prepared) {
 			state.Joining = name
 			if err := i.join(ctx, state); err != nil {
-				return intent.Config{}, err
+				return instance.Config{}, err
 			}
 		}
 		state.Joining = ""
 	}
 	resolved := state.View(c)
 	if err := resolved.Validate(); err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
 	return resolved, ctx.Err()
 }

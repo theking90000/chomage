@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
@@ -19,7 +19,7 @@ type NetworkChanges struct {
 
 // Networks applies the same ordinary host edits with or without a pending
 // worker. Missing authorization is an inspection, never a dry-run RPC.
-func Networks(ctx context.Context, c intent.Config, a observe.Access, hosts map[string]observe.HostNetwork, keys Credentials, verify func(context.Context) error, opts Options) (NetworkChanges, error) {
+func Networks(ctx context.Context, c instance.Config, a observe.Access, hosts map[string]observe.HostNetwork, keys Credentials, verify func(context.Context) error, opts Options) (NetworkChanges, error) {
 	var authorize func(context.Context, string) error
 	if !opts.PlanOnly {
 		authorize = func(ctx context.Context, host string) error {
@@ -40,7 +40,7 @@ func Networks(ctx context.Context, c intent.Config, a observe.Access, hosts map[
 
 // beforeJoin runs once for the verified membership. A partial admission
 // changes the per-host network target, never the set of members queried.
-func beforeJoin(ctx context.Context, i *installer, current intent.Config) (string, error) {
+func beforeJoin(ctx context.Context, i *installer, current instance.Config) (string, error) {
 	a, err := observe.WithProfiles(current, i.pair)
 	if err != nil {
 		return "", err

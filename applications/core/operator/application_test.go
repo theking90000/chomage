@@ -20,7 +20,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -93,7 +92,7 @@ func applicationInstaller(app *object) *object {
 	sa.SetUID("installer")
 	sa.Object["automountServiceAccountToken"] = false
 	labels := applicationApproval(app).Labels
-	labels["chomage.dev/owner"] = intent.WorkloadOwner
+	labels["chomage.dev/owner"] = coreapi.WorkloadOwner
 	if a.Namespace == coreapi.IsolatedNamespace {
 		labels[coreapi.ApplicationUIDLabel] = string(app.GetUID())
 	}
@@ -369,8 +368,8 @@ func TestPlatformTransition(t *testing.T) {
 			app.SetUID(testApplicationUID)
 			app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "releases/chomage"}, "digest": "sha256:" + strings.Repeat("d", 64), "version": "1.0.0"}
 			source := controller.Resource("OCIRepository")
-			source.SetNamespace(intent.PlatformNamespace)
-			source.SetName(intent.PlatformSource)
+			source.SetNamespace(coreapi.PlatformNamespace)
+			source.SetName(coreapi.PlatformSource)
 			source.SetUID("source")
 			source.Object["spec"] = fields{"ref": fields{"digest": "sha256:" + strings.Repeat("a", 64)}}
 			cluster, sync := platformInputs(app, source)
@@ -388,16 +387,16 @@ func TestPlatformTransition(t *testing.T) {
 				source.SetGeneration(2)
 				revision := "1.0.0@" + pin
 				source.Object["status"] = fields{"artifact": fields{"revision": revision}, "observedGeneration": int64(2), "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(2)}}}
-				for _, name := range []string{intent.CRDSource, intent.PlatformSource} {
+				for _, name := range []string{coreapi.CRDSource, coreapi.PlatformSource} {
 					child := sync.DeepCopy()
 					child.SetName(name)
-					child.Object["spec"] = fields{"sourceRef": fields{"kind": "OCIRepository", "name": intent.PlatformSource}, "wait": true}
+					child.Object["spec"] = fields{"sourceRef": fields{"kind": "OCIRepository", "name": coreapi.PlatformSource}, "wait": true}
 					status := child.Object["status"].(fields)
 					status["lastAppliedRevision"], status["lastAttemptedRevision"] = revision, revision
-					if name == intent.CRDSource && tc.name == "old schema" {
+					if name == coreapi.CRDSource && tc.name == "old schema" {
 						status["lastAppliedRevision"] = "older"
 					}
-					if name == intent.PlatformSource {
+					if name == coreapi.PlatformSource {
 						switch tc.name {
 						case "foreign sync":
 							child.SetLabels(nil)

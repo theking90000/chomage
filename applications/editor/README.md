@@ -1,6 +1,6 @@
 # Chomage editor
 
-The editor reads the instance's `main` branch and publishes reviewed transactions. It is the only platform workload with the cluster Git writer. The CLI works independently using its own checkout and bootstrap identity. Both use [resource transactions](../../configuration/editor/) and [Git publication](../../integrations/gitaccess/).
+The editor reads the instance's `main` branch and publishes reviewed transactions. It is the only platform workload with the cluster Git writer. The CLI works independently using its own checkout and bootstrap identity. Both use [resource transactions](../../configuration/transactions/) and [Git publication](../../integrations/gitaccess/).
 
 ## Access
 

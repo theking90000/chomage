@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -29,7 +29,7 @@ type replacement struct {
 
 // A two-voter observation is valid only for resuming after removal. Both
 // survivors must agree on membership and remain healthy in either case.
-func (r replacement) survivors(c intent.Config, name string) error {
+func (r replacement) survivors(c instance.Config, name string) error {
 	h := r.health
 	if len(c.ControlPlanes()) != 3 || name == c.Tunnel.Hub || c.Machines[name].Role != "controlplane" ||
 		!coreapi.UUID(r.live.UID) || !h.Quorum() || h.Leader == 0 || h.Reachable[name] || h.Healthy[name] {
@@ -58,14 +58,14 @@ func (r replacement) survivors(c intent.Config, name string) error {
 	return nil
 }
 
-func (r replacement) safe(c intent.Config, name string) error {
+func (r replacement) safe(c instance.Config, name string) error {
 	if !coreapi.UUID(r.node.UID) || r.node.Revision == "" || !coreapi.UUID(r.node.UUID) || r.node.UUID != r.live.Nodes[name] {
 		return errors.New("missing failed Node identity, verify membership and use ordinary enrollment after confirmed removal")
 	}
 	return r.survivors(c, name)
 }
 
-func inspectReplacement(ctx context.Context, c intent.Config, pair *observe.Profiles, name string) (replacement, error) {
+func inspectReplacement(ctx context.Context, c instance.Config, pair *observe.Profiles, name string) (replacement, error) {
 	var r replacement
 	var err error
 	r.live, r.node, r.access, err = observe.ReplacementInventory(ctx, c, pair, name)
@@ -76,7 +76,7 @@ func inspectReplacement(ctx context.Context, c intent.Config, pair *observe.Prof
 	return r, err
 }
 
-func (i *installer) replacementEvidence(ctx context.Context, c intent.Config, name string) (replacement, error) {
+func (i *installer) replacementEvidence(ctx context.Context, c instance.Config, name string) (replacement, error) {
 	r, err := i.ops.replacement(ctx, c, i.pair, name)
 	if err != nil {
 		return r, err
@@ -90,7 +90,7 @@ func (r replacement) sameTarget(other replacement) bool {
 		r.node.UUID == other.node.UUID
 }
 
-func removeVoter(ctx context.Context, c intent.Config, a observe.Access, id uint64) error {
+func removeVoter(ctx context.Context, c instance.Config, a observe.Access, id uint64) error {
 	raw, cluster, err := a.TalosClient()
 	defer clear(raw)
 	if err != nil {

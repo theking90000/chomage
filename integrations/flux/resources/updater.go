@@ -3,7 +3,8 @@ package resources
 import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/updater/api"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -15,10 +16,10 @@ const UpdaterInstaller = Updater + "-install"
 func UpdaterEditorRole(platform bool) kubernetes.Object {
 	type fields = kubernetes.Fields
 	group := []string{editorapi.GitGroup}
-	app := editorapi.GitResource(intent.CoreGroup, "applications")
+	app := editorapi.GitResource(coreapi.Group, "applications")
 	reads := []string{
-		app, editorapi.GitResource(intent.CoreGroup, "registries"),
-		editorapi.GitResource(intent.UpdaterGroup, "updatepolicies"), editorapi.GitResource(intent.CoreGroup, "clusters"),
+		app, editorapi.GitResource(coreapi.Group, "registries"),
+		editorapi.GitResource(updaterapi.Group, "updatepolicies"), editorapi.GitResource(coreapi.Group, "clusters"),
 	}
 	rules := []fields{
 		{"apiGroups": group, "resources": reads, "verbs": []string{"list"}},
@@ -31,7 +32,7 @@ func UpdaterEditorRole(platform bool) kubernetes.Object {
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", coreapi.DefaultSync, Updater, fields{"rules": rules})
 }
 
-func updaterResources(c intent.Config) []kubernetes.Object {
+func updaterResources(c instance.Config) []kubernetes.Object {
 	verbs := resourceVerbs()
 	type fields = kubernetes.Fields
 	const group = "rbac.authorization.k8s.io"
@@ -45,10 +46,10 @@ func updaterResources(c intent.Config) []kubernetes.Object {
 	}
 	read := []string{"get", "list", "watch"}
 	local := registryReadRules(c, []fields{
-		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications", "registries"}, "verbs": read},
-		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"registries/status"}, "verbs": []string{"update"}},
-		{"apiGroups": []string{intent.UpdaterGroup}, "resources": []string{"updatepolicies"}, "verbs": read},
-		{"apiGroups": []string{intent.UpdaterGroup}, "resources": []string{"updatepolicies/status"}, "verbs": []string{"update"}},
+		{"apiGroups": []string{coreapi.Group}, "resources": []string{"applications", "registries"}, "verbs": read},
+		{"apiGroups": []string{coreapi.Group}, "resources": []string{"registries/status"}, "verbs": []string{"update"}},
+		{"apiGroups": []string{updaterapi.Group}, "resources": []string{"updatepolicies"}, "verbs": read},
+		{"apiGroups": []string{updaterapi.Group}, "resources": []string{"updatepolicies/status"}, "verbs": []string{"update"}},
 	})
 	return []kubernetes.Object{
 		kubernetes.Resource("v1", "ServiceAccount", Updater, Updater, fields{"automountServiceAccountToken": true}),
@@ -67,7 +68,7 @@ func updaterResources(c intent.Config) []kubernetes.Object {
 	}
 }
 
-func registryReadRules(c intent.Config, local []kubernetes.Fields) []kubernetes.Fields {
+func registryReadRules(c instance.Config, local []kubernetes.Fields) []kubernetes.Fields {
 	type fields = kubernetes.Fields
 	local = append(local, registryApprovalRule())
 	var secrets []string

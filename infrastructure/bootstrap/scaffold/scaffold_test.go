@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/declarations"
+	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
@@ -174,11 +176,11 @@ func TestLocalInitCreatesDraft(t *testing.T) {
 	if git(t, f.dir, "branch", "--show-current") != "main" || git(t, f.dir, "rev-list", "--count", "HEAD") != "1" {
 		t.Fatal("invalid initial branch or history")
 	}
-	files, err := intent.ReadFiles(f.dir)
+	files, err := resources.ReadFiles(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := files.Draft()
+	c, err := instance.Draft(files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +190,7 @@ func TestLocalInitCreatesDraft(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(f.dir, "deploy")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a local-only draft does not configure Flux")
 	}
-	if _, err = files.Compile(); err == nil {
+	if _, err = instance.Compile(files); err == nil {
 		t.Fatal("an unconfigured template cannot become operational")
 	}
 	head := git(t, f.dir, "rev-parse", "HEAD")
@@ -210,20 +212,20 @@ func TestEmptyClone(t *testing.T) {
 	if git(t, f.dir, "remote", "get-url", "origin") != httpsRepo || git(t, f.dir, "branch", "--show-current") != "main" {
 		t.Fatal("unexpected origin or branch")
 	}
-	files, err := intent.ReadFiles(f.dir)
+	files, err := resources.ReadFiles(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := files.Draft()
+	c, err := instance.Draft(files)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Cluster.Name != "test-cluster" || c.GitOps == nil || c.GitOps.Repository != sshRepo || !c.GitOps.SingleBranch() {
 		t.Fatal("origin missing from template")
 	}
-	if c.Registries["chomage"] != (coreapi.Registry{Repository: intent.DefaultRegistry}) ||
+	if c.Registries["chomage"] != (coreapi.Registry{Repository: distribution.DefaultRegistry}) ||
 		c.DeliveryPrerequisites() == nil ||
-		c.PlatformRef() != "" || len(c.Applications) != 0 || bytes.Contains(files[intent.RootFile], []byte("---")) {
+		c.PlatformRef() != "" || len(c.Applications) != 0 || bytes.Contains(files[instance.RootFile], []byte("---")) {
 		t.Fatal("expected a default Registry without an initial release")
 	}
 	if err := versions.Check(c.Cluster); err != nil {
@@ -309,7 +311,7 @@ func TestRefuseNonEmptyOrAmbiguous(t *testing.T) {
 				t.Fatal("expected blocked initialization")
 			}
 			f.assertOffline(t)
-			if _, err := os.Stat(filepath.Join(f.dir, intent.RootFile)); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(filepath.Join(f.dir, instance.RootFile)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("wrote to an existing checkout")
 			}
 		})
@@ -350,11 +352,11 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(f.root, "operator/chomage/workshop")); !os.IsNotExist(err) {
 		t.Fatal("wrote an operational profile")
 	}
-	docs, err := intent.ReadFiles(f.dir)
+	docs, err := resources.ReadFiles(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ring, err := docs.Keys()
+	ring, err := instance.Keys(docs)
 	if err != nil || ring == nil || ring["talos-ca"].Encrypted == "" || ring["kubernetes-ca"].Encrypted == "" {
 		t.Fatal("missing keys", err)
 	}
@@ -364,7 +366,7 @@ func TestInteractiveYAMLOnly(t *testing.T) {
 			t.Fatal("missing role instructions")
 		}
 	}
-	if privateMarker(f.out.Bytes()) || privateMarker(docs[intent.KeysFile]) {
+	if privateMarker(f.out.Bytes()) || privateMarker(docs[declarations.KeysFile]) {
 		t.Fatal("printed or stored private material")
 	}
 }
@@ -414,11 +416,11 @@ func TestCurrentDirAndExplicitNoPush(t *testing.T) {
 			if f.diagnostics.Len() != 0 {
 				t.Fatal("unexpected interactive question")
 			}
-			files, err := intent.ReadFiles(".")
+			files, err := resources.ReadFiles(".")
 			if err != nil {
 				t.Fatal(err)
 			}
-			draft, err := files.Draft()
+			draft, err := instance.Draft(files)
 			if err != nil || draft.Cluster.Name != "null" {
 				t.Fatal("valid DNS label must stay a string")
 			}

@@ -25,7 +25,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -340,10 +342,10 @@ func (a localAPI) transition(t *testing.T, k client) {
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "applications", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "get", "", "secrets", false)
-	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", intent.EditorGroup, "permissions", true)
-	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", intent.CoreGroup, "permissions", false)
-	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", intent.NetworkingGroup, "networks", true)
-	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", intent.UpdaterGroup, "updatepolicies", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", editorapi.Group, "permissions", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", coreapi.Group, "permissions", false)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", networkingapi.Group, "networks", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", updaterapi.Group, "updatepolicies", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "kubernetesaccesses", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, syncNS, "create", "rbac.authorization.k8s.io", "roles", false)
 	pending, err := k.postconditions(ctx, k.revision)
@@ -409,8 +411,8 @@ func (a localAPI) controllerAccess(t *testing.T) {
 		}
 		if o.Kind == "Namespace" || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.OperatorSync ||
 			o.Metadata.Name == flux.NetworkController || o.Metadata.Name == flux.PermissionController || o.Metadata.Name == flux.SelfUpdate ||
-			o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.PermissionRules || o.Metadata.Name == intent.CRDSource ||
-			o.Kind == "OCIRepository" && o.Metadata.Name == intent.PlatformSource {
+			o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.PermissionRules || o.Metadata.Name == coreapi.CRDSource ||
+			o.Kind == "OCIRepository" && o.Metadata.Name == coreapi.PlatformSource {
 			create(o)
 		}
 	}
@@ -437,11 +439,11 @@ func (a localAPI) controllerAccess(t *testing.T) {
 	a.checkAccess(t, coreapi.DefaultWorkloads, target, "", "create", "apiextensions.k8s.io", "customresourcedefinitions", false)
 	for _, account := range []string{flux.Operator, flux.NetworkController, flux.PermissionController} {
 		for kind, owner := range map[string]string{"Application": flux.Operator, "Network": flux.NetworkController, "Permission": flux.PermissionController} {
-			group := intent.Group(kind)
-			resource := intent.ResourceName(group, kind) + "/status"
+			group := distribution.Group(kind)
+			resource := distribution.ResourceName(group, kind) + "/status"
 			a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "update", group, resource, account == owner)
-			if group != intent.CoreGroup {
-				a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "update", intent.CoreGroup, resource, false)
+			if group != coreapi.Group {
+				a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "update", coreapi.Group, resource, false)
 			}
 		}
 		for _, resource := range []string{"roles", "rolebindings"} {
@@ -451,13 +453,13 @@ func (a localAPI) controllerAccess(t *testing.T) {
 			}
 		}
 	}
-	a.namedAccess(t, ns, flux.Operator, intent.PlatformNamespace, "patch", source, "ocirepositories", intent.PlatformSource, false)
+	a.namedAccess(t, ns, flux.Operator, coreapi.PlatformNamespace, "patch", source, "ocirepositories", coreapi.PlatformSource, false)
 	must(t, k.verifySourceGuard(ctx))
 	create(grant)
-	a.namedAccess(t, ns, flux.Operator, intent.PlatformNamespace, "patch", source, "ocirepositories", intent.PlatformSource, true)
-	a.namedAccess(t, ns, flux.Operator, intent.PlatformNamespace, "patch", source, "ocirepositories", flux.Operator, false)
-	a.checkAccess(t, ns, flux.Operator, intent.PlatformNamespace, "list", source, "ocirepositories", false)
-	a.checkAccess(t, ns, flux.Operator, intent.PlatformNamespace, "watch", source, "ocirepositories", false)
+	a.namedAccess(t, ns, flux.Operator, coreapi.PlatformNamespace, "patch", source, "ocirepositories", coreapi.PlatformSource, true)
+	a.namedAccess(t, ns, flux.Operator, coreapi.PlatformNamespace, "patch", source, "ocirepositories", flux.Operator, false)
+	a.checkAccess(t, ns, flux.Operator, coreapi.PlatformNamespace, "list", source, "ocirepositories", false)
+	a.checkAccess(t, ns, flux.Operator, coreapi.PlatformNamespace, "watch", source, "ocirepositories", false)
 	a.schemaAccess(t)
 }
 
@@ -465,7 +467,7 @@ func (a localAPI) controllerAccess(t *testing.T) {
 // The same installer must not take over a definition owned by someone else.
 func (a localAPI) schemaAccess(t *testing.T) {
 	t.Helper()
-	const ns = intent.PlatformNamespace
+	const ns = coreapi.PlatformNamespace
 	const group = "apiextensions.k8s.io"
 	const resource = "customresourcedefinitions"
 	a.namedAccess(t, ns, flux.CRDInstaller, "", "patch", group, resource, "permissions.editor.chomage.dev", true)
@@ -476,7 +478,7 @@ func (a localAPI) schemaAccess(t *testing.T) {
 	var schema obj
 	must(t, yaml.Unmarshal(raw, &schema))
 	child(schema, "metadata")["labels"] = obj{
-		"kustomize.toolkit.fluxcd.io/name":      intent.CRDSource,
+		"kustomize.toolkit.fluxcd.io/name":      coreapi.CRDSource,
 		"kustomize.toolkit.fluxcd.io/namespace": ns,
 	}
 	apply := func() error {
@@ -488,11 +490,11 @@ func (a localAPI) schemaAccess(t *testing.T) {
 	must(t, apply())
 	_, err := a.run(t.Context(), nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/permissions.editor.chomage.dev")
 	must(t, err)
-	for _, target := range []string{intent.NetworkingGroup, intent.CoreGroup} {
+	for _, target := range []string{networkingapi.Group, coreapi.Group} {
 		rule := obj{"apiGroups": []string{target}, "resources": []string{"networkmembers"}, "verbs": []string{"list"}}
-		permission := obj{"apiVersion": intent.APIVersion("Permission"), "kind": "Permission", "metadata": obj{"name": "read", "namespace": "default"}, "spec": obj{"application": "console", "rules": []obj{rule}}}
+		permission := obj{"apiVersion": distribution.APIVersion("Permission"), "kind": "Permission", "metadata": obj{"name": "read", "namespace": "default"}, "spec": obj{"application": "console", "rules": []obj{rule}}}
 		_, err = a.run(t.Context(), encode(t, permission), "create", "--dry-run=server", "--validate=ignore", "-f", "-")
-		if (err == nil) != (target == intent.NetworkingGroup) || err != nil && !strings.Contains(err.Error(), "Forbidden") {
+		if (err == nil) != (target == networkingapi.Group) || err != nil && !strings.Contains(err.Error(), "Forbidden") {
 			t.Fatalf("unexpected Permission admission for group %s: %v", target, err)
 		}
 	}
@@ -507,7 +509,7 @@ func (a localAPI) kubernetesAccess(t *testing.T) {
 	ctx := t.Context()
 	k := a.binding(t)
 	raw := distribution.Schemas()["core/crds/kubernetesaccesses.yaml"]
-	_, err := a.run(ctx, raw, "create", "--validate=strict", "--as=system:serviceaccount:"+intent.PlatformNamespace+":"+flux.CRDInstaller, "-f", "-")
+	_, err := a.run(ctx, raw, "create", "--validate=strict", "--as=system:serviceaccount:"+coreapi.PlatformNamespace+":"+flux.CRDInstaller, "-f", "-")
 	must(t, err)
 	_, err = a.run(ctx, nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/kubernetesaccesses.chomage.dev")
 	must(t, err)

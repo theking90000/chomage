@@ -15,7 +15,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -29,7 +29,7 @@ type applicationController struct {
 	live client.Reader
 }
 
-func main() { controller.Main(intent.OperatorName, setupApplication) }
+func main() { controller.Main(coreapi.OperatorName, setupApplication) }
 
 func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
 	c := applicationController{Client: mgr.GetClient(), live: mgr.GetAPIReader()}
@@ -224,7 +224,7 @@ func (c applicationController) authorized(ctx context.Context, app *object, a co
 	}
 	labels := installer.GetLabels()
 	if installer.GetUID() == "" || installer.GetResourceVersion() == "" || installer.GetDeletionTimestamp() != nil ||
-		labels["chomage.dev/owner"] != intent.WorkloadOwner || labels["chomage.dev/instance"] != approval.Labels["chomage.dev/instance"] ||
+		labels["chomage.dev/owner"] != coreapi.WorkloadOwner || labels["chomage.dev/instance"] != approval.Labels["chomage.dev/instance"] ||
 		installer.Object["automountServiceAccountToken"] != false {
 		return "", c.status(ctx, app, "InstallerOwnershipConflict")
 	}
@@ -290,7 +290,7 @@ func releaseFor(app metav1.Object, a coreapi.Application, registry coreapi.Regis
 	release.SetName(name)
 	release.SetNamespace(app.GetNamespace())
 	release.SetOwnerReferences([]metav1.OwnerReference{{
-		APIVersion: intent.APIVersion("Application"), Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true),
+		APIVersion: distribution.APIVersion("Application"), Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true),
 	}})
 	return release
 }
@@ -314,7 +314,7 @@ func workloadPatches(account string) []any {
 
 func ownedByApplication(hr, app *object) bool {
 	ref := metav1.GetControllerOf(hr)
-	return ref != nil && ref.APIVersion == intent.APIVersion("Application") && ref.Kind == "Application" &&
+	return ref != nil && ref.APIVersion == distribution.APIVersion("Application") && ref.Kind == "Application" &&
 		ref.Name == app.GetName() && ref.UID != "" && ref.UID == app.GetUID()
 }
 

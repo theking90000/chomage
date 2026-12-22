@@ -11,7 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func TestDiscoverProvider(t *testing.T) {
@@ -69,12 +69,12 @@ func TestDiscoverProvider(t *testing.T) {
 				t.Fatal(err)
 			}
 			synced := object{"kustomize.toolkit.fluxcd.io/name": coreapi.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync}
-			nestedMap(live, "metadata")["labels"] = object{"chomage.dev/owner": catalog.Owner, "chomage.dev/instance": instance, coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: uid, "kustomize.toolkit.fluxcd.io/name": id, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultWorkloads}
+			nestedMap(live, "metadata")["labels"] = object{"chomage.dev/owner": Owner, "chomage.dev/instance": instance, coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: uid, "kustomize.toolkit.fluxcd.io/name": id, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultWorkloads}
 			live["status"] = object{"conditions": []any{object{"type": "NamesAccepted", "status": "True"}, object{"type": "Established", "status": "True"}}}
 			child := func(spec, status object) object {
 				status["observedGeneration"] = int64(1)
 				status["conditions"] = []any{object{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}
-				owner := object{"apiVersion": intent.APIVersion("Application"), "kind": "Application", "controller": true, "uid": uid, "name": "web"}
+				owner := object{"apiVersion": distribution.APIVersion("Application"), "kind": "Application", "controller": true, "uid": uid, "name": "web"}
 				return object{"metadata": object{"generation": int64(1), "ownerReferences": []any{owner}}, "spec": spec, "status": status}
 			}
 			objects := fixture{
@@ -101,7 +101,7 @@ func TestDiscoverProvider(t *testing.T) {
 				return nil, errors.New("unavailable")
 			}
 			list := func(_ context.Context, api, kind, namespace string) ([]object, error) {
-				if api != intent.APIVersion("Application") || kind != "Application" || namespace != coreapi.DefaultWorkloads {
+				if api != distribution.APIVersion("Application") || kind != "Application" || namespace != coreapi.DefaultWorkloads {
 					t.Fatal("unexpected list", api, kind, namespace)
 				}
 				apps := []object{objects["Application"]}
@@ -110,7 +110,7 @@ func TestDiscoverProvider(t *testing.T) {
 				}
 				return apps, nil
 			}
-			selected, err := Discover(t.Context(), intent.DistributionCatalog(), get, list)
+			selected, err := Discover(t.Context(), distribution.Catalog(), get, list)
 			ready := selected != nil && selected.Lookup(catalog.GroupKind{Group: "http.example.org", Kind: "HTTPMessage"}).Resource == "httpmessages"
 			if ready != tc.ready || (err != nil) != tc.incomplete {
 				t.Fatalf("ready = %v, error = %v", ready, err)

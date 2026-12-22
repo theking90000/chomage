@@ -12,15 +12,16 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
+
 	"go.yaml.in/yaml/v3"
 )
 
-func config(t *testing.T) intent.Config {
+func config(t *testing.T) instance.Config {
 	t.Helper()
-	c, e := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
+	c, e := instance.Load("../../../tests/fixtures/offline/chomage.yaml")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -82,7 +83,7 @@ func TestInstanceGroupScope(t *testing.T) {
 	c := config(t)
 	c.Applications = map[string]coreapi.Application{"example": {}}
 	want := map[string]bool{}
-	for _, kind := range intent.ResourceKinds() {
+	for _, kind := range distribution.Catalog().Kinds() {
 		want[kind.Resource+"."+kind.Group] = true
 	}
 	for _, rule := range instanceRole(c).Fields["rules"].([]kubernetes.Fields) {
@@ -103,10 +104,10 @@ func TestInstanceGroupScope(t *testing.T) {
 	}
 }
 
-func platformConfig(t *testing.T) intent.Config {
+func platformConfig(t *testing.T) instance.Config {
 	t.Helper()
 	c := config(t)
-	c.Registries = map[string]coreapi.Registry{"packages": {Repository: intent.DefaultRegistry}}
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: distribution.DefaultRegistry}}
 	c.Applications = map[string]coreapi.Application{coreapi.PlatformName: {
 		Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"},
 		Version: "1.2.3", Digest: "sha256:" + strings.Repeat("a", 64),
@@ -252,7 +253,7 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 		if err == io.EOF {
 			break
 		}
-		if err != nil || o.APIVersion != intent.APIVersion(o.Kind) || o.Metadata.Namespace != coreapi.DefaultWorkloads {
+		if err != nil || o.APIVersion != distribution.APIVersion(o.Kind) || o.Metadata.Namespace != coreapi.DefaultWorkloads {
 			t.Fatalf("unexpected resource %v %v", o, err)
 		}
 		got[o.Kind+"/"+o.Metadata.Name] = true

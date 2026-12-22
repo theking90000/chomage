@@ -9,7 +9,9 @@ import (
 	"unicode"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -30,6 +32,10 @@ type document struct {
 	copyable bool
 }
 
+func coreVersion(kind, version string) bool {
+	return version != "" && distribution.Catalog().Lookup(catalog.GroupKind{Group: coreapi.Group, Kind: kind}).APIVersion() == version
+}
+
 func publicDocuments(data []byte) ([]document, bool) {
 	if !publicText(data) {
 		return nil, false
@@ -38,18 +44,18 @@ func publicDocuments(data []byte) ([]document, bool) {
 	decoder.KnownFields(true)
 	var docs []document
 	for {
-		var obj intent.Document
+		var obj resources.Document
 		err := decoder.Decode(&obj)
 		if err == io.EOF {
 			return docs, len(docs) > 0
 		}
-		if err != nil || len(docs) > 0 || obj.APIVersion != (intent.GroupKind{Group: intent.CoreGroup, Kind: obj.Kind}).APIVersion() || !coreapi.Name(obj.Metadata.Name) || obj.Spec.Kind != yaml.MappingNode {
+		if err != nil || len(docs) > 0 || !coreVersion(obj.Kind, obj.APIVersion) || !coreapi.Name(obj.Metadata.Name) || obj.Spec.Kind != yaml.MappingNode {
 			return nil, false
 		}
 		doc := document{Kind: obj.Kind, Name: obj.Metadata.Name}
 		switch obj.Kind {
 		case "Registry", "Cluster", "Machine", "RetiredMachine":
-			// The shared intent decoder strictly validates each typed spec.
+			// The editor validates the complete declaration.
 		case "Application":
 			spec := &obj.Spec
 			doc.fixed = map[string]string{}

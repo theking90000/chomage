@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 )
 
@@ -63,7 +63,7 @@ func (k *fake) grant(_ context.Context, key string, patch []object, dry bool) (o
 	return got, nil
 }
 
-func ownedBase(t *testing.T, c intent.Config, base []object, bound bool) *fake {
+func ownedBase(t *testing.T, c instance.Config, base []object, bound bool) *fake {
 	t.Helper()
 	k := fresh()
 	var uid string
@@ -115,7 +115,7 @@ func TestEnrollHelm(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		k := ownedBase(t, c, base, bound)
 		called := 0
-		confirm := func(_ intent.Config, ops []string) bool {
+		confirm := func(_ instance.Config, ops []string) bool {
 			called++
 			if len(ops) != 5 || !strings.Contains(ops[2], "granting crd-controller-flux-system") ||
 				!strings.Contains(ops[3], "granting cluster-admin") || !strings.Contains(ops[4], "with cluster-admin") {
@@ -127,7 +127,7 @@ func TestEnrollHelm(t *testing.T) {
 		if err != nil || plan.Verified || len(plan.Proposed) != 5 || called != 0 || len(k.created)+len(k.preview) != 0 {
 			t.Fatal("expected read-only plan", err, plan)
 		}
-		for _, opts := range []Options{{Helm: true}, {Helm: true, Authorize: func(intent.Config, []string) bool { return false }}} {
+		for _, opts := range []Options{{Helm: true}, {Helm: true, Authorize: func(instance.Config, []string) bool { return false }}} {
 			if _, err := enroll(t.Context(), k, c, opts, base, target, k.controllers()); err == nil || len(k.created)+len(k.preview) != 0 {
 				t.Fatal("missing approval")
 			}

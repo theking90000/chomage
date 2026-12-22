@@ -18,7 +18,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	yamlresources "github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 type talosContext struct {
@@ -85,7 +86,7 @@ func (p *Profiles) Clear() {
 }
 
 func parseAccess(raw []byte, out any) ([32]byte, error) {
-	if len(raw) == 0 || len(raw) > intent.MaxDocument {
+	if len(raw) == 0 || len(raw) > yamlresources.MaxDocument {
 		return [32]byte{}, ErrProfile
 	}
 	d := yaml.NewDecoder(bytes.NewReader(raw))
@@ -134,7 +135,7 @@ func pinned(ca, cert, key, digest string, at time.Time) bool {
 }
 
 // WithProfiles verifies the session pair against the complete desired state.
-func WithProfiles(c intent.Config, pair *Profiles) (Access, error) {
+func WithProfiles(c instance.Config, pair *Profiles) (Access, error) {
 	if err := c.Validate(); err != nil {
 		return Access{}, err
 	}
@@ -142,7 +143,7 @@ func WithProfiles(c intent.Config, pair *Profiles) (Access, error) {
 }
 
 // Recheck prevents an expired or substituted client from inheriting access.
-func (a Access) Recheck(c intent.Config) error {
+func (a Access) Recheck(c instance.Config) error {
 	got, err := WithProfiles(c, a.profiles)
 	got.native = a.native
 	if err != nil || got != a {
@@ -151,7 +152,7 @@ func (a Access) Recheck(c intent.Config) error {
 	return nil
 }
 
-func readPair(c intent.Config, pair *Profiles) (Access, error) {
+func readPair(c instance.Config, pair *Profiles) (Access, error) {
 	if pair == nil {
 		return Access{}, ErrProfile
 	}
@@ -182,13 +183,13 @@ func readPair(c intent.Config, pair *Profiles) (Access, error) {
 
 // CheckProfiles verifies the pair before use.
 // It does not consult the workstation environment or invoke client tools.
-func CheckProfiles(c intent.Config, talos, kube []byte) error {
+func CheckProfiles(c instance.Config, talos, kube []byte) error {
 	return CheckProfilesAt(c, talos, kube, time.Time{}, time.Time{})
 }
 
 // CheckProfilesAt checks historical credentials before offline reissue. A zero
 // time selects the current clock. Live access requires the projected session pair.
-func CheckProfilesAt(c intent.Config, talos, kube []byte, talosTime, kubeTime time.Time) error {
+func CheckProfilesAt(c instance.Config, talos, kube []byte, talosTime, kubeTime time.Time) error {
 	if err := c.ValidateAccess(); err != nil {
 		return err
 	}
@@ -204,7 +205,7 @@ func CheckProfilesAt(c intent.Config, talos, kube []byte, talosTime, kubeTime ti
 	return err
 }
 
-func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeTime time.Time) (Access, error) {
+func verify(c instance.Config, a Access, t talosFile, k kubeFile, talosTime, kubeTime time.Time) (Access, error) {
 	tc, ok := t.Contexts[t.Context]
 	if !ok || len(t.Contexts) != 1 || t.Context != c.Cluster.Name || len(tc.Endpoints) == 0 || !pinned(tc.CA, tc.Crt, tc.Key, c.Cluster.Trust.TalosCA, talosTime) {
 		return Access{}, errors.New("unexpected or expired Talos context, CA or client certificate")
@@ -239,7 +240,7 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 	if k.Current == "" || strings.HasPrefix(k.Current, "-") || ctx.Name != k.Current || cl.Name != c.Cluster.Name || ctx.Context.Cluster != cl.Name || user.Name == "" || ctx.Context.User != user.Name {
 		return Access{}, errors.New("Kubernetes context does not match the instance")
 	}
-	if server := cl.Cluster.ServerName; server != "" && (server != intent.KubernetesServerName || !c.Tunnel.HasManagementPeer()) {
+	if server := cl.Cluster.ServerName; server != "" && (server != instance.KubernetesServerName || !c.Tunnel.HasManagementPeer()) {
 		return Access{}, errors.New("unexpected Kubernetes TLS identity")
 	}
 	u, err := url.Parse(cl.Cluster.Server)

@@ -8,13 +8,13 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"filippo.io/age"
 	"fmt"
 	"strings"
 
-	"filippo.io/age"
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/integrations/recovery"
 	"golang.org/x/crypto/ssh"
@@ -53,11 +53,11 @@ func sshRoles() map[string]string {
 
 // OpenSSH's native private key comment binds a Git role to this instance.
 // It is encrypted with the key and never appears in the public instructions.
-func sshComment(c intent.Config, role string) string {
+func sshComment(c instance.Config, role string) string {
 	return "chomage " + c.Cluster.Name + " " + c.GitOps.Repository + " " + role
 }
 
-func sshKey(c intent.Config, role string) ([]byte, error) {
+func sshKey(c instance.Config, role string) ([]byte, error) {
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -100,8 +100,8 @@ func openIdentity(k coreapi.Key, id age.Identity) (*age.X25519Identity, error) {
 	return key, nil
 }
 
-func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, coreapi.KeySet, error) {
-	if c.GitOps == nil || !coreapi.Name(c.Cluster.Name) || c.Cluster.Trust != (intent.Trust{}) {
+func New(ctx context.Context, c instance.Config, auth InitialKeys) (*Session, coreapi.KeySet, error) {
+	if c.GitOps == nil || !coreapi.Name(c.Cluster.Name) || c.Cluster.Trust != (instance.Trust{}) {
 		return nil, nil, errOwner
 	}
 	pass, err := password(true)
@@ -180,8 +180,8 @@ func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, core
 	return s, ring, err
 }
 
-func unlock(c intent.Config, ring coreapi.KeySet, master *age.X25519Identity) (*Session, error) {
-	if c.GitOps == nil || c.Cluster.Trust != (intent.Trust{}) || c.Tunnel != nil {
+func unlock(c instance.Config, ring coreapi.KeySet, master *age.X25519Identity) (*Session, error) {
+	if c.GitOps == nil || c.Cluster.Trust != (instance.Trust{}) || c.Tunnel != nil {
 		return nil, errOwner
 	}
 	operator, err := openIdentity(ring["operator"], master)
@@ -196,7 +196,7 @@ func unlock(c intent.Config, ring coreapi.KeySet, master *age.X25519Identity) (*
 	return s, nil
 }
 
-func (s *Session) read(c intent.Config) error {
+func (s *Session) read(c instance.Config) error {
 	parts := map[string][]byte{}
 	defer wipe(parts)
 	seen := map[string]bool{}

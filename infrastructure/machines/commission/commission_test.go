@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func currentReservation(ctx context.Context) error { return ctx.Err() }
@@ -173,7 +173,7 @@ func TestRejectMismatchedConsent(t *testing.T) {
 
 func TestCommissioningTargetIsolation(t *testing.T) {
 	c := inventory(t)
-	_, hash, err := target(c, intent.Installing)
+	_, hash, err := target(c, instance.Installing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,8 +186,8 @@ func TestCommissioningTargetIsolation(t *testing.T) {
 	if _, err := Ready(ctx, c, nil); !errors.Is(err, ErrRequest) || !errors.Is(Bootstrap(ctx, c, nil, p, currentReservation), ErrRequest) {
 		t.Fatal("installing authorized an action")
 	}
-	c.Cluster.Trust.Pending = intent.StartingEtcd
-	if _, hash2, err := target(c, intent.StartingEtcd); err != nil || hash2 != hash {
+	c.Cluster.Trust.Pending = instance.StartingEtcd
+	if _, hash2, err := target(c, instance.StartingEtcd); err != nil || hash2 != hash {
 		t.Fatal("valid operation changed binding")
 	}
 	if got, err := Check(ctx, c, nil); got != nil || !errors.Is(err, ErrRequest) {
@@ -197,7 +197,7 @@ func TestCommissioningTargetIsolation(t *testing.T) {
 		t.Fatal("uninitialized proof accepted")
 	}
 	c.GitOps.Repository = "ssh://git@git.example.org/group/different.git"
-	if _, hash2, err := target(c, intent.StartingEtcd); err != nil || hash2 == hash {
+	if _, hash2, err := target(c, instance.StartingEtcd); err != nil || hash2 == hash {
 		t.Fatal("repository ignored")
 	}
 	c.Cluster.Kubernetes = "v1.37.2"

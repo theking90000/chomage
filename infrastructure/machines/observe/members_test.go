@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func TestExistingMembersAndApprovedExtensions(t *testing.T) {
-	for _, phase := range []string{intent.Prepared, intent.Installing} {
+	for _, phase := range []string{instance.Prepared, instance.Installing} {
 		c := memberIntent(t, phase)
 		prior, desired := memberViews(t, c)
 		for _, extended := range []map[string]bool{nil, {"beacon": true}, {"east": true}, {"beacon": true, "east": true}, {"east": false}} {
@@ -33,7 +33,7 @@ func TestExistingMembersAndApprovedExtensions(t *testing.T) {
 }
 
 func TestJoinedEvidence(t *testing.T) {
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	_, desired := memberViews(t, c)
 	f := memberTranscript(t, desired)
 	boot, err := buildCheck(t, c, nil).observe(t.Context(), f)
@@ -47,7 +47,7 @@ func TestJoinedEvidence(t *testing.T) {
 }
 
 func TestPreviousPeerStatusRequiresHealthyMembers(t *testing.T) {
-	c := memberIntent(t, intent.Prepared)
+	c := memberIntent(t, instance.Prepared)
 	prior, desired := memberViews(t, c)
 	for _, name := range []string{"beacon", "east"} {
 		f := memberTranscript(t, prior)
@@ -66,7 +66,7 @@ func TestPreviousPeerStatusRequiresHealthyMembers(t *testing.T) {
 }
 
 func TestFirstWorkerKeepsRecoveryPeerUntilExplicitlyExtended(t *testing.T) {
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	delete(c.Machines, "east")
 	delete(c.Tunnel.Peers, "east")
 	prior, desired := memberViews(t, c)
@@ -90,7 +90,7 @@ func TestFirstWorkerKeepsRecoveryPeerUntilExplicitlyExtended(t *testing.T) {
 }
 
 func TestMembershipTargetGuards(t *testing.T) {
-	c := memberIntent(t, intent.Prepared)
+	c := memberIntent(t, instance.Prepared)
 	prior, _ := memberViews(t, c)
 	var a Access
 	for _, selection := range []map[string]bool{{"west": true}, {"ahead": true}, {"unknown": false}, {"": true}} {
@@ -101,19 +101,19 @@ func TestMembershipTargetGuards(t *testing.T) {
 	if err := a.CheckMembers(t.Context(), prior, map[string]bool{"beacon": true}); err == nil || errors.Is(err, ErrProfile) {
 		t.Fatal("bound cluster approved a new peer")
 	}
-	for _, phase := range []string{"", intent.Prepared, "booting", intent.StartingEtcd} {
+	for _, phase := range []string{"", instance.Prepared, "booting", instance.StartingEtcd} {
 		x := c
 		x.Cluster.Trust.Pending = phase
 		if boot, err := a.Joined(t.Context(), x); boot != "" || !errors.Is(err, errMembers) {
 			t.Fatal("invalid worker phase", phase, err)
 		}
 	}
-	for _, alter := range []func(*intent.Config){
-		func(c *intent.Config) { c.Cluster.Trust.Pending = "booting" },
-		func(c *intent.Config) { c.Cluster.Trust.Joining = "beacon" },
-		func(c *intent.Config) { c.Cluster.Trust.SystemUID = "" },
-		func(c *intent.Config) { c.Tunnel = nil },
-		func(c *intent.Config) { c.Cluster.Trust.Pending, c.Cluster.Trust.Joining = "", "" },
+	for _, alter := range []func(*instance.Config){
+		func(c *instance.Config) { c.Cluster.Trust.Pending = "booting" },
+		func(c *instance.Config) { c.Cluster.Trust.Joining = "beacon" },
+		func(c *instance.Config) { c.Cluster.Trust.SystemUID = "" },
+		func(c *instance.Config) { c.Tunnel = nil },
+		func(c *instance.Config) { c.Cluster.Trust.Pending, c.Cluster.Trust.Joining = "", "" },
 	} {
 		x := c
 		alter(&x)
@@ -141,7 +141,7 @@ func requireMemberFailure(t *testing.T, check memberCheck, f *memberFake) {
 }
 
 func TestClusterIdentityGatesEverySpoke(t *testing.T) {
-	c := memberIntent(t, intent.Prepared)
+	c := memberIntent(t, instance.Prepared)
 	prior, desired := memberViews(t, c)
 	// Even a proven previous peer set cannot hide a platform conflict.
 	check := buildCheck(t, c, map[string]bool{"beacon": true})
@@ -194,7 +194,7 @@ func TestClusterIdentityGatesEverySpoke(t *testing.T) {
 }
 
 func TestJoinedRejectsContradictoryEvidence(t *testing.T) {
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	_, desired := memberViews(t, c)
 	check := buildCheck(t, c, nil)
 	for _, tc := range []struct{ name, ip, key, before, after string }{
@@ -250,7 +250,7 @@ func TestJoinedRejectsContradictoryEvidence(t *testing.T) {
 }
 
 func TestJoinedWaitsOnlyForTheNewWorker(t *testing.T) {
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	prior, desired := memberViews(t, c)
 	check := buildCheck(t, c, nil)
 	for _, update := range []func(*memberFake){
@@ -278,7 +278,7 @@ func TestJoinedWaitsOnlyForTheNewWorker(t *testing.T) {
 }
 
 func TestJoiningControlPlaneWaitsForRoleLabel(t *testing.T) {
-	_, c := memberViews(t, memberIntent(t, intent.Installing))
+	_, c := memberViews(t, memberIntent(t, instance.Installing))
 	f := memberTranscript(t, c)
 	west := c.Machines["west"]
 	west.Role = "controlplane"

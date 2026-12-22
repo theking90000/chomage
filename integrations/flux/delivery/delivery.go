@@ -8,8 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -48,7 +49,7 @@ type Options struct {
 	OperatorIdentity   []byte
 }
 
-func Reconcile(ctx context.Context, c intent.Config, source Source, state reconcile.State, options Options) (Result, error) {
+func Reconcile(ctx context.Context, c instance.Config, source Source, state reconcile.State, options Options) (Result, error) {
 	planOnly := options.PlanOnly
 	step := options.Step
 	if step == nil {
@@ -253,7 +254,7 @@ func deliveryGroups(changes []action) ([][]action, error) {
 	var platform, instance, access, delegation []action
 	for _, a := range changes {
 		switch {
-		case a.object.Kind == "Kustomization" && (a.object.Metadata.Name == intent.PlatformSource || a.object.Metadata.Name == intent.CRDSource):
+		case a.object.Kind == "Kustomization" && (a.object.Metadata.Name == coreapi.PlatformSource || a.object.Metadata.Name == coreapi.CRDSource):
 			platform = append(platform, a)
 		case a.object.Kind == "Kustomization":
 			instance = append(instance, a)

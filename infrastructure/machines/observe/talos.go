@@ -13,7 +13,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -115,17 +115,17 @@ func firmware(ctx context.Context, r reader, ip string) (string, error) {
 	}
 }
 
-func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (talosNode, string) {
+func probeTalos(ctx context.Context, r reader, c instance.Config, name string) (talosNode, string) {
 	return probeNetwork(ctx, r, c, name, nil)
 }
 
 // A baseline is supplied only during the strict member checks. Ordinary
 // discovery reports role drift through the existing reconciliation plan.
-func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, baseline *networkplan.ResolvedNetwork) (talosNode, string) {
+func probeNetwork(ctx context.Context, r reader, c instance.Config, name string, baseline *networkplan.ResolvedNetwork) (talosNode, string) {
 	return probeWithRoutes(ctx, r, c, name, baseline, nil)
 }
 
-func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string, baseline *networkplan.ResolvedNetwork, routes map[string]networking.RouteStatus) (talosNode, string) {
+func probeWithRoutes(ctx context.Context, r reader, c instance.Config, name string, baseline *networkplan.ResolvedNetwork, routes map[string]networking.RouteStatus) (talosNode, string) {
 	m := c.Machines[name]
 	ip := c.NodeAddress(name)
 	out := talosNode{machine: reconcile.Machine{Phase: reconcile.Partial}}

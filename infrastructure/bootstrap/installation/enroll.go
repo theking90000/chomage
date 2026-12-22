@@ -7,7 +7,7 @@ import (
 	"net/netip"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
@@ -51,7 +51,7 @@ func target(m coreapi.Machine) debian.Target {
 	}
 }
 
-func request(c intent.Config, m coreapi.Machine, bootID string) debian.RAMBootRequest {
+func request(c instance.Config, m coreapi.Machine, bootID string) debian.RAMBootRequest {
 	admin, _ := netip.ParsePrefix(m.Provisioning.AdminIPv4)
 	req := debian.RAMBootRequest{Target: target(m), ExpectedBootID: bootID, Version: c.Cluster.Talos, AdminIPv4: admin}
 	if t := c.Tunnel; t != nil && t.Operator != nil {
@@ -144,11 +144,11 @@ func (i *installer) wipe(ctx context.Context, name string, m coreapi.Machine, re
 
 // Approving a disk is local to this invocation and exact observed boot. All
 // machine and source checks run again before the irreversible handoff.
-func (i *installer) install(ctx context.Context, state intent.Installation) (string, error) {
+func (i *installer) install(ctx context.Context, state instance.Installation) (string, error) {
 	c := state.View(i.desired)
 	name := c.InstallTarget()
 	m := c.Machines[name]
-	if i.opts.PlanOnly || m.Provisioning == nil || c.Cluster.Trust.Pending != intent.Prepared {
+	if i.opts.PlanOnly || m.Provisioning == nil || c.Cluster.Trust.Pending != instance.Prepared {
 		return "", review.ErrDeclined
 	}
 	if err := c.ValidateCredentials(); err != nil {
@@ -172,7 +172,7 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 	if err != nil {
 		return "", err
 	}
-	state.Pending = intent.Installing
+	state.Pending = instance.Installing
 	installing := state.View(i.desired)
 	// Bind generation and independent payload verification to the same
 	// inspection as Pin. Never change the declarations or other machines.

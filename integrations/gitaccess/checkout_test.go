@@ -7,12 +7,12 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
-func demo(t *testing.T) intent.Config {
+func demo(t *testing.T) instance.Config {
 	t.Helper()
-	c, err := intent.Load("../../tests/fixtures/offline/chomage.yaml")
+	c, err := instance.Load("../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func demo(t *testing.T) intent.Config {
 	return c
 }
 
-func local(t *testing.T) (Checkout, intent.Config) {
+func local(t *testing.T) (Checkout, instance.Config) {
 	t.Helper()
 	d := t.TempDir()
 	t.Setenv("HOME", d)
@@ -33,7 +33,7 @@ func local(t *testing.T) (Checkout, intent.Config) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	r := Checkout{dir: d}
 	c := demo(t)
-	files, err := intent.Split(c)
+	files, err := instance.Split(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestMainOnly(t *testing.T) {
 }
 
 func TestRejectDriftInNativeSources(t *testing.T) {
-	for _, path := range []string{"extra.yaml", "kustomization.yaml", "app-welcome.yaml", intent.RootFile} {
+	for _, path := range []string{"extra.yaml", "kustomization.yaml", "app-welcome.yaml", instance.RootFile} {
 		t.Run(path, func(t *testing.T) {
 			r, c := local(t)
 			if err := os.WriteFile(filepath.Join(r.dir, path), []byte("changed"), 0600); err != nil {

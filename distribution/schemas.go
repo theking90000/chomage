@@ -13,6 +13,8 @@ import (
 	"github.com/theking90000/chomage/applications"
 )
 
+const DefaultRegistry = "ghcr.io/theking90000/chomage"
+
 //go:embed applications.txt
 var selection string
 

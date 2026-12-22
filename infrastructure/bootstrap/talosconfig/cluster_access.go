@@ -7,8 +7,9 @@ import (
 	"slices"
 
 	"github.com/siderolabs/talos/pkg/machinery/constants"
+
 	"github.com/theking90000/chomage/applications/networking/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Explicit grants are additive. Keep the two reserved rules independent of
@@ -51,7 +52,7 @@ func accessRule(api string, port int, hosts []string) object {
 		"portSelector": object{"protocol": "tcp", "ports": []any{port}}, "ingress": ingress})
 }
 
-func clusterAccessRules(c intent.Config, host string) []object {
+func clusterAccessRules(c instance.Config, host string) []object {
 	if c.Machines[host].Role != "controlplane" || c.Tunnel == nil {
 		return nil
 	}

@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"reflect"
@@ -28,11 +28,11 @@ func TestUpdatePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := files.Compile()
+	loaded, err := Compile(files)
 	if err != nil || !loaded.Cluster.Updater.Platform || !reflect.DeepEqual(loaded.UpdatePolicies, c.UpdatePolicies) || loaded.Applications["welcome"].Digest != app.Digest {
 		t.Fatal("failed to restore updater declarations", err)
 	}
-	if _, err := files.Declare("UpdatePolicy", "overlap", policy); err == nil {
+	if _, err := Declare(files, "UpdatePolicy", "overlap", policy); err == nil {
 		t.Fatal("accepted overlapping update policies")
 	}
 	delete(c.Applications, "second")
@@ -57,7 +57,7 @@ spec:
 		reject(t, files)
 		return
 	}
-	if _, err := files.Compile(); err != nil {
+	if _, err := Compile(files); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{

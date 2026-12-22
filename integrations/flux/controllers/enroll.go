@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 const (
@@ -30,7 +30,7 @@ type enrollment struct {
 // Compare the two separately pinned and restricted exports. The only
 // differences allowed on existing objects are the release annotation and
 // exactly one extra Helm subject on each of the two shared bindings.
-func derive(c intent.Config, base, target []object) (enrollment, error) {
+func derive(c instance.Config, base, target []object) (enrollment, error) {
 	e := enrollment{base: map[string]object{}}
 	for _, doc := range base {
 		e.base[id(doc)] = doc
@@ -144,7 +144,7 @@ func grantHelm(ctx context.Context, k cluster, systemUID, nsUID string, before, 
 // The approved position includes all object identities and the two binding
 // versions. Read the entire set back between writes. Never retry a write on
 // an ambiguous response, even if a subsequent run could resume it.
-func enroll(ctx context.Context, k cluster, c intent.Config, opts Options, base, target []object, live map[string]object) (Result, error) {
+func enroll(ctx context.Context, k cluster, c instance.Config, opts Options, base, target []object, live map[string]object) (Result, error) {
 	var out Result
 	e, err := derive(c, base, target)
 	if err != nil {

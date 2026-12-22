@@ -8,12 +8,12 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 func TestExternalPeerChangesPreserveRecovery(t *testing.T) {
-	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
+	c, err := instance.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
 	public := func(b byte) string {

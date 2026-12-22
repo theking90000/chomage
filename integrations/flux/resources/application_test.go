@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -18,7 +17,7 @@ func TestWorkloadAuthority(t *testing.T) {
 		objects := WorkloadAccess(config(t).Cluster.Trust.SystemUID, target, uid)
 		binding := objects[1]
 		installer := objects[len(objects)-1]
-		if installer.Kind != "ServiceAccount" || installer.Metadata.Namespace != coreapi.DefaultWorkloads || installer.Metadata.Name != target || installer.Metadata.Labels[coreapi.ApplicationUIDLabel] != uid || installer.Metadata.Labels[OwnerLabel] != intent.WorkloadOwner {
+		if installer.Kind != "ServiceAccount" || installer.Metadata.Namespace != coreapi.DefaultWorkloads || installer.Metadata.Name != target || installer.Metadata.Labels[coreapi.ApplicationUIDLabel] != uid || installer.Metadata.Labels[OwnerLabel] != coreapi.WorkloadOwner {
 			t.Fatal("installer identity must match the workload boundary")
 		}
 		roleName := SharedInstaller

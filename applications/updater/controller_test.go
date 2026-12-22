@@ -19,7 +19,8 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func declaration(kind, name string, spec fields) *object {
@@ -151,21 +152,21 @@ func TestEditorTransaction(t *testing.T) {
 	after["digest"] = result.AvailableDigest
 	git := before
 	mismatch := false
-	previewGroup := intent.CoreGroup
+	previewGroup := coreapi.Group
 	submits := 0
 	api := editorClient{http: &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		if req.URL.Path == "/v1/resources" {
-			resources := []intent.Resource[fields]{
-				intent.NewResource("Application", "welcome", git),
-				intent.NewResource("Registry", "community", registry.Object["spec"].(fields)),
-				intent.NewResource("UpdatePolicy", "weekly", gitPolicy),
+			items := []resources.Resource[fields]{
+				distribution.NewResource("Application", "welcome", git),
+				distribution.NewResource("Registry", "community", registry.Object["spec"].(fields)),
+				distribution.NewResource("UpdatePolicy", "weekly", gitPolicy),
 			}
-			json.NewEncoder(w).Encode(fields{"resources": resources, "revision": "base"})
+			json.NewEncoder(w).Encode(fields{"resources": items, "revision": "base"})
 			return w.Result(), nil
 		}
 		var tx transaction
-		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Identity() != intent.ID("Application", "welcome") || tx.Operations[0].Patch["digest"] != result.AvailableDigest || len(tx.Operations[0].Patch) != 2 {
+		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Identity() != distribution.ID("Application", "welcome") || tx.Operations[0].Patch["digest"] != result.AvailableDigest || len(tx.Operations[0].Patch) != 2 {
 			t.Fatal("invalid editor transaction")
 		}
 		switch req.URL.Path {
@@ -197,9 +198,9 @@ func TestEditorTransaction(t *testing.T) {
 	gitPolicy["mode"] = "Notify"
 	check(true, "WaitingForGit")
 	gitPolicy["mode"] = "Automatic"
-	previewGroup = intent.UpdaterGroup
+	previewGroup = updaterapi.Group
 	check(true, "PreviewMismatch")
-	previewGroup = intent.CoreGroup
+	previewGroup = coreapi.Group
 	mismatch = true
 	check(true, "PreviewMismatch")
 	mismatch = false

@@ -9,7 +9,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 )
 
@@ -29,7 +29,7 @@ type HostNetwork struct {
 
 // ExistingNetworks verifies registered members before enrollment. Only
 // supported network drift may remain. Flux need not yet be installed.
-func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, declared *networkplan.ResolvedNetwork) (map[string]HostNetwork, error) {
+func (a Access) ExistingNetworks(ctx context.Context, current instance.Config, declared *networkplan.ResolvedNetwork) (map[string]HostNetwork, error) {
 	m, err := reconcile.NewMembers(current, nil)
 	if err != nil || declared == nil {
 		return nil, errMembers
@@ -45,7 +45,7 @@ func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, dec
 // CheckMembers verifies the current cluster membership without requiring Flux.
 // For a prepared or installing member, extended marks the existing machines
 // that must already have the new peer set. The joining member is never read.
-func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[string]bool) error {
+func (a Access) CheckMembers(ctx context.Context, c instance.Config, extended map[string]bool) error {
 	m, err := reconcile.NewMembers(c, extended)
 	if err != nil {
 		return err
@@ -57,8 +57,8 @@ func (a Access) CheckMembers(ctx context.Context, c intent.Config, extended map[
 // Joined returns the installed member's boot ID only after the entire new
 // membership is healthy. Validate the member projection and open Access against
 // the prior membership. The caller must compare the earlier Debian boot.
-func (a Access) Joined(ctx context.Context, c intent.Config) (string, error) {
-	if c.Cluster.Trust.Pending != intent.Installing {
+func (a Access) Joined(ctx context.Context, c instance.Config) (string, error) {
+	if c.Cluster.Trust.Pending != instance.Installing {
 		return "", errMembers
 	}
 	prior, desired, err := c.JoinNetworks()
@@ -79,7 +79,7 @@ type memberCheck struct {
 	networks map[string]HostNetwork
 }
 
-func (a Access) checkMembership(ctx context.Context, prior intent.Config, check memberCheck) (string, error) {
+func (a Access) checkMembership(ctx context.Context, prior instance.Config, check memberCheck) (string, error) {
 	if err := a.Recheck(prior); err != nil {
 		return "", err
 	}
@@ -227,7 +227,7 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 	return boots[check.joining], nil
 }
 
-func activeSystem(ns namespace, c intent.Config) bool {
+func activeSystem(ns namespace, c instance.Config) bool {
 	return ns.APIVersion == "v1" && ns.Kind == "Namespace" && ns.Metadata.DeletionTimestamp == "" &&
 		ns.Status.Phase == "Active" && ns.Metadata.UID == c.Cluster.Trust.SystemUID
 }

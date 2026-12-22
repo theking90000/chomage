@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/flux/release"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -15,7 +15,7 @@ import (
 // and delivery in one CLI run. It never authorizes a write.
 type BundleCheck struct{ ref, version string }
 
-func (b *BundleCheck) Check(ctx context.Context, c intent.Config, auth map[string][]byte, verify func(context.Context) error, step func(string)) error {
+func (b *BundleCheck) Check(ctx context.Context, c instance.Config, auth map[string][]byte, verify func(context.Context) error, step func(string)) error {
 	selected := BundleCheck{c.PlatformRef(), c.Applications[coreapi.PlatformName].Version}
 	if selected.ref != "" && selected == *b {
 		return ctx.Err()
@@ -39,28 +39,28 @@ type platformSnapshot struct{ source, schemas, sync kubernetes.Fields }
 func observedPlatform(objects []kubernetes.Object, observed []kubernetes.Fields) platformSnapshot {
 	var p platformSnapshot
 	for i, o := range objects {
-		if o.Metadata.Namespace != intent.PlatformNamespace {
+		if o.Metadata.Namespace != coreapi.PlatformNamespace {
 			continue
 		}
 		switch {
-		case o.Kind == "OCIRepository" && o.Metadata.Name == intent.PlatformSource:
+		case o.Kind == "OCIRepository" && o.Metadata.Name == coreapi.PlatformSource:
 			p.source = observed[i]
-		case o.Kind == "Kustomization" && o.Metadata.Name == intent.CRDSource:
+		case o.Kind == "Kustomization" && o.Metadata.Name == coreapi.CRDSource:
 			p.schemas = observed[i]
-		case o.Kind == "Kustomization" && o.Metadata.Name == intent.PlatformSource:
+		case o.Kind == "Kustomization" && o.Metadata.Name == coreapi.PlatformSource:
 			p.sync = observed[i]
 		}
 	}
 	return p
 }
 
-func (p platformSnapshot) selected(c intent.Config) bool {
+func (p platformSnapshot) selected(c instance.Config) bool {
 	return p.source != nil && field(p.source, "spec", "ref", "digest") == c.Applications[coreapi.PlatformName].Digest
 }
 
 // After planInventory has verified ownership, a successful sync at this
 // exact digest lets us use the live inventory instead of fetching the bundle.
-func (p platformSnapshot) applied(c intent.Config) bool {
+func (p platformSnapshot) applied(c instance.Config) bool {
 	return p.selected(c) && current(p.source, "OCIRepository", "") &&
 		current(p.sync, "Kustomization", field(p.source, "status", "artifact", "revision"))
 }
@@ -68,7 +68,7 @@ func (p platformSnapshot) applied(c intent.Config) bool {
 // compareObject accepts only exact transitions between the two known
 // delegation states on these objects. Both patches retain their UID and
 // resource version checks and go through the ordinary dispatch checks.
-func platformRevocations(c intent.Config, changes []action) []action {
+func platformRevocations(c instance.Config, changes []action) []action {
 	var revoke []action
 	for _, a := range changes {
 		o := a.object
@@ -76,7 +76,7 @@ func platformRevocations(c intent.Config, changes []action) []action {
 			continue
 		}
 		switch key(o) {
-		case "RoleBinding/" + intent.PlatformNamespace + "/" + flux.SelfUpdate:
+		case "RoleBinding/" + coreapi.PlatformNamespace + "/" + flux.SelfUpdate:
 			if !c.Cluster.Operator.SelfUpdate {
 				revoke = append(revoke, a)
 			}

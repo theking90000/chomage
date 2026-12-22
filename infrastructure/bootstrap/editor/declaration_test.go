@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 const declaredPath = "unstructured/anything #1.yaml"
@@ -66,11 +66,11 @@ func TestMachineCannotLoseRecordedIdentity(t *testing.T) {
 
 func TestOptionalMachineProvisioning(t *testing.T) {
 	c, _, _, _ := fixture(t)
-	f, err := intent.Split(c)
+	f, err := instance.Split(c)
 	must(t, err)
 	for _, spec := range []string{"{}", "{provisioning: {address: 192.0.2.10}}"} {
 		f[declaredPath] = []byte("apiVersion: chomage.dev/v1\nkind: Machine\nmetadata: {name: beacon}\nspec: " + spec + "\n")
-		got, err := f.Draft()
+		got, err := instance.Draft(f)
 		must(t, err)
 		m := got.Machines["beacon"]
 		if m.Address != "" || (m.Provisioning == nil) != (spec == "{}") {
@@ -79,7 +79,7 @@ func TestOptionalMachineProvisioning(t *testing.T) {
 	}
 	for _, spec := range []string{"{address: 192.0.2.10}", "{provisioning: {}}", "{provisioning: {user: debian}}"} {
 		f[declaredPath] = []byte("apiVersion: chomage.dev/v1\nkind: Machine\nmetadata: {name: beacon}\nspec: " + spec + "\n")
-		if _, err := f.Draft(); err == nil {
+		if _, err := instance.Draft(f); err == nil {
 			t.Fatal("accepted invalid provisioning", spec)
 		}
 	}
@@ -87,18 +87,18 @@ func TestOptionalMachineProvisioning(t *testing.T) {
 
 func TestRejectPartialMachinePins(t *testing.T) {
 	c, _, _, _ := fixture(t)
-	f, err := intent.Split(c)
+	f, err := instance.Split(c)
 	must(t, err)
 	for _, extra := range []string{"  identity: {}\n", "  identity: {disk: /dev/vda}\n", "    user: admin\n", "    link: ens3\n", "    port: 65536\n", "    hostKey: unsafe\n", "  firmware: bios\n  arch: arm64\n"} {
 		f[declaredPath] = declaration(t, extra)
-		if _, e := f.Draft(); e == nil {
+		if _, e := instance.Draft(f); e == nil {
 			t.Fatal("accepted partial or invalid machine", extra)
 		}
 	}
 	f[declaredPath] = declaration(t, "")
-	got, err := f.Draft()
+	got, err := instance.Draft(f)
 	must(t, err)
-	pinned, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
+	pinned, err := instance.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	got.Cluster.Trust = pinned.Cluster.Trust
 	if got.Validate() == nil || got.ValidateCredentials() == nil {

@@ -16,9 +16,9 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
-	"github.com/theking90000/chomage/integrations/flux/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
 // Reproduce a release from this tree, including a previous candidate
@@ -90,13 +90,13 @@ func TestCheckPlatformPin(t *testing.T) {
 	r := coreapi.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
 	check := func(pin, version string) error {
 		app := coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: version, Digest: pin}
-		c := intent.Config{Applications: map[string]coreapi.Application{coreapi.PlatformName: app}, Registries: map[string]coreapi.Registry{"packages": r}}
+		c := instance.Config{Applications: map[string]coreapi.Application{coreapi.PlatformName: app}, Registries: map[string]coreapi.Registry{"packages": r}}
 		return checkPlatform(t.Context(), c, nil, server.Client().Transport)
 	}
 	if err := check(current, "8.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(old, "8.0.0"); !errors.Is(err, ErrIncompatible) || !strings.Contains(err.Error(), resources.AccessController) {
+	if err := check(old, "8.0.0"); !errors.Is(err, ErrIncompatible) || !strings.Contains(err.Error(), flux.AccessController) {
 		t.Fatal("missing component not identified", err)
 	}
 	if err := check(current, "8.0.1"); !errors.Is(err, ErrIncompatible) {

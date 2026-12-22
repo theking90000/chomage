@@ -90,6 +90,8 @@ Keep the `chomage` repository reusable and free of instance-specific knowledge. 
 Each document has `apiVersion`, `kind`, `metadata.name` and `spec`. Identity is **API group, kind and name**. The version describes the representation. Use the owning Application’s group for declarations, references, watches and grants. Core uses `chomage.dev/v1`. The editor checks Git access separately under `git.chomage.dev` using group-qualified resource names.
 Discover `*.yaml` recursively, including documents separated by `---`. Paths, order and wizard history carry no meaning.
 
+Keep `configuration/` independent of Applications, the distribution and bootstrap. It reads CRD schemas, preserves YAML streams and stages resource transactions. The distribution selects the schemas. The [instance package](infrastructure/bootstrap/instance/) assembles the typed inventory and calls each Application’s checks for the CLI and editor.
+
 For a new or changed resource, trace one handwritten example through parsing, validation, CRD schema, editing, admission, permissions, reconciliation and removal. Keep types, defaults and references consistent. Document the contract with a small example.
 
 ### Assign authority
@@ -167,9 +169,9 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 
 | Question | Start here |
 |---|---|
-| What can a user declare? | [Resource reference](docs/resources/README.md) · [Loader](configuration/intent/) · [Distribution](distribution/README.md) |
+| What can a user declare? | [Resource reference](docs/resources/README.md) · [YAML resources](configuration/resources/) · [Instance](infrastructure/bootstrap/instance/) · [Distribution](distribution/README.md) |
 | Who acts on a change? | [Components](docs/integrations/README.md) · [Ownership](.github/OWNERSHIP.md) · [Flux delivery](integrations/flux/delivery/README.md) |
-| How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/editor/) · [Transactions](configuration/editor/) · [Git](integrations/gitaccess/) |
+| How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/editor/) · [Transactions](configuration/transactions/) · [Git](integrations/gitaccess/) |
 | How does bootstrap work? | [CLI](infrastructure/bootstrap/main.go) · [Installation](infrastructure/bootstrap/installation/) · [Networking](infrastructure/networking/) · [Grants](integrations/flux/resources/) · [Verification](integrations/flux/delivery/) |
 | How do I operate an instance? | [Diagnose convergence](docs/cli/diagnose.md) · [Reset a lab platform](tests/reset-platform.md) · [Recover](docs/cli/recovery-check.md) |
 | How do I publish? | [Build and promote](.github/RELEASING.md) · [Build planning](.github/platform.py) |

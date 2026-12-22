@@ -2,7 +2,6 @@ package resources
 
 import (
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -23,13 +22,13 @@ object.metadata.?finalizers == oldObject.metadata.?finalizers
 
 func selfUpdateResources(enabled bool) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	const ns = intent.PlatformNamespace
+	const ns = coreapi.PlatformNamespace
 	const group = "rbac.authorization.k8s.io"
 	const admission = "admissionregistration.k8s.io/v1"
 	binding := fields{"roleRef": fields{"apiGroup": group, "kind": "Role", "name": SelfUpdate}}
 	objects := []kubernetes.Object{
 		kubernetes.Resource(group+"/v1", "Role", ns, SelfUpdate, fields{"rules": []fields{
-			{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "resourceNames": []string{intent.PlatformSource}, "verbs": []string{"get", "patch"}},
+			{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "resourceNames": []string{coreapi.PlatformSource}, "verbs": []string{"get", "patch"}},
 		}}),
 		kubernetes.Resource(group+"/v1", "RoleBinding", ns, SelfUpdate, binding),
 	}
@@ -45,7 +44,7 @@ func selfUpdateResources(enabled bool) []kubernetes.Object {
 				"matchPolicy": "Equivalent", "objectSelector": fields{}, "namespaceSelector": fields{},
 				"resourceRules": []fields{{
 					"apiGroups": []string{"source.toolkit.fluxcd.io"}, "apiVersions": []string{"v1"}, "resources": []string{"ocirepositories"},
-					"resourceNames": []string{intent.PlatformSource}, "operations": []string{"UPDATE"}, "scope": "Namespaced",
+					"resourceNames": []string{coreapi.PlatformSource}, "operations": []string{"UPDATE"}, "scope": "Namespaced",
 				}},
 			},
 			"matchConditions": []fields{

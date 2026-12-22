@@ -5,14 +5,14 @@ import (
 	"maps"
 
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Members describes the machines which must already be healthy. During an
 // approved peer update each existing host has exactly one expected network.
 // Neither the joining machine nor a waiting declaration becomes a member.
 type Members struct {
-	current, desired intent.Config
+	current, desired instance.Config
 	extended         map[string]bool
 }
 
@@ -20,7 +20,7 @@ var errMembers = errors.New("expected a bound management network or a verified m
 
 // NewMembers accepts a complete bound inventory or an authenticated member
 // projection before installation. Only current members can be extended.
-func NewMembers(c intent.Config, extended map[string]bool) (Members, error) {
+func NewMembers(c instance.Config, extended map[string]bool) (Members, error) {
 	if c.Tunnel == nil {
 		return Members{}, errMembers
 	}
@@ -30,7 +30,7 @@ func NewMembers(c intent.Config, extended map[string]bool) (Members, error) {
 			return Members{}, errMembers
 		}
 		return Members{current: c}, nil
-	case intent.Prepared, intent.Installing:
+	case instance.Prepared, instance.Installing:
 		current, desired, err := c.JoinNetworks()
 		if err != nil {
 			return Members{}, errMembers
@@ -47,10 +47,10 @@ func NewMembers(c intent.Config, extended map[string]bool) (Members, error) {
 }
 
 // Current is the complete inventory to query and compare.
-func (m Members) Current() intent.Config { return m.current }
+func (m Members) Current() instance.Config { return m.current }
 
 // Expected selects the peer set for a single existing machine.
-func (m Members) Expected(name string) intent.Config {
+func (m Members) Expected(name string) instance.Config {
 	if m.extended[name] {
 		return m.desired
 	}

@@ -9,7 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func Resource(kind string) *unstructured.Unstructured {
@@ -24,7 +24,7 @@ func Resource(kind string) *unstructured.Unstructured {
 	case "HelmRelease":
 		obj.SetAPIVersion("helm.toolkit.fluxcd.io/v2")
 	default:
-		obj.SetAPIVersion(intent.APIVersion(strings.TrimSuffix(kind, "List")))
+		obj.SetAPIVersion(distribution.APIVersion(strings.TrimSuffix(kind, "List")))
 	}
 	obj.SetKind(kind)
 	return obj

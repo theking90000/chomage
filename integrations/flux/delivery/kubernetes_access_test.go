@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -176,8 +175,8 @@ func TestRejectDriftedControllerAndInstallerGrants(t *testing.T) {
 	// A foreign binding must block the initial grant of the installer role.
 	for _, id := range []string{
 		"ClusterRole//" + flux.CRDInstaller, "ClusterRoleBinding//" + flux.CRDInstaller,
-		"Kustomization/" + intent.PlatformNamespace + "/" + intent.CRDSource,
-		"Kustomization/" + intent.PlatformNamespace + "/" + intent.PlatformSource,
+		"Kustomization/" + coreapi.PlatformNamespace + "/" + coreapi.CRDSource,
+		"Kustomization/" + coreapi.PlatformNamespace + "/" + coreapi.PlatformSource,
 	} {
 		delete(f.live, id)
 	}

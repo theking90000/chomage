@@ -21,7 +21,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
@@ -64,7 +64,7 @@ type Request struct {
 	AdminIPv4, IPv4                 netip.Prefix
 	Gateway4                        netip.Addr
 	Resolvers                       []netip.Addr
-	workerTrust                     intent.Trust
+	workerTrust                     instance.Trust
 	uplinkMAC                       string
 	// Only a verified control plane request can authorize a roaming operator.
 	operatorKey          string

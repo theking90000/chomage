@@ -16,18 +16,20 @@ import (
 	"syscall"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
-func (o options) cluster() (intent.Config, error) {
+func (o options) cluster() (instance.Config, error) {
 	repo, err := sshURL(o.repository)
 	if err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
-	c := intent.Config{Cluster: intent.Cluster{Name: o.name, Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux}}
-	c.Registries = map[string]coreapi.Registry{"chomage": {Repository: intent.DefaultRegistry}}
+	c := instance.Config{Cluster: instance.Cluster{Name: o.name, Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux}}
+	c.Registries = map[string]coreapi.Registry{"chomage": {Repository: distribution.DefaultRegistry}}
 	c.GitOps = &coreapi.GitOps{Repository: repo, Branch: "main"}
 	return c, nil
 }
@@ -73,7 +75,7 @@ func createFiles(root *os.Root, files map[string][]byte) error {
 
 // readBounded refuses special files, symlinks, replaced files and size changes.
 func readBounded(root *os.Root, path string) ([]byte, error) {
-	const limit = intent.MaxResourceFile
+	const limit = resources.MaxResourceFile
 	bad := errors.New("expected an ordinary, bounded generated file")
 	info, err := root.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
@@ -138,7 +140,7 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	if err != nil {
 		return err
 	}
-	files, err := intent.Split(c)
+	files, err := instance.Split(c)
 	if err != nil {
 		return err
 	}
@@ -186,10 +188,10 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 		return err
 	}
 	defer session.Close()
-	if err = files.PutKeys(ring); err != nil {
+	if err = instance.PutKeys(files, ring); err != nil {
 		return err
 	}
-	if _, err = files.Draft(); err != nil {
+	if _, err = instance.Draft(files); err != nil {
 		return err
 	}
 	for _, data := range files {
@@ -220,7 +222,7 @@ func Initialize(ctx context.Context, args []string, in io.Reader, out, errOut io
 	if err = createFiles(root, files); err != nil {
 		return err
 	}
-	actual, err := intent.ReadFiles(o.dir)
+	actual, err := resources.ReadFiles(o.dir)
 	if err != nil || !maps.EqualFunc(files, actual, bytes.Equal) {
 		return errors.New("instance changed before the initial commit")
 	}

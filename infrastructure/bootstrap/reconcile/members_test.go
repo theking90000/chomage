@@ -3,14 +3,13 @@ package reconcile
 import (
 	"bytes"
 	"crypto/ed25519"
+	"golang.org/x/crypto/ssh"
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -55,7 +54,7 @@ func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T)
 		t.Fatal(err)
 	}
 	c.Tunnel.Peers["west"] = networkplan.WireGuardPeer{Address: "10.68.0.2", PublicKey: key}
-	c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = "west", intent.Prepared
+	c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = "west", instance.Prepared
 	selected := map[string]bool{"beacon": true}
 	updated, err := NewMembers(c, selected)
 	if err != nil {

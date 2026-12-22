@@ -11,7 +11,7 @@ import (
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 )
 
@@ -85,9 +85,9 @@ func (f *fake) kube(_ context.Context, path string) ([]byte, error) {
 	return []byte(value), nil
 }
 
-func newFake(t *testing.T) (intent.Config, *fake) {
+func newFake(t *testing.T) (instance.Config, *fake) {
 	t.Helper()
-	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
+	c, err := instance.Load("../../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestFluxNeedsCompletedRollout(t *testing.T) {
 }
 
 func TestControlPlaneMemoryByMachine(t *testing.T) {
-	c := intent.Config{Machines: map[string]coreapi.Machine{}}
+	c := instance.Config{Machines: map[string]coreapi.Machine{}}
 	d := Discovery{State: reconcile.State{Machines: map[string]reconcile.Machine{}}}
 	hosts := map[string]string{"a": "cp-one", "b": "cp-two", "c": "cp-three"}
 	var nodes []node

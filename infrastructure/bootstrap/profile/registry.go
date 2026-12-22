@@ -2,11 +2,12 @@ package profile
 
 import (
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Seal only this registry login. Never import an entire workstation Docker config.
-func (s *Session) AddRegistryCredential(files intent.Files, name string, r coreapi.Registry, username string, token []byte) error {
+func (s *Session) AddRegistryCredential(files resources.Files, name string, r coreapi.Registry, username string, token []byte) error {
 	raw, err := coreapi.EncodeRegistryLogin(r, username, token)
 	if err != nil {
 		return err
@@ -16,10 +17,10 @@ func (s *Session) AddRegistryCredential(files intent.Files, name string, r corea
 	if err != nil {
 		return err
 	}
-	return files.PutRegistryCredential(name, r, key)
+	return instance.PutRegistryCredential(files, name, r, key)
 }
 
-func validLogin(c intent.Config, name string, raw []byte) bool {
+func validLogin(c instance.Config, name string, raw []byte) bool {
 	_, token, ok := decodeLogin(c, name, raw)
 	clear(token)
 	return ok
@@ -39,7 +40,7 @@ func (s *Session) PullLogin(registry string) (string, []byte, error) {
 	return user, token, nil
 }
 
-func decodeLogin(c intent.Config, name string, raw []byte) (string, []byte, bool) {
+func decodeLogin(c instance.Config, name string, raw []byte) (string, []byte, bool) {
 	var host string
 	for _, r := range c.Registries {
 		if r.Credential == name {
@@ -53,7 +54,7 @@ func decodeLogin(c intent.Config, name string, raw []byte) (string, []byte, bool
 }
 
 // RegistryAuth projects the credentials of the declared registries.
-func (s *Session) RegistryAuth(c intent.Config) (map[string][]byte, error) {
+func (s *Session) RegistryAuth(c instance.Config) (map[string][]byte, error) {
 	if !s.matches(c) {
 		return nil, errOwner
 	}

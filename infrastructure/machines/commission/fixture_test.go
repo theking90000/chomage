@@ -18,8 +18,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
@@ -35,16 +35,16 @@ const (
 	firmware    = "ls /sys/firmware"
 )
 
-func inventory(t *testing.T) intent.Config {
+func inventory(t *testing.T) instance.Config {
 	t.Helper()
 	pub, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x55}, 32)).Public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := intent.Config{
-		Cluster: intent.Cluster{
+	c := instance.Config{
+		Cluster: instance.Cluster{
 			Name: "synthetic", Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux,
-			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Installing},
+			Trust: instance.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: instance.Installing},
 		},
 		GitOps: &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"},
 		Machines: map[string]coreapi.Machine{"first": {
@@ -71,7 +71,7 @@ type transcript struct {
 func fixture(t *testing.T, ready bool) (*session, *transcript) {
 	t.Helper()
 	c := inventory(t)
-	m, h, err := target(c, intent.Installing)
+	m, h, err := target(c, instance.Installing)
 	if err != nil {
 		t.Fatal(err)
 	}

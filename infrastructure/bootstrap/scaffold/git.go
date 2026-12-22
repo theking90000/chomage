@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
@@ -169,7 +169,7 @@ func (g *gitRepo) prepare(ctx context.Context, cloned bool, origin, requested st
 // preview stores only generated public resources and ciphertext in a
 // temporary object database. Even a declined review leaves an existing
 // clone's objects, branch, configuration and index untouched.
-func (g gitRepo) preview(ctx context.Context, cloned bool, files intent.Files) (string, []byte, error) {
+func (g gitRepo) preview(ctx context.Context, cloned bool, files resources.Files) (string, []byte, error) {
 	dir, err := os.MkdirTemp("", "chomage-init-")
 	if err != nil {
 		return "", nil, errors.New("cannot create a temporary Git repository for review")
@@ -195,7 +195,7 @@ func (g gitRepo) preview(ctx context.Context, cloned bool, files intent.Files) (
 	return tree, patch, err
 }
 
-func (g gitRepo) initialTree(ctx context.Context, files intent.Files) (string, string, error) {
+func (g gitRepo) initialTree(ctx context.Context, files resources.Files) (string, string, error) {
 	var listing strings.Builder
 	for _, path := range files.Names() {
 		id, err := g.run(ctx, files[path], "hash-object", "-w", "--no-filters", "--stdin")
@@ -213,7 +213,7 @@ func (g gitRepo) initialTree(ctx context.Context, files intent.Files) (string, s
 
 // Commit only the exact approved tree. The index is populated separately
 // and may not introduce an unrelated staged file into the commit.
-func (g gitRepo) commit(ctx context.Context, repository string, files intent.Files, reviewed string) (string, error) {
+func (g gitRepo) commit(ctx context.Context, repository string, files resources.Files, reviewed string) (string, error) {
 	origin, err := g.inspectEmpty(ctx)
 	if err != nil {
 		return "", err

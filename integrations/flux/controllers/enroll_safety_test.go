@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func TestEnrollmentRequiresExactBase(t *testing.T) {
@@ -65,7 +65,10 @@ func TestEnrollmentRequiresExactBase(t *testing.T) {
 			k := ownedBase(t, c, base, true)
 			damage(k)
 			n := len(k.created)
-			opts := Options{Helm: true, Authorize: func(intent.Config, []string) bool { t.Fatal("requested authority over untrusted state"); return false }}
+			opts := Options{Helm: true, Authorize: func(instance.Config, []string) bool {
+				t.Fatal("requested authority over untrusted state")
+				return false
+			}}
 			if _, err := enroll(t.Context(), k, c, opts, base, target, k.controllers()); err == nil || len(k.created) != n || len(k.preview) != 0 {
 				t.Fatal("accepted untrusted base")
 			}
@@ -114,7 +117,7 @@ func TestEnrollmentRechecksAuthorization(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			k := ownedBase(t, c, base, true)
-			opts := Options{Helm: true, Authorize: func(intent.Config, []string) bool { change(k); return true }}
+			opts := Options{Helm: true, Authorize: func(instance.Config, []string) bool { change(k); return true }}
 			if _, err := enroll(t.Context(), k, c, opts, base, target, k.controllers()); err == nil || len(k.created)+len(k.preview) != 0 {
 				t.Fatal("used stale authorization")
 			}
@@ -177,7 +180,7 @@ func TestLostGrantReplyIsNeverRetriedOrRolledBack(t *testing.T) {
 	}
 	c = withApplication(t, c)
 	k.intercept = nil
-	r, err = enroll(t.Context(), k, c, Options{Helm: true, Authorize: func(_ intent.Config, ops []string) bool {
+	r, err = enroll(t.Context(), k, c, Options{Helm: true, Authorize: func(_ instance.Config, ops []string) bool {
 		return len(ops) == 1 && strings.Contains(ops[0], "with cluster-admin")
 	}}, base, target, k.controllers())
 	if err != nil || !r.Verified || len(r.Applied) != 1 || len(k.created) != 5 || k.created[4] != helmDeployment {

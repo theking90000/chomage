@@ -10,7 +10,7 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -18,7 +18,7 @@ import (
 // also differs from the node hostname "example".
 const nodeIP = "10.68.0.1"
 
-func withTunnel(t *testing.T, c intent.Config) intent.Config {
+func withTunnel(t *testing.T, c instance.Config) instance.Config {
 	t.Helper()
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
 	must(t, err)
@@ -40,7 +40,7 @@ func tunnelFixture(t *testing.T, ready bool) (*session, *transcript) {
 	t.Helper()
 	s, f := fixture(t, ready)
 	c := withTunnel(t, inventory(t))
-	m, h, err := target(c, intent.Installing)
+	m, h, err := target(c, instance.Installing)
 	must(t, err)
 	s.m, s.binding.intent = m, h
 	f.talos[links] += resource(links, "wg0", `{"index":7,"type":"nohdr","kind":"wireguard","mtu":1420,
@@ -145,7 +145,7 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 	s, first := tunnelFixture(t, false)
 	mutate(t, first.talos, addrs, `"local":"10.68.0.1",`, "")
 	ctx := t.Context()
-	native, err := open(ctx, c, pair, intent.Installing)
+	native, err := open(ctx, c, pair, instance.Installing)
 	must(t, err)
 	defer native.close()
 	if native.m.nodeIP != nodeIP {
@@ -154,7 +154,7 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 	s.binding = native.binding
 	p, err := s.check()
 	must(t, err)
-	c.Cluster.Trust.Pending = intent.StartingEtcd
+	c.Cluster.Trust.Pending = instance.StartingEtcd
 	must(t, s.recheck(p))
 	waiting := c.Machines["ahead"]
 	c.Machines["ahead"] = coreapi.Machine{Role: "worker", Address: "192.0.2.13"}
@@ -203,9 +203,9 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 	ctx := t.Context()
 	// Invalid targets must be rejected before attempting to open clients.
 	for _, tc := range []struct{ joining, phase string }{
-		{"west", intent.Installing}, {"west", intent.StartingEtcd},
-		{"first", intent.Installing}, {"first", intent.StartingEtcd},
-		{"", intent.Installing}, {"", intent.StartingEtcd}, {"", ""},
+		{"west", instance.Installing}, {"west", instance.StartingEtcd},
+		{"first", instance.Installing}, {"first", instance.StartingEtcd},
+		{"", instance.Installing}, {"", instance.StartingEtcd}, {"", ""},
 	} {
 		c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = tc.joining, tc.phase
 		if got, err := Check(ctx, c, nil); got != nil || !errors.Is(err, ErrRequest) {
@@ -279,12 +279,12 @@ func TestTunnelDriftBlocksDispatchAndReadiness(t *testing.T) {
 func TestTunnelEnrollmentCannotFallBackToManagement(t *testing.T) {
 	c := withTunnel(t, inventory(t))
 	c.Tunnel.Peers = nil
-	if _, _, err := target(c, intent.Installing); !errors.Is(err, ErrRequest) {
+	if _, _, err := target(c, instance.Installing); !errors.Is(err, ErrRequest) {
 		t.Fatal("missing peer assignment", err)
 	}
 	c = withTunnel(t, inventory(t))
 	c.Machines["first"].Provisioning.Link = "wg0"
-	if _, _, err := target(c, intent.Installing); !errors.Is(err, ErrRequest) {
+	if _, _, err := target(c, instance.Installing); !errors.Is(err, ErrRequest) {
 		t.Fatal("same physical and tunnel interface name", err)
 	}
 }

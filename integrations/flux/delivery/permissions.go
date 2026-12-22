@@ -11,8 +11,8 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -22,7 +22,7 @@ func permissionObject(o kubernetes.Object) bool {
 	return (o.Kind == "Role" || o.Kind == "RoleBinding") && strings.HasPrefix(o.Metadata.Name, source.PermissionPrefix)
 }
 
-func grantObjects(c intent.Config, name, applicationUID string) []kubernetes.Object {
+func grantObjects(c instance.Config, name, applicationUID string) []kubernetes.Object {
 	ns := coreapi.DefaultSync
 	role, binding := source.PermissionGrant(ns, name, c.Permissions[name], applicationUID)
 	return flux.Owned(c, []kubernetes.Object{
@@ -37,7 +37,7 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 	uids := map[string]string{}
 	for name, p := range k.config.Permissions {
 		a, ok := k.config.Applications[p.Application]
-		if !coreapi.Name(name) || p.ValidateDeclaration(intent.DistributionCatalog()) != nil ||
+		if !coreapi.Name(name) || p.ValidateDeclaration(distribution.Catalog()) != nil ||
 			!ok || !coreapi.ValidApplication(p.Application, a.Package, a.Version) ||
 			a.Namespace != coreapi.IsolatedNamespace || a.Digest != "" && !coreapi.Digest(a.Digest) {
 			return nil, fmt.Errorf("invalid Permission %s or referenced Application", name)
@@ -49,7 +49,7 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 	}
 	var apps []kubernetes.Object
 	for _, name := range slices.Sorted(maps.Keys(uids)) {
-		apps = append(apps, kubernetes.Resource(intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, name, nil))
+		apps = append(apps, kubernetes.Resource(distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, name, nil))
 	}
 	live, err := k.readAll(ctx, apps)
 	if apierrors.IsNotFound(err) {
@@ -171,7 +171,7 @@ func (k client) planEditorGrants(ctx context.Context, live map[string]kubernetes
 	var discoveryErr error
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		uid := apps[k.config.Permissions[name].Application]
-		if grant, ok := k.config.Permissions[name]; ok && grant.ValidateGrant(intent.DistributionCatalog()) != nil {
+		if grant, ok := k.config.Permissions[name]; ok && grant.ValidateGrant(distribution.Catalog()) != nil {
 			if uid != "" && selected == nil && k.uids["ConfigMap/"+coreapi.DefaultWorkloads+"/"+coreapi.RegistryApprovals] != "" {
 				selected, discoveryErr = k.permissionCatalog(ctx)
 				if selected == nil {

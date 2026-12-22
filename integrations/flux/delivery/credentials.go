@@ -15,11 +15,11 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/applications/updater/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"golang.org/x/crypto/ssh"
 )
 
-func validScope(c intent.Config) bool {
+func validScope(c instance.Config) bool {
 	return c.GitOps != nil && c.Validate() == nil
 }
 
@@ -48,7 +48,7 @@ func privateFile(path string) ([]byte, error) {
 // deliveryScope is a value snapshot. A shared map or pointer in Config
 // must not allow a changed destination to inherit a verified write.
 type deliveryScope struct {
-	cluster                           intent.Cluster
+	cluster                           instance.Cluster
 	git                               coreapi.GitOps
 	revision, controlPlanes, platform string
 	declarations                      [sha256.Size]byte
@@ -146,7 +146,7 @@ func (a credentials) checkFiles() error {
 	return nil
 }
 
-func lockCredentials(c intent.Config, dir string, reader, hosts []byte) (credentials, error) {
+func lockCredentials(c instance.Config, dir string, reader, hosts []byte) (credentials, error) {
 	var a credentials
 	if !validScope(c) || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return a, errors.New("expected a bound instance, valid registries and private session")

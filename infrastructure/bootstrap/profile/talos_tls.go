@@ -8,12 +8,12 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/client/config"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // TalosTLS extracts only the session's verified client identity and trust
 // root. Each probe must verify its own private destination address.
-func (s *Session) TalosTLS(c intent.Config) (*tls.Config, error) {
+func (s *Session) TalosTLS(c instance.Config) (*tls.Config, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}

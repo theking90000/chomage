@@ -5,7 +5,7 @@ import (
 	"reflect"
 
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -24,7 +24,7 @@ func storedRelay(t *networkplan.ResolvedNetwork, name string, wg object) (networ
 
 // WithRelay changes only the ownership of indirect prefixes. Reject any
 // disagreement between the stored configuration and the kernel observation.
-func WithRelay(raw []byte, c intent.Config, name string, t *networkplan.ResolvedNetwork, from, to string) ([]byte, error) {
+func WithRelay(raw []byte, c instance.Config, name string, t *networkplan.ResolvedNetwork, from, to string) ([]byte, error) {
 	docs, err := verifiedMachine(raw, c, name)
 	if err != nil {
 		return nil, err

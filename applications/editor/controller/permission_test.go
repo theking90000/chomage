@@ -12,7 +12,6 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -21,7 +20,7 @@ func TestObservePermission(t *testing.T) {
 	const testApplicationUID = "11223344-5566-7788-9900-aabbccddeeff"
 	ctx := t.Context()
 	p := editorapi.Permission{Application: "console", Rules: []editorapi.PermissionRule{{
-		APIGroups: []string{intent.CoreGroup}, Resources: []string{"*"}, Verbs: []string{"get"},
+		APIGroups: []string{coreapi.Group}, Resources: []string{"*"}, Verbs: []string{"get"},
 	}, {
 		APIGroups: []string{"http.example.org"}, Resources: []string{"httpmessages"}, Verbs: []string{"get"}, ResourceNames: []string{"welcome"},
 	}}}

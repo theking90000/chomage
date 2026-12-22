@@ -12,9 +12,10 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/updater/api"
-	editing "github.com/theking90000/chomage/configuration/editor"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/configuration/transactions"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 )
@@ -63,11 +64,11 @@ func Edit(ctx context.Context, args []string, out io.Writer) error {
 	if !slices.Contains(createKinds(), kind) {
 		return errors.New(createUsage())
 	}
-	files, err := intent.ReadFiles(".")
+	files, err := resources.ReadFiles(".")
 	if err != nil {
 		return err
 	}
-	c, err := files.Draft()
+	c, err := instance.Draft(files)
 	if err != nil {
 		return err
 	}
@@ -130,7 +131,7 @@ func soleName[T any](resources map[string]T) string {
 	return ""
 }
 
-func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, keys *profile.Session, kind string) error {
+func (t form) declare(ctx context.Context, files resources.Files, c instance.Config, keys *profile.Session, kind string) error {
 	var name string
 	var spec any
 	var err error
@@ -157,11 +158,11 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		if _, err := files.StageDeclaration(intent.ID(kind, name), networkingapi.Network{Subnet: subnet}); err != nil {
+		if _, err := instance.StageDeclaration(files, distribution.ID(kind, name), networkingapi.Network{Subnet: subnet}); err != nil {
 			return err
 		}
 		if len(c.Networks) == 0 {
-			if err := files.SelectNetwork(name); err != nil {
+			if err := instance.SelectNetwork(files, name); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(t.Out, "Network %s will be the management network for Cluster %s.\n", name, c.Cluster.Name)
@@ -237,7 +238,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		_, err = files.StageDeclaration(intent.ID(kind, name), member, key)
+		_, err = instance.StageDeclaration(files, distribution.ID(kind, name), member, key)
 		return err
 	case "updatepolicy":
 		name, err = t.ask(ctx, "UpdatePolicy name")
@@ -304,11 +305,11 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 	default:
 		return errors.New(createUsage())
 	}
-	_, err = files.StageDeclaration(intent.ID(kind, name), spec)
+	_, err = instance.StageDeclaration(files, distribution.ID(kind, name), spec)
 	return err
 }
 
-func (t form) updatePolicy(ctx context.Context, files intent.Files, c intent.Config, name string, applications []string) error {
+func (t form) updatePolicy(ctx context.Context, files resources.Files, c instance.Config, name string, applications []string) error {
 	p := updaterapi.UpdatePolicy{Applications: applications}
 	var err error
 	p.Track.Semver, err = t.ask(ctx, "Stable versions (patch, minor, stable or constraint, blank to follow an OCI tag)")
@@ -329,7 +330,7 @@ func (t form) updatePolicy(ctx context.Context, files intent.Files, c intent.Con
 	if err != nil {
 		return err
 	}
-	if _, err := files.StageDeclaration(intent.ID("UpdatePolicy", name), p); err != nil {
+	if _, err := instance.StageDeclaration(files, distribution.ID("UpdatePolicy", name), p); err != nil {
 		return err
 	}
 	if p.Mode == "Automatic" && slices.Contains(applications, coreapi.PlatformName) {
@@ -338,7 +339,7 @@ func (t form) updatePolicy(ctx context.Context, files intent.Files, c intent.Con
 	return nil
 }
 
-func (t form) platformDelegation(ctx context.Context, files intent.Files, cluster intent.Cluster) error {
+func (t form) platformDelegation(ctx context.Context, files resources.Files, cluster instance.Cluster) error {
 	patch := map[string]any{}
 	if !cluster.Updater.Platform {
 		yes, err := t.optIn(ctx, "Allow the updater to publish Chomage pins to Git (Cluster.spec.updater.platform)?")
@@ -366,7 +367,7 @@ func (t form) platformDelegation(ctx context.Context, files intent.Files, cluste
 		return nil
 	}
 	fmt.Fprintln(t.Out, "After publishing, run chomage to apply the new grants.")
-	return editing.Stage(files, editing.Operation{Op: "patch", Group: intent.CoreGroup, Kind: "Cluster", Name: cluster.Name, Patch: patch})
+	return instance.Stage(files, transactions.Operation{Op: "patch", Group: coreapi.Group, Kind: "Cluster", Name: cluster.Name, Patch: patch})
 }
 
 func (t form) kubernetesAccess(ctx context.Context) (coreapi.KubernetesAccess, error) {

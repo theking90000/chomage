@@ -13,7 +13,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
@@ -31,8 +32,8 @@ func validUserSubject(s kubernetes.Fields) bool {
 	return ok && coreapi.UUID(uid) && len(s) == 3 && s["kind"] == "User" && s["apiGroup"] == rbacv1.GroupName
 }
 
-func accessDeclaration(c intent.Config, name string) kubernetes.Object {
-	return kubernetes.Resource(intent.APIVersion("KubernetesAccess"), "KubernetesAccess", coreapi.DefaultWorkloads, name, kubernetes.Fields{"spec": c.KubernetesAccess[name]})
+func accessDeclaration(c instance.Config, name string) kubernetes.Object {
+	return kubernetes.Resource(distribution.APIVersion("KubernetesAccess"), "KubernetesAccess", coreapi.DefaultWorkloads, name, kubernetes.Fields{"spec": c.KubernetesAccess[name]})
 }
 
 // Trust only the live UID. All rules come from the validated checkout.
@@ -140,7 +141,7 @@ func (k client) planUser(name, uid string, live map[string]kubernetes.Fields, p 
 
 // VerifyKubernetesAccess is read-only. Reuse the bootstrap comparison before
 // issuing a client, including checks for obsolete grants in other namespaces.
-func VerifyKubernetesAccess(ctx context.Context, c intent.Config, name string, api *observe.Kubernetes) (string, error) {
+func VerifyKubernetesAccess(ctx context.Context, c instance.Config, name string, api *observe.Kubernetes) (string, error) {
 	k := client{config: c, uids: map[string]string{}, request: func(ctx context.Context, method, path string, body []byte) ([]byte, error) {
 		return api.Request(ctx, method, path, body, 4<<20)
 	}}

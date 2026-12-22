@@ -12,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
@@ -184,7 +183,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 		!strings.Contains(field(patches[0].(obj), "patch"), "/spec/values/image/pullSecrets") {
 		t.Fatal("missing registry credentials for private bundle, charts or image")
 	}
-	for _, ns := range append(flux.PlatformNamespaces(), intent.PlatformNamespace) {
+	for _, ns := range append(flux.PlatformNamespaces(), coreapi.PlatformNamespace) {
 		if field(api.live["Secret/"+ns+"/chomage-registry"], "data", ".dockerconfigjson") != base64.StdEncoding.EncodeToString(k.registryAuth["pull"]) {
 			t.Fatal("registry projection", ns)
 		}
@@ -258,16 +257,16 @@ func TestOperatorBootstrap(t *testing.T) {
 		}
 	}
 	schema := child(api.live[schemaSync], "spec")
-	if schema["serviceAccountName"] != flux.CRDInstaller || schema["path"] != "./crds" || schema["prune"] != false || schema["wait"] != true || field(schema, "sourceRef", "name") != intent.PlatformSource {
+	if schema["serviceAccountName"] != flux.CRDInstaller || schema["path"] != "./crds" || schema["prune"] != false || schema["wait"] != true || field(schema, "sourceRef", "name") != coreapi.PlatformSource {
 		t.Fatal("missing dedicated, non-pruning CRD sync")
 	}
 	for _, syncID := range []string{bundleSync, kustomization} {
 		deps, _ := child(api.live[syncID], "spec")["dependsOn"].([]any)
-		if len(deps) != 1 || field(deps[0].(obj), "name") != intent.CRDSource {
+		if len(deps) != 1 || field(deps[0].(obj), "name") != coreapi.CRDSource {
 			t.Fatalf("%s must wait on schemas", syncID)
 		}
 	}
-	if field(sync, "spec", "path") != "./components" || field(sync, "spec", "serviceAccountName") != intent.PlatformSource || field(sync, "spec", "sourceRef", "name") != intent.PlatformSource ||
+	if field(sync, "spec", "path") != "./components" || field(sync, "spec", "serviceAccountName") != coreapi.PlatformSource || field(sync, "spec", "sourceRef", "name") != coreapi.PlatformSource ||
 		child(sync, "spec")["wait"] != true || child(sync, "spec")["prune"] != true || child(sync, "spec")["patches"] != nil ||
 		field(source, "spec", "ref", "digest") != testPlatform().Digest || field(source, "spec", "url") != "oci://registry.example.org/chomage/releases/chomage" {
 		t.Fatal("missing isolated platform source or sync")

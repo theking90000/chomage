@@ -77,7 +77,7 @@ func observedState(t *testing.T, api map[string]string) stateView {
 		t.Fatal(err)
 	}
 	state.GitOps = live
-	k.applications(t.Context(), state.Applications, scope, snapshot.config.Applications)
+	k.applications(t.Context(), state.Applications, scope, snapshot.applications)
 	body, _ := json.Marshal(state)
 	if strings.Contains(string(body), hidden) || strings.Contains(string(body), "synthetic-only") {
 		t.Fatal("telemetry returned raw values")

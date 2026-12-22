@@ -3,25 +3,24 @@ package talosconfig
 import (
 	"bytes"
 	"crypto/ed25519"
+	"golang.org/x/crypto/ssh"
 	"strings"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func TestVerifySingle(t *testing.T) {
 	r := synthetic(t)
-	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
+	c, err := instance.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	c.Cluster.Name = r.Name
 	trust, tc, kc, err := InitialClients(t.Context(), r)
 	must(t, err)
 	clear(tc)
 	clear(kc)
-	trust.Pending = intent.Installing
+	trust.Pending = instance.Installing
 	c.Cluster.Trust = trust
 	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}
 	m := c.Machines[r.Hostname]
@@ -40,7 +39,7 @@ func TestVerifySingle(t *testing.T) {
 	must(t, err)
 	defer clear(raw)
 	must(t, VerifySingle(c, s.Installer, raw))
-	c.Cluster.Trust.Pending = intent.Installing
+	c.Cluster.Trust.Pending = instance.Installing
 	must(t, VerifySingle(c, s.Installer, raw))
 	for old, replacement := range map[string]string{
 		s.Installer: r.Installer, s.Disk: "/dev/vdb", s.Hostname: "unrelated", "wipe: false": "wipe: true",
@@ -53,12 +52,12 @@ func TestVerifySingle(t *testing.T) {
 		}
 		clear(modified)
 	}
-	for name, edit := range map[string]func(*intent.Config){
-		"Talos CA":      func(c *intent.Config) { c.Cluster.Trust.TalosCA = "sha256:" + strings.Repeat("a", 64) },
-		"Kubernetes CA": func(c *intent.Config) { c.Cluster.Trust.KubernetesCA = "sha256:" + strings.Repeat("b", 64) },
-		"wrong stage":   func(c *intent.Config) { c.Cluster.Trust.Pending = intent.StartingEtcd },
-		"version":       func(c *intent.Config) { c.Cluster.Talos = "v1.13.4" },
-		"missing node":  func(c *intent.Config) { c.Machines = nil },
+	for name, edit := range map[string]func(*instance.Config){
+		"Talos CA":      func(c *instance.Config) { c.Cluster.Trust.TalosCA = "sha256:" + strings.Repeat("a", 64) },
+		"Kubernetes CA": func(c *instance.Config) { c.Cluster.Trust.KubernetesCA = "sha256:" + strings.Repeat("b", 64) },
+		"wrong stage":   func(c *instance.Config) { c.Cluster.Trust.Pending = instance.StartingEtcd },
+		"version":       func(c *instance.Config) { c.Cluster.Talos = "v1.13.4" },
+		"missing node":  func(c *instance.Config) { c.Machines = nil },
 	} {
 		copy := c
 		edit(&copy)

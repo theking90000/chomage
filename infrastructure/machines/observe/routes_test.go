@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/networking/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -22,7 +22,7 @@ func peerRoute(ip, src, peer string) string {
 		fmt.Sprintf(`"family":"inet4","dst":"%s/32","src":%q,"gateway":"","outLinkIndex":7,"outLinkName":"wg0","table":"main","priority":1024,"scope":"link","type":"unicast","protocol":"static","flags":""`, peer, src))
 }
 
-func routeTranscript(c intent.Config, name, ip string) string {
+func routeTranscript(c instance.Config, name, ip string) string {
 	own := c.NodeAddress(name)
 	var out strings.Builder
 	if name == c.Tunnel.Hub && c.Tunnel.Operator != nil {
@@ -42,7 +42,7 @@ func routeTranscript(c intent.Config, name, ip string) string {
 }
 
 func TestOperatorPersistsThroughWorkerExtension(t *testing.T) {
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	c.Tunnel.Operator = testOperator(t)
 	prior, desired := memberViews(t, c)
 	f := memberTranscript(t, prior)
@@ -80,7 +80,7 @@ func TestOperatorPersistsThroughWorkerExtension(t *testing.T) {
 }
 
 func TestJoinedWorkerCannotInheritOperator(t *testing.T) {
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	op := testOperator(t)
 	c.Tunnel.Operator = op
 	_, desired := memberViews(t, c)
@@ -108,7 +108,7 @@ func TestJoinedWorkerCannotInheritOperator(t *testing.T) {
 }
 
 func TestRouteAndPeerUpdatesConvergeIndependently(t *testing.T) {
-	c := memberIntent(t, intent.Prepared)
+	c := memberIntent(t, instance.Prepared)
 	prior, desired := memberViews(t, c)
 	for name, ip := range map[string]string{"beacon": hubNodeIP, "east": eastIP} {
 		for _, slow := range []string{observedLinks, observedRoutes} {
@@ -136,7 +136,7 @@ func TestRouteAndPeerUpdatesConvergeIndependently(t *testing.T) {
 }
 
 func TestTrialRejectsConflictingRoutesEvenWhilePeersLag(t *testing.T) {
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	prior, desired := memberViews(t, c)
 	check := buildCheck(t, c, map[string]bool{"beacon": true})
 	routes := routeTranscript(desired, "beacon", hubNodeIP)
@@ -184,7 +184,7 @@ func TestTrialRejectsConflictingRoutesEvenWhilePeersLag(t *testing.T) {
 }
 
 func TestInstalledSpokeNeedsSiblingRoute(t *testing.T) {
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	_, desired := memberViews(t, c)
 	f := memberTranscript(t, desired)
 	replaceMember(t, f.talosData[westIP], observedRoutes, peerRoute(westIP, westIP, eastIP), "")
@@ -225,7 +225,7 @@ func TestHubPermitsLocalKernelRoutesAlongsideRecovery(t *testing.T) {
 }
 
 func TestObserveIndependentChangesAcrossPartialAdmission(t *testing.T) {
-	c := memberIntent(t, intent.Prepared)
+	c := memberIntent(t, instance.Prepared)
 	c.Tunnel.Operator = testOperator(t)
 	prior, extended := memberViews(t, c)
 	transcript := memberTranscript(t, prior)

@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"bytes"
@@ -7,10 +7,14 @@ import (
 	"maps"
 	"slices"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/declarations"
+	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func (c Config) permissionNames() []string { return slices.Sorted(maps.Keys(c.Permissions)) }
@@ -31,158 +35,134 @@ type offlineCluster struct {
 	Trust               Trust `yaml:"trust,omitempty"`
 }
 
-func (r location) hasSpecField(name string) bool {
-	for i := 0; i < len(r.doc.Spec.Content); i += 2 {
-		if r.doc.Spec.Content[i].Value == name {
-			return true
-		}
+// Split chooses these names only for new files. Discovery is path independent.
+const RootFile = "cluster.yaml"
+
+func Load(path string) (Config, error) {
+	f, err := resources.ReadFiles(path)
+	if err != nil {
+		return Config{}, err
 	}
-	return false
+	return Compile(f)
 }
 
-func content(r location, out any) error {
-	data, e := Encode(&r.doc.Spec)
-	if e != nil {
-		return e
-	}
-	d := yaml.NewDecoder(bytes.NewReader(data))
-	d.KnownFields(true)
-	if err := d.Decode(out); err != nil {
-		return fmt.Errorf("%s document %d, %w", r.file, r.index+1, badYAML(err))
-	}
-	return nil
-}
+func Compile(f resources.Files) (Config, error) { return compile(f, false) }
 
-func (f Files) Compile() (Config, error) { return f.compile(false) }
-func (f Files) Draft() (Config, error)   { return f.compile(true) }
-func (f Files) compile(draft bool) (Config, error) {
-	rr, err := f.resources()
+func Draft(f resources.Files) (Config, error) { return compile(f, true) }
+
+func compile(f resources.Files, draft bool) (Config, error) {
+	rr, err := reader.Parse(f)
 	if err != nil {
 		return Config{}, err
 	}
 	c := Config{Machines: map[string]coreapi.Machine{}}
-	keys, err := keysIn(rr)
+	keys, err := declarations.KeysIn(rr)
 	if err != nil {
 		return Config{}, err
 	}
 	for _, r := range rr {
-		id := r.doc.ID()
+		id := r.Doc.ID()
 		name := id.Name
 		var spec map[string]any
-		if err := r.doc.Spec.Decode(&spec); err != nil {
-			return Config{}, fmt.Errorf("%s document %d, %w", r.file, r.index+1, badYAML(err))
+		if err := r.Doc.Spec.Decode(&spec); err != nil {
+			return Config{}, fmt.Errorf("%s document %d, %w", r.File, r.Index+1, resources.BadYAML(err))
 		}
 		// An unkeyed offline Cluster has no Git source. Represent its
 		// omitted repository by the typed zero value for schema validation.
-		if id.GroupKind() == (GroupKind{CoreGroup, "Cluster"}) && keys == nil && !r.hasSpecField("repository") {
+		if id.GroupKind() == (catalog.GroupKind{Group: coreapi.Group, Kind: "Cluster"}) && keys == nil && !r.HasSpecField("repository") {
 			spec["repository"] = ""
 		}
 		if !catalog.ExternalGroup(id.Group) {
-			if err := schemas.ValidateSpec(catalog.GroupKind(id.GroupKind()), spec); err != nil {
-				return Config{}, fmt.Errorf("%s document %d, %w", r.file, r.index+1, err)
+			if err := distribution.Catalog().ValidateSpec(id.GroupKind(), spec); err != nil {
+				return Config{}, fmt.Errorf("%s document %d, %w", r.File, r.Index+1, err)
 			}
 		}
-		if r.isKey() {
+		if declarations.IsKey(r) {
 			continue
 		}
-		if len(f[r.file]) > MaxDocument {
-			b, e := Encode(&r.doc.Spec)
-			if e != nil || len(b) > MaxDocument {
+		if len(f[r.File]) > resources.MaxDocument {
+			b, e := resources.Encode(&r.Doc.Spec)
+			if e != nil || len(b) > resources.MaxDocument {
 				return Config{}, errors.New("resource exceeds 1 MiB")
 			}
 		}
 		switch id.GroupKind() {
-		case GroupKind{CoreGroup, "Cluster"}:
+		case catalog.GroupKind{Group: coreapi.Group, Kind: "Cluster"}:
 			if c.Cluster.Name != "" {
 				return Config{}, errors.New("only one Cluster is allowed per instance")
 			}
 			var s offlineCluster
-			if err := content(r, &s); err != nil {
+			if err := r.Decode(&s); err != nil {
 				return Config{}, err
 			}
-			if keys != nil && r.hasSpecField("trust") {
+			if keys != nil && r.HasSpecField("trust") {
 				return Config{}, errors.New("omit Cluster.spec.trust, bootstrap derives CA pins and observes the cluster identity")
 			}
 			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Updater: s.Updater, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			if s.Repository != "" {
 				c.GitOps = &coreapi.GitOps{Repository: s.Repository, Branch: "main"}
 			}
-		case GroupKind{CoreGroup, "Registry"}:
+		case catalog.GroupKind{Group: coreapi.Group, Kind: "Registry"}:
 			if err := decodeNamed(r, &c.Registries); err != nil {
 				return Config{}, err
 			}
-		case GroupKind{NetworkingGroup, "Network"}:
+		case catalog.GroupKind{Group: networkingapi.Group, Kind: "Network"}:
 			if err := decodeNamed(r, &c.Networks); err != nil {
 				return Config{}, err
 			}
-		case GroupKind{NetworkingGroup, "NetworkMember"}:
+		case catalog.GroupKind{Group: networkingapi.Group, Kind: "NetworkMember"}:
 			if err := decodeNamed(r, &c.NetworkMembers); err != nil {
 				return Config{}, err
 			}
-		case GroupKind{CoreGroup, "KubernetesAccess"}:
+		case catalog.GroupKind{Group: coreapi.Group, Kind: "KubernetesAccess"}:
 			if err := decodeNamed(r, &c.KubernetesAccess); err != nil {
 				return Config{}, err
 			}
-		case GroupKind{NetworkingGroup, "ClusterAccess"}:
+		case catalog.GroupKind{Group: networkingapi.Group, Kind: "ClusterAccess"}:
 			if err := decodeNamed(r, &c.ClusterAccess); err != nil {
 				return Config{}, err
 			}
-		case GroupKind{CoreGroup, "ClusterMember"}:
-			if r.hasSpecField("cluster") {
+		case catalog.GroupKind{Group: coreapi.Group, Kind: "ClusterMember"}:
+			if r.HasSpecField("cluster") {
 				return Config{}, fmt.Errorf("ClusterMember %s belongs to the instance Cluster, omit spec.cluster", name)
 			}
 			if err := decodeNamed(r, &c.ClusterMembers); err != nil {
 				return Config{}, err
 			}
-		case GroupKind{CoreGroup, "Machine"}:
-			if r.hasSpecField("address") {
-				return Config{}, fmt.Errorf("Machine %s specifies spec.address, move the Debian SSH target to spec.provisioning.address or omit it for an installed host", name)
-			}
-			var m coreapi.Machine
-			if err := content(r, &m); err != nil {
+		case catalog.GroupKind{Group: coreapi.Group, Kind: "Machine"}:
+			m, err := declarations.Machine(r, keys != nil)
+			if err != nil {
 				return Config{}, err
 			}
-			if keys != nil && r.hasSpecField("role") {
-				return Config{}, fmt.Errorf("Machine %s specifies a role, move it to ClusterMember", name)
-			}
-			if m.NeedsDiscovery() && r.hasSpecField("identity") {
-				return Config{}, errors.New("omit identity for discovery or supply every hardware pin")
-			}
 			c.Machines[name] = m
-		case GroupKind{CoreGroup, "RetiredMachine"}:
+		case catalog.GroupKind{Group: coreapi.Group, Kind: "RetiredMachine"}:
 			var s coreapi.RetiredMachine
-			if err := content(r, &s); err != nil {
+			if err := r.Decode(&s); err != nil {
 				return Config{}, err
 			}
 			if c.Retired == nil {
 				c.Retired = map[string]string{}
 			}
 			c.Retired[name] = s.UUID
-		case GroupKind{UpdaterGroup, "UpdatePolicy"}:
+		case catalog.GroupKind{Group: updaterapi.Group, Kind: "UpdatePolicy"}:
 			if err := decodeNamed(r, &c.UpdatePolicies); err != nil {
 				return Config{}, err
 			}
-		case GroupKind{EditorGroup, "Permission"}:
+		case catalog.GroupKind{Group: editorapi.Group, Kind: "Permission"}:
 			if err := decodeNamed(r, &c.Permissions); err != nil {
 				return Config{}, err
 			}
-		case GroupKind{CoreGroup, "Application"}:
-			var a coreapi.Application
-			if err := content(r, &a); err != nil {
+		case catalog.GroupKind{Group: coreapi.Group, Kind: "Application"}:
+			a, err := declarations.Application(r)
+			if err != nil {
 				return Config{}, err
-			}
-			if a.Digest == "" && r.hasSpecField("digest") {
-				return Config{}, fmt.Errorf("%s %s, spec.digest cannot be empty", r.doc.Kind, name)
-			}
-			if a.Namespace == "" && r.hasSpecField("namespace") {
-				return Config{}, fmt.Errorf("Application %s, omit spec.namespace to use the default", name)
 			}
 			if c.Applications == nil {
 				c.Applications = map[string]coreapi.Application{}
 			}
 			c.Applications[name] = a
 		default:
-			c.untyped = append(c.untyped, Resource[map[string]any]{r.doc.APIVersion, id.Kind, r.doc.Metadata, spec})
+			c.untyped = append(c.untyped, resources.Resource[map[string]any]{APIVersion: r.Doc.APIVersion, Kind: id.Kind, Metadata: r.Doc.Metadata, Spec: spec})
 		}
 	}
 	if c.Cluster.Name == "" {
@@ -204,7 +184,7 @@ func (f Files) compile(draft bool) (Config, error) {
 }
 
 // Split chooses convenient names for new files. Reading never assumes them.
-func Split(c Config) (Files, error) {
+func Split(c Config) (resources.Files, error) {
 	if c.Cluster.Trust.Pending != "" || c.Cluster.Trust.Joining != "" || c.declaredMachines != nil ||
 		c.Additional != nil || c.Tunnel != nil {
 		return nil, errors.New("cannot serialize a runtime projection, use the original declarations")
@@ -212,12 +192,12 @@ func Split(c Config) (Files, error) {
 	if e := c.validate(true); e != nil {
 		return nil, e
 	}
-	f := Files{}
+	f := resources.Files{}
 	add := func(kind, name, p string, spec any) error {
-		data, e := Encode(NewResource(kind, name, spec))
+		data, e := resources.Encode(distribution.NewResource(kind, name, spec))
 		if e == nil {
 			if prev := f[p]; len(prev) > 0 {
-				data = bytes.Join([][]byte{prev, data}, documentSeparator(prev))
+				data = bytes.Join([][]byte{prev, data}, resources.DocumentSeparator(prev))
 			}
 			f[p] = data
 		}
@@ -290,11 +270,11 @@ func Split(c Config) (Files, error) {
 		}
 	}
 	for _, doc := range c.untyped {
-		data, err := Encode(doc)
+		data, err := resources.Encode(doc)
 		if err != nil {
 			return nil, err
 		}
-		f[f.unusedPath(doc.Kind+"-"+doc.Metadata.Name)] = data
+		f[f.UnusedPath(doc.Kind+"-"+doc.Metadata.Name)] = data
 	}
 	return f, nil
 }

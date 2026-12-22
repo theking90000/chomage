@@ -2,22 +2,21 @@ package profile
 
 import (
 	"bytes"
+	"filippo.io/age"
 	"io"
 	"maps"
 	"testing"
 
-	"filippo.io/age"
-
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func TestRecipientBoundaries(t *testing.T) {
 
 	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
-	c := intent.Config{Cluster: intent.Cluster{Name: "example", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
+	c := instance.Config{Cluster: instance.Cluster{Name: "example", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
 		GitOps: &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}}
 	s, ring, err := New(t.Context(), c, InitialKeys{})
 	if err != nil {
@@ -44,39 +43,39 @@ func TestRecipientBoundaries(t *testing.T) {
 			t.Fatal("generated, exposed or changed the inactive writer")
 		}
 	}
-	files, err := intent.Split(c)
+	files, err := instance.Split(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = files.PutKeys(ring); err != nil {
+	if err = instance.PutKeys(files, ring); err != nil {
 		t.Fatal(err)
 	}
 	peer, err := s.NewWireKey("peer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = files.Declare("Network", "private", networkingapi.Network{Subnet: "10.68.0.0/24"}); err != nil {
+	if _, err = instance.Declare(files, "Network", "private", networkingapi.Network{Subnet: "10.68.0.0/24"}); err != nil {
 		t.Fatal(err)
 	}
 	member := networkingapi.NetworkMember{Network: "private", Key: "peer", Address: "10.68.0.42"}
-	if _, err = files.Declare("NetworkMember", "laptop", member, peer); err != nil {
+	if _, err = instance.Declare(files, "NetworkMember", "laptop", member, peer); err != nil {
 		t.Fatal(err)
 	}
 	registry := coreapi.Registry{Repository: "ghcr.io/example/chomage", Credential: "example-pull"}
 	if err = s.AddRegistryCredential(files, "packages", registry, "example", []byte("synthetic-token")); err != nil {
 		t.Fatal(err)
 	}
-	if path, err := files.Lookup("Key", "example-pull"); err != nil || path != "packages.yaml" {
+	if path, err := instance.Lookup(files, "Key", "example-pull"); err != nil || path != "packages.yaml" {
 		t.Fatal("expected credential in new registry file", path, err)
 	}
-	resolved, err := files.Draft()
+	resolved, err := instance.Draft(files)
 	if err != nil || resolved.Registries["packages"] != registry || resolved.ClusterResource() != c.ClusterResource() {
 		t.Fatal("registry resolution or round trip", err)
 	}
 	if err = s.CheckProposal(files, resolved); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := files.Keys()
+	keys, err := instance.Keys(files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,15 +110,15 @@ func TestRecipientBoundaries(t *testing.T) {
 			}
 		}
 	}
-	if _, err = files.Declare("NetworkMember", "duplicate", member); err == nil {
+	if _, err = instance.Declare(files, "NetworkMember", "duplicate", member); err == nil {
 		t.Fatal("duplicate external peer accepted")
 	}
-	path, err := files.Lookup("Key", "peer")
+	path, err := instance.Lookup(files, "Key", "peer")
 	if err != nil || path != "laptop.yaml" {
 		t.Fatal("expected external peer and key together", path, err)
 	}
 	files[path], _, _ = bytes.Cut(files[path], []byte("---\n"))
-	if _, err = files.Draft(); err == nil {
+	if _, err = instance.Draft(files); err == nil {
 		t.Fatal("missing referenced WireGuard key accepted")
 	}
 }

@@ -45,6 +45,9 @@ func TestDefinitions(t *testing.T) {
 	if len(kinds) != 2 || kinds[0].Group != "http.example.org" || kinds[1].Group != "other.example.org" {
 		t.Fatal(kinds)
 	}
+	if c.UniqueKind("HTTPMessage") != (ResourceKind{}) {
+		t.Fatal("resolved an ambiguous kind without a group")
+	}
 	kinds[0].Kind = "wrong"
 	if c.Kinds()[0].Kind != "HTTPMessage" {
 		t.Fatal("caller mutated the catalog")

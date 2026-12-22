@@ -9,7 +9,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
 
@@ -31,7 +31,7 @@ func sum(t *testing.T, b []byte) [32]byte {
 // and generator suites exercise real configurations for these transitions.
 type rig struct {
 	rollout
-	c, prior          intent.Config
+	c, prior          instance.Config
 	nodes             map[string]snapshot
 	events, consent   []string
 	reject            string
@@ -40,7 +40,7 @@ type rig struct {
 
 func setup(t *testing.T) *rig {
 	t.Helper()
-	c := intent.Config{Cluster: intent.Cluster{Name: "example", Trust: intent.Trust{Joining: "arm", Pending: intent.Prepared}},
+	c := instance.Config{Cluster: instance.Cluster{Name: "example", Trust: instance.Trust{Joining: "arm", Pending: instance.Prepared}},
 		Tunnel: &networkplan.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.8:51820", Hub: "hub", Peers: map[string]networkplan.WireGuardPeer{
 			"hub": {Address: "10.68.0.1"}, "edge": {Address: "10.68.0.2"}, "arm": {Address: "10.68.0.3"},
 		}}, Machines: map[string]coreapi.Machine{"hub": {Address: "192.0.2.10", Identity: coreapi.Identity{UUID: bootID}}, "edge": {Address: "192.168.10.11", Identity: coreapi.Identity{UUID: bootID}}}}

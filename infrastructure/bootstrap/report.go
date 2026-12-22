@@ -10,7 +10,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
@@ -22,7 +22,7 @@ func (cmd command) stopped(err error) int {
 	return 1
 }
 
-func (cmd command) printValidation(desired intent.Config, draft bool) int {
+func (cmd command) printValidation(desired instance.Config, draft bool) int {
 	mismatch := versions.Check(desired.Cluster)
 	var deferred []string
 	if cmd.schemas == "" {
@@ -134,7 +134,7 @@ func validVersion(v string) string {
 	return ""
 }
 
-func summarize(c intent.Config, s reconcile.State, p reconcile.Plan, mode string) summary {
+func summarize(c instance.Config, s reconcile.State, p reconcile.Plan, mode string) summary {
 	r := summary{Mode: mode, Kubernetes: validVersion(s.Kubernetes), Voters: s.Voters, HealthyVoters: s.HealthyVoters, Flux: s.Flux, Plan: p, Converged: p.Converged()}
 	r.Flux.Version = validVersion(r.Flux.Version)
 	for _, n := range c.Names() {

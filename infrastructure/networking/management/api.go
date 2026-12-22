@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Keep diagnostics limited to a known reason or numeric HTTP status. A
@@ -94,7 +94,7 @@ func retryAPI(ready readiness) readiness {
 
 // Decide before forwarding any client bytes. CONNECT and native client-go
 // use the same path on every new API connection. Never replay a request.
-func routeAPI(c intent.Config, ready readiness, direct dialer) dialer {
+func routeAPI(c instance.Config, ready readiness, direct dialer) dialer {
 	return func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
 		if dst.Port() == 6443 {
 			name, err := selectEndpoint(ctx, c, 6443, ready, false)

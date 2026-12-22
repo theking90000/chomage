@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,12 +17,11 @@ import (
 	"sync"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -98,11 +98,11 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 			spec["force"] = false
 			status["lastAppliedRevision"] = revision
 			status["lastAttemptedRevision"] = revision
-			if o.Metadata.Name == intent.PlatformSource || o.Metadata.Name == intent.CRDSource {
+			if o.Metadata.Name == coreapi.PlatformSource || o.Metadata.Name == coreapi.CRDSource {
 				status["lastAppliedRevision"] = testPlatform().Digest
 				status["lastAttemptedRevision"] = testPlatform().Digest
 			}
-			if o.Metadata.Name == intent.PlatformSource {
+			if o.Metadata.Name == coreapi.PlatformSource {
 				var entries []any
 				for _, component := range flux.PlatformComponents() {
 					id := component.Namespace + "_" + component.Name + "_helm.toolkit.fluxcd.io_HelmRelease"
@@ -115,7 +115,7 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 	return raw
 }
 
-func sessionFiles(t *testing.T, c intent.Config) credentials {
+func sessionFiles(t *testing.T, c instance.Config) credentials {
 	t.Helper()
 	dir := t.TempDir()
 	must(t, os.Chmod(dir, 0700))

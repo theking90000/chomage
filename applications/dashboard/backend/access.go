@@ -16,7 +16,7 @@ import (
 	strict "sigs.k8s.io/json"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
 )
 
 var errBinding = errors.New("Cannot verify the editor or Flux connection.")
@@ -86,7 +86,7 @@ func (c connection) call(ctx context.Context, path string, tx *transaction, resu
 	if r.StatusCode != 200 {
 		return r.StatusCode
 	}
-	const limit = 4 * intent.MaxBundle
+	const limit = 4 * resources.MaxBundle
 	b, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil || len(b) > limit || strict.UnmarshalCaseSensitivePreserveInts(b, result) != nil {
 		return 502

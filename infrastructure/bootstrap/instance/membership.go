@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"errors"
@@ -6,17 +6,18 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
+	"github.com/theking90000/chomage/configuration/resources"
 )
 
-func decodeNamed[T any](r location, dst *map[string]T) error {
+func decodeNamed[T any](r resources.Location, dst *map[string]T) error {
 	var spec T
-	if err := content(r, &spec); err != nil {
+	if err := r.Decode(&spec); err != nil {
 		return err
 	}
 	if *dst == nil {
 		*dst = map[string]T{}
 	}
-	(*dst)[r.doc.Metadata.Name] = spec
+	(*dst)[r.Doc.Metadata.Name] = spec
 	return nil
 }
 

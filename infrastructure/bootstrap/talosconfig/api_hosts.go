@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Talos 1.14's KubePrism takes a cluster endpoint and discovered nodes.
@@ -42,7 +42,7 @@ func apiRecords(t *networkplan.ResolvedNetwork) []object {
 
 // Limit migration to a recognized private control plane IP or an existing
 // Chomage alias. A custom cluster URL or conflicting host entry must survive.
-func reconcileAPIRecords(c intent.Config, docs map[string]object, owned map[string]bool) ([]object, error) {
+func reconcileAPIRecords(c instance.Config, docs map[string]object, owned map[string]bool) ([]object, error) {
 	want := apiRecords(c.Tunnel)
 	if len(want) == 0 {
 		return nil, nil

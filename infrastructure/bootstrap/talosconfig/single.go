@@ -8,8 +8,8 @@ import (
 	"slices"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -17,7 +17,7 @@ import (
 // TunnelMesh reconstructs only the members with authenticated assignments.
 // Validate the full inventory first so a suspended or malformed assignment
 // cannot be hidden by projecting the currently enrolled machines.
-func TunnelMesh(c intent.Config) (networking.Mesh, error) {
+func TunnelMesh(c instance.Config) (networking.Mesh, error) {
 	if c.Tunnel == nil || c.ValidateCredentials() != nil {
 		return networking.Mesh{}, errRequest
 	}
@@ -63,7 +63,7 @@ func TunnelMesh(c intent.Config) (networking.Mesh, error) {
 	return mesh, nil
 }
 
-func installationTarget(c intent.Config, role string) (Request, networking.Mesh, error) {
+func installationTarget(c instance.Config, role string) (Request, networking.Mesh, error) {
 	var mesh networking.Mesh
 	trust := c.Cluster.Trust
 	if trust.Pending == "" {
@@ -90,7 +90,7 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 		}
 	} else {
 		if c.Tunnel == nil || !coreapi.UUID(trust.SystemUID) || trust.Joining != name || name == mesh.Hub ||
-			!slices.Contains([]string{intent.Prepared, intent.Installing}, trust.Pending) {
+			!slices.Contains([]string{instance.Prepared, instance.Installing}, trust.Pending) {
 			return Request{}, mesh, errRequest
 		}
 	}
@@ -100,7 +100,7 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 
 // enrolledRequest takes a validated projection, never the waiting inventory.
 // The installation and peer-change gates authorize their targets separately.
-func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Request, error) {
+func enrolledRequest(c instance.Config, name string, mesh networking.Mesh) (Request, error) {
 	if err := versions.Check(c.Cluster); err != nil {
 		return Request{}, err
 	}
@@ -153,18 +153,18 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 
 // InstallationRequest binds an initial or joining control plane to its own key.
 // The caller supplies Secrets, then clears the returned NetworkPatch.
-func InstallationRequest(c intent.Config, private []byte) (Request, error) {
+func InstallationRequest(c instance.Config, private []byte) (Request, error) {
 	return installationRequest(c, "controlplane", private)
 }
 
 // WorkerRequest binds the single pending worker to its own private tunnel
 // key and the existing hub. The caller supplies the authenticated cluster
 // export in Secrets for generation and clears NetworkPatch after use.
-func WorkerRequest(c intent.Config, private []byte) (Request, error) {
+func WorkerRequest(c instance.Config, private []byte) (Request, error) {
 	return installationRequest(c, "worker", private)
 }
 
-func installationRequest(c intent.Config, role string, private []byte) (Request, error) {
+func installationRequest(c instance.Config, role string, private []byte) (Request, error) {
 	r, mesh, err := installationTarget(c, role)
 	if err != nil {
 		return Request{}, err
@@ -209,20 +209,20 @@ func (r Request) withNetwork(mesh networking.Mesh, name string, private []byte) 
 // VerifySingle rechecks one control plane target at the transport boundary.
 // It accepts only fresh Generate output. It does not import arbitrary Talos
 // configuration or replace Generate's signer and native schema checks.
-func VerifySingle(c intent.Config, installer string, raw []byte) error {
+func VerifySingle(c instance.Config, installer string, raw []byte) error {
 	return verifyInstallation(c, installer, raw, "controlplane")
 }
 
 // VerifyWorker checks the generated payload against a bound worker
 // target. The caller must separately authenticate the Key resources because
 // the public inventory contains no copy or digest of the join tokens.
-func VerifyWorker(c intent.Config, installer string, raw []byte) error {
+func VerifyWorker(c instance.Config, installer string, raw []byte) error {
 	return verifyInstallation(c, installer, raw, "worker")
 }
 
-func verifyInstallation(c intent.Config, installer string, raw []byte, role string) error {
+func verifyInstallation(c instance.Config, installer string, raw []byte, role string) error {
 	if len(raw) == 0 || len(raw) > limit ||
-		c.Cluster.Trust.Pending != intent.Installing {
+		c.Cluster.Trust.Pending != instance.Installing {
 		return errRequest
 	}
 	// Rebuild the expected patch from the public inventory. Only the private

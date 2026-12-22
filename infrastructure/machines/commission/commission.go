@@ -14,7 +14,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -56,8 +56,8 @@ func (p *Proof) BootID() string {
 }
 
 // Check is read-only. Only installing can produce a bootstrap proof.
-func Check(ctx context.Context, c intent.Config, pair *observe.Profiles) (*Proof, error) {
-	s, err := open(ctx, c, pair, intent.Installing)
+func Check(ctx context.Context, c instance.Config, pair *observe.Profiles) (*Proof, error) {
+	s, err := open(ctx, c, pair, instance.Installing)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +93,11 @@ func (s *session) recheck(p *Proof) error {
 
 // Bootstrap consumes an in-memory proof and never retries the RPC.
 // A nil error confirms RPC acknowledgement only.
-func Bootstrap(ctx context.Context, c intent.Config, pair *observe.Profiles, p *Proof, verify func(context.Context) error) error {
+func Bootstrap(ctx context.Context, c instance.Config, pair *observe.Profiles, p *Proof, verify func(context.Context) error) error {
 	if verify == nil || !p.valid() {
 		return ErrProof
 	}
-	s, err := open(ctx, c, pair, intent.StartingEtcd)
+	s, err := open(ctx, c, pair, instance.StartingEtcd)
 	if err != nil {
 		return err
 	}
@@ -130,8 +130,8 @@ func (s *session) bootstrap(p *Proof, verify func(context.Context) error) error 
 
 // Ready is read-only and can be called after a process restart. It returns
 // the authenticated kube-system UID only after independent readiness checks.
-func Ready(ctx context.Context, c intent.Config, pair *observe.Profiles) (string, error) {
-	s, err := open(ctx, c, pair, intent.StartingEtcd)
+func Ready(ctx context.Context, c instance.Config, pair *observe.Profiles) (string, error) {
+	s, err := open(ctx, c, pair, instance.StartingEtcd)
 	if err != nil {
 		return "", err
 	}
@@ -179,11 +179,11 @@ type tunnel struct {
 	listenPort uint16
 }
 
-func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error) {
+func target(c instance.Config, phase string) (enrollment, [sha256.Size]byte, error) {
 	trust := c.Cluster.Trust
 	if trust.SystemUID != "" || trust.Joining != "" || trust.Pending != phase || c.ValidateCredentials() != nil ||
 		versions.Check(c.Cluster) != nil ||
-		len(c.Enrolled().Machines) != 1 || (phase != intent.Installing && phase != intent.StartingEtcd) {
+		len(c.Enrolled().Machines) != 1 || (phase != instance.Installing && phase != instance.StartingEtcd) {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
 	name := c.InstallTarget()
@@ -207,7 +207,7 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 	}
 	// Bind the entire inventory, including waiting worker declarations.
 	// The phase transition is the only permitted change between check and use.
-	c.Cluster.Trust.Pending = intent.Installing
+	c.Cluster.Trust.Pending = instance.Installing
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest

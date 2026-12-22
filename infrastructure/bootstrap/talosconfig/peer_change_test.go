@@ -12,7 +12,7 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -24,7 +24,7 @@ func peerFixture(t *testing.T) (*joinFixture, []byte) {
 	must(t, err)
 	clear(tc)
 	clear(kc)
-	trust.Pending = intent.Prepared
+	trust.Pending = instance.Prepared
 	f.c.Cluster.Trust = trust
 	return f, s.Secrets
 }
@@ -155,7 +155,7 @@ func TestStaticUplinkSurvivesAdmission(t *testing.T) {
 	}
 	m.ObservedIPv4 = static
 	f.c.Machines["west"] = m
-	f.c.Cluster.Trust.Pending = intent.Installing
+	f.c.Cluster.Trust.Pending = instance.Installing
 	r, err := InstallationRequest(f.c, f.keys["west"])
 	must(t, err)
 	defer clear(r.NetworkPatch)
@@ -203,7 +203,7 @@ func TestPeerPlanRefusals(t *testing.T) {
 	original := initialPayload(t, f, secrets)
 	valid := f.c
 	key := f.keys["beacon"]
-	refuse := func(ctx context.Context, c intent.Config, name string, private, export []byte) {
+	refuse := func(ctx context.Context, c instance.Config, name string, private, export []byte) {
 		t.Helper()
 		result, err := PlanPeerChange(ctx, c, name, original, private, export, nil)
 		if err == nil || strings.Contains(err.Error(), marker) || result.Payload != nil ||
@@ -217,17 +217,17 @@ func TestPeerPlanRefusals(t *testing.T) {
 	for _, name := range []string{"", "west", "ahead", "missing"} {
 		refuse(t.Context(), valid, name, f.keys[name], secrets)
 	}
-	for _, stage := range []string{"", intent.Installing, intent.StartingEtcd} {
+	for _, stage := range []string{"", instance.Installing, instance.StartingEtcd} {
 		c := valid
 		c.Cluster.Trust.Pending = stage
 		refuse(t.Context(), c, "beacon", key, secrets)
 	}
-	for _, change := range []func(*intent.Config){
-		func(c *intent.Config) { c.Tunnel = nil },
-		func(c *intent.Config) { c.Cluster.Trust.SystemUID = "" },
-		func(c *intent.Config) { c.Cluster.Trust.TalosCA = "sha256:" + strings.Repeat("a", 64) },
-		func(c *intent.Config) { c.Cluster.Trust.KubernetesCA = "sha256:" + strings.Repeat("b", 64) },
-		func(c *intent.Config) { c.Cluster.Talos = "v1.14.9" },
+	for _, change := range []func(*instance.Config){
+		func(c *instance.Config) { c.Tunnel = nil },
+		func(c *instance.Config) { c.Cluster.Trust.SystemUID = "" },
+		func(c *instance.Config) { c.Cluster.Trust.TalosCA = "sha256:" + strings.Repeat("a", 64) },
+		func(c *instance.Config) { c.Cluster.Trust.KubernetesCA = "sha256:" + strings.Repeat("b", 64) },
+		func(c *instance.Config) { c.Cluster.Talos = "v1.14.9" },
 	} {
 		c := valid
 		change(&c)
@@ -504,7 +504,7 @@ func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
 		if second := survivors["west"]; second != nil {
 			survivors["west"] = checkedPeerPlan(t, f, "west", secrets, second).Payload
 		}
-		f.c.Cluster.Trust.Pending = intent.Installing
+		f.c.Cluster.Trust.Pending = instance.Installing
 		r, err := InstallationRequest(f.c, f.keys[name])
 		must(t, err)
 		defer clear(r.NetworkPatch)
@@ -573,7 +573,7 @@ func testControlPlaneAdmission(t *testing.T, eastEndpoint string) {
 		replacement.Identity.UUID = "e77b629b-4bdb-4026-9448-710d2ad39299"
 		replacement.Identity.MAC = "02:00:00:00:00:99"
 		f.c.Machines["beacon"] = replacement
-		f.c.Cluster.Trust.Joining, f.c.Cluster.Trust.Pending = "beacon", intent.Prepared
+		f.c.Cluster.Trust.Joining, f.c.Cluster.Trust.Pending = "beacon", instance.Prepared
 		prior, _, err := f.c.JoinNetworks()
 		must(t, err)
 		survivors["ahead"] = worker

@@ -1,33 +1,25 @@
-// Package intent is the only input contract of an instance.
-package intent
+// Package instance projects authored resources into the typed inventory used
+// by bootstrap. Trust and installation observations remain local to the run.
+package instance
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"math"
-	"math/big"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/applications/updater/api"
-	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/distribution"
 )
 
-const MaxDocument = 1 << 20
-
-// Config is the public state derived from resource streams. Use Files.Compile
-// or Files.Draft to read them and Split to create a new set of resources.
+// Config is the public state derived from resource streams. Use Compile
+// or Draft to read them and Split to create a new set of resources.
 type Config struct {
 	// Bootstrap projections retain a read-only reference to the original
 	// declaration map for references outside the enrolled machine set.
@@ -35,7 +27,7 @@ type Config struct {
 
 	// Declarations whose domain logic belongs entirely to an Application.
 	// Keep them available for Split without requiring a Go projection.
-	untyped []Resource[map[string]any]
+	untyped []resources.Resource[map[string]any]
 
 	Cluster          Cluster
 	Tunnel           *networkplan.ResolvedNetwork            `yaml:"-"`          // Management network resolved at bootstrap.
@@ -84,112 +76,8 @@ const (
 	StartingEtcd = "starting-etcd"
 )
 
-var errorLine = regexp.MustCompile(`line ([0-9]+)`)
-
-// Never echo raw YAML or decoder errors. An invalid document may contain secrets.
-func badYAML(err error) error {
-	msg := "invalid YAML, unknown field, duplicate key or incorrect type"
-	if m := errorLine.FindStringSubmatch(err.Error()); len(m) == 2 {
-		return fmt.Errorf("line %s, %s", m[1], msg)
-	}
-	return errors.New(msg)
-}
-
-func checkTree(kind GroupKind, node *yaml.Node, path ...string) error {
-	if node == nil || len(path) > 32 {
-		return errors.New("configuration nesting exceeds the limit")
-	}
-	if node.Anchor != "" || node.Alias != nil || node.Style&yaml.TaggedStyle != 0 || node.Tag == "!!merge" || node.Tag == "!!null" {
-		return fmt.Errorf("line %d, null values, anchors, aliases, merges and tags are forbidden", node.Line)
-	}
-	if node.Kind == yaml.ScalarNode && len(path) > 1 && path[0] == "spec" {
-		typ, format := schemas.FieldType(catalog.GroupKind(kind), path[1:])
-		if typ == "boolean" {
-			if node.Tag != "!!bool" || (node.Value != "true" && node.Value != "false") {
-				return fmt.Errorf("line %d, %s requires unquoted true or false", node.Line, strings.Join(path, "."))
-			}
-			return nil
-		}
-		// Typed int64 fields never pass through the float64 chart values decoder.
-		if typ == "integer" && format == "int64" && node.Tag != "!!str" {
-			if node.Tag != "!!int" || !json.Valid([]byte(node.Value)) {
-				return fmt.Errorf("line %d, expected a decimal integer", node.Line)
-			}
-			return nil
-		}
-	}
-	switch {
-	case kind.Group == CoreGroup:
-		if err := coreapi.ValidateYAML(kind.Kind, path, node); err != nil {
-			return err
-		}
-	case kind == (GroupKind{UpdaterGroup, "UpdatePolicy"}):
-		if err := updaterapi.ValidateYAML(path, node); err != nil {
-			return err
-		}
-	}
-	if node.Kind == yaml.ScalarNode && !validScalar(node, path) {
-		return fmt.Errorf("line %d, quote ambiguous strings and use lossless decimal numbers", node.Line)
-	}
-	for i, c := range node.Content {
-		sub := path
-		switch node.Kind {
-		case yaml.MappingNode:
-			if i%2 == 0 {
-				if c.Tag != "!!str" {
-					return fmt.Errorf("line %d, expected a string key", c.Line)
-				}
-			} else {
-				sub = append(path, node.Content[i-1].Value)
-			}
-		case yaml.SequenceNode:
-			sub = append(path, "")
-		}
-		if err := checkTree(kind, c, sub...); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// YAML 1.1 readers can turn plain strings into booleans or sexagesimal
-// numbers. Quoting preserves their meaning through Kustomize and Helm.
-var ambiguousString = regexp.MustCompile(`^(?:[yYnN]|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+(?:[.][0-9_]*)?)$`)
-
-// Inspect the original tags before yaml.v3 can coerce a boolean into a
-// string identity. checkTree handles the explicitly boolean fields first.
-func validScalar(n *yaml.Node, path []string) bool {
-	if n.Tag == "!!str" {
-		return n.Style != 0 || !ambiguousString.MatchString(n.Value)
-	}
-	if len(path) < 2 || path[0] != "spec" {
-		return false
-	}
-	return n.Tag == "!!bool" && (n.Value == "true" || n.Value == "false") ||
-		(n.Tag == "!!int" || n.Tag == "!!float") && losslessNumber(n.Value)
-}
-
-// The JSON patch step uses float64. Reject non-decimal YAML forms and
-// numbers whose decimal value would silently change during the round trip.
-func losslessNumber(raw string) bool {
-	if len(raw) > 128 || !json.Valid([]byte(raw)) {
-		return false
-	}
-	f, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.Abs(f) >= 1<<53 {
-		return false
-	}
-	if f == 0 {
-		// Avoid expanding an unbounded negative exponent after underflow.
-		mantissa, _, _ := strings.Cut(strings.ToLower(raw), "e")
-		return !strings.ContainsAny(mantissa, "123456789")
-	}
-	exact, ok := new(big.Rat).SetString(raw)
-	rendered, _ := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, 64))
-	return ok && exact.Cmp(rendered) == 0
-}
-
 func (c Config) Names() []string { return slices.Sorted(maps.Keys(c.Machines)) }
+
 func (c Config) Validate() error {
 	return c.validate(false)
 }
@@ -270,7 +158,7 @@ func (c Config) validate(draft bool) error {
 	if len(c.Permissions) != 0 && !distribution.Includes("editor") {
 		return errors.New("Permission requires a distribution with the editor")
 	}
-	if err := editorapi.ValidatePermissions(c.Permissions, c.Applications, schemas); err != nil {
+	if err := editorapi.ValidatePermissions(c.Permissions, c.Applications, distribution.Catalog()); err != nil {
 		return err
 	}
 	if !distribution.Includes("updater") && (c.Cluster.Updater.Platform || len(c.UpdatePolicies) != 0) {

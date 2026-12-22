@@ -15,6 +15,9 @@ import (
 	"github.com/theking90000/chomage/configuration/catalog"
 )
 
+// Owner marks CRDs reconciled by Flux for an Application.
+const Owner = "extensions"
+
 // Only plain CRDs directly under the root chart's crds/ directory reach
 // Kustomize. Its input root exists even for charts without any definitions.
 const Ignore = "*\n!*/crds/*.yaml\n*.yaml/\n.*\n[Kk]ustomization.yaml\n"
@@ -72,7 +75,7 @@ func Sync(name, uid, instance string) map[string]any {
 	type fields = map[string]any
 	return fields{"path": "./", "interval": "1m", "wait": true, "force": false, "prune": false, "deletionPolicy": "Orphan", "serviceAccountName": coreapi.DefinitionInstaller,
 		"sourceRef":      fields{"kind": "OCIRepository", "name": Name(name)},
-		"commonMetadata": fields{"labels": fields{"chomage.dev/owner": catalog.Owner, "chomage.dev/instance": instance, coreapi.ApplicationLabel: name, coreapi.ApplicationUIDLabel: uid}}}
+		"commonMetadata": fields{"labels": fields{"chomage.dev/owner": Owner, "chomage.dev/instance": instance, coreapi.ApplicationLabel: name, coreapi.ApplicationUIDLabel: uid}}}
 }
 
 type Get func(ctx context.Context, api, kind, namespace, name string) (map[string]any, error)
@@ -235,7 +238,7 @@ func installedDefinitions(ctx context.Context, get Get, ks map[string]any, id, i
 			typ, _ := cond["type"].(string)
 			established[typ] = cond["status"] == "True"
 		}
-		if !syncedBy(live, id, coreapi.DefaultWorkloads) || labels["chomage.dev/owner"] != catalog.Owner ||
+		if !syncedBy(live, id, coreapi.DefaultWorkloads) || labels["chomage.dev/owner"] != Owner ||
 			labels["chomage.dev/instance"] != instance || labels[coreapi.ApplicationLabel] != name || labels[coreapi.ApplicationUIDLabel] != uid ||
 			nestedMap(live, "metadata")["deletionTimestamp"] != nil || !established["Established"] || !established["NamesAccepted"] {
 			return nil, fmt.Errorf("waiting for verified definition %s", crd)

@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
 
 func TestNativeMemberObservationUsesOnlyTheVerifiedHub(t *testing.T) {
 	ctx := t.Context()
-	c := memberIntent(t, intent.Installing)
+	c := memberIntent(t, instance.Installing)
 	endpoint := hubNodeIP
 	secrets, err := talosconfig.NewSecrets(ctx, c.Cluster.Talos)
 	mustMember(t, err)
@@ -70,7 +70,7 @@ func TestNativeMemberObservationUsesOnlyTheVerifiedHub(t *testing.T) {
 	}
 }
 
-func checkOperatorProfiles(t *testing.T, c intent.Config, tc, kc []byte) {
+func checkOperatorProfiles(t *testing.T, c instance.Config, tc, kc []byte) {
 	t.Helper()
 	var talos talosFile
 	var kube kubeFile
@@ -106,7 +106,7 @@ func checkOperatorProfiles(t *testing.T, c intent.Config, tc, kc []byte) {
 }
 
 func TestOperatorHubRejectsManagementAsRPCSource(t *testing.T) {
-	c := memberIntent(t, intent.Prepared)
+	c := memberIntent(t, instance.Prepared)
 	prior, _ := memberViews(t, c)
 	for _, kind := range []string{bootQuery, "version --json", observedLinks, observedAddresses, observedRoutes, voterQuery, "etcd members"} {
 		t.Run(kind, func(t *testing.T) {

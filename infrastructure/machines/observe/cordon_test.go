@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 )
 
@@ -29,7 +29,7 @@ func TestCordonPreservesReadiness(t *testing.T) {
 }
 
 func TestAdmissionChecksIdentityBeforeCordon(t *testing.T) {
-	c := memberIntent(t, intent.Prepared)
+	c := memberIntent(t, instance.Prepared)
 	prior, _ := memberViews(t, c)
 	check := buildCheck(t, c, nil)
 	for _, tc := range []struct{ name, from, to, reason string }{

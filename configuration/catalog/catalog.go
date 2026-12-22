@@ -1,4 +1,4 @@
-// Package catalog reads declaration contracts from distribution and Application CRDs.
+// Package catalog reads declaration contracts from namespaced CRDs.
 package catalog
 
 import (
@@ -37,17 +37,17 @@ type definition struct {
 	crd  *v1.CustomResourceDefinitionSpec
 }
 
-// ApplicationDefinition binds a validated CRD to its declaring Application.
-type ApplicationDefinition struct {
-	Application, Name string
-	Spec              v1.CustomResourceDefinitionSpec
+// ExternalDefinition identifies the owner of a validated extension CRD.
+type ExternalDefinition struct {
+	Owner, Name string
+	Spec        v1.CustomResourceDefinitionSpec
 }
 
 // A Catalog is immutable and scoped to one approved selection.
 type Catalog struct {
-	byKind       map[GroupKind]definition
-	kinds        []ResourceKind
-	applications []ApplicationDefinition
+	byKind   map[GroupKind]definition
+	kinds    []ResourceKind
+	external []ExternalDefinition
 }
 
 // New accepts one namespaced CRD per file. Matching and ordering are independent
@@ -101,6 +101,20 @@ func (c *Catalog) Kinds() []ResourceKind { return slices.Clone(c.kinds) }
 
 func (c *Catalog) Lookup(id GroupKind) ResourceKind { return c.byKind[id].kind }
 
+// UniqueKind returns the zero value if a kind is absent or ambiguous.
+func (c *Catalog) UniqueKind(kind string) ResourceKind {
+	var match ResourceKind
+	for _, k := range c.kinds {
+		if k.Kind == kind {
+			if match.Kind != "" {
+				return ResourceKind{}
+			}
+			match = k
+		}
+	}
+	return match
+}
+
 // FieldType returns the OpenAPI type and format of a declared property.
 // The path is relative to spec. An unknown field has no type.
 func (c *Catalog) FieldType(id GroupKind, path []string) (string, string) {
@@ -150,7 +164,7 @@ func (c *Catalog) Extend(owners map[string][]string) (*Catalog, error) {
 	if len(owners) == 0 {
 		return c, nil
 	}
-	out := &Catalog{byKind: maps.Clone(c.byKind), kinds: slices.Clone(c.kinds), applications: slices.Clone(c.applications)}
+	out := &Catalog{byKind: maps.Clone(c.byKind), kinds: slices.Clone(c.kinds), external: slices.Clone(c.external)}
 	for _, owner := range slices.Sorted(maps.Keys(owners)) {
 		defs := map[string][]byte{}
 		for i, raw := range owners[owner] {
@@ -158,14 +172,14 @@ func (c *Catalog) Extend(owners map[string][]string) (*Catalog, error) {
 		}
 		extra, err := read(defs, true)
 		if err != nil {
-			return nil, fmt.Errorf("Application %s, %w", owner, err)
+			return nil, fmt.Errorf("schema owner %s, %w", owner, err)
 		}
 		for _, k := range extra.kinds {
 			if !ExternalGroup(k.Group) || len(out.GroupResources(k.Group)) != 0 {
-				return nil, fmt.Errorf("Application %s, group %s is reserved or already owned", owner, k.Group)
+				return nil, fmt.Errorf("schema owner %s, group %s is reserved or already owned", owner, k.Group)
 			}
 			spec := extra.byKind[GroupKind{k.Group, k.Kind}].crd
-			out.applications = append(out.applications, ApplicationDefinition{owner, k.Resource + "." + k.Group, *spec})
+			out.external = append(out.external, ExternalDefinition{owner, k.Resource + "." + k.Group, *spec})
 		}
 		maps.Copy(out.byKind, extra.byKind)
 		out.kinds = append(out.kinds, extra.kinds...)
@@ -173,10 +187,10 @@ func (c *Catalog) Extend(owners map[string][]string) (*Catalog, error) {
 	return out, nil
 }
 
-// ApplicationDefinitions returns only the APIs provided by Applications.
+// ExternalDefinitions returns only the definitions added through Extend.
 // Never let Kubernetes defaulting mutate the catalog.
-func (c *Catalog) ApplicationDefinitions() []ApplicationDefinition {
-	result := slices.Clone(c.applications)
+func (c *Catalog) ExternalDefinitions() []ExternalDefinition {
+	result := slices.Clone(c.external)
 	for i := range result {
 		result[i].Spec = *result[i].Spec.DeepCopy()
 	}

@@ -15,8 +15,8 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/integrations/flux/resources"
+	"github.com/theking90000/chomage/distribution"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 )
 
@@ -67,7 +67,7 @@ func checkResources(raw []byte) error {
 				return fmt.Errorf("%w, unexpected layout or HelmRelease", ErrIncompatible)
 			}
 			var missing []string
-			for _, c := range resources.PlatformComponents() {
+			for _, c := range flux.PlatformComponents() {
 				if !seen["HelmRelease/"+c.Name] {
 					missing = append(missing, c.Name)
 				}
@@ -137,7 +137,7 @@ func validComponents(data []byte, seen map[string]bool) bool {
 // catalog have installer and instance permissions.
 func validSchemas(files map[string][]byte) bool {
 	c, err := catalog.New(files)
-	return err == nil && slices.Equal(c.Kinds(), intent.ResourceKinds())
+	return err == nil && slices.Equal(c.Kinds(), distribution.Catalog().Kinds())
 }
 
 func field(obj map[string]any, keys ...string) string {
@@ -152,8 +152,8 @@ func field(obj map[string]any, keys ...string) string {
 
 func component(obj map[string]any) bool {
 	name := field(obj, "metadata", "name")
-	components := resources.PlatformComponents()
-	i := slices.IndexFunc(components, func(c resources.PlatformComponent) bool { return c.Name == name })
+	components := flux.PlatformComponents()
+	i := slices.IndexFunc(components, func(c flux.PlatformComponent) bool { return c.Name == name })
 	if i < 0 || field(obj, "metadata", "namespace") != components[i].Namespace {
 		return false
 	}
@@ -166,9 +166,9 @@ func component(obj map[string]any) bool {
 		return false
 	}
 	switch {
-	case c.Chart == intent.OperatorPackage:
+	case c.Chart == coreapi.OperatorPackage:
 		return field(spec, "values", "workloadNamespace") == "${workloadNamespace}"
-	case name == resources.Editor:
+	case name == flux.Editor:
 		return field(spec, "values", "binding") == "${binding}"
 	}
 	return true

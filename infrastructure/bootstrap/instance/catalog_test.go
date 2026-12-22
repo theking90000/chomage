@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"os"
@@ -6,46 +6,48 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/catalog"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func TestSchemaOnlyDeclaration(t *testing.T) {
 	const group = "http.example.org"
-	id := ResourceID{group, "HTTPMessage", "welcome"}
-	if id.GroupKind().APIVersion() != "" {
+	id := resources.ResourceID{Group: group, Kind: "HTTPMessage", Name: "welcome"}
+	if distribution.Catalog().Lookup(id.GroupKind()).APIVersion() != "" {
 		t.Fatal("test API shipped in the distribution")
 	}
-	raw, err := os.ReadFile("../../applications/http/chart/crds/httpmessages.yaml")
+	raw, err := os.ReadFile("../../../applications/http/chart/crds/httpmessages.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	selected, err := DistributionCatalog().Extend(map[string][]string{"welcome": {string(raw)}})
+	selected, err := distribution.Catalog().Extend(map[string][]string{"welcome": {string(raw)}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, f := splitFixture(t)
 	spec := map[string]any{"message": "welcome", "enabled": true, "translations": map[string]any{"fr": "hello"}}
-	if _, err := f.StageDeclarationWithCatalog(selected, id, spec); err != nil {
+	if _, err := reader.StageDeclaration(f, selected, id, spec); err != nil {
 		t.Fatal(err)
 	}
-	c, err := f.Compile()
+	c, err := Compile(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := f.Compile(); err != nil || !reflect.DeepEqual(c, again) {
+	if again, err := Compile(f); err != nil || !reflect.DeepEqual(c, again) {
 		t.Fatal("reloading a checkout changed its configuration", err)
 	}
 	next, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	roundTrip, err := next.Compile()
+	roundTrip, err := Compile(next)
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := selected.Lookup(catalog.GroupKind(id.GroupKind()))
-	if k.APIVersion() != "http.example.org/v1alpha1" || k.Resource != "httpmessages" || id.GroupKind().APIVersion() != "" ||
+	k := selected.Lookup(id.GroupKind())
+	if k.APIVersion() != "http.example.org/v1alpha1" || k.Resource != "httpmessages" || distribution.Catalog().Lookup(id.GroupKind()).APIVersion() != "" ||
 		len(roundTrip.untyped) != 1 || roundTrip.untyped[0].ID() != id || !reflect.DeepEqual(roundTrip.untyped[0].Spec, spec) {
 		t.Fatal("schema-only declaration lost")
 	}
@@ -55,7 +57,7 @@ func TestSchemaOnlyDeclaration(t *testing.T) {
 	if err := roundTrip.ValidateExternal(selected); err != nil {
 		t.Fatal(err)
 	}
-	if c.ValidateExternal(DistributionCatalog()) == nil {
+	if c.ValidateExternal(distribution.Catalog()) == nil {
 		t.Fatal("strict validation accepted a missing schema")
 	}
 	for _, bad := range []map[string]any{
@@ -67,10 +69,10 @@ func TestSchemaOnlyDeclaration(t *testing.T) {
 		if err := node.Encode(bad); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.StageSpecs(map[ResourceID]*yaml.Node{id: &node}); err != nil {
+		if err := reader.StageSpecs(f, map[resources.ResourceID]*yaml.Node{id: &node}); err != nil {
 			t.Fatal(err)
 		}
-		updated, err := f.Draft()
+		updated, err := Draft(f)
 		if err != nil {
 			t.Fatal("schema validation should be deferred", err)
 		}
@@ -81,13 +83,13 @@ func TestSchemaOnlyDeclaration(t *testing.T) {
 }
 
 func TestExternalEnvelope(t *testing.T) {
-	example, err := os.ReadFile("../../applications/http/examples/hello.yaml")
+	example, err := os.ReadFile("../../../applications/http/examples/hello.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, f := splitFixture(t)
 	f["first.yaml"] = example
-	if _, err := f.Compile(); err != nil {
+	if _, err := Compile(f); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
@@ -103,7 +105,7 @@ func TestExternalEnvelope(t *testing.T) {
 		{"message: Hello!", "message: Hello!\n  message: other"},
 	} {
 		f["first.yaml"] = []byte(strings.Replace(string(example), change[0], change[1], 1))
-		if _, err := f.Draft(); err == nil {
+		if _, err := Draft(f); err == nil {
 			t.Fatalf("invalid envelope accepted after %q -> %q", change[0], change[1])
 		}
 	}

@@ -4,8 +4,8 @@ import (
 	"slices"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -20,12 +20,12 @@ type PlatformComponent struct {
 // component's installer, placement and grants. None come from the OCI bundle.
 var componentPolicies = map[string]struct {
 	namespace, name, installer, chart string
-	resources                         func(intent.Config) []kubernetes.Object
+	resources                         func(instance.Config) []kubernetes.Object
 }{
-	"operator":   {coreapi.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, operatorResources},
-	"access":     {coreapi.OperatorNamespace, AccessController, OperatorInstaller, intent.OperatorPackage, accessResources},
-	"network":    {coreapi.OperatorNamespace, NetworkController, OperatorInstaller, intent.OperatorPackage, networkResources},
-	"permission": {coreapi.OperatorNamespace, PermissionController, OperatorInstaller, intent.OperatorPackage, permissionResources},
+	"operator":   {coreapi.OperatorNamespace, Operator, OperatorInstaller, coreapi.OperatorPackage, operatorResources},
+	"access":     {coreapi.OperatorNamespace, AccessController, OperatorInstaller, coreapi.OperatorPackage, accessResources},
+	"network":    {coreapi.OperatorNamespace, NetworkController, OperatorInstaller, coreapi.OperatorPackage, networkResources},
+	"permission": {coreapi.OperatorNamespace, PermissionController, OperatorInstaller, coreapi.OperatorPackage, permissionResources},
 	"editor":     {Editor, Editor, EditorInstaller, "editor", editorResources},
 	"updater":    {Updater, Updater, UpdaterInstaller, "updater", updaterResources},
 }
@@ -107,14 +107,14 @@ func platformRole(space string, names []string) kubernetes.Object {
 		"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"},
 		"resourceNames": names, "verbs": []string{"get", "create", "patch", "delete"},
 	}}
-	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", space, intent.PlatformSource, fields{"rules": rules})
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", space, coreapi.PlatformSource, fields{"rules": rules})
 }
 
 // Flux owns the bundle contents. Bootstrap grants its reconciler access only
 // to the component releases, never to its own source or RBAC.
-func platformResources(c intent.Config) []kubernetes.Object {
+func platformResources(c instance.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	const ns, name = intent.PlatformNamespace, intent.PlatformSource
+	const ns, name = coreapi.PlatformNamespace, coreapi.PlatformSource
 	const rbac = "rbac.authorization.k8s.io/v1"
 	objects := []kubernetes.Object{kubernetes.Resource("v1", "ServiceAccount", ns, name, fields{"automountServiceAccountToken": false})}
 	for _, space := range PlatformNamespaces() {
@@ -144,7 +144,7 @@ func platformResources(c intent.Config) []kubernetes.Object {
 		substitutions["binding"] = coreapi.DefaultSync + "/" + Binding
 	}
 	sync := fields{
-		"dependsOn": []fields{{"name": intent.CRDSource}},
+		"dependsOn": []fields{{"name": coreapi.CRDSource}},
 		"interval":  "1m", "timeout": "5m", "path": "./components", "prune": true, "wait": true, "deletionPolicy": "Orphan",
 		"sourceRef": fields{"kind": "OCIRepository", "name": name}, "serviceAccountName": name,
 		"postBuild": fields{"substitute": substitutions},
@@ -158,6 +158,6 @@ func platformResources(c intent.Config) []kubernetes.Object {
 	}
 	return append(objects,
 		kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", ns, name, fields{"spec": source}),
-		kubernetes.Resource("kustomize.toolkit.fluxcd.io/v1", "Kustomization", ns, intent.CRDSource, fields{"spec": schemas}),
+		kubernetes.Resource("kustomize.toolkit.fluxcd.io/v1", "Kustomization", ns, coreapi.CRDSource, fields{"spec": schemas}),
 		kubernetes.Resource("kustomize.toolkit.fluxcd.io/v1", "Kustomization", ns, name, fields{"spec": sync}))
 }

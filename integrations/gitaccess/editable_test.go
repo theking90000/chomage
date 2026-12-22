@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func writeLocal(t *testing.T, r Checkout, name string, b []byte) {
@@ -29,14 +31,14 @@ func TestCommitMixedEdits(t *testing.T) {
 			ctx := t.Context()
 			r, c := local(t)
 			old := checkoutFiles(t, r)
-			writeLocal(t, r, intent.RootFile, append(old[intent.RootFile], []byte("# operator edit\n")...))
+			writeLocal(t, r, instance.RootFile, append(old[instance.RootFile], []byte("# operator edit\n")...))
 			writeLocal(t, r, "nodes/primary.yaml", old["machine-beacon.yaml"])
 			for _, name := range []string{"machine-beacon.yaml", "app-welcome.yaml"} {
 				if err := os.Remove(filepath.Join(r.dir, name)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			added, err := intent.Encode(intent.NewResource("Application", "manual", c.Applications["welcome"]))
+			added, err := resources.Encode(distribution.NewResource("Application", "manual", c.Applications["welcome"]))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -45,7 +47,7 @@ func TestCommitMixedEdits(t *testing.T) {
 				gitText(t, r, "add", "-A")
 			}
 			original := checkoutFiles(t, r)
-			current, err := original.Draft()
+			current, err := instance.Draft(original)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,8 +59,8 @@ func TestCommitMixedEdits(t *testing.T) {
 				t.Fatal(err)
 			}
 			next := maps.Clone(original)
-			next[intent.RootFile] = bytes.Join([][]byte{original[intent.RootFile], []byte("# generated\n")}, nil)
-			if err = next.Put("Application", "generated", "additional/app.yaml", c.Applications["welcome"]); err != nil {
+			next[instance.RootFile] = bytes.Join([][]byte{original[instance.RootFile], []byte("# generated\n")}, nil)
+			if err = instance.Put(next, "Application", "generated", "additional/app.yaml", c.Applications["welcome"]); err != nil {
 				t.Fatal(err)
 			}
 			calls := 0
@@ -78,7 +80,7 @@ func TestCommitMixedEdits(t *testing.T) {
 			if err != nil || calls != 1 || !bytes.Equal(actual, shown) || !bytes.Contains(shown, []byte("+# operator edit")) || !bytes.Contains(shown, []byte("+# generated")) {
 				t.Fatal("displayed patch differs from approved content", err)
 			}
-			target, err := next.Draft()
+			target, err := instance.Draft(next)
 			if err != nil || out.Clean(ctx, target) != nil || !maps.EqualFunc(next, checkoutFiles(t, out), bytes.Equal) || gitText(t, out, "rev-parse", "HEAD^") != r.commit {
 				t.Fatal("one complete clean commit expected", err)
 			}
@@ -89,9 +91,9 @@ func TestCommitMixedEdits(t *testing.T) {
 func TestDeclinePreservesEntireCheckout(t *testing.T) {
 	ctx := t.Context()
 	r, c := local(t)
-	edited := append(checkoutFiles(t, r)[intent.RootFile], []byte("# manual\n")...)
-	writeLocal(t, r, intent.RootFile, edited)
-	gitText(t, r, "add", intent.RootFile)
+	edited := append(checkoutFiles(t, r)[instance.RootFile], []byte("# manual\n")...)
+	writeLocal(t, r, instance.RootFile, edited)
+	gitText(t, r, "add", instance.RootFile)
 	r, err := OpenEditable(ctx, r.dir, c)
 	if err != nil {
 		t.Fatal(err)

@@ -5,12 +5,12 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
 )
 
 func TestTunnelChecksPhysicalRoutesAndMTU(t *testing.T) {
-	c := intent.Config{Tunnel: &networkplan.ResolvedNetwork{Hub: "beacon", Subnet: "10.68.0.0/24"}, Machines: map[string]coreapi.Machine{"beacon": {Address: "10.2.0.1"}}}
+	c := instance.Config{Tunnel: &networkplan.ResolvedNetwork{Hub: "beacon", Subnet: "10.68.0.0/24"}, Machines: map[string]coreapi.Machine{"beacon": {Address: "10.2.0.1"}}}
 	link := debian.Link{Address: "10.2.0.1", PrefixLength: 32, Gateway: "10.2.0.2", MTU: 1480, Routes: []debian.Route{
 		{Destination: "0.0.0.0/0", Gateway: "10.2.0.2"},
 		{Destination: "10.2.0.2/32"},

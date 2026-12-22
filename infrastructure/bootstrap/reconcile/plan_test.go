@@ -9,12 +9,12 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
-func sample(t *testing.T) (intent.Config, State) {
+func sample(t *testing.T) (instance.Config, State) {
 	t.Helper()
-	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
+	c, err := instance.Load("../../../tests/fixtures/offline/chomage.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestNoop(t *testing.T) {
 }
 
 func TestOperatorEvidenceCannotBeReplayedOnAnotherTunnel(t *testing.T) {
-	c := intent.Config{Tunnel: &networkplan.ResolvedNetwork{
+	c := instance.Config{Tunnel: &networkplan.ResolvedNetwork{
 		Endpoint: "203.0.113.8:51920", Hub: "beacon",
 		Members: networkplan.Topology{
 			"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: "203.0.113.8:51920"},
@@ -133,26 +133,26 @@ func TestPhases(t *testing.T) {
 func TestSafety(t *testing.T) {
 	for _, test := range []struct {
 		code string
-		edit func(*intent.Config, *State)
+		edit func(*instance.Config, *State)
 	}{
-		{"unknown", func(_ *intent.Config, s *State) { s.Machines = nil }},
-		{"identity-mismatch", func(_ *intent.Config, s *State) {
+		{"unknown", func(_ *instance.Config, s *State) { s.Machines = nil }},
+		{"identity-mismatch", func(_ *instance.Config, s *State) {
 			a := s.Machines["beacon"]
 			a.Identity.Bytes += 512
 			s.Machines["beacon"] = a
 		}},
-		{"identity-mismatch", func(_ *intent.Config, s *State) {
+		{"identity-mismatch", func(_ *instance.Config, s *State) {
 			a := s.Machines["beacon"]
 			a.Identity.UUID = "other"
 			a.Phase = Debian
 			s.Machines["beacon"] = a
 		}},
-		{"foreign", func(_ *intent.Config, s *State) { s.SystemUID = "different" }},
-		{"quorum", func(_ *intent.Config, s *State) { s.HealthyVoters = 0 }},
-		{"membership", func(_ *intent.Config, s *State) { s.Voters = 3 }},
-		{"invalid", func(c *intent.Config, _ *State) { c.Machines = nil }},
-		{"orphan", func(_ *intent.Config, s *State) { s.Machines["old"] = Machine{} }},
-		{"retired", func(c *intent.Config, s *State) {
+		{"foreign", func(_ *instance.Config, s *State) { s.SystemUID = "different" }},
+		{"quorum", func(_ *instance.Config, s *State) { s.HealthyVoters = 0 }},
+		{"membership", func(_ *instance.Config, s *State) { s.Voters = 3 }},
+		{"invalid", func(c *instance.Config, _ *State) { c.Machines = nil }},
+		{"orphan", func(_ *instance.Config, s *State) { s.Machines["old"] = Machine{} }},
+		{"retired", func(c *instance.Config, s *State) {
 			old := "a77389ac-b9e3-4368-b731-b326b21008ad"
 			c.Retired = map[string]string{"old": old}
 			s.Machines["old"] = Machine{Identity: coreapi.Identity{UUID: old}}

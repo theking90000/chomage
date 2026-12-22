@@ -19,8 +19,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/editor"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/configuration/transactions"
+	"github.com/theking90000/chomage/distribution"
 )
 
 type editorClient struct {
@@ -88,7 +89,7 @@ func (e editorClient) request(ctx context.Context, path string, body any, respon
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {
-		decoder := json.NewDecoder(io.LimitReader(resp.Body, 4*intent.MaxBundle))
+		decoder := json.NewDecoder(io.LimitReader(resp.Body, 4*resources.MaxBundle))
 		decoder.UseNumber()
 		if decoder.Decode(response) != nil {
 			return 0
@@ -98,14 +99,14 @@ func (e editorClient) request(ctx context.Context, path string, body any, respon
 }
 
 type transaction struct {
-	Base       string             `json:"baseRevision"`
-	Operations []editor.Operation `json:"operations"`
-	Approval   string             `json:"approval,omitempty"`
+	Base       string                   `json:"baseRevision"`
+	Operations []transactions.Operation `json:"operations"`
+	Approval   string                   `json:"approval,omitempty"`
 }
 
 func matches(declaration fields, obj *object) bool {
 	live, _ := obj.Object["spec"].(fields)
-	if obj.GetAPIVersion() == intent.APIVersion("UpdatePolicy") && obj.GetKind() == "UpdatePolicy" {
+	if obj.GetAPIVersion() == distribution.APIVersion("UpdatePolicy") && obj.GetKind() == "UpdatePolicy" {
 		// Kubernetes treats the targets as a set. Compare the remaining
 		// fields verbatim even if the API server reordered that set.
 		declaration, live = maps.Clone(declaration), maps.Clone(live)
@@ -129,7 +130,7 @@ func matches(declaration fields, obj *object) bool {
 func (e editorClient) update(ctx context.Context, result observation, current func() bool, policy, registry, app *object) observation {
 	var snapshot struct {
 		Revision  string
-		Resources []intent.Resource[fields]
+		Resources []resources.Resource[fields]
 	}
 	denied := result.with("False", "EditorDenied", "Check the updater's editor grants and bootstrap permissions")
 	wait := result.with("Unknown", "WaitingForGit", "Rechecking Git and Flux after a change to the declarations")
@@ -141,10 +142,10 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	if code != http.StatusOK || snapshot.Revision == "" {
 		return result.with("Unknown", "EditorUnavailable", "Could not read main through the editor. Check editor health and Git access")
 	}
-	specs := map[editor.Identity]fields{}
+	specs := map[resources.ResourceID]fields{}
 	var platform bool
 	for _, item := range snapshot.Resources {
-		if item.APIVersion == intent.APIVersion("Cluster") && item.Kind == "Cluster" {
+		if item.APIVersion == distribution.APIVersion("Cluster") && item.Kind == "Cluster" {
 			platform, _, _ = unstructured.NestedBool(item.Spec, "updater", "platform")
 		}
 		specs[item.ID()] = item.Spec
@@ -155,20 +156,21 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 		return result.with("False", "PlatformUpdatesDisabled", "Platform publication requires spec.updater.platform on the Cluster")
 	}
 	for _, o := range []*object{policy, registry, app} {
-		id := editor.Identity{Group: o.GroupVersionKind().Group, Kind: o.GetKind(), Name: o.GetName()}
+		id := resources.ResourceID{Group: o.GroupVersionKind().Group, Kind: o.GetKind(), Name: o.GetName()}
 		if !matches(specs[id], o) {
 			return wait
 		}
 	}
-	before := specs[intent.ID("Application", result.Name)]
 	patch := fields{"version": result.AvailableVersion, "digest": result.AvailableDigest}
+	op := transactions.Operation{Group: coreapi.Group, Kind: "Application", Name: result.Name, Op: "patch", Patch: patch}
+	before := specs[op.Identity()]
 	after := maps.Clone(before)
 	maps.Copy(after, patch)
-	tx := transaction{Base: snapshot.Revision, Operations: []editor.Operation{{Group: intent.CoreGroup, Kind: "Application", Name: result.Name, Op: "patch", Patch: patch}}}
+	tx := transaction{Base: snapshot.Revision, Operations: []transactions.Operation{op}}
 	var preview struct {
 		BaseRevision, Approval string
 		Changes                []struct {
-			editor.Identity
+			resources.ResourceID
 			Before, After fields
 		}
 	}
@@ -185,7 +187,7 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 		return mismatch
 	}
 	change := preview.Changes[0]
-	if change.Identity != intent.ID("Application", result.Name) || !reflect.DeepEqual(before, change.Before) || !reflect.DeepEqual(after, change.After) {
+	if change.ResourceID != op.Identity() || !reflect.DeepEqual(before, change.Before) || !reflect.DeepEqual(after, change.After) {
 		return mismatch
 	}
 	if !current() {

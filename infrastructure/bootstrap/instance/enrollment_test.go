@@ -1,20 +1,22 @@
-package intent
+package instance
 
 import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
+	"filippo.io/age"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-	"golang.org/x/crypto/ssh"
-
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/declarations"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func syntheticHostKey(t *testing.T, seed byte) string {
@@ -49,11 +51,11 @@ func TestOfflineInstallationProjections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft, err := f.Draft()
+	draft, err := Draft(f)
 	if err != nil || len(draft.Machines) != 0 || draft.Validate() == nil || draft.ValidateCredentials() == nil {
 		t.Fatal("draft did not isolate unbound state", err)
 	}
-	if _, err := f.Compile(); err == nil {
+	if _, err := Compile(f); err == nil {
 		t.Fatal("unbound configuration authorized a live operation")
 	}
 	for _, phase := range []string{Prepared, Installing, StartingEtcd} {
@@ -69,17 +71,17 @@ func TestOfflineInstallationProjections(t *testing.T) {
 				t.Fatal("serialized an installation operation")
 			}
 			// Old unkeyed test data remains readable as an offline draft.
-			if err := f.Put("Cluster", c.Cluster.Name, RootFile, offlineCluster{c.ClusterResource(), c.Cluster.Trust}); err != nil {
+			if err := Put(f, "Cluster", c.Cluster.Name, RootFile, offlineCluster{c.ClusterResource(), c.Cluster.Trust}); err != nil {
 				t.Fatal(err)
 			}
-			got, err := f.Draft()
+			got, err := Draft(f)
 			if err != nil || !reflect.DeepEqual(got, c) || got.ValidateCredentials() != nil {
 				t.Fatal("offline projection lost required pins", err)
 			}
 			if got.Validate() == nil {
 				t.Fatal("pending state authorized normal reconciliation")
 			}
-			if live, err := f.Compile(); err == nil || !reflect.DeepEqual(live, Config{}) {
+			if live, err := Compile(f); err == nil || !reflect.DeepEqual(live, Config{}) {
 				t.Fatal("pending state compiled for ordinary use")
 			}
 		})
@@ -100,14 +102,14 @@ func TestRejectAggregateConfig(t *testing.T) {
 			t.Fatal("invalid fixture", err)
 		}
 		// Even complete, correctly pinned inputs must use resource documents.
-		legacy, err := Encode(map[string]any{
+		legacy, err := resources.Encode(map[string]any{
 			"schema": "chomage/v1", "cluster": c.Cluster, "machines": c.Machines, "gitops": c.GitOps,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		reject(t, Files{"input.yaml": legacy})
-		reject(t, Files{"input.yaml": append([]byte("layout: files\n"), legacy...)})
+		reject(t, resources.Files{"input.yaml": legacy})
+		reject(t, resources.Files{"input.yaml": append([]byte("layout: files\n"), legacy...)})
 		f["other.yaml"] = legacy
 		reject(t, f)
 	}
@@ -161,7 +163,7 @@ func TestProvisioning(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := f.Compile()
+		got, err := Compile(f)
 		if err != nil || !reflect.DeepEqual(got, c) {
 			t.Fatal("lost explicit SSH settings", err)
 		}
@@ -191,11 +193,11 @@ func TestProvisioning(t *testing.T) {
 			}
 			m := c.Machines["beacon"]
 			edit(m.Provisioning)
-			raw, err := Encode(NewResource("Machine", "beacon", m))
+			raw, err := resources.Encode(distribution.NewResource("Machine", "beacon", m))
 			if err != nil {
 				t.Fatal(err)
 			}
-			path, _ := f.Lookup("Machine", "beacon")
+			path, _ := Lookup(f, "Machine", "beacon")
 			f[path] = raw
 			reject(t, f)
 		})
@@ -205,7 +207,7 @@ func TestProvisioning(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		path, _ := f.Lookup("Machine", "beacon")
+		path, _ := Lookup(f, "Machine", "beacon")
 		f[path] = bytes.Replace(f[path], []byte("port: 2222"), []byte(bad), 1)
 		reject(t, f)
 	}
@@ -234,14 +236,14 @@ func testKeys(t *testing.T) coreapi.KeySet {
 
 func keyDoc(t *testing.T, name string, k coreapi.Key) []byte {
 	t.Helper()
-	data, err := Encode(NewResource("Key", name, k))
+	data, err := resources.Encode(distribution.NewResource("Key", name, k))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return data
 }
 
-func declarations(t *testing.T) (Config, Files) {
+func fixtureDeclarations(t *testing.T) (Config, resources.Files) {
 	t.Helper()
 	c := enrollment(t)
 	c.Cluster.Trust = Trust{}
@@ -254,8 +256,8 @@ func declarations(t *testing.T) (Config, Files) {
 }
 
 func TestEncryptedInstancesRejectOfflineFields(t *testing.T) {
-	c, f := declarations(t)
-	if err := f.PutKeys(testKeys(t)); err != nil {
+	c, f := fixtureDeclarations(t)
+	if err := PutKeys(f, testKeys(t)); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct{ path, field string }{
@@ -267,38 +269,38 @@ func TestEncryptedInstancesRejectOfflineFields(t *testing.T) {
 		reject(t, edited)
 	}
 	c.Cluster.Trust = enrollment(t).Cluster.Trust
-	doc, err := Encode(NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
+	doc, err := resources.Encode(distribution.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
 	if err != nil || bytes.Contains(doc, []byte("trust:")) {
 		t.Fatal("exported runtime trust", err)
 	}
 }
 
 func TestKeysAreIndependentOfPublicConfig(t *testing.T) {
-	want, f := declarations(t)
-	if got, err := f.Keys(); err != nil || got != nil {
+	want, f := fixtureDeclarations(t)
+	if got, err := Keys(f); err != nil || got != nil {
 		t.Fatal("unexpected keys", err)
 	}
 	keys := testKeys(t)
-	if err := f.PutKeys(keys); err != nil {
+	if err := PutKeys(f, keys); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := f.Keys(); err != nil || !maps.Equal(got, keys) {
+	if got, err := Keys(f); err != nil || !maps.Equal(got, keys) {
 		t.Fatal("incomplete Key set", err)
 	}
-	if got, err := f.Draft(); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := Draft(f); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("public config must omit Key material", err)
 	}
-	data := f[KeysFile]
+	data := f[declarations.KeysFile]
 	if bytes.Count(data, []byte("\n---\n")) != len(keys)-1 {
 		t.Fatal("expected a single YAML stream")
 	}
-	second := Files{}
-	if err := second.PutKeys(keys); err != nil || !bytes.Equal(second[KeysFile], data) {
+	second := resources.Files{}
+	if err := PutKeys(second, keys); err != nil || !bytes.Equal(second[declarations.KeysFile], data) {
 		t.Fatal("unstable Key order", err)
 	}
 	missing := maps.Clone(keys)
 	delete(missing, "private-data")
-	if err := f.PutKeys(missing); err == nil || !bytes.Equal(f[KeysFile], data) {
+	if err := PutKeys(f, missing); err == nil || !bytes.Equal(f[declarations.KeysFile], data) {
 		t.Fatal("omission allowed implicit deletion")
 	}
 }
@@ -306,7 +308,7 @@ func TestKeysAreIndependentOfPublicConfig(t *testing.T) {
 func TestPutKeysPreservesAdjacentResources(t *testing.T) {
 	_, f := splitFixture(t)
 	keys := testKeys(t)
-	path, _ := f.Lookup("Machine", "beacon")
+	path, _ := Lookup(f, "Machine", "beacon")
 	sep := []byte("---\n")
 	operator := slices.Concat([]byte("# Preserve this Key exactly.\n"), keyDoc(t, "operator", keys["operator"]))
 	prefix := slices.Concat(f[path], sep)
@@ -314,40 +316,40 @@ func TestPutKeysPreservesAdjacentResources(t *testing.T) {
 	f["other.yaml"] = keyDoc(t, "machine", keys["machine"])
 	initial := f[path]
 	unchanged := coreapi.KeySet{"machine": keys["machine"], "master": keys["master"], "operator": keys["operator"]}
-	if err := f.PutKeys(unchanged); err != nil || !bytes.Equal(initial, f[path]) {
+	if err := PutKeys(f, unchanged); err != nil || !bytes.Equal(initial, f[path]) {
 		t.Fatal("no-op rewrote documents", err)
 	}
 	update := testKeys(t)
 	keys["master"], keys["machine"] = update["master"], update["machine"]
-	if err := f.PutKeys(keys); err != nil {
+	if err := PutKeys(f, keys); err != nil {
 		t.Fatal(err)
 	}
-	if f[KeysFile] != nil || !bytes.HasPrefix(f[path], prefix) || !bytes.Contains(f[path], operator) ||
+	if f[declarations.KeysFile] != nil || !bytes.HasPrefix(f[path], prefix) || !bytes.Contains(f[path], operator) ||
 		!bytes.Contains(f[path], keyDoc(t, "git-bootstrap", keys["git-bootstrap"])) || !bytes.Equal(f["other.yaml"], keyDoc(t, "machine", keys["machine"])) {
 		t.Fatal("changed a neighbor or misplaced new keys")
 	}
-	if got, err := f.Keys(); err != nil || !maps.Equal(got, keys) {
+	if got, err := Keys(f); err != nil || !maps.Equal(got, keys) {
 		t.Fatal("failed to find embedded Key resources", err)
 	}
 }
 
 func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
-	want, f := declarations(t)
+	want, f := fixtureDeclarations(t)
 	first := bytes.TrimSuffix(f[RootFile], []byte("\n"))
-	f[KeysFile] = first
+	f[declarations.KeysFile] = first
 	delete(f, RootFile)
 	keys := testKeys(t)
-	if err := f.PutKeys(keys); err != nil || !bytes.HasPrefix(f[KeysFile], first) {
+	if err := PutKeys(f, keys); err != nil || !bytes.HasPrefix(f[declarations.KeysFile], first) {
 		t.Fatal("lost the Cluster already in keys.yaml", err)
 	}
-	if got, err := f.Draft(); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := Draft(f); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("existing cluster changed", err)
 	}
 	before := maps.Clone(f)
-	for i := 0; i < MaxFiles; i++ {
+	for i := 0; i < resources.MaxFiles; i++ {
 		keys[fmt.Sprintf("extra-%d", i)] = keys["master"]
 	}
-	if err := f.PutKeys(keys); err == nil || !reflect.DeepEqual(f, before) {
+	if err := PutKeys(f, keys); err == nil || !reflect.DeepEqual(f, before) {
 		t.Fatal("accepted excessive documents or changed input")
 	}
 }
@@ -355,11 +357,13 @@ func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
 func TestKeyRejections(t *testing.T) {
 	base := testKeys(t)
 	for name, edit := range map[string]func(coreapi.KeySet){
-		"recipient":          func(k coreapi.KeySet) { k["operator"] = k["machine"] },
-		"missing-machine":    func(k coreapi.KeySet) { delete(k, "machine") },
-		"missing-recovery":   func(k coreapi.KeySet) { delete(k, "master") },
-		"missing-operator":   func(k coreapi.KeySet) { delete(k, "operator") },
-		"unknown-type":       func(k coreapi.KeySet) { k["git-reader"] = coreapi.Key{"UNPRINTABLE", k["git-reader"].Encrypted} },
+		"recipient":        func(k coreapi.KeySet) { k["operator"] = k["machine"] },
+		"missing-machine":  func(k coreapi.KeySet) { delete(k, "machine") },
+		"missing-recovery": func(k coreapi.KeySet) { delete(k, "master") },
+		"missing-operator": func(k coreapi.KeySet) { delete(k, "operator") },
+		"unknown-type": func(k coreapi.KeySet) {
+			k["git-reader"] = coreapi.Key{Type: "UNPRINTABLE", Encrypted: k["git-reader"].Encrypted}
+		},
 		"third-age-identity": func(k coreapi.KeySet) { k["other"] = k["master"] },
 		"plaintext":          func(k coreapi.KeySet) { k["master"] = coreapi.Key{Encrypted: "UNPRINTABLE"} },
 		"truncated":          func(k coreapi.KeySet) { k["master"] = coreapi.Key{Encrypted: k["master"].Encrypted[:123]} },
@@ -369,20 +373,20 @@ func TestKeyRejections(t *testing.T) {
 			keys := maps.Clone(base)
 			edit(keys)
 			before := maps.Clone(f)
-			if err := f.PutKeys(keys); err == nil || strings.Contains(err.Error(), "UNPRINTABLE") || !reflect.DeepEqual(f, before) {
+			if err := PutKeys(f, keys); err == nil || strings.Contains(err.Error(), "UNPRINTABLE") || !reflect.DeepEqual(f, before) {
 				t.Fatal("unsafe or partial edit")
 			}
 			for id, key := range keys {
 				f["nested/"+id+".yaml"] = keyDoc(t, id, key)
 			}
 			reject(t, f)
-			if got, err := f.Keys(); err == nil || got != nil || strings.Contains(err.Error(), "UNPRINTABLE") {
+			if got, err := Keys(f); err == nil || got != nil || strings.Contains(err.Error(), "UNPRINTABLE") {
 				t.Fatal("invalid Key exposed sensitive data")
 			}
 		})
 	}
 	_, f := splitFixture(t)
-	if err := f.PutKeys(base); err != nil {
+	if err := PutKeys(f, base); err != nil {
 		t.Fatal(err)
 	}
 	doc := keyDoc(t, "master", base["master"])
@@ -391,10 +395,10 @@ func TestKeyRejections(t *testing.T) {
 		reject(t, f)
 	}
 	delete(f, "other.yaml")
-	data := f[KeysFile]
+	data := f[declarations.KeysFile]
 	for _, field := range []string{`publicKey: ""`, "privateKey: UNPRINTABLE", "encrypted: UNPRINTABLE"} {
 		invalid := bytes.Replace(doc, []byte("spec:\n"), []byte("spec:\n  "+field+"\n"), 1)
-		f[KeysFile] = bytes.Replace(data, doc, invalid, 1)
+		f[declarations.KeysFile] = bytes.Replace(data, doc, invalid, 1)
 		reject(t, f)
 	}
 }

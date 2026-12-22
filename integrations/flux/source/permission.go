@@ -10,7 +10,7 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 )
 
 const PermissionPrefix = "permission-"
@@ -32,7 +32,7 @@ func PermissionGrant(syncNS, name string, p editorapi.Permission, applicationUID
 		// grants only the current base resources, never ciphertext access.
 		group, resources := r.APIGroups[0], r.Resources
 		if slices.Contains(resources, "*") {
-			resources = intent.GroupResources(group)
+			resources = distribution.Catalog().GroupResources(group)
 		}
 		for _, resource := range resources {
 			rule.Resources = append(rule.Resources, editorapi.GitResource(group, resource))

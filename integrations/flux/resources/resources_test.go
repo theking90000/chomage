@@ -5,9 +5,10 @@ import (
 	"testing"
 
 	"github.com/google/cel-go/cel"
+
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 	"go.yaml.in/yaml/v3"
@@ -45,20 +46,20 @@ func TestPermissionAdmission(t *testing.T) {
 			t.Fatalf("admission for %v %v expected %t, got %v (%v)", groups, resources, want, value, err)
 		}
 	}
-	for _, d := range intent.ResourceKinds() {
+	for _, d := range distribution.Catalog().Kinds() {
 		check([]string{d.Group}, []string{d.Resource}, true)
 		check([]string{d.Group}, []string{"*"}, true)
 	}
-	check([]string{intent.CoreGroup}, editorapi.Subresources(), true)
-	check([]string{intent.EditorGroup}, []string{"keys/ciphertext"}, false)
-	check([]string{intent.CoreGroup}, []string{"machines", "networks"}, false)
-	check([]string{intent.CoreGroup, intent.NetworkingGroup}, []string{"machines"}, false)
+	check([]string{coreapi.Group}, editorapi.Subresources(), true)
+	check([]string{editorapi.Group}, []string{"keys/ciphertext"}, false)
+	check([]string{coreapi.Group}, []string{"machines", "networks"}, false)
+	check([]string{coreapi.Group, networkingapi.Group}, []string{"machines"}, false)
 	check([]string{"unknown.example.org"}, []string{"*"}, false)
 	check([]string{"http.example.org"}, []string{"httpmessages"}, true)
 	check([]string{"http.example.org"}, []string{"*"}, false)
 	check([]string{"http.example.org"}, []string{"machines/status"}, false)
 	check([]string{"other.chomage.dev"}, []string{"machines"}, false)
-	check([]string{intent.CoreGroup}, []string{"httpmessages"}, false)
+	check([]string{coreapi.Group}, []string{"httpmessages"}, false)
 }
 
 func TestSchemaInstaller(t *testing.T) {
@@ -104,7 +105,7 @@ func TestSchemaInstaller(t *testing.T) {
 		prior := fields{OwnerLabel: "unrelated"}
 		old := fields{"metadata": fields{"labels": prior}}
 		check(o, old, false)
-		prior["kustomize.toolkit.fluxcd.io/name"], prior["kustomize.toolkit.fluxcd.io/namespace"] = intent.CRDSource, intent.PlatformNamespace
+		prior["kustomize.toolkit.fluxcd.io/name"], prior["kustomize.toolkit.fluxcd.io/namespace"] = coreapi.CRDSource, coreapi.PlatformNamespace
 		check(o, old, true)
 		spec := o.Fields["spec"].(fields)
 		versions := spec["versions"].([]any)
@@ -203,12 +204,12 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		switch o.Metadata.Name {
 		case Operator, PermissionController, NetworkController:
 			kind := map[string]string{Operator: "Application", PermissionController: "Permission", NetworkController: "Network"}[o.Metadata.Name]
-			group := intent.Group(kind)
-			status := intent.ResourceName(group, kind) + "/status"
+			group := distribution.Group(kind)
+			status := distribution.ResourceName(group, kind) + "/status"
 			write := rules[1]
 			if o.Metadata.Name != Operator {
 				core := map[string][]string{PermissionController: {"applications"}, NetworkController: {"machines", "keys", "clusters", "clustermembers"}}
-				if len(rules) != 3 || !slices.Equal(rules[1]["apiGroups"].([]string), []string{intent.CoreGroup}) ||
+				if len(rules) != 3 || !slices.Equal(rules[1]["apiGroups"].([]string), []string{coreapi.Group}) ||
 					!slices.Equal(rules[1]["resources"].([]string), core[o.Metadata.Name]) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
 					t.Fatal("wrong core dependency access", o.Metadata.Name)
 				}
@@ -220,12 +221,12 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 			}
 		case OperatorSync:
 			ns, verbs = coreapi.DefaultSync, []string{"get"}
-			if len(rules) != 2 || !slices.Equal(rule["resourceNames"].([]string), []string{Binding, intent.CRDSource, intent.PlatformSource}) ||
-				!slices.Equal(rules[1]["resources"].([]string), []string{"ocirepositories"}) || !slices.Equal(rules[1]["resourceNames"].([]string), []string{intent.PlatformSource}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
+			if len(rules) != 2 || !slices.Equal(rule["resourceNames"].([]string), []string{Binding, coreapi.CRDSource, coreapi.PlatformSource}) ||
+				!slices.Equal(rules[1]["resources"].([]string), []string{"ocirepositories"}) || !slices.Equal(rules[1]["resourceNames"].([]string), []string{coreapi.PlatformSource}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
 				t.Fatal("operator observations require exact read-only access")
 			}
 		case SelfUpdate:
-			ns, named, verbs = intent.PlatformNamespace, intent.PlatformSource, []string{"get", "patch"}
+			ns, named, verbs = coreapi.PlatformNamespace, coreapi.PlatformSource, []string{"get", "patch"}
 		}
 		if o.Metadata.Namespace != ns || !slices.Equal(rule["resources"].([]string), want) || !slices.Equal(rule["verbs"].([]string), verbs) ||
 			named != "" && (len(rules) != 1 || !slices.Equal(rule["resourceNames"].([]string), []string{named})) {

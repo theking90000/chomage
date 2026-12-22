@@ -7,7 +7,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -77,7 +77,7 @@ func TestDelegatedAdmission(t *testing.T) {
 		}
 	}
 	for _, sync := range []bool{false, true} {
-		labels := fields{OwnerLabel: intent.WorkloadOwner, InstanceLabel: instance}
+		labels := fields{OwnerLabel: coreapi.WorkloadOwner, InstanceLabel: instance}
 		name := ExtensionReconciler
 		subject := fields{"name": name, "namespace": coreapi.DefaultSync, "kind": "ServiceAccount"}
 		verbs := []string{"get", "list", "watch", "create", "patch", "update", "delete"}
@@ -92,7 +92,7 @@ func TestDelegatedAdmission(t *testing.T) {
 		role := fields{"metadata": meta, "rules": []fields{rule}}
 		check(AccessController+"-roles", role, "CREATE", true)
 		check(AccessController+"-roles", role, "DELETE", true)
-		rule["apiGroups"] = []string{intent.CoreGroup}
+		rule["apiGroups"] = []string{coreapi.Group}
 		check(AccessController+"-roles", role, "CREATE", false)
 		rule["apiGroups"] = []string{"http.example.org"}
 		rule["resources"] = []string{"*"}
@@ -103,7 +103,7 @@ func TestDelegatedAdmission(t *testing.T) {
 		check(AccessController+"-rolebindings", binding, "CREATE", false)
 	}
 	labels := fields{coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: uid, InstanceLabel: instance, coreapi.RegistryLabel: "test"}
-	meta := fields{"labels": labels, "namespace": coreapi.DefaultWorkloads, "name": definitions.Name("web"), "ownerReferences": []fields{{"controller": true, "kind": "Application", "apiVersion": intent.APIVersion("Application"), "uid": uid, "name": "web"}}}
+	meta := fields{"labels": labels, "namespace": coreapi.DefaultWorkloads, "name": definitions.Name("web"), "ownerReferences": []fields{{"controller": true, "kind": "Application", "apiVersion": distribution.APIVersion("Application"), "uid": uid, "name": "web"}}}
 	src := definitions.Source("example.org/charts/http", "sha256:"+strings.Repeat("a", 64), "test", "")
 	ks := definitions.Sync("web", uid, instance)
 	for resource, spec := range map[string]fields{"ocirepositories": src, "kustomizations": ks} {

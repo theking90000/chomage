@@ -14,7 +14,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -49,7 +50,7 @@ func fluxSpec(spec any) kubernetes.Fields {
 
 // Kubernetes admission and registry clients consume the same bootstrap
 // decision. Never copy a credential or its contents into the approval map.
-func registryApprovals(c intent.Config) kubernetes.Object {
+func registryApprovals(c instance.Config) kubernetes.Object {
 	data := kubernetes.Fields{}
 	for name, r := range c.Registries {
 		data[name] = r.Repository
@@ -78,13 +79,13 @@ func PullSecret(namespace string, auth []byte) kubernetes.Object {
 
 // Keep each group's resources in its own rule. Combining the groups and
 // resources would authorize every pairing, including unrelated future APIs.
-func instanceRole(c intent.Config) kubernetes.Object {
+func instanceRole(c instance.Config) kubernetes.Object {
 	verbs := resourceVerbs()
 	var rules []kubernetes.Fields
 	var applications string
 	byGroup := map[string][]string{}
-	for _, d := range intent.ResourceKinds() {
-		if d.Group == intent.CoreGroup && d.Kind == "Application" {
+	for _, d := range distribution.Catalog().Kinds() {
+		if d.Group == coreapi.Group && d.Kind == "Application" {
 			applications = d.Resource
 			continue
 		}
@@ -95,14 +96,14 @@ func instanceRole(c intent.Config) kubernetes.Object {
 	}
 	// Application writes can delegate workload creation. Grant them separately.
 	if len(c.Applications) != 0 && applications != "" {
-		rules = append(rules, kubernetes.Fields{"apiGroups": []string{intent.CoreGroup}, "resources": []string{applications}, "verbs": verbs})
+		rules = append(rules, kubernetes.Fields{"apiGroups": []string{coreapi.Group}, "resources": []string{applications}, "verbs": verbs})
 	}
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", coreapi.DefaultWorkloads, Reconciler, kubernetes.Fields{"rules": rules})
 }
 
 // BindingResources contains platform objects only. Never serialize the returned
 // Secret to Git, a file, an apply annotation or a diagnostic.
-func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes.Object {
+func BindingResources(c instance.Config, identity, knownHosts []byte) []kubernetes.Object {
 	if c.GitOps == nil {
 		return nil
 	}
@@ -115,7 +116,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		for _, ns := range PlatformNamespaces() {
 			objects = append(objects, namespace(ns))
 		}
-		dependencies = []kustomizev1.DependencyReference{{Name: intent.CRDSource}}
+		dependencies = []kustomizev1.DependencyReference{{Name: coreapi.CRDSource}}
 	}
 	objects = append(objects,
 		kubernetes.Resource("v1", "ServiceAccount", syncNS, Reconciler, kubernetes.Fields{"automountServiceAccountToken": false}),
@@ -160,7 +161,7 @@ func resourceVerbs() []string {
 }
 
 // Owned labels the complete set of objects managed by bootstrap for this instance.
-func Owned(c intent.Config, objects []kubernetes.Object) []kubernetes.Object {
+func Owned(c instance.Config, objects []kubernetes.Object) []kubernetes.Object {
 	for i := range objects {
 		labels := objects[i].Metadata.Labels
 		if labels == nil {

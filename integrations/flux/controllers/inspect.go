@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -211,7 +211,7 @@ func inventory(ctx context.Context, k cluster, uid string) (map[string]object, e
 	return live, nil
 }
 
-func inspectInitial(ctx context.Context, k cluster, c intent.Config, live map[string]object, docs []object) (snapshot, error) {
+func inspectInitial(ctx context.Context, k cluster, c instance.Config, live map[string]object, docs []object) (snapshot, error) {
 	s := snapshot{uids: make(map[string]string)}
 	if len(live) > 0 && live["Namespace/"+namespace] == nil {
 		return s, fmt.Errorf("missing Flux namespace for surviving resources, %w", errForeign)

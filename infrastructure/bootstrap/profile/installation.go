@@ -12,7 +12,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -24,13 +24,13 @@ func (s *Session) MachineSSH() []byte {
 	return bytes.Clone(s.files["ssh"])
 }
 
-func (s *Session) matches(c intent.Config) bool {
+func (s *Session) matches(c instance.Config) bool {
 	return s != nil && s.runtime != nil && s.pair != nil && runtimeSubset(*s.runtime, c)
 }
 
 // A runtime projection can resolve unknown hardware and omit waiting
 // workers. It cannot change a reviewed constraint, endpoint or key.
-func runtimeSubset(full, c intent.Config) bool {
+func runtimeSubset(full, c instance.Config) bool {
 	pins := full.Cluster.Trust
 	t := c.Cluster.Trust
 	if t.TalosCA != pins.TalosCA || t.KubernetesCA != pins.KubernetesCA ||
@@ -43,7 +43,7 @@ func runtimeSubset(full, c intent.Config) bool {
 			return false
 		}
 	}
-	state := intent.Installation{Machines: c.Machines, SystemUID: t.SystemUID, Joining: t.Joining, Pending: t.Pending}
+	state := instance.Installation{Machines: c.Machines, SystemUID: t.SystemUID, Joining: t.Joining, Pending: t.Pending}
 	full.Cluster.Trust.ServiceAccountIssuer = t.ServiceAccountIssuer
 	return reflect.DeepEqual(c, state.View(full))
 }
@@ -63,7 +63,7 @@ func matchesMachine(name string, want, got coreapi.Machine) bool {
 		(want.NeedsDiscovery() || want.Identity == got.Identity)
 }
 
-func clientRequest(c intent.Config, signers []byte) (talosconfig.Request, error) {
+func clientRequest(c instance.Config, signers []byte) (talosconfig.Request, error) {
 	if !c.Tunnel.HasManagementPeer() || len(signers) == 0 {
 		return talosconfig.Request{}, errOwner
 	}
@@ -79,7 +79,7 @@ func clientRequest(c intent.Config, signers []byte) (talosconfig.Request, error)
 
 // Client profiles combine the declared endpoint with credentials issued by
 // the existing signers. These profiles live only for this invocation.
-func (s *Session) issueClients(ctx context.Context, c *intent.Config) (*observe.Profiles, error) {
+func (s *Session) issueClients(ctx context.Context, c *instance.Config) (*observe.Profiles, error) {
 	r, err := clientRequest(*c, s.files["talos-secrets.yaml"])
 	if err != nil {
 		return nil, err
@@ -99,12 +99,12 @@ func (s *Session) issueClients(ctx context.Context, c *intent.Config) (*observe.
 
 // KubernetesTLS supplies only the verified invocation's client credential
 // for private API readiness checks. No signing key leaves the profile.
-func (s *Session) KubernetesTLS(c intent.Config) (*tls.Config, error) {
+func (s *Session) KubernetesTLS(c instance.Config) (*tls.Config, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}
 	cfg, err := clientcmd.RESTConfigFromKubeConfig(s.pair.Kubernetes)
-	if err != nil || cfg.Insecure || cfg.ServerName != intent.KubernetesServerName || len(cfg.CAData) == 0 || len(cfg.CertData) == 0 || len(cfg.KeyData) == 0 {
+	if err != nil || cfg.Insecure || cfg.ServerName != instance.KubernetesServerName || len(cfg.CAData) == 0 || len(cfg.CertData) == 0 || len(cfg.KeyData) == 0 {
 		return nil, errDesired
 	}
 	t, err := rest.TLSConfigFor(cfg)
@@ -114,15 +114,15 @@ func (s *Session) KubernetesTLS(c intent.Config) (*tls.Config, error) {
 	return t, nil
 }
 
-func (s *Session) installationMatches(c intent.Config) bool {
+func (s *Session) installationMatches(c instance.Config) bool {
 	return s.matches(c) && c.ValidateCredentials() == nil
 }
 
 // MachineConfig renders only for a caller-verified in-memory installation
 // target. The caller clears the result after transfer to Debian.
-func (s *Session) MachineConfig(ctx context.Context, c intent.Config) ([]byte, error) {
+func (s *Session) MachineConfig(ctx context.Context, c instance.Config) ([]byte, error) {
 	name := c.InstallTarget()
-	if !s.installationMatches(c) || c.Cluster.Trust.Pending != intent.Installing ||
+	if !s.installationMatches(c) || c.Cluster.Trust.Pending != instance.Installing ||
 		!s.runtime.Machines[name].MatchesDiscovery(name, c.Machines[name]) {
 		return nil, errDesired
 	}

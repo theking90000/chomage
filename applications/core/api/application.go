@@ -143,3 +143,14 @@ func DeliveryPrerequisites(applications map[string]Application, registries map[s
 	}
 	return nil
 }
+
+// ValidateApplicationChanges protects workloads during a Git edit. Flux
+// uninstalls an existing release when its target namespace changes.
+func ValidateApplicationChanges(before, after map[string]Application) error {
+	for name, app := range after {
+		if old, exists := before[name]; exists && old.Namespace != app.Namespace {
+			return errors.New("Application placement is immutable. Migrate the workload and data explicitly")
+		}
+	}
+	return nil
+}

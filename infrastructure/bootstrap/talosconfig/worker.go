@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // A worker receives the public CA certificate alone. Require a canonical
@@ -33,7 +33,7 @@ func workerCA(raw []byte, pin string) bool {
 // installer, disk, host, role and SANs. Pin every remaining field of the
 // native worker configuration. In particular there are no arbitrary
 // labels, taints, volumes, extra arguments, control plane keys or etcd.
-func verifyWorkerDocuments(docs map[string]object, r Request, trust intent.Trust) bool {
+func verifyWorkerDocuments(docs map[string]object, r Request, trust instance.Trust) bool {
 	root := docs[""]
 	machine, _ := root["machine"].(object)
 	cluster, _ := root["cluster"].(object)

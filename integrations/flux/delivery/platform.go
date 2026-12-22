@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -23,7 +23,7 @@ const platformSync = "platform Kustomization at the selected bundle revision"
 // Require the same unique Cluster and platform Application as the checkout.
 // The instance Kustomization's status alone cannot prove these still exist.
 func (k client) liveDeclarations(ctx context.Context) (kubernetes.Fields, deliveryState, error) {
-	cluster := kubernetes.Resource(intent.APIVersion("Cluster"), "Cluster", coreapi.DefaultWorkloads, k.config.Cluster.Name, nil)
+	cluster := kubernetes.Resource(distribution.APIVersion("Cluster"), "Cluster", coreapi.DefaultWorkloads, k.config.Cluster.Name, nil)
 	clusters, err := k.list(ctx, cluster.APIVersion, cluster.Kind, collection(cluster))
 	if err != nil {
 		return nil, deliveryState{}, fmt.Errorf("cannot observe the live Cluster for platform delegation, %w", observe.ErrRead)
@@ -35,7 +35,7 @@ func (k client) liveDeclarations(ctx context.Context) (kubernetes.Fields, delive
 	if !valid || enabled != k.config.Cluster.Operator.SelfUpdate {
 		return nil, deliveryState{"stale Cluster self-update delegation, check the applied Git revision", blocked}, nil
 	}
-	app, err := k.get(ctx, kubernetes.Resource(intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, coreapi.PlatformName, nil))
+	app, err := k.get(ctx, kubernetes.Resource(distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, coreapi.PlatformName, nil))
 	if err != nil {
 		return nil, deliveryState{}, fmt.Errorf("cannot observe the live platform Application, %w", observe.ErrRead)
 	}
@@ -114,7 +114,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 			return fluxWait(sync, revision, platformSync), nil
 		}
 	}
-	const ns = intent.PlatformNamespace
+	const ns = coreapi.PlatformNamespace
 	components := flux.PlatformComponents()
 	var objects []kubernetes.Object
 	for _, component := range components {
@@ -131,7 +131,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 	for i, component := range components {
 		release := live[i]
 		spec := child(release, "spec")
-		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || !component.ValidRelease(spec, k.config.PullRegistry())) {
+		if release != nil && (!fluxsource.SyncedBy(release, coreapi.PlatformSource, ns) || !component.ValidRelease(spec, k.config.PullRegistry())) {
 			checks[i] = componentCheck{
 				ComponentStatus{component.Name, "Blocked", "unverified ownership, installer or chart"},
 				deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + component.Name, blocked},
@@ -144,7 +144,7 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 			values := child(spec, "values")
 			if component.Name == flux.Editor && field(values, "binding") != coreapi.DefaultSync+"/"+flux.Binding {
 				checks[i].block("editor HelmRelease targets an unexpected Git binding")
-			} else if component.Chart == intent.OperatorPackage && field(values, "workloadNamespace") != coreapi.DefaultWorkloads {
+			} else if component.Chart == coreapi.OperatorPackage && field(values, "workloadNamespace") != coreapi.DefaultWorkloads {
 				checks[i].block(component.Name + " HelmRelease targets an unexpected workload namespace")
 			}
 		case "Missing":
@@ -233,7 +233,7 @@ func (c *componentCheck) deployment(controller flux.PlatformComponent, values, d
 	case !complete || pod.ServiceAccountName != name || len(pod.Containers) != 1 || pod.Containers[0].Name != controller.Chart || pod.Containers[0].Image != want:
 		c.status.State, c.status.Reason = "Pending", "waiting for Deployment rollout at the selected image"
 		c.wait.message = "waiting for Deployment/" + name + " rollout at the selected image"
-	case controller.Chart == intent.OperatorPackage && !slices.Equal(pod.Containers[0].Args, []string{coreapi.DefaultWorkloads}):
+	case controller.Chart == coreapi.OperatorPackage && !slices.Equal(pod.Containers[0].Args, []string{coreapi.DefaultWorkloads}):
 		c.block("Deployment/" + name + " has unexpected controller or workload namespace arguments")
 	}
 	return nil

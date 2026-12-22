@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"bytes"
@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/distribution"
 )
 
 func TestOptionalPlatform(t *testing.T) {
@@ -16,13 +18,13 @@ func TestOptionalPlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err = files.Draft()
+	c, err = Draft(files)
 	if err != nil || c.DeliveryPrerequisites() == nil {
 		t.Fatal("expected valid inventory awaiting a release", err)
 	}
 	registry := files["registry-mirror.yaml"]
 	files["registry-mirror.yaml"] = append(bytes.Clone(registry), []byte("  credential: missing\n")...)
-	if _, err = files.Draft(); err == nil {
+	if _, err = Draft(files); err == nil {
 		t.Fatal("accepted missing registry key")
 	}
 	files["registry-mirror.yaml"] = registry
@@ -30,27 +32,27 @@ func TestOptionalPlatform(t *testing.T) {
 	files[stream] = files[RootFile]
 	delete(files, RootFile)
 	app := coreapi.Application{Package: coreapi.Package{Registry: "mirror", Name: "releases/chomage"}, Version: "123.4.5", Digest: "sha256:" + strings.Repeat("f", 64)}
-	path, err := files.Declare("Application", coreapi.PlatformName, app)
+	path, err := Declare(files, "Application", coreapi.PlatformName, app)
 	if err != nil || path != stream {
 		t.Fatal("expected the Cluster stream", err)
 	}
-	c, err = files.Draft()
+	c, err = Draft(files)
 	if err != nil || c.PlatformRef() != prefix+"/releases/chomage@"+app.Digest {
 		t.Fatal("wrong platform reference", err)
 	}
 	original := files[stream]
 	for _, bad := range [][2]string{{app.Digest, "latest"}, {app.Version, "edge"}, {"registry: mirror", "registry: missing"}} {
 		files[stream] = bytes.Replace(original, []byte(bad[0]), []byte(bad[1]), 1)
-		if _, err = files.Draft(); err == nil {
+		if _, err = Draft(files); err == nil {
 			t.Error("accepted invalid platform", bad)
 		}
 	}
 	files[stream] = original
-	files["duplicate.yaml"], err = Encode(NewResource("Application", coreapi.PlatformName, app))
+	files["duplicate.yaml"], err = resources.Encode(distribution.NewResource("Application", coreapi.PlatformName, app))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = files.Draft(); err == nil {
+	if _, err = Draft(files); err == nil {
 		t.Fatal("accepted duplicate pin")
 	}
 }
@@ -64,7 +66,7 @@ func TestExplicitPackageLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := files.Compile()
+	got, err := Compile(files)
 	if err != nil || got.PlatformRef() != "registry.example.org/other/custom/production/stack@"+pin.Digest {
 		t.Fatal("package location was inferred from the Cluster or application name", err)
 	}
@@ -75,7 +77,7 @@ func TestExplicitPackageLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withPackage, err := roundTrip.Compile()
+	withPackage, err := Compile(roundTrip)
 	if err != nil || withPackage.PlatformRef() != got.PlatformRef() {
 		t.Fatal("package location changed during round trip", err)
 	}

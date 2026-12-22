@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -20,7 +20,7 @@ const maxNetworkDocs = 60
 
 // Only wg0 participates in Kubernetes. Additional networks carry no
 // recovery identity, cluster firewall grants, or CNI configuration.
-func additionalNetworks(c intent.Config, host string, keys map[string][]byte) ([]object, error) {
+func additionalNetworks(c instance.Config, host string, keys map[string][]byte) ([]object, error) {
 	docs := clusterAccessRules(c, host)
 	priority := firstNetworkRule
 	rule := func(input, destination string, allow bool) {
@@ -96,7 +96,7 @@ func additionalNetworks(c intent.Config, host string, keys map[string][]byte) ([
 }
 
 // Bind only the local private keys, checked against the public inventory.
-func (r *Request) AttachNetworks(c intent.Config, host string, keys map[string][]byte) error {
+func (r *Request) AttachNetworks(c instance.Config, host string, keys map[string][]byte) error {
 	var err error
 	r.additional, err = additionalNetworks(c, host, keys)
 	return err

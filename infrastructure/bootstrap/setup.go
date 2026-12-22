@@ -8,7 +8,8 @@ import (
 	"os"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/scaffold"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
@@ -34,7 +35,7 @@ func exportConfig(ctx context.Context, args []string, out io.Writer) error {
 	case "wireguard":
 		data, err = profile.WireGuardConfig(".", name)
 	case "kubeconfig":
-		err = withPlatform(ctx, 6443, func(ctx context.Context, c intent.Config, session *profile.Session) error {
+		err = withPlatform(ctx, 6443, func(ctx context.Context, c instance.Config, session *profile.Session) error {
 			if _, ok := c.KubernetesAccess[name]; !ok {
 				return fmt.Errorf("KubernetesAccess %s not found in the instance checkout", name)
 			}
@@ -71,11 +72,11 @@ func recoverProfile(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) != 1 || args[0] != "check" {
 		return errors.New("use chomage recovery check")
 	}
-	files, err := intent.ReadFiles(".")
+	files, err := resources.ReadFiles(".")
 	if err != nil {
 		return err
 	}
-	c, err := files.Draft()
+	c, err := instance.Draft(files)
 	if err != nil {
 		return err
 	}

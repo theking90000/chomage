@@ -10,6 +10,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun/netstack"
 	"net"
 	"net/netip"
 	"slices"
@@ -17,19 +20,15 @@ import (
 	"syscall"
 	"time"
 
-	"golang.zx2c4.com/wireguard/conn"
-	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun/netstack"
-
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 type KeySource interface {
-	OperatorKey(intent.Config) ([]byte, error)
-	TalosTLS(intent.Config) (*tls.Config, error)
-	KubernetesTLS(intent.Config) (*tls.Config, error)
+	OperatorKey(instance.Config) ([]byte, error)
+	TalosTLS(instance.Config) (*tls.Config, error)
+	KubernetesTLS(instance.Config) (*tls.Config, error)
 }
 
 var (
@@ -39,7 +38,7 @@ var (
 
 // Open binds the recovery peer and declared API endpoints to this context.
 // Its caller must close the transport after the last client exits.
-func Open(ctx context.Context, c intent.Config, source KeySource) (context.Context, func(), error) {
+func Open(ctx context.Context, c instance.Config, source KeySource) (context.Context, func(), error) {
 	t := c.Tunnel
 	if !t.HasManagementPeer() {
 		return ctx, nil, errTransport
@@ -157,7 +156,7 @@ func (d destinations) allows(dst netip.AddrPort) bool {
 
 // A listener on a worker or an external peer grants no management route.
 // WireGuard authenticates each control plane directly on its own /32.
-func recoveryPeers(c intent.Config) (destinations, []byte, error) {
+func recoveryPeers(c instance.Config) (destinations, []byte, error) {
 	t := c.Tunnel
 	targets := destinations{}
 	var peers []byte
@@ -186,7 +185,7 @@ func recoveryPeers(c intent.Config) (destinations, []byte, error) {
 
 // Select probes only declared control planes, before sending a command.
 // A successful read does not establish hardware identity or membership.
-func Select(ctx context.Context, c intent.Config, port uint16) (string, error) {
+func Select(ctx context.Context, c instance.Config, port uint16) (string, error) {
 	t := c.Tunnel
 	if !t.HasManagementPeer() || (port != 50000 && port != 6443) {
 		return "", errTransport
@@ -206,7 +205,7 @@ func Select(ctx context.Context, c intent.Config, port uint16) (string, error) {
 // SelectForEnrollment also requires a working Talos proxy. An incoming
 // member can answer Talos before Kubernetes has joined, and a working
 // Kubernetes listener alone cannot establish that Talos is responsive.
-func SelectForEnrollment(ctx context.Context, c intent.Config) (string, error) {
+func SelectForEnrollment(ctx context.Context, c instance.Config) (string, error) {
 	if len(c.ControlPlanes()) <= 1 {
 		return Select(ctx, c, 6443)
 	}
@@ -243,7 +242,7 @@ type readinessKey struct{}
 
 const probeTimeout = 4 * time.Second
 
-func selectEndpoint(ctx context.Context, c intent.Config, port uint16, ready readiness, needsTalos bool) (string, error) {
+func selectEndpoint(ctx context.Context, c instance.Config, port uint16, ready readiness, needsTalos bool) (string, error) {
 	t := c.Tunnel
 	planes := c.ControlPlanes()
 	timeout := probeTimeout

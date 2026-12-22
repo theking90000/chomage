@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"reflect"
@@ -23,7 +23,7 @@ spec:
       verbs: [get, patch]
 `
 	f["other/names.yaml"] = []byte(raw)
-	got, err := f.Compile()
+	got, err := Compile(f)
 	if err != nil || len(got.KubernetesAccess["alice"].Rules) != 2 || len(got.ClusterAccess) != 0 {
 		t.Fatal("independent access declaration", err)
 	}
@@ -31,21 +31,21 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	round, err := split.Compile()
+	round, err := Compile(split)
 	if err != nil || !reflect.DeepEqual(round.KubernetesAccess, got.KubernetesAccess) {
 		t.Fatal("round trip", err)
 	}
 	prefix, _, _ := strings.Cut(raw, "  rules:")
 	for _, role := range []string{"view", "cluster-admin"} {
 		f["other/names.yaml"] = []byte(prefix + "  clusterRole: " + role + "\n")
-		wide, err := f.Compile()
+		wide, err := Compile(f)
 		if err != nil || wide.KubernetesAccess["alice"].ClusterRole != role {
 			t.Fatal("cluster role", role, err)
 		}
 	}
 	for _, invalid := range []string{"", "clusterRole: edit", "clusterRole: '*'", "clusterRole: cluster-admin\n  rules: []"} {
 		f["other/names.yaml"] = []byte(prefix + "  " + invalid + "\n")
-		if _, err := f.Draft(); err == nil {
+		if _, err := Draft(f); err == nil {
 			t.Errorf("accepted %q", invalid)
 		}
 	}
@@ -60,7 +60,7 @@ spec:
 		{"[get, patch]", "[get, true]"}, {"[get, patch]", "[get, patch]\n      groups: [system:masters]"},
 	} {
 		f["other/names.yaml"] = []byte(strings.Replace(raw, change[0], change[1], 1))
-		if _, err := f.Draft(); err == nil {
+		if _, err := Draft(f); err == nil {
 			t.Errorf("accepted %v", change)
 		}
 	}

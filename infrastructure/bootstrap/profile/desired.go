@@ -2,30 +2,30 @@ package profile
 
 import (
 	"context"
+	"filippo.io/age"
 	"maps"
 	"reflect"
 
-	"filippo.io/age"
-
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
 
-func readDesired(root string) (intent.Config, coreapi.KeySet, error) {
-	docs, err := intent.ReadFiles(root)
+func readDesired(root string) (instance.Config, coreapi.KeySet, error) {
+	docs, err := resources.ReadFiles(root)
 	if err != nil {
-		return intent.Config{}, nil, err
+		return instance.Config{}, nil, err
 	}
-	c, err := docs.Draft()
+	c, err := instance.Draft(docs)
 	if err != nil {
-		return intent.Config{}, nil, err
+		return instance.Config{}, nil, err
 	}
-	keys, err := docs.Keys()
+	keys, err := instance.Keys(docs)
 	if err != nil || keys == nil {
-		return intent.Config{}, nil, errDesired
+		return instance.Config{}, nil, errDesired
 	}
 	return c, keys, nil
 }
@@ -43,7 +43,7 @@ func unlockMaster(ring coreapi.KeySet) (*age.X25519Identity, error) {
 	return openIdentity(ring["master"], id)
 }
 
-func OpenDesired(ctx context.Context, root string, c intent.Config) (*Session, error) {
+func OpenDesired(ctx context.Context, root string, c instance.Config) (*Session, error) {
 	current, ring, err := readDesired(root)
 	if err != nil || !reflect.DeepEqual(current, c) {
 		return nil, errDesired
@@ -66,7 +66,7 @@ func OpenDesired(ctx context.Context, root string, c intent.Config) (*Session, e
 	return s, nil
 }
 
-func (s *Session) Verify(root string, c intent.Config) error {
+func (s *Session) Verify(root string, c instance.Config) error {
 	current, ring, err := readDesired(root)
 	if err != nil || s.desired == nil || !reflect.DeepEqual(current, *s.desired) || !reflect.DeepEqual(current, c) || !maps.Equal(ring, s.ring) {
 		return errDesired
@@ -76,8 +76,8 @@ func (s *Session) Verify(root string, c intent.Config) error {
 
 // Validate a proposed transaction before showing the diff. The password
 // recipient and both identities remain unchanged during resource creation.
-func (s *Session) CheckProposal(files intent.Files, c intent.Config) error {
-	ring, err := files.Keys()
+func (s *Session) CheckProposal(files resources.Files, c instance.Config) error {
+	ring, err := instance.Keys(files)
 	if err != nil {
 		return err
 	}
@@ -96,19 +96,19 @@ func (s *Session) CheckProposal(files intent.Files, c intent.Config) error {
 
 // Issue temporary clients from the signers and the current private endpoint.
 // No generated client, CA fingerprint or runtime projection is written to Git.
-func (s *Session) Bootstrap(ctx context.Context) (intent.Config, error) {
+func (s *Session) Bootstrap(ctx context.Context) (instance.Config, error) {
 	c, err := s.desired.Bootstrap(s.public, s.ring)
 	if err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
 	return s.clientsFor(ctx, c)
 }
 
 // SelectGateway reissues temporary profiles for a declared direct path.
 // The TLS client checks the selected private IP against the same signers.
-func (s *Session) SelectGateway(ctx context.Context, name string) (intent.Config, error) {
+func (s *Session) SelectGateway(ctx context.Context, name string) (instance.Config, error) {
 	if s.runtime == nil || !s.runtime.Tunnel.RecoveryEndpoint(name) || s.runtime.Machines[name].Role != "controlplane" {
-		return intent.Config{}, errDesired
+		return instance.Config{}, errDesired
 	}
 	c := *s.runtime
 	if c.Tunnel.Hub == name {
@@ -121,10 +121,10 @@ func (s *Session) SelectGateway(ctx context.Context, name string) (intent.Config
 	return s.clientsFor(ctx, c)
 }
 
-func (s *Session) clientsFor(ctx context.Context, c intent.Config) (intent.Config, error) {
+func (s *Session) clientsFor(ctx context.Context, c instance.Config) (instance.Config, error) {
 	pair, err := s.issueClients(ctx, &c)
 	if err != nil {
-		return intent.Config{}, err
+		return instance.Config{}, err
 	}
 	s.pair.Clear()
 	s.pair = pair
@@ -134,8 +134,8 @@ func (s *Session) clientsFor(ctx context.Context, c intent.Config) (intent.Confi
 
 // GatewayProfiles retains independent client pairs so the watcher
 // can change proxies without keeping the master identity or signers unlocked.
-func (s *Session) GatewayProfiles(ctx context.Context, c intent.Config) (map[string]intent.Config, map[string]*observe.Profiles, error) {
-	configs := map[string]intent.Config{}
+func (s *Session) GatewayProfiles(ctx context.Context, c instance.Config) (map[string]instance.Config, map[string]*observe.Profiles, error) {
+	configs := map[string]instance.Config{}
 	s.gateways = make(map[string]*observe.Profiles)
 	for _, name := range c.ControlPlanes() {
 		if !c.Tunnel.RecoveryEndpoint(name) {
@@ -164,7 +164,7 @@ func (s *Session) GatewayProfiles(ctx context.Context, c intent.Config) (map[str
 }
 
 // KubernetesClient opens the private API with the temporary operator profile.
-func (s *Session) KubernetesClient(c intent.Config) (*observe.Kubernetes, error) {
+func (s *Session) KubernetesClient(c instance.Config) (*observe.Kubernetes, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}
@@ -173,7 +173,7 @@ func (s *Session) KubernetesClient(c intent.Config) (*observe.Kubernetes, error)
 
 // UserConfig issues only a named, verified KubernetesAccess client. The
 // caller supplies the observed UID and clears the exported file after use.
-func (s *Session) UserConfig(ctx context.Context, c intent.Config, name, uid string) ([]byte, error) {
+func (s *Session) UserConfig(ctx context.Context, c instance.Config, name, uid string) ([]byte, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}

@@ -4,27 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"golang.org/x/term"
 	"os"
 	"strings"
 
-	"golang.org/x/term"
-
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/distribution"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/integrations/flux/release"
 )
 
-func (t form) registry(ctx context.Context, files intent.Files, c intent.Config, keys *profile.Session) error {
+func (t form) registry(ctx context.Context, files resources.Files, c instance.Config, keys *profile.Session) error {
 	name, err := t.askDefault(ctx, "Registry name", soleName(c.Registries))
 	if err != nil {
 		return err
 	}
 	r, existing := c.Registries[name]
 	if !existing {
-		r.Repository, err = t.askDefault(ctx, "Registry repository prefix", intent.DefaultRegistry)
+		r.Repository, err = t.askDefault(ctx, "Registry repository prefix", distribution.DefaultRegistry)
 		if err != nil {
 			return err
 		}
@@ -50,7 +50,7 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 			if existing {
 				return nil
 			}
-			_, err = files.StageDeclaration(intent.ID("Registry", name), r)
+			_, err = instance.StageDeclaration(files, distribution.ID("Registry", name), r)
 			return err
 		}
 		r.Credential = name + "-pull"
@@ -85,8 +85,8 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 	return t.initialRelease(ctx, files, c, app)
 }
 
-func (t form) initialRelease(ctx context.Context, files intent.Files, c intent.Config, app coreapi.Application) error {
-	if _, err := files.StageDeclaration(intent.ID("Application", coreapi.PlatformName), app); err != nil {
+func (t form) initialRelease(ctx context.Context, files resources.Files, c instance.Config, app coreapi.Application) error {
+	if _, err := instance.StageDeclaration(files, distribution.ID("Application", coreapi.PlatformName), app); err != nil {
 		return err
 	}
 	fmt.Fprintln(t.Out, "Selected Chomage", app.Version, app.Digest)

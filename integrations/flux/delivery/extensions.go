@@ -7,7 +7,7 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -54,9 +54,9 @@ func (k client) permissionCatalog(ctx context.Context) (*catalog.Catalog, error)
 		}
 		return apps, nil
 	}
-	selected, err := definitions.Discover(ctx, intent.DistributionCatalog(), get, list)
+	selected, err := definitions.Discover(ctx, distribution.Catalog(), get, list)
 	if errors.Is(err, errPendingRegistry) {
-		return intent.DistributionCatalog(), err
+		return distribution.Catalog(), err
 	}
 	return selected, err
 }

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -22,26 +22,26 @@ import (
 // Git.
 type proof struct {
 	boot  string
-	start func(context.Context, intent.Config, func(context.Context) error) error
+	start func(context.Context, instance.Config, func(context.Context) error) error
 }
 
 type operations struct {
-	replacement func(context.Context, intent.Config, *observe.Profiles, string) (replacement, error)
-	removeVoter func(context.Context, intent.Config, observe.Access, uint64) error
+	replacement func(context.Context, instance.Config, *observe.Profiles, string) (replacement, error)
+	removeVoter func(context.Context, instance.Config, observe.Access, uint64) error
 	deleteNode  func(context.Context, observe.Access, string, []byte) error
-	beforeJoin  func(context.Context, *installer, intent.Config) (string, error)
-	machine     func(context.Context, intent.Config, *observe.Profiles, string) (coreapi.Machine, error)
-	membership  func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error)
+	beforeJoin  func(context.Context, *installer, instance.Config) (string, error)
+	machine     func(context.Context, instance.Config, *observe.Profiles, string) (coreapi.Machine, error)
+	membership  func(context.Context, instance.Config, *observe.Profiles) (observe.Membership, error)
 	probe       hostProbe
 	host        hostVerification
 	inspect     func(context.Context, debian.Target, []byte) (debian.Facts, error)
 	fetch       func(context.Context, artifacts.Release) (string, error)
 	boot        func(context.Context, debian.RAMBootRequest, []byte) error
-	check       func(context.Context, intent.Config, *observe.Profiles) (proof, error)
-	ready       func(context.Context, intent.Config, *observe.Profiles) (string, error)
-	members     func(context.Context, intent.Config, *observe.Profiles) error
-	joined      func(context.Context, intent.Config, *observe.Profiles) (string, error)
-	peers       func(context.Context, intent.Config, *observe.Profiles, peering.Review) error
+	check       func(context.Context, instance.Config, *observe.Profiles) (proof, error)
+	ready       func(context.Context, instance.Config, *observe.Profiles) (string, error)
+	members     func(context.Context, instance.Config, *observe.Profiles) error
+	joined      func(context.Context, instance.Config, *observe.Profiles) (string, error)
+	peers       func(context.Context, instance.Config, *observe.Profiles, peering.Review) error
 }
 
 func realOperations() operations {
@@ -63,12 +63,12 @@ func realOperations() operations {
 			return debian.Inspect(ctx, t, key)
 		},
 		fetch: fetch, boot: debian.BootRAM,
-		check: func(ctx context.Context, c intent.Config, pair *observe.Profiles) (proof, error) {
+		check: func(ctx context.Context, c instance.Config, pair *observe.Profiles) (proof, error) {
 			p, err := commission.Check(ctx, c, pair)
 			if err != nil {
 				return proof{}, err
 			}
-			return proof{boot: p.BootID(), start: func(ctx context.Context, next intent.Config, verify func(context.Context) error) error {
+			return proof{boot: p.BootID(), start: func(ctx context.Context, next instance.Config, verify func(context.Context) error) error {
 				return commission.Bootstrap(ctx, next, pair, p, verify)
 			}}, nil
 		},

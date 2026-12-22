@@ -9,7 +9,8 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/machines/peering"
@@ -21,11 +22,11 @@ import (
 // Run on a trusted host outside Kubernetes. Retain only temporary clients,
 // the private recovery tunnel and read-only Git access between observations.
 func watchRelays(ctx context.Context, network, ns string, out io.Writer) error {
-	files, err := intent.ReadFiles(".")
+	files, err := resources.ReadFiles(".")
 	if err != nil {
 		return err
 	}
-	c, err := files.Draft()
+	c, err := instance.Draft(files)
 	if err != nil {
 		return err
 	}
@@ -102,7 +103,7 @@ func watchRelays(ctx context.Context, network, ns string, out io.Writer) error {
 	return nil
 }
 
-func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Config, pair *observe.Profiles, network, ns string, uid *string) (string, error) {
+func reconcileRelays(ctx context.Context, source gitaccess.Source, c instance.Config, pair *observe.Profiles, network, ns string, uid *string) (string, error) {
 	lock, err := gitaccess.LockCheckout(source.Directory())
 	if err != nil {
 		return "", err
@@ -129,7 +130,7 @@ func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Conf
 		t = c.Tunnel
 	}
 	var targets []relayTarget
-	state := intent.Installation{SystemUID: live.UID, Machines: c.Machines}
+	state := instance.Installation{SystemUID: live.UID, Machines: c.Machines}
 	c = state.View(c)
 	for _, name := range c.Names() {
 		peer, ok := t.Peers[name]

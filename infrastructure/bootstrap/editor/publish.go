@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"maps"
 
-	editing "github.com/theking90000/chomage/configuration/editor"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/integrations/gitaccess"
@@ -20,12 +20,12 @@ type upstream interface {
 
 type transaction struct {
 	checkout gitaccess.Checkout
-	current  intent.Config
+	current  instance.Config
 	remote   upstream
 }
 
-func proposal(ctx context.Context, ui review.Terminal, original intent.Files, c intent.Config, keys *profile.Session, kind string) (intent.Files, intent.Config, error) {
-	files, next, err := editing.Transact(original, func(files intent.Files) error {
+func proposal(ctx context.Context, ui review.Terminal, original resources.Files, c instance.Config, keys *profile.Session, kind string) (resources.Files, instance.Config, error) {
+	files, next, err := instance.Transact(original, func(files resources.Files) error {
 		return ui.Interactive(func(t review.Terminal) error {
 			return form{t}.declare(ctx, files, c, keys, kind)
 		})
@@ -41,7 +41,7 @@ func proposal(ctx context.Context, ui review.Terminal, original intent.Files, c 
 
 // A create operation publishes one reviewed commit. Earlier manual commits
 // belong to the user and must already be on the remote branch.
-func (s *transaction) publish(ctx context.Context, ui review.Terminal, original, next intent.Files, desired intent.Config) error {
+func (s *transaction) publish(ctx context.Context, ui review.Terminal, original, next resources.Files, desired instance.Config) error {
 	previous := s.checkout.Revision()
 	checkHead := func() error {
 		head, err := s.remote.Head(ctx)
@@ -84,7 +84,7 @@ func (s *transaction) publish(ctx context.Context, ui review.Terminal, original,
 	return s.checkout.Source(s.current, s.remote.Head).Verify(ctx)
 }
 
-func prepare(ctx context.Context, root string, c intent.Config, keys *profile.Session, ui review.Terminal, kind string) error {
+func prepare(ctx context.Context, root string, c instance.Config, keys *profile.Session, ui review.Terminal, kind string) error {
 	lock, err := gitaccess.LockCheckout(root)
 	if err != nil {
 		return err
@@ -93,7 +93,7 @@ func prepare(ctx context.Context, root string, c intent.Config, keys *profile.Se
 	if err = keys.Verify(root, c); err != nil {
 		return err
 	}
-	original, err := intent.ReadFiles(root)
+	original, err := resources.ReadFiles(root)
 	if err != nil {
 		return err
 	}

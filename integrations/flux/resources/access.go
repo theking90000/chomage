@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -14,8 +14,8 @@ const accessAPI = accessRBAC + "/v1"
 // Neither consumer of the live catalog needs registry credentials.
 func discoveryRules() []kubernetes.Fields {
 	return []kubernetes.Fields{
-		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications"}, "verbs": []string{"get", "list"}},
-		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"registries"}, "verbs": []string{"get"}},
+		{"apiGroups": []string{coreapi.Group}, "resources": []string{"applications"}, "verbs": []string{"get", "list"}},
+		{"apiGroups": []string{coreapi.Group}, "resources": []string{"registries"}, "verbs": []string{"get"}},
 		{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get"}},
 		{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "verbs": []string{"get"}},
 		{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "verbs": []string{"get"}},
@@ -34,7 +34,7 @@ func clusterGrant(ns, account string, rules ...kubernetes.Fields) []kubernetes.O
 	}
 }
 
-func accessResources(c intent.Config) []kubernetes.Object {
+func accessResources(c instance.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const apps = coreapi.DefaultWorkloads
 	const name = AccessController

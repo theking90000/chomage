@@ -2,7 +2,6 @@ package resources
 
 import (
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -64,7 +63,7 @@ func WorkloadAccess(instance, target, uid string) []kubernetes.Object {
 			labels = map[string]string{}
 			objects[i].Metadata.Labels = labels
 		}
-		labels[OwnerLabel] = intent.WorkloadOwner
+		labels[OwnerLabel] = coreapi.WorkloadOwner
 		labels[InstanceLabel] = instance
 		if uid != "" && objects[i].Kind != "Namespace" {
 			labels[coreapi.ApplicationUIDLabel] = uid

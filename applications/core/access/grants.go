@@ -16,7 +16,6 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -30,7 +29,7 @@ type apiGrant struct {
 }
 
 func grantFor(instance, name, uid string) apiGrant {
-	labels := map[string]string{flux.OwnerLabel: intent.WorkloadOwner, flux.InstanceLabel: instance}
+	labels := map[string]string{flux.OwnerLabel: coreapi.WorkloadOwner, flux.InstanceLabel: instance}
 	subject := rbac.Subject{Kind: "ServiceAccount", Namespace: coreapi.DefaultSync, Name: flux.ExtensionReconciler}
 	if app, ok := strings.CutPrefix(name, apiPrefix); ok {
 		labels[coreapi.ApplicationLabel] = app
@@ -56,8 +55,8 @@ func desiredGrants(instance string, apps map[string]coreapi.Application, uids ma
 	}
 	result := map[string]apiGrant{}
 	sync := grantFor(instance, flux.ExtensionReconciler, "")
-	for _, d := range selected.ApplicationDefinitions() {
-		name := d.Application
+	for _, d := range selected.ExternalDefinitions() {
+		name := d.Owner
 		a, ok := apps[name]
 		if !ok || !coreapi.Name(name) || name == coreapi.PlatformName || !coreapi.UUID(uids[name]) {
 			return nil, errors.New("unverified API provider")

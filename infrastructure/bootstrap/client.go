@@ -10,7 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/networking/management"
 	"github.com/theking90000/chomage/integrations/host"
@@ -28,7 +29,7 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 	if tool == "kubectl" {
 		port = 6443
 	}
-	err := withPlatform(ctx, port, func(ctx context.Context, c intent.Config, session *profile.Session) error {
+	err := withPlatform(ctx, port, func(ctx context.Context, c instance.Config, session *profile.Session) error {
 		return runNative(ctx, tool, args, out, errOut, c, session)
 	})
 	if err != nil {
@@ -45,12 +46,12 @@ func platformClient(ctx context.Context, tool string, args []string, out, errOut
 }
 
 // Clients and exports use the same authenticated private endpoint selection.
-func withPlatform(ctx context.Context, port uint16, use func(context.Context, intent.Config, *profile.Session) error) error {
-	files, err := intent.ReadFiles(".")
+func withPlatform(ctx context.Context, port uint16, use func(context.Context, instance.Config, *profile.Session) error) error {
+	files, err := resources.ReadFiles(".")
 	if err != nil {
 		return err
 	}
-	c, err := files.Draft()
+	c, err := instance.Draft(files)
 	if err != nil {
 		return err
 	}
@@ -79,7 +80,7 @@ func withPlatform(ctx context.Context, port uint16, use func(context.Context, in
 	return use(ctx, c, session)
 }
 
-func runNative(ctx context.Context, tool string, args []string, out, errOut io.Writer, c intent.Config, session *profile.Session) error {
+func runNative(ctx context.Context, tool string, args []string, out, errOut io.Writer, c instance.Config, session *profile.Session) error {
 	credential, err := session.ClientFile(c, tool)
 	if err != nil {
 		return err

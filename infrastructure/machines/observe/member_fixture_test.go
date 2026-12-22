@@ -6,17 +6,16 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"strings"
 	"sync"
 	"testing"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -77,7 +76,7 @@ func mustMember(t *testing.T, err error) {
 	}
 }
 
-func memberIntent(t *testing.T, phase string) intent.Config {
+func memberIntent(t *testing.T, phase string) instance.Config {
 	t.Helper()
 	c, _ := tunnelReady(t)
 	for i, name := range []string{"beacon", "east", "west"} {
@@ -106,24 +105,24 @@ func memberIntent(t *testing.T, phase string) intent.Config {
 	return c
 }
 
-func memberViews(t *testing.T, c intent.Config) (intent.Config, intent.Config) {
+func memberViews(t *testing.T, c instance.Config) (instance.Config, instance.Config) {
 	t.Helper()
 	prior, desired, err := c.JoinNetworks()
 	mustMember(t, err)
 	return prior, desired
 }
 
-func extensionCheck(t *testing.T, c intent.Config, extended map[string]bool) memberCheck {
+func extensionCheck(t *testing.T, c instance.Config, extended map[string]bool) memberCheck {
 	t.Helper()
 	m, err := reconcile.NewMembers(c, extended)
 	mustMember(t, err)
 	return memberCheck{members: m}
 }
 
-func buildCheck(t *testing.T, c intent.Config, extended map[string]bool) memberCheck {
+func buildCheck(t *testing.T, c instance.Config, extended map[string]bool) memberCheck {
 	t.Helper()
 	var joining string
-	if c.Cluster.Trust.Pending == intent.Installing && extended == nil {
+	if c.Cluster.Trust.Pending == instance.Installing && extended == nil {
 		joining = c.Cluster.Trust.Joining
 		_, c = memberViews(t, c)
 	}
@@ -134,7 +133,7 @@ func buildCheck(t *testing.T, c intent.Config, extended map[string]bool) memberC
 
 // Each address has its own transcript. An accidental use of the management
 // address for a spoke, any Flux read, or any write fails the test.
-func memberTranscript(t *testing.T, c intent.Config) *memberFake {
+func memberTranscript(t *testing.T, c instance.Config) *memberFake {
 	t.Helper()
 	_, base := tunnelReady(t)
 	f := &memberFake{t: t, talosData: map[string]map[string]string{}, kubeData: map[string]string{
@@ -185,7 +184,7 @@ func memberTranscript(t *testing.T, c intent.Config) *memberFake {
 	return f
 }
 
-func (f *memberFake) setPeers(c intent.Config, name string) {
+func (f *memberFake) setPeers(c instance.Config, name string) {
 	hub := c.Tunnel.Hub
 	ip := c.NodeAddress(name)
 	peers := []networking.PeerStatus{}

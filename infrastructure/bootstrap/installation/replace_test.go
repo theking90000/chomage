@@ -16,8 +16,8 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
@@ -28,7 +28,7 @@ import (
 
 func TestReplacementRequiresTwoSurvivors(t *testing.T) {
 	const third = "78591405-c5b9-453b-a553-186dc2b343a5"
-	c := intent.Config{Tunnel: &networkplan.ResolvedNetwork{Hub: "b"}, Machines: map[string]coreapi.Machine{
+	c := instance.Config{Tunnel: &networkplan.ResolvedNetwork{Hub: "b"}, Machines: map[string]coreapi.Machine{
 		"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"},
 	}}
 	r := replacement{
@@ -67,7 +67,7 @@ type recoveryKeys struct {
 
 func (k recoveryKeys) MachineSSH() []byte { return nil }
 
-func (k recoveryKeys) MachineConfig(ctx context.Context, c intent.Config) ([]byte, error) {
+func (k recoveryKeys) MachineConfig(ctx context.Context, c instance.Config) ([]byte, error) {
 	r, err := talosconfig.InstallationRequest(c, bytes.Repeat([]byte{3}, 32))
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func TestReplacementRecovery(t *testing.T) {
 			var prompts bytes.Buffer
 			var writes []string
 			ops := operations{}
-			ops.replacement = func(ctx context.Context, _ intent.Config, _ *observe.Profiles, _ string) (replacement, error) {
+			ops.replacement = func(ctx context.Context, _ instance.Config, _ *observe.Profiles, _ string) (replacement, error) {
 				r := replacement{live: live, node: node}
 				r.live.Nodes = maps.Clone(live.Nodes)
 				r.health = observe.Health{Voters: maps.Clone(voters), Leader: 2, Healthy: map[string]bool{"east": true, "west": true}, UUIDs: maps.Clone(live.Nodes)}
@@ -183,7 +183,7 @@ func TestReplacementRecovery(t *testing.T) {
 				}
 				return r, ctx.Err()
 			}
-			ops.removeVoter = func(_ context.Context, current intent.Config, _ observe.Access, id uint64) error {
+			ops.removeVoter = func(_ context.Context, current instance.Config, _ observe.Access, id uint64) error {
 				if id != 1 || voters["beacon"] != id || current.Cluster.Trust.SystemUID != systemUID || !strings.Contains(prompts.String(), "permanently fenced") || !strings.Contains(prompts.String(), "backups are verified") {
 					t.Fatal("wrong or unapproved removal")
 				}
@@ -217,13 +217,15 @@ func TestReplacementRecovery(t *testing.T) {
 				}
 				return context.DeadlineExceeded
 			}
-			ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (coreapi.Machine, error) {
+			ops.machine = func(_ context.Context, _ instance.Config, _ *observe.Profiles, name string) (coreapi.Machine, error) {
 				if m, ok := hosts[name]; ok {
 					return m, nil
 				}
 				return coreapi.Machine{}, observe.ErrTalosUnavailable
 			}
-			ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) { return live, nil }
+			ops.membership = func(context.Context, instance.Config, *observe.Profiles) (observe.Membership, error) {
+				return live, nil
+			}
 			ops.probe = offeredHost(t, fresh.Address, 22, facts.SSHHostKey)
 			ops.host = func(context.Context, string, uint16, string) (string, error) { return facts.SSHHostKey, nil }
 			ops.inspect = func(context.Context, debian.Target, []byte) (debian.Facts, error) {
@@ -233,15 +235,15 @@ func TestReplacementRecovery(t *testing.T) {
 				}
 				return found, nil
 			}
-			ops.beforeJoin = func(_ context.Context, _ *installer, current intent.Config) (string, error) {
+			ops.beforeJoin = func(_ context.Context, _ *installer, current instance.Config) (string, error) {
 				if len(current.ControlPlanes()) != 2 || current.Cluster.Trust.SystemUID != systemUID || live.Nodes["beacon"] != "" || voters["beacon"] != 0 {
 					t.Fatal("unsafe admission")
 				}
 				return "beacon", nil
 			}
 			ops.fetch = func(context.Context, artifacts.Release) (string, error) { return "", nil }
-			ops.peers = func(context.Context, intent.Config, *observe.Profiles, peering.Review) error { return nil }
-			ops.members = func(context.Context, intent.Config, *observe.Profiles) error { return nil }
+			ops.peers = func(context.Context, instance.Config, *observe.Profiles, peering.Review) error { return nil }
+			ops.members = func(context.Context, instance.Config, *observe.Profiles) error { return nil }
 			ops.boot = func(ctx context.Context, req debian.RAMBootRequest, _ []byte) error {
 				if !strings.Contains(prompts.String(), "Erase all data") || req.Target.Identity != fresh.Identity || hosts["beacon"].Identity.UUID != "" {
 					t.Fatal("unapproved or repeated disk handoff")
@@ -254,14 +256,14 @@ func TestReplacementRecovery(t *testing.T) {
 				}
 				return debian.ErrHandoffUnconfirmed
 			}
-			ops.joined = func(_ context.Context, current intent.Config, _ *observe.Profiles) (string, error) {
+			ops.joined = func(_ context.Context, current instance.Config, _ *observe.Profiles) (string, error) {
 				if current.Cluster.Trust.Joining != "beacon" || len(current.ControlPlanes()) != 3 || !maps.Equal(voters, map[string]uint64{"beacon": 4, "east": 2, "west": 3}) {
 					t.Fatal("wrong final roster")
 				}
 				live.Nodes["beacon"] = fresh.Identity.UUID
 				return "78591409-c5b9-453b-a553-186dc2b343a5", nil
 			}
-			run := func(ctx context.Context, opts Options) (intent.Config, error) {
+			run := func(ctx context.Context, opts Options) (instance.Config, error) {
 				i := installer{desired: c, opts: opts, keys: recoveryKeys{secrets: secret}, ops: ops, verify: func(ctx context.Context) error { return ctx.Err() }}
 				i.ui = review.Terminal{Out: &prompts, Line: func(context.Context) (string, error) {
 					switch fault {

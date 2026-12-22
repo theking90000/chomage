@@ -10,7 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -21,7 +21,7 @@ type client struct {
 	operatorIdentity []byte
 	clusterWriter    []byte
 	access           observe.Access
-	config           intent.Config
+	config           instance.Config
 	credentials      credentials
 	bound            deliveryScope
 	verifySource     func(context.Context) error

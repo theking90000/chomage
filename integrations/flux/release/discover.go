@@ -19,7 +19,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func candidates(tags []string) []semver.Version {
@@ -80,11 +80,11 @@ func Select(ctx context.Context, r coreapi.Registry, current coreapi.Application
 
 // CheckPlatform inspects only the pinned digest. A release tag can refer to
 // several different builds over time, including incompatible ones.
-func CheckPlatform(ctx context.Context, c intent.Config, registryAuth map[string][]byte) error {
+func CheckPlatform(ctx context.Context, c instance.Config, registryAuth map[string][]byte) error {
 	return checkPlatform(ctx, c, registryAuth, http.DefaultTransport)
 }
 
-func checkPlatform(ctx context.Context, c intent.Config, registryAuth map[string][]byte, transport http.RoundTripper) error {
+func checkPlatform(ctx context.Context, c instance.Config, registryAuth map[string][]byte, transport http.RoundTripper) error {
 	pin, r := c.Applications[coreapi.PlatformName], c.PullRegistry()
 	if !pin.ValidPlatform() {
 		return errors.New("invalid Application/chomage pin")

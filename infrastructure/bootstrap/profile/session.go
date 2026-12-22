@@ -3,14 +3,14 @@ package profile
 import (
 	"bytes"
 	"errors"
+	"filippo.io/age"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
-	"filippo.io/age"
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 	"github.com/theking90000/chomage/integrations/host"
@@ -23,8 +23,8 @@ type Session struct {
 	master, operator *age.X25519Identity
 	files, wire      map[string][]byte
 	public           map[string]string
-	desired          *intent.Config
-	runtime          *intent.Config
+	desired          *instance.Config
+	runtime          *instance.Config
 	ring             coreapi.KeySet
 	temp             string
 	pair             *observe.Profiles
@@ -49,7 +49,7 @@ func (s *Session) OperatorIdentity() []byte { return []byte(s.operator.String())
 
 // ClientFile passes only the selected client profile to a native tool.
 // No Git, machine or signer identity is projected into the child's home.
-func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
+func (s *Session) ClientFile(c instance.Config, tool string) (*os.File, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}
@@ -128,7 +128,7 @@ func (s *Session) Scratch() (string, error) {
 
 // DeliveryKeys returns only the identities projected into the cluster.
 // The CLI publisher stays in the master session.
-func (s *Session) DeliveryKeys(c intent.Config) (reader, hosts, writer []byte, err error) {
+func (s *Session) DeliveryKeys(c instance.Config) (reader, hosts, writer []byte, err error) {
 	if !s.matches(c) || c.Validate() != nil {
 		return nil, nil, nil, errDesired
 	}

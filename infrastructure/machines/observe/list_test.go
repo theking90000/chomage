@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 const (
@@ -21,7 +21,7 @@ func page(kind, token string, items ...string) string {
 }
 
 func TestPagedMembership(t *testing.T) {
-	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	c, _ := memberViews(t, memberIntent(t, instance.Prepared))
 	f := memberTranscript(t, c)
 	want, err := membership(t.Context(), f, c)
 	mustMember(t, err)

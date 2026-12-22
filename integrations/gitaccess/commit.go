@@ -11,20 +11,21 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Commit reviews one complete change from main to next. Original is the
 // exact workspace read by the caller, including any manual additions,
 // moves or deletions. Generated changes cannot remove a file from it.
-func (r Checkout) Commit(ctx context.Context, current intent.Config, original, next intent.Files, message string, review func(context.Context, []byte) error) (Checkout, error) {
+func (r Checkout) Commit(ctx context.Context, current instance.Config, original, next resources.Files, message string, review func(context.Context, []byte) error) (Checkout, error) {
 	if err := ctx.Err(); err != nil {
 		return Checkout{}, err
 	}
 	if !gitOID.MatchString(r.commit) || r.dir == "" || !validMessage(message) {
 		return Checkout{}, errors.New("expected an open checkout and a commit message")
 	}
-	target, err := next.Draft()
+	target, err := instance.Draft(next)
 	if err != nil || target.Cluster.Name != current.Cluster.Name || target.GitOps == nil || current.GitOps == nil || target.GitOps.Repository != current.GitOps.Repository {
 		return Checkout{}, errors.New("the proposed change must be a valid draft for the same cluster and repository")
 	}
@@ -101,7 +102,7 @@ func (r Checkout) commitTree(ctx context.Context, tree, message string) (string,
 
 // Reopen the repository at each authorization boundary. Comparing the handle
 // also detects staging and formatting changes that preserve the same Config.
-func (r Checkout) verify(ctx context.Context, c intent.Config, next intent.Files) error {
+func (r Checkout) verify(ctx context.Context, c instance.Config, next resources.Files) error {
 	actual, err := OpenEditable(ctx, r.dir, c)
 	if err != nil {
 		return err
@@ -115,7 +116,7 @@ func (r Checkout) verify(ctx context.Context, c intent.Config, next intent.Files
 
 // Once an approved index update starts, finish and verify it independently
 // of cancellation. Never force a checkout or undo a concurrent edit.
-func (r Checkout) install(ctx context.Context, current, target intent.Config, next intent.Files, user, tree, commit string) (Checkout, error) {
+func (r Checkout) install(ctx context.Context, current, target instance.Config, next resources.Files, user, tree, commit string) (Checkout, error) {
 	original, err := r.text(ctx, "rev-parse", "--verify", r.commit+"^{tree}")
 	if err != nil || !gitOID.MatchString(original) {
 		return Checkout{}, errors.New("missing initial Git tree")
@@ -160,7 +161,7 @@ func (r Checkout) install(ctx context.Context, current, target intent.Config, ne
 // Build the exact user and proposed trees in a disposable index. Only the
 // optional README comes from HEAD. A file already deleted by the operator
 // stays deleted even if its location is now occupied by a new directory.
-func (r Checkout) candidates(ctx context.Context, original, next intent.Files) (string, string, error) {
+func (r Checkout) candidates(ctx context.Context, original, next resources.Files) (string, string, error) {
 	tracked, err := r.tree(ctx, r.commit)
 	if err != nil {
 		return "", "", err
@@ -193,7 +194,7 @@ func (r Checkout) candidates(ctx context.Context, original, next intent.Files) (
 // writeTree applies an exact file delta to a private index. The index must
 // already contain prior (or be empty on the first workstation pass).
 // expected tracks every entry, including the immutable README.
-func (r Checkout) writeTree(ctx context.Context, index string, expected map[string]string, prior, files intent.Files) (string, error) {
+func (r Checkout) writeTree(ctx context.Context, index string, expected map[string]string, prior, files resources.Files) (string, error) {
 	object := func(in []byte, args ...string) (string, error) {
 		b, err := r.gitIndex(ctx, index, in, args...)
 		if err != nil {

@@ -11,22 +11,22 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
-func synthetic() intent.Config {
-	return intent.Config{Cluster: intent.Cluster{
+func synthetic() instance.Config {
+	return instance.Config{Cluster: instance.Cluster{
 		Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: Version,
-		Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), SystemUID: systemUID},
+		Trust: instance.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), SystemUID: systemUID},
 	}, Machines: map[string]coreapi.Machine{"hub": {
 		Role: "controlplane", Address: "192.0.2.10", Arch: "amd64", Firmware: "uefi",
 		Identity: coreapi.Identity{UUID: "11111111-2222-4333-8444-555555555555", MAC: "02:00:00:00:00:11", Disk: "/dev/vda", Bytes: 16 << 30},
 	}}}
 }
 
-func withApplication(t *testing.T, c intent.Config) intent.Config {
+func withApplication(t *testing.T, c instance.Config) instance.Config {
 	t.Helper()
 	c.GitOps = &coreapi.GitOps{
 		Repository: "ssh://git@example.org/owner/instance.git", Branch: "main",
@@ -210,7 +210,7 @@ func (k *fake) create(_ context.Context, want object, preview bool) (object, err
 	return got, nil
 }
 
-func approve(intent.Config, []string) bool { return true }
+func approve(instance.Config, []string) bool { return true }
 
 func TestResumeAfterRejectedDeploymentPreview(t *testing.T) {
 	docs := resources(t, false)
@@ -245,7 +245,7 @@ func TestOfflineCreateResumeAndNoop(t *testing.T) {
 	if err != nil || plan.Verified || len(plan.Proposed) != 22 || len(k.created)+len(k.preview) != 0 {
 		t.Fatal("expected read-only plan", err)
 	}
-	for _, opt := range []Options{{}, {Authorize: func(intent.Config, []string) bool { return false }}} {
+	for _, opt := range []Options{{}, {Authorize: func(instance.Config, []string) bool { return false }}} {
 		if _, err = install(t.Context(), k, c, opt, docs); err == nil || len(k.created)+len(k.preview) != 0 {
 			t.Fatal("unapproved create")
 		}
@@ -274,7 +274,7 @@ func TestOfflineCreateResumeAndNoop(t *testing.T) {
 	k.evidence.Machines["hub"].Memory.RequestedMiB = 900
 	k.evidence.Flux = reconcile.Flux{Observed: true, SourceReady: true, KustomizeReady: true, Version: Version}
 	preview := len(k.preview)
-	unexpected := func(intent.Config, []string) bool {
+	unexpected := func(instance.Config, []string) bool {
 		t.Fatal("requested authority to upgrade an existing installation")
 		return false
 	}

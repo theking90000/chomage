@@ -14,7 +14,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/client"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
 
@@ -71,7 +71,7 @@ type voterReport struct {
 
 // Read each voter's own Talos and etcd state, even when several voters
 // share the same gateway.
-func ControlPlaneHealth(ctx context.Context, c intent.Config, pair *Profiles) (Health, error) {
+func ControlPlaneHealth(ctx context.Context, c instance.Config, pair *Profiles) (Health, error) {
 	if !c.Tunnel.HasManagementPeer() {
 		return Health{}, errors.New("voter checks require a private Talos gateway")
 	}
@@ -140,7 +140,7 @@ func combineVoters(names []string, reports []voterReport) (Health, error) {
 
 // Prefer independent direct paths where available. Only the transport
 // endpoint changes. The node targeted by each Talos request stays fixed.
-func voterEndpoints(c intent.Config, name string) []string {
+func voterEndpoints(c instance.Config, name string) []string {
 	hub := c.NodeAddress(c.Tunnel.Hub)
 	if name != c.Tunnel.Hub && c.Tunnel.RecoveryEndpoint(name) {
 		return []string{c.NodeAddress(name), hub}
@@ -148,7 +148,7 @@ func voterEndpoints(c intent.Config, name string) []string {
 	return []string{hub}
 }
 
-func voterHealth(ctx context.Context, a Access, c intent.Config, name string) (voterReport, error) {
+func voterHealth(ctx context.Context, a Access, c instance.Config, name string) (voterReport, error) {
 	var v voterReport
 	ip := c.NodeAddress(name)
 	r := a.reader()
@@ -220,7 +220,7 @@ func voterHealth(ctx context.Context, a Access, c intent.Config, name string) (v
 
 // Compare the observed set, including a possible post-removal subset, to
 // declared hosts. The caller must verify the exact authorized transition.
-func declaredVoters(c intent.Config, members []*machine.EtcdMember) (map[string]uint64, error) {
+func declaredVoters(c instance.Config, members []*machine.EtcdMember) (map[string]uint64, error) {
 	names := map[string]string{}
 	for _, name := range c.ControlPlanes() {
 		host := c.Machines[name].NodeHostname(name)

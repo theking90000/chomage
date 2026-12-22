@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"os"
 
-	"github.com/theking90000/chomage/configuration/intent"
-	"golang.org/x/sys/unix"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // LockCheckout serializes local edits and installation in this directory.
@@ -26,13 +26,13 @@ func LockCheckout(root string) (*os.File, error) {
 // Source is the exact public intent and revision selected for this run.
 // An installer can read remote main but cannot publish through this handle.
 type Source struct {
-	Desired  intent.Config
+	Desired  instance.Config
 	checkout Checkout
 	head     func(context.Context) (string, error)
 }
 
 // Source binds the validated declarations to a snapshot and a remote read.
-func (r Checkout) Source(c intent.Config, head func(context.Context) (string, error)) Source {
+func (r Checkout) Source(c instance.Config, head func(context.Context) (string, error)) Source {
 	return Source{Desired: c, checkout: r, head: head}
 }
 

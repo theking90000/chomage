@@ -6,11 +6,11 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func TestRediscoverWithoutGitInventory(t *testing.T) {
-	expected, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	expected, _ := memberViews(t, memberIntent(t, instance.Prepared))
 	f := memberTranscript(t, expected)
 	desired := expected
 	desired.Cluster.Trust.SystemUID = ""
@@ -37,7 +37,7 @@ func TestRediscoverWithoutGitInventory(t *testing.T) {
 }
 
 func TestTalosUplinkIndependentOfSSH(t *testing.T) {
-	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	c, _ := memberViews(t, memberIntent(t, instance.Prepared))
 	f := memberTranscript(t, c)
 	want := c.Machines["beacon"]
 	for _, p := range []*coreapi.Provisioning{nil, {Address: "192.0.2.99"}} {
@@ -65,7 +65,7 @@ func TestTalosUplinkIndependentOfSSH(t *testing.T) {
 }
 
 func TestDefaultRouteCannotOverrideUplinkIdentity(t *testing.T) {
-	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	c, _ := memberViews(t, memberIntent(t, instance.Prepared))
 	want := c.Machines["beacon"]
 	for _, test := range []string{"pinned MAC", "conflicting alias", "missing alias MAC", "ambiguous address", "wrong address index"} {
 		t.Run(test, func(t *testing.T) {
@@ -97,7 +97,7 @@ func TestDefaultRouteCannotOverrideUplinkIdentity(t *testing.T) {
 }
 
 func TestInvalidNamespaceIsNotAnAbsentAPI(t *testing.T) {
-	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	c, _ := memberViews(t, memberIntent(t, instance.Prepared))
 	f := memberTranscript(t, c)
 	f.kubeData["/api/v1/namespaces/kube-system"] = "{}"
 	if _, err := membership(t.Context(), f, c); !errors.Is(err, errMembers) {
@@ -106,7 +106,7 @@ func TestInvalidNamespaceIsNotAnAbsentAPI(t *testing.T) {
 }
 
 func TestPartialTalosEvidenceNeverSuggestsDebian(t *testing.T) {
-	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+	c, _ := memberViews(t, memberIntent(t, instance.Prepared))
 	for _, step := range []string{bootQuery, "get hostname --output json", "get systemdisk --output json", observedAddresses} {
 		f := memberTranscript(t, c)
 		f.talosData[hubNodeIP][step] = ""
@@ -119,7 +119,7 @@ func TestPartialTalosEvidenceNeverSuggestsDebian(t *testing.T) {
 func TestRetirementRequiresCompleteMembership(t *testing.T) {
 	for _, test := range []string{"absent", "renamed", "conflicting-name", "unavailable", "truncated"} {
 		t.Run(test, func(t *testing.T) {
-			c, _ := memberViews(t, memberIntent(t, intent.Prepared))
+			c, _ := memberViews(t, memberIntent(t, instance.Prepared))
 			f := memberTranscript(t, c)
 			const former = "78591404-c5b9-453b-a553-186dc2b343a5"
 			c.Retired = map[string]string{"former": former}

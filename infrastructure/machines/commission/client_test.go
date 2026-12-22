@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -19,12 +20,12 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func syntheticClients(t *testing.T) (intent.Config, *observe.Profiles) {
+func syntheticClients(t *testing.T) (instance.Config, *observe.Profiles) {
 	t.Helper()
 	return syntheticClientsAt(t, ip)
 }
 
-func syntheticClientsAt(t *testing.T, endpoint string) (intent.Config, *observe.Profiles) {
+func syntheticClientsAt(t *testing.T, endpoint string) (instance.Config, *observe.Profiles) {
 	t.Helper()
 
 	c := inventory(t)
@@ -37,19 +38,19 @@ func syntheticClientsAt(t *testing.T, endpoint string) (intent.Config, *observe.
 	must(t, err)
 	t.Cleanup(func() { clear(tc); clear(kc) })
 	c.Cluster.Trust = trust
-	c.Cluster.Trust.Pending = intent.Installing
+	c.Cluster.Trust.Pending = instance.Installing
 	return c, &observe.Profiles{Talos: tc, Kubernetes: kc}
 }
 
 func TestNativeProfiles(t *testing.T) {
 	c, pair := syntheticClients(t)
 	t.Setenv("PATH", t.TempDir())
-	s, err := open(t.Context(), c, pair, intent.Installing)
+	s, err := open(t.Context(), c, pair, instance.Installing)
 	must(t, err)
 	defer s.close()
-	for _, invalid := range [][]byte{nil, []byte("REPLACED"), make([]byte, intent.MaxDocument+1)} {
+	for _, invalid := range [][]byte{nil, []byte("REPLACED"), make([]byte, resources.MaxDocument+1)} {
 		for _, bad := range []*observe.Profiles{{Talos: invalid, Kubernetes: pair.Kubernetes}, {Talos: pair.Talos, Kubernetes: invalid}} {
-			if _, err := open(t.Context(), c, bad, intent.Installing); !errors.Is(err, ErrProfile) {
+			if _, err := open(t.Context(), c, bad, instance.Installing); !errors.Is(err, ErrProfile) {
 				t.Fatal("invalid credentials accepted")
 			}
 		}
@@ -61,13 +62,13 @@ func TestPublicCommissioningUsesPrivateOperatorEndpoint(t *testing.T) {
 	c = withTunnel(t, c)
 	ctx := t.Context()
 	t.Setenv("PATH", t.TempDir())
-	native, err := open(ctx, c, pair, intent.Installing)
+	native, err := open(ctx, c, pair, instance.Installing)
 	must(t, err)
 	defer native.close()
 	if native.m.nodeIP != nodeIP {
 		t.Fatal("wrong native endpoint")
 	}
-	c.Cluster.Trust.Pending = intent.StartingEtcd
+	c.Cluster.Trust.Pending = instance.StartingEtcd
 	for _, raw := range []*[]byte{&pair.Talos, &pair.Kubernetes} {
 		original := *raw
 		*raw = bytes.ReplaceAll(original, []byte(nodeIP), []byte(ip))
@@ -82,14 +83,14 @@ func TestPublicCommissioningUsesPrivateOperatorEndpoint(t *testing.T) {
 func TestNativeProfileProofBinding(t *testing.T) {
 	c, pair := syntheticClients(t)
 	ctx := t.Context()
-	first, err := open(ctx, c, pair, intent.Installing)
+	first, err := open(ctx, c, pair, instance.Installing)
 	must(t, err)
 	defer first.close()
 	mock, _ := fixture(t, false)
 	mock.binding = first.binding
 	p, err := mock.check()
 	must(t, err)
-	c.Cluster.Trust.Pending = intent.StartingEtcd
+	c.Cluster.Trust.Pending = instance.StartingEtcd
 	for _, ca := range []string{"talos", "kubernetes"} {
 		changed := c
 		if ca == "talos" {
@@ -101,7 +102,7 @@ func TestNativeProfileProofBinding(t *testing.T) {
 			t.Fatal("wrong CA accepted", err)
 		}
 	}
-	second, err := open(ctx, c, pair, intent.StartingEtcd)
+	second, err := open(ctx, c, pair, instance.StartingEtcd)
 	must(t, err)
 	defer second.close()
 	if first.binding != second.binding {

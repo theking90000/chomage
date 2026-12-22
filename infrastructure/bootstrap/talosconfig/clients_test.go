@@ -12,7 +12,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
@@ -34,8 +34,8 @@ func TestInitialClientsBeforeBootstrap(t *testing.T) {
 		t.Fatal("operator credentials contain signing material")
 	}
 	pins.SystemUID = "12345678-9abc-4def-b012-3456789abcde"
-	c := intent.Config{
-		Cluster: intent.Cluster{
+	c := instance.Config{
+		Cluster: instance.Cluster{
 			Name: r.Name, Talos: r.TalosVersion, Kubernetes: r.KubernetesVersion, Flux: "v2.7.1", Trust: pins,
 		},
 		Machines: map[string]coreapi.Machine{r.Hostname: {
@@ -100,7 +100,7 @@ func TestRejectInvalidAdminInputs(t *testing.T) {
 			defer clear(raw)
 			req.Secrets = raw
 			pins, talos, kube, err := InitialClients(t.Context(), req)
-			if err == nil || pins != (intent.Trust{}) || talos != nil || kube != nil {
+			if err == nil || pins != (instance.Trust{}) || talos != nil || kube != nil {
 				t.Fatal("invalid request produced initial credentials")
 			}
 		})
@@ -128,7 +128,7 @@ func TestKubernetesAccessClient(t *testing.T) {
 		client.Subject.CommonName != coreapi.KubernetesUser(uid) || len(client.Subject.Organization) != 0 || client.IsCA ||
 		!slices.Equal(client.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}) ||
 		client.NotAfter.Before(before.Add(24*time.Hour)) || client.NotAfter.After(time.Now().Add(24*time.Hour)) ||
-		text(cluster, "cluster", "server") != r.clusterEndpoint() || text(cluster, "cluster", "tls-server-name") != intent.KubernetesServerName ||
+		text(cluster, "cluster", "server") != r.clusterEndpoint() || text(cluster, "cluster", "tls-server-name") != instance.KubernetesServerName ||
 		text(cluster, "cluster", "certificate-authority-data") != s.Certs.K8s.Crt ||
 		doc["current-context"] != "access-alice@"+r.Name || text(members(doc, "contexts")[0], "context", "namespace") != "development" {
 		t.Fatal("invalid user client, trust or credential scope")

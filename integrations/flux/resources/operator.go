@@ -2,12 +2,12 @@ package resources
 
 import (
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 const (
-	Operator          = intent.OperatorName
+	Operator          = coreapi.OperatorName
 	OperatorSync      = "chomage-operator-sync"
 	OperatorInstaller = "chomage-operator-install"
 )
@@ -46,7 +46,7 @@ variables.source.url.matches('^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z
 
 // The chart owns only controller Deployments. Neither the Helm installer nor the
 // runtime account can modify the bootstrap-owned roles and bindings.
-func operatorResources(_ intent.Config) []kubernetes.Object {
+func operatorResources(_ instance.Config) []kubernetes.Object {
 	verbs := resourceVerbs()
 	type fields = kubernetes.Fields
 	const ns = coreapi.OperatorNamespace
@@ -99,8 +99,8 @@ func operatorRole() kubernetes.Object {
 	type fields = kubernetes.Fields
 	read := []string{"get", "list", "watch"}
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", coreapi.DefaultWorkloads, Operator, fields{"rules": []fields{
-		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications", "clusters", "machines", "registries"}, "verbs": read},
-		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
+		{"apiGroups": []string{coreapi.Group}, "resources": []string{"applications", "clusters", "machines", "registries"}, "verbs": read},
+		{"apiGroups": []string{coreapi.Group}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
 		{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": read},
 		{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
 		{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "verbs": []string{"get", "create", "update"}},
@@ -112,8 +112,8 @@ func operatorRole() kubernetes.Object {
 func operatorSyncRole() kubernetes.Object {
 	type fields = kubernetes.Fields
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", coreapi.DefaultSync, OperatorSync, fields{"rules": []fields{
-		{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding, intent.CRDSource, intent.PlatformSource}, "verbs": []string{"get"}},
-		{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "resourceNames": []string{intent.PlatformSource}, "verbs": []string{"get"}},
+		{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding, coreapi.CRDSource, coreapi.PlatformSource}, "verbs": []string{"get"}},
+		{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "resourceNames": []string{coreapi.PlatformSource}, "verbs": []string{"get"}},
 	}})
 }
 

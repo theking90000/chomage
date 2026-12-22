@@ -9,7 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 // Bare owns one private snapshot of main and a disposable Git index. A
@@ -17,7 +18,7 @@ import (
 type Bare struct {
 	repo    Checkout
 	remote  Remote
-	files   intent.Files
+	files   resources.Files
 	tracked map[string]string
 	cluster string
 	tree    string
@@ -47,8 +48,8 @@ func (b *Bare) Close() error {
 func (b *Bare) Revision() string    { return b.repo.commit }
 func (b *Bare) ClusterName() string { return b.cluster }
 
-func (b *Bare) Files() intent.Files {
-	result := intent.Files{}
+func (b *Bare) Files() resources.Files {
+	result := resources.Files{}
 	for name, data := range b.files {
 		result[name] = bytes.Clone(data)
 	}
@@ -76,7 +77,7 @@ func (b *Bare) fetch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	current, err := b.files.Draft()
+	current, err := instance.Draft(b.files)
 	if err != nil || current.GitOps == nil || current.GitOps.Repository != b.remote.URL || !current.GitOps.SingleBranch() {
 		return errors.New("main must contain a valid instance for this repository")
 	}
@@ -86,14 +87,14 @@ func (b *Bare) fetch(ctx context.Context) error {
 
 // One bounded binary-safe batch reads all YAML. No path is passed to Git
 // as an argument and no file from the repository is checked out.
-func (r Checkout) readBlobs(ctx context.Context, tracked map[string]string) (intent.Files, error) {
-	files := intent.Files{}
+func (r Checkout) readBlobs(ctx context.Context, tracked map[string]string) (resources.Files, error) {
+	files := resources.Files{}
 	for name := range tracked {
 		if name != "README.md" {
 			files[name] = nil
 		}
 	}
-	if len(files) == 0 || len(files) > intent.MaxFiles {
+	if len(files) == 0 || len(files) > resources.MaxFiles {
 		return nil, errWorkspace
 	}
 	names := files.Names()
@@ -109,7 +110,7 @@ func (r Checkout) readBlobs(ctx context.Context, tracked map[string]string) (int
 		header, rest, found := bytes.Cut(data, []byte("\n"))
 		size, ok := strings.CutPrefix(string(header), tracked[name]+" blob ")
 		n, err := strconv.Atoi(size)
-		if !found || !ok || err != nil || n <= 0 || n > intent.MaxResourceFile || n >= len(rest) || rest[n] != '\n' {
+		if !found || !ok || err != nil || n <= 0 || n > resources.MaxResourceFile || n >= len(rest) || rest[n] != '\n' {
 			return nil, errWorkspace
 		}
 		files[name] = rest[:n:n]
@@ -123,9 +124,9 @@ func (r Checkout) readBlobs(ctx context.Context, tracked map[string]string) (int
 
 // Prepare returns the complete diff, including context that may contain
 // protected declarations. Callers must authorize what they expose.
-func (b *Bare) Prepare(ctx context.Context, next intent.Files) ([]byte, error) {
+func (b *Bare) Prepare(ctx context.Context, next resources.Files) ([]byte, error) {
 	b.tree = ""
-	target, err := next.Draft()
+	target, err := instance.Draft(next)
 	if err != nil || target.Cluster.Name != b.cluster || target.GitOps == nil || target.GitOps.Repository != b.remote.URL || !target.GitOps.SingleBranch() {
 		return nil, errors.New("expected a valid proposal for the same cluster and repository")
 	}

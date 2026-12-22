@@ -1,4 +1,4 @@
-package intent
+package instance
 
 import (
 	"strings"
@@ -57,7 +57,7 @@ func TestRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.Compile()
+	got, err := Compile(f)
 	if err != nil || got.GitOps == nil || *got.GitOps != *c.GitOps || got.GitOps.Host() != "[git.example.org]:2222" {
 		t.Fatal("SSH port changed", err)
 	}

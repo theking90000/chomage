@@ -19,7 +19,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -65,12 +65,12 @@ func reconcileAccess(ctx context.Context, live client.Reader, api client.Writer)
 		}
 		return obj.Object, nil
 	}
-	selected, err := definitions.Discover(ctx, intent.DistributionCatalog(), get, inventory(live))
+	selected, err := definitions.Discover(ctx, distribution.Catalog(), get, inventory(live))
 	if selected == nil {
 		return errors.Join(workloadErr, err)
 	}
-	for _, d := range selected.ApplicationDefinitions() {
-		if uids[d.Application] == "" {
+	for _, d := range selected.ExternalDefinitions() {
+		if uids[d.Owner] == "" {
 			return errors.New("provider identity changed during discovery")
 		}
 	}
@@ -108,7 +108,7 @@ func registryApprovals(ctx context.Context, live client.Reader) (*core.ConfigMap
 }
 
 func trustedApplications(ctx context.Context, live client.Reader, instance string) (map[string]coreapi.Application, map[string]string, error) {
-	items, err := inventory(live)(ctx, intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads)
+	items, err := inventory(live)(ctx, distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads)
 	if err != nil {
 		return nil, nil, err
 	}

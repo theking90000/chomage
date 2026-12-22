@@ -10,7 +10,7 @@ import (
 	"sync"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -37,7 +37,7 @@ func ReadMachines[T any](names []string, read func(string) T) []T {
 	return results
 }
 
-func inventoryReader(c intent.Config, pair *Profiles) (*liveReader, error) {
+func inventoryReader(c instance.Config, pair *Profiles) (*liveReader, error) {
 	if c.ValidateAccess() != nil {
 		return nil, ErrProfile
 	}
@@ -50,7 +50,7 @@ func inventoryReader(c intent.Config, pair *Profiles) (*liveReader, error) {
 
 // InspectMachine resolves the machine from the private API on each run.
 // The result is a short-lived input to the platform checks, never a YAML edit.
-func InspectMachine(ctx context.Context, c intent.Config, pair *Profiles, name string) (coreapi.Machine, error) {
+func InspectMachine(ctx context.Context, c instance.Config, pair *Profiles, name string) (coreapi.Machine, error) {
 	r, err := inventoryReader(c, pair)
 	if err != nil {
 		return coreapi.Machine{}, err
@@ -59,7 +59,7 @@ func InspectMachine(ctx context.Context, c intent.Config, pair *Profiles, name s
 	return inspectMachine(ctx, &memberReader{reader: r}, c, name)
 }
 
-func inspectMachine(ctx context.Context, r reader, c intent.Config, name string) (coreapi.Machine, error) {
+func inspectMachine(ctx context.Context, r reader, c instance.Config, name string) (coreapi.Machine, error) {
 	want, ok := c.Machines[name]
 	ip := c.NodeAddress(name)
 	if !ok || !coreapi.Address(ip) {
@@ -210,7 +210,7 @@ type Membership struct {
 	Nodes                map[string]string // Machine name to live system UUID
 }
 
-func InspectMembership(ctx context.Context, c intent.Config, pair *Profiles) (Membership, error) {
+func InspectMembership(ctx context.Context, c instance.Config, pair *Profiles) (Membership, error) {
 	r, err := inventoryReader(c, pair)
 	if err != nil {
 		return Membership{}, err
@@ -219,7 +219,7 @@ func InspectMembership(ctx context.Context, c intent.Config, pair *Profiles) (Me
 	return membership(ctx, &memberReader{reader: r}, c)
 }
 
-func membership(ctx context.Context, r reader, c intent.Config) (Membership, error) {
+func membership(ctx context.Context, r reader, c instance.Config) (Membership, error) {
 	ns, err := systemNamespace(ctx, r)
 	if err != nil {
 		if ctx.Err() != nil {

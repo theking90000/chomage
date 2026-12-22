@@ -8,17 +8,15 @@ import re
 import subprocess
 import tempfile
 
-from builds import ROOT, require, select_components
+from builds import INSTANCE_PACKAGES, ROOT, require, select_components
 from oci import REGISTRY, manifest, output, run
 
 APPLICATIONS = (ROOT / "applications.txt").read_text().strip().split("\n")
 COMPONENTS = select_components(APPLICATIONS)
 RELEASES = [image.application / "releases" / (name + ".yaml") for name, image in COMPONENTS.items()]
 
-# All binaries compile intent, even when an optional controller isn't selected.
-INTENT_PACKAGES = ["configuration/intent", "configuration/catalog", "applications/core/api",
-                   "applications/networking/api", "applications/networking/plan",
-                   "applications/editor/api", "applications/updater/api"]
+COMMON_PACKAGES = ["configuration/catalog", "configuration/resources", "applications/core/api",
+                   "applications/editor/api"]
 
 
 def schema_sources():
@@ -26,7 +24,7 @@ def schema_sources():
 
 
 def schema_inputs():
-    return ["applications/schemas.go", "distribution/schemas.go", "distribution/applications.txt",
+    return ["applications/schemas.go", "distribution/schemas.go", "distribution/catalog.go", "distribution/applications.txt",
             "distribution/components.json",
             *(f":(glob){source}/*.yaml" for source in schema_sources())]
 
@@ -34,13 +32,13 @@ def schema_inputs():
 def cli_paths():
     return ["Makefile", "go.mod", "go.sum", ".github/go-version", ".github/workflows/ci.yml",
             "configuration", "integrations", "infrastructure", "applications/core/definitions",
-            *INTENT_PACKAGES, *schema_inputs(), *RELEASES,
+            *COMMON_PACKAGES, *INSTANCE_PACKAGES, *schema_inputs(), *RELEASES,
             ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"]
 
 
 def image_paths(name):
     image = COMPONENTS[name]
-    packages = [image.source, *INTENT_PACKAGES, *image.packages]
+    packages = [image.source, *COMMON_PACKAGES, *image.packages]
     return ["Makefile", "go.mod", "go.sum", ".github/builds.py", image.application / "build.py",
             *schema_inputs(), *(f":(glob){pkg}/*.go" for pkg in packages), ":(glob,exclude)**/*_test.go"]
 

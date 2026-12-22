@@ -15,7 +15,7 @@ The simulation should report convergence without contacting a host. The [recover
 
 | Question | Run | Evidence |
 | --- | --- | --- |
-| Can a changed checkout or retired identity slip through? | `go test ./configuration/intent ./integrations/gitaccess ./infrastructure/bootstrap/editor ./infrastructure/bootstrap/reconcile` | Resource validation, reviewed edits, exact revision and membership comparisons |
+| Can a changed checkout or retired identity slip through? | `go test ./configuration/... ./infrastructure/bootstrap/instance ./integrations/gitaccess ./infrastructure/bootstrap/editor ./infrastructure/bootstrap/reconcile` | Resource validation, reviewed edits, exact revision and membership comparisons |
 | Can a run resume safely? | `go test ./infrastructure/bootstrap/installation ./infrastructure/machines/commission ./infrastructure/machines/peering` | Authenticated evidence requirements, interrupted operations, one-shot commissioning, worker admission and simultaneous peer edits using synthetic fixtures |
 | Can peers exchange traffic? | `make wireguard-test` | [Isolated WireGuard packet checks](wireguard/packets_test.go) over UDP loopback, including source changes and spoofed addresses |
 | Can the controllers recover from drift? | `go test ./applications/core/operator ./applications/core/access ./applications/networking/operator ./applications/editor/controller ./integrations/flux/...` | Dependency changes, protected updates, ownership conflicts and converged reruns with simulated observations |

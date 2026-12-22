@@ -9,7 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
 
@@ -21,7 +21,7 @@ type FailedNode struct {
 
 // ReplacementInventory supplements normal inventory with a check of the
 // failed machine's role, private address, condition and remaining workloads.
-func ReplacementInventory(ctx context.Context, c intent.Config, pair *Profiles, name string) (Membership, FailedNode, Access, error) {
+func ReplacementInventory(ctx context.Context, c instance.Config, pair *Profiles, name string) (Membership, FailedNode, Access, error) {
 	var zero FailedNode
 	r, err := inventoryReader(c, pair)
 	if err != nil {

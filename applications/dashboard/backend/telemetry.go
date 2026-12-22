@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
@@ -165,14 +165,14 @@ func (k kubeReader) applications(ctx context.Context, views []applicationView, s
 		if !ok || !coreapi.Name(item.Name) {
 			continue
 		}
-		path := intent.APIVersion("Application") + "/namespaces/" + scope.Target + "/applications/" + item.Name
+		path := distribution.APIVersion("Application") + "/namespaces/" + scope.Target + "/applications/" + item.Name
 		var live map[string]any
 		if !k.get(ctx, path, &live) {
 			continue
 		}
 		meta, _ := live["metadata"].(map[string]any)
 		uid, _ := meta["uid"].(string)
-		if live["apiVersion"] != intent.APIVersion("Application") || live["kind"] != "Application" ||
+		if live["apiVersion"] != distribution.APIVersion("Application") || live["kind"] != "Application" ||
 			meta["namespace"] != scope.Target || meta["name"] != item.Name || !coreapi.UUID(uid) ||
 			meta["deletionTimestamp"] != nil || !fluxsource.SyncedBy(live, syncName, syncNS) {
 			continue

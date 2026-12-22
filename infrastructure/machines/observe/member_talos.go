@@ -8,8 +8,8 @@ import (
 	"strconv"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -53,7 +53,7 @@ func localEtcdID(ctx context.Context, r reader, ip string) (uint64, error) {
 	return id, nil
 }
 
-func memberVoters(ctx context.Context, r reader, c intent.Config, name, hostname, joining string) (map[string]uint64, error) {
+func memberVoters(ctx context.Context, r reader, c instance.Config, name, hostname, joining string) (map[string]uint64, error) {
 	ip := c.NodeAddress(name)
 	id, err := localEtcdID(ctx, r, ip)
 	if err != nil {

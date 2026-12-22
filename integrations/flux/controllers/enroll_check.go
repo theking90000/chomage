@@ -7,7 +7,7 @@ import (
 	"reflect"
 
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
@@ -17,7 +17,7 @@ type position struct {
 	uids, versions, git map[string]string
 }
 
-func (e enrollment) confirm(ctx context.Context, k cluster, c intent.Config, s position) (map[string]object, string, error) {
+func (e enrollment) confirm(ctx context.Context, k cluster, c instance.Config, s position) (map[string]object, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
@@ -36,7 +36,7 @@ func (e enrollment) confirm(ctx context.Context, k cluster, c intent.Config, s p
 	return live, current.pending, nil
 }
 
-func (e enrollment) check(ctx context.Context, k cluster, c intent.Config, live map[string]object) (position, error) {
+func (e enrollment) check(ctx context.Context, k cluster, c instance.Config, live map[string]object) (position, error) {
 	s := position{uids: map[string]string{}, versions: map[string]string{}, git: map[string]string{}}
 	expected := maps.Clone(e.base)
 	for _, step := range e.steps {
@@ -121,7 +121,7 @@ func (e enrollment) check(ctx context.Context, k cluster, c intent.Config, live 
 
 // Generate the two non-secret bindings using the actual product translation.
 // No credentials are loaded and no Secret is read or serialized.
-func expectedGit(c intent.Config) (map[string]object, error) {
+func expectedGit(c instance.Config) (map[string]object, error) {
 	all, err := expectedBindings(c)
 	if err != nil || c.GitOps == nil {
 		return nil, errExport
@@ -141,7 +141,7 @@ func bindingKey(o object) string {
 	return field(o, "kind") + "/" + field(child(o, "metadata"), "namespace") + "/" + name(o)
 }
 
-func expectedBindings(c intent.Config) (map[string]object, error) {
+func expectedBindings(c instance.Config) (map[string]object, error) {
 	bindings := map[string]object{}
 	for _, resource := range flux.BindingResources(c, nil, nil) {
 		switch resource.Kind {

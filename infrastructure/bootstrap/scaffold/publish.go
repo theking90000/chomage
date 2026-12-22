@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"maps"
 	"os"
@@ -14,10 +15,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/theking90000/chomage/applications/core/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/configuration/resources"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
@@ -200,11 +200,11 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 			return errors.New("resume requires a clean initial main checkout")
 		}
 	}
-	f, err := intent.ReadFiles(dir)
+	f, err := resources.ReadFiles(dir)
 	if err != nil {
 		return err
 	}
-	c, err := f.Draft()
+	c, err := instance.Draft(f)
 	url, e := sshURL(origin)
 	if err != nil || e != nil || c.GitOps == nil || c.GitOps.Repository != url {
 		return errors.New("instance does not match the Git origin")
@@ -214,15 +214,15 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
-	files, err := intent.Split(expected)
+	files, err := instance.Split(expected)
 	if err != nil {
 		return err
 	}
-	ring, e := f.Keys()
+	ring, e := instance.Keys(f)
 	if e != nil || ring == nil {
 		return errors.New("missing initial keys")
 	}
-	if err = files.PutKeys(ring); err != nil {
+	if err = instance.PutKeys(files, ring); err != nil {
 		return err
 	}
 	if !maps.EqualFunc(files, f, bytes.Equal) {
