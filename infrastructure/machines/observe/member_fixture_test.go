@@ -12,7 +12,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -82,7 +84,7 @@ func memberIntent(t *testing.T, phase string) intent.Config {
 		m := c.Machines["beacon"]
 		host, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i + 1)}, 32)).Public())
 		mustMember(t, err)
-		m.Provisioning = &intent.Provisioning{User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host))), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
+		m.Provisioning = &coreapi.Provisioning{User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host))), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
 		m.Hostname = "talos-" + name
 		if i != 0 {
 			m.Role, m.Arch, m.Firmware = "worker", "arm64", "uefi"
@@ -92,13 +94,13 @@ func memberIntent(t *testing.T, phase string) intent.Config {
 			key, err := networking.PublicKey(bytes.Repeat([]byte{byte(0x60 + i)}, 32))
 			mustMember(t, err)
 			address := fmt.Sprintf("10.68.0.%d", i+1)
-			c.Tunnel.Peers[name] = intent.WireGuardPeer{Address: address, PublicKey: key}
+			c.Tunnel.Peers[name] = networkplan.WireGuardPeer{Address: address, PublicKey: key}
 			c.Tunnel.Members[address] = networkingapi.NetworkMember{Machine: name, Address: address}
 		}
 		m.Provisioning.Address = m.Address
 		c.Machines[name] = m
 	}
-	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.168.10.13"}
+	c.Machines["ahead"] = coreapi.Machine{Role: "worker", Address: "192.168.10.13"}
 	c.Cluster.Trust.Pending, c.Cluster.Trust.Joining = phase, "west"
 	mustMember(t, c.ValidateCredentials())
 	return c

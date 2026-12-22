@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -36,11 +37,11 @@ func (f *fakeAPI) platformChildren(k *client) {
 	ready := func(o obj, reason string) {
 		o["status"] = obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1, "reason": reason}}}
 	}
-	cluster := live(intent.APIVersion("Cluster"), "Cluster", intent.DefaultWorkloads, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}})
-	labels(cluster, flux.Binding, intent.DefaultSync)
-	want := k.config.Applications[intent.PlatformName]
-	app := live(intent.APIVersion("Application"), "Application", intent.DefaultWorkloads, intent.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
-	labels(app, flux.Binding, intent.DefaultSync)
+	cluster := live(intent.APIVersion("Cluster"), "Cluster", coreapi.DefaultWorkloads, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}})
+	labels(cluster, flux.Binding, coreapi.DefaultSync)
+	want := k.config.Applications[coreapi.PlatformName]
+	app := live(intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, coreapi.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
+	labels(app, flux.Binding, coreapi.DefaultSync)
 	ready(app, "Reconciled")
 
 	pin := "sha256:" + strings.Repeat("b", 64)
@@ -63,11 +64,11 @@ func (f *fakeAPI) platformChildren(k *client) {
 		values := obj{"image": obj{"repository": repo, "digest": pin}}
 		container := obj{"name": component.Chart, "image": repo + "@" + pin}
 		if name == flux.Editor {
-			values["binding"] = intent.DefaultSync + "/" + flux.Binding
+			values["binding"] = coreapi.DefaultSync + "/" + flux.Binding
 		}
 		if component.Chart == intent.OperatorPackage {
-			values["workloadNamespace"] = intent.DefaultWorkloads
-			container["args"] = []any{intent.DefaultWorkloads}
+			values["workloadNamespace"] = coreapi.DefaultWorkloads
+			container["args"] = []any{coreapi.DefaultWorkloads}
 		}
 		child(hr, "spec")["values"] = values
 		deploy := live("apps/v1", "Deployment", space, name, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": name, "containers": []any{container}}}})
@@ -77,11 +78,11 @@ func (f *fakeAPI) platformChildren(k *client) {
 
 func TestApplicationHealth(t *testing.T) {
 	k, f := fixture(t, "empty", false)
-	k.config.Applications = map[string]intent.Application{
-		intent.PlatformName: testPlatform(),
+	k.config.Applications = map[string]coreapi.Application{
+		coreapi.PlatformName: testPlatform(),
 	}
 	for _, name := range []string{"ready", "failed", "stale", "changed", "blocked", "deploying"} {
-		k.config.Applications[name] = intent.Application{Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: obj{"count": 2}}
+		k.config.Applications[name] = coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: obj{"count": 2}}
 		o := kubernetes.Resource(intent.APIVersion("Application"), "Application", "chomage-apps", name, obj{
 			"spec":   obj{"package": obj{"registry": "packages", "name": "http"}, "version": "1.0.0", "values": obj{"count": 2}},
 			"status": obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "reason": "ReleaseReady", "observedGeneration": 1}}},
@@ -144,8 +145,8 @@ func TestPlatformDiagnostics(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
 			k, f := fixture(t, "empty", false)
-			k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-			k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+			k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+			k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 			k.config.Cluster.Operator.SelfUpdate = true
 			objects := k.desired()
 			for _, o := range objects {
@@ -183,7 +184,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 			case "updater":
 				delete(f.live, "Deployment/chomage-updater/chomage-updater")
 			case "foreign storage":
-				child(f.live[operatorRelease], "spec")["storageNamespace"] = intent.DefaultSync
+				child(f.live[operatorRelease], "spec")["storageNamespace"] = coreapi.DefaultSync
 			case "foreign namespace":
 				child(f.live[operatorRelease], "spec")["targetNamespace"] = "unrelated"
 			case "suspended source":
@@ -240,7 +241,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 				pod := child(child(child(f.live["Deployment/chomage-system/chomage-network"], "spec"), "template"), "spec")
 				args := pod["containers"].([]any)[0].(obj)["args"].([]any)
 				if test.name == "extra argument" {
-					pod["containers"].([]any)[0].(obj)["args"] = []any{"network", intent.DefaultWorkloads}
+					pod["containers"].([]any)[0].(obj)["args"] = []any{"network", coreapi.DefaultWorkloads}
 				} else {
 					args[0] = "other"
 				}
@@ -279,8 +280,8 @@ func TestPlatformDiagnostics(t *testing.T) {
 
 func TestGrantRequiresLiveDelegation(t *testing.T) {
 	k, f := fixture(t, "empty", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	k.config.Cluster.Operator.SelfUpdate = true
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
@@ -305,8 +306,8 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 // extend the updater's ordinary editor access to the platform.
 func TestUpdaterPlatformGrant(t *testing.T) {
 	k, _ := fixture(t, "empty", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	if !distribution.Includes("updater") {
 		k.config.Cluster.Updater.Platform = true
 		if validScope(k.config) {
@@ -317,7 +318,7 @@ func TestUpdaterPlatformGrant(t *testing.T) {
 	role := func(enabled bool) kubernetes.Object {
 		k.config.Cluster.Updater.Platform = enabled
 		for _, o := range k.desired() {
-			if key(o) == "Role/"+intent.DefaultSync+"/"+flux.Updater {
+			if key(o) == "Role/"+coreapi.DefaultSync+"/"+flux.Updater {
 				return o
 			}
 		}

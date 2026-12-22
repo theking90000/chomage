@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"filippo.io/age"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -70,15 +71,15 @@ func sshKey(c intent.Config, role string) ([]byte, error) {
 	return pem.EncodeToMemory(block), nil
 }
 
-func seal(typ string, raw []byte, recipients ...age.Recipient) (intent.Key, error) {
+func seal(typ string, raw []byte, recipients ...age.Recipient) (coreapi.Key, error) {
 	data, err := recovery.Encrypt(raw, recipients...)
 	if err != nil {
-		return intent.Key{}, err
+		return coreapi.Key{}, err
 	}
-	return intent.Key{Type: typ, Encrypted: base64.StdEncoding.EncodeToString(data)}, nil
+	return coreapi.Key{Type: typ, Encrypted: base64.StdEncoding.EncodeToString(data)}, nil
 }
 
-func decrypt(k intent.Key, id age.Identity, count int) ([]byte, error) {
+func decrypt(k coreapi.Key, id age.Identity, count int) ([]byte, error) {
 	data, err := k.Ciphertext()
 	if err != nil {
 		return nil, err
@@ -86,7 +87,7 @@ func decrypt(k intent.Key, id age.Identity, count int) ([]byte, error) {
 	return recovery.Decrypt(data, id, count)
 }
 
-func openIdentity(k intent.Key, id age.Identity) (*age.X25519Identity, error) {
+func openIdentity(k coreapi.Key, id age.Identity) (*age.X25519Identity, error) {
 	raw, err := decrypt(k, id, 1)
 	if err != nil {
 		return nil, err
@@ -99,8 +100,8 @@ func openIdentity(k intent.Key, id age.Identity) (*age.X25519Identity, error) {
 	return key, nil
 }
 
-func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, intent.KeySet, error) {
-	if c.GitOps == nil || !intent.Name(c.Cluster.Name) || c.Cluster.Trust != (intent.Trust{}) {
+func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, coreapi.KeySet, error) {
+	if c.GitOps == nil || !coreapi.Name(c.Cluster.Name) || c.Cluster.Trust != (intent.Trust{}) {
 		return nil, nil, errOwner
 	}
 	pass, err := password(true)
@@ -120,7 +121,7 @@ func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, inte
 	if err != nil {
 		return nil, nil, err
 	}
-	ring := intent.KeySet{}
+	ring := coreapi.KeySet{}
 	ring["master"], err = seal("age", []byte(master.String()), passwordKey)
 	if err != nil {
 		return nil, nil, err
@@ -179,7 +180,7 @@ func New(ctx context.Context, c intent.Config, auth InitialKeys) (*Session, inte
 	return s, ring, err
 }
 
-func unlock(c intent.Config, ring intent.KeySet, master *age.X25519Identity) (*Session, error) {
+func unlock(c intent.Config, ring coreapi.KeySet, master *age.X25519Identity) (*Session, error) {
 	if c.GitOps == nil || c.Cluster.Trust != (intent.Trust{}) || c.Tunnel != nil {
 		return nil, errOwner
 	}

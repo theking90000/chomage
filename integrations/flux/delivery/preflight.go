@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/release"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -15,7 +16,7 @@ import (
 type BundleCheck struct{ ref, version string }
 
 func (b *BundleCheck) Check(ctx context.Context, c intent.Config, auth map[string][]byte, verify func(context.Context) error, step func(string)) error {
-	selected := BundleCheck{c.PlatformRef(), c.Applications[intent.PlatformName].Version}
+	selected := BundleCheck{c.PlatformRef(), c.Applications[coreapi.PlatformName].Version}
 	if selected.ref != "" && selected == *b {
 		return ctx.Err()
 	}
@@ -54,7 +55,7 @@ func observedPlatform(objects []kubernetes.Object, observed []kubernetes.Fields)
 }
 
 func (p platformSnapshot) selected(c intent.Config) bool {
-	return p.source != nil && field(p.source, "spec", "ref", "digest") == c.Applications[intent.PlatformName].Digest
+	return p.source != nil && field(p.source, "spec", "ref", "digest") == c.Applications[coreapi.PlatformName].Digest
 }
 
 // After planInventory has verified ownership, a successful sync at this
@@ -79,7 +80,7 @@ func platformRevocations(c intent.Config, changes []action) []action {
 			if !c.Cluster.Operator.SelfUpdate {
 				revoke = append(revoke, a)
 			}
-		case "Role/" + intent.DefaultSync + "/" + flux.Updater:
+		case "Role/" + coreapi.DefaultSync + "/" + flux.Updater:
 			if !c.Cluster.Updater.Platform {
 				revoke = append(revoke, a)
 			}

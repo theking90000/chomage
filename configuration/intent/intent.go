@@ -8,21 +8,20 @@ import (
 	"maps"
 	"math"
 	"math/big"
-	"net"
-	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-
-	"golang.org/x/crypto/ssh"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/applications/updater/api"
+	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/distribution"
 )
 
 const MaxDocument = 1 << 20
@@ -32,27 +31,27 @@ const MaxDocument = 1 << 20
 type Config struct {
 	// Bootstrap projections retain a read-only reference to the original
 	// declaration map for references outside the enrolled machine set.
-	declaredMachines map[string]Machine
+	declaredMachines map[string]coreapi.Machine
 
 	// Declarations whose domain logic belongs entirely to an Application.
 	// Keep them available for Split without requiring a Go projection.
 	untyped []Resource[map[string]any]
 
 	Cluster          Cluster
-	Tunnel           *ResolvedNetwork            `yaml:"-"`          // Management network resolved at bootstrap.
-	Additional       map[string]*ResolvedNetwork `json:"-" yaml:"-"` // Other resolved networks on managed machines.
-	Machines         map[string]Machine
+	Tunnel           *networkplan.ResolvedNetwork            `yaml:"-"`          // Management network resolved at bootstrap.
+	Additional       map[string]*networkplan.ResolvedNetwork `json:"-" yaml:"-"` // Other resolved networks on managed machines.
+	Machines         map[string]coreapi.Machine
 	Networks         map[string]networkingapi.Network
 	NetworkMembers   map[string]networkingapi.NetworkMember
 	ClusterMembers   map[string]coreapi.ClusterMember
 	ClusterAccess    map[string]networkingapi.ClusterAccess
-	KubernetesAccess map[string]KubernetesAccess
+	KubernetesAccess map[string]coreapi.KubernetesAccess
 	Retired          map[string]string // name -> previous system UUID
-	GitOps           *GitOps
-	Applications     map[string]Application
+	GitOps           *coreapi.GitOps
+	Applications     map[string]coreapi.Application
 	Permissions      map[string]editorapi.Permission
 	UpdatePolicies   map[string]updaterapi.UpdatePolicy
-	Registries       map[string]Registry
+	Registries       map[string]coreapi.Registry
 }
 
 type Cluster struct {
@@ -85,97 +84,6 @@ const (
 	StartingEtcd = "starting-etcd"
 )
 
-// Provisioning describes the Debian SSH target as seen from the bootstrap host.
-type Provisioning struct {
-	Address   string `yaml:"address"`
-	User      string `yaml:"user,omitempty"`
-	Port      uint16 `yaml:"port,omitempty"`
-	HostKey   string `yaml:"hostKey,omitempty"`
-	Link      string `yaml:"link,omitempty"`
-	AdminIPv4 string `yaml:"adminIPv4,omitempty"`
-}
-
-var uplink = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
-
-func validHostKey(pin string) bool {
-	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pin))
-	return err == nil && k.Type() == ssh.KeyAlgoED25519 && string(ssh.MarshalAuthorizedKey(k)) == pin+"\n"
-}
-
-func (p Provisioning) validate() error {
-	if !Address(p.Address) || !netip.MustParseAddr(p.Address).Is4() {
-		return errors.New("provisioning.address must be a direct IPv4 address")
-	}
-	if p.User != "" && p.User != "root" && p.User != "debian" {
-		return errors.New("provisioning.user must be root or debian")
-	}
-	if p.HostKey != "" && !validHostKey(p.HostKey) {
-		return errors.New("provisioning.hostKey must be a canonical Ed25519 host public key")
-	}
-	if p.Link != "" && (!uplink.MatchString(p.Link) || p.Link == "lo") {
-		return errors.New("invalid provisioning uplink")
-	}
-	if p.AdminIPv4 == "" {
-		return nil
-	}
-	admin, err := netip.ParsePrefix(p.AdminIPv4)
-	if err != nil || !admin.Addr().Is4() || admin.Bits() != 32 || !Address(admin.Addr().String()) || admin.String() != p.AdminIPv4 {
-		return errors.New("provisioning.adminIPv4 requires one canonical management source /32")
-	}
-	return nil
-}
-
-type Machine struct {
-	Hostname     string        `yaml:"hostname,omitempty"`
-	Role         string        `yaml:"role,omitempty"`
-	Arch         string        `yaml:"arch,omitempty"`
-	Firmware     string        `yaml:"firmware,omitempty"`
-	Identity     Identity      `yaml:"identity,omitempty"`
-	Provisioning *Provisioning `yaml:"provisioning,omitempty"`
-	// Address is the physical IP verified on the uplink during this run.
-	Address string `yaml:"-"`
-	// A Talos read can identify the uplink without any earlier SSH session.
-	// This value is never an instance field.
-	ObservedLink string `yaml:"-" json:",omitempty"`
-	// Only the installer and authenticated Talos reads supply this observation.
-	ObservedIPv4 *StaticIPv4 `yaml:"-" json:"-"`
-}
-
-// StaticIPv4 describes the physical uplink on one verified machine.
-type StaticIPv4 struct {
-	Prefix    netip.Prefix
-	Gateway   netip.Addr
-	Resolvers []netip.Addr
-}
-
-// NodeHostname is the Linux hostname and Kubernetes Node name.
-func (m Machine) NodeHostname(name string) string {
-	if m.Hostname != "" {
-		return m.Hostname
-	}
-	return name
-}
-
-func (m Machine) Uplink() string {
-	if m.Provisioning != nil && m.Provisioning.Link != "" {
-		return m.Provisioning.Link
-	}
-	return m.ObservedLink
-}
-
-// MAC reports whether raw is a canonical, nonzero unicast Ethernet address.
-func MAC(raw string) bool {
-	m, err := net.ParseMAC(raw)
-	return err == nil && len(m) == 6 && m.String() == raw && m[0]&1 == 0 && raw != "00:00:00:00:00:00"
-}
-
-type Identity struct {
-	UUID  string `yaml:"uuid" json:"uuid"`
-	MAC   string `yaml:"mac" json:"mac"`
-	Disk  string `yaml:"disk" json:"disk"`
-	Bytes int64  `yaml:"bytes" json:"bytes"`
-}
-
 var errorLine = regexp.MustCompile(`line ([0-9]+)`)
 
 // Never echo raw YAML or decoder errors. An invalid document may contain secrets.
@@ -194,18 +102,34 @@ func checkTree(kind GroupKind, node *yaml.Node, path ...string) error {
 	if node.Anchor != "" || node.Alias != nil || node.Style&yaml.TaggedStyle != 0 || node.Tag == "!!merge" || node.Tag == "!!null" {
 		return fmt.Errorf("line %d, null values, anchors, aliases, merges and tags are forbidden", node.Line)
 	}
-	if kind == (GroupKind{UpdaterGroup, "UpdatePolicy"}) && slices.Equal(path, []string{"spec", "track"}) && node.Kind == yaml.MappingNode && len(node.Content) != 2 {
-		return fmt.Errorf("line %d, expected exactly one of spec.track.semver or spec.track.tag", node.Line)
-	}
-	if node.Kind == yaml.ScalarNode {
-		if kind == (GroupKind{NetworkingGroup, "NetworkMember"}) && slices.Equal(path, []string{"spec", "relay"}) ||
-			kind == (GroupKind{CoreGroup, "Cluster"}) && (slices.Equal(path, []string{"spec", "operator", "selfUpdate"}) || slices.Equal(path, []string{"spec", "updater", "platform"})) {
+	if node.Kind == yaml.ScalarNode && len(path) > 1 && path[0] == "spec" {
+		typ, format := schemas.FieldType(catalog.GroupKind(kind), path[1:])
+		if typ == "boolean" {
 			if node.Tag != "!!bool" || (node.Value != "true" && node.Value != "false") {
 				return fmt.Errorf("line %d, %s requires unquoted true or false", node.Line, strings.Join(path, "."))
 			}
-		} else if !validScalar(kind, node, path) {
-			return fmt.Errorf("line %d, quote ambiguous strings and use lossless decimal numbers", node.Line)
+			return nil
 		}
+		// Typed int64 fields never pass through the float64 chart values decoder.
+		if typ == "integer" && format == "int64" && node.Tag != "!!str" {
+			if node.Tag != "!!int" || !json.Valid([]byte(node.Value)) {
+				return fmt.Errorf("line %d, expected a decimal integer", node.Line)
+			}
+			return nil
+		}
+	}
+	switch {
+	case kind.Group == CoreGroup:
+		if err := coreapi.ValidateYAML(kind.Kind, path, node); err != nil {
+			return err
+		}
+	case kind == (GroupKind{UpdaterGroup, "UpdatePolicy"}):
+		if err := updaterapi.ValidateYAML(path, node); err != nil {
+			return err
+		}
+	}
+	if node.Kind == yaml.ScalarNode && !validScalar(node, path) {
+		return fmt.Errorf("line %d, quote ambiguous strings and use lossless decimal numbers", node.Line)
 	}
 	for i, c := range node.Content {
 		sub := path
@@ -214,10 +138,6 @@ func checkTree(kind GroupKind, node *yaml.Node, path ...string) error {
 			if i%2 == 0 {
 				if c.Tag != "!!str" {
 					return fmt.Errorf("line %d, expected a string key", c.Line)
-				}
-				// Check the key before a boolean value can trigger the ambiguous-string diagnostic.
-				if kind == (GroupKind{CoreGroup, "Cluster"}) && slices.Equal(path, []string{"spec", "operator"}) && c.Value != "selfUpdate" {
-					return fmt.Errorf("line %d, unknown field in spec.operator, expected spec.operator.selfUpdate", c.Line)
 				}
 			} else {
 				sub = append(path, node.Content[i-1].Value)
@@ -238,20 +158,11 @@ var ambiguousString = regexp.MustCompile(`^(?:[yYnN]|yes|Yes|YES|no|No|NO|on|On|
 
 // Inspect the original tags before yaml.v3 can coerce a boolean into a
 // string identity. checkTree handles the explicitly boolean fields first.
-func validScalar(kind GroupKind, n *yaml.Node, path []string) bool {
+func validScalar(n *yaml.Node, path []string) bool {
 	if n.Tag == "!!str" {
 		return n.Style != 0 || !ambiguousString.MatchString(n.Value)
 	}
 	if len(path) < 2 || path[0] != "spec" {
-		return false
-	}
-	if kind == (GroupKind{CoreGroup, "Cluster"}) {
-		return false
-	}
-	if kind == (GroupKind{CoreGroup, "Machine"}) && slices.Equal(path, []string{"spec", "identity", "bytes"}) {
-		return n.Tag == "!!int" && json.Valid([]byte(n.Value))
-	}
-	if kind == (GroupKind{CoreGroup, "Application"}) && slices.Equal(path, []string{"spec", "values", "machine"}) {
 		return false
 	}
 	return n.Tag == "!!bool" && (n.Value == "true" || n.Value == "false") ||
@@ -278,81 +189,6 @@ func losslessNumber(raw string) bool {
 	return ok && exact.Cmp(rendered) == 0
 }
 
-var (
-	nameRE    = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	versionRE = regexp.MustCompile(`^v[1-9][0-9]{0,3}\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$`)
-	digestRE  = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
-	uuidRE    = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-	diskRE    = regexp.MustCompile(`^/dev/((sd|vd|xvd)[a-z]{1,3}|nvme[0-9]+n[1-9][0-9]*|mmcblk[0-9]+)$`)
-)
-
-func Version(s string) bool { return versionRE.MatchString(s) }
-func Name(s string) bool    { return nameRE.MatchString(s) }
-func UUID(s string) bool {
-	return uuidRE.MatchString(s) && s != "00000000-0000-0000-0000-000000000000" && s != "ffffffff-ffff-ffff-ffff-ffffffffffff"
-}
-func Digest(s string) bool { return digestRE.MatchString(s) }
-func Address(s string) bool {
-	a, err := netip.ParseAddr(s)
-	return err == nil && a.IsGlobalUnicast() && !a.Is4In6() && a.Zone() == "" && a.String() == s
-}
-
-// SupportedFirmware checks a fully specified machine, including observed guests.
-func SupportedFirmware(arch, firmware string) bool {
-	return arch == "amd64" && (firmware == "bios" || firmware == "uefi") ||
-		arch == "arm64" && firmware == "uefi"
-}
-
-// NeedsDiscovery distinguishes a new request from enrolled hardware.
-// A partially populated identity is invalid and can never fall back to discovery.
-func (m Machine) NeedsDiscovery() bool { return m.Identity == (Identity{}) }
-
-func (m Machine) validate(discover bool) error {
-	if m.Role != "controlplane" && m.Role != "worker" && !(discover && m.Role == "") {
-		return errors.New("role must be controlplane or worker")
-	}
-	if m.Address != "" && !Address(m.Address) {
-		return errors.New("invalid observed uplink address")
-	}
-	if p := m.Provisioning; p != nil {
-		if err := p.validate(); err != nil {
-			return err
-		}
-		if m.NeedsDiscovery() && (p.Link != "" || p.AdminIPv4 != "") {
-			return errors.New("set uplink and administrator constraints only with a full hardware identity")
-		}
-	}
-	if discover && m.NeedsDiscovery() {
-		if m.Arch != "" && m.Arch != "amd64" && m.Arch != "arm64" {
-			return errors.New("arch must be amd64 or arm64")
-		}
-		if m.Firmware != "" && (m.Firmware != "bios" && m.Firmware != "uefi" || m.Firmware == "bios" && m.Arch == "arm64") {
-			return errors.New("firmware incompatible with arch")
-		}
-		return nil
-	}
-	if m.Arch != "amd64" && m.Arch != "arm64" {
-		return errors.New("arch must be amd64 or arm64")
-	}
-	if !SupportedFirmware(m.Arch, m.Firmware) {
-		return errors.New("firmware incompatible with arch")
-	}
-	if m.ObservedLink != "" && (!uplink.MatchString(m.ObservedLink) || m.ObservedLink == "lo" || m.Uplink() != m.ObservedLink) {
-		return errors.New("invalid or conflicting observed uplink")
-	}
-	id := m.Identity
-	if !UUID(id.UUID) {
-		return errors.New("identity.uuid is invalid")
-	}
-	if !MAC(id.MAC) {
-		return errors.New("identity.mac must be a canonical unicast MAC")
-	}
-	if !diskRE.MatchString(id.Disk) || id.Bytes < 2<<30 || id.Bytes%512 != 0 {
-		return errors.New("identity.disk must be a whole disk and identity.bytes its exact capacity in bytes")
-	}
-	return nil
-}
-
 func (c Config) Names() []string { return slices.Sorted(maps.Keys(c.Machines)) }
 func (c Config) Validate() error {
 	return c.validate(false)
@@ -367,8 +203,8 @@ func (c Config) ValidateAccess() error {
 	if t.Pending != "" || t.Joining != "" {
 		return c.ValidateCredentials()
 	}
-	if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA ||
-		(t.SystemUID != "" && !UUID(t.SystemUID)) || len(c.ControlPlanes()) == 0 {
+	if !coreapi.Digest(t.TalosCA) || !coreapi.Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA ||
+		(t.SystemUID != "" && !coreapi.UUID(t.SystemUID)) || len(c.ControlPlanes()) == 0 {
 		return errors.New("expected distinct authenticated Talos and Kubernetes signers and a control plane")
 	}
 	if c.Tunnel != nil && c.Tunnel.Peers[c.Tunnel.Hub].Address == "" {
@@ -391,22 +227,17 @@ func (c Config) validate(draft bool) error {
 			return fmt.Errorf("KubernetesAccess %s, %w", name, err)
 		}
 	}
-	if err := c.validateClusterAccess(); err != nil {
+	if err := c.NetworkInputs().ValidateClusterAccess(c.Cluster.Name, c.Tunnel, c.ClusterAccess); err != nil {
 		return err
 	}
 	cl := c.Cluster
-	if !Name(cl.Name) {
-		return errors.New("cluster.name must be a short DNS label")
-	}
-	for _, v := range []string{cl.Talos, cl.Kubernetes, cl.Flux} {
-		if !versionRE.MatchString(v) {
-			return errors.New("pin cluster.talos, kubernetes and flux using vX.Y.Z")
-		}
+	if err := c.ClusterResource().Validate(cl.Name); err != nil {
+		return err
 	}
 	t := cl.Trust
 	if draft && t == (Trust{}) {
 		// Editing an unbound template is safe. Live observation always calls Validate.
-	} else if !Digest(t.TalosCA) || !Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA {
+	} else if !coreapi.Digest(t.TalosCA) || !coreapi.Digest(t.KubernetesCA) || t.TalosCA == t.KubernetesCA {
 		return errors.New("cluster.trust requires two different SHA-256 fingerprints")
 	} else if t.Pending != "" {
 		if !draft || c.GitOps == nil || !c.GitOps.SingleBranch() || (len(c.Retired) > 0 && t.SystemUID == "") ||
@@ -416,68 +247,36 @@ func (c Config) validate(draft bool) error {
 		if err := c.validateTarget(); err != nil {
 			return err
 		}
-	} else if t.Joining != "" || !UUID(t.SystemUID) {
+	} else if t.Joining != "" || !coreapi.UUID(t.SystemUID) {
 		return errors.New("cluster.trust requires the kube-system UID")
 	}
-	cp, assigned := 0, 0
-	seen := map[string]bool{}
-	for _, name := range c.Names() {
-		m := c.Machines[name]
-		if !Name(name) {
-			return errors.New("invalid machine name, expected a short DNS label")
-		}
-		if err := m.validate(draft && c.GitOps != nil && (t == (Trust{}) || c.waiting(name))); err != nil {
-			return fmt.Errorf("machines.%s.%w", name, err)
-		}
-		if m.Role != "" {
-			assigned++
-		}
-		if m.Role == "controlplane" {
-			cp++
-		}
-		hostname := m.NodeHostname(name)
-		if !Name(hostname) || seen[hostname] {
-			return errors.New("invalid or duplicate node hostname")
-		}
-		seen[hostname] = true
-		if p := m.Provisioning; p != nil {
-			if seen[p.Address] {
-				return fmt.Errorf("machines.%s reuses a provisioning address", name)
-			}
-			seen[p.Address] = true
-		}
-		for _, id := range []string{m.Identity.UUID, m.Identity.MAC} {
-			if id == "" {
-				continue
-			}
-			if seen[id] {
-				return fmt.Errorf("machines.%s reuses a UUID or MAC", name)
-			}
-			seen[id] = true
-		}
-	}
-	if cp == 0 && !(draft && t == (Trust{}) && assigned == 0) {
-		return errors.New("expected at least one control plane")
-	}
-	for name, id := range c.Retired {
-		_, active := c.Machines[name]
-		if !Name(name) || active || !UUID(id) || seen[id] {
-			return errors.New("retired must identify distinct inactive machines by name and UUID")
-		}
-		seen[id] = true
+	unbound := draft && t == (Trust{})
+	discover := func(name string) bool { return draft && c.GitOps != nil && (unbound || c.waiting(name)) }
+	if err := coreapi.ValidateMachines(c.Machines, c.Retired, unbound, discover); err != nil {
+		return err
 	}
 	if c.Tunnel != nil {
-		if err := c.Tunnel.validate(c, draft); err != nil {
+		if err := c.Tunnel.Validate(c.Machines, c.GitOps != nil, draft); err != nil {
 			return err
 		}
 	}
-	if err := c.validateApplications(); err != nil {
+	declarations := c.declaredMachines
+	if declarations == nil {
+		declarations = c.Machines
+	}
+	if err := coreapi.ValidateApplications(c.GitOps, c.Applications, c.Registries, declarations); err != nil {
 		return err
 	}
-	if err := c.validatePermissions(); err != nil {
+	if len(c.Permissions) != 0 && !distribution.Includes("editor") {
+		return errors.New("Permission requires a distribution with the editor")
+	}
+	if err := editorapi.ValidatePermissions(c.Permissions, c.Applications, schemas); err != nil {
 		return err
 	}
-	return c.validateUpdatePolicies()
+	if !distribution.Includes("updater") && (c.Cluster.Updater.Platform || len(c.UpdatePolicies) != 0) {
+		return errors.New("Cluster.spec.updater.platform and UpdatePolicy require a distribution with the updater")
+	}
+	return updaterapi.ValidateUpdatePolicies(c.UpdatePolicies, c.Applications)
 }
 
 func (c Config) ControlPlanes() []string {

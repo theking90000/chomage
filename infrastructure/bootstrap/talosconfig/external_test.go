@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -13,16 +15,16 @@ import (
 func TestExternalPeerChangesPreserveRecovery(t *testing.T) {
 	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
 	public := func(b byte) string {
 		key, e := networking.PublicKey(bytes.Repeat([]byte{b}, 32))
 		must(t, e)
 		return key
 	}
-	hub := intent.WireGuardPeer{Address: "10.68.0.1", PublicKey: public(1)}
-	op := intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: public(2)}
-	c.Tunnel = &intent.ResolvedNetwork{Name: "backbone", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Hub: "beacon", Peers: map[string]intent.WireGuardPeer{"beacon": hub}, Operator: &op}
-	c.Tunnel.Members = intent.Topology{
+	hub := networkplan.WireGuardPeer{Address: "10.68.0.1", PublicKey: public(1)}
+	op := networkplan.WireGuardPeer{Address: "10.68.0.254", PublicKey: public(2)}
+	c.Tunnel = &networkplan.ResolvedNetwork{Name: "backbone", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Hub: "beacon", Peers: map[string]networkplan.WireGuardPeer{"beacon": hub}, Operator: &op}
+	c.Tunnel.Members = networkplan.Topology{
 		hub.Address:   {Address: hub.Address, Machine: "beacon", Endpoint: c.Tunnel.Endpoint},
 		"10.68.0.253": {Address: "10.68.0.253"},
 	}

@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -33,9 +35,9 @@ func queued(t *testing.T) *joinFixture {
 	f.c = intent.Config{
 		Cluster: intent.Cluster{Name: "synthetic", Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux,
 			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Prepared}},
-		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"},
-		Tunnel: &intent.ResolvedNetwork{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Peers: map[string]intent.WireGuardPeer{}},
-		Machines: map[string]intent.Machine{
+		GitOps: &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"},
+		Tunnel: &networkplan.ResolvedNetwork{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24", Peers: map[string]networkplan.WireGuardPeer{}},
+		Machines: map[string]coreapi.Machine{
 			"beacon": {Role: "controlplane", Address: "192.0.2.10"},
 			"west":   {Role: "worker", Address: "192.168.10.11"},
 			"east":   {Role: "worker", Address: "192.168.10.12"},
@@ -44,8 +46,8 @@ func queued(t *testing.T) *joinFixture {
 	}
 	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
-	f.c.Tunnel.Operator = &intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: op}
-	f.c.Tunnel.Members = intent.Topology{
+	f.c.Tunnel.Operator = &networkplan.WireGuardPeer{Address: "10.68.0.254", PublicKey: op}
+	f.c.Tunnel.Members = networkplan.Topology{
 		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: f.c.Tunnel.Endpoint, Relay: true},
 		"10.68.0.2": {Address: "10.68.0.2", Machine: "west"},
 		"10.68.0.3": {Address: "10.68.0.3", Machine: "east"},
@@ -64,7 +66,7 @@ func (f *joinFixture) enroll(t *testing.T, name string) {
 	key, err := networking.PublicKey(k)
 	must(t, err)
 	address := map[string]string{"beacon": "10.68.0.1", "west": "10.68.0.2", "east": "10.68.0.3", "ahead": "10.68.0.4"}[name]
-	f.c.Tunnel = f.c.Tunnel.WithPreparedPeer(name, intent.WireGuardPeer{Address: address, PublicKey: key})
+	f.c.Tunnel = f.c.Tunnel.WithPreparedPeer(name, networkplan.WireGuardPeer{Address: address, PublicKey: key})
 	host, _, err := ed25519.GenerateKey(nil)
 	must(t, err)
 	public, err := ssh.NewPublicKey(host)
@@ -72,9 +74,9 @@ func (f *joinFixture) enroll(t *testing.T, name string) {
 	i := len(f.c.Tunnel.Peers)
 	m := f.c.Machines[name]
 	m.Arch, m.Firmware, m.Hostname = "amd64", "bios", name
-	m.Identity = intent.Identity{UUID: fmt.Sprintf("59e927e5-2450-46c9-8682-07af5d6e0fd%d", i),
+	m.Identity = coreapi.Identity{UUID: fmt.Sprintf("59e927e5-2450-46c9-8682-07af5d6e0fd%d", i),
 		MAC: fmt.Sprintf("02:00:00:00:00:%02x", i), Disk: "/dev/vda", Bytes: 16 << 30}
-	m.Provisioning = &intent.Provisioning{Address: m.Address, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))),
+	m.Provisioning = &coreapi.Provisioning{Address: m.Address, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))),
 		Link: "ens3", AdminIPv4: "203.0.113.8/32"}
 	if name != f.c.Tunnel.Hub {
 		m.Provisioning.Link, m.Provisioning.AdminIPv4 = "eth0", "192.168.10.1/32"
@@ -168,7 +170,7 @@ func TestWorkerRequestTargets(t *testing.T) {
 		"wrong Flux":       func(c *intent.Config) { c.Cluster.Flux = "v2.10.1" },
 		"waiting collision": func(c *intent.Config) {
 			m := c.Machines["ahead"]
-			m.Provisioning = &intent.Provisioning{Address: c.Machines["west"].Provisioning.Address}
+			m.Provisioning = &coreapi.Provisioning{Address: c.Machines["west"].Provisioning.Address}
 			c.Machines["ahead"] = m
 		},
 	} {

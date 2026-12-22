@@ -3,12 +3,14 @@ package resources
 import (
 	"encoding/json"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 const (
-	Editor          = intent.EditorNamespace
+	Editor          = coreapi.EditorNamespace
 	EditorInstaller = "chomage-editor-install"
 	EditorTLS       = "chomage-editor-tls"
 	PermissionRules = "chomage-permission-rules"
@@ -56,8 +58,8 @@ func editorResources(_ intent.Config) []kubernetes.Object {
 	}
 	get := []string{"get"}
 	read := []string{"get", "list", "watch"}
-	grant(intent.DefaultWorkloads, Editor, discoveryRules()...)
-	grant(intent.DefaultSync, Editor,
+	grant(coreapi.DefaultWorkloads, Editor, discoveryRules()...)
+	grant(coreapi.DefaultSync, Editor,
 		fields{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"gitrepositories"}, "resourceNames": []string{Binding}, "verbs": get},
 		fields{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": get})
 	grant(Editor, Editor, fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{EditorTLS}, "verbs": []string{"get", "update"}})
@@ -85,7 +87,7 @@ func permissionAdmission() []kubernetes.Object {
 	for group := range groups {
 		groups[group] = append(groups[group], "*")
 		if group == intent.CoreGroup {
-			groups[group] = append(groups[group], intent.EditorSubresources()...)
+			groups[group] = append(groups[group], editorapi.Subresources()...)
 		}
 	}
 

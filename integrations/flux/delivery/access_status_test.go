@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
@@ -14,11 +14,11 @@ func TestAccessVerification(t *testing.T) {
 	k, f := fixture(t, "complete", false)
 	ctx := t.Context()
 	const name = "alice"
-	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{name: {ClusterRole: "view"}}
+	k.config.KubernetesAccess = map[string]coreapi.KubernetesAccess{name: {ClusterRole: "view"}}
 	must(t, k.bindScope())
-	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: "present"}
+	k.uids = map[string]string{"Namespace//" + coreapi.DefaultWorkloads: "present"}
 	o := accessDeclaration(k.config, name)
-	o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
+	o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync}
 	live := serverObject(t, o)
 	child(live, "metadata")["generation"] = float64(2)
 	f.live[key(o)], f.expected[key(o)] = live, o

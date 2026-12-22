@@ -1,4 +1,4 @@
-package intent
+package editorapi
 
 import (
 	"errors"
@@ -6,48 +6,44 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
-	"github.com/theking90000/chomage/distribution"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-func (c Config) permissionNames() []string { return slices.Sorted(maps.Keys(c.Permissions)) }
-
-func (c Config) validatePermissions() error {
-	if len(c.Permissions) != 0 && !distribution.Includes("editor") {
-		return errors.New("Permission requires a distribution with the editor")
-	}
-	for _, name := range c.permissionNames() {
-		p := c.Permissions[name]
-		if _, ok := c.Applications[p.Application]; !Name(name) || !ok {
+func ValidatePermissions(permissions map[string]Permission, applications map[string]coreapi.Application, schemas *catalog.Catalog) error {
+	for _, name := range slices.Sorted(maps.Keys(permissions)) {
+		p := permissions[name]
+		app, ok := applications[p.Application]
+		if !coreapi.Name(name) || !ok {
 			return fmt.Errorf("Permission %s must reference a declared Application", name)
 		}
-		if c.Applications[p.Application].Namespace != IsolatedNamespace {
+		if app.Namespace != coreapi.IsolatedNamespace {
 			return fmt.Errorf("Permission %s requires Application %s to use the isolated namespace", name, p.Application)
 		}
-		if err := ValidatePermission(p); err != nil {
+		if err := p.ValidateDeclaration(schemas); err != nil {
 			return fmt.Errorf("Permission %s, %w", name, err)
 		}
 	}
 	return nil
 }
 
-// ValidatePermission checks a single declaration. The caller verifies the referenced
-// Application against the complete collection or the Kubernetes API.
-func ValidatePermission(p editorapi.Permission) error {
-	return validatePermission(p, schemas, true)
+// ValidateDeclaration checks the rules an Application requests before its
+// external APIs are available. The caller verifies the Application reference.
+func (p Permission) ValidateDeclaration(schemas *catalog.Catalog) error {
+	return p.validate(schemas, true)
 }
 
-func ValidatePermissionWithCatalog(p editorapi.Permission, selected *catalog.Catalog) error {
+// ValidateGrant requires every target to exist in the supplied catalog.
+func (p Permission) ValidateGrant(selected *catalog.Catalog) error {
+	return p.validate(selected, false)
+}
+
+func (p Permission) validate(selected *catalog.Catalog, deferred bool) error {
 	if selected == nil {
 		return errors.New("missing resource catalog")
 	}
-	return validatePermission(p, selected, false)
-}
-
-func validatePermission(p editorapi.Permission, selected *catalog.Catalog, deferred bool) error {
-	if !Name(p.Application) || len(p.Application) > 48 || p.Application == PlatformName {
+	if !coreapi.ApplicationName(p.Application) || p.Application == coreapi.PlatformName {
 		return errors.New("expected an ordinary Application name")
 	}
 	if len(p.Rules) == 0 {
@@ -61,13 +57,13 @@ func validatePermission(p editorapi.Permission, selected *catalog.Catalog, defer
 	return nil
 }
 
-// EditorSubresources lists the additional operations that protect fields of
+// Subresources lists the additional operations that protect fields of
 // core declarations. They are never included in a wildcard read.
-func EditorSubresources() []string {
+func Subresources() []string {
 	return []string{"keys/ciphertext", "applications/namespace", "applications/platform", "registries/platform", "registries/credential"}
 }
 
-func validatePermissionRule(r editorapi.PermissionRule, selected *catalog.Catalog, deferred bool) error {
+func validatePermissionRule(r PermissionRule, selected *catalog.Catalog, deferred bool) error {
 	if len(r.APIGroups) != 1 {
 		return errors.New("apiGroups must contain exactly one resource group")
 	}
@@ -85,7 +81,7 @@ func validatePermissionRule(r editorapi.PermissionRule, selected *catalog.Catalo
 			return errors.New("resourceNames must be nonempty and cannot restrict a list request")
 		}
 		for _, name := range r.ResourceNames {
-			if !Name(name) {
+			if !coreapi.Name(name) {
 				return errors.New("resourceNames must contain only valid resource names")
 			}
 		}
@@ -112,11 +108,11 @@ func validatePermissionRule(r editorapi.PermissionRule, selected *catalog.Catalo
 				return errors.New("use '*' alone for base resource reads")
 			}
 		case resource == "keys/ciphertext":
-			if group != CoreGroup || write || slices.Contains(r.Verbs, "list") {
+			if group != coreapi.Group || write || slices.Contains(r.Verbs, "list") {
 				return errors.New("keys/ciphertext supports named get only in the core group")
 			}
-		case slices.Contains(EditorSubresources(), resource):
-			if group != CoreGroup || read {
+		case slices.Contains(Subresources(), resource):
+			if group != coreapi.Group || read {
 				return errors.New("namespace, platform and credential subresources require write verbs in the core group")
 			}
 		default:

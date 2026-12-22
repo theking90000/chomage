@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"filippo.io/age"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/gitaccess"
@@ -24,7 +25,7 @@ type Session struct {
 	public           map[string]string
 	desired          *intent.Config
 	runtime          *intent.Config
-	ring             intent.KeySet
+	ring             coreapi.KeySet
 	temp             string
 	pair             *observe.Profiles
 	gateways         map[string]*observe.Profiles

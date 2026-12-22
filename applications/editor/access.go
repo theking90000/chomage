@@ -10,7 +10,7 @@ import (
 
 	kustomize "github.com/fluxcd/kustomize-controller/api/v1"
 	source "github.com/fluxcd/source-controller/api/v1"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 var errAccess = errors.New("editor access unavailable")
@@ -35,7 +35,7 @@ func (s *server) resolve(ctx context.Context, profile string) (grant, error) {
 		ref == nil || *ref != (source.GitRepositoryRef{Branch: "main"}) || repo.Spec.SecretRef == nil || repo.Spec.SecretRef.Name != "git-reader" ||
 		from.Kind != "GitRepository" || from.Name != repo.Name || (from.Namespace != "" && from.Namespace != repo.Namespace) ||
 		sync.Spec.Path != "./" || sync.Spec.ServiceAccountName != "chomage-reconcile" ||
-		sync.Spec.TargetNamespace != intent.DefaultWorkloads || sync.Spec.SourceRef.APIVersion != "" && sync.Spec.SourceRef.APIVersion != "source.toolkit.fluxcd.io/v1" {
+		sync.Spec.TargetNamespace != coreapi.DefaultWorkloads || sync.Spec.SourceRef.APIVersion != "" && sync.Spec.SourceRef.APIVersion != "source.toolkit.fluxcd.io/v1" {
 		return grant{}, errAccess
 	}
 	g := grant{URL: repo.Spec.URL, SourceUID: string(repo.UID), SyncUID: string(sync.UID), SourceGeneration: repo.Generation, SyncGeneration: sync.Generation}

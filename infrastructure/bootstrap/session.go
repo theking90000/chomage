@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -18,10 +19,10 @@ type liveSession struct {
 	profile *profile.Session
 
 	gitDir string
-	keys   intent.KeySet
+	keys   coreapi.KeySet
 }
 
-func (cmd command) runLive(ctx context.Context, desired intent.Config, keys intent.KeySet) int {
+func (cmd command) runLive(ctx context.Context, desired intent.Config, keys coreapi.KeySet) int {
 	if cmd.debug {
 		var counts observe.HTTPCounts
 		ctx = counts.WithContext(ctx)

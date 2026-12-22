@@ -10,6 +10,8 @@ import (
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -147,12 +149,12 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 }
 
 func TestControlPlaneRequestsOnlyChangeSelectedMachine(t *testing.T) {
-	c := intent.Config{Machines: map[string]intent.Machine{
+	c := intent.Config{Machines: map[string]coreapi.Machine{
 		"a":      {Role: "controlplane", Address: "192.0.2.10"},
-		"b":      {Role: "controlplane", Address: "192.0.2.11", Identity: intent.Identity{UUID: bootID}, Hostname: "cp-two"},
+		"b":      {Role: "controlplane", Address: "192.0.2.11", Identity: coreapi.Identity{UUID: bootID}, Hostname: "cp-two"},
 		"c":      {Role: "controlplane", Address: "192.0.2.12"},
 		"worker": {Role: "worker"},
-	}, Tunnel: &intent.ResolvedNetwork{Hub: "a", Peers: map[string]intent.WireGuardPeer{
+	}, Tunnel: &networkplan.ResolvedNetwork{Hub: "a", Peers: map[string]networkplan.WireGuardPeer{
 		"a": {Address: "10.68.0.1"}, "b": {Address: "10.68.0.2"}, "c": {Address: "10.68.0.3"},
 	}}}
 	raw := `version: v1alpha1

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
@@ -114,7 +115,7 @@ func (k kubeReader) binding(ctx context.Context, reference string) (grant, gitOp
 		return grant{}, gitOpsView{}, errBinding
 	}
 	var source, syncer fluxObject
-	if !k.get(ctx, syncGroup+"/namespaces/"+ns+"/kustomizations/"+name, &syncer) || !syncer.active(syncGroup, "Kustomization", ns, name) || !intent.Name(syncer.Spec.TargetNamespace) {
+	if !k.get(ctx, syncGroup+"/namespaces/"+ns+"/kustomizations/"+name, &syncer) || !syncer.active(syncGroup, "Kustomization", ns, name) || !coreapi.Name(syncer.Spec.TargetNamespace) {
 		return grant{}, gitOpsView{}, errBinding
 	}
 	ref := syncer.Spec.SourceRef
@@ -125,7 +126,7 @@ func (k kubeReader) binding(ctx context.Context, reference string) (grant, gitOp
 		return grant{}, gitOpsView{}, errBinding
 	}
 	spec := source.Spec
-	if canonical, err := intent.SSHRepository(spec.URL); err != nil || canonical != spec.URL || len(spec.Ref) != 1 || spec.Ref["branch"] != "main" || spec.RecurseSubmodules || spec.Include != nil || spec.Provider != "" && spec.Provider != "generic" {
+	if canonical, err := coreapi.SSHRepository(spec.URL); err != nil || canonical != spec.URL || len(spec.Ref) != 1 || spec.Ref["branch"] != "main" || spec.RecurseSubmodules || spec.Include != nil || spec.Provider != "" && spec.Provider != "generic" {
 		return grant{}, gitOpsView{}, errBinding
 	}
 	g := gitOpsView{Repository: spec.URL, Branch: spec.Ref["branch"], Sync: ns, Workload: syncer.Spec.TargetNamespace}
@@ -148,9 +149,9 @@ func (k kubeReader) binding(ctx context.Context, reference string) (grant, gitOp
 
 // Read only the named declarations from this editor snapshot. A healthy Flux sync
 // or a same-name workload is insufficient evidence of Application readiness.
-func (k kubeReader) applications(ctx context.Context, views []applicationView, scope grant, desired map[string]intent.Application) {
+func (k kubeReader) applications(ctx context.Context, views []applicationView, scope grant, desired map[string]coreapi.Application) {
 	syncNS, syncName, ok := splitRef(scope.Reference)
-	if !ok || !intent.Name(scope.Target) {
+	if !ok || !coreapi.Name(scope.Target) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -161,7 +162,7 @@ func (k kubeReader) applications(ctx context.Context, views []applicationView, s
 		}
 		item := &views[i]
 		want, ok := desired[item.Name]
-		if !ok || !intent.Name(item.Name) {
+		if !ok || !coreapi.Name(item.Name) {
 			continue
 		}
 		path := intent.APIVersion("Application") + "/namespaces/" + scope.Target + "/applications/" + item.Name
@@ -172,7 +173,7 @@ func (k kubeReader) applications(ctx context.Context, views []applicationView, s
 		meta, _ := live["metadata"].(map[string]any)
 		uid, _ := meta["uid"].(string)
 		if live["apiVersion"] != intent.APIVersion("Application") || live["kind"] != "Application" ||
-			meta["namespace"] != scope.Target || meta["name"] != item.Name || !intent.UUID(uid) ||
+			meta["namespace"] != scope.Target || meta["name"] != item.Name || !coreapi.UUID(uid) ||
 			meta["deletionTimestamp"] != nil || !fluxsource.SyncedBy(live, syncName, syncNS) {
 			continue
 		}

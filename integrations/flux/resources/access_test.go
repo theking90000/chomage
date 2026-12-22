@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -46,7 +48,7 @@ func TestDelegatedAdmission(t *testing.T) {
 	}
 	for _, target := range []string{"chomage-app-web", "chomage-work-default"} {
 		id := uid
-		if strings.HasPrefix(target, intent.WorkloadPrefix) {
+		if strings.HasPrefix(target, coreapi.WorkloadPrefix) {
 			id = ""
 		}
 		for _, obj := range WorkloadAccess(instance, target, id) {
@@ -77,15 +79,15 @@ func TestDelegatedAdmission(t *testing.T) {
 	for _, sync := range []bool{false, true} {
 		labels := fields{OwnerLabel: intent.WorkloadOwner, InstanceLabel: instance}
 		name := ExtensionReconciler
-		subject := fields{"name": name, "namespace": intent.DefaultSync, "kind": "ServiceAccount"}
+		subject := fields{"name": name, "namespace": coreapi.DefaultSync, "kind": "ServiceAccount"}
 		verbs := []string{"get", "list", "watch", "create", "patch", "update", "delete"}
 		if !sync {
 			name = "chomage-api-web"
-			labels[intent.ApplicationLabel], labels[intent.ApplicationUIDLabel] = "web", uid
-			subject["name"], subject["namespace"] = intent.ApplicationAccount(uid), intent.ApplicationNamespace("web")
+			labels[coreapi.ApplicationLabel], labels[coreapi.ApplicationUIDLabel] = "web", uid
+			subject["name"], subject["namespace"] = coreapi.ApplicationAccount(uid), coreapi.ApplicationNamespace("web")
 			verbs = []string{"get", "list", "watch"}
 		}
-		meta := fields{"name": name, "namespace": intent.DefaultWorkloads, "labels": labels}
+		meta := fields{"name": name, "namespace": coreapi.DefaultWorkloads, "labels": labels}
 		rule := fields{"apiGroups": []string{"http.example.org"}, "resources": []string{"httpmessages"}, "verbs": verbs}
 		role := fields{"metadata": meta, "rules": []fields{rule}}
 		check(AccessController+"-roles", role, "CREATE", true)
@@ -100,12 +102,12 @@ func TestDelegatedAdmission(t *testing.T) {
 		subject["namespace"] = "kube-system"
 		check(AccessController+"-rolebindings", binding, "CREATE", false)
 	}
-	labels := fields{intent.ApplicationLabel: "web", intent.ApplicationUIDLabel: uid, InstanceLabel: instance, intent.RegistryLabel: "test"}
-	meta := fields{"labels": labels, "namespace": intent.DefaultWorkloads, "name": intent.DefinitionName("web"), "ownerReferences": []fields{{"controller": true, "kind": "Application", "apiVersion": intent.APIVersion("Application"), "uid": uid, "name": "web"}}}
-	src := intent.DefinitionSource("example.org/charts/http", "sha256:"+strings.Repeat("a", 64), "test", "")
-	ks := intent.DefinitionSync("web", uid, instance)
+	labels := fields{coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: uid, InstanceLabel: instance, coreapi.RegistryLabel: "test"}
+	meta := fields{"labels": labels, "namespace": coreapi.DefaultWorkloads, "name": definitions.Name("web"), "ownerReferences": []fields{{"controller": true, "kind": "Application", "apiVersion": intent.APIVersion("Application"), "uid": uid, "name": "web"}}}
+	src := definitions.Source("example.org/charts/http", "sha256:"+strings.Repeat("a", 64), "test", "")
+	ks := definitions.Sync("web", uid, instance)
 	for resource, spec := range map[string]fields{"ocirepositories": src, "kustomizations": ks} {
-		policy := intent.DefinitionInstaller + "-" + resource
+		policy := coreapi.DefinitionInstaller + "-" + resource
 		o := fields{"metadata": meta, "spec": spec}
 		check(policy, o, "CREATE", true)
 		if resource == "ocirepositories" {

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -114,7 +114,7 @@ func (f *Facts) network(t Target, v sections) error {
 			}
 			if ip.Family != family || ip.Prefix == nil || *ip.Prefix < 1 || *ip.Prefix > addr.BitLen() ||
 				ip.Scope != "global" || ip.Tentative || ip.Failed || ip.Deprecated ||
-				!uplink(link.Name) || !intent.MAC(link.MAC) || link.Permanent != "" && link.Permanent != link.MAC ||
+				!uplink(link.Name) || !coreapi.MAC(link.MAC) || link.Permanent != "" && link.Permanent != link.MAC ||
 				link.State != "UP" || !slices.Contains(link.Flags, "UP") || !slices.Contains(link.Flags, "LOWER_UP") {
 				return fmt.Errorf("%w, address or interface is not active", ErrIncomplete)
 			}

@@ -14,7 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -23,8 +25,8 @@ import (
 func TestKubernetesSingleSurvivingGateway(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := gatewayFixture()
-		c.Machines["c"] = intent.Machine{Role: "controlplane"}
-		c.Tunnel.Peers["c"] = intent.WireGuardPeer{Address: "10.68.0.4"}
+		c.Machines["c"] = coreapi.Machine{Role: "controlplane"}
+		c.Tunnel.Peers["c"] = networkplan.WireGuardPeer{Address: "10.68.0.4"}
 		c.Tunnel.Members["10.68.0.4"] = networkingapi.NetworkMember{Machine: "c", Address: "10.68.0.4"}
 		hub := netip.MustParseAddrPort("10.68.0.1:6443")
 		survivor := netip.MustParseAddrPort("10.68.0.2:6443")
@@ -114,8 +116,8 @@ func TestKubernetesProbeDeadline(t *testing.T) {
 // private logical addresses. No Kubernetes or Talos services run here.
 func TestKubernetesReconnect(t *testing.T) {
 	c := gatewayFixture()
-	c.Machines["c"] = intent.Machine{Role: "controlplane"}
-	c.Tunnel.Peers["c"] = intent.WireGuardPeer{Address: "10.68.0.4"}
+	c.Machines["c"] = coreapi.Machine{Role: "controlplane"}
+	c.Tunnel.Peers["c"] = networkplan.WireGuardPeer{Address: "10.68.0.4"}
 	c.Tunnel.Members["10.68.0.4"] = networkingapi.NetworkMember{Machine: "c", Address: "10.68.0.4", Endpoint: "192.0.2.4:51820"}
 	identity := testTLS(t)
 	client := identity.Clone()

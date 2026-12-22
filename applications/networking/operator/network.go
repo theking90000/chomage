@@ -11,7 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
 
@@ -98,8 +98,12 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 	if err != nil {
 		return readFailed("NetworkMember", "list-networkmembers", err)
 	}
-	c := intent.Config{Networks: map[string]networkingapi.Network{key.Name: {Subnet: controller.SpecString(net, "subnet")}}, Machines: map[string]intent.Machine{}, NetworkMembers: map[string]networkingapi.NetworkMember{}}
-	keys := intent.KeySet{}
+	c := networkplan.Inputs{
+		Networks: map[string]networkingapi.Network{key.Name: {Subnet: controller.SpecString(net, "subnet")}},
+		Machines: map[string]coreapi.Machine{},
+		Members:  map[string]networkingapi.NetworkMember{},
+	}
+	keys := coreapi.KeySet{}
 	for i := range members {
 		o := &members[i]
 		if o.GetDeletionTimestamp() != nil {
@@ -114,7 +118,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 		if err != nil {
 			return controller.Ready(ctx, n.Client, net, "False", "InvalidNetwork", "Check the routes on NetworkMember/"+o.GetName())
 		}
-		c.NetworkMembers[o.GetName()] = m
+		c.Members[o.GetName()] = m
 		for _, kind := range []string{"Machine", "Key"} {
 			name := m.Machine
 			if kind == "Key" {
@@ -134,9 +138,9 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 				continue
 			}
 			if kind == "Machine" {
-				c.Machines[name] = intent.Machine{}
+				c.Machines[name] = coreapi.Machine{}
 			} else {
-				keys[name] = intent.Key{Type: controller.SpecString(dep, "type"), Encrypted: controller.SpecString(dep, "encrypted")}
+				keys[name] = coreapi.Key{Type: controller.SpecString(dep, "type"), Encrypted: controller.SpecString(dep, "encrypted")}
 			}
 		}
 	}
@@ -150,8 +154,8 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 		if cluster == nil {
 			return controller.Ready(ctx, n.Client, net, "False", "DependencyNotReady", "Check that Flux applied exactly one active Cluster")
 		}
-		c.Cluster.Network = controller.SpecString(cluster, "network")
-		c.ClusterMembers = map[string]coreapi.ClusterMember{}
+		c.Management = controller.SpecString(cluster, "network")
+		assignments := map[string]coreapi.ClusterMember{}
 		var roles unstructured.UnstructuredList
 		roles.SetGroupVersionKind(controller.Resource("ClusterMemberList").GroupVersionKind())
 		if err := n.List(ctx, &roles, client.InNamespace(key.Namespace)); err != nil {
@@ -161,15 +165,15 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 			o := &roles.Items[i]
 			machine := controller.SpecString(o, "machine")
 			if _, ok := c.Machines[machine]; ok && o.GetDeletionTimestamp() == nil {
-				c.ClusterMembers[o.GetName()] = coreapi.ClusterMember{Machine: machine, Role: controller.SpecString(o, "role")}
+				assignments[o.GetName()] = coreapi.ClusterMember{Machine: machine, Role: controller.SpecString(o, "role")}
 			}
 		}
-		if err := c.BindClusterMembers(); err != nil {
+		if err := coreapi.BindClusterMembers(c.Machines, assignments); err != nil {
 			return controller.Ready(ctx, n.Client, net, "False", "InvalidMembership", err.Error())
 		}
 	}
-	plan, err := c.PlanNetwork(key.Name, keys)
-	if errors.Is(err, intent.ErrNetworkDependency) {
+	plan, err := c.Plan(key.Name, keys)
+	if errors.Is(err, networkplan.ErrDependency) {
 		return controller.Ready(ctx, n.Client, net, "False", "DependencyNotReady", err.Error()+". Check the declarations and Flux sync")
 	}
 	if err != nil {

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 func operatorMesh(t testing.TB) (Mesh, map[string][]byte) {
@@ -22,7 +22,7 @@ func operatorMesh(t testing.TB) (Mesh, map[string][]byte) {
 	}
 	keys["operator"] = key
 	t.Cleanup(func() { clear(key) })
-	m.Operator = &intent.WireGuardPeer{PublicKey: public, Address: "10.68.0.254"}
+	m.Operator = &networkplan.WireGuardPeer{PublicKey: public, Address: "10.68.0.254"}
 	m.AdminCIDRs = []netip.Prefix{prefix("10.68.0.254/32")}
 	m.AdminAPI = true
 	m.APICIDRs, m.TransportCIDRs = nil, nil
@@ -141,7 +141,7 @@ func TestOperatorOnEachListeningControlPlane(t *testing.T) {
 	other := m.Nodes["nat"]
 	other.ControlPlane = true
 	m.Nodes["nat"] = other
-	m.Members = intent.Topology{
+	m.Members = networkplan.Topology{
 		"10.68.0.1": {Address: "10.68.0.1", Endpoint: m.Endpoint.String()},
 		"10.68.0.2": {Address: "10.68.0.2", Endpoint: "192.0.2.11:51999"},
 		"10.68.0.3": {Address: "10.68.0.3", Endpoint: "192.0.2.12:51999"},

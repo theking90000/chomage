@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/networking/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"go.yaml.in/yaml/v3"
 	"golang.zx2c4.com/wireguard/conn"
@@ -31,7 +31,7 @@ func topology(t *testing.T, extra ...string) (networking.Mesh, map[string][]byte
 		AdminCIDRs:     []netip.Prefix{netip.MustParsePrefix("203.0.113.8/32")},
 		PodCIDRs:       []netip.Prefix{netip.MustParsePrefix("10.244.0.0/16")},
 		TransportCIDRs: []netip.Prefix{netip.MustParsePrefix("198.51.100.40/32")},
-		Nodes:          map[string]networking.Node{}, Members: intent.Topology{},
+		Nodes:          map[string]networking.Node{}, Members: networkplan.Topology{},
 	}
 	keys := map[string][]byte{}
 	ip := netip.MustParseAddr("10.68.0.1")
@@ -264,13 +264,13 @@ func TestRelayFailover(t *testing.T) {
 	delete(m.Nodes, "laptop")
 	sleeping := laptop.Tunnel.String()
 	m.External = map[string]string{sleeping: laptop.PublicKey}
-	m.Members = intent.Topology{sleeping: {Address: sleeping}}
-	tun := &intent.ResolvedNetwork{Hub: m.Hub, Endpoint: m.Endpoint.String(), Members: m.Members, External: m.External, Peers: map[string]intent.WireGuardPeer{}}
+	m.Members = networkplan.Topology{sleeping: {Address: sleeping}}
+	tun := &networkplan.ResolvedNetwork{Hub: m.Hub, Endpoint: m.Endpoint.String(), Members: m.Members, External: m.External, Peers: map[string]networkplan.WireGuardPeer{}}
 	for name, n := range m.Nodes {
 		ip := n.Tunnel.String()
 		endpoint := map[string]string{"hub": m.Endpoint.String(), "backup": "192.0.2.11:51821"}[name]
 		m.Members[ip] = networkingapi.NetworkMember{Address: ip, Machine: name, Endpoint: endpoint, Relay: endpoint != ""}
-		tun.Peers[name] = intent.WireGuardPeer{PublicKey: n.PublicKey, Address: ip}
+		tun.Peers[name] = networkplan.WireGuardPeer{PublicKey: n.PublicKey, Address: ip}
 	}
 	host := map[string]*tuntest.ChannelTUN{}
 	peer := map[string]*device.Device{}

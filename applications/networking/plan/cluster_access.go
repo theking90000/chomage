@@ -1,20 +1,24 @@
-package intent
+package networkplan
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 )
 
-func (c Config) validateClusterAccess() error {
-	network := c.Cluster.Network
-	for name, grant := range c.ClusterAccess {
-		member, ok := c.NetworkMembers[grant.NetworkMember]
-		if !Name(name) || grant.Cluster != c.Cluster.Name {
-			return fmt.Errorf("ClusterAccess %s must reference Cluster %s", name, c.Cluster.Name)
+func (c Inputs) ValidateClusterAccess(cluster string, tunnel *ResolvedNetwork, grants map[string]networkingapi.ClusterAccess) error {
+	network := c.Management
+	for _, name := range slices.Sorted(maps.Keys(grants)) {
+		grant := grants[name]
+		member, ok := c.Members[grant.NetworkMember]
+		if !coreapi.Name(name) || grant.Cluster != cluster {
+			return fmt.Errorf("ClusterAccess %s must reference Cluster %s", name, cluster)
 		}
-		if !ok || member.Network != network || network == "" || c.Tunnel != nil && c.Tunnel.Name != network {
+		if !ok || member.Network != network || network == "" || tunnel != nil && tunnel.Name != network {
 			return fmt.Errorf("ClusterAccess %s needs a NetworkMember on its management network", name)
 		}
 		ip, err := netip.ParseAddr(member.Address)

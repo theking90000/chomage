@@ -1,12 +1,13 @@
 package resources
 
 import (
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-const Updater = intent.UpdaterNamespace
+const Updater = coreapi.UpdaterNamespace
 const UpdaterInstaller = Updater + "-install"
 
 // UpdaterEditorRole grants the updater access to Git through the editor.
@@ -25,9 +26,9 @@ func UpdaterEditorRole(platform bool) kubernetes.Object {
 		{"apiGroups": group, "resources": []string{app + "/pin"}, "verbs": []string{"patch"}},
 	}
 	if platform {
-		rules = append(rules, fields{"apiGroups": group, "resources": []string{app + "/platform"}, "resourceNames": []string{intent.PlatformName}, "verbs": []string{"patch"}})
+		rules = append(rules, fields{"apiGroups": group, "resources": []string{app + "/platform"}, "resourceNames": []string{coreapi.PlatformName}, "verbs": []string{"patch"}})
 	}
-	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultSync, Updater, fields{"rules": rules})
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", coreapi.DefaultSync, Updater, fields{"rules": rules})
 }
 
 func updaterResources(c intent.Config) []kubernetes.Object {
@@ -35,7 +36,7 @@ func updaterResources(c intent.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const group = "rbac.authorization.k8s.io"
 	const api = group + "/v1"
-	const apps = intent.DefaultWorkloads
+	const apps = coreapi.DefaultWorkloads
 	binding := func(space, account string) kubernetes.Object {
 		return kubernetes.Resource(api, "RoleBinding", space, account, fields{
 			"roleRef":  fields{"apiGroup": group, "kind": "Role", "name": account},
@@ -62,7 +63,7 @@ func updaterResources(c intent.Config) []kubernetes.Object {
 		kubernetes.Resource(api, "Role", apps, Updater, fields{"rules": local}),
 		binding(apps, Updater),
 		UpdaterEditorRole(c.Cluster.Updater.Platform),
-		binding(intent.DefaultSync, Updater),
+		binding(coreapi.DefaultSync, Updater),
 	}
 }
 
@@ -72,7 +73,7 @@ func registryReadRules(c intent.Config, local []kubernetes.Fields) []kubernetes.
 	var secrets []string
 	for _, name := range c.ChartRegistries() {
 		if c.Registries[name].Credential != "" {
-			secrets = append(secrets, intent.ChartSecret(name))
+			secrets = append(secrets, coreapi.ChartSecret(name))
 		}
 	}
 	if len(secrets) > 0 {

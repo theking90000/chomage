@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 func TestOptionalPlatform(t *testing.T) {
 	c, _ := splitFixture(t)
 	const prefix = "mirror.example.org/team/product"
-	c.Registries["mirror"] = Registry{Repository: prefix}
+	c.Registries["mirror"] = coreapi.Registry{Repository: prefix}
 	files, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
@@ -27,8 +29,8 @@ func TestOptionalPlatform(t *testing.T) {
 	stream := "nested/custom.yaml"
 	files[stream] = files[RootFile]
 	delete(files, RootFile)
-	app := Application{Package: Package{Registry: "mirror", Name: "releases/chomage"}, Version: "123.4.5", Digest: "sha256:" + strings.Repeat("f", 64)}
-	path, err := files.Declare("Application", PlatformName, app)
+	app := coreapi.Application{Package: coreapi.Package{Registry: "mirror", Name: "releases/chomage"}, Version: "123.4.5", Digest: "sha256:" + strings.Repeat("f", 64)}
+	path, err := files.Declare("Application", coreapi.PlatformName, app)
 	if err != nil || path != stream {
 		t.Fatal("expected the Cluster stream", err)
 	}
@@ -44,7 +46,7 @@ func TestOptionalPlatform(t *testing.T) {
 		}
 	}
 	files[stream] = original
-	files["duplicate.yaml"], err = Encode(NewResource("Application", PlatformName, app))
+	files["duplicate.yaml"], err = Encode(NewResource("Application", coreapi.PlatformName, app))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,9 +57,9 @@ func TestOptionalPlatform(t *testing.T) {
 
 func TestExplicitPackageLocation(t *testing.T) {
 	c, _ := splitFixture(t)
-	c.Registries["mirror"] = Registry{Repository: "registry.example.org/other"}
-	pin := Application{Package: Package{Registry: "mirror", Name: "custom/production/stack"}, Version: "3.1.0", Digest: "sha256:" + strings.Repeat("a", 64)}
-	c.Applications[PlatformName] = pin
+	c.Registries["mirror"] = coreapi.Registry{Repository: "registry.example.org/other"}
+	pin := coreapi.Application{Package: coreapi.Package{Registry: "mirror", Name: "custom/production/stack"}, Version: "3.1.0", Digest: "sha256:" + strings.Repeat("a", 64)}
+	c.Applications[coreapi.PlatformName] = pin
 	files, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +68,7 @@ func TestExplicitPackageLocation(t *testing.T) {
 	if err != nil || got.PlatformRef() != "registry.example.org/other/custom/production/stack@"+pin.Digest {
 		t.Fatal("package location was inferred from the Cluster or application name", err)
 	}
-	if path, ok := got.PackagePath(Package{Registry: "packages", Name: "releases/chomage"}); !ok || path != "registry.example.org/project/releases/chomage" {
+	if path, ok := got.PackagePath(coreapi.Package{Registry: "packages", Name: "releases/chomage"}); !ok || path != "registry.example.org/project/releases/chomage" {
 		t.Fatal("registry prefix ignored", path)
 	}
 	roundTrip, err := Split(got)
@@ -78,11 +80,11 @@ func TestExplicitPackageLocation(t *testing.T) {
 		t.Fatal("package location changed during round trip", err)
 	}
 	for _, name := range []string{"", "/charts/foo", "a//b", "a/../b", "a/", "oci://elsewhere.test/chart", "a@sha256:abc", "foo:1.0.0", "a?q", "a%2fb"} {
-		if _, ok := got.PackagePath(Package{Registry: "packages", Name: name}); ok {
+		if _, ok := got.PackagePath(coreapi.Package{Registry: "packages", Name: name}); ok {
 			t.Errorf("accepted invalid package path %q", name)
 		}
 	}
-	if _, ok := got.PackagePath(Package{Registry: "missing", Name: "charts/foo"}); ok {
+	if _, ok := got.PackagePath(coreapi.Package{Registry: "missing", Name: "charts/foo"}); ok {
 		t.Fatal("accepted an undeclared registry")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -14,7 +15,7 @@ import (
 
 // memberOrder uses the same verified membership for planning and joining.
 // Resume an existing transition first, then grow the voting set one node at a time.
-func memberOrder(desired intent.Config, registered map[string]intent.Machine, prepared string) []string {
+func memberOrder(desired intent.Config, registered map[string]coreapi.Machine, prepared string) []string {
 	var resume, planes, relays, others []string
 	for _, name := range desired.Names() {
 		if _, ok := registered[name]; ok || desired.Machines[name].Role == "" {
@@ -77,7 +78,7 @@ func (i *installer) join(ctx context.Context, state intent.Installation) error {
 	return i.finishJoin(ctx, state, m, boot)
 }
 
-func (i *installer) finishJoin(ctx context.Context, state intent.Installation, m intent.Machine, boot string) error {
+func (i *installer) finishJoin(ctx context.Context, state intent.Installation, m coreapi.Machine, boot string) error {
 	name := state.Joining
 	registered := state.Machines
 	state.Machines = maps.Clone(registered)
@@ -88,7 +89,7 @@ func (i *installer) finishJoin(ctx context.Context, state intent.Installation, m
 	if err != nil {
 		return err
 	}
-	if installed == boot || !intent.UUID(installed) {
+	if installed == boot || !coreapi.UUID(installed) {
 		return errors.New("unverified member boot")
 	}
 	if err := i.verify(ctx); err != nil {

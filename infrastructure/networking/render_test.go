@@ -12,7 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 func inspectPatch(t *testing.T, m Mesh, name string, keys map[string][]byte) (map[string]document, map[string]string) {
@@ -233,12 +233,12 @@ func TestNATSpokeAndOnLinkGateway(t *testing.T) {
 }
 
 func TestDeclaredTopologyRequiresMatchingMembers(t *testing.T) {
-	tunnel := &intent.ResolvedNetwork{
+	tunnel := &networkplan.ResolvedNetwork{
 		Hub: "gateway", Endpoint: "192.0.2.10:51820",
-		Peers:   map[string]intent.WireGuardPeer{"gateway": {Address: "10.68.0.1"}},
-		Members: intent.Topology{},
+		Peers:   map[string]networkplan.WireGuardPeer{"gateway": {Address: "10.68.0.1"}},
+		Members: networkplan.Topology{},
 	}
-	for _, members := range []intent.Topology{nil, {}, {"10.68.0.1": {Address: "10.68.0.2"}}} {
+	for _, members := range []networkplan.Topology{nil, {}, {"10.68.0.1": {Address: "10.68.0.2"}}} {
 		tunnel.Members = members
 		if _, err := Plan(tunnel, "gateway"); err == nil {
 			t.Fatal("synthesized a missing management peer")

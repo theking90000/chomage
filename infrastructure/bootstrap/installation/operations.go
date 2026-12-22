@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
@@ -29,7 +30,7 @@ type operations struct {
 	removeVoter func(context.Context, intent.Config, observe.Access, uint64) error
 	deleteNode  func(context.Context, observe.Access, string, []byte) error
 	beforeJoin  func(context.Context, *installer, intent.Config) (string, error)
-	machine     func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error)
+	machine     func(context.Context, intent.Config, *observe.Profiles, string) (coreapi.Machine, error)
 	membership  func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error)
 	probe       hostProbe
 	host        hostVerification

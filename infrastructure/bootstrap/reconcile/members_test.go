@@ -8,25 +8,27 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T) {
 	c, s := sample(t)
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
 	hubKey, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	network := intent.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	network.Peers = map[string]intent.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: hubKey}}
+	network := networkplan.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24", Hub: "beacon"}
+	network.Peers = map[string]networkplan.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: hubKey}}
 	op, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	network.Operator = &intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: op}
-	network.Members = intent.Topology{
+	network.Operator = &networkplan.WireGuardPeer{Address: "10.68.0.254", PublicKey: op}
+	network.Members = networkplan.Topology{
 		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: network.Endpoint},
 		"10.68.0.2": {Address: "10.68.0.2", Machine: "west"},
 	}
@@ -46,13 +48,13 @@ func TestMemberComparisonSkipsOnlyFluxAndRequiresExactHubPeerCount(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker.Provisioning = &intent.Provisioning{Address: worker.Address, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host))), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
+	worker.Provisioning = &coreapi.Provisioning{Address: worker.Address, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host))), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
 	c.Machines["west"] = worker
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Tunnel.Peers["west"] = intent.WireGuardPeer{Address: "10.68.0.2", PublicKey: key}
+	c.Tunnel.Peers["west"] = networkplan.WireGuardPeer{Address: "10.68.0.2", PublicKey: key}
 	c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = "west", intent.Prepared
 	selected := map[string]bool{"beacon": true}
 	updated, err := NewMembers(c, selected)

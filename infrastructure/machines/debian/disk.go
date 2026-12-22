@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 // Partition describes a kernel-visible partition of the root disk. Offsets
@@ -158,7 +158,7 @@ func (f *Facts) disk(t Target, v sections) error {
 	f.TableUUID, f.LogicalSectorBytes = strings.ToLower(d.TableID), d.Sector
 	switch d.Table {
 	case "gpt":
-		if !intent.UUID(f.TableUUID) {
+		if !coreapi.UUID(f.TableUUID) {
 			return bad
 		}
 		f.PartitionTable = "gpt"
@@ -187,7 +187,7 @@ func (f *Facts) disk(t Target, v sections) error {
 			e.size != p.Size || e.start > d.Size-e.size || e.start%d.Sector != 0 || e.size%d.Sector != 0 {
 			return bad
 		}
-		if d.Table == "gpt" && (!intent.UUID(partID) || !intent.UUID(partType)) ||
+		if d.Table == "gpt" && (!coreapi.UUID(partID) || !coreapi.UUID(partType)) ||
 			d.Table == "dos" && (!dosType.MatchString(partType) || partID != fmt.Sprintf("%s-%02x", strings.TrimPrefix(f.TableUUID, "0x"), e.number)) {
 			return bad
 		}

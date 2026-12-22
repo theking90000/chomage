@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/distribution"
 )
@@ -47,7 +48,7 @@ func TestEditorPermissions(t *testing.T) {
 		t.Fatal("allowed an editor grant in a shared namespace")
 	}
 	app := c.Applications["welcome"]
-	app.Namespace = IsolatedNamespace
+	app.Namespace = coreapi.IsolatedNamespace
 	c.Applications["welcome"] = app
 	files, err := Split(c)
 	if err != nil {
@@ -98,7 +99,7 @@ func TestEditorPermissions(t *testing.T) {
 func TestRefuseInvalidPermission(t *testing.T) {
 	c, _ := splitFixture(t)
 	app := c.Applications["welcome"]
-	app.Namespace = IsolatedNamespace
+	app.Namespace = coreapi.IsolatedNamespace
 	c.Applications["welcome"] = app
 	files, err := Split(c)
 	if err != nil {

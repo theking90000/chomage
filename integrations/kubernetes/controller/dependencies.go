@@ -8,6 +8,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -32,7 +33,7 @@ func Resource(kind string) *unstructured.Unstructured {
 func BootstrapOwned(source client.Object) bool {
 	labels := source.GetLabels()
 	return source.GetUID() != "" && source.GetResourceVersion() != "" && source.GetDeletionTimestamp() == nil &&
-		labels["chomage.dev/owner"] == "bootstrap" && intent.UUID(labels["chomage.dev/instance"])
+		labels["chomage.dev/owner"] == "bootstrap" && coreapi.UUID(labels["chomage.dev/instance"])
 }
 
 func SpecString(o client.Object, field string) string {
@@ -49,7 +50,7 @@ func InstanceCluster(ctx context.Context, reader client.Reader, ns string) (*uns
 		return nil, Diagnostic("list-clusters", err)
 	}
 	if len(list.Items) != 1 || list.GetContinue() != "" || list.Items[0].GetDeletionTimestamp() != nil ||
-		!intent.Name(list.Items[0].GetName()) {
+		!coreapi.Name(list.Items[0].GetName()) {
 		return nil, nil
 	}
 	return &list.Items[0], nil

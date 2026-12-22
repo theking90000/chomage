@@ -11,6 +11,8 @@ import (
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
@@ -119,11 +121,11 @@ func probeTalos(ctx context.Context, r reader, c intent.Config, name string) (ta
 
 // A baseline is supplied only during the strict member checks. Ordinary
 // discovery reports role drift through the existing reconciliation plan.
-func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.ResolvedNetwork) (talosNode, string) {
+func probeNetwork(ctx context.Context, r reader, c intent.Config, name string, baseline *networkplan.ResolvedNetwork) (talosNode, string) {
 	return probeWithRoutes(ctx, r, c, name, baseline, nil)
 }
 
-func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string, baseline *intent.ResolvedNetwork, routes map[string]networking.RouteStatus) (talosNode, string) {
+func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string, baseline *networkplan.ResolvedNetwork, routes map[string]networking.RouteStatus) (talosNode, string) {
 	m := c.Machines[name]
 	ip := c.NodeAddress(name)
 	out := talosNode{machine: reconcile.Machine{Phase: reconcile.Partial}}
@@ -202,12 +204,12 @@ func probeWithRoutes(ctx context.Context, r reader, c intent.Config, name string
 		return out, "unexpected Talos role"
 	}
 	v, err := one[struct{ Name, Version string }](ctx, r, ip, "version")
-	if err != nil || v.Name != "Talos" || !intent.Version(v.Version) {
+	if err != nil || v.Name != "Talos" || !coreapi.Version(v.Version) {
 		return out, "unknown Talos version"
 	}
 	a.Talos = v.Version
 	host, err := one[struct{ Hostname string }](ctx, r, ip, "hostname")
-	if err != nil || !intent.Name(host.Hostname) {
+	if err != nil || !coreapi.Name(host.Hostname) {
 		return out, "unverified Talos hostname"
 	}
 	out.name = host.Hostname

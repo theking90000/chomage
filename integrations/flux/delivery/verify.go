@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -29,7 +29,7 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 		}
 		return fluxsource.RevisionMatches(live, kind, revision)
 	case "HelmRelease":
-		return intent.Digest(revision) && field(status, "lastAttemptedRevisionDigest") == revision
+		return coreapi.Digest(revision) && field(status, "lastAttemptedRevisionDigest") == revision
 	default:
 		return false
 	}

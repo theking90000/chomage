@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -56,7 +58,7 @@ func TestRelayWatcherKeepsRecoveryPeerBetweenChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
 	key := make(testOperator, 32)
 	rand.Read(key)
 	public, err := networking.PublicKey(key)
@@ -68,11 +70,11 @@ func TestRelayWatcherKeepsRecoveryPeerBetweenChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	const endpoint = "192.0.2.10:51820"
-	c.Tunnel = &intent.ResolvedNetwork{
+	c.Tunnel = &networkplan.ResolvedNetwork{
 		Name: "backbone", Subnet: "10.68.0.0/24", Hub: "beacon", Endpoint: endpoint,
-		Operator: &intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: public},
-		Peers:    map[string]intent.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: gateway}},
-		Members:  intent.Topology{"10.68.0.1": {Machine: "beacon", Address: "10.68.0.1", Endpoint: endpoint}},
+		Operator: &networkplan.WireGuardPeer{Address: "10.68.0.254", PublicKey: public},
+		Peers:    map[string]networkplan.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: gateway}},
+		Members:  networkplan.Topology{"10.68.0.1": {Machine: "beacon", Address: "10.68.0.1", Endpoint: endpoint}},
 	}
 	ctx, stop, err := Open(t.Context(), c, key)
 	if err != nil {

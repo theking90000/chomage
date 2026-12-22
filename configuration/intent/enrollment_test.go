@@ -33,10 +33,10 @@ func enrollment(t *testing.T) Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &GitOps{Repository: repository, Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: repository, Branch: "main"}
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon-node"
-	m.Provisioning = &Provisioning{Address: "192.0.2.10", User: "debian", Port: 2222, HostKey: syntheticHostKey(t, 1), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"}
+	m.Provisioning = &coreapi.Provisioning{Address: "192.0.2.10", User: "debian", Port: 2222, HostKey: syntheticHostKey(t, 1), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"}
 	c.Machines["beacon"] = m
 	return c
 }
@@ -166,22 +166,22 @@ func TestProvisioning(t *testing.T) {
 			t.Fatal("lost explicit SSH settings", err)
 		}
 	}
-	for name, edit := range map[string]func(*Provisioning){
-		"missing-address": func(p *Provisioning) { p.Address = "" },
-		"unknown-user":    func(p *Provisioning) { p.User = "UNPRINTABLE" },
-		"invalid-address": func(p *Provisioning) { p.Address = "127.0.0.1" },
-		"malformed-pin":   func(p *Provisioning) { p.HostKey = "UNPRINTABLE" },
-		"comment":         func(p *Provisioning) { p.HostKey += " UNPRINTABLE" },
-		"key-options":     func(p *Provisioning) { p.HostKey = "restrict " + p.HostKey },
-		"extra-key":       func(p *Provisioning) { p.HostKey += "\n" + p.HostKey },
-		"loopback":        func(p *Provisioning) { p.Link = "lo" },
-		"oversized-link":  func(p *Provisioning) { p.Link = strings.Repeat("x", 16) },
-		"unsafe-link":     func(p *Provisioning) { p.Link = "eth0;false" },
-		"broad-admin":     func(p *Provisioning) { p.AdminIPv4 = "198.51.100.40/24" },
-		"no-cidr":         func(p *Provisioning) { p.AdminIPv4 = "198.51.100.40" },
-		"noncanonical":    func(p *Provisioning) { p.AdminIPv4 = "198.51.100.040/32" },
-		"v6-admin":        func(p *Provisioning) { p.AdminIPv4 = "2001:db8::40/128" },
-		"local-admin":     func(p *Provisioning) { p.AdminIPv4 = "127.0.0.1/32" },
+	for name, edit := range map[string]func(*coreapi.Provisioning){
+		"missing-address": func(p *coreapi.Provisioning) { p.Address = "" },
+		"unknown-user":    func(p *coreapi.Provisioning) { p.User = "UNPRINTABLE" },
+		"invalid-address": func(p *coreapi.Provisioning) { p.Address = "127.0.0.1" },
+		"malformed-pin":   func(p *coreapi.Provisioning) { p.HostKey = "UNPRINTABLE" },
+		"comment":         func(p *coreapi.Provisioning) { p.HostKey += " UNPRINTABLE" },
+		"key-options":     func(p *coreapi.Provisioning) { p.HostKey = "restrict " + p.HostKey },
+		"extra-key":       func(p *coreapi.Provisioning) { p.HostKey += "\n" + p.HostKey },
+		"loopback":        func(p *coreapi.Provisioning) { p.Link = "lo" },
+		"oversized-link":  func(p *coreapi.Provisioning) { p.Link = strings.Repeat("x", 16) },
+		"unsafe-link":     func(p *coreapi.Provisioning) { p.Link = "eth0;false" },
+		"broad-admin":     func(p *coreapi.Provisioning) { p.AdminIPv4 = "198.51.100.40/24" },
+		"no-cidr":         func(p *coreapi.Provisioning) { p.AdminIPv4 = "198.51.100.40" },
+		"noncanonical":    func(p *coreapi.Provisioning) { p.AdminIPv4 = "198.51.100.040/32" },
+		"v6-admin":        func(p *coreapi.Provisioning) { p.AdminIPv4 = "2001:db8::40/128" },
+		"local-admin":     func(p *coreapi.Provisioning) { p.AdminIPv4 = "127.0.0.1/32" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := enrollment(t)
@@ -211,13 +211,13 @@ func TestProvisioning(t *testing.T) {
 	}
 }
 
-func testKeys(t *testing.T) KeySet {
+func testKeys(t *testing.T) coreapi.KeySet {
 	t.Helper()
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := KeySet{}
+	keys := coreapi.KeySet{}
 	for name, typ := range map[string]string{"master": "age", "operator": "age", "machine": "ssh", "git-bootstrap": "ssh", "git-reader": "ssh", "git-writer": "ssh", "private-data": "wireguard"} {
 		var buf bytes.Buffer
 		writer, err := age.Encrypt(&buf, id.Recipient())
@@ -227,12 +227,12 @@ func testKeys(t *testing.T) KeySet {
 		if _, err := writer.Write([]byte(name)); err != nil || writer.Close() != nil {
 			t.Fatal("synthetic encryption failed")
 		}
-		keys[name] = Key{Type: typ, Encrypted: base64.StdEncoding.EncodeToString(buf.Bytes())}
+		keys[name] = coreapi.Key{Type: typ, Encrypted: base64.StdEncoding.EncodeToString(buf.Bytes())}
 	}
 	return keys
 }
 
-func keyDoc(t *testing.T, name string, k Key) []byte {
+func keyDoc(t *testing.T, name string, k coreapi.Key) []byte {
 	t.Helper()
 	data, err := Encode(NewResource("Key", name, k))
 	if err != nil {
@@ -313,7 +313,7 @@ func TestPutKeysPreservesAdjacentResources(t *testing.T) {
 	f[path] = slices.Concat(prefix, keyDoc(t, "master", keys["master"]), sep, operator)
 	f["other.yaml"] = keyDoc(t, "machine", keys["machine"])
 	initial := f[path]
-	unchanged := KeySet{"machine": keys["machine"], "master": keys["master"], "operator": keys["operator"]}
+	unchanged := coreapi.KeySet{"machine": keys["machine"], "master": keys["master"], "operator": keys["operator"]}
 	if err := f.PutKeys(unchanged); err != nil || !bytes.Equal(initial, f[path]) {
 		t.Fatal("no-op rewrote documents", err)
 	}
@@ -354,15 +354,15 @@ func TestPutKeysRespectsExistingFileAndLimits(t *testing.T) {
 
 func TestKeyRejections(t *testing.T) {
 	base := testKeys(t)
-	for name, edit := range map[string]func(KeySet){
-		"recipient":          func(k KeySet) { k["operator"] = k["machine"] },
-		"missing-machine":    func(k KeySet) { delete(k, "machine") },
-		"missing-recovery":   func(k KeySet) { delete(k, "master") },
-		"missing-operator":   func(k KeySet) { delete(k, "operator") },
-		"unknown-type":       func(k KeySet) { k["git-reader"] = Key{"UNPRINTABLE", k["git-reader"].Encrypted} },
-		"third-age-identity": func(k KeySet) { k["other"] = k["master"] },
-		"plaintext":          func(k KeySet) { k["master"] = Key{Encrypted: "UNPRINTABLE"} },
-		"truncated":          func(k KeySet) { k["master"] = Key{Encrypted: k["master"].Encrypted[:123]} },
+	for name, edit := range map[string]func(coreapi.KeySet){
+		"recipient":          func(k coreapi.KeySet) { k["operator"] = k["machine"] },
+		"missing-machine":    func(k coreapi.KeySet) { delete(k, "machine") },
+		"missing-recovery":   func(k coreapi.KeySet) { delete(k, "master") },
+		"missing-operator":   func(k coreapi.KeySet) { delete(k, "operator") },
+		"unknown-type":       func(k coreapi.KeySet) { k["git-reader"] = coreapi.Key{"UNPRINTABLE", k["git-reader"].Encrypted} },
+		"third-age-identity": func(k coreapi.KeySet) { k["other"] = k["master"] },
+		"plaintext":          func(k coreapi.KeySet) { k["master"] = coreapi.Key{Encrypted: "UNPRINTABLE"} },
+		"truncated":          func(k coreapi.KeySet) { k["master"] = coreapi.Key{Encrypted: k["master"].Encrypted[:123]} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, f := splitFixture(t)

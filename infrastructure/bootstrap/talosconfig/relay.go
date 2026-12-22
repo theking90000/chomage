@@ -4,13 +4,14 @@ import (
 	"encoding/base64"
 	"reflect"
 
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 // storedRelay accepts the same complete layouts as the kernel checks. It
 // never infers a grant from a stored prefix or from a listener alone.
-func storedRelay(t *intent.ResolvedNetwork, name string, wg object) (networking.WireGuard, bool) {
+func storedRelay(t *networkplan.ResolvedNetwork, name string, wg object) (networking.WireGuard, bool) {
 	if t.Members[t.Peers[name].Address].Endpoint == "" {
 		for _, ip := range t.Members.Relays() {
 			if plan, err := networking.PlanVia(t, name, ip); err == nil && matchesWireGuard(wg, plan) {
@@ -23,7 +24,7 @@ func storedRelay(t *intent.ResolvedNetwork, name string, wg object) (networking.
 
 // WithRelay changes only the ownership of indirect prefixes. Reject any
 // disagreement between the stored configuration and the kernel observation.
-func WithRelay(raw []byte, c intent.Config, name string, t *intent.ResolvedNetwork, from, to string) ([]byte, error) {
+func WithRelay(raw []byte, c intent.Config, name string, t *networkplan.ResolvedNetwork, from, to string) ([]byte, error) {
 	docs, err := verifiedMachine(raw, c, name)
 	if err != nil {
 		return nil, err

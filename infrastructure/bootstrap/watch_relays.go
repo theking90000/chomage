@@ -7,6 +7,8 @@ import (
 	"io"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -117,7 +119,7 @@ func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Conf
 	if err != nil {
 		return "", err
 	}
-	if !intent.UUID(live.UID) || *uid != "" && live.UID != *uid {
+	if !coreapi.UUID(live.UID) || *uid != "" && live.UID != *uid {
 		return "", errors.New("cluster identity changed, verify the checkout and live cluster")
 	}
 	*uid = live.UID
@@ -190,7 +192,7 @@ type relayTarget struct {
 	access     observe.Access
 }
 
-func runTrial(t *intent.ResolvedNetwork, targets []relayTarget, now time.Time, probe func(string, string) (bool, error), reachable func(string) (bool, error), change func(string) error) (string, error) {
+func runTrial(t *networkplan.ResolvedNetwork, targets []relayTarget, now time.Time, probe func(string, string) (bool, error), reachable func(string) (bool, error), change func(string) error) (string, error) {
 	// Probe each ordered pair. An unavailable monitoring dependency must
 	// never become a failure vote against a functioning network.
 	var traffic networking.RelayTraffic

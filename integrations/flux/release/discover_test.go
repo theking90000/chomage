@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
-	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func TestCandidates(t *testing.T) {
@@ -86,8 +86,8 @@ func TestDiscoveryFailures(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			registry := intent.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
-			app, err := discover(ctx, registry, intent.Package{Registry: "packages", Name: "releases/chomage"}, "reader", []byte(token), server.Client().Transport)
+			registry := coreapi.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
+			app, err := discover(ctx, registry, coreapi.Package{Registry: "packages", Name: "releases/chomage"}, "reader", []byte(token), server.Client().Transport)
 			if err == nil || app.Digest != "" || strings.Contains(err.Error(), token) {
 				t.Fatal("expected a safe error without a pin")
 			}
@@ -128,8 +128,8 @@ func TestBearerPullScope(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	registry := intent.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/team"}
-	_, err := discover(t.Context(), registry, intent.Package{Registry: "packages", Name: "releases/chomage"}, "reader", []byte(password), server.Client().Transport)
+	registry := coreapi.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/team"}
+	_, err := discover(t.Context(), registry, coreapi.Package{Registry: "packages", Name: "releases/chomage"}, "reader", []byte(password), server.Client().Transport)
 	if err == nil || !strings.Contains(err.Error(), "no compatible") {
 		t.Fatal("failed to read authenticated listing")
 	}
@@ -165,9 +165,9 @@ func TestChartSelection(t *testing.T) {
 	dev := publish("main", "1.1.0")
 	server := httptest.NewTLSServer(registry)
 	defer server.Close()
-	r := intent.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
-	app := intent.Application{Package: intent.Package{Registry: "example", Name: "charts/news"}, Version: "1.1.0", Digest: digests["1.1.0"]}
-	check := func(track updaterapi.UpdateTrack) (intent.Application, error) {
+	r := coreapi.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
+	app := coreapi.Application{Package: coreapi.Package{Registry: "example", Name: "charts/news"}, Version: "1.1.0", Digest: digests["1.1.0"]}
+	check := func(track updaterapi.UpdateTrack) (coreapi.Application, error) {
 		return selectArtifact(t.Context(), r, app, track, false, "", nil, server.Client().Transport)
 	}
 	for expr, want := range map[string]string{"patch": "1.1.1", "minor": "1.9.0", "stable": "2.0.0", "1.x": "1.9.0", ">=1.1.0 <1.2.0": "1.1.1", "<1.1.0": "1.1.0"} {

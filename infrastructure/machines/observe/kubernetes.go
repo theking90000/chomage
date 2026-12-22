@@ -9,6 +9,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -43,7 +44,7 @@ func systemNamespace(ctx context.Context, r reader) (namespace, error) {
 	if err != nil {
 		return ns, err
 	}
-	if json.Unmarshal(b, &ns) != nil || ns.Metadata.Name != "kube-system" || !intent.UUID(ns.Metadata.UID) {
+	if json.Unmarshal(b, &ns) != nil || ns.Metadata.Name != "kube-system" || !coreapi.UUID(ns.Metadata.UID) {
 		return ns, errShape
 	}
 	return ns, nil
@@ -52,7 +53,7 @@ func systemNamespace(ctx context.Context, r reader) (namespace, error) {
 func kubeVersion(ctx context.Context, r reader) string {
 	var v struct{ GitVersion string }
 	b, err := r.kube(ctx, "/version")
-	if err == nil && json.Unmarshal(b, &v) == nil && intent.Version(v.GitVersion) {
+	if err == nil && json.Unmarshal(b, &v) == nil && coreapi.Version(v.GitVersion) {
 		return v.GitVersion
 	}
 	return ""
@@ -71,7 +72,7 @@ func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 			continue
 		}
 		version := d.Labels["app.kubernetes.io/version"]
-		if !intent.Version(version) || f.Version != "" && f.Version != version {
+		if !coreapi.Version(version) || f.Version != "" && f.Version != version {
 			return reconcile.Flux{}
 		}
 		f.Version = version
@@ -296,7 +297,7 @@ func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, no
 			}
 		}
 		if name == "" {
-			if !intent.Name(n.Metadata.Name) || !intent.UUID(id) {
+			if !coreapi.Name(n.Metadata.Name) || !coreapi.UUID(id) {
 				d.warn("cluster", "node without a verifiable identity")
 				continue
 			}
@@ -305,7 +306,7 @@ func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, no
 				d.warn("cluster", "conflicting name for an unknown UUID")
 				continue
 			}
-			s.Machines[external] = reconcile.Machine{Phase: reconcile.Installed, Identity: intent.Identity{UUID: id}}
+			s.Machines[external] = reconcile.Machine{Phase: reconcile.Installed, Identity: coreapi.Identity{UUID: id}}
 			continue
 		}
 		a := s.Machines[name]

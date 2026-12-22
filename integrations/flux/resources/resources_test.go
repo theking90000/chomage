@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/google/cel-go/cel"
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -47,7 +49,7 @@ func TestPermissionAdmission(t *testing.T) {
 		check([]string{d.Group}, []string{d.Resource}, true)
 		check([]string{d.Group}, []string{"*"}, true)
 	}
-	check([]string{intent.CoreGroup}, intent.EditorSubresources(), true)
+	check([]string{intent.CoreGroup}, editorapi.Subresources(), true)
 	check([]string{intent.EditorGroup}, []string{"keys/ciphertext"}, false)
 	check([]string{intent.CoreGroup}, []string{"machines", "networks"}, false)
 	check([]string{intent.CoreGroup, intent.NetworkingGroup}, []string{"machines"}, false)
@@ -134,9 +136,9 @@ func TestSchemaInstaller(t *testing.T) {
 
 func TestBundleApplyScope(t *testing.T) {
 	c := config(t)
-	want := map[string][]string{intent.OperatorNamespace: {Operator, AccessController, NetworkController}}
+	want := map[string][]string{coreapi.OperatorNamespace: {Operator, AccessController, NetworkController}}
 	if distribution.Includes("editor") {
-		want[intent.OperatorNamespace] = append(want[intent.OperatorNamespace], PermissionController)
+		want[coreapi.OperatorNamespace] = append(want[coreapi.OperatorNamespace], PermissionController)
 		want[Editor] = []string{Editor}
 	}
 	if distribution.Includes("updater") {
@@ -180,7 +182,7 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 	c := platformConfig(t)
 	c.Cluster.Operator.SelfUpdate = true
 	for _, o := range BindingResources(c, nil, nil) {
-		if o.Kind == "Role" && o.Metadata.Name == PermissionController && o.Metadata.Namespace == intent.DefaultSync {
+		if o.Kind == "Role" && o.Metadata.Name == PermissionController && o.Metadata.Namespace == coreapi.DefaultSync {
 			rules := o.Fields["rules"].([]kubernetes.Fields)
 			if len(rules) != 1 || !slices.Equal(rules[0]["resources"].([]string), []string{"roles", "rolebindings"}) ||
 				!slices.Equal(rules[0]["verbs"].([]string), []string{"get"}) {
@@ -196,7 +198,7 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		rules := o.Fields["rules"].([]kubernetes.Fields)
 		rule := rules[0]
 		verbs := []string{"get", "list", "watch"}
-		ns := intent.DefaultWorkloads
+		ns := coreapi.DefaultWorkloads
 		named := ""
 		switch o.Metadata.Name {
 		case Operator, PermissionController, NetworkController:
@@ -217,7 +219,7 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 				t.Fatal("unexpected controller scope", o.Metadata.Name)
 			}
 		case OperatorSync:
-			ns, verbs = intent.DefaultSync, []string{"get"}
+			ns, verbs = coreapi.DefaultSync, []string{"get"}
 			if len(rules) != 2 || !slices.Equal(rule["resourceNames"].([]string), []string{Binding, intent.CRDSource, intent.PlatformSource}) ||
 				!slices.Equal(rules[1]["resources"].([]string), []string{"ocirepositories"}) || !slices.Equal(rules[1]["resourceNames"].([]string), []string{intent.PlatformSource}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
 				t.Fatal("operator observations require exact read-only access")
@@ -241,7 +243,7 @@ func TestExtensionAdmission(t *testing.T) {
 	program := admissionProgram(t, definitionValidation("cluster"))
 	schema := func(group, app string) fields {
 		return fields{
-			"metadata": fields{"labels": fields{OwnerLabel: "extensions", InstanceLabel: "cluster", intent.ApplicationLabel: app, intent.ApplicationUIDLabel: "uid", "kustomize.toolkit.fluxcd.io/name": "chomage-def-web", "kustomize.toolkit.fluxcd.io/namespace": "chomage-apps"}},
+			"metadata": fields{"labels": fields{OwnerLabel: "extensions", InstanceLabel: "cluster", coreapi.ApplicationLabel: app, coreapi.ApplicationUIDLabel: "uid", "kustomize.toolkit.fluxcd.io/name": "chomage-def-web", "kustomize.toolkit.fluxcd.io/namespace": "chomage-apps"}},
 			"spec":     fields{"group": group, "names": fields{"plural": "httpmessages"}, "scope": "Namespaced", "versions": []fields{{"name": "v1", "served": true, "storage": true}}},
 		}
 	}

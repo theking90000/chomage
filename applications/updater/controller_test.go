@@ -17,16 +17,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func declaration(kind, name string, spec fields) *object {
 	o := resource(kind)
-	o.SetNamespace(intent.DefaultWorkloads)
+	o.SetNamespace(coreapi.DefaultWorkloads)
 	o.SetName(name)
 	o.SetGeneration(2)
-	o.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+	o.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": coreapi.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
 	o.Object["spec"] = spec
 	return o
 }
@@ -43,10 +44,10 @@ func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
 	policy.Object["spec"].(fields)["applications"] = []any{"removed", "welcome"}
 	app.Object["status"] = fields{"observedGeneration": int64(1), "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}}
 	approval := &core.ConfigMap{Data: map[string]string{"community": "example.org/team", "community.credential": ""}}
-	approval.Name, approval.Namespace = intent.RegistryApprovals, intent.DefaultWorkloads
+	approval.Name, approval.Namespace = coreapi.RegistryApprovals, coreapi.DefaultWorkloads
 	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
 	k := fake.NewClientBuilder().WithStatusSubresource(policy).WithObjects(policy, registry, app, approval).Build()
-	c := controller{Client: k, live: k, selectArtifact: func(_ context.Context, _ intent.Registry, a intent.Application, _ updaterapi.UpdateTrack, _ bool, _ string, _ []byte) (intent.Application, error) {
+	c := controller{Client: k, live: k, selectArtifact: func(_ context.Context, _ coreapi.Registry, a coreapi.Application, _ updaterapi.UpdateTrack, _ bool, _ string, _ []byte) (coreapi.Application, error) {
 		a.Digest = "sha256:" + strings.Repeat("a", 64)
 		return a, nil
 	}}
@@ -214,7 +215,7 @@ func TestRegistryWithoutPolicy(t *testing.T) {
 	_, registry, _ := declarations()
 	registry.Object["spec"].(fields)["credential"] = "pull"
 	approval := &core.ConfigMap{Data: map[string]string{"community": "example.org/team", "community.credential": "pull"}}
-	approval.Name, approval.Namespace = intent.RegistryApprovals, intent.DefaultWorkloads
+	approval.Name, approval.Namespace = coreapi.RegistryApprovals, coreapi.DefaultWorkloads
 	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
 	k := fake.NewClientBuilder().WithStatusSubresource(registry).WithObjects(registry, approval).Build()
 	c := controller{Client: k, live: k}
@@ -234,18 +235,18 @@ func TestRegistryWithoutPolicy(t *testing.T) {
 		}
 	}
 	check("CredentialsMissing")
-	login, err := intent.EncodeRegistryLogin(intent.Registry{Repository: "example.org/team", Credential: "pull"}, "fixture", []byte("synthetic"))
+	login, err := coreapi.EncodeRegistryLogin(coreapi.Registry{Repository: "example.org/team", Credential: "pull"}, "fixture", []byte("synthetic"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	secret := &core.Secret{Type: core.SecretTypeDockerConfigJson, Data: map[string][]byte{core.DockerConfigJsonKey: login}}
-	secret.Name, secret.Namespace = intent.ChartSecret(registry.GetName()), intent.DefaultWorkloads
+	secret.Name, secret.Namespace = coreapi.ChartSecret(registry.GetName()), coreapi.DefaultWorkloads
 	secret.Labels = maps.Clone(approval.Labels)
 	if err := k.Create(t.Context(), secret); err != nil {
 		t.Fatal(err)
 	}
 	check("CredentialsInvalid")
-	secret.Labels[intent.RegistryCredentialLabel] = "pull"
+	secret.Labels[coreapi.RegistryCredentialLabel] = "pull"
 	if err := k.Update(t.Context(), secret); err != nil {
 		t.Fatal(err)
 	}

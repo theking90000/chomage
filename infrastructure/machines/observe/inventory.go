@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -49,74 +50,74 @@ func inventoryReader(c intent.Config, pair *Profiles) (*liveReader, error) {
 
 // InspectMachine resolves the machine from the private API on each run.
 // The result is a short-lived input to the platform checks, never a YAML edit.
-func InspectMachine(ctx context.Context, c intent.Config, pair *Profiles, name string) (intent.Machine, error) {
+func InspectMachine(ctx context.Context, c intent.Config, pair *Profiles, name string) (coreapi.Machine, error) {
 	r, err := inventoryReader(c, pair)
 	if err != nil {
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	defer r.close()
 	return inspectMachine(ctx, &memberReader{reader: r}, c, name)
 }
 
-func inspectMachine(ctx context.Context, r reader, c intent.Config, name string) (intent.Machine, error) {
+func inspectMachine(ctx context.Context, r reader, c intent.Config, name string) (coreapi.Machine, error) {
 	want, ok := c.Machines[name]
 	ip := c.NodeAddress(name)
-	if !ok || !intent.Address(ip) {
-		return intent.Machine{}, errShape
+	if !ok || !coreapi.Address(ip) {
+		return coreapi.Machine{}, errShape
 	}
 	boot, err := memberBoot(ctx, r, ip)
 	if err != nil {
 		if ctx.Err() != nil {
-			return intent.Machine{}, ctx.Err()
+			return coreapi.Machine{}, ctx.Err()
 		}
 		if errors.Is(err, ErrRead) {
-			return intent.Machine{}, ErrTalosUnavailable
+			return coreapi.Machine{}, ErrTalosUnavailable
 		}
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	m, err := machineFacts(ctx, r, ip, name, want)
 	if err != nil {
-		return intent.Machine{}, fmt.Errorf("cannot verify %s on its authenticated Talos boot, %w", name, err)
+		return coreapi.Machine{}, fmt.Errorf("cannot verify %s on its authenticated Talos boot, %w", name, err)
 	}
 	current, err := memberBoot(ctx, r, ip)
 	if err != nil || current != boot {
-		return intent.Machine{}, errors.New("Talos boot changed during hardware discovery")
+		return coreapi.Machine{}, errors.New("Talos boot changed during hardware discovery")
 	}
 	return m, nil
 }
 
-func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Machine) (intent.Machine, error) {
+func machineFacts(ctx context.Context, r reader, ip, name string, want coreapi.Machine) (coreapi.Machine, error) {
 	m := want
 	m.Hostname = m.NodeHostname(name)
 	hostname, err := one[struct{ Hostname string }](ctx, r, ip, "hostname")
 	if err != nil || hostname.Hostname != m.Hostname {
-		return intent.Machine{}, errors.New("hostname differs from Machine")
+		return coreapi.Machine{}, errors.New("hostname differs from Machine")
 	}
 	role, err := one[string](ctx, r, ip, "machinetype")
 	if err != nil || role != want.Role {
-		return intent.Machine{}, errors.New("role differs from Machine")
+		return coreapi.Machine{}, errors.New("role differs from Machine")
 	}
 	// Verify the exact release before relying on its resource formats.
 	v, err := one[struct{ Name, Version string }](ctx, r, ip, "version")
-	if err != nil || v.Name != "Talos" || !intent.Version(v.Version) {
-		return intent.Machine{}, errShape
+	if err != nil || v.Name != "Talos" || !coreapi.Version(v.Version) {
+		return coreapi.Machine{}, errShape
 	}
 	m.Arch, err = platformArch(ctx, r, ip, v.Version)
 	if err != nil || want.Arch != "" && want.Arch != m.Arch {
-		return intent.Machine{}, errors.New("architecture unavailable or different")
+		return coreapi.Machine{}, errors.New("architecture unavailable or different")
 	}
 	m.Firmware, err = firmware(ctx, r, ip)
 	if err != nil || want.Firmware != "" && want.Firmware != m.Firmware {
-		return intent.Machine{}, errors.New("firmware unavailable or different")
+		return coreapi.Machine{}, errors.New("firmware unavailable or different")
 	}
 	info, err := one[struct{ UUID string }](ctx, r, ip, "systeminformation")
-	if err != nil || !intent.UUID(strings.ToLower(info.UUID)) {
-		return intent.Machine{}, errors.New("unverified system UUID")
+	if err != nil || !coreapi.UUID(strings.ToLower(info.UUID)) {
+		return coreapi.Machine{}, errors.New("unverified system UUID")
 	}
-	identity := intent.Identity{UUID: strings.ToLower(info.UUID)}
+	identity := coreapi.Identity{UUID: strings.ToLower(info.UUID)}
 	links, err := get[networking.LinkStatus](ctx, r, ip, "links")
 	if err != nil {
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	ifaces := make(map[string]networking.LinkStatus, len(links))
 	for _, l := range links {
@@ -124,50 +125,50 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 	}
 	link, err := installedUplink(ctx, r, ip, want, ifaces)
 	if err != nil {
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	identity.MAC = strings.ToLower(ifaces[link].HardwareAddr)
 	addrs, err := get[networking.AddressStatus](ctx, r, ip, "AddressStatuses.net.talos.dev")
 	if err != nil {
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	var address string
 	for _, a := range addrs {
 		addr := a.Spec.Address
 		if !addr.IsValid() || a.Spec.LinkName == "" {
-			return intent.Machine{}, errShape
+			return coreapi.Machine{}, errShape
 		}
 		if a.Spec.LinkName != link || !addr.Addr().Is4() || !addr.Addr().IsGlobalUnicast() {
 			continue
 		}
 		if address != "" || a.Metadata.ID != link+"/"+addr.String() || a.Spec.LinkIndex != 0 && a.Spec.LinkIndex != ifaces[link].Index {
-			return intent.Machine{}, errors.New("ambiguous or inconsistent physical uplink IPv4 address")
+			return coreapi.Machine{}, errors.New("ambiguous or inconsistent physical uplink IPv4 address")
 		}
 		address = addr.Addr().String()
 	}
 	if address == "" {
-		return intent.Machine{}, errors.New("missing physical uplink IPv4 address")
+		return coreapi.Machine{}, errors.New("missing physical uplink IPv4 address")
 	}
 	m.Address = address
 	sd, err := one[struct{ DevPath string }](ctx, r, ip, "systemdisk")
 	if err != nil || sd.DevPath == "" {
-		return intent.Machine{}, errors.New("no verified system disk")
+		return coreapi.Machine{}, errors.New("no verified system disk")
 	}
 	disks, err := get[disk](ctx, r, ip, "disks")
 	if err != nil {
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	for _, d := range disks {
 		if d.Spec.Path != sd.DevPath {
 			continue
 		}
 		if identity.Disk != "" || d.Spec.ReadOnly == nil || *d.Spec.ReadOnly || d.Spec.CDROM == nil || *d.Spec.CDROM {
-			return intent.Machine{}, errors.New("ambiguous or read-only system disk")
+			return coreapi.Machine{}, errors.New("ambiguous or read-only system disk")
 		}
 		identity.Disk, identity.Bytes = d.Spec.Path, d.Spec.Size
 	}
 	if identity.Disk == "" || !want.NeedsDiscovery() && identity != want.Identity {
-		return intent.Machine{}, errors.New("cannot establish the declared hardware identity")
+		return coreapi.Machine{}, errors.New("cannot establish the declared hardware identity")
 	}
 	m.Provisioning = nil
 	m.ObservedLink = link
@@ -177,7 +178,7 @@ func machineFacts(ctx context.Context, r reader, ip, name string, want intent.Ma
 
 // A hardware pin or installer alias takes precedence over route discovery.
 // Never use a default route to bypass a conflicting identity.
-func installedUplink(ctx context.Context, r reader, ip string, want intent.Machine, links map[string]networking.LinkStatus) (string, error) {
+func installedUplink(ctx context.Context, r reader, ip string, want coreapi.Machine, links map[string]networking.LinkStatus) (string, error) {
 	mac := want.Identity.MAC
 	if mac == "" {
 		for _, l := range links {
@@ -266,7 +267,7 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 			return Membership{}, fmt.Errorf("%s, %s", f.Target, f.Reason)
 		}
 		name := byHost[n.Metadata.Name]
-		if name == "" || result.Nodes[name] != "" || !intent.UUID(n.Metadata.UID) || n.Metadata.DeletionTimestamp != "" || !intent.UUID(id) || seen[id] {
+		if name == "" || result.Nodes[name] != "" || !coreapi.UUID(n.Metadata.UID) || n.Metadata.DeletionTimestamp != "" || !coreapi.UUID(id) || seen[id] {
 			return Membership{}, errMembers
 		}
 		seen[id] = true

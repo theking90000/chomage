@@ -12,7 +12,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
 
@@ -20,10 +21,10 @@ func markDefinitionsReady(t *testing.T, api client.Client, app *object, digest s
 	t.Helper()
 	for _, kind := range []string{"OCIRepository", "Kustomization"} {
 		o := controller.Resource(kind)
-		if err := api.Get(t.Context(), client.ObjectKey{Namespace: app.GetNamespace(), Name: intent.DefinitionName(app.GetName())}, o); err != nil {
+		if err := api.Get(t.Context(), client.ObjectKey{Namespace: app.GetNamespace(), Name: definitions.Name(app.GetName())}, o); err != nil {
 			t.Fatal(err)
 		}
-		if !ownedByApplication(o, app) || o.GetLabels()[intent.ApplicationUIDLabel] != string(app.GetUID()) {
+		if !ownedByApplication(o, app) || o.GetLabels()[coreapi.ApplicationUIDLabel] != string(app.GetUID()) {
 			t.Fatal("unowned definition source")
 		}
 		o.SetGeneration(2)
@@ -45,11 +46,11 @@ func TestDefinitionDelivery(t *testing.T) {
 	app := controller.Resource("Application")
 	app.SetName("web")
 	app.SetUID(testApplicationUID)
-	app.SetNamespace(intent.DefaultWorkloads)
+	app.SetNamespace(coreapi.DefaultWorkloads)
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 	api := fake.NewClientBuilder().Build()
 	c := applicationController{Client: api, live: api}
-	r := intent.Registry{Repository: "registry.example.org/team", Credential: "login"}
+	r := coreapi.Registry{Repository: "registry.example.org/team", Credential: "login"}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	path := r.Repository + "/charts/http"
 	run := func(want string) {
@@ -60,7 +61,7 @@ func TestDefinitionDelivery(t *testing.T) {
 		}
 	}
 	run("WaitingForDefinitions")
-	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: intent.DefinitionName(app.GetName())}
+	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: definitions.Name(app.GetName())}
 	read := func(kind string) *object {
 		o := controller.Resource(kind)
 		if err := api.Get(t.Context(), key, o); err != nil {
@@ -69,11 +70,11 @@ func TestDefinitionDelivery(t *testing.T) {
 		return o
 	}
 	spec := read("OCIRepository").Object["spec"].(fields)
-	if spec["url"] != "oci://"+path || spec["secretRef"].(fields)["name"] != intent.ChartSecret("packages") || spec["ref"].(fields)["digest"] != digest || spec["ignore"] != intent.DefinitionIgnore || spec["layerSelector"].(fields)["operation"] != "extract" {
+	if spec["url"] != "oci://"+path || spec["secretRef"].(fields)["name"] != coreapi.ChartSecret("packages") || spec["ref"].(fields)["digest"] != digest || spec["ignore"] != definitions.Ignore || spec["layerSelector"].(fields)["operation"] != "extract" {
 		t.Fatal("unexpected chart selection")
 	}
 	ks := read("Kustomization").Object["spec"].(fields)
-	if ks["prune"] != false || ks["deletionPolicy"] != "Orphan" || ks["sourceRef"].(fields)["name"] != key.Name || ks["serviceAccountName"] != intent.DefinitionInstaller {
+	if ks["prune"] != false || ks["deletionPolicy"] != "Orphan" || ks["sourceRef"].(fields)["name"] != key.Name || ks["serviceAccountName"] != coreapi.DefinitionInstaller {
 		t.Fatal("unexpected CRD delivery scope")
 	}
 	markDefinitionsReady(t, api, app, digest)
@@ -127,11 +128,11 @@ func TestFluxDefinitionBuild(t *testing.T) {
 		check(os.WriteFile(path, []byte("not a manifest"), 0600))
 	}
 	const instance = "9d1c26df-b04f-4e16-adf5-5bcfaf045d1f"
-	name := intent.DefinitionName("web")
+	name := definitions.Name("web")
 	ks := controller.Resource("Kustomization")
 	ks.SetName(name)
-	ks.SetNamespace(intent.DefaultWorkloads)
-	ks.Object["spec"] = intent.DefinitionSync("web", testApplicationUID, instance)
+	ks.SetNamespace(coreapi.DefaultWorkloads)
+	ks.Object["spec"] = definitions.Sync("web", testApplicationUID, instance)
 	manifest := filepath.Join(tmp, "ks.yaml")
 	raw, err := json.Marshal(ks.Object)
 	check(err)
@@ -140,15 +141,15 @@ func TestFluxDefinitionBuild(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		bundle := filepath.Join(tmp, "source.tgz")
-		run("flux", "build", "artifact", "--path", chart, "--output", bundle, "--ignore-paths", strings.ReplaceAll(strings.TrimSpace(intent.DefinitionIgnore), "\n", ","))
+		run("flux", "build", "artifact", "--path", chart, "--output", bundle, "--ignore-paths", strings.ReplaceAll(strings.TrimSpace(definitions.Ignore), "\n", ","))
 		run("tar", "-xzf", bundle, "-C", dir)
-		return string(run("flux", "build", "kustomization", name, "--namespace", intent.DefaultWorkloads, "--dry-run", "--in-memory-build", "--kustomization-file", manifest, "--path", dir))
+		return string(run("flux", "build", "kustomization", name, "--namespace", coreapi.DefaultWorkloads, "--dry-run", "--in-memory-build", "--kustomization-file", manifest, "--path", dir))
 	}
 	out := build()
 	var def fields
 	check(yaml.Unmarshal([]byte(out), &def))
 	labels := def["metadata"].(fields)["labels"].(fields)
-	if strings.Count(out, "apiVersion:") != 1 || def["kind"] != "CustomResourceDefinition" || labels[intent.ApplicationUIDLabel] != testApplicationUID || labels["kustomize.toolkit.fluxcd.io/name"] != name {
+	if strings.Count(out, "apiVersion:") != 1 || def["kind"] != "CustomResourceDefinition" || labels[coreapi.ApplicationUIDLabel] != testApplicationUID || labels["kustomize.toolkit.fluxcd.io/name"] != name {
 		t.Fatal("unexpected Flux build", out)
 	}
 	check(os.Remove(filepath.Join(chart, "http/crds/httpmessages.yaml")))

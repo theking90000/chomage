@@ -1,4 +1,5 @@
-package intent
+// Package definitions derives Flux resources for Application APIs and verifies the installed definitions.
+package definitions
 
 import (
 	"context"
@@ -10,28 +11,29 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 )
 
 // Only plain CRDs directly under the root chart's crds/ directory reach
 // Kustomize. Its input root exists even for charts without any definitions.
-const DefinitionIgnore = "*\n!*/crds/*.yaml\n*.yaml/\n.*\n[Kk]ustomization.yaml\n"
+const Ignore = "*\n!*/crds/*.yaml\n*.yaml/\n.*\n[Kk]ustomization.yaml\n"
 
-func DefinitionName(app string) string { return "chomage-def-" + app }
+func Name(app string) string { return "chomage-def-" + app }
 
 // ChartSource is the inline OCIRepository template for the HelmRelease.
-func ChartSource(a Application, registry Registry, path string) map[string]any {
+func ChartSource(a coreapi.Application, registry coreapi.Registry, path string) map[string]any {
 	ref := map[string]any{"tag": a.Version}
 	if a.Digest != "" {
 		ref = map[string]any{"digest": a.Digest}
 	}
 	spec := map[string]any{"url": "oci://" + path, "ref": ref}
 	if registry.Credential != "" {
-		spec["secretRef"] = map[string]any{"name": ChartSecret(a.Package.Registry)}
+		spec["secretRef"] = map[string]any{"name": coreapi.ChartSecret(a.Package.Registry)}
 	}
 	return map[string]any{
 		"kind":     "OCIRepository",
-		"metadata": map[string]any{"labels": map[string]any{RegistryLabel: a.Package.Registry}},
+		"metadata": map[string]any{"labels": map[string]any{coreapi.RegistryLabel: a.Package.Registry}},
 		"spec":     spec,
 	}
 }
@@ -39,8 +41,8 @@ func ChartSource(a Application, registry Registry, path string) map[string]any {
 // Use the same digest as the Helm release. Resolving the tag a second time
 // could pair a new API with an older release. An install attempt can need its
 // own CRDs before Helm reports Ready.
-func DefinitionDigest(release map[string]any, pin string) string {
-	if Digest(pin) {
+func Digest(release map[string]any, pin string) string {
+	if coreapi.Digest(pin) {
 		return pin
 	}
 	status := nestedMap(release, "status")
@@ -50,27 +52,27 @@ func DefinitionDigest(release map[string]any, pin string) string {
 		attempt = status["observedGeneration"]
 	}
 	digest, _ := status["lastAttemptedRevisionDigest"].(string)
-	if !positiveGeneration(generation) || attempt != generation || !Digest(digest) {
+	if !positiveGeneration(generation) || attempt != generation || !coreapi.Digest(digest) {
 		return ""
 	}
 	return digest
 }
 
-func DefinitionSource(path, digest, registry, credential string) map[string]any {
+func Source(path, digest, registry, credential string) map[string]any {
 	type fields = map[string]any
 	spec := fields{"url": "oci://" + path, "interval": "1m", "timeout": "60s", "provider": "generic", "ref": fields{"digest": digest},
-		"layerSelector": fields{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "extract"}, "ignore": DefinitionIgnore}
+		"layerSelector": fields{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "extract"}, "ignore": Ignore}
 	if credential != "" {
-		spec["secretRef"] = fields{"name": ChartSecret(registry)}
+		spec["secretRef"] = fields{"name": coreapi.ChartSecret(registry)}
 	}
 	return spec
 }
 
-func DefinitionSync(name, uid, instance string) map[string]any {
+func Sync(name, uid, instance string) map[string]any {
 	type fields = map[string]any
-	return fields{"path": "./", "interval": "1m", "wait": true, "force": false, "prune": false, "deletionPolicy": "Orphan", "serviceAccountName": DefinitionInstaller,
-		"sourceRef":      fields{"kind": "OCIRepository", "name": DefinitionName(name)},
-		"commonMetadata": fields{"labels": fields{"chomage.dev/owner": catalog.Owner, "chomage.dev/instance": instance, ApplicationLabel: name, ApplicationUIDLabel: uid}}}
+	return fields{"path": "./", "interval": "1m", "wait": true, "force": false, "prune": false, "deletionPolicy": "Orphan", "serviceAccountName": coreapi.DefinitionInstaller,
+		"sourceRef":      fields{"kind": "OCIRepository", "name": Name(name)},
+		"commonMetadata": fields{"labels": fields{"chomage.dev/owner": catalog.Owner, "chomage.dev/instance": instance, coreapi.ApplicationLabel: name, coreapi.ApplicationUIDLabel: uid}}}
 }
 
 type Get func(ctx context.Context, api, kind, namespace, name string) (map[string]any, error)
@@ -79,14 +81,14 @@ type List func(ctx context.Context, api, kind, namespace string) ([]map[string]a
 // Discover uses Flux's current inventory, never all CRDs left in the cluster.
 // A failed read leaves unrelated providers available to the editor. A grant
 // planner needs a complete inventory before interpreting absence as withdrawal.
-func Discover(ctx context.Context, get Get, list List) (*catalog.Catalog, error) {
-	approved, err := get(ctx, "v1", "ConfigMap", DefaultWorkloads, RegistryApprovals)
+func Discover(ctx context.Context, base *catalog.Catalog, get Get, list List) (*catalog.Catalog, error) {
+	approved, err := get(ctx, "v1", "ConfigMap", coreapi.DefaultWorkloads, coreapi.RegistryApprovals)
 	if err != nil {
 		return nil, err
 	}
 	labels := nestedMap(approved, "metadata", "labels")
 	instance, _ := labels["chomage.dev/instance"].(string)
-	if labels["chomage.dev/owner"] != "bootstrap" || !UUID(instance) || nestedMap(approved, "metadata")["deletionTimestamp"] != nil {
+	if labels["chomage.dev/owner"] != "bootstrap" || !coreapi.UUID(instance) || nestedMap(approved, "metadata")["deletionTimestamp"] != nil {
 		return nil, errors.New("unverified Registry approvals")
 	}
 	data := map[string]string{}
@@ -97,7 +99,7 @@ func Discover(ctx context.Context, get Get, list List) (*catalog.Catalog, error)
 		}
 		data[key] = s
 	}
-	apps, err := list(ctx, APIVersion("Application"), "Application", DefaultWorkloads)
+	apps, err := list(ctx, base.Lookup(catalog.GroupKind{Group: coreapi.Group, Kind: "Application"}).APIVersion(), "Application", coreapi.DefaultWorkloads)
 	if err != nil {
 		return nil, err
 	}
@@ -106,13 +108,13 @@ func Discover(ctx context.Context, get Get, list List) (*catalog.Catalog, error)
 	for _, app := range apps {
 		m := nestedMap(app, "metadata")
 		name, _ := m["name"].(string)
-		if name == PlatformName || m["deletionTimestamp"] != nil {
+		if name == coreapi.PlatformName || m["deletionTimestamp"] != nil {
 			continue
 		}
-		if !Name(name) {
+		if !coreapi.Name(name) {
 			return nil, errors.New("invalid Application identity")
 		}
-		defs, err := providerDefinitions(ctx, get, app, name, instance, data)
+		defs, err := providerDefinitions(ctx, base, get, app, name, instance, data)
 		if err != nil {
 			if pending == nil {
 				pending = fmt.Errorf("Application/%s, %w", name, err)
@@ -123,29 +125,29 @@ func Discover(ctx context.Context, get Get, list List) (*catalog.Catalog, error)
 			owners[name] = defs
 		}
 	}
-	selected, err := DistributionCatalog().Extend(owners)
+	selected, err := base.Extend(owners)
 	if err != nil {
 		return nil, err
 	}
 	return selected, pending
 }
 
-func providerDefinitions(ctx context.Context, get Get, app map[string]any, name, instance string, data map[string]string) ([]string, error) {
+func providerDefinitions(ctx context.Context, base *catalog.Catalog, get Get, app map[string]any, name, instance string, data map[string]string) ([]string, error) {
 	uid, _ := nestedMap(app, "metadata")["uid"].(string)
 	pkg := nestedMap(app, "spec", "package")
 	registry, _ := pkg["registry"].(string)
 	chart, _ := pkg["name"].(string)
-	a := Package{Registry: registry, Name: chart}
+	a := coreapi.Package{Registry: registry, Name: chart}
 	version, _ := nestedMap(app, "spec")["version"].(string)
 	pin, _ := nestedMap(app, "spec")["digest"].(string)
-	if !UUID(uid) || !syncedBy(app, PlatformName, DefaultSync) || !ValidApplication(name, a, version) || pin != "" && !Digest(pin) {
+	if !coreapi.UUID(uid) || !syncedBy(app, coreapi.PlatformName, coreapi.DefaultSync) || !coreapi.ValidApplication(name, a, version) || pin != "" && !coreapi.Digest(pin) {
 		return nil, errors.New("invalid API provider")
 	}
 	if _, ok := data[registry]; !ok {
 		return nil, nil
 	}
 	read := func(api, kind, id string) (map[string]any, error) {
-		obj, err := get(ctx, api, kind, DefaultWorkloads, id)
+		obj, err := get(ctx, api, kind, coreapi.DefaultWorkloads, id)
 		if err != nil {
 			return nil, err
 		}
@@ -154,15 +156,15 @@ func providerDefinitions(ctx context.Context, get Get, app map[string]any, name,
 		}
 		return obj, nil
 	}
-	r, err := read(APIVersion("Registry"), "Registry", registry)
+	r, err := read(base.Lookup(catalog.GroupKind{Group: coreapi.Group, Kind: "Registry"}).APIVersion(), "Registry", registry)
 	if err != nil {
 		return nil, err
 	}
 	repo, _ := nestedMap(r, "spec")["repository"].(string)
 	credential, _ := nestedMap(r, "spec")["credential"].(string)
-	reg := Registry{Repository: repo, Credential: credential}
+	reg := coreapi.Registry{Repository: repo, Credential: credential}
 	path, ok := reg.Path(a)
-	if !ok || !syncedBy(r, PlatformName, DefaultSync) || !ApprovedRegistry(data, registry, reg) || nestedMap(r, "spec")["credential"] != nil && credential == "" {
+	if !ok || !syncedBy(r, coreapi.PlatformName, coreapi.DefaultSync) || !coreapi.ApprovedRegistry(data, registry, reg) || nestedMap(r, "spec")["credential"] != nil && credential == "" {
 		return nil, nil
 	}
 	child := func(api, kind, id string) (map[string]any, error) {
@@ -173,7 +175,7 @@ func providerDefinitions(ctx context.Context, get Get, app map[string]any, name,
 		refs, _ := nestedMap(o, "metadata")["ownerReferences"].([]any)
 		if len(refs) == 1 {
 			ref, _ := refs[0].(map[string]any)
-			if ref["name"] == name && ref["uid"] == uid && ref["controller"] == true && ref["kind"] == "Application" && ref["apiVersion"] == APIVersion("Application") {
+			if ref["name"] == name && ref["uid"] == uid && ref["controller"] == true && ref["kind"] == "Application" && ref["apiVersion"] == base.Lookup(catalog.GroupKind{Group: coreapi.Group, Kind: "Application"}).APIVersion() {
 				return o, nil
 			}
 		}
@@ -184,12 +186,12 @@ func providerDefinitions(ctx context.Context, get Get, app map[string]any, name,
 		return nil, err
 	}
 	release := nestedMap(hr, "spec")
-	expected := ChartSource(Application{Package: a, Version: version, Digest: pin}, reg, path)
-	digest := DefinitionDigest(hr, pin)
+	expected := ChartSource(coreapi.Application{Package: a, Version: version, Digest: pin}, reg, path)
+	digest := Digest(hr, pin)
 	if digest == "" || !reflect.DeepEqual(release["chart"], expected) || release["chartRef"] != nil || release["suspend"] == true {
 		return nil, errors.New("waiting for selected chart")
 	}
-	id := DefinitionName(name)
+	id := Name(name)
 	src, err := child("source.toolkit.fluxcd.io/v1", "OCIRepository", id)
 	if err != nil {
 		return nil, err
@@ -198,8 +200,8 @@ func providerDefinitions(ctx context.Context, get Get, app map[string]any, name,
 	if err != nil {
 		return nil, err
 	}
-	if !reflect.DeepEqual(src["spec"], DefinitionSource(path, digest, registry, credential)) ||
-		!reflect.DeepEqual(ks["spec"], DefinitionSync(name, uid, instance)) || !DefinitionsReady(src, ks, digest) {
+	if !reflect.DeepEqual(src["spec"], Source(path, digest, registry, credential)) ||
+		!reflect.DeepEqual(ks["spec"], Sync(name, uid, instance)) || !Ready(src, ks, digest) {
 		return nil, errors.New("waiting for Flux to reconcile resource definitions")
 	}
 	return installedDefinitions(ctx, get, ks, id, instance, name, uid)
@@ -233,8 +235,8 @@ func installedDefinitions(ctx context.Context, get Get, ks map[string]any, id, i
 			typ, _ := cond["type"].(string)
 			established[typ] = cond["status"] == "True"
 		}
-		if !syncedBy(live, id, DefaultWorkloads) || labels["chomage.dev/owner"] != catalog.Owner ||
-			labels["chomage.dev/instance"] != instance || labels[ApplicationLabel] != name || labels[ApplicationUIDLabel] != uid ||
+		if !syncedBy(live, id, coreapi.DefaultWorkloads) || labels["chomage.dev/owner"] != catalog.Owner ||
+			labels["chomage.dev/instance"] != instance || labels[coreapi.ApplicationLabel] != name || labels[coreapi.ApplicationUIDLabel] != uid ||
 			nestedMap(live, "metadata")["deletionTimestamp"] != nil || !established["Established"] || !established["NamesAccepted"] {
 			return nil, fmt.Errorf("waiting for verified definition %s", crd)
 		}
@@ -247,8 +249,8 @@ func installedDefinitions(ctx context.Context, get Get, ks map[string]any, id, i
 	return definitions, nil
 }
 
-func DefinitionsReady(src, ks map[string]any, digest string) bool {
-	if !Digest(digest) || nestedMap(src, "status", "artifact")["revision"] != digest || nestedMap(ks, "status")["lastAppliedRevision"] != digest {
+func Ready(src, ks map[string]any, digest string) bool {
+	if !coreapi.Digest(digest) || nestedMap(src, "status", "artifact")["revision"] != digest || nestedMap(ks, "status")["lastAppliedRevision"] != digest {
 		return false
 	}
 	for _, obj := range []map[string]any{src, ks} {

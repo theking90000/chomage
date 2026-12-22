@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -25,14 +27,14 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	network := intent.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.31:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
-	network.Peers = map[string]intent.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: key}}
+	network := networkplan.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.31:51820", Subnet: "10.68.0.0/24", Hub: "beacon"}
+	network.Peers = map[string]networkplan.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: key}}
 	network.Operator = testOperator(t)
-	network.Members = intent.Topology{
+	network.Members = networkplan.Topology{
 		hubNodeIP: {Address: hubNodeIP, Machine: "beacon", Endpoint: network.Endpoint, Relay: true},
 	}
 	c.Tunnel = &network
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/platform.git", Branch: "main"}
 	if err = c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +51,11 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 	return c, f
 }
 
-func testOperator(t *testing.T) *intent.WireGuardPeer {
+func testOperator(t *testing.T) *networkplan.WireGuardPeer {
 	t.Helper()
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
 	mustMember(t, err)
-	return &intent.WireGuardPeer{PublicKey: key, Address: "10.68.0.254"}
+	return &networkplan.WireGuardPeer{PublicKey: key, Address: "10.68.0.254"}
 }
 
 func (f *fake) clientTarget(target string) {

@@ -3,6 +3,8 @@ package intent
 import (
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 func TestCollisions(t *testing.T) {
@@ -34,7 +36,7 @@ func TestCollisions(t *testing.T) {
 
 func TestRepository(t *testing.T) {
 	for _, source := range []string{"git@git.example.org:group/instance.git", "https://git.example.org/group/instance.git", repository} {
-		normalized, err := SSHRepository(source)
+		normalized, err := coreapi.SSHRepository(source)
 		if err != nil || normalized != repository {
 			t.Fatal("wrong canonical SSH URL", err)
 		}
@@ -42,7 +44,7 @@ func TestRepository(t *testing.T) {
 	for _, source := range []string{"git@host", "ssh://root@git.example.org/repo", "https://git.example.org:443/repo",
 		"https://UNPRINTABLE@git.example.org/repo", "ssh://git@git.example.org:99999/repo",
 		repository + "?token=UNPRINTABLE", repository + "/../repo"} {
-		if got, err := SSHRepository(source); err == nil || got != "" || strings.Contains(err.Error(), "UNPRINTABLE") {
+		if got, err := coreapi.SSHRepository(source); err == nil || got != "" || strings.Contains(err.Error(), "UNPRINTABLE") {
 			t.Fatal("accepted or exposed invalid repository URL")
 		}
 	}

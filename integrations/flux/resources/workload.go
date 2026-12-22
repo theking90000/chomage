@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -43,20 +44,20 @@ func WorkloadAccess(instance, target, uid string) []kubernetes.Object {
 	role := SharedInstaller
 	if uid != "" {
 		role = IsolatedInstaller
-		space.Metadata.Labels[intent.ApplicationLabel] = target[len(intent.ApplicationPrefix):]
+		space.Metadata.Labels[coreapi.ApplicationLabel] = target[len(coreapi.ApplicationPrefix):]
 	}
-	binding := kubernetes.Resource("rbac.authorization.k8s.io/v1", "RoleBinding", target, intent.ApplicationInstaller, fields{
+	binding := kubernetes.Resource("rbac.authorization.k8s.io/v1", "RoleBinding", target, coreapi.ApplicationInstaller, fields{
 		"roleRef":  fields{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role},
-		"subjects": []fields{{"kind": "ServiceAccount", "namespace": intent.DefaultWorkloads, "name": target}},
+		"subjects": []fields{{"kind": "ServiceAccount", "namespace": coreapi.DefaultWorkloads, "name": target}},
 	})
 	account := func(ns, name string) kubernetes.Object {
 		return kubernetes.Resource("v1", "ServiceAccount", ns, name, fields{"automountServiceAccountToken": false})
 	}
 	objects := []kubernetes.Object{space, binding}
 	if uid != "" {
-		objects = append(objects, account(target, intent.ApplicationAccount(uid)))
+		objects = append(objects, account(target, coreapi.ApplicationAccount(uid)))
 	}
-	objects = append(objects, account(intent.DefaultWorkloads, target))
+	objects = append(objects, account(coreapi.DefaultWorkloads, target))
 	for i := range objects {
 		labels := objects[i].Metadata.Labels
 		if labels == nil {
@@ -66,7 +67,7 @@ func WorkloadAccess(instance, target, uid string) []kubernetes.Object {
 		labels[OwnerLabel] = intent.WorkloadOwner
 		labels[InstanceLabel] = instance
 		if uid != "" && objects[i].Kind != "Namespace" {
-			labels[intent.ApplicationUIDLabel] = uid
+			labels[coreapi.ApplicationUIDLabel] = uid
 		}
 	}
 	return objects

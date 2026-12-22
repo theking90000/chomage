@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/flux/resources"
@@ -86,10 +87,10 @@ func TestCheckPlatformPin(t *testing.T) {
 	broken := publish([]byte("invalid archive"))
 	server := httptest.NewTLSServer(registry)
 	defer server.Close()
-	r := intent.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
+	r := coreapi.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
 	check := func(pin, version string) error {
-		app := intent.Application{Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: version, Digest: pin}
-		c := intent.Config{Applications: map[string]intent.Application{intent.PlatformName: app}, Registries: map[string]intent.Registry{"packages": r}}
+		app := coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: version, Digest: pin}
+		c := intent.Config{Applications: map[string]coreapi.Application{coreapi.PlatformName: app}, Registries: map[string]coreapi.Registry{"packages": r}}
 		return checkPlatform(t.Context(), c, nil, server.Client().Transport)
 	}
 	if err := check(current, "8.0.0"); err != nil {

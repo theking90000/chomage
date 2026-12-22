@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -15,16 +16,16 @@ import (
 func TestKubernetesAccessLifecycle(t *testing.T) {
 	ctx := t.Context()
 	k, f := fixture(t, "complete", false)
-	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: "present"}
-	rules := []intent.KubernetesRule{
+	k.uids = map[string]string{"Namespace//" + coreapi.DefaultWorkloads: "present"}
+	rules := []coreapi.KubernetesRule{
 		{Namespaces: []string{"dev", "qa"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}},
 		{Namespaces: []string{"dev"}, APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, Verbs: []string{"patch"}},
 	}
 	const name = "alice"
-	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{name: {Rules: rules}}
+	k.config.KubernetesAccess = map[string]coreapi.KubernetesAccess{name: {Rules: rules}}
 	must(t, k.bindScope())
 	declaration := accessDeclaration(k.config, name)
-	declaration.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
+	declaration.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync}
 	f.expected[key(declaration)] = declaration
 	sync := func() {
 		f.live[key(declaration)] = serverObject(t, accessDeclaration(k.config, name))
@@ -132,8 +133,8 @@ func TestKubernetesAccessInventoryRefusals(t *testing.T) {
 
 func TestRejectDriftedControllerAndInstallerGrants(t *testing.T) {
 	k, f := fixture(t, "complete", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
 		f.live[key(o)] = serverObject(t, o)
@@ -193,14 +194,14 @@ func TestRejectDriftedControllerAndInstallerGrants(t *testing.T) {
 func TestKubernetesAccessClusterRole(t *testing.T) {
 	ctx := t.Context()
 	k, f := fixture(t, "complete", false)
-	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: "present"}
+	k.uids = map[string]string{"Namespace//" + coreapi.DefaultWorkloads: "present"}
 	const name = "alice"
 	const id = "ClusterRoleBinding//chomage-access-alice"
-	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{}
+	k.config.KubernetesAccess = map[string]coreapi.KubernetesAccess{}
 	sync := func(role string) {
-		k.config.KubernetesAccess[name] = intent.KubernetesAccess{ClusterRole: role}
+		k.config.KubernetesAccess[name] = coreapi.KubernetesAccess{ClusterRole: role}
 		o := accessDeclaration(k.config, name)
-		o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
+		o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync}
 		f.expected[key(o)] = o
 		f.live[key(o)] = serverObject(t, o)
 	}
@@ -221,7 +222,7 @@ func TestKubernetesAccessClusterRole(t *testing.T) {
 	uid, err := k.verifyUser(ctx, name)
 	must(t, err)
 	binding := f.live[id]
-	if field(binding, "roleRef", "name") != "cluster-admin" || field(binding["subjects"].([]any)[0].(obj), "name") != intent.KubernetesUser(uid) {
+	if field(binding, "roleRef", "name") != "cluster-admin" || field(binding["subjects"].([]any)[0].(obj), "name") != coreapi.KubernetesUser(uid) {
 		t.Fatal("wrong client or role")
 	}
 	sync("view")
@@ -243,7 +244,7 @@ func TestKubernetesAccessClusterRole(t *testing.T) {
 	if _, err := k.verifyUser(ctx, name); err != nil {
 		t.Fatal(err)
 	}
-	k.config.KubernetesAccess[name] = intent.KubernetesAccess{Rules: []intent.KubernetesRule{{Namespaces: []string{"dev"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}}
+	k.config.KubernetesAccess[name] = coreapi.KubernetesAccess{Rules: []coreapi.KubernetesRule{{Namespaces: []string{"dev"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}}
 	decl := accessDeclaration(k.config, name)
 	f.live[key(decl)]["spec"] = serverObject(t, decl)["spec"]
 	if p := plan(); len(p.remove) != 1 || key(p.remove[0].object) != id || len(p.apply) != 2 {

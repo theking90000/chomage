@@ -8,6 +8,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
@@ -17,7 +18,7 @@ func TestRecipientBoundaries(t *testing.T) {
 
 	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
 	c := intent.Config{Cluster: intent.Cluster{Name: "example", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
-		GitOps: &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}}
+		GitOps: &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}}
 	s, ring, err := New(t.Context(), c, InitialKeys{})
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +62,7 @@ func TestRecipientBoundaries(t *testing.T) {
 	if _, err = files.Declare("NetworkMember", "laptop", member, peer); err != nil {
 		t.Fatal(err)
 	}
-	registry := intent.Registry{Repository: "ghcr.io/example/chomage", Credential: "example-pull"}
+	registry := coreapi.Registry{Repository: "ghcr.io/example/chomage", Credential: "example-pull"}
 	if err = s.AddRegistryCredential(files, "packages", registry, "example", []byte("synthetic-token")); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +102,7 @@ func TestRecipientBoundaries(t *testing.T) {
 						t.Fatal("cannot read registry credential")
 					}
 					other := resolved
-					other.Registries = map[string]intent.Registry{"packages": {Repository: "foreign.example/chomage", Credential: name}}
+					other.Registries = map[string]coreapi.Registry{"packages": {Repository: "foreign.example/chomage", Credential: name}}
 					if validLogin(other, name, raw) {
 						t.Fatal("credential usable for a different host")
 					}

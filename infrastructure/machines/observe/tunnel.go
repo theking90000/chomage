@@ -4,13 +4,14 @@ import (
 	"context"
 	"slices"
 
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
 // Collect only public network status, never the WireGuard configuration.
-func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *intent.ResolvedNetwork, routes map[string]networking.RouteStatus) error {
+func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c intent.Config, name string, links []resource[networking.LinkStatus], previous *networkplan.ResolvedNetwork, routes map[string]networking.RouteStatus) error {
 	t := c.Tunnel
 	if !t.HasManagementPeer() {
 		return errShape
@@ -54,7 +55,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 	// worker, verify the live port against stored config before editing it.
 	port := plan.ListenPort
 	if live := ifaces["wg0"].Wireguard; live != nil && !t.RecoveryEndpoint(name) && (previous == nil || previous == t) {
-		if !intent.TunnelUDPPort(int(live.ListenPort)) || live.ListenPort == 4789 {
+		if !networkplan.TunnelUDPPort(int(live.ListenPort)) || live.ListenPort == 4789 {
 			return networking.ErrLinkMismatch
 		}
 		port = live.ListenPort
@@ -115,7 +116,7 @@ func (node *talosNode) checkTunnel(ctx context.Context, r reader, ip string, c i
 		delete(ifaces, device)
 	}
 	for link := range ifaces {
-		if intent.AdditionalLink(link) {
+		if networkplan.AdditionalLink(link) {
 			evidence.Additional, evidence.AdditionalDrift = true, true
 		}
 	}

@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -20,12 +22,12 @@ func withTunnel(t *testing.T, c intent.Config) intent.Config {
 	t.Helper()
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x42}, 32))
 	must(t, err)
-	network := intent.ResolvedNetwork{Name: "backbone", Hub: "first", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24"}
-	network.Peers = map[string]intent.WireGuardPeer{"first": {Address: "10.68.0.1", PublicKey: key}}
+	network := networkplan.ResolvedNetwork{Name: "backbone", Hub: "first", Endpoint: "203.0.113.8:51920", Subnet: "10.68.0.0/24"}
+	network.Peers = map[string]networkplan.WireGuardPeer{"first": {Address: "10.68.0.1", PublicKey: key}}
 	op, err := networking.PublicKey(bytes.Repeat([]byte{0x73}, 32))
 	must(t, err)
-	network.Operator = &intent.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
-	network.Members = intent.Topology{
+	network.Operator = &networkplan.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
+	network.Members = networkplan.Topology{
 		nodeIP:      {Address: nodeIP, Machine: "first", Endpoint: network.Endpoint},
 		"10.68.0.2": {Address: "10.68.0.2", Machine: "west"},
 	}
@@ -138,8 +140,8 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 	c, pair := syntheticClientsAt(t, nodeIP)
 	c = withTunnel(t, c)
 	// A waiting worker sorts before the hub but has no address on wg0.
-	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.11"}
-	c.Machines["west"] = intent.Machine{Role: "worker", Address: "192.0.2.12"}
+	c.Machines["ahead"] = coreapi.Machine{Role: "worker", Address: "192.0.2.11"}
+	c.Machines["west"] = coreapi.Machine{Role: "worker", Address: "192.0.2.12"}
 	s, first := tunnelFixture(t, false)
 	mutate(t, first.talos, addrs, `"local":"10.68.0.1",`, "")
 	ctx := t.Context()
@@ -155,7 +157,7 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 	c.Cluster.Trust.Pending = intent.StartingEtcd
 	must(t, s.recheck(p))
 	waiting := c.Machines["ahead"]
-	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.13"}
+	c.Machines["ahead"] = coreapi.Machine{Role: "worker", Address: "192.0.2.13"}
 	if err := Bootstrap(ctx, c, pair, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a different waiting inventory", err)
 	}
@@ -183,7 +185,7 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 
 func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 	c := withTunnel(t, inventory(t))
-	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.12"}
+	c.Machines["ahead"] = coreapi.Machine{Role: "worker", Address: "192.0.2.12"}
 	w := c.Machines["first"]
 	w.Role, w.Hostname, w.Address = "worker", "worker-host", "192.0.2.11"
 	w.Provisioning, w.ObservedLink = nil, "enp1s0"
@@ -191,7 +193,7 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 	c.Machines["west"] = w
 	key, err := networking.PublicKey(bytes.Repeat([]byte{0x61}, 32))
 	must(t, err)
-	c.Tunnel.Peers["west"] = intent.WireGuardPeer{Address: "10.68.0.2", PublicKey: key}
+	c.Tunnel.Peers["west"] = networkplan.WireGuardPeer{Address: "10.68.0.2", PublicKey: key}
 	c.Cluster.Trust.SystemUID, c.Cluster.Trust.Joining = namespaceID, "west"
 	must(t, c.ValidateCredentials())
 

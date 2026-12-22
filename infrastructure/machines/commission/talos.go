@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 )
 
@@ -40,7 +40,7 @@ func (s *session) boot() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !intent.UUID(r.BootID) {
+	if !coreapi.UUID(r.BootID) {
 		return "", ErrEvidence
 	}
 	return r.BootID, nil

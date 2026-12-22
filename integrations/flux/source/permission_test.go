@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -13,7 +14,7 @@ func TestPermissionGrantScopesGitAccess(t *testing.T) {
 		{APIGroups: []string{intent.NetworkingGroup}, Resources: []string{"*"}, Verbs: []string{"list"}},
 		{APIGroups: []string{intent.CoreGroup}, Resources: []string{"keys/ciphertext"}, Verbs: []string{"get"}, ResourceNames: []string{"peer"}},
 	}}
-	role, _ := PermissionGrant(intent.DefaultSync, "read", p, "11223344-5566-7788-9900-aabbccddeeff")
+	role, _ := PermissionGrant(coreapi.DefaultSync, "read", p, "11223344-5566-7788-9900-aabbccddeeff")
 	for _, rule := range role.Rules {
 		if !slices.Equal(rule.APIGroups, []string{"git.chomage.dev"}) {
 			t.Fatal("editor permission granted live access")

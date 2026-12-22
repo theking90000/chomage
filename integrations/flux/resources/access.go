@@ -3,6 +3,7 @@ package resources
 import (
 	"fmt"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -35,7 +36,7 @@ func clusterGrant(ns, account string, rules ...kubernetes.Fields) []kubernetes.O
 
 func accessResources(c intent.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	const apps = intent.DefaultWorkloads
+	const apps = coreapi.DefaultWorkloads
 	const name = AccessController
 	local := append(discoveryRules(),
 		fields{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"list"}},
@@ -44,21 +45,21 @@ func accessResources(c intent.Config) []kubernetes.Object {
 	)
 	objects := WorkloadRoles()
 	objects = append(objects,
-		kubernetes.Resource("v1", "ServiceAccount", intent.OperatorNamespace, name, fields{"automountServiceAccountToken": true}),
+		kubernetes.Resource("v1", "ServiceAccount", coreapi.OperatorNamespace, name, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(accessAPI, "Role", apps, name, fields{"rules": local}),
 		controllerBinding(apps, name, name),
-		kubernetes.Resource(accessAPI, "Role", intent.DefaultSync, name, fields{"rules": []fields{
+		kubernetes.Resource(accessAPI, "Role", coreapi.DefaultSync, name, fields{"rules": []fields{
 			{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"gitrepositories"}, "resourceNames": []string{Binding}, "verbs": []string{"get"}},
 			{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding, ExtensionBinding}, "verbs": []string{"get"}},
 		}}),
-		controllerBinding(intent.DefaultSync, name, name),
+		controllerBinding(coreapi.DefaultSync, name, name),
 	)
-	objects = append(objects, clusterGrant(intent.OperatorNamespace, name,
+	objects = append(objects, clusterGrant(coreapi.OperatorNamespace, name,
 		fields{"apiGroups": []string{"apiextensions.k8s.io"}, "resources": []string{"customresourcedefinitions"}, "verbs": []string{"get"}},
 		fields{"apiGroups": []string{""}, "resources": []string{"namespaces"}, "verbs": []string{"get", "list", "create"}},
 		fields{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": []string{"get", "create", "delete"}},
 		fields{"apiGroups": []string{accessRBAC}, "resources": []string{"rolebindings"}, "verbs": []string{"create"}},
-		fields{"apiGroups": []string{accessRBAC}, "resources": []string{"rolebindings"}, "resourceNames": []string{intent.ApplicationInstaller}, "verbs": []string{"get", "delete"}},
+		fields{"apiGroups": []string{accessRBAC}, "resources": []string{"rolebindings"}, "resourceNames": []string{coreapi.ApplicationInstaller}, "verbs": []string{"get", "delete"}},
 		fields{"apiGroups": []string{accessRBAC}, "resources": []string{"clusterroles"}, "resourceNames": []string{SharedInstaller, IsolatedInstaller}, "verbs": []string{"bind"}},
 	)...)
 	for _, rule := range accessPolicies {
@@ -67,7 +68,7 @@ func accessResources(c intent.Config) []kubernetes.Object {
   (!has(variables.target.metadata.ownerReferences) || size(variables.target.metadata.ownerReferences) == 0) &&
   (!has(variables.target.metadata.finalizers) || size(variables.target.metadata.finalizers) == 0) &&
   (request.operation != 'UPDATE' || oldObject.metadata.labels == object.metadata.labels) && (`, c.Cluster.Trust.SystemUID) + rule.expression + ")"
-		objects = append(objects, policy(name+"-"+rule.resource, intent.OperatorNamespace, name, rule.group, rule.resource, rule.scope, rule.operations, expr)...)
+		objects = append(objects, policy(name+"-"+rule.resource, coreapi.OperatorNamespace, name, rule.group, rule.resource, rule.scope, rule.operations, expr)...)
 	}
 	return append(objects, definitionResources(c)...)
 }

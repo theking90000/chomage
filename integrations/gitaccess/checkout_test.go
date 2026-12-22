@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -15,12 +16,12 @@ func demo(t *testing.T) intent.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}
 	m := c.Machines["beacon"]
 	m.Hostname = "node-one"
 	c.Machines["beacon"] = m
-	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/project"}}
-	c.Applications = map[string]intent.Application{"welcome": {Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "beacon", "message": "First"}}}
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/project"}}
+	c.Applications = map[string]coreapi.Application{"welcome": {Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "beacon", "message": "First"}}}
 	return c
 }
 

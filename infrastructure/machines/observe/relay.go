@@ -3,6 +3,8 @@ package observe
 import (
 	"context"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -10,8 +12,8 @@ import (
 // InspectRelayPeer verifies one enrolled boot without requiring unrelated
 // hosts (including a failed relay) to answer. Only complete, authorized
 // layouts count, even during a partially completed switch.
-func InspectRelayPeer(ctx context.Context, c intent.Config, pair *Profiles, name string, t *intent.ResolvedNetwork) (intent.Machine, Access, string, error) {
-	var zero intent.Machine
+func InspectRelayPeer(ctx context.Context, c intent.Config, pair *Profiles, name string, t *networkplan.ResolvedNetwork) (coreapi.Machine, Access, string, error) {
+	var zero coreapi.Machine
 	r, err := inventoryReader(c, pair)
 	if err != nil {
 		return zero, Access{}, "", err

@@ -15,7 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/networking/management"
@@ -35,7 +35,7 @@ func probePods(ctx context.Context, a observe.Access, ns string) (map[string]str
 	raw, err := a.Kubernetes(ctx, "GET", "/apis/apps/v1/namespaces/"+ns+"/daemonsets/"+probeName, nil, 1<<20)
 	if err != nil || !clients.UniqueStream(raw) || json.Unmarshal(raw, &ds) != nil ||
 		ds.APIVersion != "apps/v1" || ds.Kind != "DaemonSet" || ds.Name != probeName || ds.Namespace != ns ||
-		!intent.UUID(string(ds.UID)) || ds.DeletionTimestamp != nil {
+		!coreapi.UUID(string(ds.UID)) || ds.DeletionTimestamp != nil {
 		return nil, errProbe
 	}
 	var list corev1.PodList
@@ -52,7 +52,7 @@ func probePods(ctx context.Context, a observe.Access, ns string) (map[string]str
 		owner := metav1.GetControllerOf(&p)
 		s := p.Spec
 		if owner == nil || owner.UID != ds.UID || owner.Name != ds.Name || owner.Kind != ds.Kind || owner.APIVersion != ds.APIVersion ||
-			p.Namespace != ns || !intent.Name(p.Name) || p.Labels["app"] != probeName || !s.HostNetwork ||
+			p.Namespace != ns || !coreapi.Name(p.Name) || p.Labels["app"] != probeName || !s.HostNetwork ||
 			s.NodeName == "" || pods[s.NodeName] != "" || len(s.Containers) != 1 || s.Containers[0].Name != "probe" ||
 			s.Containers[0].Image != probeImage || s.AutomountServiceAccountToken == nil || *s.AutomountServiceAccountToken {
 			return nil, errProbe

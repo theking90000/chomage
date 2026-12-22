@@ -3,12 +3,15 @@ package intent
 import (
 	"errors"
 	"maps"
+
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 // Installation is invocation-local evidence and the one operation being
 // checked. View adapts it to the native clients without changing declarations.
 type Installation struct {
-	Machines                    map[string]Machine
+	Machines                    map[string]coreapi.Machine
 	SystemUID, Joining, Pending string
 }
 
@@ -18,7 +21,7 @@ func (s Installation) View(c Config) Config {
 	if c.Tunnel != nil {
 		t := *c.Tunnel
 		t.Peers = maps.Clone(t.Peers)
-		maps.DeleteFunc(t.Peers, func(name string, _ WireGuardPeer) bool {
+		maps.DeleteFunc(t.Peers, func(name string, _ networkplan.WireGuardPeer) bool {
 			_, present := s.Machines[name]
 			return !present
 		})
@@ -28,26 +31,8 @@ func (s Installation) View(c Config) Config {
 	return c
 }
 
-// WithPreparedPeer adds only a network assignment to a host's target
-// topology. The worker is still outside the authenticated machine set.
-func (t ResolvedNetwork) WithPreparedPeer(name string, peer WireGuardPeer) *ResolvedNetwork {
-	t.Peers = maps.Clone(t.Peers)
-	if t.Peers == nil {
-		t.Peers = map[string]WireGuardPeer{}
-	}
-	t.Peers[name] = peer
-	return &t
-}
-
-// A waiting worker is a declaration, not a member. Dropping the peer of
-// an already identified machine must never turn it into an install target.
 func (c Config) waiting(name string) bool {
-	m := c.Machines[name]
-	if c.Tunnel == nil || m.Role != "worker" || !m.NeedsDiscovery() {
-		return false
-	}
-	_, assigned := c.Tunnel.Peers[name]
-	return !assigned
+	return c.Tunnel.Waiting(name, c.Machines[name])
 }
 
 // InstallTarget reports the initial control plane or the member selected
@@ -84,7 +69,7 @@ func (c Config) NeedsInstallation() bool {
 func (c Config) enrollment() Installation {
 	t := c.Cluster.Trust
 	nodes := maps.Clone(c.Machines)
-	maps.DeleteFunc(nodes, func(n string, _ Machine) bool { return c.waiting(n) })
+	maps.DeleteFunc(nodes, func(n string, _ coreapi.Machine) bool { return c.waiting(n) })
 	return Installation{Machines: nodes, SystemUID: t.SystemUID, Joining: t.Joining, Pending: t.Pending}
 }
 
@@ -107,39 +92,13 @@ func (c Config) validateTarget() error {
 		}
 		return nil
 	}
-	if !UUID(t.SystemUID) || name != t.Joining || c.Tunnel == nil || name == c.Tunnel.Hub || t.Pending == StartingEtcd {
+	if !coreapi.UUID(t.SystemUID) || name != t.Joining || c.Tunnel == nil || name == c.Tunnel.Hub || t.Pending == StartingEtcd {
 		return errors.New("member join needs a bound cluster and a distinct gateway and cannot initialize etcd")
 	}
 	if m.Role != "worker" && (m.Role != "controlplane" || !c.Tunnel.ControlPlanes[name] || !c.Tunnel.HasManagementPeer()) {
 		return errors.New("joining a control plane requires a declared control plane and an existing recovery gateway")
 	}
 	return nil
-}
-
-// MatchesDiscovery is checked both on discovery and immediately before
-// preparing installation. Supplied facts are constraints, never suggestions.
-func (request Machine) MatchesDiscovery(name string, actual Machine) bool {
-	p, got := request.Provisioning, actual.Provisioning
-	if p == nil || got == nil || got.HostKey == "" || got.Link == "" || got.AdminIPv4 == "" ||
-		actual.NeedsDiscovery() || request.Role != actual.Role ||
-		!request.NeedsDiscovery() && request.Identity != actual.Identity ||
-		actual.Address != p.Address || got.Address != p.Address {
-		return false
-	}
-	host := request.NodeHostname(name)
-	if actual.Hostname != host || request.Arch != "" && actual.Arch != request.Arch || request.Firmware != "" && actual.Firmware != request.Firmware {
-		return false
-	}
-	port := p.Port
-	if port == 0 {
-		port = 22
-	}
-	user := p.User
-	if user == "" {
-		user = "debian"
-	}
-	return got.User == user && got.Port == port && (p.HostKey == "" || p.HostKey == got.HostKey) &&
-		(p.Link == "" || p.Link == got.Link) && (p.AdminIPv4 == "" || p.AdminIPv4 == got.AdminIPv4)
 }
 
 // JoinNetworks selects the registered and extended memberships for health

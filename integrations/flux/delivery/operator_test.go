@@ -11,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -19,11 +20,11 @@ import (
 func TestOperatorDelegation(t *testing.T) {
 	ctx := t.Context()
 	k, api := fixture(t, "empty", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	declared := "sha256:" + strings.Repeat("a", 64)
 	app := testPlatform()
 	app.Digest = declared
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: app}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: app}
 	k.config.Cluster.Operator.SelfUpdate = true
 	const id = "OCIRepository/chomage-sync/chomage-platform"
 	const grant = "RoleBinding/chomage-sync/" + flux.SelfUpdate
@@ -134,11 +135,11 @@ func TestOperatorSecret(t *testing.T) {
 
 func TestPrivateRegistryAndWriter(t *testing.T) {
 	k, api := fixture(t, "empty", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage", Credential: "pull"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage", Credential: "pull"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	k.clusterWriter = []byte("fixture writer")
 	k.registryAuth = map[string][]byte{"pull": []byte(`{"auths":{"registry.example.org":{"auth":"dTpw"}}}`)}
-	k.config.Applications["hello"] = intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/hello"}, Version: "1.0.0"}
+	k.config.Applications["hello"] = coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "charts/hello"}, Version: "1.0.0"}
 	ctx := t.Context()
 	desired := k.desired()
 	for _, o := range desired {
@@ -172,7 +173,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 	} else if api.live["Secret/chomage-editor/git-reader"] != nil || api.live["Secret/chomage-editor/git-writer"] != nil {
 		t.Fatal("provisioned Git credentials without the editor")
 	}
-	if field(api.live["ConfigMap/chomage-apps/"+intent.RegistryApprovals], "data", "packages.credential") != "pull" {
+	if field(api.live["ConfigMap/chomage-apps/"+coreapi.RegistryApprovals], "data", "packages.credential") != "pull" {
 		t.Fatal("missing chart credential")
 	}
 	source := api.live["OCIRepository/chomage-sync/chomage-platform"]
@@ -201,8 +202,8 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 
 func TestRejectMissingPlatformGrant(t *testing.T) {
 	k, api := fixture(t, "complete", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 		api.live[key(o)] = serverObject(t, o)
@@ -225,7 +226,7 @@ func TestRejectMissingPlatformGrant(t *testing.T) {
 	}
 	for _, id := range []string{bundleSync, operatorRelease} {
 		obj := api.expected[id]
-		obj.Metadata.Namespace = intent.DefaultSync
+		obj.Metadata.Namespace = coreapi.DefaultSync
 		obj.Metadata.Name = "unapproved"
 		api.expected[key(obj)] = obj
 		api.live[key(obj)] = serverObject(t, obj)
@@ -238,8 +239,8 @@ func TestRejectMissingPlatformGrant(t *testing.T) {
 
 func TestOperatorBootstrap(t *testing.T) {
 	k, api := fixture(t, "empty", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 	}
@@ -294,7 +295,7 @@ func TestOperatorBootstrap(t *testing.T) {
 
 func TestChartRegistryIsolation(t *testing.T) {
 	k, _ := fixture(t, "empty", false)
-	k.config.Registries = map[string]intent.Registry{
+	k.config.Registries = map[string]coreapi.Registry{
 		"first":  {Repository: "registry.example.org/first", Credential: "alpha"},
 		"second": {Repository: "registry.example.org/second", Credential: "beta"},
 		"public": {Repository: "registry.example.org"},
@@ -302,7 +303,7 @@ func TestChartRegistryIsolation(t *testing.T) {
 	}
 	k.registryAuth = map[string][]byte{"alpha": []byte("first login"), "beta": []byte("second login"), "other": []byte("future login")}
 	for app, registry := range map[string]string{"one": "first", "two": "second", "another": "first", "three": "public"} {
-		k.config.Applications[app] = intent.Application{Package: intent.Package{Registry: registry, Name: "charts/http"}, Version: "1.0.0"}
+		k.config.Applications[app] = coreapi.Application{Package: coreapi.Package{Registry: registry, Name: "charts/http"}, Version: "1.0.0"}
 	}
 	must(t, k.bindScope())
 	sources, credentials := 0, 0
@@ -310,7 +311,7 @@ func TestChartRegistryIsolation(t *testing.T) {
 		name := o.Metadata.Name
 		switch o.Kind {
 		case "ConfigMap":
-			if name != intent.RegistryApprovals {
+			if name != coreapi.RegistryApprovals {
 				continue
 			}
 			for n, r := range k.config.Registries {
@@ -320,7 +321,7 @@ func TestChartRegistryIsolation(t *testing.T) {
 				}
 			}
 		case "Secret":
-			if o.Metadata.Namespace != intent.DefaultWorkloads {
+			if o.Metadata.Namespace != coreapi.DefaultWorkloads {
 				continue
 			}
 			credentials++
@@ -343,22 +344,22 @@ func TestChartRegistryIsolation(t *testing.T) {
 func TestRegistryWithdrawal(t *testing.T) {
 	k, _ := fixture(t, "empty", false)
 	c := &k.config
-	c.Registries = map[string]intent.Registry{
+	c.Registries = map[string]coreapi.Registry{
 		"packages": {Repository: "registry.example.org/chomage"},
 		"former":   {Repository: "registry.example.org/team", Credential: "login"},
 	}
-	c.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
-	ns := intent.DefaultWorkloads
+	c.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
+	ns := coreapi.DefaultWorkloads
 	k.uids = map[string]string{"Namespace//" + ns: "present"}
 	objects := map[string]obj{}
 	for _, o := range k.desired() {
-		if o.Metadata.Namespace == ns && (o.Metadata.Name == intent.RegistryApprovals || o.Metadata.Name == intent.ChartSecret("former") || o.Kind == "Role" && o.Metadata.Name == flux.Updater) {
+		if o.Metadata.Namespace == ns && (o.Metadata.Name == coreapi.RegistryApprovals || o.Metadata.Name == coreapi.ChartSecret("former") || o.Kind == "Role" && o.Metadata.Name == flux.Updater) {
 			objects[o.Kind] = serverObject(t, o)
 		}
 	}
 	delete(c.Registries, "former")
 	for _, o := range k.desired() {
-		if o.Metadata.Name == intent.RegistryApprovals {
+		if o.Metadata.Name == coreapi.RegistryApprovals {
 			change, err := compareObject(*c, o, objects["ConfigMap"])
 			if err != nil || change == nil || change.patch[2]["path"] != "/data" {
 				t.Fatal("failed to withdraw registry approval", err)

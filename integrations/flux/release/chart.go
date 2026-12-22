@@ -6,7 +6,7 @@ import (
 	"errors"
 
 	oci "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"oras.land/oras-go/v2/registry/remote"
 )
 
@@ -24,7 +24,7 @@ func helmChart(ctx context.Context, repo *remote.Repository, m oci.Manifest) (ch
 	}
 	for _, d := range m.Layers {
 		if d.MediaType == "application/vnd.cncf.helm.chart.content.v1.tar+gzip" {
-			if layer.Digest != "" || !intent.Digest(d.Digest.String()) || d.Size <= 0 {
+			if layer.Digest != "" || !coreapi.Digest(d.Digest.String()) || d.Size <= 0 {
 				return chart, layer, errors.New("invalid or ambiguous Helm chart layer")
 			}
 			layer = d

@@ -1,7 +1,7 @@
 package delivery
 
 import (
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -19,7 +19,7 @@ func componentStatus(component flux.PlatformComponent, release kubernetes.Fields
 		return report("Missing", "HelmRelease absent")
 	case !fluxsource.ReconciliationEnabled(child(release, "spec")):
 		return report("Blocked", "HelmRelease suspended")
-	case !intent.Digest(pin):
+	case !coreapi.Digest(pin):
 		return report("Blocked", "invalid chart digest")
 	case current(release, "HelmRelease", pin):
 		return report("Ready", "")

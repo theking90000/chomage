@@ -3,6 +3,8 @@ package editorapi
 
 import "strings"
 
+const Group = "editor.chomage.dev"
+
 // GitGroup is reserved for editor authorization. It grants no access to live resources.
 const GitGroup = "git.chomage.dev"
 

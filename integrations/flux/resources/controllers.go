@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -13,7 +14,7 @@ const (
 // These controllers can report status but cannot apply Talos changes or editor grants.
 func networkResources(_ intent.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	const ns, apps = intent.OperatorNamespace, intent.DefaultWorkloads
+	const ns, apps = coreapi.OperatorNamespace, coreapi.DefaultWorkloads
 	const group = "rbac.authorization.k8s.io"
 	read := []string{"get", "list", "watch"}
 	return []kubernetes.Object{
@@ -29,7 +30,7 @@ func networkResources(_ intent.Config) []kubernetes.Object {
 
 func permissionResources(_ intent.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	const ns, apps = intent.OperatorNamespace, intent.DefaultWorkloads
+	const ns, apps = coreapi.OperatorNamespace, coreapi.DefaultWorkloads
 	const group = "rbac.authorization.k8s.io"
 	read := []string{"get", "list", "watch"}
 	return append(permissionAdmission(),
@@ -40,9 +41,9 @@ func permissionResources(_ intent.Config) []kubernetes.Object {
 			{"apiGroups": []string{intent.EditorGroup}, "resources": []string{"permissions/status"}, "verbs": []string{"update"}},
 		}}),
 		controllerBinding(apps, PermissionController, PermissionController),
-		kubernetes.Resource(group+"/v1", "Role", intent.DefaultSync, PermissionController, fields{"rules": []fields{
+		kubernetes.Resource(group+"/v1", "Role", coreapi.DefaultSync, PermissionController, fields{"rules": []fields{
 			{"apiGroups": []string{group}, "resources": []string{"roles", "rolebindings"}, "verbs": []string{"get"}},
 		}}),
-		controllerBinding(intent.DefaultSync, PermissionController, PermissionController),
+		controllerBinding(coreapi.DefaultSync, PermissionController, PermissionController),
 	)
 }

@@ -7,15 +7,15 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/networking/api"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 )
 
 func TestManagedRelayTrial(t *testing.T) {
 	const primary, backup, a, b = "10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"
-	tun := &intent.ResolvedNetwork{
-		Peers: map[string]intent.WireGuardPeer{"a": {Address: a}, "b": {Address: b}},
-		Members: intent.Topology{
+	tun := &networkplan.ResolvedNetwork{
+		Peers: map[string]networkplan.WireGuardPeer{"a": {Address: a}, "b": {Address: b}},
+		Members: networkplan.Topology{
 			primary: {Address: primary, Endpoint: "192.0.2.1:51820", Relay: true},
 			backup:  {Address: backup, Endpoint: "192.0.2.2:51820", Relay: true},
 			a:       {Address: a}, b: {Address: b},
@@ -79,9 +79,9 @@ func TestRelayProbeOutput(t *testing.T) {
 
 func TestSleepingPeerDoesNotDisplaceWorkingRelay(t *testing.T) {
 	const primary, backup, laptop, a, b = "10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"
-	tun := &intent.ResolvedNetwork{
-		Peers: map[string]intent.WireGuardPeer{"a": {Address: a}, "b": {Address: b}},
-		Members: intent.Topology{
+	tun := &networkplan.ResolvedNetwork{
+		Peers: map[string]networkplan.WireGuardPeer{"a": {Address: a}, "b": {Address: b}},
+		Members: networkplan.Topology{
 			primary: {Address: primary, Endpoint: "192.0.2.1:51820", Relay: true, Key: "primary"},
 			backup:  {Address: backup, Endpoint: "192.0.2.2:51820", Relay: true, Key: "backup"},
 			laptop:  {Address: laptop}, a: {Address: a}, b: {Address: b},
@@ -160,16 +160,16 @@ func TestSleepingPeerDoesNotDisplaceWorkingRelay(t *testing.T) {
 // recovers both pairs can communicate internally, but not with each other.
 func TestPartialRelaySwitch(t *testing.T) {
 	const primary, backup = "10.0.0.1", "10.0.0.2"
-	tun := &intent.ResolvedNetwork{
-		Peers: map[string]intent.WireGuardPeer{},
-		Members: intent.Topology{
+	tun := &networkplan.ResolvedNetwork{
+		Peers: map[string]networkplan.WireGuardPeer{},
+		Members: networkplan.Topology{
 			primary: {Address: primary, Endpoint: "192.0.2.1:51820", Relay: true},
 			backup:  {Address: backup, Endpoint: "192.0.2.2:51820", Relay: true},
 		},
 	}
 	for _, ip := range []string{"10.0.0.3", "10.0.0.4", "10.0.0.5", "10.0.0.6"} {
 		tun.Members[ip] = networkingapi.NetworkMember{Address: ip}
-		tun.Peers[ip] = intent.WireGuardPeer{Address: ip}
+		tun.Peers[ip] = networkplan.WireGuardPeer{Address: ip}
 	}
 	for _, tc := range []struct {
 		name                              string

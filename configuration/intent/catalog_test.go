@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"go.yaml.in/yaml/v3"
 )
@@ -58,21 +57,6 @@ func TestSchemaOnlyDeclaration(t *testing.T) {
 	}
 	if c.ValidateExternal(DistributionCatalog()) == nil {
 		t.Fatal("strict validation accepted a missing schema")
-	}
-	rule := editorapi.PermissionRule{APIGroups: []string{group}, Resources: []string{"httpmessages"}, Verbs: []string{"patch"}}
-	if validatePermissionRule(rule, schemas, true) != nil || validatePermissionRule(rule, schemas, false) == nil {
-		t.Fatal("deferred and strict validation must distinguish unresolved targets")
-	}
-	if err := validatePermissionRule(rule, selected, false); err != nil {
-		t.Fatal(err)
-	}
-	rule.APIGroups = []string{CoreGroup}
-	if validatePermissionRule(rule, selected, false) == nil {
-		t.Fatal("accepted HTTP resource in core group")
-	}
-	rule.APIGroups, rule.Resources = []string{group}, []string{"*"}
-	if validatePermissionRule(rule, selected, false) == nil || validatePermissionRule(rule, schemas, true) == nil {
-		t.Fatal("wildcard expanded into an external API")
 	}
 	for _, bad := range []map[string]any{
 		{}, {"message": ""}, {"message": 1}, {"message": "hello", "enabled": "true"},

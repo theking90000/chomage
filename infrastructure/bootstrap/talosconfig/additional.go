@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -119,14 +120,14 @@ func additionalDocuments(before map[string]object) (map[string]bool, error) {
 		dst, err := netip.ParsePrefix(text(doc, "dst"))
 		allow := doc["action"] == "unicast" && doc["table"] == "main"
 		block := doc["action"] == "prohibit" && doc["table"] == "unspec"
-		if len(doc) != 7 || err != nil || !allow && !block || !intent.RoutedPrefix(dst) && !(block && intent.AdditionalLink(link) && doc["dst"] == "0.0.0.0/0") {
+		if len(doc) != 7 || err != nil || !allow && !block || !networkplan.RoutedPrefix(dst) && !(block && networkplan.AdditionalLink(link) && doc["dst"] == "0.0.0.0/0") {
 			return nil, conflict
 		}
 		if link == "wg0" {
 			if !block {
 				return nil, conflict
 			}
-		} else if !intent.AdditionalLink(link) || before["WireguardConfig/"+link] == nil {
+		} else if !networkplan.AdditionalLink(link) || before["WireguardConfig/"+link] == nil {
 			return nil, conflict
 		} else if doc["action"] == "prohibit" && doc["dst"] == "0.0.0.0/0" {
 			guards[link] = true
@@ -147,17 +148,17 @@ func additionalDocuments(before map[string]object) (map[string]bool, error) {
 		case "NetworkRuleConfig":
 			link = strings.TrimPrefix(link, "chomage-")
 			port := number(before["WireguardConfig/"+link], "listenPort")
-			if intent.AdditionalLink(link) && (id != "NetworkRuleConfig/chomage-"+link || !reflect.DeepEqual(doc["portSelector"], object{"protocol": "udp", "ports": []any{port}})) {
+			if networkplan.AdditionalLink(link) && (id != "NetworkRuleConfig/chomage-"+link || !reflect.DeepEqual(doc["portSelector"], object{"protocol": "udp", "ports": []any{port}})) {
 				return nil, conflict
 			}
 		case "WireguardConfig":
-			if intent.AdditionalLink(link) && !only(doc, "apiVersion", "kind", "name", "up", "mtu", "addresses", "routes", "privateKey", "listenPort", "peers") {
+			if networkplan.AdditionalLink(link) && !only(doc, "apiVersion", "kind", "name", "up", "mtu", "addresses", "routes", "privateKey", "listenPort", "peers") {
 				return nil, conflict
 			}
 		default:
 			continue
 		}
-		if intent.AdditionalLink(link) {
+		if networkplan.AdditionalLink(link) {
 			if !guards[link] {
 				return nil, conflict
 			}

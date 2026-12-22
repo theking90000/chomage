@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -34,7 +35,7 @@ func memberBoot(ctx context.Context, r reader, ip string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !intent.UUID(v.BootID) {
+	if !coreapi.UUID(v.BootID) {
 		return "", errShape
 	}
 	return v.BootID, nil

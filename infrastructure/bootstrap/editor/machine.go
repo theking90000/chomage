@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 var errAddress = errors.New("enter an IPv4 address like 192.0.2.10 or 192.0.2.10:2222")
@@ -25,41 +25,41 @@ func parseAddress(raw string) (string, uint16, error) {
 	}
 	ip, err := netip.ParseAddr(host)
 	n, e := strconv.ParseUint(port, 10, 16)
-	if err != nil || !ip.Is4() || !intent.Address(host) || e != nil || n == 0 || strconv.FormatUint(n, 10) != port {
+	if err != nil || !ip.Is4() || !coreapi.Address(host) || e != nil || n == 0 || strconv.FormatUint(n, 10) != port {
 		return "", 0, errAddress
 	}
 	return host, uint16(n), nil
 }
 
-func (t form) machine(ctx context.Context) (string, intent.Machine, error) {
+func (t form) machine(ctx context.Context) (string, coreapi.Machine, error) {
 	name, err := t.askDefault(ctx, "Machine name", "beacon")
 	if err != nil {
-		return "", intent.Machine{}, err
+		return "", coreapi.Machine{}, err
 	}
-	if !intent.Name(name) {
-		return "", intent.Machine{}, errors.New("choose a short DNS label for the machine")
+	if !coreapi.Name(name) {
+		return "", coreapi.Machine{}, errors.New("choose a short DNS label for the machine")
 	}
 	address, err := t.ask(ctx, "Debian IPv4 address with optional SSH port (leave blank to skip provisioning)")
 	if err != nil {
-		return "", intent.Machine{}, err
+		return "", coreapi.Machine{}, err
 	}
 	if address == "" {
-		return name, intent.Machine{}, nil
+		return name, coreapi.Machine{}, nil
 	}
 	host, port, err := parseAddress(address)
 	if err != nil {
-		return "", intent.Machine{}, err
+		return "", coreapi.Machine{}, err
 	}
 	user, err := t.askDefault(ctx, "Account with the machine public key, debian with passwordless sudo or root", "debian")
 	if err != nil {
-		return "", intent.Machine{}, err
+		return "", coreapi.Machine{}, err
 	}
 	if user != "debian" && user != "root" {
-		return "", intent.Machine{}, errors.New("use the debian or root account")
+		return "", coreapi.Machine{}, errors.New("use the debian or root account")
 	}
-	p := &intent.Provisioning{Address: host}
+	p := &coreapi.Provisioning{Address: host}
 	if user != "debian" || port != 22 {
 		p.User, p.Port = user, port
 	}
-	return name, intent.Machine{Provisioning: p}, nil
+	return name, coreapi.Machine{Provisioning: p}, nil
 }

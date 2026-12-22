@@ -26,7 +26,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"github.com/theking90000/chomage/infrastructure/networking/management"
 )
@@ -155,7 +155,7 @@ func (req RAMBootRequest) maintenance(ctx context.Context, st state.CoreStateRea
 		return "", err
 	}
 	id, err := safe.StateGetByID[*runtime.BootID](ctx, st, runtime.BootIDID)
-	if err != nil || !intent.UUID(id.TypedSpec().BootID) || id.TypedSpec().BootID == req.ExpectedBootID {
+	if err != nil || !coreapi.UUID(id.TypedSpec().BootID) || id.TypedSpec().BootID == req.ExpectedBootID {
 		return "", fmt.Errorf("%w, new Talos boot", ErrIdentity)
 	}
 	want := req.Target.Identity

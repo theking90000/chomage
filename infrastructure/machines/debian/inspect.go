@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 type Target struct {
@@ -24,7 +24,7 @@ type Target struct {
 	Port     uint16 // Zero selects port 22.
 	User     string // Empty or root, or debian with existing passwordless sudo.
 	HostKey  string // Canonical OpenSSH Ed25519 public key, no comment.
-	Identity intent.Identity
+	Identity coreapi.Identity
 	Arch     string
 	Firmware string
 	Link     string // Provisioning uplink. Optional only during discovery.
@@ -83,7 +83,7 @@ const maxOutput = 1 << 20
 var wholeDisk = regexp.MustCompile(`^/dev/((sd|vd|xvd)[a-z]{1,3}|nvme[0-9]+n[1-9][0-9]*|mmcblk[0-9]+)$`)
 
 func (t Target) validate(full bool) (ssh.PublicKey, error) {
-	if !intent.Address(t.Address) || len(t.HostKey) > 160 || t.User != "" && t.User != "root" && t.User != "debian" {
+	if !coreapi.Address(t.Address) || len(t.HostKey) > 160 || t.User != "" && t.User != "root" && t.User != "debian" {
 		return nil, ErrInvalidTarget
 	}
 	pin, _, opts, rest, err := ssh.ParseAuthorizedKey([]byte(t.HostKey))
@@ -93,15 +93,15 @@ func (t Target) validate(full bool) (ssh.PublicKey, error) {
 	}
 	i := t.Identity
 	if (full || t.Link != "") && !uplink(t.Link) ||
-		(full || i.UUID != "") && !intent.UUID(i.UUID) ||
-		(full || i.MAC != "") && !intent.MAC(i.MAC) ||
+		(full || i.UUID != "") && !coreapi.UUID(i.UUID) ||
+		(full || i.MAC != "") && !coreapi.MAC(i.MAC) ||
 		(full || i.Disk != "") && !wholeDisk.MatchString(i.Disk) ||
 		(full || i.Bytes != 0) && (i.Bytes < 2<<30 || i.Bytes%512 != 0) ||
 		(full || t.Arch != "") && t.Arch != "amd64" && t.Arch != "arm64" ||
 		(full || t.Firmware != "") && t.Firmware != "bios" && t.Firmware != "uefi" {
 		return nil, ErrInvalidTarget
 	}
-	if t.Arch != "" && t.Firmware != "" && !intent.SupportedFirmware(t.Arch, t.Firmware) {
+	if t.Arch != "" && t.Firmware != "" && !coreapi.SupportedFirmware(t.Arch, t.Firmware) {
 		return nil, ErrUnsupported
 	}
 	return pin, nil

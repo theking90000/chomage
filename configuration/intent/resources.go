@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 )
+
+func (c Config) permissionNames() []string { return slices.Sorted(maps.Keys(c.Permissions)) }
 
 func (c Config) ClusterResource() coreapi.ClusterSpec {
 	cl := c.Cluster
@@ -56,7 +60,7 @@ func (f Files) compile(draft bool) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Machines: map[string]Machine{}}
+	c := Config{Machines: map[string]coreapi.Machine{}}
 	keys, err := keysIn(rr)
 	if err != nil {
 		return Config{}, err
@@ -101,7 +105,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			}
 			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Updater: s.Updater, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			if s.Repository != "" {
-				c.GitOps = &GitOps{Repository: s.Repository, Branch: "main"}
+				c.GitOps = &coreapi.GitOps{Repository: s.Repository, Branch: "main"}
 			}
 		case GroupKind{CoreGroup, "Registry"}:
 			if err := decodeNamed(r, &c.Registries); err != nil {
@@ -134,7 +138,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			if r.hasSpecField("address") {
 				return Config{}, fmt.Errorf("Machine %s specifies spec.address, move the Debian SSH target to spec.provisioning.address or omit it for an installed host", name)
 			}
-			var m Machine
+			var m coreapi.Machine
 			if err := content(r, &m); err != nil {
 				return Config{}, err
 			}
@@ -163,7 +167,7 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, err
 			}
 		case GroupKind{CoreGroup, "Application"}:
-			var a Application
+			var a coreapi.Application
 			if err := content(r, &a); err != nil {
 				return Config{}, err
 			}
@@ -174,7 +178,7 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, fmt.Errorf("Application %s, omit spec.namespace to use the default", name)
 			}
 			if c.Applications == nil {
-				c.Applications = map[string]Application{}
+				c.Applications = map[string]coreapi.Application{}
 			}
 			c.Applications[name] = a
 		default:
@@ -187,7 +191,7 @@ func (f Files) compile(draft bool) (Config, error) {
 	if keys != nil && c.GitOps == nil {
 		return Config{}, errors.New("an encrypted instance requires a Cluster repository")
 	}
-	if err := c.validateRegistryKeys(keys); err != nil {
+	if err := coreapi.ValidateRegistryKeys(c.Registries, keys); err != nil {
 		return Config{}, err
 	}
 	if err := c.bind(keys); err != nil {
@@ -267,7 +271,7 @@ func Split(c Config) (Files, error) {
 	}
 	for name, a := range c.Applications {
 		path := "app-" + name + ".yaml"
-		if name == PlatformName {
+		if name == coreapi.PlatformName {
 			path = RootFile
 		}
 		if e := add("Application", name, path, a); e != nil {

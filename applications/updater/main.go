@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/release"
 )
@@ -51,7 +52,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-		Cache:                  cache.Options{DefaultNamespaces: map[string]cache.Config{intent.DefaultWorkloads: {}}, ReaderFailOnMissingInformer: true},
+		Cache:                  cache.Options{DefaultNamespaces: map[string]cache.Config{coreapi.DefaultWorkloads: {}}, ReaderFailOnMissingInformer: true},
 		Client:                 client.Options{Cache: &client.CacheOptions{Unstructured: true}},
 		Metrics:                server.Options{BindAddress: "127.0.0.1:8080"},
 		HealthProbeBindAddress: ":8081",

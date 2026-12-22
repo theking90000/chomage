@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
@@ -28,10 +29,10 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 			return err
 		}
 	}
-	if !r.Valid() || !intent.Name(name) {
+	if !r.Valid() || !coreapi.Name(name) {
 		return errors.New("invalid Registry name or repository prefix")
 	}
-	_, pinned := c.Applications[intent.PlatformName]
+	_, pinned := c.Applications[coreapi.PlatformName]
 	fmt.Fprintln(t.Out, "Registry repository", r.Repository)
 	var user string
 	var token []byte
@@ -71,7 +72,7 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 			return err
 		}
 	}
-	pkg := intent.Package{Registry: name, Name: "releases/chomage"}
+	pkg := coreapi.Package{Registry: name, Name: "releases/chomage"}
 	path, ok := r.Path(pkg)
 	if !ok {
 		return errors.New("invalid initial Chomage release path")
@@ -84,8 +85,8 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 	return t.initialRelease(ctx, files, c, app)
 }
 
-func (t form) initialRelease(ctx context.Context, files intent.Files, c intent.Config, app intent.Application) error {
-	if _, err := files.StageDeclaration(intent.ID("Application", intent.PlatformName), app); err != nil {
+func (t form) initialRelease(ctx context.Context, files intent.Files, c intent.Config, app coreapi.Application) error {
+	if _, err := files.StageDeclaration(intent.ID("Application", coreapi.PlatformName), app); err != nil {
 		return err
 	}
 	fmt.Fprintln(t.Out, "Selected Chomage", app.Version, app.Digest)
@@ -96,14 +97,14 @@ func (t form) initialRelease(ctx context.Context, files intent.Files, c intent.C
 	if err != nil || !create {
 		return err
 	}
-	name := intent.PlatformName
+	name := coreapi.PlatformName
 	if _, exists := c.UpdatePolicies[name]; exists {
 		name, err = t.ask(ctx, "UpdatePolicy name (chomage is already taken)")
 		if err != nil {
 			return err
 		}
 	}
-	return t.updatePolicy(ctx, files, c, name, []string{intent.PlatformName})
+	return t.updatePolicy(ctx, files, c, name, []string{coreapi.PlatformName})
 }
 
 func (t form) registryLogin(ctx context.Context, host string) (string, []byte, error) {

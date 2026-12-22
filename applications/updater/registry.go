@@ -10,14 +10,14 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/integrations/flux/source"
 )
 
 // Registry reporting and update discovery share the same live checks.
 // The caller clears the returned token immediately after use.
-func (c controller) registryAccess(ctx context.Context, registry *object, approved *core.ConfigMap, approvalErr error) (intent.Registry, string, []byte, string) {
-	var r intent.Registry
+func (c controller) registryAccess(ctx context.Context, registry *object, approved *core.ConfigMap, approvalErr error) (coreapi.Registry, string, []byte, string) {
+	var r coreapi.Registry
 	if !synced(registry) {
 		return r, "", nil, "RegistryOwnershipConflict"
 	}
@@ -31,7 +31,7 @@ func (c controller) registryAccess(ctx context.Context, registry *object, approv
 	if status, reason, _ := source.RegistryApproval(approved, approvalErr, name, r); status != "True" || r.Credential == "" {
 		return r, "", nil, reason
 	}
-	key := client.ObjectKey{Namespace: registry.GetNamespace(), Name: intent.ChartSecret(name)}
+	key := client.ObjectKey{Namespace: registry.GetNamespace(), Name: coreapi.ChartSecret(name)}
 	var secret core.Secret
 	if err := c.live.Get(ctx, key, &secret); apierrors.IsNotFound(err) {
 		return r, "", nil, "CredentialsMissing"
@@ -43,10 +43,10 @@ func (c controller) registryAccess(ctx context.Context, registry *object, approv
 	if secret.DeletionTimestamp != nil ||
 		secret.Labels["chomage.dev/owner"] != "bootstrap" ||
 		secret.Labels["chomage.dev/instance"] != approved.Labels["chomage.dev/instance"] ||
-		secret.Labels[intent.RegistryCredentialLabel] != r.Credential || secret.Type != core.SecretTypeDockerConfigJson {
+		secret.Labels[coreapi.RegistryCredentialLabel] != r.Credential || secret.Type != core.SecretTypeDockerConfigJson {
 		return r, "", nil, "CredentialsInvalid"
 	}
-	user, token, ok := intent.DecodeRegistryLogin(raw, r.Host())
+	user, token, ok := coreapi.DecodeRegistryLogin(raw, r.Host())
 	if !ok {
 		return r, "", nil, "CredentialsInvalid"
 	}
@@ -67,7 +67,7 @@ func (c controller) registryStatus(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, nil
 	}
 	var approved core.ConfigMap
-	err := c.live.Get(ctx, client.ObjectKey{Namespace: req.Namespace, Name: intent.RegistryApprovals}, &approved)
+	err := c.live.Get(ctx, client.ObjectKey{Namespace: req.Namespace, Name: coreapi.RegistryApprovals}, &approved)
 	_, _, token, reason := c.registryAccess(ctx, registry, &approved, err)
 	clear(token)
 	status, reason, message := source.ConditionFor(reason, req.Name)

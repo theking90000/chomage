@@ -7,7 +7,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
 
@@ -23,7 +23,7 @@ func TestPlatformGitBlockers(t *testing.T) {
 		t.Run(tc.reason, func(t *testing.T) {
 			app := controller.Resource("Application")
 			app.SetNamespace("apps")
-			app.SetName(intent.PlatformName)
+			app.SetName(coreapi.PlatformName)
 			app.SetGeneration(2)
 			source := controller.Resource("OCIRepository")
 			source.Object["spec"] = fields{}

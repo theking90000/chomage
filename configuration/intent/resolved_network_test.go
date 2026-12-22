@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 func testTunnelKey(t *testing.T, seed byte) string {
@@ -20,16 +22,16 @@ func testTunnelKey(t *testing.T, seed byte) string {
 	return base64.StdEncoding.EncodeToString(k.PublicKey().Bytes())
 }
 
-func managementNetwork(t *testing.T) *ResolvedNetwork {
+func managementNetwork(t *testing.T) *networkplan.ResolvedNetwork {
 	t.Helper()
-	return &ResolvedNetwork{
+	return &networkplan.ResolvedNetwork{
 		Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24",
-		Members: Topology{
+		Members: networkplan.Topology{
 			"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: "192.0.2.10:51820", Relay: true},
 			"10.68.0.2": {Address: "10.68.0.2", Machine: "west"},
 		},
-		Peers:    map[string]WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: testTunnelKey(t, 1)}},
-		Operator: &WireGuardPeer{Address: "10.68.0.254", PublicKey: testTunnelKey(t, 3)},
+		Peers:    map[string]networkplan.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: testTunnelKey(t, 1)}},
+		Operator: &networkplan.WireGuardPeer{Address: "10.68.0.254", PublicKey: testTunnelKey(t, 3)},
 	}
 }
 
@@ -51,14 +53,14 @@ func TestWorkerCannotDialItself(t *testing.T) {
 	c := enrollment(t)
 	c.Cluster.Trust = Trust{}
 	c.Tunnel = managementNetwork(t)
-	c.Machines["worker"] = Machine{Role: "worker", Address: "192.0.2.10"}
+	c.Machines["worker"] = coreapi.Machine{Role: "worker", Address: "192.0.2.10"}
 	hub := c.Machines["beacon"]
 	hub.Address = "203.0.113.1"
 	c.Machines["beacon"] = hub
 	if err := c.validate(true); err == nil || !strings.Contains(err.Error(), "own address") {
 		t.Fatal("self-loop should fail before discovery", err)
 	}
-	c.Machines["worker"] = Machine{Role: "worker", Address: "192.168.10.11"}
+	c.Machines["worker"] = coreapi.Machine{Role: "worker", Address: "192.168.10.11"}
 	if err := c.validate(true); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func TestInvalidManagementNetwork(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	reject := func(t *testing.T, n ResolvedNetwork) {
+	reject := func(t *testing.T, n networkplan.ResolvedNetwork) {
 		t.Helper()
 		bad := c
 		bad.Tunnel = &n
@@ -87,32 +89,27 @@ func TestInvalidManagementNetwork(t *testing.T) {
 			reject(t, *n)
 		})
 	}
-	for _, s := range []string{"10.68.0.1/24", "172.16.0.0/11", "172.16.0.0/31", "10.68.0.0/32", "0.0.0.0/0", "10.0.0.0/8", "10.244.0.0/16", "10.96.0.0/24", "192.0.2.0/24", "fd12::/64"} {
-		t.Run(s, func(t *testing.T) {
-			if _, err := parseSubnet(s); err == nil {
-				t.Fatal("accepted invalid range")
-			}
-		})
-	}
 	for _, ip := range []string{"", "10.68.0.0", "10.68.0.255", "10.69.0.1", "192.0.2.10"} {
 		n := *hub
 		n.Peers = maps.Clone(hub.Peers)
-		n.Peers["beacon"] = WireGuardPeer{Address: ip, PublicKey: testTunnelKey(t, 1)}
+		n.Peers["beacon"] = networkplan.WireGuardPeer{Address: ip, PublicKey: testTunnelKey(t, 1)}
 		reject(t, n)
 	}
 	for _, key := range []string{"", "?", base64.StdEncoding.EncodeToString(make([]byte, 32)), testTunnelKey(t, 1) + "\n"} {
-		if TunnelKey(key) {
+		if networkplan.TunnelKey(key) {
 			t.Fatal("accepted invalid key")
 		}
 	}
-	for _, edit := range []func(*ResolvedNetwork){
-		func(n *ResolvedNetwork) { n.Hub = "gone" },
-		func(n *ResolvedNetwork) { n.Members = nil },
-		func(n *ResolvedNetwork) { n.Operator = nil },
-		func(n *ResolvedNetwork) { n.Peers = nil },
-		func(n *ResolvedNetwork) { n.Peers = map[string]WireGuardPeer{"a": hub.Peers["beacon"]} },
-		func(n *ResolvedNetwork) {
-			n.Peers = map[string]WireGuardPeer{"beacon": {Address: "10.68.0.7", PublicKey: "invalid"}}
+	for _, edit := range []func(*networkplan.ResolvedNetwork){
+		func(n *networkplan.ResolvedNetwork) { n.Hub = "gone" },
+		func(n *networkplan.ResolvedNetwork) { n.Members = nil },
+		func(n *networkplan.ResolvedNetwork) { n.Operator = nil },
+		func(n *networkplan.ResolvedNetwork) { n.Peers = nil },
+		func(n *networkplan.ResolvedNetwork) {
+			n.Peers = map[string]networkplan.WireGuardPeer{"a": hub.Peers["beacon"]}
+		},
+		func(n *networkplan.ResolvedNetwork) {
+			n.Peers = map[string]networkplan.WireGuardPeer{"beacon": {Address: "10.68.0.7", PublicKey: "invalid"}}
 		},
 	} {
 		n := *hub

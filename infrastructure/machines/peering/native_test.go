@@ -11,7 +11,7 @@ import (
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 func resource(t *testing.T, ip, ns, kind, id string, spec any) string {
@@ -98,7 +98,7 @@ func TestReadBothConfigurationsOnVerifiedBoot(t *testing.T) {
 
 func TestOperatorPeeringCannotFallBackToManagement(t *testing.T) {
 	r := setup(t)
-	r.prior.Tunnel.Operator = &intent.WireGuardPeer{Address: "10.68.0.254"}
+	r.prior.Tunnel.Operator = &networkplan.WireGuardPeer{Address: "10.68.0.254"}
 	for name, ip := range map[string]string{"hub": "10.68.0.1", "edge": "10.68.0.2"} {
 		cl := client{prior: r.prior, applyConfig: func(_ context.Context, node string, req *machine.ApplyConfigurationRequest) (*machine.ApplyConfigurationResponse, error) {
 			if node != ip || req.Mode != machine.ApplyConfigurationRequest_NO_REBOOT {

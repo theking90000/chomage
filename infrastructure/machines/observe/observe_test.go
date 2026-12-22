@@ -10,6 +10,7 @@ import (
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 )
@@ -248,14 +249,14 @@ func TestFluxNeedsCompletedRollout(t *testing.T) {
 }
 
 func TestControlPlaneMemoryByMachine(t *testing.T) {
-	c := intent.Config{Machines: map[string]intent.Machine{}}
+	c := intent.Config{Machines: map[string]coreapi.Machine{}}
 	d := Discovery{State: reconcile.State{Machines: map[string]reconcile.Machine{}}}
 	hosts := map[string]string{"a": "cp-one", "b": "cp-two", "c": "cp-three"}
 	var nodes []node
 	var pods []pod
 	for i, name := range []string{"a", "b", "c"} {
 		id := fmt.Sprintf("59e927e5-2450-46c9-8682-07af5d6e0fd%d", i)
-		c.Machines[name] = intent.Machine{Identity: intent.Identity{UUID: id}, Role: "controlplane"}
+		c.Machines[name] = coreapi.Machine{Identity: coreapi.Identity{UUID: id}, Role: "controlplane"}
 		d.State.Machines[name] = reconcile.Machine{Phase: reconcile.Installed, Role: "controlplane"}
 		var n node
 		n.Metadata.Name = hosts[name]

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"strings"
 	"testing"
 )
@@ -32,7 +32,7 @@ func TestPlacementAndIdentity(t *testing.T) {
 	if err != nil || op.Op != "create" || op.Spec["namespace"] != "monitoring" {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{strings.Replace(draft, "monitoring", intent.IsolatedNamespace, 1), strings.Replace(draft, "1.0.0", "2.0.0", 1), draft + "---\n" + draft} {
+	for _, bad := range []string{strings.Replace(draft, "monitoring", coreapi.IsolatedNamespace, 1), strings.Replace(draft, "1.0.0", "2.0.0", 1), draft + "---\n" + draft} {
 		if _, _, err = s.prepare(editRequest{Path: "Application/new.yaml", Content: bad}); err == nil {
 			t.Fatal("accepted protected edit")
 		}

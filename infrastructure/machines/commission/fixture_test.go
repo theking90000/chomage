@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
@@ -45,11 +46,11 @@ func inventory(t *testing.T) intent.Config {
 			Name: "synthetic", Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux,
 			Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), Pending: intent.Installing},
 		},
-		GitOps: &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"},
-		Machines: map[string]intent.Machine{"first": {
+		GitOps: &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"},
+		Machines: map[string]coreapi.Machine{"first": {
 			Hostname: "example", Role: "controlplane", Address: ip, Arch: "amd64", Firmware: "bios",
-			Identity:     intent.Identity{UUID: hardwareID, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 8 << 30},
-			Provisioning: &intent.Provisioning{Address: ip, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"},
+			Identity:     coreapi.Identity{UUID: hardwareID, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 8 << 30},
+			Provisioning: &coreapi.Provisioning{Address: ip, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: "enp1s0", AdminIPv4: "198.51.100.40/32"},
 		}},
 	}
 	if err := c.ValidateCredentials(); err != nil {

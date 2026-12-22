@@ -15,6 +15,7 @@ import (
 
 	strict "sigs.k8s.io/json"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -26,7 +27,7 @@ type grant struct {
 
 func splitRef(ref string) (namespace, name string, ok bool) {
 	namespace, name, ok = strings.Cut(ref, "/")
-	return namespace, name, ok && intent.Name(namespace) && intent.Name(name)
+	return namespace, name, ok && coreapi.Name(namespace) && coreapi.Name(name)
 }
 
 type connection struct {
@@ -46,7 +47,7 @@ func connect(ctx context.Context) (connection, error) {
 		Metadata objectMeta
 	}
 	ca := x509.NewCertPool()
-	if !k.get(ctx, "/api/v1/namespaces/"+intent.EditorNamespace+"/configmaps/chomage-editor-tls", &cm) || cm.Metadata.DeletionTimestamp != "" || !ca.AppendCertsFromPEM([]byte(cm.Data["ca.crt"])) {
+	if !k.get(ctx, "/api/v1/namespaces/"+coreapi.EditorNamespace+"/configmaps/chomage-editor-tls", &cm) || cm.Metadata.DeletionTimestamp != "" || !ca.AppendCertsFromPEM([]byte(cm.Data["ca.crt"])) {
 		return connection{}, errBinding
 	}
 	token, err := os.ReadFile(accountDir + "/editor")

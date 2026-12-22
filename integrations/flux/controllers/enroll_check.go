@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
@@ -127,7 +128,7 @@ func expectedGit(c intent.Config) (map[string]object, error) {
 	}
 	pair := map[string]object{}
 	for _, kind := range []string{"GitRepository", "Kustomization"} {
-		doc := all[kind+"/"+intent.DefaultSync+"/"+flux.Binding]
+		doc := all[kind+"/"+coreapi.DefaultSync+"/"+flux.Binding]
 		if doc == nil {
 			return nil, errExport
 		}
@@ -164,7 +165,7 @@ func expectedBindings(c intent.Config) (map[string]object, error) {
 
 func matchesBinding(want, got object) bool {
 	m := child(got, "metadata")
-	if want == nil || !intent.UUID(field(m, "uid")) || field(m, "resourceVersion") == "" || m["deletionTimestamp"] != nil {
+	if want == nil || !coreapi.UUID(field(m, "uid")) || field(m, "resourceVersion") == "" || m["deletionTimestamp"] != nil {
 		return false
 	}
 	owned := false

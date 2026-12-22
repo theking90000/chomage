@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/siderolabs/talos/pkg/machinery/constants"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -117,11 +117,11 @@ type WireGuard struct {
 
 // Plan uses only enrolled machines and the external members in this view.
 // Each listening control plane has its own direct recovery route.
-func Plan(t *intent.ResolvedNetwork, name string) (WireGuard, error) {
+func Plan(t *networkplan.ResolvedNetwork, name string) (WireGuard, error) {
 	return PlanVia(t, name, "")
 }
 
-func PlanVia(t *intent.ResolvedNetwork, name, relay string) (WireGuard, error) {
+func PlanVia(t *networkplan.ResolvedNetwork, name, relay string) (WireGuard, error) {
 	var wg WireGuard
 	own := t.Peers[name].Address
 	if own == "" {
@@ -134,7 +134,7 @@ func PlanVia(t *intent.ResolvedNetwork, name, relay string) (WireGuard, error) {
 	for _, node := range t.Peers {
 		keys[node.Address] = node.PublicKey
 	}
-	active := intent.Topology{}
+	active := networkplan.Topology{}
 	for ip := range keys {
 		m, ok := t.Members[ip]
 		if !ok || m.Address != ip {
@@ -187,11 +187,11 @@ func PlanVia(t *intent.ResolvedNetwork, name, relay string) (WireGuard, error) {
 }
 
 func (m Mesh) WireGuard(name string) (WireGuard, error) {
-	t := intent.ResolvedNetwork{Hub: m.Hub, Endpoint: m.Endpoint.String(), DefaultEndpoint: m.DefaultEndpoint, Operator: m.Operator, Members: m.Members, External: m.External, Peers: map[string]intent.WireGuardPeer{}}
+	t := networkplan.ResolvedNetwork{Hub: m.Hub, Endpoint: m.Endpoint.String(), DefaultEndpoint: m.DefaultEndpoint, Operator: m.Operator, Members: m.Members, External: m.External, Peers: map[string]networkplan.WireGuardPeer{}}
 	t.ControlPlanes = map[string]bool{}
 	for id, n := range m.Nodes {
 		t.ControlPlanes[id] = n.ControlPlane
-		t.Peers[id] = intent.WireGuardPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
+		t.Peers[id] = networkplan.WireGuardPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
 	}
 	return Plan(&t, name)
 }
@@ -300,7 +300,7 @@ func (m Mesh) Render(name string, privateKey []byte) ([]byte, error) {
 func (n Node) BootNetwork(admin netip.Prefix, operator netip.Addr, port uint16, private []byte, public string) ([]byte, error) {
 	if !operator.Is4() || !operator.IsPrivate() || !n.Tunnel.Is4() || !n.Tunnel.IsPrivate() ||
 		n.Tunnel == operator || admin.Bits() != 32 || !admin.Addr().Is4() ||
-		!intent.TunnelUDPPort(int(port)) || port == 4789 || n.MAC == "" || !n.validLink() {
+		!networkplan.TunnelUDPPort(int(port)) || port == 4789 || n.MAC == "" || !n.validLink() {
 		return nil, errors.New("invalid temporary installer network")
 	}
 	dst := host(operator).String()

@@ -7,17 +7,19 @@ import (
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
 func TestVoterEndpoints(t *testing.T) {
-	c := intent.Config{Tunnel: &intent.ResolvedNetwork{
-		Hub: "hub", Operator: &intent.WireGuardPeer{},
+	c := intent.Config{Tunnel: &networkplan.ResolvedNetwork{
+		Hub: "hub", Operator: &networkplan.WireGuardPeer{},
 		ControlPlanes: map[string]bool{"hub": true, "east": true, "west": true},
-		Peers: map[string]intent.WireGuardPeer{
+		Peers: map[string]networkplan.WireGuardPeer{
 			"hub": {Address: hubNodeIP}, "east": {Address: eastIP}, "west": {Address: westIP},
 		},
-		Members: intent.Topology{
+		Members: networkplan.Topology{
 			hubNodeIP: {Endpoint: "192.0.2.1:51820"}, eastIP: {Endpoint: "192.0.2.2:51820"}, westIP: {},
 		},
 	}}
@@ -70,8 +72,8 @@ func TestControlPlaneHealth(t *testing.T) {
 }
 
 func TestPostRemovalVoters(t *testing.T) {
-	c := intent.Config{Machines: map[string]intent.Machine{"a": {Role: "controlplane", Hostname: "alpha"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"}},
-		Tunnel: &intent.ResolvedNetwork{Peers: map[string]intent.WireGuardPeer{"a": {Address: hubNodeIP}, "b": {Address: eastIP}, "c": {Address: westIP}}}}
+	c := intent.Config{Machines: map[string]coreapi.Machine{"a": {Role: "controlplane", Hostname: "alpha"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"}},
+		Tunnel: &networkplan.ResolvedNetwork{Peers: map[string]networkplan.WireGuardPeer{"a": {Address: hubNodeIP}, "b": {Address: eastIP}, "c": {Address: westIP}}}}
 	members := []*machine.EtcdMember{
 		{Hostname: "alpha", Id: 1, PeerUrls: []string{"https://10.68.0.1:2380"}, ClientUrls: []string{"https://10.68.0.1:2379"}},
 		{Hostname: "b", Id: 2, PeerUrls: []string{"https://10.68.0.2:2380"}, ClientUrls: []string{"https://10.68.0.2:2379"}},

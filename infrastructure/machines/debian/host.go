@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -96,7 +96,7 @@ type presentedHostKey struct{ key ssh.PublicKey }
 func (*presentedHostKey) Error() string { return "host key observed, ending key exchange" }
 
 func exchangeHostKey(ctx context.Context, address string, port uint16, dial dialFunc) (ssh.PublicKey, error) {
-	if !intent.Address(address) || !netip.MustParseAddr(address).Is4() {
+	if !coreapi.Address(address) || !netip.MustParseAddr(address).Is4() {
 		return nil, ErrInvalidTarget
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)

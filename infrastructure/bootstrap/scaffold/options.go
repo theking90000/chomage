@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 )
 
@@ -91,7 +91,7 @@ func sshURL(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	return intent.SSHRepository(raw)
+	return coreapi.SSHRepository(raw)
 }
 
 type prompt struct {
@@ -126,7 +126,7 @@ func (o *options) complete(p prompt, origin string) error {
 	if o.name == "" {
 		o.name = strings.ToLower(filepath.Base(o.dir))
 	}
-	if !intent.Name(o.name) {
+	if !coreapi.Name(o.name) {
 		return errors.New("provide a valid short lowercase DNS label with --name")
 	}
 	if o.repository == "" {

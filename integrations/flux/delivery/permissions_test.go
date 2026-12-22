@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -69,11 +70,11 @@ func TestPermissionLifecycle(t *testing.T) {
 
 func TestPermissionApplicationObservation(t *testing.T) {
 	c := demo(t)
-	c.Applications["console"] = intent.Application{Namespace: "isolated", Package: intent.Package{Registry: "packages", Name: "console"}, Version: "1.0.0"}
+	c.Applications["console"] = coreapi.Application{Namespace: "isolated", Package: coreapi.Package{Registry: "packages", Name: "console"}, Version: "1.0.0"}
 	c.Permissions = map[string]editorapi.Permission{"read": {Application: "console", Rules: []editorapi.PermissionRule{{APIGroups: []string{intent.CoreGroup}, Resources: []string{"applications"}, Verbs: []string{"get"}}}}}
-	ns := intent.DefaultWorkloads
+	ns := coreapi.DefaultWorkloads
 	app := kubernetes.Resource(intent.APIVersion("Application"), "Application", ns, "console", obj{"spec": obj{"namespace": "isolated", "package": obj{"registry": "packages", "name": "console"}, "version": "1.0.0"}})
-	app.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
+	app.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync}
 	live := serverObject(t, app)
 	k := client{config: c, uids: map[string]string{"Namespace//" + ns: "present"}, request: func(_ context.Context, method, path string, _ []byte) ([]byte, error) {
 		if method != "GET" || path != collection(app)+"/console" {

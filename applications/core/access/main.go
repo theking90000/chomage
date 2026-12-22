@@ -17,6 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
@@ -63,7 +65,7 @@ func reconcileAccess(ctx context.Context, live client.Reader, api client.Writer)
 		}
 		return obj.Object, nil
 	}
-	selected, err := intent.Discover(ctx, get, inventory(live))
+	selected, err := definitions.Discover(ctx, intent.DistributionCatalog(), get, inventory(live))
 	if selected == nil {
 		return errors.Join(workloadErr, err)
 	}
@@ -96,7 +98,7 @@ func inventory(live client.Reader) func(context.Context, string, string, string)
 
 func registryApprovals(ctx context.Context, live client.Reader) (*core.ConfigMap, error) {
 	var cm core.ConfigMap
-	if err := live.Get(ctx, client.ObjectKey{Namespace: intent.DefaultWorkloads, Name: intent.RegistryApprovals}, &cm); err != nil {
+	if err := live.Get(ctx, client.ObjectKey{Namespace: coreapi.DefaultWorkloads, Name: coreapi.RegistryApprovals}, &cm); err != nil {
 		return nil, err
 	}
 	if !controller.BootstrapOwned(&cm) {
@@ -105,8 +107,8 @@ func registryApprovals(ctx context.Context, live client.Reader) (*core.ConfigMap
 	return &cm, nil
 }
 
-func trustedApplications(ctx context.Context, live client.Reader, instance string) (map[string]intent.Application, map[string]string, error) {
-	items, err := inventory(live)(ctx, intent.APIVersion("Application"), "Application", intent.DefaultWorkloads)
+func trustedApplications(ctx context.Context, live client.Reader, instance string) (map[string]coreapi.Application, map[string]string, error) {
+	items, err := inventory(live)(ctx, intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,33 +119,33 @@ func trustedApplications(ctx context.Context, live client.Reader, instance strin
 	if cm.Labels[flux.InstanceLabel] != instance {
 		return nil, nil, errors.New("Registry approvals changed instance")
 	}
-	apps := map[string]intent.Application{}
+	apps := map[string]coreapi.Application{}
 	uids := map[string]string{}
 	for _, item := range items {
 		app := &unstructured.Unstructured{Object: item}
 		name := app.GetName()
-		if name == intent.PlatformName || app.GetDeletionTimestamp() != nil {
+		if name == coreapi.PlatformName || app.GetDeletionTimestamp() != nil {
 			continue
 		}
-		if !source.SyncedBy(item, flux.Binding, intent.DefaultSync) || !intent.UUID(string(app.GetUID())) {
+		if !source.SyncedBy(item, flux.Binding, coreapi.DefaultSync) || !coreapi.UUID(string(app.GetUID())) {
 			return nil, nil, errors.New("unverified Application")
 		}
 		d := source.Application(item)
-		if !intent.ValidApplication(name, d.Package, d.Version) || !intent.ValidNamespace(d.Namespace) || d.Digest != "" && !intent.Digest(d.Digest) {
+		if !coreapi.ValidApplication(name, d.Package, d.Version) || !coreapi.ValidNamespace(d.Namespace) || d.Digest != "" && !coreapi.Digest(d.Digest) {
 			return nil, nil, errors.New("invalid Application")
 		}
 		registry := controller.Resource("Registry")
-		if err := live.Get(ctx, client.ObjectKey{Namespace: intent.DefaultWorkloads, Name: d.Package.Registry}, registry); err != nil {
+		if err := live.Get(ctx, client.ObjectKey{Namespace: coreapi.DefaultWorkloads, Name: d.Package.Registry}, registry); err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
 			return nil, nil, err
 		}
-		r := intent.Registry{Repository: controller.SpecString(registry, "repository"), Credential: controller.SpecString(registry, "credential")}
+		r := coreapi.Registry{Repository: controller.SpecString(registry, "repository"), Credential: controller.SpecString(registry, "credential")}
 		if spec, _ := registry.Object["spec"].(map[string]any); !r.Valid() || spec["credential"] != nil && r.Credential == "" {
 			continue
 		}
-		if registry.GetDeletionTimestamp() != nil || !source.SyncedBy(registry.Object, flux.Binding, intent.DefaultSync) || !intent.ApprovedRegistry(cm.Data, d.Package.Registry, r) {
+		if registry.GetDeletionTimestamp() != nil || !source.SyncedBy(registry.Object, flux.Binding, coreapi.DefaultSync) || !coreapi.ApprovedRegistry(cm.Data, d.Package.Registry, r) {
 			continue
 		}
 		if _, ok := r.Path(d.Package); !ok {

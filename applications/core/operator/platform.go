@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -40,9 +41,9 @@ func (c applicationController) reconcileSource(ctx context.Context, app, registr
 		_ = controller.Ready(ctx, c.Client, app, "Unknown", "SourceReadFailed", "Cannot read OCIRepository/"+target.Name+". Retrying the platform check")
 		return controller.Diagnostic("read-source", sourceErr)
 	}
-	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, intent.DefaultSync) ||
-		!fluxsource.SyncedBy(cluster.Object, intent.PlatformName, intent.DefaultSync) ||
-		!fluxsource.SyncedBy(registry.Object, intent.PlatformName, intent.DefaultSync) || !controller.BootstrapOwned(source) {
+	if !fluxsource.SyncedBy(app.Object, coreapi.PlatformName, coreapi.DefaultSync) ||
+		!fluxsource.SyncedBy(cluster.Object, coreapi.PlatformName, coreapi.DefaultSync) ||
+		!fluxsource.SyncedBy(registry.Object, coreapi.PlatformName, coreapi.DefaultSync) || !controller.BootstrapOwned(source) {
 		return controller.Ready(ctx, c.Client, app, "False", "OwnershipConflict", "Verify Flux ownership of the Application, Cluster and Registry and bootstrap ownership of OCIRepository/"+target.Name)
 	}
 	if controller.SpecString(source, "url") != url {
@@ -164,11 +165,11 @@ func sourceDigest(source *object) string {
 // apply order can pair a new digest with the old delegation. There is no
 // cross-object transaction with the final source patch.
 func (c applicationController) stableDeclarations(ctx context.Context, app, cluster, registry *object, instance string) (bool, error) {
-	const syncName = "Kustomization/" + intent.PlatformName
+	const syncName = "Kustomization/" + coreapi.PlatformName
 	wait := func() (bool, error) {
 		return false, controller.Ready(ctx, c.Client, app, "Unknown", "WaitingForGit", "Waiting for "+syncName+" to finish applying a consistent set of declarations")
 	}
-	key := client.ObjectKey{Namespace: intent.DefaultSync, Name: intent.PlatformName}
+	key := client.ObjectKey{Namespace: coreapi.DefaultSync, Name: coreapi.PlatformName}
 	readFailed := func(err error) error {
 		if apierrors.IsForbidden(err) {
 			return c.awaitDelegation(ctx, app)
@@ -189,7 +190,7 @@ func (c applicationController) stableDeclarations(ctx context.Context, app, clus
 		return false, controller.Ready(ctx, c.Client, app, "False", "BootstrapRequired", syncName+" is terminating. Run chomage to restore it")
 	}
 	if before.GetResourceVersion() == "" || before.GetLabels()["chomage.dev/owner"] != "bootstrap" || before.GetLabels()["chomage.dev/instance"] != instance ||
-		ref["kind"] != "GitRepository" || ref["name"] != intent.PlatformName || ref["namespace"] != nil || spec["targetNamespace"] != app.GetNamespace() {
+		ref["kind"] != "GitRepository" || ref["name"] != coreapi.PlatformName || ref["namespace"] != nil || spec["targetNamespace"] != app.GetNamespace() {
 		return false, controller.Ready(ctx, c.Client, app, "False", "OwnershipConflict", "Verify bootstrap ownership, source and target namespace of "+syncName)
 	}
 	if !fluxsource.ReconciliationEnabled(spec) {

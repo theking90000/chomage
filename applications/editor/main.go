@@ -15,7 +15,7 @@ import (
 
 	kustomize "github.com/fluxcd/kustomize-controller/api/v1"
 	source "github.com/fluxcd/source-controller/api/v1"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	auth "k8s.io/api/authentication/v1"
 	authz "k8s.io/api/authorization/v1"
 	core "k8s.io/api/core/v1"
@@ -25,7 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const namespace = intent.EditorNamespace
+const namespace = coreapi.EditorNamespace
 
 type server struct {
 	kube      client.Client
@@ -42,7 +42,7 @@ func main() {
 
 func serve() error {
 	ns, name, ok := strings.Cut(os.Getenv("BINDING"), "/")
-	if !ok || ns != intent.DefaultSync || !intent.Name(name) {
+	if !ok || ns != coreapi.DefaultSync || !coreapi.Name(name) {
 		return errors.New("invalid binding")
 	}
 	cfg, err := rest.InClusterConfig()

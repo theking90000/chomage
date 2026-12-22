@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
 func TestPlatformInventory(t *testing.T) {
 	k, f := fixture(t, "empty", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
 		f.live[key(o)] = serverObject(t, o)

@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
@@ -44,7 +45,7 @@ func ReplacementInventory(ctx context.Context, c intent.Config, pair *Profiles, 
 	meta := n.Metadata
 	ip, ok := n.internalIP()
 	_, cp := meta.Labels["node-role.kubernetes.io/control-plane"]
-	if !ok || ip != c.NodeAddress(name) || !cp || meta.Name != host || !intent.UUID(meta.UID) ||
+	if !ok || ip != c.NodeAddress(name) || !cp || meta.Name != host || !coreapi.UUID(meta.UID) ||
 		meta.ResourceVersion == "" || meta.DeletionTimestamp != "" || strings.ToLower(n.Status.NodeInfo.SystemUUID) != id {
 		return Membership{}, zero, Access{}, errors.New("verify failed control plane name, hardware UUID, private address and Node ownership")
 	}

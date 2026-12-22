@@ -71,11 +71,11 @@ type snapshot struct {
 // adjacent documents never travel over this API. A partial authorized view
 // cannot validate the instance, so the editor checks the whole collection.
 func readSnapshot(resources []resource) snapshot {
-	s := snapshot{config: intent.Config{Applications: map[string]intent.Application{}, Machines: map[string]intent.Machine{}},
+	s := snapshot{config: intent.Config{Applications: map[string]coreapi.Application{}, Machines: map[string]coreapi.Machine{}},
 		files: intent.Files{}, specs: map[string]fields{}, docs: map[string][]document{}, sources: map[editor.Identity]string{}, templates: map[string]document{}}
 	for _, r := range resources {
 		name := r.Metadata.Name
-		if !intent.Name(name) || r.APIVersion != (intent.GroupKind{Group: intent.CoreGroup, Kind: r.Kind}).APIVersion() {
+		if !coreapi.Name(name) || r.APIVersion != (intent.GroupKind{Group: intent.CoreGroup, Kind: r.Kind}).APIVersion() {
 			continue
 		}
 		var node yaml.Node
@@ -89,11 +89,11 @@ func readSnapshot(resources []resource) snapshot {
 				continue
 			}
 			s.config.Cluster = intent.Cluster{Name: name, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux}
-			if repo, err := intent.SSHRepository(cl.Repository); err == nil {
-				s.config.GitOps = &intent.GitOps{Repository: repo, Branch: "main"}
+			if repo, err := coreapi.SSHRepository(cl.Repository); err == nil {
+				s.config.GitOps = &coreapi.GitOps{Repository: repo, Branch: "main"}
 			}
 		case "Machine":
-			var m intent.Machine
+			var m coreapi.Machine
 			if node.Decode(&m) != nil {
 				continue
 			}
@@ -103,12 +103,12 @@ func readSnapshot(resources []resource) snapshot {
 			s.config.Machines[name] = m
 		case "Registry", "RetiredMachine":
 		case "Application":
-			var a intent.Application
+			var a coreapi.Application
 			if node.Decode(&a) != nil {
 				continue
 			}
 			s.config.Applications[name] = a
-			if a.Namespace == intent.IsolatedNamespace || name == intent.PlatformName {
+			if a.Namespace == coreapi.IsolatedNamespace || name == coreapi.PlatformName {
 				continue
 			}
 		default:
@@ -139,7 +139,7 @@ func (s snapshot) prepare(edit editRequest) (editor.Operation, fields, error) {
 	data := []byte(edit.Content)
 	docs, ok := publicDocuments(data)
 	var r resource
-	if !ok || len(docs) != 1 || docs[0].Kind != "Application" || docs[0].Name == intent.PlatformName ||
+	if !ok || len(docs) != 1 || docs[0].Kind != "Application" || docs[0].Name == coreapi.PlatformName ||
 		edit.Path != "Application/"+docs[0].Name+".yaml" || yaml.Unmarshal(data, &r) != nil {
 		return op, nil, errDocument
 	}

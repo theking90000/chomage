@@ -11,6 +11,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -36,7 +37,7 @@ func (a action) description() string {
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
 	}
-	if permissionObject(a.object) || userGrantObject(a.object) || a.object.Kind == "Role" && name == intent.DefaultSync+"/"+flux.Updater {
+	if permissionObject(a.object) || userGrantObject(a.object) || a.object.Kind == "Role" && name == coreapi.DefaultSync+"/"+flux.Updater {
 		if a.object.Kind == "Role" {
 			rules, _ := json.Marshal(a.object.Fields["rules"])
 			scope := "editor"
@@ -154,7 +155,7 @@ func externalAnnotation(key string) bool {
 // Normalize only the comparison copy. Repairs patch individual owned fields.
 func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.Fields, error) {
 	foreign := fmt.Errorf("refusing foreign or unverified %s %s", o.Kind, o.Metadata.Name)
-	if !sameObject(o, live) || !intent.UUID(o.Metadata.Labels[flux.InstanceLabel]) ||
+	if !sameObject(o, live) || !coreapi.UUID(o.Metadata.Labels[flux.InstanceLabel]) ||
 		o.Metadata.Labels[flux.OwnerLabel] != flux.Owner {
 		return nil, foreign
 	}
@@ -231,7 +232,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		switch {
 		case o.Metadata.Namespace == flux.Editor && o.Metadata.Name == flux.EditorTLS:
 			delete(got, "data")
-		case o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == intent.RegistryApprovals:
+		case o.Metadata.Namespace == coreapi.DefaultWorkloads && o.Metadata.Name == coreapi.RegistryApprovals:
 			if !owned(live, "data") {
 				return nil, foreign
 			}
@@ -293,7 +294,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	}
 	// Only the two exact updater grants are interchangeable. An arbitrary
 	// change to its live Role must never be treated as delegation.
-	if c.GitOps != nil && o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultSync {
+	if c.GitOps != nil && o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == coreapi.DefaultSync {
 		prior := flux.UpdaterEditorRole(!c.Cluster.Updater.Platform)
 		previous, err := declared(flux.Owned(c, []kubernetes.Object{prior})[0])
 		if err == nil && reflect.DeepEqual(previous, got) {
@@ -309,7 +310,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 		if got["subjects"] == nil && want["subjects"] != nil {
 			op["op"], op["value"] = "add", want["subjects"]
 			got["subjects"] = want["subjects"]
-		} else if want["subjects"] == nil && owned(live, "subjects") && reflect.DeepEqual(got["subjects"], []any{kubernetes.Fields{"kind": "ServiceAccount", "name": flux.Operator, "namespace": intent.OperatorNamespace}}) {
+		} else if want["subjects"] == nil && owned(live, "subjects") && reflect.DeepEqual(got["subjects"], []any{kubernetes.Fields{"kind": "ServiceAccount", "name": flux.Operator, "namespace": coreapi.OperatorNamespace}}) {
 			op["op"] = "remove"
 			delete(got, "subjects")
 		}
@@ -319,7 +320,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if o.Kind == "ConfigMap" && o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == intent.RegistryApprovals {
+	if o.Kind == "ConfigMap" && o.Metadata.Namespace == coreapi.DefaultWorkloads && o.Metadata.Name == coreapi.RegistryApprovals {
 		if err := checkRegistryChanges(child(got, "data"), child(want, "data")); err != nil {
 			return nil, err
 		}
@@ -338,8 +339,8 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync || userGrantObject(o) ||
-		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
+	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == coreapi.DefaultSync || userGrantObject(o) ||
+		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == coreapi.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
@@ -407,8 +408,8 @@ func sameRegistryReaderRules(want, got kubernetes.Fields) bool {
 		}
 		for _, name := range names {
 			value, _ := name.(string)
-			registry, ok := strings.CutPrefix(value, intent.ChartSecret(""))
-			if !ok || !intent.Name(registry) {
+			registry, ok := strings.CutPrefix(value, coreapi.ChartSecret(""))
+			if !ok || !coreapi.Name(registry) {
 				return rules
 			}
 		}

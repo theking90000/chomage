@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -13,11 +14,11 @@ const (
 
 // Each installer is bound in exactly one workload namespace.
 // Isolated editor clients retain a dedicated installer.
-const dedicatedTarget = `object.spec.serviceAccountName == '` + intent.ApplicationPrefix + `' + object.metadata.name`
+const dedicatedTarget = `object.spec.serviceAccountName == '` + coreapi.ApplicationPrefix + `' + object.metadata.name`
 const workloadTarget = `(` + dedicatedTarget + ` ||
- object.spec.serviceAccountName.matches('^` + intent.WorkloadPrefix + `[a-z]([a-z0-9-]{0,46}[a-z0-9])?$'))`
+ object.spec.serviceAccountName.matches('^` + coreapi.WorkloadPrefix + `[a-z]([a-z0-9-]{0,46}[a-z0-9])?$'))`
 const localApplication = `
-object.metadata.name != '` + intent.PlatformName + `' &&
+object.metadata.name != '` + coreapi.PlatformName + `' &&
 object.spec.releaseName == object.metadata.name &&
 ` + workloadTarget + ` &&
 object.spec.targetNamespace == object.spec.serviceAccountName &&
@@ -48,17 +49,17 @@ variables.source.url.matches('^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z
 func operatorResources(_ intent.Config) []kubernetes.Object {
 	verbs := resourceVerbs()
 	type fields = kubernetes.Fields
-	const ns = intent.OperatorNamespace
+	const ns = coreapi.OperatorNamespace
 	const group = "rbac.authorization.k8s.io"
 	const admission = "admissionregistration.k8s.io/v1"
-	const apps = intent.DefaultWorkloads
+	const apps = coreapi.DefaultWorkloads
 	read := []string{"get", "list", "watch"}
 	return []kubernetes.Object{
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", Operator, fields{"spec": fields{
 			"failurePolicy": "Fail",
 			"paramKind":     fields{"apiVersion": "v1", "kind": "ConfigMap"},
 			"variables": []fields{
-				{"name": "registry", "expression": "object.spec.chart.metadata.labels['" + intent.RegistryLabel + "']"},
+				{"name": "registry", "expression": "object.spec.chart.metadata.labels['" + coreapi.RegistryLabel + "']"},
 				{"name": "source", "expression": "object.spec.chart.spec"},
 			},
 			"matchConstraints": fields{
@@ -76,13 +77,13 @@ func operatorResources(_ intent.Config) []kubernetes.Object {
 		}}),
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", Operator, fields{"spec": fields{
 			"policyName": Operator, "validationActions": []string{"Deny"},
-			"paramRef": fields{"name": intent.RegistryApprovals, "namespace": apps, "parameterNotFoundAction": "Deny"},
+			"paramRef": fields{"name": coreapi.RegistryApprovals, "namespace": apps, "parameterNotFoundAction": "Deny"},
 		}}),
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
 		operatorRole(),
 		controllerBinding(apps, Operator, Operator),
 		operatorSyncRole(),
-		controllerBinding(intent.DefaultSync, OperatorSync, Operator),
+		controllerBinding(coreapi.DefaultSync, OperatorSync, Operator),
 		kubernetes.Resource("v1", "ServiceAccount", ns, OperatorInstaller, fields{"automountServiceAccountToken": false}),
 		kubernetes.Resource(group+"/v1", "Role", ns, OperatorInstaller, fields{"rules": []fields{
 			{"apiGroups": []string{""}, "resources": []string{"secrets"}, "verbs": verbs},
@@ -97,7 +98,7 @@ func operatorResources(_ intent.Config) []kubernetes.Object {
 func operatorRole() kubernetes.Object {
 	type fields = kubernetes.Fields
 	read := []string{"get", "list", "watch"}
-	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Operator, fields{"rules": []fields{
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", coreapi.DefaultWorkloads, Operator, fields{"rules": []fields{
 		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications", "clusters", "machines", "registries"}, "verbs": read},
 		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
 		{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": read},
@@ -110,7 +111,7 @@ func operatorRole() kubernetes.Object {
 
 func operatorSyncRole() kubernetes.Object {
 	type fields = kubernetes.Fields
-	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultSync, OperatorSync, fields{"rules": []fields{
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", coreapi.DefaultSync, OperatorSync, fields{"rules": []fields{
 		{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding, intent.CRDSource, intent.PlatformSource}, "verbs": []string{"get"}},
 		{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "resourceNames": []string{intent.PlatformSource}, "verbs": []string{"get"}},
 	}})
@@ -120,6 +121,6 @@ func controllerBinding(space, role, account string) kubernetes.Object {
 	type fields = kubernetes.Fields
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "RoleBinding", space, role, fields{
 		"roleRef":  fields{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": role},
-		"subjects": []fields{{"kind": "ServiceAccount", "name": account, "namespace": intent.OperatorNamespace}},
+		"subjects": []fields{{"kind": "ServiceAccount", "name": account, "namespace": coreapi.OperatorNamespace}},
 	})
 }

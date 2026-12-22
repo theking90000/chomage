@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -42,7 +43,7 @@ func verifyCandidate(ctx context.Context, probe hostProbe, verify hostVerificati
 	return candidate, nil
 }
 
-func target(m intent.Machine) debian.Target {
+func target(m coreapi.Machine) debian.Target {
 	p := m.Provisioning
 	return debian.Target{
 		Address: p.Address, Port: p.Port, User: p.User, HostKey: p.HostKey,
@@ -50,7 +51,7 @@ func target(m intent.Machine) debian.Target {
 	}
 }
 
-func request(c intent.Config, m intent.Machine, bootID string) debian.RAMBootRequest {
+func request(c intent.Config, m coreapi.Machine, bootID string) debian.RAMBootRequest {
 	admin, _ := netip.ParsePrefix(m.Provisioning.AdminIPv4)
 	req := debian.RAMBootRequest{Target: target(m), ExpectedBootID: bootID, Version: c.Cluster.Talos, AdminIPv4: admin}
 	if t := c.Tunnel; t != nil && t.Operator != nil {
@@ -84,41 +85,41 @@ func (i *installer) requireProvisioning(name string) error {
 	return nil
 }
 
-func (i *installer) discoverDebian(ctx context.Context, name string) (intent.Machine, error) {
+func (i *installer) discoverDebian(ctx context.Context, name string) (coreapi.Machine, error) {
 	if i.opts.PlanOnly {
-		return intent.Machine{}, review.ErrDeclined
+		return coreapi.Machine{}, review.ErrDeclined
 	}
 	if err := i.verify(ctx); err != nil {
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	if err := i.requireProvisioning(name); err != nil {
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	original := i.desired.Machines[name]
 	t := target(original)
 	t, err := verifyCandidate(ctx, i.ops.probe, i.ops.host, t)
 	if err != nil {
-		return intent.Machine{}, fmt.Errorf("%s has no authenticated Talos response and its Debian SSH identity could not be verified, %w", name, err)
+		return coreapi.Machine{}, fmt.Errorf("%s has no authenticated Talos response and its Debian SSH identity could not be verified, %w", name, err)
 	}
 	f, err := i.inspectDebian(ctx, t)
 	if err != nil {
-		return intent.Machine{}, err
+		return coreapi.Machine{}, err
 	}
 	m := original
 	m.Hostname = m.NodeHostname(name)
 	m.Address = f.Link.Address
 	m.Arch, m.Firmware, m.Identity = f.Arch, f.Firmware, f.Identity
-	m.Provisioning = &intent.Provisioning{Address: t.Address, User: t.User, Port: t.Port, HostKey: t.HostKey, Link: f.Link.Name, AdminIPv4: f.SSHPeerIPv4 + "/32"}
+	m.Provisioning = &coreapi.Provisioning{Address: t.Address, User: t.User, Port: t.Port, HostKey: t.HostKey, Link: f.Link.Name, AdminIPv4: f.SSHPeerIPv4 + "/32"}
 	if !original.MatchesDiscovery(name, m) {
-		return intent.Machine{}, debian.ErrIdentity
+		return coreapi.Machine{}, debian.ErrIdentity
 	}
 	if err = request(i.desired, m, f.BootID).Preflight(f); err != nil {
-		return intent.Machine{}, fmt.Errorf("%s, %w", name, err)
+		return coreapi.Machine{}, fmt.Errorf("%s, %w", name, err)
 	}
 	return m, ctx.Err()
 }
 
-func (i *installer) wipe(ctx context.Context, name string, m intent.Machine, req debian.RAMBootRequest) error {
+func (i *installer) wipe(ctx context.Context, name string, m coreapi.Machine, req debian.RAMBootRequest) error {
 	p := m.Provisioning
 	if p == nil || i.opts.PlanOnly {
 		return review.ErrDeclined
@@ -176,7 +177,7 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 	// Bind generation and independent payload verification to the same
 	// inspection as Pin. Never change the declarations or other machines.
 	if f.Link.StaticIPv4 {
-		m.ObservedIPv4 = &intent.StaticIPv4{
+		m.ObservedIPv4 = &coreapi.StaticIPv4{
 			Prefix:  netip.PrefixFrom(netip.MustParseAddr(f.Link.Address), f.Link.PrefixLength),
 			Gateway: netip.MustParseAddr(f.Link.Gateway), Resolvers: f.Link.Resolvers,
 		}

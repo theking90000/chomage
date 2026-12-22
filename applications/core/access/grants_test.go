@@ -13,6 +13,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -40,7 +42,7 @@ func grantCatalog(t *testing.T, status bool) *catalog.Catalog {
 }
 
 func TestRuntimeGrantScope(t *testing.T) {
-	apps := map[string]intent.Application{"web": {Namespace: intent.IsolatedNamespace}}
+	apps := map[string]coreapi.Application{"web": {Namespace: coreapi.IsolatedNamespace}}
 	ids := map[string]string{"web": grantUID}
 	selected := grantCatalog(t, true)
 	grants, err := desiredGrants(grantInstance, apps, ids, selected)
@@ -52,10 +54,10 @@ func TestRuntimeGrantScope(t *testing.T) {
 		{APIGroups: []string{"http.example.org"}, Resources: []string{"httpmessages"}, Verbs: []string{"get", "list", "watch"}},
 		{APIGroups: []string{"http.example.org"}, Resources: []string{"httpmessages/status"}, Verbs: []string{"get", "patch", "update"}},
 	}
-	if !reflect.DeepEqual(runtime.role.Rules, rules) || runtime.binding.Subjects[0].Name != intent.ApplicationAccount(grantUID) || runtime.binding.Subjects[0].Namespace != intent.ApplicationNamespace("web") {
+	if !reflect.DeepEqual(runtime.role.Rules, rules) || runtime.binding.Subjects[0].Name != coreapi.ApplicationAccount(grantUID) || runtime.binding.Subjects[0].Namespace != coreapi.ApplicationNamespace("web") {
 		t.Fatal("unexpected runtime grant")
 	}
-	apps["web"] = intent.Application{}
+	apps["web"] = coreapi.Application{}
 	grants, err = desiredGrants(grantInstance, apps, ids, selected)
 	if err != nil || len(grants) != 1 || grants[flux.ExtensionReconciler].binding.Subjects[0].Name != flux.ExtensionReconciler {
 		t.Fatal("unexpected shared grant", err)
@@ -73,23 +75,23 @@ func TestReconcileAPIGrants(t *testing.T) {
 	owned := func(kind, name string) *unstructured.Unstructured {
 		o := controller.Resource(kind)
 		o.SetName(name)
-		o.SetNamespace(intent.DefaultWorkloads)
+		o.SetNamespace(coreapi.DefaultWorkloads)
 		o.SetUID(grantUID)
 		o.SetGeneration(1)
-		o.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+		o.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
 		return o
 	}
 	app := owned("Application", "web")
-	app.Object["spec"] = fields{"package": fields{"registry": "community", "name": "charts/http"}, "version": "1.0.0", "namespace": intent.IsolatedNamespace}
+	app.Object["spec"] = fields{"package": fields{"registry": "community", "name": "charts/http"}, "version": "1.0.0", "namespace": coreapi.IsolatedNamespace}
 	registry := owned("Registry", "community")
 	registry.Object["spec"] = fields{"repository": repo}
-	approvals := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: intent.RegistryApprovals, Namespace: intent.DefaultWorkloads, UID: grantInstance, Labels: labels}, Data: map[string]string{"community": repo, "community.credential": ""}}
+	approvals := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: coreapi.RegistryApprovals, Namespace: coreapi.DefaultWorkloads, UID: grantInstance, Labels: labels}, Data: map[string]string{"community": repo, "community.credential": ""}}
 	ready := func(kind, name, revision string) *unstructured.Unstructured {
 		obj := owned(kind, name)
 		if kind == "GitRepository" {
 			obj.SetAPIVersion("source.toolkit.fluxcd.io/v1")
 		}
-		obj.SetNamespace(intent.DefaultSync)
+		obj.SetNamespace(coreapi.DefaultSync)
 		obj.SetLabels(labels)
 		obj.Object["status"] = fields{"lastAppliedRevision": revision, "artifact": fields{"revision": revision}, "observedGeneration": int64(1), "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}}
 		return obj
@@ -110,21 +112,21 @@ func TestReconcileAPIGrants(t *testing.T) {
 	}
 	// Observe the HTTP chart at the release digest. No chart approval or
 	// additional declaration is needed to grant Flux and the runtime access.
-	id := intent.DefinitionName("web")
+	id := definitions.Name("web")
 	digest := "sha256:" + strings.Repeat("a", 64)
 	child := func(kind, name string, spec fields) *unstructured.Unstructured {
 		obj := ready(kind, name, digest)
-		obj.SetNamespace(intent.DefaultWorkloads)
+		obj.SetNamespace(coreapi.DefaultWorkloads)
 		obj.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: app.GetAPIVersion(), Kind: "Application", Name: "web", UID: grantUID, Controller: new(true)}})
 		obj.Object["spec"] = spec
 		return obj
 	}
 	path := repo + "/charts/http"
-	target := intent.ApplicationNamespace("web")
-	release := child("HelmRelease", "web", fields{"chart": intent.ChartSource(apps["web"], intent.Registry{Repository: repo}, path), "serviceAccountName": target, "storageNamespace": target, "targetNamespace": target})
+	target := coreapi.ApplicationNamespace("web")
+	release := child("HelmRelease", "web", fields{"chart": definitions.ChartSource(apps["web"], coreapi.Registry{Repository: repo}, path), "serviceAccountName": target, "storageNamespace": target, "targetNamespace": target})
 	release.Object["status"].(fields)["lastAttemptedRevisionDigest"] = digest
-	src := child("OCIRepository", id, intent.DefinitionSource(path, digest, "community", ""))
-	defs := child("Kustomization", id, intent.DefinitionSync("web", grantUID, grantInstance))
+	src := child("OCIRepository", id, definitions.Source(path, digest, "community", ""))
+	defs := child("Kustomization", id, definitions.Sync("web", grantUID, grantInstance))
 	raw, err := os.ReadFile("../../http/chart/crds/httpmessages.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +135,7 @@ func TestReconcileAPIGrants(t *testing.T) {
 	if err := yaml.Unmarshal(raw, crd); err != nil {
 		t.Fatal(err)
 	}
-	crd.SetLabels(map[string]string{flux.OwnerLabel: catalog.Owner, flux.InstanceLabel: grantInstance, intent.ApplicationLabel: "web", intent.ApplicationUIDLabel: grantUID, "kustomize.toolkit.fluxcd.io/name": id, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultWorkloads})
+	crd.SetLabels(map[string]string{flux.OwnerLabel: catalog.Owner, flux.InstanceLabel: grantInstance, coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: grantUID, "kustomize.toolkit.fluxcd.io/name": id, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultWorkloads})
 	crd.Object["status"] = fields{"conditions": []any{fields{"type": "NamesAccepted", "status": "True"}, fields{"type": "Established", "status": "True"}}}
 	defs.Object["status"].(fields)["inventory"] = fields{"entries": []any{fields{"id": "_" + crd.GetName() + "_apiextensions.k8s.io_CustomResourceDefinition", "v": "v1"}}}
 	for _, obj := range []client.Object{release, src, defs, crd} {

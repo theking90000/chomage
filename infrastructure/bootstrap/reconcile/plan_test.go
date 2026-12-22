@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -71,17 +73,17 @@ func TestNoop(t *testing.T) {
 }
 
 func TestOperatorEvidenceCannotBeReplayedOnAnotherTunnel(t *testing.T) {
-	c := intent.Config{Tunnel: &intent.ResolvedNetwork{
+	c := intent.Config{Tunnel: &networkplan.ResolvedNetwork{
 		Endpoint: "203.0.113.8:51920", Hub: "beacon",
-		Members: intent.Topology{
+		Members: networkplan.Topology{
 			"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: "203.0.113.8:51920"},
 			"10.68.0.2": {Address: "10.68.0.2", Machine: "east"},
 		},
-		Peers: map[string]intent.WireGuardPeer{
+		Peers: map[string]networkplan.WireGuardPeer{
 			"beacon": {Address: "10.68.0.1", PublicKey: "hub"},
 			"east":   {Address: "10.68.0.2", PublicKey: "worker"},
 		},
-		Operator: &intent.WireGuardPeer{Address: "10.68.0.254", PublicKey: "operator"},
+		Operator: &networkplan.WireGuardPeer{Address: "10.68.0.254", PublicKey: "operator"},
 	}}
 	hub := TunnelEvidence{Address: "10.68.0.1", InternalIP: "10.68.0.1", PublicKey: "hub", ListenPort: 51920, PeerCount: 2, OperatorKey: "operator", OperatorAddress: "10.68.0.254"}
 	worker := TunnelEvidence{Address: "10.68.0.2", InternalIP: "10.68.0.2", PublicKey: "worker", ListenPort: 51920, PeerCount: 1}
@@ -153,7 +155,7 @@ func TestSafety(t *testing.T) {
 		{"retired", func(c *intent.Config, s *State) {
 			old := "a77389ac-b9e3-4368-b731-b326b21008ad"
 			c.Retired = map[string]string{"old": old}
-			s.Machines["old"] = Machine{Identity: intent.Identity{UUID: old}}
+			s.Machines["old"] = Machine{Identity: coreapi.Identity{UUID: old}}
 		}},
 	} {
 		t.Run(test.code, func(t *testing.T) {
@@ -211,7 +213,7 @@ func TestRetiredMachineAbsence(t *testing.T) {
 	const former = "a77389ac-b9e3-4368-b731-b326b21008ad"
 	c.Retired = map[string]string{"former": former}
 	for _, phase := range []Phase{Absent, Unreachable, Installed} {
-		s.Machines["former"] = Machine{Identity: intent.Identity{UUID: former}, Phase: phase}
+		s.Machines["former"] = Machine{Identity: coreapi.Identity{UUID: former}, Phase: phase}
 		plan := Compare(c, s)
 		if plan.Converged() != (phase == Absent) || len(plan.Changes) > 0 {
 			t.Fatal(phase, plan)

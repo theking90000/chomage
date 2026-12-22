@@ -16,7 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 type ca struct{ Crt, Key string }
@@ -138,8 +138,8 @@ func clientSecrets(ctx context.Context, r Request) (*secrets, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if r.Role != "controlplane" || !intent.Name(r.Name) || !hostAddress(r.Endpoint) ||
-		!intent.Version(r.KubernetesVersion) || !strings.HasPrefix(r.KubernetesVersion, "v1.") {
+	if r.Role != "controlplane" || !coreapi.Name(r.Name) || !hostAddress(r.Endpoint) ||
+		!coreapi.Version(r.KubernetesVersion) || !strings.HasPrefix(r.KubernetesVersion, "v1.") {
 		return nil, errRequest
 	}
 	return parseSecrets(r.Secrets)

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
@@ -88,7 +89,7 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 			return Request{}, mesh, errRequest
 		}
 	} else {
-		if c.Tunnel == nil || !intent.UUID(trust.SystemUID) || trust.Joining != name || name == mesh.Hub ||
+		if c.Tunnel == nil || !coreapi.UUID(trust.SystemUID) || trust.Joining != name || name == mesh.Hub ||
 			!slices.Contains([]string{intent.Prepared, intent.Installing}, trust.Pending) {
 			return Request{}, mesh, errRequest
 		}
@@ -105,7 +106,7 @@ func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Reques
 	}
 	m := c.Machines[name]
 	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
-	if err != nil || !intent.SupportedFirmware(m.Arch, m.Firmware) ||
+	if err != nil || !coreapi.SupportedFirmware(m.Arch, m.Firmware) ||
 		m.Provisioning == nil && mesh.Operator == nil || m.Provisioning != nil && m.Address+"/32" == m.Provisioning.AdminIPv4 {
 		return Request{}, errRequest
 	}

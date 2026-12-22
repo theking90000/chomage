@@ -11,6 +11,7 @@ import (
 	"github.com/fluxcd/pkg/apis/kustomize"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -23,10 +24,10 @@ const (
 // Both inventories follow the same Git revision. A missing third-party CRD
 // must not block the Application that provides it, even in the same YAML file.
 func declarationSync(name, account string, dependencies []kustomizev1.DependencyReference) kubernetes.Object {
-	return kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", intent.DefaultSync, name, kubernetes.Fields{
+	return kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", coreapi.DefaultSync, name, kubernetes.Fields{
 		"spec": fluxSpec(kustomizev1.KustomizationSpec{
 			Interval: metav1.Duration{Duration: time.Minute}, Timeout: &metav1.Duration{Duration: 2 * time.Minute}, Path: "./", Prune: true, DeletionPolicy: "Orphan",
-			ServiceAccountName: account, TargetNamespace: intent.DefaultWorkloads, DependsOn: dependencies,
+			ServiceAccountName: account, TargetNamespace: coreapi.DefaultWorkloads, DependsOn: dependencies,
 			SourceRef: kustomizev1.CrossNamespaceSourceReference{Kind: "GitRepository", Name: Binding},
 			Patches:   declarationPatches(name),
 		}),

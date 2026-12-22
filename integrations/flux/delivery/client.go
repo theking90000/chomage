@@ -9,6 +9,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -161,7 +162,7 @@ func sameObject(o kubernetes.Object, live kubernetes.Fields) bool {
 	m := child(live, "metadata")
 	return live["apiVersion"] == o.APIVersion && live["kind"] == o.Kind && m["name"] == o.Metadata.Name &&
 		field(m, "namespace") == o.Metadata.Namespace && m["deletionTimestamp"] == nil &&
-		intent.UUID(field(m, "uid")) && field(m, "resourceVersion") != ""
+		coreapi.UUID(field(m, "uid")) && field(m, "resourceVersion") != ""
 }
 func child(m map[string]any, k string) map[string]any {
 	v, _ := m[k].(map[string]any)

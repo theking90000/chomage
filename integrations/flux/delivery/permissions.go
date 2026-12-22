@@ -9,6 +9,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
@@ -22,7 +23,7 @@ func permissionObject(o kubernetes.Object) bool {
 }
 
 func grantObjects(c intent.Config, name, applicationUID string) []kubernetes.Object {
-	ns := intent.DefaultSync
+	ns := coreapi.DefaultSync
 	role, binding := source.PermissionGrant(ns, name, c.Permissions[name], applicationUID)
 	return flux.Owned(c, []kubernetes.Object{
 		kubernetes.Resource(rbac, "Role", ns, role.Name, kubernetes.Fields{"rules": role.Rules}),
@@ -36,17 +37,19 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 	uids := map[string]string{}
 	for name, p := range k.config.Permissions {
 		a, ok := k.config.Applications[p.Application]
-		if !intent.Name(name) || intent.ValidatePermission(p) != nil || !ok || !intent.ValidApplication(p.Application, a.Package, a.Version) || a.Namespace != intent.IsolatedNamespace || a.Digest != "" && !intent.Digest(a.Digest) {
+		if !coreapi.Name(name) || p.ValidateDeclaration(intent.DistributionCatalog()) != nil ||
+			!ok || !coreapi.ValidApplication(p.Application, a.Package, a.Version) ||
+			a.Namespace != coreapi.IsolatedNamespace || a.Digest != "" && !coreapi.Digest(a.Digest) {
 			return nil, fmt.Errorf("invalid Permission %s or referenced Application", name)
 		}
 		uids[p.Application] = ""
 	}
-	if len(uids) == 0 || k.uids["Namespace//"+intent.DefaultWorkloads] == "" {
+	if len(uids) == 0 || k.uids["Namespace//"+coreapi.DefaultWorkloads] == "" {
 		return uids, nil
 	}
 	var apps []kubernetes.Object
 	for _, name := range slices.Sorted(maps.Keys(uids)) {
-		apps = append(apps, kubernetes.Resource(intent.APIVersion("Application"), "Application", intent.DefaultWorkloads, name, nil))
+		apps = append(apps, kubernetes.Resource(intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, name, nil))
 	}
 	live, err := k.readAll(ctx, apps)
 	if apierrors.IsNotFound(err) {
@@ -61,7 +64,7 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 		if obj == nil {
 			continue
 		}
-		if !source.SyncedBy(obj, flux.Binding, intent.DefaultSync) {
+		if !source.SyncedBy(obj, flux.Binding, coreapi.DefaultSync) {
 			return nil, fmt.Errorf("cannot verify Flux ownership of Application %s", name)
 		}
 		if source.SameApplication(k.config.Applications[name], source.Application(obj)) {
@@ -85,10 +88,10 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 			ns, id := field(item, "metadata", "namespace"), field(item, "metadata", "name")
 			ref := field(item, "roleRef", "name")
 			if kind == "RoleBinding" && ref != id && (strings.HasPrefix(ref, accessPrefix) ||
-				ns == intent.DefaultSync && strings.HasPrefix(ref, source.PermissionPrefix)) {
+				ns == coreapi.DefaultSync && strings.HasPrefix(ref, source.PermissionPrefix)) {
 				return nil, fmt.Errorf("unexpected RoleBinding %s/%s references managed role %s", ns, id, ref)
 			}
-			if kind == "RoleBinding" && workloadInstaller(ns) && ref == intent.ApplicationInstaller && id != ref {
+			if kind == "RoleBinding" && workloadInstaller(ns) && ref == coreapi.ApplicationInstaller && id != ref {
 				return nil, fmt.Errorf("unexpected binding to installer Role in %s", ns)
 			}
 			if kind != "Role" {
@@ -96,23 +99,23 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 				for _, subject := range subjects {
 					s, _ := subject.(kubernetes.Fields)
 					name := field(s, "name")
-					if s["kind"] == "Group" && name == "system:serviceaccounts:"+intent.DefaultWorkloads {
+					if s["kind"] == "Group" && name == "system:serviceaccounts:"+coreapi.DefaultWorkloads {
 						return nil, errRole
 					}
-					if s["kind"] == "User" && strings.HasPrefix(name, "system:serviceaccount:"+intent.DefaultWorkloads+":") && workloadInstaller(strings.TrimPrefix(name, "system:serviceaccount:"+intent.DefaultWorkloads+":")) {
+					if s["kind"] == "User" && strings.HasPrefix(name, "system:serviceaccount:"+coreapi.DefaultWorkloads+":") && workloadInstaller(strings.TrimPrefix(name, "system:serviceaccount:"+coreapi.DefaultWorkloads+":")) {
 						return nil, errRole
 					}
-					if s["kind"] == "ServiceAccount" && (s["namespace"] == intent.DefaultWorkloads || (s["namespace"] == nil && ns == intent.DefaultWorkloads)) && workloadInstaller(name) && (name != ns || id != intent.ApplicationInstaller) {
+					if s["kind"] == "ServiceAccount" && (s["namespace"] == coreapi.DefaultWorkloads || (s["namespace"] == nil && ns == coreapi.DefaultWorkloads)) && workloadInstaller(name) && (name != ns || id != coreapi.ApplicationInstaller) {
 						return nil, fmt.Errorf("unauthorized binding for installer %s", name)
 					}
 				}
 			}
 			name, ok := strings.CutPrefix(id, accessPrefix)
-			if id == formerProvisioner && (kind == "RoleBinding" && ns == intent.DefaultWorkloads || kind == "ClusterRoleBinding" && ns == "") {
+			if id == formerProvisioner && (kind == "RoleBinding" && ns == coreapi.DefaultWorkloads || kind == "ClusterRoleBinding" && ns == "") {
 				name, ok = id, true
 			}
 
-			if !ok && ns == intent.DefaultSync {
+			if !ok && ns == coreapi.DefaultSync {
 				name, ok = strings.CutPrefix(id, source.PermissionPrefix)
 			}
 			if !ok {
@@ -123,7 +126,7 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 				return nil, errRole
 			}
 			item["apiVersion"], item["kind"] = rbac, kind
-			if (ns == "") != (kind == "ClusterRoleBinding") || !intent.Name(name) || !sameObject(o, item) || live[key(o)] != nil {
+			if (ns == "") != (kind == "ClusterRoleBinding") || !coreapi.Name(name) || !sameObject(o, item) || live[key(o)] != nil {
 				return nil, fmt.Errorf("unverified %s identity", key(o))
 			}
 			live[key(o)] = item
@@ -168,21 +171,21 @@ func (k client) planEditorGrants(ctx context.Context, live map[string]kubernetes
 	var discoveryErr error
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		uid := apps[k.config.Permissions[name].Application]
-		if grant, ok := k.config.Permissions[name]; ok && intent.ValidatePermissionWithCatalog(grant, intent.DistributionCatalog()) != nil {
-			if uid != "" && selected == nil && k.uids["ConfigMap/"+intent.DefaultWorkloads+"/"+intent.RegistryApprovals] != "" {
+		if grant, ok := k.config.Permissions[name]; ok && grant.ValidateGrant(intent.DistributionCatalog()) != nil {
+			if uid != "" && selected == nil && k.uids["ConfigMap/"+coreapi.DefaultWorkloads+"/"+coreapi.RegistryApprovals] != "" {
 				selected, discoveryErr = k.permissionCatalog(ctx)
 				if selected == nil {
 					return discoveryErr
 				}
 			}
-			if selected == nil || discoveryErr != nil && intent.ValidatePermissionWithCatalog(grant, selected) != nil {
+			if selected == nil || discoveryErr != nil && grant.ValidateGrant(selected) != nil {
 				p.pending = append(p.pending, "Waiting for the Application and resource definitions used by Permission/"+name)
 				if err := k.planGrantObjects(grantObjects(k.config, name, uid), true, true, live, p); err != nil {
 					return err
 				}
 				continue
 			}
-			if err := intent.ValidatePermissionWithCatalog(grant, selected); err != nil {
+			if err := grant.ValidateGrant(selected); err != nil {
 				return fmt.Errorf("Permission %s, %w", name, err)
 			}
 		}
@@ -198,7 +201,7 @@ func (k client) planGrant(name, applicationUID string, live map[string]kubernete
 	pending := active && applicationUID == ""
 	if pending {
 		p.pending = append(p.pending, "Run chomage to reconcile Permission/"+name+" after Flux applies Application/"+grant.Application)
-	} else if active && !intent.UUID(applicationUID) {
+	} else if active && !coreapi.UUID(applicationUID) {
 		return errRole
 	}
 	return k.planGrantObjects(grantObjects(k.config, name, applicationUID), active, pending, live, p)
@@ -223,8 +226,8 @@ func (k client) planGrantObjects(objects []kubernetes.Object, active, pending bo
 				}
 				s, _ := subjects[0].(kubernetes.Fields)
 				if name, editor := strings.CutPrefix(o.Metadata.Name, source.PermissionPrefix); editor {
-					app, ok := strings.CutPrefix(field(s, "namespace"), intent.ApplicationPrefix)
-					if s["kind"] != "ServiceAccount" || !intent.ValidApplicationAccount(field(s, "name")) || !ok || !intent.Name(app) || app == intent.PlatformName {
+					app, ok := strings.CutPrefix(field(s, "namespace"), coreapi.ApplicationPrefix)
+					if s["kind"] != "ServiceAccount" || !coreapi.ValidApplicationAccount(field(s, "name")) || !ok || !coreapi.Name(app) || app == coreapi.PlatformName {
 						return errRole
 					}
 					retargeted = app != k.config.Permissions[name].Application
@@ -233,7 +236,7 @@ func (k client) planGrantObjects(objects []kubernetes.Object, active, pending bo
 				}
 				if o.Kind == "ClusterRoleBinding" {
 					role := field(got, "roleRef", "name")
-					if !intent.ValidClusterRole(role) {
+					if !coreapi.ValidClusterRole(role) {
 						return errRole
 					}
 					previous.Fields["roleRef"] = userRoleRef("ClusterRole", role)

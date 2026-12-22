@@ -13,6 +13,7 @@ import (
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
@@ -154,7 +155,7 @@ func voterHealth(ctx context.Context, a Access, c intent.Config, name string) (v
 	defer r.close()
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	var m intent.Machine
+	var m coreapi.Machine
 	var err error
 	for _, endpoint := range voterEndpoints(c, name) {
 		r.talosHub = endpoint

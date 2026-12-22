@@ -17,6 +17,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -57,22 +58,22 @@ func (t pullTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // Discover proposes the highest stable release this installer can consume.
-func Discover(ctx context.Context, r intent.Registry, pkg intent.Package, user string, token []byte) (intent.Application, error) {
+func Discover(ctx context.Context, r coreapi.Registry, pkg coreapi.Package, user string, token []byte) (coreapi.Application, error) {
 	return discover(ctx, r, pkg, user, token, http.DefaultTransport)
 }
 
-func discover(ctx context.Context, r intent.Registry, pkg intent.Package, user string, token []byte, transport http.RoundTripper) (intent.Application, error) {
+func discover(ctx context.Context, r coreapi.Registry, pkg coreapi.Package, user string, token []byte, transport http.RoundTripper) (coreapi.Application, error) {
 	if user == "" || len(token) == 0 {
-		return intent.Application{}, errors.New("release discovery requires a registry and pull login")
+		return coreapi.Application{}, errors.New("release discovery requires a registry and pull login")
 	}
-	return selectArtifact(ctx, r, intent.Application{Package: pkg}, updaterapi.UpdateTrack{Semver: "stable"}, true, user, token, transport)
+	return selectArtifact(ctx, r, coreapi.Application{Package: pkg}, updaterapi.UpdateTrack{Semver: "stable"}, true, user, token, transport)
 }
 
 // Select returns the highest eligible stable release or the current target of a
 // moving tag. Only the version and manifest digest can change.
-func Select(ctx context.Context, r intent.Registry, current intent.Application, track updaterapi.UpdateTrack, platform bool, user string, token []byte) (intent.Application, error) {
+func Select(ctx context.Context, r coreapi.Registry, current coreapi.Application, track updaterapi.UpdateTrack, platform bool, user string, token []byte) (coreapi.Application, error) {
 	if current.Version == "" || (r.Credential != "" && (user == "" || len(token) == 0)) {
-		return intent.Application{}, errors.New("expected a declared version and approved registry access")
+		return coreapi.Application{}, errors.New("expected a declared version and approved registry access")
 	}
 	return selectArtifact(ctx, r, current, track, platform, user, token, http.DefaultTransport)
 }
@@ -84,7 +85,7 @@ func CheckPlatform(ctx context.Context, c intent.Config, registryAuth map[string
 }
 
 func checkPlatform(ctx context.Context, c intent.Config, registryAuth map[string][]byte, transport http.RoundTripper) error {
-	pin, r := c.Applications[intent.PlatformName], c.PullRegistry()
+	pin, r := c.Applications[coreapi.PlatformName], c.PullRegistry()
 	if !pin.ValidPlatform() {
 		return errors.New("invalid Application/chomage pin")
 	}
@@ -92,7 +93,7 @@ func checkPlatform(ctx context.Context, c intent.Config, registryAuth map[string
 	var token []byte
 	if r.Credential != "" {
 		var ok bool
-		user, token, ok = intent.DecodeRegistryLogin(registryAuth[r.Credential], r.Host())
+		user, token, ok = coreapi.DecodeRegistryLogin(registryAuth[r.Credential], r.Host())
 		if !ok {
 			return errors.New("invalid platform Registry credential")
 		}
@@ -118,7 +119,7 @@ func checkPlatform(ctx context.Context, c intent.Config, registryAuth map[string
 	return ctx.Err()
 }
 
-func repository(r intent.Registry, pkg intent.Package, user string, token []byte, transport http.RoundTripper) (*remote.Repository, error) {
+func repository(r coreapi.Registry, pkg coreapi.Package, user string, token []byte, transport http.RoundTripper) (*remote.Repository, error) {
 	path, ok := r.Path(pkg)
 	if !ok {
 		return nil, errors.New("invalid package location")
@@ -147,8 +148,8 @@ func repository(r intent.Registry, pkg intent.Package, user string, token []byte
 	return repo, nil
 }
 
-func selectArtifact(ctx context.Context, r intent.Registry, current intent.Application, track updaterapi.UpdateTrack, platform bool, user string, token []byte, transport http.RoundTripper) (intent.Application, error) {
-	var none intent.Application
+func selectArtifact(ctx context.Context, r coreapi.Registry, current coreapi.Application, track updaterapi.UpdateTrack, platform bool, user string, token []byte, transport http.RoundTripper) (coreapi.Application, error) {
+	var none coreapi.Application
 	if err := track.Validate(); err != nil {
 		return none, err
 	}
@@ -263,14 +264,14 @@ func manifest(ctx context.Context, repo *remote.Repository, ref string) (oci.Man
 	if err != nil {
 		return m, "", err
 	}
-	if intent.Digest(ref) && desc.Digest.String() != ref {
+	if coreapi.Digest(ref) && desc.Digest.String() != ref {
 		return m, "", content.ErrMismatchedDigest
 	}
 	raw, err := fetch(ctx, repo.Manifests(), desc)
 	if err != nil || desc.MediaType != oci.MediaTypeImageManifest {
 		return m, "", err
 	}
-	if json.Unmarshal(raw, &m) != nil || m.SchemaVersion != 2 || !intent.Digest(m.Config.Digest.String()) || m.Config.Size < 0 {
+	if json.Unmarshal(raw, &m) != nil || m.SchemaVersion != 2 || !coreapi.Digest(m.Config.Digest.String()) || m.Config.Size < 0 {
 		return m, "", errors.New("invalid OCI manifest")
 	}
 	return m, desc.Digest.String(), nil
@@ -304,7 +305,7 @@ func inspect(ctx context.Context, repo *remote.Repository, ref string, platform 
 }
 
 func fetch(ctx context.Context, source content.Fetcher, desc oci.Descriptor) ([]byte, error) {
-	if !intent.Digest(desc.Digest.String()) || desc.Size < 0 || desc.Size > 4<<20 {
+	if !coreapi.Digest(desc.Digest.String()) || desc.Size < 0 || desc.Size > 4<<20 {
 		return nil, errors.New("invalid release descriptor")
 	}
 	// Fetch by digest, checking the byte count and hash before parsing.

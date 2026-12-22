@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -78,12 +80,12 @@ func TestCancelStalledTunnel(t *testing.T) {
 
 func gatewayFixture() intent.Config {
 	return intent.Config{
-		Machines: map[string]intent.Machine{"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "worker": {Role: "worker"}},
-		Tunnel: &intent.ResolvedNetwork{
-			Operator: &intent.WireGuardPeer{Address: "10.68.0.254"},
+		Machines: map[string]coreapi.Machine{"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "worker": {Role: "worker"}},
+		Tunnel: &networkplan.ResolvedNetwork{
+			Operator: &networkplan.WireGuardPeer{Address: "10.68.0.254"},
 			Hub:      "a", Endpoint: "192.0.2.1:51820",
-			Peers: map[string]intent.WireGuardPeer{"a": {Address: "10.68.0.1"}, "b": {Address: "10.68.0.2"}, "worker": {Address: "10.68.0.3"}},
-			Members: intent.Topology{
+			Peers: map[string]networkplan.WireGuardPeer{"a": {Address: "10.68.0.1"}, "b": {Address: "10.68.0.2"}, "worker": {Address: "10.68.0.3"}},
+			Members: networkplan.Topology{
 				"10.68.0.1": {Machine: "a", Address: "10.68.0.1", Endpoint: "192.0.2.1:51820"},
 				"10.68.0.2": {Machine: "b", Address: "10.68.0.2", Endpoint: "192.0.2.2:51820"},
 				"10.68.0.3": {Machine: "worker", Address: "10.68.0.3", Endpoint: "192.0.2.3:51820"},

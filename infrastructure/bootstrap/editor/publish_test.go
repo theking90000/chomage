@@ -17,7 +17,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
@@ -44,13 +46,13 @@ func hostKey(t *testing.T) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 }
 
-func machine(t *testing.T) intent.Machine {
+func machine(t *testing.T) coreapi.Machine {
 	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon"
 	m.Address = m.Provisioning.Address
-	m.Provisioning = &intent.Provisioning{Address: m.Address, User: "debian", Port: 22, HostKey: hostKey(t), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
+	m.Provisioning = &coreapi.Provisioning{Address: m.Address, User: "debian", Port: 22, HostKey: hostKey(t), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
 	return m
 }
 
@@ -77,9 +79,9 @@ func fixture(t *testing.T) (intent.Config, *profile.Session, *transaction, *upst
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("CHOMAGE_PASSPHRASE", "synthetic local test passphrase")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	c := intent.Config{Machines: map[string]intent.Machine{},
+	c := intent.Config{Machines: map[string]coreapi.Machine{},
 		Cluster: intent.Cluster{Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
-		GitOps:  &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}}
+		GitOps:  &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}}
 	s, k, err := profile.New(t.Context(), c, profile.InitialKeys{})
 	must(t, err)
 	t.Cleanup(s.Close)
@@ -222,7 +224,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	defer recovered.Close()
 	runtime, e := recovered.Bootstrap(ctx)
 	must(t, e)
-	if !intent.TunnelKey(runtime.Tunnel.External["10.68.0.42"]) || len(runtime.Tunnel.Peers) != 1 {
+	if !networkplan.TunnelKey(runtime.Tunnel.External["10.68.0.42"]) || len(runtime.Tunnel.Peers) != 1 {
 		t.Fatal("expected an independent external peer")
 	}
 	if runtime.NodeAddress("beacon") != "10.68.0.1" || runtime.Tunnel.Operator.Address != "10.68.0.254" {
@@ -234,7 +236,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	clear(key)
 	must(t, e)
 	runtime.Cluster.Trust.Pending = intent.Installing
-	runtime.Machines = map[string]intent.Machine{"beacon": machine(t)}
+	runtime.Machines = map[string]coreapi.Machine{"beacon": machine(t)}
 	cfg, e := recovered.MachineConfig(ctx, runtime)
 	defer clear(cfg)
 	must(t, e)
@@ -361,7 +363,7 @@ func checkClusterAccess(t *testing.T, cfg []byte, runtime intent.Config) {
 	}
 }
 
-func checkExternalExport(t *testing.T, root string, tunnel *intent.ResolvedNetwork) {
+func checkExternalExport(t *testing.T, root string, tunnel *networkplan.ResolvedNetwork) {
 	t.Helper()
 	cfg, e := profile.WireGuardConfig(root, "laptop")
 	must(t, e)

@@ -3,26 +3,26 @@ package delivery
 import (
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 func TestRetireProvisioner(t *testing.T) {
 	k, f := fixture(t, "empty", false)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	k.uids = map[string]string{}
-	deployment := kubernetes.Resource("apps/v1", "Deployment", intent.OperatorNamespace, flux.Operator+"-provision", nil)
+	deployment := kubernetes.Resource("apps/v1", "Deployment", coreapi.OperatorNamespace, flux.Operator+"-provision", nil)
 	f.expected[key(deployment)] = deployment
 	f.live[key(deployment)] = serverObject(t, deployment)
-	for _, ns := range []string{"", intent.DefaultWorkloads} {
+	for _, ns := range []string{"", coreapi.DefaultWorkloads} {
 		kind := "Role"
 		if ns == "" {
 			kind = "ClusterRole"
 		}
 		binding := kubernetes.Resource(rbac, kind+"Binding", ns, formerProvisioner, obj{
-			"subjects": []obj{{"kind": "ServiceAccount", "name": formerProvisioner, "namespace": intent.OperatorNamespace}},
+			"subjects": []obj{{"kind": "ServiceAccount", "name": formerProvisioner, "namespace": coreapi.OperatorNamespace}},
 			"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": kind, "name": formerProvisioner},
 		})
 		f.live[key(binding)] = serverObject(t, flux.Owned(k.config, []kubernetes.Object{binding})[0])

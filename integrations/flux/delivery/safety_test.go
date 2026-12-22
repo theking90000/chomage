@@ -3,6 +3,7 @@ package delivery
 import (
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -14,11 +15,11 @@ func demo(t *testing.T) intent.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}
 	m := c.Machines["beacon"]
 	m.Hostname = "node-one"
 	c.Machines["beacon"] = m
-	c.Applications = map[string]intent.Application{}
+	c.Applications = map[string]coreapi.Application{}
 	return c
 }
 

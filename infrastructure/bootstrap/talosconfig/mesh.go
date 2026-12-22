@@ -8,7 +8,8 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -82,7 +83,7 @@ func uplink(link object, dhcp4 bool) bool {
 
 func tunnel(r Request, w object) ([]string, bool) {
 	if text(w, "name") != "wg0" || w["up"] != true || number(w, "mtu") < 1280 || number(w, "mtu") > 1420 ||
-		!intent.TunnelUDPPort(number(w, "listenPort")) ||
+		!networkplan.TunnelUDPPort(number(w, "listenPort")) ||
 		!only(w, "apiVersion", "kind", "name", "up", "mtu", "addresses", "routes", "privateKey", "listenPort", "peers") {
 		return nil, false
 	}
@@ -191,7 +192,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 		}
 		switch text(doc, "kind") {
 		case "LinkAliasConfig":
-			if alias != nil || !intent.MAC(r.uplinkMAC) || !reflect.DeepEqual(doc, uplinkAlias(r.uplinkMAC)) {
+			if alias != nil || !coreapi.MAC(r.uplinkMAC) || !reflect.DeepEqual(doc, uplinkAlias(r.uplinkMAC)) {
 				return 0, 0, false
 			}
 			alias = doc
@@ -323,7 +324,7 @@ func mesh(r Request, docs []object) (int, int, bool) {
 			ok = protocol == "udp" && len(ports) == 1 && ports[0] == port
 		case "chomage-overlay":
 			overlay, _ = ports[0].(int)
-			ok = protocol == "udp" && len(ports) == 1 && intent.TunnelUDPPort(overlay) && overlay != port && samePaths(sources, ips)
+			ok = protocol == "udp" && len(ports) == 1 && networkplan.TunnelUDPPort(overlay) && overlay != port && samePaths(sources, ips)
 		case "chomage-etcd":
 			ok = control && protocol == "tcp" && len(ports) == 2 && ports[0] == 2379 && ports[1] == 2380
 		case "chomage-trustd":

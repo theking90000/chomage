@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -43,7 +44,7 @@ var (
 // creates missing resources in dependency order.
 // A callback approves a single plan. PlanOnly sends only read requests.
 func Run(ctx context.Context, c intent.Config, opts Options) (Result, error) {
-	if c.Validate() != nil || !intent.UUID(c.Cluster.Trust.SystemUID) || c.Cluster.Flux != Version {
+	if c.Validate() != nil || !coreapi.UUID(c.Cluster.Trust.SystemUID) || c.Cluster.Flux != Version {
 		return Result{}, errPlatform
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)

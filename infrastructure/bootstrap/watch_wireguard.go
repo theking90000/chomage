@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -40,7 +42,7 @@ func readRelayPolicy(path string) (profile.RelayPolicy, error) {
 	}
 	line, err := bufio.NewReader(io.LimitReader(f, intent.MaxDocument)).ReadBytes('\n')
 	data, ok := bytes.CutPrefix(line, []byte(profile.RelayComment))
-	if err != nil || !ok || json.Unmarshal(data, &p) != nil || !intent.TunnelKey(p.PublicKey) ||
+	if err != nil || !ok || json.Unmarshal(data, &p) != nil || !networkplan.TunnelKey(p.PublicKey) ||
 		p.Members[p.Local].Address != p.Local || p.Members[p.Local].Endpoint != "" {
 		return p, errRelayPolicy
 	}
@@ -52,12 +54,12 @@ func readRelayPolicy(path string) (profile.RelayPolicy, error) {
 		}
 		for _, route := range m.Routes {
 			prefix, err := netip.ParsePrefix(route)
-			if err != nil || !intent.RoutedPrefix(prefix) || prefix.String() != route {
+			if err != nil || !networkplan.RoutedPrefix(prefix) || prefix.String() != route {
 				return p, errRelayPolicy
 			}
 		}
 		if m.Endpoint != "" {
-			if !intent.TunnelKey(m.Key) || seen[m.Key] {
+			if !networkplan.TunnelKey(m.Key) || seen[m.Key] {
 				return p, errRelayPolicy
 			}
 			seen[m.Key] = true
@@ -169,7 +171,7 @@ func externalTrial(p profile.RelayPolicy, active string, now time.Time, ping, ha
 }
 
 func watchWireGuard(ctx context.Context, args []string, out io.Writer) error {
-	if len(args) != 2 || !intent.Name(args[0]) || len(args[0]) > 15 {
+	if len(args) != 2 || !coreapi.Name(args[0]) || len(args[0]) > 15 {
 		return errors.New("use chomage watch wireguard <interface> <export-file>")
 	}
 	dev, path := args[0], args[1]

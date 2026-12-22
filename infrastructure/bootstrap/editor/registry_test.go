@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
 	editing "github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -17,13 +18,13 @@ import (
 
 func TestInitialReleasePolicy(t *testing.T) {
 	c := intent.Config{Cluster: intent.Cluster{Name: "home", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
-		GitOps: &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}}
+		GitOps: &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}}
 	const path = "nested/cluster.yaml"
 	cluster, err := intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
 	must(t, err)
 	files := intent.Files{path: cluster}
-	must(t, files.Put("Registry", "packages", "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
-	app := intent.Application{Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64)}
+	must(t, files.Put("Registry", "packages", "packages.yaml", coreapi.Registry{Repository: intent.DefaultRegistry}))
+	app := coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64)}
 	for _, test := range []struct {
 		input []string
 		mode  string
@@ -109,9 +110,9 @@ spec:
   updater:
     platform: false # preserve this note
 `)}
-	must(t, files.Put("Registry", "packages", "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
-	_, err := files.StageDeclaration(intent.ID("Application", "chomage"), intent.Application{
-		Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64),
+	must(t, files.Put("Registry", "packages", "packages.yaml", coreapi.Registry{Repository: intent.DefaultRegistry}))
+	_, err := files.StageDeclaration(intent.ID("Application", "chomage"), coreapi.Application{
+		Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64),
 	})
 	must(t, err)
 	c, err := files.Draft()
@@ -136,7 +137,7 @@ func TestGHCRSetup(t *testing.T) {
 	files, err := intent.ReadFiles(source.checkout.Directory())
 	must(t, err)
 	const path = "custom/packages.yaml"
-	must(t, files.Put("Registry", "chomage", path, intent.Registry{Repository: intent.DefaultRegistry}))
+	must(t, files.Put("Registry", "chomage", path, coreapi.Registry{Repository: intent.DefaultRegistry}))
 	const neighbor = `---
 # Keep this document intact
 apiVersion: networking.chomage.dev/v1
@@ -209,7 +210,7 @@ func TestRegistryWithoutSelection(t *testing.T) {
 	c, s, source, _ := fixture(t)
 	files, err := intent.ReadFiles(source.checkout.Directory())
 	must(t, err)
-	must(t, files.Put("Registry", "mirror", "nested/r.yaml", intent.Registry{Repository: "mirror.example.org/team"}))
+	must(t, files.Put("Registry", "mirror", "nested/r.yaml", coreapi.Registry{Repository: "mirror.example.org/team"}))
 	c, err = files.Draft()
 	must(t, err)
 	var out bytes.Buffer

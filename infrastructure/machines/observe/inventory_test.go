@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -13,9 +14,9 @@ func TestRediscoverWithoutGitInventory(t *testing.T) {
 	f := memberTranscript(t, expected)
 	desired := expected
 	desired.Cluster.Trust.SystemUID = ""
-	desired.Machines = map[string]intent.Machine{}
+	desired.Machines = map[string]coreapi.Machine{}
 	for name, m := range expected.Machines {
-		desired.Machines[name] = intent.Machine{Role: m.Role, Hostname: m.Hostname}
+		desired.Machines[name] = coreapi.Machine{Role: m.Role, Hostname: m.Hostname}
 	}
 	mustMember(t, desired.ValidateAccess())
 	live, err := membership(t.Context(), f, desired)
@@ -39,8 +40,8 @@ func TestTalosUplinkIndependentOfSSH(t *testing.T) {
 	c, _ := memberViews(t, memberIntent(t, intent.Prepared))
 	f := memberTranscript(t, c)
 	want := c.Machines["beacon"]
-	for _, p := range []*intent.Provisioning{nil, {Address: "192.0.2.99"}} {
-		c.Machines["beacon"] = intent.Machine{Role: want.Role, Hostname: want.Hostname, Provisioning: p}
+	for _, p := range []*coreapi.Provisioning{nil, {Address: "192.0.2.99"}} {
+		c.Machines["beacon"] = coreapi.Machine{Role: want.Role, Hostname: want.Hostname, Provisioning: p}
 		got, err := inspectMachine(t.Context(), f, c, "beacon")
 		mustMember(t, err)
 		if got.Address != want.Address || got.Provisioning != nil || got.Uplink() != want.Uplink() {
@@ -70,7 +71,7 @@ func TestDefaultRouteCannotOverrideUplinkIdentity(t *testing.T) {
 		t.Run(test, func(t *testing.T) {
 			f := memberTranscript(t, c)
 			data := f.talosData[hubNodeIP]
-			m := intent.Machine{Role: want.Role, Hostname: want.Hostname}
+			m := coreapi.Machine{Role: want.Role, Hostname: want.Hostname}
 			switch test {
 			case "pinned MAC":
 				m.Identity = want.Identity

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -25,17 +26,17 @@ const (
 )
 
 type Machine struct {
-	Phase    Phase           `json:"phase"`
-	Identity intent.Identity `json:"identity"`
-	Arch     string          `json:"arch"`
-	Firmware string          `json:"firmware"`
-	Talos    string          `json:"talos"`
-	Role     string          `json:"role"`
-	Ready    *bool           `json:"ready"`   // Kubernetes node, nil without a conclusive observation
-	Healthy  *bool           `json:"healthy"` // Talos machine status
-	Cordoned bool            `json:"cordoned,omitempty"`
-	Memory   *Capacity       `json:"memory,omitempty"`
-	Tunnel   *TunnelEvidence `json:"tunnel,omitempty"`
+	Phase    Phase            `json:"phase"`
+	Identity coreapi.Identity `json:"identity"`
+	Arch     string           `json:"arch"`
+	Firmware string           `json:"firmware"`
+	Talos    string           `json:"talos"`
+	Role     string           `json:"role"`
+	Ready    *bool            `json:"ready"`   // Kubernetes node, nil without a conclusive observation
+	Healthy  *bool            `json:"healthy"` // Talos machine status
+	Cordoned bool             `json:"cordoned,omitempty"`
+	Memory   *Capacity        `json:"memory,omitempty"`
+	Tunnel   *TunnelEvidence  `json:"tunnel,omitempty"`
 }
 
 // TunnelEvidence is set after checking the kernel interface, peers and routes.
@@ -198,7 +199,7 @@ func compare(c intent.Config, s State, members *Members) Plan {
 			continue
 		}
 		observed := s.Machines[n]
-		if !intent.Name(n) {
+		if !coreapi.Name(n) {
 			p.Block("cluster", "unknown", "unidentified machine")
 			continue
 		}
@@ -250,7 +251,7 @@ func compare(c intent.Config, s State, members *Members) Plan {
 	return p
 }
 
-func (p *Plan) machine(n string, m intent.Machine, a Machine, talos string) {
+func (p *Plan) machine(n string, m coreapi.Machine, a Machine, talos string) {
 	switch a.Phase {
 	case Absent:
 		p.Block(n, "absent", "absence confirmed, provide a verified target")

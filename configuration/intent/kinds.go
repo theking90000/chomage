@@ -6,15 +6,19 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/distribution"
 )
 
 const (
-	CoreGroup       = "chomage.dev"
-	NetworkingGroup = "networking.chomage.dev"
-	EditorGroup     = "editor.chomage.dev"
-	UpdaterGroup    = "updater.chomage.dev"
+	CoreGroup       = coreapi.Group
+	NetworkingGroup = networkingapi.Group
+	EditorGroup     = editorapi.Group
+	UpdaterGroup    = updaterapi.Group
 )
 
 type ResourceKind = catalog.ResourceKind
@@ -82,7 +86,7 @@ func (c Config) ValidateExternalEdits(selected *catalog.Catalog, edited map[Reso
 		if edited != nil && !edited[ID("Permission", name)] {
 			continue
 		}
-		if err := ValidatePermissionWithCatalog(c.Permissions[name], selected); err != nil {
+		if err := c.Permissions[name].ValidateGrant(selected); err != nil {
 			return fmt.Errorf("Permission %s, %w", name, err)
 		}
 	}

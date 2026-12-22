@@ -2,94 +2,54 @@ package intent
 
 import (
 	"bytes"
-	"encoding/base64"
 	"errors"
 	"maps"
 	"slices"
 
-	"filippo.io/age"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
-// Key contains a single binary age file encoded for a YAML scalar.
-type Key struct {
-	Type      string `yaml:"type"`
-	Encrypted string `yaml:"encrypted"`
-}
-type KeySet map[string]Key
-
-var errKey = errors.New("expected a Key type and base64-encoded age ciphertext")
-
-func (k Key) Ciphertext() ([]byte, error) {
-	if len(k.Encrypted) > MaxResourceFile {
-		return nil, errKey
-	}
-	b, err := base64.StdEncoding.Strict().DecodeString(k.Encrypted)
-	if err != nil || len(b) > 4<<20 || base64.StdEncoding.EncodeToString(b) != k.Encrypted {
-		return nil, errKey
-	}
-	h, err := age.ExtractHeader(bytes.NewReader(b))
-	if err != nil || len(b) <= len(h)+32 || !bytes.HasPrefix(b, h) {
-		return nil, errKey
-	}
-	return b, nil
-}
-
-func (keys KeySet) validate() error {
-	if len(keys) == 0 {
-		return nil
-	}
-	if len(keys) > MaxFiles || keys["master"].Type != "age" || keys["operator"].Type != "age" || keys["machine"].Type != "ssh" {
-		return errors.New("Key resources require master and operator age identities and a machine SSH key")
+func validateKeys(keys coreapi.KeySet) error {
+	if len(keys) > MaxFiles {
+		return errors.New("too many YAML resources")
 	}
 	total := 0
-	for name, k := range keys {
-		total += len(k.Encrypted)
-		if !Name(name) || total > MaxBundle {
-			return errKey
-		}
-		switch k.Type {
-		case "age":
-			if name != "master" && name != "operator" {
-				return errKey
-			}
-		case "registry", "ssh", "known-hosts", "wireguard", "talos":
-		default:
-			return errKey
-		}
-		if _, err := k.Ciphertext(); err != nil {
-			return err
+	for _, key := range keys {
+		total += len(key.Encrypted)
+		if total > MaxBundle {
+			return coreapi.ErrKey
 		}
 	}
-	return nil
+	return keys.Validate()
 }
 
 func (r location) isKey() bool {
 	return r.doc.ID().GroupKind() == (GroupKind{CoreGroup, "Key"})
 }
 
-func keysIn(rr []location) (KeySet, error) {
-	var keys KeySet
+func keysIn(rr []location) (coreapi.KeySet, error) {
+	var keys coreapi.KeySet
 	for _, r := range rr {
 		if !r.isKey() {
 			continue
 		}
-		var key Key
+		var key coreapi.Key
 		if content(r, &key) != nil || len(r.doc.Spec.Content) != 4 {
-			return nil, errKey
+			return nil, coreapi.ErrKey
 		}
 		if keys == nil {
-			keys = KeySet{}
+			keys = coreapi.KeySet{}
 		}
 		keys[r.doc.Metadata.Name] = key
 	}
-	if err := keys.validate(); err != nil {
+	if err := validateKeys(keys); err != nil {
 		return nil, err
 	}
 	return keys, nil
 }
 
 // Keys returns nil when the instance contains no encrypted identities.
-func (f Files) Keys() (KeySet, error) {
+func (f Files) Keys() (coreapi.KeySet, error) {
 	if len(f) == 0 {
 		return nil, nil
 	}
@@ -102,11 +62,11 @@ func (f Files) Keys() (KeySet, error) {
 
 // PutKeys requires the complete desired set. Existing keys stay in place,
 // new ones follow the master key, and a failed edit leaves all files unchanged.
-func (f Files) PutKeys(keys KeySet) error {
+func (f Files) PutKeys(keys coreapi.KeySet) error {
 	if f == nil {
 		return errors.New("missing output files")
 	}
-	if err := keys.validate(); err != nil {
+	if err := validateKeys(keys); err != nil {
 		return err
 	}
 	var rr []location

@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -52,12 +53,12 @@ func TestIsolatedWorkloadLifecycle(t *testing.T) {
 	ctx := t.Context()
 	writes := 0
 	c := fakeWorkloads(t, &writes)
-	apps := map[string]intent.Application{"web": {Namespace: intent.IsolatedNamespace}}
+	apps := map[string]coreapi.Application{"web": {Namespace: coreapi.IsolatedNamespace}}
 	uids := map[string]string{"web": workloadUID}
-	target := intent.ApplicationNamespace("web")
-	installer := client.ObjectKey{Namespace: intent.DefaultWorkloads, Name: target}
-	runtime := client.ObjectKey{Namespace: target, Name: intent.ApplicationAccount(workloadUID)}
-	binding := client.ObjectKey{Namespace: target, Name: intent.ApplicationInstaller}
+	target := coreapi.ApplicationNamespace("web")
+	installer := client.ObjectKey{Namespace: coreapi.DefaultWorkloads, Name: target}
+	runtime := client.ObjectKey{Namespace: target, Name: coreapi.ApplicationAccount(workloadUID)}
+	binding := client.ObjectKey{Namespace: target, Name: coreapi.ApplicationInstaller}
 	reconcile := func() {
 		t.Helper()
 		if err := reconcileWorkloads(ctx, c, c, workloadInstance, apps, uids); err != nil {
@@ -79,7 +80,7 @@ func TestIsolatedWorkloadLifecycle(t *testing.T) {
 		t.Fatal("converged boundary changed")
 	}
 	release := controller.Resource("HelmRelease")
-	release.SetNamespace(intent.DefaultWorkloads)
+	release.SetNamespace(coreapi.DefaultWorkloads)
 	release.SetName("web")
 	release.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: intent.APIVersion("Application"), Kind: "Application", Name: "web", UID: workloadUID, Controller: new(true)}})
 	release.Object["spec"] = map[string]any{"serviceAccountName": target, "storageNamespace": target, "targetNamespace": target}
@@ -108,7 +109,7 @@ func TestIsolatedWorkloadLifecycle(t *testing.T) {
 		t.Fatal("old runtime survived", err)
 	}
 	reconcile()
-	if err := c.Get(ctx, installer, &account); err != nil || account.Labels[intent.ApplicationUIDLabel] != uids["web"] {
+	if err := c.Get(ctx, installer, &account); err != nil || account.Labels[coreapi.ApplicationUIDLabel] != uids["web"] {
 		t.Fatal("replacement installer mismatch", err)
 	}
 	delete(apps, "web")
@@ -125,8 +126,8 @@ func TestSharedWorkloadOwnership(t *testing.T) {
 	ctx := t.Context()
 	writes := 0
 	c := fakeWorkloads(t, &writes)
-	apps := map[string]intent.Application{"one": {Namespace: "git"}, "two": {Namespace: "git"}}
-	target := intent.WorkloadPrefix + "git"
+	apps := map[string]coreapi.Application{"one": {Namespace: "git"}, "two": {Namespace: "git"}}
+	target := coreapi.WorkloadPrefix + "git"
 	run := func() error { return reconcileWorkloads(ctx, c, c, workloadInstance, apps, nil) }
 	if err := run(); err != nil {
 		t.Fatal(err)
@@ -137,7 +138,7 @@ func TestSharedWorkloadOwnership(t *testing.T) {
 		t.Fatal("withdrawal affected remaining tenant", err)
 	}
 	var role rbac.RoleBinding
-	if err := c.Get(ctx, client.ObjectKey{Namespace: target, Name: intent.ApplicationInstaller}, &role); err != nil {
+	if err := c.Get(ctx, client.ObjectKey{Namespace: target, Name: coreapi.ApplicationInstaller}, &role); err != nil {
 		t.Fatal(err)
 	}
 	role.Subjects[0].Name = "foreign"
@@ -154,12 +155,12 @@ func TestWorkloadInterruptedCreation(t *testing.T) {
 	ctx := t.Context()
 	writes := 0
 	c := fakeWorkloads(t, &writes)
-	apps := map[string]intent.Application{"web": {Namespace: intent.IsolatedNamespace}}
+	apps := map[string]coreapi.Application{"web": {Namespace: coreapi.IsolatedNamespace}}
 	uids := map[string]string{"web": workloadUID}
-	target := intent.ApplicationNamespace("web")
+	target := coreapi.ApplicationNamespace("web")
 	broken := interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-			if obj.GetNamespace() == target && obj.GetName() == intent.ApplicationAccount(workloadUID) {
+			if obj.GetNamespace() == target && obj.GetName() == coreapi.ApplicationAccount(workloadUID) {
 				return errors.New("interrupted")
 			}
 			return c.Create(ctx, obj, opts...)
@@ -168,13 +169,13 @@ func TestWorkloadInterruptedCreation(t *testing.T) {
 	if err := reconcileWorkloads(ctx, c, broken, workloadInstance, apps, uids); err == nil {
 		t.Fatal("expected interruption")
 	}
-	if err := c.Get(ctx, client.ObjectKey{Namespace: intent.DefaultWorkloads, Name: target}, &core.ServiceAccount{}); !apierrors.IsNotFound(err) {
+	if err := c.Get(ctx, client.ObjectKey{Namespace: coreapi.DefaultWorkloads, Name: target}, &core.ServiceAccount{}); !apierrors.IsNotFound(err) {
 		t.Fatal("activated installer before runtime", err)
 	}
 	if err := reconcileWorkloads(ctx, c, c, workloadInstance, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Get(ctx, client.ObjectKey{Namespace: target, Name: intent.ApplicationInstaller}, &rbac.RoleBinding{}); !apierrors.IsNotFound(err) {
+	if err := c.Get(ctx, client.ObjectKey{Namespace: target, Name: coreapi.ApplicationInstaller}, &rbac.RoleBinding{}); !apierrors.IsNotFound(err) {
 		t.Fatal("left a dormant binding", err)
 	}
 }
@@ -182,7 +183,7 @@ func TestWorkloadInterruptedCreation(t *testing.T) {
 func TestForeignWorkloadNamespace(t *testing.T) {
 	ctx := t.Context()
 	writes := 0
-	target := intent.WorkloadPrefix + intent.DefaultNamespace
+	target := coreapi.WorkloadPrefix + coreapi.DefaultNamespace
 	c := fakeWorkloads(t, &writes, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: target, UID: "other"}})
 	if err := reconcileWorkloads(ctx, c, c, workloadInstance, nil, nil); err == nil || writes != 0 {
 		t.Fatal("adopted existing namespace", err)

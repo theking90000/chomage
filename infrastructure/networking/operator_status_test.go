@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 func TestRecoveryAndOutboundPeersCanRoam(t *testing.T) {
@@ -12,12 +12,12 @@ func TestRecoveryAndOutboundPeersCanRoam(t *testing.T) {
 	for _, k := range keys {
 		defer clear(k)
 	}
-	op := intent.WireGuardPeer{PublicKey: m.Nodes["metal"].PublicKey, Address: "10.68.0.254"}
-	hub := intent.WireGuardPeer{PublicKey: m.Nodes["hub"].PublicKey, Address: "10.68.0.1"}
-	spoke := intent.WireGuardPeer{PublicKey: m.Nodes["nat"].PublicKey, Address: "10.68.0.2"}
-	network := &intent.ResolvedNetwork{
+	op := networkplan.WireGuardPeer{PublicKey: m.Nodes["metal"].PublicKey, Address: "10.68.0.254"}
+	hub := networkplan.WireGuardPeer{PublicKey: m.Nodes["hub"].PublicKey, Address: "10.68.0.1"}
+	spoke := networkplan.WireGuardPeer{PublicKey: m.Nodes["nat"].PublicKey, Address: "10.68.0.2"}
+	network := &networkplan.ResolvedNetwork{
 		Members: m.Members, Endpoint: m.Endpoint.String(), Subnet: "10.68.0.0/24", Hub: "hub", Operator: &op,
-		Peers: map[string]intent.WireGuardPeer{"hub": hub, "nat": spoke},
+		Peers: map[string]networkplan.WireGuardPeer{"hub": hub, "nat": spoke},
 	}
 	peers := []PeerStatus{
 		{PublicKey: op.PublicKey, PersistentKeepaliveInterval: "0s", AllowedIPs: []string{op.Address + "/32"}},

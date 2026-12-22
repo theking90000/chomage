@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 const uuid = "e637fcec-94c6-40da-8eac-a2d819180051"
@@ -23,7 +23,7 @@ const biosType = "21686148-6449-6e6f-744e-656564454649"
 func target() Target {
 	return Target{
 		Address: "192.0.2.10", Arch: "amd64", Firmware: "bios", Link: "eth0",
-		Identity: intent.Identity{UUID: uuid, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 10 << 30},
+		Identity: coreapi.Identity{UUID: uuid, MAC: "02:00:00:00:00:10", Disk: "/dev/vda", Bytes: 10 << 30},
 	}
 }
 

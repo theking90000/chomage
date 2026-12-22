@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
@@ -220,7 +221,7 @@ func TestEmptyClone(t *testing.T) {
 	if c.Cluster.Name != "test-cluster" || c.GitOps == nil || c.GitOps.Repository != sshRepo || !c.GitOps.SingleBranch() {
 		t.Fatal("origin missing from template")
 	}
-	if c.Registries["chomage"] != (intent.Registry{Repository: intent.DefaultRegistry}) ||
+	if c.Registries["chomage"] != (coreapi.Registry{Repository: intent.DefaultRegistry}) ||
 		c.DeliveryPrerequisites() == nil ||
 		c.PlatformRef() != "" || len(c.Applications) != 0 || bytes.Contains(files[intent.RootFile], []byte("---")) {
 		t.Fatal("expected a default Registry without an initial release")

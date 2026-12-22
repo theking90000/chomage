@@ -3,32 +3,32 @@ package source
 import (
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 // Application returns an invalid declaration for malformed optional fields
 // so they cannot silently select a different release.
-func Application(live map[string]any) intent.Application {
+func Application(live map[string]any) coreapi.Application {
 	spec, _ := live["spec"].(map[string]any)
-	var app intent.Application
+	var app coreapi.Application
 	pkg, _ := spec["package"].(map[string]any)
 	if len(pkg) != 2 {
-		return intent.Application{}
+		return coreapi.Application{}
 	}
 	app.Package.Registry, _ = pkg["registry"].(string)
 	app.Package.Name, _ = pkg["name"].(string)
 	app.Version, _ = spec["version"].(string)
 	app.Digest, _ = spec["digest"].(string)
 	app.Namespace, _ = spec["namespace"].(string)
-	if _, present := spec["namespace"]; present && (app.Namespace == "" || !intent.ValidNamespace(app.Namespace)) {
-		return intent.Application{}
+	if _, present := spec["namespace"]; present && (app.Namespace == "" || !coreapi.ValidNamespace(app.Namespace)) {
+		return coreapi.Application{}
 	}
 	app.Values, _ = spec["values"].(map[string]any)
 	if _, present := spec["digest"]; present && app.Digest == "" {
-		return intent.Application{}
+		return coreapi.Application{}
 	}
 	if _, present := spec["values"]; present && app.Values == nil {
-		return intent.Application{}
+		return coreapi.Application{}
 	}
 	return app
 }
@@ -74,7 +74,7 @@ func RevisionMatches(live map[string]any, kind, revision string) bool {
 	case "OCIRepository":
 		artifact, _ := status["artifact"].(map[string]any)
 		got, _ := artifact["revision"].(string)
-		return intent.Digest(revision) && (got == revision || strings.HasSuffix(got, "@"+revision))
+		return coreapi.Digest(revision) && (got == revision || strings.HasSuffix(got, "@"+revision))
 	case "Kustomization":
 		return revision != "" && status["lastAppliedRevision"] == revision &&
 			(status["lastAttemptedRevision"] == nil || status["lastAttemptedRevision"] == revision)

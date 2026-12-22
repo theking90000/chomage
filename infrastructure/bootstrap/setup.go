@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/scaffold"
@@ -23,7 +24,7 @@ func exportConfig(ctx context.Context, args []string, out io.Writer) error {
 		_, err := fmt.Fprintln(out, "Usage\n  "+usage+"\nWrites a private wg-quick configuration or a 24-hour KubernetesAccess kubeconfig to stdout. Both include private keys. Run chomage before exporting a kubeconfig.")
 		return err
 	}
-	if len(args) != 2 || !intent.Name(args[1]) {
+	if len(args) != 2 || !coreapi.Name(args[1]) {
 		return errors.New("use " + usage)
 	}
 	var data []byte

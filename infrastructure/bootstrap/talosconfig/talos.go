@@ -19,6 +19,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/validation"
 	yaml "go.yaml.in/yaml/v4"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
@@ -75,7 +77,7 @@ type Request struct {
 }
 
 func hostAddress(a netip.Addr) bool {
-	return intent.Address(a.String()) && !pods.Contains(a) && !services.Contains(a)
+	return coreapi.Address(a.String()) && !pods.Contains(a) && !services.Contains(a)
 }
 
 func (r Request) valid() bool {
@@ -83,7 +85,7 @@ func (r Request) valid() bool {
 }
 
 func (r Request) validTarget() bool {
-	if !intent.Name(r.Name) || !intent.Name(r.Hostname) || (r.Role != "controlplane" && r.Role != "worker") ||
+	if !coreapi.Name(r.Name) || !coreapi.Name(r.Hostname) || (r.Role != "controlplane" && r.Role != "worker") ||
 		!hostAddress(r.Endpoint) || r.TalosVersion != versions.Talos || r.KubernetesVersion != versions.Kubernetes ||
 		!wholeDisk.MatchString(r.Disk) ||
 		len(r.Installer) > 512 || !image.MatchString(r.Installer) || strings.Contains(r.Installer, "..") ||
@@ -91,7 +93,7 @@ func (r Request) validTarget() bool {
 		return false
 	}
 	for _, a := range r.AdditionalSANs {
-		if !intent.Address(a.String()) {
+		if !coreapi.Address(a.String()) {
 			return false
 		}
 	}
@@ -107,7 +109,7 @@ func (r Request) validTarget() bool {
 		return false
 	}
 	if r.operatorKey != "" && (r.Role != "controlplane" || !r.AdminIPv4.Addr().IsPrivate() ||
-		r.Endpoint != r.MeshIP && r.meshHash == ([32]byte{}) || !intent.TunnelKey(r.operatorKey)) {
+		r.Endpoint != r.MeshIP && r.meshHash == ([32]byte{}) || !networkplan.TunnelKey(r.operatorKey)) {
 		return false
 	}
 	if r.NodeCount == 1 {

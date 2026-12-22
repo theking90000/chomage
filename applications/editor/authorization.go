@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/editor"
@@ -125,7 +127,7 @@ func (s *server) access(ctx context.Context, id editor.Identity, checks []permis
 		}
 	}
 	if discover {
-		selected, _ := intent.Discover(ctx, s.getObject, s.listObjects)
+		selected, _ := definitions.Discover(ctx, intent.DistributionCatalog(), s.getObject, s.listObjects)
 		if selected != nil {
 			return authorization{s, selected}
 		}
@@ -215,7 +217,7 @@ func requested(ops []editor.Operation) ([]permission, error) {
 	var checks []permission
 	for _, op := range ops {
 		id := op.Identity()
-		if !intent.Name(id.Name) || id.Group == "" || id.Kind == "" {
+		if !coreapi.Name(id.Name) || id.Group == "" || id.Kind == "" {
 			return nil, errAccess
 		}
 		switch op.Op {
@@ -255,18 +257,18 @@ func applicationAccess(id editor.Identity, old, next map[string]any, verb string
 	if old != nil && next != nil && !reflect.DeepEqual(old["namespace"], next["namespace"]) {
 		return permission{}, errAccess
 	}
-	if id.Name == intent.PlatformName {
+	if id.Name == coreapi.PlatformName {
 		return permission{id, verb, "platform"}, nil
 	}
 	spec := next
 	if spec == nil {
 		spec = old
 	}
-	if _, exists := spec["namespace"]; !exists || spec["namespace"] == intent.DefaultNamespace {
+	if _, exists := spec["namespace"]; !exists || spec["namespace"] == coreapi.DefaultNamespace {
 		return permission{}, nil
 	}
 	group, _ := spec["namespace"].(string)
-	if group == "" || group == intent.IsolatedNamespace || !intent.ValidNamespace(group) {
+	if group == "" || group == coreapi.IsolatedNamespace || !coreapi.ValidNamespace(group) {
 		return permission{}, errAccess
 	}
 	access := permission{intent.ID("Application", group), verb, "namespace"}
@@ -274,7 +276,7 @@ func applicationAccess(id editor.Identity, old, next map[string]any, verb string
 		// Only the resulting pin change qualifies for the narrower grant.
 		pinned := maps.Clone(old)
 		pinned["version"], pinned["digest"] = next["version"], next["digest"]
-		if digest, _ := next["digest"].(string); intent.Digest(digest) && reflect.DeepEqual(pinned, next) {
+		if digest, _ := next["digest"].(string); coreapi.Digest(digest) && reflect.DeepEqual(pinned, next) {
 			access.subresource = "pin"
 		}
 	}
@@ -373,7 +375,7 @@ func delegableKey(spec map[string]any) bool {
 }
 
 func platformRegistry(all specs, name string) bool {
-	app := all[intent.ID("Application", intent.PlatformName)]
+	app := all[intent.ID("Application", coreapi.PlatformName)]
 	pkg, _ := app["package"].(map[string]any)
 	return pkg["registry"] == name
 }

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 func TestDeliveryScope(t *testing.T) {
 	k, _ := fixture(t, "complete", true)
 	must(t, k.checkScope())
-	k.config.Registries["packages"] = intent.Registry{Repository: "other.example.org/charts"}
+	k.config.Registries["packages"] = coreapi.Registry{Repository: "other.example.org/charts"}
 	if k.checkScope() == nil {
 		t.Fatal("scope followed shared registry map")
 	}

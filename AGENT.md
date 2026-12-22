@@ -105,7 +105,7 @@ Consult the [ownership matrix](.github/OWNERSHIP.md) before changing a writer. U
 | Access controller | Reconcile workload namespaces, identities, installers and grants for Flux and isolated providers. Retain namespaces after uninstall. |
 | Updater | Observe approved Registries, report Registry and UpdatePolicy status and request authorized pin edits through the editor. |
 | Permission controller | Compare declared grants with live Roles and bindings and report differences. |
-| Network controller | Share the [network plan](configuration/intent/network_plan.go) with the CLI and report status. Only the CLI verifies and changes Talos interfaces. |
+| Network controller | Share the [network plan](applications/networking/plan/plan.go) with the CLI and report status. Only the CLI verifies and changes Talos interfaces. |
 | Kubernetes and Talos | Kubernetes schedules and maintains workloads. Talos manages the host OS and Kubernetes node services. |
 
 ### Protect delegated effects and recovery

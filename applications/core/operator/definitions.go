@@ -9,6 +9,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -17,13 +19,13 @@ import (
 // Helm needs the original chart archive. Flux extracts the same digest for
 // Kustomize with only crds/*.yaml included. Workload installers have no
 // permission to install or change cluster-wide resource definitions.
-func (c applicationController) reconcileDefinitions(ctx context.Context, app *object, instance string, r intent.Registry, path, digest string) (string, error) {
+func (c applicationController) reconcileDefinitions(ctx context.Context, app *object, instance string, r coreapi.Registry, path, digest string) (string, error) {
 	name, uid := app.GetName(), string(app.GetUID())
 	registry := source.Application(app.Object).Package.Registry
-	labels := map[string]string{intent.ApplicationLabel: name, intent.ApplicationUIDLabel: uid, "chomage.dev/instance": instance, intent.RegistryLabel: registry}
-	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: intent.DefinitionName(name)}
+	labels := map[string]string{coreapi.ApplicationLabel: name, coreapi.ApplicationUIDLabel: uid, "chomage.dev/instance": instance, coreapi.RegistryLabel: registry}
+	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: definitions.Name(name)}
 	src, sync := controller.Resource("OCIRepository"), controller.Resource("Kustomization")
-	specs := []fields{intent.DefinitionSource(path, digest, registry, r.Credential), intent.DefinitionSync(name, uid, instance)}
+	specs := []fields{definitions.Source(path, digest, registry, r.Credential), definitions.Sync(name, uid, instance)}
 	objects := []*object{src, sync}
 	missing := [2]bool{}
 	// Check both identities before changing the source behind a live sync.
@@ -65,7 +67,7 @@ func (c applicationController) reconcileDefinitions(ctx context.Context, app *ob
 	if changed {
 		return "WaitingForDefinitions", nil
 	}
-	if intent.DefinitionsReady(src.Object, sync.Object, digest) {
+	if definitions.Ready(src.Object, sync.Object, digest) {
 		return "", nil
 	}
 	for _, o := range objects {

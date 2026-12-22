@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -48,7 +49,7 @@ func privateFile(path string) ([]byte, error) {
 // must not allow a changed destination to inherit a verified write.
 type deliveryScope struct {
 	cluster                           intent.Cluster
-	git                               intent.GitOps
+	git                               coreapi.GitOps
 	revision, controlPlanes, platform string
 	declarations                      [sha256.Size]byte
 }
@@ -65,11 +66,11 @@ func (k client) scope() (deliveryScope, error) {
 		planes[i] = name + "=" + c.Machines[name].Identity.UUID
 	}
 	declarations, err := json.Marshal(struct {
-		Applications     map[string]intent.Application
+		Applications     map[string]coreapi.Application
 		Permissions      map[string]editorapi.Permission
 		UpdatePolicies   map[string]updaterapi.UpdatePolicy
-		KubernetesAccess map[string]intent.KubernetesAccess
-		Registries       map[string]intent.Registry
+		KubernetesAccess map[string]coreapi.KubernetesAccess
+		Registries       map[string]coreapi.Registry
 	}{c.Applications, c.Permissions, c.UpdatePolicies, c.KubernetesAccess, c.Registries})
 	if err != nil {
 		return deliveryScope{}, errors.New("invalid delivery declarations")

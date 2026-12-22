@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/cel-go/cel"
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 func TestPlatformDigestPolicy(t *testing.T) {
@@ -66,9 +66,9 @@ func TestLocalApplicationPolicy(t *testing.T) {
 	}
 	type fields = map[string]any
 	for _, change := range []string{"private", "public", "releaseName", "serviceAccountName", "kubeConfig", "storageNamespace", "targetNamespace", "chartRef", "url", "sourceRef", "proxySecretRef", "secretRef", "path", "ref", "credential"} {
-		source := fields{"url": "oci://example.org/team/http", "ref": fields{"tag": "1.0.0"}, "secretRef": fields{"name": intent.ChartSecret("packages")}}
+		source := fields{"url": "oci://example.org/team/http", "ref": fields{"tag": "1.0.0"}, "secretRef": fields{"name": coreapi.ChartSecret("packages")}}
 		data := fields{"packages": "example.org/team", "packages.credential": "pull"}
-		ns := intent.ApplicationNamespace("console")
+		ns := coreapi.ApplicationNamespace("console")
 		spec := fields{"releaseName": "console", "serviceAccountName": ns, "storageNamespace": ns, "targetNamespace": ns, "chart": fields{"kind": "OCIRepository", "spec": source}}
 		allowed := change == "private" || change == "public"
 		switch change {

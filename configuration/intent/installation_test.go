@@ -3,15 +3,17 @@ package intent
 import (
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 func waitingWorkers(t *testing.T) Config {
 	t.Helper()
 	c := enrollment(t)
 	c.Tunnel = managementNetwork(t)
-	c.Machines["west"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.11"}}
-	c.Machines["arm"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.12"}}
+	c.Machines["west"] = coreapi.Machine{Role: "worker", Provisioning: &coreapi.Provisioning{Address: "192.168.10.11"}}
+	c.Machines["arm"] = coreapi.Machine{Role: "worker", Provisioning: &coreapi.Provisioning{Address: "192.168.10.12"}}
 	return c
 }
 
@@ -37,7 +39,7 @@ func TestWaitingWorkersAreNotMembers(t *testing.T) {
 	if c.ValidateCredentials() != nil || c.InstallTarget() != "beacon" {
 		t.Fatal("waiting declarations prevented first boot")
 	}
-	c.Machines["west"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.12"}}
+	c.Machines["west"] = coreapi.Machine{Role: "worker", Provisioning: &coreapi.Provisioning{Address: "192.168.10.12"}}
 	if c.ValidateCredentials() == nil {
 		t.Fatal("duplicate waiting IP")
 	}
@@ -55,7 +57,7 @@ func TestWorkerProjectionPreservesClusterIdentity(t *testing.T) {
 	if err := c.ValidateCredentials(); err == nil {
 		t.Fatal("lost worker peer was treated as a fresh declaration")
 	}
-	c.Tunnel.Peers["west"] = WireGuardPeer{Address: "10.68.0.2", PublicKey: testTunnelKey(t, 2)}
+	c.Tunnel.Peers["west"] = networkplan.WireGuardPeer{Address: "10.68.0.2", PublicKey: testTunnelKey(t, 2)}
 	c.Cluster.Trust.Joining = "west"
 	for _, stage := range []string{Prepared, Installing} {
 		c.Cluster.Trust.Pending = stage
@@ -88,8 +90,8 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 	c := enrollment(t)
 	pins := c.Cluster.Trust
 	c.Cluster.Trust = Trust{}
-	c.Machines["west"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.11"}}
-	c.Machines["arm"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.12"}}
+	c.Machines["west"] = coreapi.Machine{Role: "worker", Provisioning: &coreapi.Provisioning{Address: "192.168.10.11"}}
+	c.Machines["arm"] = coreapi.Machine{Role: "worker", Provisioning: &coreapi.Provisioning{Address: "192.168.10.12"}}
 	c.Networks = map[string]networkingapi.Network{"backbone": {Subnet: "10.68.0.0/24"}}
 	c.NetworkMembers = map[string]networkingapi.NetworkMember{
 		"beacon": {Machine: "beacon", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.10:51820", Key: "hub"},
@@ -97,10 +99,10 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 		"arm":    {Machine: "arm", Network: "backbone", Address: "10.68.0.3", Key: "arm"},
 		"laptop": {Network: "backbone", Address: "10.68.0.4", Key: "laptop"},
 	}
-	c.Registries = map[string]Registry{"packages": {Repository: "registry.example.org/project"}}
-	c.Applications = map[string]Application{"app": {Package: Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "west"}}}
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/project"}}
+	c.Applications = map[string]coreapi.Application{"app": {Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "west"}}}
 	public := map[string]string{}
-	keys := KeySet{}
+	keys := coreapi.KeySet{}
 	for i, name := range []string{"hub", "west", "arm", "laptop", "recovery-wireguard"} {
 		public[name] = testTunnelKey(t, byte(i+1))
 		keys[name] = testKeys(t)["private-data"]
@@ -117,7 +119,7 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 	if _, err := Split(base); err == nil {
 		t.Fatal("serialized a resolved runtime configuration")
 	}
-	state := Installation{Machines: map[string]Machine{"beacon": c.Machines["beacon"]}, SystemUID: pins.SystemUID}
+	state := Installation{Machines: map[string]coreapi.Machine{"beacon": c.Machines["beacon"]}, SystemUID: pins.SystemUID}
 	view := state.View(base)
 	if err := view.Validate(); err != nil {
 		t.Fatal(err)
@@ -125,7 +127,7 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 	if len(base.Tunnel.Peers) != 3 || len(view.Tunnel.Peers) != 1 || view.Tunnel.External["10.68.0.4"] != public["laptop"] || c.Tunnel != nil || c.Cluster.Trust != (Trust{}) {
 		t.Fatal("incorrect projection or mutated intent")
 	}
-	view.Applications = map[string]Application{"app": {Package: Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "missing"}}}
+	view.Applications = map[string]coreapi.Application{"app": {Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: map[string]any{"machine": "missing"}}}
 	if view.Validate() == nil {
 		t.Fatal("accepted a reference absent from the declaration")
 	}
@@ -136,13 +138,13 @@ func TestManagementEndpointFollowsPrivateAddress(t *testing.T) {
 	c.Cluster.Trust = Trust{}
 	c.Networks = map[string]networkingapi.Network{"backbone": {Subnet: "10.68.0.0/24"}}
 	c.NetworkMembers = map[string]networkingapi.NetworkMember{}
-	public, keys := map[string]string{"recovery-wireguard": testTunnelKey(t, 9)}, KeySet{}
+	public, keys := map[string]string{"recovery-wireguard": testTunnelKey(t, 9)}, coreapi.KeySet{}
 	for i, name := range []string{"beacon", "east", "arm", "west"} {
 		role := "controlplane"
 		if name == "west" {
 			role = "worker"
 		}
-		c.Machines[name] = Machine{Role: role, Address: []string{"192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"}[i]}
+		c.Machines[name] = coreapi.Machine{Role: role, Address: []string{"192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"}[i]}
 		member := networkingapi.NetworkMember{Network: "backbone", Machine: name, Key: name, Address: []string{"10.68.0.10", "10.68.0.2", "10.68.0.1", "10.68.0.3"}[i]}
 		if name != "arm" {
 			member.Endpoint = c.Machines[name].Address + ":51820"

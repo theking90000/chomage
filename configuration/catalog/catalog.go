@@ -101,6 +101,26 @@ func (c *Catalog) Kinds() []ResourceKind { return slices.Clone(c.kinds) }
 
 func (c *Catalog) Lookup(id GroupKind) ResourceKind { return c.byKind[id].kind }
 
+// FieldType returns the OpenAPI type and format of a declared property.
+// The path is relative to spec. An unknown field has no type.
+func (c *Catalog) FieldType(id GroupKind, path []string) (string, string) {
+	d, ok := c.byKind[id]
+	if !ok {
+		return "", ""
+	}
+	field := *d.spec
+	for _, name := range path {
+		field, ok = field.Properties[name]
+		if !ok {
+			return "", ""
+		}
+	}
+	if len(field.Type) != 1 {
+		return "", ""
+	}
+	return field.Type[0], field.Format
+}
+
 // ValidateSpec checks the original spec, before a typed decoder can coerce
 // values. OpenAPI errors can include credentials, so never return them verbatim.
 func (c *Catalog) ValidateSpec(id GroupKind, data map[string]any) error {

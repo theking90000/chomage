@@ -21,6 +21,7 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -170,7 +171,7 @@ func recoveryPeers(c intent.Config) (destinations, []byte, error) {
 		ep, parseErr := netip.ParseAddrPort(m.Endpoint)
 		key, keyErr := base64.StdEncoding.Strict().DecodeString(peer.PublicKey)
 		if err != nil || !ip.Is4() || !ip.IsPrivate() || m.Machine != name || m.Address != peer.Address ||
-			parseErr != nil || !intent.TransportSource(ep.Addr().String()) || !intent.TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 ||
+			parseErr != nil || !networkplan.TransportSource(ep.Addr().String()) || !networkplan.TunnelUDPPort(int(ep.Port())) || ep.Port() == 4789 ||
 			keyErr != nil || len(key) != 32 || c.NodeAddress(name) != peer.Address {
 			return nil, nil, errTransport
 		}

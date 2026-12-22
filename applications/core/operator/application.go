@@ -13,6 +13,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -53,7 +55,7 @@ func setupApplication(ctx context.Context, mgr ctrl.Manager) error {
 }
 
 func platformRequest(_ context.Context, o client.Object) []ctrl.Request {
-	return []ctrl.Request{{NamespacedName: client.ObjectKey{Namespace: o.GetNamespace(), Name: intent.PlatformName}}}
+	return []ctrl.Request{{NamespacedName: client.ObjectKey{Namespace: o.GetNamespace(), Name: coreapi.PlatformName}}}
 }
 
 func applicationMachines(o client.Object) []string {
@@ -65,7 +67,7 @@ func applicationMachines(o client.Object) []string {
 
 // A single installer serves all Applications in the same workload namespace.
 func applicationInstallerIndex(o client.Object) []string {
-	if o.GetName() == intent.PlatformName {
+	if o.GetName() == coreapi.PlatformName {
 		return nil
 	}
 	return []string{fluxsource.Application(o.(*object).Object).WorkloadNamespace(o.GetName())}
@@ -97,7 +99,7 @@ func (c applicationController) Reconcile(ctx context.Context, req ctrl.Request) 
 func (c applicationController) reconcile(ctx context.Context, app *object) error {
 	key := client.ObjectKeyFromObject(app)
 	declaration := fluxsource.Application(app.Object)
-	if !ordinaryApplication(app, declaration) && (key.Name != intent.PlatformName || !declaration.ValidPlatform()) {
+	if !ordinaryApplication(app, declaration) && (key.Name != coreapi.PlatformName || !declaration.ValidPlatform()) {
 		return c.status(ctx, app, "InvalidApplication")
 	}
 	registry := controller.Resource("Registry")
@@ -109,7 +111,7 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 		_ = c.status(ctx, app, "RegistryReadFailed")
 		return controller.Diagnostic("read-registry", err)
 	}
-	r := intent.Registry{Repository: controller.SpecString(registry, "repository"), Credential: controller.SpecString(registry, "credential")}
+	r := coreapi.Registry{Repository: controller.SpecString(registry, "repository"), Credential: controller.SpecString(registry, "credential")}
 	if spec, _ := registry.Object["spec"].(fields); !r.Valid() || spec["credential"] != nil && r.Credential == "" {
 		return c.status(ctx, app, "RegistryInvalid")
 	}
@@ -123,24 +125,24 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 	err = c.live.Get(ctx, key, current)
 	missing := apierrors.IsNotFound(err)
 	switch {
-	case missing && key.Name == intent.PlatformName:
+	case missing && key.Name == coreapi.PlatformName:
 		return c.reconcileSource(ctx, app, registry, "oci://"+path, declaration.Digest)
 	case err != nil && !missing:
 		_ = c.status(ctx, app, "ReleaseReadFailed")
 		return controller.Diagnostic("read-helmrelease", err)
 	case !missing && current.GetDeletionTimestamp() != nil:
 		return c.status(ctx, app, "Terminating")
-	case !missing && (key.Name == intent.PlatformName || !ownedByApplication(current, app)):
+	case !missing && (key.Name == coreapi.PlatformName || !ownedByApplication(current, app)):
 		return c.status(ctx, app, "ReleaseNameConflict")
 	}
-	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, intent.DefaultSync) {
+	if !fluxsource.SyncedBy(app.Object, coreapi.PlatformName, coreapi.DefaultSync) {
 		return c.status(ctx, app, "ApplicationOwnershipConflict")
 	}
 	target := declaration.WorkloadNamespace(key.Name)
 	if !missing && (controller.SpecString(current, "targetNamespace") != target || controller.SpecString(current, "storageNamespace") != target || controller.SpecString(current, "serviceAccountName") != target) {
 		return c.status(ctx, app, "ReleasePlacementConflict")
 	}
-	if !fluxsource.SyncedBy(registry.Object, intent.PlatformName, intent.DefaultSync) {
+	if !fluxsource.SyncedBy(registry.Object, coreapi.PlatformName, coreapi.DefaultSync) {
 		return c.status(ctx, app, "RegistryOwnershipConflict")
 	}
 	if ok, err := c.machineReady(ctx, app, declaration); !ok {
@@ -159,7 +161,7 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 		current.Object["spec"] = desired.Object["spec"]
 		err = c.Update(ctx, current)
 	default:
-		digest := intent.DefinitionDigest(current.Object, declaration.Digest)
+		digest := definitions.Digest(current.Object, declaration.Digest)
 		definitions := "WaitingForDefinitions"
 		if digest != "" {
 			definitions, err = c.reconcileDefinitions(ctx, app, instance, r, path, digest)
@@ -201,9 +203,9 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 
 // Read the actual bootstrap decision. Registry status is diagnostic and
 // cannot authorize a release or conceal a failed Helm installation.
-func (c applicationController) authorized(ctx context.Context, app *object, a intent.Application, r intent.Registry, target string) (string, error) {
+func (c applicationController) authorized(ctx context.Context, app *object, a coreapi.Application, r coreapi.Registry, target string) (string, error) {
 	var approval core.ConfigMap
-	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: intent.RegistryApprovals}
+	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: coreapi.RegistryApprovals}
 	err := c.live.Get(ctx, key, &approval)
 	if state, reason, _ := fluxsource.RegistryApproval(&approval, err, a.Package.Registry, r); state != "True" {
 		if client.IgnoreNotFound(err) != nil {
@@ -226,14 +228,14 @@ func (c applicationController) authorized(ctx context.Context, app *object, a in
 		installer.Object["automountServiceAccountToken"] != false {
 		return "", c.status(ctx, app, "InstallerOwnershipConflict")
 	}
-	if a.Namespace == intent.IsolatedNamespace && labels[intent.ApplicationUIDLabel] != string(app.GetUID()) {
+	if a.Namespace == coreapi.IsolatedNamespace && labels[coreapi.ApplicationUIDLabel] != string(app.GetUID()) {
 		return "", c.status(ctx, app, "WaitingForInstaller")
 	}
 	return approval.Labels["chomage.dev/instance"], nil
 }
 
 // A bad reference never authorizes a change to the last owned release.
-func (c applicationController) machineReady(ctx context.Context, app *object, declaration intent.Application) (bool, error) {
+func (c applicationController) machineReady(ctx context.Context, app *object, declaration coreapi.Application) (bool, error) {
 	name, valid := declaration.MachineReference()
 	if !valid {
 		return false, c.status(ctx, app, "InvalidMachineReference")
@@ -255,14 +257,14 @@ func (c applicationController) machineReady(ctx context.Context, app *object, de
 	return true, nil
 }
 
-func ordinaryApplication(app metav1.Object, a intent.Application) bool {
-	return app.GetName() != intent.PlatformName && intent.UUID(string(app.GetUID())) && intent.ValidNamespace(a.Namespace) &&
-		intent.ValidApplication(app.GetName(), a.Package, a.Version) && (a.Digest == "" || intent.Digest(a.Digest))
+func ordinaryApplication(app metav1.Object, a coreapi.Application) bool {
+	return app.GetName() != coreapi.PlatformName && coreapi.UUID(string(app.GetUID())) && coreapi.ValidNamespace(a.Namespace) &&
+		coreapi.ValidApplication(app.GetName(), a.Package, a.Version) && (a.Digest == "" || coreapi.Digest(a.Digest))
 }
 
 // Flux owns the generated OCIRepository. Changing the chart and its values
 // together requires only one conditional HelmRelease write.
-func releaseFor(app metav1.Object, a intent.Application, registry intent.Registry, path string) *object {
+func releaseFor(app metav1.Object, a coreapi.Application, registry coreapi.Registry, path string) *object {
 	name := app.GetName()
 	target := a.WorkloadNamespace(name)
 	// Let Flux recover after a delayed binding or an unavailable dependency.
@@ -274,12 +276,12 @@ func releaseFor(app metav1.Object, a intent.Application, registry intent.Registr
 		"spec": fields{
 			"interval": "10m", "releaseName": name, "serviceAccountName": target,
 			"targetNamespace": target, "storageNamespace": target,
-			"chart":          intent.ChartSource(a, registry, path),
+			"chart":          definitions.ChartSource(a, registry, path),
 			"driftDetection": fields{"mode": "enabled"}, "install": action(), "upgrade": action(),
 		},
 	}}
-	if a.Namespace == intent.IsolatedNamespace {
-		account := intent.ApplicationAccount(string(app.GetUID()))
+	if a.Namespace == coreapi.IsolatedNamespace {
+		account := coreapi.ApplicationAccount(string(app.GetUID()))
 		release.Object["spec"].(fields)["postRenderers"] = []any{fields{"kustomize": fields{"patches": workloadPatches(account)}}}
 	}
 	if a.Values != nil {

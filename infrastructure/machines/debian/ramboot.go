@@ -16,7 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/machines/debian/internal/embedded"
 	"github.com/theking90000/chomage/infrastructure/machines/internal/partition"
@@ -83,7 +84,7 @@ func (req RAMBootRequest) Release() (artifacts.Release, error) {
 	if _, err := req.Target.validate(true); err != nil {
 		return artifacts.Release{}, err
 	}
-	if !intent.UUID(req.ExpectedBootID) || !req.AdminIPv4.Addr().Is4() || req.AdminIPv4.Bits() != 32 ||
+	if !coreapi.UUID(req.ExpectedBootID) || !req.AdminIPv4.Addr().Is4() || req.AdminIPv4.Bits() != 32 ||
 		!req.AdminIPv4.Addr().IsGlobalUnicast() || !netip.MustParseAddr(req.Target.Address).Is4() ||
 		req.Target.Address == req.AdminIPv4.Addr().String() {
 		return artifacts.Release{}, ErrInvalidTarget
@@ -127,7 +128,7 @@ func (req RAMBootRequest) Pin(f Facts) (RAMBootRequest, error) {
 		n := req.Network
 		if !n.Operator.Is4() || !n.Operator.IsPrivate() || !n.Node.Is4() || !n.Node.IsPrivate() ||
 			n.Node == n.Operator || !n.Endpoint.Addr().Is4() || !n.Endpoint.Addr().IsGlobalUnicast() ||
-			!intent.TunnelUDPPort(int(n.Endpoint.Port())) || n.Endpoint.Port() == 4789 {
+			!networkplan.TunnelUDPPort(int(n.Endpoint.Port())) || n.Endpoint.Port() == 4789 {
 			return RAMBootRequest{}, fmt.Errorf("%w, missing private GRUB boot network", ErrPrerequisite)
 		}
 	}

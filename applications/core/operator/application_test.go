@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -31,7 +32,7 @@ func TestRetryDiagnostics(t *testing.T) {
 	app.SetName("web")
 	app.SetNamespace("apps")
 	app.SetUID(testApplicationUID)
-	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": coreapi.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
 	app.SetGeneration(1)
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 	var readErr error
@@ -93,8 +94,8 @@ func applicationInstaller(app *object) *object {
 	sa.Object["automountServiceAccountToken"] = false
 	labels := applicationApproval(app).Labels
 	labels["chomage.dev/owner"] = intent.WorkloadOwner
-	if a.Namespace == intent.IsolatedNamespace {
-		labels[intent.ApplicationUIDLabel] = string(app.GetUID())
+	if a.Namespace == coreapi.IsolatedNamespace {
+		labels[coreapi.ApplicationUIDLabel] = string(app.GetUID())
 	}
 	sa.SetLabels(labels)
 	return sa
@@ -102,16 +103,16 @@ func applicationInstaller(app *object) *object {
 
 func applicationApproval(app *object) *core.ConfigMap {
 	approval := &core.ConfigMap{Data: map[string]string{"packages": "registry.example.org/team", "packages.credential": ""}}
-	approval.Name, approval.Namespace, approval.UID = intent.RegistryApprovals, app.GetNamespace(), testApplicationUID
+	approval.Name, approval.Namespace, approval.UID = coreapi.RegistryApprovals, app.GetNamespace(), testApplicationUID
 	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": testApplicationUID}
 	return approval
 }
 
 func TestPlatformNameReserved(t *testing.T) {
-	for _, name := range []string{"chomage-operator", intent.PlatformName, "chomage-crds", "chomage-editor"} {
+	for _, name := range []string{"chomage-operator", coreapi.PlatformName, "chomage-crds", "chomage-editor"} {
 		app := &metav1.ObjectMeta{Name: name, UID: testApplicationUID}
-		valid := ordinaryApplication(app, intent.Application{Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"})
-		if valid == (name == intent.PlatformName) {
+		valid := ordinaryApplication(app, coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"})
+		if valid == (name == coreapi.PlatformName) {
 			t.Fatal("unexpected application reservation", name)
 		}
 	}
@@ -122,9 +123,9 @@ func TestApplication(t *testing.T) {
 	app := &object{Object: fields{
 		"apiVersion": "chomage.dev/v1", "kind": "Application",
 		"metadata": fields{"name": "web", "namespace": "apps", "uid": testApplicationUID, "generation": int64(1)},
-		"spec":     fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"replicas": int64(2)}, "namespace": intent.IsolatedNamespace, "serviceAccountName": "other", "kubeConfig": fields{}},
+		"spec":     fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"replicas": int64(2)}, "namespace": coreapi.IsolatedNamespace, "serviceAccountName": "other", "kubeConfig": fields{}},
 	}}
-	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": coreapi.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -166,7 +167,7 @@ func TestApplication(t *testing.T) {
 	if reason() != "InstallerOwnershipConflict" || !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
 		t.Fatal("used an unowned installer")
 	}
-	labels[intent.ApplicationUIDLabel] = "30384f4d-bd1f-46a9-9b06-128ec2fae63d"
+	labels[coreapi.ApplicationUIDLabel] = "30384f4d-bd1f-46a9-9b06-128ec2fae63d"
 	installer.SetLabels(labels)
 	check(api.Update(ctx, installer))
 	reconcile()
@@ -179,7 +180,7 @@ func TestApplication(t *testing.T) {
 	h := get()
 	spec := h.Object["spec"].(fields)
 	chart := spec["chart"].(fields)["spec"].(fields)
-	target := intent.ApplicationNamespace(key.Name)
+	target := coreapi.ApplicationNamespace(key.Name)
 	if !metav1.IsControlledBy(h, app) || spec["serviceAccountName"] != target ||
 		spec["targetNamespace"] != target || spec["storageNamespace"] != target || spec["kubeConfig"] != nil ||
 		spec["values"].(fields)["replicas"] != int64(2) || spec["chart"].(fields)["kind"] != "OCIRepository" || chart["url"] != "oci://registry.example.org/team/charts/http" || chart["ref"].(fields)["tag"] != "1.0.0" || chart["secretRef"] != nil {
@@ -191,7 +192,7 @@ func TestApplication(t *testing.T) {
 		kind := p.(fields)["target"].(fields)["kind"].(string)
 		var patch []fields
 		if !kinds[kind] || json.Unmarshal([]byte(p.(fields)["patch"].(string)), &patch) != nil || len(patch) != 2 ||
-			patch[0]["path"] != "/spec/template/spec/serviceAccountName" || patch[0]["value"] != intent.ApplicationAccount(testApplicationUID) ||
+			patch[0]["path"] != "/spec/template/spec/serviceAccountName" || patch[0]["value"] != coreapi.ApplicationAccount(testApplicationUID) ||
 			patch[1]["path"] != "/spec/template/spec/automountServiceAccountToken" || patch[1]["value"] != false {
 			t.Fatal("invalid workload identity patch", kind)
 		}
@@ -316,7 +317,7 @@ func TestApplication(t *testing.T) {
 }
 
 func platformInputs(app, source *object) (*object, *object) {
-	labels := map[string]string{"kustomize.toolkit.fluxcd.io/name": "chomage", "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
+	labels := map[string]string{"kustomize.toolkit.fluxcd.io/name": "chomage", "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync}
 	app.SetLabels(labels)
 	source.Object["spec"].(fields)["url"] = "oci://registry.example.org/team/releases/chomage"
 	source.SetLabels(map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"})
@@ -328,7 +329,7 @@ func platformInputs(app, source *object) (*object, *object) {
 	cluster.Object["spec"] = fields{"operator": fields{"selfUpdate": true}}
 	sync := controller.Resource("Kustomization")
 	sync.SetName("chomage")
-	sync.SetNamespace(intent.DefaultSync)
+	sync.SetNamespace(coreapi.DefaultSync)
 	sync.SetGeneration(2)
 	sync.SetLabels(source.GetLabels())
 	sync.Object["spec"] = fields{"targetNamespace": app.GetNamespace(), "sourceRef": fields{"kind": "GitRepository", "name": "chomage"}}
@@ -364,7 +365,7 @@ func TestPlatformTransition(t *testing.T) {
 			ctx := t.Context()
 			app := controller.Resource("Application")
 			app.SetNamespace("apps")
-			app.SetName(intent.PlatformName)
+			app.SetName(coreapi.PlatformName)
 			app.SetUID(testApplicationUID)
 			app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "releases/chomage"}, "digest": "sha256:" + strings.Repeat("d", 64), "version": "1.0.0"}
 			source := controller.Resource("OCIRepository")
@@ -520,7 +521,7 @@ func TestMachineDependency(t *testing.T) {
 	app.SetName("welcome")
 	app.SetNamespace("apps")
 	app.SetUID(testApplicationUID)
-	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": coreapi.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"machine": "one"}}
 	machine := controller.Resource("Machine")
 	machine.SetName("one")
@@ -603,7 +604,7 @@ func TestRegistryApprovalAndDelivery(t *testing.T) {
 	app.SetName("web")
 	app.SetUID(testApplicationUID)
 	app.SetGeneration(1)
-	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": coreapi.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 	registry := packageRegistry(app)
 	// The cached Registry condition says approved. No live approval exists.
@@ -663,7 +664,7 @@ func TestSharedInstaller(t *testing.T) {
 		app.SetName(name)
 		app.SetNamespace("apps")
 		app.SetUID(testApplicationUID)
-		app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
+		app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": coreapi.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
 		app.SetGeneration(1)
 		app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 		if i < 2 {

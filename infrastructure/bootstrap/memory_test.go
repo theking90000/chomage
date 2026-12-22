@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -111,7 +112,7 @@ func TestCoreDNSReadbackAndResume(t *testing.T) {
 }
 
 func TestPlanMemoryPerControlPlane(t *testing.T) {
-	c := intent.Config{Machines: map[string]intent.Machine{
+	c := intent.Config{Machines: map[string]coreapi.Machine{
 		"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"},
 	}}
 	d := observe.Discovery{ControlPlaneMemory: map[string]map[string]string{

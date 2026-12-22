@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -30,14 +31,14 @@ type apiGrant struct {
 
 func grantFor(instance, name, uid string) apiGrant {
 	labels := map[string]string{flux.OwnerLabel: intent.WorkloadOwner, flux.InstanceLabel: instance}
-	subject := rbac.Subject{Kind: "ServiceAccount", Namespace: intent.DefaultSync, Name: flux.ExtensionReconciler}
+	subject := rbac.Subject{Kind: "ServiceAccount", Namespace: coreapi.DefaultSync, Name: flux.ExtensionReconciler}
 	if app, ok := strings.CutPrefix(name, apiPrefix); ok {
-		labels[intent.ApplicationLabel] = app
-		labels[intent.ApplicationUIDLabel] = uid
-		subject.Namespace = intent.ApplicationNamespace(app)
-		subject.Name = intent.ApplicationAccount(uid)
+		labels[coreapi.ApplicationLabel] = app
+		labels[coreapi.ApplicationUIDLabel] = uid
+		subject.Namespace = coreapi.ApplicationNamespace(app)
+		subject.Name = coreapi.ApplicationAccount(uid)
 	}
-	meta := metav1.ObjectMeta{Name: name, Namespace: intent.DefaultWorkloads, Labels: labels}
+	meta := metav1.ObjectMeta{Name: name, Namespace: coreapi.DefaultWorkloads, Labels: labels}
 	return apiGrant{role: &rbac.Role{ObjectMeta: meta}, binding: &rbac.RoleBinding{
 		ObjectMeta: *meta.DeepCopy(), RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: name}, Subjects: []rbac.Subject{subject},
 	}}
@@ -49,8 +50,8 @@ func syncRule(group, plural string) rbac.PolicyRule {
 
 // Flux writes declarations. Only the isolated provider can observe its own
 // kinds and report status, and that grant belongs to one Application UID.
-func desiredGrants(instance string, apps map[string]intent.Application, uids map[string]string, selected *catalog.Catalog) (map[string]apiGrant, error) {
-	if selected == nil || !intent.UUID(instance) {
+func desiredGrants(instance string, apps map[string]coreapi.Application, uids map[string]string, selected *catalog.Catalog) (map[string]apiGrant, error) {
+	if selected == nil || !coreapi.UUID(instance) {
 		return nil, errors.New("missing extension inventory")
 	}
 	result := map[string]apiGrant{}
@@ -58,12 +59,12 @@ func desiredGrants(instance string, apps map[string]intent.Application, uids map
 	for _, d := range selected.ApplicationDefinitions() {
 		name := d.Application
 		a, ok := apps[name]
-		if !ok || !intent.Name(name) || name == intent.PlatformName || !intent.UUID(uids[name]) {
+		if !ok || !coreapi.Name(name) || name == coreapi.PlatformName || !coreapi.UUID(uids[name]) {
 			return nil, errors.New("unverified API provider")
 		}
 		g, plural := d.Spec.Group, d.Spec.Names.Plural
 		sync.role.Rules = append(sync.role.Rules, syncRule(g, plural))
-		if a.Namespace != intent.IsolatedNamespace {
+		if a.Namespace != coreapi.IsolatedNamespace {
 			continue
 		}
 		id := apiPrefix + name
@@ -88,10 +89,10 @@ func desiredGrants(instance string, apps map[string]intent.Application, uids map
 func observedGrants(ctx context.Context, live client.Reader, instance string) (map[string]apiGrant, error) {
 	var roles rbac.RoleList
 	var bindings rbac.RoleBindingList
-	if err := live.List(ctx, &roles, client.InNamespace(intent.DefaultWorkloads)); err != nil {
+	if err := live.List(ctx, &roles, client.InNamespace(coreapi.DefaultWorkloads)); err != nil {
 		return nil, err
 	}
-	if err := live.List(ctx, &bindings, client.InNamespace(intent.DefaultWorkloads)); err != nil {
+	if err := live.List(ctx, &bindings, client.InNamespace(coreapi.DefaultWorkloads)); err != nil {
 		return nil, err
 	}
 	if roles.Continue != "" || bindings.Continue != "" || roles.RemainingItemCount != nil && *roles.RemainingItemCount != 0 || bindings.RemainingItemCount != nil && *bindings.RemainingItemCount != 0 {
@@ -99,11 +100,11 @@ func observedGrants(ctx context.Context, live client.Reader, instance string) (m
 	}
 	managed := func(name string) bool { return name == flux.ExtensionReconciler || strings.HasPrefix(name, apiPrefix) }
 	verified := func(m metav1.ObjectMeta) bool {
-		uid := m.Labels[intent.ApplicationUIDLabel]
-		if app, ok := strings.CutPrefix(m.Name, apiPrefix); ok && (!intent.Name(app) || app == intent.PlatformName || !intent.UUID(uid)) {
+		uid := m.Labels[coreapi.ApplicationUIDLabel]
+		if app, ok := strings.CutPrefix(m.Name, apiPrefix); ok && (!coreapi.Name(app) || app == coreapi.PlatformName || !coreapi.UUID(uid)) {
 			return false
 		}
-		return m.Namespace == intent.DefaultWorkloads && m.UID != "" && m.ResourceVersion != "" && m.DeletionTimestamp == nil && len(m.OwnerReferences) == 0 && maps.Equal(m.Labels, grantFor(instance, m.Name, uid).role.Labels)
+		return m.Namespace == coreapi.DefaultWorkloads && m.UID != "" && m.ResourceVersion != "" && m.DeletionTimestamp == nil && len(m.OwnerReferences) == 0 && maps.Equal(m.Labels, grantFor(instance, m.Name, uid).role.Labels)
 	}
 	result := map[string]apiGrant{}
 	for i := range roles.Items {
@@ -121,7 +122,7 @@ func observedGrants(ctx context.Context, live client.Reader, instance string) (m
 		if !managed(b.Name) && !(b.RoleRef.Kind == "Role" && managed(b.RoleRef.Name)) {
 			continue
 		}
-		expected := grantFor(instance, b.Name, b.Labels[intent.ApplicationUIDLabel]).binding
+		expected := grantFor(instance, b.Name, b.Labels[coreapi.ApplicationUIDLabel]).binding
 		if !managed(b.Name) || !verified(b.ObjectMeta) || b.RoleRef != expected.RoleRef || !slices.Equal(b.Subjects, expected.Subjects) {
 			return nil, errors.New("unverified API binding")
 		}
@@ -173,7 +174,7 @@ func syncsCurrent(ctx context.Context, live client.Reader, instance string) (boo
 		if kind == "GitRepository" {
 			obj.SetAPIVersion("source.toolkit.fluxcd.io/v1")
 		}
-		if err := live.Get(ctx, client.ObjectKey{Namespace: intent.DefaultSync, Name: name}, obj); err != nil {
+		if err := live.Get(ctx, client.ObjectKey{Namespace: coreapi.DefaultSync, Name: name}, obj); err != nil {
 			return false, err
 		}
 		if !controller.BootstrapOwned(obj) || obj.GetLabels()[flux.InstanceLabel] != instance {
@@ -190,7 +191,7 @@ func syncsCurrent(ctx context.Context, live client.Reader, instance string) (boo
 	return true, nil
 }
 
-func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer, instance string, apps map[string]intent.Application, uids map[string]string, selected *catalog.Catalog, complete bool) error {
+func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer, instance string, apps map[string]coreapi.Application, uids map[string]string, selected *catalog.Catalog, complete bool) error {
 	want, err := desiredGrants(instance, apps, uids, selected)
 	if err != nil {
 		return err
@@ -209,9 +210,9 @@ func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer,
 		case next.role == nil:
 			// A pending definition cannot prove withdrawal. A missing provider,
 			// revoked trust or replaced identity is independently authoritative.
-			if app, ok := strings.CutPrefix(id, apiPrefix); ok && !complete && apps[app].Namespace == intent.IsolatedNamespace {
+			if app, ok := strings.CutPrefix(id, apiPrefix); ok && !complete && apps[app].Namespace == coreapi.IsolatedNamespace {
 				uid := uids[app]
-				if uid != "" && (got.role == nil || got.role.Labels[intent.ApplicationUIDLabel] == uid) && (got.binding == nil || got.binding.Labels[intent.ApplicationUIDLabel] == uid) {
+				if uid != "" && (got.role == nil || got.role.Labels[coreapi.ApplicationUIDLabel] == uid) && (got.binding == nil || got.binding.Labels[coreapi.ApplicationUIDLabel] == uid) {
 					continue
 				}
 			}

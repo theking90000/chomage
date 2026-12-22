@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 // Facts is an observation of one boot. Paths, network addresses and device
@@ -24,32 +24,32 @@ type Facts struct {
 	BootID      string `json:"bootID"`
 	SSHPeerIPv4 string `json:"sshPeerIPv4,omitempty"`
 	// These pins come from the verified SSH transport, never from stdout.
-	SSHHostKey          string          `json:"-"`
-	SSHUser             string          `json:"-"`
-	SSHPort             uint16          `json:"-"`
-	ExtraStorage        bool            `json:"extraStorage,omitempty"`
-	emptyROM            string          // Verified empty drives, pinned across handoff inspections.
-	Identity            intent.Identity `json:"identity"`
-	RootPartition       string          `json:"rootPartition"`
-	PartitionTable      string          `json:"partitionTable"`
-	TableUUID           string          `json:"tableUUID"`
-	LogicalSectorBytes  int64           `json:"logicalSectorBytes"`
-	Partitions          []Partition     `json:"partitions"`
-	Link                Link            `json:"link"`
-	MemoryBytes         int64           `json:"memoryBytes"`
-	AvailableBytes      int64           `json:"availableBytes"`
-	SwapTotalBytes      int64           `json:"swapTotalBytes"`
-	SwapFreeBytes       int64           `json:"swapFreeBytes"`
-	grub                string          // Digest of a usable GRUB configuration, "none" or "pending".
-	KexecConfigured     bool            `json:"kexecConfigured"`
-	KexecFileConfigured bool            `json:"kexecFileConfigured"`
-	KexecLoaded         bool            `json:"kexecLoaded"`
-	KexecDisabled       bool            `json:"kexecDisabled"`
-	KexecTool           bool            `json:"kexecTool"`
-	HandoffGuard        string          `json:"handoffGuard"` // "clear" or the root-owned guard's device and inode.
-	BootIdle            bool            `json:"bootIdle"`     // Running, no scheduled shutdown or queued jobs.
-	Lockdown            string          `json:"lockdown"`
-	SecureBoot          string          `json:"secureBoot"`
+	SSHHostKey          string           `json:"-"`
+	SSHUser             string           `json:"-"`
+	SSHPort             uint16           `json:"-"`
+	ExtraStorage        bool             `json:"extraStorage,omitempty"`
+	emptyROM            string           // Verified empty drives, pinned across handoff inspections.
+	Identity            coreapi.Identity `json:"identity"`
+	RootPartition       string           `json:"rootPartition"`
+	PartitionTable      string           `json:"partitionTable"`
+	TableUUID           string           `json:"tableUUID"`
+	LogicalSectorBytes  int64            `json:"logicalSectorBytes"`
+	Partitions          []Partition      `json:"partitions"`
+	Link                Link             `json:"link"`
+	MemoryBytes         int64            `json:"memoryBytes"`
+	AvailableBytes      int64            `json:"availableBytes"`
+	SwapTotalBytes      int64            `json:"swapTotalBytes"`
+	SwapFreeBytes       int64            `json:"swapFreeBytes"`
+	grub                string           // Digest of a usable GRUB configuration, "none" or "pending".
+	KexecConfigured     bool             `json:"kexecConfigured"`
+	KexecFileConfigured bool             `json:"kexecFileConfigured"`
+	KexecLoaded         bool             `json:"kexecLoaded"`
+	KexecDisabled       bool             `json:"kexecDisabled"`
+	KexecTool           bool             `json:"kexecTool"`
+	HandoffGuard        string           `json:"handoffGuard"` // "clear" or the root-owned guard's device and inode.
+	BootIdle            bool             `json:"bootIdle"`     // Running, no scheduled shutdown or queued jobs.
+	Lockdown            string           `json:"lockdown"`
+	SecureBoot          string           `json:"secureBoot"`
 }
 
 var fields = []string{
@@ -103,7 +103,7 @@ func parse(t Target, data []byte) (Facts, error) {
 
 func (f *Facts) sshPeer(t Target, raw string) error {
 	p := strings.Split(raw, " ")
-	if len(p) != 4 || !intent.Address(p[0]) || !intent.Address(p[2]) {
+	if len(p) != 4 || !coreapi.Address(p[0]) || !coreapi.Address(p[2]) {
 		return fmt.Errorf("%w, SSH connection", ErrIncomplete)
 	}
 	for _, s := range []string{p[1], p[3]} {
@@ -140,7 +140,7 @@ func (f *Facts) platform(t Target, v sections) error {
 	}
 	f.OSID, f.Version = os["ID"], os["VERSION_ID"]
 	f.Firmware, f.Hypervisor, f.BootID = v["firmware"], v["virtualization"], v["boot"]
-	if f.OSID == "" || f.Version == "" || f.Firmware == "" || f.Hypervisor == "" || v["arch"] == "" || !intent.UUID(f.BootID) {
+	if f.OSID == "" || f.Version == "" || f.Firmware == "" || f.Hypervisor == "" || v["arch"] == "" || !coreapi.UUID(f.BootID) {
 		return fmt.Errorf("%w, operating system or boot", ErrIncomplete)
 	}
 	switch v["arch"] {
@@ -162,7 +162,7 @@ func (f *Facts) platform(t Target, v sections) error {
 		return fmt.Errorf("%w, require Debian 13", ErrUnsupported)
 	case f.Hypervisor != "kvm":
 		return fmt.Errorf("%w, require a KVM guest", ErrUnsupported)
-	case !intent.SupportedFirmware(f.Arch, f.Firmware):
+	case !coreapi.SupportedFirmware(f.Arch, f.Firmware):
 		return fmt.Errorf("%w, require 64-bit UEFI on amd64 or arm64, or BIOS on amd64", ErrUnsupported)
 	}
 	return f.hardwareUUID(v["uuid"], t.Identity.UUID)
@@ -191,7 +191,7 @@ func (f *Facts) hardwareUUID(raw, expected string) error {
 		if len(b) == 16 && source == "device-tree" {
 			id = fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 		}
-		if !intent.UUID(id) {
+		if !coreapi.UUID(id) {
 			return fmt.Errorf("%w, hardware UUID", ErrIncomplete)
 		}
 		if expected != "" && id != expected || f.Identity.UUID != "" && id != f.Identity.UUID {

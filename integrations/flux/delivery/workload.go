@@ -2,18 +2,17 @@ package delivery
 
 import (
 	"context"
-
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 func workloadInstaller(name string) bool {
-	for _, prefix := range []string{intent.WorkloadPrefix, intent.ApplicationPrefix} {
+	for _, prefix := range []string{coreapi.WorkloadPrefix, coreapi.ApplicationPrefix} {
 		if id, ok := strings.CutPrefix(name, prefix); ok {
-			return intent.Name(id) && len(id) <= 48
+			return coreapi.ApplicationName(id)
 		}
 	}
 	return false
@@ -25,14 +24,14 @@ const formerProvisioner = "chomage-provisioner"
 // old Deployment has gone. Never trust a similarly named foreign binding.
 func (k client) retireProvisioner(ctx context.Context, grants map[string]kubernetes.Fields, p *permissionPlan) error {
 	var obsolete []action
-	for _, ns := range []string{intent.DefaultWorkloads, ""} {
+	for _, ns := range []string{coreapi.DefaultWorkloads, ""} {
 		role := "Role"
 		if ns == "" {
 			role = "ClusterRole"
 		}
 		o := kubernetes.Resource(rbac, role+"Binding", ns, formerProvisioner, kubernetes.Fields{
 			"roleRef":  kubernetes.Fields{"kind": role, "apiGroup": "rbac.authorization.k8s.io", "name": formerProvisioner},
-			"subjects": []kubernetes.Fields{{"kind": "ServiceAccount", "namespace": intent.OperatorNamespace, "name": formerProvisioner}},
+			"subjects": []kubernetes.Fields{{"kind": "ServiceAccount", "namespace": coreapi.OperatorNamespace, "name": formerProvisioner}},
 		})
 		got := grants[key(o)]
 		if got == nil {
@@ -48,7 +47,7 @@ func (k client) retireProvisioner(ctx context.Context, grants map[string]kuberne
 	if len(obsolete) == 0 {
 		return nil
 	}
-	deployment, err := k.get(ctx, kubernetes.Resource("apps/v1", "Deployment", intent.OperatorNamespace, flux.Operator+"-provision", nil))
+	deployment, err := k.get(ctx, kubernetes.Resource("apps/v1", "Deployment", coreapi.OperatorNamespace, flux.Operator+"-provision", nil))
 	if err != nil {
 		return err
 	}

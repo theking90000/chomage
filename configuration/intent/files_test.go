@@ -23,10 +23,10 @@ func splitFixture(t *testing.T) (Config, Files) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.GitOps = &GitOps{Repository: repository, Branch: "main"}
-	c.Registries = map[string]Registry{"packages": {Repository: "registry.example.org/project"}}
-	c.Applications = map[string]Application{"welcome": {
-		Package: Package{Registry: "packages", Name: "http"}, Version: "1.2.3",
+	c.GitOps = &coreapi.GitOps{Repository: repository, Branch: "main"}
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/project"}}
+	c.Applications = map[string]coreapi.Application{"welcome": {
+		Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.2.3",
 		Values: map[string]any{"machine": "beacon", "message": "First\n---\nSecond\n", "nested": map[string]any{"active": true}},
 	}}
 	c.Retired = map[string]string{"former": "cfed32c6-0580-427c-8e97-2f96d821fa74"}
@@ -62,9 +62,9 @@ func TestExampleStream(t *testing.T) {
 				SystemUID:    "9d1c26df-b04f-4e16-adf5-5bcfaf045d1f",
 			},
 		},
-		Machines: map[string]Machine{"beacon": {
-			Role: "controlplane", Provisioning: &Provisioning{Address: "192.0.2.10"}, Arch: "amd64", Firmware: "bios",
-			Identity: Identity{
+		Machines: map[string]coreapi.Machine{"beacon": {
+			Role: "controlplane", Provisioning: &coreapi.Provisioning{Address: "192.0.2.10"}, Arch: "amd64", Firmware: "bios",
+			Identity: coreapi.Identity{
 				UUID: "59e927e5-2450-46c9-8682-07af5d6e0fd8", MAC: "02:00:00:00:00:10",
 				Disk: "/dev/vda", Bytes: 42949672960,
 			},
@@ -189,7 +189,7 @@ func TestPutPreservesNeighbors(t *testing.T) {
 		kind, name string
 		spec       any
 	}{
-		{"Application", "welcome", Application{Package: Package{Registry: "packages", Name: "http"}, Version: "2.0.0"}},
+		{"Application", "welcome", coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "2.0.0"}},
 		{"Cluster", "workshop", offlineCluster{coreapi.ClusterSpec{Repository: repository, Talos: "v1.14.9", Kubernetes: c.Cluster.Kubernetes, Flux: c.Cluster.Flux}, c.Cluster.Trust}},
 		{"Machine", "beacon", machine},
 	} {
@@ -492,7 +492,7 @@ func TestResourceLimits(t *testing.T) {
 	var stream bytes.Buffer
 	for i := range MaxFiles + 1 {
 		name := fmt.Sprintf("resource-%d", i)
-		raw, err := Encode(NewResource("Application", name, Application{Package: Package{Registry: "packages", Name: "http"}, Version: "1.2.3"}))
+		raw, err := Encode(NewResource("Application", name, coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.2.3"}))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -3,6 +3,7 @@ package resources
 import (
 	"slices"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -21,10 +22,10 @@ var componentPolicies = map[string]struct {
 	namespace, name, installer, chart string
 	resources                         func(intent.Config) []kubernetes.Object
 }{
-	"operator":   {intent.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, operatorResources},
-	"access":     {intent.OperatorNamespace, AccessController, OperatorInstaller, intent.OperatorPackage, accessResources},
-	"network":    {intent.OperatorNamespace, NetworkController, OperatorInstaller, intent.OperatorPackage, networkResources},
-	"permission": {intent.OperatorNamespace, PermissionController, OperatorInstaller, intent.OperatorPackage, permissionResources},
+	"operator":   {coreapi.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, operatorResources},
+	"access":     {coreapi.OperatorNamespace, AccessController, OperatorInstaller, intent.OperatorPackage, accessResources},
+	"network":    {coreapi.OperatorNamespace, NetworkController, OperatorInstaller, intent.OperatorPackage, networkResources},
+	"permission": {coreapi.OperatorNamespace, PermissionController, OperatorInstaller, intent.OperatorPackage, permissionResources},
 	"editor":     {Editor, Editor, EditorInstaller, "editor", editorResources},
 	"updater":    {Updater, Updater, UpdaterInstaller, "updater", updaterResources},
 }
@@ -44,7 +45,7 @@ func PlatformComponents() []PlatformComponent {
 
 // ValidRelease applies the same installer and placement constraints to a
 // candidate bundle and the live Flux release. Omitted namespaces are local.
-func (c PlatformComponent) ValidRelease(spec map[string]any, registry intent.Registry) bool {
+func (c PlatformComponent) ValidRelease(spec map[string]any, registry coreapi.Registry) bool {
 	if spec["releaseName"] != c.Name || spec["serviceAccountName"] != c.Installer || spec["kubeConfig"] != nil {
 		return false
 	}
@@ -62,7 +63,7 @@ func (c PlatformComponent) ValidRelease(spec map[string]any, registry intent.Reg
 	values, _ := spec["values"].(map[string]any)
 	image, _ := values["image"].(map[string]any)
 	imageDigest, _ := image["digest"].(string)
-	if image["repository"] != registry.Repository+"/images/"+c.Image || !intent.Digest(imageDigest) {
+	if image["repository"] != registry.Repository+"/images/"+c.Image || !coreapi.Digest(imageDigest) {
 		return false
 	}
 	chart, _ := spec["chart"].(map[string]any)
@@ -85,7 +86,7 @@ func (c PlatformComponent) ValidRelease(spec map[string]any, registry intent.Reg
 	digest, _ := ref["digest"].(string)
 	return spec["chartRef"] == nil && chart["kind"] == "OCIRepository" &&
 		src["url"] == "oci://"+registry.Repository+"/charts/"+c.Chart && (src["suspend"] == nil || src["suspend"] == false) &&
-		len(ref) == 1 && intent.Digest(digest)
+		len(ref) == 1 && coreapi.Digest(digest)
 }
 
 // PlatformNamespaces returns each workload namespace once, in release order.
@@ -131,16 +132,16 @@ func platformResources(c intent.Config) []kubernetes.Object {
 			}))
 	}
 	registry := c.PullRegistry()
-	path, _ := c.PackagePath(c.Applications[intent.PlatformName].Package)
+	path, _ := c.PackagePath(c.Applications[coreapi.PlatformName].Package)
 	source := fields{"interval": "10m", "url": "oci://" + path,
-		"ref": fields{"digest": c.Applications[intent.PlatformName].Digest}}
+		"ref": fields{"digest": c.Applications[coreapi.PlatformName].Digest}}
 	schemas := fields{
 		"interval": "1m", "timeout": "5m", "path": "./crds", "prune": false, "wait": true, "deletionPolicy": "Orphan",
 		"sourceRef": fields{"kind": "OCIRepository", "name": name}, "serviceAccountName": CRDInstaller,
 	}
-	substitutions := fields{"registry": registry.Repository, "workloadNamespace": intent.DefaultWorkloads}
+	substitutions := fields{"registry": registry.Repository, "workloadNamespace": coreapi.DefaultWorkloads}
 	if distribution.Includes("editor") {
-		substitutions["binding"] = intent.DefaultSync + "/" + Binding
+		substitutions["binding"] = coreapi.DefaultSync + "/" + Binding
 	}
 	sync := fields{
 		"dependsOn": []fields{{"name": intent.CRDSource}},

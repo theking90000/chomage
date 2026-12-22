@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 )
@@ -197,8 +198,8 @@ func TestResumeOnlyVerifiedEnrollmentPrefix(t *testing.T) {
 
 func TestPlatformAndInstanceBindings(t *testing.T) {
 	c := withApplication(t, synthetic())
-	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
-	c.Applications = map[string]intent.Application{intent.PlatformName: {Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}}
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/product"}}
+	c.Applications = map[string]coreapi.Application{coreapi.PlatformName: {Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}}
 	all, err := expectedBindings(c)
 	if err != nil || all["Kustomization/chomage-sync/chomage-platform"] == nil || all["Kustomization/chomage-sync/chomage-crds"] == nil {
 		t.Fatal("missing platform reconciliation", err)

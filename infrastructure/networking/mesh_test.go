@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 var (
@@ -24,7 +24,7 @@ func example(t testing.TB) (Mesh, map[string][]byte) {
 		APICIDRs:       []netip.Prefix{prefix("10.55.0.0/28")},
 		PodCIDRs:       []netip.Prefix{prefix("10.244.0.0/16")},
 		TransportCIDRs: []netip.Prefix{prefix("198.51.100.40/32"), prefix("203.0.113.17/32")},
-		Members: intent.Topology{
+		Members: networkplan.Topology{
 			"10.68.0.1": {Address: "10.68.0.1", Machine: "hub", Endpoint: "192.0.2.10:51820", Relay: true},
 			"10.68.0.2": {Address: "10.68.0.2", Machine: "nat"},
 			"10.68.0.3": {Address: "10.68.0.3", Machine: "metal"},

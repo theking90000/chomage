@@ -20,6 +20,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -29,8 +30,8 @@ const oid = "0123456789012345678901234567890123456789"
 const revision = "main@sha1:" + oid
 const marker = "SYNTHETIC-PRIVATE"
 
-func testPlatform() intent.Application {
-	return intent.Application{Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}
+func testPlatform() coreapi.Application {
+	return coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}
 }
 
 type obj = kubernetes.Fields
@@ -136,15 +137,15 @@ type fakeAPI struct {
 	incomplete               bool
 }
 
-func exampleApplication() intent.Application {
-	return intent.Application{Package: intent.Package{Registry: "packages", Name: "example"}, Version: "1.0.0"}
+func exampleApplication() coreapi.Application {
+	return coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "example"}, Version: "1.0.0"}
 }
 
 func fixture(t *testing.T, mode string, applications bool) (*client, *fakeAPI) {
 	t.Helper()
 	c := demo(t)
 	if applications {
-		c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
+		c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/product"}}
 		c.Applications["example"] = exampleApplication()
 	}
 	a := sessionFiles(t, c)
@@ -155,7 +156,7 @@ func fixture(t *testing.T, mode string, applications bool) (*client, *fakeAPI) {
 		f.expected[key(o)] = o
 	}
 	if !applications {
-		repo := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", intent.DefaultWorkloads, flux.Binding, nil)
+		repo := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", coreapi.DefaultWorkloads, flux.Binding, nil)
 		f.expected[key(repo)] = repo
 	}
 	if mode == "core" {

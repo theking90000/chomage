@@ -10,6 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -142,7 +143,7 @@ func storageVersion(spec object) (string, error) {
 		name := field(v, "name")
 		served, hasServed := v["served"].(bool)
 		storage, hasStorage := v["storage"].(bool)
-		if !intent.Name(name) || seen[name] || !hasServed || !hasStorage {
+		if !coreapi.Name(name) || seen[name] || !hasServed || !hasStorage {
 			return "", errExport
 		}
 		seen[name] = true
@@ -167,11 +168,11 @@ func resourcesFor(ctx context.Context, k cluster, crd object) ([]object, error) 
 	}
 	names := child(spec, "names")
 	group, kind, plural := field(spec, "group"), field(names, "kind"), field(names, "plural")
-	if kind == "" || !intent.Name(plural) {
+	if kind == "" || !coreapi.Name(plural) {
 		return nil, errExport
 	}
 	for label := range strings.SplitSeq(group, ".") {
-		if !intent.Name(label) {
+		if !coreapi.Name(label) {
 			return nil, errExport
 		}
 	}
@@ -180,7 +181,7 @@ func resourcesFor(ctx context.Context, k cluster, crd object) ([]object, error) 
 }
 
 func inventory(ctx context.Context, k cluster, uid string) (map[string]object, error) {
-	if !intent.UUID(uid) || checkUID(ctx, k, uid, "") != nil {
+	if !coreapi.UUID(uid) || checkUID(ctx, k, uid, "") != nil {
 		return nil, errIdentity
 	}
 	live := map[string]object{}

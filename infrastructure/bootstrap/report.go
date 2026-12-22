@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -82,7 +83,7 @@ func (cmd command) report(r summary) int {
 	return 0
 }
 
-func draftPlan(keys intent.KeySet, out, errOut io.Writer, asJSON bool) int {
+func draftPlan(keys coreapi.KeySet, out, errOut io.Writer, asJSON bool) int {
 	if keys["git-reader"].Type != "ssh" {
 		fmt.Fprintln(errOut, "The instance requires its encrypted Flux reader.")
 		return 3
@@ -127,7 +128,7 @@ type nodeSummary struct {
 }
 
 func validVersion(v string) string {
-	if intent.Version(v) {
+	if coreapi.Version(v) {
 		return v
 	}
 	return ""

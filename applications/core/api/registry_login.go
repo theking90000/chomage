@@ -1,4 +1,4 @@
-package intent
+package coreapi
 
 import (
 	"bytes"

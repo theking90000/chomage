@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -36,7 +37,7 @@ func selfUpdateResources(enabled bool) []kubernetes.Object {
 	if !enabled {
 		return objects
 	}
-	binding["subjects"] = []fields{{"kind": "ServiceAccount", "name": Operator, "namespace": intent.OperatorNamespace}}
+	binding["subjects"] = []fields{{"kind": "ServiceAccount", "name": Operator, "namespace": coreapi.OperatorNamespace}}
 	return append(objects,
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", SelfUpdate, fields{"spec": fields{
 			"failurePolicy": "Fail",
@@ -49,7 +50,7 @@ func selfUpdateResources(enabled bool) []kubernetes.Object {
 			},
 			"matchConditions": []fields{
 				{"name": "source", "expression": "request.namespace == '" + ns + "'"},
-				{"name": "operator", "expression": "request.userInfo.username == 'system:serviceaccount:" + intent.OperatorNamespace + ":" + Operator + "' || (request.dryRun == true && object.spec.ref.digest == '" + ProbeDigest + "')"},
+				{"name": "operator", "expression": "request.userInfo.username == 'system:serviceaccount:" + coreapi.OperatorNamespace + ":" + Operator + "' || (request.dryRun == true && object.spec.ref.digest == '" + ProbeDigest + "')"},
 			},
 			"validations": []fields{{"expression": digestOnly, "reason": "Invalid", "message": "Only the platform source digest may change"}},
 		}}),

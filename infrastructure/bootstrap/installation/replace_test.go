@@ -13,7 +13,9 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
@@ -26,7 +28,7 @@ import (
 
 func TestReplacementRequiresTwoSurvivors(t *testing.T) {
 	const third = "78591405-c5b9-453b-a553-186dc2b343a5"
-	c := intent.Config{Tunnel: &intent.ResolvedNetwork{Hub: "b"}, Machines: map[string]intent.Machine{
+	c := intent.Config{Tunnel: &networkplan.ResolvedNetwork{Hub: "b"}, Machines: map[string]coreapi.Machine{
 		"a": {Role: "controlplane"}, "b": {Role: "controlplane"}, "c": {Role: "controlplane"},
 	}}
 	r := replacement{
@@ -82,18 +84,18 @@ func TestReplacementRecovery(t *testing.T) {
 	const uid = "78591406-c5b9-453b-a553-186dc2b343a5"
 	const issuer = "https://10.68.0.1:6443"
 	c.Tunnel.ControlPlanes = map[string]bool{"beacon": true, "east": true, "west": true}
-	survivors := map[string]intent.Machine{}
+	survivors := map[string]coreapi.Machine{}
 	for j, name := range []string{"east", "west"} {
 		m := fresh
 		m.Hostname, m.Address = name, fmt.Sprintf("192.0.2.%d", 11+j)
 		m.Provisioning, m.ObservedLink = nil, "ens3"
 		m.Identity.UUID, m.Identity.MAC = []string{debianID, installedID}[j], fmt.Sprintf("02:00:00:00:00:%d", 11+j)
 		survivors[name] = m
-		c.Machines[name] = intent.Machine{Role: "controlplane"}
+		c.Machines[name] = coreapi.Machine{Role: "controlplane"}
 		pub, err := networking.PublicKey(bytes.Repeat([]byte{byte(j + 4)}, 32))
 		must(t, err)
 		ip := fmt.Sprintf("10.68.0.%d", 2+j)
-		c.Tunnel.Peers[name] = intent.WireGuardPeer{PublicKey: pub, Address: ip}
+		c.Tunnel.Peers[name] = networkplan.WireGuardPeer{PublicKey: pub, Address: ip}
 		c.Tunnel.Members[ip] = networkingapi.NetworkMember{Machine: name, Address: ip, Endpoint: m.Address + ":51820"}
 	}
 	// The original gateway is fenced. Recovery runs through east.
@@ -124,9 +126,9 @@ func TestReplacementRecovery(t *testing.T) {
 	t.Run("pinned hardware with first-use SSH key", func(t *testing.T) {
 		desired := c
 		desired.Machines = maps.Clone(c.Machines)
-		desired.Machines["beacon"] = intent.Machine{
+		desired.Machines["beacon"] = coreapi.Machine{
 			Role: "controlplane", Identity: fresh.Identity, Arch: fresh.Arch, Firmware: fresh.Firmware,
-			Provisioning: &intent.Provisioning{Address: fresh.Address},
+			Provisioning: &coreapi.Provisioning{Address: fresh.Address},
 		}
 		i := installer{desired: desired, keys: recoveryKeys{}, verify: func(ctx context.Context) error { return ctx.Err() }}
 		i.ops.probe = offeredHost(t, fresh.Address, 22, facts.SSHHostKey)
@@ -215,11 +217,11 @@ func TestReplacementRecovery(t *testing.T) {
 				}
 				return context.DeadlineExceeded
 			}
-			ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (intent.Machine, error) {
+			ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (coreapi.Machine, error) {
 				if m, ok := hosts[name]; ok {
 					return m, nil
 				}
-				return intent.Machine{}, observe.ErrTalosUnavailable
+				return coreapi.Machine{}, observe.ErrTalosUnavailable
 			}
 			ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) { return live, nil }
 			ops.probe = offeredHost(t, fresh.Address, 22, facts.SSHHostKey)

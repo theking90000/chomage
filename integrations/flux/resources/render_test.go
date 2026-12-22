@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -23,7 +24,7 @@ func config(t *testing.T) intent.Config {
 	if e != nil {
 		t.Fatal(e)
 	}
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}
 	return c
 }
 
@@ -31,7 +32,7 @@ func TestScopeAndCredentials(t *testing.T) {
 	for _, repo := range []string{"", "registry.example.org/team"} {
 		c := config(t)
 		if repo != "" {
-			c.Registries = map[string]intent.Registry{"packages": {Repository: repo}}
+			c.Registries = map[string]coreapi.Registry{"packages": {Repository: repo}}
 		}
 		objs := BindingResources(c, []byte("synthetic"), []byte("host"))
 		want := 8
@@ -51,14 +52,14 @@ func TestScopeAndCredentials(t *testing.T) {
 			}
 			raw := string(b)
 			if o.Kind == "Role" {
-				if strings.Contains(raw, `"*"`) || strings.Contains(raw, "persistentvolumeclaims") || o.Metadata.Namespace != intent.DefaultWorkloads {
+				if strings.Contains(raw, `"*"`) || strings.Contains(raw, "persistentvolumeclaims") || o.Metadata.Namespace != coreapi.DefaultWorkloads {
 					t.Fatal("excess privilege")
 				}
 				if o.Metadata.Name == Reconciler && (strings.Contains(raw, "applications") || strings.Contains(raw, "secrets") || strings.Contains(raw, "deployments") || strings.Contains(raw, "helmreleases") || strings.Contains(raw, "configmaps") || !strings.Contains(raw, "chomage.dev")) {
 					t.Fatal("reconciler privilege")
 				}
 			}
-			if o.Kind == "Secret" && (!strings.Contains(raw, `"immutable":true`) || o.Metadata.Namespace != intent.DefaultSync) {
+			if o.Kind == "Secret" && (!strings.Contains(raw, `"immutable":true`) || o.Metadata.Namespace != coreapi.DefaultSync) {
 				t.Fatal("secret scope")
 			}
 			if o.Kind == "GitRepository" && (!strings.Contains(raw, `"branch":"main"`) || !strings.Contains(raw, "!*.yaml") || strings.Contains(raw, "sparseCheckout")) {
@@ -70,7 +71,7 @@ func TestScopeAndCredentials(t *testing.T) {
 					t.Fatal("unsafe reconciliation")
 				}
 			}
-			if o.Kind == "ConfigMap" && (!strings.Contains(raw, repo) || o.Metadata.Namespace != intent.DefaultWorkloads) {
+			if o.Kind == "ConfigMap" && (!strings.Contains(raw, repo) || o.Metadata.Namespace != coreapi.DefaultWorkloads) {
 				t.Fatal("wrong registry approval")
 			}
 		}
@@ -79,7 +80,7 @@ func TestScopeAndCredentials(t *testing.T) {
 
 func TestInstanceGroupScope(t *testing.T) {
 	c := config(t)
-	c.Applications = map[string]intent.Application{"example": {}}
+	c.Applications = map[string]coreapi.Application{"example": {}}
 	want := map[string]bool{}
 	for _, kind := range intent.ResourceKinds() {
 		want[kind.Resource+"."+kind.Group] = true
@@ -105,9 +106,9 @@ func TestInstanceGroupScope(t *testing.T) {
 func platformConfig(t *testing.T) intent.Config {
 	t.Helper()
 	c := config(t)
-	c.Registries = map[string]intent.Registry{"packages": {Repository: intent.DefaultRegistry}}
-	c.Applications = map[string]intent.Application{intent.PlatformName: {
-		Package: intent.Package{Registry: "packages", Name: "releases/chomage"},
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: intent.DefaultRegistry}}
+	c.Applications = map[string]coreapi.Application{coreapi.PlatformName: {
+		Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"},
 		Version: "1.2.3", Digest: "sha256:" + strings.Repeat("a", 64),
 	}}
 	return c
@@ -116,7 +117,7 @@ func platformConfig(t *testing.T) intent.Config {
 func TestDistributionGrants(t *testing.T) {
 	objects := BindingResources(platformConfig(t), nil, nil)
 	seen := map[string]bool{}
-	namespaces := append(PlatformNamespaces(), intent.DefaultWorkloads, intent.DefaultSync)
+	namespaces := append(PlatformNamespaces(), coreapi.DefaultWorkloads, coreapi.DefaultSync)
 	for _, o := range objects {
 		seen[o.Metadata.Name] = true
 		if o.Metadata.Namespace != "" && !slices.Contains(namespaces, o.Metadata.Namespace) {
@@ -208,7 +209,7 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 		if err = os.WriteFile(binding, rendered, 0600); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.CommandContext(t.Context(), "flux", "build", "kustomization", name, "--namespace", intent.DefaultSync, "--dry-run", "--in-memory-build", "--kustomization-file", binding, "--path", src)
+		cmd := exec.CommandContext(t.Context(), "flux", "build", "kustomization", name, "--namespace", coreapi.DefaultSync, "--dry-run", "--in-memory-build", "--kustomization-file", binding, "--path", src)
 		cmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -236,7 +237,7 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 	var o kubernetes.Object
 	if err := yaml.Unmarshal([]byte(ext), &o); err != nil || strings.Count(ext, "apiVersion:") != 1 ||
 		o.APIVersion != "http.example.org/v1alpha1" || o.Kind != "HTTPMessage" || o.Metadata.Name != "hello" ||
-		o.Metadata.Namespace != intent.DefaultWorkloads || !strings.Contains(ext, "Bonjour !") {
+		o.Metadata.Namespace != coreapi.DefaultWorkloads || !strings.Contains(ext, "Bonjour !") {
 		t.Fatal(err, ext)
 	}
 	out := run(Binding)
@@ -251,7 +252,7 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 		if err == io.EOF {
 			break
 		}
-		if err != nil || o.APIVersion != intent.APIVersion(o.Kind) || o.Metadata.Namespace != intent.DefaultWorkloads {
+		if err != nil || o.APIVersion != intent.APIVersion(o.Kind) || o.Metadata.Namespace != coreapi.DefaultWorkloads {
 			t.Fatalf("unexpected resource %v %v", o, err)
 		}
 		got[o.Kind+"/"+o.Metadata.Name] = true

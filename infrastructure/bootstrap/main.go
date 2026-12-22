@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/editor"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
@@ -46,7 +47,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		err = exportConfig(ctx, args[1:], out)
 	case "watch":
 		switch {
-		case len(args) == 5 && args[1] == "relays" && args[3] == "--probe-namespace" && intent.Name(args[4]):
+		case len(args) == 5 && args[1] == "relays" && args[3] == "--probe-namespace" && coreapi.Name(args[4]):
 			err = watchRelays(ctx, args[2], args[4], out)
 		case len(args) >= 2 && args[1] == "wireguard":
 			err = watchWireGuard(ctx, args[2:], out)

@@ -13,6 +13,7 @@ import (
 	sourcev1 "github.com/fluxcd/source-controller/api/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -54,17 +55,17 @@ func registryApprovals(c intent.Config) kubernetes.Object {
 		data[name] = r.Repository
 		data[name+".credential"] = r.Credential
 	}
-	return kubernetes.Resource("v1", "ConfigMap", intent.DefaultWorkloads, intent.RegistryApprovals, kubernetes.Fields{"data": data})
+	return kubernetes.Resource("v1", "ConfigMap", coreapi.DefaultWorkloads, coreapi.RegistryApprovals, kubernetes.Fields{"data": data})
 }
 
 func registryApprovalRule() kubernetes.Fields {
-	return kubernetes.Fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{intent.RegistryApprovals}, "verbs": []string{"get"}}
+	return kubernetes.Fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{coreapi.RegistryApprovals}, "verbs": []string{"get"}}
 }
 
 func ChartCredential(namespace, name, ref string, auth []byte) kubernetes.Object {
 	o := PullSecret(namespace, auth)
-	o.Metadata.Name = intent.ChartSecret(name)
-	o.Metadata.Labels = map[string]string{intent.RegistryCredentialLabel: ref}
+	o.Metadata.Name = coreapi.ChartSecret(name)
+	o.Metadata.Labels = map[string]string{coreapi.RegistryCredentialLabel: ref}
 	return o
 }
 
@@ -96,7 +97,7 @@ func instanceRole(c intent.Config) kubernetes.Object {
 	if len(c.Applications) != 0 && applications != "" {
 		rules = append(rules, kubernetes.Fields{"apiGroups": []string{intent.CoreGroup}, "resources": []string{applications}, "verbs": verbs})
 	}
-	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Reconciler, kubernetes.Fields{"rules": rules})
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", coreapi.DefaultWorkloads, Reconciler, kubernetes.Fields{"rules": rules})
 }
 
 // BindingResources contains platform objects only. Never serialize the returned
@@ -106,7 +107,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		return nil
 	}
 	g := c.GitOps
-	const syncNS, apps = intent.DefaultSync, intent.DefaultWorkloads
+	const syncNS, apps = coreapi.DefaultSync, coreapi.DefaultWorkloads
 	const rbac = "rbac.authorization.k8s.io"
 	objects := []kubernetes.Object{namespace(syncNS), namespace(apps)}
 	var dependencies []kustomizev1.DependencyReference

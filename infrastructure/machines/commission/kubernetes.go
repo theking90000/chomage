@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
@@ -24,7 +24,7 @@ func (s *session) systemUID() (string, error) {
 		Status           struct{ Phase string }
 	}
 	if !decode(raw, &ns) || ns.APIVersion != "v1" || ns.Kind != "Namespace" ||
-		ns.Metadata.Name != "kube-system" || !intent.UUID(ns.Metadata.UID) ||
+		ns.Metadata.Name != "kube-system" || !coreapi.UUID(ns.Metadata.UID) ||
 		ns.Metadata.DeletionTimestamp != "" || ns.Status.Phase != "Active" {
 		return "", fmt.Errorf("%w, kube-system namespace", ErrEvidence)
 	}
@@ -99,7 +99,7 @@ type node struct {
 func (n node) verify(m enrollment, boot string) error {
 	const role = "node-role.kubernetes.io/control-plane"
 	meta, info := n.Metadata, n.Status.NodeInfo
-	if meta.Name != m.Hostname || !intent.UUID(meta.UID) || meta.DeletionTimestamp != "" ||
+	if meta.Name != m.Hostname || !coreapi.UUID(meta.UID) || meta.DeletionTimestamp != "" ||
 		meta.Labels["kubernetes.io/hostname"] != m.Hostname || meta.Labels["kubernetes.io/arch"] != m.Arch ||
 		info.Architecture != m.Arch || info.OperatingSystem != "linux" || info.KubeletVersion != versions.Kubernetes ||
 		strings.ToLower(info.SystemUUID) != m.Identity.UUID || info.BootID != boot {

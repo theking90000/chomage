@@ -15,15 +15,15 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
-	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/source"
 )
 
 type controller struct {
 	client.Client
 	live           client.Reader
-	selectArtifact func(context.Context, intent.Registry, intent.Application, updaterapi.UpdateTrack, bool, string, []byte) (intent.Application, error)
+	selectArtifact func(context.Context, coreapi.Registry, coreapi.Application, updaterapi.UpdateTrack, bool, string, []byte) (coreapi.Application, error)
 }
 
 type observation struct {
@@ -49,7 +49,7 @@ type policyStatus struct {
 }
 
 func synced(o *object) bool {
-	return o.GetDeletionTimestamp() == nil && source.SyncedBy(o.Object, intent.PlatformName, intent.DefaultSync)
+	return o.GetDeletionTimestamp() == nil && source.SyncedBy(o.Object, coreapi.PlatformName, coreapi.DefaultSync)
 }
 
 func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -65,11 +65,11 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	}
 	var p updaterapi.UpdatePolicy
 	spec, _ := policy.Object["spec"].(fields)
-	if runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || intent.ValidateUpdatePolicy(p) != nil {
+	if runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || p.Validate() != nil {
 		return ctrl.Result{}, c.status(ctx, policy, nil)
 	}
 	var approved core.ConfigMap
-	key := client.ObjectKey{Namespace: req.Namespace, Name: intent.RegistryApprovals}
+	key := client.ObjectKey{Namespace: req.Namespace, Name: coreapi.RegistryApprovals}
 	approvalErr := c.live.Get(ctx, key, &approved)
 	// A broken registry or stalled rollout cannot prevent other discoveries.
 	results := make([]observation, len(p.Applications))
@@ -88,7 +88,7 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	_ = reads.Wait()
 	interval, _ := time.ParseDuration(p.Interval)
 	for i, result := range results {
-		if p.Mode == "Automatic" && source.Application(apps[i].Object).Namespace == intent.IsolatedNamespace {
+		if !p.AllowsNamespace(source.Application(apps[i].Object).Namespace) {
 			results[i] = result.with("False", "InvalidPolicy", "Use Notify for an isolated Application")
 		} else if p.Mode == "Automatic" && result.Reason == "UpdateAvailable" {
 			state, _, message := source.ApplicationStatus(apps[i].Object)
@@ -128,8 +128,8 @@ func (c controller) observe(ctx context.Context, key client.ObjectKey, track upd
 		return result.with("False", "ApplicationUnavailable", "Check that Flux manages the active Application")
 	}
 	a := source.Application(app.Object)
-	if !intent.ValidApplication(name, a.Package, a.Version) || a.Digest != "" && !intent.Digest(a.Digest) ||
-		name == intent.PlatformName && !a.ValidPlatform() {
+	if !coreapi.ValidApplication(name, a.Package, a.Version) || a.Digest != "" && !coreapi.Digest(a.Digest) ||
+		name == coreapi.PlatformName && !a.ValidPlatform() {
 		return result.with(source.ConditionFor("InvalidApplication", ""))
 	}
 	result.CurrentVersion, result.CurrentDigest = a.Version, a.Digest
@@ -147,13 +147,13 @@ func (c controller) observe(ctx context.Context, key client.ObjectKey, track upd
 	if _, ok := r.Path(a.Package); !ok {
 		return result.with(source.ConditionFor("InvalidPackage", key.Name))
 	}
-	candidate, err := c.selectArtifact(ctx, r, a, track, name == intent.PlatformName, user, token)
+	candidate, err := c.selectArtifact(ctx, r, a, track, name == coreapi.PlatformName, user, token)
 	switch {
 	case err != nil:
 		return result.with("False", "DiscoveryFailed", "Check artifact availability, registry access and the update track")
 	case candidate.Version == a.Version && candidate.Digest == a.Digest:
 		return result.with("True", "UpToDate", "The declared version and digest match the selected artifact")
-	case !intent.Digest(candidate.Digest) || !intent.ValidApplication(name, a.Package, candidate.Version):
+	case !coreapi.Digest(candidate.Digest) || !coreapi.ValidApplication(name, a.Package, candidate.Version):
 		return result.with("False", "InvalidArtifact", "Check the published artifact version and digest")
 	default:
 		result.AvailableVersion, result.AvailableDigest = candidate.Version, candidate.Digest

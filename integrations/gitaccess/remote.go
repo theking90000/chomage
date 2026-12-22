@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 // Profile keeps the CLI's role-specific signers separate from the public
@@ -29,7 +29,7 @@ type Remote struct {
 }
 
 func (r Remote) command(ctx context.Context, role string, args ...string) ([]byte, error) {
-	if canonical, e := intent.SSHRepository(r.URL); !filepath.IsAbs(r.Directory) || e != nil || canonical != r.URL {
+	if canonical, e := coreapi.SSHRepository(r.URL); !filepath.IsAbs(r.Directory) || e != nil || canonical != r.URL {
 		return nil, errors.New("expected a dedicated repository directory and SSH URL")
 	}
 	if err := ctx.Err(); err != nil {

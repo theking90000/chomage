@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -54,12 +55,12 @@ func TestObservePermission(t *testing.T) {
 		}
 	}
 	check("IsolationRequired")
-	app.Object["spec"] = fields{"namespace": intent.IsolatedNamespace}
+	app.Object["spec"] = fields{"namespace": coreapi.IsolatedNamespace}
 	if err := api.Update(ctx, app); err != nil {
 		t.Fatal(err)
 	}
 	check("BootstrapRequired")
-	role, binding := fluxsource.PermissionGrant(intent.DefaultSync, obj.GetName(), p, testApplicationUID)
+	role, binding := fluxsource.PermissionGrant(coreapi.DefaultSync, obj.GetName(), p, testApplicationUID)
 	if rule := role.Rules[1]; len(rule.Resources) != 2 || rule.Resources[0] != "httpmessages.http.example.org" ||
 		rule.Resources[1] != editorapi.GitCatalog || len(rule.ResourceNames) != 1 || rule.ResourceNames[0] != "welcome" {
 		t.Fatal("incorrect external grant", rule)
@@ -82,7 +83,7 @@ func TestObservePermission(t *testing.T) {
 	if obj.GetResourceVersion() != version {
 		t.Fatal("unchanged status was rewritten")
 	}
-	binding.Subjects[0].Name = intent.ApplicationAccount("30384f4d-bd1f-46a9-9b06-128ec2fae63d")
+	binding.Subjects[0].Name = coreapi.ApplicationAccount("30384f4d-bd1f-46a9-9b06-128ec2fae63d")
 	if err := api.Update(ctx, &binding); err != nil {
 		t.Fatal(err)
 	}

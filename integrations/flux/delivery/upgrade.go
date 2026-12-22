@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -41,7 +42,7 @@ func (k client) desired() []kubernetes.Object {
 		}
 	}
 	if len(k.operatorIdentity) > 0 {
-		add(intent.DefaultSync, "chomage-operator-age", kubernetes.Fields{"identity": encode(k.operatorIdentity)})
+		add(coreapi.DefaultSync, "chomage-operator-age", kubernetes.Fields{"identity": encode(k.operatorIdentity)})
 	}
 	if auth := k.registryAuth[k.config.PullRegistry().Credential]; len(auth) > 0 && k.config.PlatformRef() != "" {
 		for _, ns := range append(flux.PlatformNamespaces(), intent.PlatformNamespace) {
@@ -50,7 +51,7 @@ func (k client) desired() []kubernetes.Object {
 	}
 	for _, name := range k.config.ChartRegistries() {
 		if ref := k.config.Registries[name].Credential; ref != "" {
-			secrets = append(secrets, flux.ChartCredential(intent.DefaultWorkloads, name, ref, k.registryAuth[ref]))
+			secrets = append(secrets, flux.ChartCredential(coreapi.DefaultWorkloads, name, ref, k.registryAuth[ref]))
 		}
 	}
 	secrets = flux.Owned(k.config, secrets)
@@ -68,7 +69,7 @@ func key(o kubernetes.Object) string {
 func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	a, err := compareObject(c, o, live)
 	if err == nil || len(c.Applications) == 0 || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
-		o.APIVersion != rbac || o.Metadata.Namespace != intent.DefaultWorkloads {
+		o.APIVersion != rbac || o.Metadata.Namespace != coreapi.DefaultWorkloads {
 		return a, err
 	}
 	base := c
@@ -133,7 +134,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	}
 	// Never recreate a principal or Role under a standing grant. A missing
 	// core Role must not turn a permission expansion into an ordinary create.
-	const apps = intent.DefaultWorkloads
+	const apps = coreapi.DefaultWorkloads
 	const platformSync = "Kustomization/" + intent.PlatformNamespace + "/" + intent.PlatformSource
 	// Use the rendered binding itself to find its principal, including cross-namespace grants.
 	for _, o := range objects {
@@ -147,7 +148,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		consumer := platformSync
 		switch name {
 		case flux.Reconciler:
-			consumer = "Kustomization/" + intent.DefaultSync + "/" + flux.Binding
+			consumer = "Kustomization/" + coreapi.DefaultSync + "/" + flux.Binding
 		case flux.SelfUpdate:
 			// Revocation and delegation are independent of release activation.
 			consumer = ""
@@ -164,11 +165,11 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 			}
 		}
 	}
-	if uids["ClusterRoleBinding//"+flux.AccessController] != "" || uids["ClusterRoleBinding//"+intent.DefinitionInstaller] != "" ||
+	if uids["ClusterRoleBinding//"+flux.AccessController] != "" || uids["ClusterRoleBinding//"+coreapi.DefinitionInstaller] != "" ||
 		uids["RoleBinding/"+apps+"/"+flux.AccessController] != "" || uids["RoleBinding/"+apps+"/"+flux.Operator] != "" {
 		for _, o := range objects {
 			if (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") &&
-				(strings.HasPrefix(o.Metadata.Name, flux.AccessController+"-") || strings.HasPrefix(o.Metadata.Name, intent.DefinitionInstaller)) && uids[key(o)] == "" {
+				(strings.HasPrefix(o.Metadata.Name, flux.AccessController+"-") || strings.HasPrefix(o.Metadata.Name, coreapi.DefinitionInstaller)) && uids[key(o)] == "" {
 				return inventoryPlan{}, fmt.Errorf("%w, missing admission for %s", errRole, o.Metadata.Name)
 			}
 		}
@@ -219,7 +220,7 @@ func (k *client) planInventory(ctx context.Context, objects []kubernetes.Object,
 // Check the complete collection, including names outside our renderer, so a
 // dormant foreign binding cannot inherit newly granted permissions.
 func (k client) guardBindings(ctx context.Context, changes []action) error {
-	const apps = intent.DefaultWorkloads
+	const apps = coreapi.DefaultWorkloads
 	if k.uids["Namespace//"+flux.Editor] != "" && slices.ContainsFunc(changes, func(a action) bool {
 		return a.object.Metadata.Namespace == flux.Editor && (a.object.Kind == "ServiceAccount" || a.provisionsEditorGit())
 	}) {
@@ -267,15 +268,15 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 	}
 	objects := k.desired()
-	if k.uids["Namespace//"+intent.DefaultSync] != "" && k.config.PlatformRef() != "" {
+	if k.uids["Namespace//"+coreapi.DefaultSync] != "" && k.config.PlatformRef() != "" {
 		// Never activate an alternate binding by creating the sync reader.
-		bindings, err := k.list(ctx, rbac, "RoleBinding", "/apis/"+rbac+"/namespaces/"+intent.DefaultSync+"/rolebindings")
+		bindings, err := k.list(ctx, rbac, "RoleBinding", "/apis/"+rbac+"/namespaces/"+coreapi.DefaultSync+"/rolebindings")
 		if err != nil {
 			return err
 		}
 		syncRoles := map[string]bool{}
 		for _, o := range objects {
-			if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync {
+			if o.Kind == "Role" && o.Metadata.Namespace == coreapi.DefaultSync {
 				syncRoles[o.Metadata.Name] = true
 			}
 		}
@@ -285,7 +286,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			editorGrant := distribution.Includes("editor") && strings.HasPrefix(role, fluxsource.PermissionPrefix)
 			managed := field(b, "metadata", "labels", flux.OwnerLabel) == flux.Owner && !editorGrant
 			uid := field(b, "metadata", "uid")
-			if (syncRoles[role] || managed) && (field(b, "metadata", "name") != role || uid == "" || uid != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
+			if (syncRoles[role] || managed) && (field(b, "metadata", "name") != role || uid == "" || uid != k.uids["RoleBinding/"+coreapi.DefaultSync+"/"+role]) {
 				return errRole
 			}
 		}
@@ -316,7 +317,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 		for _, kind := range []string{"Role", "RoleBinding", "Kustomization"} {
 			// The sync namespace also hosts dynamic Permission grants, checked separately.
-			if space == intent.DefaultSync && kind != "Kustomization" {
+			if space == coreapi.DefaultSync && kind != "Kustomization" {
 				continue
 			}
 			approved := map[string]string{}
@@ -376,13 +377,13 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			subjects, _ := o["subjects"].([]any)
 			if roleKind != "Role" || field(o, "roleRef", "name") != name ||
 				field(m, "labels", flux.OwnerLabel) != intent.WorkloadOwner || field(m, "labels", flux.InstanceLabel) != k.config.Cluster.Trust.SystemUID ||
-				!reflect.DeepEqual(subjects, []any{kubernetes.Fields{"kind": "ServiceAccount", "namespace": intent.DefaultSync, "name": flux.ExtensionReconciler}}) {
+				!reflect.DeepEqual(subjects, []any{kubernetes.Fields{"kind": "ServiceAccount", "namespace": coreapi.DefaultSync, "name": flux.ExtensionReconciler}}) {
 				return errRole
 			}
 			continue
 		}
 		if slices.Contains(declarationRoles, name) {
-			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !intent.UUID(field(m, "uid")) {
+			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !coreapi.UUID(field(m, "uid")) {
 				return errRole
 			}
 			for _, want := range objects {
@@ -448,7 +449,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	}) {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
-		principals := [][2]string{{intent.DefaultSync, flux.Reconciler}}
+		principals := [][2]string{{coreapi.DefaultSync, flux.Reconciler}}
 		if k.config.PlatformRef() != "" && k.uids["Kustomization/"+intent.PlatformNamespace+"/"+intent.PlatformSource] == "" {
 			for _, pair := range accounts {
 				// The editor has a stronger precondition covering all workload types.

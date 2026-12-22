@@ -4,20 +4,20 @@ import (
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 // RegistryApproval checks the bootstrap decision, independently of credential
 // availability. A failed read is never evidence that approval was withheld.
-func RegistryApproval(approved *core.ConfigMap, err error, name string, registry intent.Registry) (status, reason, message string) {
+func RegistryApproval(approved *core.ConfigMap, err error, name string, registry coreapi.Registry) (status, reason, message string) {
 	switch {
 	case apierrors.IsNotFound(err):
 		reason = "RegistryUnapproved"
 	case err != nil || approved == nil:
 		reason = "ApprovalReadFailed"
-	case approved.DeletionTimestamp != nil || approved.Labels["chomage.dev/owner"] != "bootstrap" || !intent.UUID(approved.Labels["chomage.dev/instance"]):
+	case approved.DeletionTimestamp != nil || approved.Labels["chomage.dev/owner"] != "bootstrap" || !coreapi.UUID(approved.Labels["chomage.dev/instance"]):
 		reason = "ApprovalOwnershipConflict"
-	case !intent.ApprovedRegistry(approved.Data, name, registry):
+	case !coreapi.ApprovedRegistry(approved.Data, name, registry):
 		reason = "RegistryUnapproved"
 	default:
 		reason = "RegistryApproved"
@@ -96,7 +96,7 @@ var applicationReasons = map[string]diagnosis{
 // Messages are reconstructed from known reasons and validated names.
 func describe(reason, registry string) diagnosis {
 	if d, ok := registryReasons[reason]; ok {
-		if intent.Name(registry) {
+		if coreapi.Name(registry) {
 			d.message = "Registry/" + registry + " · " + d.message
 		}
 		return d

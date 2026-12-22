@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
@@ -24,7 +24,7 @@ func bind(o object, nsUID string) object {
 
 func owns(o object) bool {
 	m := child(o, "metadata")
-	if !intent.UUID(field(m, "uid")) || field(m, "resourceVersion") == "" || m["deletionTimestamp"] != nil {
+	if !coreapi.UUID(field(m, "uid")) || field(m, "resourceVersion") == "" || m["deletionTimestamp"] != nil {
 		return false
 	}
 	for _, entry := range array(m, "managedFields") {

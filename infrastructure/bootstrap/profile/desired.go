@@ -7,13 +7,14 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
 
-func readDesired(root string) (intent.Config, intent.KeySet, error) {
+func readDesired(root string) (intent.Config, coreapi.KeySet, error) {
 	docs, err := intent.ReadFiles(root)
 	if err != nil {
 		return intent.Config{}, nil, err
@@ -29,7 +30,7 @@ func readDesired(root string) (intent.Config, intent.KeySet, error) {
 	return c, keys, nil
 }
 
-func unlockMaster(ring intent.KeySet) (*age.X25519Identity, error) {
+func unlockMaster(ring coreapi.KeySet) (*age.X25519Identity, error) {
 	pass, err := password(false)
 	if err != nil {
 		return nil, err

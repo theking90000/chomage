@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -25,7 +26,7 @@ func Check(c intent.Cluster) error {
 		if pin.requested == pin.supported {
 			continue
 		}
-		if !intent.Version(pin.requested) {
+		if !coreapi.Version(pin.requested) {
 			return fmt.Errorf("invalid %s version", pin.component)
 		}
 		unsupported = append(unsupported, pin.component+" "+pin.requested)

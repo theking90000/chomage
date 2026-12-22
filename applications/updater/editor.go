@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -32,7 +33,7 @@ type editorClient struct {
 // transaction. Redirects must never receive the token.
 func (c controller) publish(ctx context.Context, policy, app, registry *object, approved *core.ConfigMap, result observation) observation {
 	var cm core.ConfigMap
-	key := client.ObjectKey{Namespace: intent.EditorNamespace, Name: "chomage-editor-tls"}
+	key := client.ObjectKey{Namespace: coreapi.EditorNamespace, Name: "chomage-editor-tls"}
 	pool := x509.NewCertPool()
 	if c.live.Get(ctx, key, &cm) != nil || cm.DeletionTimestamp != nil || !pool.AppendCertsFromPEM([]byte(cm.Data["ca.crt"])) {
 		return result.with("Unknown", "EditorUnavailable", "Check the editor CA and updater access to it")
@@ -150,7 +151,7 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	}
 	// Honor revocation in Git even before bootstrap removes the corresponding
 	// live grant. The editor still checks the separate platform permission.
-	if result.Name == intent.PlatformName && !platform {
+	if result.Name == coreapi.PlatformName && !platform {
 		return result.with("False", "PlatformUpdatesDisabled", "Platform publication requires spec.updater.platform on the Cluster")
 	}
 	for _, o := range []*object{policy, registry, app} {

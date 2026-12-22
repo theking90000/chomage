@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 func TestDefaultUplink(t *testing.T) {
@@ -70,9 +70,9 @@ func TestBoundPeerStatus(t *testing.T) {
 	for _, k := range keys {
 		defer clear(k)
 	}
-	net := &intent.ResolvedNetwork{Members: m.Members, Name: "backbone", Endpoint: m.Endpoint.String(), Hub: m.Hub, Subnet: "10.68.0.0/24", Peers: make(map[string]intent.WireGuardPeer)}
+	net := &networkplan.ResolvedNetwork{Members: m.Members, Name: "backbone", Endpoint: m.Endpoint.String(), Hub: m.Hub, Subnet: "10.68.0.0/24", Peers: make(map[string]networkplan.WireGuardPeer)}
 	for id, n := range m.Nodes {
-		net.Peers[id] = intent.WireGuardPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
+		net.Peers[id] = networkplan.WireGuardPeer{PublicKey: n.PublicKey, Address: n.Tunnel.String()}
 	}
 	hub := []PeerStatus{
 		{PublicKey: m.Nodes["nat"].PublicKey, Endpoint: "198.51.100.40:35472", PersistentKeepaliveInterval: "0s", AllowedIPs: []string{"10.68.0.2/32"}},

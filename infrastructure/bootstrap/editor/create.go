@@ -332,7 +332,7 @@ func (t form) updatePolicy(ctx context.Context, files intent.Files, c intent.Con
 	if _, err := files.StageDeclaration(intent.ID("UpdatePolicy", name), p); err != nil {
 		return err
 	}
-	if p.Mode == "Automatic" && slices.Contains(applications, intent.PlatformName) {
+	if p.Mode == "Automatic" && slices.Contains(applications, coreapi.PlatformName) {
 		return t.platformDelegation(ctx, files, c.Cluster)
 	}
 	return nil
@@ -369,9 +369,9 @@ func (t form) platformDelegation(ctx context.Context, files intent.Files, cluste
 	return editing.Stage(files, editing.Operation{Op: "patch", Group: intent.CoreGroup, Kind: "Cluster", Name: cluster.Name, Patch: patch})
 }
 
-func (t form) kubernetesAccess(ctx context.Context) (intent.KubernetesAccess, error) {
+func (t form) kubernetesAccess(ctx context.Context) (coreapi.KubernetesAccess, error) {
 	role, err := t.ask(ctx, "Cluster role (view for read access, cluster-admin for full control, blank for namespaced rules)")
-	a := intent.KubernetesAccess{ClusterRole: role}
+	a := coreapi.KubernetesAccess{ClusterRole: role}
 	if err != nil || role != "" {
 		return a, err
 	}
@@ -394,7 +394,7 @@ func (t form) kubernetesAccess(ctx context.Context) (intent.KubernetesAccess, er
 		if group == "core" {
 			group = ""
 		}
-		choices := intent.KubernetesResources(group)
+		choices := coreapi.KubernetesResources(group)
 		if len(choices) == 0 {
 			return a, errors.New("expected core, apps or batch")
 		}
@@ -406,7 +406,7 @@ func (t form) kubernetesAccess(ctx context.Context) (intent.KubernetesAccess, er
 		if err != nil {
 			return a, err
 		}
-		a.Rules = append(a.Rules, intent.KubernetesRule{
+		a.Rules = append(a.Rules, coreapi.KubernetesRule{
 			Namespaces: split(ns), APIGroups: []string{group}, Resources: split(resources), Verbs: split(verbs),
 		})
 	}

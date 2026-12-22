@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 )
 
@@ -215,7 +216,7 @@ func (f Files) resources() ([]location, error) {
 				return nil, fmt.Errorf("%s, expected one resource per YAML document", path)
 			}
 			var doc Document
-			if node.Decode(&doc) != nil || doc.APIVersion == "" || !Name(doc.Metadata.Name) || doc.Spec.Kind != yaml.MappingNode ||
+			if node.Decode(&doc) != nil || doc.APIVersion == "" || !coreapi.Name(doc.Metadata.Name) || doc.Spec.Kind != yaml.MappingNode ||
 				len(node.Content[0].Content) != 8 {
 				return nil, fmt.Errorf("%s document %d, expected apiVersion, kind, metadata.name and spec", path, i+1)
 			}
@@ -347,7 +348,7 @@ func (f Files) Lookup(kind, name string) (string, error) {
 
 // Declare appends related resources to their parent's stream when possible.
 // This only affects new declarations. A rejected draft leaves f untouched.
-func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (string, error) {
+func (f Files) Declare(kind, name string, spec any, keys ...Resource[coreapi.Key]) (string, error) {
 	next := maps.Clone(f)
 	path, err := next.StageDeclaration(ID(kind, name), spec, keys...)
 	if err != nil {
@@ -361,15 +362,15 @@ func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (stri
 }
 
 // StageDeclaration uses the same placement rules for CLI and API requests.
-func (f Files) StageDeclaration(id ResourceID, spec any, keys ...Resource[Key]) (string, error) {
+func (f Files) StageDeclaration(id ResourceID, spec any, keys ...Resource[coreapi.Key]) (string, error) {
 	return f.StageDeclarationWithCatalog(schemas, id, spec, keys...)
 }
 
 // StageDeclarationWithCatalog resolves the version for a new declaration
 // from the editor's observed schemas. Existing documents retain their version.
-func (f Files) StageDeclarationWithCatalog(selected *catalog.Catalog, id ResourceID, spec any, keys ...Resource[Key]) (string, error) {
+func (f Files) StageDeclarationWithCatalog(selected *catalog.Catalog, id ResourceID, spec any, keys ...Resource[coreapi.Key]) (string, error) {
 	kind, name := id.Kind, id.Name
-	if f == nil || !Name(name) {
+	if f == nil || !coreapi.Name(name) {
 		return "", errors.New("expected a short DNS label for the resource name")
 	}
 	rr, err := f.resources()
@@ -416,7 +417,7 @@ func (f Files) StageDeclarationWithCatalog(selected *catalog.Catalog, id Resourc
 		}
 	}
 	var path string
-	platform := id == ID("Application", PlatformName)
+	platform := id == ID("Application", coreapi.PlatformName)
 	for _, r := range rr {
 		existing := r.doc.ID()
 		if existing == id {
@@ -442,7 +443,7 @@ func (f Files) StageDeclarationWithCatalog(selected *catalog.Catalog, id Resourc
 	return path, nil
 }
 
-func appendKey(stream []byte, key Resource[Key]) ([]byte, error) {
+func appendKey(stream []byte, key Resource[coreapi.Key]) ([]byte, error) {
 	doc, err := Encode(key)
 	if err != nil {
 		return nil, err

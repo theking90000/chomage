@@ -24,6 +24,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -170,7 +171,7 @@ func TestLocalAPI(t *testing.T) {
 	t.Run("instance schemas", api.instanceSchemas)
 	t.Run("core-to-helm", func(t *testing.T) {
 		k := api.binding(t)
-		k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
+		k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/product"}}
 		must(t, k.bindScope())
 		for _, o := range k.desired() {
 			b, err := api.run(t.Context(), encode(t, o), "create", "-f", "-", "--validate=strict", "--field-manager="+manager, "--output=json", "--show-managed-fields")
@@ -205,7 +206,7 @@ func TestLocalAPI(t *testing.T) {
 func (a localAPI) intervalDrift(t *testing.T, k *client) action {
 	t.Helper()
 	_, err := a.run(t.Context(), encode(t, obj{"spec": obj{"interval": "9m0s"}}),
-		"patch", "gitrepository.source.toolkit.fluxcd.io", flux.Binding, "-n", intent.DefaultSync,
+		"patch", "gitrepository.source.toolkit.fluxcd.io", flux.Binding, "-n", coreapi.DefaultSync,
 		"--type=merge", "--patch-file=/dev/stdin", "--field-manager="+manager)
 	must(t, err)
 	changes, err := k.inspectAll(t.Context(), k.desired())
@@ -315,7 +316,7 @@ func (a localAPI) namedAccess(t *testing.T, ns, account, target, verb, group, re
 func (a localAPI) transition(t *testing.T, k client) {
 	t.Helper()
 	ctx := t.Context()
-	const syncNS, apps = intent.DefaultSync, intent.DefaultWorkloads
+	const syncNS, apps = coreapi.DefaultSync, coreapi.DefaultWorkloads
 	const helm = "helm.toolkit.fluxcd.io"
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "", "configmaps", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
@@ -379,8 +380,8 @@ func (a localAPI) request(ctx context.Context, method, path string, body []byte)
 // operator, Flux controllers or instance credentials in the test server.
 func (a localAPI) controllerAccess(t *testing.T) {
 	k := a.binding(t)
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	k.config.Cluster.Operator.SelfUpdate = true
 	ctx := t.Context()
 	var grant kubernetes.Object
@@ -413,40 +414,40 @@ func (a localAPI) controllerAccess(t *testing.T) {
 			create(o)
 		}
 	}
-	const ns, source = intent.OperatorNamespace, "source.toolkit.fluxcd.io"
+	const ns, source = coreapi.OperatorNamespace, "source.toolkit.fluxcd.io"
 	for _, account := range []string{flux.Operator, flux.NetworkController, flux.PermissionController} {
-		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "watch", "chomage.dev", "clusters", account != flux.PermissionController)
-		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "list", "chomage.dev", "machines", account != flux.PermissionController)
-		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "watch", "chomage.dev", "clustermembers", account == flux.NetworkController)
-		a.checkAccess(t, ns, account, intent.DefaultSync, "get", "", "secrets", false)
-		a.namedAccess(t, ns, account, intent.DefaultSync, "get", "kustomize.toolkit.fluxcd.io", "kustomizations", flux.Binding, account == flux.Operator)
+		a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "watch", "chomage.dev", "clusters", account != flux.PermissionController)
+		a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "list", "chomage.dev", "machines", account != flux.PermissionController)
+		a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "watch", "chomage.dev", "clustermembers", account == flux.NetworkController)
+		a.checkAccess(t, ns, account, coreapi.DefaultSync, "get", "", "secrets", false)
+		a.namedAccess(t, ns, account, coreapi.DefaultSync, "get", "kustomize.toolkit.fluxcd.io", "kustomizations", flux.Binding, account == flux.Operator)
 	}
 	for _, account := range []string{flux.Operator, flux.NetworkController, flux.PermissionController} {
 		a.checkAccess(t, ns, account, "", "create", "", "namespaces", false)
-		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "create", "rbac.authorization.k8s.io", "rolebindings", false)
+		a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "create", "rbac.authorization.k8s.io", "rolebindings", false)
 	}
-	const target = intent.WorkloadPrefix + intent.DefaultNamespace
+	const target = coreapi.WorkloadPrefix + coreapi.DefaultNamespace
 	for _, o := range flux.WorkloadAccess(k.config.Cluster.Trust.SystemUID, target, "") {
 		create(o)
 	}
-	a.checkAccess(t, intent.DefaultWorkloads, target, target, "create", "apps", "deployments", true)
-	a.checkAccess(t, intent.DefaultWorkloads, target, target, "create", "rbac.authorization.k8s.io", "roles", false)
-	a.checkAccess(t, intent.DefaultWorkloads, target, target, "delete", "", "persistentvolumeclaims", false)
-	a.checkAccess(t, intent.DefaultWorkloads, target, intent.DefaultWorkloads, "get", "", "secrets", false)
-	a.checkAccess(t, intent.DefaultWorkloads, target, "", "create", "apiextensions.k8s.io", "customresourcedefinitions", false)
+	a.checkAccess(t, coreapi.DefaultWorkloads, target, target, "create", "apps", "deployments", true)
+	a.checkAccess(t, coreapi.DefaultWorkloads, target, target, "create", "rbac.authorization.k8s.io", "roles", false)
+	a.checkAccess(t, coreapi.DefaultWorkloads, target, target, "delete", "", "persistentvolumeclaims", false)
+	a.checkAccess(t, coreapi.DefaultWorkloads, target, coreapi.DefaultWorkloads, "get", "", "secrets", false)
+	a.checkAccess(t, coreapi.DefaultWorkloads, target, "", "create", "apiextensions.k8s.io", "customresourcedefinitions", false)
 	for _, account := range []string{flux.Operator, flux.NetworkController, flux.PermissionController} {
 		for kind, owner := range map[string]string{"Application": flux.Operator, "Network": flux.NetworkController, "Permission": flux.PermissionController} {
 			group := intent.Group(kind)
 			resource := intent.ResourceName(group, kind) + "/status"
-			a.checkAccess(t, ns, account, intent.DefaultWorkloads, "update", group, resource, account == owner)
+			a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "update", group, resource, account == owner)
 			if group != intent.CoreGroup {
-				a.checkAccess(t, ns, account, intent.DefaultWorkloads, "update", intent.CoreGroup, resource, false)
+				a.checkAccess(t, ns, account, coreapi.DefaultWorkloads, "update", intent.CoreGroup, resource, false)
 			}
 		}
 		for _, resource := range []string{"roles", "rolebindings"} {
-			a.checkAccess(t, ns, account, intent.DefaultSync, "get", "rbac.authorization.k8s.io", resource, account == flux.PermissionController)
+			a.checkAccess(t, ns, account, coreapi.DefaultSync, "get", "rbac.authorization.k8s.io", resource, account == flux.PermissionController)
 			for _, verb := range []string{"create", "patch", "update", "delete", "bind", "escalate"} {
-				a.checkAccess(t, ns, account, intent.DefaultSync, verb, "rbac.authorization.k8s.io", resource, false)
+				a.checkAccess(t, ns, account, coreapi.DefaultSync, verb, "rbac.authorization.k8s.io", resource, false)
 			}
 		}
 	}
@@ -510,7 +511,7 @@ func (a localAPI) kubernetesAccess(t *testing.T) {
 	must(t, err)
 	_, err = a.run(ctx, nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/kubernetesaccesses.chomage.dev")
 	must(t, err)
-	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{"alice": {Rules: []intent.KubernetesRule{{
+	k.config.KubernetesAccess = map[string]coreapi.KubernetesAccess{"alice": {Rules: []coreapi.KubernetesRule{{
 		Namespaces: []string{"default"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"},
 	}}}}
 	// Even non-strict clients must be denied a workload mutation.
@@ -522,12 +523,12 @@ func (a localAPI) kubernetesAccess(t *testing.T) {
 		t.Fatal("KubernetesAccess schema allowed workload edits")
 	}
 	o := accessDeclaration(k.config, "alice")
-	o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
+	o.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync}
 	_, err = a.run(ctx, encode(t, o), "create", "--validate=strict", "-f", "-")
 	must(t, err)
-	ns, err := k.get(ctx, kubernetes.Resource("v1", "Namespace", "", intent.DefaultWorkloads, nil))
+	ns, err := k.get(ctx, kubernetes.Resource("v1", "Namespace", "", coreapi.DefaultWorkloads, nil))
 	must(t, err)
-	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: field(ns, "metadata", "uid")}
+	k.uids = map[string]string{"Namespace//" + coreapi.DefaultWorkloads: field(ns, "metadata", "uid")}
 	reconcile := func(plan bool, changes int) {
 		t.Helper()
 		must(t, k.bindScope())
@@ -548,7 +549,7 @@ func (a localAPI) kubernetesAccess(t *testing.T) {
 	check := func(resource string, allowed bool) {
 		t.Helper()
 		sar := obj{"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": obj{
-			"user": intent.KubernetesUser(uid), "groups": []string{"system:authenticated"},
+			"user": coreapi.KubernetesUser(uid), "groups": []string{"system:authenticated"},
 			"resourceAttributes": obj{"namespace": "default", "verb": "get", "resource": resource},
 		}}
 		b, err := a.request(ctx, "POST", "/apis/authorization.k8s.io/v1/subjectaccessreviews", encode(t, sar))
@@ -561,7 +562,7 @@ func (a localAPI) kubernetesAccess(t *testing.T) {
 	}
 	check("pods", true)
 	check("secrets", false)
-	_, err = a.run(ctx, nil, "delete", "kubernetesaccesses.chomage.dev/alice", "-n", intent.DefaultWorkloads)
+	_, err = a.run(ctx, nil, "delete", "kubernetesaccesses.chomage.dev/alice", "-n", coreapi.DefaultWorkloads)
 	must(t, err)
 	delete(k.config.KubernetesAccess, "alice")
 	reconcile(false, 2)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
@@ -236,7 +237,7 @@ func TestNamespaceAuthority(t *testing.T) {
 	if err != nil || len(extra) != 2 || extra[0] != (permission{id, "patch", ""}) || extra[1] != (permission{group, "patch", "namespace"}) {
 		t.Fatal("automatic track bypassed application authorization", extra, err)
 	}
-	before[id]["namespace"] = intent.IsolatedNamespace
+	before[id]["namespace"] = coreapi.IsolatedNamespace
 	if _, err := additional(before, nil, []editor.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: "delete"}}); err != errAccess {
 		t.Fatal("allowed deleting an isolated client", err)
 	}

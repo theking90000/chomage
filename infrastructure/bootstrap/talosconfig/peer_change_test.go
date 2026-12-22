@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -147,7 +149,7 @@ func TestStaticUplinkSurvivesAdmission(t *testing.T) {
 	f.enroll(t, "west")
 	m := f.c.Machines["west"]
 	m.Role, m.Address = "controlplane", "192.0.2.20"
-	static := &intent.StaticIPv4{
+	static := &coreapi.StaticIPv4{
 		Prefix: cidr("192.0.2.20/24"), Gateway: ip("198.51.100.1"),
 		Resolvers: []netip.Addr{ip("192.0.2.53"), ip("203.0.113.53")},
 	}
@@ -311,9 +313,9 @@ func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
 	laptop, err := networking.PublicKey(bytes.Repeat([]byte{52}, 32))
 	must(t, err)
 	tun := f.c.Tunnel
-	tun.Operator = &intent.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
+	tun.Operator = &networkplan.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
 	tun.External = map[string]string{"10.68.0.42": laptop}
-	tun.Members = intent.Topology{
+	tun.Members = networkplan.Topology{
 		"10.68.0.1":  {Address: "10.68.0.1", Endpoint: tun.Endpoint},
 		"10.68.0.2":  {Address: "10.68.0.2", Endpoint: "192.0.2.20:51999", Relay: true},
 		"10.68.0.3":  {Address: "10.68.0.3"},
@@ -374,8 +376,8 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 	tunnel := f.c.Tunnel
 	operator, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
-	tunnel.Operator = &intent.WireGuardPeer{PublicKey: operator, Address: "10.68.0.254"}
-	tunnel.Members = intent.Topology{
+	tunnel.Operator = &networkplan.WireGuardPeer{PublicKey: operator, Address: "10.68.0.254"}
+	tunnel.Members = networkplan.Topology{
 		"10.68.0.1": {Address: "10.68.0.1", Endpoint: tunnel.Endpoint, Relay: true},
 		"10.68.0.2": {Address: "10.68.0.2"},
 	}
@@ -471,8 +473,8 @@ func controlPlaneFixture(t *testing.T, eastEndpoint string) (*joinFixture, []byt
 	op, err := networking.PublicKey(bytes.Repeat([]byte{25}, 32))
 	must(t, err)
 	tun := f.c.Tunnel
-	tun.Operator = &intent.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
-	tun.Members = intent.Topology{
+	tun.Operator = &networkplan.WireGuardPeer{PublicKey: op, Address: "10.68.0.254"}
+	tun.Members = networkplan.Topology{
 		"10.68.0.1": {Address: "10.68.0.1", Machine: "beacon", Endpoint: tun.Endpoint, Relay: true},
 		"10.68.0.2": {Address: "10.68.0.2", Machine: "west", Endpoint: "192.0.2.20:51999"},
 		"10.68.0.3": {Address: "10.68.0.3", Machine: "east", Endpoint: eastEndpoint},

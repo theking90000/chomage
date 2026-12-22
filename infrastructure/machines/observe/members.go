@@ -7,6 +7,8 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 )
@@ -27,7 +29,7 @@ type HostNetwork struct {
 
 // ExistingNetworks verifies registered members before enrollment. Only
 // supported network drift may remain. Flux need not yet be installed.
-func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, declared *intent.ResolvedNetwork) (map[string]HostNetwork, error) {
+func (a Access) ExistingNetworks(ctx context.Context, current intent.Config, declared *networkplan.ResolvedNetwork) (map[string]HostNetwork, error) {
 	m, err := reconcile.NewMembers(current, nil)
 	if err != nil || declared == nil {
 		return nil, errMembers
@@ -73,7 +75,7 @@ func (a Access) Joined(ctx context.Context, c intent.Config) (string, error) {
 type memberCheck struct {
 	members  reconcile.Members
 	joining  string
-	declared *intent.ResolvedNetwork
+	declared *networkplan.ResolvedNetwork
 	networks map[string]HostNetwork
 }
 
@@ -249,12 +251,12 @@ func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[s
 		m := c.Machines[name]
 		_, cp := meta.Labels["node-role.kubernetes.io/control-plane"]
 		ip, unique := n.internalIP()
-		if name == "" || found[name].Metadata.UID != "" || !intent.UUID(meta.UID) || uids[meta.UID] ||
-			!intent.Name(meta.Name) || names[meta.Name] || meta.DeletionTimestamp != "" ||
+		if name == "" || found[name].Metadata.UID != "" || !coreapi.UUID(meta.UID) || uids[meta.UID] ||
+			!coreapi.Name(meta.Name) || names[meta.Name] || meta.DeletionTimestamp != "" ||
 			m.Hostname != "" && meta.Name != m.Hostname || hosts[name] != "" && meta.Name != hosts[name] ||
 			meta.Labels["kubernetes.io/hostname"] != meta.Name || meta.Labels["kubernetes.io/arch"] != m.Arch ||
 			info.Architecture != m.Arch || info.OperatingSystem != "linux" || info.KubeletVersion != c.Cluster.Kubernetes ||
-			!intent.UUID(info.BootID) || boots[name] != "" && info.BootID != boots[name] ||
+			!coreapi.UUID(info.BootID) || boots[name] != "" && info.BootID != boots[name] ||
 			!unique || ip != c.NodeAddress(name) {
 			return nil, fmt.Errorf("%w, Kubernetes node identity", errMembers)
 		}

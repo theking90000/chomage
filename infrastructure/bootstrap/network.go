@@ -10,6 +10,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -81,12 +82,12 @@ func (live liveSession) reconcileNetwork(ctx context.Context, c intent.Config, a
 
 // Record the last verified inputs only after live platform checks and Flux
 // delivery. Status is never used to authorize or skip a Talos operation.
-func recordNetworkVerification(ctx context.Context, a observe.Access, desired intent.Config, keys intent.KeySet, name string, planOnly bool, p *reconcile.Plan) error {
-	plan, err := desired.PlanNetwork(name, keys)
+func recordNetworkVerification(ctx context.Context, a observe.Access, desired intent.Config, keys coreapi.KeySet, name string, planOnly bool, p *reconcile.Plan) error {
+	plan, err := desired.NetworkInputs().Plan(name, keys)
 	if err != nil {
 		return err
 	}
-	const ns = intent.DefaultWorkloads
+	const ns = coreapi.DefaultWorkloads
 	path := "/apis/" + intent.APIVersion("Network") + "/namespaces/" + ns + "/networks/" + name
 	b, err := a.Kubernetes(ctx, "GET", path, nil, 1<<20)
 	if err != nil {
@@ -101,7 +102,7 @@ func recordNetworkVerification(ctx context.Context, a observe.Access, desired in
 		Status   *verification
 	}
 	var live network
-	if json.Unmarshal(b, &live) != nil || live.Metadata.Namespace != ns || live.Metadata.Name != name || live.Metadata.DeletionTimestamp != nil || live.Metadata.ResourceVersion == "" || !intent.UUID(string(live.Metadata.UID)) {
+	if json.Unmarshal(b, &live) != nil || live.Metadata.Namespace != ns || live.Metadata.Name != name || live.Metadata.DeletionTimestamp != nil || live.Metadata.ResourceVersion == "" || !coreapi.UUID(string(live.Metadata.UID)) {
 		return errors.New("cannot verify Network identity")
 	}
 	if live.Status != nil && live.Status.Plan == plan.Fingerprint {

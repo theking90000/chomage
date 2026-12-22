@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -123,7 +124,7 @@ func open(ctx context.Context, path string, c intent.Config, editable bool) (Che
 		if err != nil {
 			return Checkout{}, err
 		}
-		if normalized, e := intent.SSHRepository(u); e != nil || normalized != c.GitOps.Repository {
+		if normalized, e := coreapi.SSHRepository(u); e != nil || normalized != c.GitOps.Repository {
 			return Checkout{}, errors.New("origin must match the configured GitOps repository for both fetch and push")
 		}
 	}

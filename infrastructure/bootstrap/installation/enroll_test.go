@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/debian"
 )
@@ -40,13 +41,13 @@ func offeredHost(t *testing.T, address string, port uint16, line string) hostPro
 	}
 }
 
-func machine(t *testing.T) intent.Machine {
+func machine(t *testing.T) coreapi.Machine {
 	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
 	m := c.Machines["beacon"]
 	m.Hostname = "beacon"
 	m.Address = m.Provisioning.Address
-	m.Provisioning = &intent.Provisioning{Address: m.Address, User: "debian", Port: 22, HostKey: hostKey(t), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
+	m.Provisioning = &coreapi.Provisioning{Address: m.Address, User: "debian", Port: 22, HostKey: hostKey(t), Link: "ens3", AdminIPv4: "198.51.100.40/32"}
 	return m
 }
 

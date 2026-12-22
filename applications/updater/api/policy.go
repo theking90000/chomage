@@ -9,6 +9,8 @@ import (
 	"github.com/blang/semver/v4"
 )
 
+const Group = "updater.chomage.dev"
+
 type UpdatePolicy struct {
 	Applications []string    `yaml:"applications" json:"applications"`
 	Track        UpdateTrack `yaml:"track" json:"track"`

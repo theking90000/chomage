@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -259,7 +260,7 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 	if reading {
 		state := s.view(collection.Revision, d.token)
 		if c.kube.client != nil {
-			scope := grant{Reference: intent.DefaultSync + "/chomage", Target: intent.DefaultWorkloads}
+			scope := grant{Reference: coreapi.DefaultSync + "/chomage", Target: coreapi.DefaultWorkloads}
 			if _, live, err := c.kube.binding(ctx, scope.Reference); err == nil && live.Repository == state.GitOps.Repository && live.Workload == scope.Target {
 				state.GitOps = live
 				if live.Applied != state.Revision && live.Ready != nil && *live.Ready {
@@ -393,7 +394,7 @@ func (s snapshot) view(revision, token string) stateView {
 		v.Applications = append(v.Applications, item)
 	}
 	if g := c.GitOps; g != nil {
-		v.GitOps = gitOpsView{Repository: g.Repository, Branch: g.Branch, Sync: intent.DefaultSync, Workload: intent.DefaultWorkloads}
+		v.GitOps = gitOpsView{Repository: g.Repository, Branch: g.Branch, Sync: coreapi.DefaultSync, Workload: coreapi.DefaultWorkloads}
 	}
 	return v
 }

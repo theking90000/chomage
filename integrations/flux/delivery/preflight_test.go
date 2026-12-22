@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -14,8 +14,8 @@ import (
 
 func TestBundlePreflightEvidence(t *testing.T) {
 	c := demo(t)
-	c.Applications[intent.PlatformName] = testPlatform()
-	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
+	c.Applications[coreapi.PlatformName] = testPlatform()
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/product"}}
 	objects := (client{config: c}).desired()
 	observed := make([]obj, len(objects))
 	if observedPlatform(objects, observed).applied(c) {
@@ -46,7 +46,7 @@ func TestBundlePreflightEvidence(t *testing.T) {
 	must(t, check())
 	other := testPlatform()
 	other.Digest = "sha256:" + strings.Repeat("a", 64)
-	c.Applications[intent.PlatformName] = other
+	c.Applications[coreapi.PlatformName] = other
 	if p.applied(c) || !errors.Is(check(), stale) {
 		t.Fatal("previous build authorized a different digest of the same version")
 	}
@@ -54,8 +54,8 @@ func TestBundlePreflightEvidence(t *testing.T) {
 
 func TestIncompatibleBundleAllowsOnlyRevocation(t *testing.T) {
 	k, _ := fixture(t, "empty", false)
-	k.config.Applications[intent.PlatformName] = testPlatform()
-	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
+	k.config.Applications[coreapi.PlatformName] = testPlatform()
+	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/product"}}
 	previous := map[string]kubernetes.Object{}
 	for i, enabled := range []bool{false, true, false} {
 		k.config.Cluster.Operator.SelfUpdate = enabled
@@ -64,7 +64,7 @@ func TestIncompatibleBundleAllowsOnlyRevocation(t *testing.T) {
 		for _, o := range k.desired() {
 			if before, ok := previous[key(o)]; ok &&
 				(o.Metadata.Name == flux.SelfUpdate && o.Kind == "RoleBinding" ||
-					o.Metadata.Name == flux.Updater && o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync) {
+					o.Metadata.Name == flux.Updater && o.Kind == "Role" && o.Metadata.Namespace == coreapi.DefaultSync) {
 				a, err := compareObject(k.config, o, serverObject(t, before))
 				must(t, err)
 				if a == nil {

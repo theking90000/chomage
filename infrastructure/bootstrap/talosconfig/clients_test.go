@@ -11,6 +11,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
@@ -24,7 +25,7 @@ func TestInitialClientsBeforeBootstrap(t *testing.T) {
 	must(t, err)
 	defer clear(talos)
 	defer clear(kube)
-	if pins.SystemUID != "" || !intent.Digest(pins.KubernetesCA) || !intent.Digest(pins.TalosCA) || pins.KubernetesCA == pins.TalosCA {
+	if pins.SystemUID != "" || !coreapi.Digest(pins.KubernetesCA) || !coreapi.Digest(pins.TalosCA) || pins.KubernetesCA == pins.TalosCA {
 		t.Fatal("invalid initial trust")
 	}
 	s, err := parseSecrets(r.Secrets)
@@ -37,9 +38,9 @@ func TestInitialClientsBeforeBootstrap(t *testing.T) {
 		Cluster: intent.Cluster{
 			Name: r.Name, Talos: r.TalosVersion, Kubernetes: r.KubernetesVersion, Flux: "v2.7.1", Trust: pins,
 		},
-		Machines: map[string]intent.Machine{r.Hostname: {
+		Machines: map[string]coreapi.Machine{r.Hostname: {
 			Role: r.Role, Address: r.Endpoint.String(), Arch: "amd64", Firmware: "uefi",
-			Identity: intent.Identity{
+			Identity: coreapi.Identity{
 				UUID: "11111111-2222-4333-8444-555555555555", MAC: "02:00:00:00:00:11", Disk: r.Disk, Bytes: 16 << 30,
 			},
 		}},
@@ -110,7 +111,7 @@ func TestKubernetesAccessClient(t *testing.T) {
 	r := synthetic(t)
 	r.NodeCount = 2
 	const uid = "11223344-5566-7788-9900-aabbccddeeff"
-	grant := intent.KubernetesAccess{Rules: []intent.KubernetesRule{{
+	grant := coreapi.KubernetesAccess{Rules: []coreapi.KubernetesRule{{
 		Namespaces: []string{"development"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"},
 	}}}
 	before := time.Now().Truncate(time.Second)
@@ -124,7 +125,7 @@ func TestKubernetesAccessClient(t *testing.T) {
 	user := members(doc, "users")[0]
 	client := (ca{text(user, "user", "client-certificate-data"), text(user, "user", "client-key-data")}).pair()
 	if !s.excludesSigners(cfg) || client == nil || client.CheckSignatureFrom(s.Certs.K8s.pair()) != nil ||
-		client.Subject.CommonName != intent.KubernetesUser(uid) || len(client.Subject.Organization) != 0 || client.IsCA ||
+		client.Subject.CommonName != coreapi.KubernetesUser(uid) || len(client.Subject.Organization) != 0 || client.IsCA ||
 		!slices.Equal(client.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}) ||
 		client.NotAfter.Before(before.Add(24*time.Hour)) || client.NotAfter.After(time.Now().Add(24*time.Hour)) ||
 		text(cluster, "cluster", "server") != r.clusterEndpoint() || text(cluster, "cluster", "tls-server-name") != intent.KubernetesServerName ||
@@ -137,14 +138,14 @@ func TestKubernetesAccessClient(t *testing.T) {
 			t.Fatal("invalid identity signed")
 		}
 	}
-	grant = intent.KubernetesAccess{ClusterRole: "cluster-admin"}
+	grant = coreapi.KubernetesAccess{ClusterRole: "cluster-admin"}
 	wide, err := UserConfig(t.Context(), r, "alice", uid, grant)
 	must(t, err)
 	defer clear(wide)
 	doc = documents(wide)[0]
 	user = members(doc, "users")[0]
 	client = (ca{text(user, "user", "client-certificate-data"), text(user, "user", "client-key-data")}).pair()
-	if client == nil || client.Subject.CommonName != intent.KubernetesUser(uid) || len(client.Subject.Organization) != 0 || text(members(doc, "contexts")[0], "context", "namespace") != "default" {
+	if client == nil || client.Subject.CommonName != coreapi.KubernetesUser(uid) || len(client.Subject.Organization) != 0 || text(members(doc, "contexts")[0], "context", "namespace") != "default" {
 		t.Fatal("cluster role must use the revocable client identity")
 	}
 }

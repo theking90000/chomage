@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -93,8 +94,8 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 		t.Fatal("cluster membership event lost")
 	}
 	check("BootstrapRequired")
-	c := intent.Config{Cluster: intent.Cluster{Network: "backbone"}, Networks: map[string]networkingapi.Network{"backbone": {Subnet: "10.68.0.0/24"}}, Machines: map[string]intent.Machine{"one": {Role: "worker", Address: "192.0.2.1"}}, NetworkMembers: map[string]networkingapi.NetworkMember{"one-backbone": {Machine: "one", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.1:51820", Key: "wg"}}}
-	plan, err := c.PlanNetwork("backbone", intent.KeySet{"wg": {Type: "wireguard", Encrypted: controller.SpecString(key, "encrypted")}})
+	c := intent.Config{Cluster: intent.Cluster{Network: "backbone"}, Networks: map[string]networkingapi.Network{"backbone": {Subnet: "10.68.0.0/24"}}, Machines: map[string]coreapi.Machine{"one": {Role: "worker", Address: "192.0.2.1"}}, NetworkMembers: map[string]networkingapi.NetworkMember{"one-backbone": {Machine: "one", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.1:51820", Key: "wg"}}}
+	plan, err := c.NetworkInputs().Plan("backbone", coreapi.KeySet{"wg": {Type: "wireguard", Encrypted: controller.SpecString(key, "encrypted")}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,8 @@ import (
 	"net/netip"
 	"sync/atomic"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -72,7 +74,7 @@ func (s *session) check() (*Proof, error) {
 }
 
 func (p *Proof) valid() bool {
-	return p != nil && p.used != nil && !p.used.Load() && intent.UUID(p.bootID)
+	return p != nil && p.used != nil && !p.used.Load() && coreapi.UUID(p.bootID)
 }
 
 func (s *session) recheck(p *Proof) error {
@@ -167,13 +169,13 @@ func (s *session) ready() (string, error) {
 // Only the physical uplink uses Machine.Address on a managed network.
 // The clients, RPC metadata, etcd and Kubernetes use the node IP.
 type enrollment struct {
-	intent.Machine
+	coreapi.Machine
 	nodeIP string
 	tunnel *tunnel
 }
 
 type tunnel struct {
-	intent.ResolvedNetwork
+	networkplan.ResolvedNetwork
 	listenPort uint16
 }
 
@@ -187,7 +189,7 @@ func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error
 	name := c.InstallTarget()
 	m := enrollment{Machine: c.Machines[name], nodeIP: c.NodeAddress(name)}
 	if m.Role != "controlplane" || m.Uplink() == "" ||
-		!intent.Address(m.Address) || !netip.MustParseAddr(m.Address).Is4() || m.Provisioning != nil && m.Provisioning.AdminIPv4 == m.Address+"/32" {
+		!coreapi.Address(m.Address) || !netip.MustParseAddr(m.Address).Is4() || m.Provisioning != nil && m.Provisioning.AdminIPv4 == m.Address+"/32" {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}
 	if c.Tunnel != nil {

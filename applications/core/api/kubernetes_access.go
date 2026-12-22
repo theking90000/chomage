@@ -1,4 +1,4 @@
-package intent
+package coreapi
 
 import (
 	"errors"
@@ -7,6 +7,14 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+const (
+	DefaultSync       = "chomage-sync"
+	DefaultWorkloads  = "chomage-apps"
+	OperatorNamespace = "chomage-system"
+	EditorNamespace   = "chomage-editor"
+	UpdaterNamespace  = "chomage-updater"
 )
 
 // KubernetesAccess grants one client a cluster role or explicit namespaced rules.

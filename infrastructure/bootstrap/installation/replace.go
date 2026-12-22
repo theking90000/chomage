@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
@@ -31,7 +32,7 @@ type replacement struct {
 func (r replacement) survivors(c intent.Config, name string) error {
 	h := r.health
 	if len(c.ControlPlanes()) != 3 || name == c.Tunnel.Hub || c.Machines[name].Role != "controlplane" ||
-		!intent.UUID(r.live.UID) || !h.Quorum() || h.Leader == 0 || h.Reachable[name] || h.Healthy[name] {
+		!coreapi.UUID(r.live.UID) || !h.Quorum() || h.Leader == 0 || h.Reachable[name] || h.Healthy[name] {
 		return errors.New("replacement requires a fenced, unavailable control plane and two healthy voters with a leader")
 	}
 	count := 2
@@ -46,7 +47,7 @@ func (r replacement) survivors(c intent.Config, name string) error {
 		if id == name {
 			continue
 		}
-		if !h.Healthy[id] || h.Voters[id] == 0 || !intent.UUID(h.UUIDs[id]) || h.UUIDs[id] != r.live.Nodes[id] {
+		if !h.Healthy[id] || h.Voters[id] == 0 || !coreapi.UUID(h.UUIDs[id]) || h.UUIDs[id] != r.live.Nodes[id] {
 			return fmt.Errorf("verify surviving voter %s against its Talos and Kubernetes identities", id)
 		}
 		leader = leader || h.Voters[id] == h.Leader
@@ -58,7 +59,7 @@ func (r replacement) survivors(c intent.Config, name string) error {
 }
 
 func (r replacement) safe(c intent.Config, name string) error {
-	if !intent.UUID(r.node.UID) || r.node.Revision == "" || !intent.UUID(r.node.UUID) || r.node.UUID != r.live.Nodes[name] {
+	if !coreapi.UUID(r.node.UID) || r.node.Revision == "" || !coreapi.UUID(r.node.UUID) || r.node.UUID != r.live.Nodes[name] {
 		return errors.New("missing failed Node identity, verify membership and use ordinary enrollment after confirmed removal")
 	}
 	return r.survivors(c, name)

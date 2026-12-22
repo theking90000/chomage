@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -45,7 +46,7 @@ type snapshot struct {
 // Talos can boot from STATE with only the initial active MachineConfig.
 // A later version without a persistent record may be a trial or rollback.
 func (s snapshot) baseline() error {
-	if !intent.UUID(s.boot) {
+	if !coreapi.UUID(s.boot) {
 		return errIdentity
 	}
 	if s.activeOnlyVersion != "" && s.activeOnlyVersion != "1" {

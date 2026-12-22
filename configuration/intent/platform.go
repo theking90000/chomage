@@ -1,43 +1,25 @@
 package intent
 
-import "errors"
+import (
+	"maps"
+	"slices"
 
-const (
-	DefaultSync         = "chomage-sync"
-	WorkloadOwner       = "access"
-	DefinitionInstaller = "chomage-definition-sync"
-	DefaultWorkloads    = "chomage-apps"
-	PlatformName        = "chomage"
-	PlatformSource      = "chomage-platform"
-	OperatorName        = "chomage-operator"
-	OperatorPackage     = "operator"
-	OperatorNamespace   = "chomage-system"
-	EditorNamespace     = "chomage-editor"
-	UpdaterNamespace    = "chomage-updater"
-	PlatformNamespace   = DefaultSync
-	CRDSource           = "chomage-crds"
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
-func (a Application) ValidPlatform() bool {
-	return ValidApplication(PlatformName, a.Package, a.Version) &&
-		Digest(a.Digest) && len(a.Values) == 0 && a.Namespace == ""
-}
+const (
+	WorkloadOwner     = "access"
+	PlatformSource    = "chomage-platform"
+	OperatorName      = "chomage-operator"
+	OperatorPackage   = "operator"
+	PlatformNamespace = coreapi.DefaultSync
+	CRDSource         = "chomage-crds"
+)
 
-func (c Config) PlatformRef() string {
-	a := c.Applications[PlatformName]
-	path, ok := c.PackagePath(a.Package)
-	if !a.ValidPlatform() || !ok {
-		return ""
-	}
-	return path + "@" + a.Digest
-}
+func (c Config) ApplicationNames() []string { return slices.Sorted(maps.Keys(c.Applications)) }
+
+func (c Config) PlatformRef() string { return coreapi.PlatformRef(c.Applications, c.Registries) }
 
 func (c Config) DeliveryPrerequisites() error {
-	if _, present := c.Applications[PlatformName]; !present {
-		return errors.New("installation requires Application/chomage. Run chomage create registry with a pull credential to choose a release, or declare the release version and digest in Git")
-	}
-	if c.PlatformRef() == "" {
-		return errors.New("bootstrap requires Application chomage with a declared package registry, an exact version, a release digest and no values or namespace")
-	}
-	return nil
+	return coreapi.DeliveryPrerequisites(c.Applications, c.Registries)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -31,8 +32,8 @@ type ApplicationStatus struct {
 func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 	var apps []kubernetes.Object
 	for _, name := range k.config.ApplicationNames() {
-		if name != intent.PlatformName {
-			apps = append(apps, kubernetes.Resource(intent.APIVersion("Application"), "Application", intent.DefaultWorkloads, name, nil))
+		if name != coreapi.PlatformName {
+			apps = append(apps, kubernetes.Resource(intent.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, name, nil))
 		}
 	}
 	if len(apps) == 0 {
@@ -50,7 +51,7 @@ func (k client) applicationHealth(ctx context.Context) *ApplicationHealth {
 			status.Reason, status.Message = "ApplicationReadFailed", "Cannot read Application status. Check Kubernetes access."
 		case live[i] == nil:
 			status.Reason, status.Message = "ApplicationMissing", "Check whether Flux applied the Application."
-		case !fluxsource.SyncedBy(live[i], flux.Binding, intent.DefaultSync):
+		case !fluxsource.SyncedBy(live[i], flux.Binding, coreapi.DefaultSync):
 			status.Reason, status.Message = "OwnershipUnverified", "Check Flux ownership of the Application."
 		case !fluxsource.SameApplication(k.config.Applications[name], fluxsource.Application(live[i])):
 			status.Reason, status.Message = "DeclarationMismatch", "The live declaration differs from this checkout. Check the revision applied by Flux."

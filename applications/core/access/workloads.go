@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
@@ -22,22 +23,22 @@ import (
 
 // apps is the complete selection from trusted Registries. An incomplete
 // Application, Registry or release inventory cannot authorize withdrawal.
-func reconcileWorkloads(ctx context.Context, live client.Reader, api client.Writer, instance string, apps map[string]intent.Application, uids map[string]string) error {
-	if !intent.UUID(instance) {
+func reconcileWorkloads(ctx context.Context, live client.Reader, api client.Writer, instance string, apps map[string]coreapi.Application, uids map[string]string) error {
+	if !coreapi.UUID(instance) {
 		return errors.New("invalid workload instance")
 	}
-	targets := map[string]string{intent.WorkloadPrefix + intent.DefaultNamespace: ""}
+	targets := map[string]string{coreapi.WorkloadPrefix + coreapi.DefaultNamespace: ""}
 	for name, a := range apps {
-		if name == intent.PlatformName {
+		if name == coreapi.PlatformName {
 			continue
 		}
-		if !intent.Name(name) || len(name) > 48 || !intent.ValidNamespace(a.Namespace) {
+		if !coreapi.ApplicationName(name) || !coreapi.ValidNamespace(a.Namespace) {
 			return errors.New("invalid workload target")
 		}
 		var uid string
-		if a.Namespace == intent.IsolatedNamespace {
+		if a.Namespace == coreapi.IsolatedNamespace {
 			uid = uids[name]
-			if !intent.UUID(uid) {
+			if !coreapi.UUID(uid) {
 				return errors.New("missing isolated Application identity")
 			}
 		}
@@ -59,18 +60,18 @@ func reconcileWorkloads(ctx context.Context, live client.Reader, api client.Writ
 		if _, ok := targets[target]; ok {
 			continue
 		}
-		name, ok := strings.CutPrefix(target, intent.ApplicationPrefix)
+		name, ok := strings.CutPrefix(target, coreapi.ApplicationPrefix)
 		if !ok {
-			name, ok = strings.CutPrefix(target, intent.WorkloadPrefix)
+			name, ok = strings.CutPrefix(target, coreapi.WorkloadPrefix)
 		}
-		if ok && intent.Name(name) && len(name) <= 48 {
+		if ok && coreapi.ApplicationName(name) {
 			all[target] = ""
 		}
 	}
 	var releases unstructured.UnstructuredList
 	releases.SetAPIVersion("helm.toolkit.fluxcd.io/v2")
 	releases.SetKind("HelmReleaseList")
-	if err := live.List(ctx, &releases, client.InNamespace(intent.DefaultWorkloads)); err != nil {
+	if err := live.List(ctx, &releases, client.InNamespace(coreapi.DefaultWorkloads)); err != nil {
 		return err
 	}
 	if releases.GetContinue() != "" || releases.GetRemainingItemCount() != nil && *releases.GetRemainingItemCount() != 0 {
@@ -109,11 +110,11 @@ func reconcileWorkloads(ctx context.Context, live client.Reader, api client.Writ
 // A binding carries the isolated Application UID from creation until its
 // last installer and runtime have been retired. Replacements never reuse it.
 func reconcileBoundary(ctx context.Context, live client.Reader, api client.Writer, instance, target, uid string, active, used bool) error {
-	binding, err := boundaryObject(ctx, live, "rbac.authorization.k8s.io/v1", "RoleBinding", target, intent.ApplicationInstaller)
+	binding, err := boundaryObject(ctx, live, "rbac.authorization.k8s.io/v1", "RoleBinding", target, coreapi.ApplicationInstaller)
 	if err != nil {
 		return err
 	}
-	installer, err := boundaryObject(ctx, live, "v1", "ServiceAccount", intent.DefaultWorkloads, target)
+	installer, err := boundaryObject(ctx, live, "v1", "ServiceAccount", coreapi.DefaultWorkloads, target)
 	if err != nil {
 		return err
 	}
@@ -122,8 +123,8 @@ func reconcileBoundary(ctx context.Context, live client.Reader, api client.Write
 		anchor = installer
 	}
 	if anchor != nil {
-		old := anchor.GetLabels()[intent.ApplicationUIDLabel]
-		if strings.HasPrefix(target, intent.ApplicationPrefix) != (old != "") || old != "" && !intent.UUID(old) {
+		old := anchor.GetLabels()[coreapi.ApplicationUIDLabel]
+		if strings.HasPrefix(target, coreapi.ApplicationPrefix) != (old != "") || old != "" && !coreapi.UUID(old) {
 			return errors.New("invalid installer identity")
 		}
 		if old != uid {
@@ -161,7 +162,7 @@ func reconcileBoundary(ctx context.Context, live client.Reader, api client.Write
 		switch {
 		case o.Kind == "RoleBinding":
 			got = binding
-		case o.Metadata.Namespace == intent.DefaultWorkloads:
+		case o.Metadata.Namespace == coreapi.DefaultWorkloads:
 			got = installer
 		default:
 			got, err = boundaryObject(ctx, live, o.APIVersion, o.Kind, o.Metadata.Namespace, o.Metadata.Name)

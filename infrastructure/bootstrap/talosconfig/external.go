@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -100,17 +101,17 @@ func verifiedMachine(raw []byte, c intent.Config, name string) (map[string]objec
 // WithNetworks makes a single verified edit for all interfaces. Only the
 // peer, route and UDP fields may change on the management interface.
 func WithNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte) ([]byte, error) {
-	return ExistingNetworks(raw, c, name, observed, keys, "", intent.WireGuardPeer{})
+	return ExistingNetworks(raw, c, name, observed, keys, "", networkplan.WireGuardPeer{})
 }
 
 // ExistingNetworks preserves a previously admitted peer on this host. The
 // caller authenticates its assignment from the full, unlocked inventory.
-func ExistingNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte, prepared string, peer intent.WireGuardPeer) ([]byte, error) {
+func ExistingNetworks(raw []byte, c intent.Config, name string, observed *networking.WireGuard, keys map[string][]byte, prepared string, peer networkplan.WireGuardPeer) ([]byte, error) {
 	if c.Tunnel == nil || c.Tunnel.Operator == nil || c.Validate() != nil {
 		return nil, errExternal
 	}
 	if prepared != "" {
-		if _, ok := c.Machines[prepared]; ok || peer.Address == "" || !intent.TunnelKey(peer.PublicKey) {
+		if _, ok := c.Machines[prepared]; ok || peer.Address == "" || !networkplan.TunnelKey(peer.PublicKey) {
 			return nil, errExternal
 		}
 		c.Tunnel = c.Tunnel.WithPreparedPeer(prepared, peer)

@@ -12,6 +12,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -26,12 +27,12 @@ func userGrantObject(o kubernetes.Object) bool {
 }
 
 func validUserSubject(s kubernetes.Fields) bool {
-	uid, ok := strings.CutPrefix(field(s, "name"), intent.KubernetesUser(""))
-	return ok && intent.UUID(uid) && len(s) == 3 && s["kind"] == "User" && s["apiGroup"] == rbacv1.GroupName
+	uid, ok := strings.CutPrefix(field(s, "name"), coreapi.KubernetesUser(""))
+	return ok && coreapi.UUID(uid) && len(s) == 3 && s["kind"] == "User" && s["apiGroup"] == rbacv1.GroupName
 }
 
 func accessDeclaration(c intent.Config, name string) kubernetes.Object {
-	return kubernetes.Resource(intent.APIVersion("KubernetesAccess"), "KubernetesAccess", intent.DefaultWorkloads, name, kubernetes.Fields{"spec": c.KubernetesAccess[name]})
+	return kubernetes.Resource(intent.APIVersion("KubernetesAccess"), "KubernetesAccess", coreapi.DefaultWorkloads, name, kubernetes.Fields{"spec": c.KubernetesAccess[name]})
 }
 
 // Trust only the live UID. All rules come from the validated checkout.
@@ -39,7 +40,7 @@ func accessUID(o kubernetes.Object, live kubernetes.Fields) (string, error) {
 	if live == nil {
 		return "", nil
 	}
-	if !source.SyncedBy(live, flux.Binding, intent.DefaultSync) {
+	if !source.SyncedBy(live, flux.Binding, coreapi.DefaultSync) {
 		return "", fmt.Errorf("cannot verify Flux ownership of KubernetesAccess %s", o.Metadata.Name)
 	}
 	want, err := declared(o)
@@ -68,7 +69,7 @@ func (k client) planKubernetesAccess(ctx context.Context, live map[string]kubern
 		}
 	}
 	uids := map[string]string{}
-	if len(objects) > 0 && k.uids["Namespace//"+intent.DefaultWorkloads] != "" {
+	if len(objects) > 0 && k.uids["Namespace//"+coreapi.DefaultWorkloads] != "" {
 		current, err := k.readAll(ctx, objects)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return err
@@ -102,7 +103,7 @@ func userRoleRef(kind, name string) rbacv1.RoleRef {
 func (k client) planUser(name, uid string, live map[string]kubernetes.Fields, p *permissionPlan) error {
 	id := accessPrefix + name
 	grant := k.config.KubernetesAccess[name]
-	subjects := []rbacv1.Subject{{Kind: "User", APIGroup: rbacv1.GroupName, Name: intent.KubernetesUser(uid)}}
+	subjects := []rbacv1.Subject{{Kind: "User", APIGroup: rbacv1.GroupName, Name: coreapi.KubernetesUser(uid)}}
 	binding := kubernetes.Resource(rbac, "ClusterRoleBinding", "", id, kubernetes.Fields{
 		"roleRef": userRoleRef("ClusterRole", grant.ClusterRole), "subjects": subjects,
 	})

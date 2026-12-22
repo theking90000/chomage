@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -36,7 +38,7 @@ func (k client) permissionCatalog(ctx context.Context) (*catalog.Catalog, error)
 		return k.get(ctx, o)
 	}
 	list := func(ctx context.Context, api, kind, namespace string) ([]map[string]any, error) {
-		if kind != "Application" || namespace != intent.DefaultWorkloads {
+		if kind != "Application" || namespace != coreapi.DefaultWorkloads {
 			return nil, errConcurrent
 		}
 		apps, err := k.list(ctx, api, kind, collection(kubernetes.Resource(api, kind, namespace, "", nil)))
@@ -45,14 +47,14 @@ func (k client) permissionCatalog(ctx context.Context) (*catalog.Catalog, error)
 		}
 		for _, app := range apps {
 			name := field(app, "metadata", "name")
-			if !source.SyncedBy(app, flux.Binding, intent.DefaultSync) || !source.SameApplication(k.config.Applications[name], source.Application(app)) {
+			if !source.SyncedBy(app, flux.Binding, coreapi.DefaultSync) || !source.SameApplication(k.config.Applications[name], source.Application(app)) {
 				return nil, errConcurrent
 			}
 			app["apiVersion"], app["kind"] = api, kind
 		}
 		return apps, nil
 	}
-	selected, err := intent.Discover(ctx, get, list)
+	selected, err := definitions.Discover(ctx, intent.DistributionCatalog(), get, list)
 	if errors.Is(err, errPendingRegistry) {
 		return intent.DistributionCatalog(), err
 	}

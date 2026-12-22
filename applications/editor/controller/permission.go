@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -66,7 +67,8 @@ func (c permissionController) observe(ctx context.Context, obj *unstructured.Uns
 	var p editorapi.Permission
 	// Admission has checked external resource names. This controller only
 	// compares the explicit rules with the grants approved by bootstrap.
-	if !intent.Name(obj.GetName()) || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || intent.ValidatePermission(p) != nil {
+	if !coreapi.Name(obj.GetName()) || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil ||
+		p.ValidateDeclaration(intent.DistributionCatalog()) != nil {
 		return status("False", "InvalidPermission", "Check the Application name and editor rules")
 	}
 	app := controller.Resource("Application")
@@ -78,13 +80,13 @@ func (c permissionController) observe(ctx context.Context, obj *unstructured.Uns
 		_ = status("Unknown", "ApplicationReadFailed", "Cannot read Application/"+p.Application+". Retrying the grant check")
 		return controller.Diagnostic("read-application", err)
 	}
-	if controller.SpecString(app, "namespace") != intent.IsolatedNamespace {
+	if controller.SpecString(app, "namespace") != coreapi.IsolatedNamespace {
 		return status("False", "IsolationRequired", "Editor access requires an isolated Application namespace")
 	}
-	if !intent.UUID(string(app.GetUID())) {
+	if !coreapi.UUID(string(app.GetUID())) {
 		return status("Unknown", "InvalidApplicationUID", "The Application identity could not be verified")
 	}
-	role, binding := fluxsource.PermissionGrant(intent.DefaultSync, obj.GetName(), p, string(app.GetUID()))
+	role, binding := fluxsource.PermissionGrant(coreapi.DefaultSync, obj.GetName(), p, string(app.GetUID()))
 	var instance string
 	for _, desired := range []client.Object{&role, &binding} {
 		want, err := runtime.DefaultUnstructuredConverter.ToUnstructured(desired)
@@ -107,7 +109,7 @@ func (c permissionController) observe(ctx context.Context, obj *unstructured.Uns
 			return status("Unknown", "GrantTerminating", name+" is terminating. The controller will recheck the grant")
 		}
 		if !controller.BootstrapOwned(live) || instance != "" && instance != uid {
-			return status("False", "OwnershipConflict", "Inspect bootstrap ownership of "+name+" in "+intent.DefaultSync)
+			return status("False", "OwnershipConflict", "Inspect bootstrap ownership of "+name+" in "+coreapi.DefaultSync)
 		}
 		if !fluxsource.PermissionMatches(want, live.Object) {
 			return status("False", "GrantDrift", name+" differs from this Permission. Review chomage --plan and run chomage")

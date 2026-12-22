@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -22,7 +23,7 @@ func TestVerifySingle(t *testing.T) {
 	clear(kc)
 	trust.Pending = intent.Installing
 	c.Cluster.Trust = trust
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}
 	m := c.Machines[r.Hostname]
 	m.Hostname = r.Hostname
 	key, _, err := ed25519.GenerateKey(nil)
@@ -30,7 +31,7 @@ func TestVerifySingle(t *testing.T) {
 	pub, err := ssh.NewPublicKey(key)
 	must(t, err)
 	m.Address = m.Provisioning.Address
-	m.Provisioning = &intent.Provisioning{Address: m.Address, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: r.Link, AdminIPv4: r.AdminIPv4.String()}
+	m.Provisioning = &coreapi.Provisioning{Address: m.Address, User: "debian", HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), Link: r.Link, AdminIPv4: r.AdminIPv4.String()}
 	c.Machines[r.Hostname] = m
 	s, err := InstallationRequest(c, nil)
 	must(t, err)

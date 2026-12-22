@@ -10,6 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
@@ -107,7 +108,7 @@ func readDNS(ctx context.Context, request dnsRequest) (dnsState, error) {
 	var d appsv1.Deployment
 	if !clients.UniqueStream(b) || json.Unmarshal(b, &d) != nil || d.APIVersion != "apps/v1" || d.Kind != "Deployment" ||
 		d.Name != "coredns" || d.Namespace != "kube-system" || d.DeletionTimestamp != nil ||
-		d.ResourceVersion == "" || d.Generation < 1 || !intent.UUID(string(d.UID)) {
+		d.ResourceVersion == "" || d.Generation < 1 || !coreapi.UUID(string(d.UID)) {
 		return dnsState{}, errors.New("cannot verify CoreDNS deployment")
 	}
 	spec := d.Spec.Template.Spec

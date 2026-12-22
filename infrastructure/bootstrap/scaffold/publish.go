@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/github"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
@@ -28,7 +29,7 @@ func (o *options) gitIdentity(p prompt) error {
 	if err != nil {
 		return err
 	}
-	host := (intent.GitOps{Repository: url}).Host()
+	host := (coreapi.GitOps{Repository: url}).Host()
 	if host == "github.com" && o.hostKey == "" {
 		return nil
 	}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"sync/atomic"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -46,7 +47,7 @@ type installer struct {
 	// desired holds the bootstrap projection and observed trust. Source separately
 	// verifies the complete checkout and its encrypted keys.
 	desired           intent.Config
-	replacementTarget intent.Machine
+	replacementTarget coreapi.Machine
 	verify            func(context.Context) error
 	keys              Credentials
 	pair              *observe.Profiles
@@ -109,7 +110,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		c = i.desired
 	}
 	hub := c.Tunnel.Hub
-	state := intent.Installation{Machines: map[string]intent.Machine{}}
+	state := intent.Installation{Machines: map[string]coreapi.Machine{}}
 	// Prove the hub before querying spokes through its API. Even if Talos
 	// cannot be reached, an existing Kubernetes identity bars a hub install.
 	i.opts.step("Verifying the Talos control plane")
@@ -165,7 +166,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			return intent.Config{}, commission.ErrIdentity
 		}
 	}
-	if !intent.UUID(live.UID) || live.Nodes[hub] != primary.Identity.UUID {
+	if !coreapi.UUID(live.UID) || live.Nodes[hub] != primary.Identity.UUID {
 		return intent.Config{}, fmt.Errorf("expected control plane %s with matching Talos identity, Kubernetes reported %d nodes without a verified match", hub, len(live.Nodes))
 	}
 	// First verify every registered member. No failed read of an existing
@@ -177,10 +178,10 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 			i.opts.step("Verifying registered Talos member " + name)
 		}
 	}
-	verified := observe.ReadMachines(registered, func(name string) intent.Machine {
+	verified := observe.ReadMachines(registered, func(name string) coreapi.Machine {
 		m, err := i.ops.machine(ctx, c, i.pair, name)
 		if err != nil {
-			return intent.Machine{}
+			return coreapi.Machine{}
 		}
 		return m
 	})

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -70,7 +71,7 @@ func (m Members) Compare(s State) Plan { return compare(m.current, s, &m) }
 
 // Retain includes a declared member only on a host that already routes to
 // it. It grants no membership or permission to contact the pending machine.
-func (m *Members) Retain(host, worker string, declared *intent.ResolvedNetwork) error {
+func (m *Members) Retain(host, worker string, declared *networkplan.ResolvedNetwork) error {
 	if m.desired.Tunnel == nil {
 		m.desired = m.current
 		m.desired.Tunnel = m.current.Tunnel.WithPreparedPeer(worker, declared.Peers[worker])

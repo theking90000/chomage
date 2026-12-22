@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -41,19 +42,19 @@ func declaration(t *testing.T, extra string) []byte {
 
 func TestMachineCannotLoseRecordedIdentity(t *testing.T) {
 	m := machine(t)
-	r := intent.Machine{Role: m.Role, Provisioning: &intent.Provisioning{Address: m.Address}}
+	r := coreapi.Machine{Role: m.Role, Provisioning: &coreapi.Provisioning{Address: m.Address}}
 	if !r.MatchesDiscovery("beacon", m) {
 		t.Fatal("matching candidate refused")
 	}
-	for _, edit := range []func(*intent.Machine){
-		func(x *intent.Machine) { x.Provisioning = &intent.Provisioning{Address: "192.0.2.42"} },
-		func(x *intent.Machine) { x.Role = "worker" },
-		func(x *intent.Machine) { x.Arch = "arm64" },
-		func(x *intent.Machine) { x.Hostname = "other" },
-		func(x *intent.Machine) { x.Firmware = "uefi" },
-		func(x *intent.Machine) { x.Provisioning = &intent.Provisioning{User: "root"} },
-		func(x *intent.Machine) { x.Provisioning = &intent.Provisioning{Port: 2222} },
-		func(x *intent.Machine) { x.Identity.UUID = "59e927e5-2450-46c9-8682-07af5d6e0fd9" },
+	for _, edit := range []func(*coreapi.Machine){
+		func(x *coreapi.Machine) { x.Provisioning = &coreapi.Provisioning{Address: "192.0.2.42"} },
+		func(x *coreapi.Machine) { x.Role = "worker" },
+		func(x *coreapi.Machine) { x.Arch = "arm64" },
+		func(x *coreapi.Machine) { x.Hostname = "other" },
+		func(x *coreapi.Machine) { x.Firmware = "uefi" },
+		func(x *coreapi.Machine) { x.Provisioning = &coreapi.Provisioning{User: "root"} },
+		func(x *coreapi.Machine) { x.Provisioning = &coreapi.Provisioning{Port: 2222} },
+		func(x *coreapi.Machine) { x.Identity.UUID = "59e927e5-2450-46c9-8682-07af5d6e0fd9" },
 	} {
 		request := r
 		edit(&request)

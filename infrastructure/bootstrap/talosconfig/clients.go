@@ -17,6 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -55,8 +56,8 @@ func InitialClients(ctx context.Context, r Request) (trust intent.Trust, talosCl
 
 // UserConfig never accepts a caller-selected certificate subject or groups.
 // The live declaration UID is the same identity bootstrap binds in RBAC.
-func UserConfig(ctx context.Context, r Request, name, uid string, grant intent.KubernetesAccess) ([]byte, error) {
-	if !intent.UUID(uid) || grant.Validate(name) != nil {
+func UserConfig(ctx context.Context, r Request, name, uid string, grant coreapi.KubernetesAccess) ([]byte, error) {
+	if !coreapi.UUID(uid) || grant.Validate(name) != nil {
 		return nil, errInput
 	}
 	s, err := clientSecrets(ctx, r)
@@ -71,7 +72,7 @@ func UserConfig(ctx context.Context, r Request, name, uid string, grant intent.K
 	if len(grant.Rules) > 0 {
 		namespace = grant.Rules[0].Namespaces[0]
 	}
-	return s.kubeClient(r, issuer, pkix.Name{CommonName: intent.KubernetesUser(uid)}, "access-"+name, namespace, 24*time.Hour)
+	return s.kubeClient(r, issuer, pkix.Name{CommonName: coreapi.KubernetesUser(uid)}, "access-"+name, namespace, 24*time.Hour)
 }
 
 func (s *secrets) kubeClient(r Request, issuer *tls.Certificate, subject pkix.Name, user, namespace string, duration time.Duration) ([]byte, error) {

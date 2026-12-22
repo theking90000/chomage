@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 )
@@ -39,9 +41,9 @@ type rig struct {
 func setup(t *testing.T) *rig {
 	t.Helper()
 	c := intent.Config{Cluster: intent.Cluster{Name: "example", Trust: intent.Trust{Joining: "arm", Pending: intent.Prepared}},
-		Tunnel: &intent.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.8:51820", Hub: "hub", Peers: map[string]intent.WireGuardPeer{
+		Tunnel: &networkplan.ResolvedNetwork{Name: "backbone", Endpoint: "203.0.113.8:51820", Hub: "hub", Peers: map[string]networkplan.WireGuardPeer{
 			"hub": {Address: "10.68.0.1"}, "edge": {Address: "10.68.0.2"}, "arm": {Address: "10.68.0.3"},
-		}}, Machines: map[string]intent.Machine{"hub": {Address: "192.0.2.10", Identity: intent.Identity{UUID: bootID}}, "edge": {Address: "192.168.10.11", Identity: intent.Identity{UUID: bootID}}}}
+		}}, Machines: map[string]coreapi.Machine{"hub": {Address: "192.0.2.10", Identity: coreapi.Identity{UUID: bootID}}, "edge": {Address: "192.168.10.11", Identity: coreapi.Identity{UUID: bootID}}}}
 	r := &rig{c: c, prior: c, nodes: map[string]snapshot{}}
 	for _, h := range c.Names() {
 		x := sum(t, content(h, "before"))

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"syscall"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
@@ -26,8 +27,8 @@ func (o options) cluster() (intent.Config, error) {
 		return intent.Config{}, err
 	}
 	c := intent.Config{Cluster: intent.Cluster{Name: o.name, Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux}}
-	c.Registries = map[string]intent.Registry{"chomage": {Repository: intent.DefaultRegistry}}
-	c.GitOps = &intent.GitOps{Repository: repo, Branch: "main"}
+	c.Registries = map[string]coreapi.Registry{"chomage": {Repository: intent.DefaultRegistry}}
+	c.GitOps = &coreapi.GitOps{Repository: repo, Branch: "main"}
 	return c, nil
 }
 

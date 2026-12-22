@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -44,7 +45,7 @@ func (i *installer) commission(ctx context.Context, state intent.Installation, f
 	if err != nil {
 		return none, fmt.Errorf("etcd initialization withheld, %w", err)
 	}
-	if !intent.UUID(p.boot) || p.boot == boot || p.start == nil {
+	if !coreapi.UUID(p.boot) || p.boot == boot || p.start == nil {
 		return none, commission.ErrProof
 	}
 	if i.opts.PlanOnly {
@@ -73,7 +74,7 @@ func (i *installer) waitControlPlane(ctx context.Context, state intent.Installat
 	if err != nil {
 		return none, fmt.Errorf("Kubernetes readiness unconfirmed, rerun chomage to inspect the cluster, %w", err)
 	}
-	if !intent.UUID(uid) {
+	if !coreapi.UUID(uid) {
 		return none, commission.ErrIdentity
 	}
 	state.Pending, state.SystemUID = "", uid

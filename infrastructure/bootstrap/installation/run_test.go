@@ -9,7 +9,9 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
@@ -29,38 +31,38 @@ func installedPlatform(t *testing.T) intent.Config {
 	t.Helper()
 	c, err := intent.Load("../../../tests/fixtures/offline/chomage.yaml")
 	must(t, err)
-	c.GitOps = &intent.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}
+	c.GitOps = &coreapi.GitOps{Repository: "ssh://git@github.com/synthetic/example.git", Branch: "main"}
 	if c.DeliveryPrerequisites() == nil {
 		t.Fatal("accepted a platform without the Application controller")
 	}
-	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	c.Applications = map[string]intent.Application{}
-	app := intent.Application{Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "9.0.0", Digest: "sha256:" + strings.Repeat("b", 64)}
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
+	c.Applications = map[string]coreapi.Application{}
+	app := coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: "9.0.0", Digest: "sha256:" + strings.Repeat("b", 64)}
 	for _, enabled := range []bool{false, true} {
 		c.Cluster.Operator.SelfUpdate = enabled
-		c.Applications[intent.PlatformName] = app
+		c.Applications[coreapi.PlatformName] = app
 		must(t, c.DeliveryPrerequisites())
 		invalid := app
 		invalid.Digest = "latest"
-		c.Applications[intent.PlatformName] = invalid
+		c.Applications[coreapi.PlatformName] = invalid
 		if c.DeliveryPrerequisites() == nil {
 			t.Fatal("accepted a mutable platform release")
 		}
 	}
 	c.Cluster.Operator.SelfUpdate = false
-	c.Applications[intent.PlatformName] = app
+	c.Applications[coreapi.PlatformName] = app
 	m := machine(t)
 	c.Cluster.Trust.SystemUID = ""
-	c.Machines = map[string]intent.Machine{"beacon": {Role: m.Role, Provisioning: &intent.Provisioning{Address: m.Address}}}
+	c.Machines = map[string]coreapi.Machine{"beacon": {Role: m.Role, Provisioning: &coreapi.Provisioning{Address: m.Address}}}
 	pub := func(b byte) string {
 		k, err := networking.PublicKey(bytes.Repeat([]byte{b}, 32))
 		must(t, err)
 		return k
 	}
-	c.Tunnel = &intent.ResolvedNetwork{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24",
-		Operator: &intent.WireGuardPeer{PublicKey: pub(1), Address: "10.68.0.254"},
-		Members:  intent.Topology{"10.68.0.1": {Address: "10.68.0.1", Endpoint: "192.0.2.10:51820", Relay: true}},
-		Peers:    map[string]intent.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: pub(3)}}}
+	c.Tunnel = &networkplan.ResolvedNetwork{Name: "backbone", Hub: "beacon", Endpoint: "192.0.2.10:51820", Subnet: "10.68.0.0/24",
+		Operator: &networkplan.WireGuardPeer{PublicKey: pub(1), Address: "10.68.0.254"},
+		Members:  networkplan.Topology{"10.68.0.1": {Address: "10.68.0.1", Endpoint: "192.0.2.10:51820", Relay: true}},
+		Peers:    map[string]networkplan.WireGuardPeer{"beacon": {Address: "10.68.0.1", PublicKey: pub(3)}}}
 	return c
 }
 
@@ -69,7 +71,7 @@ func TestInstallationRequiresManagementNetwork(t *testing.T) {
 		func(c *intent.Config) { c.Tunnel = nil },
 		func(c *intent.Config) { c.Tunnel.Operator = nil },
 		func(c *intent.Config) { c.Tunnel.Members = nil },
-		func(c *intent.Config) { c.Tunnel.Members = intent.Topology{} },
+		func(c *intent.Config) { c.Tunnel.Members = networkplan.Topology{} },
 		func(c *intent.Config) { c.Tunnel.Endpoint = "192.0.2.11:51820" },
 	} {
 		c := installedPlatform(t)
@@ -82,11 +84,13 @@ func TestInstallationRequiresManagementNetwork(t *testing.T) {
 
 func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	c := installedPlatform(t)
-	c.Machines["beacon"] = intent.Machine{Role: "controlplane"}
+	c.Machines["beacon"] = coreapi.Machine{Role: "controlplane"}
 	m := machine(t)
 	m.Provisioning, m.ObservedLink = nil, "ens3"
 	i := installer{desired: c}
-	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error) { return m, nil }
+	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (coreapi.Machine, error) {
+		return m, nil
+	}
 	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{UID: systemUID, Nodes: map[string]string{"beacon": m.Identity.UUID}}, nil
 	}
@@ -96,13 +100,15 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	if got.Cluster.Trust.SystemUID != systemUID || c.Cluster.Trust.SystemUID != "" || !c.Machines["beacon"].NeedsDiscovery() {
 		t.Fatal("observation changed intent")
 	}
-	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error) {
-		return intent.Machine{}, observe.ErrTalosUnavailable
+	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (coreapi.Machine, error) {
+		return coreapi.Machine{}, observe.ErrTalosUnavailable
 	}
 	if _, err := i.run(t.Context()); err == nil {
 		t.Fatal("treated a registered machine as fresh Debian")
 	}
-	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error) { return m, nil }
+	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (coreapi.Machine, error) {
+		return m, nil
+	}
 	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{}, observe.ErrKubernetesUnavailable
 	}
@@ -120,10 +126,10 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 
 func TestUnreachableMachineWithoutProvisioningStopsBeforeSSH(t *testing.T) {
 	c := installedPlatform(t)
-	c.Machines["beacon"] = intent.Machine{Role: "controlplane"}
+	c.Machines["beacon"] = coreapi.Machine{Role: "controlplane"}
 	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
-	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error) {
-		return intent.Machine{}, observe.ErrTalosUnavailable
+	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (coreapi.Machine, error) {
+		return coreapi.Machine{}, observe.ErrTalosUnavailable
 	}
 	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{}, observe.ErrKubernetesUnavailable
@@ -185,21 +191,21 @@ func TestRemoteDispatchRequiresCurrentGitOnce(t *testing.T) {
 }
 
 func TestMemberOrder(t *testing.T) {
-	worker := intent.Machine{Role: "worker"}
+	worker := coreapi.Machine{Role: "worker"}
 	c := intent.Config{
-		Machines: map[string]intent.Machine{
+		Machines: map[string]coreapi.Machine{
 			"hub": {Role: "controlplane"}, "west": worker, "east": worker,
 			"beta": worker, "arm": worker, "done": worker,
 		},
-		Tunnel: &intent.ResolvedNetwork{
-			Peers: map[string]intent.WireGuardPeer{"west": {Address: "10.68.0.2"}, "east": {Address: "10.68.0.3"}},
-			Members: intent.Topology{
+		Tunnel: &networkplan.ResolvedNetwork{
+			Peers: map[string]networkplan.WireGuardPeer{"west": {Address: "10.68.0.2"}, "east": {Address: "10.68.0.3"}},
+			Members: networkplan.Topology{
 				"10.68.0.2": {Relay: true, Endpoint: "192.0.2.20:51820"},
 				"10.68.0.3": {Relay: true, Endpoint: "192.0.2.30:51820"},
 			},
 		},
 	}
-	registered := map[string]intent.Machine{"done": worker, "hub": c.Machines["hub"]}
+	registered := map[string]coreapi.Machine{"done": worker, "hub": c.Machines["hub"]}
 	if got := memberOrder(c, registered, ""); !slices.Equal(got, []string{"east", "west", "arm", "beta"}) {
 		t.Fatal(got)
 	}
@@ -214,12 +220,12 @@ func TestMemberOrder(t *testing.T) {
 func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T) {
 	c := installedPlatform(t)
 	c.Retired = map[string]string{"former": debianID}
-	c.Machines["west"] = intent.Machine{Role: "worker"}
+	c.Machines["west"] = coreapi.Machine{Role: "worker"}
 	workerKey, err := networking.PublicKey(bytes.Repeat([]byte{4}, 32))
 	must(t, err)
 	external, err := networking.PublicKey(bytes.Repeat([]byte{2}, 32))
 	must(t, err)
-	c.Tunnel.Peers["west"] = intent.WireGuardPeer{Address: "10.68.0.2", PublicKey: workerKey}
+	c.Tunnel.Peers["west"] = networkplan.WireGuardPeer{Address: "10.68.0.2", PublicKey: workerKey}
 	c.Tunnel.External = map[string]string{"10.68.0.42": external}
 	for _, ip := range []string{"10.68.0.2", "10.68.0.42"} {
 		c.Tunnel.Members[ip] = networkingapi.NetworkMember{Address: ip}
@@ -232,7 +238,7 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 	nodes := map[string]string{"beacon": hub.Identity.UUID}
 	var events []string
 	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
-	i.ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (intent.Machine, error) {
+	i.ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (coreapi.Machine, error) {
 		events = append(events, name)
 		if name == "beacon" {
 			return hub, nil
@@ -292,15 +298,15 @@ func TestResumeControlPlaneBeforeNodeRegistration(t *testing.T) {
 	next.Hostname, next.Address = "east", "192.0.2.11"
 	next.Provisioning, next.ObservedLink = nil, "ens3"
 	next.Identity.UUID, next.Identity.MAC = installedID, "02:00:00:00:00:11"
-	c.Machines["east"] = intent.Machine{Role: "controlplane"}
+	c.Machines["east"] = coreapi.Machine{Role: "controlplane"}
 	public, err := networking.PublicKey(bytes.Repeat([]byte{7}, 32))
 	must(t, err)
 	c.Tunnel.ControlPlanes = map[string]bool{"beacon": true, "east": true}
-	c.Tunnel.Peers["east"] = intent.WireGuardPeer{PublicKey: public, Address: "10.68.0.2"}
+	c.Tunnel.Peers["east"] = networkplan.WireGuardPeer{PublicKey: public, Address: "10.68.0.2"}
 	// This joining control plane initiates WireGuard to the registered gateway.
 	c.Tunnel.Members["10.68.0.2"] = networkingapi.NetworkMember{Machine: "east", Address: "10.68.0.2"}
 	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
-	i.ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (intent.Machine, error) {
+	i.ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (coreapi.Machine, error) {
 		if name == "east" {
 			return next, nil
 		}

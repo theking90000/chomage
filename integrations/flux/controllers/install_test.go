@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -19,19 +20,19 @@ func synthetic() intent.Config {
 	return intent.Config{Cluster: intent.Cluster{
 		Name: "synthetic", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: Version,
 		Trust: intent.Trust{TalosCA: "sha256:" + strings.Repeat("a", 64), KubernetesCA: "sha256:" + strings.Repeat("b", 64), SystemUID: systemUID},
-	}, Machines: map[string]intent.Machine{"hub": {
+	}, Machines: map[string]coreapi.Machine{"hub": {
 		Role: "controlplane", Address: "192.0.2.10", Arch: "amd64", Firmware: "uefi",
-		Identity: intent.Identity{UUID: "11111111-2222-4333-8444-555555555555", MAC: "02:00:00:00:00:11", Disk: "/dev/vda", Bytes: 16 << 30},
+		Identity: coreapi.Identity{UUID: "11111111-2222-4333-8444-555555555555", MAC: "02:00:00:00:00:11", Disk: "/dev/vda", Bytes: 16 << 30},
 	}}}
 }
 
 func withApplication(t *testing.T, c intent.Config) intent.Config {
 	t.Helper()
-	c.GitOps = &intent.GitOps{
+	c.GitOps = &coreapi.GitOps{
 		Repository: "ssh://git@example.org/owner/instance.git", Branch: "main",
 	}
-	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/charts"}}
-	c.Applications = map[string]intent.Application{"example": {Package: intent.Package{Registry: "packages", Name: "example"}, Version: "1.0.0"}}
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/charts"}}
+	c.Applications = map[string]coreapi.Application{"example": {Package: coreapi.Package{Registry: "packages", Name: "example"}, Version: "1.0.0"}}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"go.yaml.in/yaml/v3"
 )
@@ -42,7 +43,7 @@ func publicDocuments(data []byte) ([]document, bool) {
 		if err == io.EOF {
 			return docs, len(docs) > 0
 		}
-		if err != nil || len(docs) > 0 || obj.APIVersion != (intent.GroupKind{Group: intent.CoreGroup, Kind: obj.Kind}).APIVersion() || !intent.Name(obj.Metadata.Name) || obj.Spec.Kind != yaml.MappingNode {
+		if err != nil || len(docs) > 0 || obj.APIVersion != (intent.GroupKind{Group: intent.CoreGroup, Kind: obj.Kind}).APIVersion() || !coreapi.Name(obj.Metadata.Name) || obj.Spec.Kind != yaml.MappingNode {
 			return nil, false
 		}
 		doc := document{Kind: obj.Kind, Name: obj.Metadata.Name}
@@ -52,7 +53,7 @@ func publicDocuments(data []byte) ([]document, bool) {
 		case "Application":
 			spec := &obj.Spec
 			doc.fixed = map[string]string{}
-			doc.copyable = doc.Name != intent.PlatformName
+			doc.copyable = doc.Name != coreapi.PlatformName
 			seen := map[string]bool{}
 			for i := 0; i < len(spec.Content); i += 2 {
 				k, v := spec.Content[i].Value, spec.Content[i+1]
@@ -62,12 +63,12 @@ func publicDocuments(data []byte) ([]document, bool) {
 				seen[k] = true
 				switch k {
 				case "namespace":
-					if v.Tag != "!!str" || !intent.ValidNamespace(v.Value) || v.Value == intent.IsolatedNamespace {
+					if v.Tag != "!!str" || !coreapi.ValidNamespace(v.Value) || v.Value == coreapi.IsolatedNamespace {
 						return nil, false
 					}
 					doc.fixed["spec.namespace"] = v.Value
 				case "package":
-					var pkg intent.Package
+					var pkg coreapi.Package
 					if v.Kind != yaml.MappingNode || len(v.Content) != 4 || v.Decode(&pkg) != nil || !pkg.Valid() {
 						return nil, false
 					}
@@ -156,7 +157,7 @@ func publicValues(doc *yaml.Node) (map[string]string, bool) {
 		if node.Kind == yaml.SequenceNode && key == "image.pullSecrets" {
 			var names []string
 			for _, entry := range node.Content {
-				if entry.Tag != "!!str" || !intent.Name(entry.Value) {
+				if entry.Tag != "!!str" || !coreapi.Name(entry.Value) {
 					return false
 				}
 				names = append(names, entry.Value)
@@ -180,15 +181,15 @@ func publicValues(doc *yaml.Node) (map[string]string, bool) {
 		case "message":
 			return node.Tag == "!!str" && len(value) <= 200 && strings.IndexFunc(value, unicode.IsControl) < 0 && !sensitive.MatchString(value)
 		case "machine":
-			return node.Tag == "!!str" && (value == "" || intent.Name(value))
+			return node.Tag == "!!str" && (value == "" || coreapi.Name(value))
 		case "image":
 			repo, digest, _ := strings.Cut(value, "@")
 			fixed[key] = repo
-			return registryPath.MatchString(repo) && !strings.Contains(repo, "..") && intent.Digest(digest)
+			return registryPath.MatchString(repo) && !strings.Contains(repo, "..") && coreapi.Digest(digest)
 		case "image.digest":
-			return intent.Digest(value)
+			return coreapi.Digest(value)
 		case "image.tag", "image.version":
-			return intent.Version("v" + strings.TrimPrefix(value, "v"))
+			return coreapi.Version("v" + strings.TrimPrefix(value, "v"))
 		case "replicas", "replicaCount":
 			if node.Tag != "!!int" || len(value) > 5 {
 				return false

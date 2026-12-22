@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 // RelayTraffic covers one observation pass. A reply proves that the
@@ -19,7 +19,7 @@ type RelayTraffic struct {
 
 // Probe every indirect peer, even after a reply or timeout. An execution
 // error leaves the observation incomplete and must stop the entire pass.
-func (r *RelayTraffic) Probe(m intent.Topology, local, via string, ping func(string) (bool, error)) error {
+func (r *RelayTraffic) Probe(m networkplan.Topology, local, via string, ping func(string) (bool, error)) error {
 	if local == "" || m[local].Address != local || m[local].Endpoint != "" || !m[via].Relay || m[via].Endpoint == "" {
 		return errors.New("cannot verify the outbound peer and its authorized relay")
 	}

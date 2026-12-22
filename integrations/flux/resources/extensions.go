@@ -3,6 +3,8 @@ package resources
 import (
 	"strconv"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -13,8 +15,8 @@ const externalGroupPattern = `'^(.*[.])?(chomage[.]dev|k8s[.]io|kubernetes[.]io|
 // Helm installers have no access to cluster-wide definitions.
 func definitionResources(c intent.Config) []kubernetes.Object {
 	type fields = kubernetes.Fields
-	const apps = intent.DefaultWorkloads
-	const name = intent.DefinitionInstaller
+	const apps = coreapi.DefaultWorkloads
+	const name = coreapi.DefinitionInstaller
 	instance := c.Cluster.Trust.SystemUID
 	objects := clusterGrant(apps, name, fields{"apiGroups": []string{"apiextensions.k8s.io"}, "resources": []string{"customresourcedefinitions"}, "verbs": []string{"get", "list", "watch", "create", "patch", "update"}})
 	objects = append(objects, kubernetes.Resource("v1", "ServiceAccount", apps, name, fields{"automountServiceAccountToken": false}))
@@ -26,16 +28,16 @@ func definitionResources(c intent.Config) []kubernetes.Object {
 	} {
 		id := name + "-" + rule.resource
 		expr := providerValidation + " && object.metadata.labels['chomage.dev/instance']==" + strconv.Quote(instance) + " && (" + rule.expr + ")"
-		pair := policy(id, intent.OperatorNamespace, Operator, rule.group, rule.resource, "Namespaced", writes, expr)
+		pair := policy(id, coreapi.OperatorNamespace, Operator, rule.group, rule.resource, "Namespaced", writes, expr)
 		spec := pair[0].Fields["spec"].(fields)
 		if rule.resource == "ocirepositories" {
 			spec["variables"] = []fields{
-				{"name": "registry", "expression": "object.metadata.labels['" + intent.RegistryLabel + "']"},
+				{"name": "registry", "expression": "object.metadata.labels['" + coreapi.RegistryLabel + "']"},
 				{"name": "source", "expression": "object.spec"},
 			}
 		}
 		spec["paramKind"] = fields{"apiVersion": "v1", "kind": "ConfigMap"}
-		pair[1].Fields["spec"].(fields)["paramRef"] = fields{"name": intent.RegistryApprovals, "namespace": apps, "parameterNotFoundAction": "Deny"}
+		pair[1].Fields["spec"].(fields)["paramRef"] = fields{"name": coreapi.RegistryApprovals, "namespace": apps, "parameterNotFoundAction": "Deny"}
 		objects = append(objects, pair...)
 	}
 	return objects
@@ -57,13 +59,13 @@ func sourceValidation() string {
 	return trustedSource + ` && object.spec.provider == 'generic' && has(object.spec.ref.digest) &&
  object.spec.layerSelector.operation=='extract' &&
  object.spec.layerSelector.mediaType=='application/vnd.cncf.helm.chart.content.v1.tar+gzip' &&
- object.spec.ignore==` + strconv.Quote(intent.DefinitionIgnore)
+ object.spec.ignore==` + strconv.Quote(definitions.Ignore)
 }
 
 const syncValidation = `
 object.spec.path=='./' && object.spec.wait && !object.spec.prune && !object.spec.force &&
 object.spec.deletionPolicy=='Orphan' &&
-object.spec.serviceAccountName=='` + intent.DefinitionInstaller + `' &&
+object.spec.serviceAccountName=='` + coreapi.DefinitionInstaller + `' &&
 object.spec.sourceRef.kind=='OCIRepository' && object.spec.sourceRef.name==object.metadata.name &&
 !has(object.spec.sourceRef.namespace) && !has(object.spec.kubeConfig) &&
 !has(object.spec.patches) && !has(object.spec.components) && !has(object.spec.postBuild) &&

@@ -11,6 +11,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
@@ -47,7 +48,7 @@ func runtimeSubset(full, c intent.Config) bool {
 	return reflect.DeepEqual(c, state.View(full))
 }
 
-func matchesMachine(name string, want, got intent.Machine) bool {
+func matchesMachine(name string, want, got coreapi.Machine) bool {
 	if reflect.DeepEqual(want, got) {
 		return true
 	}

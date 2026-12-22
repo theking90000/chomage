@@ -1,10 +1,13 @@
 package profile
 
-import "github.com/theking90000/chomage/configuration/intent"
+import (
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/configuration/intent"
+)
 
 // Seal only this registry login. Never import an entire workstation Docker config.
-func (s *Session) AddRegistryCredential(files intent.Files, name string, r intent.Registry, username string, token []byte) error {
-	raw, err := intent.EncodeRegistryLogin(r, username, token)
+func (s *Session) AddRegistryCredential(files intent.Files, name string, r coreapi.Registry, username string, token []byte) error {
+	raw, err := coreapi.EncodeRegistryLogin(r, username, token)
 	if err != nil {
 		return err
 	}
@@ -46,7 +49,7 @@ func decodeLogin(c intent.Config, name string, raw []byte) (string, []byte, bool
 			host = r.Host()
 		}
 	}
-	return intent.DecodeRegistryLogin(raw, host)
+	return coreapi.DecodeRegistryLogin(raw, host)
 }
 
 // RegistryAuth projects the credentials of the declared registries.

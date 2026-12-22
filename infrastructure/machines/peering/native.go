@@ -10,6 +10,7 @@ import (
 	talos "github.com/siderolabs/talos/pkg/machinery/client"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
@@ -89,7 +90,7 @@ func (cl client) boot(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	id := record["boot-id"].Spec.BootID
-	if len(record) != 1 || !intent.UUID(id) {
+	if len(record) != 1 || !coreapi.UUID(id) {
 		return "", errObservation
 	}
 	return id, nil

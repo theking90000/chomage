@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/resources"
@@ -161,7 +162,7 @@ func component(obj map[string]any) bool {
 	if !source.ReconciliationEnabled(spec) {
 		return false
 	}
-	if field(obj, "kind") != "HelmRelease" || field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec, intent.Registry{Repository: "${registry}"}) {
+	if field(obj, "kind") != "HelmRelease" || field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec, coreapi.Registry{Repository: "${registry}"}) {
 		return false
 	}
 	switch {

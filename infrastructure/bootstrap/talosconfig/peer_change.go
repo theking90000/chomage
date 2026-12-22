@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -113,7 +115,7 @@ func PlanPeerChange(ctx context.Context, c intent.Config, name string, current, 
 
 // Read only the typed inputs to the native renderer. verifyPeerChange
 // checks that every uplink and resolver field survives regeneration.
-func installedIPv4(docs map[string]object, name string) (*intent.StaticIPv4, error) {
+func installedIPv4(docs map[string]object, name string) (*coreapi.StaticIPv4, error) {
 	if docs["DHCPv4Config/"+name] != nil {
 		return nil, nil
 	}
@@ -130,7 +132,7 @@ func installedIPv4(docs map[string]object, name string) (*intent.StaticIPv4, err
 	if err != nil {
 		return nil, errNetwork
 	}
-	ip := &intent.StaticIPv4{Prefix: prefix, Gateway: gateway}
+	ip := &coreapi.StaticIPv4{Prefix: prefix, Gateway: gateway}
 	for _, ns := range members(docs["ResolverConfig"], "nameservers") {
 		resolver, err := netip.ParseAddr(text(ns, "address"))
 		if err != nil {
@@ -190,7 +192,7 @@ func verifyPeerChange(previous, desired []byte, prior, next intent.Config, name,
 	return PeerChange{Previous: oldHash, Desired: newHash, Payload: desired}, nil
 }
 
-func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join intent.WireGuardPeer, controlPlane bool) bool {
+func subtractNodeRules(docs map[string]object, previous networking.Mesh, name string, join networkplan.WireGuardPeer, controlPlane bool) bool {
 	host := join.Address + "/32"
 	if !subtractIngress(docs, "overlay", "udp", hubOverlayPort, host) {
 		return false

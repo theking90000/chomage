@@ -1,6 +1,8 @@
 // Package networkingapi defines the networking resource contracts.
 package networkingapi
 
+const Group = "networking.chomage.dev"
+
 type Network struct {
 	Subnet string `yaml:"subnet"`
 }

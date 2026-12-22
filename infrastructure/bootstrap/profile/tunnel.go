@@ -13,7 +13,9 @@ import (
 	"strings"
 
 	"filippo.io/age"
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -21,10 +23,10 @@ import (
 
 var errTunnel = errors.New("invalid or duplicate WireGuard identity")
 
-func wireKey(recipients ...age.Recipient) (intent.Key, error) {
+func wireKey(recipients ...age.Recipient) (coreapi.Key, error) {
 	private, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
-		return intent.Key{}, err
+		return coreapi.Key{}, err
 	}
 	raw := private.Bytes()
 	defer clear(raw)
@@ -42,13 +44,13 @@ func (s *Session) addWire(name string, raw []byte, seen map[string]bool) error {
 	return nil
 }
 
-func (s *Session) NewWireKey(name string) (intent.Resource[intent.Key], error) {
+func (s *Session) NewWireKey(name string) (intent.Resource[coreapi.Key], error) {
 	if _, exists := s.ring[name]; exists {
-		return intent.Resource[intent.Key]{}, errors.New("Key name already in use")
+		return intent.Resource[coreapi.Key]{}, errors.New("Key name already in use")
 	}
 	k, err := wireKey(s.master.Recipient(), s.operator.Recipient())
 	if err != nil {
-		return intent.Resource[intent.Key]{}, err
+		return intent.Resource[coreapi.Key]{}, err
 	}
 	return intent.NewResource("Key", name, k), nil
 }
@@ -70,7 +72,7 @@ func (s *Session) tunnelKey(c intent.Config, name string) ([]byte, error) {
 type RelayPolicy struct {
 	Local     string
 	PublicKey string
-	Members   intent.Topology
+	Members   networkplan.Topology
 }
 
 const RelayComment = "# Chomage relays "
@@ -89,7 +91,7 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 	if member.Machine != "" {
 		return nil, errors.New("only external NetworkMembers can be exported, this member belongs to a Machine")
 	}
-	plan, err := c.PlanNetwork(member.Network, ring)
+	plan, err := c.NetworkInputs().Plan(member.Network, ring)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +113,7 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 		return nil, errTunnel
 	}
 	seen := map[string]bool{local: true}
-	policy := RelayPolicy{Local: member.Address, PublicKey: local, Members: intent.Topology{}}
+	policy := RelayPolicy{Local: member.Address, PublicKey: local, Members: networkplan.Topology{}}
 	for ip, m := range plan.Members {
 		policy.Members[ip] = networkingapi.NetworkMember{Address: ip, Endpoint: m.Endpoint, Relay: m.Relay, Routes: m.Routes}
 	}

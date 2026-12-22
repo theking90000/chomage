@@ -10,7 +10,8 @@ import (
 	"net/netip"
 	"regexp"
 
-	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/plan"
 )
 
 const (
@@ -49,7 +50,7 @@ type Node struct {
 // Mesh keeps management permissions separate from peer reachability.
 // Hub is the default recovery API target. Only nodes receive cluster rules.
 type Mesh struct {
-	Members                                        intent.Topology
+	Members                                        networkplan.Topology
 	External                                       map[string]string
 	Hub                                            string
 	Endpoint                                       netip.AddrPort
@@ -58,7 +59,7 @@ type Mesh struct {
 	AdminCIDRs, APICIDRs, PodCIDRs, TransportCIDRs []netip.Prefix
 	AdminAPI                                       bool
 	OverlayPort, MTU                               uint16
-	Operator                                       *intent.WireGuardPeer
+	Operator                                       *networkplan.WireGuardPeer
 }
 
 // PublicKey derives a canonical WireGuard public key. The caller supplies
@@ -122,7 +123,7 @@ func validStatic(host netip.Prefix, gateway netip.Addr, v4 bool) bool {
 }
 
 func (n Node) validLink() bool {
-	if n.MAC != "" && (!intent.MAC(n.MAC) || n.Link == UplinkAlias) {
+	if n.MAC != "" && (!coreapi.MAC(n.MAC) || n.Link == UplinkAlias) {
 		return false
 	}
 	if !linkName.MatchString(n.Link) || n.Link == "lo" || n.Link == tunnelLink || n.Link == "kubespan" || n.Link == "siderolink" {
@@ -188,7 +189,7 @@ func (n Node) checkTunnelAddress(a netip.Addr) error {
 // The recovery address and both API grants must agree exactly.
 func (m Mesh) validateOperator() error {
 	op := m.Operator
-	if !intent.TransportSource(m.Endpoint.Addr().String()) || len(m.TransportCIDRs) != 0 {
+	if !networkplan.TransportSource(m.Endpoint.Addr().String()) || len(m.TransportCIDRs) != 0 {
 		return errors.New("a portable operator requires a public IPv4 hub without transport source restrictions")
 	}
 	if !m.AdminAPI || len(m.AdminCIDRs) != 1 || len(m.APICIDRs) != 0 ||
@@ -197,7 +198,7 @@ func (m Mesh) validateOperator() error {
 	}
 	a := m.AdminCIDRs[0].Addr()
 	if !a.Is4() || !a.IsPrivate() || m.AdminCIDRs[0].Bits() != 32 || op.Address != a.String() ||
-		!intent.TunnelKey(op.PublicKey) {
+		!networkplan.TunnelKey(op.PublicKey) {
 		return errors.New("expected an independent operator public key and private IPv4 host address")
 	}
 	if !m.Nodes[m.Hub].ControlPlane {
@@ -236,7 +237,7 @@ func (m Mesh) Validate() error {
 		return errors.New("WireGuard transport sources are required for a hub with spokes")
 	}
 	endpoint := m.Endpoint.Addr()
-	if !unicast(endpoint) || endpoint.IsPrivate() || !intent.TunnelUDPPort(int(m.Endpoint.Port())) || !intent.TunnelUDPPort(int(m.overlay())) || m.Endpoint.Port() == m.overlay() || m.mtu() < 1280 || m.mtu() > 1420 {
+	if !unicast(endpoint) || endpoint.IsPrivate() || !networkplan.TunnelUDPPort(int(m.Endpoint.Port())) || !networkplan.TunnelUDPPort(int(m.overlay())) || m.Endpoint.Port() == m.overlay() || m.mtu() < 1280 || m.mtu() > 1420 {
 		return errors.New("expected a public hub IP, distinct UDP ports and a WireGuard MTU between 1280 and 1420")
 	}
 	if len(m.AdminCIDRs) == 0 || !validSources(m.AdminCIDRs, false, true) || !validSources(m.APICIDRs, true, false) ||
@@ -285,7 +286,7 @@ func (m Mesh) Validate() error {
 		if m.Members[n.Tunnel.String()].Address != n.Tunnel.String() {
 			return errors.New("each node requires a matching NetworkMember")
 		}
-		if !intent.TunnelKey(n.PublicKey) || keys[n.PublicKey] {
+		if !networkplan.TunnelKey(n.PublicKey) || keys[n.PublicKey] {
 			return errKey
 		}
 		keys[n.PublicKey] = true
