@@ -97,16 +97,43 @@
     line-height: 1.35;
     font-weight: 500;
   }
-  & nav div + div {
+  & nav > * + * {
     margin-top: 24px;
   }
   & nav strong,
+  & nav summary,
   & aside strong {
     display: block;
     margin: 0 10px 8px;
     font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
+  }
+  & nav summary {
+    margin: -8px 0 0;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  & nav summary::-webkit-details-marker {
+    display: none;
+  }
+  & nav summary::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+  }
+  & nav details[open] summary::after {
+    transform: rotate(45deg);
+  }
+  & nav details a {
+    padding-left: 22px;
   }
   & nav a,
   & aside a {
@@ -115,6 +142,7 @@
     border-radius: 8px;
     color: var(--muted);
   }
+  & nav summary:hover,
   & nav a:hover,
   & aside a:hover,
   & header a:hover,

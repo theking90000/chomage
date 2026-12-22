@@ -16,6 +16,11 @@ test("search the static reference and follow Markdown links", async ({
     .getByRole("link", { name: /^Machine/ })
     .click();
   await expect(page).toHaveURL(/\/docs\/resources\/machine$/);
+  const sidebar = page.getByRole("navigation", { name: "Documentation" });
+  const active = sidebar.locator('[aria-current="page"]');
+  await expect(active).toBeVisible();
+  await sidebar.getByText("Resources", { exact: true }).click();
+  await expect(active).toBeHidden();
   await page.getByRole("link", { name: "resource naming rules" }).click();
   await expect(page.locator("#document-fields")).toBeInViewport();
   await expect(
@@ -37,6 +42,9 @@ test("mobile reference works without JavaScript", async ({
   });
   await page.goto("/docs");
   await page.getByText("Browse docs").click();
+  const nav = page.getByRole("navigation");
+  await expect(nav.getByText("Application", { exact: true })).toBeHidden();
+  await nav.getByText("Resources", { exact: true }).click();
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Application", exact: true })

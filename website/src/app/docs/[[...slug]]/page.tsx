@@ -33,24 +33,35 @@ export default async function Documentation(props: Props) {
     next = pages[index + 1];
   const { tree, data } = readPage(page);
   const toc = data.toc?.filter((item) => item.depth === 2);
-  const navigation = sections.map(({ group, pages }) => (
-    <div key={group}>
-      <strong>{group}</strong>
-      {pages.map((p) => (
-        <a
-          key={p.url}
-          href={p.url}
-          aria-current={page === p ? "page" : undefined}
-        >
-          {p.url === "/docs"
-            ? "Introduction"
-            : p.url === "/docs/resources"
-              ? "Overview"
-              : p.title}
-        </a>
-      ))}
-    </div>
-  ));
+  const navigation = sections.map(({ group, pages }) => {
+    const links = pages.map((p) => (
+      <a
+        key={p.url}
+        href={p.url}
+        aria-current={page === p ? "page" : undefined}
+      >
+        {p.url === "/docs"
+          ? "Introduction"
+          : p.url === "/docs/resources"
+            ? "Overview"
+            : p.title}
+      </a>
+    ));
+    if (group === "Resources") {
+      return (
+        <details key={group} open={page.group === group}>
+          <summary>{group}</summary>
+          {links}
+        </details>
+      );
+    }
+    return (
+      <div key={group}>
+        <strong>{group}</strong>
+        {links}
+      </div>
+    );
+  });
   return (
     <div className="docs">
       <a href="#article" className="btn skip-link">
