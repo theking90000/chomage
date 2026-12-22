@@ -11,3 +11,7 @@ For example, you can give an application [permission to edit only the NetworkMem
 The editor validates the full set of declarations with the proposed changes and returns a preview. If `main` has changed since the preview, the application must request a new one.
 
 Before publishing the reviewed changes in a single commit, the editor checks the application’s permissions again.
+
+## [Permissions](../resources/editor/permission.md)
+
+The Permission controller checks whether the grant in Kubernetes matches the editor access declared in the Permission. Only the CLI can grant or revoke access.

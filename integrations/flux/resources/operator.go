@@ -6,10 +6,11 @@ import (
 )
 
 const (
-	Operator          = intent.OperatorName
-	NetworkController = "chomage-network"
-	OperatorSync      = "chomage-operator-sync"
-	OperatorInstaller = "chomage-operator-install"
+	Operator             = intent.OperatorName
+	NetworkController    = "chomage-network"
+	PermissionController = "chomage-permission"
+	OperatorSync         = "chomage-operator-sync"
+	OperatorInstaller    = "chomage-operator-install"
 )
 
 // A shared installer is bound in exactly one bootstrap-owned workload
@@ -50,12 +51,6 @@ func operatorResources(verbs []string) []kubernetes.Object {
 	const admission = "admissionregistration.k8s.io/v1"
 	const apps = intent.DefaultWorkloads
 	read := []string{"get", "list", "watch"}
-	binding := func(space, role, account string) kubernetes.Object {
-		return kubernetes.Resource(group+"/v1", "RoleBinding", space, role, fields{
-			"roleRef":  fields{"apiGroup": group, "kind": "Role", "name": role},
-			"subjects": []fields{{"kind": "ServiceAccount", "name": account, "namespace": ns}},
-		})
-	}
 	return []kubernetes.Object{
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", Operator, fields{"spec": fields{
 			"failurePolicy": "Fail",
@@ -82,22 +77,10 @@ func operatorResources(verbs []string) []kubernetes.Object {
 			"paramRef": fields{"name": intent.RegistryApprovals, "namespace": apps, "parameterNotFoundAction": "Deny"},
 		}}),
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
-		kubernetes.Resource(group+"/v1", "Role", apps, Operator, fields{"rules": []fields{
-			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "clusters", "machines", "registries", "permissions"}, "verbs": read},
-			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status", "permissions/status"}, "verbs": []string{"update"}},
-			{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": read},
-			{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
-			registryApprovalRule(),
-		}}),
-		binding(apps, Operator, Operator),
-		operatorSyncRole(true),
-		binding(intent.DefaultSync, OperatorSync, Operator),
-		kubernetes.Resource("v1", "ServiceAccount", ns, NetworkController, fields{"automountServiceAccountToken": true}),
-		kubernetes.Resource(group+"/v1", "Role", apps, NetworkController, fields{"rules": []fields{
-			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"}, "verbs": read},
-			{"apiGroups": []string{"chomage.dev"}, "resources": []string{"networks/status"}, "verbs": []string{"update"}},
-		}}),
-		binding(apps, NetworkController, NetworkController),
+		operatorRole(),
+		controllerBinding(apps, Operator, Operator),
+		operatorSyncRole(),
+		controllerBinding(intent.DefaultSync, OperatorSync, Operator),
 		kubernetes.Resource("v1", "ServiceAccount", ns, OperatorInstaller, fields{"automountServiceAccountToken": false}),
 		kubernetes.Resource(group+"/v1", "Role", ns, OperatorInstaller, fields{"rules": []fields{
 			{"apiGroups": []string{""}, "resources": []string{"secrets"}, "verbs": verbs},
@@ -105,23 +88,34 @@ func operatorResources(verbs []string) []kubernetes.Object {
 			{"apiGroups": []string{"apps"}, "resources": []string{"replicasets"}, "verbs": read},
 			{"apiGroups": []string{""}, "resources": []string{"pods", "events"}, "verbs": read},
 		}}),
-		binding(ns, OperatorInstaller, OperatorInstaller),
+		controllerBinding(ns, OperatorInstaller, OperatorInstaller),
 	}
 }
 
-func operatorSyncRole(platformReads bool) kubernetes.Object {
+func operatorRole() kubernetes.Object {
 	type fields = kubernetes.Fields
-	const group = "rbac.authorization.k8s.io"
-	syncs := []string{Binding}
-	if platformReads {
-		syncs = append(syncs, intent.CRDSource, intent.PlatformSource)
-	}
-	rules := []fields{
-		{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": syncs, "verbs": []string{"get"}},
-		{"apiGroups": []string{group}, "resources": []string{"roles", "rolebindings"}, "verbs": []string{"get"}},
-	}
-	if platformReads {
-		rules = append(rules, fields{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "resourceNames": []string{intent.PlatformSource}, "verbs": []string{"get"}})
-	}
-	return kubernetes.Resource(group+"/v1", "Role", intent.DefaultSync, OperatorSync, fields{"rules": rules})
+	read := []string{"get", "list", "watch"}
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Operator, fields{"rules": []fields{
+		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "clusters", "machines", "registries"}, "verbs": read},
+		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
+		{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": read},
+		{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
+		registryApprovalRule(),
+	}})
+}
+
+func operatorSyncRole() kubernetes.Object {
+	type fields = kubernetes.Fields
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultSync, OperatorSync, fields{"rules": []fields{
+		{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding, intent.CRDSource, intent.PlatformSource}, "verbs": []string{"get"}},
+		{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "resourceNames": []string{intent.PlatformSource}, "verbs": []string{"get"}},
+	}})
+}
+
+func controllerBinding(space, role, account string) kubernetes.Object {
+	type fields = kubernetes.Fields
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "RoleBinding", space, role, fields{
+		"roleRef":  fields{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": role},
+		"subjects": []fields{{"kind": "ServiceAccount", "name": account, "namespace": intent.OperatorNamespace}},
+	})
 }

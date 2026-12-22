@@ -21,12 +21,13 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/source"
+	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
 
 const testApplicationUID = "11223344-5566-7788-9900-aabbccddeeff"
 
 func TestRetryDiagnostics(t *testing.T) {
-	app := resource("Application")
+	app := controller.Resource("Application")
 	app.SetName("web")
 	app.SetNamespace("apps")
 	app.SetUID(testApplicationUID)
@@ -61,7 +62,7 @@ func TestRetryDiagnostics(t *testing.T) {
 		}
 	}
 	check("update-status", "Forbidden")
-	if err := api.Get(t.Context(), key, resource("HelmRelease")); err != nil {
+	if err := api.Get(t.Context(), key, controller.Resource("HelmRelease")); err != nil {
 		t.Fatal(err)
 	}
 	// A failed best-effort status write must not mask the release read error.
@@ -70,7 +71,7 @@ func TestRetryDiagnostics(t *testing.T) {
 }
 
 func packageRegistry(app *object) *object {
-	r := resource("Registry")
+	r := controller.Resource("Registry")
 	r.SetName("packages")
 	r.SetNamespace(app.GetNamespace())
 	r.SetUID("3503924c-5577-4133-9ca1-939a2263ebea")
@@ -84,7 +85,7 @@ func packageRegistry(app *object) *object {
 }
 
 func applicationInstaller(app *object) *object {
-	sa := resource("ServiceAccount")
+	sa := controller.Resource("ServiceAccount")
 	a := source.Application(app.Object)
 	sa.SetName(a.WorkloadNamespace(app.GetName()))
 	sa.SetNamespace(app.GetNamespace())
@@ -129,13 +130,23 @@ func TestApplication(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	api := fake.NewClientBuilder().WithStatusSubresource(resource("Application")).WithObjects(app, packageRegistry(app), applicationApproval(app)).Build()
+	api := fake.NewClientBuilder().WithStatusSubresource(controller.Resource("Application")).WithObjects(app, packageRegistry(app), applicationApproval(app)).Build()
 	c := applicationController{Client: api, live: api}
 	key := client.ObjectKeyFromObject(app)
 	req := ctrl.Request{NamespacedName: key}
 	reconcile := func() { t.Helper(); _, err := c.Reconcile(ctx, req); check(err) }
-	get := func() *object { t.Helper(); h := resource("HelmRelease"); check(api.Get(ctx, key, h)); return h }
-	readApp := func() *object { t.Helper(); a := resource("Application"); check(api.Get(ctx, key, a)); return a }
+	get := func() *object {
+		t.Helper()
+		h := controller.Resource("HelmRelease")
+		check(api.Get(ctx, key, h))
+		return h
+	}
+	readApp := func() *object {
+		t.Helper()
+		a := controller.Resource("Application")
+		check(api.Get(ctx, key, a))
+		return a
+	}
 	reason := func() string {
 		a := readApp()
 		v, _, _ := unstructured.NestedSlice(a.Object, "status", "conditions")
@@ -143,7 +154,7 @@ func TestApplication(t *testing.T) {
 	}
 	result, err := c.Reconcile(ctx, req)
 	check(err)
-	if reason() != "BootstrapRequired" || result.RequeueAfter <= 0 || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+	if reason() != "BootstrapRequired" || result.RequeueAfter <= 0 || !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
 		t.Fatal("created a release before provisioning")
 	}
 	installer := applicationInstaller(app)
@@ -151,14 +162,14 @@ func TestApplication(t *testing.T) {
 	installer.SetLabels(nil)
 	check(api.Create(ctx, installer))
 	reconcile()
-	if reason() != "InstallerOwnershipConflict" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+	if reason() != "InstallerOwnershipConflict" || !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
 		t.Fatal("used an unowned installer")
 	}
 	labels[intent.ApplicationUIDLabel] = "30384f4d-bd1f-46a9-9b06-128ec2fae63d"
 	installer.SetLabels(labels)
 	check(api.Update(ctx, installer))
 	reconcile()
-	if reason() != "BootstrapRequired" || !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+	if reason() != "BootstrapRequired" || !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
 		t.Fatal("used the installer of a previous Application")
 	}
 	installer.SetLabels(applicationInstaller(app).GetLabels())
@@ -303,13 +314,13 @@ func platformInputs(app, source *object) (*object, *object) {
 	app.SetLabels(labels)
 	source.Object["spec"].(fields)["url"] = "oci://registry.example.org/team/releases/chomage"
 	source.SetLabels(map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"})
-	cluster := resource("Cluster")
+	cluster := controller.Resource("Cluster")
 	cluster.SetName("workshop")
 	cluster.SetNamespace(app.GetNamespace())
 	cluster.SetUID("cluster")
 	cluster.SetLabels(labels)
 	cluster.Object["spec"] = fields{"operator": fields{"selfUpdate": true}}
-	sync := resource("Kustomization")
+	sync := controller.Resource("Kustomization")
 	sync.SetName("chomage")
 	sync.SetNamespace(intent.DefaultSync)
 	sync.SetGeneration(2)
@@ -322,7 +333,7 @@ func platformInputs(app, source *object) (*object, *object) {
 
 func appReason(t *testing.T, api client.Reader, key client.ObjectKey) string {
 	t.Helper()
-	app := resource("Application")
+	app := controller.Resource("Application")
 	if err := api.Get(t.Context(), key, app); err != nil {
 		t.Fatal(err)
 	}
@@ -345,12 +356,12 @@ func TestPlatformTransition(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			app := resource("Application")
+			app := controller.Resource("Application")
 			app.SetNamespace("apps")
 			app.SetName(intent.PlatformName)
 			app.SetUID(testApplicationUID)
 			app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "releases/chomage"}, "digest": "sha256:" + strings.Repeat("d", 64), "version": "1.0.0"}
-			source := resource("OCIRepository")
+			source := controller.Resource("OCIRepository")
 			source.SetNamespace(intent.PlatformNamespace)
 			source.SetName(intent.PlatformSource)
 			source.SetUID("source")
@@ -359,13 +370,13 @@ func TestPlatformTransition(t *testing.T) {
 			builder := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, packageRegistry(app), sync)
 			switch tc.name {
 			case "release conflict":
-				release := resource("HelmRelease")
+				release := controller.Resource("HelmRelease")
 				release.SetName(app.GetName())
 				release.SetNamespace(app.GetNamespace())
 				builder.WithObjects(release)
 			case "manual ready", "delegated ready", "old schema", "old failure", "failed rollout", "foreign sync":
 				cluster.Object["spec"].(fields)["operator"] = fields{"selfUpdate": tc.name == "delegated ready"}
-				pin := specString(app, "digest")
+				pin := controller.SpecString(app, "digest")
 				source.Object["spec"].(fields)["ref"] = fields{"digest": pin}
 				source.SetGeneration(2)
 				revision := "1.0.0@" + pin
@@ -464,7 +475,7 @@ func TestPlatformTransition(t *testing.T) {
 			}
 			switch tc.name {
 			case "resync":
-				got := resource("OCIRepository")
+				got := controller.Resource("OCIRepository")
 				if err := api.Get(ctx, client.ObjectKeyFromObject(source), got); err != nil {
 					t.Fatal(err)
 				}
@@ -499,18 +510,18 @@ func TestPlatformTransition(t *testing.T) {
 
 func TestMachineDependency(t *testing.T) {
 	ctx := t.Context()
-	app := resource("Application")
+	app := controller.Resource("Application")
 	app.SetName("welcome")
 	app.SetNamespace("apps")
 	app.SetUID(testApplicationUID)
 	app.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": intent.PlatformName, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync})
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0", "values": fields{"machine": "one"}}
-	machine := resource("Machine")
+	machine := controller.Resource("Machine")
 	machine.SetName("one")
 	machine.SetNamespace("apps")
 	machine.Object["spec"] = fields{}
 	unavailable := false
-	api := fake.NewClientBuilder().WithIndex(resource("Application"), "machine", applicationMachines).
+	api := fake.NewClientBuilder().WithIndex(controller.Resource("Application"), "machine", applicationMachines).
 		WithStatusSubresource(app).WithObjects(app, packageRegistry(app), applicationInstaller(app), applicationApproval(app)).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 			if unavailable && key.Name == "one" {
@@ -535,11 +546,11 @@ func TestMachineDependency(t *testing.T) {
 	if err := api.Create(ctx, machine); err != nil {
 		t.Fatal(err)
 	}
-	if requests := requestsFor(ctx, api, "Application", machine.GetNamespace(), client.MatchingFields{"machine": machine.GetName()}); len(requests) != 1 || requests[0].NamespacedName != key {
+	if requests := controller.RequestsFor(ctx, api, "Application", machine.GetNamespace(), client.MatchingFields{"machine": machine.GetName()}); len(requests) != 1 || requests[0].NamespacedName != key {
 		t.Fatal("missed machine change")
 	}
 	check("WaitingForHelm")
-	hr := resource("HelmRelease")
+	hr := controller.Resource("HelmRelease")
 	if err := api.Get(ctx, key, hr); err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +592,7 @@ func TestMachineDependency(t *testing.T) {
 
 func TestRegistryApprovalAndDelivery(t *testing.T) {
 	ctx := t.Context()
-	app := resource("Application")
+	app := controller.Resource("Application")
 	app.SetNamespace("apps")
 	app.SetName("web")
 	app.SetUID(testApplicationUID)
@@ -613,7 +624,7 @@ func TestRegistryApprovalAndDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("Blocked", "RegistryUnapproved")
-	if !apierrors.IsNotFound(api.Get(ctx, key, resource("HelmRelease"))) {
+	if !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
 		t.Fatal("installer bypassed registry blocker")
 	}
 	delete(registry.Object, "status")
@@ -625,7 +636,7 @@ func TestRegistryApprovalAndDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("Progressing", "WaitingForHelm")
-	hr := resource("HelmRelease")
+	hr := controller.Resource("HelmRelease")
 	if err := api.Get(ctx, key, hr); err != nil {
 		t.Fatal(err)
 	}
@@ -637,12 +648,12 @@ func TestRegistryApprovalAndDelivery(t *testing.T) {
 
 func TestSharedInstaller(t *testing.T) {
 	ctx := t.Context()
-	api := fake.NewClientBuilder().WithStatusSubresource(resource("Application")).
-		WithIndex(resource("Application"), "installer", applicationInstallerIndex).Build()
+	api := fake.NewClientBuilder().WithStatusSubresource(controller.Resource("Application")).
+		WithIndex(controller.Resource("Application"), "installer", applicationInstallerIndex).Build()
 	c := applicationController{Client: api, live: api}
 	var installer *object
 	for i, name := range []string{"metrics", "charts", "other"} {
-		app := resource("Application")
+		app := controller.Resource("Application")
 		app.SetName(name)
 		app.SetNamespace("apps")
 		app.SetUID(testApplicationUID)
@@ -665,7 +676,7 @@ func TestSharedInstaller(t *testing.T) {
 		}
 	}
 	target := "chomage-work-monitoring"
-	reqs := requestsFor(ctx, api, "Application", "apps", client.MatchingFields{"installer": target})
+	reqs := controller.RequestsFor(ctx, api, "Application", "apps", client.MatchingFields{"installer": target})
 	if len(reqs) != 2 {
 		t.Fatal("expected both Applications in monitoring", reqs)
 	}
@@ -673,7 +684,7 @@ func TestSharedInstaller(t *testing.T) {
 		if _, err := c.Reconcile(ctx, req); err != nil {
 			t.Fatal(err)
 		}
-		h := resource("HelmRelease")
+		h := controller.Resource("HelmRelease")
 		if err := api.Get(ctx, req.NamespacedName, h); err != nil {
 			t.Fatal(err)
 		}

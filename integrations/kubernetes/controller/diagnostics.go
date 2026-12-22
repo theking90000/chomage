@@ -1,4 +1,4 @@
-package main
+package controller
 
 import (
 	"context"
@@ -24,7 +24,7 @@ func (e retryError) LogValue() slog.Value {
 	return slog.GroupValue(slog.String("operation", e.operation), slog.String("reason", string(e.reason)), slog.Bool("retrying", true))
 }
 
-func diagnostic(operation string, err error) error {
+func Diagnostic(operation string, err error) error {
 	if err == nil {
 		return nil
 	}

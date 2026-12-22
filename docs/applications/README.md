@@ -2,7 +2,7 @@
 
 | Application | Role |
 | --- | --- |
-| [Chomage operator](core.md) | Reconciles Applications, Permissions and Networks |
+| [Chomage operator](core.md) | Reconciles Applications |
 | [Networking](networking.md) | Connects your machines and devices over [WireGuard](../integrations/wireguard.md) |
 | [Updater](updater.md) | Finds application updates that match your policies |
 | [Editor](editor.md) | Reads and edits resources in Git on behalf of authorized applications |

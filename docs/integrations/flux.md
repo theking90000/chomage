@@ -12,4 +12,4 @@ Flux continues to check the release between commits. If someone edits the messag
 
 ## Chomage releases
 
-Flux fetches the [Chomage release](../resources/core/application.md#the-chomage-platform) as an OCI bundle. It installs the resource definitions first so Kubernetes can accept your declarations. It then applies the HelmReleases for the [operator](../applications/core.md), [editor](../applications/editor.md) and [updater](../applications/updater.md) from the same bundle.
+Flux fetches the [Chomage release](../resources/core/application.md#the-chomage-platform) as an OCI bundle. It installs the resource definitions first so Kubernetes can accept your declarations. It then applies the HelmReleases for each component of the [distribution](../concepts/distribution.md) from the same bundle.

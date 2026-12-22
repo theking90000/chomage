@@ -12,6 +12,10 @@ If you’ve [delegated deployment](../resources/updater/update-policy.md#platfor
 
 Check the [platform rollout](diagnose.md#chomage-is-still-updating). Removing the Application leaves the protected releases in place and prevents the CLI from reconciling the platform.
 
+## Upgrading from the combined operator
+
+If your release runs the Network and Permission controllers as part of the operator release, use the CLI that matches the new bundle. Review `chomage --plan` and run `chomage` even if you’ve delegated deployment. The CLI authorizes the two new HelmReleases and moves access to editor grants from the operator to the Permission controller. Your declarations stay the same.
+
 ## If an update stalls
 
 Check Git and registry access before changing the selected release. If the operator cannot apply a repair release, take back control of deployment before publishing another digest.

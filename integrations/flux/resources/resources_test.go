@@ -85,18 +85,18 @@ func TestSchemaInstaller(t *testing.T) {
 
 func TestBundleApplyScope(t *testing.T) {
 	c := config(t)
-	want := map[string]string{intent.OperatorNamespace: Operator, Editor: Editor, Updater: Updater}
+	want := map[string][]string{intent.OperatorNamespace: {Operator, NetworkController, PermissionController}, Editor: {Editor}, Updater: {Updater}}
 	for _, o := range platformResources(c) {
 		if o.Kind != "Role" {
 			continue
 		}
-		name := want[o.Metadata.Namespace]
+		names := want[o.Metadata.Namespace]
 		rules := o.Fields["rules"].([]kubernetes.Fields)
-		if name == "" || len(rules) != 1 {
+		if len(names) == 0 || len(rules) != 1 {
 			t.Fatal("unexpected platform role", o.Metadata.Namespace)
 		}
 		for _, r := range rules {
-			if !slices.Equal(r["resourceNames"].([]string), []string{name}) ||
+			if !slices.Equal(r["resourceNames"].([]string), names) ||
 				!slices.Equal(r["resources"].([]string), []string{"helmreleases"}) ||
 				!slices.Equal(r["verbs"].([]string), []string{"get", "create", "patch", "delete"}) {
 				t.Fatal("expected scoped apply and prune permissions", r)
@@ -111,12 +111,23 @@ func TestBundleApplyScope(t *testing.T) {
 
 func TestControllerReadsAndDelegation(t *testing.T) {
 	reads := map[string][]string{
-		Operator:          {"applications", "clusters", "machines", "registries", "permissions"},
-		NetworkController: {"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"},
-		OperatorSync:      {"kustomizations"},
-		SelfUpdate:        {"ocirepositories"},
+		Operator:             {"applications", "clusters", "machines", "registries"},
+		PermissionController: {"permissions", "applications"},
+		NetworkController:    {"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"},
+		OperatorSync:         {"kustomizations"},
+		SelfUpdate:           {"ocirepositories"},
 	}
-	for _, o := range append(operatorResources(nil), selfUpdateResources(true)...) {
+	grantReader := false
+	for _, o := range slices.Concat(operatorResources(nil), statusControllers(), selfUpdateResources(true)) {
+		if o.Kind == "Role" && o.Metadata.Name == PermissionController && o.Metadata.Namespace == intent.DefaultSync {
+			rules := o.Fields["rules"].([]kubernetes.Fields)
+			if len(rules) != 1 || !slices.Equal(rules[0]["resources"].([]string), []string{"roles", "rolebindings"}) ||
+				!slices.Equal(rules[0]["verbs"].([]string), []string{"get"}) {
+				t.Fatal("Permission controller may only get individual grants")
+			}
+			grantReader = true
+			continue
+		}
 		want, ok := reads[o.Metadata.Name]
 		if o.Kind != "Role" || !ok {
 			continue
@@ -127,11 +138,16 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		ns := intent.DefaultWorkloads
 		named := ""
 		switch o.Metadata.Name {
+		case Operator, PermissionController, NetworkController:
+			status := map[string]string{Operator: "applications/status", PermissionController: "permissions/status", NetworkController: "networks/status"}
+			if !slices.Equal(rules[1]["resources"].([]string), []string{status[o.Metadata.Name]}) ||
+				!slices.Equal(rules[1]["verbs"].([]string), []string{"update"}) || o.Metadata.Name != Operator && len(rules) != 2 {
+				t.Fatal("unexpected controller write access", o.Metadata.Name)
+			}
 		case OperatorSync:
 			ns, verbs = intent.DefaultSync, []string{"get"}
-			if len(rules) != 3 || !slices.Equal(rule["resourceNames"].([]string), []string{Binding, intent.CRDSource, intent.PlatformSource}) ||
-				!slices.Equal(rules[2]["resources"].([]string), []string{"ocirepositories"}) || !slices.Equal(rules[2]["resourceNames"].([]string), []string{intent.PlatformSource}) || !slices.Equal(rules[2]["verbs"].([]string), verbs) ||
-				!slices.Equal(rules[1]["resources"].([]string), []string{"roles", "rolebindings"}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
+			if len(rules) != 2 || !slices.Equal(rule["resourceNames"].([]string), []string{Binding, intent.CRDSource, intent.PlatformSource}) ||
+				!slices.Equal(rules[1]["resources"].([]string), []string{"ocirepositories"}) || !slices.Equal(rules[1]["resourceNames"].([]string), []string{intent.PlatformSource}) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
 				t.Fatal("operator observations require exact read-only access")
 			}
 		case SelfUpdate:
@@ -143,7 +159,7 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		}
 		delete(reads, o.Metadata.Name)
 	}
-	if len(reads) != 0 {
+	if !grantReader || len(reads) != 0 {
 		t.Fatal("missing controller reads", reads)
 	}
 }

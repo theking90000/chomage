@@ -41,7 +41,7 @@ func (f *fakeAPI) platformChildren(k *client) {
 	app := live(intent.LocalAPIVersion, "Application", intent.DefaultWorkloads, intent.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
 	labels(app, flux.Binding, intent.DefaultSync)
 	ready(app, "Reconciled")
-	const ns = intent.OperatorNamespace
+
 	pin := "sha256:" + strings.Repeat("b", 64)
 	for _, component := range flux.PlatformComponents() {
 		space, name, installer := component.Namespace, component.Name, component.Installer
@@ -58,28 +58,18 @@ func (f *fakeAPI) platformChildren(k *client) {
 		labels(hr, intent.PlatformSource, intent.PlatformNamespace)
 		ready(hr, "Succeeded")
 		child(hr, "status")["lastAttemptedRevisionDigest"] = pin
-	}
-	for _, component := range []string{flux.Editor, flux.Updater} {
-		chart := strings.TrimPrefix(component, "chomage-")
-		repo := "registry.example.org/images/" + chart
+		repo := registry.Repository + "/images/" + component.Image
 		values := obj{"image": obj{"repository": repo, "digest": pin}}
-		if component == flux.Editor {
+		container := obj{"name": component.Chart, "image": repo + "@" + pin}
+		if name == flux.Editor {
 			values["binding"] = intent.DefaultSync + "/" + flux.Binding
 		}
-		child(f.live["HelmRelease/"+component+"/"+component], "spec")["values"] = values
-		container := obj{"name": chart, "image": repo + "@" + pin}
-		deploy := live("apps/v1", "Deployment", component, component, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": component, "containers": []any{container}}}})
-		deploy["status"] = obj{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
-	}
-	repo := "registry.example.org/images/operator"
-	child(f.live[operatorRelease], "spec")["values"] = obj{"workloadNamespace": intent.DefaultWorkloads, "image": obj{"repository": repo, "digest": pin}}
-	for name, account := range map[string]string{flux.Operator: flux.Operator, flux.Operator + "-network": flux.NetworkController} {
-		mode := "application"
-		if account == flux.NetworkController {
-			mode = "network"
+		if component.Chart == intent.OperatorPackage {
+			values["workloadNamespace"] = intent.DefaultWorkloads
+			container["args"] = []any{intent.DefaultWorkloads}
 		}
-		container := obj{"name": "operator", "image": repo + "@" + pin, "args": []any{mode, intent.DefaultWorkloads}}
-		deploy := live("apps/v1", "Deployment", ns, name, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": account, "containers": []any{container}}}})
+		child(hr, "spec")["values"] = values
+		deploy := live("apps/v1", "Deployment", space, name, obj{"replicas": 1, "template": obj{"spec": obj{"serviceAccountName": name, "containers": []any{container}}}})
 		deploy["status"] = obj{"observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}
 	}
 }
@@ -131,7 +121,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 	}{
 		{"healthy", "", ""}, {"recovered", "observe the platform rollout", ""}, {"editor", "Deployment/chomage-editor", blocked}, {"fetch", "GitRepository", ""}, {"apply", "instance Kustomization", ""},
 		{"declaration", "Application/chomage", ""}, {"cluster", "stale Cluster", blocked},
-		{"updater", "Deployment/chomage-updater", blocked}, {"foreign namespace", "chart for HelmRelease", blocked}, {"foreign storage", "chart for HelmRelease", blocked},
+		{"updater", "Deployment/chomage-updater", blocked}, {"permission", "Deployment/chomage-permission", blocked}, {"foreign namespace", "chart for HelmRelease", blocked}, {"foreign storage", "chart for HelmRelease", blocked},
 		{"suspended source", "chart for HelmRelease", blocked}, {"suspended release", "HelmRelease/chomage-operator", blocked},
 		{"alternate source", "chart for HelmRelease", blocked}, {"wrong chart", "chart for HelmRelease", blocked},
 		{"wrong secret", "chart for HelmRelease", blocked}, {"wrong layer", "chart for HelmRelease", blocked},
@@ -140,10 +130,10 @@ func TestPlatformDiagnostics(t *testing.T) {
 		{"sync", "platform Kustomization", ""}, {"schema", "retry CRD Kustomization", ""},
 		{"stalled", "CRD Kustomization at the selected bundle revision stalled", failed},
 		{"old stall", "waiting for CRD Kustomization", ""}, {"release retry", "retry HelmRelease/chomage-operator", ""},
-		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chart for HelmRelease", blocked},
-		{"wrong mode", "unexpected controller", blocked}, {"wrong namespace", "unexpected controller", blocked},
+		{"digest", "HelmRelease/chomage-operator", ""}, {"chart", "chart for HelmRelease", blocked}, {"wrong controller image", "HelmRelease/chomage-permission", blocked},
+		{"extra argument", "unexpected controller", blocked}, {"wrong namespace", "unexpected controller", blocked},
 		{"release namespace", "unexpected workload namespace", blocked},
-		{"rollout", "Deployment/chomage-operator-network", ""}, {"failure", "rollout failed", failed},
+		{"rollout", "Deployment/chomage-network", ""}, {"failure", "rollout failed", failed},
 		{"scheduling", "insufficient schedulable memory", blocked}, {"read", "could not confirm", unknown},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -180,6 +170,11 @@ func TestPlatformDiagnostics(t *testing.T) {
 				delete(f.live, platformApp)
 			case "editor":
 				delete(f.live, "Deployment/chomage-editor/chomage-editor")
+			case "wrong controller image":
+				spec := child(f.live["HelmRelease/chomage-system/chomage-permission"], "spec")
+				child(child(spec, "values"), "image")["repository"] = k.config.PullRegistry().Repository + "/images/network"
+			case "permission":
+				delete(f.live, "Deployment/chomage-system/chomage-permission")
 			case "updater":
 				delete(f.live, "Deployment/chomage-updater/chomage-updater")
 			case "foreign storage":
@@ -236,16 +231,16 @@ func TestPlatformDiagnostics(t *testing.T) {
 				child(chartSpec, "ref")["digest"] = "invalid"
 			case "release namespace":
 				child(child(f.live[operatorRelease], "spec"), "values")["workloadNamespace"] = "other"
-			case "wrong mode", "wrong namespace":
-				pod := child(child(child(f.live[operatorDeployment+"-network"], "spec"), "template"), "spec")
+			case "extra argument", "wrong namespace":
+				pod := child(child(child(f.live["Deployment/chomage-system/chomage-network"], "spec"), "template"), "spec")
 				args := pod["containers"].([]any)[0].(obj)["args"].([]any)
-				if test.name == "wrong mode" {
-					args[0] = "application"
+				if test.name == "extra argument" {
+					pod["containers"].([]any)[0].(obj)["args"] = []any{"network", intent.DefaultWorkloads}
 				} else {
-					args[1] = "other"
+					args[0] = "other"
 				}
 			case "rollout":
-				child(f.live[operatorDeployment+"-network"], "metadata")["generation"] = 2
+				child(f.live["Deployment/chomage-system/chomage-network"], "metadata")["generation"] = 2
 			case "failure":
 				child(f.live[operatorDeployment], "status")["conditions"] = []any{obj{"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded"}}
 			case "scheduling":

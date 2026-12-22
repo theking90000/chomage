@@ -8,6 +8,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
 
 func TestPlatformGitBlockers(t *testing.T) {
@@ -20,11 +21,11 @@ func TestPlatformGitBlockers(t *testing.T) {
 		{"WaitingForGit", "Unknown"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
-			app := resource("Application")
+			app := controller.Resource("Application")
 			app.SetNamespace("apps")
 			app.SetName(intent.PlatformName)
 			app.SetGeneration(2)
-			source := resource("OCIRepository")
+			source := controller.Resource("OCIRepository")
 			source.Object["spec"] = fields{}
 			cluster, sync := platformInputs(app, source)
 			switch tc.reason {

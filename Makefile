@@ -2,13 +2,17 @@ GO ?= go
 export CGO_ENABLED := 0
 BUILD = $(GO) build -trimpath -buildvcs=false -ldflags="-s -w"
 
-.PHONY: editor operator updater build check test cross arm-test wireguard-test
+.PHONY: editor operator network permission updater build check test cross arm-test wireguard-test
 build:
 	$(BUILD) -o bin/bootstrap ./infrastructure/bootstrap
 	ln -sfn bootstrap bin/chomage
 
-editor operator updater:
-	$(BUILD) -mod=readonly -o bin/chomage-$@ ./applications/$(patsubst operator,core/operator,$@)
+operator: source = core/operator
+network: source = networking/operator
+permission: source = editor/controller
+editor updater: source = $@
+editor operator network permission updater:
+	$(BUILD) -mod=readonly -o bin/chomage-$@ ./applications/$(source)
 
 test:
 	$(GO) test -count=1 ./...

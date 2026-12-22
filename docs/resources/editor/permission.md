@@ -2,7 +2,7 @@
 
 A Permission gives an [Application](../core/application.md) access to Chomage resources in Git through the [editor](../../applications/editor.md). Applications have no editor access by default.
 
-The Chomage operator continuously checks whether the grant matches the declaration. Only the CLI can grant or revoke access. If you delete a Permission from Git, the grant remains in effect until you run `chomage`.
+The Permission controller continuously checks whether the grant matches the declaration. Only the CLI can grant or revoke access. If you delete a Permission from Git, the grant remains in effect until you run `chomage`.
 
 ## Example
 

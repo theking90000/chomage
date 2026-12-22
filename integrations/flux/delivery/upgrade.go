@@ -99,6 +99,12 @@ func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*acti
 	return nil, errRole
 }
 
+// Expand the allowed release names only after the new controller grants
+// are complete. An interrupted upgrade still has the exact old platform Role.
+func (a action) expandsControllers() bool {
+	return !a.create && a.object.Kind == "Role" && a.object.Metadata.Namespace == intent.OperatorNamespace && a.object.Metadata.Name == intent.PlatformSource
+}
+
 type inventoryPlan struct {
 	changes []action
 	uids    map[string]string
@@ -134,6 +140,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 	// core Role must not turn a permission expansion into an ordinary create.
 	const apps = intent.DefaultWorkloads
 	const platformSync = "Kustomization/" + intent.PlatformNamespace + "/" + intent.PlatformSource
+	split := slices.ContainsFunc(changes, action.expandsControllers)
 	// Use the rendered binding itself to find its principal, including cross-namespace grants.
 	for _, o := range objects {
 		if o.Kind != "RoleBinding" {
@@ -146,6 +153,10 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		switch name {
 		case flux.Reconciler:
 			consumer = "Kustomization/" + intent.DefaultSync + "/" + flux.Binding
+		case flux.PermissionController:
+			if split {
+				consumer = ""
+			}
 		case flux.SelfUpdate:
 			// Revocation and delegation are independent of release activation.
 			consumer = ""
@@ -262,7 +273,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 		for _, b := range bindings {
 			role := field(b, "roleRef", "name")
-			if (role == flux.OperatorSync || role == flux.Updater || role == flux.Editor || role == flux.SelfUpdate) && (field(b, "metadata", "name") != role || field(b, "metadata", "uid") != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
+			if (role == flux.OperatorSync || role == flux.PermissionController || role == flux.Updater || role == flux.Editor || role == flux.SelfUpdate) && (field(b, "metadata", "name") != role || field(b, "metadata", "uid") != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
 				return errRole
 			}
 		}
@@ -405,7 +416,19 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errors.New("cannot grant the CRD installer identity to an existing or unverifiable pod")
 		}
 	}
+	// During a split, existing ordinary releases keep their existing grants.
+	// Check the new runtime principal separately before establishing its grants.
+	active := k.uids["Kustomization/"+intent.PlatformNamespace+"/"+intent.PlatformSource] != ""
+	if active && slices.ContainsFunc(changes, func(a action) bool { return a.create && a.object.Metadata.Name == flux.PermissionController }) {
+		pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+intent.OperatorNamespace+"/pods?fieldSelector=spec.serviceAccountName%3D"+flux.PermissionController+"&limit=1")
+		if err != nil || len(pods) != 0 {
+			return errors.New("cannot establish the Permission controller identity with unverified pod use")
+		}
+	}
 	if slices.ContainsFunc(changes, func(a action) bool {
+		if active && a.object.Metadata.Name == flux.PermissionController {
+			return false
+		}
 		if a.object.Metadata.Name == flux.CRDInstaller || a.object.Metadata.Name == flux.SelfUpdate {
 			return false
 		}

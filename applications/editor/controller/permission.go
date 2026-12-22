@@ -5,6 +5,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -13,23 +14,28 @@ import (
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
+	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
+
+type fields = map[string]any
 
 type permissionController struct {
 	client.Client
 	live client.Reader
 }
 
+func main() { controller.Main("chomage-permission", setupPermission) }
+
 func setupPermission(ctx context.Context, mgr ctrl.Manager) error {
 	c := permissionController{Client: mgr.GetClient(), live: mgr.GetAPIReader()}
-	if err := mgr.GetFieldIndexer().IndexField(ctx, resource("Permission"), "application", func(o client.Object) []string {
-		return []string{specString(o, "application")}
+	if err := mgr.GetFieldIndexer().IndexField(ctx, controller.Resource("Permission"), "application", func(o client.Object) []string {
+		return []string{controller.SpecString(o, "application")}
 	}); err != nil {
 		return err
 	}
-	return setupController(ctx, mgr, "Permission", c, map[string]handler.EventHandler{
+	return controller.Watch(ctx, mgr, "Permission", c, map[string]handler.EventHandler{
 		"Application": handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, app client.Object) []ctrl.Request {
-			return requestsFor(ctx, c.Client, "Permission", app.GetNamespace(), client.MatchingFields{"application": app.GetName()})
+			return controller.RequestsFor(ctx, c.Client, "Permission", app.GetNamespace(), client.MatchingFields{"application": app.GetName()})
 		}),
 	})
 }
@@ -38,10 +44,10 @@ func setupPermission(ctx context.Context, mgr ctrl.Manager) error {
 // so bootstrap changes and drift are visible without a list or watch grant.
 func (c permissionController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var result ctrl.Result
-	err := runOnce(ctx, req, func(ctx context.Context, key client.ObjectKey) error {
-		obj := resource("Permission")
+	err := controller.RunOnce(ctx, req, func(ctx context.Context, key client.ObjectKey) error {
+		obj := controller.Resource("Permission")
 		if err := c.Get(ctx, key, obj); err != nil || obj.GetDeletionTimestamp() != nil {
-			return diagnostic("read-permission", client.IgnoreNotFound(err))
+			return controller.Diagnostic("read-permission", client.IgnoreNotFound(err))
 		}
 		if err := c.observe(ctx, obj); err != nil {
 			return err
@@ -52,25 +58,25 @@ func (c permissionController) Reconcile(ctx context.Context, req ctrl.Request) (
 	return result, err
 }
 
-func (c permissionController) observe(ctx context.Context, obj *object) error {
+func (c permissionController) observe(ctx context.Context, obj *unstructured.Unstructured) error {
 	status := func(state, reason, message string) error {
-		return ready(ctx, c.Client, obj, state, reason, message)
+		return controller.Ready(ctx, c.Client, obj, state, reason, message)
 	}
 	spec, _ := obj.Object["spec"].(fields)
 	var p editorapi.Permission
 	if !intent.Name(obj.GetName()) || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || intent.ValidatePermission(p) != nil {
 		return status("False", "InvalidPermission", "Check the Application name and editor rules")
 	}
-	app := resource("Application")
+	app := controller.Resource("Application")
 	err := c.Get(ctx, client.ObjectKey{Namespace: obj.GetNamespace(), Name: p.Application}, app)
 	switch {
 	case apierrors.IsNotFound(err), app.GetDeletionTimestamp() != nil:
 		return status("False", "ApplicationMissing", "Application/"+p.Application+" is absent or terminating. Check the reference and Flux sync")
 	case err != nil:
 		_ = status("Unknown", "ApplicationReadFailed", "Cannot read Application/"+p.Application+". Retrying the grant check")
-		return diagnostic("read-application", err)
+		return controller.Diagnostic("read-application", err)
 	}
-	if specString(app, "namespace") != intent.IsolatedNamespace {
+	if controller.SpecString(app, "namespace") != intent.IsolatedNamespace {
 		return status("False", "IsolationRequired", "Editor access requires an isolated Application namespace")
 	}
 	if !intent.UUID(string(app.GetUID())) {
@@ -83,7 +89,7 @@ func (c permissionController) observe(ctx context.Context, obj *object) error {
 		if err != nil {
 			return err
 		}
-		live := &object{}
+		live := &unstructured.Unstructured{}
 		live.SetGroupVersionKind(desired.GetObjectKind().GroupVersionKind())
 		name := live.GetKind() + "/" + desired.GetName()
 		err = c.live.Get(ctx, client.ObjectKeyFromObject(desired), live)
@@ -92,13 +98,13 @@ func (c permissionController) observe(ctx context.Context, obj *object) error {
 		}
 		if err != nil {
 			_ = status("Unknown", "GrantReadFailed", "Cannot read "+name+". Retrying the grant check")
-			return diagnostic("read-permission-grant", err)
+			return controller.Diagnostic("read-permission-grant", err)
 		}
 		uid := live.GetLabels()["chomage.dev/instance"]
 		if live.GetDeletionTimestamp() != nil {
-			return status("Unknown", "GrantTerminating", name+" is terminating. The operator will recheck the grant")
+			return status("Unknown", "GrantTerminating", name+" is terminating. The controller will recheck the grant")
 		}
-		if !managedSource(live) || instance != "" && instance != uid {
+		if !controller.BootstrapOwned(live) || instance != "" && instance != uid {
 			return status("False", "OwnershipConflict", "Inspect bootstrap ownership of "+name+" in "+intent.DefaultSync)
 		}
 		if !fluxsource.PermissionMatches(want, live.Object) {

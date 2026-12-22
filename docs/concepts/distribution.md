@@ -1,6 +1,6 @@
 # The Chomage distribution
 
-The official Chomage distribution includes compatible versions of the [Chomage operator](../applications/core.md), the [editor](../applications/editor.md) and the [updater](../applications/updater.md).
+The official Chomage distribution includes compatible versions of the [Chomage operator](../applications/core.md), the [Network controller](../applications/networking.md), the [editor](../applications/editor.md) and its [Permission controller](../applications/editor.md#permissions), and the [updater](../applications/updater.md).
 
 The [Application named `chomage`](../resources/core/application.md#the-chomage-platform) selects a release by version and digest. [Flux](../integrations/flux.md#chomage-releases) installs the resource definitions and Helm releases from the same bundle.
 

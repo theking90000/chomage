@@ -1,0 +1,32 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: chomage-network
+  namespace: chomage-system
+spec:
+  interval: 10m
+  releaseName: chomage-network
+  serviceAccountName: chomage-operator-install
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://${registry}/charts/operator
+      ref:
+        digest: __OPERATOR_CHART_DIGEST__
+  driftDetection:
+    mode: enabled
+  install:
+    crds: Skip
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 1m
+  upgrade:
+    crds: Skip
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 1m
+  values:
+    workloadNamespace: ${workloadNamespace}
+    image:
+      repository: ${registry}/images/network
+      digest: __NETWORK_IMAGE_DIGEST__

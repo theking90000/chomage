@@ -403,21 +403,21 @@ func (a localAPI) controllerAccess(t *testing.T) {
 			continue
 		}
 		if o.Kind == "Namespace" || o.Metadata.Name == flux.Operator || o.Metadata.Name == flux.OperatorSync ||
-			o.Metadata.Name == flux.NetworkController || o.Metadata.Name == flux.SelfUpdate ||
+			o.Metadata.Name == flux.NetworkController || o.Metadata.Name == flux.PermissionController || o.Metadata.Name == flux.SelfUpdate ||
 			o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == intent.CRDSource ||
 			o.Kind == "OCIRepository" && o.Metadata.Name == intent.PlatformSource {
 			create(o)
 		}
 	}
 	const ns, source = intent.OperatorNamespace, "source.toolkit.fluxcd.io"
-	for _, account := range []string{flux.Operator, flux.NetworkController} {
-		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "watch", "chomage.dev", "clusters", true)
-		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "list", "chomage.dev", "machines", true)
+	for _, account := range []string{flux.Operator, flux.NetworkController, flux.PermissionController} {
+		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "watch", "chomage.dev", "clusters", account != flux.PermissionController)
+		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "list", "chomage.dev", "machines", account != flux.PermissionController)
 		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "watch", "chomage.dev", "clustermembers", account == flux.NetworkController)
 		a.checkAccess(t, ns, account, intent.DefaultSync, "get", "", "secrets", false)
 		a.namedAccess(t, ns, account, intent.DefaultSync, "get", "kustomize.toolkit.fluxcd.io", "kustomizations", flux.Binding, account == flux.Operator)
 	}
-	for _, account := range []string{flux.Operator, flux.NetworkController} {
+	for _, account := range []string{flux.Operator, flux.NetworkController, flux.PermissionController} {
 		a.checkAccess(t, ns, account, "", "create", "", "namespaces", false)
 		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "create", "rbac.authorization.k8s.io", "rolebindings", false)
 	}
@@ -430,11 +430,15 @@ func (a localAPI) controllerAccess(t *testing.T) {
 	a.checkAccess(t, intent.DefaultWorkloads, target, target, "delete", "", "persistentvolumeclaims", false)
 	a.checkAccess(t, intent.DefaultWorkloads, target, intent.DefaultWorkloads, "get", "", "secrets", false)
 	a.checkAccess(t, intent.DefaultWorkloads, target, "", "create", "apiextensions.k8s.io", "customresourcedefinitions", false)
-	a.checkAccess(t, ns, flux.Operator, intent.DefaultWorkloads, "update", "chomage.dev", "permissions/status", true)
-	for _, resource := range []string{"roles", "rolebindings"} {
-		a.checkAccess(t, ns, flux.Operator, intent.DefaultSync, "get", "rbac.authorization.k8s.io", resource, true)
-		for _, verb := range []string{"create", "patch", "update", "delete", "bind", "escalate"} {
-			a.checkAccess(t, ns, flux.Operator, intent.DefaultSync, verb, "rbac.authorization.k8s.io", resource, false)
+	for _, account := range []string{flux.Operator, flux.NetworkController, flux.PermissionController} {
+		for resource, owner := range map[string]string{"applications/status": flux.Operator, "networks/status": flux.NetworkController, "permissions/status": flux.PermissionController} {
+			a.checkAccess(t, ns, account, intent.DefaultWorkloads, "update", "chomage.dev", resource, account == owner)
+		}
+		for _, resource := range []string{"roles", "rolebindings"} {
+			a.checkAccess(t, ns, account, intent.DefaultSync, "get", "rbac.authorization.k8s.io", resource, account == flux.PermissionController)
+			for _, verb := range []string{"create", "patch", "update", "delete", "bind", "escalate"} {
+				a.checkAccess(t, ns, account, intent.DefaultSync, verb, "rbac.authorization.k8s.io", resource, false)
+			}
 		}
 	}
 	a.namedAccess(t, ns, flux.Operator, intent.PlatformNamespace, "patch", source, "ocirepositories", intent.PlatformSource, false)

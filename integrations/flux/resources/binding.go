@@ -117,6 +117,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	if c.PlatformRef() != "" {
 		objects = append(objects, crdResources(CRDNames())...)
 		objects = append(objects, operatorResources(verbs)...)
+		objects = append(objects, statusControllers()...)
 		objects = append(objects, editorResources(syncNS, verbs)...)
 		objects = append(objects, updaterResources(c, verbs)...)
 		objects = append(objects, platformResources(c)...)

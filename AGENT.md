@@ -128,12 +128,12 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 
 ### Deliver the platform
 
-`Application/chomage → pinned OCI bundle → CRDs and component releases → operator, editor and updater`
+`Application/chomage → pinned OCI bundle → CRDs and component releases → Application, Network and Permission controllers, editor and updater`
 
 - `chomage init` creates recovery material without a platform pin. Editing the selected private Registry with `chomage create registry` can propose the first missing pin. Preserve existing pins during discovery.
 - Keep charts portable. Declare placement in the [bundle](distribution/components/). Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
 - Flux Kustomizations in `chomage-sync` apply cluster-wide CRDs without pruning before syncing components and declarations.
-- Operator workloads run in `chomage-system` and the editor in `chomage-editor`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
+- The Application, Network and Permission controllers run separately in `chomage-system`, the editor in `chomage-editor` and the updater in `chomage-updater`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
 - Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
 - Product pushes to `main` trigger incremental builds. Changed platform inputs publish a verified candidate. Several digests can share a version. Stable promotion tags the selected artifact by digest without rebuilding.
 
@@ -146,7 +146,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 - Decide routine details independently. Ask only about consequential ambiguity or missing authority. Continue independent work while waiting. Read selectively, batch independent operations and reuse verified information. Delegate substantial independent work when requested and useful.
 - Preserve unrelated work and explicit exclusions. Commit coherent changes regularly. Keep progress updates brief. Format changed files and review the complete diff before finishing.
 - Test the invariants most at risk, such as convergence after interruption or refusal to delete on uncertain evidence. Skip low-value coverage tests. Never weaken safeguards for testing.
-- Use focused Go tests or build an affected component when useful (`make build`, `make operator`, `make editor`). Avoid routine full-suite runs. Aim for roughly 10 seconds for the entire local suite, excluding compilation. The user handles integration testing.
+- Use focused Go tests or build an affected component when useful (`make build`, `make operator`, `make network`, `make permission`, `make editor`). Avoid routine full-suite runs. Aim for roughly 10 seconds for the entire local suite, excluding compilation. The user handles integration testing.
 - Stop once proportionately verified. Report changes, checks and remaining uncertainty. Distinguish a build, a plan, an applied change and a verified rollout.
 
 ## Respect operational boundaries

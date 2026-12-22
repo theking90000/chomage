@@ -1,6 +1,6 @@
 # Reconciliation ownership
 
-A single declaration can require several changes. For example, Flux applies a [Permission](../docs/resources/editor/permission.md), the operator checks the grant and the CLI changes it. This table identifies who can write each part.
+A single declaration can require several changes. For example, Flux applies a [Permission](../docs/resources/editor/permission.md), the Permission controller checks the grant and the CLI changes it. This table identifies who can write each part.
 
 | Effect | Who checks it | Who makes the change |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ A single declaration can require several changes. For example, Flux applies a [P
 | [Failed control plane replacement](../docs/cli/replace-control-plane.md) | The CLI verifies the failed voter, its replacement and the two surviving voters | The CLI removes the fenced voter and stale Node after explicit approval |
 | [Retired machines](../docs/resources/core/retired-machine.md) | The CLI checks that the name and hardware UUID are absent | The administrator withdraws the machine before declaring it retired |
 | [WireGuard peers and routes](../docs/resources/networking/network-member.md) | The CLI verifies managed interfaces and records the last verified plan | The CLI applies machine configuration through Talos. Device owners install exported configurations |
-| Network status | The operator compares declared topology with the last verified plan | The operator writes conditions. The CLI writes the verification record |
+| Network status | The Network controller compares declared topology with the last verified plan | The Network controller writes conditions. The CLI writes the verification record |
 | [Relay selection](../docs/cli/watch.md) | The watchers probe indirect paths | The workstation watcher can change managed routes. The external watcher can change its own interface |
 | [Cluster API reachability](../docs/resources/networking/cluster-access.md) | The CLI checks the host firewall | The CLI applies firewall changes through Talos |
 | Control plane and DNS memory requests | The CLI checks capacity and existing settings | The CLI adjusts recognized configurations |
@@ -26,7 +26,7 @@ A single declaration can require several changes. For example, Flux applies a [P
 | Application status | The operator checks the HelmRelease or the platform rollout | The operator writes the Application conditions |
 | [Application updates](../docs/resources/updater/update-policy.md) | The updater selects a release and reports policy status | The editor commits authorized changes requested by the updater |
 | [Platform source digest](../docs/cli/update-chomage.md) | The CLI and operator check the source against the selected release | The CLI sets the initial digest. The operator can change it only with explicit delegation |
-| [Editor grants](../docs/resources/editor/permission.md) | The operator compares grants and reports differences. The editor checks each request | The CLI grants and revokes access |
+| [Editor grants](../docs/resources/editor/permission.md) | The Permission controller compares grants and reports differences. The editor checks each request | The CLI grants and revokes access |
 | [Kubernetes client access](../docs/resources/core/kubernetes-access.md) | The CLI verifies grants against the live identity | The CLI reconciles grants. Explicit export issues a client certificate |
 | Workload lifecycle | Kubernetes observes Pods and their controllers | Kubernetes schedules and maintains workloads |
 | Host network and node services | Talos observes the host | Talos applies machine configuration and runs node services |

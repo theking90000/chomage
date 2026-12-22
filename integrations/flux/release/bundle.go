@@ -145,11 +145,8 @@ func component(obj map[string]any) bool {
 	if field(obj, "kind") != "HelmRelease" || field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec, intent.Registry{Repository: "${registry}"}) {
 		return false
 	}
-	if field(spec, "values", "image", "repository") != "${registry}/images/"+c.Chart || !intent.Digest(field(spec, "values", "image", "digest")) {
-		return false
-	}
 	switch name {
-	case intent.OperatorName:
+	case intent.OperatorName, resources.NetworkController, resources.PermissionController:
 		return field(spec, "values", "workloadNamespace") == "${workloadNamespace}"
 	case resources.Editor:
 		return field(spec, "values", "binding") == "${binding}"

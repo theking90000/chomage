@@ -86,8 +86,27 @@ func PreviousAPIScope(c intent.Config, o kubernetes.Object) (kubernetes.Object, 
 	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == Updater {
 		return Owned(c, []kubernetes.Object{updaterEditorRole(!c.Cluster.Updater.Platform)})[0], "rules"
 	}
-	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == OperatorSync {
-		return Owned(c, []kubernetes.Object{operatorSyncRole(false)})[0], "rules"
+	// The former combined operator watched Permissions, wrote their status and
+	// read grants. The platform sync could apply only the operator release in chomage-system.
+	if o.Kind == "Role" {
+		type fields = kubernetes.Fields
+		var prior kubernetes.Object
+		switch {
+		case o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == OperatorSync:
+			prior = operatorSyncRole()
+			rules := prior.Fields["rules"].([]fields)
+			prior.Fields["rules"] = []fields{rules[0], {"apiGroups": []string{"rbac.authorization.k8s.io"}, "resources": []string{"roles", "rolebindings"}, "verbs": []string{"get"}}, rules[1]}
+		case o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == Operator:
+			prior = operatorRole()
+			rules := prior.Fields["rules"].([]fields)
+			rules[0]["resources"] = []string{"applications", "clusters", "machines", "registries", "permissions"}
+			rules[1]["resources"] = []string{"applications/status", "permissions/status"}
+		case o.Metadata.Namespace == intent.OperatorNamespace && o.Metadata.Name == intent.PlatformSource:
+			prior = platformRole(intent.OperatorNamespace, []string{Operator})
+		}
+		if prior.Kind != "" {
+			return Owned(c, []kubernetes.Object{prior})[0], "rules"
+		}
 	}
 	if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == Reconciler {
 		resources := instanceResources()

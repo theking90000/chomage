@@ -13,9 +13,11 @@ import (
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
+	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
 
 func TestObservePermission(t *testing.T) {
+	const testApplicationUID = "11223344-5566-7788-9900-aabbccddeeff"
 	ctx := t.Context()
 	p := editorapi.Permission{Application: "console", Rules: []editorapi.PermissionRule{{
 		APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get"},
@@ -24,8 +26,8 @@ func TestObservePermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	obj, app := resource("Permission"), resource("Application")
-	for _, item := range []*object{obj, app} {
+	obj, app := controller.Resource("Permission"), controller.Resource("Application")
+	for _, item := range []*unstructured.Unstructured{obj, app} {
 		item.SetNamespace("apps")
 	}
 	obj.SetName("read")

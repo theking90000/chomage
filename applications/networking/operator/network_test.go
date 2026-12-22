@@ -15,12 +15,14 @@ import (
 
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
 
 func TestNetworkDependenciesAndRotation(t *testing.T) {
+	type fields = map[string]any
 	ctx := t.Context()
-	doc := func(kind, name string, spec fields) *object {
-		obj := resource(kind)
+	doc := func(kind, name string, spec fields) *unstructured.Unstructured {
+		obj := controller.Resource(kind)
 		obj.SetName(name)
 		obj.SetNamespace("apps")
 		obj.Object["spec"] = spec
@@ -52,7 +54,7 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	assignment := doc("ClusterMember", "node", fields{"machine": "one", "role": "worker"})
 	builder := fake.NewClientBuilder().WithStatusSubresource(net).WithObjects(net, machine, member, cluster)
 	for _, field := range []string{"network", "key", "machine"} {
-		builder.WithIndex(resource("NetworkMember"), field, func(o client.Object) []string { return []string{specString(o, field)} })
+		builder.WithIndex(controller.Resource("NetworkMember"), field, func(o client.Object) []string { return []string{controller.SpecString(o, field)} })
 	}
 	api := builder.Build()
 	n := networkController{api}
@@ -92,7 +94,7 @@ func TestNetworkDependenciesAndRotation(t *testing.T) {
 	}
 	check("BootstrapRequired")
 	c := intent.Config{Cluster: intent.Cluster{Network: "backbone"}, Networks: map[string]networkingapi.Network{"backbone": {Subnet: "10.68.0.0/24"}}, Machines: map[string]intent.Machine{"one": {Role: "worker", Address: "192.0.2.1"}}, NetworkMembers: map[string]networkingapi.NetworkMember{"one-backbone": {Machine: "one", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.1:51820", Key: "wg"}}}
-	plan, err := c.PlanNetwork("backbone", intent.KeySet{"wg": {Type: "wireguard", Encrypted: specString(key, "encrypted")}})
+	plan, err := c.PlanNetwork("backbone", intent.KeySet{"wg": {Type: "wireguard", Encrypted: controller.SpecString(key, "encrypted")}})
 	if err != nil {
 		t.Fatal(err)
 	}

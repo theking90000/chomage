@@ -59,9 +59,22 @@ def manifest(ref, optional=False):
     return digest, json.loads(result.stdout)
 
 
-def application(name):
-    # The core chart and image retain their published operator name.
-    return Path("applications") / ("core" if name == "operator" else name)
+CONTROLLERS = {
+    "operator": "applications/core/operator",
+    "network": "applications/networking/operator",
+    "permission": "applications/editor/controller",
+}
+
+
+def chart_name(name):
+    return "operator" if name in CONTROLLERS else name
+
+
+CHARTS = sorted({chart_name(name) for name in COMPONENTS})
+
+
+def packaging(name):
+    return ROOT / "operator" if name in CONTROLLERS else Path("applications") / name
 
 
 # The CLI and every component currently compile configuration/intent.
@@ -69,14 +82,14 @@ INTENT_APIS = ["applications/core/api", "applications/networking/api",
                "applications/editor/api", "applications/updater/api"]
 PACKAGES = {
     "editor": ["configuration/editor", "integrations/gitaccess"],
-    "operator": ["applications/core/operator", "integrations/flux/source"],
+    **{name: ["integrations/kubernetes/controller", "integrations/flux/source"] for name in CONTROLLERS},
     "updater": ["configuration/editor", "integrations/flux/release", "integrations/flux/resources",
                 "integrations/flux/source", "integrations/kubernetes"],
 }
 
 
 def image_paths(name):
-    packages = [application(name), "configuration/intent", *INTENT_APIS, *PACKAGES[name]]
+    packages = [CONTROLLERS.get(name, "applications/" + name), "configuration/intent", *INTENT_APIS, *PACKAGES[name]]
     return ["Makefile", "go.mod", "go.sum", *(f":(glob){pkg}/*.go" for pkg in packages),
             ":(glob,exclude)**/*_test.go"]
 
@@ -84,7 +97,7 @@ def image_paths(name):
 def image_tag(name):
     # Hash the same tracked inputs that build() checks out for this binary.
     files = subprocess.check_output(["git", "ls-files", "-s", "-z", "--",
-                                     ".github/go-version", application(name) / "Dockerfile",
+                                     ".github/go-version", packaging(name) / "Dockerfile",
                                      *image_paths(name)])
     return "src-" + hashlib.sha256(files).hexdigest()
 
@@ -99,8 +112,9 @@ def build(arch):
             run("git", "checkout-index", "--stdin", "-z", f"--prefix={src}/", input=files)
             run("make", name, cwd=src)
             metadata = src / "metadata.json"
-            run("docker", "buildx", "build", "--platform", f"linux/{arch}",
-                "--file", application(name) / "Dockerfile", "--metadata-file", metadata,
+            args = ["--build-arg", f"COMPONENT={name}"] if name in CONTROLLERS else []
+            run("docker", "buildx", "build", "--platform", f"linux/{arch}", *args,
+                "--file", packaging(name) / "Dockerfile", "--metadata-file", metadata,
                 "--label", "org.opencontainers.image.source=https://github.com/" + os.environ["GITHUB_REPOSITORY"],
                 "--output", f"type=image,name={REGISTRY}/images/{name},push-by-digest=true,name-canonical=true,push=true",
                 src / "bin")
@@ -121,7 +135,7 @@ def assemble_images():
 
 
 def chart_version(name):
-    tree = output("git", "rev-parse", f"HEAD:{application(name)}/chart")
+    tree = output("git", "rev-parse", f"HEAD:{packaging(name)}/chart")
     return "0.0.0-h" + tree
 
 
@@ -155,12 +169,12 @@ def assemble_bundle(bundle):
 
 def inputs():
     require(COMPONENTS and all(re.fullmatch(r"[a-z][a-z0-9-]*", name) for name in COMPONENTS),
-            "Expected component files named after their charts")
+            "Expected component files named after their images")
     parts = [check_version((ROOT / "VERSION").read_text().strip()),
              output("git", "rev-parse", f"HEAD:{ROOT}/components", f"HEAD:{ROOT}/crds",
                     *(f"HEAD:{path}" for path in schema_sources()))]
     parts.extend(image_tag(name) for name in COMPONENTS)
-    parts.extend(chart_version(name) for name in COMPONENTS)
+    parts.extend(chart_version(name) for name in CHARTS)
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
@@ -217,7 +231,7 @@ def chart(name, work):
     status = "reused"
     if not digest:
         status = "published"
-        run("helm", "package", application(name) / "chart", "--version", version, "-d", work)
+        run("helm", "package", packaging(name) / "chart", "--version", version, "-d", work)
         run("helm", "push", work / filename, f"oci://{REGISTRY}/charts")
         digest, descriptor = manifest(ref)
     # Render the actual registry artifact, including on a cache hit.
@@ -245,19 +259,19 @@ def render(bundle, pins, archives):
         path.write_text(text)
         release = json.loads(output("yq", "-o=json", ".", path))
         spec = release["spec"]
-        key = name.upper()
+        package = chart_name(name)
         source = spec["chart"]
-        require(source["kind"] == "OCIRepository" and source["spec"]["ref"]["digest"] == pins[key + "_CHART"] and
-                source["spec"]["url"] == "oci://${registry}/charts/" + name, f"Wrong source for {name}")
+        require(source["kind"] == "OCIRepository" and source["spec"]["ref"]["digest"] == pins[package.upper() + "_CHART"] and
+                source["spec"]["url"] == "oci://${registry}/charts/" + package, f"Wrong source for {name}")
         values = json.dumps(spec.get("values", {}))
         values = values.replace("${registry}", REGISTRY).replace("${workloadNamespace}", "chomage-apps")
         values = values.replace("${binding}", "chomage-sync/chomage")
         require("${" not in values, f"Unresolved template variable for {name}")
         image = json.loads(values)["image"]
         require(image["repository"] == f"{REGISTRY}/images/{name}" and
-                image["digest"] == pins[key + "_IMAGE"], f"Wrong image for {name}")
-        run("helm", "lint", application(name) / "chart", "-f", "-", input=values, text=True)
-        rendered = run("helm", "template", spec["releaseName"], archives[name],
+                image["digest"] == pins[name.upper() + "_IMAGE"], f"Wrong image for {name}")
+        run("helm", "lint", packaging(name) / "chart", "-f", "-", input=values, text=True)
+        rendered = run("helm", "template", spec["releaseName"], archives[package],
                        "--namespace", release["metadata"]["namespace"], "-f", "-",
                        input=values, stdout=subprocess.PIPE, text=True).stdout
         require(rendered.strip(), f"Empty Helm render for {name}")
@@ -280,6 +294,7 @@ def publish(work):
         digest = verify_image(name, ":" + image_tag(name))
         pins[name.upper() + "_IMAGE"] = digest
         summary(f"| {name} image | verified amd64 + arm64 | `{digest}` |")
+    for name in CHARTS:
         pins[name.upper() + "_CHART"], archives[name] = chart(name, work)
 
     bundle = work / "bundle"

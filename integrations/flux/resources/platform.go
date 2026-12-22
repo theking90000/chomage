@@ -7,24 +7,19 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-type PlatformDeployment struct {
-	Name, Account, Mode string
-}
-
+// Each component has one Deployment and runtime account named after its release.
 type PlatformComponent struct {
-	Namespace, Name, Installer, Chart string
-	Deployments                       []PlatformDeployment
+	Namespace, Name, Installer, Chart, Image string
 }
 
 // Bootstrap authorizes this inventory. A bundle cannot select its own installers.
 func PlatformComponents() []PlatformComponent {
 	return []PlatformComponent{
-		{intent.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, []PlatformDeployment{
-			{Operator, Operator, "application"},
-			{Operator + "-network", NetworkController, "network"},
-		}},
-		{Editor, Editor, EditorInstaller, "editor", []PlatformDeployment{{Editor, Editor, ""}}},
-		{Updater, Updater, UpdaterInstaller, "updater", []PlatformDeployment{{Updater, Updater, ""}}},
+		{intent.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, "operator"},
+		{intent.OperatorNamespace, NetworkController, OperatorInstaller, intent.OperatorPackage, "network"},
+		{intent.OperatorNamespace, PermissionController, OperatorInstaller, intent.OperatorPackage, "permission"},
+		{Editor, Editor, EditorInstaller, "editor", "editor"},
+		{Updater, Updater, UpdaterInstaller, "updater", "updater"},
 	}
 }
 
@@ -44,6 +39,12 @@ func (c PlatformComponent) ValidRelease(spec map[string]any, registry intent.Reg
 		if policy["crds"] != "Skip" {
 			return false
 		}
+	}
+	values, _ := spec["values"].(map[string]any)
+	image, _ := values["image"].(map[string]any)
+	imageDigest, _ := image["digest"].(string)
+	if image["repository"] != registry.Repository+"/images/"+c.Image || !intent.Digest(imageDigest) {
+		return false
 	}
 	chart, _ := spec["chart"].(map[string]any)
 	src, _ := chart["spec"].(map[string]any)
@@ -79,6 +80,16 @@ func PlatformNamespaces() []string {
 	return names
 }
 
+func platformRole(space string, names []string) kubernetes.Object {
+	type fields = kubernetes.Fields
+	// A named apply PATCH also checks create on that name when absent.
+	rules := []fields{{
+		"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"},
+		"resourceNames": names, "verbs": []string{"get", "create", "patch", "delete"},
+	}}
+	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", space, intent.PlatformSource, fields{"rules": rules})
+}
+
 // Flux owns the bundle contents. Bootstrap grants its reconciler access only
 // to the component releases, never to its own source or RBAC.
 func platformResources(c intent.Config) []kubernetes.Object {
@@ -93,13 +104,8 @@ func platformResources(c intent.Config) []kubernetes.Object {
 				names = append(names, target.Name)
 			}
 		}
-		// A named apply PATCH also checks create on that name when absent.
-		rules := []fields{{
-			"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"},
-			"resourceNames": names, "verbs": []string{"get", "create", "patch", "delete"},
-		}}
 		objects = append(objects,
-			kubernetes.Resource(rbac, "Role", space, name, fields{"rules": rules}),
+			platformRole(space, names),
 			kubernetes.Resource(rbac, "RoleBinding", space, name, fields{
 				"roleRef":  fields{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name},
 				"subjects": []fields{{"kind": "ServiceAccount", "name": name, "namespace": ns}},

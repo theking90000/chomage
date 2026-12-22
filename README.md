@@ -28,7 +28,7 @@ Chomage is a GitOps tool that continuously reconciles your infrastructure with t
 
 - **[Talos Linux](docs/integrations/talos-linux.md)** as the Kubernetes OS.
 - **[WireGuard](docs/integrations/wireguard.md)** to securely connect machines across sites.
-- **[Chomage operator](docs/applications/core.md)** to continuously reconcile Applications, Permissions and Networks.
+- **[Chomage controllers](docs/applications/README.md)** to continuously reconcile Applications, Permissions and Networks.
 - **[Chomage CLI](docs/cli/README.md)** to apply privileged changes on demand.
 - **[Age encryption](docs/resources/core/key.md)** to protect credentials in Git.
 - **[Flux](docs/integrations/flux.md)** to apply declarations from Git and manage releases with Helm.

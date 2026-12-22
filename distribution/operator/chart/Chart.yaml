@@ -1,5 +1,5 @@
 apiVersion: v2
 name: operator
-description: Reconcile Chomage Applications and Networks
+description: Run a Chomage resource controller
 type: application
 version: 1.3.0
