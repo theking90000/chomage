@@ -1,9 +1,9 @@
 "use client";
+import Link from "next/link";
 import { Fragment, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Kicker } from "@/components/Kicker";
 import { useSequence } from "@/hooks/useDemo";
-import { repository } from "@/lib/links";
 import "./servers.css";
 
 const machines = [
@@ -78,12 +78,9 @@ function Requirements() {
               replaces the current operating system and can erase the selected
               disk.
             </p>
-            <a
-              className="more"
-              href={`${repository}/blob/main/docs/cli/install.md`}
-            >
+            <Link prefetch={false} className="more" href="/docs/cli/install">
               Setup guide <Icon name="out" />
-            </a>
+            </Link>
           </div>
         </div>
       </div>

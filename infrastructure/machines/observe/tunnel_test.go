@@ -44,7 +44,7 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 	f.ts[observedAddresses] = res("ens3/192.0.2.10/24", `{"address":"192.0.2.10/24","linkName":"ens3"}`) + res("wg0/10.68.0.1/32", `{"address":"10.68.0.1/32","linkName":"wg0","linkIndex":7,"family":"inet4","scope":"global","flags":"permanent"}`)
 	f.ts[observedListeners] = res("etcd", `{"name":"talos-alpha","advertisedAddresses":["10.68.0.1"],"listenPeerAddresses":["10.68.0.1"],"listenClientAddresses":["127.0.0.1","10.68.0.1"],"extraArgs":{}}`)
 	f.ts["etcd members"] = strings.ReplaceAll(f.ts["etcd members"], "https://192.0.2.10", "https://10.68.0.1")
-	f.ks["/api/v1/nodes"] = strings.Replace(f.ks["/api/v1/nodes"], `"allocatable"`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"}],"allocatable"`, 1)
+	f.ks[nodesPath] = strings.Replace(f.ks[nodesPath], `"allocatable"`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"}],"allocatable"`, 1)
 	f.clientTarget(hubNodeIP)
 	return c, f
 }
@@ -65,6 +65,32 @@ func (f *fake) clientTarget(target string) {
 		}
 	}
 	f.target = target
+}
+
+func TestDiscoveryRequiresVerifiedProxyBeforeSpokes(t *testing.T) {
+	_, c := memberViews(t, memberIntent(t, intent.Prepared))
+	f := memberTranscript(t, c)
+	const identity = "get systeminformation --output json"
+	hub := f.talosData[hubNodeIP]
+	valid := hub[identity]
+	hub[identity] = ""
+	d := discover(t.Context(), f, c)
+	if len(f.calls) != 1 || f.calls[0] != hubNodeIP+" "+identity || len(d.State.Machines) != 1 {
+		t.Fatal("probed a spoke through an unverified hub", f.calls)
+	}
+
+	hub[identity] = valid
+	_, base := newFake(t)
+	for path, body := range base.ks {
+		if strings.HasPrefix(path, "/apis/") {
+			f.kubeData[path] = body
+		}
+	}
+	f.talosData[eastIP][identity] = ""
+	d = discover(t.Context(), f, c)
+	if d.State.Machines["east"].Phase != reconcile.Unreachable || d.State.Machines["west"].Phase != reconcile.Installed || len(d.Issues) == 0 {
+		t.Fatal("lost independent evidence after a spoke failed", d.Issues)
+	}
 }
 
 func TestOperatorEvidenceBelongsOnlyToHub(t *testing.T) {
@@ -113,8 +139,8 @@ func TestTunnelNeedsIndependentNodeEvidence(t *testing.T) {
 		{observedAddresses, "wg0/10.68.0.1/32", "wg0/10.68.0.1/24"}, {observedAddresses, "ens3/192", "eth0/192"},
 		{observedListeners, "127.0.0.1", "0.0.0.0"}, {observedListeners, "10.68.0.1", "192.0.2.10"},
 		{"etcd members", "https://10.68.0.1", "https://192.0.2.10"},
-		{"/api/v1/nodes", "10.68.0.1", "192.0.2.10"}, {"/api/v1/nodes", "InternalIP", "ExternalIP"},
-		{"/api/v1/nodes", `"addresses":[`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"},`},
+		{nodesPath, "10.68.0.1", "192.0.2.10"}, {nodesPath, "InternalIP", "ExternalIP"},
+		{nodesPath, `"addresses":[`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"},`},
 	} {
 		c, f := tunnelReady(t)
 		data := f.ts

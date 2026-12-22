@@ -30,28 +30,6 @@ type node struct {
 		Allocatable map[string]string
 	}
 }
-type apiList[T any] struct {
-	APIVersion, Kind string
-	Metadata         struct {
-		Continue           string
-		RemainingItemCount int
-	}
-	Items []T
-}
-
-func readList[T any](ctx context.Context, r reader, path string) (apiList[T], bool) {
-	var result apiList[T]
-	b, err := r.kube(ctx, path)
-	if err != nil || json.Unmarshal(b, &result) != nil || result.Items == nil || result.Metadata.Continue != "" {
-		return apiList[T]{}, false
-	}
-	return result, true
-}
-
-func list[T any](ctx context.Context, r reader, path string) ([]T, bool) {
-	items, ok := readList[T](ctx, r, path)
-	return items.Items, ok
-}
 
 type namespace struct {
 	APIVersion, Kind string
@@ -82,7 +60,7 @@ func kubeVersion(ctx context.Context, r reader) string {
 
 func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 	var f reconcile.Flux
-	deployments, ok := list[appsv1.Deployment](ctx, r, "/apis/apps/v1/namespaces/flux-system/deployments")
+	deployments, ok := list[appsv1.Deployment](ctx, r, "/apis/apps/v1/namespaces/flux-system/deployments", "apps/v1", "DeploymentList", json.Unmarshal)
 	if !ok {
 		return f
 	}
@@ -107,11 +85,11 @@ func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 			f.HelmReady = ready
 		}
 	}
-	sources, ok := list[struct{}](ctx, r, "/apis/source.toolkit.fluxcd.io/v1/gitrepositories")
+	sources, ok := list[struct{}](ctx, r, "/apis/source.toolkit.fluxcd.io/v1/gitrepositories", "source.toolkit.fluxcd.io/v1", "GitRepositoryList", json.Unmarshal)
 	if !ok {
 		return f
 	}
-	ks, ok := list[struct{}](ctx, r, "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations")
+	ks, ok := list[struct{}](ctx, r, "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "kustomize.toolkit.fluxcd.io/v1", "KustomizationList", json.Unmarshal)
 	if !ok {
 		return f
 	}
@@ -127,7 +105,7 @@ func (n node) ready(role string) bool {
 }
 
 func (n node) readiness(role string) *bool {
-	if n.Metadata.DeletionTimestamp != "" || n.Spec.Unschedulable {
+	if n.Metadata.DeletionTimestamp != "" {
 		return new(false)
 	}
 	_, cp := n.Metadata.Labels["node-role.kubernetes.io/control-plane"]
@@ -200,22 +178,12 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	talosNames := map[string]string{}
 	var leaderIP string
 	expected := map[string]string{}
-	names := c.Names()
-	if c.Tunnel != nil {
-		// Verify the hub endpoint before using its Talos proxy.
-		names = append([]string{c.Tunnel.Hub}, slices.DeleteFunc(names, func(n string) bool { return n == c.Tunnel.Hub })...)
-	}
-	for _, name := range names {
+	record := func(name string, t talosNode, issue string) {
 		m := c.Machines[name]
-		if c.Tunnel != nil && name != c.Tunnel.Hub && leaderIP == "" {
-			d.warn(name, "no verified Talos proxy for this tunnel")
-			continue
-		}
-		t, issue := probeTalos(ctx, r, c, name)
 		s.Machines[name] = t.machine
 		if issue != "" {
 			d.warn(name, issue)
-			continue
+			return
 		}
 		talosNames[name] = t.name
 		if m.Role == "controlplane" && t.machine.Role == "controlplane" {
@@ -228,6 +196,31 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 			}
 		}
 	}
+	names := c.Names()
+	if c.Tunnel != nil {
+		// Verify the hub endpoint before using its Talos proxy.
+		hub := c.Tunnel.Hub
+		t, issue := probeTalos(ctx, r, c, hub)
+		record(hub, t, issue)
+		names = slices.DeleteFunc(names, func(n string) bool { return n == hub })
+		if leaderIP == "" {
+			for _, name := range names {
+				d.warn(name, "no verified Talos proxy for this tunnel")
+			}
+			names = nil
+		}
+	}
+	type probe struct {
+		node  talosNode
+		issue string
+	}
+	probes := ReadMachines(names, func(name string) probe {
+		t, issue := probeTalos(ctx, r, c, name)
+		return probe{t, issue}
+	})
+	for i, name := range names {
+		record(name, probes[i].node, probes[i].issue)
+	}
 	if leaderIP == "" {
 		d.warn("cluster", "no authenticated and verified Talos control plane")
 		return d
@@ -235,13 +228,18 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	var ids map[string]uint64
 	var err error
 	if planes := c.ControlPlanes(); len(planes) > 1 {
-		for _, name := range planes {
+		rosters := ReadMachines(planes, func(name string) map[string]uint64 {
 			if talosNames[name] == "" {
-				err = errMembers
-				break
+				return nil
 			}
 			local, e := memberVoters(ctx, r, c, name, talosNames[name], "")
-			if e != nil || ids != nil && !maps.Equal(ids, local) {
+			if e != nil {
+				return nil
+			}
+			return local
+		})
+		for _, local := range rosters {
+			if local == nil || ids != nil && !maps.Equal(ids, local) {
 				err = errMembers
 				break
 			}
@@ -270,16 +268,16 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		return d
 	}
 	s.Kubernetes = kubeVersion(ctx, r)
-	inventory, ok := readList[node](ctx, r, "/api/v1/nodes")
-	if !ok || inventory.Metadata.RemainingItemCount != 0 {
+	inventory, ok := nodeList(ctx, r)
+	if !ok {
 		d.warn("cluster", "incomplete node list")
 		return d
 	}
-	pods, podsOK := list[pod](ctx, r, "/api/v1/pods")
+	pods, podsOK := podList(ctx, r)
 	if !podsOK {
 		d.warn("cluster", "memory requests unavailable")
 	}
-	d.matchNodes(c, talosNames, inventory.Items, pods, podsOK)
+	d.matchNodes(c, talosNames, inventory, pods, podsOK)
 	s.Flux = observeFlux(ctx, r)
 	return d
 }
@@ -334,6 +332,7 @@ func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, no
 		matched[name] = true
 		a.Arch = n.Status.NodeInfo.Architecture
 		a.Ready = n.readiness(a.Role)
+		a.Cordoned = n.Spec.Unschedulable
 		if podsOK {
 			var err error
 			a.Memory, err = capacity(n, pods)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
@@ -27,7 +28,7 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 			ipName := map[string]string{"10.68.0.1": "hub", "10.68.0.2": "edge"}
 			var events []string
 			boot := bootID
-			readsAfterWrite := 0
+			var readsAfterWrite atomic.Int32
 			cl := client{prior: r.prior}
 			cl.list = func(ctx context.Context, ip, ns, kind string) ([]byte, error) {
 				name := ipName[ip]
@@ -42,7 +43,7 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 				case configKind:
 					active := string(content(name, configs[name]))
 					if configs[name] == "after" {
-						readsAfterWrite++
+						readsAfterWrite.Add(1)
 					}
 					saved := active
 					if name == "hub" && test == "staged" {
@@ -109,7 +110,7 @@ func TestNoRebootConditionalUpdates(t *testing.T) {
 				if test != "lost-reply" && (err != nil || !slices.Equal(events, []string{"edge/preview", "edge/write", "hub/preview", "hub/write"})) {
 					t.Fatal(events, err)
 				}
-				if test == "lost-reply" && (!errors.Is(err, errUnconfirmed) || len(events) != 2 || readsAfterWrite != 1) {
+				if test == "lost-reply" && (!errors.Is(err, errUnconfirmed) || len(events) != 2 || readsAfterWrite.Load() != 1) {
 					t.Fatal(events, err)
 				}
 				events = nil

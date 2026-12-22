@@ -13,6 +13,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
 const httpsRepo = "https://github.com/team/lab.git"
@@ -223,9 +224,11 @@ func TestEmptyClone(t *testing.T) {
 		c.PlatformRef() != "" || len(c.Applications) != 0 || bytes.Contains(files[intent.RootFile], []byte("---")) {
 		t.Fatal("expected a default Registry without an initial release")
 	}
-	if c.Cluster.Talos != "v1.14.8" || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" ||
-		!strings.Contains(f.out.String(), "chomage create registry and select chomage") {
-		t.Fatal("missing infrastructure defaults or registry guidance")
+	if err := versions.Check(c.Cluster); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.out.String(), "chomage create registry and select chomage") {
+		t.Fatal("missing registry guidance")
 	}
 	if git(t, f.dir, "ls-files") != "cluster.yaml\nkeys.yaml\nregistry-chomage.yaml" {
 		t.Fatal("unexpected initial resources")

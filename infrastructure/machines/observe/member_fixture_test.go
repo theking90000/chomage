@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -27,11 +28,13 @@ const (
 	imageQuery = "get UnattendedInstallStatuses.runtime.talos.dev --output json"
 	voterQuery = "get EtcdMembers.etcd.talos.dev --output json"
 	systemPath = "/api/v1/namespaces/kube-system"
-	nodesPath  = "/api/v1/nodes"
+	nodesPath  = "/api/v1/nodes?limit=100"
+	podsPath   = "/api/v1/pods?limit=100"
 )
 
 type memberFake struct {
 	t         *testing.T
+	mu        sync.Mutex
 	talosData map[string]map[string]string
 	kubeData  map[string]string
 	calls     []string
@@ -39,7 +42,9 @@ type memberFake struct {
 }
 
 func (f *memberFake) read(ip, key string, data map[string]string) ([]byte, error) {
+	f.mu.Lock()
 	f.calls = append(f.calls, strings.TrimSpace(ip+" "+key))
+	f.mu.Unlock()
 	v, ok := data[key]
 	if !ok {
 		f.t.Fatalf("unexpected member read %s %s", ip, key)
@@ -131,7 +136,7 @@ func memberTranscript(t *testing.T, c intent.Config) *memberFake {
 	_, base := tunnelReady(t)
 	f := &memberFake{t: t, talosData: map[string]map[string]string{}, kubeData: map[string]string{
 		systemPath: `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"` + c.Cluster.Trust.SystemUID + `"},"status":{"phase":"Active"}}`,
-		"/version": base.ks["/version"], "/readyz": "ok", "/api/v1/pods": `{"items":[]}`,
+		"/version": base.ks["/version"], "/readyz": "ok", podsPath: `{"apiVersion":"v1","kind":"PodList","items":[]}`,
 	}}
 	nodes := []string{}
 	for i, name := range c.Names() {

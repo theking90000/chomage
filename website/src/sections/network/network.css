@@ -16,52 +16,38 @@
   max-width: 26ch;
   margin-bottom: 0;
 }
+
 #fabric {
-  position: relative;
-  isolation: isolate;
   width: 100%;
-  aspect-ratio: 1280/1024;
-  align-self: center;
-  justify-self: center;
   max-width: max(600px, 132svh);
+  justify-self: center;
+  background:
+    radial-gradient(#4d32951e 1px, transparent 1px) 0 0 / 18px 18px,
+    #f1ecff;
 }
-#fabric::before {
-  content: "";
-  position: absolute;
-  inset: 73% 10% 3%;
-  border-radius: 50%;
-  background: #32244e40;
-  filter: blur(clamp(10px, 1.35vw, 25px));
-}
-#fabric .maquette,
 #fabric .ports {
-  position: absolute;
-  inset: 0;
   width: 100%;
-  height: auto;
 }
-#fabric .maquette {
-  filter: drop-shadow(0 5px 3px #331e5614);
-}
-#fabric .cut {
-  stroke-width: 10;
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+#fabric .sites {
+  filter: drop-shadow(0 16px 14px #2c164629);
 }
 #fabric .parcel {
-  filter: drop-shadow(0 5px 2px #240e39ad) drop-shadow(4px 11px 6px #1609314d);
+  filter: drop-shadow(0 7px 5px #240e3966);
 }
 #fabric .parcel use {
   transform: translateX(-112px);
 }
+#fabric .leftLink,
+#fabric .rightLink {
+  --movement: visitServer;
+  offset-distance: 50%;
+  offset-rotate: 0deg;
+}
 #fabric .leftLink {
-  --movement: toParis;
-  transform: translate(448px, 241px);
+  offset-path: url(#paris-link);
 }
 #fabric .rightLink {
-  --movement: toBerlin;
-  transform: translate(850px, 248px);
+  offset-path: url(#berlin-link);
 }
 #fabric .homeLink {
   --movement: homeTransit;
@@ -69,14 +55,14 @@
 }
 #fabric .stranger {
   --movement: deniedTransit;
-  transform: translate(651px, 260px);
+  opacity: 0;
 }
 #fabric .refused {
   --movement: blockShield;
+  opacity: 0;
 }
 #fabric .allowed {
   --movement: acceptShield;
-  opacity: 0;
 }
 #fabric .rightLink use {
   transform: translateX(-2128px);
@@ -105,100 +91,90 @@
   72%,
   100% {
     opacity: 0;
-    transform: translate(651px, 482px) scale(0.3);
+    transform: translate(640px, 620px) scale(0.3);
   }
   3%,
   69% {
     opacity: 1;
-    transform: translate(651px, 451px);
+    transform: translate(640px, 580px);
   }
   8%,
   64% {
     opacity: 1;
-    transform: translate(651px, 420px) scale(0.85);
+    transform: translate(640px, 554px);
   }
   10%,
   62% {
     opacity: 0;
-    transform: translate(651px, 387px) scale(0.25);
+    transform: translate(640px, 512px) scale(0.3);
   }
   12%,
   60% {
     opacity: 0;
-    transform: translate(651px, 308px) scale(0.25);
+    transform: translate(640px, 412px) scale(0.3);
   }
   15%,
   57% {
     opacity: 1;
-    transform: translate(651px, 277px);
+    transform: translate(640px, 374px);
   }
   18%,
   54% {
     opacity: 1;
-    transform: translate(651px, 260px) scale(0.87);
+    transform: translate(640px, 344px);
   }
   21%,
   51% {
     opacity: 0;
-    transform: translate(651px, 235px) scale(0.3);
+    transform: translate(640px, 292px) scale(0.3);
   }
 }
-@keyframes toParis {
+@keyframes visitServer {
   0%,
   21%,
   51%,
   100% {
     opacity: 0;
-    transform: translate(544px, 208px) scale(0.35);
+    offset-distance: 0%;
   }
   24%,
   48% {
     opacity: 1;
-    transform: translate(500px, 222px);
-  }
-  28%,
-  44% {
-    opacity: 1;
-    transform: translate(448px, 241px);
+    offset-distance: 20%;
   }
   32%,
   40% {
     opacity: 1;
-    transform: translate(408px, 264px);
+    offset-distance: 76%;
   }
   35%,
   37% {
     opacity: 0;
-    transform: translate(353px, 302px) scale(0.4);
+    offset-distance: 96%;
   }
 }
-@keyframes toBerlin {
+@keyframes deniedTransit {
   0%,
-  21%,
-  51%,
+  77% {
+    opacity: 0;
+    transform: translate(640px, 292px) scale(0.35);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(640px, 342px);
+  }
+  85% {
+    opacity: 1;
+    transform: translate(640px, 371px);
+  }
+  88% {
+    opacity: 1;
+    transform: translate(640px, 345px) rotate(12deg);
+  }
+  91%,
   100% {
     opacity: 0;
-    transform: translate(760px, 212px) scale(0.35);
-  }
-  24%,
-  48% {
-    opacity: 1;
-    transform: translate(800px, 226px);
-  }
-  28%,
-  44% {
-    opacity: 1;
-    transform: translate(850px, 248px);
-  }
-  32%,
-  40% {
-    opacity: 1;
-    transform: translate(888px, 270px);
-  }
-  35%,
-  37% {
-    opacity: 0;
-    transform: translate(916px, 298px) scale(0.4);
+    transform: translate(640px, 294px) rotate(20deg) scale(0.55);
   }
 }
 @keyframes acceptShield {
@@ -215,30 +191,6 @@
   61%,
   69% {
     opacity: 1;
-  }
-}
-@keyframes deniedTransit {
-  0%,
-  77% {
-    opacity: 0;
-    transform: translate(651px, 235px) scale(0.35);
-  }
-  80% {
-    opacity: 1;
-    transform: translate(651px, 270px);
-  }
-  85% {
-    opacity: 1;
-    transform: translate(651px, 288px);
-  }
-  88% {
-    opacity: 1;
-    transform: translate(651px, 271px) rotate(12deg);
-  }
-  91%,
-  100% {
-    opacity: 0;
-    transform: translate(651px, 239px) rotate(20deg) scale(0.55);
   }
 }
 @keyframes blockShield {

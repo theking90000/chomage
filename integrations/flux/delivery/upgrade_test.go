@@ -37,6 +37,7 @@ func TestCompareAll(t *testing.T) {
 	}
 
 	child(observed[index[gitRepo]], "spec")["interval"] = "2m0s"
+	child(observed[index[gitRepo]], "metadata")["annotations"] = obj{"inventory.example.com/team": "platform"}
 	want, live := encode(t, objects), encode(t, observed)
 	plan, err = compareAll(c, objects, observed)
 	must(t, err)
@@ -337,6 +338,11 @@ func TestOnlyKindSpecificDefaults(t *testing.T) {
 				}
 			}
 			if !fluxKind(o.Kind) {
+				doc := serverObject(t, o)
+				child(doc, "metadata")["annotations"] = obj{"inventory.example.com/team": "platform"}
+				if _, err := inspect(o, doc); err == nil {
+					t.Fatal("accepted extra metadata outside the Flux inventory")
+				}
 				return
 			}
 			for key, val := range map[string]any{"suspend": false, "force": false, "wait": false, "timeout": "60s", "provider": "generic", "insecure": true, "secretRef": obj{"name": "other"}} {

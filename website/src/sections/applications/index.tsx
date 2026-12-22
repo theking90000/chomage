@@ -76,7 +76,7 @@ export function Applications() {
     <section className="block wrap" id="apps" aria-labelledby="apps-title">
       <div className="head spread">
         <div>
-          <Kicker number="04">Applications</Kicker>
+          <Kicker number="05">Applications</Kicker>
           <h2 id="apps-title">Your apps, your rules.</h2>
         </div>
         <p>Choose which apps update themselves and which wait for you.</p>

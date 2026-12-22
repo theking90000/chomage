@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -18,6 +19,23 @@ import (
 // Losing a partially authenticated observation is never evidence of Debian.
 var ErrTalosUnavailable = errors.New("no authenticated Talos response")
 var ErrKubernetesUnavailable = errors.New("Kubernetes has not returned an authenticated identity")
+
+// ReadMachines bounds independent probes through the management gateway.
+// Collect in input order so the caller can verify and report results serially.
+func ReadMachines[T any](names []string, read func(string) T) []T {
+	results := make([]T, len(names))
+	slots := make(chan struct{}, 4)
+	var group sync.WaitGroup
+	for i, name := range names {
+		slots <- struct{}{}
+		group.Go(func() {
+			results[i] = read(name)
+			<-slots
+		})
+	}
+	group.Wait()
+	return results
+}
 
 func inventoryReader(c intent.Config, dir string) (*liveReader, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || c.ValidateAccess() != nil {
@@ -215,9 +233,9 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 	if ns.Kind != "Namespace" || ns.APIVersion != "v1" || ns.Status.Phase != "Active" || ns.Metadata.DeletionTimestamp != "" || c.Cluster.Trust.SystemUID != "" && ns.Metadata.UID != c.Cluster.Trust.SystemUID {
 		return Membership{}, errMembers
 	}
-	nodes, ok := readList[node](ctx, r, "/api/v1/nodes")
-	if !ok || nodes.APIVersion != "v1" || nodes.Kind != "NodeList" || nodes.Metadata.RemainingItemCount != 0 {
-		return Membership{}, errMembers
+	nodes, ok := nodeList(ctx, r)
+	if !ok {
+		return Membership{}, fmt.Errorf("%w, incomplete node list", errMembers)
 	}
 	result := Membership{UID: ns.Metadata.UID, Nodes: map[string]string{}}
 	if len(c.ControlPlanes()) > 1 {
@@ -243,7 +261,7 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 		byHost[host] = name
 	}
 	seen := map[string]bool{}
-	for _, n := range nodes.Items {
+	for _, n := range nodes {
 		id := strings.ToLower(n.Status.NodeInfo.SystemUUID)
 		if f := reconcile.Retirement(c.Retired, n.Metadata.Name, id); f != nil {
 			return Membership{}, fmt.Errorf("%s, %s", f.Target, f.Reason)

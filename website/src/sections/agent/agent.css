@@ -1,0 +1,155 @@
+#operators {
+  .num {
+    background: #ffd1b6;
+  }
+
+  .head p {
+    max-width: 29ch;
+  }
+
+  .scene {
+    container-type: inline-size;
+    position: relative;
+    aspect-ratio: 100 / 39;
+    background:
+      radial-gradient(#a44f291c 1px, transparent 1px) 0 0 / 18px 18px,
+      linear-gradient(#ffe5d4, #fff2df);
+  }
+
+  .scene img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .plan,
+  .server,
+  .technician {
+    position: absolute;
+    aspect-ratio: 1;
+    filter: drop-shadow(0 1cqw 0.8cqw #63271924);
+  }
+
+  .plan {
+    width: 24%;
+    left: 7%;
+    top: 5cqw;
+  }
+
+  .server {
+    width: 26%;
+    left: 68%;
+    top: 4cqw;
+  }
+
+  .scene span {
+    display: block;
+    position: absolute;
+    top: 27cqw;
+    width: 100%;
+    text-align: center;
+    font: 700 clamp(16px, 2.15cqw, 34px)/1.1 var(--display);
+    letter-spacing: -0.035em;
+  }
+
+  .plan span {
+    top: 26cqw;
+  }
+
+  .server .keycap {
+    position: absolute;
+    top: 17.5%;
+    left: 6%;
+    width: 40%;
+    height: 34%;
+    rotate: -5deg;
+    filter: drop-shadow(0 0.3cqw 0.22cqw #39144263);
+  }
+
+  .technician {
+    display: grid;
+    place-items: center;
+    width: 28%;
+    left: 36%;
+    top: 4cqw;
+  }
+
+  .check-loop {
+    position: absolute;
+    width: 100%;
+  }
+
+  .technician img:not(.check-loop) {
+    width: 60%;
+  }
+
+  .scene[data-active="true"] {
+    .check-loop {
+      animation: agent-check 20s linear infinite;
+    }
+
+    /* Repair once on entry. Checks continue even when nothing changes. */
+    .keycap {
+      animation: restore-key 0.8s 1.4s ease-in both;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .head p {
+      max-width: 49ch;
+    }
+  }
+
+  @media (max-width: 740px) {
+    .scene {
+      aspect-ratio: 100 / 96;
+    }
+    .plan {
+      width: 36%;
+      left: 5%;
+      top: 43cqw;
+    }
+
+    .server {
+      width: 40%;
+      left: 56%;
+      top: 41cqw;
+    }
+
+    .plan span {
+      top: 41cqw;
+    }
+    .server span {
+      top: 43cqw;
+    }
+
+    .technician {
+      width: 42%;
+      left: 29%;
+      top: 3cqw;
+    }
+  }
+}
+
+@keyframes agent-check {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes restore-key {
+  0% {
+    opacity: 0;
+    transform: translateY(-65%) scale(0.75);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(-50%);
+  }
+  82% {
+    transform: translateY(3%);
+  }
+  100% {
+    transform: none;
+  }
+}

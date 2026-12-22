@@ -1,6 +1,6 @@
+import Link from "next/link";
 import { Icon } from "@/components/Icon";
 import { Kicker } from "@/components/Kicker";
-import { repository } from "@/lib/links";
 import "./security.css";
 
 const roles = [
@@ -35,7 +35,7 @@ export function Security() {
     >
       <div className="head spread">
         <div>
-          <Kicker number="07">Security &amp; recovery</Kicker>
+          <Kicker number="08">Security &amp; recovery</Kicker>
           <h2 id="security-title">Who holds the keys?</h2>
         </div>
         <p>Your master key stays on your computer.</p>
@@ -55,9 +55,9 @@ export function Security() {
           <b>New workstation?</b> Recover your keys with your private Git copy
           and master password. Back up app data separately.
         </p>
-        <a className="more" href={`${repository}/blob/main/docs/cli/recovery-check.md`}>
+        <Link prefetch={false} className="more" href="/docs/cli/recovery-check">
           Recovery guide <Icon name="out" />
-        </a>
+        </Link>
       </div>
     </section>
   );

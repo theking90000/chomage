@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
@@ -35,8 +36,7 @@ func (cl client) networks(ctx context.Context, hosts map[string]observe.HostNetw
 	order := slices.DeleteFunc(c.Names(), func(n string) bool { return n == c.Tunnel.Hub })
 	order = append(order, c.Tunnel.Hub)
 	var changes []string
-	start := map[string]snapshot{}
-	desired := map[string][32]byte{}
+	var editMu sync.Mutex
 	plan := func(name string) (snapshot, []byte, error) {
 		host, ok := hosts[name]
 		evidence := host.Evidence
@@ -60,37 +60,55 @@ func (cl client) networks(ctx context.Context, hosts map[string]observe.HostNetw
 		if err = now.baseline(); err != nil {
 			return snapshot{}, nil, err
 		}
+		// The editor may collect plan details in shared session state.
+		editMu.Lock()
 		out, err := edit(name, raw, host)
+		editMu.Unlock()
 		if err == nil && out == nil && (evidence.Previous != nil || evidence.AdditionalDrift) {
 			return snapshot{}, nil, errors.New("live WireGuard state differs from the stored Talos configuration")
 		}
 		return now, out, err
 	}
-	for _, name := range order {
+	// Parallelize only the initial reads. Keep digests, never private payloads,
+	// while waiting for the other hosts. Re-observe before each ordered write.
+	type preflight struct {
+		start   snapshot
+		desired [32]byte
+		changed bool
+		err     error
+	}
+	checks := observe.ReadMachines(order, func(name string) preflight {
 		now, out, err := plan(name)
-		if err != nil {
-			clear(out)
-			return nil, fmt.Errorf("%s, %w", name, err)
-		}
-		if out == nil {
-			continue
+		defer clear(out)
+		if err != nil || out == nil {
+			return preflight{err: err}
 		}
 		sum, err := talosconfig.ConfigDigest(out)
-		clear(out)
 		if err != nil || sum == now.active {
-			return nil, errConflict
+			return preflight{err: errConflict}
 		}
-		start[name], desired[name] = now, sum
-		changes = append(changes, name)
+		return preflight{start: now, desired: sum, changed: true}
+	})
+	for i, check := range checks {
+		if check.err != nil {
+			return nil, fmt.Errorf("%s, %w", order[i], check.err)
+		}
+		if check.changed {
+			changes = append(changes, order[i])
+		}
 	}
 	if authorize != nil {
-		for _, name := range changes {
+		for i, check := range checks {
+			if !check.changed {
+				continue
+			}
+			name := order[i]
 			now, out, err := plan(name)
-			if err == nil && now != start[name] {
+			if err == nil && now != check.start {
 				err = errConflict
 			}
 			if err == nil {
-				err = cl.noReboot(ctx, name, now, desired[name], out, authorize)
+				err = cl.noReboot(ctx, name, now, check.desired, out, authorize)
 			}
 			clear(out)
 			if err != nil {

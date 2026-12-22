@@ -16,13 +16,14 @@ import (
 // no provider credentials and cannot register a key or change a Git setting.
 type Remote struct {
 	Directory, Profile, URL string
+	reuseReader             bool
 }
 
 func (r Remote) command(ctx context.Context, role string, args ...string) ([]byte, error) {
 	if canonical, e := intent.SSHRepository(r.URL); !filepath.IsAbs(r.Directory) || e != nil || canonical != r.URL {
 		return nil, errors.New("expected a dedicated repository directory and SSH URL")
 	}
-	env, err := Pinned(r.Profile, role)
+	env, err := pinned(r.Profile, role, r.reuseReader)
 	if err != nil {
 		return nil, err
 	}
@@ -51,6 +52,25 @@ func (r Remote) command(ctx context.Context, role string, args ...string) ([]byt
 		return nil, errors.New("unexpected Git URL rewrite")
 	}
 	return run(args...)
+}
+
+// ReaderSession is for a single reconciliation with its own private, temporary
+// profile. Share only the SSH transport. Each verification still runs ls-remote.
+func (r Remote) ReaderSession() (head func(context.Context) (string, error), closeReader func()) {
+	r.reuseReader = true
+	return r.Head, func() {
+		env, err := pinned(r.Profile, "git-reader", true)
+		if err != nil {
+			return
+		}
+		// Best effort on interruption. ControlPersist also bounds idle lifetime.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		host, _, _ := strings.Cut(strings.TrimPrefix(r.URL, "ssh://"), "/")
+		cmd := exec.CommandContext(ctx, "ssh", "-F", "/dev/null", "-S", readerSocket(r.Profile), "-O", "exit", "ssh://"+host)
+		cmd.Env = env
+		_ = cmd.Run()
+	}
 }
 
 // Head uses the same read-only identity that will run in Flux.
