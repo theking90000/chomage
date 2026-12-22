@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/distribution"
 )
 
 const systemUID = "12345678-9abc-4def-b012-3456789abcde"
@@ -62,8 +64,51 @@ func TestEmbeddedControllers(t *testing.T) {
 
 func TestRejectModifiedExport(t *testing.T) {
 	raw := bytes.Repeat([]byte("kind: Deployment\n"), 12)
-	if _, err := decode(raw, systemUID, false); err == nil {
+	if _, err := decode(raw, systemUID, baseHash, 22, false); err == nil {
 		t.Fatalf("accepted modified manifest %s", fmt.Sprintf("%x", sha256.Sum256(raw)))
+	}
+}
+
+func TestUpdaterImageAPIs(t *testing.T) {
+	if !distribution.Includes("updater") {
+		t.Skip("updater omitted")
+	}
+	docs, err := manifests(t.Context(), systemUID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := withApplication(t, synthetic())
+	opts := Options{Helm: true, Authorize: approve}
+	for _, helm := range []bool{false, true} {
+		k := ownedBase(t, c, resources(t, helm), true)
+		const policy = "CustomResourceDefinition/imagepolicies.image.toolkit.fluxcd.io"
+		const repo = "CustomResourceDefinition/imagerepositories.image.toolkit.fluxcd.io"
+		want := []string{"create " + repo}
+		if helm {
+			// The CRDs can be added to a running Helm installation.
+			k.foreign = "HelmRelease"
+			want = []string{"create " + policy, "create " + repo}
+		} else {
+			// Interrupt enrollment after the first image CRD.
+			k.intercept = func(o object, dry bool) error {
+				if id(o) == repo && !dry {
+					return errAPI
+				}
+				return nil
+			}
+			if _, err := install(t.Context(), k, c, opts, docs); err == nil || k.live[policy] == nil || k.live[repo] != nil {
+				t.Fatalf("expected partial installation, got %v, %v", k.created, err)
+			}
+			k.intercept = nil
+		}
+		got, err := install(t.Context(), k, c, opts, docs)
+		if err != nil || !got.Verified || !slices.Equal(got.Applied, want) {
+			t.Fatalf("resume: %+v, %v", got, err)
+		}
+		got, err = install(t.Context(), k, c, opts, docs)
+		if err != nil || !got.Verified || len(got.Applied) != 0 {
+			t.Fatalf("repeat: %+v, %v", got, err)
+		}
 	}
 }
 

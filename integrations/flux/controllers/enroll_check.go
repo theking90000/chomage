@@ -30,7 +30,7 @@ func (e enrollment) confirm(ctx context.Context, k cluster, c instance.Config, s
 		return nil, "", err
 	}
 	if current.done != s.done || !maps.Equal(current.uids, s.uids) || !maps.Equal(current.versions, s.versions) ||
-		s.done < len(e.steps) && !maps.Equal(current.git, s.git) {
+		s.uids[helmDeployment] == "" && !maps.Equal(current.git, s.git) {
 		return nil, "", errChanged
 	}
 	return live, current.pending, nil
@@ -41,7 +41,7 @@ func (e enrollment) check(ctx context.Context, k cluster, c instance.Config, liv
 	expected := maps.Clone(e.base)
 	for _, step := range e.steps {
 		key := id(step)
-		if child(live[key], "metadata", "annotations")[exportAnnotation] != "sha256:"+helmHash {
+		if child(live[key], "metadata", "annotations")[exportAnnotation] != child(step, "metadata", "annotations")[exportAnnotation] {
 			break
 		}
 		expected[key] = step
@@ -68,7 +68,7 @@ func (e enrollment) check(ctx context.Context, k cluster, c instance.Config, liv
 			return s, err
 		}
 		if !complete {
-			if key != helmDeployment && !(key == helmCRD && s.done == 1) {
+			if key != helmDeployment && !(key == helmCRD && s.done == 1) && !imageCRD(doc) {
 				return s, errPlatform
 			}
 			s.pending = "waiting for " + key
@@ -85,7 +85,7 @@ func (e enrollment) check(ctx context.Context, k cluster, c instance.Config, liv
 	if !f.Observed || f.Version != Version || !f.SourceReady || !f.KustomizeReady {
 		return s, errPlatform
 	}
-	if s.done == len(e.steps) {
+	if expected[helmDeployment] != nil {
 		if !f.HelmReady {
 			s.pending = "waiting for " + helmDeployment
 		}

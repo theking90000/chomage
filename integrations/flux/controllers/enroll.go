@@ -36,10 +36,15 @@ func derive(c instance.Config, base, target []object) (enrollment, error) {
 		e.base[id(doc)] = doc
 	}
 	next := map[string]object{}
+	var schemas []object
 	for _, doc := range target {
+		if imageCRD(doc) {
+			schemas = append(schemas, doc)
+			continue
+		}
 		next[id(doc)] = doc
 	}
-	if len(e.base) != 22 || len(next) != 25 || len(e.base) != len(base) || len(next) != len(target) {
+	if len(e.base) != 22 || len(next) != 25 || len(e.base) != len(base) || len(next)+len(schemas) != len(target) {
 		return e, errExport
 	}
 	for _, key := range []string{helmCRD, helmSA, helmCRB, adminCRB, helmDeployment} {
@@ -48,6 +53,7 @@ func derive(c instance.Config, base, target []object) (enrollment, error) {
 		}
 		e.steps = append(e.steps, next[key])
 	}
+	e.steps = append(e.steps, schemas...)
 	for key, prev := range e.base {
 		doc := next[key]
 		if child(doc, "metadata", "annotations")[exportAnnotation] != "sha256:"+helmHash {

@@ -49,7 +49,7 @@ func Run(ctx context.Context, c instance.Config, opts Options) (Result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	docs, err := export(ctx, c.Cluster.Trust.SystemUID, opts.Helm)
+	docs, err := manifests(ctx, c.Cluster.Trust.SystemUID, opts.Helm)
 	if err != nil {
 		return Result{}, err
 	}

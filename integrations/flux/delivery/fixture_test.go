@@ -212,6 +212,7 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			"/api/v1/namespaces/chomage-apps/pods?fieldSelector=spec.serviceAccountName%3Dchomage-definition-sync&limit=1",
 			"/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-permission&limit=1",
 			"/api/v1/namespaces/chomage-updater/pods?fieldSelector=spec.serviceAccountName%3Dchomage-updater&limit=1",
+			"/api/v1/namespaces/chomage-updater/pods?fieldSelector=spec.serviceAccountName%3Dchomage-image-reflector&limit=1",
 			"/api/v1/namespaces/chomage-updater/pods?fieldSelector=spec.serviceAccountName%3Dchomage-updater-install&limit=1",
 			"/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-platform&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-crds-install&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-network&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator&limit=1", "/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-operator-install&limit=1", "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-reconcile&limit=1":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"

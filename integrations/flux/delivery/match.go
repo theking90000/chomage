@@ -329,7 +329,7 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 	}
 	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == coreapi.DefaultSync || userGrantObject(o) ||
 		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == coreapi.DefaultSync && knownUpdaterEditorRules(got["rules"]) ||
-		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == coreapi.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
+		o.Metadata.Namespace == coreapi.DefaultWorkloads && knownRegistryReaderRules(o.Metadata.Name, want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
@@ -402,8 +402,12 @@ func knownUpdaterEditorRules(live any) bool {
 	return false
 }
 
-// Only the set of named private registry credentials can change on this Role.
-func sameRegistryReaderRules(want, got kubernetes.Fields) bool {
+// Both readers follow the set of named private registry credentials. The
+// updater may also acquire the exact rule for its two Flux child resources.
+func knownRegistryReaderRules(name string, want, got kubernetes.Fields) bool {
+	if name != flux.Updater && name != flux.ImageReflector {
+		return false
+	}
 	fixed := func(o kubernetes.Fields) []any {
 		rules, _ := o["rules"].([]any)
 		if len(rules) == 0 {
@@ -425,5 +429,14 @@ func sameRegistryReaderRules(want, got kubernetes.Fields) bool {
 		}
 		return rules[:len(rules)-1]
 	}
-	return reflect.DeepEqual(fixed(want), fixed(got))
+	desired, live := fixed(want), fixed(got)
+	if reflect.DeepEqual(desired, live) {
+		return true
+	}
+	return name == flux.Updater && len(desired) == len(live)+1 &&
+		reflect.DeepEqual(desired[:len(live)], live) &&
+		reflect.DeepEqual(desired[len(live)], kubernetes.Fields{
+			"apiGroups": []any{"image.toolkit.fluxcd.io"}, "resources": []any{"imagerepositories", "imagepolicies"},
+			"verbs": []any{"get", "list", "watch", "create", "update", "delete"},
+		})
 }

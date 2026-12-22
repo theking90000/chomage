@@ -239,7 +239,9 @@ func inspectInitial(ctx context.Context, k cluster, c instance.Config, live map[
 	if len(live) != len(s.uids) {
 		return s, fmt.Errorf("expected %d matching Flux resources, found %d, %w", len(s.uids), len(live), errForeign)
 	}
-	if len(live) != 0 && len(s.missing) != 0 {
+	// Adding the updater's schemas alone activates no controller or grant.
+	// Existing Helm installations can already have active Application releases.
+	if len(live) != 0 && slices.ContainsFunc(s.missing, func(o object) bool { return !imageCRD(o) }) {
 		// A repair may encounter the Git and operator bindings we installed.
 		// Never activate a controller over an unknown reconciliation.
 		expected, err := expectedBindings(c)

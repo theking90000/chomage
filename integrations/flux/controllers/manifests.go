@@ -14,6 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -29,6 +30,7 @@ const (
 	namespaceAnnotation = "chomage.dev/flux-namespace-uid"
 	baseHash            = "f8e39343a89a19a860f456604e1add8c9b72068cf9d91d2745b9d221a33610d4"
 	helmHash            = "808f5c8ccdae6bcddb24aa68df058edd1fe7079c2b96aa76c481d08ec8a0f4fa"
+	imageHash           = "f653369cb807e5da4ba4f65b076a84952718da2c910a8bedbb95d2d9cfcf0054"
 )
 
 var errExport = errors.New("invalid embedded Flux " + Version + " controller manifests")
@@ -63,14 +65,43 @@ var baseManifest []byte
 //go:embed helm.yaml.gz
 var helmManifest []byte
 
+// The updater ships its own namespace-scoped reflector. Bootstrap installs
+// only its two upstream CRDs, independently of the shared controller grants.
+// Add --components-extra=image-reflector-controller to the Helm export in
+// README.md and keep the first two additional documents before compression:
+// awk '/^---$/{n++} n>25 && n<28' | gzip -n -9 > image.yaml.gz
+//
+//go:embed image.yaml.gz
+var imageManifest []byte
+
+func manifests(ctx context.Context, uid string, helm bool) ([]object, error) {
+	docs, err := export(ctx, uid, helm)
+	if err != nil || !helm || !distribution.Includes("updater") {
+		return docs, err
+	}
+	images, err := unpack(imageManifest, uid, imageHash, 2, false)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(docs, func(o object) bool { return o["kind"] == "ServiceAccount" })
+	return slices.Insert(docs, i, images...), nil
+}
+
+func imageCRD(o object) bool {
+	return o["kind"] == "CustomResourceDefinition" && child(o, "spec")["group"] == "image.toolkit.fluxcd.io"
+}
+
 func export(ctx context.Context, uid string, helm bool) ([]object, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data := baseManifest
 	if helm {
-		data = helmManifest
+		return unpack(helmManifest, uid, helmHash, 25, true)
 	}
+	return unpack(baseManifest, uid, baseHash, 22, false)
+}
+
+func unpack(data []byte, uid, hash string, count int, helm bool) ([]object, error) {
 	r, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, errExport
@@ -80,14 +111,10 @@ func export(ctx context.Context, uid string, helm bool) ([]object, error) {
 	if err != nil {
 		return nil, errExport
 	}
-	return decode(raw, uid, helm)
+	return decode(raw, uid, hash, count, helm)
 }
 
-func decode(raw []byte, uid string, helm bool) ([]object, error) {
-	hash, count := baseHash, 22
-	if helm {
-		hash, count = helmHash, 25
-	}
+func decode(raw []byte, uid, hash string, count int, helm bool) ([]object, error) {
 	if fmt.Sprintf("%x", sha256.Sum256(raw)) != hash {
 		return nil, errExport
 	}

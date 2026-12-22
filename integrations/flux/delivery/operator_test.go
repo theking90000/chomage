@@ -351,8 +351,12 @@ func TestRegistryWithdrawal(t *testing.T) {
 	ns := coreapi.DefaultWorkloads
 	k.uids = map[string]string{"Namespace//" + ns: "present"}
 	objects := map[string]obj{}
+	readers := map[string]obj{}
 	for _, o := range k.desired() {
-		if o.Metadata.Namespace == ns && (o.Metadata.Name == coreapi.RegistryApprovals || o.Metadata.Name == coreapi.ChartSecret("former") || o.Kind == "Role" && o.Metadata.Name == flux.Updater) {
+		if o.Metadata.Namespace == ns && o.Kind == "Role" && (o.Metadata.Name == flux.Updater || o.Metadata.Name == flux.ImageReflector) {
+			readers[o.Metadata.Name] = serverObject(t, o)
+		}
+		if o.Metadata.Namespace == ns && (o.Metadata.Name == coreapi.RegistryApprovals || o.Metadata.Name == coreapi.ChartSecret("former")) {
 			objects[o.Kind] = serverObject(t, o)
 		}
 	}
@@ -368,10 +372,14 @@ func TestRegistryWithdrawal(t *testing.T) {
 				t.Fatal("redirected an approved registry")
 			}
 		}
-		if o.Metadata.Namespace == ns && o.Metadata.Name == flux.Updater && o.Kind == "Role" {
-			change, err := compareObject(*c, o, objects["Role"])
+		if live := readers[o.Metadata.Name]; o.Metadata.Namespace == ns && o.Kind == "Role" && live != nil {
+			change, err := compareObject(*c, o, live)
 			if err != nil || change == nil || change.patch[2]["path"] != "/rules" {
-				t.Fatal("failed to withdraw named secret access", err)
+				t.Fatal("failed to withdraw named secret access", o.Metadata.Name, err)
+			}
+			live["rules"] = append(live["rules"].([]any), obj{"verbs": []any{"*"}})
+			if _, err := compareObject(*c, o, live); err == nil {
+				t.Fatal("accepted unexpected reader authority", o.Metadata.Name)
 			}
 		}
 	}
@@ -389,5 +397,47 @@ func TestRegistryWithdrawal(t *testing.T) {
 	delete(child(child(objects["Secret"], "metadata"), "labels"), flux.OwnerLabel)
 	if _, err := k.retiredRegistries(t.Context()); err == nil {
 		t.Fatal("would remove a foreign credential")
+	}
+}
+
+func TestReflectorGrant(t *testing.T) {
+	if !distribution.Includes("updater") {
+		t.Skip("updater omitted")
+	}
+	ctx := t.Context()
+	k, api := fixture(t, "complete", true)
+	k.config.Applications[coreapi.PlatformName] = testPlatform()
+	must(t, k.bindScope())
+	for _, o := range k.desired() {
+		api.expected[key(o)] = o
+		if o.Metadata.Name != flux.ImageReflector {
+			api.live[key(o)] = serverObject(t, o)
+		}
+	}
+	// A previous platform already serves ordinary releases. Its updater
+	// role lacks only the new child rule.
+	api.platformChildren(k)
+	api.releases = []any{obj{"metadata": obj{"name": "web"}}}
+	role := api.live["Role/chomage-apps/"+flux.Updater]
+	rules := role["rules"].([]any)
+	role["rules"] = rules[:len(rules)-1]
+	api.pods = []any{obj{}}
+	if _, err := k.inspectAll(ctx, k.desired()); err == nil || !strings.Contains(err.Error(), "image reflector identity") {
+		t.Fatal("accepted a pod using the new identity", err)
+	}
+	api.pods = nil
+	// Resume from every completed grant, including a lost response.
+	for remaining := 4; remaining >= 0; remaining-- {
+		changes, err := k.inspectAll(ctx, k.desired())
+		if err != nil || len(changes) != remaining {
+			t.Fatalf("expected %d outstanding changes, got %d: %v", remaining, len(changes), err)
+		}
+		if remaining > 0 {
+			must(t, k.apply(ctx, changes[0]))
+		}
+	}
+	delete(api.live, "ServiceAccount/"+flux.Updater+"/"+flux.ImageReflector)
+	if _, err := k.inspectAll(ctx, k.desired()); err == nil {
+		t.Fatal("would recreate the reflector under a standing binding")
 	}
 }

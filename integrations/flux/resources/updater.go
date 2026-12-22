@@ -8,6 +8,7 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
+const ImageReflector = "chomage-image-reflector"
 const Updater = coreapi.UpdaterNamespace
 const UpdaterInstaller = Updater + "-install"
 
@@ -45,13 +46,28 @@ func updaterResources(c instance.Config) []kubernetes.Object {
 		})
 	}
 	read := []string{"get", "list", "watch"}
-	local := registryReadRules(c, []fields{
+
+	imageGroup := []string{"image.toolkit.fluxcd.io"}
+	images := []string{"imagerepositories", "imagepolicies"}
+	// The reflector observes the updater's children and owns their status
+	// and finalizers. It has no editor or Application access.
+	reflection := registrySecretRules(c, []fields{
+		{"apiGroups": imageGroup, "resources": images, "verbs": []string{"get", "list", "watch", "patch", "update"}},
+		{"apiGroups": imageGroup, "resources": []string{"imagerepositories/status", "imagepolicies/status"}, "verbs": []string{"get", "patch", "update"}},
+		{"apiGroups": []string{""}, "resources": []string{"events"}, "verbs": []string{"create", "patch"}},
+	})
+	local := registrySecretRules(c, []fields{
 		{"apiGroups": []string{coreapi.Group}, "resources": []string{"applications", "registries"}, "verbs": read},
 		{"apiGroups": []string{coreapi.Group}, "resources": []string{"registries/status"}, "verbs": []string{"update"}},
 		{"apiGroups": []string{updaterapi.Group}, "resources": []string{"updatepolicies"}, "verbs": read},
 		{"apiGroups": []string{updaterapi.Group}, "resources": []string{"updatepolicies/status"}, "verbs": []string{"update"}},
+		registryApprovalRule(),
+		{"apiGroups": imageGroup, "resources": images, "verbs": []string{"get", "list", "watch", "create", "update", "delete"}},
 	})
 	return []kubernetes.Object{
+		kubernetes.Resource("v1", "ServiceAccount", Updater, ImageReflector, fields{"automountServiceAccountToken": true}),
+		kubernetes.Resource(api, "Role", apps, ImageReflector, fields{"rules": reflection}),
+		binding(apps, ImageReflector),
 		kubernetes.Resource("v1", "ServiceAccount", Updater, Updater, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource("v1", "ServiceAccount", Updater, UpdaterInstaller, fields{"automountServiceAccountToken": false}),
 		kubernetes.Resource(api, "Role", Updater, UpdaterInstaller, fields{"rules": []fields{
@@ -68,9 +84,9 @@ func updaterResources(c instance.Config) []kubernetes.Object {
 	}
 }
 
-func registryReadRules(c instance.Config, local []kubernetes.Fields) []kubernetes.Fields {
+func registrySecretRules(c instance.Config, local []kubernetes.Fields) []kubernetes.Fields {
 	type fields = kubernetes.Fields
-	local = append(local, registryApprovalRule())
+
 	var secrets []string
 	for _, name := range c.ChartRegistries() {
 		if c.Registries[name].Credential != "" {

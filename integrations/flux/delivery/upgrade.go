@@ -149,8 +149,9 @@ func compareAll(c instance.Config, objects []kubernetes.Object, observed []kuber
 		switch name {
 		case flux.Reconciler:
 			consumer = "Kustomization/" + coreapi.DefaultSync + "/" + flux.Binding
-		case flux.SelfUpdate:
-			// Revocation and delegation are independent of release activation.
+		case flux.SelfUpdate, flux.ImageReflector:
+			// Delegation and the updater's dedicated reflector grant can
+			// be reconciled after the first platform release.
 			consumer = ""
 		}
 		if bound && !role || !bound && uids[consumer] != "" {
@@ -441,8 +442,19 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errors.New("cannot grant the CRD installer identity to an existing or unverifiable pod")
 		}
 	}
+	// A running platform may already have HelmReleases when the updater
+	// gains its own reflector. Only the new principal must be unused.
+	active := k.uids["Kustomization/"+coreapi.PlatformNamespace+"/"+coreapi.PlatformSource] != ""
+	if active && slices.ContainsFunc(changes, func(a action) bool {
+		return a.create && a.object.Metadata.Name == flux.ImageReflector
+	}) {
+		pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+flux.Updater+"/pods?fieldSelector=spec.serviceAccountName%3D"+flux.ImageReflector+"&limit=1")
+		if err != nil || len(pods) != 0 {
+			return errors.New("cannot grant the image reflector identity to an existing or unverifiable pod")
+		}
+	}
 	if slices.ContainsFunc(changes, func(a action) bool {
-		if a.object.Metadata.Name == flux.CRDInstaller || a.object.Metadata.Name == flux.SelfUpdate {
+		if a.object.Metadata.Name == flux.CRDInstaller || a.object.Metadata.Name == flux.SelfUpdate || active && a.object.Metadata.Name == flux.ImageReflector {
 			return false
 		}
 		return a.upgrade || a.create && (a.object.Kind == "Role" || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "ClusterRole")
@@ -450,7 +462,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
 		principals := [][2]string{{coreapi.DefaultSync, flux.Reconciler}}
-		if k.config.PlatformRef() != "" && k.uids["Kustomization/"+coreapi.PlatformNamespace+"/"+coreapi.PlatformSource] == "" {
+		if k.config.PlatformRef() != "" && !active {
 			for _, pair := range accounts {
 				// The editor has a stronger precondition covering all workload types.
 				if pair[0] != flux.Editor && pair[1] != flux.Reconciler && pair[1] != flux.CRDInstaller {
