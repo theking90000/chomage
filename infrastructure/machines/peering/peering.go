@@ -76,12 +76,12 @@ type rollout struct {
 
 // Converge changes one previously enrolled node at a time. Never use a
 // machine configuration read from the network as a write payload.
-func Converge(ctx context.Context, c intent.Config, dir string, review Review) error {
+func Converge(ctx context.Context, c intent.Config, pair *observe.Profiles, review Review) error {
 	prior, _, err := c.JoinNetworks()
 	if err != nil || c.Cluster.Trust.Pending != intent.Prepared || review.Verify == nil || review.Confirm == nil || review.Plan == nil {
 		return errRequest
 	}
-	access, err := observe.InDirectory(prior, dir)
+	access, err := observe.WithProfiles(prior, pair)
 	if err != nil {
 		return err
 	}

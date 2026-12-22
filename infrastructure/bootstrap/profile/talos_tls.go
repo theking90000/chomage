@@ -17,7 +17,7 @@ func (s *Session) TalosTLS(c intent.Config) (*tls.Config, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}
-	cfg, err := config.FromBytes(s.files["talosconfig"])
+	cfg, err := config.FromBytes(s.pair.Talos)
 	if err != nil || cfg.Context != c.Cluster.Name || cfg.Contexts[cfg.Context] == nil {
 		return nil, errDesired
 	}

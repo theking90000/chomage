@@ -20,7 +20,8 @@ check: test
 cross:
 	GOOS=linux GOARCH=amd64 $(BUILD) -o dist/bootstrap-linux-amd64 ./infrastructure/bootstrap
 	GOOS=linux GOARCH=arm64 $(BUILD) -o dist/bootstrap-linux-arm64 ./infrastructure/bootstrap
-	cd dist && sha256sum bootstrap-linux-*64 > SHA256SUMS
+	GOOS=darwin GOARCH=arm64 $(BUILD) -o dist/bootstrap-darwin-arm64 ./infrastructure/bootstrap
+	cd dist && shasum -a 256 bootstrap-linux-amd64 bootstrap-linux-arm64 bootstrap-darwin-arm64 > SHA256SUMS
 
 arm-test:
 	GOOS=linux GOARCH=arm64 $(GO) test -exec qemu-aarch64-static ./...

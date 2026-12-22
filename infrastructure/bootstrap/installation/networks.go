@@ -41,7 +41,7 @@ func Networks(ctx context.Context, c intent.Config, a observe.Access, hosts map[
 // beforeJoin runs once for the verified membership. A partial admission
 // changes the per-host network target, never the set of members queried.
 func beforeJoin(ctx context.Context, i *installer, current intent.Config) (string, error) {
-	a, err := observe.InDirectory(current, i.dir)
+	a, err := observe.WithProfiles(current, i.pair)
 	if err != nil {
 		return "", err
 	}

@@ -49,7 +49,7 @@ type installer struct {
 	replacementTarget intent.Machine
 	verify            func(context.Context) error
 	keys              Credentials
-	dir               string
+	pair              *observe.Profiles
 	ui                review.Terminal
 	ops               operations
 	opts              Options
@@ -71,7 +71,7 @@ func supported(c intent.Config) error {
 // Reconcile verifies membership and returns the authenticated runtime view.
 // PlanOnly reports the next unmet need. Apply can provision hosts and join
 // members after verifying the target and obtaining any required disk approval.
-func Reconcile(ctx context.Context, s gitaccess.Source, c intent.Config, dir string, keys Credentials, opts Options) (intent.Config, error) {
+func Reconcile(ctx context.Context, s gitaccess.Source, c intent.Config, pair *observe.Profiles, keys Credentials, opts Options) (intent.Config, error) {
 	lock, err := gitaccess.LockCheckout(s.Directory())
 	if err != nil {
 		return intent.Config{}, err
@@ -84,7 +84,7 @@ func Reconcile(ctx context.Context, s gitaccess.Source, c intent.Config, dir str
 	if err = s.Verify(ctx); err != nil {
 		return intent.Config{}, err
 	}
-	i := installer{desired: c, keys: keys, dir: dir, verify: s.Verify, ops: realOperations(), ui: review.Terminal{Out: opts.Progress}, opts: opts}
+	i := installer{desired: c, keys: keys, pair: pair, verify: s.Verify, ops: realOperations(), ui: review.Terminal{Out: opts.Progress}, opts: opts}
 	return i.run(ctx)
 }
 
@@ -113,12 +113,12 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	// Prove the hub before querying spokes through its API. Even if Talos
 	// cannot be reached, an existing Kubernetes identity bars a hub install.
 	i.opts.step("Verifying the Talos control plane")
-	primary, machineErr := i.ops.machine(ctx, c, i.dir, hub)
+	primary, machineErr := i.ops.machine(ctx, c, i.pair, hub)
 	if machineErr != nil && !errors.Is(machineErr, observe.ErrTalosUnavailable) {
 		return intent.Config{}, machineErr
 	}
 	i.opts.step("Reading Kubernetes cluster membership")
-	live, kubeErr := i.ops.membership(ctx, c, i.dir)
+	live, kubeErr := i.ops.membership(ctx, c, i.pair)
 	if len(c.ControlPlanes()) > 1 && (machineErr != nil || kubeErr != nil || len(live.Nodes) == 0) {
 		return intent.Config{}, errors.Join(errors.New("verify private Talos access, Kubernetes membership and existing quorum before enrollment"), machineErr, kubeErr)
 	}
@@ -178,7 +178,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		}
 	}
 	verified := observe.ReadMachines(registered, func(name string) intent.Machine {
-		m, err := i.ops.machine(ctx, c, i.dir, name)
+		m, err := i.ops.machine(ctx, c, i.pair, name)
 		if err != nil {
 			return intent.Machine{}
 		}
@@ -201,7 +201,7 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 		if _, ok := state.Machines[name]; ok {
 			continue
 		}
-		m, err := i.ops.machine(ctx, c, i.dir, name)
+		m, err := i.ops.machine(ctx, c, i.pair, name)
 		if errors.Is(err, observe.ErrTalosUnavailable) {
 			continue
 		}

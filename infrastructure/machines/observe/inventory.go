@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -37,11 +36,11 @@ func ReadMachines[T any](names []string, read func(string) T) []T {
 	return results
 }
 
-func inventoryReader(c intent.Config, dir string) (*liveReader, error) {
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || c.ValidateAccess() != nil {
+func inventoryReader(c intent.Config, pair *Profiles) (*liveReader, error) {
+	if c.ValidateAccess() != nil {
 		return nil, ErrProfile
 	}
-	access, err := readPair(c, filepath.Join(dir, "talosconfig"), filepath.Join(dir, "kubeconfig"))
+	access, err := readPair(c, pair)
 	if err != nil {
 		return nil, err
 	}
@@ -50,8 +49,8 @@ func inventoryReader(c intent.Config, dir string) (*liveReader, error) {
 
 // InspectMachine resolves the machine from the private API on each run.
 // The result is a short-lived input to the platform checks, never a YAML edit.
-func InspectMachine(ctx context.Context, c intent.Config, dir, name string) (intent.Machine, error) {
-	r, err := inventoryReader(c, dir)
+func InspectMachine(ctx context.Context, c intent.Config, pair *Profiles, name string) (intent.Machine, error) {
+	r, err := inventoryReader(c, pair)
 	if err != nil {
 		return intent.Machine{}, err
 	}
@@ -210,8 +209,8 @@ type Membership struct {
 	Nodes                map[string]string // Machine name to live system UUID
 }
 
-func InspectMembership(ctx context.Context, c intent.Config, dir string) (Membership, error) {
-	r, err := inventoryReader(c, dir)
+func InspectMembership(ctx context.Context, c intent.Config, pair *Profiles) (Membership, error) {
+	r, err := inventoryReader(c, pair)
 	if err != nil {
 		return Membership{}, err
 	}

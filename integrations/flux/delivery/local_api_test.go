@@ -89,25 +89,13 @@ func (a localAPI) binding(t *testing.T) client {
 	host, err := ssh.NewPublicKey(pub)
 	must(t, err)
 	hosts := append([]byte(c.GitOps.Host()+" "), ssh.MarshalAuthorizedKey(host)...)
-	reader := localSSHKey(t)
-	t.Cleanup(func() { clear(reader) })
-	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), hosts, 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "git-reader"), reader, 0600))
+	reader := installReader(t, dir, hosts)
 	k.config = c
 	k.verifySource = context.Context.Err
 	k.credentials, err = lockCredentials(c, dir, reader, hosts)
 	must(t, err)
 	t.Cleanup(k.credentials.close)
 	return k
-}
-
-func localSSHKey(t *testing.T) []byte {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	must(t, err)
-	key, err := ssh.MarshalPrivateKey(priv, "local")
-	must(t, err)
-	return pem.EncodeToMemory(key)
 }
 
 // Even non-strict clients must see a refusal instead of silent pruning.

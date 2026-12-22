@@ -23,7 +23,7 @@ type reader interface {
 }
 
 var ErrRead = errors.New("read failed, check credentials and connectivity")
-var ErrProfile = errors.New("credential file changed, stop and verify identities again")
+var ErrProfile = errors.New("client profile changed, stop and verify identities again")
 
 const (
 	serverQuery   = "server-version"
@@ -131,8 +131,8 @@ func (a Access) Kubernetes(ctx context.Context, method, path string, body []byte
 	if a.native == nil {
 		return nil, ErrProfile
 	}
-	if _, _, err := a.KubernetesProfile(); err != nil {
-		return nil, err
+	if !a.validKubernetes() {
+		return nil, ErrProfile
 	}
 	client, err := a.native.kubernetes()
 	if err != nil {

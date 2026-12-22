@@ -59,7 +59,13 @@ func TestDeliveryBindsEveryControlPlane(t *testing.T) {
 }
 
 func TestSessionCredentials(t *testing.T) {
-	for _, file := range []string{"git-reader", "known_hosts"} {
+	k, _ := fixture(t, "core", true)
+	k.credentials.identity[0] ^= 1
+	if k.checkScope() == nil {
+		t.Fatal("accepted changed in-memory reader")
+	}
+
+	for _, file := range []string{"git-reader.pub", "known_hosts"} {
 		k, _ := fixture(t, "core", true)
 		a := k.credentials
 		if _, err := lockCredentials(k.config, a.configDir, a.identity, a.knownHosts); err == nil {

@@ -6,7 +6,7 @@ The first control plane establishes your Kubernetes cluster. Chomage installs [T
 
 ## Before you start
 
-- On your Linux workstation, [build the CLI](README.md#getting-started). You’ll need Git, OpenSSH, a private terminal and writable tmpfs at `/dev/shm`. Install `squashfs-tools` with `/usr/bin/mksquashfs` supporting tar, PAX extended attributes and Zstandard.
+- [Build the CLI](README.md#getting-started) and prepare Git, OpenSSH and a private terminal.
 - Prepare a fresh Debian 13 KVM guest with one system disk, SSH access and DHCPv4 or a [static IPv4 address](../../infrastructure/machines/debian/README.md#read-only-inspection). Use 64-bit UEFI with Secure Boot off on amd64 or arm64. Legacy BIOS also works on amd64.
 - Check access to the [Talos boot assets](../../infrastructure/bootstrap/artifacts/README.md), installer images and component registries. The workstation must be able to reach the control plane’s WireGuard endpoint over UDP.
 

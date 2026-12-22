@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"golang.org/x/crypto/ssh"
 )
 
 func validScope(c intent.Config) bool {
@@ -110,16 +111,17 @@ func (k client) checkScope() error {
 // The lock and file checks protect the ephemeral session projection.
 // No file in this directory confers write authority.
 type credentials struct {
-	root                 *os.File
-	identity, knownHosts []byte
-	configDir            string
+	root                         *os.File
+	identity, knownHosts, public []byte
+	readerHash                   [sha256.Size]byte
+	configDir                    string
 }
 
 func (a credentials) close() { _ = a.root.Close() }
 
 func (a credentials) checkFiles() error {
 	fail := errors.New("delivery session changed during reconciliation")
-	if a.root == nil {
+	if a.root == nil || sha256.Sum256(a.identity) != a.readerHash {
 		return fail
 	}
 	dir, err := os.Lstat(a.configDir)
@@ -130,7 +132,7 @@ func (a credentials) checkFiles() error {
 	if err != nil || !os.SameFile(dir, locked) {
 		return fail
 	}
-	for name, want := range map[string][]byte{"known_hosts": a.knownHosts, "git-reader": a.identity} {
+	for name, want := range map[string][]byte{"known_hosts": a.knownHosts, "git-reader.pub": a.public} {
 		actual, err := privateFile(filepath.Join(a.configDir, name))
 		equal := err == nil && bytes.Equal(want, actual)
 		clear(actual)
@@ -167,16 +169,18 @@ func lockCredentials(c intent.Config, dir string, reader, hosts []byte) (credent
 	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return a, errors.New("another reconciliation is running for this cluster")
 	}
-	a = credentials{root: f, configDir: dir, identity: reader, knownHosts: hosts}
+	key, err := ssh.ParsePrivateKey(reader)
+	if err != nil || key.PublicKey().Type() != ssh.KeyAlgoED25519 || !bytes.HasPrefix(reader, []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n")) {
+		return credentials{}, errors.New("missing dedicated deploy identity")
+	}
+	a = credentials{root: f, configDir: dir, identity: reader, knownHosts: hosts,
+		readerHash: sha256.Sum256(reader), public: ssh.MarshalAuthorizedKey(key.PublicKey())}
 	if err := a.checkFiles(); err != nil {
 		return credentials{}, err
 	}
 	fields := strings.Fields(string(a.knownHosts))
 	if len(fields) != 3 || fields[0] != c.GitOps.Host() || fields[1] != "ssh-ed25519" {
 		return credentials{}, errors.New("expected a dedicated pinned Git SSH host key")
-	}
-	if !bytes.HasPrefix(reader, []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n")) {
-		return credentials{}, errors.New("missing dedicated deploy identity")
 	}
 	closed = false
 	return a, nil

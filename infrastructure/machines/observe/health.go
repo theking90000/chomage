@@ -70,11 +70,11 @@ type voterReport struct {
 
 // Read each voter's own Talos and etcd state, even when several voters
 // share the same gateway.
-func ControlPlaneHealth(ctx context.Context, c intent.Config, dir string) (Health, error) {
+func ControlPlaneHealth(ctx context.Context, c intent.Config, pair *Profiles) (Health, error) {
 	if !c.Tunnel.HasManagementPeer() {
 		return Health{}, errors.New("voter checks require a private Talos gateway")
 	}
-	r, err := inventoryReader(c, dir)
+	r, err := inventoryReader(c, pair)
 	if err != nil {
 		return Health{}, err
 	}

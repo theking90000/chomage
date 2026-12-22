@@ -171,7 +171,7 @@ func TestReplacementRecovery(t *testing.T) {
 			var prompts bytes.Buffer
 			var writes []string
 			ops := operations{}
-			ops.replacement = func(ctx context.Context, _ intent.Config, _, _ string) (replacement, error) {
+			ops.replacement = func(ctx context.Context, _ intent.Config, _ *observe.Profiles, _ string) (replacement, error) {
 				r := replacement{live: live, node: node}
 				r.live.Nodes = maps.Clone(live.Nodes)
 				r.health = observe.Health{Voters: maps.Clone(voters), Leader: 2, Healthy: map[string]bool{"east": true, "west": true}, UUIDs: maps.Clone(live.Nodes)}
@@ -214,13 +214,13 @@ func TestReplacementRecovery(t *testing.T) {
 				}
 				return context.DeadlineExceeded
 			}
-			ops.machine = func(_ context.Context, _ intent.Config, _, name string) (intent.Machine, error) {
+			ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (intent.Machine, error) {
 				if m, ok := hosts[name]; ok {
 					return m, nil
 				}
 				return intent.Machine{}, observe.ErrTalosUnavailable
 			}
-			ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) { return live, nil }
+			ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) { return live, nil }
 			ops.probe = offeredHost(t, fresh.Address, 22, facts.SSHHostKey)
 			ops.host = func(context.Context, string, uint16, string) (string, error) { return facts.SSHHostKey, nil }
 			ops.inspect = func(context.Context, debian.Target, []byte) (debian.Facts, error) {
@@ -237,8 +237,8 @@ func TestReplacementRecovery(t *testing.T) {
 				return "beacon", nil
 			}
 			ops.fetch = func(context.Context, artifacts.Release) (string, error) { return "", nil }
-			ops.peers = func(context.Context, intent.Config, string, peering.Review) error { return nil }
-			ops.members = func(context.Context, intent.Config, string) error { return nil }
+			ops.peers = func(context.Context, intent.Config, *observe.Profiles, peering.Review) error { return nil }
+			ops.members = func(context.Context, intent.Config, *observe.Profiles) error { return nil }
 			ops.boot = func(ctx context.Context, req debian.RAMBootRequest, _ []byte) error {
 				if !strings.Contains(prompts.String(), "Erase all data") || req.Target.Identity != fresh.Identity || hosts["beacon"].Identity.UUID != "" {
 					t.Fatal("unapproved or repeated disk handoff")
@@ -251,7 +251,7 @@ func TestReplacementRecovery(t *testing.T) {
 				}
 				return debian.ErrHandoffUnconfirmed
 			}
-			ops.joined = func(_ context.Context, current intent.Config, _ string) (string, error) {
+			ops.joined = func(_ context.Context, current intent.Config, _ *observe.Profiles) (string, error) {
 				if current.Cluster.Trust.Joining != "beacon" || len(current.ControlPlanes()) != 3 || !maps.Equal(voters, map[string]uint64{"beacon": 4, "east": 2, "west": 3}) {
 					t.Fatal("wrong final roster")
 				}

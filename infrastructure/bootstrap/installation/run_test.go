@@ -85,8 +85,8 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	m := machine(t)
 	m.Provisioning, m.ObservedLink = nil, "ens3"
 	i := installer{desired: c}
-	i.ops.machine = func(context.Context, intent.Config, string, string) (intent.Machine, error) { return m, nil }
-	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error) { return m, nil }
+	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{UID: systemUID, Nodes: map[string]string{"beacon": m.Identity.UUID}}, nil
 	}
 	i.desired.Retired = map[string]string{"former": debianID}
@@ -95,21 +95,23 @@ func TestExistingMachineHasNoPromptOrWrite(t *testing.T) {
 	if got.Cluster.Trust.SystemUID != systemUID || c.Cluster.Trust.SystemUID != "" || !c.Machines["beacon"].NeedsDiscovery() {
 		t.Fatal("observation changed intent")
 	}
-	i.ops.machine = func(context.Context, intent.Config, string, string) (intent.Machine, error) {
+	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error) {
 		return intent.Machine{}, observe.ErrTalosUnavailable
 	}
 	if _, err := i.run(t.Context()); err == nil {
 		t.Fatal("treated a registered machine as fresh Debian")
 	}
-	i.ops.machine = func(context.Context, intent.Config, string, string) (intent.Machine, error) { return m, nil }
-	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error) { return m, nil }
+	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{}, observe.ErrKubernetesUnavailable
 	}
 	if _, err = i.run(t.Context()); !errors.Is(err, observe.ErrKubernetesUnavailable) {
 		t.Fatal("unobserved retirement allowed commissioning", err)
 	}
 	i.desired.Retired = nil
-	i.ops.check = func(context.Context, intent.Config, string) (proof, error) { return proof{}, commission.ErrUnsafe }
+	i.ops.check = func(context.Context, intent.Config, *observe.Profiles) (proof, error) {
+		return proof{}, commission.ErrUnsafe
+	}
 	if _, err = i.run(t.Context()); !errors.Is(err, commission.ErrUnsafe) {
 		t.Fatal("missing Kubernetes API authorized etcd initialization")
 	}
@@ -119,10 +121,10 @@ func TestUnreachableMachineWithoutProvisioningStopsBeforeSSH(t *testing.T) {
 	c := installedPlatform(t)
 	c.Machines["beacon"] = intent.Machine{Role: "controlplane"}
 	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
-	i.ops.machine = func(context.Context, intent.Config, string, string) (intent.Machine, error) {
+	i.ops.machine = func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error) {
 		return intent.Machine{}, observe.ErrTalosUnavailable
 	}
-	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{}, observe.ErrKubernetesUnavailable
 	}
 	i.ops.probe = func(context.Context, string, uint16) (string, error) {
@@ -154,15 +156,15 @@ func TestExistingEtcdOnlyWaitsForKubernetes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		i := installer{}
 		checks := 0
-		i.ops.check = func(context.Context, intent.Config, string) (proof, error) {
+		i.ops.check = func(context.Context, intent.Config, *observe.Profiles) (proof, error) {
 			checks++
 			if checks == 1 {
 				return proof{}, commission.ErrPending
 			}
 			return proof{}, commission.ErrEtcdActive
 		}
-		i.ops.ready = func(context.Context, intent.Config, string) (string, error) { return systemUID, nil }
-		i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+		i.ops.ready = func(context.Context, intent.Config, *observe.Profiles) (string, error) { return systemUID, nil }
+		i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 			return observe.Membership{UID: systemUID}, nil
 		}
 		got, err := i.commission(t.Context(), intent.Installation{}, false)
@@ -229,14 +231,14 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 	nodes := map[string]string{"beacon": hub.Identity.UUID}
 	var events []string
 	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
-	i.ops.machine = func(_ context.Context, _ intent.Config, _, name string) (intent.Machine, error) {
+	i.ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (intent.Machine, error) {
 		events = append(events, name)
 		if name == "beacon" {
 			return hub, nil
 		}
 		return worker, nil
 	}
-	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{UID: systemUID, Nodes: nodes}, nil
 	}
 	interrupted := true
@@ -250,7 +252,7 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 		}
 		return "west", nil
 	}
-	i.ops.joined = func(_ context.Context, view intent.Config, _ string) (string, error) {
+	i.ops.joined = func(_ context.Context, view intent.Config, _ *observe.Profiles) (string, error) {
 		events = append(events, "joined")
 		if view.ValidateCredentials() != nil || view.Cluster.Trust.Joining != "west" || view.NodeAddress("west") == "" {
 			t.Fatal("invalid join view")
@@ -297,18 +299,18 @@ func TestResumeControlPlaneBeforeNodeRegistration(t *testing.T) {
 	// This joining control plane initiates WireGuard to the registered gateway.
 	c.Tunnel.Members["10.68.0.2"] = intent.NetworkMember{Machine: "east", Address: "10.68.0.2"}
 	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
-	i.ops.machine = func(_ context.Context, _ intent.Config, _, name string) (intent.Machine, error) {
+	i.ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (intent.Machine, error) {
 		if name == "east" {
 			return next, nil
 		}
 		return hub, nil
 	}
 	nodes := map[string]string{"beacon": hub.Identity.UUID}
-	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{UID: systemUID, Nodes: nodes}, nil
 	}
 	checks := 0
-	i.ops.joined = func(_ context.Context, view intent.Config, _ string) (string, error) {
+	i.ops.joined = func(_ context.Context, view intent.Config, _ *observe.Profiles) (string, error) {
 		before, after, err := view.JoinNetworks()
 		if err != nil || len(before.ControlPlanes()) != 1 || len(after.ControlPlanes()) != 2 || after.Cluster.Trust.SystemUID != systemUID {
 			t.Fatal("join changed the cluster identity or selected the wrong members", err)
@@ -324,7 +326,7 @@ func TestResumeControlPlaneBeforeNodeRegistration(t *testing.T) {
 	if checks != 1 {
 		t.Fatal("join repeated", checks)
 	}
-	i.ops.membership = func(context.Context, intent.Config, string) (observe.Membership, error) {
+	i.ops.membership = func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error) {
 		return observe.Membership{}, observe.ErrKubernetesUnavailable
 	}
 	if _, err := i.run(t.Context()); err == nil {

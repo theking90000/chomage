@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/theking90000/chomage/integrations/host"
 	"golang.org/x/sys/unix"
 )
 
@@ -226,7 +227,7 @@ func populate(ctx context.Context, root *os.Root, a Asset, tr http.RoundTripper)
 	// Another process may have completed the same fetch. Never replace its
 	// file. In either case the caller hashes the published bytes from disk.
 	fd := int(dir.Fd())
-	err = unix.Renameat2(fd, tmp, fd, a.Name, unix.RENAME_NOREPLACE)
+	err = host.RenameExclusive(fd, tmp, a.Name)
 	if errors.Is(err, unix.EEXIST) {
 		return nil
 	}

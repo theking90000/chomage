@@ -117,27 +117,25 @@ func (s *Session) SelectGateway(ctx context.Context, name string) (intent.Config
 	t.DefaultEndpoint = t.Endpoint
 	t.Hub, t.Endpoint = name, t.Members[c.NodeAddress(name)].Endpoint
 	c.Tunnel = &t
-	clear(s.files["talosconfig"])
-	clear(s.files["kubeconfig"])
 	return s.clientsFor(ctx, c)
 }
 
 func (s *Session) clientsFor(ctx context.Context, c intent.Config) (intent.Config, error) {
-	if err := issueClients(ctx, &c, s.files["talos-secrets.yaml"], s.files); err != nil {
+	pair, err := s.issueClients(ctx, &c)
+	if err != nil {
 		return intent.Config{}, err
 	}
-	if err := observe.CheckProfiles(c, s.files["talosconfig"], s.files["kubeconfig"]); err != nil {
-		return intent.Config{}, err
-	}
+	s.pair.Clear()
+	s.pair = pair
 	s.runtime = &c
 	return c, nil
 }
 
-// GatewayProfiles prepares independent private client files so the watcher
+// GatewayProfiles retains independent client pairs so the watcher
 // can change proxies without keeping the master identity or signers unlocked.
-func (s *Session) GatewayProfiles(ctx context.Context, c intent.Config) (map[string]intent.Config, map[string]string, error) {
+func (s *Session) GatewayProfiles(ctx context.Context, c intent.Config) (map[string]intent.Config, map[string]*observe.Profiles, error) {
 	configs := map[string]intent.Config{}
-	dirs := map[string]string{}
+	s.gateways = make(map[string]*observe.Profiles)
 	for _, name := range c.ControlPlanes() {
 		if !c.Tunnel.RecoveryEndpoint(name) {
 			continue
@@ -147,22 +145,21 @@ func (s *Session) GatewayProfiles(ctx context.Context, c intent.Config) (map[str
 		t.DefaultEndpoint = t.Endpoint
 		t.Hub, t.Endpoint = name, t.Members[c.NodeAddress(name)].Endpoint
 		base.Tunnel = &t
-		clear(s.files["talosconfig"])
-		clear(s.files["kubeconfig"])
-		base, err := s.clientsFor(ctx, base)
+		pair, err := s.issueClients(ctx, &base)
 		if err != nil {
 			return nil, nil, err
 		}
-		dir, err := s.project("gateway-"+name, "talosconfig", "kubeconfig", "known_hosts", "git-reader")
-		if err != nil {
-			return nil, nil, err
-		}
-		configs[name], dirs[name] = base, dir
+		configs[name], s.gateways[name] = base, pair
 	}
+	s.pair.Clear()
+	s.pair, s.runtime = nil, nil
+	reader := s.files["git-reader"]
+	delete(s.files, "git-reader")
 	wipe(s.files)
+	s.files = map[string][]byte{"git-reader": reader}
 	wipe(s.wire)
 	s.master, s.operator = nil, nil
-	return configs, dirs, nil
+	return configs, s.gateways, nil
 }
 
 // KubernetesClient opens the private API with the temporary operator profile.
@@ -170,7 +167,7 @@ func (s *Session) KubernetesClient(c intent.Config) (*observe.Kubernetes, error)
 	if !s.matches(c) {
 		return nil, errDesired
 	}
-	return observe.NewKubernetes(s.files["kubeconfig"])
+	return observe.NewKubernetes(s.pair.Kubernetes)
 }
 
 // UserConfig issues only a named, verified KubernetesAccess client. The

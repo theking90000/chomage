@@ -105,11 +105,11 @@ func prepare(ctx context.Context, root string, c intent.Config, keys *profile.Se
 	if err != nil {
 		return err
 	}
-	dir, err := keys.Publisher()
+	publisher, err := keys.Publisher()
 	if err != nil {
 		return err
 	}
-	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: c.GitOps.Repository}
+	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: publisher, URL: c.GitOps.Repository}
 	s := transaction{current: c, checkout: repo, remote: remote}
 	return s.publish(ctx, ui, original, next, desired)
 }

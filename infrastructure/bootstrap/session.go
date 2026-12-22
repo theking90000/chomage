@@ -14,8 +14,9 @@ import (
 type liveSession struct {
 	source  gitaccess.Source
 	profile *profile.Session
-	dir     string
-	keys    intent.KeySet
+
+	gitDir string
+	keys   intent.KeySet
 }
 
 func (cmd command) runLive(ctx context.Context, desired intent.Config, keys intent.KeySet) int {
@@ -65,26 +66,27 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 	if err != nil {
 		return cmd.stopped(err)
 	}
-	dir, err := session.Runtime()
+	if apiErr != nil {
+		return cmd.diagnose(ctx, base, session.Clients(), apiErr)
+	}
+	reader, err := session.Reader()
 	if err != nil {
 		fmt.Fprintln(cmd.errOut, "Stopped,", err)
 		return 1
 	}
-	if apiErr != nil {
-		return cmd.diagnose(ctx, base, dir, apiErr)
-	}
-	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: desired.GitOps.Repository}
+
+	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: reader, URL: desired.GitOps.Repository}
 	head, closeReader := remote.ReaderSession()
 	defer closeReader()
-	live := liveSession{source: repo.Source(desired, head), profile: session, dir: dir, keys: keys}
+	live := liveSession{source: repo.Source(desired, head), profile: session, gitDir: reader.Dir, keys: keys}
 	return cmd.reconcile(ctx, live, base)
 }
 
-func (cmd command) diagnose(ctx context.Context, c intent.Config, dir string, cause error) int {
+func (cmd command) diagnose(ctx context.Context, c intent.Config, pair *observe.Profiles, cause error) int {
 	if len(c.ControlPlanes()) < 2 || ctx.Err() != nil {
 		return cmd.stopped(cause)
 	}
-	health, err := observe.ControlPlaneHealth(ctx, c, dir)
+	health, err := observe.ControlPlaneHealth(ctx, c, pair)
 	if err != nil {
 		return cmd.stopped(fmt.Errorf("insufficient evidence for quorum, verify Talos identity and voting membership (%v). %w", err, cause))
 	}
