@@ -33,11 +33,11 @@ export PATH="$PWD/bin:$PATH"
 
 This adds `chomage` to your current shell’s `PATH`. To cross-compile from Linux, run `make cross`. The macOS executable is `dist/bootstrap-darwin-arm64`.
 
-### Temporary credentials on macOS
+### Temporary credentials on Linux and macOS
 
-Run Chomage as your regular user. No mount, administrator access or SSH agent setup is required. Private keys and client profiles stay in memory. OpenSSH uses a short-lived signing socket for the selected Git role. Native clients receive their profile through a read-only pipe.
+Run Chomage as your regular user. No mount, administrator access or SSH agent setup is required. Private keys and client profiles stay in memory. OpenSSH uses a short-lived signing socket for the selected Git role. Native clients receive their profile through a read-only pipe. During reconciliation, Git can reuse the reader’s SSH connection. Each revision check still queries the remote.
 
-The CLI uses a private temporary directory for public SSH files and sockets. An empty lock file prevents simultaneous use of a WireGuard recovery identity. The [external WireGuard watcher](watch.md#watch-an-external-linux-device) requires Linux.
+The CLI uses a private temporary directory for public SSH files and sockets. An abstract socket on Linux or an empty lock file on macOS prevents simultaneous use of a WireGuard recovery identity. The [external WireGuard watcher](watch.md#watch-an-external-linux-device) requires Linux.
 
 ### First checks
 

@@ -7,21 +7,16 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
-	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	"go.yaml.in/yaml/v3"
-	"golang.org/x/sys/unix"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
-	"github.com/theking90000/chomage/integrations/host"
 )
 
 type session struct {
@@ -35,57 +30,6 @@ type session struct {
 	files       func(string) ([]*machine.FileInfo, error)
 	kube        func(string) ([]byte, error)
 	close       func()
-}
-
-func private(dir string) ([]byte, []byte, error) {
-	path, err := filepath.EvalSymlinks(dir)
-	if err != nil || !filepath.IsAbs(dir) || path != dir {
-		return nil, nil, ErrProfile
-	}
-	fd, err := unix.Open(dir, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, nil, ErrProfile
-	}
-	defer unix.Close(fd)
-	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || st.Mode&07777 != 0700 || int(st.Uid) != os.Geteuid() {
-		return nil, nil, ErrProfile
-	}
-	read := func(name string) ([]byte, error) {
-		if b, ok := host.Memory(filepath.Join(dir, name)); ok {
-			if len(b) == 0 || len(b) > intent.MaxDocument {
-				clear(b)
-				return nil, ErrProfile
-			}
-			return b, nil
-		}
-		n, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return nil, ErrProfile
-		}
-		f := os.NewFile(uintptr(n), name)
-		defer f.Close()
-		if unix.Fstat(n, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || int(st.Uid) != os.Geteuid() ||
-			st.Nlink != 1 || (st.Mode&07777 != 0600 && st.Mode&07777 != 0400) || st.Size < 1 || st.Size > intent.MaxDocument {
-			return nil, ErrProfile
-		}
-		b, err := io.ReadAll(io.LimitReader(f, intent.MaxDocument+1))
-		if err != nil || int64(len(b)) != st.Size {
-			clear(b)
-			return nil, ErrProfile
-		}
-		return b, nil
-	}
-	t, err := read("talosconfig")
-	if err != nil {
-		return nil, nil, err
-	}
-	k, err := read("kubeconfig")
-	if err != nil {
-		clear(t)
-		return nil, nil, err
-	}
-	return t, k, nil
 }
 
 // Require the two single-purpose clients issued at installation. The shared
@@ -132,7 +76,7 @@ func profiles(c intent.Config, m enrollment, t, k []byte) bool {
 	return role(tc.Crt, "", "os:admin") && role(kube.Users[0].User.Crt, "admin", "system:masters")
 }
 
-func open(ctx context.Context, c intent.Config, dir, phase string) (*session, error) {
+func open(ctx context.Context, c intent.Config, pair *observe.Profiles, phase string) (*session, error) {
 	m, h, err := target(c, phase)
 	if err != nil {
 		return nil, err
@@ -140,12 +84,10 @@ func open(ctx context.Context, c intent.Config, dir, phase string) (*session, er
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	t, k, err := private(dir)
-	if err != nil {
-		return nil, err
+	if pair == nil {
+		return nil, ErrProfile
 	}
-	defer clear(t)
-	defer clear(k)
+	t, k := pair.Talos, pair.Kubernetes
 	if !profiles(c, m, t, k) {
 		return nil, ErrProfile
 	}

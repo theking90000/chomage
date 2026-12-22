@@ -10,9 +10,9 @@ import (
 // InspectRelayPeer verifies one enrolled boot without requiring unrelated
 // hosts (including a failed relay) to answer. Only complete, authorized
 // layouts count, even during a partially completed switch.
-func InspectRelayPeer(ctx context.Context, c intent.Config, dir, name string, t *intent.ResolvedNetwork) (intent.Machine, Access, string, error) {
+func InspectRelayPeer(ctx context.Context, c intent.Config, pair *Profiles, name string, t *intent.ResolvedNetwork) (intent.Machine, Access, string, error) {
 	var zero intent.Machine
-	r, err := inventoryReader(c, dir)
+	r, err := inventoryReader(c, pair)
 	if err != nil {
 		return zero, Access{}, "", err
 	}

@@ -6,7 +6,7 @@ The first control plane establishes your Kubernetes cluster. Chomage installs [T
 
 ## Before you start
 
-- [Build the CLI](README.md#getting-started) and prepare Git, OpenSSH and a private terminal. Linux requires writable tmpfs at `/dev/shm`. Apple silicon Macs need no additional setup.
+- [Build the CLI](README.md#getting-started) and prepare Git, OpenSSH and a private terminal.
 - Prepare a fresh Debian 13 KVM guest with one system disk, SSH access and DHCPv4 or a [static IPv4 address](../../infrastructure/machines/debian/README.md#read-only-inspection). Use 64-bit UEFI with Secure Boot off on amd64 or arm64. Legacy BIOS also works on amd64.
 - Check access to the [Talos boot assets](../../infrastructure/bootstrap/artifacts/README.md), installer images and component registries. The workstation must be able to reach the control plane’s WireGuard endpoint over UDP.
 

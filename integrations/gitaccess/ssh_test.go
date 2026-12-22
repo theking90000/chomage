@@ -31,7 +31,7 @@ func TestPinned(t *testing.T) {
 		t.Fatal("reader connection must be scoped to the private profile and SSH destination")
 	}
 	signed, err := pinned("/private/tmp/session", "git-bootstrap", false, true)
-	if err != nil || !strings.Contains(strings.Join(signed, "\n"), "IdentityAgent='/private/tmp/session/sign'") {
+	if err != nil || !strings.Contains(strings.Join(signed, "\n"), "-i '/private/tmp/session/git-bootstrap.pub'") || !strings.Contains(strings.Join(signed, "\n"), "IdentityAgent='/private/tmp/session/sign'") {
 		t.Fatal("publisher must select the session socket")
 	}
 	for _, role := range []string{"git-reader", "git-bootstrap", "git-writer"} {
@@ -44,7 +44,7 @@ func TestPinned(t *testing.T) {
 
 func TestInterruptedRemoteRead(t *testing.T) {
 	dir := t.TempDir()
-	r := Remote{Directory: dir, Profile: dir, URL: "ssh://git@git.example.org/group/demo.git"}
+	r := Remote{Directory: dir, Profile: Profile{Dir: dir}, URL: "ssh://git@git.example.org/group/demo.git"}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := r.Head(ctx); !errors.Is(err, context.Canceled) {

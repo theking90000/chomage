@@ -30,7 +30,7 @@ func Fetch(ctx context.Context, profile, url string) (*Bare, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Bare{repo: Checkout{dir: dir, bare: true}, remote: Remote{Directory: dir, Profile: profile, URL: url}}
+	b := &Bare{repo: Checkout{dir: dir, bare: true}, remote: Remote{Directory: dir, Profile: Profile{Dir: profile}, mounted: true, URL: url}}
 	if err = b.fetch(ctx); err != nil {
 		b.Close()
 		return nil, err

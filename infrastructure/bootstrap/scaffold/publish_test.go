@@ -39,13 +39,25 @@ func dedicatedRemote(t *testing.T) (*fixture, []string) {
 	script := `#!/bin/sh
 set -eu
 role=''
+socket=''
 while [ "$#" -gt 2 ]; do
   case "$1" in
-    -i) test -s "$2"; test "$(stat -c %a "$2")" = 600; role=$(basename "$2"); shift 2 ;;
-    -o|-F|-p) shift 2 ;;
+    -i)
+      test -s "$2"
+      test "$(stat -c %a "$2" 2>/dev/null || stat -f %Lp "$2")" = 600
+      key=$2
+      role=$(basename "$key" .pub)
+      shift 2 ;;
+    -o)
+      case "$2" in IdentityAgent=*) socket=${2#IdentityAgent=} ;; esac
+      shift 2 ;;
+    -F|-p) shift 2 ;;
     *) exit 70 ;;
   esac
 done
+test -S "$socket"
+test "$key" = "$(dirname "$socket")/$role.pub"
+SSH_AUTH_SOCK="$socket" ssh-add -T "$key"
 test "$1" = git@forge.example.org || test "$1" = git@github.com
 printf '%s %s\n' "$role" "$2" >> "$HOME/traffic"
 case "$role:$2" in

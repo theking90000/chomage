@@ -83,11 +83,11 @@ func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid strin
 	if err != nil {
 		return err
 	}
-	dir, err := session.Publisher()
+	publisher, err := session.Publisher()
 	if err != nil {
 		return err
 	}
-	remote := gitaccess.Remote{Directory: o.dir, Profile: dir, URL: url}
+	remote := gitaccess.Remote{Directory: o.dir, Profile: publisher, URL: url}
 	published := false
 	if o.resuming {
 		// Acknowledgement may have been lost. The read-only key can also

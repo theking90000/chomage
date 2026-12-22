@@ -22,9 +22,9 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"github.com/theking90000/chomage/integrations/gitaccess"
-	"github.com/theking90000/chomage/integrations/host"
 )
 
 func must(t testing.TB, err error) {
@@ -226,7 +226,7 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if runtime.NodeAddress("beacon") != "10.68.0.1" || runtime.Tunnel.Operator.Address != "10.68.0.254" {
 		t.Fatal("wrong private management endpoint")
 	}
-	dir, e := recovered.Runtime()
+	gitReader, e := recovered.Reader()
 	must(t, e)
 	key, e := recovered.OperatorKey(runtime)
 	clear(key)
@@ -251,18 +251,10 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	if len(writer) == 0 || bytes.Equal(writer, reader) {
 		t.Fatal("expected a dedicated repository writer")
 	}
-	for name, want := range map[string][]byte{"git-reader": reader, "known_hosts": hosts} {
-		path := filepath.Join(dir, name)
-		got, ok := host.Memory(path)
-		if !ok {
-			var err error
-			got, err = os.ReadFile(path)
-			must(t, err)
-		}
-		defer clear(got)
-		if len(want) == 0 || !bytes.Equal(got, want) {
-			t.Fatal("session projection mismatch", name)
-		}
+	pin, e := os.ReadFile(filepath.Join(gitReader.Dir, "known_hosts"))
+	must(t, e)
+	if !bytes.Equal(pin, hosts) || !bytes.Equal(gitReader.Reader, reader) || gitReader.Bootstrap != nil {
+		t.Fatal("unexpected Git reader credentials")
 	}
 	other := runtime
 	other.Cluster.Name = "other"
@@ -306,6 +298,17 @@ func TestReviewedMachineAndCleanRerun(t *testing.T) {
 	}
 	checkExternalExport(t, root, runtime.Tunnel)
 	must(t, recovered.Verify(root, c))
+	configs, pairs, err := recovered.GatewayProfiles(ctx, runtime)
+	must(t, err)
+	pair := pairs["beacon"]
+	if pair == nil || !bytes.Equal(gitReader.Reader, reader) || recovered.HasPublisher() {
+		t.Fatal("watcher did not retain only the reader and gateway clients")
+	}
+	must(t, observe.CheckProfiles(configs["beacon"], pair.Talos, pair.Kubernetes))
+	recovered.Close()
+	if len(bytes.Trim(pair.Talos, "\x00")) != 0 || len(bytes.Trim(pair.Kubernetes, "\x00")) != 0 {
+		t.Fatal("retained gateway credentials after close")
+	}
 	must(t, s.publish(ctx, answers(), next, next, c))
 	if remote.writes != 1 || remote.head != s.checkout.Revision() {
 		t.Fatal("unexpected repeat publication")

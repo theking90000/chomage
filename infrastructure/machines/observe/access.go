@@ -12,17 +12,13 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/integrations/host"
 )
 
 type talosContext struct {
@@ -70,54 +66,28 @@ type connections struct {
 }
 type Access struct {
 	native                    *connections
-	talosPath, kubePath       string
+	profiles                  *Profiles
 	talosContext, kubeContext string
 	talosHub                  string
 	talosHash, kubeHash       [32]byte
 }
 
-func credential(path string) ([]byte, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, errors.New("expected an absolute path to a dedicated profile")
-	}
-	if b, ok := host.Memory(path); ok {
-		if len(b) == 0 || len(b) > intent.MaxDocument {
-			clear(b)
-			return nil, ErrProfile
-		}
-		return b, nil
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, errors.New("dedicated credential file unavailable")
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("expected a private regular file (0600 or 0400)")
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || uint64(stat.Uid) != uint64(os.Geteuid()) {
-		return nil, errors.New("unexpected credential file owner")
-	}
-	b, err := io.ReadAll(io.LimitReader(f, intent.MaxDocument+1))
-	if err != nil || len(b) > intent.MaxDocument {
-		clear(b)
-		return nil, errors.New("cannot read credential file")
-	}
-	return b, nil
+// Profiles holds the dedicated clients issued for one gateway.
+type Profiles struct {
+	Talos, Kubernetes []byte
 }
 
-func readAccess(path string, out any) ([32]byte, error) {
-	raw, err := credential(path)
-	if err != nil {
-		return [32]byte{}, err
+func (p *Profiles) Clear() {
+	if p != nil {
+		clear(p.Talos)
+		clear(p.Kubernetes)
 	}
-	defer clear(raw)
-	return parseAccess(raw, out)
 }
 
 func parseAccess(raw []byte, out any) ([32]byte, error) {
+	if len(raw) == 0 || len(raw) > intent.MaxDocument {
+		return [32]byte{}, ErrProfile
+	}
 	d := yaml.NewDecoder(bytes.NewReader(raw))
 	d.KnownFields(true)
 	if d.Decode(out) != nil || d.Decode(new(yaml.Node)) != io.EOF {
@@ -163,17 +133,17 @@ func pinned(ca, cert, key, digest string, at time.Time) bool {
 	return err == nil
 }
 
-// InDirectory uses only this operator session's projected pair.
-func InDirectory(c intent.Config, dir string) (Access, error) {
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return Access{}, ErrProfile
+// WithProfiles verifies the session pair against the complete desired state.
+func WithProfiles(c intent.Config, pair *Profiles) (Access, error) {
+	if err := c.Validate(); err != nil {
+		return Access{}, err
 	}
-	return atPaths(c, filepath.Join(dir, "talosconfig"), filepath.Join(dir, "kubeconfig"))
+	return readPair(c, pair)
 }
 
 // Recheck prevents an expired or substituted client from inheriting access.
 func (a Access) Recheck(c intent.Config) error {
-	got, err := atPaths(c, a.talosPath, a.kubePath)
+	got, err := WithProfiles(c, a.profiles)
 	got.native = a.native
 	if err != nil || got != a {
 		return ErrProfile
@@ -181,24 +151,19 @@ func (a Access) Recheck(c intent.Config) error {
 	return nil
 }
 
-func atPaths(c intent.Config, talos, kube string) (Access, error) {
-	if err := c.Validate(); err != nil {
-		return Access{}, err
+func readPair(c intent.Config, pair *Profiles) (Access, error) {
+	if pair == nil {
+		return Access{}, ErrProfile
 	}
-	return readPair(c, talos, kube)
-}
-
-func readPair(c intent.Config, talos, kube string) (Access, error) {
-	var a Access
+	a := Access{profiles: pair}
 	var t talosFile
 	var k kubeFile
 	var err error
-	a.talosPath, a.kubePath = talos, kube
-	a.talosHash, err = readAccess(a.talosPath, &t)
+	a.talosHash, err = parseAccess(pair.Talos, &t)
 	if err != nil {
 		return Access{}, fmt.Errorf("TALOSCONFIG, %w", err)
 	}
-	a.kubeHash, err = readAccess(a.kubePath, &k)
+	a.kubeHash, err = parseAccess(pair.Kubernetes, &k)
 	if err != nil {
 		return Access{}, fmt.Errorf("KUBECONFIG, %w", err)
 	}
@@ -207,17 +172,15 @@ func readPair(c intent.Config, talos, kube string) (Access, error) {
 		return Access{}, err
 	}
 	a.native = &connections{kubernetes: sync.OnceValues(func() (*Kubernetes, error) {
-		raw, e := credential(kube)
-		defer clear(raw)
-		if e != nil || sha256.Sum256(raw) != a.kubeHash {
+		if !a.validKubernetes() {
 			return nil, ErrProfile
 		}
-		return NewKubernetes(raw)
+		return NewKubernetes(pair.Kubernetes)
 	})}
 	return a, nil
 }
 
-// CheckProfiles verifies the pair before any recovered bytes reach disk.
+// CheckProfiles verifies the pair before use.
 // It does not consult the workstation environment or invoke client tools.
 func CheckProfiles(c intent.Config, talos, kube []byte) error {
 	return CheckProfilesAt(c, talos, kube, time.Time{}, time.Time{})
@@ -298,23 +261,22 @@ func verify(c intent.Config, a Access, t talosFile, k kubeFile, talosTime, kubeT
 	return a, nil
 }
 
-// KubernetesProfile returns only the location and selected context after
-// confirming that the dedicated file still matches the verified credential.
-func (a Access) KubernetesProfile() (path, context string, err error) {
-	b, e := credential(a.kubePath)
-	defer clear(b)
-	if e != nil || sha256.Sum256(b) != a.kubeHash {
-		return "", "", ErrProfile
+func (a Access) validKubernetes() bool {
+	return a.profiles != nil && sha256.Sum256(a.profiles.Kubernetes) == a.kubeHash
+}
+
+// KubernetesConfig returns a verified copy for the native client.
+func (a Access) KubernetesConfig() ([]byte, error) {
+	if !a.validKubernetes() {
+		return nil, ErrProfile
 	}
-	return a.kubePath, a.kubeContext, nil
+	return bytes.Clone(a.profiles.Kubernetes), nil
 }
 
 // TalosClient returns the verified profile bytes. Clear the bytes after use.
 func (a Access) TalosClient() (config []byte, context string, err error) {
-	b, err := credential(a.talosPath)
-	if err != nil || sha256.Sum256(b) != a.talosHash {
-		clear(b)
+	if a.profiles == nil || sha256.Sum256(a.profiles.Talos) != a.talosHash {
 		return nil, "", ErrProfile
 	}
-	return b, a.talosContext, nil
+	return bytes.Clone(a.profiles.Talos), a.talosContext, nil
 }

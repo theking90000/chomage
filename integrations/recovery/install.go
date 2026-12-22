@@ -125,8 +125,8 @@ func writeFile(dir int, base string, data []byte) error {
 	return nil
 }
 
-// Install publishes a complete private profile in one no-replace rename.
-// Missing parent directories are created privately. Existing credentials
+// Install publishes the public OpenSSH files in one no-replace rename.
+// Missing parent directories are created privately. Existing files
 // cannot be overwritten, merged or replaced, including during concurrent runs.
 func Install(dir string, files map[string][]byte) error {
 	if !validFiles(files) {

@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -224,21 +222,12 @@ func TestAccessRefusesDefaults(t *testing.T) {
 	c, _ := newFake(t)
 	t.Setenv("TALOSCONFIG", "")
 	t.Setenv("KUBECONFIG", "")
-	if _, err := InDirectory(c, ""); err == nil {
+	if _, err := WithProfiles(c, nil); err == nil {
 		t.Fatal("accepted implicit profiles")
 	}
-	path := filepath.Join(t.TempDir(), "kubeconfig")
-	if err := os.WriteFile(path, []byte("users:\n- name: admin\n  user:\n    exec: {command: UNPRINTABLE}\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readAccess(path, new(kubeFile)); err == nil || strings.Contains(err.Error(), "UNPRINTABLE") {
+	raw := []byte("users:\n- name: admin\n  user:\n    exec: {command: UNPRINTABLE}\n")
+	if _, err := parseAccess(raw, new(kubeFile)); err == nil || strings.Contains(err.Error(), "UNPRINTABLE") {
 		t.Fatal("executable profile or data leak")
-	}
-	if err := os.Chmod(path, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := credential(path); err == nil {
-		t.Fatal("permissions too broad")
 	}
 }
 

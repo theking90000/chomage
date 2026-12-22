@@ -2,8 +2,11 @@ package delivery
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -116,9 +120,7 @@ func sessionFiles(t *testing.T, c intent.Config) credentials {
 	dir := t.TempDir()
 	must(t, os.Chmod(dir, 0700))
 	hosts := []byte("git.example.org ssh-ed25519 synthetic\n")
-	reader := []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n" + marker)
-	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), hosts, 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "git-reader"), reader, 0600))
+	reader := installReader(t, dir, hosts)
 	a, err := lockCredentials(c, dir, reader, hosts)
 	must(t, err)
 	t.Cleanup(a.close)
@@ -351,4 +353,20 @@ func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([
 		return nil, err
 	}
 	return k.planInventory(ctx, objects, live)
+}
+
+func installReader(t *testing.T, dir string, hosts []byte) []byte {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	defer clear(priv)
+	key, err := ssh.MarshalPrivateKey(priv, "local")
+	must(t, err)
+	reader := pem.EncodeToMemory(key)
+	t.Cleanup(func() { clear(reader) })
+	public, err := ssh.NewPublicKey(pub)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), hosts, 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "git-reader.pub"), ssh.MarshalAuthorizedKey(public), 0600))
+	return reader
 }

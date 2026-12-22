@@ -7,8 +7,7 @@ and, for live bootstrap, a derived WireGuard management interface.
 Waiting worker declarations remain outside the first control plane's
 installation view. The CLI rechecks the full published revision before
 dispatch. A bound cluster or worker join cannot initialize etcd.
-The caller supplies a private temporary directory containing the two initial
-clients. The helper validates both CA pins, certificates, roles and endpoints
+The caller supplies the two initial client profiles in memory. The helper validates both CA pins, certificates, roles and endpoints
 and builds the native Talos and Kubernetes clients from the verified bytes. It has no install,
 upgrade, snapshot restore, reset, Git or Flux operation.
 

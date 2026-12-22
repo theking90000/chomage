@@ -4,62 +4,55 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/theking90000/chomage/integrations/host"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
 func TestMemoryProfile(t *testing.T) {
-	dirBase, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := &Session{
-		temp:   dirBase,
+		pair:   &observe.Profiles{Talos: []byte("talos payload"), Kubernetes: []byte("kube payload")},
 		public: map[string]string{"git-reader": "public reader", "git-bootstrap": "public publisher"},
 		files: map[string][]byte{
 			"git-reader":    []byte("reader payload"),
 			"git-bootstrap": []byte("publisher payload"),
 			"known_hosts":   []byte("host pin"),
-			"kubeconfig":    []byte("kube payload"),
-			"talosconfig":   []byte("talos payload"),
 		},
 	}
 	defer s.Close()
-	dir, err := s.memoryProfile(filepath.Join(s.temp, "publisher"), s.files)
-	if err != nil {
-		t.Fatal(err)
+	reader, err := s.Reader()
+	if err != nil || reader.Bootstrap != nil {
+		t.Fatal("expected only the reader", err)
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 3 {
-		t.Fatal("unexpected session files", err)
+	publisher, err := s.Publisher()
+	if err != nil || !bytes.Equal(publisher.Bootstrap, s.files["git-bootstrap"]) {
+		t.Fatal("missing publisher", err)
 	}
-	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		b, err := os.ReadFile(path)
-		want := s.public[entry.Name()] + "\n"
-		if entry.Name() == "known_hosts" {
-			want = "host pin"
+	for dir, count := range map[string]int{reader.Dir: 2, publisher.Dir: 3} {
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != count {
+			t.Fatal("unexpected session files", err)
 		}
-		if err != nil || string(b) != want {
-			t.Fatal("unexpected disk projection", entry.Name())
-		}
-	}
-	for name, want := range s.files {
-		b, ok := host.Memory(filepath.Join(dir, name))
-		if !ok || !bytes.Equal(b, want) {
-			t.Fatal("missing session entry", name)
-		}
-		clear(b)
-		if len(bytes.Trim(want, "\x00")) == 0 {
-			t.Fatal("returned session storage")
+		for _, entry := range entries {
+			b, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			want := s.public[strings.TrimSuffix(entry.Name(), ".pub")] + "\n"
+			if entry.Name() == "known_hosts" {
+				want = "host pin"
+			}
+			if err != nil || string(b) != want {
+				t.Fatal("unexpected disk projection", entry.Name())
+			}
 		}
 	}
-	if b, ok := host.Memory(filepath.Join(dir, "git-writer")); !ok || b != nil {
-		t.Fatal("unissued identity accepted")
-	}
+	pair := s.Clients()
 	s.Close()
-	if _, ok := host.Memory(filepath.Join(dir, "git-reader")); ok {
-		t.Fatal("closed session still registered")
+	for _, raw := range [][]byte{pair.Talos, pair.Kubernetes, reader.Reader, publisher.Bootstrap} {
+		if len(raw) == 0 || len(bytes.Trim(raw, "\x00")) != 0 {
+			t.Fatal("session did not clear credential")
+		}
+	}
+	if _, err := os.Stat(reader.Dir); !os.IsNotExist(err) {
+		t.Fatal("temporary directory survived session")
 	}
 }

@@ -36,7 +36,7 @@ func memberOrder(desired intent.Config, registered map[string]intent.Machine, pr
 
 func (i *installer) join(ctx context.Context, state intent.Installation) error {
 	name := state.Joining
-	m, err := i.ops.machine(ctx, i.desired, i.dir, name)
+	m, err := i.ops.machine(ctx, i.desired, i.pair, name)
 	fresh := errors.Is(err, observe.ErrTalosUnavailable)
 	if i.opts.PlanOnly {
 		if fresh {
@@ -84,7 +84,7 @@ func (i *installer) finishJoin(ctx context.Context, state intent.Installation, m
 	state.Machines[name] = m
 	state.Pending = intent.Installing
 	c := state.View(i.desired)
-	installed, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, i.dir) })
+	installed, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.joined(ctx, c, i.pair) })
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func (i *installer) finishJoin(ctx context.Context, state intent.Installation, m
 }
 
 func (i *installer) preparePeers(ctx context.Context, c intent.Config) error {
-	return i.ops.peers(ctx, c, i.dir, peering.Review{
+	return i.ops.peers(ctx, c, i.pair, peering.Review{
 		Verify:  i.verify,
 		Confirm: func(ctx context.Context, _, _ string) error { return i.verify(ctx) },
 		Plan: func(ctx context.Context, host string, raw []byte) (talosconfig.PeerChange, error) {
@@ -110,7 +110,7 @@ func (i *installer) preparePeers(ctx context.Context, c intent.Config) error {
 
 // Before interrupting Debian or sending an installer, those members must
 // already have the exact public peer sets that will admit this member.
-func checkExisting(ctx context.Context, c intent.Config, dir string) error {
+func checkExisting(ctx context.Context, c intent.Config, pair *observe.Profiles) error {
 	existing, _, err := c.JoinNetworks()
 	if err != nil {
 		return err
@@ -119,19 +119,19 @@ func checkExisting(ctx context.Context, c intent.Config, dir string) error {
 	for name := range existing.Machines {
 		extended[name] = true
 	}
-	a, err := observe.InDirectory(existing, dir)
+	a, err := observe.WithProfiles(existing, pair)
 	if err != nil {
 		return err
 	}
 	return a.CheckMembers(ctx, c, extended)
 }
 
-func joined(ctx context.Context, c intent.Config, dir string) (string, error) {
+func joined(ctx context.Context, c intent.Config, pair *observe.Profiles) (string, error) {
 	prior, _, err := c.JoinNetworks()
 	if err != nil {
 		return "", err
 	}
-	a, err := observe.InDirectory(prior, dir)
+	a, err := observe.WithProfiles(prior, pair)
 	if err != nil {
 		return "", err
 	}

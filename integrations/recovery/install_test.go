@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const sentinel = "synthetic-secret"
+const sentinel = "synthetic-public"
 
 func must(t testing.TB, err error) {
 	t.Helper()
@@ -21,7 +21,7 @@ func must(t testing.TB, err error) {
 }
 
 func fakeFiles(tag string) map[string][]byte {
-	return map[string][]byte{"talosconfig": []byte(sentinel + tag), "kubeconfig": []byte(tag + sentinel)}
+	return map[string][]byte{"known_hosts": []byte(sentinel + tag), "git-reader.pub": []byte(tag + sentinel)}
 }
 
 func assertFile(t *testing.T, name string, data []byte, mode os.FileMode) {
@@ -52,7 +52,7 @@ func TestInstallAndReplay(t *testing.T) {
 	}
 	grant := filepath.Join(path, "grants.json")
 	must(t, os.WriteFile(grant, []byte("only local"), 0600))
-	config := filepath.Join(path, "kubeconfig")
+	config := filepath.Join(path, "git-reader.pub")
 	must(t, os.Chmod(config, 0400))
 	before, err := os.Stat(config)
 	must(t, err)
@@ -65,7 +65,7 @@ func TestInstallAndReplay(t *testing.T) {
 	if err := Install(path, fakeFiles("replacement")); !errors.Is(err, errExisting) {
 		t.Fatal("conflicting profile accepted")
 	}
-	assertFile(t, config, files["kubeconfig"], 0400)
+	assertFile(t, config, files["git-reader.pub"], 0400)
 	assertFile(t, grant, []byte("only local"), 0600)
 }
 
@@ -80,8 +80,10 @@ func TestRefuseUnsafeDestinations(t *testing.T) {
 			t.Fatal("unsafe profile path accepted")
 		}
 	}
-	if err := Install(filepath.Join(root, "lab"), map[string][]byte{"../x": []byte(sentinel)}); !errors.Is(err, errFiles) {
-		t.Fatal("unsafe credential path accepted")
+	for _, name := range []string{"../x", "git-reader", "git-bootstrap", "kubeconfig", "talosconfig"} {
+		if err := Install(filepath.Join(root, "lab"), map[string][]byte{name: []byte(sentinel)}); !errors.Is(err, errFiles) {
+			t.Fatal("unsafe credential path accepted", name)
+		}
 	}
 	entries, err := os.ReadDir(root)
 	must(t, err)
@@ -120,12 +122,12 @@ func TestRefuseUnsafeExistingProfiles(t *testing.T) {
 			root := t.TempDir()
 			profile := filepath.Join(root, "lab")
 			must(t, os.Mkdir(profile, 0700))
-			first, second := filepath.Join(profile, "talosconfig"), filepath.Join(profile, "kubeconfig")
+			first, second := filepath.Join(profile, "known_hosts"), filepath.Join(profile, "git-reader.pub")
 			if variant != "empty" {
-				must(t, os.WriteFile(first, files["talosconfig"], 0600))
+				must(t, os.WriteFile(first, files["known_hosts"], 0600))
 			}
 			target := filepath.Join(root, "other")
-			must(t, os.WriteFile(target, files["kubeconfig"], 0600))
+			must(t, os.WriteFile(target, files["git-reader.pub"], 0600))
 			switch variant {
 			case "empty", "partial":
 			case "symlink":
@@ -137,20 +139,20 @@ func TestRefuseUnsafeExistingProfiles(t *testing.T) {
 			case "directory-as-file":
 				must(t, os.Mkdir(second, 0700))
 			case "directory-mode":
-				must(t, os.WriteFile(second, files["kubeconfig"], 0600))
+				must(t, os.WriteFile(second, files["git-reader.pub"], 0600))
 				must(t, os.Chmod(profile, 0755))
 			case "file-mode":
-				must(t, os.WriteFile(second, files["kubeconfig"], 0600))
+				must(t, os.WriteFile(second, files["git-reader.pub"], 0600))
 				must(t, os.Chmod(second, 0644))
 			case "wrong-bytes":
-				must(t, os.WriteFile(second, bytes.Repeat([]byte{'x'}, len(files["kubeconfig"])), 0600))
+				must(t, os.WriteFile(second, bytes.Repeat([]byte{'x'}, len(files["git-reader.pub"])), 0600))
 			}
 			if err := Install(profile, files); !errors.Is(err, errExisting) {
 				t.Fatal("unsafe or partial profile was accepted")
 			}
-			assertFile(t, target, files["kubeconfig"], 0600)
+			assertFile(t, target, files["git-reader.pub"], 0600)
 			if variant != "empty" {
-				assertFile(t, first, files["talosconfig"], 0600)
+				assertFile(t, first, files["known_hosts"], 0600)
 			}
 			if variant == "empty" || variant == "partial" {
 				if _, err := os.Lstat(second); !os.IsNotExist(err) {
@@ -166,7 +168,7 @@ func TestConcurrentInstallPublishesOneCompleteProfile(t *testing.T) {
 	dir := filepath.Join(root, "lab")
 	abandoned := filepath.Join(root, ".recovery-failed")
 	must(t, os.Mkdir(abandoned, 0700))
-	must(t, os.WriteFile(filepath.Join(abandoned, "talosconfig"), []byte("old"), 0600))
+	must(t, os.WriteFile(filepath.Join(abandoned, "known_hosts"), []byte("old"), 0600))
 	const attempts = 16
 	files := []map[string][]byte{fakeFiles("blue"), fakeFiles("green")}
 	type result struct {
@@ -204,7 +206,7 @@ func TestConcurrentInstallPublishesOneCompleteProfile(t *testing.T) {
 	for name, data := range files[winner] {
 		assertFile(t, filepath.Join(dir, name), data, 0600)
 	}
-	assertFile(t, filepath.Join(abandoned, "talosconfig"), []byte("old"), 0600)
+	assertFile(t, filepath.Join(abandoned, "known_hosts"), []byte("old"), 0600)
 	entries, err := os.ReadDir(root)
 	must(t, err)
 	if len(entries) != 2 {

@@ -65,7 +65,8 @@ func probePods(ctx context.Context, a observe.Access, ns string) (map[string]str
 // An API/exec error, missing permission or missing ping output is unknown.
 // Only a completed ping with explicit packet loss can trigger a trial.
 func probeForwarding(ctx context.Context, a observe.Access, ns, pod, link, dst string) (bool, error) {
-	path, _, err := a.KubernetesProfile()
+	rawConfig, err := a.KubernetesConfig()
+	defer clear(rawConfig)
 	if err != nil || pod == "" {
 		return false, errProbe
 	}
@@ -76,18 +77,18 @@ func probeForwarding(ctx context.Context, a observe.Access, ns, pod, link, dst s
 	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
 		return false, errProbe
 	}
-	home := filepath.Dir(path)
-	if b, ok := host.Memory(path); ok {
-		defer clear(b)
-		f, err := host.Seal(b)
-		if err != nil {
-			return false, errProbe
-		}
-		defer f.Close()
-		cmd.ExtraFiles = []*os.File{f}
-		path = host.ChildFile
+	f, err := host.CredentialPipe(rawConfig)
+	if err != nil {
+		return false, errProbe
 	}
-	cmd.Env = management.Environment(ctx, []string{"KUBECONFIG=" + path, "HOME=" + home, "PATH=/usr/bin:/bin", "LC_ALL=C"})
+	defer f.Close()
+	cmd.ExtraFiles = []*os.File{f}
+	home, err := os.MkdirTemp("", "chomage-probe-")
+	if err != nil {
+		return false, errProbe
+	}
+	defer os.RemoveAll(home)
+	cmd.Env = management.Environment(ctx, []string{"KUBECONFIG=" + host.ChildFile, "HOME=" + home, "PATH=/usr/bin:/bin", "LC_ALL=C"})
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return false, errProbe

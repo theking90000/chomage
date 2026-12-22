@@ -25,22 +25,22 @@ type proof struct {
 }
 
 type operations struct {
-	replacement func(context.Context, intent.Config, string, string) (replacement, error)
+	replacement func(context.Context, intent.Config, *observe.Profiles, string) (replacement, error)
 	removeVoter func(context.Context, intent.Config, observe.Access, uint64) error
 	deleteNode  func(context.Context, observe.Access, string, []byte) error
 	beforeJoin  func(context.Context, *installer, intent.Config) (string, error)
-	machine     func(context.Context, intent.Config, string, string) (intent.Machine, error)
-	membership  func(context.Context, intent.Config, string) (observe.Membership, error)
+	machine     func(context.Context, intent.Config, *observe.Profiles, string) (intent.Machine, error)
+	membership  func(context.Context, intent.Config, *observe.Profiles) (observe.Membership, error)
 	probe       hostProbe
 	host        hostVerification
 	inspect     func(context.Context, debian.Target, []byte) (debian.Facts, error)
 	fetch       func(context.Context, artifacts.Release) (string, error)
 	boot        func(context.Context, debian.RAMBootRequest, []byte) error
-	check       func(context.Context, intent.Config, string) (proof, error)
-	ready       func(context.Context, intent.Config, string) (string, error)
-	members     func(context.Context, intent.Config, string) error
-	joined      func(context.Context, intent.Config, string) (string, error)
-	peers       func(context.Context, intent.Config, string, peering.Review) error
+	check       func(context.Context, intent.Config, *observe.Profiles) (proof, error)
+	ready       func(context.Context, intent.Config, *observe.Profiles) (string, error)
+	members     func(context.Context, intent.Config, *observe.Profiles) error
+	joined      func(context.Context, intent.Config, *observe.Profiles) (string, error)
+	peers       func(context.Context, intent.Config, *observe.Profiles, peering.Review) error
 }
 
 func realOperations() operations {
@@ -62,13 +62,13 @@ func realOperations() operations {
 			return debian.Inspect(ctx, t, key)
 		},
 		fetch: fetch, boot: debian.BootRAM,
-		check: func(ctx context.Context, c intent.Config, dir string) (proof, error) {
-			p, err := commission.Check(ctx, c, dir)
+		check: func(ctx context.Context, c intent.Config, pair *observe.Profiles) (proof, error) {
+			p, err := commission.Check(ctx, c, pair)
 			if err != nil {
 				return proof{}, err
 			}
 			return proof{boot: p.BootID(), start: func(ctx context.Context, next intent.Config, verify func(context.Context) error) error {
-				return commission.Bootstrap(ctx, next, dir, p, verify)
+				return commission.Bootstrap(ctx, next, pair, p, verify)
 			}}, nil
 		},
 		ready:   commission.Ready,

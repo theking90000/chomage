@@ -7,10 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 
 	"filippo.io/age"
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	"github.com/theking90000/chomage/integrations/gitaccess"
 	"github.com/theking90000/chomage/integrations/host"
 	"github.com/theking90000/chomage/integrations/recovery"
 )
@@ -25,12 +26,14 @@ type Session struct {
 	runtime          *intent.Config
 	ring             intent.KeySet
 	temp             string
+	pair             *observe.Profiles
+	gateways         map[string]*observe.Profiles
 }
 
 func (s *Session) Close() {
-	if s.temp != "" {
-		host.Forget(filepath.Join(s.temp, "platform"))
-		host.Forget(filepath.Join(s.temp, "publisher"))
+	s.pair.Clear()
+	for _, pair := range s.gateways {
+		pair.Clear()
 	}
 	wipe(s.files)
 	wipe(s.wire)
@@ -49,33 +52,55 @@ func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}
-	var name string
+	var raw []byte
 	switch tool {
 	case "kubectl":
-		name = "kubeconfig"
+		raw = s.pair.Kubernetes
 	case "talosctl":
-		name = "talosconfig"
+		raw = s.pair.Talos
 	default:
 		return nil, errors.New("unknown platform client")
 	}
-	raw := s.files[name]
 	if len(raw) == 0 {
 		return nil, errors.New("platform client has not been issued")
 	}
-	return host.Seal(raw)
+	return host.CredentialPipe(raw)
 }
 
-// Runtime exposes only the client pair and Git reader for this invocation.
-func (s *Session) Runtime() (string, error) {
-	return s.project("platform", "known_hosts", "git-reader", "kubeconfig", "talosconfig")
+// Clients borrows the current gateway's profiles for this invocation.
+func (s *Session) Clients() *observe.Profiles {
+	return s.pair
 }
+
+func (s *Session) Reader() (gitaccess.Profile, error) { return s.gitProfile(false) }
 
 // Publisher supplies the CLI push identity only to explicit Git editing commands.
-func (s *Session) Publisher() (string, error) {
-	if !s.HasPublisher() {
-		return "", errors.New("publication requires the Git writer and Flux reader")
+func (s *Session) Publisher() (gitaccess.Profile, error) { return s.gitProfile(true) }
+
+// Only public host and identity files go to OpenSSH. The signing key for
+// each command stays in memory and is cleared by Session.Close.
+func (s *Session) gitProfile(publish bool) (gitaccess.Profile, error) {
+	base, err := s.Scratch()
+	if err != nil {
+		return gitaccess.Profile{}, err
 	}
-	return s.project("publisher", "known_hosts", "git-reader", "git-bootstrap")
+	p := gitaccess.Profile{Dir: filepath.Join(base, "read"), Reader: s.files["git-reader"]}
+	if len(p.Reader) == 0 || s.public["git-reader"] == "" {
+		return gitaccess.Profile{}, errors.New("missing Git reader")
+	}
+	public := map[string][]byte{"known_hosts": s.files["known_hosts"], "git-reader.pub": []byte(s.public["git-reader"] + "\n")}
+	if publish {
+		if !s.HasPublisher() || s.public["git-bootstrap"] == "" {
+			return gitaccess.Profile{}, errors.New("publication requires the Git writer and Flux reader")
+		}
+		p.Dir = filepath.Join(base, "publish")
+		p.Bootstrap = s.files["git-bootstrap"]
+		public["git-bootstrap.pub"] = []byte(s.public["git-bootstrap"] + "\n")
+	}
+	if err := recovery.Install(p.Dir, public); err != nil {
+		return gitaccess.Profile{}, err
+	}
+	return p, nil
 }
 
 // Scratch is a private directory scoped to the current session.
@@ -85,7 +110,9 @@ func (s *Session) Scratch() (string, error) {
 		return "", errors.New("closed credential session")
 	}
 	if s.temp == "" {
-		base, err := host.ScratchBase()
+		// Keep Unix socket paths short and resolve macOS's /tmp symlink
+		// before the no-follow directory checks in recovery.Install.
+		base, err := filepath.EvalSymlinks("/tmp")
 		if err != nil {
 			return "", err
 		}
@@ -96,27 +123,6 @@ func (s *Session) Scratch() (string, error) {
 		s.temp = tmp
 	}
 	return s.temp, nil
-}
-
-func (s *Session) project(dir string, names ...string) (string, error) {
-	if _, err := s.Scratch(); err != nil {
-		return "", err
-	}
-	material := map[string][]byte{}
-	for _, name := range names {
-		b := s.files[name]
-		if len(b) > 0 {
-			material[name] = b
-		}
-	}
-	path := filepath.Join(s.temp, dir)
-	if runtime.GOOS == "darwin" {
-		return s.memoryProfile(path, material)
-	}
-	if err := recovery.Install(path, material); err != nil {
-		return "", err
-	}
-	return path, nil
 }
 
 // DeliveryKeys returns only the identities projected into the cluster.
@@ -153,23 +159,4 @@ func (s *Session) Hint(out io.Writer) {
 			fmt.Fprintf(out, "\n%s\n%s\n", item.description, key)
 		}
 	}
-}
-
-// OpenSSH needs a pinned host file and a public identity to select the
-// corresponding agent key. Only these public values may reach local storage.
-func (s *Session) memoryProfile(path string, material map[string][]byte) (string, error) {
-	public := map[string][]byte{"known_hosts": material["known_hosts"]}
-	for _, role := range []string{"git-reader", "git-bootstrap"} {
-		if material[role] != nil {
-			if s.public[role] == "" {
-				return "", errors.New("missing public Git identity")
-			}
-			public[role] = []byte(s.public[role] + "\n")
-		}
-	}
-	if err := recovery.Install(path, public); err != nil {
-		return "", err
-	}
-	host.Register(path, material)
-	return path, nil
 }

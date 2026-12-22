@@ -13,6 +13,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
 var errDesired = errors.New("instance differs from the verified declarations or encrypted Key resources")
@@ -23,7 +24,7 @@ func (s *Session) MachineSSH() []byte {
 }
 
 func (s *Session) matches(c intent.Config) bool {
-	return s != nil && s.runtime != nil && runtimeSubset(*s.runtime, c)
+	return s != nil && s.runtime != nil && s.pair != nil && runtimeSubset(*s.runtime, c)
 }
 
 // A runtime projection can resolve unknown hardware and omit waiting
@@ -77,18 +78,22 @@ func clientRequest(c intent.Config, signers []byte) (talosconfig.Request, error)
 
 // Client profiles combine the declared endpoint with credentials issued by
 // the existing signers. These profiles live only for this invocation.
-func issueClients(ctx context.Context, c *intent.Config, signers []byte, dst map[string][]byte) error {
-	r, err := clientRequest(*c, signers)
+func (s *Session) issueClients(ctx context.Context, c *intent.Config) (*observe.Profiles, error) {
+	r, err := clientRequest(*c, s.files["talos-secrets.yaml"])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pins, tc, kc, err := talosconfig.InitialClients(ctx, r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c.Cluster.Trust = pins
-	dst["talosconfig"], dst["kubeconfig"] = tc, kc
-	return nil
+	if err := observe.CheckProfiles(*c, tc, kc); err != nil {
+		clear(tc)
+		clear(kc)
+		return nil, err
+	}
+	return &observe.Profiles{Talos: tc, Kubernetes: kc}, nil
 }
 
 // KubernetesTLS supplies only the verified invocation's client credential
@@ -97,7 +102,7 @@ func (s *Session) KubernetesTLS(c intent.Config) (*tls.Config, error) {
 	if !s.matches(c) {
 		return nil, errDesired
 	}
-	cfg, err := clientcmd.RESTConfigFromKubeConfig(s.files["kubeconfig"])
+	cfg, err := clientcmd.RESTConfigFromKubeConfig(s.pair.Kubernetes)
 	if err != nil || cfg.Insecure || cfg.ServerName != intent.KubernetesServerName || len(cfg.CAData) == 0 || len(cfg.CertData) == 0 || len(cfg.KeyData) == 0 {
 		return nil, errDesired
 	}
@@ -109,7 +114,7 @@ func (s *Session) KubernetesTLS(c intent.Config) (*tls.Config, error) {
 }
 
 func (s *Session) installationMatches(c intent.Config) bool {
-	return s.matches(c) && c.ValidateCredentials() == nil && s.files["talosconfig"] != nil && s.files["kubeconfig"] != nil
+	return s.matches(c) && c.ValidateCredentials() == nil
 }
 
 // MachineConfig renders only for a caller-verified in-memory installation

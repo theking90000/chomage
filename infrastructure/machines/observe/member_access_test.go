@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -31,11 +29,8 @@ func TestNativeMemberObservationUsesOnlyTheVerifiedHub(t *testing.T) {
 	c.Cluster.Trust.TalosCA, c.Cluster.Trust.KubernetesCA = trust.TalosCA, trust.KubernetesCA
 	prior, desired := memberViews(t, c)
 	checkOperatorProfiles(t, c, tc, kc)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "talosconfig")
-	mustMember(t, os.WriteFile(path, tc, 0600))
-	mustMember(t, os.WriteFile(filepath.Join(dir, "kubeconfig"), kc, 0600))
-	a, err := InDirectory(prior, dir)
+	pair := &Profiles{Talos: tc, Kubernetes: kc}
+	a, err := WithProfiles(prior, pair)
 	mustMember(t, err)
 	raw, context, err := a.TalosClient()
 	mustMember(t, err)
@@ -63,7 +58,7 @@ func TestNativeMemberObservationUsesOnlyTheVerifiedHub(t *testing.T) {
 	if boot, err := buildCheck(t, c, nil).observe(ctx, memberTranscript(t, desired)); err != nil || boot != westBoot {
 		t.Fatal("joined worker", err)
 	}
-	mustMember(t, os.WriteFile(path, []byte("UNPRINTABLE"), 0600))
+	pair.Talos = []byte("UNPRINTABLE")
 	if !bytes.Equal(raw, tc) {
 		t.Fatal("credential was reopened after verification")
 	}

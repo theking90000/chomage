@@ -8,7 +8,7 @@ import (
 
 func TestChildCredential(t *testing.T) {
 	const data = "test payload"
-	f, err := Seal([]byte(data))
+	f, err := CredentialPipe([]byte(data))
 	if err != nil {
 		t.Fatal(err)
 	}

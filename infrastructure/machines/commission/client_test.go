@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
 func must(t *testing.T, err error) {
@@ -20,12 +19,12 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func syntheticClients(t *testing.T) (intent.Config, string) {
+func syntheticClients(t *testing.T) (intent.Config, *observe.Profiles) {
 	t.Helper()
 	return syntheticClientsAt(t, ip)
 }
 
-func syntheticClientsAt(t *testing.T, endpoint string) (intent.Config, string) {
+func syntheticClientsAt(t *testing.T, endpoint string) (intent.Config, *observe.Profiles) {
 	t.Helper()
 
 	c := inventory(t)
@@ -36,112 +35,54 @@ func syntheticClientsAt(t *testing.T, endpoint string) (intent.Config, string) {
 		Name: c.Cluster.Name, Role: "controlplane", Endpoint: netip.MustParseAddr(endpoint), TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes, Secrets: secrets,
 	})
 	must(t, err)
-	defer clear(tc)
-	defer clear(kc)
+	t.Cleanup(func() { clear(tc); clear(kc) })
 	c.Cluster.Trust = trust
 	c.Cluster.Trust.Pending = intent.Installing
-	dir := t.TempDir()
-	must(t, os.Chmod(dir, 0700))
-	must(t, os.WriteFile(filepath.Join(dir, "talosconfig"), tc, 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "kubeconfig"), kc, 0600))
-	return c, dir
+	return c, &observe.Profiles{Talos: tc, Kubernetes: kc}
 }
 
 func TestNativeProfiles(t *testing.T) {
-	c, dir := syntheticClients(t)
+	c, pair := syntheticClients(t)
 	t.Setenv("PATH", t.TempDir())
-	s, err := open(t.Context(), c, dir, intent.Installing)
+	s, err := open(t.Context(), c, pair, intent.Installing)
 	must(t, err)
 	defer s.close()
-	for _, file := range []string{"talosconfig", "kubeconfig"} {
-		path := filepath.Join(dir, file)
-		raw, err := os.ReadFile(path)
-		must(t, err)
-		must(t, os.WriteFile(path, []byte("REPLACED"), 0600))
-		if _, err = open(t.Context(), c, dir, intent.Installing); !errors.Is(err, ErrProfile) {
-			t.Fatal("changed credentials accepted")
+	for _, invalid := range [][]byte{nil, []byte("REPLACED"), make([]byte, intent.MaxDocument+1)} {
+		for _, bad := range []*observe.Profiles{{Talos: invalid, Kubernetes: pair.Kubernetes}, {Talos: pair.Talos, Kubernetes: invalid}} {
+			if _, err := open(t.Context(), c, bad, intent.Installing); !errors.Is(err, ErrProfile) {
+				t.Fatal("invalid credentials accepted")
+			}
 		}
-		must(t, os.WriteFile(path, raw, 0600))
-		clear(raw)
-	}
-}
-func TestPrivateInputBoundaries(t *testing.T) {
-	for _, test := range []string{"missing", "symlink", "hardlink", "directory", "perms", "public", "parent", "empty", "large", "relative", "not-clean"} {
-		t.Run(test, func(t *testing.T) {
-			dir := t.TempDir()
-			must(t, os.Chmod(dir, 0700))
-			path := filepath.Join(dir, "kubeconfig")
-			other := filepath.Join(dir, "talosconfig")
-			must(t, os.WriteFile(other, []byte("synthetic"), 0400))
-			switch test {
-			case "missing":
-			case "symlink":
-				must(t, os.Symlink(other, path))
-			case "hardlink":
-				must(t, os.Link(other, path))
-			case "directory":
-				must(t, os.Mkdir(path, 0700))
-			default:
-				must(t, os.WriteFile(path, []byte("synthetic"), 0600))
-				switch test {
-				case "perms":
-					must(t, os.Chmod(path, 0644))
-				case "public":
-					must(t, os.Chmod(dir, 0755))
-				case "parent":
-					alias := filepath.Join(t.TempDir(), "alias")
-					must(t, os.Symlink(dir, alias))
-					dir = alias
-				case "empty":
-					must(t, os.Truncate(path, 0))
-				case "large":
-					must(t, os.Truncate(path, intent.MaxDocument+1))
-				case "relative":
-					dir = "."
-				case "not-clean":
-					dir += "/."
-				}
-			}
-			if tc, kc, err := private(dir); !errors.Is(err, ErrProfile) || tc != nil || kc != nil {
-				t.Fatal("unsafe profile accepted")
-			}
-		})
 	}
 }
 
-// Only synthetic scripts are on PATH for the public entry point drill.
-// Scripts verify explicit selectors and sealed files without reading keys.
 func TestPublicCommissioningUsesPrivateOperatorEndpoint(t *testing.T) {
-	c, dir := syntheticClientsAt(t, nodeIP)
+	c, pair := syntheticClientsAt(t, nodeIP)
 	c = withTunnel(t, c)
 	ctx := t.Context()
 	t.Setenv("PATH", t.TempDir())
-	native, err := open(ctx, c, dir, intent.Installing)
+	native, err := open(ctx, c, pair, intent.Installing)
 	must(t, err)
 	defer native.close()
 	if native.m.nodeIP != nodeIP {
 		t.Fatal("wrong native endpoint")
 	}
 	c.Cluster.Trust.Pending = intent.StartingEtcd
-	for _, file := range []string{"talosconfig", "kubeconfig"} {
-		path := filepath.Join(dir, file)
-		raw, err := os.ReadFile(path)
-		must(t, err)
-		defer clear(raw)
-		changed := bytes.ReplaceAll(raw, []byte(nodeIP), []byte(ip))
-		defer clear(changed)
-		must(t, os.WriteFile(path, changed, 0600))
-		if uid, err := Ready(ctx, c, dir); uid != "" || !errors.Is(err, ErrProfile) {
-			t.Fatal("management endpoint accepted", file, err)
+	for _, raw := range []*[]byte{&pair.Talos, &pair.Kubernetes} {
+		original := *raw
+		*raw = bytes.ReplaceAll(original, []byte(nodeIP), []byte(ip))
+		if uid, err := Ready(ctx, c, pair); uid != "" || !errors.Is(err, ErrProfile) {
+			t.Fatal("management endpoint accepted", err)
 		}
-		must(t, os.WriteFile(path, raw, 0600))
+		clear(*raw)
+		*raw = original
 	}
 }
 
 func TestNativeProfileProofBinding(t *testing.T) {
-	c, dir := syntheticClients(t)
+	c, pair := syntheticClients(t)
 	ctx := t.Context()
-	first, err := open(ctx, c, dir, intent.Installing)
+	first, err := open(ctx, c, pair, intent.Installing)
 	must(t, err)
 	defer first.close()
 	mock, _ := fixture(t, false)
@@ -156,11 +97,11 @@ func TestNativeProfileProofBinding(t *testing.T) {
 		} else {
 			changed.Cluster.Trust.KubernetesCA = "sha256:" + strings.Repeat("d", 64)
 		}
-		if err := Bootstrap(ctx, changed, dir, p, currentReservation); !errors.Is(err, ErrProfile) {
+		if err := Bootstrap(ctx, changed, pair, p, currentReservation); !errors.Is(err, ErrProfile) {
 			t.Fatal("wrong CA accepted", err)
 		}
 	}
-	second, err := open(ctx, c, dir, intent.StartingEtcd)
+	second, err := open(ctx, c, pair, intent.StartingEtcd)
 	must(t, err)
 	defer second.close()
 	if first.binding != second.binding {

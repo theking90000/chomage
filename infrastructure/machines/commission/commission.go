@@ -14,6 +14,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
+	"github.com/theking90000/chomage/infrastructure/machines/observe"
 )
 
 var (
@@ -53,8 +54,8 @@ func (p *Proof) BootID() string {
 }
 
 // Check is read-only. Only installing can produce a bootstrap proof.
-func Check(ctx context.Context, c intent.Config, dir string) (*Proof, error) {
-	s, err := open(ctx, c, dir, intent.Installing)
+func Check(ctx context.Context, c intent.Config, pair *observe.Profiles) (*Proof, error) {
+	s, err := open(ctx, c, pair, intent.Installing)
 	if err != nil {
 		return nil, err
 	}
@@ -90,11 +91,11 @@ func (s *session) recheck(p *Proof) error {
 
 // Bootstrap consumes an in-memory proof and never retries the RPC.
 // A nil error confirms RPC acknowledgement only.
-func Bootstrap(ctx context.Context, c intent.Config, dir string, p *Proof, verify func(context.Context) error) error {
+func Bootstrap(ctx context.Context, c intent.Config, pair *observe.Profiles, p *Proof, verify func(context.Context) error) error {
 	if verify == nil || !p.valid() {
 		return ErrProof
 	}
-	s, err := open(ctx, c, dir, intent.StartingEtcd)
+	s, err := open(ctx, c, pair, intent.StartingEtcd)
 	if err != nil {
 		return err
 	}
@@ -127,8 +128,8 @@ func (s *session) bootstrap(p *Proof, verify func(context.Context) error) error 
 
 // Ready is read-only and can be called after a process restart. It returns
 // the authenticated kube-system UID only after independent readiness checks.
-func Ready(ctx context.Context, c intent.Config, dir string) (string, error) {
-	s, err := open(ctx, c, dir, intent.StartingEtcd)
+func Ready(ctx context.Context, c intent.Config, pair *observe.Profiles) (string, error) {
+	s, err := open(ctx, c, pair, intent.StartingEtcd)
 	if err != nil {
 		return "", err
 	}
