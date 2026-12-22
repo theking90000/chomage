@@ -14,6 +14,8 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	auth "k8s.io/api/authentication/v1"
 	authz "k8s.io/api/authorization/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 var errReview = errors.New("Kubernetes access review unavailable")
@@ -59,7 +61,7 @@ func readPermission(id editor.Identity) permission {
 
 // Before fetching Git, require at least one list grant for aggregate reads
 // and check every requested operation otherwise. An external kind's plural
-// is known only after fetching the instance, so this check cannot authorize
+// is known only after live discovery, so this check cannot authorize
 // a response, a preview or a commit.
 func (s *server) preflight(ctx context.Context, subject authz.SubjectAccessReviewSpec, id editor.Identity, checks []permission) error {
 	if len(checks) == 0 {
@@ -109,6 +111,37 @@ func (s *server) review(ctx context.Context, subject authz.SubjectAccessReviewSp
 type authorization struct {
 	*server
 	schemas *catalog.Catalog
+}
+
+// Ordinary operations only need the distribution. For aggregate reads,
+// external kinds and grant edits, use the currently verified providers.
+// An incomplete discovery can only reduce what this request may access.
+func (s *server) access(ctx context.Context, id editor.Identity, checks []permission) authorization {
+	discover := len(checks) == 0 && (id.Kind == "" || catalog.ExternalGroup(id.Group))
+	for _, p := range checks {
+		if catalog.ExternalGroup(p.id.Group) || p.id.Group == intent.EditorGroup && p.id.Kind == "Permission" {
+			discover = true
+			break
+		}
+	}
+	if discover {
+		selected, _ := intent.Discover(ctx, s.getObject)
+		if selected != nil {
+			return authorization{s, selected}
+		}
+	}
+	return authorization{s, intent.DistributionCatalog()}
+}
+
+func (s *server) getObject(ctx context.Context, api, kind, namespace, name string) (map[string]any, error) {
+	var object unstructured.Unstructured
+	object.SetAPIVersion(api)
+	object.SetKind(kind)
+	err := s.kube.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &object)
+	if err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	return object.Object, nil
 }
 
 func (s authorization) check(ctx context.Context, subject authz.SubjectAccessReviewSpec, p permission) error {
@@ -165,7 +198,7 @@ func requested(ops []editor.Operation) ([]permission, error) {
 	var checks []permission
 	for _, op := range ops {
 		id := op.Identity()
-		if !intent.Name(id.Name) || id.Group == "" || id.Kind == "" || id.Group == intent.CoreGroup && id.Kind == "ApplicationAPI" {
+		if !intent.Name(id.Name) || id.Group == "" || id.Kind == "" {
 			return nil, errAccess
 		}
 		switch op.Op {
@@ -253,11 +286,6 @@ func additional(before, after specs, ops []editor.Operation) ([]permission, erro
 				}
 			}
 		case intent.GroupKind{Group: intent.CoreGroup, Kind: "Application"}:
-			// A second Registry may resolve to the same chart path with a
-			// different credential. Keep the approved package reference intact.
-			if before[intent.ID("ApplicationAPI", id.Name)] != nil && !reflect.DeepEqual(old["package"], next["package"]) {
-				return nil, errAccess
-			}
 			if check, err := applicationAccess(id, old, next, op.Op); err != nil {
 				return nil, err
 			} else if check.verb != "" {

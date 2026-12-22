@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -66,12 +67,6 @@ func key(o kubernetes.Object) string {
 // separately so a future renderer change cannot broaden this transition.
 func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	a, err := compareObject(c, o, live)
-	if err != nil && (o.Kind == "Role" && o.Metadata.Name == flux.Reconciler && o.Metadata.Namespace == intent.DefaultWorkloads ||
-		o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == flux.PermissionRules) {
-		if change := approvalChange(c, o, live); change != nil {
-			return change, nil
-		}
-	}
 	if err == nil || len(c.Applications) == 0 || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
 		o.APIVersion != rbac || o.Metadata.Namespace != intent.DefaultWorkloads {
 		return a, err
@@ -166,6 +161,16 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 			}
 		}
 	}
+	if uids[platformSync] != "" && uids["ClusterRoleBinding//"+catalog.Controller] == "" {
+		return inventoryPlan{}, errRole
+	}
+	if uids["ClusterRoleBinding//"+catalog.Controller] != "" {
+		for _, dependency := range []string{"ClusterRole//" + catalog.Controller, "ServiceAccount/" + intent.OperatorNamespace + "/" + catalog.Controller, "ValidatingAdmissionPolicy//" + catalog.Controller, "ValidatingAdmissionPolicyBinding//" + catalog.Controller, "ConfigMap/" + apps + "/" + catalog.Approvals} {
+			if uids[dependency] == "" {
+				return inventoryPlan{}, errRole
+			}
+		}
+	}
 	editorBound := uids["ClusterRoleBinding//"+flux.Editor] != ""
 	if editorBound && (uids["ClusterRole//"+flux.Editor] == "" || uids["ServiceAccount/"+flux.Editor+"/"+flux.Editor] == "") || !editorBound && uids[platformSync] != "" {
 		return inventoryPlan{}, fmt.Errorf("%w, incomplete editor authentication boundary", errRole)
@@ -199,9 +204,6 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 // Check live permissions even when nothing needs repair. Only a verified
 // inventory supplies the identities for subsequent writes and verification.
 func (k *client) planInventory(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields) ([]action, error) {
-	if err := k.checkAPIGroups(ctx); err != nil {
-		return nil, err
-	}
 	plan, err := compareAll(k.config, objects, observed)
 	if err != nil {
 		return nil, err
@@ -354,14 +356,23 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errRole
 		}
 		seen[name] = true
-		if slices.Contains(declarationRoles, name) {
-			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !intent.UUID(field(m, "uid")) {
-				return errRole
-			}
+		if name == flux.ExtensionReconciler || slices.Contains(declarationRoles, name) {
 			if o["apiVersion"] != nil && o["apiVersion"] != rbac || o["kind"] != nil && o["kind"] != "RoleBinding" {
 				return errRole
 			}
 			o["kind"], o["apiVersion"] = "RoleBinding", rbac
+		}
+		if name == flux.ExtensionReconciler {
+			_, b := extensionGrant(nil)
+			if change, err := inspect(flux.Owned(k.config, []kubernetes.Object{b})[0], o); err != nil || change != nil {
+				return errRole
+			}
+			continue
+		}
+		if slices.Contains(declarationRoles, name) {
+			if k.uids["RoleBinding/"+apps+"/"+name] != field(m, "uid") || !intent.UUID(field(m, "uid")) {
+				return errRole
+			}
 			for _, want := range objects {
 				if want.Kind == "RoleBinding" && want.Metadata.Namespace == apps && want.Metadata.Name == name {
 					if change, err := inspect(want, o); err != nil || change != nil {
@@ -417,13 +428,12 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errors.New("cannot grant the CRD installer identity to an existing or unverifiable pod")
 		}
 	}
-	activation := slices.ContainsFunc(changes, func(a action) bool {
+	if slices.ContainsFunc(changes, func(a action) bool {
 		if a.object.Metadata.Name == flux.CRDInstaller || a.object.Metadata.Name == flux.SelfUpdate {
 			return false
 		}
 		return a.upgrade || a.create && (a.object.Kind == "Role" || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "ClusterRole")
-	})
-	if activation || slices.ContainsFunc(changes, func(a action) bool { return a.apiGrant }) {
+	}) {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
 		principals := [][2]string{{intent.DefaultSync, flux.Reconciler}}
@@ -442,7 +452,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 				return errors.New("cannot grant privileges to a service account with unverified pod use")
 			}
 		}
-		if len(k.config.Applications) == 0 || !activation {
+		if len(k.config.Applications) == 0 {
 			return nil
 		}
 		pending, err := k.list(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", "/apis/helm.toolkit.fluxcd.io/v2/namespaces/"+apps+"/helmreleases?limit=1")

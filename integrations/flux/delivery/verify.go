@@ -7,6 +7,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -127,10 +128,6 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 			return deliveryState{}, fmt.Errorf("binding changed during verification, inspect %s %s", o.Kind, o.Metadata.Name)
 		}
 		switch o.Kind {
-		case "CustomResourceDefinition":
-			if field(condition(live, "Established"), "status") != "True" {
-				return deliveryState{"Application API " + o.Metadata.Name + " is not established, inspect CRD conditions and rerun chomage", blocked}, nil
-			}
 		case "GitRepository":
 			git = live
 		case "OCIRepository":
@@ -141,7 +138,7 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 				schemas = live
 			case intent.PlatformSource:
 				platform = live
-			default:
+			case flux.Binding:
 				instance = live
 			}
 		}

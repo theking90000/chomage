@@ -38,7 +38,7 @@ func TestEditorBoundary(t *testing.T) {
 	ctx := t.Context()
 	user := auth.UserInfo{Username: "system:serviceaccount:trusted:client", UID: "client-uid", Groups: []string{"system:serviceaccounts"}, Extra: map[string]auth.ExtraValue{"example": {"value"}}}
 	api := &reviewer{status: auth.TokenReviewStatus{Authenticated: true, User: user}}
-	s := authorization{&server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}, intent.Config{}.Catalog()}
+	s := authorization{&server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}, intent.DistributionCatalog()}
 	if _, err := s.authenticate(ctx, "Bearer token"); err == nil {
 		t.Fatal("accepted default API audience")
 	}
@@ -97,7 +97,7 @@ func TestExternalEditorAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemas, err := intent.ApplicationCatalog(map[string]intent.ApplicationAPI{"web": {Definitions: []string{string(raw)}}})
+	schemas, err := intent.DistributionCatalog().Extend(map[string][]string{"web": {string(raw)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,20 +131,19 @@ func TestExternalEditorAccess(t *testing.T) {
 	if err != nil || len(view.kinds) != 1 || view.kinds[id.GroupKind()] != "http.example.org/v1alpha1" {
 		t.Fatal("incorrect external visibility", err)
 	}
-	s.schemas = intent.Config{}.Catalog()
+	approval := s.approval(subject, grant{}, "base", []byte("diff"))
+	s.schemas, err = intent.DistributionCatalog().Extend(map[string][]string{
+		"web": {strings.Replace(string(raw), "maxLength: 200", "maxLength: 100", 1)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.approval(subject, grant{}, "base", []byte("diff")) == approval {
+		t.Fatal("review survived an external schema change")
+	}
+	s.schemas = intent.DistributionCatalog()
 	if s.require(ctx, subject, checks) != errAccess {
 		t.Fatal("a stale grant authorized an unknown resource")
-	}
-	for _, op := range []string{"create", "patch", "delete"} {
-		if _, err := requested([]editor.Operation{{Group: intent.CoreGroup, Kind: "ApplicationAPI", Name: "web", Op: op}}); err != errAccess {
-			t.Fatal("allowed an ApplicationAPI edit", op)
-		}
-	}
-	app, lock := intent.ID("Application", "web"), intent.ID("ApplicationAPI", "web")
-	before := specs{app: {"package": map[string]any{"registry": "original", "name": "charts/http"}}, lock: {}}
-	after := specs{app: {"package": map[string]any{"registry": "alias", "name": "charts/http"}}, lock: {}}
-	if _, err := additional(before, after, []editor.Operation{{Group: app.Group, Kind: app.Kind, Name: app.Name, Op: "patch"}}); err != errAccess {
-		t.Fatal("changed the Registry of an approved API provider")
 	}
 }
 

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
@@ -21,8 +23,28 @@ func (cmd command) stopped(err error) int {
 
 func (cmd command) printValidation(desired intent.Config, draft bool) int {
 	mismatch := versions.Check(desired.Cluster)
+	var deferred []string
+	if cmd.schemas == "" {
+		for _, k := range desired.ExternalKinds() {
+			deferred = append(deferred, k.APIVersion()+" "+k.Kind)
+		}
+		for _, permission := range desired.Permissions {
+			for _, rule := range permission.Rules {
+				if group := rule.APIGroups[0]; catalog.ExternalGroup(group) {
+					for _, resource := range rule.Resources {
+						deferred = append(deferred, "Permission target "+resource+"."+group)
+					}
+				}
+			}
+		}
+		slices.Sort(deferred)
+		deferred = slices.Compact(deferred)
+	}
 	if cmd.json {
 		result := map[string]any{"valid": true}
+		if len(deferred) != 0 {
+			result["deferredSchemas"] = deferred
+		}
 		if draft {
 			result["draft"], result["ready"] = true, false
 		}
@@ -36,6 +58,10 @@ func (cmd command) printValidation(desired intent.Config, draft bool) int {
 		fmt.Fprintln(cmd.out, "Valid configuration ·", mismatch)
 	} else {
 		fmt.Fprintf(cmd.out, "Valid configuration · %d machine(s) · supported platform versions\n", len(desired.Machines))
+	}
+	if !cmd.json && len(deferred) != 0 {
+		fmt.Fprintln(cmd.out, "Deferred schema validation for", strings.Join(deferred, ", "))
+		fmt.Fprintln(cmd.out, "Use --validate --schemas <directory> to check these against local CRDs.")
 	}
 	if mismatch != nil {
 		return 3

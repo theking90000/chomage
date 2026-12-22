@@ -9,12 +9,15 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 type client struct {
+	awaitingPrune    bool
+	extensions       *catalog.Catalog
 	registryAuth     map[string][]byte
 	operatorIdentity []byte
 	clusterWriter    []byte

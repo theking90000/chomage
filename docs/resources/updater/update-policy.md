@@ -30,7 +30,7 @@ All four fields are required.
 | `applications` | list of strings | Names of the Applications to follow. Each Application can belong to one policy. |
 | `track` | object | A semantic version constraint or an OCI tag. |
 | `interval` | string | Time between checks, such as `10m` or `12h`. |
-| `mode` | string | `Notify` reports available updates. `Automatic` also requests the change in Git. Isolated Applications and Applications with an [ApplicationAPI](../core/application-api.md) require `Notify`. |
+| `mode` | string | `Notify` reports available updates. `Automatic` also requests the change in Git. Isolated Applications require `Notify`. |
 
 ### Release selection
 

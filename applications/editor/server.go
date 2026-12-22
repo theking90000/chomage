@@ -113,12 +113,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	defer repo.Close()
 	base := repo.Revision()
 	files := repo.Files()
-	schemas, err := files.Catalog()
-	if err != nil {
-		http.Error(w, "invalid resource catalog", 422)
-		return
-	}
-	access := authorization{s, schemas}
+	access := s.access(ctx, id, checks)
 	var view visibility
 	if r.Method == http.MethodPost {
 		err = access.require(ctx, subject, checks)
@@ -129,7 +124,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		deny(w, err)
 		return
 	}
-	before, err := editor.List(files)
+	before, err := editor.ListWithCatalog(files, access.schemas)
 	if err != nil {
 		http.Error(w, "invalid declarations", 422)
 		return
@@ -142,12 +137,12 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "main changed, refresh and review again", 409)
 		return
 	}
-	next, err := editor.Prepare(files, req.Operations)
+	next, err := editor.PrepareWithCatalog(files, req.Operations, access.schemas)
 	if err != nil {
 		http.Error(w, "invalid transaction or inconsistent resulting collection", 422)
 		return
 	}
-	after, err := editor.List(next)
+	after, err := editor.ListWithCatalog(next, access.schemas)
 	if err != nil {
 		http.Error(w, "unexpected declaration changes", 403)
 		return
@@ -165,7 +160,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot prepare a reviewable Git change", 422)
 		return
 	}
-	approval := s.approval(subject, g, base, diff)
+	approval := access.approval(subject, g, base, diff)
 	if r.Pattern == "POST /v1/transactions/preview" {
 		changes := []map[string]any{}
 		for _, op := range req.Operations {
@@ -191,6 +186,11 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		err = errAccess
 	}
 	if err == nil {
+		access = s.access(ctx, id, checks)
+		if !hmac.Equal([]byte(access.approval(current, g, base, diff)), []byte(approval)) {
+			http.Error(w, "resource schemas changed, preview this transaction again", 409)
+			return
+		}
 		err = access.require(ctx, current, append(checks, extra...))
 	}
 	if err != nil {
@@ -209,12 +209,14 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	answer(w, map[string]any{"revision": revision, "changed": revision != base})
 }
 
-func (s *server) approval(subject authz.SubjectAccessReviewSpec, g grant, base string, diff []byte) string {
+func (s authorization) approval(subject authz.SubjectAccessReviewSpec, g grant, base string, diff []byte) string {
 	// Bind approval to the entire diff. Show only authorized resource changes,
 	// never the raw patch context of a document adjacent to a Key.
 	mac := hmac.New(sha256.New, s.reviewKey[:])
 	_ = json.NewEncoder(mac).Encode([]string{subject.User, subject.UID})
 	_ = json.NewEncoder(mac).Encode(g)
+	// A provider or contract can change without a Git revision change.
+	_ = json.NewEncoder(mac).Encode(s.schemas.ApplicationDefinitions())
 	mac.Write([]byte(base))
 	mac.Write(diff)
 	return hex.EncodeToString(mac.Sum(nil))

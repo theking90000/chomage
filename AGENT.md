@@ -19,7 +19,7 @@ Before writing code, follow one user action through to its observable result. Ap
 - Remove only owned children proven obsolete by valid intent. A failed read or invalid declaration never authorizes cleanup. Account for external resources that Kubernetes garbage collection cannot remove.
 - Verify the observable result before reporting success. Distinguish a request accepted by an API from a ready dependency. If convergence requires a change to user intent or new credentials, report the required edit.
 
-Bootstrap runs a privileged reconciliation pass when the cluster cannot yet act or lacks authority. Approval authorizes a specific effect. Recheck its preconditions before acting. Privileged effects follow the ordinary resource model. A Permission has a CRD, reconciliation and status even though only bootstrap can apply the grant.
+The CLI reconciles the conditions the cluster needs to reconcile resources on its own. Bootstrap runs a privileged reconciliation pass when the cluster cannot yet act or lacks authority. Approval authorizes a specific effect. Recheck its preconditions before acting. Privileged effects follow the ordinary resource model. A Permission has a CRD, reconciliation and status even though only bootstrap can apply the grant.
 
 **Interrupt the design after any write.** Can a fresh reconciler discover what remains, repair later drift and handle withdrawal of intent? If it needs the original execution history, redesign it.
 
@@ -75,7 +75,9 @@ The Application controller never runs Helm itself. A missing HelmRelease can be 
 
 Keep the mail example hypothetical and outside this repository. Use the [HTTP example](applications/http/) for any temporary test CRDs.
 
-Start the [resource catalog](configuration/catalog/) with the CRDs [selected by the distribution](distribution/crds/owners.txt). Extend it for each Git revision with the reviewed [ApplicationAPIs](docs/resources/core/application-api.md) in that checkout. Derive API identities, offline schema validation and grant targets from that catalog. Keep typed checks for relationships and behavior Chomage owns. Preserve offline recovery and transactional editing when extending the catalog. Never accept arbitrary manifests just because an Application supplies them.
+Start the [resource catalog](configuration/catalog/) with the CRDs [selected by the distribution](distribution/crds/owners.txt). The [extension controller](applications/core/extensions/) discovers and reconciles [definitions supplied by Applications](docs/resources/core/application.md#resources-supplied-by-an-application) from approved charts. Keep derived definitions out of instance Git. A single commit can declare an Application and resources that depend on its API, even on an empty cluster.
+
+Derive grant targets and online editor schemas from verified, established definitions. Keep typed checks for relationships and behavior Chomage owns. Offline validation checks each declaration’s structure and reports any schema checks it defers. Local schemas are optional and confer no authority. Never accept arbitrary manifests just because an Application supplies them.
 
 **Separate installation from authority.** Registry approval establishes a trusted source. Installing an Application cannot by itself authorize cluster-wide schemas, access to credentials or writes to another Application's resources. An Application may describe its needs. Bootstrap must explicitly grant any additional privileges.
 
@@ -96,10 +98,11 @@ Consult the [ownership matrix](.github/OWNERSHIP.md) before changing a writer. U
 
 | Owner | Responsibility |
 |---|---|
-| Bootstrap CLI | Verify committed `main`, machines and trust. Install and recover without a working cluster. Reconcile Talos networking, platform identities, workload namespaces, installers, privileged grants and admission. Retain namespaces after uninstall. |
+| Bootstrap CLI | Verify committed `main`, machines and trust. Install and recover without a working cluster. Reconcile Talos networking, platform identities, workload namespaces, installers, chart approvals, privileged grants and admission. Retain namespaces after uninstall. |
 | CLI editors and editor service | Publish explicit, validated Git transactions. The service authenticates and authorizes callers. |
 | Flux | Fetch Git and OCI artifacts, sync schemas and declarations, and reconcile HelmReleases with scoped identities. |
 | Application controller | Maintain ordinary Applications' HelmReleases and report Application status. |
+| Extension controller | Verify selected charts, reconcile their CRDs and report established definitions. Retain withdrawn CRDs. |
 | Updater | Observe approved Registries, report Registry and UpdatePolicy status and request authorized pin edits through the editor. |
 | Permission controller | Compare declared grants with live Roles and bindings and report differences. |
 | Network controller | Share the [network plan](configuration/intent/network_plan.go) with the CLI and report status. Only the CLI verifies and changes Talos interfaces. |
@@ -125,17 +128,17 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 - Preserve comments, unrelated documents, local edits and unchanged ciphertext. Publish one commit against the reviewed revision.
 - CLI editors show the exact combined diff before approval. Preserve the user's work on rejection. No diff means no prompt or commit.
 
-`chomage --validate` checks local configuration offline. `chomage recovery check` verifies credentials offline.
+`chomage --validate` checks local configuration offline. Add `--schemas <path>` to check third-party declarations against local CRDs. `chomage recovery check` verifies credentials offline.
 `chomage --plan` observes live state without applying. `chomage` verifies the published revision and reconciles once with master authority.
 
 ### Deliver the platform
 
-`Application/chomage → pinned OCI bundle → CRDs and component releases → Application, Network and Permission controllers, editor and updater`
+`Application/chomage → pinned OCI bundle → CRDs and component releases → Application, extension, Network and Permission controllers, editor and updater`
 
 - `chomage init` creates recovery material without a platform pin. Editing the selected private Registry with `chomage create registry` can propose the first missing pin. Preserve existing pins during discovery.
 - Keep charts portable. Declare placement in the [bundle](distribution/components/). Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
-- Flux Kustomizations in `chomage-sync` apply cluster-wide CRDs without pruning before syncing components and declarations.
-- The Application, Network and Permission controllers run separately in `chomage-system`, the editor in `chomage-editor` and the updater in `chomage-updater`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
+- Flux Kustomizations in `chomage-sync` apply the distribution’s CRDs without pruning before syncing components and declarations. The `chomage` and `chomage-extensions` Kustomizations [select declarations by API group](integrations/flux/resources/split.go) from the same Git revision. A missing third-party API must never block its provider.
+- The Application, extension, Network and Permission controllers run separately in `chomage-system`, the editor in `chomage-editor` and the updater in `chomage-updater`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
 - Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
 - Product pushes to `main` trigger incremental builds. Changed platform inputs publish a verified candidate. Several digests can share a version. Stable promotion tags the selected artifact by digest without rebuilding.
 
@@ -148,7 +151,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 - Decide routine details independently. Ask only about consequential ambiguity or missing authority. Continue independent work while waiting. Read selectively, batch independent operations and reuse verified information. Delegate substantial independent work when requested and useful.
 - Preserve unrelated work and explicit exclusions. Commit coherent changes regularly. Keep progress updates brief. Format changed files and review the complete diff before finishing.
 - Test the invariants most at risk, such as convergence after interruption or refusal to delete on uncertain evidence. Skip low-value coverage tests. Never weaken safeguards for testing.
-- Use focused Go tests or build an affected component when useful (`make build`, `make operator`, `make network`, `make permission`, `make editor`). Avoid routine full-suite runs. Aim for roughly 10 seconds for the entire local suite, excluding compilation. The user handles integration testing.
+- Use focused Go tests or build an affected component when useful (`make build`, `make operator`, `make extensions`, `make network`, `make permission`, `make editor`). Avoid routine full-suite runs. Aim for roughly 10 seconds for the entire local suite, excluding compilation. The user handles integration testing.
 - Stop once proportionately verified. Report changes, checks and remaining uncertainty. Distinguish a build, a plan, an applied change and a verified rollout.
 
 ## Respect operational boundaries

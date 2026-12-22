@@ -61,6 +61,7 @@ def manifest(ref, optional=False):
 
 CONTROLLERS = {
     "operator": "applications/core/operator",
+    "extensions": "applications/core/extensions",
     "network": "applications/networking/operator",
     "permission": "applications/editor/controller",
 }
@@ -80,11 +81,14 @@ def packaging(name):
 # The CLI and every component currently compile configuration/intent.
 INTENT_APIS = ["applications/core/api", "applications/networking/api",
                "applications/editor/api", "applications/updater/api"]
+RELEASE_PACKAGES = ["integrations/flux/release", "integrations/flux/resources",
+                    "integrations/flux/source", "integrations/kubernetes"]
 PACKAGES = {
     "editor": ["configuration/editor", "integrations/gitaccess"],
-    **{name: ["integrations/kubernetes/controller", "integrations/flux/source"] for name in CONTROLLERS},
-    "updater": ["configuration/editor", "integrations/flux/release", "integrations/flux/resources",
-                "integrations/flux/source", "integrations/kubernetes"],
+    **{name: ["integrations/kubernetes/controller", "integrations/flux/source"]
+       for name in CONTROLLERS if name != "extensions"},
+    "extensions": ["integrations/kubernetes/controller", *RELEASE_PACKAGES],
+    "updater": ["configuration/editor", *RELEASE_PACKAGES],
 }
 
 

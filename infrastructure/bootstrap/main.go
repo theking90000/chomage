@@ -65,6 +65,22 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	return 0
 }
 
+func validateSchemas(desired intent.Config, path string) error {
+	files, err := intent.ReadFiles(path)
+	if err != nil {
+		return fmt.Errorf("reading local schemas, %w", err)
+	}
+	var definitions []string
+	for _, file := range files.Names() {
+		definitions = append(definitions, string(files[file]))
+	}
+	selected, err := intent.DistributionCatalog().Extend(map[string][]string{"local": definitions})
+	if err != nil {
+		return err
+	}
+	return desired.ValidateExternal(selected)
+}
+
 func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer) int {
 	cmd := command{out: out, errOut: errOut}
 	if err := cmd.parse(args); err != nil {
@@ -84,6 +100,9 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 		} else {
 			desired, err = files.Draft()
 		}
+	}
+	if err == nil && cmd.schemas != "" {
+		err = validateSchemas(desired, cmd.schemas)
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "Configuration rejected,", err)

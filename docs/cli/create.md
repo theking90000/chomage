@@ -28,7 +28,6 @@ You can [add a worker](install.md#add-a-worker) later using the same management 
 | [Let a network member reach a cluster API](../resources/networking/cluster-access.md) | `chomage create clusteraccess` |
 | [Grant access to Kubernetes resources](../resources/core/kubernetes-access.md) | `chomage create kubernetesaccess` |
 | [Add a source of OCI packages](../resources/core/registry.md) | `chomage create registry` |
-| [Import an Application’s resource definitions](../resources/core/application-api.md) | `chomage create application-api` |
 | [Choose which application updates to follow](../resources/updater/update-policy.md) | `chomage create updatepolicy` |
 
 You can write any resource directly in YAML. To deploy [`welcome`](../resources/core/application.md#example), save its declaration in a `.yaml` file, [validate it](validate.md), then commit and push it to `main`. With an approved Registry and an existing workload group, that’s all you need to do.

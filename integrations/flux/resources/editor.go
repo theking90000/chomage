@@ -2,8 +2,8 @@ package resources
 
 import (
 	"encoding/json"
-	"maps"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -41,6 +41,7 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 		}),
 		kubernetes.Resource(api, "ClusterRole", "", Editor, fields{"rules": []fields{
 			{"apiGroups": []string{"authorization.k8s.io"}, "resources": []string{"subjectaccessreviews"}, "verbs": []string{"create"}},
+			{"apiGroups": []string{"apiextensions.k8s.io"}, "resources": []string{"customresourcedefinitions"}, "verbs": []string{"get"}},
 			{"apiGroups": []string{"authentication.k8s.io"}, "resources": []string{"tokenreviews"}, "verbs": []string{"create"}},
 		}}),
 		kubernetes.Resource(api, "ClusterRoleBinding", "", Editor, fields{"roleRef": roleRef("ClusterRole", Editor), "subjects": subject(Editor)}),
@@ -55,6 +56,9 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	}
 	get := []string{"get"}
 	read := []string{"get", "list", "watch"}
+	grant(intent.DefaultWorkloads, Editor,
+		fields{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications"}, "verbs": get},
+		fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{catalog.Approvals, catalog.Observations}, "verbs": get})
 	grant(syncNS, Editor,
 		fields{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"gitrepositories"}, "resourceNames": []string{Binding}, "verbs": get},
 		fields{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": get})
@@ -68,8 +72,8 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	return objects
 }
 
-// Only bootstrap may admit new groups. Wildcards are limited to the distribution.
-func permissionAdmission(external map[string][]string) []kubernetes.Object {
+// External rules require exact names. Bootstrap verifies them against live schemas before granting access.
+func permissionAdmission() []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const admission = "admissionregistration.k8s.io/v1"
 	var permission intent.ResourceKind
@@ -86,20 +90,22 @@ func permissionAdmission(external map[string][]string) []kubernetes.Object {
 			groups[group] = append(groups[group], intent.EditorSubresources()...)
 		}
 	}
-	maps.Copy(groups, external)
+
 	allowed, err := json.Marshal(groups)
 	if err != nil {
 		panic(err)
 	}
 	check := `object.spec.rules.all(r, size(r.apiGroups) == 1 && size(r.resources) > 0 &&
- r.resources.all(res, res in ` + string(allowed) + `[?r.apiGroups[0]].orValue([])))`
+ r.resources.all(res, res in ` + string(allowed) + `[?r.apiGroups[0]].orValue([]) ||
+ (r.apiGroups[0].matches('^[a-z0-9-]+([.][a-z0-9-]+)+$') && !r.apiGroups[0].matches(` + externalGroupPattern + `) &&
+ res.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$'))))`
 	return []kubernetes.Object{
-		approval(kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", PermissionRules, fields{"spec": fields{
+		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", PermissionRules, fields{"spec": fields{
 			"failurePolicy": "Fail",
 			"matchConstraints": fields{"matchPolicy": "Exact", "objectSelector": fields{}, "namespaceSelector": fields{},
 				"resourceRules": []fields{{"apiGroups": []string{permission.Group}, "apiVersions": []string{permission.Version}, "resources": []string{permission.Resource}, "operations": []string{"CREATE", "UPDATE"}, "scope": "Namespaced"}}},
 			"validations": []fields{{"expression": check, "reason": "Forbidden", "message": "Permission rules must use resources in their declared API group"}},
-		}}), external),
+		}}),
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", PermissionRules, fields{"spec": fields{
 			"policyName": PermissionRules, "validationActions": []string{"Deny"},
 		}}),

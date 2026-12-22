@@ -19,6 +19,8 @@ If a Machine name and hostname differ, leave `machine` unset. The chart has no s
 
 The chart includes the [HTTPMessage definition](chart/crds/httpmessages.yaml) and a small [controller](chart/controller.cjs). You can publish it to your own OCI registry and use the new resource in your instance.
 
+Choose either `welcome` or `greetings` for one cluster. Both charts supply the `http.example.org` API group, even when `serveMessages` is disabled. Only one Application can own the group.
+
 From the Chomage repository root, replace `registry.example.org/community` with your repository prefix and publish the chart.
 
 ```sh
@@ -26,10 +28,10 @@ helm package applications/http/chart
 helm push http-1.1.0.tgz oci://registry.example.org/community/charts
 ```
 
-1. Copy [controller.yaml](examples/controller.yaml) into your instance and use the same prefix for the Registry. Commit and push your declarations to `main`. For a private registry, use [`chomage create registry`](../../docs/cli/create.md) to set up the pull credential.
-2. From the instance root, run `chomage create application-api`. Select `greetings` and keep the chart version. Review the digest and the HTTPMessage definition before publishing.
-3. Set `spec.controller: true` on the resulting ApplicationAPI named `greetings`. Commit and push the change, then run `chomage`. Bootstrap installs the definition and grants the isolated Application access to its resources in `chomage-apps`.
-4. Copy [hello.yaml](examples/hello.yaml) into your instance, run `chomage --validate`, then commit and push. From a workload in your cluster, read `http://greetings.chomage-app-greetings/messages/hello.txt` or its French translation at `/messages/hello/fr.txt`.
+1. Copy [controller.yaml](examples/controller.yaml) and [hello.yaml](examples/hello.yaml) into your instance and use the same prefix for the Registry. For a private registry, use [`chomage create registry`](../../docs/cli/create.md) to set up the pull credential.
+2. From the instance root, run `chomage --validate`, then commit and push your declarations to `main`. To [check the message offline](../../docs/cli/validate.md#resources-supplied-by-an-application), add `--schemas /path/to/chomage/applications/http/chart/crds`.
+3. Review `chomage --plan` and run `chomage`. Once you approve the chart path, the [extension controller](../../docs/applications/core.md#resource-definitions) installs the HTTPMessage definition. The CLI reconciles access for Flux and the isolated Application in `chomage-apps`. If the definition is still pending when the CLI exits, run `chomage` again once it’s ready.
+4. From a workload in your cluster, read `http://greetings.chomage-app-greetings/messages/hello.txt` or its French translation at `/messages/hello/fr.txt`.
 
 With `serveMessages` enabled, a non-root Node.js process reads HTTPMessages every 15 seconds using a projected ServiceAccount token. It serves `spec.message` at `/messages/<name>.txt` and each entry in `spec.translations` at `/messages/<name>/<language>.txt`. Set `spec.enabled: false` or remove the declaration to withdraw the endpoints.
 

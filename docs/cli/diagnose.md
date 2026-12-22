@@ -23,10 +23,19 @@ Compare the GitRepository’s `status.artifact.revision` with the commit on `mai
 | Kustomization | Expected revision |
 | --- | --- |
 | `chomage` | The Git commit with your declarations |
+| `chomage-extensions` | The same commit, for resources supplied by Applications |
 | `chomage-crds` | The selected Chomage bundle |
 | `chomage-platform` | The same bundle as `chomage-crds` |
 
-Both the declarations and the components depend on the resource definitions. If either reports `DependencyNotReady`, check `chomage-crds` first.
+If `chomage` or `chomage-platform` reports `DependencyNotReady`, check `chomage-crds` first. For `chomage-extensions`, check `chomage` first.
+
+If Kubernetes still doesn’t recognize a resource supplied by an Application, check the [extension controller’s](../applications/core.md#resource-definitions) report for that Application.
+
+```sh
+chomage kubectl -n chomage-apps get configmap chomage-api-observations -o yaml
+```
+
+Compare the generation and digest with the Application and its HelmRelease. If the chart path needs approval or Flux lacks access to a new resource, review `chomage --plan` and run `chomage`.
 
 ## An application still serves the old release
 

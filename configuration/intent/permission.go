@@ -22,7 +22,7 @@ func (c Config) validatePermissions() error {
 		if c.Applications[p.Application].Namespace != IsolatedNamespace {
 			return fmt.Errorf("Permission %s requires Application %s to use the isolated namespace", name, p.Application)
 		}
-		if err := ValidatePermissionWithCatalog(p, c.Catalog()); err != nil {
+		if err := ValidatePermission(p); err != nil {
 			return fmt.Errorf("Permission %s, %w", name, err)
 		}
 	}
@@ -32,12 +32,6 @@ func (c Config) validatePermissions() error {
 // ValidatePermission checks a single declaration. The caller verifies the referenced
 // Application against the complete collection or the Kubernetes API.
 func ValidatePermission(p editorapi.Permission) error {
-	return ValidatePermissionWithCatalog(p, schemas)
-}
-
-// ValidateAdmittedPermission is for observing grants after admission has
-// checked external names. Bootstrap always uses the complete catalog.
-func ValidateAdmittedPermission(p editorapi.Permission) error {
 	return validatePermission(p, schemas, true)
 }
 
@@ -48,7 +42,7 @@ func ValidatePermissionWithCatalog(p editorapi.Permission, selected *catalog.Cat
 	return validatePermission(p, selected, false)
 }
 
-func validatePermission(p editorapi.Permission, selected *catalog.Catalog, admitted bool) error {
+func validatePermission(p editorapi.Permission, selected *catalog.Catalog, deferred bool) error {
 	if !Name(p.Application) || len(p.Application) > 48 || p.Application == PlatformName {
 		return errors.New("expected an ordinary Application name")
 	}
@@ -56,7 +50,7 @@ func validatePermission(p editorapi.Permission, selected *catalog.Catalog, admit
 		return errors.New("expected at least one rule")
 	}
 	for i, r := range p.Rules {
-		if err := validatePermissionRule(r, selected, admitted); err != nil {
+		if err := validatePermissionRule(r, selected, deferred); err != nil {
 			return fmt.Errorf("rule %d, %w", i+1, err)
 		}
 	}
@@ -69,14 +63,14 @@ func EditorSubresources() []string {
 	return []string{"keys/ciphertext", "applications/namespace", "applications/platform", "registries/platform", "registries/credential"}
 }
 
-func validatePermissionRule(r editorapi.PermissionRule, selected *catalog.Catalog, admitted bool) error {
+func validatePermissionRule(r editorapi.PermissionRule, selected *catalog.Catalog, deferred bool) error {
 	if len(r.APIGroups) != 1 {
 		return errors.New("apiGroups must contain exactly one resource group")
 	}
 	group := r.APIGroups[0]
 	resources := selected.GroupResources(group)
 	external := catalog.ExternalGroup(group)
-	if len(resources) == 0 && !(external && admitted) {
+	if len(resources) == 0 && !(external && deferred) {
 		return errors.New("unknown resource group")
 	}
 	if len(r.Resources) == 0 || len(r.Verbs) == 0 {
@@ -106,11 +100,9 @@ func validatePermissionRule(r editorapi.PermissionRule, selected *catalog.Catalo
 	for _, resource := range r.Resources {
 		switch {
 		case external:
-			if len(validation.IsDNS1035Label(resource)) != 0 || !admitted && !slices.Contains(resources, resource) {
+			if len(validation.IsDNS1035Label(resource)) != 0 || !deferred && !slices.Contains(resources, resource) {
 				return errors.New("use an explicit resource in the approved Application API group")
 			}
-		case group == CoreGroup && resource == "applicationapis" && write:
-			return errors.New("ApplicationAPI changes require a reviewed local edit")
 		case resource == "*":
 			if write || len(r.Resources) != 1 {
 				return errors.New("use '*' alone for base resource reads")

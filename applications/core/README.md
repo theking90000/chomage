@@ -1,6 +1,6 @@
 # Running the Chomage operator
 
-The [Chomage operator](../../docs/applications/core.md) reconciles Applications. The [distribution](../../distribution/README.md) deploys it separately from the Network and Permission controllers.
+The [Chomage operator](../../docs/applications/core.md) reconciles Applications. The [distribution](../../distribution/README.md) deploys it separately from the [extension](extensions/), Network and Permission controllers.
 
 On port 8081, `/livez` checks process health and `/readyz` checks that all required watch caches have synchronized. Each Pod exposes reconciliation metrics on `127.0.0.1:8080/metrics`.
 

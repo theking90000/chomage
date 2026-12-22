@@ -65,7 +65,7 @@ func TestScopeAndCredentials(t *testing.T) {
 			}
 			if o.Kind == "Kustomization" {
 				spec := o.Fields["spec"].(kubernetes.Fields)
-				if spec["patches"] != nil || spec["path"] != "./" || spec["serviceAccountName"] != Reconciler || spec["deletionPolicy"] != "Orphan" {
+				if spec["patches"] == nil || spec["path"] != "./" || spec["serviceAccountName"] != Reconciler || spec["deletionPolicy"] != "Orphan" {
 					t.Fatal("unsafe reconciliation")
 				}
 			}
@@ -83,7 +83,7 @@ func TestInstanceGroupScope(t *testing.T) {
 	for _, kind := range intent.ResourceKinds() {
 		want[kind.Resource+"."+kind.Group] = true
 	}
-	for _, rule := range instanceRole(c, nil).Fields["rules"].([]kubernetes.Fields) {
+	for _, rule := range instanceRole(c).Fields["rules"].([]kubernetes.Fields) {
 		groups := rule["apiGroups"].([]string)
 		if len(groups) != 1 {
 			t.Fatal("cross-group grant", rule)
@@ -106,19 +106,31 @@ func TestDirectResources(t *testing.T) {
 		t.Skip("flux CLI unavailable")
 	}
 	c := config(t)
-	objs := BindingResources(c, nil, nil)
-	rendered, err := yaml.Marshal(objs[len(objs)-1])
-	if err != nil {
-		t.Fatal(err)
+	c.Registries = map[string]intent.Registry{"packages": {Repository: intent.DefaultRegistry}}
+	c.Applications = map[string]intent.Application{intent.PlatformName: {
+		Package: intent.Package{Registry: "packages", Name: "releases/chomage"},
+		Version: "1.2.3", Digest: "sha256:" + strings.Repeat("a", 64),
+	}}
+	bindings := map[string]kubernetes.Object{}
+	for _, o := range BindingResources(c, nil, nil) {
+		if o.Kind == "Kustomization" {
+			bindings[o.Metadata.Name] = o
+		}
+	}
+	extensions, ok := bindings[ExtensionBinding]
+	if !ok {
+		t.Fatal("missing external declarations sync")
+	}
+	spec := extensions.Fields["spec"].(kubernetes.Fields)
+	if spec["serviceAccountName"] != ExtensionReconciler || spec["sourceRef"].(map[string]any)["name"] != Binding ||
+		spec["dependsOn"].([]any)[0].(map[string]any)["name"] != Binding || spec["prune"] != true {
+		t.Fatal("unexpected external declarations sync", spec)
 	}
 	root := t.TempDir()
 	binding := filepath.Join(root, "binding.yaml")
-	if err = os.WriteFile(binding, rendered, 0600); err != nil {
-		t.Fatal(err)
-	}
 	src := filepath.Join(root, "repo")
 	dir := filepath.Join(src, "my files")
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	base, err := os.ReadFile("../../../tests/fixtures/offline/chomage.yaml")
@@ -147,18 +159,49 @@ metadata: {name: reader}
 spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {message: "Hello from Git"}}
 `
 	p := filepath.Join(dir, "é #2, group.yaml")
-	run := func() (string, error) {
-		cmd := exec.CommandContext(t.Context(), "flux", "build", "kustomization", Binding, "--namespace", intent.DefaultSync, "--dry-run", "--in-memory-build", "--kustomization-file", binding, "--path", src)
+	run := func(name string) string {
+		t.Helper()
+		rendered, err := yaml.Marshal(bindings[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(binding, rendered, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "flux", "build", "kustomization", name, "--namespace", intent.DefaultSync, "--dry-run", "--in-memory-build", "--kustomization-file", binding, "--path", src)
 		cmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
-		out, e := cmd.CombinedOutput()
-		return string(out), e
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return string(out)
 	}
 	if err = os.WriteFile(p, []byte(stream), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := run()
+	if out := run(ExtensionBinding); strings.TrimSpace(out) != "" {
+		t.Fatal("expected an empty extension inventory", out)
+	}
+	message, err := os.ReadFile("../../../applications/http/examples/hello.yaml")
 	if err != nil {
-		t.Fatal(err, out)
+		t.Fatal(err)
+	}
+	// A label committed directly to Git must not route a third-party
+	// declaration through the account that applies Applications.
+	message = bytes.Replace(message, []byte("metadata:\n"), []byte("metadata:\n  labels: {chomage.dev/distribution: 'true'}\n"), 1)
+	if err = os.WriteFile(p, append([]byte(stream+"---\n"), message...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ext := run(ExtensionBinding)
+	var o kubernetes.Object
+	if err := yaml.Unmarshal([]byte(ext), &o); err != nil || strings.Count(ext, "apiVersion:") != 1 ||
+		o.APIVersion != "http.example.org/v1alpha1" || o.Kind != "HTTPMessage" || o.Metadata.Name != "hello" ||
+		o.Metadata.Namespace != intent.DefaultWorkloads || !strings.Contains(ext, "Bonjour !") {
+		t.Fatal(err, ext)
+	}
+	out := run(Binding)
+	if strings.Contains(out, "chomage.dev/distribution") {
+		t.Fatal("temporary marker leaked", out)
 	}
 	dec := yaml.NewDecoder(bytes.NewBufferString(strings.TrimSuffix(out, "---\n")))
 	got := map[string]bool{}

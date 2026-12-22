@@ -24,6 +24,8 @@ Version 8 moves five resources into separate API groups. Core resources keep `ch
 
 **Version 8 requires a fresh installation or a separately planned migration.** Kubernetes treats each resource in its new group as a different object. The CLI refuses the previous grants. Before migrating, check which controllers own the existing resources and verify that you can restore your data.
 
+If you imported resource definitions into Git with an earlier candidate, plan a separate migration for those definitions and their grants. The [extension controller](../applications/core.md#resource-definitions) now reads them from the chart. It cannot adopt CRDs installed by the previous CLI.
+
 Update the declarations and set each [Permission rule](../resources/editor/permission.md#rules) to the API group of the resources it covers. Split rules that cover several groups. Use the CLI matching the 8.0.0 bundle to validate the revised checkout.
 
 If you use the [editor API](../../applications/editor/README.md#one-edit), include the group in resource paths and transaction operations. The dashboard ships separately and needs a matching update to publish edits.

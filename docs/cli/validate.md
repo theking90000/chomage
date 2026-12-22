@@ -11,3 +11,15 @@ For example, if you rename a [Machine](../resources/core/machine.md), the check 
 Validation runs offline without your master password. A new instance can pass before you’ve declared a control plane. Use [`chomage --plan`](plan.md) to see what you still need for installation.
 
 To check another directory, use `chomage --config ./workshop --validate`. For a machine-readable result, add `--json`.
+
+## Resources supplied by an Application
+
+You can validate a checkout before the cluster has installed an [Application’s resource definitions](../resources/core/application.md#resources-supplied-by-an-application). The CLI checks the structure of each declaration and lists the schemas it couldn’t check under `deferredSchemas` in the JSON report.
+
+To check the contents of `spec` and the resources named in [Permission](../resources/editor/permission.md) rules, point `--schemas` at a local copy of the chart’s definitions.
+
+```sh
+chomage --validate --schemas /path/to/chart/crds
+```
+
+You can supply a single CRD file or a directory with one CRD per `.yaml` file. With `--schemas`, every resource you use must have a definition.

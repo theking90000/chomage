@@ -3,9 +3,12 @@ package resources
 import (
 	"slices"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
+
+const ExtensionController = catalog.Controller
 
 // Each component has one Deployment and runtime account named after its release.
 type PlatformComponent struct {
@@ -16,6 +19,7 @@ type PlatformComponent struct {
 func PlatformComponents() []PlatformComponent {
 	return []PlatformComponent{
 		{intent.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, "operator"},
+		{intent.OperatorNamespace, ExtensionController, OperatorInstaller, intent.OperatorPackage, "extensions"},
 		{intent.OperatorNamespace, NetworkController, OperatorInstaller, intent.OperatorPackage, "network"},
 		{intent.OperatorNamespace, PermissionController, OperatorInstaller, intent.OperatorPackage, "permission"},
 		{Editor, Editor, EditorInstaller, "editor", "editor"},

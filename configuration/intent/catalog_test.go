@@ -21,18 +21,13 @@ func TestSchemaOnlyDeclaration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base, _ := splitFixture(t)
-	app := base.Applications["welcome"]
-	app.Digest = "sha256:" + strings.Repeat("a", 64)
-	base.Applications["welcome"] = app
-	api := ApplicationAPI{Repository: "registry.example.org/project/http", Digest: app.Digest, Definitions: []string{string(raw)}}
-	base.ApplicationAPIs = map[string]ApplicationAPI{"welcome": api}
-	f, err := Split(base)
+	selected, err := DistributionCatalog().Extend(map[string][]string{"welcome": {string(raw)}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, f := splitFixture(t)
 	spec := map[string]any{"message": "welcome", "enabled": true, "translations": map[string]any{"fr": "hello"}}
-	if _, err := f.StageDeclaration(id, spec); err != nil {
+	if _, err := f.StageDeclarationWithCatalog(selected, id, spec); err != nil {
 		t.Fatal(err)
 	}
 	c, err := f.Compile()
@@ -50,25 +45,33 @@ func TestSchemaOnlyDeclaration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := c.Catalog().Lookup(catalog.GroupKind(id.GroupKind()))
+	k := selected.Lookup(catalog.GroupKind(id.GroupKind()))
 	if k.APIVersion() != "http.example.org/v1alpha1" || k.Resource != "httpmessages" || id.GroupKind().APIVersion() != "" ||
 		len(roundTrip.untyped) != 1 || roundTrip.untyped[0].ID() != id || !reflect.DeepEqual(roundTrip.untyped[0].Spec, spec) {
 		t.Fatal("schema-only declaration lost")
 	}
-	roundTrip.ApplicationAPIs["welcome"].Definitions[0] = "invalid"
-	if _, err := Split(roundTrip); err == nil {
-		t.Fatal("reused a stale catalog after a definition changed")
+	if got := c.ExternalKinds(); len(got) != 1 || got[0].APIVersion() != k.APIVersion() || got[0].Kind != id.Kind {
+		t.Fatalf("incorrect requested versions: %v", got)
+	}
+	if err := roundTrip.ValidateExternal(selected); err != nil {
+		t.Fatal(err)
+	}
+	if c.ValidateExternal(DistributionCatalog()) == nil {
+		t.Fatal("strict validation accepted a missing schema")
 	}
 	rule := editorapi.PermissionRule{APIGroups: []string{group}, Resources: []string{"httpmessages"}, Verbs: []string{"patch"}}
-	if err := validatePermissionRule(rule, c.Catalog(), false); err != nil {
+	if validatePermissionRule(rule, schemas, true) != nil || validatePermissionRule(rule, schemas, false) == nil {
+		t.Fatal("deferred and strict validation must distinguish unresolved targets")
+	}
+	if err := validatePermissionRule(rule, selected, false); err != nil {
 		t.Fatal(err)
 	}
 	rule.APIGroups = []string{CoreGroup}
-	if validatePermissionRule(rule, c.Catalog(), false) == nil {
+	if validatePermissionRule(rule, selected, false) == nil {
 		t.Fatal("accepted HTTP resource in core group")
 	}
 	rule.APIGroups, rule.Resources = []string{group}, []string{"*"}
-	if validatePermissionRule(rule, c.Catalog(), false) == nil {
+	if validatePermissionRule(rule, selected, false) == nil || validatePermissionRule(rule, schemas, true) == nil {
 		t.Fatal("wildcard expanded into an external API")
 	}
 	for _, bad := range []map[string]any{
@@ -83,45 +86,41 @@ func TestSchemaOnlyDeclaration(t *testing.T) {
 		if err := f.StageSpecs(map[ResourceID]*yaml.Node{id: &node}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.Draft(); err == nil || strings.Contains(err.Error(), "UNPRINTABLE") {
+		updated, err := f.Draft()
+		if err != nil {
+			t.Fatal("schema validation should be deferred", err)
+		}
+		if err := updated.ValidateExternal(selected); err == nil || strings.Contains(err.Error(), "UNPRINTABLE") {
 			t.Fatal("invalid HTTP message accepted or leaked", err)
 		}
 	}
 }
 
-func TestApplicationAPIBoundaries(t *testing.T) {
-	raw, err := os.ReadFile("../../applications/http/chart/crds/httpmessages.yaml")
+func TestExternalEnvelope(t *testing.T) {
+	example, err := os.ReadFile("../../applications/http/examples/hello.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	base, _ := splitFixture(t)
-	app := base.Applications["welcome"]
-	app.Digest = "sha256:" + strings.Repeat("a", 64)
-	base.Applications["welcome"] = app
-	valid := ApplicationAPI{Repository: "registry.example.org/project/http", Digest: app.Digest, Definitions: []string{string(raw)}}
-	for _, change := range []func(*ApplicationAPI){
-		func(a *ApplicationAPI) { a.Repository += "/other" },
-		func(a *ApplicationAPI) { a.Digest = "sha256:" + strings.Repeat("b", 64) },
-		func(a *ApplicationAPI) { a.Controller = true },
-		func(a *ApplicationAPI) { a.Definitions = nil },
-		func(a *ApplicationAPI) {
-			a.Definitions = []string{strings.ReplaceAll(string(raw), "http.example.org", "networking.chomage.dev")}
-		},
-		func(a *ApplicationAPI) {
-			a.Definitions = []string{strings.ReplaceAll(string(raw), "http.example.org", "rbac.authorization.k8s.io")}
-		},
-		func(a *ApplicationAPI) {
-			a.Definitions = []string{strings.Replace(string(raw), "metadata:", "metadata:\n  finalizers: [unexpected]", 1)}
-		},
-	} {
-		api := valid
-		change(&api)
-		base.ApplicationAPIs = map[string]ApplicationAPI{"welcome": api}
-		if _, err := Split(base); err == nil {
-			t.Fatal("accepted invalid ApplicationAPI")
-		}
+	_, f := splitFixture(t)
+	f["first.yaml"] = example
+	if _, err := f.Compile(); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := ApplicationCatalog(map[string]ApplicationAPI{"first": valid, "second": valid}); err == nil {
-		t.Fatal("accepted multiple owners")
+	for _, change := range [][2]string{
+		{"http.example.org", "chomage.dev"},
+		{"http.example.org", "networking.chomage.dev"},
+		{"http.example.org", "rbac.authorization.k8s.io"},
+		{"http.example.org", "example"},
+		{"/v1alpha1", ""},
+		{"/v1alpha1", "/v1/alpha1"},
+		{"HTTPMessage", "HTTP/Message"},
+		{"name: hello", "name: hello\n  namespace: other"},
+		{"name: hello", "name: hello\nstatus: {}"},
+		{"message: Hello!", "message: Hello!\n  message: other"},
+	} {
+		f["first.yaml"] = []byte(strings.Replace(string(example), change[0], change[1], 1))
+		if _, err := f.Draft(); err == nil {
+			t.Fatalf("invalid envelope accepted after %q -> %q", change[0], change[1])
+		}
 	}
 }

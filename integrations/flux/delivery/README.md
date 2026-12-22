@@ -14,17 +14,20 @@ Before applying changes, delivery rechecks the clean checkout and exact remote r
 
 ## Platform releases
 
-The CLI creates three Kustomizations in `chomage-sync`. The [platform inventory](../resources/platform.go) limits which releases and installers the bundle can use.
+The CLI reconciles four Kustomizations in `chomage-sync`. The [platform inventory](../resources/platform.go) limits which releases and installers the bundle can use.
 
-The CLI derives the CRD installer grants and admission policies from the [resource catalog](../../../configuration/catalog/). Each definition must match the approved group, kind, plural and version. Admission checks the resources in each Permission rule against the same catalog. Bootstrap stops if the installer is already active without the Permission policy or its binding. Such installations need a separate migration before upgrading.
+The CLI derives the CRD installer grants and admission policies from the [resource catalog](../../../configuration/catalog/). Each definition must match the approved group, kind, plural and version. Admission checks Permission rules for distribution groups against the same catalog. For other groups, it requires explicit resource names. Bootstrap verifies those names against the installed definitions before granting access. Bootstrap stops if the installer is already active without the Permission policy or its binding. Such installations need a separate migration before upgrading.
 
 | Kustomization | Input | Installer |
 | --- | --- | --- |
 | `chomage-crds` | Resource definitions from the pinned OCI bundle | `chomage-crds-install` applies approved definitions. Pruning is disabled and the installer cannot delete them. |
 | `chomage-platform` | Component HelmReleases from the same bundle | `chomage-platform` manages the named releases in their assigned namespaces. |
-| `chomage` | Declarations from the instance repository | `chomage-reconcile` applies Chomage resources in `chomage-apps`. |
+| `chomage` | Declarations in the distribution’s API groups | `chomage-reconcile` applies Chomage resources in `chomage-apps`. |
+| `chomage-extensions` | Declarations in other groups from the same Git revision | `chomage-extension-sync` applies resources supplied by Applications in `chomage-apps`. |
 
-Both the component and instance syncs wait for the resource definitions. Removing a definition from the bundle leaves the API and its stored resources in place.
+Both `chomage-platform` and `chomage` wait for the distribution’s resource definitions. Removing a definition from the bundle leaves the API and its stored resources in place.
+
+`chomage-extensions` waits for `chomage`. The two [instance syncs](../resources/split.go) select declarations by API group so an Application can supply a definition needed by another document in the same file. Bootstrap approves the chart path for each Application. The [extension controller](../../../applications/core/extensions/) verifies the selected chart and reconciles its definitions. Bootstrap checks the established CRDs before reconciling grants for Flux and isolated Applications.
 
 Bootstrap checks the selected artifact, schema and component Kustomizations, HelmRelease generations and chart digests, and component rollouts. Each HelmRelease selects the chart by digest with an [inline OCIRepository](https://fluxcd.io/flux/components/helm/helmreleases/#chart-template). Flux manages the generated chart sources. See [platform diagnostics](../../../docs/cli/diagnose.md#chomage-is-still-updating).
 

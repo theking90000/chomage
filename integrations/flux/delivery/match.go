@@ -11,6 +11,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -20,10 +21,10 @@ import (
 const manager = "chomage-bootstrap"
 
 type action struct {
-	object               kubernetes.Object
-	create               bool
-	upgrade              bool
-	apiGrant, prune      bool
+	object  kubernetes.Object
+	create  bool
+	upgrade bool
+
 	uid, resourceVersion string
 	patch                []kubernetes.Fields
 }
@@ -52,12 +53,11 @@ func (a action) description() string {
 		subjects, _ := json.Marshal(a.object.Fields["subjects"])
 		return "grant " + name + " to " + string(subjects)
 	}
-	if a.apiGrant || a.object.Kind == "Role" && a.object.Metadata.Name == flux.Reconciler && a.object.Metadata.Annotations[flux.APIApproval] != "" {
-		groups := a.object.Metadata.Annotations[flux.APIApproval]
-		if groups == "" {
-			return "withdraw Application API access from " + name
-		}
-		return "approve Application APIs for " + name + " " + groups
+	if a.object.Kind == "ConfigMap" && a.object.Metadata.Name == catalog.Approvals {
+		data := maps.Clone(child(a.object.Fields, "data"))
+		delete(data, "_instance")
+		paths, _ := json.Marshal(data)
+		return "set approved Application chart paths for cluster-wide CRDs to " + string(paths)
 	}
 	if a.upgrade {
 		return "extend Role " + name + " to manage Applications in this namespace"
@@ -207,7 +207,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 		delete(got, "status")
-	case "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "CustomResourceDefinition":
+	case "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding":
 		if !owned(live, "spec") {
 			return nil, foreign
 		}
@@ -237,9 +237,9 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		// The editor publishes its ephemeral public certificate. Bootstrap
 		// owns the named object and labels, never the rotating contents.
 		switch {
-		case o.Metadata.Namespace == flux.Editor && o.Metadata.Name == flux.EditorTLS:
+		case o.Metadata.Namespace == flux.Editor && o.Metadata.Name == flux.EditorTLS, o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == catalog.Observations:
 			delete(got, "data")
-		case o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == intent.RegistryApprovals:
+		case o.Metadata.Namespace == intent.DefaultWorkloads && (o.Metadata.Name == intent.RegistryApprovals || o.Metadata.Name == catalog.Approvals):
 			if !owned(live, "data") {
 				return nil, foreign
 			}
@@ -299,9 +299,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
-	if o.Kind == "CustomResourceDefinition" {
-		return compareDefinition(o, want, got, live)
-	}
+
 	// Only the two exact updater grants are interchangeable. An arbitrary
 	// change to its live Role must never be treated as delegation.
 	if c.GitOps != nil && o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultSync {
@@ -330,9 +328,11 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if o.Kind == "ConfigMap" && o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == intent.RegistryApprovals {
-		if err := checkRegistryChanges(child(got, "data"), child(want, "data")); err != nil {
-			return nil, err
+	if o.Kind == "ConfigMap" && o.Metadata.Namespace == intent.DefaultWorkloads && (o.Metadata.Name == intent.RegistryApprovals || o.Metadata.Name == catalog.Approvals) {
+		if o.Metadata.Name == intent.RegistryApprovals {
+			if err := checkRegistryChanges(child(got, "data"), child(want, "data")); err != nil {
+				return nil, err
+			}
 		}
 		got["data"] = want["data"]
 		if reflect.DeepEqual(want, got) {
@@ -350,7 +350,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 		}
 	}
 	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync || userGrantObject(o) || apiControllerObject(o) ||
-		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
+		(o.Metadata.Name == flux.Updater || o.Metadata.Name == catalog.Controller) && o.Metadata.Namespace == intent.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)

@@ -138,11 +138,11 @@ func (c *Catalog) Extend(owners map[string][]string) (*Catalog, error) {
 		}
 		extra, err := read(defs, true)
 		if err != nil {
-			return nil, fmt.Errorf("ApplicationAPI %s, %w", owner, err)
+			return nil, fmt.Errorf("Application %s, %w", owner, err)
 		}
 		for _, k := range extra.kinds {
 			if !ExternalGroup(k.Group) || len(out.GroupResources(k.Group)) != 0 {
-				return nil, fmt.Errorf("ApplicationAPI %s, group %s is reserved or already owned", owner, k.Group)
+				return nil, fmt.Errorf("Application %s, group %s is reserved or already owned", owner, k.Group)
 			}
 			spec := extra.byKind[GroupKind{k.Group, k.Kind}].crd
 			out.applications = append(out.applications, ApplicationDefinition{owner, k.Resource + "." + k.Group, *spec})
@@ -153,7 +153,7 @@ func (c *Catalog) Extend(owners map[string][]string) (*Catalog, error) {
 	return out, nil
 }
 
-// ApplicationDefinitions returns only the APIs installed by bootstrap.
+// ApplicationDefinitions returns only the APIs provided by Applications.
 // Never let Kubernetes defaulting mutate the catalog.
 func (c *Catalog) ApplicationDefinitions() []ApplicationDefinition {
 	result := slices.Clone(c.applications)

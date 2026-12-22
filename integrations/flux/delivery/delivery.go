@@ -155,6 +155,12 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 				if err = k.reconcileAccess(ctx, false, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
+			}
+			detail("Checking Application APIs and their access grants")
+			if err = k.reconcileExtensions(ctx, planOnly, &out); err != nil || out.Pending != "" || planOnly && len(out.Proposed) > 0 {
+				return out, err
+			}
+			if !planOnly {
 				if err = k.recordAccessStatus(ctx); err != nil {
 					return out, err
 				}
@@ -209,7 +215,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 // activate them. Revocations stay with the ordinary RoleBindings.
 func deliveryGroups(changes []action) ([][]action, error) {
 	kinds := []string{
-		"Namespace", "CustomResourceDefinition", "ConfigMap", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+		"Namespace", "ConfigMap", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
 		"ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding",
 		"Secret", "GitRepository", "OCIRepository",
 	}
@@ -221,7 +227,7 @@ func deliveryGroups(changes []action) ([][]action, error) {
 			platform = append(platform, a)
 		case a.object.Kind == "Kustomization":
 			instance = append(instance, a)
-		case a.apiGrant || a.upgrade && a.object.Kind == "Role":
+		case a.upgrade && a.object.Kind == "Role":
 			access = append(access, a)
 		case a.grantsSelfUpdate():
 			delegation = append(delegation, a)

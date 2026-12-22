@@ -5,7 +5,6 @@
 | Resource | Description |
 | --- | --- |
 | [Application](core/application.md) | An application to deploy |
-| [ApplicationAPI](core/application-api.md) | Resource definitions supplied by an Application |
 | [Cluster](core/cluster.md) | A Kubernetes cluster |
 | [ClusterMember](core/cluster-member.md) | A machine’s membership in a cluster |
 | [Key](core/key.md) | An encrypted credential |

@@ -2,9 +2,11 @@ package delivery
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/source"
 )
 
@@ -20,8 +22,8 @@ func grantDescription(a action, change string) string {
 	if userGrantObject(a.object) {
 		return "KubernetesAccess/" + strings.TrimPrefix(a.object.Metadata.Name, accessPrefix) + " · " + change
 	}
-	if apiControllerObject(a.object) {
-		return "ApplicationAPI/" + strings.TrimPrefix(a.object.Metadata.Name, apiControllerPrefix) + " · " + change
+	if apiControllerObject(a.object) && strings.HasPrefix(a.object.Metadata.Name, apiControllerPrefix) {
+		return "Application/" + strings.TrimPrefix(a.object.Metadata.Name, apiControllerPrefix) + " · " + change
 	}
 	if permissionObject(a.object) {
 		return "Permission/" + strings.TrimPrefix(a.object.Metadata.Name, source.PermissionPrefix) + " · " + change
@@ -57,6 +59,16 @@ func (k client) reconcileAccess(ctx context.Context, planOnly bool, out *Result)
 	}
 	if err := k.checkSource(ctx); err != nil {
 		return err
+	}
+	// A provider can change while the grant inventory is being read.
+	if k.extensions != nil {
+		current, err := intent.Discover(ctx, k.readExtension)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(k.extensions.ApplicationDefinitions(), current.ApplicationDefinitions()) {
+			return errConcurrent
+		}
 	}
 	for _, a := range p.remove {
 		if err := k.withdraw(ctx, a); err != nil {

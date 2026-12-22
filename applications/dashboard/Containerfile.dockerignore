@@ -7,14 +7,15 @@
 !applications/schemas.go
 !applications/*/crds/*.yaml
 !configuration/catalog/catalog.go
+!configuration/catalog/provider.go
 !configuration/catalog/schema.go
 !applications/core/api/cluster.go
 !applications/editor/api/permission.go
 !applications/networking/api/network.go
 !applications/updater/api/policy.go
-!configuration/intent/application_api.go
 !configuration/intent/application_identity.go
 !configuration/intent/cluster_access.go
+!configuration/intent/discover.go
 !configuration/intent/endpoint.go
 !configuration/intent/files.go
 !configuration/intent/installation.go

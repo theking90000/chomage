@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/theking90000/chomage/configuration/catalog"
 )
@@ -183,7 +184,7 @@ type location struct {
 
 // Parse every document before exposing a lookup result. A repeated identity
 // is an error, even if the second copy is identical or in the same file.
-func (f Files) documents() ([]location, error) {
+func (f Files) resources() ([]location, error) {
 	if len(f) == 0 || len(f) > MaxFiles {
 		return nil, errors.New("invalid number of YAML files")
 	}
@@ -224,6 +225,20 @@ func (f Files) documents() ([]location, error) {
 				}
 			}
 			id := doc.ID()
+			if catalog.ExternalGroup(id.Group) {
+				_, version, _ := strings.Cut(doc.APIVersion, "/")
+				if len(validation.IsDNS1035Label(version)) != 0 || len(validation.IsDNS1035Label(strings.ToLower(id.Kind))) != 0 {
+					return nil, fmt.Errorf("%s document %d, invalid external apiVersion or kind", path, i+1)
+				}
+			} else if want := id.GroupKind().APIVersion(); want != doc.APIVersion {
+				if want == "" {
+					want = APIVersion(id.Kind)
+				}
+				if want == "" {
+					return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
+				}
+				return nil, fmt.Errorf("%s document %d, %s requires apiVersion %s", path, i+1, id.Kind, want)
+			}
 			if err := checkTree(id.GroupKind(), &node); err != nil {
 				return nil, fmt.Errorf("%s, %w", path, err)
 			}
@@ -252,13 +267,22 @@ func (f Files) documents() ([]location, error) {
 // Specs returns the authored nodes, including protected documents. Callers
 // exposing data to others must separately authorize each resource.
 func (f Files) Specs() (map[ResourceID]yaml.Node, error) {
+	return f.SpecsWithCatalog(nil)
+}
+
+// SpecsWithCatalog restricts the result to the exact versions available
+// in selected. Nil returns all authored specs, including pending versions.
+func (f Files) SpecsWithCatalog(selected *catalog.Catalog) (map[ResourceID]yaml.Node, error) {
 	rr, err := f.resources()
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[ResourceID]yaml.Node, len(rr))
 	for _, r := range rr {
-		out[r.doc.ID()] = r.doc.Spec
+		id := r.doc.ID()
+		if selected == nil || selected.Lookup(catalog.GroupKind(id.GroupKind())).APIVersion() == r.doc.APIVersion {
+			out[id] = r.doc.Spec
+		}
 	}
 	return out, nil
 }
@@ -338,15 +362,24 @@ func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (stri
 
 // StageDeclaration uses the same placement rules for CLI and API requests.
 func (f Files) StageDeclaration(id ResourceID, spec any, keys ...Resource[Key]) (string, error) {
+	return f.StageDeclarationWithCatalog(schemas, id, spec, keys...)
+}
+
+// StageDeclarationWithCatalog resolves the version for a new declaration
+// from the editor's observed schemas. Existing documents retain their version.
+func (f Files) StageDeclarationWithCatalog(selected *catalog.Catalog, id ResourceID, spec any, keys ...Resource[Key]) (string, error) {
 	kind, name := id.Kind, id.Name
 	if f == nil || !Name(name) {
 		return "", errors.New("expected a short DNS label for the resource name")
 	}
-	rr, c, err := f.collection()
+	rr, err := f.resources()
 	if err != nil {
 		return "", err
 	}
-	version := c.Catalog().Lookup(catalog.GroupKind(id.GroupKind())).APIVersion()
+	if selected == nil {
+		return "", errors.New("missing resource catalog")
+	}
+	version := selected.Lookup(catalog.GroupKind(id.GroupKind())).APIVersion()
 	if version == "" {
 		return "", errors.New("unknown resource group or kind")
 	}
@@ -364,8 +397,6 @@ func (f Files) StageDeclaration(id ResourceID, spec any, keys ...Resource[Key]) 
 	}]
 	var parent ResourceID
 	switch id.GroupKind() {
-	case GroupKind{CoreGroup, "ApplicationAPI"}:
-		parent = ID("Application", name)
 	case GroupKind{NetworkingGroup, "NetworkMember"}, GroupKind{CoreGroup, "ClusterMember"},
 		GroupKind{NetworkingGroup, "ClusterAccess"}, GroupKind{EditorGroup, "Permission"}, GroupKind{UpdaterGroup, "UpdatePolicy"}:
 		if yaml.Unmarshal(doc, &owner) != nil {

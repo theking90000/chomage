@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -41,8 +42,14 @@ func TestOperatorDelegation(t *testing.T) {
 			return nil, nil
 		}
 		data, err := api.run(ctx, method, path, body)
-		if method == "POST" && strings.Contains(path, "/namespaces/chomage-sync/kustomizations?") && err == nil && strings.Contains(string(body), `"name":"chomage"`) {
-			api.platformChildren(k)
+		if method == "POST" && strings.Contains(path, "/namespaces/chomage-sync/kustomizations?") && err == nil {
+			var sync obj
+			must(t, json.Unmarshal(body, &sync))
+			if field(sync, "metadata", "name") == flux.Binding {
+				api.mu.Lock()
+				api.platformChildren(k)
+				api.mu.Unlock()
+			}
 		}
 		return data, err
 	}

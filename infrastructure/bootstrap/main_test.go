@@ -147,3 +147,40 @@ func TestKubernetesAccessCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateExternalSchemas(t *testing.T) {
+	cluster, err := os.ReadFile("../../tests/fixtures/offline/chomage.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, err := os.ReadFile("../../applications/http/examples/hello.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "checkout.yaml")
+	const schemas = "../../applications/http/chart/crds"
+	for _, tc := range []struct {
+		spec     string
+		options  []string
+		code     int
+		contains string
+	}{
+		{string(example), nil, 0, "Deferred schema validation for http.example.org/v1alpha1 HTTPMessage"},
+		{string(example), []string{"--json"}, 0, `"deferredSchemas":["http.example.org/v1alpha1 HTTPMessage"]`},
+		{string(example), []string{"--json", "--schemas", schemas}, 0, `{"valid":true}`},
+		{strings.Replace(string(example), "Hello!", "false", 1), []string{"--schemas", schemas}, 1, "HTTPMessage/hello"},
+		{strings.Replace(string(example), "v1alpha1", "v2", 1), []string{"--schemas", schemas}, 1, "missing schema for http.example.org/v2 HTTPMessage"},
+	} {
+		if err := os.WriteFile(path, []byte(tc.spec+"\n---\n"+string(cluster)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if code := run(t.Context(), append([]string{"--validate", "--config", path}, tc.options...), &out, &out); code != tc.code || !strings.Contains(out.String(), tc.contains) {
+			t.Fatalf("options %v: got exit %d %q", tc.options, code, out.String())
+		}
+	}
+	var out bytes.Buffer
+	if run(t.Context(), []string{"--schemas", schemas}, &out, &out) == 0 || !strings.Contains(out.String(), "requires --validate") {
+		t.Fatal("--schemas accepted outside offline validation")
+	}
+}

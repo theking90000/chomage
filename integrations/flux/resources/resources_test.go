@@ -13,7 +13,7 @@ import (
 
 func admissionProgram(t *testing.T, expression string) cel.Program {
 	t.Helper()
-	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType))
+	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType), cel.Variable("params", cel.DynType))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func admissionProgram(t *testing.T, expression string) cel.Program {
 
 func TestPermissionAdmission(t *testing.T) {
 	type fields = kubernetes.Fields
-	spec := permissionAdmission(nil)[0].Fields["spec"].(fields)
+	spec := permissionAdmission()[0].Fields["spec"].(fields)
 	program := admissionProgram(t, spec["validations"].([]fields)[0]["expression"].(string))
 	check := func(groups, resources []string, want bool) {
 		t.Helper()
@@ -49,12 +49,10 @@ func TestPermissionAdmission(t *testing.T) {
 	check([]string{intent.CoreGroup}, []string{"machines", "networks"}, false)
 	check([]string{intent.CoreGroup, intent.NetworkingGroup}, []string{"machines"}, false)
 	check([]string{"unknown.example.org"}, []string{"*"}, false)
-	check([]string{"http.example.org"}, []string{"httpmessages"}, false)
-	spec = permissionAdmission(map[string][]string{"http.example.org": {"httpmessages"}})[0].Fields["spec"].(fields)
-	program = admissionProgram(t, spec["validations"].([]fields)[0]["expression"].(string))
 	check([]string{"http.example.org"}, []string{"httpmessages"}, true)
 	check([]string{"http.example.org"}, []string{"*"}, false)
-	check([]string{"http.example.org"}, []string{"machines"}, false)
+	check([]string{"http.example.org"}, []string{"machines/status"}, false)
+	check([]string{"other.chomage.dev"}, []string{"machines"}, false)
 	check([]string{intent.CoreGroup}, []string{"httpmessages"}, false)
 }
 
@@ -133,7 +131,7 @@ func TestSchemaInstaller(t *testing.T) {
 
 func TestBundleApplyScope(t *testing.T) {
 	c := config(t)
-	want := map[string][]string{intent.OperatorNamespace: {Operator, NetworkController, PermissionController}, Editor: {Editor}, Updater: {Updater}}
+	want := map[string][]string{intent.OperatorNamespace: {Operator, ExtensionController, NetworkController, PermissionController}, Editor: {Editor}, Updater: {Updater}}
 	for _, o := range platformResources(c) {
 		if o.Kind != "Role" {
 			continue
@@ -220,5 +218,40 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 	}
 	if !grantReader || len(reads) != 0 {
 		t.Fatal("missing controller reads", reads)
+	}
+}
+
+func TestExtensionAdmission(t *testing.T) {
+	type fields = kubernetes.Fields
+	program := admissionProgram(t, extensionValidation)
+	schema := func(group, app string) fields {
+		return fields{
+			"metadata": fields{"labels": fields{OwnerLabel: "extensions", InstanceLabel: "cluster", intent.ApplicationLabel: app, intent.ApplicationUIDLabel: "uid"}},
+			"spec":     fields{"group": group, "names": fields{"plural": "httpmessages"}, "scope": "Namespaced", "versions": []fields{{"name": "v1", "served": true, "storage": true}}},
+		}
+	}
+	const group = "http.example.org"
+	check := func(o, old fields, want bool) {
+		t.Helper()
+		input := fields{"params": fields{"data": fields{"_instance": "cluster", "web": "registry.example.org/http"}}, "object": o, "oldObject": nil}
+		if old != nil {
+			input["oldObject"] = old
+		}
+		result, _, err := program.Eval(input)
+		if err != nil || result.Value() != want {
+			t.Fatalf("expected %t, got %v (%v)", want, result, err)
+		}
+	}
+	check(schema(group, "web"), nil, true)
+	check(schema(group, "web"), schema(group, "web"), true)
+	check(schema(group, "other"), nil, false)
+	check(schema(group, "web"), schema(group, "other"), false)
+	for _, domain := range []string{"test.chomage.dev", "k8s.io", "foo.kubernetes.io", "fluxcd.io", "apps"} {
+		check(schema(domain, "web"), nil, false)
+	}
+	for key, value := range (fields{"scope": "Cluster", "conversion": fields{"strategy": "Webhook"}}) {
+		o := schema(group, "web")
+		o["spec"].(fields)[key] = value
+		check(o, nil, false)
 	}
 }

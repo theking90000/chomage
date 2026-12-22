@@ -23,7 +23,6 @@ import (
 	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/updater/api"
-	"github.com/theking90000/chomage/configuration/catalog"
 )
 
 const MaxDocument = 1 << 20
@@ -34,9 +33,6 @@ type Config struct {
 	// Bootstrap projections retain a read-only reference to the original
 	// declaration map for references outside the enrolled machine set.
 	declaredMachines map[string]Machine
-
-	catalog     *catalog.Catalog
-	definitions map[string][]string
 
 	// Declarations whose domain logic belongs entirely to an Application.
 	// Keep them available for Split without requiring a Go projection.
@@ -54,7 +50,6 @@ type Config struct {
 	Retired          map[string]string // name -> previous system UUID
 	GitOps           *GitOps
 	Applications     map[string]Application
-	ApplicationAPIs  map[string]ApplicationAPI
 	Permissions      map[string]editorapi.Permission
 	UpdatePolicies   map[string]updaterapi.UpdatePolicy
 	Registries       map[string]Registry
@@ -477,9 +472,6 @@ func (c Config) validate(draft bool) error {
 		}
 	}
 	if err := c.validateApplications(); err != nil {
-		return err
-	}
-	if err := c.validateApplicationAPIs(); err != nil {
 		return err
 	}
 	if err := c.validatePermissions(); err != nil {

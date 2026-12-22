@@ -246,14 +246,6 @@ func ordinaryApplication(app metav1.Object, a intent.Application) bool {
 // together requires only one conditional HelmRelease write.
 func releaseFor(app metav1.Object, a intent.Application, registry intent.Registry, path string) *object {
 	name := app.GetName()
-	ref := fields{"tag": a.Version}
-	if a.Digest != "" {
-		ref = fields{"digest": a.Digest}
-	}
-	source := fields{"url": "oci://" + path, "ref": ref}
-	if registry.Credential != "" {
-		source["secretRef"] = fields{"name": intent.ChartSecret(a.Package.Registry)}
-	}
 	target := a.WorkloadNamespace(name)
 	// Let Flux recover after a delayed binding or an unavailable dependency.
 	action := func() fields {
@@ -264,11 +256,7 @@ func releaseFor(app metav1.Object, a intent.Application, registry intent.Registr
 		"spec": fields{
 			"interval": "10m", "releaseName": name, "serviceAccountName": target,
 			"targetNamespace": target, "storageNamespace": target,
-			"chart": fields{
-				"kind":     "OCIRepository",
-				"metadata": fields{"labels": fields{intent.RegistryLabel: a.Package.Registry}},
-				"spec":     source,
-			},
+			"chart":          fluxsource.ChartSource(a, registry, path),
 			"driftDetection": fields{"mode": "enabled"}, "install": action(), "upgrade": action(),
 		},
 	}}

@@ -2,6 +2,8 @@
 
 [Flux](https://fluxcd.io/flux/) keeps the Chomage resources in your cluster in sync with the `main` branch of your private repository. It reads your YAML files directly, wherever you keep them in the repository.
 
+Flux syncs [resources supplied by Applications](../resources/core/application.md#resources-supplied-by-an-application) separately. This lets it apply an Application while its resource definitions are still missing, even when both declarations are in the same file.
+
 ## Helm releases
 
 Flux also reconciles [HelmReleases](https://fluxcd.io/flux/components/helm/helmreleases/). For each one, it fetches the chart and uses Helm to install or upgrade the release with the specified values.

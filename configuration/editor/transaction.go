@@ -9,6 +9,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -32,10 +33,16 @@ func (op Operation) Identity() Identity {
 // List returns the authored specs including Keys. Authorize and filter
 // the result before exposing any of it to a caller.
 func List(files intent.Files) (map[Identity]map[string]any, error) {
+	return ListWithCatalog(files, nil)
+}
+
+// ListWithCatalog omits pending declarations so in-cluster reads cannot
+// report a spec as another version of the same kind.
+func ListWithCatalog(files intent.Files, selected *catalog.Catalog) (map[Identity]map[string]any, error) {
 	if _, err := files.Draft(); err != nil {
 		return nil, err
 	}
-	specs, err := files.Specs()
+	specs, err := files.SpecsWithCatalog(selected)
 	if err != nil {
 		return nil, err
 	}
@@ -77,27 +84,46 @@ func Transact(files intent.Files, stage func(intent.Files) error) (intent.Files,
 
 // Prepare applies one operation per identity against the same source revision.
 func Prepare(files intent.Files, ops []Operation) (intent.Files, error) {
-	next, _, err := Transact(files, func(f intent.Files) error {
-		return Stage(f, ops...)
+	return PrepareWithCatalog(files, ops, intent.DistributionCatalog())
+}
+
+// PrepareWithCatalog requires observed schemas for the resources being
+// changed. The rest of the checkout can still contain pending APIs.
+func PrepareWithCatalog(files intent.Files, ops []Operation, selected *catalog.Catalog) (intent.Files, error) {
+	edited := map[Identity]bool{}
+	next, c, err := Transact(files, func(f intent.Files) error {
+		return stage(f, selected, edited, ops)
 	})
-	return next, err
+	if err != nil {
+		return nil, err
+	}
+	if err := c.ValidateExternalEdits(selected, edited); err != nil {
+		return nil, err
+	}
+	return next, nil
 }
 
 // Stage applies operations within an open Transact callback. This lets CLI
 // editors combine spec patches with typed declarations before validation.
 func Stage(f intent.Files, ops ...Operation) error {
+	return stage(f, intent.DistributionCatalog(), map[Identity]bool{}, ops)
+}
+
+func stage(f intent.Files, selected *catalog.Catalog, seen map[Identity]bool, ops []Operation) error {
 	if len(ops) == 0 || len(ops) > intent.MaxFiles {
 		return errors.New("invalid transaction size")
 	}
-	specs, err := f.Specs()
+	specs, err := f.SpecsWithCatalog(selected)
 	if err != nil {
 		return err
 	}
 	changes := map[Identity]*yaml.Node{}
-	seen := map[Identity]bool{}
 	var creates []Operation
 	for _, op := range ops {
 		id := op.Identity()
+		if selected == nil || selected.Lookup(catalog.GroupKind(id.GroupKind())).APIVersion() == "" {
+			return errors.New("unknown resource group or kind")
+		}
 		if seen[id] {
 			return errors.New("multiple operations on the same resource")
 		}
@@ -126,7 +152,7 @@ func Stage(f intent.Files, ops ...Operation) error {
 		}
 	}
 	for _, op := range creates {
-		if _, err := f.StageDeclaration(op.Identity(), op.Spec); err != nil {
+		if _, err := f.StageDeclarationWithCatalog(selected, op.Identity(), op.Spec); err != nil {
 			return err
 		}
 	}

@@ -33,7 +33,7 @@ To change the message, edit `spec.values.message` and push the change to `main`.
 | `package.registry` | string | Yes | Name of the Registry. |
 | `package.name` | string | Yes | Chart path relative to the Registry’s repository prefix. |
 | `version` | string | Yes | Exact version such as `1.0.0` or `1.2.0-rc.1`. |
-| `digest` | string | For Chomage and [API providers](application-api.md) | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `digest` | string | For Chomage | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `values` | object | No | Helm values that override chart defaults. |
 | `values.machine` | string | No | Name of a [Machine](machine.md). The chart determines whether this affects scheduling. |
 | `namespace` | string | No | Workload group. Defaults to `default`. Use `isolated` for a dedicated namespace. |
@@ -54,7 +54,36 @@ Run `chomage create registry` to [select the first release](../../cli/init.md#ch
 
 ## Chart requirements
 
-Choose a chart that can run in a single namespace under the Restricted Pod Security standard. The [installer](../../../integrations/flux/resources/workload.go) can manage workloads, Services and Ingresses there. It cannot grant permissions, install CRDs or manage cluster-wide resources. If a chart supplies CRDs, import them with [`chomage create application-api`](application-api.md). Chomage configures Helm to skip CRD installation.
+Choose a chart that can run in a single namespace under the Restricted Pod Security standard. The [installer](../../../integrations/flux/resources/workload.go) can manage workloads, Services and Ingresses there. It cannot grant permissions, install CRDs or manage cluster-wide resources. Chomage configures Helm to skip CRD installation.
+
+## Resources supplied by an Application
+
+The [HTTP chart](../../../applications/http/#serving-httpmessages) provides `HTTPMessage`. You can commit a message and the Application that serves it together.
+
+```yaml
+apiVersion: http.example.org/v1alpha1
+kind: HTTPMessage
+metadata:
+  name: greeting
+spec:
+  message: Hello from Git
+```
+
+Run `chomage` to approve the chart path for this Application. **The approval covers resource definitions in future versions of the same chart.** These definitions apply to the whole cluster. Pin the digest if you want to review each release before deploying it.
+
+The [extension controller](../../applications/core.md#resource-definitions) reads the definitions from the chart and keeps them in sync. Once Kubernetes serves the API, the CLI reconciles the grants Flux needs to apply your declarations. Run `chomage` when a new resource requires additional access.
+
+Set `spec.namespace: isolated` before installation to let the Application read and watch its resources in `chomage-apps` and update their status where the API provides a status subresource. Editing declarations in Git requires a separate [Permission](../editor/permission.md).
+
+Before removing the Application, remove its declarations and any Permission rules that refer to them. Let Flux finish syncing, then remove the Application and run `chomage` to withdraw access. Chomage retains the CRDs because deleting one would delete every stored resource of that type. A new Application with the same name cannot take ownership of them.
+
+### Publishing a resource definition
+
+Put one namespaced CRD in each `crds/*.yaml` file at the root of your Helm chart. Use a group you control, a single served and stored version, and a structural OpenAPI schema with a required object `spec`. Include only `metadata.name` in the CRD’s metadata. Conversion webhooks are unsupported.
+
+One Application owns each group. Chomage rejects reserved groups and checks for existing providers in the cluster. Each chart can supply up to 32 definitions, each at most 256 KiB and together at most 1 MiB. The controller reads charts up to 4 MiB compressed and 8 MiB uncompressed.
+
+Check that the new schema accepts your existing resources before updating the chart. Changing a stored version or resource identity requires a separate migration.
 
 ## Workload identity
 
