@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
 type metadata struct {
@@ -43,7 +44,7 @@ func (s *session) kubernetesIdentity(boot string) (string, error) {
 		return "", err
 	}
 	var version struct{ GitVersion string }
-	if !decode(raw, &version) || version.GitVersion != kubernetes {
+	if !decode(raw, &version) || version.GitVersion != versions.Kubernetes {
 		return "", fmt.Errorf("%w, Kubernetes release", ErrIdentity)
 	}
 	uid, err := s.systemUID()
@@ -100,7 +101,7 @@ func (n node) verify(m enrollment, boot string) error {
 	meta, info := n.Metadata, n.Status.NodeInfo
 	if meta.Name != m.Hostname || !intent.UUID(meta.UID) || meta.DeletionTimestamp != "" ||
 		meta.Labels["kubernetes.io/hostname"] != m.Hostname || meta.Labels["kubernetes.io/arch"] != m.Arch ||
-		info.Architecture != m.Arch || info.OperatingSystem != "linux" || info.KubeletVersion != kubernetes ||
+		info.Architecture != m.Arch || info.OperatingSystem != "linux" || info.KubeletVersion != versions.Kubernetes ||
 		strings.ToLower(info.SystemUUID) != m.Identity.UUID || info.BootID != boot {
 		return fmt.Errorf("%w, Kubernetes node or boot", ErrIdentity)
 	}

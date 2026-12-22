@@ -9,6 +9,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -99,9 +100,12 @@ func installationTarget(c intent.Config, role string) (Request, networking.Mesh,
 // enrolledRequest takes a validated projection, never the waiting inventory.
 // The installation and peer-change gates authorize their targets separately.
 func enrolledRequest(c intent.Config, name string, mesh networking.Mesh) (Request, error) {
+	if err := versions.Check(c.Cluster); err != nil {
+		return Request{}, err
+	}
 	m := c.Machines[name]
 	release, err := artifacts.Select(c.Cluster.Talos, m.Arch)
-	if err != nil || c.Cluster.Kubernetes != "v1.37.1" || c.Cluster.Flux != "v2.10.2" || !intent.SupportedFirmware(m.Arch, m.Firmware) ||
+	if err != nil || !intent.SupportedFirmware(m.Arch, m.Firmware) ||
 		m.Provisioning == nil && mesh.Operator == nil || m.Provisioning != nil && m.Address+"/32" == m.Provisioning.AdminIPv4 {
 		return Request{}, errRequest
 	}

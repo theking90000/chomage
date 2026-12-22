@@ -17,6 +17,8 @@ import (
 
 func TestInitialClientsBeforeBootstrap(t *testing.T) {
 	r := synthetic(t)
+	// Older pins still permit client access for inspection and recovery.
+	r.TalosVersion, r.KubernetesVersion = "v1.13.4", "v1.36.3"
 	timeBefore := time.Now().UTC().Truncate(time.Second)
 	pins, talos, kube, err := InitialClients(t.Context(), r)
 	must(t, err)

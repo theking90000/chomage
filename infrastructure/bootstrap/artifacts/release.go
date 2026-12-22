@@ -4,9 +4,13 @@
 // a separate concern. See README.md for the sources and verification scope.
 package artifacts
 
-import "errors"
+import (
+	"errors"
 
-const Version = "v1.14.8"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
+)
+
+const Version = versions.Talos
 const releaseURL = "https://github.com/siderolabs/talos/releases/download/" + Version + "/"
 const installer = "factory.talos.dev/metal-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba@sha256:"
 const index = installer + "7d226f055d7d7ef57d3334960fa770a0e88f385442c3c3bae2bca86b258c4b5d"

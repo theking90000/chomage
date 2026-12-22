@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
 
@@ -27,13 +28,13 @@ var (
 func synthetic(t *testing.T) Request {
 	t.Helper()
 
-	secret, err := NewSecrets(t.Context(), Version)
+	secret, err := NewSecrets(t.Context(), versions.Talos)
 	must(t, err)
 	t.Cleanup(func() { clear(secret) })
 	return Request{
 		Name: "synthetic", Hostname: "beacon", Role: "controlplane", NodeCount: 1,
 		Endpoint: ip("192.0.2.10"), AdditionalSANs: []netip.Addr{ip("198.51.100.40")},
-		TalosVersion: Version, KubernetesVersion: "v1.37.1", Disk: "/dev/vda",
+		TalosVersion: versions.Talos, KubernetesVersion: versions.Kubernetes, Disk: "/dev/vda",
 		Installer: "factory.talos.dev/metal-installer/" + strings.Repeat("a", 64) + "@sha256:" + strings.Repeat("b", 64),
 		Secrets:   secret, Link: "ens3", AdminIPv4: cidr("203.0.113.8/32"),
 	}

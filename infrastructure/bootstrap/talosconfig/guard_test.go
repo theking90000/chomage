@@ -7,13 +7,15 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
 const marker = "synthetic-private-marker"
 
 func request() Request {
 	return Request{Name: "synthetic", Hostname: "beacon", Role: "controlplane", NodeCount: 1,
-		Endpoint: ip("192.0.2.10"), TalosVersion: Version, KubernetesVersion: "v1.37.1", Disk: "/dev/vda",
+		Endpoint: ip("192.0.2.10"), TalosVersion: versions.Talos, KubernetesVersion: versions.Kubernetes, Disk: "/dev/vda",
 		Installer: "ghcr.io/siderolabs/installer@sha256:" + strings.Repeat("b", 64),
 		Secrets:   []byte(marker), Link: "ens3", AdminIPv4: cidr("203.0.113.8/32")}
 }
@@ -31,6 +33,7 @@ func TestRefuseUnboundRequest(t *testing.T) {
 		"registry credentials":        func(r *Request) { r.Installer = "login:" + marker + "@" + r.Installer },
 		"wrong version":               func(r *Request) { r.TalosVersion = "v1.14.7" },
 		"floating Kubernetes":         func(r *Request) { r.KubernetesVersion = "latest" },
+		"unsupported Kubernetes":      func(r *Request) { r.KubernetesVersion = "v1.37.2" },
 		"unsafe hostname":             func(r *Request) { r.Hostname = "unsafe\n---\n" + marker },
 		"local endpoint":              func(r *Request) { r.Endpoint = ip("127.0.0.1") },
 		"pod endpoint":                func(r *Request) { r.Endpoint = ip("10.244.0.8") },
@@ -130,7 +133,7 @@ func TestSecretAndProcessBoundaries(t *testing.T) {
 		t.Fatal("ignored cancelled generation")
 	}
 	t.Setenv("PATH", t.TempDir())
-	b, err := NewSecrets(t.Context(), Version)
+	b, err := NewSecrets(t.Context(), versions.Talos)
 	must(t, err)
 	defer clear(b)
 	if len(b) == 0 || len(b) > limit {

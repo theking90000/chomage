@@ -16,6 +16,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/editor"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
@@ -104,6 +105,9 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 			return 1
 		}
 		if desired.GitOps != nil {
+			if err := versions.Check(desired.Cluster); err != nil {
+				return printNeed(out, cmd.json, err.Error(), false)
+			}
 			if err := desired.DeliveryPrerequisites(); err != nil {
 				return printNeed(out, cmd.json, err.Error(), false)
 			}

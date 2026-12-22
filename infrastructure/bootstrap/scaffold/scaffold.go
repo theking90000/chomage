@@ -17,6 +17,7 @@ import (
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
 func (o options) cluster() (intent.Config, error) {
@@ -24,7 +25,7 @@ func (o options) cluster() (intent.Config, error) {
 	if err != nil {
 		return intent.Config{}, err
 	}
-	c := intent.Config{Cluster: intent.Cluster{Name: o.name, Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"}}
+	c := intent.Config{Cluster: intent.Cluster{Name: o.name, Talos: versions.Talos, Kubernetes: versions.Kubernetes, Flux: versions.Flux}}
 	c.Registry = "chomage"
 	c.Registries = map[string]intent.Registry{c.Registry: {Repository: intent.DefaultRegistry}}
 	c.GitOps = &intent.GitOps{Repository: repo, Branch: "main"}
