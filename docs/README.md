@@ -1,8 +1,8 @@
 # Chomage
 
-You describe your infrastructure in a private Git repository. The same declarative model governs machine enrollment, networking and the lifecycle of your applications.
+Chomage is a GitOps tool for managing infrastructure. It manages resources (versioned as YAML files in a private Git repository) and reconciles the system’s current state with its desired state.
 
-Flux keeps the resources in your cluster in sync with `main`. Controllers continuously reconcile your applications. Run `chomage` from your workstation to apply privileged changes, such as adding a WireGuard peer.
+Controllers in the Kubernetes cluster reconcile resources continuously. The CLI applies privileged changes on demand.
 
 - [CLI](cli/README.md) — Set up and manage your infrastructure.
 - [Resources](resources/README.md) — See what you can declare in YAML.
