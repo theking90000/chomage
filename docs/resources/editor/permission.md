@@ -1,12 +1,12 @@
 # Permission
 
-A Permission gives an [Application](../core/application.md) access to Chomage resources in Git through the [editor](../../applications/editor.md). Applications have no editor access by default.
+A Permission lets you choose which resources an [isolated Application](../core/application.md#application-isolation) can read or change in Git through the [editor](../../applications/editor.md). Applications have no editor access by default.
 
-The Permission controller continuously checks whether the grant matches the declaration. Only the CLI can grant or revoke access. If you delete a Permission from Git, the grant remains in effect until you run `chomage`.
+Run `chomage` to grant access. If you change or delete a Permission in Git, the previous grant remains in effect until you run `chomage` again.
 
 ## Example
 
-The `console` Application can read and edit the [network membership of `laptop`](../networking/network-member.md#example).
+This Permission lets `console` read and edit the [network membership of `laptop`](../networking/network-member.md#example). It gives `console` no access to other network members.
 
 ```yaml
 apiVersion: editor.chomage.dev/v1
@@ -31,7 +31,9 @@ If `console` changes the laptop’s address, the editor publishes the change to 
 | `application` | string | Yes | Name of an Application with `spec.namespace: isolated`. |
 | `rules` | list of objects | Yes | One or more rules granting access through the editor. |
 
-If you delete and recreate an [isolated Application](../core/application.md#application-isolation) with the same name, run `chomage` to grant it access again. Anyone who can change the code running as the Application can use its existing privileges.
+Anyone who can change the code running as the Application can use its permissions.
+
+If you delete an Application and recreate it with the same name, it does not inherit the previous Application’s permissions. Run `chomage` to grant access again.
 
 ### Rules
 
@@ -42,7 +44,9 @@ If you delete and recreate an [isolated Application](../core/application.md#appl
 | `resourceNames` | list of strings | No | Restrict the rule to individual resources by name. Omit to cover all names. |
 | `verbs` | list of strings | Yes | Any combination of `get`, `list`, `create`, `patch` and `delete`. |
 
-A patch or deletion also requires `get`. A `list` rule cannot restrict names. Use `resources: ["*"]` only for reads across all base resource kinds in a distribution group. For [resources supplied by an Application](../core/application.md#resources-supplied-by-an-application), name each resource explicitly, for example `apiGroups: [http.example.org]` with `resources: [httpmessages]`.
+To allow `patch` or `delete`, also grant `get`. To allow `list`, omit `resourceNames`.
+
+Use `resources: ["*"]` only for reads across all base resource kinds in a distribution group. For [resources supplied by an Application](../core/application.md#resources-supplied-by-an-application), name each resource explicitly, for example `apiGroups: [http.example.org]` with `resources: [httpmessages]`.
 
 Some changes require [additional permissions](../../../applications/editor/README.md#permissions). For example, editing an Application in a named group also requires the same write verb on `applications/namespace` for that group.
 

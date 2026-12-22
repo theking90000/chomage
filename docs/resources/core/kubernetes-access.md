@@ -6,7 +6,7 @@ Run `chomage` to apply the grant, then [export a kubeconfig](#export-a-kubeconfi
 
 ## Example
 
-Alice can list Pods in the default workload group and read their logs. Her laptop also needs [network access to the Kubernetes API](../networking/cluster-access.md#example).
+Alice can list Pods in the default namespace for Applications, `chomage-work-default`, and read their logs. Her laptop also needs [network access to the Kubernetes API](../networking/cluster-access.md#example).
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -21,9 +21,11 @@ spec:
       verbs: [get, list]
 ```
 
+Grant log access carefully. Logs can contain sensitive data.
+
 ## [Spec](../../../applications/core/crds/kubernetesaccesses.yaml)
 
-Choose one of `clusterRole` and `rules`.
+Use `rules` to limit access to specific namespaces, as in Alice’s example. For cluster-wide access, use `clusterRole` instead.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -36,7 +38,9 @@ Choose one of `clusterRole` and `rules`.
 
 ### Namespaced rules
 
-Each rule specifies `namespaces`, `apiGroups`, `resources` and `verbs` as lists. Use one API group per rule and the Kubernetes namespace for each [workload group](application.md#application-isolation). For example, use `chomage-work-monitoring` for the `monitoring` group and `chomage-app-console` for an isolated Application named `console`. Every verb must apply to every resource in the rule.
+In `namespaces`, list the Kubernetes namespaces the recipient can access. For example, to let Alice read logs for the `monitoring` group, replace `chomage-work-default` with `chomage-work-monitoring`. For an [isolated Application](application.md#application-isolation) named `console`, use `chomage-app-console`.
+
+Each rule specifies `namespaces`, `apiGroups`, `resources` and `verbs` as lists. Use one API group per rule. Every verb must apply to every resource in the rule.
 
 | API group | Resources | Allowed verbs |
 | --- | --- | --- |
@@ -45,17 +49,19 @@ Each rule specifies `namespaces`, `apiGroups`, `resources` and `verbs` as lists.
 | `batch` | `jobs`, `cronjobs` | `get`, `list`, `watch` |
 | `apps` | `deployments/scale`, `statefulsets/scale` | `get`, `patch`, `update` |
 
-Rules are additive. Wildcards, `kube-*` and the Chomage system namespaces are excluded. Grant log access carefully. Logs can contain sensitive data.
+Each rule adds to the access granted by the others. Rules cannot include wildcards, namespaces beginning with `kube-` or Chomage system namespaces.
 
 ## Export a kubeconfig
 
-After applying the grant, export a kubeconfig from the trusted checkout. **The file contains the client’s private key.** Keep it outside Git.
+After running `chomage`, export Alice’s kubeconfig from your trusted checkout. **The file contains the client’s private key.** Keep it outside Git.
 
 ```sh
 (umask 077; set -C; chomage export kubeconfig alice > "$HOME/alice.kubeconfig")
 ```
 
-The certificate is valid for up to 24 hours. Export a new kubeconfig to renew it. Changes to the grant apply to every unexpired certificate for the same identity. Deleting and recreating the resource gives it a new identity.
+Alice’s certificate is valid for up to 24 hours. Export a new kubeconfig to renew it.
+
+When you change Alice’s permissions and run `chomage`, the change applies to all her unexpired certificates for this grant. If you delete and recreate the grant, her old certificates won’t give her the new access. Export a new kubeconfig for her.
 
 ## Status
 
