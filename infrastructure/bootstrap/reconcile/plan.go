@@ -33,6 +33,7 @@ type Machine struct {
 	Role     string          `json:"role"`
 	Ready    *bool           `json:"ready"`   // Kubernetes node, nil without a conclusive observation
 	Healthy  *bool           `json:"healthy"` // Talos machine status
+	Cordoned bool            `json:"cordoned,omitempty"`
 	Memory   *Capacity       `json:"memory,omitempty"`
 	Tunnel   *TunnelEvidence `json:"tunnel,omitempty"`
 }
@@ -290,6 +291,9 @@ func (p *Plan) machine(n string, m intent.Machine, a Machine, talos string) {
 			p.Block(n, "unknown", "cannot verify Talos health and Kubernetes node readiness")
 		} else if !*a.Healthy || !*a.Ready {
 			p.Block(n, "unhealthy", "check Talos and node conditions, no implicit reboot")
+		}
+		if a.Cordoned {
+			p.Block(n, "cordoned", "Kubernetes node is cordoned. Finish maintenance and restore scheduling before retrying")
 		}
 		if a.Talos == "" {
 			p.Block(n, "unknown", "unknown Talos version")

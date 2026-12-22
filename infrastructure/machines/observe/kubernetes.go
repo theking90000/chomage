@@ -127,7 +127,7 @@ func (n node) ready(role string) bool {
 }
 
 func (n node) readiness(role string) *bool {
-	if n.Metadata.DeletionTimestamp != "" || n.Spec.Unschedulable {
+	if n.Metadata.DeletionTimestamp != "" {
 		return new(false)
 	}
 	_, cp := n.Metadata.Labels["node-role.kubernetes.io/control-plane"]
@@ -334,6 +334,7 @@ func (d *Discovery) matchNodes(c intent.Config, talosNames map[string]string, no
 		matched[name] = true
 		a.Arch = n.Status.NodeInfo.Architecture
 		a.Ready = n.readiness(a.Role)
+		a.Cordoned = n.Spec.Unschedulable
 		if podsOK {
 			var err error
 			a.Memory, err = capacity(n, pods)

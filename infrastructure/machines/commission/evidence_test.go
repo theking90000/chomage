@@ -192,6 +192,14 @@ func TestPolling(t *testing.T) {
 	}
 }
 
+func TestCommissioningWaitsForScheduling(t *testing.T) {
+	s, f := fixture(t, true)
+	mutate(t, f.kube, mainNode, `"taints":`, `"unschedulable":true,"taints":`)
+	if uid, err := s.ready(); uid != "" || !errors.Is(err, ErrPending) || !strings.Contains(err.Error(), "example is cordoned") {
+		t.Fatal("expected a named maintenance diagnostic", uid, err)
+	}
+}
+
 func TestRejectFalseReadiness(t *testing.T) {
 	for _, test := range []struct{ name, key, before, after string }{
 		{"waiting status", status, `"ready":true`, `"ready":false`},

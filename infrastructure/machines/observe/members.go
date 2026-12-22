@@ -185,6 +185,10 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 	}
 	d.matchNodes(c, hosts, ordered, pods, true)
 	plan := check.members.Compare(*s)
+	if len(plan.Blockers) != 0 {
+		b := plan.Blockers[0]
+		return "", fmt.Errorf("%w, %s, %s", errMembers, b.Target, b.Reason)
+	}
 	if check.networks != nil {
 		for _, change := range plan.Changes {
 			if change.Code != "wireguard" {
@@ -197,7 +201,7 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 			check.networks[name] = network
 		}
 	}
-	if len(d.Issues) != 0 || len(plan.Blockers) != 0 || check.networks == nil && !plan.Converged() {
+	if len(d.Issues) != 0 || check.networks == nil && !plan.Converged() {
 		return "", errMembers
 	}
 	if ns, err := systemNamespace(ctx, r); err != nil || !activeSystem(ns, c) {
@@ -246,7 +250,7 @@ func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[s
 		_, cp := meta.Labels["node-role.kubernetes.io/control-plane"]
 		ip, unique := n.internalIP()
 		if name == "" || found[name].Metadata.UID != "" || !intent.UUID(meta.UID) || uids[meta.UID] ||
-			!intent.Name(meta.Name) || names[meta.Name] || meta.DeletionTimestamp != "" || n.Spec.Unschedulable ||
+			!intent.Name(meta.Name) || names[meta.Name] || meta.DeletionTimestamp != "" ||
 			m.Hostname != "" && meta.Name != m.Hostname || hosts[name] != "" && meta.Name != hosts[name] ||
 			meta.Labels["kubernetes.io/hostname"] != meta.Name || meta.Labels["kubernetes.io/arch"] != m.Arch ||
 			info.Architecture != m.Arch || info.OperatingSystem != "linux" || info.KubeletVersion != c.Cluster.Kubernetes ||
@@ -270,7 +274,7 @@ func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[s
 			conditions[condition.Type] = true
 		}
 		if name != check.joining && !n.ready(m.Role) {
-			return nil, fmt.Errorf("%w, unhealthy existing member", errMembers)
+			return nil, fmt.Errorf("%w, unhealthy existing member %s", errMembers, name)
 		}
 		names[meta.Name], uids[meta.UID], found[name] = true, true, n
 	}
