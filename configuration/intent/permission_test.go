@@ -41,7 +41,7 @@ func TestApplicationPlacement(t *testing.T) {
 
 func TestEditorPermissions(t *testing.T) {
 	c, files := splitFixture(t)
-	rule := editorapi.PermissionRule{APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"applications/namespace"}, Verbs: []string{"create"}, ResourceNames: []string{"monitoring"}}
+	rule := editorapi.PermissionRule{APIGroups: []string{CoreGroup}, Resources: []string{"applications/namespace"}, Verbs: []string{"create"}, ResourceNames: []string{"monitoring"}}
 	if _, err := files.Declare("Permission", "deploy", editorapi.Permission{Application: "welcome", Rules: []editorapi.PermissionRule{rule}}); err == nil {
 		t.Fatal("allowed an editor grant in a shared namespace")
 	}
@@ -60,9 +60,10 @@ func TestEditorPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, rule := range map[string]editorapi.PermissionRule{
-		"deploy": rule,
-		"read":   {APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
-		"edit":   {APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"patch"}, ResourceNames: []string{"example"}},
+		"deploy":  rule,
+		"network": {APIGroups: []string{NetworkingGroup}, Resources: []string{"networkmembers"}, Verbs: []string{"get", "patch"}},
+		"read":    {APIGroups: []string{CoreGroup}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
+		"edit":    {APIGroups: []string{EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"patch"}, ResourceNames: []string{"example"}},
 	} {
 		p := editorapi.Permission{Application: "welcome", Rules: []editorapi.PermissionRule{rule}}
 		got, err := files.Declare("Permission", name, p)
@@ -74,7 +75,7 @@ func TestEditorPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Permissions) != 3 || !slices.Equal(c.ChartRegistries(), []string{"packages"}) {
+	if len(c.Permissions) != 4 || !slices.Equal(c.ChartRegistries(), []string{"packages"}) {
 		t.Fatal("permission changed chart delivery")
 	}
 	split, err := Split(c)
@@ -96,20 +97,28 @@ func TestRefuseInvalidPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const permission = `apiVersion: chomage.dev/v1
+	const permission = `apiVersion: editor.chomage.dev/v1
 kind: Permission
 metadata: {name: grant}
 spec:
   application: welcome
   rules:
-    - apiGroups: [editor.chomage.dev]
+    - apiGroups: [chomage.dev]
       resources: [applications]
       verbs: [patch]
 `
+	files["grant.yaml"] = []byte(permission)
+	if _, err := files.Compile(); err != nil {
+		t.Fatal(err)
+	}
 	for _, edit := range [][2]string{
+		{"editor.chomage.dev/v1", "chomage.dev/v1"},
 		{"welcome", "absent"},
 		{"welcome", "chomage"},
-		{"editor.chomage.dev", "chomage.dev"},
+		{"[chomage.dev]", "[editor.chomage.dev]"},
+		{"[chomage.dev]", "[chomage.dev, networking.chomage.dev]"},
+		{"[chomage.dev]", "[git.chomage.dev]"},
+		{"applications", "networkmembers"},
 		{"applications", "secrets"},
 		{"applications", "'*'"},
 		{"applications", "keys/ciphertext"},

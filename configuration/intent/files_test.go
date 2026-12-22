@@ -88,6 +88,31 @@ func TestExampleStream(t *testing.T) {
 	}
 }
 
+func TestResourceGroups(t *testing.T) {
+	const network = `apiVersion: networking.chomage.dev/v1
+kind: Network
+metadata: {name: private}
+spec: {subnet: 10.68.0.0/24}
+`
+	f := Files{"group.yaml": []byte(network)}
+	specs, err := f.Specs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := specs[ResourceID{NetworkingGroup, "Network", "private"}]; !ok {
+		t.Fatal("lost the resource group")
+	}
+	for _, version := range []string{"chomage.dev/v1", "editor.chomage.dev/v1", "networking.chomage.dev/v2", "networking.chomage.dev"} {
+		bad := Files{"group.yaml": []byte(strings.Replace(network, "networking.chomage.dev/v1", version, 1))}
+		if _, err := bad.Specs(); err == nil || !strings.Contains(err.Error(), "networking.chomage.dev/v1") {
+			t.Fatal("expected the owning API version in the diagnostic", version, err)
+		}
+	}
+	if _, err := f.StageDeclaration(ResourceID{CoreGroup, "Network", "other"}, map[string]any{}); err == nil || len(f) != 1 {
+		t.Fatal("created a resource for a group that does not own it")
+	}
+}
+
 func TestStreamOrderAndGrouping(t *testing.T) {
 	want, f := splitFixture(t)
 	if len(f) != 5 {

@@ -16,7 +16,7 @@ func TestSchemaInstaller(t *testing.T) {
 	type fields = kubernetes.Fields
 	var names []string
 	var expression string
-	for _, o := range crdResources(CRDNames()) {
+	for _, o := range crdResources() {
 		switch o.Kind {
 		case "ClusterRole":
 			for _, rule := range o.Fields["rules"].([]fields) {
@@ -67,9 +67,12 @@ func TestSchemaInstaller(t *testing.T) {
 			t.Fatal("unapproved schema entry", path, e)
 		}
 		var crd struct {
-			Spec struct{ Names struct{ Kind, Plural string } }
+			Spec struct {
+				Group string
+				Names struct{ Kind, Plural string }
+			}
 		}
-		if err := yaml.Unmarshal(raw, &crd); err != nil || intent.ResourceName(crd.Spec.Names.Kind) != crd.Spec.Names.Plural || crd.Spec.Names.Plural+".chomage.dev" != o.Metadata.Name {
+		if err := yaml.Unmarshal(raw, &crd); err != nil || intent.ResourceName(crd.Spec.Group, crd.Spec.Names.Kind) != crd.Spec.Names.Plural || crd.Spec.Names.Plural+"."+crd.Spec.Group != o.Metadata.Name {
 			t.Fatal("editor and schema resource names disagree", path)
 		}
 		check(o, nil, true)
@@ -78,6 +81,13 @@ func TestSchemaInstaller(t *testing.T) {
 		check(o, old, false)
 		prior["kustomize.toolkit.fluxcd.io/name"], prior["kustomize.toolkit.fluxcd.io/namespace"] = intent.CRDSource, intent.PlatformNamespace
 		check(o, old, true)
+		spec := o.Fields["spec"].(fields)
+		spec["group"] = "foreign.example.org"
+		check(o, nil, false)
+		spec["group"] = crd.Spec.Group
+		spec["names"].(fields)["kind"] = "Other"
+		check(o, nil, false)
+		spec["names"].(fields)["kind"] = crd.Spec.Names.Kind
 		o.Metadata.Name = "others.chomage.dev"
 		check(o, nil, false)
 	}
@@ -112,8 +122,8 @@ func TestBundleApplyScope(t *testing.T) {
 func TestControllerReadsAndDelegation(t *testing.T) {
 	reads := map[string][]string{
 		Operator:             {"applications", "clusters", "machines", "registries"},
-		PermissionController: {"permissions", "applications"},
-		NetworkController:    {"networks", "networkmembers", "machines", "keys", "clusters", "clustermembers"},
+		PermissionController: {"permissions"},
+		NetworkController:    {"networks", "networkmembers"},
 		OperatorSync:         {"kustomizations"},
 		SelfUpdate:           {"ocirepositories"},
 	}
@@ -139,10 +149,21 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		named := ""
 		switch o.Metadata.Name {
 		case Operator, PermissionController, NetworkController:
-			status := map[string]string{Operator: "applications/status", PermissionController: "permissions/status", NetworkController: "networks/status"}
-			if !slices.Equal(rules[1]["resources"].([]string), []string{status[o.Metadata.Name]}) ||
-				!slices.Equal(rules[1]["verbs"].([]string), []string{"update"}) || o.Metadata.Name != Operator && len(rules) != 2 {
-				t.Fatal("unexpected controller write access", o.Metadata.Name)
+			kind := map[string]string{Operator: "Application", PermissionController: "Permission", NetworkController: "Network"}[o.Metadata.Name]
+			group := intent.Group(kind)
+			status := intent.ResourceName(group, kind) + "/status"
+			write := rules[1]
+			if o.Metadata.Name != Operator {
+				core := map[string][]string{PermissionController: {"applications"}, NetworkController: {"machines", "keys", "clusters", "clustermembers"}}
+				if len(rules) != 3 || !slices.Equal(rules[1]["apiGroups"].([]string), []string{intent.CoreGroup}) ||
+					!slices.Equal(rules[1]["resources"].([]string), core[o.Metadata.Name]) || !slices.Equal(rules[1]["verbs"].([]string), verbs) {
+					t.Fatal("wrong core dependency access", o.Metadata.Name)
+				}
+				write = rules[2]
+			}
+			if !slices.Equal(rule["apiGroups"].([]string), []string{group}) || !slices.Equal(write["apiGroups"].([]string), []string{group}) ||
+				!slices.Equal(write["resources"].([]string), []string{status}) || !slices.Equal(write["verbs"].([]string), []string{"update"}) {
+				t.Fatal("unexpected controller scope", o.Metadata.Name)
 			}
 		case OperatorSync:
 			ns, verbs = intent.DefaultSync, []string{"get"}

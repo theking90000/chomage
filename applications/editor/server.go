@@ -43,7 +43,7 @@ func answer(w http.ResponseWriter, data any) {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-	for _, path := range []string{"GET /v1/resources", "GET /v1/resources/{kind}", "GET /v1/resources/{kind}/{name}", "POST /v1/transactions/preview", "POST /v1/transactions"} {
+	for _, path := range []string{"GET /v1/resources", "GET /v1/resources/{group}/{kind}", "GET /v1/resources/{group}/{kind}/{name}", "POST /v1/transactions/preview", "POST /v1/transactions"} {
 		mux.HandleFunc(path, s.handle)
 	}
 	return mux
@@ -82,7 +82,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 			err = s.require(ctx, subject, checks)
 		}
 	} else {
-		view, err = s.reads(ctx, subject, editor.Identity{Kind: r.PathValue("kind"), Name: r.PathValue("name")})
+		view, err = s.reads(ctx, subject, editor.Identity{Group: r.PathValue("group"), Kind: r.PathValue("kind"), Name: r.PathValue("name")})
 	}
 	if err != nil {
 		deny(w, err)
@@ -155,9 +155,9 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	if r.Pattern == "POST /v1/transactions/preview" {
 		changes := []map[string]any{}
 		for _, op := range req.Operations {
-			id := editor.Identity{Kind: op.Kind, Name: op.Name}
+			id := op.Identity()
 			if !reflect.DeepEqual(before[id], after[id]) {
-				changes = append(changes, map[string]any{"kind": id.Kind, "name": id.Name, "before": previewSpec(id, before[id]), "after": previewSpec(id, after[id])})
+				changes = append(changes, map[string]any{"group": id.Group, "kind": id.Kind, "name": id.Name, "before": previewSpec(id, before[id]), "after": previewSpec(id, after[id])})
 			}
 		}
 		answer(w, map[string]any{"baseRevision": base, "changes": changes, "approval": approval})
@@ -210,8 +210,11 @@ func (view visibility) list(w http.ResponseWriter, r *http.Request, base string,
 	resources := []declaration{}
 	name := r.PathValue("name")
 	for id, spec := range declarations {
-		if view.kinds[id.Kind] && (name == "" || name == id.Name) {
-			resources = append(resources, intent.NewResource(id.Kind, id.Name, visibleSpec(id, spec, view.ciphertext)))
+		if view.kinds[id.GroupKind()] && (name == "" || name == id.Name) {
+			resources = append(resources, declaration{
+				APIVersion: id.Group + "/v1", Kind: id.Kind, Metadata: intent.Metadata{Name: id.Name},
+				Spec: visibleSpec(id, spec, view.ciphertext),
+			})
 		}
 	}
 	if name != "" && len(resources) == 0 {
@@ -219,6 +222,9 @@ func (view visibility) list(w http.ResponseWriter, r *http.Request, base string,
 		return
 	}
 	slices.SortFunc(resources, func(a, b declaration) int {
+		if a.APIVersion != b.APIVersion {
+			return strings.Compare(a.APIVersion, b.APIVersion)
+		}
 		if a.Kind != b.Kind {
 			return strings.Compare(a.Kind, b.Kind)
 		}
@@ -231,7 +237,7 @@ func (view visibility) list(w http.ResponseWriter, r *http.Request, base string,
 // retrieve ciphertext separately. Show a fingerprint so rotations are visible.
 func previewSpec(id editor.Identity, spec map[string]any) map[string]any {
 	visible := visibleSpec(id, spec, false)
-	if id.Kind == "Key" && spec != nil {
+	if id.Group == intent.CoreGroup && id.Kind == "Key" && spec != nil {
 		value, _ := spec["encrypted"].(string)
 		digest := sha256.Sum256([]byte(value))
 		visible["encryptedSHA256"] = hex.EncodeToString(digest[:])
@@ -240,7 +246,7 @@ func previewSpec(id editor.Identity, spec map[string]any) map[string]any {
 }
 
 func visibleSpec(id editor.Identity, spec map[string]any, ciphertext bool) map[string]any {
-	if spec == nil || id.Kind != "Key" || ciphertext {
+	if spec == nil || id.Group != intent.CoreGroup || id.Kind != "Key" || ciphertext {
 		return spec
 	}
 	return map[string]any{"type": spec["type"]}

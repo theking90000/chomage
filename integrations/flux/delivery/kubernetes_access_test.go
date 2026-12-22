@@ -129,28 +129,17 @@ func TestKubernetesAccessInventoryRefusals(t *testing.T) {
 	}
 }
 
-func TestInstanceAPIExpansion(t *testing.T) {
+func TestRejectDriftedControllerAndInstallerGrants(t *testing.T) {
 	k, f := fixture(t, "complete", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
 		f.live[key(o)] = serverObject(t, o)
-		if o.Kind == "Role" && o.Metadata.Namespace == intent.DefaultWorkloads && o.Metadata.Name == flux.Updater {
-			rules := f.live[key(o)]["rules"].([]any)
-			f.live[key(o)]["rules"] = append(rules[:1], rules[2:]...)
-		}
-		if prior, field := flux.PreviousAPIScope(k.config, o); field != "" {
-			f.live[key(o)] = serverObject(t, prior)
-		}
 	}
-	f.platformChildren(k)
 	ctx := t.Context()
-	changes, err := k.inspectAll(ctx, k.desired())
+	_, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
-	if len(changes) != 9 {
-		t.Fatalf("expected schema, placement admission and registry status, controller split and updater grant changes, got %d", len(changes))
-	}
 	role := f.live["Role/chomage-sync/"+flux.OperatorSync]
 	rule := role["rules"].([]any)[0].(obj)
 	rule["verbs"] = []any{"patch"}
@@ -158,17 +147,21 @@ func TestInstanceAPIExpansion(t *testing.T) {
 		t.Fatal("accepted drifted operator grant")
 	}
 	rule["verbs"] = []any{"get"}
+	// A foreign binding must block the initial grant of the installer role.
+	for _, id := range []string{
+		"ClusterRole//" + flux.CRDInstaller, "ClusterRoleBinding//" + flux.CRDInstaller,
+		"Kustomization/" + intent.PlatformNamespace + "/" + intent.CRDSource,
+		"Kustomization/" + intent.PlatformNamespace + "/" + intent.PlatformSource,
+	} {
+		delete(f.live, id)
+	}
+	_, err = k.inspectAll(ctx, k.desired())
+	must(t, err)
 	rogue := kubernetes.Resource(rbac, "ClusterRoleBinding", "", "rogue", obj{"roleRef": obj{"kind": "ClusterRole", "name": flux.CRDInstaller}})
 	f.expected[key(rogue)] = rogue
 	f.live[key(rogue)] = serverObject(t, rogue)
 	if _, err := k.inspectAll(ctx, k.desired()); !errors.Is(err, errRole) {
 		t.Fatal("accepted alternate installer binding", err)
-	}
-	delete(f.live, key(rogue))
-	must(t, k.bindScope())
-	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
-	if again, err := k.inspectAll(ctx, k.desired()); err != nil || len(again) != 0 {
-		t.Fatal("upgrade did not converge", err)
 	}
 }
 

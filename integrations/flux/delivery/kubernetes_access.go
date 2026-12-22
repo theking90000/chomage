@@ -31,7 +31,7 @@ func validUserSubject(s kubernetes.Fields) bool {
 }
 
 func accessDeclaration(c intent.Config, name string) kubernetes.Object {
-	return kubernetes.Resource(intent.LocalAPIVersion, "KubernetesAccess", intent.DefaultWorkloads, name, kubernetes.Fields{"spec": c.KubernetesAccess[name]})
+	return kubernetes.Resource(intent.CoreAPIVersion, "KubernetesAccess", intent.DefaultWorkloads, name, kubernetes.Fields{"spec": c.KubernetesAccess[name]})
 }
 
 // Trust only the live UID. All rules come from the validated checkout.

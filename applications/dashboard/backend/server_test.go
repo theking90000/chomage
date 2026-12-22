@@ -115,7 +115,7 @@ func TestEditorTransaction(t *testing.T) {
 	d := newDashboard(nil, true)
 	base := strings.Repeat("a", 40)
 	writes := 0
-	mismatch := true
+	mismatch := "namespace"
 	endpoint := roundTrip(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "chomage-editor.chomage-editor.svc" || req.Header.Get("Authorization") != "Bearer "+hidden {
 			t.Fatal("wrong editor target or credential")
@@ -130,7 +130,7 @@ func TestEditorTransaction(t *testing.T) {
 				t.Fatal("wrong transaction")
 			}
 			op := tx.Operations[0]
-			if op.Kind != "Application" || op.Name != "welcome" || op.Op != "patch" || op.Patch["values"].(fields)["message"] != "Changed" {
+			if op.Group != intent.CoreGroup || op.Kind != "Application" || op.Name != "welcome" || op.Op != "patch" || op.Patch["values"].(fields)["message"] != "Changed" {
 				t.Fatal("incorrect operation")
 			}
 			if req.URL.Path == "/v1/transactions" {
@@ -143,10 +143,14 @@ func TestEditorTransaction(t *testing.T) {
 				before := sample()[0].Spec
 				after := sample()[0].Spec
 				after["values"] = op.Patch["values"]
-				if mismatch {
+				group := op.Group
+				switch mismatch {
+				case "namespace":
 					after["namespace"] = "foreign"
+				case "group":
+					group = "example.org"
 				}
-				reply = fields{"baseRevision": base, "approval": hidden, "changes": []fields{{"kind": op.Kind, "name": op.Name, "before": before, "after": after}}}
+				reply = fields{"baseRevision": base, "approval": hidden, "changes": []fields{{"group": group, "kind": op.Kind, "name": op.Name, "before": before, "after": after}}}
 			}
 		default:
 			t.Fatal("unexpected editor path")
@@ -169,7 +173,10 @@ func TestEditorTransaction(t *testing.T) {
 	submit("commit", content, 409)
 	submit("validate", content, 422)
 	submit("commit", content, 409)
-	mismatch = false
+	mismatch = "group"
+	submit("validate", content, 422)
+	submit("commit", content, 409)
+	mismatch = ""
 	submit("validate", content, 200)
 	submit("commit", content+"\n", 409)
 	submit("commit", content, 200)

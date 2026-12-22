@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 )
 
@@ -77,7 +78,12 @@ func TestForeignBindingBlocksConvergenceAndRoleCreation(t *testing.T) {
 
 func TestRefuseUnexpectedFluxRoleDrift(t *testing.T) {
 	k, f := fixture(t, "complete", false)
-	rule := f.live[baseRole]["rules"].([]any)[0].(obj)
+	var rule obj
+	for _, r := range f.live[baseRole]["rules"].([]any) {
+		if reflect.DeepEqual(r.(obj)["apiGroups"], []any{intent.NetworkingGroup}) {
+			rule = r.(obj)
+		}
+	}
 	resources := rule["resources"].([]any)
 	i := slices.Index(resources, any("clusteraccesses"))
 	if i < 0 {

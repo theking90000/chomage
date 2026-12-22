@@ -35,10 +35,10 @@ func (f *fakeAPI) platformChildren(k *client) {
 	ready := func(o obj, reason string) {
 		o["status"] = obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "observedGeneration": 1, "reason": reason}}}
 	}
-	cluster := live(intent.LocalAPIVersion, "Cluster", intent.DefaultWorkloads, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}})
+	cluster := live(intent.CoreAPIVersion, "Cluster", intent.DefaultWorkloads, k.config.Cluster.Name, obj{"operator": obj{"selfUpdate": k.config.Cluster.Operator.SelfUpdate}})
 	labels(cluster, flux.Binding, intent.DefaultSync)
 	want := k.config.Applications[intent.PlatformName]
-	app := live(intent.LocalAPIVersion, "Application", intent.DefaultWorkloads, intent.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
+	app := live(intent.CoreAPIVersion, "Application", intent.DefaultWorkloads, intent.PlatformName, obj{"package": obj{"registry": want.Package.Registry, "name": want.Package.Name}, "version": want.Version, "digest": want.Digest})
 	labels(app, flux.Binding, intent.DefaultSync)
 	ready(app, "Reconciled")
 
@@ -81,7 +81,7 @@ func TestApplicationHealth(t *testing.T) {
 	}
 	for _, name := range []string{"ready", "failed", "stale", "changed", "blocked", "deploying"} {
 		k.config.Applications[name] = intent.Application{Package: intent.Package{Registry: "packages", Name: "http"}, Version: "1.0.0", Values: obj{"count": 2}}
-		o := kubernetes.Resource(intent.LocalAPIVersion, "Application", "chomage-apps", name, obj{
+		o := kubernetes.Resource(intent.CoreAPIVersion, "Application", "chomage-apps", name, obj{
 			"spec":   obj{"package": obj{"registry": "packages", "name": "http"}, "version": "1.0.0", "values": obj{"count": 2}},
 			"status": obj{"observedGeneration": 1, "conditions": []any{obj{"type": "Ready", "status": "True", "reason": "ReleaseReady", "observedGeneration": 1}}},
 		})
@@ -325,21 +325,11 @@ func TestUpdaterPlatformGrant(t *testing.T) {
 			t.Fatal("expected conditional change of updater authority", err)
 		}
 		rules := change.patch[3]["value"].([]any)
-		if strings.Contains(string(encode(t, rules)), "applications/platform") != enabled {
+		if strings.Contains(string(encode(t, rules)), "applications.chomage.dev/platform") != enabled {
 			t.Fatal("wrong platform delegation")
 		}
 		if change, err = compareObject(k.config, after, serverObject(t, after)); err != nil || change != nil {
 			t.Fatal("grant did not converge", err)
-		}
-		// v6 lacked the named-group pin grant. Upgrading and changing
-		// platform delegation in the same transaction must be safe.
-		for _, old := range []kubernetes.Object{ordinary, platform} {
-			legacy := serverObject(t, old)
-			rules := legacy["rules"].([]any)
-			legacy["rules"] = append(rules[:2], rules[3:]...)
-			if change, err := compareObject(k.config, after, legacy); err != nil || change == nil || len(change.patch) != 4 {
-				t.Fatal("expected conditional v6 updater grant migration", err)
-			}
 		}
 		live["rules"] = append(live["rules"].([]any), obj{"verbs": []any{"*"}})
 		if _, err = compareObject(k.config, after, live); err == nil {

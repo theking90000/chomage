@@ -9,19 +9,23 @@ import (
 const Updater = intent.UpdaterNamespace
 const UpdaterInstaller = Updater + "-install"
 
-// The updater edits Applications through the editor. Its live Kubernetes
-// writes are restricted to Registry and UpdatePolicy status. Only bootstrap can delegate
-// the additional authority to select the platform itself.
-func updaterEditorRole(platform bool) kubernetes.Object {
+// UpdaterEditorRole grants the updater access to Git through the editor.
+// Only bootstrap may delegate the additional authority to select the platform.
+func UpdaterEditorRole(platform bool) kubernetes.Object {
 	type fields = kubernetes.Fields
-	group := []string{editorapi.EditorGroup}
+	group := []string{editorapi.GitGroup}
+	app := editorapi.GitResource(intent.CoreGroup, "applications")
+	reads := []string{
+		app, editorapi.GitResource(intent.CoreGroup, "registries"),
+		editorapi.GitResource(intent.UpdaterGroup, "updatepolicies"), editorapi.GitResource(intent.CoreGroup, "clusters"),
+	}
 	rules := []fields{
-		{"apiGroups": group, "resources": []string{"applications", "registries", "updatepolicies", "clusters"}, "verbs": []string{"list"}},
-		{"apiGroups": group, "resources": []string{"applications"}, "verbs": []string{"get", "patch"}},
-		{"apiGroups": group, "resources": []string{"applications/pin"}, "verbs": []string{"patch"}},
+		{"apiGroups": group, "resources": reads, "verbs": []string{"list"}},
+		{"apiGroups": group, "resources": []string{app}, "verbs": []string{"get", "patch"}},
+		{"apiGroups": group, "resources": []string{app + "/pin"}, "verbs": []string{"patch"}},
 	}
 	if platform {
-		rules = append(rules, fields{"apiGroups": group, "resources": []string{"applications/platform"}, "resourceNames": []string{intent.PlatformName}, "verbs": []string{"patch"}})
+		rules = append(rules, fields{"apiGroups": group, "resources": []string{app + "/platform"}, "resourceNames": []string{intent.PlatformName}, "verbs": []string{"patch"}})
 	}
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultSync, Updater, fields{"rules": rules})
 }
@@ -39,9 +43,10 @@ func updaterResources(c intent.Config, verbs []string) []kubernetes.Object {
 	}
 	read := []string{"get", "list", "watch"}
 	local := registryReadRules(c, []fields{
-		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "registries", "updatepolicies"}, "verbs": read},
-		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"registries/status"}, "verbs": []string{"update"}},
-		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"updatepolicies/status"}, "verbs": []string{"update"}},
+		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications", "registries"}, "verbs": read},
+		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"registries/status"}, "verbs": []string{"update"}},
+		{"apiGroups": []string{intent.UpdaterGroup}, "resources": []string{"updatepolicies"}, "verbs": read},
+		{"apiGroups": []string{intent.UpdaterGroup}, "resources": []string{"updatepolicies/status"}, "verbs": []string{"update"}},
 	})
 	return []kubernetes.Object{
 		kubernetes.Resource("v1", "ServiceAccount", Updater, Updater, fields{"automountServiceAccountToken": true}),
@@ -55,7 +60,7 @@ func updaterResources(c intent.Config, verbs []string) []kubernetes.Object {
 		binding(Updater, UpdaterInstaller),
 		kubernetes.Resource(api, "Role", apps, Updater, fields{"rules": local}),
 		binding(apps, Updater),
-		updaterEditorRole(c.Cluster.Updater.Platform),
+		UpdaterEditorRole(c.Cluster.Updater.Platform),
 		binding(intent.DefaultSync, Updater),
 	}
 }

@@ -1,8 +1,20 @@
 // Package editorapi defines the editor resource contracts.
 package editorapi
 
-// EditorGroup separates permission to edit Git from access to live objects.
-const EditorGroup = "editor.chomage.dev"
+import "strings"
+
+// GitGroup is reserved for editor authorization. It grants no access to live resources.
+const GitGroup = "git.chomage.dev"
+
+// GitResource qualifies the plural while preserving Kubernetes subresource syntax.
+func GitResource(group, resource string) string {
+	name, suffix, subresource := strings.Cut(resource, "/")
+	name += "." + group
+	if subresource {
+		name += "/" + suffix
+	}
+	return name
+}
 
 // Permission delegates editor operations to one application. Bootstrap is
 // the only writer of the corresponding Kubernetes role and binding.

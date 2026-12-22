@@ -282,7 +282,7 @@ func releaseFor(app metav1.Object, a intent.Application, registry intent.Registr
 	release.SetName(name)
 	release.SetNamespace(app.GetNamespace())
 	release.SetOwnerReferences([]metav1.OwnerReference{{
-		APIVersion: intent.LocalAPIVersion, Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true),
+		APIVersion: intent.CoreAPIVersion, Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true),
 	}})
 	return release
 }
@@ -306,7 +306,7 @@ func workloadPatches(account string) []any {
 
 func ownedRelease(hr, app *object) bool {
 	ref := metav1.GetControllerOf(hr)
-	return ref != nil && ref.APIVersion == intent.LocalAPIVersion && ref.Kind == "Application" &&
+	return ref != nil && ref.APIVersion == intent.CoreAPIVersion && ref.Kind == "Application" &&
 		ref.Name == app.GetName() && ref.UID != "" && ref.UID == app.GetUID()
 }
 

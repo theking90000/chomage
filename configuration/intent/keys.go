@@ -63,10 +63,14 @@ func (keys KeySet) validate() error {
 	return nil
 }
 
+func (r location) isKey() bool {
+	return r.doc.ID().GroupKind() == (GroupKind{CoreGroup, "Key"})
+}
+
 func keysIn(rr []location) (KeySet, error) {
 	var keys KeySet
 	for _, r := range rr {
-		if r.doc.Kind != "Key" {
+		if !r.isKey() {
 			continue
 		}
 		var key Key
@@ -123,7 +127,7 @@ func (f Files) PutKeys(keys KeySet) error {
 	dst := KeysFile
 	changed := map[string]*bytes.Buffer{}
 	for _, r := range rr {
-		if r.doc.Kind != "Key" {
+		if !r.isKey() {
 			continue
 		}
 		name := r.doc.Metadata.Name
@@ -154,7 +158,7 @@ func (f Files) PutKeys(keys KeySet) error {
 			out.Write(raw[:r.start])
 		}
 		name := r.doc.Metadata.Name
-		if r.doc.Kind != "Key" || keys[name] == current[name] {
+		if !r.isKey() || keys[name] == current[name] {
 			out.Write(raw[r.start:r.end])
 		} else {
 			fresh, err := Encode(NewResource("Key", name, keys[name]))
@@ -163,7 +167,7 @@ func (f Files) PutKeys(keys KeySet) error {
 			}
 			out.Write(r.withMarker(raw, fresh))
 		}
-		if r.doc.Kind == "Key" && r.file == dst {
+		if r.isKey() && r.file == dst {
 			insertAt = out.Len()
 		}
 	}

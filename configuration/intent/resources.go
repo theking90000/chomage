@@ -61,8 +61,9 @@ func (f Files) compile(draft bool) (Config, error) {
 		return Config{}, err
 	}
 	for _, r := range rr {
-		name := r.doc.Metadata.Name
-		if r.doc.Kind == "Key" {
+		id := r.doc.ID()
+		name := id.Name
+		if r.isKey() {
 			continue
 		}
 		if len(f[r.file]) > MaxDocument {
@@ -71,8 +72,8 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, errors.New("resource exceeds 1 MiB")
 			}
 		}
-		switch r.doc.Kind {
-		case "Cluster":
+		switch id.GroupKind() {
+		case GroupKind{CoreGroup, "Cluster"}:
 			if c.Cluster.Name != "" {
 				return Config{}, errors.New("only one Cluster is allowed per instance")
 			}
@@ -87,34 +88,34 @@ func (f Files) compile(draft bool) (Config, error) {
 			if s.Repository != "" {
 				c.GitOps = &GitOps{Repository: s.Repository, Branch: "main"}
 			}
-		case "Registry":
+		case GroupKind{CoreGroup, "Registry"}:
 			if err := decodeNamed(r, &c.Registries); err != nil {
 				return Config{}, err
 			}
-		case "Network":
+		case GroupKind{NetworkingGroup, "Network"}:
 			if err := decodeNamed(r, &c.Networks); err != nil {
 				return Config{}, err
 			}
-		case "NetworkMember":
+		case GroupKind{NetworkingGroup, "NetworkMember"}:
 			if err := decodeNamed(r, &c.NetworkMembers); err != nil {
 				return Config{}, err
 			}
-		case "KubernetesAccess":
+		case GroupKind{CoreGroup, "KubernetesAccess"}:
 			if err := decodeNamed(r, &c.KubernetesAccess); err != nil {
 				return Config{}, err
 			}
-		case "ClusterAccess":
+		case GroupKind{NetworkingGroup, "ClusterAccess"}:
 			if err := decodeNamed(r, &c.ClusterAccess); err != nil {
 				return Config{}, err
 			}
-		case "ClusterMember":
+		case GroupKind{CoreGroup, "ClusterMember"}:
 			if r.hasSpecField("cluster") {
 				return Config{}, fmt.Errorf("ClusterMember %s belongs to the instance Cluster, omit spec.cluster", name)
 			}
 			if err := decodeNamed(r, &c.ClusterMembers); err != nil {
 				return Config{}, err
 			}
-		case "Machine":
+		case GroupKind{CoreGroup, "Machine"}:
 			if r.hasSpecField("address") {
 				return Config{}, fmt.Errorf("Machine %s specifies spec.address, move the Debian SSH target to spec.provisioning.address or omit it for an installed host", name)
 			}
@@ -129,7 +130,7 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, errors.New("omit identity for discovery or supply every hardware pin")
 			}
 			c.Machines[name] = m
-		case "RetiredMachine":
+		case GroupKind{CoreGroup, "RetiredMachine"}:
 			var s coreapi.RetiredMachine
 			if err := content(r, &s); err != nil {
 				return Config{}, err
@@ -138,18 +139,15 @@ func (f Files) compile(draft bool) (Config, error) {
 				c.Retired = map[string]string{}
 			}
 			c.Retired[name] = s.UUID
-		case "UpdatePolicy":
+		case GroupKind{UpdaterGroup, "UpdatePolicy"}:
 			if err := decodeNamed(r, &c.UpdatePolicies); err != nil {
 				return Config{}, err
 			}
-		case "Permission":
+		case GroupKind{EditorGroup, "Permission"}:
 			if err := decodeNamed(r, &c.Permissions); err != nil {
 				return Config{}, err
 			}
-		case "Application":
-			if _, duplicate := c.Applications[name]; duplicate {
-				return Config{}, fmt.Errorf("duplicate application named %s", name)
-			}
+		case GroupKind{CoreGroup, "Application"}:
 			var a Application
 			if err := content(r, &a); err != nil {
 				return Config{}, err
@@ -164,6 +162,8 @@ func (f Files) compile(draft bool) (Config, error) {
 				c.Applications = map[string]Application{}
 			}
 			c.Applications[name] = a
+		default:
+			return Config{}, errors.New("unsupported resource group or kind")
 		}
 	}
 	if c.Cluster.Name == "" {

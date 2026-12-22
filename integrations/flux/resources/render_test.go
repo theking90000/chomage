@@ -76,11 +76,28 @@ func TestScopeAndCredentials(t *testing.T) {
 	}
 }
 
-func TestPermissionDelivery(t *testing.T) {
-	for _, resource := range []string{"permissions", "kubernetesaccesses"} {
-		if !slices.Contains(instanceResources(), resource) || !slices.Contains(CRDNames(), resource+".chomage.dev") {
-			t.Fatal("missing API or instance reconciler grant", resource)
+func TestInstanceGroupScope(t *testing.T) {
+	c := config(t)
+	c.Applications = map[string]intent.Application{"example": {}}
+	want := map[string]bool{}
+	for _, kind := range intent.ResourceKinds() {
+		want[kind.Resource+"."+kind.Group] = true
+	}
+	for _, rule := range instanceRole(c).Fields["rules"].([]kubernetes.Fields) {
+		groups := rule["apiGroups"].([]string)
+		if len(groups) != 1 {
+			t.Fatal("cross-group grant", rule)
 		}
+		for _, resource := range rule["resources"].([]string) {
+			name := resource + "." + groups[0]
+			if !want[name] || !slices.Contains(CRDNames(), name) {
+				t.Fatal("unexpected or repeated API grant", name)
+			}
+			delete(want, name)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatal("missing instance grants", want)
 	}
 }
 
@@ -109,13 +126,13 @@ func TestDirectResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream := string(base) + `---
-apiVersion: chomage.dev/v1
+apiVersion: editor.chomage.dev/v1
 kind: Permission
 metadata: {name: console-access}
 spec:
   application: reader
   rules:
-    - apiGroups: [editor.chomage.dev]
+    - apiGroups: [chomage.dev]
       resources: [applications]
       verbs: [list]
 ---
@@ -151,7 +168,7 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 		if err == io.EOF {
 			break
 		}
-		if err != nil || o.APIVersion != intent.LocalAPIVersion || o.Metadata.Namespace != intent.DefaultWorkloads {
+		if err != nil || o.APIVersion != intent.APIVersion(o.Kind) || o.Metadata.Namespace != intent.DefaultWorkloads {
 			t.Fatalf("unexpected resource %v %v", o, err)
 		}
 		got[o.Kind+"/"+o.Metadata.Name] = true

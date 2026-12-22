@@ -309,8 +309,8 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 				must(t, err)
 				rules := desired["rules"].([]any)
 				op := obj{"op": "replace", "path": "/rules", "value": rules}
-				if len(rules) == 2 && o.Metadata.Name == flux.Reconciler && len(live["rules"].([]any)) == 1 {
-					op = obj{"op": "add", "path": "/rules/-", "value": rules[1]}
+				if o.Metadata.Name == flux.Reconciler && len(rules) == len(live["rules"].([]any))+1 {
+					op = obj{"op": "add", "path": "/rules/-", "value": rules[len(rules)-1]}
 				}
 				if len(patch) != 4 || !reflect.DeepEqual(patch[2], obj{"op": "test", "path": "/rules", "value": live["rules"]}) ||
 					!reflect.DeepEqual(patch[3], op) {

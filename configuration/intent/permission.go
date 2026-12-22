@@ -45,8 +45,13 @@ func ValidatePermission(p editorapi.Permission) error {
 }
 
 func validatePermissionRule(r editorapi.PermissionRule) error {
-	if len(r.APIGroups) != 1 || r.APIGroups[0] != editorapi.EditorGroup {
-		return errors.New("apiGroups must contain only " + editorapi.EditorGroup)
+	if len(r.APIGroups) != 1 {
+		return errors.New("apiGroups must contain exactly one resource group")
+	}
+	group := r.APIGroups[0]
+	resources := GroupResources(group)
+	if len(resources) == 0 {
+		return errors.New("unknown resource group")
 	}
 	if len(r.Resources) == 0 || len(r.Verbs) == 0 {
 		return errors.New("resources and verbs must both be nonempty")
@@ -79,16 +84,16 @@ func validatePermissionRule(r editorapi.PermissionRule) error {
 				return errors.New("use '*' alone for base resource reads")
 			}
 		case "keys/ciphertext":
-			if write || slices.Contains(r.Verbs, "list") {
-				return errors.New("keys/ciphertext supports named get only")
+			if group != CoreGroup || write || slices.Contains(r.Verbs, "list") {
+				return errors.New("keys/ciphertext supports named get only in the core group")
 			}
 		case "applications/namespace", "applications/platform", "registries/platform", "registries/credential":
-			if read {
-				return errors.New("namespace, platform and credential subresources require write verbs")
+			if group != CoreGroup || read {
+				return errors.New("namespace, platform and credential subresources require write verbs in the core group")
 			}
 		default:
-			if !slices.ContainsFunc(ResourceKinds(), func(k ResourceKind) bool { return k.Resource == resource }) {
-				return errors.New("unknown editor resource")
+			if !slices.Contains(resources, resource) {
+				return errors.New("unknown resource in the specified API group")
 			}
 		}
 	}

@@ -49,19 +49,33 @@ func TestEditorBoundary(t *testing.T) {
 	api.decide = func(spec authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus {
 		a := spec.ResourceAttributes
 		if spec.User != user.Username || spec.UID != user.UID || len(spec.Groups) != 1 || spec.Groups[0] != user.Groups[0] || len(spec.Extra["example"]) != 1 || spec.Extra["example"][0] != "value" ||
-			a.Namespace != "sync" || a.Group != editorapi.EditorGroup || a.Version != "v1" {
+			a.Namespace != "sync" || a.Group != editorapi.GitGroup || a.Version != "v1" {
 			t.Fatal("incorrect review subject or scope")
 		}
-		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == "networkmembers" && a.Verb == "list" || a.Resource == "keys" && a.Name == "peer" && a.Verb == "get" && a.Subresource == ""}
+		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == "networkmembers.networking.chomage.dev" && a.Verb == "list" || a.Resource == "keys.chomage.dev" && a.Name == "peer" && a.Verb == "get" && a.Subresource == ""}
 	}
 	view, err := s.reads(ctx, subject, editor.Identity{})
-	if err != nil || len(view.kinds) != 1 || !view.kinds["NetworkMember"] {
+	if err != nil || len(view.kinds) != 1 || !view.kinds[intent.GroupKind{Group: intent.NetworkingGroup, Kind: "NetworkMember"}] {
 		t.Fatal("incorrect aggregate list", err)
 	}
-	if _, err = s.reads(ctx, subject, editor.Identity{Kind: "NetworkMember", Name: "peer"}); err != errAccess {
+	// The same kind and name in a different group must never inherit list access.
+	w := httptest.NewRecorder()
+	view.list(w, httptest.NewRequest(http.MethodGet, "/v1/resources", nil), "base", specs{
+		intent.ID("NetworkMember", "peer"):                             {},
+		{Group: intent.CoreGroup, Kind: "NetworkMember", Name: "peer"}: {"private": true},
+	})
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "private") || !strings.Contains(w.Body.String(), "networking.chomage.dev/v1") {
+		t.Fatal("aggregate list crossed API groups")
+	}
+	if _, err = s.reads(ctx, subject, intent.ID("NetworkMember", "peer")); err != errAccess {
 		t.Fatal("list granted get")
 	}
-	key := editor.Identity{Kind: "Key", Name: "peer"}
+	for _, group := range []string{"", intent.CoreGroup} {
+		if _, err := s.reads(ctx, subject, editor.Identity{Group: group, Kind: "NetworkMember"}); err != errAccess {
+			t.Fatal("authorized the same kind under another group")
+		}
+	}
+	key := intent.ID("Key", "peer")
 	view, err = s.reads(ctx, subject, key)
 	if err != nil || view.ciphertext {
 		t.Fatal("unexpected ciphertext permission", err)
@@ -81,7 +95,7 @@ func TestDeniedTransaction(t *testing.T) {
 	api := &reviewer{status: auth.TokenReviewStatus{Authenticated: true, Audiences: []string{namespace}, User: auth.UserInfo{Username: "system:serviceaccount:trusted:writer", UID: "id"}}}
 	s := server{binding: client.ObjectKey{Namespace: "sync"}, kube: api, busy: make(chan struct{}, 1)}
 	// The second operation must stop the entire request before any Git access.
-	body := `{"baseRevision":"base","operations":[{"op":"create","kind":"Network","name":"home","spec":{}},{"op":"delete","kind":"Machine","name":"server"}]}`
+	body := `{"baseRevision":"base","operations":[{"op":"create","group":"networking.chomage.dev","kind":"Network","name":"home","spec":{}},{"op":"delete","group":"chomage.dev","kind":"Machine","name":"server"}]}`
 	for _, code := range []int{403, 503} {
 		calls := 0
 		api.decide = func(spec authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus {
@@ -121,10 +135,10 @@ func TestProtectedTransitions(t *testing.T) {
 		{"Key", "recovery-wireguard", "type", "wireguard", "wireguard", "deny"},
 		{"Key", "peer", "type", "wireguard", "wireguard", ""},
 	} {
-		id := editor.Identity{Kind: test.kind, Name: test.name}
+		id := intent.ID(test.kind, test.name)
 		before := specs{id: {test.field: test.old}}
 		after := specs{id: {test.field: test.next}}
-		ops := []editor.Operation{{Op: "patch", Kind: id.Kind, Name: id.Name}}
+		ops := []editor.Operation{{Op: "patch", Group: id.Group, Kind: id.Kind, Name: id.Name}}
 		extra, err := additional(before, after, ops)
 		got := ""
 		if err != nil {
@@ -135,7 +149,7 @@ func TestProtectedTransitions(t *testing.T) {
 		if got != test.want {
 			t.Errorf("%v %s got %q want %q", id, test.field, got, test.want)
 		}
-		after[editor.Identity{Kind: "Network", Name: "unexpected"}] = map[string]any{}
+		after[intent.ID("Network", "unexpected")] = map[string]any{}
 		if _, err := additional(before, after, ops); err == nil {
 			t.Fatal("allowed unrelated creation")
 		}
@@ -143,13 +157,13 @@ func TestProtectedTransitions(t *testing.T) {
 }
 
 func TestNamespaceAuthority(t *testing.T) {
-	id := editor.Identity{Kind: "Application", Name: "metrics"}
-	group := editor.Identity{Kind: "Application", Name: "monitoring"}
+	id := intent.ID("Application", "metrics")
+	group := intent.ID("Application", "monitoring")
 	before := specs{id: {"namespace": group.Name, "version": "1.0.0"}}
 	after := specs{id: {"namespace": group.Name, "version": "1.1.0", "digest": "sha256:" + strings.Repeat("a", 64)}}
 	check := func(old, next specs, verb, scope string) {
 		t.Helper()
-		extra, err := additional(old, next, []editor.Operation{{Kind: id.Kind, Name: id.Name, Op: verb}})
+		extra, err := additional(old, next, []editor.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: verb}})
 		if err != nil || len(extra) != 1 || extra[0] != (permission{group, verb, scope}) {
 			t.Fatal("wrong deployment check", extra, err)
 		}
@@ -160,14 +174,14 @@ func TestNamespaceAuthority(t *testing.T) {
 	after[id]["values"] = map[string]any{"replicas": 3}
 	check(before, after, "patch", "namespace")
 
-	policy := editor.Identity{Kind: "UpdatePolicy", Name: "automatic"}
+	policy := intent.ID("UpdatePolicy", "automatic")
 	after[policy] = map[string]any{"applications": []any{id.Name}, "mode": "Automatic"}
-	extra, err := additional(specs{id: after[id]}, after, []editor.Operation{{Kind: policy.Kind, Name: policy.Name, Op: "create"}})
+	extra, err := additional(specs{id: after[id]}, after, []editor.Operation{{Group: policy.Group, Kind: policy.Kind, Name: policy.Name, Op: "create"}})
 	if err != nil || len(extra) != 2 || extra[0] != (permission{id, "patch", ""}) || extra[1] != (permission{group, "patch", "namespace"}) {
 		t.Fatal("automatic track bypassed application authorization", extra, err)
 	}
 	before[id]["namespace"] = intent.IsolatedNamespace
-	if _, err := additional(before, nil, []editor.Operation{{Kind: id.Kind, Name: id.Name, Op: "delete"}}); err != errAccess {
+	if _, err := additional(before, nil, []editor.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: "delete"}}); err != errAccess {
 		t.Fatal("allowed deleting an isolated client", err)
 	}
 }

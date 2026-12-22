@@ -18,10 +18,15 @@ type Identity = intent.ResourceID
 // spec alone. Neither a path nor metadata can be changed through a patch.
 type Operation struct {
 	Op    string         `json:"op"`
+	Group string         `json:"group"`
 	Kind  string         `json:"kind"`
 	Name  string         `json:"name"`
 	Spec  map[string]any `json:"spec,omitempty"`
 	Patch map[string]any `json:"patch,omitempty"`
+}
+
+func (op Operation) Identity() Identity {
+	return Identity{Group: op.Group, Kind: op.Kind, Name: op.Name}
 }
 
 // List returns the authored specs including Keys. Authorize and filter
@@ -92,7 +97,7 @@ func Stage(f intent.Files, ops ...Operation) error {
 	seen := map[Identity]bool{}
 	var creates []Operation
 	for _, op := range ops {
-		id := Identity{Kind: op.Kind, Name: op.Name}
+		id := op.Identity()
 		if seen[id] {
 			return errors.New("multiple operations on the same resource")
 		}
@@ -121,7 +126,7 @@ func Stage(f intent.Files, ops ...Operation) error {
 		}
 	}
 	for _, op := range creates {
-		if _, err := f.StageDeclaration(op.Kind, op.Name, op.Spec); err != nil {
+		if _, err := f.StageDeclaration(op.Identity(), op.Spec); err != nil {
 			return err
 		}
 	}

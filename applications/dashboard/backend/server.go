@@ -287,7 +287,8 @@ func (d *dashboard) api(w http.ResponseWriter, r *http.Request) {
 		editorFailure(w, status)
 		return
 	}
-	if planned.Base != edit.Revision || planned.Approval == "" || len(planned.Changes) != 1 || planned.Changes[0].Kind != op.Kind || planned.Changes[0].Name != op.Name ||
+	if planned.Base != edit.Revision || planned.Approval == "" || len(planned.Changes) != 1 ||
+		planned.Changes[0].Identity != op.Identity() ||
 		!sameSpec(planned.Changes[0].Before, s.specs[edit.Path]) || !sameSpec(planned.Changes[0].After, after) {
 		failure(w, 422, "Editor preview differs from the requested change.")
 		return
@@ -368,17 +369,17 @@ func (s snapshot) view(revision, token string) stateView {
 	cl := c.Cluster
 	v := stateView{Instance: cl.Name, Revision: revision, CSRF: token, CanEdit: token != "",
 		Files: []fileView{}, Machines: []machineView{}, Applications: []applicationView{}, Blockers: []any{}, Changes: []any{},
-		Cluster: map[string]string{"talos": cl.Talos, "kubernetes": cl.Kubernetes, "flux": cl.Flux, "source": s.sources[editor.Identity{Kind: "Cluster", Name: cl.Name}]}}
+		Cluster: map[string]string{"talos": cl.Talos, "kubernetes": cl.Kubernetes, "flux": cl.Flux, "source": s.sources[intent.ID("Cluster", cl.Name)]}}
 	for _, path := range s.files.Names() {
 		v.Files = append(v.Files, fileView{s.docs[path][0].Kind != "Application", path, string(s.files[path]), s.docs[path]})
 	}
 	for _, name := range c.Names() {
 		m := c.Machines[name]
-		v.Machines = append(v.Machines, machineView{Name: name, Role: m.Role, Address: m.Address, Arch: m.Arch, Firmware: m.Firmware, Hostname: m.Hostname, Source: s.sources[editor.Identity{Kind: "Machine", Name: name}]})
+		v.Machines = append(v.Machines, machineView{Name: name, Role: m.Role, Address: m.Address, Arch: m.Arch, Firmware: m.Firmware, Hostname: m.Hostname, Source: s.sources[intent.ID("Machine", name)]})
 	}
 	for _, name := range c.ApplicationNames() {
 		app := c.Applications[name]
-		item := applicationView{Name: name, Namespace: app.Namespace, Package: app.Package.Name, Version: app.Version, Source: s.sources[editor.Identity{Kind: "Application", Name: name}]}
+		item := applicationView{Name: name, Namespace: app.Namespace, Package: app.Package.Name, Version: app.Version, Source: s.sources[intent.ID("Application", name)]}
 		if item.Source != "" {
 			item.Machine, _ = app.Values["machine"].(string)
 			if _, ok := s.templates[name]; ok && v.CanEdit {

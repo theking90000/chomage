@@ -52,8 +52,7 @@ type preview struct {
 	Base     string `json:"baseRevision"`
 	Approval string `json:"approval"`
 	Changes  []struct {
-		Kind   string `json:"kind"`
-		Name   string `json:"name"`
+		editor.Identity
 		Before fields `json:"before"`
 		After  fields `json:"after"`
 	} `json:"changes"`
@@ -76,7 +75,7 @@ func readSnapshot(resources []resource) snapshot {
 		files: intent.Files{}, specs: map[string]fields{}, docs: map[string][]document{}, sources: map[editor.Identity]string{}, templates: map[string]document{}}
 	for _, r := range resources {
 		name := r.Metadata.Name
-		if !intent.Name(name) || r.APIVersion != intent.LocalAPIVersion {
+		if !intent.Name(name) || r.APIVersion != intent.CoreAPIVersion {
 			continue
 		}
 		var node yaml.Node
@@ -125,7 +124,7 @@ func readSnapshot(resources []resource) snapshot {
 		}
 		path := r.Kind + "/" + name + ".yaml"
 		s.files[path], s.docs[path], s.specs[path] = data, docs, r.Spec
-		s.sources[editor.Identity{Kind: r.Kind, Name: name}] = path
+		s.sources[r.ID()] = path
 		if docs[0].copyable {
 			s.templates[name] = docs[0]
 		}
@@ -145,7 +144,7 @@ func (s snapshot) prepare(edit editRequest) (editor.Operation, fields, error) {
 		return op, nil, errDocument
 	}
 	doc := docs[0]
-	op.Kind, op.Name = doc.Kind, doc.Name
+	op.Group, op.Kind, op.Name = intent.CoreGroup, doc.Kind, doc.Name
 	before := s.specs[edit.Path]
 	if before != nil {
 		if !maps.Equal(doc.fixed, s.docs[edit.Path][0].fixed) {

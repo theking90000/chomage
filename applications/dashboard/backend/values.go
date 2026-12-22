@@ -42,7 +42,7 @@ func publicDocuments(data []byte) ([]document, bool) {
 		if err == io.EOF {
 			return docs, len(docs) > 0
 		}
-		if err != nil || len(docs) > 0 || obj.APIVersion != intent.LocalAPIVersion || !intent.Name(obj.Metadata.Name) || obj.Spec.Kind != yaml.MappingNode {
+		if err != nil || len(docs) > 0 || obj.APIVersion != intent.CoreAPIVersion || !intent.Name(obj.Metadata.Name) || obj.Spec.Kind != yaml.MappingNode {
 			return nil, false
 		}
 		doc := document{Kind: obj.Kind, Name: obj.Metadata.Name}

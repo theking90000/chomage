@@ -23,16 +23,17 @@ func PermissionGrant(syncNS, name string, p editorapi.Permission, applicationUID
 	}
 	for _, r := range p.Rules {
 		rule := rbacv1.PolicyRule{
-			APIGroups: slices.Clone(r.APIGroups), Resources: slices.Clone(r.Resources),
-			Verbs: slices.Clone(r.Verbs), ResourceNames: slices.Clone(r.ResourceNames),
+			APIGroups: []string{editorapi.GitGroup},
+			Verbs:     slices.Clone(r.Verbs), ResourceNames: slices.Clone(r.ResourceNames),
 		}
 		// Native '*' also grants every subresource. A declaration using '*'
 		// grants only the current base resources, never ciphertext access.
-		if slices.Contains(rule.Resources, "*") {
-			rule.Resources = nil
-			for _, kind := range intent.ResourceKinds() {
-				rule.Resources = append(rule.Resources, kind.Resource)
-			}
+		group, resources := r.APIGroups[0], r.Resources
+		if slices.Contains(resources, "*") {
+			resources = intent.GroupResources(group)
+		}
+		for _, resource := range resources {
+			rule.Resources = append(rule.Resources, editorapi.GitResource(group, resource))
 		}
 		role.Rules = append(role.Rules, rule)
 	}

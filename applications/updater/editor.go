@@ -104,7 +104,7 @@ type transaction struct {
 
 func matches(declaration fields, obj *object) bool {
 	live, _ := obj.Object["spec"].(fields)
-	if obj.GetKind() == "UpdatePolicy" {
+	if obj.GetAPIVersion() == intent.APIVersion("UpdatePolicy") && obj.GetKind() == "UpdatePolicy" {
 		// Kubernetes treats the targets as a set. Compare the remaining
 		// fields verbatim even if the API server reordered that set.
 		declaration, live = maps.Clone(declaration), maps.Clone(live)
@@ -143,10 +143,10 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	specs := map[editor.Identity]fields{}
 	var platform bool
 	for _, item := range snapshot.Resources {
-		if item.Kind == "Cluster" {
+		if item.APIVersion == intent.CoreAPIVersion && item.Kind == "Cluster" {
 			platform, _, _ = unstructured.NestedBool(item.Spec, "updater", "platform")
 		}
-		specs[editor.Identity{Kind: item.Kind, Name: item.Metadata.Name}] = item.Spec
+		specs[item.ID()] = item.Spec
 	}
 	// Honor revocation in Git even before bootstrap removes the corresponding
 	// live grant. The editor still checks the separate platform permission.
@@ -154,19 +154,20 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 		return result.with("False", "PlatformUpdatesDisabled", "Platform publication requires spec.updater.platform on the Cluster")
 	}
 	for _, o := range []*object{policy, registry, app} {
-		if !matches(specs[editor.Identity{Kind: o.GetKind(), Name: o.GetName()}], o) {
+		id := editor.Identity{Group: o.GroupVersionKind().Group, Kind: o.GetKind(), Name: o.GetName()}
+		if !matches(specs[id], o) {
 			return wait
 		}
 	}
-	before := specs[editor.Identity{Kind: "Application", Name: result.Name}]
+	before := specs[intent.ID("Application", result.Name)]
 	patch := fields{"version": result.AvailableVersion, "digest": result.AvailableDigest}
 	after := maps.Clone(before)
 	maps.Copy(after, patch)
-	tx := transaction{Base: snapshot.Revision, Operations: []editor.Operation{{Kind: "Application", Name: result.Name, Op: "patch", Patch: patch}}}
+	tx := transaction{Base: snapshot.Revision, Operations: []editor.Operation{{Group: intent.CoreGroup, Kind: "Application", Name: result.Name, Op: "patch", Patch: patch}}}
 	var preview struct {
 		BaseRevision, Approval string
 		Changes                []struct {
-			Kind, Name    string
+			editor.Identity
 			Before, After fields
 		}
 	}
@@ -183,7 +184,7 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 		return mismatch
 	}
 	change := preview.Changes[0]
-	if change.Kind != "Application" || change.Name != result.Name || !reflect.DeepEqual(before, change.Before) || !reflect.DeepEqual(after, change.After) {
+	if change.Identity != intent.ID("Application", result.Name) || !reflect.DeepEqual(before, change.Before) || !reflect.DeepEqual(after, change.After) {
 		return mismatch
 	}
 	if !current() {

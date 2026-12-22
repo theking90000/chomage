@@ -96,8 +96,8 @@ func operatorRole() kubernetes.Object {
 	type fields = kubernetes.Fields
 	read := []string{"get", "list", "watch"}
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Operator, fields{"rules": []fields{
-		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications", "clusters", "machines", "registries"}, "verbs": read},
-		{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
+		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications", "clusters", "machines", "registries"}, "verbs": read},
+		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
 		{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": read},
 		{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
 		registryApprovalRule(),

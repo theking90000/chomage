@@ -36,7 +36,7 @@ func TestUpdatePolicy(t *testing.T) {
 
 func TestUpdatePolicyValidation(t *testing.T) {
 	_, files := splitFixture(t)
-	const policy = `apiVersion: chomage.dev/v1
+	const policy = `apiVersion: updater.chomage.dev/v1
 kind: UpdatePolicy
 metadata: {name: ordinary}
 spec:
@@ -45,7 +45,12 @@ spec:
   interval: 12h
   mode: Automatic
 `
+	files["policy.yaml"] = []byte(policy)
+	if _, err := files.Compile(); err != nil {
+		t.Fatal(err)
+	}
 	for _, change := range [][2]string{
+		{"updater.chomage.dev/v1", "chomage.dev/v1"},
 		{"[welcome]", "[]"}, {"[welcome]", "[welcome, welcome]"}, {"1.x", "not-a-version"},
 		{"1.x", "1.x || a b || 2.x"}, {"semver: \"1.x\"", "tag: latest, semver: minor"},
 		{"12h", "0s"}, {"Automatic", "Review"}, {"semver: \"1.x\"", "tag: host/tag"},

@@ -22,7 +22,6 @@ import (
 // kind or resource identity.
 const RootFile = "cluster.yaml"
 const KeysFile = "keys.yaml"
-const LocalAPIVersion = "chomage.dev/v1"
 const MaxBundle = 12 << 20
 const MaxFiles = 512
 const MaxResourceFile = 6 << 20
@@ -154,7 +153,12 @@ type Resource[T any] struct {
 type Document = Resource[yaml.Node]
 
 func NewResource[T any](kind, name string, spec T) Resource[T] {
-	return Resource[T]{LocalAPIVersion, kind, Metadata{Name: name}, spec}
+	return Resource[T]{APIVersion(kind), kind, Metadata{Name: name}, spec}
+}
+
+func (r Resource[T]) ID() ResourceID {
+	group, _, _ := strings.Cut(r.APIVersion, "/")
+	return ResourceID{group, r.Kind, r.Metadata.Name}
 }
 
 func Encode(v any) ([]byte, error) {
@@ -175,14 +179,14 @@ type location struct {
 	start, end int // Byte offsets in file, including the opening document marker.
 }
 
-// Parse every document before exposing a lookup result. A repeated kind/name
+// Parse every document before exposing a lookup result. A repeated identity
 // is an error, even if the second copy is identical or in the same file.
 func (f Files) resources() ([]location, error) {
 	if len(f) == 0 || len(f) > MaxFiles {
 		return nil, errors.New("invalid number of YAML files")
 	}
 	total := 0
-	seen := map[[2]string]bool{}
+	seen := map[ResourceID]bool{}
 	var result []location
 	for _, path := range f.Names() {
 		b := f[path]
@@ -211,21 +215,24 @@ func (f Files) resources() ([]location, error) {
 				return nil, fmt.Errorf("%s, %w", path, err)
 			}
 			var doc Document
-			if node.Decode(&doc) != nil || doc.APIVersion != LocalAPIVersion || !Name(doc.Metadata.Name) || doc.Spec.Kind != yaml.MappingNode ||
+			if node.Decode(&doc) != nil || doc.APIVersion == "" || !Name(doc.Metadata.Name) || doc.Spec.Kind != yaml.MappingNode ||
 				len(node.Content[0].Content) != 8 {
-				return nil, fmt.Errorf("%s document %d, expected apiVersion %s, kind, metadata.name and spec", path, i+1, LocalAPIVersion)
+				return nil, fmt.Errorf("%s document %d, expected apiVersion, kind, metadata.name and spec", path, i+1)
 			}
 			for j, key := range node.Content[0].Content {
 				if j%2 == 0 && key.Value == "metadata" && len(node.Content[0].Content[j+1].Content) != 2 {
 					return nil, fmt.Errorf("%s, metadata only accepts name", path)
 				}
 			}
-			if ResourceName(doc.Kind) == "" {
+			id := doc.ID()
+			if doc.APIVersion != id.Group+"/v1" || ResourceName(id.Group, id.Kind) == "" {
+				if want := APIVersion(id.Kind); want != "" {
+					return nil, fmt.Errorf("%s document %d, %s requires apiVersion %s", path, i+1, id.Kind, want)
+				}
 				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
 			}
-			id := [2]string{doc.Kind, doc.Metadata.Name}
 			if seen[id] {
-				return nil, fmt.Errorf("duplicate %s named %s", id[0], id[1])
+				return nil, fmt.Errorf("duplicate %s/%s named %s", id.Group, id.Kind, id.Name)
 			}
 			seen[id] = true
 			// YAML reports the opening line. Advance once across the stream
@@ -246,13 +253,6 @@ func (f Files) resources() ([]location, error) {
 	return result, nil
 }
 
-// ResourceID identifies a declaration independently of file layout.
-type ResourceID struct{ Kind, Name string }
-
-func (r location) id() ResourceID {
-	return ResourceID{r.doc.Kind, r.doc.Metadata.Name}
-}
-
 // Specs returns the authored nodes, including protected documents. Callers
 // exposing data to others must separately authorize each resource.
 func (f Files) Specs() (map[ResourceID]yaml.Node, error) {
@@ -262,7 +262,7 @@ func (f Files) Specs() (map[ResourceID]yaml.Node, error) {
 	}
 	out := make(map[ResourceID]yaml.Node, len(rr))
 	for _, r := range rr {
-		out[r.id()] = r.doc.Spec
+		out[r.doc.ID()] = r.doc.Spec
 	}
 	return out, nil
 }
@@ -277,7 +277,7 @@ func (f Files) StageSpecs(changes map[ResourceID]*yaml.Node) error {
 	}
 	// Start at the end so earlier source offsets remain valid.
 	for _, r := range slices.Backward(rr) {
-		spec, ok := changes[r.id()]
+		spec, ok := changes[r.doc.ID()]
 		if !ok {
 			continue
 		}
@@ -312,12 +312,13 @@ func (f Files) StageSpecs(changes map[ResourceID]*yaml.Node) error {
 }
 
 func (f Files) Lookup(kind, name string) (string, error) {
+	id := ID(kind, name)
 	rr, e := f.resources()
 	if e != nil {
 		return "", e
 	}
 	for _, r := range rr {
-		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
+		if r.doc.ID() == id {
 			return r.file, nil
 		}
 	}
@@ -328,7 +329,7 @@ func (f Files) Lookup(kind, name string) (string, error) {
 // This only affects new declarations. A rejected draft leaves f untouched.
 func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (string, error) {
 	next := maps.Clone(f)
-	path, err := next.StageDeclaration(kind, name, spec, keys...)
+	path, err := next.StageDeclaration(ID(kind, name), spec, keys...)
 	if err != nil {
 		return "", err
 	}
@@ -340,7 +341,11 @@ func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (stri
 }
 
 // StageDeclaration uses the same placement rules for CLI and API requests.
-func (f Files) StageDeclaration(kind, name string, spec any, keys ...Resource[Key]) (string, error) {
+func (f Files) StageDeclaration(id ResourceID, spec any, keys ...Resource[Key]) (string, error) {
+	if ResourceName(id.Group, id.Kind) == "" {
+		return "", errors.New("unknown resource group or kind")
+	}
+	kind, name := id.Kind, id.Name
 	if f == nil || !Name(name) {
 		return "", errors.New("expected a short DNS label for the resource name")
 	}
@@ -348,7 +353,7 @@ func (f Files) StageDeclaration(kind, name string, spec any, keys ...Resource[Ke
 	if err != nil {
 		return "", err
 	}
-	doc, err := Encode(NewResource(kind, name, spec))
+	doc, err := Encode(Resource[any]{id.Group + "/v1", kind, Metadata{Name: name}, spec})
 	if err != nil {
 		return "", err
 	}
@@ -361,31 +366,33 @@ func (f Files) StageDeclaration(kind, name string, spec any, keys ...Resource[Ke
 		Applications  []string `yaml:"applications"`
 	}]
 	var parent ResourceID
-	switch kind {
-	case "NetworkMember", "ClusterMember", "ClusterAccess", "Permission", "UpdatePolicy":
+	switch id.GroupKind() {
+	case GroupKind{NetworkingGroup, "NetworkMember"}, GroupKind{CoreGroup, "ClusterMember"},
+		GroupKind{NetworkingGroup, "ClusterAccess"}, GroupKind{EditorGroup, "Permission"}, GroupKind{UpdaterGroup, "UpdatePolicy"}:
 		if yaml.Unmarshal(doc, &owner) != nil {
 			return "", errors.New("invalid owner reference")
 		}
 		switch kind {
 		case "ClusterAccess":
-			parent = ResourceID{"NetworkMember", owner.Spec.NetworkMember}
+			parent = ID("NetworkMember", owner.Spec.NetworkMember)
 		case "Permission":
-			parent = ResourceID{"Application", owner.Spec.Application}
+			parent = ID("Application", owner.Spec.Application)
 		case "UpdatePolicy":
 			if len(owner.Spec.Applications) == 1 {
-				parent = ResourceID{"Application", owner.Spec.Applications[0]}
+				parent = ID("Application", owner.Spec.Applications[0])
 			}
 		default:
-			parent = ResourceID{"Machine", owner.Spec.Machine}
+			parent = ID("Machine", owner.Spec.Machine)
 		}
 	}
 	var path string
+	platform := id == ID("Application", PlatformName)
 	for _, r := range rr {
-		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
+		existing := r.doc.ID()
+		if existing == id {
 			return "", fmt.Errorf("%s %s already exists", kind, name)
 		}
-		if r.id() == parent ||
-			(kind == "Application" && name == PlatformName && r.doc.Kind == "Cluster") {
+		if existing == parent || platform && existing.GroupKind() == (GroupKind{CoreGroup, "Cluster"}) {
 			path = r.file
 		}
 	}
@@ -438,12 +445,13 @@ func (f Files) SelectNetwork(name string) error {
 }
 
 func (f Files) insertSpecField(kind, name, key, value string) error {
+	id := ID(kind, name)
 	rr, err := f.resources()
 	if err != nil {
 		return err
 	}
 	for _, r := range rr {
-		if r.doc.Kind != kind || (name != "" && r.doc.Metadata.Name != name) {
+		if r.doc.ID().GroupKind() != id.GroupKind() || (name != "" && r.doc.Metadata.Name != name) {
 			continue
 		}
 		if r.hasSpecField(key) {
@@ -473,6 +481,10 @@ func (f Files) insertSpecField(kind, name, key, value string) error {
 // Put edits one resource by identity, keeping its current path and any
 // neighboring documents. The default destination is used only on creation.
 func (f Files) Put(kind, name, preferred string, spec any) error {
+	id := ID(kind, name)
+	if id.Group == "" {
+		return errors.New("unknown resource kind")
+	}
 	rr, err := f.resources()
 	if err != nil {
 		return err
@@ -481,7 +493,7 @@ func (f Files) Put(kind, name, preferred string, spec any) error {
 	var existing *location
 	for i := range rr {
 		r := &rr[i]
-		if r.doc.Kind == kind && r.doc.Metadata.Name == name {
+		if r.doc.ID() == id {
 			path, existing = r.file, r
 			break
 		}

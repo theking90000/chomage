@@ -1,11 +1,11 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: updatepolicies.chomage.dev
+  name: updatepolicies.updater.chomage.dev
 spec:
   conversion:
     strategy: None
-  group: chomage.dev
+  group: updater.chomage.dev
   names:
     kind: UpdatePolicy
     listKind: UpdatePolicyList

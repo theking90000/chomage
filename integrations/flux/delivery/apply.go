@@ -109,9 +109,8 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			continue
 		}
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
-		required := a.expandsControllers() && (o.Metadata.Name == flux.PermissionController || o.Metadata.Name == flux.NetworkController) ||
-			a.object.Kind == "ClusterRoleBinding" && o.Kind != "ClusterRoleBinding" &&
-				(o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor)
+		required := a.object.Kind == "ClusterRoleBinding" && o.Kind != "ClusterRoleBinding" &&
+			(o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.Editor)
 		if principals[flux.Operator] {
 			if o.Metadata.Name == flux.Operator && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") ||
 				o.Kind == "ConfigMap" && o.Metadata.Name == intent.RegistryApprovals {
@@ -189,7 +188,7 @@ func (k client) applyGroup(ctx context.Context, group []action) error {
 	// Recheck remote main after waiting for Flux and before expanding access.
 	if group[0].requiresCurrentSources() || slices.ContainsFunc(group, func(ch action) bool {
 		o := ch.object
-		return ch.expandsControllers() || o.Metadata.Name == flux.PermissionController || o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == flux.Updater &&
+		return o.Metadata.Name == flux.PermissionController || o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == flux.Updater &&
 			(o.Kind == "Role" || o.Kind == "RoleBinding")
 	}) {
 		if err := k.checkSource(ctx); err != nil {

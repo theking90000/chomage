@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -22,7 +23,7 @@ func Resource(kind string) *unstructured.Unstructured {
 	case "HelmRelease":
 		obj.SetAPIVersion("helm.toolkit.fluxcd.io/v2")
 	default:
-		obj.SetAPIVersion(intent.LocalAPIVersion)
+		obj.SetAPIVersion(intent.APIVersion(strings.TrimSuffix(kind, "List")))
 	}
 	obj.SetKind(kind)
 	return obj

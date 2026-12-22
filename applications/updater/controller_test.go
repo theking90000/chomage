@@ -150,6 +150,7 @@ func TestEditorTransaction(t *testing.T) {
 	after["digest"] = result.AvailableDigest
 	git := before
 	mismatch := false
+	previewGroup := intent.CoreGroup
 	submits := 0
 	api := editorClient{http: &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
@@ -163,7 +164,7 @@ func TestEditorTransaction(t *testing.T) {
 			return w.Result(), nil
 		}
 		var tx transaction
-		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Patch["digest"] != result.AvailableDigest || len(tx.Operations[0].Patch) != 2 {
+		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Identity() != intent.ID("Application", "welcome") || tx.Operations[0].Patch["digest"] != result.AvailableDigest || len(tx.Operations[0].Patch) != 2 {
 			t.Fatal("invalid editor transaction")
 		}
 		switch req.URL.Path {
@@ -172,7 +173,7 @@ func TestEditorTransaction(t *testing.T) {
 			if mismatch {
 				delete(next, "values")
 			}
-			json.NewEncoder(w).Encode(fields{"baseRevision": "base", "approval": "approved", "changes": []any{fields{"kind": "Application", "name": "welcome", "before": before, "after": next}}})
+			json.NewEncoder(w).Encode(fields{"baseRevision": "base", "approval": "approved", "changes": []any{fields{"group": previewGroup, "kind": "Application", "name": "welcome", "before": before, "after": next}}})
 		case "/v1/transactions":
 			submits++
 			if tx.Approval != "approved" {
@@ -195,6 +196,9 @@ func TestEditorTransaction(t *testing.T) {
 	gitPolicy["mode"] = "Notify"
 	check(true, "WaitingForGit")
 	gitPolicy["mode"] = "Automatic"
+	previewGroup = intent.UpdaterGroup
+	check(true, "PreviewMismatch")
+	previewGroup = intent.CoreGroup
 	mismatch = true
 	check(true, "PreviewMismatch")
 	mismatch = false

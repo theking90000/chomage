@@ -11,7 +11,6 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
-	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -292,34 +291,17 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
-	// All fields including ownership must match the preceding API inventory.
-	// Patch each object independently so an interrupted expansion can resume.
-	if c.GitOps != nil {
-		if prior, field := flux.PreviousAPIScope(c, o); field != "" {
-			previous, err := declared(prior)
-			// v6 had the same two authority levels without the narrow
-			// named-group pin grant. Accept only the exact old inventory.
-			if o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultSync {
-				for _, expected := range []kubernetes.Fields{previous, want} {
-					rules, _ := expected["rules"].([]any)
-					if len(rules) < 3 || !reflect.DeepEqual(rules[2], kubernetes.Fields{"apiGroups": []any{editorapi.EditorGroup}, "resources": []any{"applications/pin"}, "verbs": []any{"patch"}}) {
-						continue
-					}
-					legacy := maps.Clone(expected)
-					legacy["rules"] = append([]any{rules[0], rules[1]}, rules[3:]...)
-					if reflect.DeepEqual(legacy, got) {
-						previous = legacy
-						break
-					}
-				}
-			}
-			if err == nil && reflect.DeepEqual(previous, got) {
-				a := conditional(o, live)
-				a.patch = append(a.patch,
-					kubernetes.Fields{"op": "test", "path": "/" + field, "value": previous[field]},
-					kubernetes.Fields{"op": "replace", "path": "/" + field, "value": want[field]})
-				return a, nil
-			}
+	// Only the two exact updater grants are interchangeable. An arbitrary
+	// change to its live Role must never be treated as delegation.
+	if c.GitOps != nil && o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultSync {
+		prior := flux.UpdaterEditorRole(!c.Cluster.Updater.Platform)
+		previous, err := declared(flux.Owned(c, []kubernetes.Object{prior})[0])
+		if err == nil && reflect.DeepEqual(previous, got) {
+			a := conditional(o, live)
+			a.patch = append(a.patch,
+				kubernetes.Fields{"op": "test", "path": "/rules", "value": previous["rules"]},
+				kubernetes.Fields{"op": "replace", "path": "/rules", "value": want["rules"]})
+			return a, nil
 		}
 	}
 	if o.Kind == "RoleBinding" && o.Metadata.Namespace == intent.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate {
@@ -432,11 +414,5 @@ func sameRegistryReaderRules(want, got kubernetes.Fields) bool {
 		}
 		return rules[:len(rules)-1]
 	}
-	desired, current := fixed(want), fixed(got)
-	// Registry observation moved to the updater alongside its existing named reads.
-	if len(desired) == len(current)+1 && len(current) > 0 &&
-		reflect.DeepEqual(desired[1], kubernetes.Fields{"apiGroups": []any{"chomage.dev"}, "resources": []any{"registries/status"}, "verbs": []any{"update"}}) {
-		return reflect.DeepEqual(desired[0], current[0]) && reflect.DeepEqual(desired[2:], current[1:])
-	}
-	return reflect.DeepEqual(desired, current)
+	return reflect.DeepEqual(fixed(want), fixed(got))
 }

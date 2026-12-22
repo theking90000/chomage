@@ -20,7 +20,7 @@ func TestObservePermission(t *testing.T) {
 	const testApplicationUID = "11223344-5566-7788-9900-aabbccddeeff"
 	ctx := t.Context()
 	p := editorapi.Permission{Application: "console", Rules: []editorapi.PermissionRule{{
-		APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get"},
+		APIGroups: []string{intent.CoreGroup}, Resources: []string{"*"}, Verbs: []string{"get"},
 	}}}
 	spec, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&p)
 	if err != nil {

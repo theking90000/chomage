@@ -100,7 +100,7 @@ spec:
     platform: false # preserve this note
 `)}
 	must(t, files.Put("Registry", "packages", "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
-	_, err := files.StageDeclaration("Application", "chomage", intent.Application{
+	_, err := files.StageDeclaration(intent.ID("Application", "chomage"), intent.Application{
 		Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64),
 	})
 	must(t, err)
@@ -129,7 +129,7 @@ func TestGHCRSetup(t *testing.T) {
 	must(t, files.Put("Registry", "chomage", path, intent.Registry{Repository: intent.DefaultRegistry}))
 	const neighbor = `---
 # Keep this document intact
-apiVersion: chomage.dev/v1
+apiVersion: networking.chomage.dev/v1
 kind: Network
 metadata: {name: extra}
 spec: {subnet: 10.77.0.0/24}`

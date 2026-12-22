@@ -22,7 +22,7 @@ const platformSync = "platform Kustomization at the selected bundle revision"
 // Require the same unique Cluster and platform Application as the checkout.
 // The instance Kustomization's status alone cannot prove these still exist.
 func (k client) liveDeclarations(ctx context.Context) (kubernetes.Fields, deliveryState, error) {
-	cluster := kubernetes.Resource(intent.LocalAPIVersion, "Cluster", intent.DefaultWorkloads, k.config.Cluster.Name, nil)
+	cluster := kubernetes.Resource(intent.CoreAPIVersion, "Cluster", intent.DefaultWorkloads, k.config.Cluster.Name, nil)
 	clusters, err := k.list(ctx, cluster.APIVersion, cluster.Kind, collection(cluster))
 	if err != nil {
 		return nil, deliveryState{}, fmt.Errorf("cannot observe the live Cluster for platform delegation, %w", observe.ErrRead)
@@ -34,7 +34,7 @@ func (k client) liveDeclarations(ctx context.Context) (kubernetes.Fields, delive
 	if !valid || enabled != k.config.Cluster.Operator.SelfUpdate {
 		return nil, deliveryState{"stale Cluster self-update delegation, check the applied Git revision", blocked}, nil
 	}
-	app, err := k.get(ctx, kubernetes.Resource(intent.LocalAPIVersion, "Application", intent.DefaultWorkloads, intent.PlatformName, nil))
+	app, err := k.get(ctx, kubernetes.Resource(intent.CoreAPIVersion, "Application", intent.DefaultWorkloads, intent.PlatformName, nil))
 	if err != nil {
 		return nil, deliveryState{}, fmt.Errorf("cannot observe the live platform Application, %w", observe.ErrRead)
 	}

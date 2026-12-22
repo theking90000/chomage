@@ -48,7 +48,7 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 			if existing {
 				return nil
 			}
-			_, err = files.StageDeclaration("Registry", name, r)
+			_, err = files.StageDeclaration(intent.ID("Registry", name), r)
 			return err
 		}
 		r.Credential = name + "-pull"
@@ -84,7 +84,7 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 }
 
 func (t form) initialRelease(ctx context.Context, files intent.Files, c intent.Config, app intent.Application) error {
-	if _, err := files.StageDeclaration("Application", intent.PlatformName, app); err != nil {
+	if _, err := files.StageDeclaration(intent.ID("Application", intent.PlatformName), app); err != nil {
 		return err
 	}
 	fmt.Fprintln(t.Out, "Selected Chomage", app.Version, app.Digest)

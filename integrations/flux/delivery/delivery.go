@@ -210,7 +210,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 func deliveryGroups(changes []action) ([][]action, error) {
 	kinds := []string{
 		"Namespace", "ConfigMap", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
-		"ServiceAccount", "Role", "RoleBinding", "ControllerReleases", "ClusterRole", "ClusterRoleBinding",
+		"ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding",
 		"Secret", "GitRepository", "OCIRepository",
 	}
 	groups := make([][]action, len(kinds))
@@ -221,9 +221,6 @@ func deliveryGroups(changes []action) ([][]action, error) {
 			platform = append(platform, a)
 		case a.object.Kind == "Kustomization":
 			instance = append(instance, a)
-		case a.expandsControllers():
-			i := slices.Index(kinds, "ControllerReleases")
-			groups[i] = append(groups[i], a)
 		case a.upgrade && a.object.Kind == "Role":
 			access = append(access, a)
 		case a.grantsSelfUpdate():

@@ -101,10 +101,11 @@ func validDocuments(data []byte, seen map[string]bool, validate func(map[string]
 // Each declared kind must be served by its own namespaced API definition.
 func definition(obj map[string]any) bool {
 	spec, _ := obj["spec"].(map[string]any)
-	plural := intent.ResourceName(field(spec, "names", "kind"))
+	group := field(spec, "group")
+	plural := intent.ResourceName(group, field(spec, "names", "kind"))
 	if plural == "" || field(obj, "apiVersion") != "apiextensions.k8s.io/v1" || field(obj, "kind") != "CustomResourceDefinition" ||
-		field(obj, "metadata", "name") != plural+".chomage.dev" || field(spec, "names", "plural") != plural ||
-		field(spec, "scope") != "Namespaced" || field(spec, "group") != "chomage.dev" {
+		field(obj, "metadata", "name") != plural+"."+group || field(spec, "names", "plural") != plural ||
+		field(spec, "scope") != "Namespaced" {
 		return false
 	}
 	if _, ok := spec["conversion"]; ok && field(spec, "conversion", "strategy") != "None" {

@@ -338,7 +338,10 @@ func (a localAPI) transition(t *testing.T, k client) {
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "applications", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "get", "", "secrets", false)
-	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "permissions", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", intent.EditorGroup, "permissions", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", intent.CoreGroup, "permissions", false)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", intent.NetworkingGroup, "networks", true)
+	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", intent.UpdaterGroup, "updatepolicies", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "kubernetesaccesses", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, syncNS, "create", "rbac.authorization.k8s.io", "roles", false)
 	pending, err := k.postconditions(ctx, k.revision)
@@ -431,8 +434,13 @@ func (a localAPI) controllerAccess(t *testing.T) {
 	a.checkAccess(t, intent.DefaultWorkloads, target, intent.DefaultWorkloads, "get", "", "secrets", false)
 	a.checkAccess(t, intent.DefaultWorkloads, target, "", "create", "apiextensions.k8s.io", "customresourcedefinitions", false)
 	for _, account := range []string{flux.Operator, flux.NetworkController, flux.PermissionController} {
-		for resource, owner := range map[string]string{"applications/status": flux.Operator, "networks/status": flux.NetworkController, "permissions/status": flux.PermissionController} {
-			a.checkAccess(t, ns, account, intent.DefaultWorkloads, "update", "chomage.dev", resource, account == owner)
+		for kind, owner := range map[string]string{"Application": flux.Operator, "Network": flux.NetworkController, "Permission": flux.PermissionController} {
+			group := intent.Group(kind)
+			resource := intent.ResourceName(group, kind) + "/status"
+			a.checkAccess(t, ns, account, intent.DefaultWorkloads, "update", group, resource, account == owner)
+			if group != intent.CoreGroup {
+				a.checkAccess(t, ns, account, intent.DefaultWorkloads, "update", intent.CoreGroup, resource, false)
+			}
 		}
 		for _, resource := range []string{"roles", "rolebindings"} {
 			a.checkAccess(t, ns, account, intent.DefaultSync, "get", "rbac.authorization.k8s.io", resource, account == flux.PermissionController)
@@ -458,9 +466,9 @@ func (a localAPI) schemaAccess(t *testing.T) {
 	const ns = intent.PlatformNamespace
 	const group = "apiextensions.k8s.io"
 	const resource = "customresourcedefinitions"
-	a.namedAccess(t, ns, flux.CRDInstaller, "", "patch", group, resource, "permissions.chomage.dev", true)
+	a.namedAccess(t, ns, flux.CRDInstaller, "", "patch", group, resource, "permissions.editor.chomage.dev", true)
 	a.namedAccess(t, ns, flux.CRDInstaller, "", "patch", group, resource, "outside.example.org", false)
-	a.namedAccess(t, ns, flux.CRDInstaller, "", "delete", group, resource, "permissions.chomage.dev", false)
+	a.namedAccess(t, ns, flux.CRDInstaller, "", "delete", group, resource, "permissions.editor.chomage.dev", false)
 	a.checkAccess(t, ns, flux.CRDInstaller, ns, "get", "", "secrets", false)
 	raw, err := os.ReadFile("/crds/permissions.yaml")
 	must(t, err)
@@ -477,7 +485,17 @@ func (a localAPI) schemaAccess(t *testing.T) {
 	}
 	must(t, apply())
 	must(t, apply())
-	_, err = a.run(t.Context(), nil, "label", "crd/permissions.chomage.dev", "--overwrite", "kustomize.toolkit.fluxcd.io/name=foreign")
+	_, err = a.run(t.Context(), nil, "wait", "--timeout=15s", "--for=condition=Established", "crd/permissions.editor.chomage.dev")
+	must(t, err)
+	for _, target := range []string{intent.NetworkingGroup, intent.CoreGroup} {
+		rule := obj{"apiGroups": []string{target}, "resources": []string{"networkmembers"}, "verbs": []string{"list"}}
+		permission := obj{"apiVersion": intent.APIVersion("Permission"), "kind": "Permission", "metadata": obj{"name": "read", "namespace": "default"}, "spec": obj{"application": "console", "rules": []obj{rule}}}
+		_, err = a.run(t.Context(), encode(t, permission), "create", "--dry-run=server", "--validate=ignore", "-f", "-")
+		if (err == nil) != (target == intent.NetworkingGroup) {
+			t.Fatalf("unexpected Permission admission for group %s: %v", target, err)
+		}
+	}
+	_, err = a.run(t.Context(), nil, "label", "crd/permissions.editor.chomage.dev", "--overwrite", "kustomize.toolkit.fluxcd.io/name=foreign")
 	must(t, err)
 	if err := apply(); err == nil || !strings.Contains(err.Error(), "Forbidden") {
 		t.Fatalf("expected refusal to take over a foreign definition, got %v", err)

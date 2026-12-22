@@ -52,8 +52,7 @@ func networkOf(o client.Object) []ctrl.Request {
 
 func (n networkController) members(ctx context.Context, ns, field, value string) ([]unstructured.Unstructured, error) {
 	var result unstructured.UnstructuredList
-	result.SetAPIVersion(intent.LocalAPIVersion)
-	result.SetKind("NetworkMemberList")
+	result.SetGroupVersionKind(controller.Resource("NetworkMemberList").GroupVersionKind())
 	err := n.List(ctx, &result, client.InNamespace(ns), client.MatchingFields{field: value})
 	return result.Items, err
 }

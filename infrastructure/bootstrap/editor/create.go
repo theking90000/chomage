@@ -139,7 +139,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		if _, err := files.StageDeclaration(kind, name, networkingapi.Network{Subnet: subnet}); err != nil {
+		if _, err := files.StageDeclaration(intent.ID(kind, name), networkingapi.Network{Subnet: subnet}); err != nil {
 			return err
 		}
 		if len(c.Networks) == 0 {
@@ -219,7 +219,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		_, err = files.StageDeclaration(kind, name, member, key)
+		_, err = files.StageDeclaration(intent.ID(kind, name), member, key)
 		return err
 	case "updatepolicy":
 		name, err = t.ask(ctx, "UpdatePolicy name")
@@ -286,7 +286,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 	default:
 		return errors.New(createUsage)
 	}
-	_, err = files.StageDeclaration(kind, name, spec)
+	_, err = files.StageDeclaration(intent.ID(kind, name), spec)
 	return err
 }
 
@@ -311,7 +311,7 @@ func (t form) updatePolicy(ctx context.Context, files intent.Files, c intent.Con
 	if err != nil {
 		return err
 	}
-	if _, err := files.StageDeclaration("UpdatePolicy", name, p); err != nil {
+	if _, err := files.StageDeclaration(intent.ID("UpdatePolicy", name), p); err != nil {
 		return err
 	}
 	if p.Mode == "Automatic" && slices.Contains(applications, intent.PlatformName) {
@@ -348,7 +348,7 @@ func (t form) platformDelegation(ctx context.Context, files intent.Files, cluste
 		return nil
 	}
 	fmt.Fprintln(t.Out, "After publishing, run chomage to apply the new grants.")
-	return editing.Stage(files, editing.Operation{Op: "patch", Kind: "Cluster", Name: cluster.Name, Patch: patch})
+	return editing.Stage(files, editing.Operation{Op: "patch", Group: intent.CoreGroup, Kind: "Cluster", Name: cluster.Name, Patch: patch})
 }
 
 func (t form) kubernetesAccess(ctx context.Context) (intent.KubernetesAccess, error) {

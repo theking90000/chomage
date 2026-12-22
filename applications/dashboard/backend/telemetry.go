@@ -164,14 +164,14 @@ func (k kubeReader) applications(ctx context.Context, views []applicationView, s
 		if !ok || !intent.Name(item.Name) {
 			continue
 		}
-		path := intent.LocalAPIVersion + "/namespaces/" + scope.Target + "/applications/" + item.Name
+		path := intent.CoreAPIVersion + "/namespaces/" + scope.Target + "/applications/" + item.Name
 		var live map[string]any
 		if !k.get(ctx, path, &live) {
 			continue
 		}
 		meta, _ := live["metadata"].(map[string]any)
 		uid, _ := meta["uid"].(string)
-		if live["apiVersion"] != intent.LocalAPIVersion || live["kind"] != "Application" ||
+		if live["apiVersion"] != intent.CoreAPIVersion || live["kind"] != "Application" ||
 			meta["namespace"] != scope.Target || meta["name"] != item.Name || !intent.UUID(uid) ||
 			meta["deletionTimestamp"] != nil || !fluxsource.SyncedBy(live, syncName, syncNS) {
 			continue

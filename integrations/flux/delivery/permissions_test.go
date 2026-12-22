@@ -13,7 +13,7 @@ import (
 func TestPermissionLifecycle(t *testing.T) {
 	c := demo(t)
 	const name = "read"
-	rules := []editorapi.PermissionRule{{APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"get"}}}
+	rules := []editorapi.PermissionRule{{APIGroups: []string{intent.EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"get"}}}
 	c.Permissions = map[string]editorapi.Permission{name: {Application: "console", Rules: rules}}
 	k := client{config: c, uids: map[string]string{}}
 	live := map[string]obj{}
@@ -70,9 +70,9 @@ func TestPermissionLifecycle(t *testing.T) {
 func TestPermissionApplicationObservation(t *testing.T) {
 	c := demo(t)
 	c.Applications["console"] = intent.Application{Namespace: "isolated", Package: intent.Package{Registry: "packages", Name: "console"}, Version: "1.0.0"}
-	c.Permissions = map[string]editorapi.Permission{"read": {Application: "console", Rules: []editorapi.PermissionRule{{APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"applications"}, Verbs: []string{"get"}}}}}
+	c.Permissions = map[string]editorapi.Permission{"read": {Application: "console", Rules: []editorapi.PermissionRule{{APIGroups: []string{intent.CoreGroup}, Resources: []string{"applications"}, Verbs: []string{"get"}}}}}
 	ns := intent.DefaultWorkloads
-	app := kubernetes.Resource(intent.LocalAPIVersion, "Application", ns, "console", obj{"spec": obj{"namespace": "isolated", "package": obj{"registry": "packages", "name": "console"}, "version": "1.0.0"}})
+	app := kubernetes.Resource(intent.CoreAPIVersion, "Application", ns, "console", obj{"spec": obj{"namespace": "isolated", "package": obj{"registry": "packages", "name": "console"}, "version": "1.0.0"}})
 	app.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}
 	live := serverObject(t, app)
 	k := client{config: c, uids: map[string]string{"Namespace//" + ns: "present"}, request: func(_ context.Context, method, path string, _ []byte) ([]byte, error) {

@@ -49,7 +49,7 @@ type permission struct {
 }
 
 func (s *server) check(ctx context.Context, subject authz.SubjectAccessReviewSpec, p permission) error {
-	resource := intent.ResourceName(p.id.Kind)
+	resource := intent.ResourceName(p.id.Group, p.id.Kind)
 	if resource == "" {
 		return errAccess
 	}
@@ -59,8 +59,8 @@ func (s *server) check(ctx context.Context, subject authz.SubjectAccessReviewSpe
 		return errAccess
 	}
 	subject.ResourceAttributes = &authz.ResourceAttributes{
-		Namespace: s.binding.Namespace, Group: editorapi.EditorGroup, Version: "v1", Verb: p.verb,
-		Resource: resource, Name: p.id.Name, Subresource: p.subresource,
+		Namespace: s.binding.Namespace, Group: editorapi.GitGroup, Version: "v1", Verb: p.verb,
+		Resource: editorapi.GitResource(p.id.Group, resource), Name: p.id.Name, Subresource: p.subresource,
 	}
 	review := authz.SubjectAccessReview{Spec: subject}
 	if s.kube.Create(ctx, &review) != nil || review.Status.EvaluationError != "" {
@@ -75,12 +75,12 @@ func (s *server) check(ctx context.Context, subject authz.SubjectAccessReviewSpe
 // An aggregate list checks each kind once, even when it has no declarations.
 // A named read never inherits list authorization or discloses a denied name.
 type visibility struct {
-	kinds      map[string]bool
+	kinds      map[intent.GroupKind]bool
 	ciphertext bool
 }
 
 func (s *server) reads(ctx context.Context, subject authz.SubjectAccessReviewSpec, id editor.Identity) (visibility, error) {
-	view := visibility{kinds: map[string]bool{}}
+	view := visibility{kinds: map[intent.GroupKind]bool{}}
 	if id.Kind != "" {
 		verb := "list"
 		if id.Name != "" {
@@ -89,8 +89,8 @@ func (s *server) reads(ctx context.Context, subject authz.SubjectAccessReviewSpe
 		if err := s.check(ctx, subject, permission{id, verb, ""}); err != nil {
 			return view, err
 		}
-		view.kinds[id.Kind] = true
-		if id.Kind == "Key" && id.Name != "" {
+		view.kinds[id.GroupKind()] = true
+		if id.Group == intent.CoreGroup && id.Kind == "Key" && id.Name != "" {
 			err := s.check(ctx, subject, permission{id, "get", "ciphertext"})
 			if err == errReview {
 				return view, err
@@ -99,12 +99,13 @@ func (s *server) reads(ctx context.Context, subject authz.SubjectAccessReviewSpe
 		}
 	} else {
 		for _, kind := range intent.ResourceKinds() {
-			err := s.check(ctx, subject, permission{editor.Identity{Kind: kind.Kind}, "list", ""})
+			id := editor.Identity{Group: kind.Group, Kind: kind.Kind}
+			err := s.check(ctx, subject, permission{id, "list", ""})
 			if err == errReview {
 				return view, err
 			}
 			if err == nil {
-				view.kinds[kind.Kind] = true
+				view.kinds[id.GroupKind()] = true
 			}
 		}
 	}
@@ -120,8 +121,8 @@ func requested(ops []editor.Operation) ([]permission, error) {
 	}
 	var checks []permission
 	for _, op := range ops {
-		id := editor.Identity{Kind: op.Kind, Name: op.Name}
-		if !intent.Name(id.Name) || intent.ResourceName(id.Kind) == "" {
+		id := op.Identity()
+		if !intent.Name(id.Name) || intent.ResourceName(id.Group, id.Kind) == "" {
 			return nil, errAccess
 		}
 		switch op.Op {
@@ -175,7 +176,7 @@ func applicationAccess(id editor.Identity, old, next map[string]any, verb string
 	if group == "" || group == intent.IsolatedNamespace || !intent.ValidNamespace(group) {
 		return permission{}, errAccess
 	}
-	access := permission{editor.Identity{Kind: "Application", Name: group}, verb, "namespace"}
+	access := permission{intent.ID("Application", group), verb, "namespace"}
 	if old != nil && next != nil && verb == "patch" {
 		// Only the resulting pin change qualifies for the narrower grant.
 		pinned := maps.Clone(old)
@@ -193,28 +194,28 @@ func additional(before, after specs, ops []editor.Operation) ([]permission, erro
 	var extra []permission
 	seen := map[editor.Identity]bool{}
 	for _, op := range ops {
-		id := editor.Identity{Kind: op.Kind, Name: op.Name}
+		id := op.Identity()
 		old, exists := before[id]
 		next, remains := after[id]
 		if seen[id] || exists != (op.Op != "create") || remains != (op.Op != "delete") {
 			return nil, errAccess
 		}
 		seen[id] = true
-		switch id.Kind {
-		case "Cluster":
+		switch id.GroupKind() {
+		case intent.GroupKind{Group: intent.CoreGroup, Kind: "Cluster"}:
 			// Only the workstation can move trust, repository or delegation boundaries.
 			for _, field := range []string{"trust", "operator", "updater", "repository"} {
 				if !reflect.DeepEqual(old[field], next[field]) {
 					return nil, errAccess
 				}
 			}
-		case "Application":
+		case intent.GroupKind{Group: intent.CoreGroup, Kind: "Application"}:
 			if check, err := applicationAccess(id, old, next, op.Op); err != nil {
 				return nil, err
 			} else if check.verb != "" {
 				extra = append(extra, check)
 			}
-		case "UpdatePolicy":
+		case intent.GroupKind{Group: intent.UpdaterGroup, Kind: "UpdatePolicy"}:
 			// Choosing an automatic track changes what code runs. Check both
 			// sides so adding or removing targets requires the same authority.
 			for _, all := range []specs{before, after} {
@@ -227,7 +228,7 @@ func additional(before, after specs, ops []editor.Operation) ([]permission, erro
 				}
 				for _, target := range targets {
 					name, _ := target.(string)
-					app := editor.Identity{Kind: "Application", Name: name}
+					app := intent.ID("Application", name)
 					if all[app] == nil {
 						return nil, errAccess
 					}
@@ -242,20 +243,20 @@ func additional(before, after specs, ops []editor.Operation) ([]permission, erro
 					}
 				}
 			}
-		case "Registry":
+		case intent.GroupKind{Group: intent.CoreGroup, Kind: "Registry"}:
 			if platformRegistry(before, id.Name) || platformRegistry(after, id.Name) {
 				extra = append(extra, permission{id, op.Op, "platform"})
 			}
 			if old["credential"] != nil || next["credential"] != nil {
 				extra = append(extra, permission{id, op.Op, "credential"})
 			}
-		case "Key":
+		case intent.GroupKind{Group: intent.CoreGroup, Kind: "Key"}:
 			// Operator, SSH, Talos and recovery material stays under master control.
 			if id.Name == "recovery-wireguard" || !delegableKey(old) || !delegableKey(next) ||
 				exists && remains && old["type"] != next["type"] {
 				return nil, errAccess
 			}
-		case "Machine":
+		case intent.GroupKind{Group: intent.CoreGroup, Kind: "Machine"}:
 			if !reflect.DeepEqual(old["identity"], next["identity"]) {
 				return nil, errAccess
 			}
@@ -279,7 +280,7 @@ func delegableKey(spec map[string]any) bool {
 }
 
 func platformRegistry(all specs, name string) bool {
-	app := all[editor.Identity{Kind: "Application", Name: intent.PlatformName}]
+	app := all[intent.ID("Application", intent.PlatformName)]
 	pkg, _ := app["package"].(map[string]any)
 	return pkg["registry"] == name
 }

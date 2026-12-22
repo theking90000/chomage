@@ -4,6 +4,8 @@ package resources
 import (
 	"encoding/base64"
 	"encoding/json"
+	"maps"
+	"slices"
 	"time"
 
 	kustomizev1 "github.com/fluxcd/kustomize-controller/api/v1"
@@ -69,11 +71,24 @@ func PullSecret(namespace string, auth []byte) kubernetes.Object {
 	})
 }
 
-func instanceRole(c intent.Config, resources []string) kubernetes.Object {
+// Keep each group's resources in its own rule. Combining the groups and
+// resources would authorize every pairing, including unrelated future APIs.
+func instanceRole(c intent.Config) kubernetes.Object {
 	verbs := resourceVerbs()
-	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": resources, "verbs": verbs}}
+	var rules []kubernetes.Fields
+	byGroup := map[string][]string{}
+	for _, d := range intent.ResourceKinds() {
+		if d.Group == intent.CoreGroup && d.Kind == "Application" {
+			continue
+		}
+		byGroup[d.Group] = append(byGroup[d.Group], d.Resource)
+	}
+	for _, group := range slices.Sorted(maps.Keys(byGroup)) {
+		rules = append(rules, kubernetes.Fields{"apiGroups": []string{group}, "resources": byGroup[group], "verbs": verbs})
+	}
+	// Application writes can delegate workload creation. Grant them separately.
 	if len(c.Applications) != 0 {
-		rules = append(rules, kubernetes.Fields{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": verbs})
+		rules = append(rules, kubernetes.Fields{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications"}, "verbs": verbs})
 	}
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Reconciler, kubernetes.Fields{"rules": rules})
 }
@@ -98,7 +113,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	objects = append(objects,
 		kubernetes.Resource("v1", "ServiceAccount", syncNS, Reconciler, kubernetes.Fields{"automountServiceAccountToken": false}),
-		instanceRole(c, instanceResources()),
+		instanceRole(c),
 		kubernetes.Resource(rbac+"/v1", "RoleBinding", apps, Reconciler, kubernetes.Fields{
 			"roleRef":  kubernetes.Fields{"apiGroup": rbac, "kind": "Role", "name": Reconciler},
 			"subjects": []kubernetes.Fields{{"kind": "ServiceAccount", "name": Reconciler, "namespace": syncNS}},
@@ -115,7 +130,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		objects = append(objects, registryApprovals(c))
 	}
 	if c.PlatformRef() != "" {
-		objects = append(objects, crdResources(CRDNames())...)
+		objects = append(objects, crdResources()...)
 		objects = append(objects, operatorResources(verbs)...)
 		objects = append(objects, statusControllers()...)
 		objects = append(objects, editorResources(syncNS, verbs)...)

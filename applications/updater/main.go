@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -32,7 +33,7 @@ type fields = map[string]any
 
 func resource(kind string) *object {
 	o := &object{}
-	o.SetAPIVersion(intent.LocalAPIVersion)
+	o.SetAPIVersion(intent.APIVersion(strings.TrimSuffix(kind, "List")))
 	o.SetKind(kind)
 	return o
 }
@@ -98,11 +99,12 @@ func (c controller) affected(ctx context.Context, changed client.Object) []ctrl.
 	if c.List(ctx, &policies, client.InNamespace(changed.GetNamespace())) != nil {
 		return nil
 	}
+	gvk := changed.GetObjectKind().GroupVersionKind()
 	var requests []ctrl.Request
 	for i := range policies.Items {
 		p := &policies.Items[i]
 		names, _, _ := unstructured.NestedStringSlice(p.Object, "spec", "applications")
-		if changed.GetObjectKind().GroupVersionKind().Kind == "Application" && !slices.Contains(names, changed.GetName()) {
+		if gvk.Group == intent.CoreGroup && gvk.Kind == "Application" && !slices.Contains(names, changed.GetName()) {
 			continue
 		}
 		requests = append(requests, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(p)})

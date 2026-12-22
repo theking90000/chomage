@@ -36,18 +36,23 @@ kind: Registry
 metadata: {name: packages}
 spec: {repository: registry.example.org/team}
 `)}
-	move := Operation{Op: "patch", Kind: "Application", Name: "welcome", Patch: map[string]any{"namespace": "other"}}
+	move := Operation{Op: "patch", Group: intent.CoreGroup, Kind: "Application", Name: "welcome", Patch: map[string]any{"namespace": "other"}}
 	if _, err := Prepare(files, []Operation{move}); err == nil {
 		t.Fatal("allowed an in-place namespace change")
 	}
-	policy := Operation{Op: "create", Kind: "UpdatePolicy", Name: "weekly", Spec: map[string]any{
+	policy := Operation{Op: "create", Group: intent.UpdaterGroup, Kind: "UpdatePolicy", Name: "weekly", Spec: map[string]any{
 		"applications": []any{"welcome"}, "mode": "Notify", "interval": "168h", "track": map[string]any{"semver": "minor"},
 	}}
+	wrong := policy
+	wrong.Group = intent.CoreGroup
+	if _, err := Prepare(files, []Operation{wrong}); err == nil {
+		t.Fatal("created a policy under the wrong API group")
+	}
 	single, err := Prepare(files, []Operation{policy})
-	if err != nil || len(single) != len(files) || !bytes.HasPrefix(single[path], []byte(source+"---\napiVersion: chomage.dev/v1\nkind: UpdatePolicy\n")) {
+	if err != nil || len(single) != len(files) || !bytes.HasPrefix(single[path], []byte(source+"---\napiVersion: updater.chomage.dev/v1\nkind: UpdatePolicy\n")) {
 		t.Fatal("expected policy appended to its Application's stream", err)
 	}
-	second := Operation{Op: "create", Kind: "Application", Name: "console", Spec: map[string]any{
+	second := Operation{Op: "create", Group: intent.CoreGroup, Kind: "Application", Name: "console", Spec: map[string]any{
 		"package": map[string]any{"registry": "packages", "name": "console"}, "version": "1.0.0",
 	}}
 	policy.Spec["applications"] = []any{"welcome", "console"}
@@ -55,15 +60,15 @@ spec: {repository: registry.example.org/team}
 	if err != nil || len(shared) != len(files)+2 || string(shared[path]) != source {
 		t.Fatal("shared policy should have its own stream", err)
 	}
-	remove := Operation{Op: "delete", Kind: "Registry", Name: "packages"}
+	remove := Operation{Op: "delete", Group: intent.CoreGroup, Kind: "Registry", Name: "packages"}
 	if candidate, err := Prepare(files, []Operation{remove}); err == nil || candidate != nil {
 		t.Fatal("allowed dangling package reference")
 	}
-	update := Operation{Op: "patch", Kind: "Application", Name: "welcome", Patch: map[string]any{
+	update := Operation{Op: "patch", Group: intent.CoreGroup, Kind: "Application", Name: "welcome", Patch: map[string]any{
 		"package": map[string]any{"registry": "mirror"}, "version": "1.0.1",
 		"values": map[string]any{"replicas": nil, "message": "hello"},
 	}}
-	create := Operation{Op: "create", Kind: "Registry", Name: "mirror", Spec: map[string]any{"repository": "mirror.example.org/team"}}
+	create := Operation{Op: "create", Group: intent.CoreGroup, Kind: "Registry", Name: "mirror", Spec: map[string]any{"repository": "mirror.example.org/team"}}
 	next, err := Prepare(files, []Operation{remove, update, create})
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +81,7 @@ spec: {repository: registry.example.org/team}
 	if err != nil {
 		t.Fatal(err)
 	}
-	values := resources[Identity{Kind: "Application", Name: "welcome"}]["values"].(map[string]any)
+	values := resources[intent.ID("Application", "welcome")]["values"].(map[string]any)
 	if len(values) != 1 || values["message"] != "hello" {
 		t.Fatal("incorrect merge patch")
 	}
@@ -84,7 +89,7 @@ spec: {repository: registry.example.org/team}
 	if err != nil || !maps.EqualFunc(again, next, bytes.Equal) {
 		t.Fatal("repeated patch produced a diff", err)
 	}
-	last, err := Prepare(next, []Operation{{Op: "delete", Kind: "Application", Name: "welcome"}})
+	last, err := Prepare(next, []Operation{{Op: "delete", Group: intent.CoreGroup, Kind: "Application", Name: "welcome"}})
 	if err != nil || string(last[path]) != cluster {
 		t.Fatal("deletion changed the neighboring document", err)
 	}
