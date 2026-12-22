@@ -59,10 +59,10 @@ def manifest(ref, optional=False):
 
 
 CONTROLLERS = {
-    "operator": "applications/core/operator",
-    "access": "applications/core/access",
-    "network": "applications/networking/operator",
-    "permission": "applications/editor/controller",
+    "operator": "operator",
+    "access": "access",
+    "network": "operator",
+    "permission": "controller",
 }
 
 
@@ -74,7 +74,7 @@ def select_components(owners):
     require(owners == sorted(set(owners)),
             "Expected a sorted list of unique Application names in distribution/applications.txt")
     require(set(owners) <= known, "Unknown distribution Application")
-    images = []
+    components = {}
     for app in apps:
         name = app["application"]
         if name not in owners:
@@ -83,14 +83,15 @@ def select_components(owners):
         for dependency in app.get("requires", []):
             require(dependency in owners, f"{name} requires {dependency}")
         for image in app["images"]:
-            require(re.fullmatch(r"[a-z][a-z0-9-]*", image) and image not in images,
+            require(re.fullmatch(r"[a-z][a-z0-9-]*", image) and image not in components,
                     f"Invalid or duplicate component {image}")
-            images.append(image)
-    return images
+            components[image] = Path("applications") / name
+    return components
 
 
 APPLICATIONS = (ROOT / "applications.txt").read_text().strip().split("\n")
 COMPONENTS = select_components(APPLICATIONS)
+RELEASES = [owner / "releases" / (image + ".yaml") for image, owner in COMPONENTS.items()]
 
 
 def chart_name(name):
@@ -101,7 +102,7 @@ CHARTS = sorted({chart_name(name) for name in COMPONENTS})
 
 
 def packaging(name):
-    return ROOT / "operator" if name in CONTROLLERS else Path("applications") / name
+    return Path("packaging/controller") if name in CONTROLLERS else COMPONENTS[name]
 
 
 # The CLI and every component currently compile configuration/intent.
@@ -125,7 +126,7 @@ def schema_inputs():
 
 
 def image_paths(name):
-    packages = [CONTROLLERS.get(name, "applications/" + name), "configuration/intent",
+    packages = [COMPONENTS[name] / CONTROLLERS.get(name, ""), "configuration/intent",
                 "configuration/catalog", *INTENT_APIS, *PACKAGES[name]]
     return ["Makefile", "go.mod", "go.sum", *schema_inputs(),
             *(f":(glob){pkg}/*.go" for pkg in packages), ":(glob,exclude)**/*_test.go"]
@@ -183,8 +184,7 @@ def schema_sources():
 def assemble_bundle(bundle):
     components = bundle / "components"
     components.mkdir(parents=True)
-    for image in COMPONENTS:
-        path = ROOT / "components" / (image + ".yaml")
+    for path in RELEASES:
         require(path.is_file() and not path.is_symlink(), f"Expected a regular component file: {path}")
         shutil.copyfile(path, components / path.name)
     target = bundle / "crds"
@@ -204,7 +204,7 @@ def assemble_bundle(bundle):
 
 def inputs():
     parts = [check_version((ROOT / "VERSION").read_text().strip())]
-    parts.extend(output("git", "rev-parse", f"HEAD:{ROOT}/components/{name}.yaml") for name in COMPONENTS)
+    parts.extend(output("git", "rev-parse", f"HEAD:{path}") for path in RELEASES)
     parts.extend(image_tag(name) for name in COMPONENTS)
     parts.extend(chart_version(name) for name in CHARTS)
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
@@ -225,7 +225,7 @@ def plan():
     cli = before == "0" * 40 or bool(output(
         "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum", ".github/go-version",
         "configuration", *INTENT_APIS, *schema_inputs(), "integrations", "infrastructure", ".github/workflows/ci.yml",
-        *(ROOT / "components" / (name + ".yaml") for name in COMPONENTS),
+        *RELEASES,
         ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"))
     current_digest, current = manifest(f"{REPO}:main", optional=True)
     changed = current.get("annotations", {}).get(INPUTS) != inputs()

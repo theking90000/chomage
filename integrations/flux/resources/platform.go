@@ -31,7 +31,8 @@ var componentPolicies = map[string]struct {
 
 func PlatformComponents() []PlatformComponent {
 	var components []PlatformComponent
-	for _, image := range distribution.Components() {
+	for _, component := range distribution.Components() {
+		image := component.Image
 		p, ok := componentPolicies[image]
 		if !ok {
 			panic("missing bootstrap policy for " + image)

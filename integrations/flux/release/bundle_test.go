@@ -39,8 +39,8 @@ func platformBundle(t *testing.T, omit string) []byte {
 		add("crds/"+filepath.Base(path), data)
 	}
 	pin := regexp.MustCompile(`__[A-Z_]+_DIGEST__`)
-	for _, image := range distribution.Components() {
-		path := filepath.Join("../../../distribution/components", image+".yaml")
+	for _, component := range distribution.Components() {
+		path := filepath.Join("../../../applications", component.Application, "releases", component.Image+".yaml")
 		if filepath.Base(path) == omit {
 			continue
 		}

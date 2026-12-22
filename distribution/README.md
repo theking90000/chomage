@@ -3,8 +3,9 @@
 The [distribution](../docs/concepts/distribution.md) defines which components and resource definitions ship together. Each release has a [version](VERSION) and an immutable OCI digest.
 
 - [applications.txt](applications.txt) lists the Applications in the distribution. [components.json](components.json) identifies their components and dependencies.
-- [components/](components/) contains the HelmReleases. The [Application](../applications/core/operator/), [access](../applications/core/access/), [Network](../applications/networking/operator/) and [Permission](../applications/editor/controller/) controllers share the [operator chart](operator/chart/). Each has its own image, HelmRelease and runtime ServiceAccount in `chomage-system`.
-- The [build](../.github/platform.py) packages the selected HelmReleases with their resource definitions. It takes each definition from `applications/<name>/crds/*.yaml` and places it in `crds/<metadata.name>.yaml`. The CLI uses the same selection for offline validation, grants and rollout checks.
+- Each Application keeps its HelmRelease templates in `applications/<name>/releases/`. For example, the [editor](../applications/editor/releases/) supplies a template for the service and another for its Permission controller.
+- The [Application](../applications/core/operator/), [access](../applications/core/access/), [Network](../applications/networking/operator/) and [Permission](../applications/editor/controller/) controllers share a [Dockerfile and Helm chart](../packaging/controller/). Each has its own image, HelmRelease and runtime ServiceAccount in `chomage-system`.
+- The [build](../.github/platform.py) places each selected HelmRelease in `components/<image>.yaml` in the bundle. It takes each definition from `applications/<name>/crds/*.yaml` and places it in `crds/<metadata.name>.yaml`. The CLI uses the same selection for offline validation, grants and rollout checks.
 - Bootstrap checks the bundle against the [allowed components and installers](../integrations/flux/resources/platform.go) and the [resource catalog](../configuration/catalog/). Adding a component here does not grant it any privileges.
 
 ## Selecting Applications

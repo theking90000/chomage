@@ -26,16 +26,22 @@ type application struct {
 	Requires []string `json:"requires"`
 }
 
+// Component identifies a release template within its owning Application.
+type Component struct {
+	Application string
+	Image       string
+}
+
 var owners = strings.Split(strings.TrimSpace(selection), "\n")
-var components = func() []string {
-	images, err := selectImages(owners)
+var components = func() []Component {
+	selected, err := selectComponents(owners)
 	if err != nil {
 		panic(err)
 	}
-	return images
+	return selected
 }()
 
-func selectImages(owners []string) ([]string, error) {
+func selectComponents(owners []string) ([]Component, error) {
 	var apps []application
 	if err := json.Unmarshal(inventory, &apps); err != nil {
 		return nil, err
@@ -56,7 +62,8 @@ func selectImages(owners []string) ([]string, error) {
 			return nil, fmt.Errorf("unknown Application %q in distribution/applications.txt", owner)
 		}
 	}
-	var images []string
+	var selected []Component
+	seen := make(map[string]bool)
 	for _, app := range apps {
 		if !slices.Contains(owners, app.Name) {
 			if app.Required {
@@ -70,20 +77,21 @@ func selectImages(owners []string) ([]string, error) {
 			}
 		}
 		for _, image := range app.Images {
-			if !validName.MatchString(image) || slices.Contains(images, image) {
+			if !validName.MatchString(image) || seen[image] {
 				return nil, fmt.Errorf("invalid or duplicate component %q", image)
 			}
-			images = append(images, image)
+			seen[image] = true
+			selected = append(selected, Component{app.Name, image})
 		}
 	}
-	return images, nil
+	return selected, nil
 }
 
 // Includes reports whether this build ships the named Application.
 func Includes(name string) bool { return slices.Contains(owners, name) }
 
-// Components lists the selected images in release order.
-func Components() []string { return slices.Clone(components) }
+// Components lists the selected components in release order.
+func Components() []Component { return slices.Clone(components) }
 
 // Schemas returns the distribution's CRDs by Application-relative path.
 // Missing or ambiguous build inputs must never yield a partial catalog.

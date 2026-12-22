@@ -11,11 +11,15 @@ func TestComponentSelection(t *testing.T) {
 		selected string
 		want     string
 	}{
-		{"core editor networking updater", "operator access network permission editor updater"},
-		{"core editor networking", "operator access network permission editor"},
-		{"core networking", "operator access network"},
+		{"core editor networking updater", "core/operator core/access networking/network editor/permission editor/editor updater/updater"},
+		{"core editor networking", "core/operator core/access networking/network editor/permission editor/editor"},
+		{"core networking", "core/operator core/access networking/network"},
 	} {
-		got, err := selectImages(strings.Fields(tc.selected))
+		selected, err := selectComponents(strings.Fields(tc.selected))
+		var got []string
+		for _, c := range selected {
+			got = append(got, c.Application+"/"+c.Image)
+		}
 		if err != nil || !slices.Equal(got, strings.Fields(tc.want)) {
 			t.Errorf("%s selected %v, %v", tc.selected, got, err)
 		}
@@ -23,7 +27,7 @@ func TestComponentSelection(t *testing.T) {
 	for _, invalid := range []string{
 		"core networking updater", "networking", "core", "core core networking", "core networking unknown",
 	} {
-		if _, err := selectImages(strings.Fields(invalid)); err == nil {
+		if _, err := selectComponents(strings.Fields(invalid)); err == nil {
 			t.Errorf("accepted invalid distribution %q", invalid)
 		}
 	}

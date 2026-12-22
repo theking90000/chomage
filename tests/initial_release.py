@@ -98,7 +98,8 @@ def archive(component=None, kind=None, **changes):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
         schemas = [path for owner in APPLICATIONS for path in (ROOT.parent / "applications" / owner / "crds").glob("*.yaml")]
-        components = [ROOT / "components" / (name + ".yaml") for app in json.loads((ROOT / "components.json").read_text())
+        components = [ROOT.parent / "applications" / app["application"] / "releases" / (name + ".yaml")
+                      for app in json.loads((ROOT / "components.json").read_text())
                       if app["application"] in APPLICATIONS for name in app["images"]]
         for path in [*components, *schemas]:
             # Supply deterministic fixture digests in place of release inputs.

@@ -62,4 +62,4 @@ A stale revision or invalidated approval returns HTTP 409. Refresh and review th
 
 ## Packaging
 
-Run `make editor` to compile the server. Build the [image](Dockerfile) from the product root. It runs Git and OpenSSH with the pinned host key and separate reader and writer profiles. The [chart](chart/) uses a single replica with a read-only root filesystem and temporary scratch storage. The [platform release](../../distribution/components/editor.yaml) supplies the binding, registry and image digest.
+Run `make editor` to compile the server. Build the [image](Dockerfile) from the product root. It runs Git and OpenSSH with the pinned host key and separate reader and writer profiles. The [chart](chart/) uses a single replica with a read-only root filesystem and temporary scratch storage. The [HelmRelease](releases/editor.yaml) supplies the binding, registry and image digest.
