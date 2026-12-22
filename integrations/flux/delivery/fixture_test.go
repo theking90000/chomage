@@ -326,7 +326,12 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 				}
 			}
 			f.writes = append(f.writes, "patch "+id)
-			f.live[id] = serverObject(t, o)
+			if len(patch) == 3 && patch[2]["op"] == "replace" && patch[2]["path"] == "/spec/interval" {
+				// Apply the actual timing patch so metadata survives the write.
+				child(live, "spec")["interval"] = patch[2]["value"]
+			} else {
+				f.live[id] = serverObject(t, o)
+			}
 			child(f.live[id], "metadata")["resourceVersion"] = "101"
 			return encode(t, f.live[id]), nil
 		}
