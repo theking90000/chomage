@@ -182,12 +182,22 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 	}
 	fmt.Fprintf(w, "Kubernetes %s · etcd %d/%d healthy voter(s)\n", r.Kubernetes, r.HealthyVoters, r.Voters)
 	if f := r.Flux; f.Observed {
-		fmt.Fprintf(w, "Flux %s · source %t · kustomize %t · %d Git source(s) · %d Kustomization(s)\n", f.Version, f.SourceReady, f.KustomizeReady, f.Sources, f.Reconcilers)
+		fmt.Fprintf(w, "Flux %s · source %t · kustomize %t · %d Git source(s) · %d Kustomization(s)", f.Version, f.SourceReady, f.KustomizeReady, f.Sources, f.Reconcilers)
+		if r.Delivery != nil {
+			fmt.Fprint(w, " before GitOps reconciliation")
+		}
+		fmt.Fprintln(w)
 	} else {
 		fmt.Fprintln(w, "Flux state unknown")
 	}
 	if d := r.Delivery; d != nil && d.Verified {
 		fmt.Fprintf(w, "Git main %.12s · verified\n", d.Revision)
+	}
+	if d := r.Delivery; d != nil && !d.Verified && len(d.Components) != 0 {
+		fmt.Fprintln(w, "Platform components · last observed")
+		for _, component := range d.Components {
+			fmt.Fprintln(w, " ", component)
+		}
 	}
 	for _, b := range r.Plan.Blockers {
 		label := "BLOCKED"

@@ -8,10 +8,12 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/infrastructure/networking/management"
+	"github.com/theking90000/chomage/integrations/flux/delivery"
 	"github.com/theking90000/chomage/integrations/gitaccess"
 )
 
 type liveSession struct {
+	bundle  delivery.BundleCheck
 	source  gitaccess.Source
 	profile *profile.Session
 

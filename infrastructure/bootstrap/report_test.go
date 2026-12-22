@@ -37,3 +37,22 @@ func TestMachineStatusDistinguishesUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedRolloutReport(t *testing.T) {
+	r := summary{Mode: "reconcile", Delivery: &delivery.Result{
+		Components: []delivery.ComponentStatus{
+			{Name: "chomage-operator", State: "Ready"},
+			{Name: "chomage-access", State: "Failed", Reason: "InstallFailed"},
+		},
+	}}
+	r.Plan.Block("gitops", "unknown", "convergence interrupted")
+	var out strings.Builder
+	if code := (command{out: &out}).report(r); code != 3 || !strings.Contains(out.String(), "chomage-access · Failed · InstallFailed") ||
+		!strings.Contains(out.String(), "chomage-operator · Ready") || !strings.Contains(out.String(), "UNKNOWN") {
+		t.Fatal(code, out.String())
+	}
+	out.Reset()
+	if err := r.print(&out, true); err != nil || !strings.Contains(out.String(), `"components": [`) || !strings.Contains(out.String(), `"reason": "InstallFailed"`) {
+		t.Fatal(err, out.String())
+	}
+}

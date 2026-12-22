@@ -1,0 +1,89 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/flux/release"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
+	"github.com/theking90000/chomage/integrations/kubernetes"
+)
+
+// BundleCheck carries a successful inspection across Flux installation
+// and delivery in one CLI run. It never authorizes a write.
+type BundleCheck struct{ ref, version string }
+
+func (b *BundleCheck) Check(ctx context.Context, c intent.Config, auth map[string][]byte, verify func(context.Context) error, step func(string)) error {
+	selected := BundleCheck{c.PlatformRef(), c.Applications[intent.PlatformName].Version}
+	if selected.ref != "" && selected == *b {
+		return ctx.Err()
+	}
+	if err := verify(ctx); err != nil {
+		return err
+	}
+	step("Checking the pinned Application/chomage bundle against this CLI")
+	if err := release.CheckPlatform(ctx, c, auth); err != nil {
+		if errors.Is(err, release.ErrIncompatible) {
+			return deliveryState{"Application/chomage selects a " + err.Error() + bundleRemedy, blocked}
+		}
+		return deliveryState{"Cannot verify Application/chomage, " + err.Error(), unknown}
+	}
+	*b = selected
+	return nil
+}
+
+type platformSnapshot struct{ source, schemas, sync kubernetes.Fields }
+
+func observedPlatform(objects []kubernetes.Object, observed []kubernetes.Fields) platformSnapshot {
+	var p platformSnapshot
+	for i, o := range objects {
+		if o.Metadata.Namespace != intent.PlatformNamespace {
+			continue
+		}
+		switch {
+		case o.Kind == "OCIRepository" && o.Metadata.Name == intent.PlatformSource:
+			p.source = observed[i]
+		case o.Kind == "Kustomization" && o.Metadata.Name == intent.CRDSource:
+			p.schemas = observed[i]
+		case o.Kind == "Kustomization" && o.Metadata.Name == intent.PlatformSource:
+			p.sync = observed[i]
+		}
+	}
+	return p
+}
+
+func (p platformSnapshot) selected(c intent.Config) bool {
+	return p.source != nil && field(p.source, "spec", "ref", "digest") == c.Applications[intent.PlatformName].Digest
+}
+
+// After planInventory has verified ownership, a successful sync at this
+// exact digest lets us use the live inventory instead of fetching the bundle.
+func (p platformSnapshot) applied(c intent.Config) bool {
+	return p.selected(c) && current(p.source, "OCIRepository", "") &&
+		current(p.sync, "Kustomization", field(p.source, "status", "artifact", "revision"))
+}
+
+// compareObject accepts only exact transitions between the two known
+// delegation states on these objects. Both patches retain their UID and
+// resource version checks and go through the ordinary dispatch checks.
+func platformRevocations(c intent.Config, changes []action) []action {
+	var revoke []action
+	for _, a := range changes {
+		o := a.object
+		if a.create || a.uid == "" || len(a.patch) == 0 {
+			continue
+		}
+		switch key(o) {
+		case "RoleBinding/" + intent.PlatformNamespace + "/" + flux.SelfUpdate:
+			if !c.Cluster.Operator.SelfUpdate {
+				revoke = append(revoke, a)
+			}
+		case "Role/" + intent.DefaultSync + "/" + flux.Updater:
+			if !c.Cluster.Updater.Platform {
+				revoke = append(revoke, a)
+			}
+		}
+	}
+	return revoke
+}

@@ -22,7 +22,9 @@ Use `-v` to follow the checks as they run or `-vv` for details about individual 
 
 In the JSON report, `nodes[].ready` describes Kubernetes readiness and `nodes[].healthy` describes Talos health. A value of `null` means the CLI couldn’t establish the result. A value of `false` means the check found a problem.
 
-When available, `delivery.applications` counts applications by status. Its `details` list explains which applications aren’t ready. These results are independent of the platform exit code.
+When available, `delivery.components` lists the last observed state of each [platform component](diagnose.md#chomage-is-still-updating) and the reason it’s waiting or failed.
+
+`delivery.applications` counts applications by status. Its `details` list explains which applications aren’t ready. These results are independent of the platform exit code.
 
 | Exit code | Meaning |
 | --- | --- |

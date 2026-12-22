@@ -99,6 +99,9 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 		return fluxWait(source, "", "the pinned Chomage OCI artifact"), nil
 	}
 	revision := field(source, "status", "artifact", "revision")
+	if state := platformInventory(sync, revision); state.stop != "" {
+		return state, nil
+	}
 	if !current(schemas, "Kustomization", revision) {
 		return fluxWait(schemas, revision, "CRD Kustomization at the selected bundle revision"), nil
 	}
@@ -121,97 +124,169 @@ func (k client) bundleStatus(ctx context.Context, source, schemas, sync kubernet
 	if err != nil {
 		return deliveryState{}, err
 	}
-	values := map[string]kubernetes.Fields{}
+	// Observe every release before choosing what to wait for. A pending
+	// component must not hide a later suspended or stalled one.
+	checks := make([]componentCheck, len(components))
 	for i, component := range components {
-		name, space := component.Name, component.Namespace
 		release := live[i]
-		if release == nil && !applied {
-			return deliveryState{message: "waiting for " + platformSync}, nil
-		}
-		pin := field(release, "spec", "chart", "spec", "ref", "digest")
 		spec := child(release, "spec")
 		if release != nil && (!fluxsource.SyncedBy(release, intent.PlatformSource, ns) || !component.ValidRelease(spec, k.config.PullRegistry())) {
-			return deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + name, blocked}, nil
-		}
-		if !current(release, "HelmRelease", pin) {
-			state := fluxWait(release, pin, "HelmRelease/"+name+" at the selected chart digest")
-			if state.stop == "" {
-				state = k.scheduling(ctx, space, state)
+			checks[i] = componentCheck{
+				ComponentStatus{component.Name, "Blocked", "unverified ownership, installer or chart"},
+				deliveryState{"unverified Flux ownership, installer or chart for HelmRelease/" + component.Name, blocked},
 			}
-			return state, nil
+			continue
 		}
-		values[name] = child(spec, "values")
+		checks[i].status = componentStatus(component, release)
+		switch checks[i].status.State {
+		case "Ready":
+			values := child(spec, "values")
+			if component.Name == flux.Editor && field(values, "binding") != intent.DefaultSync+"/"+flux.Binding {
+				checks[i].block("editor HelmRelease targets an unexpected Git binding")
+			} else if component.Chart == intent.OperatorPackage && field(values, "workloadNamespace") != intent.DefaultWorkloads {
+				checks[i].block(component.Name + " HelmRelease targets an unexpected workload namespace")
+			}
+		case "Missing":
+			checks[i].wait.message = "waiting for Flux to restore HelmRelease/" + component.Name
+			if !applied {
+				checks[i].wait.message = "waiting for " + platformSync
+			}
+		default:
+			pin := field(spec, "chart", "spec", "ref", "digest")
+			checks[i].wait = fluxWait(release, pin, "HelmRelease/"+component.Name+" at the selected chart digest")
+		}
+	}
+	if applied && componentWait(checks).message == "" {
+		for i, c := range components {
+			objects[i] = kubernetes.Resource("apps/v1", "Deployment", c.Namespace, c.Name, nil)
+		}
+		deployments, err := k.readAll(ctx, objects)
+		if err != nil {
+			return deliveryState{}, err
+		}
+		for i, c := range components {
+			if err := checks[i].deployment(c, child(child(live[i], "spec"), "values"), deployments[i]); err != nil {
+				return deliveryState{}, err
+			}
+		}
+	}
+	k.podDiagnostics(ctx, components, checks)
+	if k.reportComponents != nil {
+		snapshot := make([]ComponentStatus, len(checks))
+		for i, check := range checks {
+			snapshot[i] = check.status
+		}
+		k.reportComponents(snapshot)
+	}
+	if state := componentWait(checks); state.message != "" {
+		return state, nil
 	}
 	if !applied {
 		return fluxWait(sync, revision, platformSync), nil
 	}
-	return k.rollout(ctx, values)
-}
-
-func (k client) rollout(ctx context.Context, values map[string]kubernetes.Fields) (deliveryState, error) {
-	workload := intent.DefaultWorkloads
-	if field(values[flux.Editor], "binding") != intent.DefaultSync+"/"+flux.Binding {
-		return deliveryState{"editor HelmRelease targets an unexpected Git binding", blocked}, nil
-	}
-	controllers := flux.PlatformComponents()
-	var objects []kubernetes.Object
-	for _, c := range controllers {
-		if c.Chart == intent.OperatorPackage && field(values[c.Name], "workloadNamespace") != workload {
-			return deliveryState{c.Name + " HelmRelease targets an unexpected workload namespace", blocked}, nil
-		}
-		objects = append(objects, kubernetes.Resource("apps/v1", "Deployment", c.Namespace, c.Name, nil))
-	}
-	deployments, err := k.readAll(ctx, objects)
-	if err != nil {
-		return deliveryState{}, err
-	}
-	for i, controller := range controllers {
-		image := child(values[controller.Name], "image")
-		digest := field(image, "digest")
-		want := field(image, "repository") + "@" + digest
-		name, deployment := objects[i].Metadata.Name, deployments[i]
-		if deployment == nil {
-			return deliveryState{"missing Deployment/" + name + recovery, blocked}, nil
-		}
-		var d appsv1.Deployment
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(deployment, &d); err != nil {
-			return deliveryState{}, fmt.Errorf("cannot verify Deployment/%s, %w", name, observe.ErrRead)
-		}
-		complete, expired := kubernetes.DeploymentRollout(&d)
-		if expired {
-			return deliveryState{"Deployment/" + name + " rollout failed, progress deadline exceeded" + recovery, failed}, nil
-		}
-		pod := d.Spec.Template.Spec
-		if !complete || pod.ServiceAccountName != controller.Name || !intent.Digest(digest) ||
-			len(pod.Containers) != 1 || pod.Containers[0].Name != controller.Chart || pod.Containers[0].Image != want {
-			return k.scheduling(ctx, controller.Namespace, deliveryState{message: "waiting for Deployment/" + name + " rollout at the selected image"}), nil
-		}
-		if controller.Chart == intent.OperatorPackage && !slices.Equal(pod.Containers[0].Args, []string{workload}) {
-			return deliveryState{"Deployment/" + name + " has unexpected controller or workload namespace arguments", blocked}, nil
-		}
-	}
 	return deliveryState{}, nil
 }
 
-func (k client) scheduling(ctx context.Context, namespace string, state deliveryState) deliveryState {
-	pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+namespace+"/pods")
-	if err != nil {
-		return state
-	}
-	for _, pod := range pods {
-		account := field(pod, "spec", "serviceAccountName")
-		if !slices.ContainsFunc(flux.PlatformComponents(), func(c flux.PlatformComponent) bool {
-			return c.Namespace == namespace && c.Name == account
-		}) {
-			continue
+type componentCheck struct {
+	status ComponentStatus
+	wait   deliveryState
+}
+
+func (c *componentCheck) block(message string) {
+	c.status.State, c.status.Reason = "Blocked", message
+	c.wait = deliveryState{message, blocked}
+}
+
+func componentWait(checks []componentCheck) deliveryState {
+	var waiting deliveryState
+	for _, c := range checks {
+		if c.wait.stop != "" {
+			return c.wait
 		}
-		scheduled := condition(pod, "PodScheduled")
-		if scheduled["status"] == "False" && scheduled["reason"] == "Unschedulable" {
-			if strings.Contains(field(scheduled, "message"), "Insufficient memory") {
-				return deliveryState{state.message + ", insufficient schedulable memory", blocked}
+		if waiting.message == "" || c.status.State == "Failed" {
+			waiting = c.wait
+		}
+	}
+	return waiting
+}
+
+func (c *componentCheck) deployment(controller flux.PlatformComponent, values, deployment kubernetes.Fields) error {
+	name := controller.Name
+	if deployment == nil {
+		c.status.State, c.status.Reason = "Missing", "Deployment absent"
+		c.wait = deliveryState{"missing Deployment/" + name + recovery, blocked}
+		return nil
+	}
+	var d appsv1.Deployment
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(deployment, &d); err != nil {
+		return fmt.Errorf("cannot verify Deployment/%s, %w", name, observe.ErrRead)
+	}
+	complete, expired := kubernetes.DeploymentRollout(&d)
+	image := child(values, "image")
+	want := field(image, "repository") + "@" + field(image, "digest")
+	pod := d.Spec.Template.Spec
+	switch {
+	case expired:
+		c.status.State, c.status.Reason = "Failed", "ProgressDeadlineExceeded"
+		c.wait = deliveryState{"Deployment/" + name + " rollout failed, progress deadline exceeded" + recovery, failed}
+	case !complete || pod.ServiceAccountName != name || len(pod.Containers) != 1 || pod.Containers[0].Name != controller.Chart || pod.Containers[0].Image != want:
+		c.status.State, c.status.Reason = "Pending", "waiting for Deployment rollout at the selected image"
+		c.wait.message = "waiting for Deployment/" + name + " rollout at the selected image"
+	case controller.Chart == intent.OperatorPackage && !slices.Equal(pod.Containers[0].Args, []string{intent.DefaultWorkloads}):
+		c.block("Deployment/" + name + " has unexpected controller or workload namespace arguments")
+	}
+	return nil
+}
+
+// Pod observations supplement Flux status. A failed diagnostic read cannot
+// establish absence or change the convergence decision.
+func (k client) podDiagnostics(ctx context.Context, components []flux.PlatformComponent, checks []componentCheck) {
+	var spaces []string
+	for i, c := range checks {
+		if c.wait.stop == "" && (c.status.State == "Pending" || c.status.State == "Failed") && !slices.Contains(spaces, components[i].Namespace) {
+			spaces = append(spaces, components[i].Namespace)
+		}
+	}
+	_ = kubernetes.Parallel(ctx, len(spaces), func(i int) error {
+		ns := spaces[i]
+		pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+ns+"/pods")
+		if err != nil {
+			return nil
+		}
+		for _, pod := range pods {
+			account := field(pod, "spec", "serviceAccountName")
+			for j, component := range components {
+				if component.Namespace == ns && component.Name == account {
+					checks[j].pod(pod)
+				}
 			}
-			return deliveryState{state.message + ", pod cannot be scheduled", blocked}
+		}
+		return nil
+	})
+}
+
+func (c *componentCheck) pod(pod kubernetes.Fields) {
+	if c.wait.stop != "" || c.wait.message == "" || c.status.State == "Missing" || child(pod, "metadata")["deletionTimestamp"] != nil {
+		return
+	}
+	scheduled := condition(pod, "PodScheduled")
+	if scheduled["status"] == "False" && scheduled["reason"] == "Unschedulable" {
+		reason := "pod cannot be scheduled"
+		if strings.Contains(field(scheduled, "message"), "Insufficient memory") {
+			reason = "insufficient schedulable memory"
+		}
+		c.status.State, c.status.Reason = "Blocked", reason
+		c.wait = deliveryState{"Deployment/" + c.status.Name + " · " + reason, blocked}
+		return
+	}
+	statuses, _ := child(pod, "status")["containerStatuses"].([]any)
+	for _, raw := range statuses {
+		container, _ := raw.(kubernetes.Fields)
+		reason := field(container, "state", "waiting", "reason")
+		switch reason {
+		case "ImagePullBackOff", "ErrImagePull", "CrashLoopBackOff", "CreateContainerConfigError", "CreateContainerError":
+			c.status.Reason = reason
+			return
 		}
 	}
-	return state
 }

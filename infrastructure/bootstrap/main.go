@@ -195,6 +195,17 @@ func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.
 
 	// Pending memory changes or a failed health check block Flux installation.
 	var installed *controllers.Result
+	// When Flux itself needs installation or repair, a plan can end before
+	// GitOps delivery. Check the release before proposing or applying Flux.
+	if controllerCandidate(c, d, p) && !p.Converged() {
+		auth, err := live.profile.RegistryAuth(c)
+		if err != nil {
+			return cmd.stopped(err)
+		}
+		if err := live.bundle.Check(ctx, c, auth, live.source.Verify, cmd.step); err != nil {
+			p.Block("gitops", delivery.BlockerCode(err), err.Error())
+		}
+	}
 	if controllerCandidate(c, d, p) {
 		d, p, installed = live.reconcileControllers(ctx, cmd, c, access, d, p)
 	}

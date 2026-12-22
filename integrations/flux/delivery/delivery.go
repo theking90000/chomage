@@ -20,6 +20,7 @@ type Result struct {
 	Applied      []string           `json:"applied,omitempty"`
 	Pending      string             `json:"pending,omitempty"`
 	Verified     bool               `json:"verified"`
+	Components   []ComponentStatus  `json:"components,omitempty"`
 	Applications *ApplicationHealth `json:"applications,omitempty"`
 }
 
@@ -34,6 +35,7 @@ type Source interface {
 // Credential projections are supplied by the unlocked instance in memory.
 // The CLI's own Git publisher stays outside the delivery layer.
 type Options struct {
+	Bundle             BundleCheck
 	Runtime            string
 	Reader, KnownHosts []byte
 	PlanOnly           bool
@@ -87,6 +89,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	out.Revision = source.Revision()
 	k := client{operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
 		revision: out.Revision, verifyRevision: source.Clean, verifySource: source.Verify}
+	k.reportComponents = out.componentReporter(step)
 	if err := k.bindScope(); err != nil {
 		return out, err
 	}
@@ -108,10 +111,27 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	if err != nil {
 		return out, err
 	}
+	platform := observedPlatform(objects, observed)
+	applied := platform.applied(c)
+	var bundleErr error
+	if applied {
+		// A proven mismatch cannot be fixed by applying more grants or
+		// waiting for the instance repository to catch up.
+		if state := platformInventory(platform.sync, field(platform.source, "status", "artifact", "revision")); state.stop != "" {
+			bundleErr = state
+		}
+	} else {
+		bundleErr = options.Bundle.Check(ctx, c, k.registryAuth, k.checkSource, step)
+	}
+	if bundleErr != nil {
+		// Taking back control of deployment must remain possible while
+		// the old pin is broken. Never activate a new grant in this case.
+		changes = platformRevocations(c, changes)
+	}
 	for _, ch := range changes {
 		out.Proposed = append(out.Proposed, ch.description())
 	}
-	if planOnly {
+	if planOnly && bundleErr == nil {
 		if err := k.reconcileAccess(ctx, true, &out); err != nil {
 			return out, err
 		}
@@ -119,10 +139,19 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 		// Show that observation alongside the proposed bootstrap changes.
 		if len(out.Proposed) > 0 || out.Pending != "" {
 			out.Applications = k.applicationHealth(ctx)
+			if applied {
+				state, err := k.bundleStatus(ctx, platform.source, platform.schemas, platform.sync)
+				if err != nil {
+					return out, err
+				}
+				if state.stop != "" {
+					return out, state
+				}
+			}
 			return out, nil
 		}
 	}
-	if len(changes) > 0 {
+	if !planOnly && len(changes) > 0 {
 		if err = k.checkSource(ctx); err != nil {
 			return out, err
 		}
@@ -135,6 +164,9 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			return out, err
 		}
 		observed = nil
+	}
+	if bundleErr != nil {
+		return out, bundleErr
 	}
 	// Do not annotate Flux objects to trigger reconciliation. Verify the commit
 	// observed by the controllers without assuming anything about the workloads.

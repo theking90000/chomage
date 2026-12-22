@@ -101,6 +101,14 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 				status["lastAppliedRevision"] = testPlatform().Digest
 				status["lastAttemptedRevision"] = testPlatform().Digest
 			}
+			if o.Metadata.Name == intent.PlatformSource {
+				var entries []any
+				for _, component := range flux.PlatformComponents() {
+					id := component.Namespace + "_" + component.Name + "_helm.toolkit.fluxcd.io_HelmRelease"
+					entries = append(entries, obj{"id": id, "v": "v2"})
+				}
+				status["inventory"] = obj{"entries": entries}
+			}
 		}
 	}
 	return raw
@@ -196,7 +204,7 @@ func (f *fakeAPI) run(_ context.Context, method, path string, b []byte) ([]byte,
 			items, api, kind = []any{}, "batch/v1", "JobList"
 		case "/apis/batch/v1/namespaces/chomage-editor/cronjobs?limit=1", "/apis/batch/v1/namespaces/chomage-app-console/cronjobs?limit=1":
 			items, api, kind = []any{}, "batch/v1", "CronJobList"
-		case "/api/v1/namespaces/chomage-system/pods":
+		case "/api/v1/namespaces/chomage-system/pods", "/api/v1/namespaces/chomage-editor/pods", "/api/v1/namespaces/chomage-updater/pods":
 			items, api, kind = append([]any{}, f.pods...), "v1", "PodList"
 		case "/api/v1/namespaces/chomage-sync/pods?fieldSelector=spec.serviceAccountName%3Dchomage-extension-sync&limit=1",
 			"/api/v1/namespaces/chomage-system/pods?fieldSelector=spec.serviceAccountName%3Dchomage-access&limit=1",

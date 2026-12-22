@@ -77,6 +77,47 @@ func Select(ctx context.Context, r intent.Registry, current intent.Application, 
 	return selectArtifact(ctx, r, current, track, platform, user, token, http.DefaultTransport)
 }
 
+// CheckPlatform inspects only the pinned digest. A release tag can refer to
+// several different builds over time, including incompatible ones.
+func CheckPlatform(ctx context.Context, c intent.Config, registryAuth map[string][]byte) error {
+	return checkPlatform(ctx, c, registryAuth, http.DefaultTransport)
+}
+
+func checkPlatform(ctx context.Context, c intent.Config, registryAuth map[string][]byte, transport http.RoundTripper) error {
+	pin, r := c.Applications[intent.PlatformName], c.PullRegistry()
+	if !pin.ValidPlatform() {
+		return errors.New("invalid Application/chomage pin")
+	}
+	var user string
+	var token []byte
+	if r.Credential != "" {
+		var ok bool
+		user, token, ok = intent.DecodeRegistryLogin(registryAuth[r.Credential], r.Host())
+		if !ok {
+			return errors.New("invalid platform Registry credential")
+		}
+		defer clear(token)
+	}
+	repo, err := repository(r, pin.Package, user, token, transport)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	version, digest, err := inspect(ctx, repo, pin.Digest, true)
+	switch {
+	case errors.Is(err, ErrIncompatible):
+		return err
+	case err != nil:
+		return failure(ctx, err, "read the pinned Chomage bundle")
+	case digest == "":
+		return fmt.Errorf("%w, expected a Flux OCI artifact", ErrIncompatible)
+	case version != pin.Version:
+		return fmt.Errorf("%w, the bundle version does not match spec.version", ErrIncompatible)
+	}
+	return ctx.Err()
+}
+
 func repository(r intent.Registry, pkg intent.Package, user string, token []byte, transport http.RoundTripper) (*remote.Repository, error) {
 	path, ok := r.Path(pkg)
 	if !ok {
@@ -146,7 +187,7 @@ func selectArtifact(ctx context.Context, r intent.Registry, current intent.Appli
 	}
 	for _, ref := range refs {
 		version, digest, err := inspect(ctx, repo, ref, platform)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrIncompatible) {
 			return none, failure(ctx, err, "verify release "+ref+" in "+repo.Reference.String())
 		}
 		if digest == "" {
@@ -256,12 +297,8 @@ func inspect(ctx context.Context, repo *remote.Repository, ref string, platform 
 	if err != nil {
 		return "", "", err
 	}
-	ok, err := compatible(layer)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: %w", errArchive, err)
-	}
-	if !ok {
-		return "", "", nil
+	if err := checkBundle(layer); err != nil {
+		return "", "", err
 	}
 	return m.Annotations[oci.AnnotationVersion], digest, nil
 }

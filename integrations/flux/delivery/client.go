@@ -15,6 +15,7 @@ import (
 )
 
 type client struct {
+	reportComponents func([]ComponentStatus)
 	registryAuth     map[string][]byte
 	operatorIdentity []byte
 	clusterWriter    []byte

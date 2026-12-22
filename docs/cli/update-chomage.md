@@ -8,6 +8,8 @@ Review the release and its source. The bundle includes the [editor](../applicati
 
 Update `spec.version` and `spec.digest` together. Use the digest of the Chomage bundle. Run `chomage --validate` and `chomage recovery check`, review the diff, then commit and push to `main`.
 
+Before installing a new bundle, `chomage --plan` and `chomage` check its resource definitions and HelmReleases against the CLI. Your workstation needs read access to the Registry for this check. Once Flux has applied the selected digest, the CLI can check the releases in the cluster.
+
 If you’ve [delegated deployment](../resources/updater/update-policy.md#platform-authority), the operator can select the new bundle as soon as the change reaches the cluster. Otherwise, review `chomage --plan` and run `chomage`. New privileges require a CLI run in either case.
 
 Check the [platform rollout](diagnose.md#chomage-is-still-updating). Removing the Application leaves the protected releases in place and prevents the CLI from reconciling the platform.
@@ -32,7 +34,7 @@ If you use the [editor API](../../applications/editor/README.md#one-edit), inclu
 
 ## If an update stalls
 
-Check Git and registry access before changing the selected release. If the operator cannot apply a repair release, take back control of deployment before publishing another digest.
+Check Git and registry access before changing the selected release. If the operator cannot apply a repair release, take back control of deployment before publishing another digest. The CLI can revoke update permissions even when it reports that the installed bundle is incompatible.
 
 1. Keep the current digest. Disable `Cluster.spec.operator.selfUpdate` and `Cluster.spec.updater.platform` and remove Chomage from any automatic UpdatePolicy. Commit and push those changes.
 2. Run `chomage`. Verify that the `chomage-operator-self-update` RoleBinding in `chomage-sync` is absent or has no subjects. An earlier authorized request can still finish while a new revision is being applied.

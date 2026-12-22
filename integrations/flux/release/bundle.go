@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"slices"
@@ -20,14 +21,18 @@ import (
 
 const maxArchiveSize = 8 << 20
 
+// ErrIncompatible identifies a verified artifact this CLI cannot install.
+// Incomplete reads and corrupt archives must not permit a fallback.
+var ErrIncompatible = errors.New("bundle incompatible with this CLI")
+
 // Check the layout consumed by the schema and component Kustomizations.
 // Publisher trust and the availability of child artifacts are separate checks.
-func compatible(layer []byte) (bool, error) {
+func checkBundle(layer []byte) error {
 	raw, err := unpack(layer)
 	if err != nil {
-		return false, err
+		return errArchive
 	}
-	return validResources(raw)
+	return checkResources(raw)
 }
 
 func unpack(layer []byte) ([]byte, error) {
@@ -46,7 +51,7 @@ func unpack(layer []byte) ([]byte, error) {
 	return raw, nil
 }
 
-func validResources(raw []byte) (bool, error) {
+func checkResources(raw []byte) error {
 	archive := tar.NewReader(bytes.NewReader(raw))
 	layout := map[string]bool{"crds": true, "components": true}
 	schemas := map[string][]byte{}
@@ -57,10 +62,25 @@ func validResources(raw []byte) (bool, error) {
 	for {
 		h, err := archive.Next()
 		if err == io.EOF {
-			return valid && len(seen) == len(resources.PlatformComponents()) && validSchemas(schemas), nil
+			if !valid {
+				return fmt.Errorf("%w, unexpected layout or HelmRelease", ErrIncompatible)
+			}
+			var missing []string
+			for _, c := range resources.PlatformComponents() {
+				if !seen["HelmRelease/"+c.Name] {
+					missing = append(missing, c.Name)
+				}
+			}
+			if len(missing) > 0 {
+				return fmt.Errorf("%w, missing HelmRelease %s", ErrIncompatible, strings.Join(missing, ", "))
+			}
+			if !validSchemas(schemas) {
+				return fmt.Errorf("%w, unexpected resource definitions", ErrIncompatible)
+			}
+			return nil
 		}
 		if err != nil {
-			return false, err
+			return errArchive
 		}
 		// Keep reading after a layout mismatch. A broken later entry must
 		// still stop discovery, even when this version cannot be installed.
@@ -81,11 +101,11 @@ func validResources(raw []byte) (bool, error) {
 		// Bound sparse entries and isolate tar read errors from YAML errors.
 		remaining -= h.Size
 		if remaining < 0 {
-			return false, errors.New("release entries exceed archive size")
+			return errArchive
 		}
 		data, err := io.ReadAll(archive)
 		if err != nil {
-			return false, err
+			return errArchive
 		}
 		if dir == "crds" {
 			schemas[name] = data
@@ -144,10 +164,10 @@ func component(obj map[string]any) bool {
 	if field(obj, "kind") != "HelmRelease" || field(obj, "apiVersion") != "helm.toolkit.fluxcd.io/v2" || !c.ValidRelease(spec, intent.Registry{Repository: "${registry}"}) {
 		return false
 	}
-	switch name {
-	case intent.OperatorName, resources.NetworkController, resources.PermissionController:
+	switch {
+	case c.Chart == intent.OperatorPackage:
 		return field(spec, "values", "workloadNamespace") == "${workloadNamespace}"
-	case resources.Editor:
+	case name == resources.Editor:
 		return field(spec, "values", "binding") == "${binding}"
 	}
 	return true

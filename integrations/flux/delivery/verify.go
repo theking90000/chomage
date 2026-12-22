@@ -114,7 +114,7 @@ func (k client) verifyObserved(ctx context.Context, objects []kubernetes.Object,
 // Check the entire ownership boundary even if a dependency is pending.
 // Select the first unmet dependency independently of manifest order.
 func (k client) readiness(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields, beforeGrant bool) (deliveryState, error) {
-	var git, instance, extensions, source, schemas, platform kubernetes.Fields
+	var git, instance, extensions kubernetes.Fields
 	for i, o := range objects {
 		live := observed[i]
 		if k.uids[key(o)] != field(live, "metadata", "uid") {
@@ -130,14 +130,8 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 		switch o.Kind {
 		case "GitRepository":
 			git = live
-		case "OCIRepository":
-			source = live
 		case "Kustomization":
 			switch o.Metadata.Name {
-			case intent.CRDSource:
-				schemas = live
-			case intent.PlatformSource:
-				platform = live
 			case flux.ExtensionBinding:
 				extensions = live
 			case flux.Binding:
@@ -149,8 +143,8 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 	if !current(git, "GitRepository", revision) {
 		return fluxWait(git, "", "GitRepository fetch of the published revision"), nil
 	}
-	pin := k.config.Applications[intent.PlatformName].Digest
-	selected := field(source, "spec", "ref", "digest") == pin
+	platform := observedPlatform(objects, observed)
+	selected := platform.selected(k.config)
 	// On a fresh install the Git sync can itself be waiting for CRDs.
 	// An existing delegated pin, however, cannot advance before Git applies.
 	gitApplied := current(instance, "Kustomization", revision)
@@ -159,8 +153,8 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 		// Never wait for operator action before granting that same authority.
 		return deliveryState{}, nil
 	}
-	if source != nil && selected {
-		if state, err := k.bundleStatus(ctx, source, schemas, platform); err != nil || state.message != "" {
+	if selected {
+		if state, err := k.bundleStatus(ctx, platform.source, platform.schemas, platform.sync); err != nil || state.message != "" {
 			return state, err
 		}
 	}
@@ -170,7 +164,7 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 	if extensions != nil && !current(extensions, "Kustomization", revision) {
 		return fluxWait(extensions, revision, "extension declarations at the published Git revision"), nil
 	}
-	if source != nil {
+	if platform.source != nil {
 		app, state, err := k.liveDeclarations(ctx)
 		if err != nil || state.message != "" {
 			return state, err
@@ -200,11 +194,15 @@ func fluxWait(live kubernetes.Fields, revision, dependency string) deliveryState
 	if !fluxsource.ReconciliationEnabled(child(live, "spec")) {
 		return deliveryState{dependency + " is suspended, inspect spec.suspend before resuming reconciliation", blocked}
 	}
+	detail := ""
+	if reason := fluxReason(live, revision); reason != "" {
+		detail = " (" + reason + ")"
+	}
 	switch fluxsource.HealthAtRevision(live, revision) {
 	case fluxsource.Stalled:
-		return deliveryState{dependency + " stalled, inspect Flux conditions and rerun chomage", failed}
+		return deliveryState{dependency + " stalled" + detail + ", inspect Flux conditions and rerun chomage", failed}
 	case fluxsource.Failed:
-		return deliveryState{message: "waiting for Flux to retry " + dependency + " after a failed attempt"}
+		return deliveryState{message: "waiting for Flux to retry " + dependency + " after a failed attempt" + detail}
 	}
-	return deliveryState{message: "waiting for " + dependency}
+	return deliveryState{message: "waiting for " + dependency + detail}
 }

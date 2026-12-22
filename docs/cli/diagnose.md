@@ -58,11 +58,18 @@ For another application, use the HelmRelease’s `spec.targetNamespace` in the l
 
 ## Chomage is still updating
 
+Run `chomage -v` to follow each component as it rolls out. For a read-only check, use `chomage --plan -v`.
+
+If the CLI reports that the bundle doesn’t provide a required HelmRelease, [select a compatible release](update-chomage.md#select-a-release). Two builds of the same version can contain different components. The digest identifies the build.
+
+If the bundle includes the HelmRelease but it’s missing from the cluster, Flux can restore it. Check the inventory of `chomage-platform` to see which releases Flux applied.
+
 Compare the digest in [Application/chomage](../resources/core/application.md#the-chomage-platform) with the platform OCIRepository’s `spec.ref.digest` and fetched artifact. Check that both bundle Kustomizations applied that revision.
 
 ```sh
 chomage kubectl -n chomage-apps get applications.chomage.dev chomage -o yaml
 chomage kubectl -n chomage-sync get ocirepository chomage-platform -o yaml
+chomage kubectl -n chomage-sync get kustomization chomage-platform -o yaml
 chomage kubectl -n chomage-system get ocirepositories,helmreleases,deployments
 chomage kubectl -n chomage-editor get ocirepositories,helmreleases,deployments
 chomage kubectl -n chomage-updater get ocirepositories,helmreleases,deployments

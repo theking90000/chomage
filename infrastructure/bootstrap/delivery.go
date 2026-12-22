@@ -28,21 +28,25 @@ func (live liveSession) deliver(ctx context.Context, cmd command, c intent.Confi
 		return nil, e
 	}
 	result, e := delivery.Reconcile(ctx, c, live.source, state, delivery.Options{
+		Bundle:   live.bundle,
 		PlanOnly: cmd.planOnly, Runtime: live.gitDir, Step: cmd.step, Detail: cmd.detail, Access: access,
 		Reader: reader, KnownHosts: hosts, ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
 	})
 
-	switch {
-	case e != nil:
+	if e != nil {
 		p.Block("gitops", delivery.BlockerCode(e), e.Error())
-	case !result.Verified:
+		if !cmd.planOnly {
+			return &result, nil
+		}
+	}
+	if !result.Verified {
 		for _, op := range result.Proposed {
 			p.Change("gitops", "drift", op)
 		}
 		if result.Pending != "" {
 			p.Change("gitops", "pending", result.Pending)
 		}
-	default:
+	} else {
 		for _, name := range append([]string{c.Tunnel.Name}, slices.Sorted(maps.Keys(c.Additional))...) {
 			if err := recordNetworkVerification(ctx, access, live.source.Desired, live.keys, name, cmd.planOnly, p); err != nil {
 				p.Block(name, "verification", err.Error())
