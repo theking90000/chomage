@@ -6,7 +6,7 @@ Copy the numbered headings below. Replace the prompts with concrete decisions, f
 
 ## 1. Role and design decisions
 
-Start with one decision the infrastructure owner wants to make and the observable result the Application must maintain. Follow one edit all the way from a handwritten declaration to that result. Then explain what happens when the user withdraws the declaration.
+Start with one desired outcome the Application must maintain. Trace a declaration from its source to the observable result. Then explain what happens when its owner changes or withdraws it.
 
 Define the boundary before naming controllers or choosing software.
 
@@ -27,11 +27,15 @@ A small diagram is useful when there are several owners. Label the direction of 
 
 ## 2. CRDs and validation
 
-Derive the resource model from what must survive a fresh reconciliation.
+**A resource’s spec declares desired state.** Its meaning is independent of how the declaration reaches the reconciler. Git gives users a durable, versioned way to express intent. An authorized controller can also derive desired state from its own inputs and maintain the resource directly through the Kubernetes API.
+
+For example, a user can declare a DNSRecord in Git, or Edge can derive one from an EdgeDomain. In both cases the DNS reconciler maintains the record set described by the same spec and reports the same status. It needs no knowledge of Git or Edge.
+
+For each resource, distinguish who maintains the spec from who reconciles its effects. Give each managed field one authoritative writer. For derived state, explain how the parent controller reconstructs missing children, updates them when inputs change and withdraws them when the requirement ends.
 
 | Question | Where the answer belongs |
 | --- | --- |
-| What must the user choose and recover from Git? | A field in the owning declaration |
+| What durable choice must the user make? | A field in the owning declaration |
 | What can be named, reused or retired independently? | A resource |
 | What association can exist or disappear independently of either side? | A relationship resource |
 | What can be computed from existing declarations or observed infrastructure? | A computation or current observation |
@@ -119,7 +123,7 @@ Interrupt the design after each write. Explain how a new process discovers what 
 Record implementation constraints that affect the design. Keep this section proportionate to the privileges and dependencies involved.
 
 - Identify where the schemas, typed checks, planning logic, controllers and release definitions belong. State the distribution dependencies and which features remain optional.
-- Trace a declaration through loading, validation, editing, admission, Flux and reconciliation. Link relevant implementation boundaries. Distinguish current support from required platform changes.
+- Trace each supported path to admission and reconciliation. For user intent, cover loading, validation, editing and Flux sync. For derived intent, cover the parent controller’s observations, authority and writes. Link relevant implementation boundaries. Distinguish current support from required platform changes.
 - Describe who may cause each effect, including indirectly by editing a referenced resource. Specify runtime identities, namespaces, verbs, subresources, admission limits and the owner of any privileged grant. A trusted package alone grants no extra authority.
 - Separate Git edits from runtime writes. Identify credential custody, retained data and what must remain recoverable after a workstation or cluster loss.
 - Record unresolved decisions beside the behavior they block. Explain what can ship independently and what evidence or authority is still missing.
