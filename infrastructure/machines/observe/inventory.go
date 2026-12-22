@@ -215,9 +215,9 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 	if ns.Kind != "Namespace" || ns.APIVersion != "v1" || ns.Status.Phase != "Active" || ns.Metadata.DeletionTimestamp != "" || c.Cluster.Trust.SystemUID != "" && ns.Metadata.UID != c.Cluster.Trust.SystemUID {
 		return Membership{}, errMembers
 	}
-	nodes, ok := readList[node](ctx, r, "/api/v1/nodes")
-	if !ok || nodes.APIVersion != "v1" || nodes.Kind != "NodeList" || nodes.Metadata.RemainingItemCount != 0 {
-		return Membership{}, errMembers
+	nodes, ok := nodeList(ctx, r)
+	if !ok {
+		return Membership{}, fmt.Errorf("%w, incomplete node list", errMembers)
 	}
 	result := Membership{UID: ns.Metadata.UID, Nodes: map[string]string{}}
 	if len(c.ControlPlanes()) > 1 {
@@ -243,7 +243,7 @@ func membership(ctx context.Context, r reader, c intent.Config) (Membership, err
 		byHost[host] = name
 	}
 	seen := map[string]bool{}
-	for _, n := range nodes.Items {
+	for _, n := range nodes {
 		id := strings.ToLower(n.Status.NodeInfo.SystemUUID)
 		if f := reconcile.Retirement(c.Retired, n.Metadata.Name, id); f != nil {
 			return Membership{}, fmt.Errorf("%s, %s", f.Target, f.Reason)

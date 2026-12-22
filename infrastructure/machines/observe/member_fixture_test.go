@@ -27,7 +27,8 @@ const (
 	imageQuery = "get UnattendedInstallStatuses.runtime.talos.dev --output json"
 	voterQuery = "get EtcdMembers.etcd.talos.dev --output json"
 	systemPath = "/api/v1/namespaces/kube-system"
-	nodesPath  = "/api/v1/nodes"
+	nodesPath  = "/api/v1/nodes?limit=100"
+	podsPath   = "/api/v1/pods?limit=100"
 )
 
 type memberFake struct {
@@ -131,7 +132,7 @@ func memberTranscript(t *testing.T, c intent.Config) *memberFake {
 	_, base := tunnelReady(t)
 	f := &memberFake{t: t, talosData: map[string]map[string]string{}, kubeData: map[string]string{
 		systemPath: `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"` + c.Cluster.Trust.SystemUID + `"},"status":{"phase":"Active"}}`,
-		"/version": base.ks["/version"], "/readyz": "ok", "/api/v1/pods": `{"items":[]}`,
+		"/version": base.ks["/version"], "/readyz": "ok", podsPath: `{"apiVersion":"v1","kind":"PodList","items":[]}`,
 	}}
 	nodes := []string{}
 	for i, name := range c.Names() {

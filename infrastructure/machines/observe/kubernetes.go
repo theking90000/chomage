@@ -30,28 +30,6 @@ type node struct {
 		Allocatable map[string]string
 	}
 }
-type apiList[T any] struct {
-	APIVersion, Kind string
-	Metadata         struct {
-		Continue           string
-		RemainingItemCount int
-	}
-	Items []T
-}
-
-func readList[T any](ctx context.Context, r reader, path string) (apiList[T], bool) {
-	var result apiList[T]
-	b, err := r.kube(ctx, path)
-	if err != nil || json.Unmarshal(b, &result) != nil || result.Items == nil || result.Metadata.Continue != "" {
-		return apiList[T]{}, false
-	}
-	return result, true
-}
-
-func list[T any](ctx context.Context, r reader, path string) ([]T, bool) {
-	items, ok := readList[T](ctx, r, path)
-	return items.Items, ok
-}
 
 type namespace struct {
 	APIVersion, Kind string
@@ -82,7 +60,7 @@ func kubeVersion(ctx context.Context, r reader) string {
 
 func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 	var f reconcile.Flux
-	deployments, ok := list[appsv1.Deployment](ctx, r, "/apis/apps/v1/namespaces/flux-system/deployments")
+	deployments, ok := list[appsv1.Deployment](ctx, r, "/apis/apps/v1/namespaces/flux-system/deployments", "apps/v1", "DeploymentList", json.Unmarshal)
 	if !ok {
 		return f
 	}
@@ -107,11 +85,11 @@ func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 			f.HelmReady = ready
 		}
 	}
-	sources, ok := list[struct{}](ctx, r, "/apis/source.toolkit.fluxcd.io/v1/gitrepositories")
+	sources, ok := list[struct{}](ctx, r, "/apis/source.toolkit.fluxcd.io/v1/gitrepositories", "source.toolkit.fluxcd.io/v1", "GitRepositoryList", json.Unmarshal)
 	if !ok {
 		return f
 	}
-	ks, ok := list[struct{}](ctx, r, "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations")
+	ks, ok := list[struct{}](ctx, r, "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "kustomize.toolkit.fluxcd.io/v1", "KustomizationList", json.Unmarshal)
 	if !ok {
 		return f
 	}
@@ -270,16 +248,16 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 		return d
 	}
 	s.Kubernetes = kubeVersion(ctx, r)
-	inventory, ok := readList[node](ctx, r, "/api/v1/nodes")
-	if !ok || inventory.Metadata.RemainingItemCount != 0 {
+	inventory, ok := nodeList(ctx, r)
+	if !ok {
 		d.warn("cluster", "incomplete node list")
 		return d
 	}
-	pods, podsOK := list[pod](ctx, r, "/api/v1/pods")
+	pods, podsOK := podList(ctx, r)
 	if !podsOK {
 		d.warn("cluster", "memory requests unavailable")
 	}
-	d.matchNodes(c, talosNames, inventory.Items, pods, podsOK)
+	d.matchNodes(c, talosNames, inventory, pods, podsOK)
 	s.Flux = observeFlux(ctx, r)
 	return d
 }
