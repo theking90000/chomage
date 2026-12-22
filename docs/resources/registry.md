@@ -1,8 +1,8 @@
 # Registry
 
-A Registry specifies where Chomage can pull OCI packages and which credentials to use. Several [Applications](application.md) can use the same Registry.
+A Registry is a source of OCI packages. Several [Applications](application.md) can share the same Registry.
 
-Run `chomage` to approve the repository and make its credentials available to Flux and the updater. Once approved, the Registry is available to all ordinary Applications.
+Run `chomage` to approve the Registry. Flux can then pull charts from it and the updater can check for new releases.
 
 ## Example
 
@@ -17,14 +17,14 @@ spec:
 
 For the [`welcome` Application](application.md#example), Chomage combines the repository prefix with `charts/http`. Flux pulls the chart from `ghcr.io/theking90000/chomage/charts/http`.
 
-## Spec
+## [Spec](../../applications/chomage/crds/registries.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `repository` | string | Yes | Registry host with an optional port and path prefix, without a scheme, tag or digest. |
 | `credential` | string | No | Name of a [Key](key.md) of type `registry` for the same host and port. Omit for anonymous pulls. |
 
-Use a read-only credential scoped to the packages you intend to share. Configure [private container image pulls](https://kubernetes.io/docs/concepts/containers/images/#specifying-imagepullsecrets-on-a-pod) separately through the chart.
+Every ordinary Application can use an approved Registry. Use a read-only credential scoped to the packages you intend to share. Configure [private container image pulls](https://kubernetes.io/docs/concepts/containers/images/#specifying-imagepullsecrets-on-a-pod) separately through the chart.
 
 Approval covers the repository prefix and the credential reference. To change either, declare a new Registry and approve it before switching Applications. To rotate the credential under the same Key or withdraw a Registry, update Git and run `chomage`.
 

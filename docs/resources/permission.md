@@ -1,12 +1,12 @@
 # Permission
 
-A Permission defines which resources an [Application](application.md) can read or change in Git through the [Chomage editor](../../applications/chomage/editor/README.md#access). Applications have no editor access by default.
+A Permission gives an [Application](application.md) access to Chomage resources in Git through the [editor](../../applications/chomage/editor/README.md#access). Applications have no editor access by default.
 
-The Chomage operator continuously checks whether the live grant matches the declaration. Run `chomage` to apply or revoke the grant. If you delete the Permission from Git, access remains in effect until the CLI withdraws it.
+The Chomage operator continuously checks whether the grant matches the declaration. Only the CLI can grant or revoke access. If you delete a Permission from Git, the grant remains in effect until you run `chomage`.
 
 ## Example
 
-This Permission allows the Application named `console` to read and edit the [NetworkMember named `laptop`](network-member.md#example).
+The `console` Application can read and edit the [network membership of `laptop`](network-member.md#example).
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -24,7 +24,7 @@ spec:
 
 If `console` changes the laptop’s address, the editor publishes the change to Git. You still run `chomage` to update the cluster machines.
 
-## Spec
+## [Spec](../../applications/chomage/crds/permissions.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -42,10 +42,10 @@ Grants apply to the Application’s [runtime identity](application.md#workload-i
 | `resourceNames` | list of strings | No | Restrict the rule to individual resources by name. Omit to cover all names. |
 | `verbs` | list of strings | Yes | Any combination of `get`, `list`, `create`, `patch` and `delete`. |
 
-Permissions for the same Application are cumulative. A patch or deletion also requires `get`. A `list` rule cannot restrict names. Use `resources: ["*"]` only for reads across all base resource kinds.
+A patch or deletion also requires `get`. A `list` rule cannot restrict names. Use `resources: ["*"]` only for reads across all base resource kinds.
 
 Some changes require [additional permissions](../../applications/chomage/editor/README.md#permissions). For example, editing an Application in a named group also requires the same write verb on `applications/namespace` for that group.
 
 ## Status
 
-`Ready=True` means the Role and RoleBinding for this Permission match the declaration. If the grant is missing or has changed, review `chomage --plan` and run `chomage` to reconcile it.
+`Ready=True` means the grant matches this Permission. Other Permissions can give the same Application additional access.

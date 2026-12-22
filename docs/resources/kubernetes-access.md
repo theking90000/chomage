@@ -1,14 +1,12 @@
 # KubernetesAccess
 
-KubernetesAccess defines what one client can do in Kubernetes. You can grant a role across the cluster or specify rules for individual namespaces.
+KubernetesAccess grants a person or a program access to Kubernetes resources. You can grant access across the cluster or limit it to specific namespaces.
 
-The client needs a route to the private Kubernetes API, for example through a WireGuard peer with [ClusterAccess](cluster-access.md). To give an Application access to resources in Git, use a [Permission](permission.md).
-
-Run `chomage` to grant, change or revoke access. Until you do, earlier grants can remain in effect even after you remove the declaration from Git.
+Run `chomage` to apply the grant, then [export a kubeconfig](#export-a-kubeconfig) for the recipient. If you change or remove the grant in Git, run `chomage` again for the change to take effect.
 
 ## Example
 
-`alice` can list Pods in the default workload group and read their logs.
+Alice can list Pods in the default workload group and read their logs. Her laptop also needs [network access to the Kubernetes API](cluster-access.md#example).
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -23,7 +21,7 @@ spec:
       verbs: [get, list]
 ```
 
-## Spec
+## [Spec](../../applications/chomage/crds/kubernetesaccesses.yaml)
 
 Choose one of `clusterRole` and `rules`.
 
@@ -57,7 +55,7 @@ After applying the grant, export a kubeconfig from the trusted checkout. **The f
 (umask 077; set -C; chomage export kubeconfig alice > "$HOME/alice.kubeconfig")
 ```
 
-The certificate is valid for up to 24 hours. Export again to renew it. Changes to the grant affect every unexpired certificate for the same declaration. If you delete and recreate the resource, export a new kubeconfig for the new identity.
+The certificate is valid for up to 24 hours. Export a new kubeconfig to renew it. Changes to the grant apply to every unexpired certificate for the same identity. Deleting and recreating the resource gives it a new identity.
 
 ## Status
 

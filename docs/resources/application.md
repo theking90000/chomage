@@ -1,12 +1,14 @@
 # Application
 
-An Application selects a Helm chart from a [Registry](registry.md) and supplies the values that configure the release.
+An Application describes what you want to deploy in your [Cluster](cluster.md).
 
-The Chomage operator keeps the corresponding HelmRelease in sync with the Application. Flux uses Helm to install the chart and reconcile the deployed resources.
+When you deploy a Helm chart, the Chomage operator keeps the corresponding HelmRelease in sync with your declaration. Flux installs the chart and reconciles the resources it creates.
 
-Once the CLI has approved the Registry and prepared the workload namespace, you can deploy, update or remove the application through Git alone.
+Once the CLI has approved the [Registry](registry.md) and prepared the workload namespace, you can deploy, update or remove the application through Git alone.
 
 ## Example
+
+The [`welcome` application](../../applications/catalog/http/chart/) serves a message at `/message.txt`.
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -22,9 +24,9 @@ spec:
     message: Hello from Git
 ```
 
-To change the message that [`welcome`](../../applications/catalog/http/chart/) serves at `/message.txt`, edit `spec.values.message` and push the change to `main`.
+To change the message, edit `spec.values.message` and push the change to `main`.
 
-## Spec
+## [Spec](../../applications/chomage/crds/applications.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -44,6 +46,12 @@ By default, Flux pulls the chart tagged with the declared version. If you pin th
 
 An [UpdatePolicy](update-policy.md) can keep the version and digest up to date in Git.
 
+### The Chomage platform
+
+The Application named `chomage` selects the [platform bundle](../gitops.md#platform-updates). Use `releases/chomage` as the package name, specify both the version and digest, and omit `namespace` and `values`.
+
+Run `chomage create registry` to [select the first release](../gitops.md#registry), then `chomage` to deploy it. You can [delegate subsequent updates](update-policy.md#platform-authority) to the operator.
+
 ## Workload identity
 
 Applications in the same group share a Kubernetes namespace and can use one another’s [credentials and storage](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
@@ -62,16 +70,6 @@ Removing an ordinary Application from Git asks Helm to uninstall it. Chomage ret
 
 See [Application provisioning](../gitops.md#application-provisioning) for the permissions available to charts.
 
-## Chomage itself
-
-The Application name `chomage` is reserved for the [platform bundle](../gitops.md#platform-updates). Its version and digest select the release that supplies the resource definitions, operator, editor and updater. Omit `namespace` and `values`.
-
-Run `chomage create registry` to [select the first release](../gitops.md#registry). To declare it yourself, set `package.registry` to your Registry’s name, `package.name` to `releases/chomage` and use the published version and digest.
-
-Run `chomage` to deploy the selected release. You can [delegate subsequent updates](update-policy.md#platform-authority) to the operator.
-
 ## Status
 
-`Ready=True` means the release matches the current declaration and Flux reports it ready. For Chomage itself, the operator checks that Flux has applied the selected bundle.
-
-If an update is blocked, the previous release can continue serving. Check the `Ready` reason to see what the new release needs. For example, `RegistryUnapproved` means the CLI still needs to approve the Registry.
+`Ready=True` means Flux has deployed the declared release. If an update is blocked, the previous release can continue serving. The `Ready` condition’s reason tells you what is holding up the update.

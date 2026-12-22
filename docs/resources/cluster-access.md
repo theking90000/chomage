@@ -1,10 +1,8 @@
 # ClusterAccess
 
-ClusterAccess specifies which control plane APIs a [NetworkMember](network-member.md#example) can reach over the cluster’s management network.
+ClusterAccess lets a [member of the management network](network-member.md) connect to the cluster’s Kubernetes or Talos API.
 
-The API still authenticates the client and checks its permissions. Use [KubernetesAccess](kubernetes-access.md) to specify what the client can do in Kubernetes.
-
-Run `chomage` to apply changes to the Talos firewall. If you remove a grant, the peer retains any access it has through other grants or cluster membership.
+Run `chomage` to apply changes to the Talos firewall. Removing a grant leaves any access through other grants or cluster membership intact.
 
 ## Example
 
@@ -19,9 +17,9 @@ spec:
   apis: [kubernetes]
 ```
 
-Once the CLI applies this grant, `laptop` can reach the Kubernetes API at the control plane’s private address.
+This grant lets Alice reach the Kubernetes API from her laptop. Her [KubernetesAccess](kubernetes-access.md#example) determines what she can do once she authenticates.
 
-## Spec
+## [Spec](../../applications/chomage/crds/clusteraccesses.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

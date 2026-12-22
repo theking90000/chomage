@@ -1,12 +1,14 @@
 # Cluster
 
-A Cluster defines the Git repository, management network and component versions for your Kubernetes cluster. Each instance has one Cluster whose name identifies the instance.
+A Cluster represents the Kubernetes cluster that runs your [Applications](application.md). Each Chomage instance has one Cluster.
 
 [ClusterMembers](cluster-member.md) determine which machines form the cluster. The nodes communicate over the management [Network](network.md). The CLI uses the same network to reach the control plane.
 
-When you run `chomage`, the CLI sets up the cluster and configures Flux to follow the `main` branch of your repository.
+When you run `chomage`, the CLI sets up the cluster and configures Flux to keep it in sync with the `main` branch of your private repository.
 
 ## Example
+
+The cluster’s name, `workshop`, also identifies the instance.
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -22,7 +24,7 @@ spec:
   flux: v2.10.2
 ```
 
-## Spec
+## [Spec](../../applications/chomage/crds/clusters.yaml)
 
 The CLI uses the declared Talos, Kubernetes and Flux versions for installation and verification. Changing a version does not schedule an upgrade.
 

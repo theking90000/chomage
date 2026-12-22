@@ -1,8 +1,8 @@
 # UpdatePolicy
 
-An UpdatePolicy specifies which releases to follow for one or more [Applications](application.md) and whether to update them automatically.
+An UpdatePolicy determines how one or more [Applications](application.md) receive updates.
 
-The updater checks each Application’s [Registry](registry.md) for eligible releases. In `Notify` mode, it reports available updates in the policy’s status. In `Automatic` mode, it also asks the [editor](../../applications/chomage/editor/README.md) to commit the new version and digest to Git. The update then follows the same path as an edit you make yourself.
+The updater checks each Application’s [Registry](registry.md) for new releases. If you enable automatic updates, the updater asks the [editor](../../applications/chomage/editor/README.md) to commit the new version and digest to Git. The update then follows the same path as an edit you make yourself.
 
 ## Example
 
@@ -21,7 +21,7 @@ spec:
 
 With `welcome` at version `1.0.0`, the updater checks every 12 hours for the latest stable release in the `1.x` series.
 
-## Spec
+## [Spec](../../applications/chomage/crds/updatepolicies.yaml)
 
 All four fields are required.
 
@@ -30,7 +30,7 @@ All four fields are required.
 | `applications` | list of strings | Names of the Applications to follow. Each Application can belong to one policy. |
 | `track` | object | A semantic version constraint or an OCI tag. |
 | `interval` | string | Time between checks, such as `10m` or `12h`. |
-| `mode` | string | `Notify` or `Automatic`. Isolated Applications require `Notify`. |
+| `mode` | string | `Notify` reports available updates. `Automatic` also requests the change in Git. Isolated Applications require `Notify`. |
 
 ### Release selection
 
@@ -46,11 +46,11 @@ Choose one track. The updater evaluates it separately for each Application.
 
 Automatic updates require the current release to be ready and the editor to have write access to the repository. To pause updates, switch to `Notify` or remove the policy. The versions and digests already in Git stay in place.
 
-Grant permission to change automatic policies only to clients you trust to choose the code that runs in the target namespaces.
+Anyone who can change an automatic policy can influence which code runs in the affected applications.
 
 ## Platform authority
 
-For Chomage itself, two [Cluster](cluster.md#spec) settings control how far an automatic update proceeds.
+Two independent [Cluster](cluster.md#spec) settings control how Chomage updates itself.
 
 - `spec.updater.platform` lets the updater request a new version and digest in Git.
 - `spec.operator.selfUpdate` lets the operator apply the digest selected in Git.

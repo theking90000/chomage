@@ -1,10 +1,8 @@
 # Key
 
-A Key holds one encrypted credential. Keeping the Keys in your private repository lets you [recover access](../recovery.md) to your infrastructure from another workstation.
+A Key holds one encrypted credential. Chomage stores Keys alongside the resources that use them. With a trusted copy of your repository and your master password, you can [recover access](../recovery.md) to your infrastructure from another workstation.
 
-When you run `chomage init`, the CLI creates a master identity and protects it with your master password. The master identity can decrypt every other Key in the repository. The operator identity can decrypt a subset of those Keys.
-
-The CLI creates additional Keys when you add a [WireGuard peer](network-member.md) or supply a [Registry](registry.md) login. Reconciliation uses the existing credentials and never generates replacements.
+When you run `chomage init`, the CLI creates a master identity and protects it with your password. That identity can decrypt every other Key in the repository.
 
 ## Example
 
@@ -18,9 +16,9 @@ spec:
   encrypted: YWdlLWVuY3J5cHRpb24ub3JnL3Yx...
 ```
 
-The example abbreviates the encrypted value. Use `chomage recovery check` to verify your credentials offline.
+The encrypted value is abbreviated. Use `chomage recovery check` to verify your credentials offline.
 
-## Spec
+## [Spec](../../applications/chomage/crds/keys.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -28,6 +26,8 @@ The example abbreviates the encrypted value. Use `chomage recovery check` to ver
 | `encrypted` | string | Yes | A binary age file encoded as a single line of base64. |
 
 ## Credential types
+
+The CLI creates additional Keys when you add a [WireGuard peer](network-member.md) or supply a [Registry](registry.md) login. Reconciliation reuses these credentials.
 
 | `spec.type` | Credential | Decrypted by |
 | --- | --- | --- |

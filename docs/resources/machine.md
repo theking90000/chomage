@@ -1,10 +1,12 @@
 # Machine
 
-A Machine identifies a host in your infrastructure. You can connect it to one or more private networks through [NetworkMembers](network-member.md) and assign it a role in your Kubernetes cluster through a [ClusterMember](cluster-member.md).
+A Machine represents a host in your infrastructure. You can connect it to several [Networks](network.md) and make it a member of your [Cluster](cluster.md).
 
-When you run `chomage` to enroll a machine, the CLI discovers its hardware and checks any constraints you’ve specified. For a fresh [Talos Linux installation](../../infrastructure/bootstrap/installation/README.md), it connects to Debian over SSH and asks for your approval before erasing the system disk.
+When you enroll a machine in the cluster, the Chomage CLI discovers its hardware. If you’re [installing Talos Linux](../../infrastructure/bootstrap/installation/README.md) on a Debian host, the CLI connects over SSH and asks for your approval before erasing the system disk.
 
 ## Example
+
+The name `beacon` identifies the same machine in its [network membership](network-member.md#example) and its [cluster membership](cluster-member.md#example).
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -18,9 +20,9 @@ spec:
 
 Once Talos is installed, you can omit `provisioning`. If you have no other settings to specify, use `spec: {}`.
 
-## Spec
+## [Spec](../../applications/chomage/crds/machines.yaml)
 
-All fields are optional.
+All fields are optional. If you specify hardware details, the CLI checks them against the machine it discovers.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -28,7 +30,7 @@ All fields are optional.
 | `provisioning` | object | SSH connection to the Debian host. |
 | `arch` | string | CPU architecture, `amd64` or `arm64`. |
 | `firmware` | string | Boot firmware. Both architectures support `uefi`. Only amd64 supports `bios`. |
-| `identity` | object | Hardware you expect the CLI to find. |
+| `identity` | object | Expected hardware identity. |
 
 ### Provisioning
 

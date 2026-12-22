@@ -1,8 +1,8 @@
 # Network
 
-A Network defines a private IPv4 subnet for a group of WireGuard peers. Each [NetworkMember](network-member.md) has a fixed address in that subnet.
+A Network connects machines and other devices over WireGuard. Declare a [NetworkMember](network-member.md) for each device you want to connect.
 
-When you run `chomage`, the CLI configures and verifies WireGuard on the cluster machines that belong to the network. The Chomage operator continuously compares the declared network with the configuration the CLI last verified.
+Run `chomage` to configure and verify WireGuard on the cluster machines. The Chomage operator continuously compares the network you declare in Git with the configuration the CLI last verified.
 
 ## Example
 
@@ -17,7 +17,7 @@ spec:
 
 Members of `backbone` can use addresses from `10.68.0.1` through `10.68.0.253`. Chomage reserves the highest usable address, `10.68.0.254`, for recovery.
 
-## Spec
+## [Spec](../../applications/chomage/crds/networks.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -27,6 +27,6 @@ Choose a subnet within `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. It mus
 
 ## Status
 
-`Ready=True` means the declared network matches the last verification. If you change a member’s address, routes or [Key](key.md), the operator reports `BootstrapRequired`. Run `chomage` to apply and verify the change.
+`Ready=True` means the declared network matches the last configuration verified by the CLI. `BootstrapRequired` means the CLI needs to apply and verify the current declaration.
 
-`status.verifiedPlan` identifies the configuration the CLI verified. `status.verifiedPlanRecordedAt` records when that value last changed. The operator cannot infer live connectivity or [API access](cluster-access.md) from this record.
+This check covers the network configuration. It cannot tell you whether two peers are currently connected.

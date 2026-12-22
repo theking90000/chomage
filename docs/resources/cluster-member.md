@@ -1,10 +1,12 @@
 # ClusterMember
 
-A ClusterMember assigns a [Machine](machine.md) a role in the [Cluster](cluster.md). Each machine can have at most one role.
+A ClusterMember declares that a [Machine](machine.md) belongs to the [Cluster](cluster.md).
 
-When you run `chomage`, the CLI enrolls the machine using its private address on the cluster’s management network. The first control plane establishes the cluster. Subsequent control planes and workers join it.
+Run `chomage` to enroll the machine. The first control plane establishes the cluster. Additional machines join it as control planes or workers.
 
 ## Example
+
+This declaration makes `beacon` a control plane.
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -16,9 +18,11 @@ spec:
   role: controlplane
 ```
 
-The [NetworkMember for `beacon`](network-member.md#example) gives it an address on `backbone`. The CLI needs a reachable WireGuard endpoint on at least one control plane.
+Each cluster member needs an address on the management network. `beacon` gets its address from its [membership in `backbone`](network-member.md#example).
 
-## Spec
+## [Spec](../../applications/chomage/crds/clustermembers.yaml)
+
+Declare at most one ClusterMember per machine. At least one control plane must have a reachable WireGuard endpoint.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

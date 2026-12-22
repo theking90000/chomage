@@ -1,10 +1,8 @@
 # NetworkMember
 
-A NetworkMember describes one WireGuard peer on a [Network](network.md). Its private address identifies the peer inside the tunnel. Its optional endpoint is where other peers can initiate a connection.
+A NetworkMember connects a [Machine](machine.md) or another device to a [Network](network.md). A machine can belong to several networks, with a separate address and [Key](key.md) on each.
 
-A [Machine](machine.md) can join several networks, with a separate NetworkMember and [Key](key.md) for each. You can also add a device such as a laptop by omitting `machine`.
-
-Run `chomage` to apply membership changes to the cluster machines. For an external device, [export its WireGuard configuration](../../infrastructure/networking/README.md#export-a-client-configuration) and install it on the device.
+Run `chomage` to apply membership changes to the cluster machines. For a device outside the cluster, [export its WireGuard configuration](../../infrastructure/networking/README.md#export-a-client-configuration) and install it on the device.
 
 ## Example
 
@@ -34,14 +32,14 @@ spec:
 
 Use `chomage create networkmember` to create a membership and its encrypted WireGuard Key together.
 
-## Spec
+## [Spec](../../applications/chomage/crds/networkmembers.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `network` | string | Yes | Name of the Network. |
 | `address` | string | Yes | Unique private IPv4 address in the subnet, without a prefix length. |
 | `key` | string | Yes | Name of a `wireguard` Key dedicated to this membership. |
-| `machine` | string | No | Name of the Machine. Peers without a cluster role are managed externally. |
+| `machine` | string | No | Name of the Machine. Omit for a device such as `laptop`. |
 | `endpoint` | string | For relays | Unique public IPv4 address and UDP port in `IP:port` form. Omit for an outbound-only peer. |
 | `relay` | boolean | No | Allow this peer to forward traffic between outbound-only peers. Defaults to `false`. |
 | `routes` | list of strings | No | Private IPv4 prefixes reachable through this peer, such as `192.168.1.0/24`. |
