@@ -175,7 +175,7 @@ func (check memberCheck) observe(ctx context.Context, source reader) (string, er
 	if check.joining != "" && !nodes[check.joining].ready(c.Machines[check.joining].Role) {
 		return "", ErrJoinPending
 	}
-	pods, ok := list[pod](ctx, r, "/api/v1/pods")
+	pods, ok := podList(ctx, r)
 	if !ok {
 		return "", fmt.Errorf("%w, pod inventory", errMembers)
 	}
@@ -228,8 +228,8 @@ func activeSystem(ns namespace, c intent.Config) bool {
 
 func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[string]string) (map[string]node, error) {
 	c := check.members.Current()
-	items, ok := readList[node](ctx, r, "/api/v1/nodes")
-	if !ok || items.APIVersion != "v1" || items.Kind != "NodeList" || items.Metadata.RemainingItemCount != 0 {
+	items, ok := nodeList(ctx, r)
+	if !ok {
 		return nil, fmt.Errorf("%w, incomplete node list", errMembers)
 	}
 	want := make(map[string]string, len(c.Machines))
@@ -239,7 +239,7 @@ func (check memberCheck) nodes(ctx context.Context, r reader, boots, hosts map[s
 	found := map[string]node{}
 	waitingForRole := false
 	uids, names := map[string]bool{}, map[string]bool{}
-	for _, n := range items.Items {
+	for _, n := range items {
 		meta, info := n.Metadata, n.Status.NodeInfo
 		name := want[strings.ToLower(info.SystemUUID)]
 		m := c.Machines[name]

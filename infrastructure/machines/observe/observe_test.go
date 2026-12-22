@@ -120,14 +120,14 @@ func newFake(t *testing.T) (intent.Config, *fake) {
 	f.ts["etcd members"] = "NODE ID HOSTNAME PEER URLS CLIENT URLS LEARNER\n192.0.2.10 123abc talos-alpha https://192.0.2.10:2380 https://192.0.2.10:2379 false\n"
 	f.ks["/api/v1/namespaces/kube-system"] = `{"metadata":{"name":"kube-system","uid":"9d1c26df-b04f-4e16-adf5-5bcfaf045d1f"}}`
 	f.ks["/version"] = `{"gitVersion":"v1.37.1"}`
-	f.ks["/api/v1/nodes"] = `{"items":[{"metadata":{"name":"talos-alpha","labels":{"node-role.kubernetes.io/control-plane":""}},"status":{"allocatable":{"memory":"1321076Ki"},"nodeInfo":{"architecture":"amd64","systemUUID":"59e927e5-2450-46c9-8682-07af5d6e0fd8"},"conditions":[{"type":"Ready","status":"True"},{"type":"MemoryPressure","status":"False"},{"type":"DiskPressure","status":"False"},{"type":"PIDPressure","status":"False"}]}}]}`
-	f.ks["/api/v1/pods"] = `{"items":[{"spec":{"nodeName":"talos-alpha","containers":[{"resources":{"requests":{"memory":"1200Mi"}}}]}}]}`
+	f.ks[nodesPath] = `{"apiVersion":"v1","kind":"NodeList","items":[{"metadata":{"name":"talos-alpha","labels":{"node-role.kubernetes.io/control-plane":""}},"status":{"allocatable":{"memory":"1321076Ki"},"nodeInfo":{"architecture":"amd64","systemUUID":"59e927e5-2450-46c9-8682-07af5d6e0fd8"},"conditions":[{"type":"Ready","status":"True"},{"type":"MemoryPressure","status":"False"},{"type":"DiskPressure","status":"False"},{"type":"PIDPressure","status":"False"}]}}]}`
+	f.ks[podsPath] = `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"namespace":"default","name":"example"},"spec":{"nodeName":"talos-alpha","containers":[{"resources":{"requests":{"memory":"1200Mi"}}}]}}]}`
 	deployment := func(name string) string {
 		return fmt.Sprintf(`{"metadata":{"name":%q,"generation":2,"labels":{"app.kubernetes.io/version":"v2.10.2"}},"spec":{"replicas":1},"status":{"observedGeneration":2,"replicas":1,"availableReplicas":1,"updatedReplicas":1,"readyReplicas":1}}`, name)
 	}
-	f.ks["/apis/apps/v1/namespaces/flux-system/deployments"] = `{"items":[` + deployment("source-controller") + "," + deployment("kustomize-controller") + "]}"
-	f.ks["/apis/source.toolkit.fluxcd.io/v1/gitrepositories"] = `{"items":[]}`
-	f.ks["/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations"] = `{"items":[]}`
+	f.ks["/apis/apps/v1/namespaces/flux-system/deployments?limit=100"] = `{"apiVersion":"apps/v1","kind":"DeploymentList","items":[` + deployment("source-controller") + "," + deployment("kustomize-controller") + "]}"
+	f.ks["/apis/source.toolkit.fluxcd.io/v1/gitrepositories?limit=100"] = `{"apiVersion":"source.toolkit.fluxcd.io/v1","kind":"GitRepositoryList","items":[]}`
+	f.ks["/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations?limit=100"] = `{"apiVersion":"kustomize.toolkit.fluxcd.io/v1","kind":"KustomizationList","items":[]}`
 	return c, f
 }
 
@@ -166,7 +166,7 @@ func TestIncompleteReadsNeverConverge(t *testing.T) {
 func TestNodeReadinessEvidence(t *testing.T) {
 	for _, state := range []string{"False", "Unknown"} {
 		c, f := newFake(t)
-		const path = "/api/v1/nodes"
+		const path = nodesPath
 		f.ks[path] = strings.Replace(f.ks[path], `"Ready","status":"True"`, `"Ready","status":"`+state+`"`, 1)
 		d := discover(t.Context(), f, c)
 		ready := d.State.Machines["beacon"].Ready
@@ -245,7 +245,7 @@ func TestAccessRefusesDefaults(t *testing.T) {
 
 func TestFluxNeedsCompletedRollout(t *testing.T) {
 	_, f := newFake(t)
-	const path = "/apis/apps/v1/namespaces/flux-system/deployments"
+	const path = "/apis/apps/v1/namespaces/flux-system/deployments?limit=100"
 	healthy := f.ks[path]
 	for _, replacement := range []string{
 		`"observedGeneration":1`,

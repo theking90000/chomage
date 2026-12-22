@@ -44,7 +44,7 @@ func tunnelReady(t *testing.T) (intent.Config, *fake) {
 	f.ts[observedAddresses] = res("ens3/192.0.2.10/24", `{"address":"192.0.2.10/24","linkName":"ens3"}`) + res("wg0/10.68.0.1/32", `{"address":"10.68.0.1/32","linkName":"wg0","linkIndex":7,"family":"inet4","scope":"global","flags":"permanent"}`)
 	f.ts[observedListeners] = res("etcd", `{"name":"talos-alpha","advertisedAddresses":["10.68.0.1"],"listenPeerAddresses":["10.68.0.1"],"listenClientAddresses":["127.0.0.1","10.68.0.1"],"extraArgs":{}}`)
 	f.ts["etcd members"] = strings.ReplaceAll(f.ts["etcd members"], "https://192.0.2.10", "https://10.68.0.1")
-	f.ks["/api/v1/nodes"] = strings.Replace(f.ks["/api/v1/nodes"], `"allocatable"`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"}],"allocatable"`, 1)
+	f.ks[nodesPath] = strings.Replace(f.ks[nodesPath], `"allocatable"`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"}],"allocatable"`, 1)
 	f.clientTarget(hubNodeIP)
 	return c, f
 }
@@ -113,8 +113,8 @@ func TestTunnelNeedsIndependentNodeEvidence(t *testing.T) {
 		{observedAddresses, "wg0/10.68.0.1/32", "wg0/10.68.0.1/24"}, {observedAddresses, "ens3/192", "eth0/192"},
 		{observedListeners, "127.0.0.1", "0.0.0.0"}, {observedListeners, "10.68.0.1", "192.0.2.10"},
 		{"etcd members", "https://10.68.0.1", "https://192.0.2.10"},
-		{"/api/v1/nodes", "10.68.0.1", "192.0.2.10"}, {"/api/v1/nodes", "InternalIP", "ExternalIP"},
-		{"/api/v1/nodes", `"addresses":[`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"},`},
+		{nodesPath, "10.68.0.1", "192.0.2.10"}, {nodesPath, "InternalIP", "ExternalIP"},
+		{nodesPath, `"addresses":[`, `"addresses":[{"type":"InternalIP","address":"10.68.0.1"},`},
 	} {
 		c, f := tunnelReady(t)
 		data := f.ts

@@ -60,15 +60,20 @@ func ReplacementInventory(ctx context.Context, c intent.Config, dir, name string
 	if !down {
 		return Membership{}, zero, Access{}, errors.New("missing Node Ready condition, wait for an explicit failure observation")
 	}
-	b, err = r.kube(ctx, "/api/v1/pods?fieldSelector=spec.nodeName%3D"+host)
-	var pods corev1.PodList
-	if err != nil || !clients.UniqueStream(b) || json.Unmarshal(b, &pods) != nil || pods.Kind != "PodList" || pods.APIVersion != "v1" ||
-		pods.Items == nil || pods.Continue != "" || pods.RemainingItemCount != nil && *pods.RemainingItemCount != 0 {
-		return Membership{}, zero, Access{}, errors.New("cannot verify remaining workloads on the failed control plane")
+	if err := checkWorkloads(ctx, r, host); err != nil {
+		return Membership{}, zero, Access{}, err
 	}
-	for _, p := range pods.Items {
+	return live, FailedNode{host, meta.UID, id, meta.ResourceVersion}, r.Access, nil
+}
+
+func checkWorkloads(ctx context.Context, r reader, host string) error {
+	pods, ok := list[corev1.Pod](ctx, r, "/api/v1/pods?fieldSelector=spec.nodeName%3D"+host, "v1", "PodList")
+	if !ok {
+		return errors.New("cannot verify remaining workloads on the failed control plane")
+	}
+	for _, p := range pods {
 		if p.Spec.NodeName != host {
-			return Membership{}, zero, Access{}, errMembers
+			return errMembers
 		}
 		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed || p.Annotations[corev1.MirrorPodAnnotationKey] != "" {
 			continue
@@ -80,8 +85,8 @@ func ReplacementInventory(ctx context.Context, c intent.Config, dir, name string
 			}
 		}
 		if !daemon {
-			return Membership{}, zero, Access{}, errors.New("review data and drain workloads from the failed control plane before replacing it")
+			return errors.New("review data and drain workloads from the failed control plane before replacing it")
 		}
 	}
-	return live, FailedNode{host, meta.UID, id, meta.ResourceVersion}, r.Access, nil
+	return nil
 }
