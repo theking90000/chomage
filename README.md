@@ -12,6 +12,7 @@
   <a href="infrastructure/bootstrap/installation/README.md">Installation guide</a> ·
   <a href="docs/resources/README.md">YAML reference</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
+  <a href="LICENSE">Apache 2.0</a> ·
   <a href="https://chomage.dev/">chomage.dev</a>
 </p>
 
