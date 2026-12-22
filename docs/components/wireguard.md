@@ -1,13 +1,11 @@
 # WireGuard
 
-[WireGuard](https://www.wireguard.com/) encrypts traffic between machines across sites. The nodes in your [Cluster](../resources/cluster.md) communicate over a WireGuard [Network](../resources/network.md). Your workstation uses the same network to reach the control plane during installation and [recovery](../recovery.md).
+[WireGuard](https://www.wireguard.com/) authenticates peers and encrypts the traffic between them. Machines on the same [Network](../resources/network.md) can communicate over private addresses even when they’re at different sites.
 
-## Connecting peers
+In the [`backbone` example](../resources/network-member.md#example), Alice’s laptop initiates a connection to the public endpoint of `beacon`. The two devices then use their addresses on `backbone` to communicate. Two peers that can only initiate connections need a [trusted relay](../resources/network-member.md#endpoint-and-relay-selection).
 
-In the [`backbone` example](../resources/network-member.md#example), Alice’s laptop initiates a connection to the public endpoint of `beacon`. The two devices can then reach each other at their addresses on `backbone`. Two devices that can only initiate connections need a [trusted relay](../resources/network-member.md#endpoint-and-relay-selection) to communicate.
+## The management network
 
-Run `chomage` to apply and verify the WireGuard configuration on the cluster machines through [Talos Linux](talos-linux.md). For Alice’s laptop, [export the configuration](../../infrastructure/networking/README.md#export-a-client-configuration) and install it on the device.
+The nodes in your [Cluster](../resources/cluster.md) use WireGuard to communicate over the management network. [Talos Linux](talos-linux.md) manages the WireGuard interface on each node.
 
-## Accessing the cluster
-
-Alice can join `backbone` without making her laptop a cluster node. [ClusterAccess](../resources/cluster-access.md#example) lets her reach the Kubernetes API from the laptop. [KubernetesAccess](../resources/kubernetes-access.md#example) determines what she can do once she authenticates.
+The CLI opens a temporary WireGuard tunnel from your workstation to a control plane. This gives you a way to reach the Talos API during [recovery](../recovery.md), even when Kubernetes is unavailable.

@@ -1,17 +1,17 @@
 # Chomage operator
 
-The Chomage operator continuously reconciles your cluster with the declarations [Flux](flux.md) applies from Git. It reports the result on each resource it manages.
+The Chomage operator continuously reconciles Applications, Permissions and Networks in your cluster. It reports the result in each resource’s status.
 
-## Deploying an application
+## [Applications](../resources/application.md)
 
-For each [Application](../resources/application.md) you deploy from a Helm chart, the operator keeps a HelmRelease in sync with your declaration. Flux uses it to install and update the application.
+When you deploy a Helm chart, the operator keeps the corresponding HelmRelease in sync with your Application. It reads the status of the HelmRelease to report whether [Flux](flux.md) has deployed the [declared release](../resources/application.md#status).
 
-If you change the message in [`welcome`](../resources/application.md#example), the operator updates the HelmRelease with the new value. You can follow the progress of the upgrade in the [Application’s status](../resources/application.md#status).
+For Chomage itself, the operator tracks the deployment of the [platform bundle](../resources/application.md#the-chomage-platform). If you [delegate self-updates](../resources/update-policy.md#platform-authority), it also updates the digest Flux uses to fetch the bundle.
 
-Once you’ve approved the [Registry](../resources/registry.md) and prepared the [workload namespace](../resources/application.md#workload-identity) with the CLI, you can make these changes through Git alone.
+## [Permissions](../resources/permission.md)
 
-## Changes that require the CLI
+The operator checks whether the grant in Kubernetes matches the [editor](editor.md) access declared in the Permission. Only the CLI can grant or revoke access.
 
-For a [Permission](../resources/permission.md), the operator compares the access you declared with the grant in Kubernetes. For a [Network](../resources/network.md), it compares the declared network with the configuration the CLI last verified on the machines.
+## [Networks](../resources/network.md)
 
-The operator reports any differences. The privileges to change those grants and configure [WireGuard](wireguard.md) stay on your workstation. Run `chomage` to apply the changes.
+The operator compares each declared network with the configuration the CLI last verified on the machines. If you add a [NetworkMember](../resources/network-member.md) to the management network, the operator reports that you need to run `chomage` to apply and verify the new configuration.
