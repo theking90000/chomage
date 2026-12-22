@@ -137,6 +137,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	// observed by the controllers without assuming anything about the workloads.
 	step("Verifying Flux resources and applied revision")
 	last := ""
+	poll := 500 * time.Millisecond
 	for {
 		state, err := k.verifyObserved(ctx, objects, observed)
 		observed = nil
@@ -181,7 +182,10 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			select {
 			case <-ctx.Done():
 				return out, deliveryState{"convergence interrupted while " + state.message + ", rerun chomage", unknown}
-			case <-time.After(5 * time.Second):
+			case <-time.After(poll):
+				// A scheduled refresh can briefly interrupt an otherwise ready
+				// chain. Back off to the normal interval for longer rollouts.
+				poll = min(2*poll, 5*time.Second)
 			}
 			live, err := k.readAll(ctx, chain)
 			if err != nil {

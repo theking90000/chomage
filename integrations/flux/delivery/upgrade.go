@@ -274,9 +274,10 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if k.config.PlatformRef() != "" {
 		spaces = append(spaces, intent.PlatformNamespace)
 	}
-	for _, space := range spaces {
+	err := kubernetes.Parallel(ctx, len(spaces), func(i int) error {
+		space := spaces[i]
 		if k.uids["Namespace//"+space] == "" {
-			continue
+			return nil
 		}
 		releases, err := k.list(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", "/apis/helm.toolkit.fluxcd.io/v2/namespaces/"+space+"/helmreleases")
 		if err != nil {
@@ -313,6 +314,10 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 				return fmt.Errorf("cannot verify dedicated %s inventory in %s", kind, space)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	bindings, err := k.list(ctx, rbac, "RoleBinding", "/apis/"+rbac+"/namespaces/"+apps+"/rolebindings")
 	if err != nil {
