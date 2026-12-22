@@ -1,6 +1,6 @@
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
-import { repository } from "@/lib/links";
 import { exampleYaml, type ApplicationExample } from "./examples";
 
 export function ApplicationFile({ app }: { app: ApplicationExample }) {
@@ -61,12 +61,13 @@ export function ApplicationFile({ app }: { app: ApplicationExample }) {
             <Icon name="i-copy" />
             <span role="status">{feedback}</span>
           </button>
-          <a
+          <Link
+            prefetch={false}
             className="more"
-            href={`${repository}/blob/main/docs/resources/application.md`}
+            href="/docs/resources/application"
           >
             App guide <Icon name="out" />
-          </a>
+          </Link>
         </div>
       </dialog>
     </>

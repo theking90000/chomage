@@ -1,0 +1,3 @@
+/v1 /docs/resources 301
+/v1/ /docs/resources 301
+/v1/* /docs/resources/:splat 301
