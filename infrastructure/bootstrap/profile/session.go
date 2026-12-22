@@ -10,9 +10,8 @@ import (
 
 	"filippo.io/age"
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/internal/clients"
+	"github.com/theking90000/chomage/integrations/host"
 	"github.com/theking90000/chomage/integrations/recovery"
-	"golang.org/x/sys/unix"
 )
 
 // Session lives for one bootstrap invocation. The checkout and one recovery
@@ -58,7 +57,7 @@ func (s *Session) ClientFile(c intent.Config, tool string) (*os.File, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("platform client has not been issued")
 	}
-	return clients.Seal(raw)
+	return host.Seal(raw)
 }
 
 // Runtime projects only the keys used by external clients into a private
@@ -82,10 +81,9 @@ func (s *Session) Scratch() (string, error) {
 		return "", errors.New("closed credential session")
 	}
 	if s.temp == "" {
-		var fs unix.Statfs_t
-		const base = "/dev/shm"
-		if unix.Statfs(base, &fs) != nil || fs.Type != unix.TMPFS_MAGIC {
-			return "", errors.New("a private temporary profile requires tmpfs at /dev/shm")
+		base, err := host.ScratchBase()
+		if err != nil {
+			return "", err
 		}
 		tmp, err := os.MkdirTemp(base, "chomage-")
 		if err != nil {

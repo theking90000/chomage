@@ -14,7 +14,7 @@ Live bootstrap requires an explicit management topology and recovery peer. Every
 
 ## Concurrent commands
 
-Run one live command at a time per WireGuard recovery identity. A second tunnel could redirect the first command’s return traffic. Chomage refuses a second tunnel across checkouts in the same Linux network namespace. The lock ends when the tunnel closes or the process exits, even after a crash. Coordinate manually across workstations or separate network namespaces. Offline checks and other recovery identities can run in parallel.
+Run one live command at a time per WireGuard recovery identity. A second tunnel could redirect the first command’s return traffic. Chomage refuses a second tunnel across checkouts in the same Linux network namespace or on the same macOS tmpfs mount. The lock ends when the tunnel closes or the process exits, even after a crash. Coordinate manually across workstations or separate network namespaces. Offline checks and other recovery identities can run in parallel.
 
 `chomage watch relays` holds the recovery peer between checks, just as `chomage kubectl get nodes --watch` holds it while streaming. Stop the watcher before running another live command with the same identity, then restart it when you finish. Automatic relay switching pauses while the relay watcher is stopped.
 

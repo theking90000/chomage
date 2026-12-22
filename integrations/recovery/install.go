@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/theking90000/chomage/integrations/host"
 	"golang.org/x/sys/unix"
 )
 
@@ -170,7 +171,7 @@ func Install(dir string, files map[string][]byte) error {
 	if ok, err := existing(parent, tmp, files); err != nil || !ok || unix.Fsync(fd) != nil {
 		return errInstall
 	}
-	err = unix.Renameat2(parent, tmp, parent, name, unix.RENAME_NOREPLACE)
+	err = host.RenameExclusive(parent, tmp, name)
 	if err == unix.EEXIST {
 		if ok, e := existing(parent, name, files); ok && e == nil {
 			return nil

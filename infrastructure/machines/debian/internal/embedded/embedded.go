@@ -15,7 +15,7 @@ import (
 	"os/exec"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 const (
@@ -69,14 +69,13 @@ func Build(ctx context.Context, machineConfig []byte, initramfsSize int64) ([]by
 }
 
 func squash(ctx context.Context, config []byte) ([]byte, error) {
-	fd, err := unix.MemfdCreate("talos-layer", unix.MFD_CLOEXEC)
+	f, err := host.LayerFile()
 	if err != nil {
 		return nil, errBuild
 	}
-	f := os.NewFile(uintptr(fd), "talos-layer")
 	defer f.Close()
 	defer f.Truncate(0)
-	cmd := exec.CommandContext(ctx, "/usr/bin/mksquashfs", "-", "/proc/self/fd/3",
+	cmd := exec.CommandContext(ctx, host.SquashTools+"mksquashfs", "-", host.ChildFile,
 		"-tar", "-noappend", "-no-recovery", "-exit-on-error", "-quiet", "-no-progress",
 		"-all-root", "-root-mode", "0755", "-mkfs-time", "0", "-all-time", "0", "-xattrs",
 		"-processors", "1", "-mem", "16M", "-comp", "zstd", "-Xcompression-level", "18")

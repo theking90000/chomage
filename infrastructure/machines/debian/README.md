@@ -33,7 +33,7 @@ The GRUB initramfs contains the uplink, a temporary WireGuard identity and a blo
 
 **BootRAM can erase the selected disk.** It transfers the verified kernel, stock initramfs and selected configuration layer to the approved Debian guest over authenticated SSH. Confirm uplink connectivity, provider recovery, exclusive administrative access and backups before the erase decision.
 
-Supply a fully pinned `Target`, the previously observed `ExpectedBootID`, the server-observed `AdminIPv4` as a single /32 and an exact supported version. The local workstation needs `/usr/bin/mksquashfs` with tar, PAX extended attributes and Zstandard support. The guest handoff has a five-minute limit.
+Supply a fully pinned `Target`, the previously observed `ExpectedBootID`, the server-observed `AdminIPv4` as a single /32 and an exact supported version. The local workstation needs [`mksquashfs`](../../../docs/cli/install.md#before-you-start) with tar, PAX extended attributes and Zstandard support. The guest handoff has a five-minute limit.
 
 1. Call `request.Pin(facts)` on the verified inspection before requesting authorization. Keep the returned request. It captures the actual SSH host key, user and port, the administrative peer, interface, prefix, gateway, routes, disk layout, firmware, boot ID, kernel state, release and generated kernel arguments. A pinned request cannot be rebound. An unpinned request cannot boot.
 2. Use the pinned request's `Release()` to select the installer. Verify the generated configuration against the target, role, disk, signers, network and installer. Ask for explicit approval to erase the displayed disk on that machine and boot.

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 func unpack(t *testing.T, tail []byte, base int64) (image, metadata []byte) {
@@ -81,19 +81,21 @@ func unpack(t *testing.T, tail []byte, base int64) (image, metadata []byte) {
 
 func checkImage(t *testing.T, image, config []byte) {
 	t.Helper()
-	fd, err := unix.MemfdCreate("test", unix.MFD_CLOEXEC)
+	f, err := host.LayerFile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := os.NewFile(uintptr(fd), "test")
 	defer f.Close()
 	defer f.Truncate(0)
 	if _, err := f.Write(image); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/unsquashfs", "-processors", "1", "-quiet", "-no-progress", "-pf", "-", "/proc/self/fd/3")
+	cmd := exec.CommandContext(ctx, host.SquashTools+"unsquashfs", "-processors", "1", "-quiet", "-no-progress", "-pf", "-", host.ChildFile)
 	cmd.Dir = "/"
 	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/bin"}
 	cmd.ExtraFiles = []*os.File{f}
@@ -120,7 +122,7 @@ usr/local/etc/talos/config.yaml x security.selinux=system_u:object_r:system_stat
 }
 
 func TestBuild(t *testing.T) {
-	for _, tool := range []string{"/usr/bin/mksquashfs", "/usr/bin/unsquashfs"} {
+	for _, tool := range []string{host.SquashTools + "mksquashfs", host.SquashTools + "unsquashfs"} {
 		if _, err := os.Stat(tool); errors.Is(err, os.ErrNotExist) {
 			t.Skip("requires local squashfs-tools")
 		}

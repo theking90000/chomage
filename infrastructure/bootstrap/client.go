@@ -13,6 +13,7 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 	"github.com/theking90000/chomage/infrastructure/networking/management"
+	"github.com/theking90000/chomage/integrations/host"
 )
 
 // This is an explicit operator command. It never invokes installation,
@@ -100,7 +101,7 @@ func runNative(ctx context.Context, tool string, args []string, out, errOut io.W
 	cmd.ExtraFiles = []*os.File{credential}
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = management.Environment(ctx, []string{
-		"HOME=" + home, "TMPDIR=" + home, "PATH=/usr/bin:/bin", "LC_ALL=C", "TERM=" + os.Getenv("TERM"), variable + "=/proc/self/fd/3",
+		"HOME=" + home, "TMPDIR=" + home, "PATH=/usr/bin:/bin", "LC_ALL=C", "TERM=" + os.Getenv("TERM"), variable + "=" + host.ChildFile,
 	})
 	return cmd.Run()
 }

@@ -24,14 +24,31 @@
 
 ## Getting started
 
-On Linux, use Make and [Go](../../go.mod) to build the CLI from the root of the Chomage source repository.
+On Linux or Apple silicon macOS, use Make and [Go](../../go.mod) to build the CLI from the root of the Chomage source repository.
 
 ```sh
 make build
 export PATH="$PWD/bin:$PATH"
 ```
 
-This adds `chomage` to your current shell’s `PATH`. [Initialize a new instance](init.md) outside the source repository, or run these checks from the root of an existing instance.
+This adds `chomage` to your current shell’s `PATH`. To cross-compile from Linux, run `make cross`. The macOS executable is `dist/bootstrap-darwin-arm64`.
+
+### Temporary credentials on macOS
+
+Offline validation and recovery checks need no mount. Before opening the management tunnel or projecting credentials for external tools, prepare a private [tmpfs](https://keith.github.io/xcode-man-pages/mount_tmpfs.8.html) once per boot. Start with an unused mount point and run Chomage as your regular user.
+
+```sh
+sudo mkdir /Volumes/Chomage &&
+  sudo mount_tmpfs -e -s 64m /Volumes/Chomage &&
+  sudo chmod 700 /Volumes/Chomage &&
+  sudo chown "$(id -u)" /Volumes/Chomage
+```
+
+The CLI checks the filesystem, owner and permissions before use. After all sessions exit, you can run `sudo umount /Volumes/Chomage && sudo rmdir /Volumes/Chomage`. The [external WireGuard watcher](watch.md#watch-an-external-linux-device) requires Linux.
+
+### First checks
+
+[Initialize a new instance](init.md) outside the source repository, or run these checks from the root of an existing instance.
 
 ```sh
 chomage --validate
