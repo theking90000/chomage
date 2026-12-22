@@ -19,7 +19,7 @@
 
 Chomage is a declarative GitOps infrastructure management tool that continuously reconciles your infrastructure with its declared state.
 
-Chomage continuously reconciles everything from machine enrollment and secure networking to your applications.
+The same declarative model governs machine enrollment, secure networking and the lifecycle of your applications.
 
 ## Chomage components
 
