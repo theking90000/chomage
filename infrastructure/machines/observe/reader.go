@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	"github.com/siderolabs/talos/pkg/machinery/resources/config"
@@ -54,10 +55,13 @@ var talosResources = map[string]struct{ namespace, kind string }{
 // Reuse a single authenticated connection per endpoint during discovery.
 type liveReader struct {
 	Access
+	mu        sync.Mutex
 	endpoints map[string]*clients.Talos
 }
 
-func (a Access) reader() *liveReader { return &liveReader{a, make(map[string]*clients.Talos)} }
+func (a Access) reader() *liveReader {
+	return &liveReader{Access: a, endpoints: make(map[string]*clients.Talos)}
+}
 func (r *liveReader) close() {
 	for _, c := range r.endpoints {
 		c.Close()
@@ -74,6 +78,8 @@ func (r *liveReader) talosEndpoint(ctx context.Context, node string) (*clients.T
 	if err != nil {
 		return nil, ErrProfile
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	t := r.endpoints[endpoint]
 	if t == nil {
 		t, err = clients.NewTalos(ctx, raw, name, endpoint)

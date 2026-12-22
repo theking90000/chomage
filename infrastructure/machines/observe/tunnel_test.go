@@ -67,6 +67,32 @@ func (f *fake) clientTarget(target string) {
 	f.target = target
 }
 
+func TestDiscoveryRequiresVerifiedProxyBeforeSpokes(t *testing.T) {
+	_, c := memberViews(t, memberIntent(t, intent.Prepared))
+	f := memberTranscript(t, c)
+	const identity = "get systeminformation --output json"
+	hub := f.talosData[hubNodeIP]
+	valid := hub[identity]
+	hub[identity] = ""
+	d := discover(t.Context(), f, c)
+	if len(f.calls) != 1 || f.calls[0] != hubNodeIP+" "+identity || len(d.State.Machines) != 1 {
+		t.Fatal("probed a spoke through an unverified hub", f.calls)
+	}
+
+	hub[identity] = valid
+	_, base := newFake(t)
+	for path, body := range base.ks {
+		if strings.HasPrefix(path, "/apis/") {
+			f.kubeData[path] = body
+		}
+	}
+	f.talosData[eastIP][identity] = ""
+	d = discover(t.Context(), f, c)
+	if d.State.Machines["east"].Phase != reconcile.Unreachable || d.State.Machines["west"].Phase != reconcile.Installed || len(d.Issues) == 0 {
+		t.Fatal("lost independent evidence after a spoke failed", d.Issues)
+	}
+}
+
 func TestOperatorEvidenceBelongsOnlyToHub(t *testing.T) {
 	c, f := tunnelReady(t)
 	op := c.Tunnel.Operator

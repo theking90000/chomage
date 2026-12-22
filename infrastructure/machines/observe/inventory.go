@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -18,6 +19,23 @@ import (
 // Losing a partially authenticated observation is never evidence of Debian.
 var ErrTalosUnavailable = errors.New("no authenticated Talos response")
 var ErrKubernetesUnavailable = errors.New("Kubernetes has not returned an authenticated identity")
+
+// ReadMachines bounds independent probes through the management gateway.
+// Collect in input order so the caller can verify and report results serially.
+func ReadMachines[T any](names []string, read func(string) T) []T {
+	results := make([]T, len(names))
+	slots := make(chan struct{}, 4)
+	var group sync.WaitGroup
+	for i, name := range names {
+		slots <- struct{}{}
+		group.Go(func() {
+			results[i] = read(name)
+			<-slots
+		})
+	}
+	group.Wait()
+	return results
+}
 
 func inventoryReader(c intent.Config, dir string) (*liveReader, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || c.ValidateAccess() != nil {

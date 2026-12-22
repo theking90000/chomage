@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -32,6 +33,7 @@ const (
 
 type memberFake struct {
 	t         *testing.T
+	mu        sync.Mutex
 	talosData map[string]map[string]string
 	kubeData  map[string]string
 	calls     []string
@@ -39,7 +41,9 @@ type memberFake struct {
 }
 
 func (f *memberFake) read(ip, key string, data map[string]string) ([]byte, error) {
+	f.mu.Lock()
 	f.calls = append(f.calls, strings.TrimSpace(ip+" "+key))
+	f.mu.Unlock()
 	v, ok := data[key]
 	if !ok {
 		f.t.Fatalf("unexpected member read %s %s", ip, key)
