@@ -14,6 +14,7 @@
   <a href="docs/cli/README.md">CLI</a> ·
   <a href="docs/resources/README.md">YAML reference</a> ·
   <a href="docs/components/README.md">Components</a> ·
+  <a href="LICENSE">Apache 2.0</a> ·
   <a href="https://chomage.dev/">chomage.dev</a>
 </p>
 
