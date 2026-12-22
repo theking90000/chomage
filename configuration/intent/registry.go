@@ -71,10 +71,7 @@ func ApprovedRegistry(data map[string]string, name string, r Registry) bool {
 func ChartSecret(name string) string { return "chomage-registry-" + name }
 
 func (c Config) PullRegistry() Registry {
-	if app, ok := c.Applications[PlatformName]; ok {
-		return c.Registries[app.Package.Registry]
-	}
-	return c.Registries[c.Registry]
+	return c.Registries[c.Applications[PlatformName].Package.Registry]
 }
 
 // PutRegistryCredential updates the reference and appends its encrypted Key
@@ -104,25 +101,11 @@ func (f Files) PutRegistryCredential(name string, r Registry, key Key) error {
 	return nil
 }
 
-func (c *Config) resolveRegistry(keys KeySet) error {
+func (c Config) validateRegistryKeys(keys KeySet) error {
 	for _, r := range c.Registries {
-		if !r.Valid() {
-			return errors.New("Registry needs a host and optional repository prefix without a scheme, tag or digest")
-		}
 		if r.Credential != "" && keys[r.Credential].Type != "registry" {
 			return errors.New("Registry.credential must reference a registry Key")
 		}
-	}
-	if c.Registry != "" {
-		if _, ok := c.Registries[c.Registry]; !ok || c.Charts != "" {
-			return errors.New("reference a declared Registry and omit charts")
-		}
-	}
-	if registry := c.PullRegistry(); registry.Valid() {
-		if c.Charts != "" {
-			return errors.New("omit Cluster.spec.charts when using a platform package")
-		}
-		c.Charts = "oci://" + registry.Repository
 	}
 	return nil
 }

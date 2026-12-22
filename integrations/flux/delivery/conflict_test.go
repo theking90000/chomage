@@ -13,7 +13,7 @@ import (
 )
 
 func TestReadAllUsesOneCompleteList(t *testing.T) {
-	_, f := fixture(t, "complete", "")
+	_, f := fixture(t, "complete", false)
 	objects := []kubernetes.Object{f.expected["Namespace//chomage-sync"], f.expected["Namespace//chomage-apps"]}
 	first, second := f.live[key(objects[0])], f.live[key(objects[1])]
 	delete(first, "apiVersion")
@@ -51,7 +51,7 @@ func TestRoleCreateReobservesBeforeRetry(t *testing.T) {
 		{"throttled", 1, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			k, f := fixture(t, "empty", "")
+			k, f := fixture(t, "empty", false)
 			for _, o := range k.desired() {
 				if o.Kind == "Namespace" || o.Kind == "ServiceAccount" {
 					f.live[key(o)] = serverObject(t, o)
@@ -100,12 +100,12 @@ func TestRoleCreateReobservesBeforeRetry(t *testing.T) {
 func TestUpgradeOnlyWaitsOnReads(t *testing.T) {
 	k, f, a := staged(t)
 	must(t, k.awaitSources(t.Context(), a))
-	delete(f.live[helmRepo], "status")
+	delete(f.live[gitRepo], "status")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
 		data, err := f.run(ctx, method, path, b)
-		if strings.Contains(path, "/helmrepositories/") {
+		if strings.Contains(path, "/gitrepositories/") {
 			cancel()
 		}
 		return data, err
@@ -135,7 +135,7 @@ func TestFinalGitAndClusterChecks(t *testing.T) {
 }
 
 func TestCoreModeCannotForgetAuthority(t *testing.T) {
-	k, f := fixture(t, "core", "")
+	k, f := fixture(t, "core", false)
 	f.live[helmRepo] = serverObject(t, f.expected[helmRepo])
 	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
 		t.Fatal("ignored Helm repository")
@@ -153,7 +153,7 @@ func TestRejectGrantOfChangedRole(t *testing.T) {
 }
 
 func TestRefuseChangedCreateEvenAfterConsent(t *testing.T) {
-	k, f := fixture(t, "empty", oci)
+	k, f := fixture(t, "empty", false)
 	changes, err := k.inspectAll(t.Context(), k.desired())
 	must(t, err)
 	forged := changes[0]
@@ -172,9 +172,9 @@ func TestRefuseChangedCreateEvenAfterConsent(t *testing.T) {
 
 func TestOwnedTimingPatchRemainsNarrow(t *testing.T) {
 	const annotation = "inventory.example.com/team"
-	for _, id := range []string{gitRepo, kustomization, helmRepo} {
+	for _, id := range []string{gitRepo, kustomization} {
 		t.Run(id, func(t *testing.T) {
-			k, f := fixture(t, "complete", oci)
+			k, f := fixture(t, "complete", true)
 			child(f.live[id], "metadata")["annotations"] = obj{annotation: "platform"}
 			converged := func() {
 				t.Helper()
@@ -201,8 +201,8 @@ func TestOwnedTimingPatchRemainsNarrow(t *testing.T) {
 }
 
 func TestUntrustedReadOrWriteResponse(t *testing.T) {
-	k, f := fixture(t, "complete", oci)
-	child(f.live[helmRepo], "spec")["type"] = "default"
+	k, f := fixture(t, "complete", false)
+	child(f.live[gitRepo], "spec")["provider"] = "github"
 	if _, err := k.inspectAll(t.Context(), k.desired()); err == nil {
 		t.Fatal("wrong provider")
 	}

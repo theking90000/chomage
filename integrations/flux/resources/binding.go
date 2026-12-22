@@ -15,6 +15,11 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
+// Flux visits files even when their parent directory is filtered. Its
+// matcher checks every path component, so explicitly allowing directories
+// would also include the non-YAML files inside them.
+const ignore = "*\n!*.yaml\n*.yaml/\n.*\n[Kk]ustomization.yaml\n"
+
 const (
 	Binding        = "chomage"
 	Reconciler     = "chomage-reconcile"
@@ -67,7 +72,7 @@ func PullSecret(namespace string, auth []byte) kubernetes.Object {
 func instanceRole(c intent.Config, resources []string) kubernetes.Object {
 	verbs := resourceVerbs()
 	rules := []kubernetes.Fields{{"apiGroups": []string{"chomage.dev"}, "resources": resources, "verbs": verbs}}
-	if c.Charts != "" {
+	if len(c.Applications) != 0 {
 		rules = append(rules, kubernetes.Fields{"apiGroups": []string{"chomage.dev"}, "resources": []string{"applications"}, "verbs": verbs})
 	}
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Reconciler, kubernetes.Fields{"rules": rules})
@@ -106,20 +111,16 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 			"spec": fluxSpec(sourcev1.GitRepositorySpec{URL: g.Repository, Ignore: new(ignore), Interval: metav1.Duration{Duration: time.Minute}, Reference: &sourcev1.GitRepositoryRef{Branch: g.Branch}, SecretRef: &meta.LocalObjectReference{Name: KeySecret}}),
 		}),
 	)
-	if c.Charts != "" {
-		if len(c.Registries) != 0 {
-			objects = append(objects, registryApprovals(c))
-		} else if c.Registry == "" && c.PlatformRef() == "" {
-			objects = append(objects, chartRepository(apps, Binding, c.Charts))
-		}
-		if c.PlatformRef() != "" {
-			objects = append(objects, crdResources(CRDNames())...)
-			objects = append(objects, operatorResources(verbs)...)
-			objects = append(objects, editorResources(syncNS, verbs)...)
-			objects = append(objects, updaterResources(c, verbs)...)
-			objects = append(objects, platformResources(c)...)
-			objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
-		}
+	if len(c.Registries) != 0 {
+		objects = append(objects, registryApprovals(c))
+	}
+	if c.PlatformRef() != "" {
+		objects = append(objects, crdResources(CRDNames())...)
+		objects = append(objects, operatorResources(verbs)...)
+		objects = append(objects, editorResources(syncNS, verbs)...)
+		objects = append(objects, updaterResources(c, verbs)...)
+		objects = append(objects, platformResources(c)...)
+		objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
 	}
 	objects = append(objects, kubernetes.Resource(kustomizev1.GroupVersion.String(), "Kustomization", syncNS, Binding, kubernetes.Fields{
 		"spec": fluxSpec(kustomizev1.KustomizationSpec{

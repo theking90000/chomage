@@ -12,44 +12,25 @@ import (
 )
 
 func TestDeliveryScope(t *testing.T) {
-	for _, source := range []string{"", "https://charts.example.org/chomage", oci} {
-		k, _ := fixture(t, "complete", source)
-		must(t, k.checkScope())
-		for _, other := range []string{"", "https://other.example.org/charts", "oci://other.example.org/chomage", source + "/"} {
-			if other == source {
-				continue
-			}
-			changed := *k
-			changed.config.Charts = other
-			if other == "" {
-				changed.config.Applications = nil
-			}
-			if changed.checkScope() == nil {
-				t.Fatal("unverified chart scope", other)
-			}
-		}
-		k.config.GitOps.Repository += "/another"
-		if k.checkScope() == nil || k.checkSource(t.Context()) == nil {
-			t.Fatal("scope followed shared pointer")
-		}
+	k, _ := fixture(t, "complete", true)
+	must(t, k.checkScope())
+	k.config.Registries["packages"] = intent.Registry{Repository: "other.example.org/charts"}
+	if k.checkScope() == nil {
+		t.Fatal("scope followed shared registry map")
 	}
-	c := demo(t)
-	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/project"}}
-	c.Applications = map[string]intent.Application{"welcome": {Package: intent.Package{Registry: "packages", Name: "charts/http"}, Version: "1.0.0"}}
-	c.Charts = ""
-	if validScope(c) {
-		t.Fatal("application without a chart source")
+	must(t, k.bindScope())
+	k.config.GitOps.Repository += "/another"
+	if k.checkScope() == nil || k.checkSource(t.Context()) == nil {
+		t.Fatal("scope followed shared pointer")
 	}
-	for _, bad := range []string{"https://user:SECRET@charts.example.org", "HTTPS://charts.example.org", "https://CHARTS.example.org", "https://charts.example.org:/", "oci://a.invalid/%20", "http://insecure.example.org", "oci://charts.example.org/charts?key=SECRET"} {
-		c.Charts = bad
-		if validScope(c) {
-			t.Fatal("invalid source accepted")
-		}
+	delete(k.config.Registries, "packages")
+	if validScope(k.config) {
+		t.Fatal("application without a registry")
 	}
 }
 
 func TestDeliveryBindsEveryControlPlane(t *testing.T) {
-	k, _ := fixture(t, "complete", oci)
+	k, _ := fixture(t, "complete", false)
 	machines := k.config.Machines
 	east, west := machines["beacon"], machines["beacon"]
 	east.Provisioning, west.Provisioning = nil, nil
@@ -78,14 +59,14 @@ func TestDeliveryBindsEveryControlPlane(t *testing.T) {
 }
 
 func TestSessionCredentials(t *testing.T) {
-	k, _ := fixture(t, "core", oci)
+	k, _ := fixture(t, "core", true)
 	k.credentials.identity[0] ^= 1
 	if k.checkScope() == nil {
 		t.Fatal("accepted changed in-memory reader")
 	}
 
 	for _, file := range []string{"git-reader.pub", "known_hosts"} {
-		k, _ := fixture(t, "core", oci)
+		k, _ := fixture(t, "core", true)
 		a := k.credentials
 		if _, err := lockCredentials(k.config, a.configDir, a.identity, a.knownHosts); err == nil {
 			t.Fatal("concurrent delivery")
@@ -102,7 +83,7 @@ func TestSessionCredentials(t *testing.T) {
 }
 
 func TestSessionRequiresExactSource(t *testing.T) {
-	k, f := fixture(t, "core", oci)
+	k, f := fixture(t, "core", true)
 	changes, err := k.inspectAll(t.Context(), k.desired())
 	must(t, err)
 	k.verifySource = nil

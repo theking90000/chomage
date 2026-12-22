@@ -61,7 +61,7 @@ func TestForeignBindingBlocksConvergenceAndRoleCreation(t *testing.T) {
 		"metadata": obj{"namespace": "chomage-apps", "name": "rogue"},
 		"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler},
 	}
-	k, f := fixture(t, "complete", oci)
+	k, f := fixture(t, "complete", false)
 	f.bindings = []any{foreign}
 	if _, err := k.inspectAll(t.Context(), k.desired()); !errors.Is(err, errRole) || k.uids != nil {
 		t.Fatal("accepted a foreign binding alongside a converged inventory")
@@ -76,7 +76,7 @@ func TestForeignBindingBlocksConvergenceAndRoleCreation(t *testing.T) {
 }
 
 func TestRefuseUnexpectedFluxRoleDrift(t *testing.T) {
-	k, f := fixture(t, "complete", oci)
+	k, f := fixture(t, "complete", false)
 	rule := f.live[baseRole]["rules"].([]any)[0].(obj)
 	resources := rule["resources"].([]any)
 	i := slices.Index(resources, any("clusteraccesses"))
@@ -95,29 +95,22 @@ func TestRefuseUnexpectedFluxRoleDrift(t *testing.T) {
 
 func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 	for _, test := range []struct {
-		name, mode, source string
-		writes             int
+		name, mode   string
+		applications bool
+		writes       int
 	}{
-		{"core fresh", "empty", "", 8},
-		{"Helm fresh", "empty", oci, 9},
-		{"core to OCI", "core", oci, 2},
-		{"core to HTTPS", "core", "https://example.org/repository", 2},
-		{"no op", "complete", oci, 0},
+		{"core fresh", "empty", false, 8},
+		{"applications fresh", "empty", true, 9},
+		{"grant applications", "core", true, 1},
+		{"no op", "complete", true, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			k, f := fixture(t, test.mode, test.source)
+			k, f := fixture(t, test.mode, test.applications)
 			ctx := t.Context()
 			changes, err := k.inspectAll(ctx, k.desired())
 			must(t, err)
 			if len(changes) != test.writes || len(f.writes) != 0 {
 				t.Fatal("incorrect plan")
-			}
-			var proposed []string
-			for _, a := range changes {
-				proposed = append(proposed, a.description())
-			}
-			if test.source != "" && test.writes != 0 && !strings.Contains(strings.Join(proposed, " "), test.source) {
-				t.Fatal("missing chart target")
 			}
 			must(t, k.bindScope())
 			// Activation order must be independent of observation order.
@@ -126,7 +119,7 @@ func TestCreateOrUpgradeAndIdempotence(t *testing.T) {
 			if len(f.writes) != test.writes {
 				t.Fatal("wrong number of writes")
 			}
-			if test.mode == "core" && !slices.Equal(f.writes, []string{"create " + helmRepo, "patch " + baseRole}) {
+			if test.mode == "core" && !slices.Equal(f.writes, []string{"patch " + baseRole}) {
 				t.Fatal("incorrect upgrade order", f.writes)
 			}
 			if pending, err := k.postconditions(ctx, oid); err != nil || pending != "" {
@@ -182,7 +175,7 @@ func TestUpgradeOnlyIntactCore(t *testing.T) {
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
-			k, f := fixture(t, "core", oci)
+			k, f := fixture(t, "core", true)
 			edit(f)
 			if _, err := k.inspectAll(t.Context(), k.desired()); err == nil || len(f.writes) != 0 {
 				t.Fatal("unsafe upgrade candidate")
@@ -193,19 +186,19 @@ func TestUpgradeOnlyIntactCore(t *testing.T) {
 
 func staged(t *testing.T) (*client, *fakeAPI, action) {
 	t.Helper()
-	k, f := fixture(t, "core", "https://charts.example.org/chomage")
-	f.live[helmRepo] = serverObject(t, f.expected[helmRepo])
+	k, f := fixture(t, "core", true)
+
 	changes, err := k.inspectAll(t.Context(), k.desired())
 	must(t, err)
 	if len(changes) != 1 || !changes[0].upgrade {
-		t.Fatal("interrupted extension was not resumable")
+		t.Fatal("expected one role upgrade")
 	}
 	must(t, k.bindScope())
 	return k, f, changes[0]
 }
 
 func TestUpgradeRechecksAllEvidence(t *testing.T) {
-	for _, test := range []string{"unbound", "revision", "version", "uid", "base binding", "reconciler subject", "reconciler rule", "source", "chart", "alias", "latent", "namespace", "different cluster", "wrong rule", "redirect"} {
+	for _, test := range []string{"unbound", "revision", "version", "uid", "base binding", "reconciler subject", "reconciler rule", "source", "alias", "latent", "namespace", "different cluster", "wrong rule", "redirect"} {
 		t.Run(test, func(t *testing.T) {
 			k, f, a := staged(t)
 			switch test {
@@ -225,8 +218,6 @@ func TestUpgradeRechecksAllEvidence(t *testing.T) {
 				f.live[baseRole]["rules"] = []any{}
 			case "source":
 				child(child(f.live[gitRepo], "status"), "artifact")["revision"] = "other"
-			case "chart":
-				delete(f.live[helmRepo], "status")
 			case "alias":
 				f.bindings = []any{obj{"metadata": obj{"namespace": "chomage-apps", "name": "rogue"}, "roleRef": obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": flux.Reconciler}}}
 			case "latent":
@@ -238,13 +229,13 @@ func TestUpgradeRechecksAllEvidence(t *testing.T) {
 			case "wrong rule":
 				a.patch[3]["value"] = obj{"verbs": []any{"*"}}
 			case "redirect":
-				child(f.live[helmRepo], "spec")["url"] = "https://elsewhere.invalid"
+				child(f.live[gitRepo], "spec")["url"] = "https://elsewhere.invalid"
 			}
 			err := k.apply(t.Context(), a)
 			if err == nil || len(f.writes) != 0 {
 				t.Fatal("upgrade dispatched with changed state")
 			}
-			if (test == "source" || test == "chart") && !errors.Is(err, errSourcePending) {
+			if test == "source" && !errors.Is(err, errSourcePending) {
 				t.Fatal("stale source did not block activation", err)
 			}
 		})
@@ -290,9 +281,9 @@ func TestWriteReceiptAndReadback(t *testing.T) {
 }
 
 func TestPostconditionsVerifyFullBinding(t *testing.T) {
-	for _, id := range []string{baseRole, baseBinding, secret, helmRepo, gitRepo, kustomization} {
+	for _, id := range []string{baseRole, baseBinding, secret, gitRepo, kustomization} {
 		t.Run(id, func(t *testing.T) {
-			k, f := fixture(t, "complete", "https://charts.example.org/chomage")
+			k, f := fixture(t, "complete", true)
 			changes, err := k.inspectAll(t.Context(), k.desired())
 			must(t, err)
 			if len(changes) != 0 {
@@ -304,8 +295,8 @@ func TestPostconditionsVerifyFullBinding(t *testing.T) {
 			}
 		})
 	}
-	for _, id := range []string{gitRepo, kustomization, helmRepo} {
-		k, f := fixture(t, "complete", "https://charts.example.org/chomage")
+	for _, id := range []string{gitRepo, kustomization} {
+		k, f := fixture(t, "complete", true)
 		_, err := k.inspectAll(t.Context(), k.desired())
 		must(t, err)
 		st := child(f.live[id], "status")
@@ -313,7 +304,7 @@ func TestPostconditionsVerifyFullBinding(t *testing.T) {
 		if msg, err := k.postconditions(t.Context(), oid); err != nil || msg == "" {
 			t.Fatal("stale status reported success", id, err)
 		}
-		child(f.live[helmRepo], "spec")["url"] = "https://other.invalid"
+		child(f.live[gitRepo], "spec")["url"] = "https://other.invalid"
 		if _, err := k.postconditions(t.Context(), oid); err == nil {
 			t.Fatal("pending resource masked unsafe drift")
 		}
@@ -321,7 +312,7 @@ func TestPostconditionsVerifyFullBinding(t *testing.T) {
 }
 
 func TestOnlyKindSpecificDefaults(t *testing.T) {
-	_, f := fixture(t, "complete", oci)
+	_, f := fixture(t, "complete", true)
 	for id, o := range f.expected {
 		if id == "Namespace//kube-system" {
 			continue

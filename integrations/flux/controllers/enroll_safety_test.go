@@ -11,7 +11,7 @@ import (
 )
 
 func TestEnrollmentRequiresExactBase(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	base, target := resources(t, false), resources(t, true)
 	for name, damage := range map[string]func(*fake){
 		"unknown controllers": func(k *fake) { k.evidence.Flux.Observed = false },
@@ -74,7 +74,7 @@ func TestEnrollmentRequiresExactBase(t *testing.T) {
 }
 
 func TestEnrollmentRequiresExactExportDelta(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	base, target := resources(t, false), resources(t, true)
 	for key, alter := range map[string]func(object){
 		helmCRB:                        func(doc object) { doc["subjects"] = array(doc, "subjects")[:1] },
@@ -102,7 +102,7 @@ func TestEnrollmentRequiresExactExportDelta(t *testing.T) {
 }
 
 func TestEnrollmentRechecksAuthorization(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	base, target := resources(t, false), resources(t, true)
 	for name, change := range map[string]func(*fake){
 		"resource version":     func(k *fake) { child(k.live[adminCRB], "metadata")["resourceVersion"] = "9" },
@@ -123,7 +123,7 @@ func TestEnrollmentRechecksAuthorization(t *testing.T) {
 }
 
 func TestEnrollmentStopsBeforePrivilegeOrActivation(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	base, target := resources(t, false), resources(t, true)
 	for _, tc := range []struct {
 		name, key string
@@ -156,7 +156,7 @@ func TestEnrollmentStopsBeforePrivilegeOrActivation(t *testing.T) {
 }
 
 func TestLostGrantReplyIsNeverRetriedOrRolledBack(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	base, target := resources(t, false), resources(t, true)
 	k := ownedBase(t, c, base, true)
 	k.intercept = func(o object, dry bool) error {
@@ -171,11 +171,11 @@ func TestLostGrantReplyIsNeverRetriedOrRolledBack(t *testing.T) {
 	if !errors.Is(err, errAPI) || r.Verified || len(r.Applied) != 3 || !slices.Equal(k.created, []string{helmCRD, helmSA, helmCRB, adminCRB}) {
 		t.Fatal("ambiguous response was retried or confirmed", err, r)
 	}
-	c.Charts = ""
+	c.Applications = nil
 	if _, err := install(t.Context(), k, c, Options{Authorize: approve}, base); !errors.Is(err, errForeign) || len(k.created) != 4 {
 		t.Fatal("automatic rollback of a partial cluster-admin grant")
 	}
-	c = withCharts(t, c)
+	c = withApplication(t, c)
 	k.intercept = nil
 	r, err = enroll(t.Context(), k, c, Options{Helm: true, Authorize: func(_ intent.Config, ops []string) bool {
 		return len(ops) == 1 && strings.Contains(ops[0], "with cluster-admin")
@@ -186,7 +186,7 @@ func TestLostGrantReplyIsNeverRetriedOrRolledBack(t *testing.T) {
 }
 
 func TestPendingEnrollmentNeverBypassesSchema(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	base, target := resources(t, false), resources(t, true)
 	k := ownedBase(t, c, base, false)
 	ctx, cancel := context.WithCancel(t.Context())

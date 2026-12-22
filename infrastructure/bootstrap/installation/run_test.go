@@ -32,8 +32,6 @@ func installedPlatform(t *testing.T) intent.Config {
 	if c.DeliveryPrerequisites() == nil {
 		t.Fatal("accepted a platform without the Application controller")
 	}
-	c.Charts = "oci://registry.example.org/chomage/charts"
-	c.Registry = "packages"
 	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	c.Applications = map[string]intent.Application{}
 	app := intent.Application{Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "9.0.0", Digest: "sha256:" + strings.Repeat("b", 64)}

@@ -7,12 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -20,38 +16,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-var domainLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
-
 func validScope(c intent.Config) bool {
-	if c.GitOps == nil || c.Validate() != nil {
-		return false
-	}
-	if c.Charts == "" {
-		return len(c.Applications) == 0
-	}
-	u, err := url.Parse(c.Charts)
-	if err != nil || u.String() != c.Charts || strings.HasSuffix(u.Host, ":") {
-		return false
-	}
-	if port := u.Port(); port != "" {
-		n, e := strconv.ParseUint(port, 10, 16)
-		if e != nil || n == 0 || strconv.FormatUint(n, 10) != port {
-			return false
-		}
-	}
-	host := u.Hostname()
-	if addr, e := netip.ParseAddr(host); e == nil {
-		return addr.String() == host && addr.Is6() == strings.HasPrefix(u.Host, "[")
-	}
-	if len(host) > 253 || strings.HasPrefix(u.Host, "[") {
-		return false
-	}
-	for _, part := range strings.Split(host, ".") {
-		if !domainLabel.MatchString(part) {
-			return false
-		}
-	}
-	return true
+	return c.GitOps != nil && c.Validate() == nil
 }
 
 func privateFile(path string) ([]byte, error) {
@@ -79,10 +45,10 @@ func privateFile(path string) ([]byte, error) {
 // deliveryScope is a value snapshot. A shared map or pointer in Config
 // must not allow a changed destination to inherit a verified write.
 type deliveryScope struct {
-	cluster                                   intent.Cluster
-	git                                       intent.GitOps
-	revision, controlPlanes, charts, platform string
-	declarations                              [sha256.Size]byte
+	cluster                           intent.Cluster
+	git                               intent.GitOps
+	revision, controlPlanes, platform string
+	declarations                      [sha256.Size]byte
 }
 
 func (k client) scope() (deliveryScope, error) {
@@ -109,7 +75,7 @@ func (k client) scope() (deliveryScope, error) {
 	defer clear(declarations)
 	return deliveryScope{
 		cluster: c.Cluster, git: *c.GitOps, revision: k.revision, controlPlanes: strings.Join(planes, ","),
-		charts: c.Charts, platform: c.PlatformRef(), declarations: sha256.Sum256(declarations),
+		platform: c.PlatformRef(), declarations: sha256.Sum256(declarations),
 	}, nil
 }
 
@@ -180,7 +146,7 @@ func (a credentials) checkFiles() error {
 func lockCredentials(c intent.Config, dir string, reader, hosts []byte) (credentials, error) {
 	var a credentials
 	if !validScope(c) || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return a, errors.New("expected a bound instance, canonical chart scope and private session")
+		return a, errors.New("expected a bound instance, valid registries and private session")
 	}
 	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 	if err != nil {
