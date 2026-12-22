@@ -110,15 +110,19 @@ anti-spoofing and block plain cluster traffic on public links upstream.
 Keep mutual TLS enabled. Verify first-boot connectivity, the actual source
 addresses, lease renewal, tunnel forwarding, MTU and API access separately.
 
+## Control plane endpoint
+
+With several control planes, nodes use `https://api.chomage.invalid:6443`. [Static host entries](api_hosts.go) resolve the name to their private addresses before CoreDNS is available. The Kubernetes service account issuer identifies the tokens issued by the cluster. Preserve the verified issuer when changing the endpoint, even if it contains an earlier server address.
+
 ## Adding a member to a management network
 
 A joining control plane uses the existing Cluster signers, an installed private endpoint and its own private etcd peer address. Its management peer and node rules include the other control planes. A worker never receives the signing keys. Every admission preserves the installed hosts’ existing verified Kubernetes endpoints.
 
-[Installation](../installation/README.md#adding-workers-and-peers-together) verifies the existing membership and reconciles independent network changes first. `JoinNetworks` derives the two memberships used for admission checks. Only authenticated Talos reads establish the previous host configuration.
+[Installation](../../../docs/cli/install.md#add-a-worker) verifies the existing membership and reconciles independent network changes first. `JoinNetworks` derives the two memberships used for admission checks. Only authenticated Talos reads establish the previous host configuration.
 
 `PlanPeerChange` receives the active configuration of one verified host, its WireGuard key, the original signing export and the private keys for additional networks. It checks both CA pins and generates the native desired configuration. The same `networkEdit` calculation as an ordinary no-reboot edit verifies the stored interface, peers, routes, UDP rules, additional networks and explicit API grants. Admission also checks the exact new VXLAN, trustd and Kubernetes sources. Every other field must match. A fully prepared host needs no payload.
 
-The [peering client](../../machines/peering/) checks boot identity and the available configuration digests. It recognizes the [initial configuration from STATE](../installation/README.md#recovery-after-interruption) and requires both active and persistent digests to match the desired configuration after a save. It dispatches only the generated **private** payload during admission. Clear the observation and payload after use. Stop on unrecognized drift, incomplete or redacted data, or ambiguous state.
+The [peering client](../../machines/peering/) checks boot identity and the available configuration digests. On a verified boot from STATE, it accepts the initial active `v1alpha1` MachineConfig at version 1. A trial requires the next version on the same boot. After a save, both active and persistent digests must match the desired configuration. See [interrupted installation](../../../docs/cli/install.md#if-installation-stops). It dispatches only the generated **private** payload during admission. Clear the observation and payload after use. Stop on unrecognized drift, incomplete or redacted data, or ambiguous state.
 
 `ConfigDigest` accepts up to 1 MiB and 96 documents with one v1alpha1
 machine root and unique kind/name identities. It hashes the sorted-key

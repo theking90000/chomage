@@ -1,55 +1,32 @@
 # Reconciliation ownership
 
-**Git holds desired state.** The CLI runs once with master authority. Flux, the Chomage controllers, Talos and Kubernetes keep running after the CLI exits. A controller observing an object does not necessarily have permission to change it.
+A single declaration can require several changes. For example, Flux applies a [Permission](resources/permission.md), the operator checks the grant and the CLI changes it. This table identifies who can write each part.
 
-The matrix classifies the **effect** of a declaration. For example, Flux can synchronize a `ClusterAccess` object while only bootstrap can change the Talos firewall. “Both” identifies a handoff or a shared calculation. The last column says which component can write each part.
-
-| Change or responsibility | Owner | Who acts |
+| Effect | Who checks it | Who makes the change |
 | --- | --- | --- |
-| Recover credentials from a private checkout and master password | Bootstrap only | The [profile code](../infrastructure/bootstrap/profile/) decrypts identities, derives public keys and prepares temporary clients. Master material stays outside Kubernetes. |
-| Verify the checkout, remote revision, machine identity, cluster identity and trust anchors before privileged writes | Bootstrap only | The CLI binds [delivery](../integrations/flux/delivery/) to the master session and exact published revision. It stops on inconsistent or ambiguous evidence. Reopen the trusted checkout and observe again after interruption. |
-| `Machine` discovery and Debian handoff | Bootstrap only | The [installer](../infrastructure/bootstrap/installation/) verifies SSH and hardware, prepares Talos and requires approval before disk erasure. |
-| `Cluster` and `ClusterMember` provisioning | Bootstrap only | Install the first control plane and initialize an observed empty etcd once. The [installer](../infrastructure/bootstrap/installation/worker.go) orders unregistered members for both plan and apply. Talos joins each additional control plane to etcd. Bootstrap verifies voting membership and cluster identity before admitting the next machine. Only [explicit replacement](recovery.md#replace-a-failed-control-plane) can remove a fenced voter and its stale Node, after renewed checks and administrator approval. Version declarations constrain installation and verification. They do not schedule automatic upgrades. |
-| `RetiredMachine` | Bootstrap only | Check both former name and hardware UUID against authenticated Kubernetes membership. Stop for review on a match or incomplete evidence. No automatic drain, voter removal or wipe. |
-| `Network`, `NetworkMember` and WireGuard `Key` changes on hosts | Bootstrap only | Render and verify peers, routes, forwarding and network isolation. Verify [independent host edits before admitting workers](../infrastructure/bootstrap/installation/README.md#adding-workers-and-peers-together). Preserve prepared peers across interruptions. External peers import their own [exported configurations](../infrastructure/networking/README.md#export-a-client-configuration). |
-| Relay failover | Bootstrap and external peers | An optional [trusted workstation watcher](../infrastructure/networking/README.md#watching-managed-peers) owns the active relay choice on managed peers. It verifies peer state and runs end-to-end probes through an administrator-installed DaemonSet. External Linux peers watch their own interface. The Network controller still reports declared topology. |
-| `ClusterAccess`, inferred node rules and recovery access | Bootstrap only | Derive the Talos firewall from membership and explicit API grants. Reconcile grant removal from Git. These grants confer connectivity only. |
-| Control plane and CoreDNS memory requests | Bootstrap only | Apply [targeted adjustments](../infrastructure/bootstrap/memory.go) to recognized configurations. Verify the control plane and the CoreDNS Deployment generation and rollout before Flux installation. |
-| Flux installation and Flux's **own** CRDs | Bootstrap only | Install the [pinned Flux controllers and prerequisites](../integrations/flux/controllers/) needed before a HelmRelease can exist. |
-| Trust boundaries | Bootstrap only | Own platform namespaces, controller accounts, privileged RBAC, namespaced installer Roles, admission policies and the updater and operator delegations. |
-| Git, operator age and source `Registry` credentials | Bootstrap only | Project scoped Secrets for the Git reader, separate writer, operator identity and private package pulls. Only the editor namespace receives the writer. |
-| Platform trust and sync | Bootstrap only | Seed the GitRepository, the instance, schema and component Kustomizations, the platform OCIRepository and the registry approval ConfigMap. Lock the platform source URL and grant only scoped installer access. The digest handoff is described below. |
-| Platform Application status | Cluster only | The Application controller checks the selected OCI artifact and both platform Kustomizations regardless of self-update delegation. |
-| [UpdatePolicy](resources/update-policy.md) | Cluster only | The updater evaluates eligible releases and writes policy status. In Automatic mode it requests Application pin edits through the editor. Bootstrap controls its grants. |
-| Platform HelmReleases | Cluster only | Flux kustomize-controller applies the [pinned bundle](../applications/chomage/release/), checks health and prunes obsolete resources within its permissions. |
-| [Registry status](resources/registry.md#status) | Cluster only | The updater compares each Registry with bootstrap approval and checks the named login. Only bootstrap can approve a source or supply a credential. |
-| [Application provisioning](gitops.md#application-provisioning) | Bootstrap only | Establish restricted workload namespaces, installers, Roles and bindings. Isolated clients receive UID-specific runtime accounts. Retain namespaces and data after uninstall. |
-| [KubernetesAccess](resources/kubernetes-access.md) | Bootstrap only | After Flux syncs the declaration, reconcile and withdraw the ClusterRoleBinding or namespaced Roles and RoleBindings for its live UID. Record verification in status. Only explicit export issues client certificates. |
-| [Permission](resources/permission.md) | Both | The operator observes each Role and binding and reports status. Only bootstrap creates, changes or removes grants. |
-| Editor API | Cluster only | Authenticate the client, check each [resource permission](../applications/chomage/editor/README.md#permissions) through SubjectAccessReview, validate the entire collection and publish one reviewed transaction. The editor publishes its public CA in the bootstrap-provisioned ConfigMap. |
-| Git and OCI artifact retrieval | Cluster only | Flux source-controller fetches the configured revision or digest and publishes artifact status. |
-| Chomage **CRD objects** | Cluster only | Flux kustomize-controller applies the [definitions](../applications/chomage/crds/) as `chomage-crds-install` with pruning disabled. |
-| Chomage **resource instances** | Cluster only | Flux kustomize-controller applies and prunes declarations from `main` in the workload namespace, including Permissions. This includes encrypted `Key` objects. |
-| Ordinary `Application` → HelmRelease | Cluster only | The [Application controller](../applications/chomage/operator/application.go) checks the package Registry and any Machine reference before creating or correcting its owned release. It preserves the release on invalid or uncertain input and refuses foreign releases. Kubernetes garbage collection follows the owner reference on removal. |
-| Helm installation, upgrade and workload drift | Cluster only | Flux helm-controller manages inline OCI sources and uses each release's installer identity. It reconciles the operator, editor, updater and application workloads. Helm maintains release history. |
-| Workload lifecycle | Cluster only | Kubernetes controllers maintain Deployments, ReplicaSets, Pods and Services. The scheduler places Pods and kubelets run them. |
-| Host runtime and cluster services | Cluster only | Talos applies machine configuration and runs node services. Kubernetes and etcd maintain runtime state. No in-cluster Chomage controller receives Talos admin credentials. |
-| Platform recovery | Both | Bootstrap re-establishes the trusted foundation on verified machines. Flux and the controllers repopulate declarations and workloads from Git. Application data requires its own recovery source. |
-| Chomage API availability | Both | Bootstrap establishes installer permissions. Flux waits for the CRD sync before reconciling components or declarations. Bootstrap verifies both bundle paths, the Git revision, chart digests, release generations and controller rollouts. |
-| Network verification and status | Both | The CLI verifies live networking and records `Network.status.verifiedPlan` and `verifiedPlanRecordedAt` together when the fingerprint changes. The [Network controller](../applications/chomage/operator/network.go) compares the declared inputs with that fingerprint and publishes conditions. It reports external-only networks separately. The fingerprint covers [declared topology](resources/network.md#status). The CLI verifies firewall grants separately. |
-| [Platform bundle digest](resources/application.md) | Both, by delegation | Bootstrap seeds the source and revokes delegation before a manual update. The operator can change an existing digest only with a live opt-in, a completed instance sync and effective permission. A broken operator requires [explicit recovery](recovery.md#recover-platform-delivery). |
-| Health and convergence | Both | Controllers publish status and conditions. The CLI compares live Talos, Kubernetes, etcd, Flux and release observations with the trusted checkout. |
-
-## When to run the CLI
-
-- **An editor grant changes.** Review the committed rules and application, then run bootstrap. The previous grant remains effective until bootstrap withdraws it.
-- **An application changes.** Commit and push to install, update or remove an Application in an authorized namespace using an established Registry. Bootstrap establishes new groups, isolated identities, registry trust and editor grants.
-- **A laptop gains cluster access.** Commit and push, then run `chomage`. The object can appear in Kubernetes before the firewall changes.
-- **A new Chomage API ships.** Commit the new platform version and digest. Run `chomage` if updates are manual or the API requires new grants. Bootstrap can seed a missing source directly from Git.
-- **The cluster is gone.** Recover the [private instance](recovery.md), restore access to external dependencies and run `chomage` against verified replacement machines.
-
-## Outside the reconciliation loop
-
-[`chomage init`](../infrastructure/bootstrap/scaffold/), [`chomage create`](../infrastructure/bootstrap/editor/), manual Git edits and the [in-cluster editor](../applications/chomage/editor/) are explicit editors. They can propose changes to Git. The selected private Registry editor proposes the first missing platform pin. Only an explicit Git edit changes an existing selection. Installation and delivery share a [read-only source](../integrations/gitaccess/source.go) that verifies the checkout and remote revision. `--validate`, `--plan`, `recovery check` and configuration exports are inspection or recovery tools. The `kubectl` and `talosctl` wrappers run the user's requested client commands.
-
-Git hosting, registry availability, provider lifecycle, external devices and application backups remain external responsibilities. Product workflows publish artifacts separately. Only the editor publishes pin changes requested by an authorized automatic UpdatePolicy.
+| [Edits to the instance repository](cli/create.md) | The CLI or editor validates the proposed collection and checks the Git revision | You, the CLI on approval, or the editor on an authorized request |
+| Credentials and recovery identities | The CLI checks the encrypted [Keys](resources/key.md) | The CLI creates credentials during initialization or an explicit edit |
+| [Machine enrollment](cli/install.md) | The CLI verifies the published revision, hardware, installed system and cluster identity | The CLI installs Talos after disk approval and initializes the first control plane only after verifying that etcd is empty |
+| Additional cluster members | The CLI checks node identity, membership and quorum | The CLI prepares each join. Talos joins the existing cluster |
+| [Failed control plane replacement](cli/replace-control-plane.md) | The CLI verifies the failed voter, its replacement and the two surviving voters | The CLI removes the fenced voter and stale Node after explicit approval |
+| [Retired machines](resources/retired-machine.md) | The CLI checks that the name and hardware UUID are absent | The administrator withdraws the machine before declaring it retired |
+| [WireGuard peers and routes](resources/network-member.md) | The CLI verifies managed interfaces and records the last verified plan | The CLI applies machine configuration through Talos. Device owners install exported configurations |
+| Network status | The operator compares declared topology with the last verified plan | The operator writes conditions. The CLI writes the verification record |
+| [Relay selection](cli/watch.md) | The watchers probe indirect paths | The workstation watcher can change managed routes. The external watcher can change its own interface |
+| [Cluster API reachability](resources/cluster-access.md) | The CLI checks the host firewall | The CLI applies firewall changes through Talos |
+| Control plane and DNS memory requests | The CLI checks capacity and existing settings | The CLI adjusts recognized configurations |
+| Flux installation and platform trust | The CLI verifies source, identity, ownership and privileges | The CLI installs Flux and establishes sources, syncs, credentials, admission policies and installer permissions |
+| [Git and OCI artifacts](components/flux.md) | Flux checks the configured revisions and digests | Flux fetches the artifacts |
+| Resource definitions and component releases | Flux checks the pinned bundle. The CLI verifies rollout | Flux applies definitions without pruning, then the component HelmReleases |
+| Instance declarations in Kubernetes | Flux compares the cluster with the Git revision | Flux applies and prunes the declared resources |
+| [Registry approval](resources/registry.md) | The updater checks approval and credentials and reports status | The CLI approves the source and supplies or withdraws credentials |
+| [Workload namespaces and installers](resources/application.md#workload-identity) | The CLI checks placement and identities | The CLI establishes namespaces and grants. It retires obsolete grants after uninstall and retains the namespace. Data retention depends on the chart and storage |
+| Application HelmRelease | The operator checks the Application, Registry, installer and any referenced Machine | The operator maintains the owned HelmRelease. Kubernetes collects it when the Application is removed |
+| Helm release and workload resources | Flux checks the release and its resources | Flux uses Helm to install, upgrade, repair or uninstall the release |
+| Application status | The operator checks the HelmRelease or the platform rollout | The operator writes the Application conditions |
+| [Application updates](resources/update-policy.md) | The updater selects a release and reports policy status | The editor commits authorized changes requested by the updater |
+| [Platform source digest](cli/update-chomage.md) | The CLI and operator check the source against the selected release | The CLI sets the initial digest. The operator can change it only with explicit delegation |
+| [Editor grants](resources/permission.md) | The operator compares grants and reports differences. The editor checks each request | The CLI grants and revokes access |
+| [Kubernetes client access](resources/kubernetes-access.md) | The CLI verifies grants against the live identity | The CLI reconciles grants. Explicit export issues a client certificate |
+| Workload lifecycle | Kubernetes observes Pods and their controllers | Kubernetes schedules and maintains workloads |
+| Host network and node services | Talos observes the host | Talos applies machine configuration and runs node services |
