@@ -17,11 +17,15 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/util/flowcontrol"
 
 	"github.com/theking90000/chomage/infrastructure/networking/management"
 )
 
-type Kubernetes struct{ api *rest.RESTClient }
+type Kubernetes struct {
+	api   *rest.RESTClient
+	reads flowcontrol.RateLimiter
+}
 
 // Only accept a single already verified, self-contained client profile.
 func NewKubernetes(raw []byte) (*Kubernetes, error) {
@@ -35,7 +39,7 @@ func NewKubernetes(raw []byte) (*Kubernetes, error) {
 	cfg.ContentType = "application/json"
 	cfg.WarningHandler = rest.NoWarnings{}
 	cfg.Timeout = 15 * time.Second
-	// One limiter shared by discovery, Flux installation and GitOps delivery.
+	// Keep writes paced independently of the larger read-only inventory.
 	cfg.QPS, cfg.Burst = 25, 12
 	httpClient, err := rest.HTTPClientFor(cfg)
 	if err != nil {
@@ -47,13 +51,16 @@ func NewKubernetes(raw []byte) (*Kubernetes, error) {
 	if err != nil {
 		return nil, errors.New("cannot initialize Kubernetes client")
 	}
-	return &Kubernetes{api}, nil
+	return &Kubernetes{api: api, reads: flowcontrol.NewTokenBucketRateLimiter(100, 24)}, nil
 }
 
 func (k *Kubernetes) Close() { k.api.Client.CloseIdleConnections() }
 
 func (k *Kubernetes) Request(ctx context.Context, method, path string, body []byte, limit int64) ([]byte, error) {
 	req := k.api.Verb(method).RequestURI(path).MaxRetries(0)
+	if method == http.MethodGet {
+		req.Throttle(k.reads)
+	}
 	if method == http.MethodPatch {
 		req.SetHeader("Content-Type", string(types.JSONPatchType))
 	}

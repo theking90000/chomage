@@ -5,6 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/siderolabs/talos/pkg/machinery/resources/block"
+	"github.com/siderolabs/talos/pkg/machinery/resources/config"
+	"github.com/siderolabs/talos/pkg/machinery/resources/etcd"
+	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
+	"github.com/siderolabs/talos/pkg/machinery/resources/network"
+	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
+	"github.com/siderolabs/talos/pkg/machinery/resources/v1alpha1"
+
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
 
@@ -21,6 +29,27 @@ const (
 	firmwareQuery = "firmware"
 	membersQuery  = "etcd-members"
 )
+
+// The CLI reads a fixed set of resources. Use the pinned Talos API directly:
+// resolving a shorthand through the server lists every definition on each read.
+var talosResources = map[string]struct{ namespace, kind string }{
+	"hostname":                          {network.NamespaceName, network.HostnameStatusType},
+	"links":                             {network.NamespaceName, network.LinkStatusType},
+	network.AddressStatusType:           {network.NamespaceName, network.AddressStatusType},
+	network.RouteStatusType:             {network.NamespaceName, network.RouteStatusType},
+	"machinetype":                       {config.NamespaceName, config.MachineTypeType},
+	"version":                           {runtime.NamespaceName, runtime.VersionType},
+	"machinestatus":                     {runtime.NamespaceName, runtime.MachineStatusType},
+	runtime.BootIDType:                  {runtime.NamespaceName, runtime.BootIDType},
+	runtime.UnattendedInstallStatusType: {runtime.NamespaceName, runtime.UnattendedInstallStatusType},
+	"systeminformation":                 {hardware.NamespaceName, hardware.SystemInformationType},
+	"systemdisk":                        {block.NamespaceName, block.SystemDiskType},
+	"disks":                             {block.NamespaceName, block.DiskType},
+	"volumestatus":                      {block.NamespaceName, block.VolumeStatusType},
+	"services":                          {v1alpha1.NamespaceName, v1alpha1.ServiceType},
+	etcd.SpecType:                       {etcd.NamespaceName, etcd.SpecType},
+	etcd.MemberType:                     {etcd.NamespaceName, etcd.MemberType},
+}
 
 // Reuse a single authenticated connection per endpoint during discovery.
 type liveReader struct {
@@ -74,7 +103,11 @@ func (r *liveReader) talos(ctx context.Context, node, kind string) ([]byte, erro
 		}
 		b, err = json.Marshal(members)
 	default:
-		b, err = t.Resources(ctx, node, "", kind)
+		resource, ok := talosResources[kind]
+		if !ok {
+			return nil, errShape
+		}
+		b, err = t.Resources(ctx, node, resource.namespace, resource.kind)
 		if err != nil && !errors.Is(err, clients.ErrUnavailable) {
 			return nil, errShape
 		}
