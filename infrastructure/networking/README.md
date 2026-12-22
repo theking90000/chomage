@@ -12,6 +12,12 @@ The [workstation management transport](management/management.go) starts a usersp
 
 Live bootstrap requires an explicit management topology and recovery peer. Every active peer must have a matching NetworkMember. Only members with an explicit endpoint and relay permission can forward traffic between outbound peers.
 
+## Concurrent commands
+
+Run one live command at a time per WireGuard recovery identity. A second tunnel could redirect the first command’s return traffic. Chomage refuses a second tunnel across checkouts in the same Linux network namespace. The lock ends when the tunnel closes or the process exits, even after a crash. Coordinate manually across workstations or separate network namespaces. Offline checks and other recovery identities can run in parallel.
+
+`chomage watch relays` holds the recovery peer between checks, just as `chomage kubectl get nodes --watch` holds it while streaming. Stop the watcher before running another live command with the same identity, then restart it when you finish. Automatic relay switching pauses while the relay watcher is stopped.
+
 ## Example with a single reachable relay
 
 The synthetic example in [mesh_test.go](mesh_test.go) uses a public hub and
