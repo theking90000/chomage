@@ -25,7 +25,6 @@ type application struct {
 	Name     string   `json:"application"`
 	Images   []string `json:"images"`
 	Required bool     `json:"required"`
-	Requires []string `json:"requires"`
 }
 
 // Component identifies a release template within its owning Application.
@@ -72,11 +71,6 @@ func selectComponents(owners []string) ([]Component, error) {
 				return nil, fmt.Errorf("distribution requires %s", app.Name)
 			}
 			continue
-		}
-		for _, dependency := range app.Requires {
-			if !slices.Contains(owners, dependency) {
-				return nil, fmt.Errorf("%s requires %s", app.Name, dependency)
-			}
 		}
 		for _, image := range app.Images {
 			if !validName.MatchString(image) || seen[image] {

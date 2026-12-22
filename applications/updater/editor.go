@@ -15,6 +15,7 @@ import (
 	"time"
 
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -36,8 +37,12 @@ func (c controller) publish(ctx context.Context, policy *object, t target, appro
 	var cm core.ConfigMap
 	key := client.ObjectKey{Namespace: coreapi.EditorNamespace, Name: "chomage-editor-tls"}
 	pool := x509.NewCertPool()
-	if c.live.Get(ctx, key, &cm) != nil || cm.DeletionTimestamp != nil || !pool.AppendCertsFromPEM([]byte(cm.Data["ca.crt"])) {
-		return result.with("Unknown", "EditorUnavailable", "Check the editor CA and updater access to it")
+	err := c.live.Get(ctx, key, &cm)
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || cm.DeletionTimestamp != nil {
+		return result.with("False", "EditorUnavailable", "Automatic publication needs the editor. Check its installation and access to its public CA")
+	}
+	if err != nil || !pool.AppendCertsFromPEM([]byte(cm.Data["ca.crt"])) {
+		return result.with("Unknown", "EditorUnavailable", "Could not verify the editor's public CA")
 	}
 	token, err := os.ReadFile("/var/run/chomage-editor/token")
 	if err != nil || len(token) == 0 {
@@ -174,6 +179,8 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 		}
 	}
 	switch e.request(ctx, "transactions/preview", tx, &preview) {
+	case 0, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return result.with("Unknown", "EditorUnavailable", "Could not obtain a preview from the editor. Check editor health")
 	case http.StatusForbidden:
 		return denied
 	case http.StatusConflict:

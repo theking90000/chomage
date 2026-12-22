@@ -75,8 +75,10 @@ To revoke the permission, switch to `Notify`, remove `chomage` from the policy o
 
 By default, you still run `chomage` to deploy the selected release. To let the operator deploy it, enable [`Cluster.spec.operator.selfUpdate`](../core/cluster.md#spec) and run `chomage`.
 
-The selected bundle includes the [editor](../../applications/editor.md), which can write to your private repository. Review who can select a bundle before delegating deployment.
+The official distribution includes the [editor](../../applications/editor.md), which can write to your private repository. Review who can select a bundle before delegating deployment.
 
 ## Status
 
 `status.applications` reports the current and available versions and digests for each Application. `Published` confirms that the editor committed the change. Check the [Application’s status](../core/application.md#status) to see whether it has been deployed.
+
+If an automatic update is ready to publish and the editor is unavailable, the updater reports `EditorUnavailable`. It keeps the available version and digest in status and retries automatically. `Notify` works without the editor.

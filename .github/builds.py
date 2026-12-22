@@ -68,8 +68,6 @@ def select_components(owners):
         if name not in owners:
             require(not app.get("required"), f"Distribution requires {name}")
             continue
-        for dependency in app.get("requires", []):
-            require(dependency in owners, f"{name} requires {dependency}")
         images = recipes(app)
         for image in app["images"]:
             require(re.fullmatch(r"[a-z][a-z0-9-]*", image) and image not in components,

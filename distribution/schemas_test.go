@@ -13,6 +13,7 @@ func TestComponentSelection(t *testing.T) {
 	}{
 		{"core editor networking updater", "core/operator core/access networking/network editor/permission editor/editor updater/updater"},
 		{"core editor networking", "core/operator core/access networking/network editor/permission editor/editor"},
+		{"core networking updater", "core/operator core/access networking/network updater/updater"},
 		{"core networking", "core/operator core/access networking/network"},
 	} {
 		selected, err := selectComponents(strings.Fields(tc.selected))
@@ -25,7 +26,7 @@ func TestComponentSelection(t *testing.T) {
 		}
 	}
 	for _, invalid := range []string{
-		"core networking updater", "networking", "core", "core core networking", "core networking unknown",
+		"networking", "core", "core core networking", "core networking unknown",
 	} {
 		if _, err := selectComponents(strings.Fields(invalid)); err == nil {
 			t.Errorf("accepted invalid distribution %q", invalid)

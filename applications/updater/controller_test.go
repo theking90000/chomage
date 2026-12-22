@@ -65,7 +65,8 @@ func TestPlatformPublicationFollowsPolicyMode(t *testing.T) {
 	key := client.ObjectKeyFromObject(policy)
 	check := func(reason string) {
 		t.Helper()
-		if _, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
+		next, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+		if err != nil {
 			t.Fatal(err)
 		}
 		if err := k.Get(t.Context(), key, policy); err != nil {
@@ -78,9 +79,18 @@ func TestPlatformPublicationFollowsPolicyMode(t *testing.T) {
 		if len(state.Applications) != 1 || state.Applications[0].Reason != reason || state.Applications[0].AvailableDigest == "" {
 			t.Fatalf("unexpected platform status %+v", state)
 		}
+		if reason == "EditorUnavailable" && (len(state.Conditions) != 1 || state.Conditions[0].Reason != reason ||
+			state.Conditions[0].Status != "False" || next.RequeueAfter <= 0 || next.RequeueAfter > time.Minute) {
+			t.Fatalf("missing editor should block publication and retry: %+v, %+v", state, next)
+		}
 	}
 	// Only Automatic should attempt publication. The fixture has no editor CA.
 	check("EditorUnavailable")
+	before := policy.GetResourceVersion()
+	check("EditorUnavailable")
+	if policy.GetResourceVersion() != before {
+		t.Fatal("rewrote unchanged policy status while waiting for the editor")
+	}
 	c.verifyPlatform = func(context.Context, coreapi.Registry, coreapi.Application, string, []byte) error {
 		return context.DeadlineExceeded
 	}
@@ -217,6 +227,7 @@ func testTransaction(t *testing.T, policy, registry, app *object) {
 	git := before
 	mismatch := false
 	previewGroup := coreapi.Group
+	previewUnavailable := false
 	submits := 0
 	api := editorClient{http: &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
@@ -238,6 +249,10 @@ func testTransaction(t *testing.T, policy, registry, app *object) {
 		}
 		switch req.URL.Path {
 		case "/v1/transactions/preview":
+			if previewUnavailable {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return w.Result(), nil
+			}
 			next := maps.Clone(after)
 			if mismatch {
 				delete(next, "package")
@@ -273,6 +288,9 @@ func testTransaction(t *testing.T, policy, registry, app *object) {
 	gitPolicy["mode"] = "Notify"
 	check(true, "WaitingForGit")
 	gitPolicy["mode"] = "Automatic"
+	previewUnavailable = true
+	check(true, "EditorUnavailable")
+	previewUnavailable = false
 	previewGroup = updaterapi.Group
 	check(true, "PreviewMismatch")
 	previewGroup = coreapi.Group
