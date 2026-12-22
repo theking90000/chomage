@@ -43,4 +43,4 @@ Chomage is a GitOps tool that continuously reconciles your infrastructure with t
 
 - **Guided by the [GitOps](https://opengitops.dev/) philosophy**, with a declarative, versioned model that is automatically pulled and continuously reconciled.
 - **Built by composing existing tools**, with the aim of letting new behavior emerge from their interactions.
-- **Contributing a unified declarative model** for machines, networks and applications.
+- **Contributing a [unified declarative model](docs/resources/README.md)** for machines, networks and applications.
