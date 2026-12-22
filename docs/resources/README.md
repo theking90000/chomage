@@ -1,7 +1,5 @@
 # Chomage resource reference
 
-The API group, kind and name identify a resource. For example, in `apiVersion: networking.chomage.dev/v1`, the group is `networking.chomage.dev` and the version is `v1`.
-
 ## [Core](../applications/core.md)
 
 | Resource | Description |
