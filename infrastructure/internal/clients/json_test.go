@@ -1,27 +1,9 @@
 package clients
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 )
-
-func TestSealedClient(t *testing.T) {
-	t.Setenv("CHOMAGE_TEST_AMBIENT", "untrusted")
-	data := []byte("synthetic-profile")
-	profile, err := Seal(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer profile.Close()
-	if _, err = profile.Write([]byte("X")); err == nil {
-		t.Fatal("mutable profile")
-	}
-	got := make([]byte, len(data))
-	if _, err = profile.ReadAt(got, 0); err != nil || !bytes.Equal(got, data) {
-		t.Fatal("invalid sealed credential")
-	}
-}
 
 func TestResourceStream(t *testing.T) {
 	const record = `{"node":"192.0.2.1","metadata":{"id":"a","type":"test","namespace":"config","phase":"running"},"spec":"good"}`

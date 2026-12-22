@@ -13,7 +13,8 @@ func TestChildCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, err := f.WriteAt([]byte("X"), 0); err == nil {
+	// WriteAt fails even on a writable pipe because pipes cannot seek.
+	if _, err := f.Write([]byte("X")); err == nil {
 		t.Fatal("client descriptor allows writes")
 	}
 	cmd := exec.Command("/bin/cat", ChildFile)
