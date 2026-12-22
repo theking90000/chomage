@@ -51,6 +51,10 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 	if step == nil {
 		step = func(string) {}
 	}
+	detail := options.Detail
+	if detail == nil {
+		detail = func(string) {}
+	}
 	var out Result
 	if c.GitOps == nil || !reconcile.Compare(c, state).Converged() {
 		return out, errors.New("healthy verified platform required")
@@ -94,13 +98,12 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 		return out, err
 	}
 	objects := k.desired()
-	if options.Detail != nil {
-		options.Detail(fmt.Sprintf("Inspecting %d GitOps resources", len(objects)))
-	}
+	detail(fmt.Sprintf("Inspecting %d GitOps resources", len(objects)))
 	observed, err := k.readAll(ctx, objects)
 	if err != nil {
 		return out, err
 	}
+	detail("Checking GitOps ownership and bindings")
 	changes, err := k.planInventory(ctx, objects, observed)
 	if err != nil {
 		return out, err
@@ -148,6 +151,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 			// Observe identities and permissions after Flux has applied this
 			// revision. Never reuse a grant plan across a controller wait.
 			if !planOnly {
+				detail("Checking access grants and status")
 				if err = k.reconcileAccess(ctx, false, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
@@ -155,6 +159,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 					return out, err
 				}
 			}
+			detail("Rechecking local and remote main")
 			if err = k.checkSource(ctx); err != nil {
 				return out, err
 			}
