@@ -69,7 +69,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	var req request
 	var checks []permission
-	var view visibility
+	id := editor.Identity{Group: r.PathValue("group"), Kind: r.PathValue("kind"), Name: r.PathValue("name")}
 	if r.Method == http.MethodPost {
 		data, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, intent.MaxBundle))
 		problems, decode := strict.UnmarshalStrict(data, &req)
@@ -78,11 +78,9 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		checks, err = requested(req.Operations)
-		if err == nil {
-			err = s.require(ctx, subject, checks)
-		}
-	} else {
-		view, err = s.reads(ctx, subject, editor.Identity{Group: r.PathValue("group"), Kind: r.PathValue("kind"), Name: r.PathValue("name")})
+	}
+	if err == nil {
+		err = s.preflight(ctx, subject, id, checks)
 	}
 	if err != nil {
 		deny(w, err)
@@ -115,6 +113,22 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	defer repo.Close()
 	base := repo.Revision()
 	files := repo.Files()
+	schemas, err := files.Catalog()
+	if err != nil {
+		http.Error(w, "invalid resource catalog", 422)
+		return
+	}
+	access := authorization{s, schemas}
+	var view visibility
+	if r.Method == http.MethodPost {
+		err = access.require(ctx, subject, checks)
+	} else {
+		view, err = access.reads(ctx, subject, id)
+	}
+	if err != nil {
+		deny(w, err)
+		return
+	}
 	before, err := editor.List(files)
 	if err != nil {
 		http.Error(w, "invalid declarations", 422)
@@ -140,7 +154,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	extra, err := additional(before, after, req.Operations)
 	if err == nil {
-		err = s.require(ctx, subject, extra)
+		err = access.require(ctx, subject, extra)
 	}
 	if err != nil {
 		deny(w, err)
@@ -177,7 +191,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 		err = errAccess
 	}
 	if err == nil {
-		err = s.require(ctx, current, append(checks, extra...))
+		err = access.require(ctx, current, append(checks, extra...))
 	}
 	if err != nil {
 		deny(w, err)
@@ -210,9 +224,9 @@ func (view visibility) list(w http.ResponseWriter, r *http.Request, base string,
 	resources := []declaration{}
 	name := r.PathValue("name")
 	for id, spec := range declarations {
-		if view.kinds[id.GroupKind()] && (name == "" || name == id.Name) {
+		if version := view.kinds[id.GroupKind()]; version != "" && (name == "" || name == id.Name) {
 			resources = append(resources, declaration{
-				APIVersion: id.GroupKind().APIVersion(), Kind: id.Kind, Metadata: intent.Metadata{Name: id.Name},
+				APIVersion: version, Kind: id.Kind, Metadata: intent.Metadata{Name: id.Name},
 				Spec: visibleSpec(id, spec, view.ciphertext),
 			})
 		}

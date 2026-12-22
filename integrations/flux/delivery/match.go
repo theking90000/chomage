@@ -23,6 +23,7 @@ type action struct {
 	object               kubernetes.Object
 	create               bool
 	upgrade              bool
+	apiGrant, prune      bool
 	uid, resourceVersion string
 	patch                []kubernetes.Fields
 }
@@ -36,11 +37,11 @@ func (a action) description() string {
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
 	}
-	if permissionObject(a.object) || userGrantObject(a.object) || a.object.Kind == "Role" && name == intent.DefaultSync+"/"+flux.Updater {
+	if permissionObject(a.object) || userGrantObject(a.object) || apiControllerObject(a.object) || a.object.Kind == "Role" && name == intent.DefaultSync+"/"+flux.Updater {
 		if a.object.Kind == "Role" {
 			rules, _ := json.Marshal(a.object.Fields["rules"])
 			scope := "editor"
-			if userGrantObject(a.object) {
+			if userGrantObject(a.object) || apiControllerObject(a.object) {
 				scope = "Kubernetes"
 			}
 			return "set " + scope + " rules for " + name + " to " + string(rules)
@@ -50,6 +51,13 @@ func (a action) description() string {
 		}
 		subjects, _ := json.Marshal(a.object.Fields["subjects"])
 		return "grant " + name + " to " + string(subjects)
+	}
+	if a.apiGrant || a.object.Kind == "Role" && a.object.Metadata.Name == flux.Reconciler && a.object.Metadata.Annotations[flux.APIApproval] != "" {
+		groups := a.object.Metadata.Annotations[flux.APIApproval]
+		if groups == "" {
+			return "withdraw Application API access from " + name
+		}
+		return "approve Application APIs for " + name + " " + groups
 	}
 	if a.upgrade {
 		return "extend Role " + name + " to manage Applications in this namespace"
@@ -199,7 +207,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 		delete(got, "status")
-	case "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding":
+	case "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "CustomResourceDefinition":
 		if !owned(live, "spec") {
 			return nil, foreign
 		}
@@ -291,6 +299,9 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
+	if o.Kind == "CustomResourceDefinition" {
+		return compareDefinition(o, want, got, live)
+	}
 	// Only the two exact updater grants are interchangeable. An arbitrary
 	// change to its live Role must never be treated as delegation.
 	if c.GitOps != nil && o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultSync {
@@ -338,7 +349,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			return a, nil
 		}
 	}
-	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync || userGrantObject(o) ||
+	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == intent.DefaultSync || userGrantObject(o) || apiControllerObject(o) ||
 		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {

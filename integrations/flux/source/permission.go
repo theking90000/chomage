@@ -8,6 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -34,6 +35,11 @@ func PermissionGrant(syncNS, name string, p editorapi.Permission, applicationUID
 		}
 		for _, resource := range resources {
 			rule.Resources = append(rule.Resources, editorapi.GitResource(group, resource))
+		}
+		if catalog.ExternalGroup(group) {
+			// Preflight keeps the same verb and name restrictions. The editor
+			// checks the qualified plural separately after loading the catalog.
+			rule.Resources = append(rule.Resources, editorapi.GitCatalog)
 		}
 		role.Rules = append(role.Rules, rule)
 	}

@@ -14,4 +14,4 @@ An application can ship with Chomage without being part of core. For example, th
 
 You can deploy [Applications](../resources/core/application.md) from other approved [Registries](../resources/core/registry.md) independently of the Chomage release. Each application runs with the access you grant it.
 
-Installing a third-party application doesn’t change which [resources](../resources/README.md) you can declare in your repository. The [application installer](../resources/core/application.md#chart-requirements) cannot install resource definitions.
+An application can supply its own resource definitions in its Helm chart. Import them with [`chomage create application-api`](../resources/core/application-api.md) to use them in your repository. The CLI keeps the definitions in Git so you can validate your declarations offline.

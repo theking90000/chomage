@@ -52,7 +52,7 @@ func parse(obj map[string]any) (definition, error) {
 		return definition{}, errors.New("invalid spec schema")
 	}
 	closeObjects(&contract)
-	return definition{k, &contract}, nil
+	return definition{k, &contract, s}, nil
 }
 
 // Kubernetes prunes undeclared fields. Reject them before publishing YAML
@@ -71,4 +71,18 @@ func closeObjects(s *spec.Schema) {
 	if s.AdditionalProperties != nil && s.AdditionalProperties.Schema != nil {
 		closeObjects(s.AdditionalProperties.Schema)
 	}
+}
+
+// ExternalGroup excludes built-in Kubernetes APIs and the platform's trust
+// boundaries. A CRD never authorizes access to an existing platform group.
+func ExternalGroup(group string) bool {
+	if !strings.Contains(group, ".") || len(validation.IsDNS1123Subdomain(group)) != 0 {
+		return false
+	}
+	for _, reserved := range []string{"chomage.dev", "k8s.io", "kubernetes.io", "fluxcd.io", "x-k8s.io"} {
+		if group == reserved || strings.HasSuffix(group, "."+reserved) {
+			return false
+		}
+	}
+	return true
 }

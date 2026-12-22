@@ -33,7 +33,7 @@ To change the message, edit `spec.values.message` and push the change to `main`.
 | `package.registry` | string | Yes | Name of the Registry. |
 | `package.name` | string | Yes | Chart path relative to the Registry’s repository prefix. |
 | `version` | string | Yes | Exact version such as `1.0.0` or `1.2.0-rc.1`. |
-| `digest` | string | For Chomage itself | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `digest` | string | For Chomage and [API providers](application-api.md) | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `values` | object | No | Helm values that override chart defaults. |
 | `values.machine` | string | No | Name of a [Machine](machine.md). The chart determines whether this affects scheduling. |
 | `namespace` | string | No | Workload group. Defaults to `default`. Use `isolated` for a dedicated namespace. |
@@ -54,7 +54,7 @@ Run `chomage create registry` to [select the first release](../../cli/init.md#ch
 
 ## Chart requirements
 
-Choose a chart that can run in a single namespace under the Restricted Pod Security standard. The [installer](../../../integrations/flux/resources/workload.go) can manage workloads, Services and Ingresses there. It cannot grant permissions, install CRDs or manage cluster-wide resources. If a chart needs those resources, arrange for them separately and disable their creation in the chart.
+Choose a chart that can run in a single namespace under the Restricted Pod Security standard. The [installer](../../../integrations/flux/resources/workload.go) can manage workloads, Services and Ingresses there. It cannot grant permissions, install CRDs or manage cluster-wide resources. If a chart supplies CRDs, import them with [`chomage create application-api`](application-api.md). Chomage configures Helm to skip CRD installation.
 
 ## Workload identity
 

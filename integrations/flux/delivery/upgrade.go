@@ -66,6 +66,12 @@ func key(o kubernetes.Object) string {
 // separately so a future renderer change cannot broaden this transition.
 func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	a, err := compareObject(c, o, live)
+	if err != nil && (o.Kind == "Role" && o.Metadata.Name == flux.Reconciler && o.Metadata.Namespace == intent.DefaultWorkloads ||
+		o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == flux.PermissionRules) {
+		if change := approvalChange(c, o, live); change != nil {
+			return change, nil
+		}
+	}
 	if err == nil || len(c.Applications) == 0 || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
 		o.APIVersion != rbac || o.Metadata.Namespace != intent.DefaultWorkloads {
 		return a, err
@@ -193,6 +199,9 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 // Check live permissions even when nothing needs repair. Only a verified
 // inventory supplies the identities for subsequent writes and verification.
 func (k *client) planInventory(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields) ([]action, error) {
+	if err := k.checkAPIGroups(ctx); err != nil {
+		return nil, err
+	}
 	plan, err := compareAll(k.config, objects, observed)
 	if err != nil {
 		return nil, err
@@ -408,12 +417,13 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return errors.New("cannot grant the CRD installer identity to an existing or unverifiable pod")
 		}
 	}
-	if slices.ContainsFunc(changes, func(a action) bool {
+	activation := slices.ContainsFunc(changes, func(a action) bool {
 		if a.object.Metadata.Name == flux.CRDInstaller || a.object.Metadata.Name == flux.SelfUpdate {
 			return false
 		}
 		return a.upgrade || a.create && (a.object.Kind == "Role" || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "ClusterRole")
-	}) {
+	})
+	if activation || slices.ContainsFunc(changes, func(a action) bool { return a.apiGrant }) {
 		// Never activate a dedicated impersonation account already used by
 		// a workload. A pod can request a token even when automount is off.
 		principals := [][2]string{{intent.DefaultSync, flux.Reconciler}}
@@ -432,7 +442,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 				return errors.New("cannot grant privileges to a service account with unverified pod use")
 			}
 		}
-		if len(k.config.Applications) == 0 {
+		if len(k.config.Applications) == 0 || !activation {
 			return nil
 		}
 		pending, err := k.list(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", "/apis/helm.toolkit.fluxcd.io/v2/namespaces/"+apps+"/helmreleases?limit=1")

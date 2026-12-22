@@ -209,7 +209,7 @@ func Reconcile(ctx context.Context, c intent.Config, source Source, state reconc
 // activate them. Revocations stay with the ordinary RoleBindings.
 func deliveryGroups(changes []action) ([][]action, error) {
 	kinds := []string{
-		"Namespace", "ConfigMap", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+		"Namespace", "CustomResourceDefinition", "ConfigMap", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
 		"ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding",
 		"Secret", "GitRepository", "OCIRepository",
 	}
@@ -221,7 +221,7 @@ func deliveryGroups(changes []action) ([][]action, error) {
 			platform = append(platform, a)
 		case a.object.Kind == "Kustomization":
 			instance = append(instance, a)
-		case a.upgrade && a.object.Kind == "Role":
+		case a.apiGrant || a.upgrade && a.object.Kind == "Role":
 			access = append(access, a)
 		case a.grantsSelfUpdate():
 			delegation = append(delegation, a)

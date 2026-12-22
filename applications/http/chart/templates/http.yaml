@@ -12,6 +12,10 @@ metadata:
     {{- toYaml $labels | nindent 4 }}
 data:
   message.txt: {{ .Values.message | quote }}
+  {{- if .Values.serveMessages }}
+  controller.cjs: |
+    {{- .Files.Get "controller.cjs" | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -46,6 +50,10 @@ spec:
       {{- toYaml $labels | nindent 6 }}
   template:
     metadata:
+      {{- if .Values.serveMessages }}
+      annotations:
+        checksum/controller: {{ .Files.Get "controller.cjs" | sha256sum | quote }}
+      {{- end }}
       labels:
         {{- toYaml $labels | nindent 8 }}
     spec:
@@ -65,13 +73,21 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        {{- if .Values.serveMessages }}
+        fsGroup: 65532
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: http
+          {{- if .Values.serveMessages }}
+          image: docker.io/library/node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+          command: ["node", "/www/controller.cjs"]
+          {{- else }}
           image: docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
-          imagePullPolicy: IfNotPresent
           command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          {{- end }}
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080
@@ -88,15 +104,34 @@ spec:
           resources:
             requests:
               cpu: 5m
-              memory: 16Mi
+              memory: {{ ternary "64Mi" "16Mi" .Values.serveMessages }}
             limits:
               cpu: 100m
-              memory: 32Mi
+              memory: {{ ternary "128Mi" "32Mi" .Values.serveMessages }}
           volumeMounts:
             - name: message
               mountPath: /www
               readOnly: true
+            {{- if .Values.serveMessages }}
+            - name: identity
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            {{- end }}
       volumes:
         - name: message
           configMap:
             name: {{ $name | quote }}
+        {{- if .Values.serveMessages }}
+        - name: identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        {{- end }}

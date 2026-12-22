@@ -20,6 +20,9 @@ func grantDescription(a action, change string) string {
 	if userGrantObject(a.object) {
 		return "KubernetesAccess/" + strings.TrimPrefix(a.object.Metadata.Name, accessPrefix) + " · " + change
 	}
+	if apiControllerObject(a.object) {
+		return "ApplicationAPI/" + strings.TrimPrefix(a.object.Metadata.Name, apiControllerPrefix) + " · " + change
+	}
 	if permissionObject(a.object) {
 		return "Permission/" + strings.TrimPrefix(a.object.Metadata.Name, source.PermissionPrefix) + " · " + change
 	}

@@ -17,6 +17,7 @@
       "description": "Machine name equal to the node's kubernetes.io/hostname label",
       "pattern": "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
     },
+    "serveMessages": { "type": "boolean" },
     "tolerateControlPlane": { "type": "boolean" }
   }
 }

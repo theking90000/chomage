@@ -2,6 +2,7 @@ package resources
 
 import (
 	"encoding/json"
+	"maps"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -67,9 +68,8 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	return objects
 }
 
-// The Permission schema belongs to the editor. Only the distribution knows
-// which groups and resources a rule can reference.
-func permissionAdmission() []kubernetes.Object {
+// Only bootstrap may admit new groups. Wildcards are limited to the distribution.
+func permissionAdmission(external map[string][]string) []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const admission = "admissionregistration.k8s.io/v1"
 	var permission intent.ResourceKind
@@ -86,6 +86,7 @@ func permissionAdmission() []kubernetes.Object {
 			groups[group] = append(groups[group], intent.EditorSubresources()...)
 		}
 	}
+	maps.Copy(groups, external)
 	allowed, err := json.Marshal(groups)
 	if err != nil {
 		panic(err)
@@ -93,12 +94,12 @@ func permissionAdmission() []kubernetes.Object {
 	check := `object.spec.rules.all(r, size(r.apiGroups) == 1 && size(r.resources) > 0 &&
  r.resources.all(res, res in ` + string(allowed) + `[?r.apiGroups[0]].orValue([])))`
 	return []kubernetes.Object{
-		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", PermissionRules, fields{"spec": fields{
+		approval(kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", PermissionRules, fields{"spec": fields{
 			"failurePolicy": "Fail",
 			"matchConstraints": fields{"matchPolicy": "Exact", "objectSelector": fields{}, "namespaceSelector": fields{},
 				"resourceRules": []fields{{"apiGroups": []string{permission.Group}, "apiVersions": []string{permission.Version}, "resources": []string{permission.Resource}, "operations": []string{"CREATE", "UPDATE"}, "scope": "Namespaced"}}},
 			"validations": []fields{{"expression": check, "reason": "Forbidden", "message": "Permission rules must use resources in their declared API group"}},
-		}}),
+		}}), external),
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", PermissionRules, fields{"spec": fields{
 			"policyName": PermissionRules, "validationActions": []string{"Deny"},
 		}}),

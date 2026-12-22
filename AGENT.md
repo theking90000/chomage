@@ -75,7 +75,7 @@ The Application controller never runs Helm itself. A missing HelmRelease can be 
 
 Keep the mail example hypothetical and outside this repository. Use the [HTTP example](applications/http/) for any temporary test CRDs.
 
-Build the [resource catalog](configuration/catalog/) from the CRDs [selected by the distribution](distribution/crds/owners.txt). Derive API identities, offline schema validation and grant targets from that catalog. Keep typed checks for relationships and behavior Chomage owns. Preserve offline recovery and transactional editing when extending the catalog. Never accept arbitrary manifests just because an Application supplies them.
+Start the [resource catalog](configuration/catalog/) with the CRDs [selected by the distribution](distribution/crds/owners.txt). Extend it for each Git revision with the reviewed [ApplicationAPIs](docs/resources/core/application-api.md) in that checkout. Derive API identities, offline schema validation and grant targets from that catalog. Keep typed checks for relationships and behavior Chomage owns. Preserve offline recovery and transactional editing when extending the catalog. Never accept arbitrary manifests just because an Application supplies them.
 
 **Separate installation from authority.** Registry approval establishes a trusted source. Installing an Application cannot by itself authorize cluster-wide schemas, access to credentials or writes to another Application's resources. An Application may describe its needs. Bootstrap must explicitly grant any additional privileges.
 

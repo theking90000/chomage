@@ -127,6 +127,10 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 			return deliveryState{}, fmt.Errorf("binding changed during verification, inspect %s %s", o.Kind, o.Metadata.Name)
 		}
 		switch o.Kind {
+		case "CustomResourceDefinition":
+			if field(condition(live, "Established"), "status") != "True" {
+				return deliveryState{"Application API " + o.Metadata.Name + " is not established, inspect CRD conditions and rerun chomage", blocked}, nil
+			}
 		case "GitRepository":
 			git = live
 		case "OCIRepository":

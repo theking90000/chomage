@@ -83,7 +83,7 @@ func TestInstanceGroupScope(t *testing.T) {
 	for _, kind := range intent.ResourceKinds() {
 		want[kind.Resource+"."+kind.Group] = true
 	}
-	for _, rule := range instanceRole(c).Fields["rules"].([]kubernetes.Fields) {
+	for _, rule := range instanceRole(c, nil).Fields["rules"].([]kubernetes.Fields) {
 		groups := rule["apiGroups"].([]string)
 		if len(groups) != 1 {
 			t.Fatal("cross-group grant", rule)

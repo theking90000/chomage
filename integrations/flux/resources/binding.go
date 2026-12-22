@@ -73,7 +73,7 @@ func PullSecret(namespace string, auth []byte) kubernetes.Object {
 
 // Keep each group's resources in its own rule. Combining the groups and
 // resources would authorize every pairing, including unrelated future APIs.
-func instanceRole(c intent.Config) kubernetes.Object {
+func instanceRole(c intent.Config, external map[string][]string) kubernetes.Object {
 	verbs := resourceVerbs()
 	var rules []kubernetes.Fields
 	var applications string
@@ -92,7 +92,10 @@ func instanceRole(c intent.Config) kubernetes.Object {
 	if len(c.Applications) != 0 && applications != "" {
 		rules = append(rules, kubernetes.Fields{"apiGroups": []string{intent.CoreGroup}, "resources": []string{applications}, "verbs": verbs})
 	}
-	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Reconciler, kubernetes.Fields{"rules": rules})
+	for _, group := range slices.Sorted(maps.Keys(external)) {
+		rules = append(rules, kubernetes.Fields{"apiGroups": []string{group}, "resources": external[group], "verbs": verbs})
+	}
+	return approval(kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultWorkloads, Reconciler, kubernetes.Fields{"rules": rules}), external)
 }
 
 // BindingResources contains platform objects only. Never serialize the returned
@@ -106,6 +109,8 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	verbs := resourceVerbs()
 	const rbac = "rbac.authorization.k8s.io"
 	objects := []kubernetes.Object{namespace(syncNS), namespace(apps)}
+	definitions, external := applicationDefinitions(c)
+	objects = append(objects, definitions...)
 	var dependencies []kustomizev1.DependencyReference
 	if c.PlatformRef() != "" {
 		for _, ns := range PlatformNamespaces() {
@@ -115,7 +120,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	objects = append(objects,
 		kubernetes.Resource("v1", "ServiceAccount", syncNS, Reconciler, kubernetes.Fields{"automountServiceAccountToken": false}),
-		instanceRole(c),
+		instanceRole(c, external),
 		kubernetes.Resource(rbac+"/v1", "RoleBinding", apps, Reconciler, kubernetes.Fields{
 			"roleRef":  kubernetes.Fields{"apiGroup": rbac, "kind": "Role", "name": Reconciler},
 			"subjects": []kubernetes.Fields{{"kind": "ServiceAccount", "name": Reconciler, "namespace": syncNS}},
@@ -133,7 +138,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	if c.PlatformRef() != "" {
 		objects = append(objects, crdResources()...)
-		objects = append(objects, permissionAdmission()...)
+		objects = append(objects, permissionAdmission(external)...)
 		objects = append(objects, operatorResources(verbs)...)
 		objects = append(objects, statusControllers()...)
 		objects = append(objects, editorResources(syncNS, verbs)...)

@@ -45,6 +45,9 @@ func (c Config) validateUpdatePolicies() error {
 			if _, ok := c.Applications[app]; !ok {
 				return fmt.Errorf("UpdatePolicy %s references missing Application %s", name, app)
 			}
+			if _, ownsAPI := c.ApplicationAPIs[app]; p.Mode == "Automatic" && ownsAPI {
+				return fmt.Errorf("UpdatePolicy %s must use Notify for Application %s, review its definitions with chomage create application-api", name, app)
+			}
 			if p.Mode == "Automatic" && c.Applications[app].Namespace == IsolatedNamespace {
 				return fmt.Errorf("UpdatePolicy %s must use Notify for isolated Application %s", name, app)
 			}

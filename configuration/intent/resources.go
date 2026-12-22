@@ -52,11 +52,12 @@ func content(r location, out any) error {
 func (f Files) Compile() (Config, error) { return f.compile(false) }
 func (f Files) Draft() (Config, error)   { return f.compile(true) }
 func (f Files) compile(draft bool) (Config, error) {
-	rr, err := f.resources()
+	rr, c, err := f.collection()
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Machines: map[string]Machine{}}
+	c.Machines = map[string]Machine{}
+	selected := c.Catalog()
 	keys, err := keysIn(rr)
 	if err != nil {
 		return Config{}, err
@@ -73,7 +74,7 @@ func (f Files) compile(draft bool) (Config, error) {
 		if id.GroupKind() == (GroupKind{CoreGroup, "Cluster"}) && keys == nil && !r.hasSpecField("repository") {
 			spec["repository"] = ""
 		}
-		if err := schemas.ValidateSpec(catalog.GroupKind(id.GroupKind()), spec); err != nil {
+		if err := selected.ValidateSpec(catalog.GroupKind(id.GroupKind()), spec); err != nil {
 			return Config{}, fmt.Errorf("%s document %d, %w", r.file, r.index+1, err)
 		}
 		if r.isKey() {
@@ -86,6 +87,8 @@ func (f Files) compile(draft bool) (Config, error) {
 			}
 		}
 		switch id.GroupKind() {
+		case GroupKind{CoreGroup, "ApplicationAPI"}:
+			// Already decoded during catalog selection.
 		case GroupKind{CoreGroup, "Cluster"}:
 			if c.Cluster.Name != "" {
 				return Config{}, errors.New("only one Cluster is allowed per instance")
@@ -270,6 +273,11 @@ func Split(c Config) (Files, error) {
 		}
 		if e := add("Application", name, path, a); e != nil {
 			return nil, e
+		}
+	}
+	for name, api := range c.ApplicationAPIs {
+		if err := add("ApplicationAPI", name, "app-"+name+".yaml", api); err != nil {
+			return nil, err
 		}
 	}
 	for name, policy := range c.UpdatePolicies {

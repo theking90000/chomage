@@ -42,7 +42,7 @@ Grants apply to the Application’s [runtime identity](../core/application.md#wo
 | `resourceNames` | list of strings | No | Restrict the rule to individual resources by name. Omit to cover all names. |
 | `verbs` | list of strings | Yes | Any combination of `get`, `list`, `create`, `patch` and `delete`. |
 
-A patch or deletion also requires `get`. A `list` rule cannot restrict names. Use `resources: ["*"]` only for reads across all base resource kinds in the group.
+A patch or deletion also requires `get`. A `list` rule cannot restrict names. Use `resources: ["*"]` only for reads across all base resource kinds in a distribution group. For an [ApplicationAPI](../core/application-api.md), name each resource explicitly, for example `apiGroups: [http.example.org]` with `resources: [httpmessages]`.
 
 Some changes require [additional permissions](../../../applications/editor/README.md#permissions). For example, editing an Application in a named group also requires the same write verb on `applications/namespace` for that group.
 

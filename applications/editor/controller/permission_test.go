@@ -21,6 +21,8 @@ func TestObservePermission(t *testing.T) {
 	ctx := t.Context()
 	p := editorapi.Permission{Application: "console", Rules: []editorapi.PermissionRule{{
 		APIGroups: []string{intent.CoreGroup}, Resources: []string{"*"}, Verbs: []string{"get"},
+	}, {
+		APIGroups: []string{"http.example.org"}, Resources: []string{"httpmessages"}, Verbs: []string{"get"}, ResourceNames: []string{"welcome"},
 	}}}
 	spec, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&p)
 	if err != nil {
@@ -58,6 +60,10 @@ func TestObservePermission(t *testing.T) {
 	}
 	check("BootstrapRequired")
 	role, binding := fluxsource.PermissionGrant(intent.DefaultSync, obj.GetName(), p, testApplicationUID)
+	if rule := role.Rules[1]; len(rule.Resources) != 2 || rule.Resources[0] != "httpmessages.http.example.org" ||
+		rule.Resources[1] != editorapi.GitCatalog || len(rule.ResourceNames) != 1 || rule.ResourceNames[0] != "welcome" {
+		t.Fatal("incorrect external grant", rule)
+	}
 	for _, name := range role.Rules[0].Resources {
 		if strings.ContainsAny(name, "*/") {
 			t.Fatal("base resource grant includes a wildcard or subresource")

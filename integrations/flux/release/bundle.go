@@ -23,19 +23,27 @@ const maxArchiveSize = 8 << 20
 // Check the layout consumed by the schema and component Kustomizations.
 // Publisher trust and the availability of child artifacts are separate checks.
 func compatible(layer []byte) (bool, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(layer))
+	raw, err := unpack(layer)
 	if err != nil {
 		return false, err
+	}
+	return validResources(raw)
+}
+
+func unpack(layer []byte) ([]byte, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(layer))
+	if err != nil {
+		return nil, err
 	}
 	defer gz.Close()
 	raw, err := io.ReadAll(io.LimitReader(gz, maxArchiveSize+1))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if len(raw) > maxArchiveSize {
-		return false, errors.New("release archive exceeds inspection limit")
+		return nil, errors.New("release archive exceeds inspection limit")
 	}
-	return validResources(raw)
+	return raw, nil
 }
 
 func validResources(raw []byte) (bool, error) {

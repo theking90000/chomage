@@ -64,7 +64,9 @@ func (c permissionController) observe(ctx context.Context, obj *unstructured.Uns
 	}
 	spec, _ := obj.Object["spec"].(fields)
 	var p editorapi.Permission
-	if !intent.Name(obj.GetName()) || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || intent.ValidatePermission(p) != nil {
+	// Admission has checked external resource names. This controller only
+	// compares the explicit rules with the grants approved by bootstrap.
+	if !intent.Name(obj.GetName()) || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || intent.ValidateAdmittedPermission(p) != nil {
 		return status("False", "InvalidPermission", "Check the Application name and editor rules")
 	}
 	app := controller.Resource("Application")

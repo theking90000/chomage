@@ -30,7 +30,7 @@ func admissionProgram(t *testing.T, expression string) cel.Program {
 
 func TestPermissionAdmission(t *testing.T) {
 	type fields = kubernetes.Fields
-	spec := permissionAdmission()[0].Fields["spec"].(fields)
+	spec := permissionAdmission(nil)[0].Fields["spec"].(fields)
 	program := admissionProgram(t, spec["validations"].([]fields)[0]["expression"].(string))
 	check := func(groups, resources []string, want bool) {
 		t.Helper()
@@ -49,6 +49,13 @@ func TestPermissionAdmission(t *testing.T) {
 	check([]string{intent.CoreGroup}, []string{"machines", "networks"}, false)
 	check([]string{intent.CoreGroup, intent.NetworkingGroup}, []string{"machines"}, false)
 	check([]string{"unknown.example.org"}, []string{"*"}, false)
+	check([]string{"http.example.org"}, []string{"httpmessages"}, false)
+	spec = permissionAdmission(map[string][]string{"http.example.org": {"httpmessages"}})[0].Fields["spec"].(fields)
+	program = admissionProgram(t, spec["validations"].([]fields)[0]["expression"].(string))
+	check([]string{"http.example.org"}, []string{"httpmessages"}, true)
+	check([]string{"http.example.org"}, []string{"*"}, false)
+	check([]string{"http.example.org"}, []string{"machines"}, false)
+	check([]string{intent.CoreGroup}, []string{"httpmessages"}, false)
 }
 
 func TestSchemaInstaller(t *testing.T) {

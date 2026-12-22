@@ -6,6 +6,6 @@ spec:
   package:
     registry: chomage
     name: charts/http
-  version: 1.0.0
+  version: 1.1.0
   values:
     message: Hello from Git

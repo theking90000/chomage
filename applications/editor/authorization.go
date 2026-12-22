@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 	auth "k8s.io/api/authentication/v1"
@@ -48,11 +49,44 @@ type permission struct {
 	verb, subresource string
 }
 
-func (s *server) check(ctx context.Context, subject authz.SubjectAccessReviewSpec, p permission) error {
-	resource := intent.ResourceName(p.id.Group, p.id.Kind)
-	if resource == "" {
-		return errAccess
+func readPermission(id editor.Identity) permission {
+	verb := "list"
+	if id.Name != "" {
+		verb = "get"
 	}
+	return permission{id, verb, ""}
+}
+
+// Before fetching Git, require at least one list grant for aggregate reads
+// and check every requested operation otherwise. An external kind's plural
+// is known only after fetching the instance, so this check cannot authorize
+// a response, a preview or a commit.
+func (s *server) preflight(ctx context.Context, subject authz.SubjectAccessReviewSpec, id editor.Identity, checks []permission) error {
+	if len(checks) == 0 {
+		if id.Kind == "" {
+			for _, k := range intent.ResourceKinds() {
+				if err := s.review(ctx, subject, readPermission(id), editorapi.GitResource(k.Group, k.Resource)); err != errAccess {
+					return err
+				}
+			}
+		}
+		checks = []permission{readPermission(id)}
+	}
+	for _, p := range checks {
+		resource := editorapi.GitCatalog
+		if plural := intent.ResourceName(p.id.Group, p.id.Kind); plural != "" {
+			resource = editorapi.GitResource(p.id.Group, plural)
+		} else if p.id.Kind != "" && !catalog.ExternalGroup(p.id.Group) {
+			return errAccess
+		}
+		if err := s.review(ctx, subject, p, resource); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *server) review(ctx context.Context, subject authz.SubjectAccessReviewSpec, p permission, resource string) error {
 	// The instance sync namespace holds the editor grants. Only TokenReview
 	// supplies the subject and only the installed binding supplies the scope.
 	if s.binding.Namespace == "" {
@@ -60,7 +94,7 @@ func (s *server) check(ctx context.Context, subject authz.SubjectAccessReviewSpe
 	}
 	subject.ResourceAttributes = &authz.ResourceAttributes{
 		Namespace: s.binding.Namespace, Group: editorapi.GitGroup, Version: "v1", Verb: p.verb,
-		Resource: editorapi.GitResource(p.id.Group, resource), Name: p.id.Name, Subresource: p.subresource,
+		Resource: resource, Name: p.id.Name, Subresource: p.subresource,
 	}
 	review := authz.SubjectAccessReview{Spec: subject}
 	if s.kube.Create(ctx, &review) != nil || review.Status.EvaluationError != "" {
@@ -72,24 +106,33 @@ func (s *server) check(ctx context.Context, subject authz.SubjectAccessReviewSpe
 	return nil
 }
 
-// An aggregate list checks each kind once, even when it has no declarations.
+type authorization struct {
+	*server
+	schemas *catalog.Catalog
+}
+
+func (s authorization) check(ctx context.Context, subject authz.SubjectAccessReviewSpec, p permission) error {
+	k := s.schemas.Lookup(catalog.GroupKind(p.id.GroupKind()))
+	if k.Resource == "" {
+		return errAccess
+	}
+	return s.review(ctx, subject, p, editorapi.GitResource(k.Group, k.Resource))
+}
+
+// An aggregate list checks each kind, even when it has no declarations.
 // A named read never inherits list authorization or discloses a denied name.
 type visibility struct {
-	kinds      map[intent.GroupKind]bool
+	kinds      map[intent.GroupKind]string
 	ciphertext bool
 }
 
-func (s *server) reads(ctx context.Context, subject authz.SubjectAccessReviewSpec, id editor.Identity) (visibility, error) {
-	view := visibility{kinds: map[intent.GroupKind]bool{}}
+func (s authorization) reads(ctx context.Context, subject authz.SubjectAccessReviewSpec, id editor.Identity) (visibility, error) {
+	view := visibility{kinds: map[intent.GroupKind]string{}}
 	if id.Kind != "" {
-		verb := "list"
-		if id.Name != "" {
-			verb = "get"
-		}
-		if err := s.check(ctx, subject, permission{id, verb, ""}); err != nil {
+		if err := s.check(ctx, subject, readPermission(id)); err != nil {
 			return view, err
 		}
-		view.kinds[id.GroupKind()] = true
+		view.kinds[id.GroupKind()] = s.schemas.Lookup(catalog.GroupKind(id.GroupKind())).APIVersion()
 		if id.Group == intent.CoreGroup && id.Kind == "Key" && id.Name != "" {
 			err := s.check(ctx, subject, permission{id, "get", "ciphertext"})
 			if err == errReview {
@@ -98,14 +141,14 @@ func (s *server) reads(ctx context.Context, subject authz.SubjectAccessReviewSpe
 			view.ciphertext = err == nil
 		}
 	} else {
-		for _, kind := range intent.ResourceKinds() {
+		for _, kind := range s.schemas.Kinds() {
 			id := editor.Identity{Group: kind.Group, Kind: kind.Kind}
 			err := s.check(ctx, subject, permission{id, "list", ""})
 			if err == errReview {
 				return view, err
 			}
 			if err == nil {
-				view.kinds[id.GroupKind()] = true
+				view.kinds[id.GroupKind()] = kind.APIVersion()
 			}
 		}
 	}
@@ -122,7 +165,7 @@ func requested(ops []editor.Operation) ([]permission, error) {
 	var checks []permission
 	for _, op := range ops {
 		id := op.Identity()
-		if !intent.Name(id.Name) || intent.ResourceName(id.Group, id.Kind) == "" {
+		if !intent.Name(id.Name) || id.Group == "" || id.Kind == "" || id.Group == intent.CoreGroup && id.Kind == "ApplicationAPI" {
 			return nil, errAccess
 		}
 		switch op.Op {
@@ -138,7 +181,7 @@ func requested(ops []editor.Operation) ([]permission, error) {
 	return checks, nil
 }
 
-func (s *server) require(ctx context.Context, subject authz.SubjectAccessReviewSpec, checks []permission) error {
+func (s authorization) require(ctx context.Context, subject authz.SubjectAccessReviewSpec, checks []permission) error {
 	for _, p := range checks {
 		err := s.check(ctx, subject, p)
 		// In named groups the updater can only advance pins. A caller
@@ -210,6 +253,11 @@ func additional(before, after specs, ops []editor.Operation) ([]permission, erro
 				}
 			}
 		case intent.GroupKind{Group: intent.CoreGroup, Kind: "Application"}:
+			// A second Registry may resolve to the same chart path with a
+			// different credential. Keep the approved package reference intact.
+			if before[intent.ID("ApplicationAPI", id.Name)] != nil && !reflect.DeepEqual(old["package"], next["package"]) {
+				return nil, errAccess
+			}
 			if check, err := applicationAccess(id, old, next, op.Op); err != nil {
 				return nil, err
 			} else if check.verb != "" {

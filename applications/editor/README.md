@@ -10,6 +10,8 @@ Use `https://chomage-editor.chomage-editor.svc` with `ca.crt` from ConfigMap `ch
 
 [TokenReview](https://kubernetes.io/docs/concepts/security/service-accounts/) verifies the caller. For each permission the editor sends a [SubjectAccessReview](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/) with the authenticated identity, groups and extra attributes. Checks target the `git.chomage.dev` group, version `v1`, in the instance sync namespace. The editor qualifies each [resource's plural name](../../docs/resources/README.md) with its API group, for example `networkmembers.networking.chomage.dev` or `keys.chomage.dev/ciphertext`. These grants apply only to Git.
 
+For [Application APIs](../../docs/resources/core/application-api.md), bootstrap includes `catalog` in the same rule as the qualified resource. The editor checks this grant before fetching Git to resolve the requested kind. It then checks the exact resource and operation before returning data or accepting an edit.
+
 ### Permissions
 
 Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. Each binding selects the UID-specific runtime ServiceAccount of an isolated Application. The `permissions` resource follows the same checks as any other declaration. Only a bootstrap run changes live grants.
@@ -21,6 +23,7 @@ Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. E
 | Create | `create` on the requested resource. |
 | Patch or delete | `get` and the corresponding `patch` or `delete` on the name. |
 | Edit a named-group Application | Also require the same write verb on `applications/namespace` for the logical group. The updater can patch just the version and digest with `applications/pin`. |
+| Edit an ApplicationAPI | Use the CLI or trusted Git directly. The editor rejects changes. |
 | Edit an isolated Application | Use trusted Git directly. The editor rejects changes. |
 | Edit an Automatic UpdatePolicy | Also require Application patch authority for the old and new automatic targets, including their namespace or platform checks. |
 | Edit `Application/chomage` or a selected platform Registry | Also require the same verb on `applications/platform` or `registries/platform`. |

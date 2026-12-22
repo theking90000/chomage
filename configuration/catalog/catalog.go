@@ -1,4 +1,4 @@
-// Package catalog reads declaration contracts from the CRDs selected for a distribution.
+// Package catalog reads declaration contracts from distribution and Application CRDs.
 package catalog
 
 import (
@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/kube-openapi/pkg/validation/spec"
 	"k8s.io/kube-openapi/pkg/validation/strfmt"
 	"k8s.io/kube-openapi/pkg/validation/validate"
@@ -33,17 +34,29 @@ func (d ResourceKind) APIVersion() string {
 type definition struct {
 	kind ResourceKind
 	spec *spec.Schema
+	crd  *v1.CustomResourceDefinitionSpec
 }
 
-// A Catalog is immutable. No instance file or live discovery result can add a kind.
+// ApplicationDefinition binds a validated CRD to its declaring Application.
+type ApplicationDefinition struct {
+	Application, Name string
+	Spec              v1.CustomResourceDefinitionSpec
+}
+
+// A Catalog is immutable and scoped to one approved selection.
 type Catalog struct {
-	byKind map[GroupKind]definition
-	kinds  []ResourceKind
+	byKind       map[GroupKind]definition
+	kinds        []ResourceKind
+	applications []ApplicationDefinition
 }
 
 // New accepts one namespaced CRD per file. Matching and ordering are independent
 // of filenames. A conflict rejects the whole selection before it can grant access.
 func New(files map[string][]byte) (*Catalog, error) {
+	return read(files, false)
+}
+
+func read(files map[string][]byte, external bool) (*Catalog, error) {
 	if len(files) == 0 {
 		return nil, errors.New("empty schema selection")
 	}
@@ -55,6 +68,12 @@ func New(files map[string][]byte) (*Catalog, error) {
 		if dec.Decode(&obj) != nil || dec.Decode(new(any)) != io.EOF {
 			return nil, fmt.Errorf("%s must contain one CRD", path)
 		}
+		if external {
+			meta, _ := obj["metadata"].(map[string]any)
+			if len(meta) != 1 || meta["name"] == nil || len(obj) != 4 {
+				return nil, fmt.Errorf("%s must contain only apiVersion, kind, metadata.name and spec", path)
+			}
+		}
 		d, err := parse(obj)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -64,6 +83,9 @@ func New(files map[string][]byte) (*Catalog, error) {
 		name := k.Resource + "." + k.Group
 		if _, exists := c.byKind[id]; exists || names[name] {
 			return nil, fmt.Errorf("conflicting schema for %s or %s/%s", name, k.Group, k.Kind)
+		}
+		if !external {
+			d.crd = nil
 		}
 		c.byKind[id] = d
 		names[name] = true
@@ -90,4 +112,53 @@ func (c *Catalog) ValidateSpec(id GroupKind, data map[string]any) error {
 		return fmt.Errorf("spec does not match the %s %s schema", d.kind.APIVersion(), id.Kind)
 	}
 	return nil
+}
+
+func (c *Catalog) GroupResources(group string) []string {
+	var resources []string
+	for _, d := range c.kinds {
+		if d.Group == group {
+			resources = append(resources, d.Resource)
+		}
+	}
+	return resources
+}
+
+// Extend builds a private catalog for one Git revision. A group has exactly
+// one owner, even when two charts define different kinds in that group.
+func (c *Catalog) Extend(owners map[string][]string) (*Catalog, error) {
+	if len(owners) == 0 {
+		return c, nil
+	}
+	out := &Catalog{byKind: maps.Clone(c.byKind), kinds: slices.Clone(c.kinds), applications: slices.Clone(c.applications)}
+	for _, owner := range slices.Sorted(maps.Keys(owners)) {
+		defs := map[string][]byte{}
+		for i, raw := range owners[owner] {
+			defs[fmt.Sprintf("definition %d", i+1)] = []byte(raw)
+		}
+		extra, err := read(defs, true)
+		if err != nil {
+			return nil, fmt.Errorf("ApplicationAPI %s, %w", owner, err)
+		}
+		for _, k := range extra.kinds {
+			if !ExternalGroup(k.Group) || len(out.GroupResources(k.Group)) != 0 {
+				return nil, fmt.Errorf("ApplicationAPI %s, group %s is reserved or already owned", owner, k.Group)
+			}
+			spec := extra.byKind[GroupKind{k.Group, k.Kind}].crd
+			out.applications = append(out.applications, ApplicationDefinition{owner, k.Resource + "." + k.Group, *spec})
+		}
+		maps.Copy(out.byKind, extra.byKind)
+		out.kinds = append(out.kinds, extra.kinds...)
+	}
+	return out, nil
+}
+
+// ApplicationDefinitions returns only the APIs installed by bootstrap.
+// Never let Kubernetes defaulting mutate the catalog.
+func (c *Catalog) ApplicationDefinitions() []ApplicationDefinition {
+	result := slices.Clone(c.applications)
+	for i := range result {
+		result[i].Spec = *result[i].Spec.DeepCopy()
+	}
+	return result
 }

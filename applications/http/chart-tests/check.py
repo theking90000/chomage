@@ -82,12 +82,39 @@ class HTTPChart(unittest.TestCase):
         self.assertEqual(pod["tolerations"], [{"key": "node-role.kubernetes.io/control-plane",
                          "operator": "Exists", "effect": "NoSchedule"}])
 
+    def test_message_controller(self):
+        registry, app = yaml.safe_load_all((ROOT / "examples/controller.yaml").read_text())
+        spec = app["spec"]
+        self.assertEqual(spec["namespace"], "isolated")
+        self.assertEqual(spec["package"]["registry"], registry["metadata"]["name"])
+        self.assertEqual(spec["version"], APP["spec"]["version"])
+        objects = self.render(**spec["values"])
+        self.assertEqual(set(objects), {"Deployment", "Service", "ConfigMap"})
+        definition = yaml.safe_load(helm("show", "crds", self.archive))
+        message = yaml.safe_load((ROOT / "examples/hello.yaml").read_text())
+        self.assertEqual(definition["spec"]["names"]["kind"], message["kind"])
+        self.assertEqual(definition["spec"]["group"] + "/" + definition["spec"]["versions"][0]["name"],
+                         message["apiVersion"])
+        script = objects["ConfigMap"]["data"]["controller.cjs"]
+        self.assertEqual(script, (ROOT / "chart/controller.cjs").read_text())
+        pod = objects["Deployment"]["spec"]["template"]["spec"]
+        self.assertFalse(pod["automountServiceAccountToken"])
+        [container] = pod["containers"]
+        self.assertRegex(container["image"], r"^docker.io/library/node:.+@sha256:[0-9a-f]{64}$")
+        self.assertEqual(container["command"], ["node", "/www/controller.cjs"])
+        self.assertEqual(container["readinessProbe"]["httpGet"]["path"], "/message.txt")
+        self.assertTrue(container["volumeMounts"][1]["readOnly"])
+        token, ca = pod["volumes"][1]["projected"]["sources"]
+        self.assertEqual(token["serviceAccountToken"], {"path": "token", "expirationSeconds": 3600})
+        self.assertEqual(ca["configMap"]["name"], "kube-root-ca.crt")
+        subprocess.run(["node", ROOT / "chart-tests/controller.test.cjs"], check=True)
+
     def test_invalid_values(self):
         for body in ["", " ", "two\nlines", "a" * 201, "é" * 101, 42, False]:
             with self.subTest(message=body):
                 self.render(reject=True, message=body)
         for override in [{"machine": "../node"}, {"machine": "A"}, {"machine": ""},
-                         {"tolerateControlPlane": "true"}, {"service": "NodePort"},
+                         {"serveMessages": "true"}, {"tolerateControlPlane": "true"}, {"service": "NodePort"},
                          {"image": "untrusted:latest"}, {"privileged": True}]:
             with self.subTest(values=override):
                 self.render(reject=True, **override)

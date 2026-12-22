@@ -6,6 +6,10 @@ import "strings"
 // GitGroup is reserved for editor authorization. It grants no access to live resources.
 const GitGroup = "git.chomage.dev"
 
+// GitCatalog permits looking up a kind before its qualified resource name
+// is known. No declaration can match this unqualified target.
+const GitCatalog = "catalog"
+
 // GitResource qualifies the plural while preserving Kubernetes subresource syntax.
 func GitResource(group, resource string) string {
 	name, suffix, subresource := strings.Cut(resource, "/")

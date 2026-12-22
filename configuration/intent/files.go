@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/theking90000/chomage/configuration/catalog"
 )
 
 // These are default *output* names only. Discovery never uses them to infer
@@ -181,7 +183,7 @@ type location struct {
 
 // Parse every document before exposing a lookup result. A repeated identity
 // is an error, even if the second copy is identical or in the same file.
-func (f Files) resources() ([]location, error) {
+func (f Files) documents() ([]location, error) {
 	if len(f) == 0 || len(f) > MaxFiles {
 		return nil, errors.New("invalid number of YAML files")
 	}
@@ -222,12 +224,6 @@ func (f Files) resources() ([]location, error) {
 				}
 			}
 			id := doc.ID()
-			if doc.APIVersion != id.GroupKind().APIVersion() {
-				if want := APIVersion(id.Kind); want != "" {
-					return nil, fmt.Errorf("%s document %d, %s requires apiVersion %s", path, i+1, id.Kind, want)
-				}
-				return nil, fmt.Errorf("%s document %d, unknown resource kind", path, i+1)
-			}
 			if err := checkTree(id.GroupKind(), &node); err != nil {
 				return nil, fmt.Errorf("%s, %w", path, err)
 			}
@@ -342,18 +338,19 @@ func (f Files) Declare(kind, name string, spec any, keys ...Resource[Key]) (stri
 
 // StageDeclaration uses the same placement rules for CLI and API requests.
 func (f Files) StageDeclaration(id ResourceID, spec any, keys ...Resource[Key]) (string, error) {
-	if ResourceName(id.Group, id.Kind) == "" {
-		return "", errors.New("unknown resource group or kind")
-	}
 	kind, name := id.Kind, id.Name
 	if f == nil || !Name(name) {
 		return "", errors.New("expected a short DNS label for the resource name")
 	}
-	rr, err := f.resources()
+	rr, c, err := f.collection()
 	if err != nil {
 		return "", err
 	}
-	doc, err := Encode(Resource[any]{id.GroupKind().APIVersion(), kind, Metadata{Name: name}, spec})
+	version := c.Catalog().Lookup(catalog.GroupKind(id.GroupKind())).APIVersion()
+	if version == "" {
+		return "", errors.New("unknown resource group or kind")
+	}
+	doc, err := Encode(Resource[any]{version, kind, Metadata{Name: name}, spec})
 	if err != nil {
 		return "", err
 	}
@@ -367,6 +364,8 @@ func (f Files) StageDeclaration(id ResourceID, spec any, keys ...Resource[Key]) 
 	}]
 	var parent ResourceID
 	switch id.GroupKind() {
+	case GroupKind{CoreGroup, "ApplicationAPI"}:
+		parent = ID("Application", name)
 	case GroupKind{NetworkingGroup, "NetworkMember"}, GroupKind{CoreGroup, "ClusterMember"},
 		GroupKind{NetworkingGroup, "ClusterAccess"}, GroupKind{EditorGroup, "Permission"}, GroupKind{UpdaterGroup, "UpdatePolicy"}:
 		if yaml.Unmarshal(doc, &owner) != nil {

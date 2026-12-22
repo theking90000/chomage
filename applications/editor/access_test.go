@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestEditorBoundary(t *testing.T) {
 	ctx := t.Context()
 	user := auth.UserInfo{Username: "system:serviceaccount:trusted:client", UID: "client-uid", Groups: []string{"system:serviceaccounts"}, Extra: map[string]auth.ExtraValue{"example": {"value"}}}
 	api := &reviewer{status: auth.TokenReviewStatus{Authenticated: true, User: user}}
-	s := server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}
+	s := authorization{&server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}, intent.Config{}.Catalog()}
 	if _, err := s.authenticate(ctx, "Bearer token"); err == nil {
 		t.Fatal("accepted default API audience")
 	}
@@ -55,7 +56,7 @@ func TestEditorBoundary(t *testing.T) {
 		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == "networkmembers.networking.chomage.dev" && a.Verb == "list" || a.Resource == "keys.chomage.dev" && a.Name == "peer" && a.Verb == "get" && a.Subresource == ""}
 	}
 	view, err := s.reads(ctx, subject, editor.Identity{})
-	if err != nil || len(view.kinds) != 1 || !view.kinds[intent.GroupKind{Group: intent.NetworkingGroup, Kind: "NetworkMember"}] {
+	if err != nil || len(view.kinds) != 1 || view.kinds[intent.GroupKind{Group: intent.NetworkingGroup, Kind: "NetworkMember"}] == "" {
 		t.Fatal("incorrect aggregate list", err)
 	}
 	// The same kind and name in a different group must never inherit list access.
@@ -88,6 +89,62 @@ func TestEditorBoundary(t *testing.T) {
 	subject.UID = "replaced"
 	if s.approval(subject, grant{}, "base", nil) == approval {
 		t.Fatal("replaced account inherited review")
+	}
+}
+
+func TestExternalEditorAccess(t *testing.T) {
+	raw, err := os.ReadFile("../http/chart/crds/httpmessages.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas, err := intent.ApplicationCatalog(map[string]intent.ApplicationAPI{"web": {Definitions: []string{string(raw)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	subject := authz.SubjectAccessReviewSpec{}
+	id := editor.Identity{Group: "http.example.org", Kind: "HTTPMessage", Name: "welcome"}
+	api := &reviewer{}
+	s := authorization{&server{binding: client.ObjectKey{Namespace: "sync"}, kube: api}, schemas}
+	allowed := false
+	api.decide = func(spec authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus {
+		a := spec.ResourceAttributes
+		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == editorapi.GitCatalog ||
+			allowed && a.Group == editorapi.GitGroup && a.Resource == "httpmessages.http.example.org" &&
+				(a.Verb == "list" || a.Name == id.Name && (a.Verb == "get" || a.Verb == "patch"))}
+	}
+	checks, err := requested([]editor.Operation{{Group: id.Group, Kind: id.Kind, Name: id.Name, Op: "patch"}})
+	if err != nil || len(checks) != 2 || s.preflight(ctx, subject, editor.Identity{}, checks) != nil {
+		t.Fatal("external patch should reach the instance catalog", err)
+	}
+	if s.require(ctx, subject, checks) != errAccess {
+		t.Fatal("catalog lookup authorized an edit")
+	}
+	if _, err := s.reads(ctx, subject, id); err != errAccess {
+		t.Fatal("catalog lookup authorized a named read")
+	}
+	allowed = true
+	if err := s.require(ctx, subject, checks); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.reads(ctx, subject, editor.Identity{})
+	if err != nil || len(view.kinds) != 1 || view.kinds[id.GroupKind()] != "http.example.org/v1alpha1" {
+		t.Fatal("incorrect external visibility", err)
+	}
+	s.schemas = intent.Config{}.Catalog()
+	if s.require(ctx, subject, checks) != errAccess {
+		t.Fatal("a stale grant authorized an unknown resource")
+	}
+	for _, op := range []string{"create", "patch", "delete"} {
+		if _, err := requested([]editor.Operation{{Group: intent.CoreGroup, Kind: "ApplicationAPI", Name: "web", Op: op}}); err != errAccess {
+			t.Fatal("allowed an ApplicationAPI edit", op)
+		}
+	}
+	app, lock := intent.ID("Application", "web"), intent.ID("ApplicationAPI", "web")
+	before := specs{app: {"package": map[string]any{"registry": "original", "name": "charts/http"}}, lock: {}}
+	after := specs{app: {"package": map[string]any{"registry": "alias", "name": "charts/http"}}, lock: {}}
+	if _, err := additional(before, after, []editor.Operation{{Group: app.Group, Kind: app.Kind, Name: app.Name, Op: "patch"}}); err != errAccess {
+		t.Fatal("changed the Registry of an approved API provider")
 	}
 }
 

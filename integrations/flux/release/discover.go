@@ -215,40 +215,38 @@ func failure(ctx context.Context, err error, action string) error {
 	return fmt.Errorf("cannot %s, check registry connectivity, pull access and artifact integrity", action)
 }
 
-// Only a verified, incompatible artifact allows trying the next tag.
-func inspect(ctx context.Context, repo *remote.Repository, ref string, platform bool) (string, string, error) {
+// Resolve once, then fetch the manifest and all its content by digest.
+func manifest(ctx context.Context, repo *remote.Repository, ref string) (oci.Manifest, string, error) {
+	var m oci.Manifest
 	desc, err := repo.Resolve(ctx, ref)
 	if err != nil {
-		return "", "", err
+		return m, "", err
+	}
+	if intent.Digest(ref) && desc.Digest.String() != ref {
+		return m, "", content.ErrMismatchedDigest
 	}
 	raw, err := fetch(ctx, repo.Manifests(), desc)
-	if err != nil {
+	if err != nil || desc.MediaType != oci.MediaTypeImageManifest {
+		return m, "", err
+	}
+	if json.Unmarshal(raw, &m) != nil || m.SchemaVersion != 2 || !intent.Digest(m.Config.Digest.String()) || m.Config.Size < 0 {
+		return m, "", errors.New("invalid OCI manifest")
+	}
+	return m, desc.Digest.String(), nil
+}
+
+// Only a verified, incompatible artifact allows trying the next tag.
+func inspect(ctx context.Context, repo *remote.Repository, ref string, platform bool) (string, string, error) {
+	m, digest, err := manifest(ctx, repo, ref)
+	if err != nil || digest == "" {
 		return "", "", err
 	}
-	if desc.MediaType != oci.MediaTypeImageManifest {
-		return "", "", nil
-	}
-	var m oci.Manifest
-	if json.Unmarshal(raw, &m) != nil || m.SchemaVersion != 2 || !intent.Digest(m.Config.Digest.String()) || m.Config.Size < 0 {
-		return "", "", errors.New("invalid OCI manifest")
-	}
 	if !platform {
-		if m.Config.MediaType != "application/vnd.cncf.helm.config.v1+json" || !slices.ContainsFunc(m.Layers, func(d oci.Descriptor) bool {
-			return d.MediaType == "application/vnd.cncf.helm.chart.content.v1.tar+gzip" && intent.Digest(d.Digest.String()) && d.Size > 0
-		}) {
-			return "", "", nil
-		}
-		raw, err := fetch(ctx, repo.Blobs(), m.Config)
-		if err != nil {
+		chart, layer, err := helmChart(ctx, repo, m)
+		if err != nil || layer.Digest == "" {
 			return "", "", err
 		}
-		var chart struct {
-			Version string `json:"version"`
-		}
-		if err := json.Unmarshal(raw, &chart); err != nil {
-			return "", "", err
-		}
-		return chart.Version, desc.Digest.String(), nil
+		return chart.Version, digest, nil
 	}
 	if m.Config.MediaType != "application/vnd.cncf.flux.config.v1+json" ||
 		len(m.Layers) != 1 || m.Layers[0].MediaType != "application/vnd.cncf.flux.content.v1.tar+gzip" {
@@ -265,7 +263,7 @@ func inspect(ctx context.Context, repo *remote.Repository, ref string, platform 
 	if !ok {
 		return "", "", nil
 	}
-	return m.Annotations[oci.AnnotationVersion], desc.Digest.String(), nil
+	return m.Annotations[oci.AnnotationVersion], digest, nil
 }
 
 func fetch(ctx context.Context, source content.Fetcher, desc oci.Descriptor) ([]byte, error) {

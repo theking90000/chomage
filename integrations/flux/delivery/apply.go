@@ -21,7 +21,7 @@ var errOperatorPending = errors.New("self-update grant withheld")
 
 // Check the approved sources before either permission grant and again at dispatch.
 func (a action) requiresCurrentSources() bool {
-	return a.upgrade || a.grantsSelfUpdate()
+	return a.upgrade || a.apiGrant || a.grantsSelfUpdate()
 }
 
 // Only wait on reads. Flux may need a reconciliation interval to fetch a new revision.
@@ -36,7 +36,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 	var sources []kubernetes.Object
 	for _, o := range k.desired() {
 		if o.Kind == "GitRepository" ||
-			grant && (o.Kind == "Kustomization" || o.Kind == "OCIRepository") {
+			grant && (o.Kind == "Kustomization" || o.Kind == "OCIRepository") || a.prune && o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding {
 			sources = append(sources, o)
 		}
 	}
@@ -95,7 +95,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	var dependencies []kubernetes.Object
 	for _, o := range k.desired() {
 		// The platform sync precedes the instance sync. Delegation comes last.
-		if (a.object.Kind == "Kustomization" || a.upgrade) && (action{object: o}).grantsSelfUpdate() {
+		if (a.object.Kind == "Kustomization" || a.upgrade || a.apiGrant) && (action{object: o}).grantsSelfUpdate() {
 			continue
 		}
 		if a.object.Kind == "Kustomization" && a.object.Metadata.Name != flux.Binding && (o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding || o.Metadata.Name == flux.Reconciler) {
@@ -146,7 +146,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			return errConcurrent
 		}
 		grantSource := a.grantsSelfUpdate() && (o.Kind == "GitRepository" || o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding)
-		upgradeSource := a.upgrade && o.Kind == "GitRepository"
+		upgradeSource := (a.upgrade || a.apiGrant) && o.Kind == "GitRepository" || a.prune && o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding
 		if (grantSource || upgradeSource) && !current(live, o.Kind, k.fluxRevision(k.revision)) {
 			if state := fluxWait(live, k.fluxRevision(k.revision), o.Kind); state.stop != "" {
 				return state
@@ -188,11 +188,23 @@ func (k client) applyGroup(ctx context.Context, group []action) error {
 	// Recheck remote main after waiting for Flux and before expanding access.
 	if group[0].requiresCurrentSources() || slices.ContainsFunc(group, func(ch action) bool {
 		o := ch.object
-		return o.Metadata.Name == flux.PermissionController || o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == flux.Updater &&
+		return o.Kind == "CustomResourceDefinition" || o.Metadata.Name == flux.PermissionRules || o.Metadata.Name == flux.PermissionController || o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == flux.Updater &&
 			(o.Kind == "Role" || o.Kind == "RoleBinding")
 	}) {
 		if err := k.checkSource(ctx); err != nil {
 			return err
+		}
+	}
+	if slices.ContainsFunc(group, func(a action) bool {
+		return a.object.Kind == "CustomResourceDefinition" || a.object.Metadata.Name == flux.Reconciler && (a.object.Kind == "Role" || a.object.Kind == "RoleBinding")
+	}) {
+		if err := k.checkAPIGroups(ctx); err != nil {
+			return err
+		}
+		if group[0].object.Kind != "CustomResourceDefinition" {
+			if err := k.awaitDefinitions(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	if err := k.dependencies(ctx, group); err != nil {

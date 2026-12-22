@@ -51,13 +51,7 @@ func APIVersion(kind string) string {
 }
 
 func GroupResources(group string) []string {
-	var resources []string
-	for _, d := range ResourceKinds() {
-		if d.Group == group {
-			resources = append(resources, d.Resource)
-		}
-	}
-	return resources
+	return schemas.GroupResources(group)
 }
 
 func ResourceName(group, kind string) string {

@@ -19,7 +19,7 @@ import (
 )
 
 const createUsage = `Usage
-  chomage create machine|network|networkmember|clustermember|clusteraccess|kubernetesaccess|registry|updatepolicy
+  chomage create machine|network|networkmember|clustermember|clusteraccess|kubernetesaccess|registry|application-api|updatepolicy
 
 Review one diff, commit and push. The first Network becomes the Cluster's
 management network. A NetworkMember includes a new WireGuard Key.
@@ -27,6 +27,8 @@ KubernetesAccess grants namespaced or cluster-wide access. Run chomage to apply 
 A private Registry includes its encrypted pull credential. For the selected
 Registry, propose the first missing platform release and offer an UpdatePolicy.
 For ghcr.io, gh can help set up a read-only token.
+ApplicationAPI pins an Application and imports its chart’s CRDs for review.
+Run chomage after publishing to approve and install the APIs.
 UpdatePolicy tracks a release range or OCI tag for one or more Applications.
 Automatic policies for Chomage offer separate grants to publish and deploy pins.
 `
@@ -41,7 +43,7 @@ func Edit(ctx context.Context, args []string, out io.Writer) error {
 	}
 	kind := strings.ToLower(args[0])
 	switch kind {
-	case "machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry", "updatepolicy":
+	case "machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry", "application-api", "updatepolicy":
 	default:
 		return errors.New(createUsage)
 	}
@@ -119,6 +121,8 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 	switch kind {
 	case "registry":
 		return t.registry(ctx, files, c, keys)
+	case "application-api":
+		return t.applicationAPI(ctx, files, c, keys)
 	case "machine":
 		kind = "Machine"
 		name, spec, err = t.machine(ctx)

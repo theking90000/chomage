@@ -2,4 +2,4 @@ apiVersion: v2
 name: http
 description: A private HTTP endpoint that serves one public text message
 type: application
-version: 1.0.0
+version: 1.1.0

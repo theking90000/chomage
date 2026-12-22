@@ -7,7 +7,7 @@ import (
 )
 
 func TestDefinitions(t *testing.T) {
-	raw, err := os.ReadFile("../../applications/http/testdata/httpmessages.yaml")
+	raw, err := os.ReadFile("../../applications/http/chart/crds/httpmessages.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

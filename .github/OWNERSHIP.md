@@ -17,7 +17,8 @@ A single declaration can require several changes. For example, Flux applies a [P
 | Control plane and DNS memory requests | The CLI checks capacity and existing settings | The CLI adjusts recognized configurations |
 | Flux installation and platform trust | The CLI verifies source, identity, ownership and privileges | The CLI installs Flux and establishes sources, syncs, credentials, admission policies and installer permissions |
 | [Git and OCI artifacts](../docs/integrations/flux.md) | Flux checks the configured revisions and digests | Flux fetches the artifacts |
-| Resource definitions and component releases | Flux checks the pinned bundle. The CLI verifies rollout | Flux applies definitions without pruning, then the component HelmReleases |
+| [Application APIs](../docs/resources/core/application-api.md) | The CLI verifies the chart at import and checks ownership in the cluster | Bootstrap installs the reviewed CRDs, grants Flux access and manages optional controller grants. It retains withdrawn CRDs |
+| Distribution resource definitions and component releases | Flux checks the pinned bundle. The CLI verifies rollout | Flux applies definitions without pruning, then the component HelmReleases |
 | Instance declarations in Kubernetes | Flux compares the cluster with the Git revision | Flux applies and prunes the declared resources |
 | [Registry approval](../docs/resources/core/registry.md) | The updater checks approval and credentials and reports status | The CLI approves the source and supplies or withdraws credentials |
 | [Workload namespaces and installers](../docs/resources/core/application.md#workload-identity) | The CLI checks placement and identities | The CLI establishes namespaces and grants. It retires obsolete grants after uninstall and retains the namespace. Data retention depends on the chart and storage |
