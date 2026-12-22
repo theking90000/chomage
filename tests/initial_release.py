@@ -97,7 +97,7 @@ class Registry(BaseHTTPRequestHandler):
 def archive(component=None, kind=None, **changes):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
-        for path in [*(ROOT / "components").glob("*.yaml"), *(ROOT / "crds").glob("*.yaml")]:
+        for path in [*(ROOT / "components").glob("*.yaml"), *(ROOT / "crds").glob("*/*.yaml")]:
             # Supply deterministic fixture digests in place of release inputs.
             data = re.sub(rb"__[A-Z_]+_DIGEST__", lambda match: digest(match[0]).encode(), path.read_bytes())
             if path.stem == component:
@@ -111,7 +111,7 @@ def archive(component=None, kind=None, **changes):
                     else:
                         spec[key] = value
                 data = yaml.safe_dump_all(docs).encode()
-            entry = tarfile.TarInfo(f"{path.parent.name}/{path.name}")
+            entry = tarfile.TarInfo(f"{path.relative_to(ROOT).parts[0]}/{path.name}")
             entry.size = len(data)
             tar.addfile(entry, io.BytesIO(data))
     return stream.getvalue()

@@ -17,7 +17,7 @@ func TestPlatformTemplates(t *testing.T) {
 	seen := map[string]bool{}
 	pin := regexp.MustCompile(`__[A-Z_]+_DIGEST__`)
 	for dir, validate := range map[string]func(map[string]any) bool{
-		"crds": definition, "components": component,
+		"crds/*": definition, "components": component,
 	} {
 		files, err := filepath.Glob(root + dir + "/*.yaml")
 		if err != nil {

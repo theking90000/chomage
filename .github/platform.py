@@ -122,11 +122,40 @@ def chart_version(name):
     return "0.0.0-h" + tree
 
 
+def schema_sources():
+    # Distribution links select owners independently of how controllers are packaged.
+    sources = []
+    for link in sorted((ROOT / "crds").iterdir()):
+        source = Path("applications") / link.name / "crds"
+        require(link.is_symlink() and link.resolve() == source.resolve() and source.is_dir(),
+                f"Expected {link} to select {source}")
+        sources.append(source)
+    require(sources, "Missing Chomage API definitions")
+    return sources
+
+
+def assemble_bundle(bundle):
+    shutil.copytree(ROOT / "components", bundle / "components")
+    target = bundle / "crds"
+    target.mkdir()
+    for source in schema_sources():
+        definitions = sorted(source.glob("*.yaml"))
+        require(definitions, f"Missing API definitions in {source}")
+        for path in definitions:
+            require(not (target / path.name).exists(), f"Duplicate CRD filename: {path.name}")
+            shutil.copyfile(path, target / path.name)
+    definitions = sorted(target.glob("*.yaml"))
+    names = output("yq", "eval", "-N", ".metadata.name", *definitions).splitlines()
+    require(len(names) == len(definitions) == len(set(names)) and "null" not in names,
+            "Expected one uniquely named CRD per file")
+
+
 def inputs():
     require(COMPONENTS and all(re.fullmatch(r"[a-z][a-z0-9-]*", name) for name in COMPONENTS),
             "Expected component files named after their charts")
     parts = [check_version((ROOT / "VERSION").read_text().strip()),
-             output("git", "rev-parse", f"HEAD:{ROOT}/components", f"HEAD:{ROOT}/crds")]
+             output("git", "rev-parse", f"HEAD:{ROOT}/components", f"HEAD:{ROOT}/crds",
+                    *(f"HEAD:{path}" for path in schema_sources()))]
     parts.extend(image_tag(name) for name in COMPONENTS)
     parts.extend(chart_version(name) for name in COMPONENTS)
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
@@ -251,13 +280,7 @@ def publish(work):
         pins[name.upper() + "_CHART"], archives[name] = chart(name, work)
 
     bundle = work / "bundle"
-    shutil.copytree(ROOT / "components", bundle / "components")
-    shutil.copytree(ROOT / "crds", bundle / "crds")
-    definitions = sorted((bundle / "crds").glob("*.yaml"))
-    require(definitions, "Missing Chomage API definitions")
-    print("::group::Bundled API definitions", flush=True)
-    run("yq", "eval", ".", *definitions)
-    print("::endgroup::", flush=True)
+    assemble_bundle(bundle)
     render(bundle, pins, archives)
     key = inputs()
     ref = f"{REPO}:sha-{COMMIT}"
