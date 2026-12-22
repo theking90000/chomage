@@ -6,7 +6,7 @@ With `--json`, look for `gitops` in the plan. A proposed correction (`drift`) or
 
 ## Authority for one invocation
 
-A reviewed commit on the instance's `main` branch declares what to reconcile. The CLI unlocks the encrypted identities, verifies the checkout and authenticates remote `main`. [Explicit edits and destructive machine operations](../../../docs/ownership.md) retain their separate approvals.
+A reviewed commit on the instance's `main` branch declares what to reconcile. The CLI unlocks the encrypted identities, verifies the checkout and authenticates remote `main`. [Explicit edits and destructive machine operations](../../../.github/OWNERSHIP.md) retain their separate approvals.
 
 Delivery binds the plan to the cluster, CA pins, observed system UID, the name and hardware UUID of every control plane, Git URL and revision, namespaces, Registries, Applications and platform pin. It locks the temporary session directory and compares the private reader and SSH host pin files with the unlocked credentials. The cluster writer is distinct from the reader. The bootstrap publisher stays outside delivery.
 

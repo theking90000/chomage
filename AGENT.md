@@ -90,7 +90,7 @@ For a new or changed resource, trace one handwritten example through parsing, va
 
 ### Assign authority
 
-Consult the [ownership matrix](docs/ownership.md) before changing a writer. Update it when responsibility moves and distinguish implemented behavior from proposals. Keep ordinary changes within existing grants. An Application using a trusted Registry and established workload group needs only a Git change. Granting it editor access requires bootstrap.
+Consult the [ownership matrix](.github/OWNERSHIP.md) before changing a writer. Update it when responsibility moves and distinguish implemented behavior from proposals. Keep ordinary changes within existing grants. An Application using a trusted Registry and established workload group needs only a Git change. Granting it editor access requires bootstrap.
 
 | Owner | Responsibility |
 |---|---|
@@ -162,7 +162,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 | Question | Start here |
 |---|---|
 | What can a user declare? | [Resource reference](docs/resources/README.md) · [Loader](configuration/intent/) · [CRDs](distribution/crds/) |
-| Who acts on a change? | [Components](docs/integrations/README.md) · [Ownership](docs/ownership.md) · [Flux delivery](integrations/flux/delivery/README.md) |
+| Who acts on a change? | [Components](docs/integrations/README.md) · [Ownership](.github/OWNERSHIP.md) · [Flux delivery](integrations/flux/delivery/README.md) |
 | How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/editor/) · [Transactions](configuration/editor/) · [Git](integrations/gitaccess/) |
 | How does bootstrap work? | [CLI](infrastructure/bootstrap/main.go) · [Installation](infrastructure/bootstrap/installation/) · [Networking](infrastructure/networking/) · [Grants](integrations/flux/resources/) · [Verification](integrations/flux/delivery/) |
 | How do I operate an instance? | [Diagnose convergence](docs/cli/diagnose.md) · [Reset a lab platform](tests/reset-platform.md) · [Recover](docs/cli/recovery-check.md) |

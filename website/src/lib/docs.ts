@@ -29,11 +29,7 @@ function guides(directory: string) {
 }
 
 const groups = {
-  "Get started": [
-    "docs/README.md",
-    "docs/concepts/distribution.md",
-    "docs/ownership.md",
-  ],
+  "Get started": ["docs/README.md", "docs/concepts/distribution.md"],
   CLI: guides("docs/cli"),
   Resources: guides("docs/resources"),
   Applications: guides("docs/applications"),

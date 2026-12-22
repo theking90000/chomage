@@ -12,6 +12,6 @@ For Chomage itself, the operator tracks the deployment of the [platform bundle](
 
 The operator checks whether the grant in Kubernetes matches the [editor](editor.md) access declared in the Permission. Only the CLI can grant or revoke access.
 
-## [Networks](networking.md)
+## [Networks](../resources/networking/network.md)
 
-The operator reports whether you need to run `chomage` to apply network changes.
+The operator compares each declared network with the configuration the CLI last verified on the machines. If you add a [NetworkMember](../resources/networking/network-member.md) to the management network, the operator reports that you need to run `chomage` to apply and verify the new configuration.
