@@ -10,8 +10,7 @@ import (
 
 func workloadFixture(t *testing.T, target, uid string) (*client, *fakeAPI) {
 	t.Helper()
-	k, f := fixture(t, "empty", oci)
-	k.config.Registry = "packages"
+	k, f := fixture(t, "empty", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: "present"}

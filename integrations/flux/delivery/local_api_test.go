@@ -89,25 +89,13 @@ func (a localAPI) binding(t *testing.T) client {
 	host, err := ssh.NewPublicKey(pub)
 	must(t, err)
 	hosts := append([]byte(c.GitOps.Host()+" "), ssh.MarshalAuthorizedKey(host)...)
-	reader := localSSHKey(t)
-	t.Cleanup(func() { clear(reader) })
-	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), hosts, 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "git-reader"), reader, 0600))
+	reader := installReader(t, dir, hosts)
 	k.config = c
 	k.verifySource = context.Context.Err
 	k.credentials, err = lockCredentials(c, dir, reader, hosts)
 	must(t, err)
 	t.Cleanup(k.credentials.close)
 	return k
-}
-
-func localSSHKey(t *testing.T) []byte {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	must(t, err)
-	key, err := ssh.MarshalPrivateKey(priv, "local")
-	must(t, err)
-	return pem.EncodeToMemory(key)
 }
 
 // Even non-strict clients must see a refusal instead of silent pruning.
@@ -181,7 +169,8 @@ func TestLocalAPI(t *testing.T) {
 	t.Run("instance schemas", api.instanceSchemas)
 	t.Run("core-to-helm", func(t *testing.T) {
 		k := api.binding(t)
-		k.config.Charts, k.config.Applications = "", nil
+		k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
+		must(t, k.bindScope())
 		for _, o := range k.desired() {
 			b, err := api.run(t.Context(), encode(t, o), "create", "-f", "-", "--validate=strict", "--field-manager="+manager, "--output=json", "--show-managed-fields")
 			if err != nil {
@@ -229,15 +218,8 @@ func (a localAPI) intervalDrift(t *testing.T, k *client) action {
 func assertLocalDefaults(t *testing.T, kind string, actual obj) {
 	t.Helper()
 	spec := child(actual, "spec")
-	if kind == "GitRepository" && spec["timeout"] != "60s" || kind == "Kustomization" && spec["force"] != false ||
-		kind == "HelmRepository" && spec["provider"] != "generic" {
+	if kind == "GitRepository" && spec["timeout"] != "60s" || kind == "Kustomization" && spec["force"] != false {
 		t.Errorf("unexpected admission default on %s", kind)
-	}
-	if kind == "HelmRepository" {
-		status := child(actual, "status")
-		if len(status) != 1 || status["observedGeneration"] != float64(-1) || current(actual, kind, revision) != (spec["type"] == "oci") {
-			t.Fatal("the admission default suffices only for an OCI data container")
-		}
 	}
 }
 
@@ -246,7 +228,7 @@ func assertLocalDefaults(t *testing.T, kind string, actual obj) {
 func (a localAPI) report(t *testing.T, k *client) {
 	t.Helper()
 	for _, o := range k.desired() {
-		if !fluxKind(o.Kind) || o.Kind == "HelmRepository" && field(o.Fields, "spec", "type") == "oci" {
+		if !fluxKind(o.Kind) {
 			continue
 		}
 		a.ready(t, k, o)
@@ -277,9 +259,7 @@ func (a localAPI) ready(t *testing.T, k *client, o kubernetes.Object) {
 		status["lastAttemptedRevision"], status["lastAppliedRevision"] = rev, rev
 	default:
 		digest := "sha256:" + strings.Repeat("a", 64)
-		if o.Kind == "HelmRepository" {
-			rev = digest
-		} else if o.Kind == "OCIRepository" {
+		if o.Kind == "OCIRepository" {
 			rev = field(o.Fields, "spec", "ref", "digest")
 		}
 		status["artifact"] = obj{"revision": rev, "digest": digest, "lastUpdateTime": now, "path": "index", "url": "https://example.invalid/index"}
@@ -338,27 +318,23 @@ func (a localAPI) transition(t *testing.T, k client) {
 	const helm = "helm.toolkit.fluxcd.io"
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "", "configmaps", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
-	k.config.Charts, k.revision = oci, strings.Repeat("b", 40)
+	k.config.Applications["example"] = exampleApplication()
+	k.revision = strings.Repeat("b", 40)
 	if k.checkScope() == nil {
-		t.Fatal("core grant authorized a new chart source")
+		t.Fatal("core grant authorized an application")
 	}
 	changes, err := k.inspectAll(ctx, k.desired())
 	must(t, err)
-	if len(changes) != 2 || !changes[1].upgrade {
+	if len(changes) != 1 || !changes[0].upgrade {
 		t.Fatal("unexpected upgrade plan")
 	}
 	must(t, k.bindScope())
-	for _, change := range changes[:1] {
-		must(t, k.apply(ctx, change))
-	}
-	if err := k.apply(ctx, changes[1]); !errors.Is(err, errSourcePending) {
+	if err := k.apply(ctx, changes[0]); !errors.Is(err, errSourcePending) {
 		t.Fatal("stale source did not block upgrade", err)
 	}
 	a.report(t, &k)
-	repo, err := k.get(ctx, kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", apps, flux.Binding, nil))
-	must(t, err)
-	assertLocalDefaults(t, "HelmRepository", repo)
-	must(t, k.apply(ctx, changes[1]))
+
+	must(t, k.apply(ctx, changes[0]))
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", helm, "helmreleases", false)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "create", "chomage.dev", "applications", true)
 	a.checkAccess(t, syncNS, flux.Reconciler, apps, "get", "", "secrets", false)
@@ -372,7 +348,7 @@ func (a localAPI) transition(t *testing.T, k client) {
 	}
 	// Restore the exact rule values through a foreign manager. Matching
 	// visible rules cannot substitute for exclusive ownership.
-	role := changes[1].object
+	role := changes[0].object
 	for _, rules := range []any{[]obj{}, role.Fields["rules"]} {
 		_, err := a.run(ctx, encode(t, obj{"rules": rules}), "patch", "role", flux.Reconciler, "-n", apps,
 			"--type=merge", "--patch-file=/dev/stdin", "--field-manager=foreign")
@@ -399,7 +375,6 @@ func (a localAPI) request(ctx context.Context, method, path string, body []byte)
 // operator, Flux controllers or instance credentials in the test server.
 func (a localAPI) controllerAccess(t *testing.T) {
 	k := a.binding(t)
-	k.config.Registry = "packages"
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.config.Cluster.Operator.SelfUpdate = true

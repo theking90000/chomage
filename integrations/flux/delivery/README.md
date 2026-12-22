@@ -8,9 +8,9 @@ With `--json`, look for `gitops` in the plan. A proposed correction (`drift`) or
 
 A reviewed commit on the instance's `main` branch declares what to reconcile. The CLI unlocks the encrypted identities, verifies the checkout and authenticates remote `main`. [Explicit edits and destructive machine operations](../../../docs/ownership.md) retain their separate approvals.
 
-Delivery binds the plan to the cluster, CA pins, observed system UID, the name and hardware UUID of every control plane, Git URL and revision, namespaces, chart source and platform pin. It locks the temporary session directory and compares the private reader and SSH host pin files with the unlocked credentials. The cluster writer is distinct from the reader. The bootstrap publisher stays outside delivery.
+Delivery binds the plan to the cluster, CA pins, observed system UID, the name and hardware UUID of every control plane, Git URL and revision, namespaces, Registries, Applications and platform pin. It locks the temporary session directory and compares the private reader and SSH host pin files with the unlocked credentials. The cluster writer is distinct from the reader. The bootstrap publisher stays outside delivery.
 
-Before applying changes, delivery rechecks the clean checkout and exact remote revision. It repeats the remote check before expanding Application permissions, granting self-update, resuming after a chart wait and reporting convergence. Each write group rechecks the local revision, system UID and dependencies. Each submission checks the bound scope and session files. A conflict requires another observation. A missing reply alone never proves that an object is absent.
+Before applying changes, delivery rechecks the clean checkout and exact remote revision. It repeats the remote check before expanding Application permissions, granting self-update, resuming after a source wait and reporting convergence. Each write group rechecks the local revision, system UID and dependencies. Each submission checks the bound scope and session files. A conflict requires another observation. A missing reply alone never proves that an object is absent.
 
 ## Platform releases
 
@@ -30,9 +30,9 @@ Bootstrap waits for the applied Git revision, verifies the live Cluster and Appl
 
 ## Enabling Applications on an existing binding
 
-Delivery checks the selected Registry or canonical chart URL, a healthy Helm controller and the complete owned core binding. An existing repository URL cannot be replaced automatically. Bootstrap verifies the reconciler account, Role, RoleBinding and chart sources, including surviving grants after interruption. It checks RoleBindings and pods using the dedicated accounts and rejects unexpected existing releases.
+Delivery checks the declared Registries, a healthy Helm controller and the complete owned core binding. An existing repository URL cannot be replaced automatically. Bootstrap verifies the reconciler account, Role, RoleBinding and registry approvals, including surviving grants after interruption. It checks RoleBindings and pods using the dedicated accounts and rejects unexpected existing releases.
 
-Once the Git source has the intended revision and any required HTTP chart index is ready, delivery can append the Application rule to the `chomage-reconcile` Role. The JSON patch tests the UID, resource version and exact previous rules. Only the Application controller manages ordinary HelmReleases. The Git reader, reconciler and workload installer remain separate. The installer can manage workloads and Helm storage Secrets in its namespace. No general RBAC repair or downgrade is attempted.
+Once the Git source has the intended revision, delivery can append the Application rule to the `chomage-reconcile` Role. The JSON patch tests the UID, resource version and exact previous rules. Only the Application controller manages ordinary HelmReleases. The Git reader, reconciler and workload installer remain separate. The installer can manage workloads and Helm storage Secrets in its namespace. No general RBAC repair or downgrade is attempted.
 
 Bootstrap derives [namespace grants](../resources/workload.go) from Application placement. It establishes the default group, one installer per named group and a dedicated runtime and installer for each isolated client. It retains grants until Helm has finished uninstalling, then removes obsolete grants and identities on a subsequent bootstrap. Chomage retains the namespace. Check the chart’s data retention policy and your backups before uninstalling. See [upgrading from version 6](../../../docs/cli/update-chomage.md#upgrading-from-version-6).
 
@@ -48,7 +48,7 @@ The [updater](../resources/updater.go) runs in `chomage-updater` with its own in
 
 ## Verification limits
 
-Delivery checks object identity, labels and [field ownership](https://kubernetes.io/docs/reference/using-api/server-side-apply/). It accepts only recognized defaults and narrow repairs to owned fields. It verifies write receipts and reads objects back by UID. Convergence requires the full binding and current Flux generation and revision. For standalone chart sources, an [OCI HelmRepository](https://fluxcd.io/flux/components/source/helmrepositories/#helm-oci-repository) can have an unobserved generation without an index artifact. That binding alone cannot prove chart availability. Ordinary workload rollout health is a separate concern.
+Delivery checks object identity, labels and [field ownership](https://kubernetes.io/docs/reference/using-api/server-side-apply/). It accepts only recognized defaults and narrow repairs to owned fields. It verifies write receipts and reads objects back by UID. Convergence requires the full binding and current Flux generation and revision. Ordinary workload rollout health is a separate concern.
 
 Restrict concurrent administration. A privileged actor can imitate managed-field metadata. Namespace checks cannot exclude cluster-wide grants, other authorizers or future changes. Git and Kubernetes offer no transaction across these reads and writes. Inspect a partial result with a fresh plan.
 

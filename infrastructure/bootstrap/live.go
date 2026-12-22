@@ -25,7 +25,7 @@ func (live liveSession) reconcileControllers(ctx context.Context, cmd command, c
 		return !cmd.planOnly && config.Cluster.Trust == c.Cluster.Trust && live.source.Verify(ctx) == nil
 	}
 	result, err := controllers.Run(ctx, c, controllers.Options{
-		Access: access, Helm: c.Charts != "", PlanOnly: cmd.planOnly, Authorize: authorize, Step: cmd.step, Detail: cmd.detail,
+		Access: access, Helm: len(c.Applications) != 0, PlanOnly: cmd.planOnly, Authorize: authorize, Step: cmd.step, Detail: cmd.detail,
 	})
 	switch {
 	case err != nil:

@@ -27,7 +27,7 @@ func (i *installer) commission(ctx context.Context, state intent.Installation, f
 	state.Pending = intent.Installing
 	c := state.View(i.desired)
 	i.opts.step("Checking the installed boot and etcd state")
-	check := func(ctx context.Context) (proof, error) { return i.ops.check(ctx, c, i.dir) }
+	check := func(ctx context.Context) (proof, error) { return i.ops.check(ctx, c, i.pair) }
 	var p proof
 	var err error
 	if i.opts.PlanOnly {
@@ -69,7 +69,7 @@ func (i *installer) waitControlPlane(ctx context.Context, state intent.Installat
 	state.Pending = intent.StartingEtcd
 	c := state.View(i.desired)
 	i.opts.step("Waiting for etcd and Kubernetes readiness")
-	uid, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.ready(ctx, c, i.dir) })
+	uid, err := observeUntilReady(ctx, i.opts, func(ctx context.Context) (string, error) { return i.ops.ready(ctx, c, i.pair) })
 	if err != nil {
 		return none, fmt.Errorf("Kubernetes readiness unconfirmed, rerun chomage to inspect the cluster, %w", err)
 	}
@@ -77,7 +77,7 @@ func (i *installer) waitControlPlane(ctx context.Context, state intent.Installat
 		return none, commission.ErrIdentity
 	}
 	state.Pending, state.SystemUID = "", uid
-	live, err := i.ops.membership(ctx, state.View(i.desired), i.dir)
+	live, err := i.ops.membership(ctx, state.View(i.desired), i.pair)
 	if err != nil {
 		return none, err
 	}

@@ -83,11 +83,11 @@ func (o options) publish(ctx context.Context, p prompt, out io.Writer, oid strin
 	if err != nil {
 		return err
 	}
-	dir, err := session.Publisher()
+	publisher, err := session.Publisher()
 	if err != nil {
 		return err
 	}
-	remote := gitaccess.Remote{Directory: o.dir, Profile: dir, URL: url}
+	remote := gitaccess.Remote{Directory: o.dir, Profile: publisher, URL: url}
 	published := false
 	if o.resuming {
 		// Acknowledgement may have been lost. The read-only key can also
@@ -250,6 +250,6 @@ func resume(ctx context.Context, in io.Reader, out, errOut io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "Verified the initial main commit on origin.")
-	fmt.Fprintf(out, "After publication, run chomage create registry and select %s to pin the first platform release.\n", c.Registry)
+	fmt.Fprintln(out, "After publication, run chomage create registry and select chomage to pin the first platform release.")
 	return nil
 }

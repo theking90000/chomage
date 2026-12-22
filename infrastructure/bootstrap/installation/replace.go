@@ -64,19 +64,19 @@ func (r replacement) safe(c intent.Config, name string) error {
 	return r.survivors(c, name)
 }
 
-func inspectReplacement(ctx context.Context, c intent.Config, dir, name string) (replacement, error) {
+func inspectReplacement(ctx context.Context, c intent.Config, pair *observe.Profiles, name string) (replacement, error) {
 	var r replacement
 	var err error
-	r.live, r.node, r.access, err = observe.ReplacementInventory(ctx, c, dir, name)
+	r.live, r.node, r.access, err = observe.ReplacementInventory(ctx, c, pair, name)
 	if err != nil {
 		return r, err
 	}
-	r.health, err = observe.ControlPlaneHealth(ctx, c, dir)
+	r.health, err = observe.ControlPlaneHealth(ctx, c, pair)
 	return r, err
 }
 
 func (i *installer) replacementEvidence(ctx context.Context, c intent.Config, name string) (replacement, error) {
-	r, err := i.ops.replacement(ctx, c, i.dir, name)
+	r, err := i.ops.replacement(ctx, c, i.pair, name)
 	if err != nil {
 		return r, err
 	}
@@ -175,7 +175,7 @@ func (i *installer) replaceControlPlane(ctx context.Context, name string) error 
 		return err
 	}
 	writeErr := i.ops.deleteNode(ctx, check.access, check.node.Host, body)
-	after, readErr := i.ops.replacement(ctx, c, i.dir, name)
+	after, readErr := i.ops.replacement(ctx, c, i.pair, name)
 	if readErr == nil {
 		readErr = after.survivors(c, name)
 	}

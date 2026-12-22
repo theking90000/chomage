@@ -85,7 +85,7 @@ func (f *fakeAPI) platformChildren(k *client) {
 }
 
 func TestApplicationHealth(t *testing.T) {
-	k, f := fixture(t, "empty", oci)
+	k, f := fixture(t, "empty", false)
 	k.config.Applications = map[string]intent.Application{
 		intent.PlatformName: testPlatform(),
 	}
@@ -148,8 +148,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
-			k, f := fixture(t, "empty", oci)
-			k.config.Registry = "packages"
+			k, f := fixture(t, "empty", false)
 			k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 			k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 			k.config.Cluster.Operator.SelfUpdate = true
@@ -279,8 +278,7 @@ func TestPlatformDiagnostics(t *testing.T) {
 }
 
 func TestGrantRequiresLiveDelegation(t *testing.T) {
-	k, f := fixture(t, "empty", oci)
-	k.config.Registry = "packages"
+	k, f := fixture(t, "empty", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.config.Cluster.Operator.SelfUpdate = true
@@ -306,7 +304,7 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 // A policy changes no grants. Only a bootstrap-approved delegation may
 // extend the updater's ordinary editor access to the platform.
 func TestUpdaterPlatformGrant(t *testing.T) {
-	k, _ := fixture(t, "empty", oci)
+	k, _ := fixture(t, "empty", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	role := func(enabled bool) kubernetes.Object {

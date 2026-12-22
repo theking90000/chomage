@@ -163,6 +163,9 @@ exit 1
             child.sendline(b"reader")
             child.expect_exact(b"Read-only registry token or password ")
             child.sendline(secrets.token_urlsafe(24).encode() if denied else token)
+        if login or answer:
+            child.expect_exact(b"Look for the first Chomage release in this registry? [y/N] ")
+            child.sendline(b"y")
         if answer:
             child.expect_exact(b"Create an UpdatePolicy to check for Chomage updates? [y/N] ")
             child.sendline(b"y" if policy else b"")

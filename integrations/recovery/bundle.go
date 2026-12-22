@@ -18,19 +18,10 @@ const (
 )
 
 var (
-	errFiles = errors.New("expected nonempty, bounded recovery credentials from the approved file list")
+	errFiles = errors.New("expected bounded public SSH files")
 	errSeal  = errors.New("could not encrypt infrastructure credentials")
 	errOpen  = errors.New("cannot recover this instance, verify the recovery secret and integrity of the checkout")
 )
-
-// Only material needed by command-line clients may be projected to tmpfs.
-func Allowed(name string) bool {
-	switch name {
-	case "talosconfig", "kubeconfig", "git-reader", "known_hosts", "git-bootstrap":
-		return true
-	}
-	return false
-}
 
 func validFiles(files map[string][]byte) bool {
 	if len(files) == 0 {
@@ -38,7 +29,12 @@ func validFiles(files map[string][]byte) bool {
 	}
 	left := MaxPayload
 	for name, data := range files {
-		if !Allowed(name) || len(data) == 0 || len(data) > MaxFile || len(data) > left {
+		switch name {
+		case "known_hosts", "git-reader.pub", "git-bootstrap.pub":
+		default:
+			return false
+		}
+		if len(data) == 0 || len(data) > MaxFile || len(data) > left {
 			return false
 		}
 		left -= len(data)

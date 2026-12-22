@@ -28,7 +28,7 @@ func (live liveSession) deliver(ctx context.Context, cmd command, c intent.Confi
 		return nil, e
 	}
 	result, e := delivery.Reconcile(ctx, c, live.source, state, delivery.Options{
-		PlanOnly: cmd.planOnly, Runtime: live.dir, Step: cmd.step, Detail: cmd.detail, Access: access,
+		PlanOnly: cmd.planOnly, Runtime: live.gitDir, Step: cmd.step, Detail: cmd.detail, Access: access,
 		Reader: reader, KnownHosts: hosts, ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
 	})
 

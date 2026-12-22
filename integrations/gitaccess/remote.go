@@ -12,20 +12,48 @@ import (
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
+// Profile keeps the CLI's role-specific signers separate from the public
+// OpenSSH directory. The in-cluster editor uses mounted keys instead.
+type Profile struct {
+	Dir               string
+	Reader, Bootstrap []byte
+}
+
 // Remote connects a local repository to one exact pinned SSH origin. It has
 // no provider credentials and cannot register a key or change a Git setting.
 type Remote struct {
-	Directory, Profile, URL string
-	reuseReader             bool
+	Directory, URL string
+	Profile        Profile
+	mounted        bool
+	reuseReader    bool
 }
 
 func (r Remote) command(ctx context.Context, role string, args ...string) ([]byte, error) {
 	if canonical, e := intent.SSHRepository(r.URL); !filepath.IsAbs(r.Directory) || e != nil || canonical != r.URL {
 		return nil, errors.New("expected a dedicated repository directory and SSH URL")
 	}
-	env, err := pinned(r.Profile, role, r.reuseReader)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	env, err := pinned(r.Profile.Dir, role, r.reuseReader, !r.mounted)
 	if err != nil {
 		return nil, err
+	}
+	if !r.mounted {
+		var key []byte
+		switch role {
+		case "git-reader":
+			key = r.Profile.Reader
+		case "git-bootstrap":
+			key = r.Profile.Bootstrap
+		default:
+			return nil, errors.New("invalid workstation Git role")
+		}
+		_, stop, err := serveKey(ctx, r.Profile.Dir, key)
+		if err != nil {
+			return nil, err
+		}
+		defer stop()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -59,7 +87,7 @@ func (r Remote) command(ctx context.Context, role string, args ...string) ([]byt
 func (r Remote) ReaderSession() (head func(context.Context) (string, error), closeReader func()) {
 	r.reuseReader = true
 	return r.Head, func() {
-		env, err := pinned(r.Profile, "git-reader", true)
+		env, err := pinned(r.Profile.Dir, "git-reader", true, false)
 		if err != nil {
 			return
 		}
@@ -67,7 +95,7 @@ func (r Remote) ReaderSession() (head func(context.Context) (string, error), clo
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		host, _, _ := strings.Cut(strings.TrimPrefix(r.URL, "ssh://"), "/")
-		cmd := exec.CommandContext(ctx, "ssh", "-F", "/dev/null", "-S", readerSocket(r.Profile), "-O", "exit", "ssh://"+host)
+		cmd := exec.CommandContext(ctx, "ssh", "-F", "/dev/null", "-S", readerSocket(r.Profile.Dir), "-O", "exit", "ssh://"+host)
 		cmd.Env = env
 		_ = cmd.Run()
 	}

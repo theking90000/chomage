@@ -65,7 +65,7 @@ func TestEmptyResourcesUsesPinnedStorageVersion(t *testing.T) {
 
 func TestHelmReleaseGate(t *testing.T) {
 	docs := resources(t, true)
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	for _, tc := range []struct {
 		name  string
 		reply func(object) (object, error)

@@ -202,7 +202,7 @@ func additional(before, after specs, ops []editor.Operation) ([]permission, erro
 		switch id.Kind {
 		case "Cluster":
 			// Only the workstation can move trust, repository or delegation boundaries.
-			for _, field := range []string{"trust", "operator", "updater", "repository", "registry", "charts"} {
+			for _, field := range []string{"trust", "operator", "updater", "repository"} {
 				if !reflect.DeepEqual(old[field], next[field]) {
 					return nil, errAccess
 				}
@@ -280,13 +280,5 @@ func delegableKey(spec map[string]any) bool {
 func platformRegistry(all specs, name string) bool {
 	app := all[editor.Identity{Kind: "Application", Name: intent.PlatformName}]
 	pkg, _ := app["package"].(map[string]any)
-	if pkg["registry"] == name {
-		return true
-	}
-	for id, spec := range all {
-		if id.Kind == "Cluster" && spec["registry"] == name {
-			return true
-		}
-	}
-	return false
+	return pkg["registry"] == name
 }

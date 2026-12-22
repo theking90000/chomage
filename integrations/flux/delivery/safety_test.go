@@ -18,7 +18,6 @@ func demo(t *testing.T) intent.Config {
 	m := c.Machines["beacon"]
 	m.Hostname = "node-one"
 	c.Machines["beacon"] = m
-	c.Charts = "https://charts.example.org/chomage"
 	c.Applications = map[string]intent.Application{}
 	return c
 }
@@ -72,7 +71,7 @@ func TestOnlyCurrentFluxRevision(t *testing.T) {
 }
 
 func TestExternalAnnotationCannotMaskProtectedDrift(t *testing.T) {
-	_, f := fixture(t, "complete", oci)
+	_, f := fixture(t, "complete", true)
 	o := f.expected[gitRepo]
 	for name, edit := range map[string]func(obj){
 		"owner":      func(m obj) { child(child(m, "metadata"), "labels")[flux.OwnerLabel] = "other" },

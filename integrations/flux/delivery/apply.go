@@ -24,8 +24,7 @@ func (a action) requiresCurrentSources() bool {
 	return a.upgrade || a.grantsSelfUpdate()
 }
 
-// Only wait on reads. A new HTTP repository index and a just-published
-// Git revision can take a reconciliation interval to become available.
+// Only wait on reads. Flux may need a reconciliation interval to fetch a new revision.
 func (k client) awaitSources(ctx context.Context, a action) error {
 	grant := a.grantsSelfUpdate()
 	limit := 5 * time.Minute
@@ -36,7 +35,7 @@ func (k client) awaitSources(ctx context.Context, a action) error {
 	defer cancel()
 	var sources []kubernetes.Object
 	for _, o := range k.desired() {
-		if o.Kind == "GitRepository" || !grant && o.Kind == "HelmRepository" ||
+		if o.Kind == "GitRepository" ||
 			grant && (o.Kind == "Kustomization" || o.Kind == "OCIRepository") {
 			sources = append(sources, o)
 		}
@@ -147,7 +146,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			return errConcurrent
 		}
 		grantSource := a.grantsSelfUpdate() && (o.Kind == "GitRepository" || o.Kind == "Kustomization" && o.Metadata.Name == flux.Binding)
-		upgradeSource := a.upgrade && (o.Kind == "HelmRepository" || o.Kind == "GitRepository")
+		upgradeSource := a.upgrade && o.Kind == "GitRepository"
 		if (grantSource || upgradeSource) && !current(live, o.Kind, k.fluxRevision(k.revision)) {
 			if state := fluxWait(live, k.fluxRevision(k.revision), o.Kind); state.stop != "" {
 				return state
@@ -176,7 +175,7 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 		}
 		return k.guardBindings(ctx, group)
 	}
-	if a.requiresCurrentSources() || a.object.Kind == "ClusterRole" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "HelmRepository") {
+	if a.requiresCurrentSources() || a.object.Kind == "ClusterRole" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "Role" || a.create && (a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount") {
 		return k.guardBindings(ctx, group)
 	}
 	return nil

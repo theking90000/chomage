@@ -67,18 +67,22 @@ func watchRelays(ctx context.Context, network, ns string, out io.Writer) error {
 		return err
 	}
 	defer stop()
-	configs, dirs, err := session.GatewayProfiles(ctx, base)
+	reader, err := session.Reader()
 	if err != nil {
 		return err
 	}
-	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dirs[base.Tunnel.Hub], URL: c.GitOps.Repository}
+	configs, pairs, err := session.GatewayProfiles(ctx, base)
+	if err != nil {
+		return err
+	}
+	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: reader, URL: c.GitOps.Repository}
 	source := repo.Source(c, remote.Head)
 	var uid, last string
 	for ctx.Err() == nil {
 		gateway, err := management.Select(ctx, base, 50000)
 		var status string
 		if err == nil {
-			status, err = reconcileRelays(ctx, source, configs[gateway], dirs[gateway], network, ns, &uid)
+			status, err = reconcileRelays(ctx, source, configs[gateway], pairs[gateway], network, ns, &uid)
 		}
 		if err != nil {
 			status = "indirect connectivity unknown, " + err.Error()
@@ -96,7 +100,7 @@ func watchRelays(ctx context.Context, network, ns string, out io.Writer) error {
 	return nil
 }
 
-func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Config, dir, network, ns string, uid *string) (string, error) {
+func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Config, pair *observe.Profiles, network, ns string, uid *string) (string, error) {
 	lock, err := gitaccess.LockCheckout(source.Directory())
 	if err != nil {
 		return "", err
@@ -109,7 +113,7 @@ func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Conf
 	if err := verify(ctx); err != nil {
 		return "", err
 	}
-	live, err := observe.InspectMembership(ctx, c, dir)
+	live, err := observe.InspectMembership(ctx, c, pair)
 	if err != nil {
 		return "", err
 	}
@@ -130,7 +134,7 @@ func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Conf
 		if !ok || t.Members[peer.Address].Endpoint != "" {
 			continue
 		}
-		m, a, from, err := observe.InspectRelayPeer(ctx, c, dir, name, t)
+		m, a, from, err := observe.InspectRelayPeer(ctx, c, pair, name, t)
 		if err != nil {
 			return "", fmt.Errorf("%s, %w", name, err)
 		}
@@ -154,7 +158,7 @@ func reconcileRelays(ctx context.Context, source gitaccess.Source, c intent.Conf
 		name := t.Members[ip].Machine
 		wait, cancel := context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
-		m, _, _, err := observe.InspectRelayPeer(wait, c, dir, name, t)
+		m, _, _, err := observe.InspectRelayPeer(wait, c, pair, name, t)
 		if errors.Is(err, observe.ErrTalosUnavailable) || errors.Is(err, context.DeadlineExceeded) {
 			return false, nil
 		}

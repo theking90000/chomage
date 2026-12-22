@@ -20,9 +20,9 @@ type FailedNode struct {
 
 // ReplacementInventory supplements normal inventory with a check of the
 // failed machine's role, private address, condition and remaining workloads.
-func ReplacementInventory(ctx context.Context, c intent.Config, dir, name string) (Membership, FailedNode, Access, error) {
+func ReplacementInventory(ctx context.Context, c intent.Config, pair *Profiles, name string) (Membership, FailedNode, Access, error) {
 	var zero FailedNode
-	r, err := inventoryReader(c, dir)
+	r, err := inventoryReader(c, pair)
 	if err != nil {
 		return Membership{}, zero, Access{}, err
 	}

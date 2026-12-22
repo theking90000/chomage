@@ -19,9 +19,8 @@ or add Helm to its own healthy two-controller installation. The separate
   list of proposed changes. Bootstrap checks the session trust and the
   published revision in this callback. A verified installation needs no writes.
 - By default, source-controller and kustomize-controller request 64 MiB
-  each and tolerate the control plane taint. To use helm-controller,
-  select a Registry or set `Cluster.spec.charts`. Bootstrap
-  uses the resolved chart URL to enable `Options.Helm`. The third controller adds
+  each and tolerate the control plane taint. Bootstrap enables helm-controller
+  when the instance declares an Application. The third controller adds
   another 64 MiB request. The check counts available 64 MiB slots per
   node after existing requests. This estimates scheduling capacity only.
   Each native container has a 1 GiB limit. Actual usage, CPU, other taints
@@ -79,7 +78,7 @@ version stops installation without falling back to another version.
 
 ## Adding Helm to an existing two-controller installation
 
-Set `Cluster.spec.charts` and review the plan. Enrollment requires the
+Declare `Application/chomage` and review the plan. Enrollment requires the
 exact healthy two-controller installation for this instance at the same
 release, including exclusive ownership of the binding subjects and the
 export annotations. Both the original and the Helm exports are verified.
@@ -112,7 +111,7 @@ An ambiguous reply stops the run. Review the live resources and rerun the
 plan. Only an exact prefix can resume and remaining changes require fresh
 approval. If step 4 succeeded, the account already has **cluster-admin**
 even if the Deployment failed. Restrict its use and review the binding
-before proceeding. Removing the charts setting does not revoke privileges.
+before proceeding. Removing Applications does not revoke privileges.
 There is no automatic rollback, downgrade, deletion or release upgrade.
 Rollback requires a separately reviewed change accounting for live Helm
 workloads, credentials and any grants already made.

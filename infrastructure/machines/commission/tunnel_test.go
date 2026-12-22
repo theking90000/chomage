@@ -134,7 +134,7 @@ func TestOperatorRejectsPublicEtcdMetadata(t *testing.T) {
 }
 
 func TestCommissioningThroughPrivateClients(t *testing.T) {
-	c, dir := syntheticClientsAt(t, nodeIP)
+	c, pair := syntheticClientsAt(t, nodeIP)
 	c = withTunnel(t, c)
 	// A waiting worker sorts before the hub but has no address on wg0.
 	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.11"}
@@ -142,7 +142,7 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 	s, first := tunnelFixture(t, false)
 	mutate(t, first.talos, addrs, `"local":"10.68.0.1",`, "")
 	ctx := t.Context()
-	native, err := open(ctx, c, dir, intent.Installing)
+	native, err := open(ctx, c, pair, intent.Installing)
 	must(t, err)
 	defer native.close()
 	if native.m.nodeIP != nodeIP {
@@ -155,7 +155,7 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 	must(t, s.recheck(p))
 	waiting := c.Machines["ahead"]
 	c.Machines["ahead"] = intent.Machine{Role: "worker", Address: "192.0.2.13"}
-	if err := Bootstrap(ctx, c, dir, p, currentReservation); !errors.Is(err, ErrProof) {
+	if err := Bootstrap(ctx, c, pair, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a different waiting inventory", err)
 	}
 	c.Machines["ahead"] = waiting
@@ -164,11 +164,11 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 	other.Members = maps.Clone(other.Members)
 	other.Members[nodeIP] = intent.NetworkMember{Address: nodeIP, Machine: "first", Endpoint: other.Endpoint}
 	changed.Tunnel = &other
-	if err := Bootstrap(ctx, changed, dir, p, currentReservation); !errors.Is(err, ErrProof) {
+	if err := Bootstrap(ctx, changed, pair, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a different public endpoint", err)
 	}
 	must(t, s.bootstrap(p, currentReservation))
-	if err := Bootstrap(ctx, c, dir, p, currentReservation); !errors.Is(err, ErrProof) {
+	if err := Bootstrap(ctx, c, pair, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a second dispatch")
 	}
 	ready, second := tunnelFixture(t, true)
@@ -205,13 +205,13 @@ func TestCommissioningRejectsWorkerJoinAndBoundCluster(t *testing.T) {
 		{"", intent.Installing}, {"", intent.StartingEtcd}, {"", ""},
 	} {
 		c.Cluster.Trust.Joining, c.Cluster.Trust.Pending = tc.joining, tc.phase
-		if got, err := Check(ctx, c, ""); got != nil || !errors.Is(err, ErrRequest) {
+		if got, err := Check(ctx, c, nil); got != nil || !errors.Is(err, ErrRequest) {
 			t.Fatal("created a proof for a bound cluster", tc, err)
 		}
-		if uid, err := Ready(ctx, c, ""); uid != "" || !errors.Is(err, ErrRequest) {
+		if uid, err := Ready(ctx, c, nil); uid != "" || !errors.Is(err, ErrRequest) {
 			t.Fatal("accepted a bound cluster as the initial control plane", tc, err)
 		}
-		if !errors.Is(Bootstrap(ctx, c, "", p, currentReservation), ErrRequest) || !p.valid() {
+		if !errors.Is(Bootstrap(ctx, c, nil, p, currentReservation), ErrRequest) || !p.valid() {
 			t.Fatal("a bound cluster reached the dispatch path", tc)
 		}
 	}

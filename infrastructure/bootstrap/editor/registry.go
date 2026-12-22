@@ -16,11 +16,7 @@ import (
 )
 
 func (t form) registry(ctx context.Context, files intent.Files, c intent.Config, keys *profile.Session) error {
-	label, def := "Registry name", "private"
-	if c.Registry != "" {
-		label, def = "Registry name (default selected by Cluster)", c.Registry
-	}
-	name, err := t.askDefault(ctx, label, def)
+	name, err := t.askDefault(ctx, "Registry name", soleName(c.Registries))
 	if err != nil {
 		return err
 	}
@@ -35,40 +31,44 @@ func (t form) registry(ctx context.Context, files intent.Files, c intent.Config,
 		return errors.New("invalid Registry name or repository prefix")
 	}
 	_, pinned := c.Applications[intent.PlatformName]
-	selectRelease := name == c.Registry && !pinned
 	fmt.Fprintln(t.Out, "Registry repository", r.Repository)
 	var user string
 	var token []byte
-	if r.Credential != "" {
-		if !selectRelease {
-			return nil
-		}
-		user, token, err = keys.PullLogin()
-	} else {
+	stored := r.Credential != ""
+	if !stored {
 		user, token, err = t.registryLogin(ctx, r.Host())
-	}
-	defer clear(token)
-	if err != nil {
-		return err
-	}
-	if user == "" {
-		if selectRelease {
-			fmt.Fprintln(t.Out, c.DeliveryPrerequisites())
+		defer clear(token)
+		if err != nil {
+			return err
 		}
-		if existing {
-			return nil
+		if user == "" {
+			if !pinned {
+				fmt.Fprintln(t.Out, c.DeliveryPrerequisites())
+			}
+			if existing {
+				return nil
+			}
+			_, err = files.StageDeclaration("Registry", name, r)
+			return err
 		}
-		_, err = files.StageDeclaration("Registry", name, r)
-		return err
-	}
-	if r.Credential == "" {
 		r.Credential = name + "-pull"
 		if err = keys.AddRegistryCredential(files, name, r, user, token); err != nil {
 			return err
 		}
 	}
-	if !selectRelease {
+	if pinned {
 		return nil
+	}
+	discover, err := t.optIn(ctx, "Look for the first Chomage release in this registry?")
+	if err != nil || !discover {
+		return err
+	}
+	if stored {
+		user, token, err = keys.PullLogin(name)
+		defer clear(token)
+		if err != nil {
+			return err
+		}
 	}
 	pkg := intent.Package{Registry: name, Name: "releases/chomage"}
 	path, ok := r.Path(pkg)

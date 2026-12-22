@@ -2,8 +2,11 @@ package delivery
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -23,7 +27,6 @@ import (
 
 const oid = "0123456789012345678901234567890123456789"
 const revision = "main@sha1:" + oid
-const oci = "oci://registry.example.org/product"
 const marker = "SYNTHETIC-PRIVATE"
 
 func testPlatform() intent.Application {
@@ -90,14 +93,6 @@ func serverObject(t *testing.T, o kubernetes.Object) obj {
 		case "GitRepository":
 			spec["timeout"] = "60s"
 			status["artifact"] = obj{"revision": revision}
-		case "HelmRepository":
-			spec["provider"] = "generic"
-			if spec["type"] == "oci" {
-				delete(raw, "status")
-				delete(m, "finalizers")
-			} else {
-				status["artifact"] = obj{"revision": "sha256:" + strings.Repeat("a", 64)}
-			}
 		case "Kustomization":
 			spec["force"] = false
 			status["lastAppliedRevision"] = revision
@@ -116,9 +111,7 @@ func sessionFiles(t *testing.T, c intent.Config) credentials {
 	dir := t.TempDir()
 	must(t, os.Chmod(dir, 0700))
 	hosts := []byte("git.example.org ssh-ed25519 synthetic\n")
-	reader := []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n" + marker)
-	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), hosts, 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "git-reader"), reader, 0600))
+	reader := installReader(t, dir, hosts)
 	a, err := lockCredentials(c, dir, reader, hosts)
 	must(t, err)
 	t.Cleanup(a.close)
@@ -135,12 +128,16 @@ type fakeAPI struct {
 	incomplete               bool
 }
 
-func fixture(t *testing.T, mode string, charts string) (*client, *fakeAPI) {
+func exampleApplication() intent.Application {
+	return intent.Application{Package: intent.Package{Registry: "packages", Name: "example"}, Version: "1.0.0"}
+}
+
+func fixture(t *testing.T, mode string, applications bool) (*client, *fakeAPI) {
 	t.Helper()
 	c := demo(t)
-	c.Charts = charts
-	if charts == "" {
-		c.Applications = nil
+	if applications {
+		c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
+		c.Applications["example"] = exampleApplication()
 	}
 	a := sessionFiles(t, c)
 	f := &fakeAPI{t: t, live: map[string]obj{}, expected: map[string]kubernetes.Object{}, bindings: []any{}, releases: []any{}}
@@ -149,17 +146,11 @@ func fixture(t *testing.T, mode string, charts string) (*client, *fakeAPI) {
 	for _, o := range k.desired() {
 		f.expected[key(o)] = o
 	}
-	if charts == "" {
-		withCharts := c
-		withCharts.Charts = oci
-		for _, o := range flux.BindingResources(withCharts, a.identity, a.knownHosts) {
-			if o.Kind == "HelmRepository" {
-				f.expected[key(o)] = o
-			}
-		}
+	if !applications {
+		repo := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", intent.DefaultWorkloads, flux.Binding, nil)
+		f.expected[key(repo)] = repo
 	}
 	if mode == "core" {
-		c.Charts = ""
 		c.Applications = nil
 	}
 	if mode != "empty" {
@@ -351,4 +342,20 @@ func (k *client) inspectAll(ctx context.Context, objects []kubernetes.Object) ([
 		return nil, err
 	}
 	return k.planInventory(ctx, objects, live)
+}
+
+func installReader(t *testing.T, dir string, hosts []byte) []byte {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	defer clear(priv)
+	key, err := ssh.MarshalPrivateKey(priv, "local")
+	must(t, err)
+	reader := pem.EncodeToMemory(key)
+	t.Cleanup(func() { clear(reader) })
+	public, err := ssh.NewPublicKey(pub)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "known_hosts"), hosts, 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "git-reader.pub"), ssh.MarshalAuthorizedKey(public), 0600))
+	return reader
 }

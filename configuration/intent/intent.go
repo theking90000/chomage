@@ -43,9 +43,7 @@ type Config struct {
 	Applications     map[string]Application
 	Permissions      map[string]Permission
 	UpdatePolicies   map[string]UpdatePolicy
-	Charts           string
 	Registries       map[string]Registry
-	Registry         string
 }
 
 type UpdaterConfig struct {

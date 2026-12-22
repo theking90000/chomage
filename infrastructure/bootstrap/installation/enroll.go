@@ -209,7 +209,7 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 		if err = i.preparePeers(ctx, c); err != nil {
 			return "", err
 		}
-		if err = i.ops.members(ctx, c, i.dir); err != nil {
+		if err = i.ops.members(ctx, c, i.pair); err != nil {
 			return "", err
 		}
 	}
@@ -230,7 +230,7 @@ func (i *installer) install(ctx context.Context, state intent.Installation) (str
 		reserve := i.once()
 		req.VerifyInstall = func(ctx context.Context) error {
 			if c.Cluster.Trust.Joining != "" {
-				if err := i.ops.members(ctx, c, i.dir); err != nil {
+				if err := i.ops.members(ctx, c, i.pair); err != nil {
 					return err
 				}
 			}

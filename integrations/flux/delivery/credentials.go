@@ -7,50 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"golang.org/x/crypto/ssh"
 )
 
-var domainLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
-
 func validScope(c intent.Config) bool {
-	if c.GitOps == nil || c.Validate() != nil {
-		return false
-	}
-	if c.Charts == "" {
-		return len(c.Applications) == 0
-	}
-	u, err := url.Parse(c.Charts)
-	if err != nil || u.String() != c.Charts || strings.HasSuffix(u.Host, ":") {
-		return false
-	}
-	if port := u.Port(); port != "" {
-		n, e := strconv.ParseUint(port, 10, 16)
-		if e != nil || n == 0 || strconv.FormatUint(n, 10) != port {
-			return false
-		}
-	}
-	host := u.Hostname()
-	if addr, e := netip.ParseAddr(host); e == nil {
-		return addr.String() == host && addr.Is6() == strings.HasPrefix(u.Host, "[")
-	}
-	if len(host) > 253 || strings.HasPrefix(u.Host, "[") {
-		return false
-	}
-	for _, part := range strings.Split(host, ".") {
-		if !domainLabel.MatchString(part) {
-			return false
-		}
-	}
-	return true
+	return c.GitOps != nil && c.Validate() == nil
 }
 
 func privateFile(path string) ([]byte, error) {
@@ -78,10 +45,10 @@ func privateFile(path string) ([]byte, error) {
 // deliveryScope is a value snapshot. A shared map or pointer in Config
 // must not allow a changed destination to inherit a verified write.
 type deliveryScope struct {
-	cluster                                   intent.Cluster
-	git                                       intent.GitOps
-	revision, controlPlanes, charts, platform string
-	declarations                              [sha256.Size]byte
+	cluster                           intent.Cluster
+	git                               intent.GitOps
+	revision, controlPlanes, platform string
+	declarations                      [sha256.Size]byte
 }
 
 func (k client) scope() (deliveryScope, error) {
@@ -108,7 +75,7 @@ func (k client) scope() (deliveryScope, error) {
 	defer clear(declarations)
 	return deliveryScope{
 		cluster: c.Cluster, git: *c.GitOps, revision: k.revision, controlPlanes: strings.Join(planes, ","),
-		charts: c.Charts, platform: c.PlatformRef(), declarations: sha256.Sum256(declarations),
+		platform: c.PlatformRef(), declarations: sha256.Sum256(declarations),
 	}, nil
 }
 
@@ -144,16 +111,17 @@ func (k client) checkScope() error {
 // The lock and file checks protect the ephemeral session projection.
 // No file in this directory confers write authority.
 type credentials struct {
-	root                 *os.File
-	identity, knownHosts []byte
-	configDir            string
+	root                         *os.File
+	identity, knownHosts, public []byte
+	readerHash                   [sha256.Size]byte
+	configDir                    string
 }
 
 func (a credentials) close() { _ = a.root.Close() }
 
 func (a credentials) checkFiles() error {
 	fail := errors.New("delivery session changed during reconciliation")
-	if a.root == nil {
+	if a.root == nil || sha256.Sum256(a.identity) != a.readerHash {
 		return fail
 	}
 	dir, err := os.Lstat(a.configDir)
@@ -164,7 +132,7 @@ func (a credentials) checkFiles() error {
 	if err != nil || !os.SameFile(dir, locked) {
 		return fail
 	}
-	for name, want := range map[string][]byte{"known_hosts": a.knownHosts, "git-reader": a.identity} {
+	for name, want := range map[string][]byte{"known_hosts": a.knownHosts, "git-reader.pub": a.public} {
 		actual, err := privateFile(filepath.Join(a.configDir, name))
 		equal := err == nil && bytes.Equal(want, actual)
 		clear(actual)
@@ -178,7 +146,7 @@ func (a credentials) checkFiles() error {
 func lockCredentials(c intent.Config, dir string, reader, hosts []byte) (credentials, error) {
 	var a credentials
 	if !validScope(c) || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return a, errors.New("expected a bound instance, canonical chart scope and private session")
+		return a, errors.New("expected a bound instance, valid registries and private session")
 	}
 	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 	if err != nil {
@@ -201,16 +169,18 @@ func lockCredentials(c intent.Config, dir string, reader, hosts []byte) (credent
 	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return a, errors.New("another reconciliation is running for this cluster")
 	}
-	a = credentials{root: f, configDir: dir, identity: reader, knownHosts: hosts}
+	key, err := ssh.ParsePrivateKey(reader)
+	if err != nil || key.PublicKey().Type() != ssh.KeyAlgoED25519 || !bytes.HasPrefix(reader, []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n")) {
+		return credentials{}, errors.New("missing dedicated deploy identity")
+	}
+	a = credentials{root: f, configDir: dir, identity: reader, knownHosts: hosts,
+		readerHash: sha256.Sum256(reader), public: ssh.MarshalAuthorizedKey(key.PublicKey())}
 	if err := a.checkFiles(); err != nil {
 		return credentials{}, err
 	}
 	fields := strings.Fields(string(a.knownHosts))
 	if len(fields) != 3 || fields[0] != c.GitOps.Host() || fields[1] != "ssh-ed25519" {
 		return credentials{}, errors.New("expected a dedicated pinned Git SSH host key")
-	}
-	if !bytes.HasPrefix(reader, []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n")) {
-		return credentials{}, errors.New("missing dedicated deploy identity")
 	}
 	closed = false
 	return a, nil
