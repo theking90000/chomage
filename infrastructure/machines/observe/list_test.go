@@ -51,8 +51,19 @@ func TestPagedMembership(t *testing.T) {
 
 func TestPagedPodRequests(t *testing.T) {
 	c, f := newFake(t)
-	const first = `{"metadata":{"namespace":"default","name":"api"},"spec":{"nodeName":"talos-alpha","containers":[{"resources":{"requests":{"memory":"1200Mi"}}}]}}`
-	const last = `{"metadata":{"namespace":"kube-system","name":"kube-apiserver-talos-alpha"},"spec":{"nodeName":"talos-alpha","containers":[{"name":"kube-apiserver","resources":{"requests":{"memory":"128Mi"}}}]}}`
+	// Field ownership entries for environment variables are case-sensitive.
+	const first = `{
+		"metadata":{"namespace":"default","name":"api","managedFields":[
+			{"fieldsV1":{"f:spec":{"f:containers":{"k:{\"name\":\"app\"}":{"f:env":{
+				"k:{\"name\":\"HTTP_PROXY\"}":{}, "k:{\"name\":\"http_proxy\"}":{}
+			}}}}}}
+		]},
+		"spec":{"nodeName":"talos-alpha","containers":[{"name":"app","resources":{"requests":{"memory":"1200Mi"}}}]}
+	}`
+	const last = `{
+		"metadata":{"namespace":"kube-system","name":"kube-apiserver-talos-alpha"},
+		"spec":{"nodeName":"talos-alpha","containers":[{"name":"kube-apiserver","resources":{"requests":{"memory":"128Mi"}}}]}
+	}`
 	f.ks[podsPath] = page("PodList", "", first, last)
 	want := discover(t.Context(), f, c)
 	f.ks[podsPath] = page("PodList", "next", first)
@@ -99,6 +110,10 @@ func TestReplacementChecksLastPageAndKeepsSelector(t *testing.T) {
 	f.ks[last] = ""
 	if err := checkWorkloads(t.Context(), f, "talos-east"); err == nil || !strings.Contains(err.Error(), "cannot verify") {
 		t.Fatal("incomplete evidence allowed replacement", err)
+	}
+	f.ks[last] = page("PodList", "", strings.Replace(pod, `"phase":"Running"`, `"phase":"Running","Phase":"Succeeded"`, 1))
+	if err := checkWorkloads(t.Context(), f, "talos-east"); err == nil {
+		t.Fatal("ambiguous workload status allowed replacement")
 	}
 	f.ks[last] = page("PodList", "", strings.Replace(pod, "Running", "Succeeded", 1))
 	if err := checkWorkloads(t.Context(), f, "talos-east"); err != nil {

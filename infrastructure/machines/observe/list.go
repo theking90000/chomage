@@ -2,9 +2,12 @@ package observe
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
+	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kjson "sigs.k8s.io/json"
 
 	"github.com/theking90000/chomage/infrastructure/internal/clients"
 )
@@ -12,7 +15,7 @@ import (
 // Each request keeps the reader's response limit. Only a complete snapshot
 // can establish absence. On expiry or failure, discard all pages and let
 // the caller report the failed observation, never resume from an error token.
-func list[T any](ctx context.Context, r reader, path, version, kind string) ([]T, bool) {
+func list[T any](ctx context.Context, r reader, path, version, kind string, decode func([]byte, any) error) ([]T, bool) {
 	u, err := url.ParseRequestURI(path)
 	if err != nil {
 		return nil, false
@@ -25,19 +28,29 @@ func list[T any](ctx context.Context, r reader, path, version, kind string) ([]T
 	for ctx.Err() == nil {
 		u.RawQuery = query.Encode()
 		raw, err := r.kube(ctx, u.RequestURI())
-		var page struct {
-			APIVersion, Kind string
-			Metadata         metav1.ListMeta
-			Items            []T
+		if err != nil || !utf8.Valid(raw) {
+			return nil, false
 		}
-		if err != nil || !clients.Decode(raw, &page) || page.APIVersion != version || page.Kind != kind || page.Items == nil {
+		// Check the envelope separately. Arbitrary Pod metadata can contain
+		// case-sensitive map keys that the identity decoder would fold.
+		var page struct {
+			metav1.TypeMeta `json:",inline"`
+			Metadata        metav1.ListMeta `json:"metadata"`
+			Items           json.RawMessage `json:"items"`
+		}
+		problems, err := kjson.UnmarshalStrict(raw, &page)
+		if err != nil || len(problems) != 0 || page.APIVersion != version || page.Kind != kind {
 			return nil, false
 		}
 		meta := page.Metadata
 		if meta.ShardInfo != nil || revision != "" && meta.ResourceVersion != revision {
 			return nil, false
 		}
-		items = append(items, page.Items...)
+		var batch []T
+		if decode(page.Items, &batch) != nil || batch == nil {
+			return nil, false
+		}
+		items = append(items, batch...)
 		if meta.Continue == "" {
 			if meta.RemainingItemCount != nil && *meta.RemainingItemCount != 0 {
 				return nil, false
@@ -54,12 +67,21 @@ func list[T any](ctx context.Context, r reader, path, version, kind string) ([]T
 	return nil, false
 }
 
+// Node identity and replacement decisions also require unambiguous fields
+// within each item, including names that differ only by case.
+func decodeEvidence(raw []byte, target any) error {
+	if !clients.Decode(raw, target) {
+		return errShape
+	}
+	return nil
+}
+
 func nodeList(ctx context.Context, r reader) ([]node, bool) {
-	return list[node](ctx, r, "/api/v1/nodes", "v1", "NodeList")
+	return list[node](ctx, r, "/api/v1/nodes", "v1", "NodeList", decodeEvidence)
 }
 
 func podList(ctx context.Context, r reader) ([]pod, bool) {
-	pods, ok := list[pod](ctx, r, "/api/v1/pods", "v1", "PodList")
+	pods, ok := list[pod](ctx, r, "/api/v1/pods", "v1", "PodList", json.Unmarshal)
 	if !ok {
 		return nil, false
 	}

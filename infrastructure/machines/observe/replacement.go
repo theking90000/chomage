@@ -67,7 +67,7 @@ func ReplacementInventory(ctx context.Context, c intent.Config, dir, name string
 }
 
 func checkWorkloads(ctx context.Context, r reader, host string) error {
-	pods, ok := list[corev1.Pod](ctx, r, "/api/v1/pods?fieldSelector=spec.nodeName%3D"+host, "v1", "PodList")
+	pods, ok := list[corev1.Pod](ctx, r, "/api/v1/pods?fieldSelector=spec.nodeName%3D"+host, "v1", "PodList", decodeEvidence)
 	if !ok {
 		return errors.New("cannot verify remaining workloads on the failed control plane")
 	}

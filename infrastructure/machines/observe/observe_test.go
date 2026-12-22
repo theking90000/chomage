@@ -166,8 +166,7 @@ func TestIncompleteReadsNeverConverge(t *testing.T) {
 func TestNodeReadinessEvidence(t *testing.T) {
 	for _, state := range []string{"False", "Unknown"} {
 		c, f := newFake(t)
-		const path = nodesPath
-		f.ks[path] = strings.Replace(f.ks[path], `"Ready","status":"True"`, `"Ready","status":"`+state+`"`, 1)
+		f.ks[nodesPath] = strings.Replace(f.ks[nodesPath], `"Ready","status":"True"`, `"Ready","status":"`+state+`"`, 1)
 		d := discover(t.Context(), f, c)
 		ready := d.State.Machines["beacon"].Ready
 		if (ready == nil) != (state == "Unknown") || ready != nil && *ready {

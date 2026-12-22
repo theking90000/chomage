@@ -60,7 +60,7 @@ func kubeVersion(ctx context.Context, r reader) string {
 
 func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 	var f reconcile.Flux
-	deployments, ok := list[appsv1.Deployment](ctx, r, "/apis/apps/v1/namespaces/flux-system/deployments", "apps/v1", "DeploymentList")
+	deployments, ok := list[appsv1.Deployment](ctx, r, "/apis/apps/v1/namespaces/flux-system/deployments", "apps/v1", "DeploymentList", json.Unmarshal)
 	if !ok {
 		return f
 	}
@@ -85,11 +85,11 @@ func observeFlux(ctx context.Context, r reader) reconcile.Flux {
 			f.HelmReady = ready
 		}
 	}
-	sources, ok := list[struct{}](ctx, r, "/apis/source.toolkit.fluxcd.io/v1/gitrepositories", "source.toolkit.fluxcd.io/v1", "GitRepositoryList")
+	sources, ok := list[struct{}](ctx, r, "/apis/source.toolkit.fluxcd.io/v1/gitrepositories", "source.toolkit.fluxcd.io/v1", "GitRepositoryList", json.Unmarshal)
 	if !ok {
 		return f
 	}
-	ks, ok := list[struct{}](ctx, r, "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "kustomize.toolkit.fluxcd.io/v1", "KustomizationList")
+	ks, ok := list[struct{}](ctx, r, "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "kustomize.toolkit.fluxcd.io/v1", "KustomizationList", json.Unmarshal)
 	if !ok {
 		return f
 	}
