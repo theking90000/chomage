@@ -24,7 +24,7 @@ Chomage is a GitOps tool that continuously reconciles your infrastructure with t
 
 ## [Chomage components](docs/components/README.md)
 
-<img align="right" width="32%" src="website/public/images/network/diorama.webp" alt="A home network linked to rented servers in Paris and Berlin.">
+<img align="right" width="32%" src="docs/images/diorama.webp" alt="A home network linked to rented servers in Paris and Berlin.">
 
 - **[Talos Linux](docs/components/talos-linux.md)** as the Kubernetes OS.
 - **[WireGuard](docs/components/wireguard.md)** to securely connect machines across sites.
