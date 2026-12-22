@@ -81,6 +81,10 @@ Derive grant targets and online editor schemas from verified, established defini
 
 **Delegate authority at the Registry boundary.** The CLI reconciles Registry trust and the limits on what the cluster can grant. Approval covers charts under the repository prefix, including the namespaced APIs they provide. Derive only the access Flux needs to sync those resources and the isolated provider needs to observe them and report status. Keep editor access and direct client grants separate.
 
+### Designing a new Application
+
+Use the [Application design template](.github/application-design/TEMPLATE.md) to define the Application’s purpose, scope, CRDs, status and reconciliation. Describe only the dependencies it needs to understand. Keep implementation proposals in `.github/application-design/<application>.md` and reserve user documentation for shipped behavior.
+
 ## Work with the current platform
 
 ### Instance resources
