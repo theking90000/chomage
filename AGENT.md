@@ -1,44 +1,35 @@
 # Working on Chomage
 
-## First principle — declare the outcome and reconcile it
+A user should be able to describe personal infrastructure in ordinary YAML, commit it and run `chomage`. They should be able to recover on a replacement computer with a trusted private checkout and one master password.
 
-**Every managed effect must follow from a resource and have an authoritative reconciler.**
-A user describes the infrastructure they want in ordinary YAML, commits it and runs `chomage`.
-They should be able to recover on a replacement computer with a trusted private checkout and one master password.
-Ask for meaningful intent. Keep the work of achieving and maintaining it inside the product.
+Before writing code, follow one user action through to its observable result. Apply these four principles to the design, including bootstrap and the Applications we ship.
 
-**Do not implement infrastructure management as an imperative workflow.** This applies to the CLI, controllers, charts, integrations and applications we build.
+## 1. Declare and reconcile
 
-- Express dependencies as resources. When another operator owns an effect, declare what it should maintain and observe its result. Never bypass it with a direct provider call, install hook, script or second writer.
-- Keep imperative operations at the boundary where the owning reconciler applies a verified, authorized difference. A provider client may issue a create request. Its caller must be able to determine from fresh observations whether creation is still needed.
-- Never rely on a command having run, an event having arrived once, or a remembered sequence of completed steps. Wrapping a command in YAML or moving a script into an operator still leaves an imperative workflow.
-- Apply the same rules to bootstrap. The CLI runs a privileged reconciliation pass when continuous in-cluster reconciliation lacks the authority or cannot run. Approval authorizes a specific effect. Recheck its preconditions before acting.
+**Every managed effect follows from a resource and has an authoritative reconciler.** Identify the desired state, who maintains it, what proves convergence and who can remove it.
 
-**Review every design by interrupting it mentally after any write.** If the process disappears, can a fresh reconciler discover what remains, repair later drift and safely handle withdrawal of intent? If it needs the original execution history, redesign it.
+**Do not implement infrastructure management as an imperative workflow.** Do not hide a command sequence in YAML, an install hook or a controller. Keep imperative operations at the boundary where the owner applies an observed, authorized difference.
 
-## Compose operators through resources
+`load → validate → observe → compare → plan → apply authorized differences → verify → report status`
 
-Follow one user action through to its observable result before writing code. At each boundary identify the desired resource, who maintains it, what evidence shows convergence and who can remove it.
+- Events prompt a read. Only a difference between valid intent and observed state justifies a write. Cover creation, updates, drift and removal. A converged second pass writes nothing.
+- Share planning decisions between plan and apply. Batch independent reads. Order dependent writes by verified prerequisites.
+- Distinguish present, absent and unknown. An unreachable machine proves neither a blank disk nor empty etcd. Stop the affected operation when evidence is missing and explain how to obtain it safely.
+- Verify identity and ownership before mutation. Use conditional writes. After a timeout, interruption or conflict, read again before retrying. The previous write may have succeeded.
+- Remove only owned children proven obsolete by valid intent. A failed read or invalid declaration never authorizes cleanup. Account for external resources that Kubernetes garbage collection cannot remove.
+- Verify the observable result before reporting success. Distinguish a request accepted by an API from a ready dependency. If convergence requires a change to user intent or new credentials, report the required edit.
 
-For an ordinary [Application](docs/resources/application.md), the existing chain is:
+Bootstrap runs a privileged reconciliation pass when the cluster cannot yet act or lacks authority. Approval authorizes a specific effect. Recheck its preconditions before acting. Privileged effects follow the ordinary resource model. A Permission has a CRD, reconciliation and status even though only bootstrap can apply the grant.
 
-1. The user declares an Application in Git. Flux syncs it into Kubernetes.
-2. The [Application controller](applications/chomage/operator/application.go) derives and maintains an owned HelmRelease. It observes the release to report Application status.
-3. Flux reconciles the release through Helm. Kubernetes controllers maintain the resulting workloads.
+**Interrupt the design after any write.** Can a fresh reconciler discover what remains, repair later drift and handle withdrawal of intent? If it needs the original execution history, redesign it.
 
-The Application controller never runs Helm itself. A missing HelmRelease can be rebuilt from the Application and its dependencies. A missing Pod is repaired by the workload controller. Each owner can act without replaying the original installation.
+## 2. Simplify and derive
 
-Use this pattern across services. For example, in a **proposed** DNS integration, a mail controller would derive records for its domain. A certificate controller could declare a temporary TXT value for a challenge. Only the DNS operator would need provider credentials. It would reconcile all authorized contributions to a record set and preserve other values when one challenge ends. Neither consumer would need to know the provider or the other consumer.
+**Ask only for decisions the user needs to make.** Use Chomage's knowledge of infrastructure, approved policy and fresh observations to supply context that underlying tools require. Prefer a reference when the user's intent is a relationship. Recompute the result when either side changes.
 
-- Prefer an existing resource and operator when they already express the requirement. An application can request storage with a PersistentVolumeClaim. A Chomage controller can itself compose several existing operators.
-- Give each managed field one authoritative writer. Separate ownership of a child's desired specification from ownership of its effects and status. Use stable identities and Kubernetes owner references where their scope and lifecycle fit. Verify parent identity across deletion and recreation.
-- Observe dependencies through their resources and current status. Report what is pending or blocked. Ensure changes to dependencies and external drift can trigger a fresh comparison. Avoid circular readiness dependencies.
-- Define shared ownership explicitly. When several inputs contribute to one external object, one reconciler must combine them, detect conflicts and remove only withdrawn contributions. Never let the last writer silently win.
-- Reuse an existing controller when its responsibility and authority fit. Split processes for distinct trust, lifecycle or execution needs. A new domain need not imply a new binary, API group or plugin framework.
+For example, if a DNS name should follow an Application's published endpoint, let the user identify the Application. Derive the target from its current endpoint. If several endpoints qualify, ask for the meaningful choice. If observation fails, report the uncertainty and preserve the existing record.
 
-## Decide where each fact belongs
-
-Keep reusable code, controllers, charts and integrations in `chomage`. Keep instance declarations and encrypted recovery material in a private checkout such as `chomage-lab`. Flux reads `main` directly without a generated branch, Kustomize files or special directory layout.
+A Chomage resource can earn its place by removing duplicated facts, expressing a relationship, enforcing policy or coordinating a lifecycle, even when another operator performs every underlying action. Avoid wrappers that only rename fields or make APIs look alike.
 
 | Fact | Representation |
 |---|---|
@@ -54,23 +45,50 @@ Keep reusable code, controllers, charts and integrations in `chomage`. Keep inst
 
 **Git owns durable user intent. Controllers own derived intent.** Keep derived children out of instance Git. Reconstruct them from their parents, dependencies and observations. Preserve irreplaceable inputs such as credentials and application data independently. Never store progress flags, discovery results or execution journals in instance YAML.
 
+## 3. Reuse and delegate
+
+**Choose the user-facing declaration and the implementation independently.** Use an existing resource directly when it already expresses the intent. Otherwise derive the resources existing operators need. Implement only the behavior that remains missing.
+
+Consider how an ordinary [Application](docs/resources/application.md) reaches a running workload.
+
+1. The user declares an Application in Git. Flux syncs it into Kubernetes.
+2. The [Application controller](applications/chomage/operator/application.go) derives and maintains an owned HelmRelease. It observes the release to report Application status.
+3. Flux reconciles the release through Helm. Kubernetes controllers maintain the resulting workloads.
+
+The Application controller never runs Helm itself. A missing HelmRelease can be rebuilt from the Application and its dependencies. A missing Pod is repaired by the workload controller. Each owner can act without replaying the original installation.
+
+- Compose through public resources and observed status. Never call another controller's internals, borrow its credentials or bypass it with a provider call. For example, request storage through a PersistentVolumeClaim when that expresses the need.
+- Give each managed field one authoritative writer. Separate ownership of a child's desired specification from ownership of its effects and status. Use stable identities and Kubernetes owner references where their scope and lifecycle fit. Verify parent identity across deletion and recreation.
+- Observe dependencies through their resources and current status. Report what is pending or blocked. Ensure changes to dependencies and external drift can trigger a fresh comparison. Avoid circular readiness dependencies.
+- Define shared ownership explicitly. When several inputs contribute to one external object, one reconciler must combine them, detect conflicts and remove only withdrawn contributions. Never let the last writer silently win.
+- Reuse an existing controller when its responsibility and authority fit. Split processes for distinct trust, lifecycle or execution needs. A new domain need not imply a new binary, API group or plugin framework.
+
+## 4. Build from Applications
+
+**Applications are the unit of delivery and extension.** An Application can provide workloads, APIs, controllers or a combination of them. Prefer delivering new functionality as an Application. Keep domain knowledge with the Application that owns it.
+
+- **Core** contains only what Chomage needs to bootstrap, establish trust, recover and deliver Applications. Justify each responsibility separately. Needing connectivity during bootstrap does not put every networking feature in core.
+- **The official distribution** assembles compatible components into a release. Shipping an editor, updater or DNS service by default is a distribution choice. It gives that Application no claim to a place in core or to additional privileges.
+- **Third-party Applications** must be able to extend Chomage from independently managed registries without changes to Chomage itself. Design the same public mechanisms for official, community and private Applications. Keep each Application's API groups, schemas, validation, controllers, documentation and tests with its implementation.
+
+**Test the boundary with an independently published mail operator.** Its author should be able to introduce `MailDomain` under their own API group and derive authorized DNS resources through a public API. The DNS service should need no knowledge of mail. The user should be able to select the package and approve its required access without anyone adding mail-specific code to bootstrap, the loader, editor, dashboard or release.
+
+Treat this as a design requirement. The current [resource inventory](configuration/intent/kinds.go) is closed. When extending it, preserve offline validation, recovery, transactional editing and authorization without compiling each third-party resource type into Chomage. Never accept arbitrary manifests just because an Application supplies them.
+
+**Separate installation from authority.** Registry approval establishes a trusted source. Installing an Application cannot by itself authorize cluster-wide schemas, access to credentials or writes to another Application's resources. An Application may describe its needs. Bootstrap must explicitly grant any additional privileges.
+
+## Work with the current platform
+
+### Instance resources
+
+Keep the `chomage` repository reusable and free of instance-specific knowledge. Keep instance declarations and encrypted recovery material in a private checkout such as `chomage-lab`. Flux reads `main` directly without a generated branch, Kustomize files or special directory layout.
+
 The current instance format uses `apiVersion: chomage.dev/v1`, `kind`, `metadata.name` and `spec`. Identity is **kind plus name**.
 Discover `*.yaml` recursively, including documents separated by `---`. Paths, order and wizard history carry no meaning.
 
-For a new or changed resource, trace one handwritten example through parsing, validation, CRD schema, editing, admission, permissions, reconciliation and removal. Keep types, defaults and references consistent. Document the contract with a small example. Privileged effects follow the same model. A Permission has a CRD, reconciliation and status even though only bootstrap can apply the grant.
+For a new or changed resource, trace one handwritten example through parsing, validation, CRD schema, editing, admission, permissions, reconciliation and removal. Keep types, defaults and references consistent. Document the contract with a small example.
 
-## Reconcile from evidence
-
-`load → validate → observe → compare → plan → apply authorized differences → verify → report status`
-
-- Events prompt a read. Only a difference between valid intent and observed state justifies a write. Cover creation, updates, drift and removal. A converged second pass writes nothing.
-- Share planning decisions between plan and apply. Batch independent reads. Order dependent writes by verified prerequisites.
-- Distinguish present, absent and unknown. An unreachable machine proves neither a blank disk nor empty etcd. Stop the affected operation when evidence is missing and explain how to obtain it safely.
-- Verify identity and ownership before mutation. Use conditional writes. After a timeout, interruption or conflict, read again before retrying. The previous write may have succeeded.
-- Remove only owned children proven obsolete by valid intent. A failed read or invalid declaration never authorizes cleanup. Account for external resources that Kubernetes garbage collection cannot remove.
-- Verify the observable result before reporting success. Distinguish a request accepted by an API from a ready dependency. If convergence requires a change to user intent or new credentials, report the required edit.
-
-## Assign authority
+### Assign authority
 
 Consult the [ownership matrix](docs/ownership.md) before changing a writer. Update it when responsibility moves and distinguish implemented behavior from proposals. Keep ordinary changes within existing grants. An Application using a trusted Registry and established workload group needs only a Git change. Granting it editor access requires bootstrap.
 
@@ -85,7 +103,7 @@ Consult the [ownership matrix](docs/ownership.md) before changing a writer. Upda
 | Network controller | Share the [network plan](configuration/intent/network_plan.go) with the CLI and report status. Only the CLI verifies and changes Talos interfaces. |
 | Kubernetes and Talos | Kubernetes schedules and maintains workloads. Talos manages the host OS and Kubernetes node services. |
 
-## Protect delegated effects and recovery
+### Protect delegated effects and recovery
 
 - Treat permission to declare a resource as authority to cause its effects. Constrain the targets and fields a caller can influence. Keep provider credentials with the reconciler that needs them.
 - Use dedicated ServiceAccounts, namespace isolation, Kubernetes RBAC and admission policies. Enforce least privilege independently of controller correctness. A recreated Application must never inherit its predecessor's access.
@@ -96,7 +114,7 @@ Consult the [ownership matrix](docs/ownership.md) before changing a writer. Upda
 - Keep the master password, master identity, bootstrap Git credentials and Talos admin credentials outside the cluster. Never expose plaintext secrets in Git, logs, errors, fixtures or chat.
 - Create or rotate identities only during explicit initialization or edits. Reconciliation never generates replacements. Preserve independent trust anchors and encrypted recovery material. Recovery must survive loss of workstation state and the dashboard. Provider access and application data backups remain separate dependencies.
 
-## Separate editing from reconciliation
+### Separate editing from reconciliation
 
 Reconciliation never edits Git directly. A policy authorizing a change to durable intent goes through the same editor and permission checks as any other client.
 
@@ -108,7 +126,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 `chomage --validate` checks local configuration offline. `chomage recovery check` verifies credentials offline.
 `chomage --plan` observes live state without applying. `chomage` verifies the published revision and reconciles once with master authority.
 
-## Deliver the platform
+### Deliver the platform
 
 `Application/chomage → pinned OCI bundle → CRDs and component releases → operator and editor`
 
