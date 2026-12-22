@@ -259,6 +259,20 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	if next == nil || !reflect.DeepEqual(a, *next) {
 		return errConcurrent
 	}
+	// Fixing the overlapping policy may activate a standing delegation.
+	// Require the same digest-only guard as for a new grant.
+	if !a.create && a.object.Kind == "ValidatingAdmissionPolicy" && a.object.Metadata.Name == flux.DefinitionSourcePolicy {
+		binding := kubernetes.Resource(rbac, "RoleBinding", coreapi.PlatformNamespace, flux.SelfUpdate, nil)
+		grant, err := k.stable(ctx, binding)
+		if err != nil {
+			return err
+		}
+		if grant["subjects"] != nil {
+			if err := k.verifySourceGuard(ctx); err != nil {
+				return err
+			}
+		}
+	}
 	return k.write(ctx, a)
 }
 

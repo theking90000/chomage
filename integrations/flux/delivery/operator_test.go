@@ -441,3 +441,32 @@ func TestReflectorGrant(t *testing.T) {
 		t.Fatal("would recreate the reflector under a standing binding")
 	}
 }
+
+func TestDefinitionSourcePolicyUpgrade(t *testing.T) {
+	k, _ := fixture(t, "complete", true)
+	k.config.Applications[coreapi.PlatformName] = testPlatform()
+	for _, o := range k.desired() {
+		if key(o) != "ValidatingAdmissionPolicy//"+flux.DefinitionSourcePolicy {
+			continue
+		}
+		live := serverObject(t, o)
+		spec := child(live, "spec")
+		conditions := spec["matchConditions"].([]any)
+		spec["matchConditions"] = conditions[:1]
+		a, err := compareObject(k.config, o, live)
+		if err != nil || a == nil || len(a.patch) != 3 || a.patch[2]["op"] != "add" || a.patch[2]["path"] != "/spec/matchConditions/-" {
+			t.Fatal("expected scoped upgrade", err)
+		}
+		spec["matchConditions"] = append(conditions[:1], a.patch[2]["value"])
+		if next, err := compareObject(k.config, o, live); err != nil || next != nil {
+			t.Fatal("policy failed to converge", err)
+		}
+		spec["matchConditions"] = conditions[:1]
+		spec["failurePolicy"] = "Ignore"
+		if _, err := compareObject(k.config, o, live); err == nil {
+			t.Fatal("accepted unrelated admission drift")
+		}
+		return
+	}
+	t.Fatal("missing definition policy")
+}

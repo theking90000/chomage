@@ -9,6 +9,12 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
+const DefinitionSourcePolicy = coreapi.DefinitionInstaller + "-ocirepositories"
+
+// The same operator manages definition sources and, when delegated, the
+// platform digest. Only that one UPDATE belongs to the self-update policy.
+const DefinitionSourceMatch = "request.operation != 'UPDATE' || request.namespace != '" + coreapi.PlatformNamespace + "' || request.name != '" + coreapi.PlatformSource + "'"
+
 const externalGroupPattern = `'^(.*[.])?(chomage[.]dev|k8s[.]io|kubernetes[.]io|fluxcd[.]io|x-k8s[.]io)$'`
 
 // The definition installer is impersonated by Flux. Workloads and their
@@ -30,7 +36,10 @@ func definitionResources(c instance.Config) []kubernetes.Object {
 		expr := providerValidation + " && object.metadata.labels['chomage.dev/instance']==" + strconv.Quote(instance) + " && (" + rule.expr + ")"
 		pair := policy(id, coreapi.OperatorNamespace, Operator, rule.group, rule.resource, "Namespaced", writes, expr)
 		spec := pair[0].Fields["spec"].(fields)
-		if rule.resource == "ocirepositories" {
+		if id == DefinitionSourcePolicy {
+			spec["matchConditions"] = append(spec["matchConditions"].([]fields), fields{
+				"name": "definition-source", "expression": DefinitionSourceMatch,
+			})
 			spec["variables"] = []fields{
 				{"name": "registry", "expression": "object.metadata.labels['" + coreapi.RegistryLabel + "']"},
 				{"name": "source", "expression": "object.spec"},

@@ -293,6 +293,22 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
+	// Only upgrade the exact bootstrap-owned policy that also matched
+	// platform updates. All other policy drift remains protected.
+	if o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == flux.DefinitionSourcePolicy {
+		spec := maps.Clone(child(want, "spec"))
+		conditions, _ := spec["matchConditions"].([]any)
+		if len(conditions) == 2 && reflect.DeepEqual(conditions[1], kubernetes.Fields{"name": "definition-source", "expression": flux.DefinitionSourceMatch}) {
+			spec["matchConditions"] = conditions[:1]
+			previous := maps.Clone(want)
+			previous["spec"] = spec
+			if reflect.DeepEqual(previous, got) {
+				a := conditional(o, live)
+				a.patch = append(a.patch, kubernetes.Fields{"op": "add", "path": "/spec/matchConditions/-", "value": conditions[1]})
+				return a, nil
+			}
+		}
+	}
 	if o.Kind == "RoleBinding" && o.Metadata.Namespace == coreapi.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}
 		if got["subjects"] == nil && want["subjects"] != nil {

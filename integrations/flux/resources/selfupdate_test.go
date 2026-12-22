@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,6 +98,58 @@ func TestLocalApplicationPolicy(t *testing.T) {
 		})
 		if err != nil || result.Value() != allowed {
 			t.Errorf("%s returned %v, %v", change, result, err)
+		}
+	}
+}
+
+// Both policies see the same operator. Applying the definition policy to
+// the platform would reject even a valid digest-only update.
+func TestOperatorSourceAdmissionScopes(t *testing.T) {
+	type fields = map[string]any
+	c := config(t)
+	rules := append(definitionResources(c), selfUpdateResources(true)...)
+	for _, tc := range []struct {
+		operation, namespace, name string
+		definition, platform       bool
+	}{
+		{"UPDATE", coreapi.PlatformNamespace, coreapi.PlatformSource, false, true},
+		{"CREATE", coreapi.PlatformNamespace, coreapi.PlatformSource, true, false},
+		{"UPDATE", coreapi.PlatformNamespace, "other", true, false},
+		{"UPDATE", coreapi.DefaultWorkloads, coreapi.PlatformSource, true, false},
+		{"UPDATE", coreapi.DefaultWorkloads, "chomage-def-http", true, false},
+		{"CREATE", coreapi.DefaultWorkloads, "chomage-def-http", true, false},
+	} {
+		request := fields{"operation": tc.operation, "namespace": tc.namespace, "name": tc.name,
+			"userInfo": fields{"username": "system:serviceaccount:" + coreapi.OperatorNamespace + ":" + Operator}}
+		seen := 0
+		for _, o := range rules {
+			if o.Kind != "ValidatingAdmissionPolicy" || (o.Metadata.Name != DefinitionSourcePolicy && o.Metadata.Name != SelfUpdate) {
+				continue
+			}
+			seen++
+			spec := o.Fields["spec"].(fields)
+			resource := spec["matchConstraints"].(fields)["resourceRules"].([]fields)[0]
+			match := slices.Contains(resource["operations"].([]string), tc.operation)
+			if names, ok := resource["resourceNames"].([]string); ok {
+				match = match && slices.Contains(names, tc.name)
+			}
+			for _, condition := range spec["matchConditions"].([]fields) {
+				result, _, err := admissionProgram(t, condition["expression"].(string)).Eval(fields{"request": request})
+				if err != nil {
+					t.Fatal(err)
+				}
+				match = match && result.Value() == true
+			}
+			want := tc.definition
+			if o.Metadata.Name == SelfUpdate {
+				want = tc.platform
+			}
+			if match != want {
+				t.Errorf("%s matched %+v: %v", o.Metadata.Name, tc, match)
+			}
+		}
+		if seen != 2 {
+			t.Fatal("missing admission policy")
 		}
 	}
 }
