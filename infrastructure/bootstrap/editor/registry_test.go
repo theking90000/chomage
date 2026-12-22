@@ -14,14 +14,14 @@ import (
 )
 
 func TestInitialReleasePolicy(t *testing.T) {
-	c := intent.Config{Registry: "packages", Cluster: intent.Cluster{Name: "home", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
+	c := intent.Config{Cluster: intent.Cluster{Name: "home", Talos: "v1.14.8", Kubernetes: "v1.37.1", Flux: "v2.10.2"},
 		GitOps: &intent.GitOps{Repository: "ssh://git@git.example.org/group/instance.git", Branch: "main"}}
 	const path = "nested/cluster.yaml"
 	cluster, err := intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
 	must(t, err)
 	files := intent.Files{path: cluster}
-	must(t, files.Put("Registry", c.Registry, "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
-	app := intent.Application{Package: intent.Package{Registry: c.Registry, Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64)}
+	must(t, files.Put("Registry", "packages", "packages.yaml", intent.Registry{Repository: intent.DefaultRegistry}))
+	app := intent.Application{Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "6.0.0", Digest: "sha256:" + strings.Repeat("a", 64)}
 	for _, test := range []struct {
 		input []string
 		mode  string
@@ -91,7 +91,6 @@ kind: Cluster
 metadata: {name: home}
 spec:
   repository: ssh://git@git.example.org/group/instance.git
-  registry: packages
   talos: v1.14.8
   kubernetes: v1.37.1
   flux: v2.10.2
@@ -125,8 +124,6 @@ func TestGHCRSetup(t *testing.T) {
 	c, s, source, _ := fixture(t)
 	files, err := intent.ReadFiles(source.checkout.Directory())
 	must(t, err)
-	c.Registry = "chomage"
-	must(t, files.Put("Cluster", c.Cluster.Name, "", c.ClusterResource()))
 	const path = "custom/packages.yaml"
 	must(t, files.Put("Registry", "chomage", path, intent.Registry{Repository: intent.DefaultRegistry}))
 	const neighbor = `---
@@ -174,6 +171,17 @@ esac`
 			t.Fatal("leaked credential")
 		}
 	}
+	// An unpinned instance can save a private registry without discovering a release.
+	delete(files, pin)
+	c, err = files.Draft()
+	must(t, err)
+	ui = answers("", "y", "n")
+	ui.Out = &out
+	_, next, err = proposal(t.Context(), ui, files, c, s, "registry")
+	must(t, err)
+	if next.Registries["chomage"].Credential == "" || len(next.Applications) != 0 || !strings.Contains(out.String(), "Look for the first Chomage release") {
+		t.Fatal("declining discovery must preserve the credential edit alone")
+	}
 	for _, host := range []string{"ghcr.io", "ghcr.io.example"} {
 		inputs := []string{""}
 		if host == "ghcr.io" {
@@ -190,8 +198,6 @@ func TestRegistryWithoutSelection(t *testing.T) {
 	c, s, source, _ := fixture(t)
 	files, err := intent.ReadFiles(source.checkout.Directory())
 	must(t, err)
-	c.Registry = "mirror"
-	must(t, files.Put("Cluster", c.Cluster.Name, "", c.ClusterResource()))
 	must(t, files.Put("Registry", "mirror", "nested/r.yaml", intent.Registry{Repository: "mirror.example.org/team"}))
 	c, err = files.Draft()
 	must(t, err)
@@ -200,12 +206,12 @@ func TestRegistryWithoutSelection(t *testing.T) {
 	ui.Out = &out
 	result, _, err := proposal(t.Context(), ui, files, c, s, "registry")
 	must(t, err)
-	if !maps.EqualFunc(result, files, bytes.Equal) || !strings.Contains(out.String(), "chomage create registry and select mirror") {
+	if !maps.EqualFunc(result, files, bytes.Equal) || !strings.Contains(out.String(), "chomage create registry") {
 		t.Fatal("expected deferral with guidance and no edit")
 	}
 	result, next, err := proposal(t.Context(), answers("other", "registry.example.org/foo", ""), files, c, s, "registry")
 	must(t, err)
-	if next.Registry != "mirror" || !next.Registries["other"].Valid() || len(next.Applications) != 0 || !bytes.Equal(result["nested/r.yaml"], files["nested/r.yaml"]) {
+	if !next.Registries["other"].Valid() || len(next.Applications) != 0 || !bytes.Equal(result["nested/r.yaml"], files["nested/r.yaml"]) {
 		t.Fatal("unrelated registry changed platform selection")
 	}
 }

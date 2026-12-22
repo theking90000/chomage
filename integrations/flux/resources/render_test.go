@@ -27,9 +27,11 @@ func config(t *testing.T) intent.Config {
 }
 
 func TestScopeAndCredentials(t *testing.T) {
-	for _, repo := range []string{"", "oci://registry.example.org/team", "https://charts.example.org/chomage"} {
+	for _, repo := range []string{"", "registry.example.org/team"} {
 		c := config(t)
-		c.Charts = repo
+		if repo != "" {
+			c.Registries = map[string]intent.Registry{"packages": {Repository: repo}}
+		}
 		objs := BindingResources(c, []byte("synthetic"), []byte("host"))
 		want := 8
 		if repo != "" {
@@ -51,7 +53,7 @@ func TestScopeAndCredentials(t *testing.T) {
 				if strings.Contains(raw, `"*"`) || strings.Contains(raw, "persistentvolumeclaims") || o.Metadata.Namespace != intent.DefaultWorkloads {
 					t.Fatal("excess privilege")
 				}
-				if o.Metadata.Name == Reconciler && (strings.Contains(raw, "secrets") || strings.Contains(raw, "deployments") || strings.Contains(raw, "helmreleases") || strings.Contains(raw, "configmaps") || !strings.Contains(raw, "chomage.dev")) {
+				if o.Metadata.Name == Reconciler && (strings.Contains(raw, "applications") || strings.Contains(raw, "secrets") || strings.Contains(raw, "deployments") || strings.Contains(raw, "helmreleases") || strings.Contains(raw, "configmaps") || !strings.Contains(raw, "chomage.dev")) {
 					t.Fatal("reconciler privilege")
 				}
 			}
@@ -67,8 +69,8 @@ func TestScopeAndCredentials(t *testing.T) {
 					t.Fatal("unsafe reconciliation")
 				}
 			}
-			if o.Kind == "HelmRepository" && (!strings.Contains(raw, repo) || o.Metadata.Namespace != intent.DefaultWorkloads) {
-				t.Fatal("wrong chart source")
+			if o.Kind == "ConfigMap" && (!strings.Contains(raw, repo) || o.Metadata.Namespace != intent.DefaultWorkloads) {
+				t.Fatal("wrong registry approval")
 			}
 		}
 	}
@@ -87,7 +89,6 @@ func TestDirectResources(t *testing.T) {
 		t.Skip("flux CLI unavailable")
 	}
 	c := config(t)
-	c.Charts = "oci://registry.example.org/team"
 	objs := BindingResources(c, nil, nil)
 	rendered, err := yaml.Marshal(objs[len(objs)-1])
 	if err != nil {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -102,7 +101,6 @@ func (g GitOps) validate() error {
 func (c Config) ApplicationNames() []string { return slices.Sorted(maps.Keys(c.Applications)) }
 
 var chartVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9a-zA-Z.-]+)?$`)
-var chartPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9_.-]*)*/?$`)
 
 // ValidApplication is shared by the Git reader and the in-cluster controller.
 func ValidApplication(name string, pkg Package, version string) bool {
@@ -121,20 +119,19 @@ func (a Application) MachineReference() (string, bool) {
 }
 
 func (c Config) validateApplications() error {
+	for name, r := range c.Registries {
+		if !Name(name) || !r.Valid() {
+			return errors.New("Registry needs a valid name, host and optional repository prefix without a scheme, tag or digest")
+		}
+	}
 	if c.GitOps == nil {
-		if len(c.Applications) != 0 || c.Charts != "" {
+		if len(c.Applications) != 0 {
 			return errors.New("applications require a Git repository")
 		}
 		return nil
 	}
 	if err := c.GitOps.validate(); err != nil {
 		return err
-	}
-	if c.Charts != "" {
-		u, err := url.Parse(c.Charts)
-		if err != nil || (u.Scheme != "oci" && u.Scheme != "https") || u.User != nil || u.Hostname() == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(c.Charts, "#%") || !chartPath.MatchString(u.Path) || strings.Contains(u.Path, "..") || len(c.Charts) > 512 {
-			return errors.New("cluster charts must be an OCI or HTTPS repository without credentials")
-		}
 	}
 	for _, name := range c.ApplicationNames() {
 		a := c.Applications[name]

@@ -182,7 +182,7 @@ func install(ctx context.Context, k cluster, c intent.Config, opts Options, docs
 	if err != nil {
 		return out, err
 	}
-	if opts.Helm && c.Charts != "" && c.GitOps != nil &&
+	if opts.Helm && len(c.Applications) != 0 && c.GitOps != nil &&
 		child(live["Namespace/"+namespace], "metadata", "annotations")[exportAnnotation] == "sha256:"+baseHash {
 		base, err := export(ctx, uid, false)
 		if err != nil {

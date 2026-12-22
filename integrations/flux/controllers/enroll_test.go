@@ -109,7 +109,7 @@ func ownedBase(t *testing.T, c intent.Config, base []object, bound bool) *fake {
 }
 
 func TestEnrollHelm(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	base, target := resources(t, false), resources(t, true)
 	for _, bound := range []bool{false, true} {
 		k := ownedBase(t, c, base, bound)
@@ -165,7 +165,7 @@ func (k *fake) controllers() map[string]object {
 }
 
 func TestResumeOnlyVerifiedEnrollmentPrefix(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	base, target := resources(t, false), resources(t, true)
 	want := []string{helmCRD, helmSA, helmCRB, adminCRB, helmDeployment}
 	for i, at := range want {
@@ -196,8 +196,7 @@ func TestResumeOnlyVerifiedEnrollmentPrefix(t *testing.T) {
 }
 
 func TestPlatformAndInstanceBindings(t *testing.T) {
-	c := withCharts(t, synthetic())
-	c.Registry = "packages"
+	c := withApplication(t, synthetic())
 	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/product"}}
 	c.Applications = map[string]intent.Application{intent.PlatformName: {Package: intent.Package{Registry: "packages", Name: "releases/chomage"}, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("d", 64)}}
 	all, err := expectedBindings(c)

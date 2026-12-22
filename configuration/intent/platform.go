@@ -1,9 +1,6 @@
 package intent
 
-import (
-	"errors"
-	"fmt"
-)
+import "errors"
 
 const (
 	DefaultSync       = "chomage-sync"
@@ -35,10 +32,7 @@ func (c Config) PlatformRef() string {
 
 func (c Config) DeliveryPrerequisites() error {
 	if _, present := c.Applications[PlatformName]; !present {
-		if !c.PullRegistry().Valid() {
-			return errors.New("installation requires Application/chomage. Select a Registry with Cluster.spec.registry and run chomage create registry to choose a release")
-		}
-		return fmt.Errorf("installation requires Application/chomage. Run chomage create registry and select %s with a pull credential, or declare the release version and digest in Git", c.Registry)
+		return errors.New("installation requires Application/chomage. Run chomage create registry with a pull credential to choose a release, or declare the release version and digest in Git")
 	}
 	if c.PlatformRef() == "" {
 		return errors.New("bootstrap requires Application chomage with a declared package registry, an exact version, a release digest and no values or namespace")

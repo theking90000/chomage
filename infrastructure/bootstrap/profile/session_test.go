@@ -45,14 +45,8 @@ func TestRecipientBoundaries(t *testing.T) {
 	if path, err := files.Lookup("Key", "example-pull"); err != nil || path != "packages.yaml" {
 		t.Fatal("expected credential in new registry file", path, err)
 	}
-	c.Registry = "packages"
-	cluster, _ := files.Lookup("Cluster", c.Cluster.Name)
-	files[cluster], err = intent.Encode(intent.NewResource("Cluster", c.Cluster.Name, c.ClusterResource()))
-	if err != nil {
-		t.Fatal(err)
-	}
 	resolved, err := files.Draft()
-	if err != nil || resolved.Charts != "oci://ghcr.io/example/chomage" || resolved.ClusterResource() != c.ClusterResource() {
+	if err != nil || resolved.Registries["packages"] != registry || resolved.ClusterResource() != c.ClusterResource() {
 		t.Fatal("registry resolution or round trip", err)
 	}
 	if err = s.CheckProposal(files, resolved); err != nil {

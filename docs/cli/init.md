@@ -35,8 +35,8 @@ cd workshop
 chomage create registry
 ```
 
-Keep the default Registry, `chomage`, and supply a read-only credential. For GitHub Container Registry, the CLI can help you set up a token with `read:packages` using `gh`.
+Choose the Registry that hosts Chomage and supply a read-only credential. The CLI suggests `chomage` when it is the only Registry. For GitHub Container Registry, the CLI can help you set up a token with `read:packages` using `gh`.
 
-The CLI proposes the highest stable release it can use. Review the version, digest and encrypted credential before approving the commit. If the registry allows anonymous pulls, you can leave the username blank and declare [Application/chomage](../resources/application.md#the-chomage-platform) yourself.
+Answer yes when asked to look for the first Chomage release. The CLI proposes the highest stable release it can use from that Registry. It skips discovery if `Application/chomage` already exists. Review the version, digest and encrypted credential before approving the commit. If the registry allows anonymous pulls, you can leave the username blank and declare [Application/chomage](../resources/application.md#the-chomage-platform) yourself.
 
 You can now [declare your first control plane](create.md#declare-your-first-control-plane).

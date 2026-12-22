@@ -16,8 +16,7 @@ import (
 
 func TestOperatorDelegation(t *testing.T) {
 	ctx := t.Context()
-	k, api := fixture(t, "empty", oci)
-	k.config.Registry = "packages"
+	k, api := fixture(t, "empty", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	declared := "sha256:" + strings.Repeat("a", 64)
 	app := testPlatform()
@@ -98,7 +97,7 @@ func TestOperatorDelegation(t *testing.T) {
 }
 
 func TestOperatorSecret(t *testing.T) {
-	k, api := fixture(t, "complete", "")
+	k, api := fixture(t, "complete", false)
 	k.operatorIdentity = []byte("synthetic operator identity")
 	desired := k.desired()
 	for _, obj := range desired {
@@ -126,8 +125,7 @@ func TestOperatorSecret(t *testing.T) {
 }
 
 func TestPrivateRegistryAndWriter(t *testing.T) {
-	k, api := fixture(t, "empty", oci)
-	k.config.Registry = "packages"
+	k, api := fixture(t, "empty", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage", Credential: "pull"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	k.clusterWriter = []byte("fixture writer")
@@ -187,8 +185,7 @@ func TestPrivateRegistryAndWriter(t *testing.T) {
 }
 
 func TestRejectMissingPlatformGrant(t *testing.T) {
-	k, api := fixture(t, "complete", oci)
-	k.config.Registry = "packages"
+	k, api := fixture(t, "complete", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
@@ -218,8 +215,7 @@ func TestRejectMissingPlatformGrant(t *testing.T) {
 }
 
 func TestOperatorBootstrap(t *testing.T) {
-	k, api := fixture(t, "empty", oci)
-	k.config.Registry = "packages"
+	k, api := fixture(t, "empty", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
@@ -275,7 +271,7 @@ func TestOperatorBootstrap(t *testing.T) {
 }
 
 func TestChartRegistryIsolation(t *testing.T) {
-	k, _ := fixture(t, "empty", oci)
+	k, _ := fixture(t, "empty", false)
 	k.config.Registries = map[string]intent.Registry{
 		"first":  {Repository: "registry.example.org/first", Credential: "alpha"},
 		"second": {Repository: "registry.example.org/second", Credential: "beta"},
@@ -323,9 +319,8 @@ func TestChartRegistryIsolation(t *testing.T) {
 }
 
 func TestRegistryWithdrawal(t *testing.T) {
-	k, _ := fixture(t, "empty", oci)
+	k, _ := fixture(t, "empty", false)
 	c := &k.config
-	c.Registry = "packages"
 	c.Registries = map[string]intent.Registry{
 		"packages": {Repository: "registry.example.org/chomage"},
 		"former":   {Repository: "registry.example.org/team", Credential: "login"},

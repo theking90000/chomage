@@ -219,10 +219,10 @@ func TestEmptyClone(t *testing.T) {
 	if c.Cluster.Name != "test-cluster" || c.GitOps == nil || c.GitOps.Repository != sshRepo || !c.GitOps.SingleBranch() {
 		t.Fatal("origin missing from template")
 	}
-	if c.Registry != "chomage" || c.PullRegistry() != (intent.Registry{Repository: intent.DefaultRegistry}) ||
-		c.Charts != "oci://"+intent.DefaultRegistry || c.DeliveryPrerequisites() == nil ||
+	if c.Registries["chomage"] != (intent.Registry{Repository: intent.DefaultRegistry}) ||
+		c.DeliveryPrerequisites() == nil ||
 		c.PlatformRef() != "" || len(c.Applications) != 0 || bytes.Contains(files[intent.RootFile], []byte("---")) {
-		t.Fatal("expected a selected Registry without an initial release")
+		t.Fatal("expected a default Registry without an initial release")
 	}
 	if err := versions.Check(c.Cluster); err != nil {
 		t.Fatal(err)

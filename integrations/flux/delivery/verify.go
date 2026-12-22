@@ -16,11 +16,6 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 		return false
 	}
 	status := child(live, "status")
-	// Flux does not publish an index for an OCI HelmRepository. The pinned
-	// CRD may supply only its unobserved generation sentinel on admission.
-	if kind == "HelmRepository" && field(live, "spec", "type") == "oci" {
-		return live["status"] == nil || status != nil && (len(status) == 0 || len(status) == 1 && status["observedGeneration"] == float64(-1))
-	}
 	if fluxsource.Health(live) != fluxsource.Ready {
 		return false
 	}
@@ -34,8 +29,6 @@ func current(live kubernetes.Fields, kind, revision string) bool {
 		return fluxsource.RevisionMatches(live, kind, revision)
 	case "HelmRelease":
 		return intent.Digest(revision) && field(status, "lastAttemptedRevisionDigest") == revision
-	case "HelmRepository":
-		return field(live, "spec", "type") == "default" && intent.Digest(field(status, "artifact", "revision"))
 	default:
 		return false
 	}
@@ -120,7 +113,7 @@ func (k client) verifyObserved(ctx context.Context, objects []kubernetes.Object,
 // Check the entire ownership boundary even if a dependency is pending.
 // Select the first unmet dependency independently of manifest order.
 func (k client) readiness(ctx context.Context, objects []kubernetes.Object, observed []kubernetes.Fields, beforeGrant bool) (deliveryState, error) {
-	var git, instance, source, schemas, platform, pendingChart kubernetes.Fields
+	var git, instance, source, schemas, platform kubernetes.Fields
 	for i, o := range objects {
 		live := observed[i]
 		if k.uids[key(o)] != field(live, "metadata", "uid") {
@@ -136,10 +129,6 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 		switch o.Kind {
 		case "GitRepository":
 			git = live
-		case "HelmRepository":
-			if pendingChart == nil && !current(live, o.Kind, "") {
-				pendingChart = live
-			}
 		case "OCIRepository":
 			source = live
 		case "Kustomization":
@@ -185,9 +174,6 @@ func (k client) readiness(ctx context.Context, objects []kubernetes.Object, obse
 				return state, err
 			}
 		}
-	}
-	if pendingChart != nil {
-		return fluxWait(pendingChart, "", "the trusted Helm repository index"), nil
 	}
 	return deliveryState{}, nil
 }

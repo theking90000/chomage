@@ -11,7 +11,7 @@ import (
 )
 
 func TestAccessVerification(t *testing.T) {
-	k, f := fixture(t, "complete", oci)
+	k, f := fixture(t, "complete", false)
 	ctx := t.Context()
 	const name = "alice"
 	k.config.KubernetesAccess = map[string]intent.KubernetesAccess{name: {ClusterRole: "view"}}

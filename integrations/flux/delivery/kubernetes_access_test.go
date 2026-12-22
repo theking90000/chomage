@@ -13,7 +13,7 @@ import (
 
 func TestKubernetesAccessLifecycle(t *testing.T) {
 	ctx := t.Context()
-	k, f := fixture(t, "complete", oci)
+	k, f := fixture(t, "complete", false)
 	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: "present"}
 	rules := []intent.KubernetesRule{
 		{Namespaces: []string{"dev", "qa"}, APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}},
@@ -110,7 +110,7 @@ func TestKubernetesAccessLifecycle(t *testing.T) {
 }
 
 func TestKubernetesAccessInventoryRefusals(t *testing.T) {
-	k, f := fixture(t, "complete", oci)
+	k, f := fixture(t, "complete", false)
 	f.incomplete = true
 	if _, err := k.accessChanges(t.Context()); err == nil {
 		t.Fatal("incomplete RBAC list")
@@ -130,8 +130,7 @@ func TestKubernetesAccessInventoryRefusals(t *testing.T) {
 }
 
 func TestInstanceAPIExpansion(t *testing.T) {
-	k, f := fixture(t, "complete", oci)
-	k.config.Registry = "packages"
+	k, f := fixture(t, "complete", false)
 	k.config.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]intent.Application{intent.PlatformName: testPlatform()}
 	for _, o := range k.desired() {
@@ -175,7 +174,7 @@ func TestInstanceAPIExpansion(t *testing.T) {
 
 func TestKubernetesAccessClusterRole(t *testing.T) {
 	ctx := t.Context()
-	k, f := fixture(t, "complete", oci)
+	k, f := fixture(t, "complete", false)
 	k.uids = map[string]string{"Namespace//" + intent.DefaultWorkloads: "present"}
 	const name = "alice"
 	const id = "ClusterRoleBinding//chomage-access-alice"

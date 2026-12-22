@@ -24,11 +24,11 @@ func validLogin(c intent.Config, name string, raw []byte) bool {
 
 // PullLogin is restricted to the selected Registry in the unlocked checkout.
 // The editor can retry discovery before any machine or runtime profile exists.
-func (s *Session) PullLogin() (string, []byte, error) {
-	if s.desired == nil || s.desired.PullRegistry().Credential == "" {
+func (s *Session) PullLogin(registry string) (string, []byte, error) {
+	if s.desired == nil || s.desired.Registries[registry].Credential == "" {
 		return "", nil, errOwner
 	}
-	name := s.desired.PullRegistry().Credential
+	name := s.desired.Registries[registry].Credential
 	user, token, ok := decodeLogin(*s.desired, name, s.files["registry/"+name])
 	if !ok {
 		return "", nil, errOwner
