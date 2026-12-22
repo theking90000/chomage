@@ -1,9 +1,10 @@
 # Chomage
 
-Chomage is a GitOps tool for managing infrastructure. It manages resources (versioned as YAML files in a private Git repository) and reconciles the system’s current state with its desired state.
+Chomage is a GitOps tool for managing infrastructure. Its resources are versioned as YAML files in a private Git repository.
 
-Controllers in the Kubernetes cluster reconcile resources continuously. The CLI applies privileged changes on demand.
+Chomage’s [components](components/README.md) work together to reconcile the system’s current state with its desired state. Controllers in the Kubernetes cluster reconcile resources continuously. The CLI applies privileged changes on demand.
 
-- [CLI](cli/README.md) — Set up and manage your infrastructure.
-- [Resources](resources/README.md) — See what you can declare in YAML.
-- [Components](components/README.md) — Learn what each component does.
+## Two ways to interact with Chomage
+
+- [CLI](cli/README.md) — Set up your infrastructure, inspect its current state and apply privileged changes.
+- [Resources](resources/README.md) — Declare the desired state of your infrastructure in YAML.
