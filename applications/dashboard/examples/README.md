@@ -5,14 +5,14 @@
 An editor grant can give the console read access to selected resources.
 
 ```yaml
-apiVersion: chomage.dev/v1
+apiVersion: editor.chomage.dev/v1
 kind: Permission
 metadata:
   name: console-read
 spec:
   application: console
   rules:
-    - apiGroups: [editor.chomage.dev]
+    - apiGroups: [chomage.dev]
       resources: [applications, clusters, machines, registries]
       verbs: [list]
 ```

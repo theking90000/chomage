@@ -2,7 +2,7 @@
 
 The editor lets applications in your cluster read and change individual [resources](../resources/README.md) in Git without giving them credentials for your repository.
 
-An application identifies a resource by kind and name. The editor locates each declaration in the repository and checks with Kubernetes that the application has permission to perform the requested operation.
+An application identifies a resource by API group, kind and name. The editor locates each declaration in the repository and checks with Kubernetes that the application has permission to perform the requested operation.
 
 For example, you can give an application [permission to edit only the NetworkMember named `laptop`](../resources/editor/permission.md#example), even if several memberships share a YAML file.
 

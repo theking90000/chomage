@@ -9,7 +9,7 @@ Run `chomage` to apply membership changes to the cluster machines. A removed pee
 The laptop initiates a connection to the public endpoint of `beacon`. Both peers use their private addresses to communicate over `backbone`.
 
 ```yaml
-apiVersion: chomage.dev/v1
+apiVersion: networking.chomage.dev/v1
 kind: NetworkMember
 metadata:
   name: beacon-backbone
@@ -20,7 +20,7 @@ spec:
   endpoint: 192.0.2.10:51820
   key: beacon-backbone-wireguard
 ---
-apiVersion: chomage.dev/v1
+apiVersion: networking.chomage.dev/v1
 kind: NetworkMember
 metadata:
   name: laptop

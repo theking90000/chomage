@@ -28,7 +28,7 @@ The frontend requests `GET api/state` every 30 seconds while visible and when th
 
 ## Edit an Application
 
-Open **Configuration** or follow a resource link. Each YAML view represents one public resource from the editor service. Its display path identifies its kind and name. The editor selects the actual Git location. Keys and protected Application specifications stay out of the browser.
+Open **Configuration** or follow a resource link. Each YAML view represents one public resource in the `chomage.dev` API group. Its display path identifies its kind and name. The editor selects the actual Git location. Keys and protected Application specifications stay out of the browser.
 
 Choose **New application** to start from an approved template. Supply a distinct name and an optional authorized namespace. Leave the field blank for the default group. New trust boundaries require bootstrap.
 

@@ -9,14 +9,14 @@ The Permission controller continuously checks whether the grant matches the decl
 The `console` Application can read and edit the [network membership of `laptop`](../networking/network-member.md#example).
 
 ```yaml
-apiVersion: chomage.dev/v1
+apiVersion: editor.chomage.dev/v1
 kind: Permission
 metadata:
   name: edit-laptop
 spec:
   application: console
   rules:
-    - apiGroups: [editor.chomage.dev]
+    - apiGroups: [networking.chomage.dev]
       resources: [networkmembers]
       resourceNames: [laptop]
       verbs: [get, patch]
@@ -37,12 +37,12 @@ Grants apply to the Application’s [runtime identity](../core/application.md#wo
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `apiGroups` | list of strings | Yes | `[editor.chomage.dev]` |
+| `apiGroups` | list of strings | Yes | The API group of the resources in this rule, such as `[networking.chomage.dev]`. |
 | `resources` | list of strings | Yes | Plural resource names such as `networkmembers` or `applications`. |
 | `resourceNames` | list of strings | No | Restrict the rule to individual resources by name. Omit to cover all names. |
 | `verbs` | list of strings | Yes | Any combination of `get`, `list`, `create`, `patch` and `delete`. |
 
-A patch or deletion also requires `get`. A `list` rule cannot restrict names. Use `resources: ["*"]` only for reads across all base resource kinds.
+A patch or deletion also requires `get`. A `list` rule cannot restrict names. Use `resources: ["*"]` only for reads across all base resource kinds in the group.
 
 Some changes require [additional permissions](../../../applications/editor/README.md#permissions). For example, editing an Application in a named group also requires the same write verb on `applications/namespace` for that group.
 

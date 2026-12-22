@@ -7,7 +7,7 @@ The [updater](../../applications/updater.md) checks each Application’s [Regist
 ## Example
 
 ```yaml
-apiVersion: chomage.dev/v1
+apiVersion: updater.chomage.dev/v1
 kind: UpdatePolicy
 metadata:
   name: welcome-updates

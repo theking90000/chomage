@@ -71,9 +71,11 @@ The Application controller never runs Helm itself. A missing HelmRelease can be 
 - **The official distribution** assembles compatible components into a release. Shipping an editor, updater or DNS service by default is a distribution choice. It gives that Application no claim to a place in core or to additional privileges.
 - **Third-party Applications** must be able to extend Chomage from independently managed registries without changes to Chomage itself. Design the same public mechanisms for official, community and private Applications. Keep each Application's API groups, schemas, validation, controllers, documentation and tests with its implementation.
 
-**Test the boundary with an independently published mail operator.** Its author should be able to introduce `MailDomain` under their own API group and derive authorized DNS resources through a public API. The DNS service should need no knowledge of mail. The user should be able to select the package and approve its required access without anyone adding mail-specific code to bootstrap, the loader, editor, dashboard or release.
+**Design for independently published Applications.** For example, the author of a community mail operator should be able to introduce `MailDomain` under their own API group and derive authorized DNS resources through a public API. The DNS service should need no knowledge of mail. The user should be able to select the package and approve its required access without anyone adding mail-specific code to bootstrap, the loader, editor, dashboard or release.
 
-Treat this as a design requirement. The current [resource inventory](configuration/intent/kinds.go) is closed. When extending it, preserve offline validation, recovery, transactional editing and authorization without compiling each third-party resource type into Chomage. Never accept arbitrary manifests just because an Application supplies them.
+Keep the mail example hypothetical and outside this repository. Use the [HTTP example](applications/http/) for any temporary test CRDs.
+
+The current [resource inventory](configuration/intent/kinds.go) is closed. When extending it, preserve offline validation, recovery, transactional editing and authorization without compiling each third-party resource type into Chomage. Never accept arbitrary manifests just because an Application supplies them.
 
 **Separate installation from authority.** Registry approval establishes a trusted source. Installing an Application cannot by itself authorize cluster-wide schemas, access to credentials or writes to another Application's resources. An Application may describe its needs. Bootstrap must explicitly grant any additional privileges.
 
@@ -83,7 +85,7 @@ Treat this as a design requirement. The current [resource inventory](configurati
 
 Keep the `chomage` repository reusable and free of instance-specific knowledge. Keep instance declarations and encrypted recovery material in a private checkout such as `chomage-lab`. Flux reads `main` directly without a generated branch, Kustomize files or special directory layout.
 
-The current instance format uses `apiVersion: chomage.dev/v1`, `kind`, `metadata.name` and `spec`. Identity is **kind plus name**.
+Each document has `apiVersion`, `kind`, `metadata.name` and `spec`. Identity is **API group, kind and name**. The version describes the representation. Use the owning Application’s group for declarations, references, watches and grants. Core uses `chomage.dev/v1`. The editor checks Git access separately under `git.chomage.dev` using group-qualified resource names.
 Discover `*.yaml` recursively, including documents separated by `---`. Paths, order and wizard history carry no meaning.
 
 For a new or changed resource, trace one handwritten example through parsing, validation, CRD schema, editing, admission, permissions, reconciliation and removal. Keep types, defaults and references consistent. Document the contract with a small example.
@@ -141,7 +143,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 
 - Use English throughout. Inspect the implementation first. Discuss design requests before editing. Challenge assumptions and explain disagreements.
 - Prefer one coherent behavior, native Kubernetes, Flux, Helm, Talos and WireGuard mechanisms and established Go libraries. Share decisions across callers. Minimize configuration, dependencies and moving parts. Avoid special cases for particular applications, providers or installations.
-- Generalize from concrete needs. Question earlier decisions and refactor when it substantially simplifies the result. Favor simplicity over historical compatibility unless requested. Remove superseded implementations, aliases, formats and obsolete tests. Avoid speculative migrations.
+- Generalize from concrete needs. Question earlier decisions and refactor when it substantially simplifies the result. Prefer a clean breaking change over a compatibility layer unless the user requests backward compatibility. Remove superseded implementations, aliases, formats and obsolete tests. Avoid speculative migrations.
 - Keep documentation current. Explain breaking changes and their operational consequences. Always preserve user data, interruption safety and recovery guarantees.
 - Decide routine details independently. Ask only about consequential ambiguity or missing authority. Continue independent work while waiting. Read selectively, batch independent operations and reuse verified information. Delegate substantial independent work when requested and useful.
 - Preserve unrelated work and explicit exclusions. Commit coherent changes regularly. Keep progress updates brief. Format changed files and review the complete diff before finishing.

@@ -7,7 +7,7 @@ Run `chomage` to apply changes to the Talos firewall. Removing a grant leaves an
 ## Example
 
 ```yaml
-apiVersion: chomage.dev/v1
+apiVersion: networking.chomage.dev/v1
 kind: ClusterAccess
 metadata:
   name: laptop-api

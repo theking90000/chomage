@@ -7,7 +7,7 @@ Run `chomage` to configure and verify WireGuard on the cluster machines. The Net
 ## Example
 
 ```yaml
-apiVersion: chomage.dev/v1
+apiVersion: networking.chomage.dev/v1
 kind: Network
 metadata:
   name: backbone

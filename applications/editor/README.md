@@ -8,7 +8,7 @@ Bootstrap isolates the runtime and installer in `chomage-editor`. Bootstrap gran
 
 Use `https://chomage-editor.chomage-editor.svc` with `ca.crt` from ConfigMap `chomage-editor-tls` in `chomage-editor`. Fetch this public certificate through the Kubernetes API with a projected API token and the cluster CA. Project a separate ServiceAccount token with audience `chomage-editor`. Reload credentials and refresh the certificate on rotation. Send the editor token as a Bearer credential only to the verified service. Never forward a ServiceAccount token to a browser.
 
-[TokenReview](https://kubernetes.io/docs/concepts/security/service-accounts/) verifies the caller. For each permission the editor sends a [SubjectAccessReview](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/) with the authenticated identity, groups and extra attributes. Checks target the `editor.chomage.dev` group, version `v1`, the instance sync namespace and the [resource's plural name](../../docs/resources/README.md). This group exists solely for authorization. It grants no direct writes to the live `chomage.dev` objects.
+[TokenReview](https://kubernetes.io/docs/concepts/security/service-accounts/) verifies the caller. For each permission the editor sends a [SubjectAccessReview](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/) with the authenticated identity, groups and extra attributes. Checks target the `git.chomage.dev` group, version `v1`, in the instance sync namespace. The editor qualifies each [resource's plural name](../../docs/resources/README.md) with its API group, for example `networkmembers.networking.chomage.dev` or `keys.chomage.dev/ciphertext`. These grants apply only to Git.
 
 ### Permissions
 
@@ -31,7 +31,7 @@ Even a broad grant cannot replace machine identity pins, change Cluster trust, r
 
 ## One edit
 
-1. Read `GET /v1/resources/Application/welcome`. The response contains a Git `revision` and a `resources` array of authored declarations. Omit the name or both path components to list visible resources.
+1. Read `GET /v1/resources/chomage.dev/Application/welcome`. The response contains a Git `revision` and a `resources` array of authored declarations. Omit the name to list Applications, or use `GET /v1/resources` to list all visible resources.
 2. Submit the following JSON to `POST /v1/transactions/preview`, replacing the revision with the returned commit ID.
 
 ```json
@@ -40,6 +40,7 @@ Even a broad grant cannot replace machine identity pins, change Cluster trust, r
   "operations": [
     {
       "op": "patch",
+      "group": "chomage.dev",
       "kind": "Application",
       "name": "welcome",
       "patch": {"values": {"message": "Hello from the editor"}}
@@ -51,7 +52,7 @@ Even a broad grant cannot replace machine identity pins, change Cluster trust, r
 3. Review the returned `changes` containing before and after specs. Submit the same body with the returned `approval` added at the top level to `POST /v1/transactions`. The approval binds the ServiceAccount name and UID, base revision, entire Git diff and live binding. The editor repeats authentication and authorization before publication. The API omits neighboring YAML and comments from previews to protect unrelated declarations. A caller that can preview can also submit a change.
 4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. Bootstrap establishes new workload namespaces and reconciles isolated client grants against the current Application UID.
 
-Use one operation per kind and name. A `patch` is a merge patch on the spec, with null removing a field and arrays replaced as a whole. A `create` takes a complete `spec`. A `delete` takes only the operation and identity. The editor picks the file, preserves untouched documents and may normalize formatting in edited documents. All operations must leave a valid collection. An unchanged proposal creates no commit.
+Use one operation per group, kind and name. A `patch` is a merge patch on the spec, with null removing a field and arrays replaced as a whole. A `create` takes a complete `spec`. A `delete` takes only the operation and identity. The editor picks the file, preserves untouched documents and may normalize formatting in edited documents. All operations must leave a valid collection. An unchanged proposal creates no commit.
 
 The editor checks the instance binding and complete collection, including declarations it does not expose. Each changed identity needs its own authorized operation. A denial rejects the entire request with HTTP 403. An unavailable or inconclusive review stops the request with HTTP 503. Register the `git-writer` deploy key at the Git host to permit publication.
 
