@@ -50,7 +50,7 @@ An [UpdatePolicy](update-policy.md) can keep the version and digest up to date i
 
 The Application named `chomage` selects the [platform bundle](../gitops.md#platform-updates). Use `releases/chomage` as the package name, specify both the version and digest, and omit `namespace` and `values`.
 
-Run `chomage create registry` to [select the first release](../gitops.md#registry), then `chomage` to deploy it. You can [delegate subsequent updates](update-policy.md#platform-authority) to the operator.
+Run [`chomage create registry`](../cli/init.md#choose-a-chomage-release) to [select the first release](../gitops.md#registry), then `chomage` to deploy it. You can [delegate subsequent updates](update-policy.md#platform-authority) to the operator.
 
 ## Workload identity
 

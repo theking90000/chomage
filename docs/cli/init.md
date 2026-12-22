@@ -1,0 +1,40 @@
+# Start a new instance
+
+Create an empty private Git repository, then initialize the instance on your workstation.
+
+```sh
+chomage init workshop
+```
+
+Chomage creates the `workshop` directory. The [Cluster](../resources/cluster.md) takes its name from the directory unless you specify `--name`. You can also run `chomage init` inside an empty clone.
+
+Enter the repository URL when prompted or pass it with `--repository`. For Git servers other than GitHub.com, verify the server’s Ed25519 public host key independently and supply it at the prompt or with `--git-host-key`.
+
+Choose a unique master password of at least 16 characters. Keep it somewhere you can access if you lose your workstation. You’ll need it and a trusted copy of the repository to [recover access](recovery-check.md).
+
+## Publish the first commit
+
+Review the proposed Cluster, [Registry](../resources/registry.md) and encrypted [Keys](../resources/key.md). The CLI displays the public keys to register with your Git host.
+
+| Key | Repository access | Used by |
+| --- | --- | --- |
+| `git-reader` | Read | [Flux](../components/flux.md) and the CLI |
+| `git-bootstrap` | Write | The CLI when you publish edits |
+| `git-writer` | Write | The [editor](../components/editor.md), if you want applications to publish edits |
+
+Register `git-reader` and `git-bootstrap` before approving the push. On GitHub.com, you can instead let Chomage register all three keys through `gh` after approval.
+
+To commit locally and publish later, start with `chomage init workshop --no-push`. Run `chomage init --resume` inside `workshop` before making any edits.
+
+## Choose a Chomage release
+
+Once the first commit is on `main`, open the instance directory and select the release to install.
+
+```sh
+cd workshop
+chomage create registry
+```
+
+Keep the default Registry, `chomage`, and supply a read-only credential. Review the proposed Chomage version and digest before approving the commit. If the registry allows anonymous pulls, you can also declare [Application/chomage](../resources/application.md#the-chomage-platform) yourself.
+
+You can now [declare your first control plane](create.md#declare-your-first-control-plane).

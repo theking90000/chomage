@@ -2,7 +2,7 @@
 
 A NetworkMember connects a [Machine](machine.md) or another device to a [Network](network.md). A machine can belong to several networks, with a separate address and [Key](key.md) on each.
 
-Run `chomage` to apply membership changes to the cluster machines. For a device outside the cluster, [export its WireGuard configuration](../../infrastructure/networking/README.md#export-a-client-configuration) and install it on the device.
+Run `chomage` to apply membership changes to the cluster machines. For a device outside the cluster, [export its WireGuard configuration](../cli/export.md#connect-a-device-to-wireguard) and install it on the device.
 
 ## Example
 
@@ -30,7 +30,7 @@ spec:
   key: laptop-wireguard
 ```
 
-Use `chomage create networkmember` to create a membership and its encrypted WireGuard Key together.
+Use [`chomage create networkmember`](../cli/create.md) to create a membership and its encrypted WireGuard Key together.
 
 ## [Spec](../../applications/chomage/crds/networkmembers.yaml)
 

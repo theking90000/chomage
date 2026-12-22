@@ -2,7 +2,7 @@
 
 A Key holds one encrypted credential. Chomage stores Keys alongside the resources that use them. With a trusted copy of your repository and your master password, you can [recover access](../recovery.md) to your infrastructure from another workstation.
 
-When you run `chomage init`, the CLI creates a master identity and protects it with your password. That identity can decrypt every other Key in the repository.
+When you run [`chomage init`](../cli/init.md), the CLI creates a master identity and protects it with your password. That identity can decrypt every other Key in the repository.
 
 ## Example
 
@@ -16,7 +16,7 @@ spec:
   encrypted: YWdlLWVuY3J5cHRpb24ub3JnL3Yx...
 ```
 
-The encrypted value is abbreviated. Use `chomage recovery check` to verify your credentials offline.
+The encrypted value is abbreviated. Use [`chomage recovery check`](../cli/recovery-check.md) to verify your credentials offline.
 
 ## [Spec](../../applications/chomage/crds/keys.yaml)
 
