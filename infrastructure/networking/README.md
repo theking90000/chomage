@@ -6,7 +6,7 @@ no deployment, credential storage, remote calls or live network checks.
 
 ## Starting with one control plane
 
-Ordinary peers use the [NetworkMember routing rules](../../docs/resources/network-member.md#endpoint-and-relay-selection). Each control plane advertising a WireGuard endpoint is a recovery API gateway. Its `wg0` keeps a separate route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. The recovery credential grants no ordinary member routes.
+Ordinary peers use the [NetworkMember routing rules](../../docs/resources/networking/network-member.md#endpoint-and-relay-selection). Each control plane advertising a WireGuard endpoint is a recovery API gateway. Its `wg0` keeps a separate route to the operator even before workers join. `AdminCIDRs` is exactly the operator's private /32 and `AdminAPI` is enabled. The recovery credential grants no ordinary member routes.
 
 The [workstation management transport](management/management.go) starts a userspace WireGuard device for one CLI invocation. A loopback CONNECT proxy accepts only the private addresses of these control planes at TCP 50000 or 6443. Mutual TLS remains between the native clients and the selected control plane. No host interface or persistent route is created. The workstation cannot route to a worker directly. The selected control plane proxies authenticated Talos requests to enrolled peers.
 
@@ -45,7 +45,7 @@ this path. The patch sets no forwarding sysctls or forwarding policy.
 
 ## Peer configuration
 
-See [NetworkMember](../../docs/resources/network-member.md) for routes and relay selection, [export](../../docs/cli/export.md) for client configurations and [watch](../../docs/cli/watch.md) for probe setup and automatic failover.
+See [NetworkMember](../../docs/resources/networking/network-member.md) for routes and relay selection, [export](../../docs/cli/export.md) for client configurations and [watch](../../docs/cli/watch.md) for probe setup and automatic failover.
 
 The workstation watcher verifies the probe DaemonSet and Pod ownership before testing indirect paths. Each trial requires a fresh check of the published revision. When a switch is interrupted, groups on different relays may still exchange traffic internally. The watcher checks working relays in order of increasing private IP and moves only peers using another relay. If no indirect probe succeeds, it tries another authorized relay. Kernel readback and fresh probes precede a recovery report.
 

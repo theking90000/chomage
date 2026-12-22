@@ -12,10 +12,10 @@ After [selecting a Chomage release](init.md#choose-a-chomage-release), run these
 
 | Command | What to enter |
 | --- | --- |
-| `chomage create machine` | Name the [Machine](../resources/machine.md#example) `beacon` and enter its Debian SSH address. |
-| `chomage create network` | Create [`backbone`](../resources/network.md#example). The CLI selects the first Network as the cluster’s management network. |
-| `chomage create networkmember` | Connect `beacon` to `backbone`. Give it a private address and a reachable WireGuard endpoint. The CLI creates the [NetworkMember](../resources/network-member.md#example) and its encrypted Key together. |
-| `chomage create clustermember` | Choose `beacon` and the `controlplane` role for the [ClusterMember](../resources/cluster-member.md#example). |
+| `chomage create machine` | Name the [Machine](../resources/core/machine.md#example) `beacon` and enter its Debian SSH address. |
+| `chomage create network` | Create [`backbone`](../resources/networking/network.md#example). The CLI selects the first Network as the cluster’s management network. |
+| `chomage create networkmember` | Connect `beacon` to `backbone`. Give it a private address and a reachable WireGuard endpoint. The CLI creates the [NetworkMember](../resources/networking/network-member.md#example) and its encrypted Key together. |
+| `chomage create clustermember` | Choose `beacon` and the `controlplane` role for the [ClusterMember](../resources/core/cluster-member.md#example). |
 
 Review the [installation requirements](install.md#before-you-start), then [check the plan](plan.md) before installing Talos.
 
@@ -25,9 +25,9 @@ You can [add a worker](install.md#add-a-worker) later using the same management 
 
 | Task | Command |
 | --- | --- |
-| [Let a network member reach a cluster API](../resources/cluster-access.md) | `chomage create clusteraccess` |
-| [Grant access to Kubernetes resources](../resources/kubernetes-access.md) | `chomage create kubernetesaccess` |
-| [Add a source of OCI packages](../resources/registry.md) | `chomage create registry` |
-| [Choose which application updates to follow](../resources/update-policy.md) | `chomage create updatepolicy` |
+| [Let a network member reach a cluster API](../resources/networking/cluster-access.md) | `chomage create clusteraccess` |
+| [Grant access to Kubernetes resources](../resources/core/kubernetes-access.md) | `chomage create kubernetesaccess` |
+| [Add a source of OCI packages](../resources/core/registry.md) | `chomage create registry` |
+| [Choose which application updates to follow](../resources/updater/update-policy.md) | `chomage create updatepolicy` |
 
-You can write any resource directly in YAML. To deploy [`welcome`](../resources/application.md#example), save its declaration in a `.yaml` file, [validate it](validate.md), then commit and push it to `main`. With an approved Registry and an existing workload group, that’s all you need to do.
+You can write any resource directly in YAML. To deploy [`welcome`](../resources/core/application.md#example), save its declaration in a `.yaml` file, [validate it](validate.md), then commit and push it to `main`. With an approved Registry and an existing workload group, that’s all you need to do.

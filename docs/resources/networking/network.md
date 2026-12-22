@@ -1,6 +1,6 @@
 # Network
 
-A Network connects machines and other devices over [WireGuard](../components/wireguard.md). Declare a [NetworkMember](network-member.md) for each device you want to connect.
+A Network connects machines and other devices over [WireGuard](../../integrations/wireguard.md). Declare a [NetworkMember](network-member.md) for each device you want to connect.
 
 Run `chomage` to configure and verify WireGuard on the cluster machines. The Chomage operator continuously compares the network you declare in Git with the configuration the CLI last verified.
 
@@ -17,7 +17,7 @@ spec:
 
 Members of `backbone` can use addresses from `10.68.0.1` through `10.68.0.253`. Chomage reserves the highest usable address, `10.68.0.254`, for recovery.
 
-## [Spec](../../applications/chomage/crds/networks.yaml)
+## [Spec](../../../applications/networking/crds/networks.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

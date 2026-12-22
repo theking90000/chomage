@@ -1,12 +1,12 @@
 # Machine
 
-A Machine represents a host in your infrastructure. You can connect it to several [Networks](network.md) and make it a member of your [Cluster](cluster.md).
+A Machine represents a host in your infrastructure. You can connect it to several [Networks](../networking/network.md) and make it a member of your [Cluster](cluster.md).
 
-When you enroll a machine in the cluster, the Chomage CLI discovers its hardware. If you’re [installing Talos Linux](../cli/install.md) on a Debian host, the CLI connects over SSH and asks for your approval before erasing the system disk.
+When you enroll a machine in the cluster, the Chomage CLI discovers its hardware. If you’re [installing Talos Linux](../../cli/install.md) on a Debian host, the CLI connects over SSH and asks for your approval before erasing the system disk.
 
 ## Example
 
-The name `beacon` identifies the same machine in its [network membership](network-member.md#example) and its [cluster membership](cluster-member.md#example).
+The name `beacon` identifies the same machine in its [network membership](../networking/network-member.md#example) and its [cluster membership](cluster-member.md#example).
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -20,7 +20,7 @@ spec:
 
 Once Talos is installed, you can omit `provisioning`. If you have no other settings to specify, use `spec: {}`.
 
-## [Spec](../../applications/chomage/crds/machines.yaml)
+## [Spec](../../../applications/core/crds/machines.yaml)
 
 All fields are optional. If you specify hardware details, the CLI checks them against the machine it discovers.
 

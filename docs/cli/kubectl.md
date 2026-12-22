@@ -6,11 +6,11 @@ With `kubectl-1.37` on your `PATH`, run this command from your instance checkout
 chomage kubectl get nodes
 ```
 
-The CLI connects to a control plane over [WireGuard](../components/wireguard.md) and supplies a temporary kubeconfig with administrator credentials. Your usual Kubernetes context stays unchanged.
+The CLI connects to a control plane over [WireGuard](../integrations/wireguard.md) and supplies a temporary kubeconfig with administrator credentials. Your usual Kubernetes context stays unchanged.
 
 ## Check an application
 
-After updating [`welcome`](../resources/application.md#example), check whether the operator reports the new release as ready.
+After updating [`welcome`](../resources/core/application.md#example), check whether the operator reports the new release as ready.
 
 ```sh
 chomage kubectl -n chomage-apps get applications.chomage.dev welcome -o wide

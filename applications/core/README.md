@@ -1,6 +1,6 @@
 # Running the Chomage operator
 
-The [operator chart](chart/templates/deployment.yaml) runs the Application and Permission controllers together. The Network controller runs in a separate Deployment with its own ServiceAccount. See [Chomage operator](../../docs/components/operator.md) for what each reconciles.
+The [operator chart](chart/templates/deployment.yaml) runs the Application and Permission controllers together. The Network controller runs in a separate Deployment with its own ServiceAccount. See [Chomage operator](../../docs/applications/core.md) for what each reconciles.
 
 On port 8081, `/livez` checks process health and `/readyz` checks that all required watch caches have synchronized. Each Pod exposes reconciliation metrics on `127.0.0.1:8080/metrics`.
 

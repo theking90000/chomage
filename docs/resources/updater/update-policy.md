@@ -1,8 +1,8 @@
 # UpdatePolicy
 
-An UpdatePolicy determines how one or more [Applications](application.md) receive updates.
+An UpdatePolicy determines how one or more [Applications](../core/application.md) receive updates.
 
-The [updater](../components/updater.md) checks each Application’s [Registry](registry.md) for new releases. If you enable automatic updates, the updater asks the [editor](../components/editor.md) to commit the new version and digest to Git. The update then follows the same path as an edit you make yourself.
+The [updater](../../applications/updater.md) checks each Application’s [Registry](../core/registry.md) for new releases. If you enable automatic updates, the updater asks the [editor](../../applications/editor.md) to commit the new version and digest to Git. The update then follows the same path as an edit you make yourself.
 
 ## Example
 
@@ -21,7 +21,7 @@ spec:
 
 With `welcome` at version `1.0.0`, the updater checks every 12 hours for the latest stable release in the `1.x` series.
 
-## [Spec](../../applications/chomage/crds/updatepolicies.yaml)
+## [Spec](../../../applications/updater/crds/updatepolicies.yaml)
 
 All four fields are required.
 
@@ -50,15 +50,15 @@ Anyone who can change an automatic policy can influence which code runs in the a
 
 ## Platform authority
 
-Two independent [Cluster](cluster.md#spec) settings control how Chomage updates itself.
+Two independent [Cluster](../core/cluster.md#spec) settings control how Chomage updates itself.
 
 - `spec.updater.platform` lets the updater request a new version and digest in Git.
 - `spec.operator.selfUpdate` lets the operator apply the digest selected in Git.
 
-The selected bundle includes the [editor](../components/editor.md), which can write to your private repository. Review who can select a bundle before delegating deployment.
+The selected bundle includes the [editor](../../applications/editor.md), which can write to your private repository. Review who can select a bundle before delegating deployment.
 
 Both settings default to `false`. Run `chomage` to grant or revoke either permission. With only the first enabled, you still run `chomage` to deploy the selected release.
 
 ## Status
 
-`status.applications` reports the current and available versions and digests for each Application. `Published` confirms that the editor committed the change. Check the [Application’s status](application.md#status) to see whether it has been deployed.
+`status.applications` reports the current and available versions and digests for each Application. `Published` confirms that the editor committed the change. Check the [Application’s status](../core/application.md#status) to see whether it has been deployed.

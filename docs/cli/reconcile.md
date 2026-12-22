@@ -1,6 +1,6 @@
 # Apply privileged changes
 
-Run `chomage` from your workstation when a change requires privileges you keep outside the cluster. For example, adding Alice’s laptop to [`backbone`](../resources/network-member.md#example) requires updating WireGuard on the cluster machines.
+Run `chomage` from your workstation when a change requires privileges you keep outside the cluster. For example, adding Alice’s laptop to [`backbone`](../resources/networking/network-member.md#example) requires updating WireGuard on the cluster machines.
 
 Use a clean checkout of the published `main` branch. [Review the plan](plan.md) first. If you’re setting up a new cluster, follow the [installation guide](install.md).
 

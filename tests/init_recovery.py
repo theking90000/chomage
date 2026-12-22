@@ -14,7 +14,7 @@ TOOL = Path(os.environ.get('BOOTSTRAP', Path(__file__).resolve().parents[1] / 'b
 
 
 def example(kind, section=None):
-    path = Path(__file__).resolve().parents[1] / "docs" / "resources" / f"{kind}.md"
+    path = Path(__file__).resolve().parents[1] / "docs" / "resources" / "core" / f"{kind}.md"
     text = path.read_bytes()
     if section:
         _, header, text = text.partition(f"\n## {section}\n".encode())

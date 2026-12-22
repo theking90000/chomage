@@ -17,7 +17,7 @@ spec:
 
 For the [`welcome` Application](application.md#example), Chomage combines the repository prefix with `charts/http`. Flux pulls the chart from `ghcr.io/theking90000/chomage/charts/http`.
 
-## [Spec](../../applications/chomage/crds/registries.yaml)
+## [Spec](../../../applications/core/crds/registries.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

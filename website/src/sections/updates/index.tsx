@@ -97,7 +97,7 @@ function UpdateSteps({ active, paused }: { active: boolean; paused: boolean }) {
         <Link
           prefetch={false}
           className="more"
-          href="/docs/resources/update-policy#platform-authority"
+          href="/docs/resources/updater/update-policy#platform-authority"
         >
           How to enable it <Icon name="out" />
         </Link>

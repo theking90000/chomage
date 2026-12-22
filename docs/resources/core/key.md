@@ -1,8 +1,8 @@
 # Key
 
-A Key holds one encrypted credential. Chomage stores Keys alongside the resources that use them. With a trusted copy of your repository and your master password, you can [recover access](../cli/recovery-check.md) to your infrastructure from another workstation.
+A Key holds one encrypted credential. Chomage stores Keys alongside the resources that use them. With a trusted copy of your repository and your master password, you can [recover access](../../cli/recovery-check.md) to your infrastructure from another workstation.
 
-When you run [`chomage init`](../cli/init.md), the CLI creates a master identity and protects it with your password. That identity can decrypt every other Key in the repository.
+When you run [`chomage init`](../../cli/init.md), the CLI creates a master identity and protects it with your password. That identity can decrypt every other Key in the repository.
 
 ## Example
 
@@ -16,9 +16,9 @@ spec:
   encrypted: YWdlLWVuY3J5cHRpb24ub3JnL3Yx...
 ```
 
-The encrypted value is abbreviated. Use [`chomage recovery check`](../cli/recovery-check.md) to verify your credentials offline.
+The encrypted value is abbreviated. Use [`chomage recovery check`](../../cli/recovery-check.md) to verify your credentials offline.
 
-## [Spec](../../applications/chomage/crds/keys.yaml)
+## [Spec](../../../applications/core/crds/keys.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ The encrypted value is abbreviated. Use [`chomage recovery check`](../cli/recove
 
 ## Credential types
 
-The CLI creates additional Keys when you add a [WireGuard peer](network-member.md) or supply a [Registry](registry.md) login. Reconciliation reuses these credentials.
+The CLI creates additional Keys when you add a [WireGuard peer](../networking/network-member.md) or supply a [Registry](registry.md) login. Reconciliation reuses these credentials.
 
 | `spec.type` | Credential | Decrypted by |
 | --- | --- | --- |
@@ -40,4 +40,4 @@ The CLI creates additional Keys when you add a [WireGuard peer](network-member.m
 | `registry` | Pull credential for one registry host | Master or operator identity |
 | `wireguard` | `recovery-wireguard`, the workstation recovery key | Master identity |
 | `wireguard` | Private key dedicated to one network member | Master or operator identity |
-| `talos` | One [Talos credential](../../infrastructure/bootstrap/talosconfig/keys.go), such as a token or a CA certificate and signing key | Master identity |
+| `talos` | One [Talos credential](../../../infrastructure/bootstrap/talosconfig/keys.go), such as a token or a CA certificate and signing key | Master identity |

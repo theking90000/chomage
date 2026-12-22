@@ -30,7 +30,7 @@ Both the declarations and the components depend on the resource definitions. If 
 
 ## An application still serves the old release
 
-For [`welcome`](../resources/application.md#example), check the Application and the release the operator manages.
+For [`welcome`](../resources/core/application.md#example), check the Application and the release the operator manages.
 
 ```sh
 chomage kubectl -n chomage-apps get applications.chomage.dev welcome -o yaml
@@ -42,13 +42,13 @@ For another application, use the HelmRelease’s `spec.targetNamespace` in the l
 
 | Reason | Next check |
 | --- | --- |
-| `RegistryUnapproved` | Review the [Registry](../resources/registry.md) and its credentials before approving it with the CLI. |
+| `RegistryUnapproved` | Review the [Registry](../resources/core/registry.md) and its credentials before approving it with the CLI. |
 | `BootstrapRequired` | Check the plan for a missing namespace, installer or grant. |
-| `ReleasePlacementConflict` | Check the existing [workload namespace](../resources/application.md#workload-identity). Moving a release requires a separate installation and data migration. |
+| `ReleasePlacementConflict` | Check the existing [workload namespace](../resources/core/application.md#workload-identity). Moving a release requires a separate installation and data migration. |
 
 ## Chomage is still updating
 
-Compare the digest in [Application/chomage](../resources/application.md#the-chomage-platform) with the platform OCIRepository’s `spec.ref.digest` and fetched artifact. Check that both bundle Kustomizations applied that revision.
+Compare the digest in [Application/chomage](../resources/core/application.md#the-chomage-platform) with the platform OCIRepository’s `spec.ref.digest` and fetched artifact. Check that both bundle Kustomizations applied that revision.
 
 ```sh
 chomage kubectl -n chomage-apps get applications.chomage.dev chomage -o yaml

@@ -1,6 +1,6 @@
 # Install your first control plane
 
-The first control plane establishes your Kubernetes cluster. Chomage installs [Talos Linux](../components/talos-linux.md) on the machine, then configures [Flux](../components/flux.md) to follow your private repository.
+The first control plane establishes your Kubernetes cluster. Chomage installs [Talos Linux](../integrations/talos-linux.md) on the machine, then configures [Flux](../integrations/flux.md) to follow your private repository.
 
 **Installing Talos replaces Debian and can erase all data on the selected disk.** Verify your backups and make sure you can reach the console and reinstall through your provider. Keep exclusive control of the machine throughout installation.
 

@@ -17,7 +17,7 @@ func exampleYAML(t *testing.T, resource string) []byte {
 
 func sectionYAML(t *testing.T, resource, heading string) []byte {
 	t.Helper()
-	doc, err := os.ReadFile("../../../docs/resources/" + resource + ".md")
+	doc, err := os.ReadFile("../../../docs/resources/core/" + resource + ".md")
 	must(t, err)
 	if heading != "" {
 		_, after, ok := bytes.Cut(doc, []byte("## "+heading+"\n"))

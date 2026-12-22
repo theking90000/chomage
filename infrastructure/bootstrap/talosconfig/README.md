@@ -4,7 +4,7 @@ This package generates and validates configuration in memory using the Talos v1.
 
 ## API and custody
 
-1. During init, [the profile package](../profile/bundle.go) calls `NewSecrets` once and `SplitSecrets` separates the long-lived credentials into individually encrypted [Keys](../../../docs/resources/key.md). Recovery reconstructs the native export from those same keys. Generating new roots would create a different cluster identity.
+1. During init, [the profile package](../profile/bundle.go) calls `NewSecrets` once and `SplitSecrets` separates the long-lived credentials into individually encrypted [Keys](../../../docs/resources/core/key.md). Recovery reconstructs the native export from those same keys. Generating new roots would create a different cluster identity.
 2. Each unlocked session calls `InitialClients` with that export, the cluster name, control plane role, versions and verified private control plane IP serving both APIs. The result includes both CA fingerprints, a Talos client and a Kubernetes client. The clients live in the temporary session. The installer observes the `kube-system` UID through the authenticated Kubernetes API. Neither the clients nor this observation belongs in Git.
 3. Build the target request using the [installation view](#in-memory-installation-views). Supply the original export, node identity and role, versions, count, API endpoint, disk, digest-pinned installer and network configuration. `Generate(ctx, Request)` returns one strictly validated machine configuration. `AdditionalSANs` adds management IPs to the machine certificate and, on control planes, the API certificate.
 

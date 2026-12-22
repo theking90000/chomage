@@ -18,18 +18,26 @@ const root = path.resolve(process.cwd(), "..");
 function guides(directory: string) {
   return [
     directory + "/README.md",
-    ...readdirSync(path.join(root, directory))
+    ...readdirSync(path.join(root, directory), {
+      encoding: "utf8",
+      recursive: true,
+    })
       .filter((name) => name.endsWith(".md") && name !== "README.md")
       .sort((a, b) => a.slice(0, -3).localeCompare(b.slice(0, -3), "en"))
-      .map((name) => directory + "/" + name),
+      .map((name) => directory + "/" + name.split(path.sep).join("/")),
   ];
 }
 
 const groups = {
-  "Get started": ["docs/README.md"],
+  "Get started": [
+    "docs/README.md",
+    "docs/concepts/distribution.md",
+    "docs/ownership.md",
+  ],
   CLI: guides("docs/cli"),
   Resources: guides("docs/resources"),
-  Components: [...guides("docs/components"), "docs/ownership.md"],
+  Applications: guides("docs/applications"),
+  Integrations: guides("docs/integrations"),
 };
 
 const markdown = unified()
@@ -45,7 +53,8 @@ export const sections = Object.entries(groups).map(([group, files]) => ({
     const source = readFileSync(path.join(root, file), "utf8");
     const title = source.match(/^# (.+)/)?.[1];
     if (!title) throw new Error("Missing title in " + file);
-    return { file, title, group, url: "/" + url, source };
+    const owner = file.match(/^docs\/resources\/([^/]+)\//)?.[1];
+    return { file, title, group, owner, url: "/" + url, source };
   }),
 }));
 export const pages = sections.flatMap((section) => section.pages);

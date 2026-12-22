@@ -40,7 +40,7 @@ A Chomage resource can earn its place by removing duplicated facts, expressing a
 | A value computable from inputs | Compute it where needed |
 | A fact available from infrastructure | A fresh observation |
 | A reconciliation result | Status in the system that owns it |
-| A managed credential | One encrypted [Key](docs/resources/key.md) |
+| A managed credential | One encrypted [Key](docs/resources/core/key.md) |
 | An implementation detail | Internal code |
 
 **Git owns durable user intent. Controllers own derived intent.** Keep derived children out of instance Git. Reconstruct them from their parents, dependencies and observations. Preserve irreplaceable inputs such as credentials and application data independently. Never store progress flags, discovery results or execution journals in instance YAML.
@@ -49,7 +49,7 @@ A Chomage resource can earn its place by removing duplicated facts, expressing a
 
 **Choose the user-facing declaration and the implementation independently.** Use an existing resource directly when it already expresses the intent. Otherwise derive the resources existing operators need. Implement only the behavior that remains missing.
 
-Consider how an ordinary [Application](docs/resources/application.md) reaches a running workload.
+Consider how an ordinary [Application](docs/resources/core/application.md) reaches a running workload.
 
 1. The user declares an Application in Git. Flux syncs it into Kubernetes.
 2. The [Application controller](applications/core/operator/application.go) derives and maintains an owned HelmRelease. It observes the release to report Application status.
@@ -107,7 +107,7 @@ Consult the [ownership matrix](docs/ownership.md) before changing a writer. Upda
 
 - Treat permission to declare a resource as authority to cause its effects. Constrain the targets and fields a caller can influence. Keep provider credentials with the reconciler that needs them.
 - Use dedicated ServiceAccounts, namespace isolation, Kubernetes RBAC and admission policies. Enforce least privilege independently of controller correctness. A recreated Application must never inherit its predecessor's access.
-- [Permission](docs/resources/permission.md) controls editor access. [KubernetesAccess](docs/resources/kubernetes-access.md) controls direct client access. Only bootstrap can apply or revoke these grants. Keep grant authority out of the operator.
+- [Permission](docs/resources/editor/permission.md) controls editor access. [KubernetesAccess](docs/resources/core/kubernetes-access.md) controls direct client access. Only bootstrap can apply or revoke these grants. Keep grant authority out of the operator.
 - The editor authenticates with TokenReview and checks each operation with SubjectAccessReview. Adding a client requires no editor code. Never hardcode clients or grant implicit access.
 - Separate Flux's `git-reader`, the CLI's `git-bootstrap` and the editor's `git-writer`. Bootstrap decrypts the master-only writer Key and supplies it only to the editor.
 - The password unlocks the master age identity. The master unlocks the operator identity and all managed credentials. Encrypt to the operator only where needed. Grant decryption and Kubernetes access independently.
@@ -128,7 +128,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 
 ### Deliver the platform
 
-`Application/chomage → pinned OCI bundle → CRDs and component releases → operator and editor`
+`Application/chomage → pinned OCI bundle → CRDs and component releases → operator, editor and updater`
 
 - `chomage init` creates recovery material without a platform pin. Editing the selected private Registry with `chomage create registry` can propose the first missing pin. Preserve existing pins during discovery.
 - Keep charts portable. Declare placement in the [bundle](distribution/components/). Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
@@ -162,7 +162,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 | Question | Start here |
 |---|---|
 | What can a user declare? | [Resource reference](docs/resources/README.md) · [Loader](configuration/intent/) · [CRDs](distribution/crds/) |
-| Who acts on a change? | [Components](docs/components/README.md) · [Ownership](docs/ownership.md) · [Flux delivery](integrations/flux/delivery/README.md) |
+| Who acts on a change? | [Components](docs/integrations/README.md) · [Ownership](docs/ownership.md) · [Flux delivery](integrations/flux/delivery/README.md) |
 | How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/editor/) · [Transactions](configuration/editor/) · [Git](integrations/gitaccess/) |
 | How does bootstrap work? | [CLI](infrastructure/bootstrap/main.go) · [Installation](infrastructure/bootstrap/installation/) · [Networking](infrastructure/networking/) · [Grants](integrations/flux/resources/) · [Verification](integrations/flux/delivery/) |
 | How do I operate an instance? | [Diagnose convergence](docs/cli/diagnose.md) · [Reset a lab platform](tests/reset-platform.md) · [Recover](docs/cli/recovery-check.md) |

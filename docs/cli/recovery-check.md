@@ -6,7 +6,7 @@ Clone a trusted copy of your private repository and [install the CLI](README.md#
 chomage recovery check
 ```
 
-Chomage unlocks and verifies the encrypted [Keys](../resources/key.md) offline. It also displays the public keys you can register with your Git host or install on a Debian machine.
+Chomage unlocks and verifies the encrypted [Keys](../resources/core/key.md) offline. It also displays the public keys you can register with your Git host or install on a Debian machine.
 
 The CLI prepares temporary credentials for each command. You can now [inspect the cluster](kubectl.md) or [connect to a machine](talosctl.md). Run [`chomage --plan`](plan.md) to check what needs attention. You can recover access without applying any changes.
 

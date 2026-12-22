@@ -1,17 +1,34 @@
 # Chomage resource reference
 
+## [Core](../applications/core.md)
+
 | Resource | Description |
 | --- | --- |
-| [Application](application.md) | An application to deploy |
-| [Cluster](cluster.md) | A Kubernetes cluster |
-| [ClusterAccess](cluster-access.md) | Network access to the cluster |
-| [ClusterMember](cluster-member.md) | A machine’s membership in a cluster |
-| [Key](key.md) | An encrypted credential |
-| [KubernetesAccess](kubernetes-access.md) | Access to Kubernetes resources |
-| [Machine](machine.md) | A host in your infrastructure |
-| [Network](network.md) | A WireGuard network |
-| [NetworkMember](network-member.md) | Membership in a WireGuard network |
-| [Permission](permission.md) | An Application’s access to Chomage resources through the editor |
-| [Registry](registry.md) | A source of OCI packages |
-| [RetiredMachine](retired-machine.md) | A machine withdrawn from the cluster |
-| [UpdatePolicy](update-policy.md) | An application update policy |
+| [Application](core/application.md) | An application to deploy |
+| [Cluster](core/cluster.md) | A Kubernetes cluster |
+| [ClusterMember](core/cluster-member.md) | A machine’s membership in a cluster |
+| [Key](core/key.md) | An encrypted credential |
+| [KubernetesAccess](core/kubernetes-access.md) | Access to Kubernetes resources |
+| [Machine](core/machine.md) | A host in your infrastructure |
+| [Registry](core/registry.md) | A source of OCI packages |
+| [RetiredMachine](core/retired-machine.md) | A machine withdrawn from the cluster |
+
+## [Networking](../applications/networking.md)
+
+| Resource | Description |
+| --- | --- |
+| [ClusterAccess](networking/cluster-access.md) | Network access to the cluster |
+| [Network](networking/network.md) | A WireGuard network |
+| [NetworkMember](networking/network-member.md) | Membership in a WireGuard network |
+
+## [Editor](../applications/editor.md)
+
+| Resource | Description |
+| --- | --- |
+| [Permission](editor/permission.md) | An Application’s access to Chomage resources through the editor |
+
+## [Updater](../applications/updater.md)
+
+| Resource | Description |
+| --- | --- |
+| [UpdatePolicy](updater/update-policy.md) | An application update policy |

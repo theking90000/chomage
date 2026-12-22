@@ -18,9 +18,9 @@ spec:
   role: controlplane
 ```
 
-Each cluster member needs an address on the management network. `beacon` gets its address from its [membership in `backbone`](network-member.md#example).
+Each cluster member needs an address on the management network. `beacon` gets its address from its [membership in `backbone`](../networking/network-member.md#example).
 
-## [Spec](../../applications/chomage/crds/clustermembers.yaml)
+## [Spec](../../../applications/core/crds/clustermembers.yaml)
 
 Declare at most one ClusterMember per machine. At least one control plane must have a reachable WireGuard endpoint.
 

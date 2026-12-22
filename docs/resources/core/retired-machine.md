@@ -17,7 +17,7 @@ spec:
   uuid: 1e4dcdd2-5c0b-46c1-8d85-deb5f670c475
 ```
 
-## [Spec](../../applications/chomage/crds/retiredmachines.yaml)
+## [Spec](../../../applications/core/crds/retiredmachines.yaml)
 
 Use the former Machine’s name as `metadata.name`. Both the name and the UUID must be absent from the active inventory.
 

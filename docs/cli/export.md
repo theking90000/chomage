@@ -4,7 +4,7 @@ Export client configurations from your trusted instance checkout. **The output c
 
 ## Connect a device to WireGuard
 
-Run `chomage create networkmember` and name the [NetworkMember](../resources/network-member.md#example) `laptop`. Leave the Machine blank, or enter `-` if the CLI suggests a machine. Run [`chomage`](reconcile.md) to configure the cluster machines, then export the laptop’s configuration.
+Run `chomage create networkmember` and name the [NetworkMember](../resources/networking/network-member.md#example) `laptop`. Leave the Machine blank, or enter `-` if the CLI suggests a machine. Run [`chomage`](reconcile.md) to configure the cluster machines, then export the laptop’s configuration.
 
 ```sh
 (umask 077; set -C; chomage export wireguard laptop > "$HOME/laptop.conf")
@@ -16,8 +16,8 @@ Transfer the file securely to the laptop and import it into WireGuard. Export a 
 
 To let Alice use Kubernetes from her laptop, apply both grants before you export her kubeconfig.
 
-1. Run `chomage create clusteraccess` to let `laptop` [reach the Kubernetes API](../resources/cluster-access.md#example).
-2. Run `chomage create kubernetesaccess` to declare [Alice’s permissions](../resources/kubernetes-access.md#example). Name the grant `alice`.
+1. Run `chomage create clusteraccess` to let `laptop` [reach the Kubernetes API](../resources/networking/cluster-access.md#example).
+2. Run `chomage create kubernetesaccess` to declare [Alice’s permissions](../resources/core/kubernetes-access.md#example). Name the grant `alice`.
 3. Run `chomage` to apply the grants.
 
 ```sh

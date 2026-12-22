@@ -1,14 +1,14 @@
 # Update Chomage
 
-The [Application named `chomage`](../resources/application.md#the-chomage-platform) selects the release to run. For your first installation, [choose a release during setup](init.md#choose-a-chomage-release).
+The [Application named `chomage`](../resources/core/application.md#the-chomage-platform) selects the release to run. For your first installation, [choose a release during setup](init.md#choose-a-chomage-release).
 
 ## Select a release
 
-Review the release and its source. The bundle includes the [editor](../components/editor.md), which has access to the Git writer. If you’re upgrading from version 6, [prepare the migration](#upgrading-from-version-6) first.
+Review the release and its source. The bundle includes the [editor](../applications/editor.md), which has access to the Git writer. If you’re upgrading from version 6, [prepare the migration](#upgrading-from-version-6) first.
 
 Update `spec.version` and `spec.digest` together. Use the digest of the Chomage bundle. Run `chomage --validate` and `chomage recovery check`, review the diff, then commit and push to `main`.
 
-If you’ve [delegated deployment](../resources/update-policy.md#platform-authority), the operator can select the new bundle as soon as the change reaches the cluster. Otherwise, review `chomage --plan` and run `chomage`. New privileges require a CLI run in either case.
+If you’ve [delegated deployment](../resources/updater/update-policy.md#platform-authority), the operator can select the new bundle as soon as the change reaches the cluster. Otherwise, review `chomage --plan` and run `chomage`. New privileges require a CLI run in either case.
 
 Check the [platform rollout](diagnose.md#chomage-is-still-updating). Removing the Application leaves the protected releases in place and prevents the CLI from reconciling the platform.
 
@@ -27,7 +27,7 @@ Version 7 changes workload placement and installer grants. Use the CLI matching 
 
 An existing release stays in its original namespace. If the new placement differs, the operator reports `ReleasePlacementConflict`. **Removing the original Application asks Helm to uninstall it.**
 
-1. Declare a replacement Application under a fresh name in the intended [workload group](../resources/application.md#workload-identity). For editor clients, use `namespace: isolated`, update the Permission reference and use `Notify` for updates.
+1. Declare a replacement Application under a fresh name in the intended [workload group](../resources/core/application.md#workload-identity). For editor clients, use `namespace: isolated`, update the Permission reference and use `Notify` for updates.
 2. Publish the change, review the plan and run `chomage` to establish the new grants.
 3. Restore the data and verify the replacement before retiring the old release. Check the old namespace for remaining data, credentials and grants.
 4. Run `chomage` to retire obsolete access, then verify the plan. The CLI retires the former provisioner’s access only after its Deployment is gone.

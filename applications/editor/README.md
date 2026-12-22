@@ -4,7 +4,7 @@ The editor reads the instance's `main` branch and publishes reviewed transaction
 
 ## Access
 
-Bootstrap isolates the runtime and installer in `chomage-editor`. Bootstrap grants the [updater](../../docs/resources/update-policy.md) Application patch access. Ordinary Applications have no default access. Declare a [Permission](../../docs/resources/permission.md) for a trusted Application and run bootstrap. The ingress policy allows HTTPS from `chomage-updater` and application namespaces with the `chomage.dev/application` label. Access to declarations requires an explicit grant.
+Bootstrap isolates the runtime and installer in `chomage-editor`. Bootstrap grants the [updater](../../docs/resources/updater/update-policy.md) Application patch access. Ordinary Applications have no default access. Declare a [Permission](../../docs/resources/editor/permission.md) for a trusted Application and run bootstrap. The ingress policy allows HTTPS from `chomage-updater` and application namespaces with the `chomage.dev/application` label. Access to declarations requires an explicit grant.
 
 Use `https://chomage-editor.chomage-editor.svc` with `ca.crt` from ConfigMap `chomage-editor-tls` in `chomage-editor`. Fetch this public certificate through the Kubernetes API with a projected API token and the cluster CA. Project a separate ServiceAccount token with audience `chomage-editor`. Reload credentials and refresh the certificate on rotation. Send the editor token as a Bearer credential only to the verified service. Never forward a ServiceAccount token to a browser.
 

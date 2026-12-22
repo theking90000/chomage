@@ -13,7 +13,7 @@ test("search the static reference and follow Markdown links", async ({
     .getByRole("dialog")
     .getByRole("link", { name: /^Machine/ })
     .click();
-  await expect(page).toHaveURL(/\/docs\/resources\/machine$/);
+  await expect(page).toHaveURL(/\/docs\/resources\/core\/machine$/);
   const sidebar = page.getByRole("navigation", { name: "Documentation" });
   const active = sidebar.locator('[aria-current="page"]');
   await expect(active).toBeVisible();
@@ -23,12 +23,14 @@ test("search the static reference and follow Markdown links", async ({
     page.locator("article").getByRole("link", { name: "Spec", exact: true }),
   ).toHaveAttribute(
     "href",
-    /\/blob\/main\/applications\/chomage\/crds\/machines\.yaml$/,
+    /\/blob\/main\/applications\/core\/crds\/machines\.yaml$/,
   );
   await page
     .getByRole("link", { name: "network membership", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/docs\/resources\/network-member#example$/);
+  await expect(page).toHaveURL(
+    /\/docs\/resources\/networking\/network-member#example$/,
+  );
   await expect(page.locator("#example")).toBeInViewport();
 });
 

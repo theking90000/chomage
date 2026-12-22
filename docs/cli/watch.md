@@ -1,6 +1,6 @@
 # Switch WireGuard relays automatically
 
-When two peers can only initiate connections, they communicate through a [relay](../resources/network-member.md#endpoint-and-relay-selection). If you’ve authorized at least two relays, `chomage watch` can switch between them when traffic stops getting through.
+When two peers can only initiate connections, they communicate through a [relay](../resources/networking/network-member.md#endpoint-and-relay-selection). If you’ve authorized at least two relays, `chomage watch` can switch between them when traffic stops getting through.
 
 The watchers can change live WireGuard routes while they run. They leave Git unchanged. Keep the clocks synchronized and allow ICMP echo between peers over WireGuard so the watchers can test connectivity.
 

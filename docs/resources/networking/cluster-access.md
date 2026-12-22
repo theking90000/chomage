@@ -17,12 +17,12 @@ spec:
   apis: [kubernetes]
 ```
 
-This grant lets Alice reach the Kubernetes API from her laptop. Her [KubernetesAccess](kubernetes-access.md#example) determines what she can do once she authenticates.
+This grant lets Alice reach the Kubernetes API from her laptop. Her [KubernetesAccess](../core/kubernetes-access.md#example) determines what she can do once she authenticates.
 
-## [Spec](../../applications/chomage/crds/clusteraccesses.yaml)
+## [Spec](../../../applications/networking/crds/clusteraccesses.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `cluster` | string | Yes | Name of the [Cluster](cluster.md). |
+| `cluster` | string | Yes | Name of the [Cluster](../core/cluster.md). |
 | `networkMember` | string | Yes | Name of a peer on the management network. Access covers only the peer’s private address. |
 | `apis` | list of strings | Yes | One or both of `kubernetes` (TCP 6443) and `talos` (TCP 50000). |

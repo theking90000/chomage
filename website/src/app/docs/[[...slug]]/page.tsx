@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { notFound } from "next/navigation";
 import { toJsx } from "fumadocs-core/utils/hast-to-jsx";
 import { Brand } from "@/sections/overview/Brand";
@@ -34,18 +35,19 @@ export default async function Documentation(props: Props) {
   const { tree, data } = readPage(page);
   const toc = data.toc?.filter((item) => item.depth === 2);
   const navigation = sections.map(({ group, pages }) => {
-    const links = pages.map((p) => (
-      <a
-        key={p.url}
-        href={p.url}
-        aria-current={page === p ? "page" : undefined}
-      >
-        {p.url === "/docs"
-          ? "Introduction"
-          : p.file.endsWith("/README.md")
-            ? "Overview"
-            : p.title}
-      </a>
+    const links = pages.map((p, index) => (
+      <Fragment key={p.url}>
+        {p.owner && p.owner !== pages[index - 1]?.owner && (
+          <strong>{p.owner}</strong>
+        )}
+        <a href={p.url} aria-current={page === p ? "page" : undefined}>
+          {p.url === "/docs"
+            ? "Introduction"
+            : p.file.endsWith("/README.md")
+              ? "Overview"
+              : p.title}
+        </a>
+      </Fragment>
     ));
     if (pages.length > 1) {
       return (

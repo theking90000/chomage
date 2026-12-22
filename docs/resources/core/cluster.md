@@ -2,7 +2,7 @@
 
 A Cluster represents the Kubernetes cluster that runs your [Applications](application.md). Each Chomage instance has one Cluster.
 
-[ClusterMembers](cluster-member.md) determine which machines form the cluster. The nodes communicate over the management [Network](network.md). The CLI uses the same network to reach the control plane.
+[ClusterMembers](cluster-member.md) determine which machines form the cluster. The nodes communicate over the management [Network](../networking/network.md). The CLI uses the same network to reach the control plane.
 
 When you run `chomage`, the CLI sets up the cluster and configures Flux to keep it in sync with the `main` branch of your private repository.
 
@@ -23,7 +23,7 @@ spec:
   flux: v2.10.2
 ```
 
-## [Spec](../../applications/chomage/crds/clusters.yaml)
+## [Spec](../../../applications/core/crds/clusters.yaml)
 
 The CLI uses the declared Talos, Kubernetes and Flux versions for installation and verification. Changing a version does not schedule an upgrade.
 
@@ -37,4 +37,4 @@ The CLI uses the declared Talos, Kubernetes and Flux versions for installation a
 | `updater.platform` | boolean | No | Allow the updater to request changes to the Chomage version and digest in Git. Defaults to `false`. |
 | `operator.selfUpdate` | boolean | No | Allow the operator to deploy the Chomage release selected in Git. Defaults to `false`. |
 
-Run `chomage` to grant or revoke either [platform update permission](update-policy.md#platform-authority).
+Run `chomage` to grant or revoke either [platform update permission](../updater/update-policy.md#platform-authority).

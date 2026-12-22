@@ -64,7 +64,7 @@ export function ApplicationFile({ app }: { app: ApplicationExample }) {
           <Link
             prefetch={false}
             className="more"
-            href="/docs/resources/application"
+            href="/docs/resources/core/application"
           >
             App guide <Icon name="out" />
           </Link>

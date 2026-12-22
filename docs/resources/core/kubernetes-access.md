@@ -6,7 +6,7 @@ Run `chomage` to apply the grant, then [export a kubeconfig](#export-a-kubeconfi
 
 ## Example
 
-Alice can list Pods in the default workload group and read their logs. Her laptop also needs [network access to the Kubernetes API](cluster-access.md#example).
+Alice can list Pods in the default workload group and read their logs. Her laptop also needs [network access to the Kubernetes API](../networking/cluster-access.md#example).
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -21,7 +21,7 @@ spec:
       verbs: [get, list]
 ```
 
-## [Spec](../../applications/chomage/crds/kubernetesaccesses.yaml)
+## [Spec](../../../applications/core/crds/kubernetesaccesses.yaml)
 
 Choose one of `clusterRole` and `rules`.
 

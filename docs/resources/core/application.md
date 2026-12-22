@@ -2,13 +2,13 @@
 
 An Application describes what you want to deploy in your [Cluster](cluster.md).
 
-When you deploy a Helm chart, the [Chomage operator](../components/operator.md) keeps the corresponding HelmRelease in sync with your declaration. [Flux](../components/flux.md) installs the chart and reconciles the resources it creates.
+When you deploy a Helm chart, the [Chomage operator](../../applications/core.md) keeps the corresponding HelmRelease in sync with your declaration. [Flux](../../integrations/flux.md) installs the chart and reconciles the resources it creates.
 
 Once the CLI has approved the [Registry](registry.md) and prepared the workload namespace, you can deploy, update or remove the application through Git alone.
 
 ## Example
 
-The [`welcome` application](../../applications/catalog/http/chart/) serves a message at `/message.txt`.
+The [`welcome` application](../../../applications/http/chart/) serves a message at `/message.txt`.
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -26,7 +26,7 @@ spec:
 
 To change the message, edit `spec.values.message` and push the change to `main`.
 
-## [Spec](../../applications/chomage/crds/applications.yaml)
+## [Spec](../../../applications/core/crds/applications.yaml)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -44,17 +44,17 @@ Helm uses the Application’s name for the release. Application names and worklo
 
 By default, Flux pulls the chart tagged with the declared version. If you pin the chart by digest, Flux pulls that exact artifact even when you change the version.
 
-An [UpdatePolicy](update-policy.md) can keep the version and digest up to date in Git.
+An [UpdatePolicy](../updater/update-policy.md) can keep the version and digest up to date in Git.
 
 ### The Chomage platform
 
-The Application named `chomage` selects the [platform bundle](../cli/update-chomage.md). Use `releases/chomage` as the package name, specify both the version and digest, and omit `namespace` and `values`.
+The Application named `chomage` selects the [platform bundle](../../cli/update-chomage.md). Use `releases/chomage` as the package name, specify both the version and digest, and omit `namespace` and `values`.
 
-Run `chomage create registry` to [select the first release](../cli/init.md#choose-a-chomage-release), then `chomage` to deploy it. You can [delegate subsequent updates](update-policy.md#platform-authority) to the operator.
+Run `chomage create registry` to [select the first release](../../cli/init.md#choose-a-chomage-release), then `chomage` to deploy it. You can [delegate subsequent updates](../updater/update-policy.md#platform-authority) to the operator.
 
 ## Chart requirements
 
-Choose a chart that can run in a single namespace under the Restricted Pod Security standard. The [installer](../../integrations/flux/resources/workload.go) can manage workloads, Services and Ingresses there. It cannot grant permissions, install CRDs or manage cluster-wide resources. If a chart needs those resources, arrange for them separately and disable their creation in the chart.
+Choose a chart that can run in a single namespace under the Restricted Pod Security standard. The [installer](../../../integrations/flux/resources/workload.go) can manage workloads, Services and Ingresses there. It cannot grant permissions, install CRDs or manage cluster-wide resources. If a chart needs those resources, arrange for them separately and disable their creation in the chart.
 
 ## Workload identity
 
@@ -66,7 +66,7 @@ Applications in the same group share a Kubernetes namespace and can use one anot
 | A group such as `monitoring` | `chomage-work-monitoring` |
 | `isolated` | `chomage-app-<application name>` |
 
-Run `chomage` to establish a new group or an isolated Application. Each isolated Application gets its own runtime identity. Only these Applications can receive [editor permissions](permission.md).
+Run `chomage` to establish a new group or an isolated Application. Each isolated Application gets its own runtime identity. Only these Applications can receive [editor permissions](../editor/permission.md).
 
 You cannot change `namespace` after installation. [Moving a release](https://fluxcd.io/flux/components/helm/helmreleases/#target-namespace) requires a separate installation and data migration.
 
