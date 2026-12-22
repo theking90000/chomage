@@ -1,6 +1,6 @@
 # Private HTTP application
 
-[welcome.yaml](examples/welcome.yaml) declares one `chomage.dev/v1` Application. It selects the [http chart](chart/) at version `1.0.0`. The file can live anywhere in the instance repository or share a YAML stream with other documents.
+[welcome.yaml](examples/welcome.yaml) declares the [HTTP chart](chart/) from the [`chomage` Registry](../../../docs/resources/registry.md#example). Copy the [Application](../../../docs/resources/application.md#example) into your instance, run `chomage --validate` from its root, then commit and push to `main`.
 
 The chart serves the public `spec.values.message` at `/message.txt` on a ClusterIP Service. For a release named `welcome` in the same namespace, the in-cluster address is `http://welcome/message.txt`. A message edit updates the ConfigMap. Kubelet refreshes the mounted file asynchronously, so check the HTTP response separately from the reconciled Git revision.
 
