@@ -37,10 +37,10 @@ Chomage is a GitOps tool that continuously reconciles your infrastructure with t
 
 - **[Agnostic Git support](docs/cli/init.md)** Declare your infrastructure with any Git hosting provider, from GitHub to any SSH system.
 - **[Offline access recovery](docs/cli/recovery-check.md)** All the state needed to recover the infra is self-contained in the repository, optionally encrypted with a master password.
-- **[Deploy Helm charts](docs/resources/application.md)** Configure OCI registries and deploy any Helm application.
+- **[Deploy your application](docs/resources/application.md)** Configure OCI registries and deploy any Helm application.
 - **[Full-featured app integration](docs/resources/application.md#spec)** Dashboard integrations, managed application states, storage and metrics.
 - **[Automatic updates](docs/resources/update-policy.md)** Automatically update your infrastructure as soon as updates are available.
-- **[Access control](docs/resources/kubernetes-access.md)** (not yet?)
+- **[Access control](docs/resources/kubernetes-access.md)** Grant Kubernetes permissions across the cluster or within specific namespaces.
 
 ## In other words, Chomage is…
 
