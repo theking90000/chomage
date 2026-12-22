@@ -34,7 +34,6 @@ The CLI uses the declared Talos, Kubernetes and Flux versions for installation a
 | `kubernetes` | string | Yes | Kubernetes version. |
 | `flux` | string | Yes | Flux distribution version. |
 | `network` | string | For installation or with multiple networks | Name of the management Network. |
-| `updater.platform` | boolean | No | Allow the updater to request changes to the Chomage version and digest in Git. Defaults to `false`. |
 | `operator.selfUpdate` | boolean | No | Allow the operator to deploy the Chomage release selected in Git. Defaults to `false`. |
 
-Run `chomage` to grant or revoke either [platform update permission](../updater/update-policy.md#platform-authority).
+Run `chomage` to grant or revoke this permission. You can [delegate changes to the release selected in Git](../updater/update-policy.md#platform-authority) separately.

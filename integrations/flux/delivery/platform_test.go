@@ -1,11 +1,13 @@
 package delivery
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/distribution"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -301,21 +303,27 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 	}
 }
 
-// A policy changes no grants. Only a bootstrap-approved delegation may
-// extend the updater's ordinary editor access to the platform.
+func platformPolicies(delegate bool) map[string]updaterapi.UpdatePolicy {
+	return map[string]updaterapi.UpdatePolicy{
+		"release": {
+			Applications: []string{coreapi.PlatformName}, Track: updaterapi.UpdateTrack{Tag: "main"},
+			Mode: "Automatic", Interval: "12h", AllowPlatformUpdate: delegate,
+		},
+	}
+}
+
 func TestUpdaterPlatformGrant(t *testing.T) {
 	k, _ := fixture(t, "empty", false)
 	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
 	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
 	if !distribution.Includes("updater") {
-		k.config.Cluster.Updater.Platform = true
+		k.config.UpdatePolicies = platformPolicies(true)
 		if validScope(k.config) {
 			t.Fatal("accepted a grant without an updater")
 		}
 		return
 	}
-	role := func(enabled bool) kubernetes.Object {
-		k.config.Cluster.Updater.Platform = enabled
+	role := func() kubernetes.Object {
 		for _, o := range k.desired() {
 			if key(o) == "Role/"+coreapi.DefaultSync+"/"+flux.Updater {
 				return o
@@ -324,20 +332,32 @@ func TestUpdaterPlatformGrant(t *testing.T) {
 		t.Fatal("missing updater editor grant")
 		return kubernetes.Object{}
 	}
-	ordinary, platform := role(false), role(true)
+	k.config.UpdatePolicies = platformPolicies(false)
+	ordinary := role()
+	k.config.UpdatePolicies = platformPolicies(true)
+	platform := role()
+	must(t, k.bindScope())
+	delete(k.config.UpdatePolicies, "release")
+	if k.checkScope() == nil {
+		t.Fatal("an outstanding grant survived removal of the policy from the reviewed scope")
+	}
+	if !reflect.DeepEqual(role(), ordinary) {
+		t.Fatal("removing the policy retained platform access")
+	}
 	for _, enabled := range []bool{false, true} {
 		before, after := platform, ordinary
 		if enabled {
 			before, after = ordinary, platform
 		}
-		k.config.Cluster.Updater.Platform = enabled
+		k.config.UpdatePolicies = platformPolicies(enabled)
 		live := serverObject(t, before)
 		change, err := compareObject(k.config, after, live)
 		if err != nil || change == nil || len(change.patch) != 4 {
 			t.Fatal("expected conditional change of updater authority", err)
 		}
 		rules := change.patch[3]["value"].([]any)
-		if strings.Contains(string(encode(t, rules)), "applications.chomage.dev/platform") != enabled {
+		rendered := string(encode(t, rules))
+		if strings.Contains(rendered, "applications.chomage.dev/platform") != enabled || strings.Contains(rendered, "clusters.chomage.dev") {
 			t.Fatal("wrong platform delegation")
 		}
 		if change, err = compareObject(k.config, after, serverObject(t, after)); err != nil || change != nil {
@@ -346,6 +366,23 @@ func TestUpdaterPlatformGrant(t *testing.T) {
 		live["rules"] = append(live["rules"].([]any), obj{"verbs": []any{"*"}})
 		if _, err = compareObject(k.config, after, live); err == nil {
 			t.Fatal("accepted unrecognized rules")
+		}
+		// Earlier versions read Cluster through the editor. Recognize that
+		// exact grant with or without a simultaneous delegation change.
+		for _, old := range []kubernetes.Object{ordinary, platform} {
+			live := serverObject(t, old)
+			reads := live["rules"].([]any)[0].(obj)
+			reads["resources"] = append(reads["resources"].([]any), "clusters.chomage.dev")
+			change, err := compareObject(k.config, after, live)
+			if err != nil || change == nil || len(change.patch) != 4 ||
+				!reflect.DeepEqual(change.patch[2]["value"], live["rules"]) ||
+				!reflect.DeepEqual(change.patch[3]["value"], rules) {
+				t.Fatal("failed to withdraw Cluster reads conditionally", err)
+			}
+			reads["resources"] = append(reads["resources"].([]any), "keys.chomage.dev")
+			if _, err := compareObject(k.config, after, live); err == nil {
+				t.Fatal("accepted extra editor access")
+			}
 		}
 	}
 }

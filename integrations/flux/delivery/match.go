@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -292,19 +293,6 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
-	// Only the two exact updater grants are interchangeable. An arbitrary
-	// change to its live Role must never be treated as delegation.
-	if c.GitOps != nil && o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == coreapi.DefaultSync {
-		prior := flux.UpdaterEditorRole(!c.Cluster.Updater.Platform)
-		previous, err := declared(flux.Owned(c, []kubernetes.Object{prior})[0])
-		if err == nil && reflect.DeepEqual(previous, got) {
-			a := conditional(o, live)
-			a.patch = append(a.patch,
-				kubernetes.Fields{"op": "test", "path": "/rules", "value": previous["rules"]},
-				kubernetes.Fields{"op": "replace", "path": "/rules", "value": want["rules"]})
-			return a, nil
-		}
-	}
 	if o.Kind == "RoleBinding" && o.Metadata.Namespace == coreapi.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}
 		if got["subjects"] == nil && want["subjects"] != nil {
@@ -340,6 +328,7 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 		}
 	}
 	if o.Kind == "Role" && c.GitOps != nil && (permissionObject(o) && o.Metadata.Namespace == coreapi.DefaultSync || userGrantObject(o) ||
+		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == coreapi.DefaultSync && knownUpdaterEditorRules(got["rules"]) ||
 		o.Metadata.Name == flux.Updater && o.Metadata.Namespace == coreapi.DefaultWorkloads && sameRegistryReaderRules(want, got)) {
 		got["rules"] = want["rules"]
 		if reflect.DeepEqual(want, got) {
@@ -390,6 +379,27 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 		return nil, errors.New("binding change outside the approved repair scope")
 	}
 	return a, nil
+}
+
+// Bootstrap can change the platform grant and withdraw the Cluster read
+// previously needed for delegation. Refuse any other change to the live Role.
+func knownUpdaterEditorRules(live any) bool {
+	for _, platform := range []bool{false, true} {
+		role, err := declared(flux.UpdaterEditorRole(platform))
+		if err != nil {
+			return false
+		}
+		rules := role["rules"].([]any)
+		if reflect.DeepEqual(live, rules) {
+			return true
+		}
+		reads := rules[0].(kubernetes.Fields)
+		reads["resources"] = append(reads["resources"].([]any), editorapi.GitResource(coreapi.Group, "clusters"))
+		if reflect.DeepEqual(live, rules) {
+			return true
+		}
+	}
+	return false
 }
 
 // Only the set of named private registry credentials can change on this Role.

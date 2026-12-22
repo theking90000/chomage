@@ -21,7 +21,7 @@ func (c Config) permissionNames() []string { return slices.Sorted(maps.Keys(c.Pe
 
 func (c Config) ClusterResource() coreapi.ClusterSpec {
 	cl := c.Cluster
-	s := coreapi.ClusterSpec{Network: cl.Network, Operator: cl.Operator, Updater: cl.Updater, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux}
+	s := coreapi.ClusterSpec{Network: cl.Network, Operator: cl.Operator, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux}
 	if g := c.GitOps; g != nil {
 		s.Repository = g.Repository
 	}
@@ -98,7 +98,7 @@ func compile(f resources.Files, draft bool) (Config, error) {
 			if keys != nil && r.HasSpecField("trust") {
 				return Config{}, errors.New("omit Cluster.spec.trust, bootstrap derives CA pins and observes the cluster identity")
 			}
-			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Updater: s.Updater, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
+			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
 			if s.Repository != "" {
 				c.GitOps = &coreapi.GitOps{Repository: s.Repository, Branch: "main"}
 			}

@@ -19,7 +19,7 @@ func UpdaterEditorRole(platform bool) kubernetes.Object {
 	app := editorapi.GitResource(coreapi.Group, "applications")
 	reads := []string{
 		app, editorapi.GitResource(coreapi.Group, "registries"),
-		editorapi.GitResource(updaterapi.Group, "updatepolicies"), editorapi.GitResource(coreapi.Group, "clusters"),
+		editorapi.GitResource(updaterapi.Group, "updatepolicies"),
 	}
 	rules := []fields{
 		{"apiGroups": group, "resources": reads, "verbs": []string{"list"}},
@@ -63,7 +63,7 @@ func updaterResources(c instance.Config) []kubernetes.Object {
 		binding(Updater, UpdaterInstaller),
 		kubernetes.Resource(api, "Role", apps, Updater, fields{"rules": local}),
 		binding(apps, Updater),
-		UpdaterEditorRole(c.Cluster.Updater.Platform),
+		UpdaterEditorRole(updaterapi.PlatformDelegated(c.UpdatePolicies)),
 		binding(coreapi.DefaultSync, Updater),
 	}
 }

@@ -142,28 +142,22 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	if code != http.StatusOK || snapshot.Revision == "" {
 		return result.with("Unknown", "EditorUnavailable", "Could not read main through the editor. Check editor health and Git access")
 	}
-	specs := map[resources.ResourceID]fields{}
-	var platform bool
+	declarations := map[resources.ResourceID]resources.Resource[fields]{}
 	for _, item := range snapshot.Resources {
-		if item.APIVersion == distribution.APIVersion("Cluster") && item.Kind == "Cluster" {
-			platform, _, _ = unstructured.NestedBool(item.Spec, "updater", "platform")
-		}
-		specs[item.ID()] = item.Spec
+		declarations[item.ID()] = item
 	}
-	// Honor revocation in Git even before bootstrap removes the corresponding
-	// live grant. The editor still checks the separate platform permission.
-	if result.Name == coreapi.PlatformName && !platform {
-		return result.with("False", "PlatformUpdatesDisabled", "Platform publication requires spec.updater.platform on the Cluster")
-	}
+	// Match the entire policy, including its delegation, so revocation in Git
+	// takes effect even before Flux syncs it or bootstrap withdraws the grant.
 	for _, o := range []*object{policy, registry, app} {
 		id := resources.ResourceID{Group: o.GroupVersionKind().Group, Kind: o.GetKind(), Name: o.GetName()}
-		if !matches(specs[id], o) {
+		item := declarations[id]
+		if item.APIVersion != o.GetAPIVersion() || !matches(item.Spec, o) {
 			return wait
 		}
 	}
 	patch := fields{"version": result.AvailableVersion, "digest": result.AvailableDigest}
 	op := transactions.Operation{Group: coreapi.Group, Kind: "Application", Name: result.Name, Op: "patch", Patch: patch}
-	before := specs[op.Identity()]
+	before := declarations[op.Identity()].Spec
 	after := maps.Clone(before)
 	maps.Copy(after, patch)
 	tx := transaction{Base: snapshot.Revision, Operations: []transactions.Operation{op}}

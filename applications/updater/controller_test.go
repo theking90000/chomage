@@ -40,6 +40,45 @@ func declarations() (*object, *object, *object) {
 	return policy, registry, app
 }
 
+func platformDeclarations() (*object, *object, *object) {
+	policy, registry, _ := declarations()
+	policy.Object["spec"].(fields)["applications"] = []any{coreapi.PlatformName}
+	app := declaration("Application", coreapi.PlatformName, fields{
+		"version": "1.0.0", "digest": "sha256:" + strings.Repeat("a", 64),
+		"package": fields{"registry": "community", "name": "releases/chomage"},
+	})
+	return policy, registry, app
+}
+
+func TestPlatformPublicationDisabled(t *testing.T) {
+	policy, registry, app := platformDeclarations()
+	app.Object["status"] = fields{"observedGeneration": int64(2), "conditions": []any{fields{
+		"type": "Ready", "observedGeneration": int64(2), "status": "True", "reason": "Reconciled",
+	}}}
+	approval := &core.ConfigMap{Data: map[string]string{"community": "example.org/team", "community.credential": ""}}
+	approval.Name, approval.Namespace = coreapi.RegistryApprovals, coreapi.DefaultWorkloads
+	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
+	k := fake.NewClientBuilder().WithStatusSubresource(policy).WithObjects(policy, registry, app, approval).Build()
+	c := controller{Client: k, live: k, selectArtifact: func(_ context.Context, _ coreapi.Registry, a coreapi.Application, _ updaterapi.UpdateTrack, _ bool, _ string, _ []byte) (coreapi.Application, error) {
+		a.Digest = "sha256:" + strings.Repeat("b", 64)
+		return a, nil
+	}}
+	key := client.ObjectKeyFromObject(policy)
+	if _, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Get(t.Context(), key, policy); err != nil {
+		t.Fatal(err)
+	}
+	var state policyStatus
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(policy.Object["status"].(fields), &state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Applications) != 1 || state.Applications[0].Reason != "PlatformUpdatesDisabled" || state.Applications[0].AvailableDigest == "" {
+		t.Fatalf("unexpected platform status %+v", state)
+	}
+}
+
 func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
 	policy, registry, app := declarations()
 	policy.Object["spec"].(fields)["applications"] = []any{"removed", "welcome"}
@@ -143,10 +182,21 @@ func (f transport) RoundTrip(req *http.Request) (*http.Response, error) { return
 
 func TestEditorTransaction(t *testing.T) {
 	policy, registry, app := declarations()
-	policy.Object["spec"].(fields)["applications"] = []any{"welcome", "other"}
+	testTransaction(t, policy, registry, app)
+}
+
+func TestPlatformEditorTransaction(t *testing.T) {
+	policy, registry, app := platformDeclarations()
+	policy.Object["spec"].(fields)["allowPlatformUpdate"] = true
+	testTransaction(t, policy, registry, app)
+}
+
+func testTransaction(t *testing.T, policy, registry, app *object) {
+	name := app.GetName()
+	policy.Object["spec"].(fields)["applications"] = []any{name, "other"}
 	gitPolicy := maps.Clone(policy.Object["spec"].(fields))
-	gitPolicy["applications"] = []any{"other", "welcome"}
-	result := observation{Name: "welcome", AvailableVersion: "1.0.0", AvailableDigest: "sha256:" + strings.Repeat("b", 64)}
+	gitPolicy["applications"] = []any{"other", name}
+	result := observation{Name: name, AvailableVersion: "1.0.0", AvailableDigest: "sha256:" + strings.Repeat("b", 64)}
 	before := app.Object["spec"].(fields)
 	after := maps.Clone(before)
 	after["digest"] = result.AvailableDigest
@@ -158,7 +208,7 @@ func TestEditorTransaction(t *testing.T) {
 		w := httptest.NewRecorder()
 		if req.URL.Path == "/v1/resources" {
 			items := []resources.Resource[fields]{
-				distribution.NewResource("Application", "welcome", git),
+				distribution.NewResource("Application", name, git),
 				distribution.NewResource("Registry", "community", registry.Object["spec"].(fields)),
 				distribution.NewResource("UpdatePolicy", "weekly", gitPolicy),
 			}
@@ -166,16 +216,16 @@ func TestEditorTransaction(t *testing.T) {
 			return w.Result(), nil
 		}
 		var tx transaction
-		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Identity() != distribution.ID("Application", "welcome") || tx.Operations[0].Patch["digest"] != result.AvailableDigest || len(tx.Operations[0].Patch) != 2 {
+		if json.NewDecoder(req.Body).Decode(&tx) != nil || len(tx.Operations) != 1 || tx.Base != "base" || tx.Operations[0].Identity() != distribution.ID("Application", name) || tx.Operations[0].Patch["digest"] != result.AvailableDigest || len(tx.Operations[0].Patch) != 2 {
 			t.Fatal("invalid editor transaction")
 		}
 		switch req.URL.Path {
 		case "/v1/transactions/preview":
 			next := maps.Clone(after)
 			if mismatch {
-				delete(next, "values")
+				delete(next, "package")
 			}
-			json.NewEncoder(w).Encode(fields{"baseRevision": "base", "approval": "approved", "changes": []any{fields{"group": previewGroup, "kind": "Application", "name": "welcome", "before": before, "after": next}}})
+			json.NewEncoder(w).Encode(fields{"baseRevision": "base", "approval": "approved", "changes": []any{fields{"group": previewGroup, "kind": "Application", "name": name, "before": before, "after": next}}})
 		case "/v1/transactions":
 			submits++
 			if tx.Approval != "approved" {
@@ -195,9 +245,18 @@ func TestEditorTransaction(t *testing.T) {
 			t.Fatalf("got %+v, expected %s", got, want)
 		}
 	}
+	if name == coreapi.PlatformName {
+		// Revocation in Git must stop publication while the live object
+		// and the updater's editor grant still authorize it.
+		delete(gitPolicy, "allowPlatformUpdate")
+		check(true, "WaitingForGit")
+	}
 	gitPolicy["mode"] = "Notify"
 	check(true, "WaitingForGit")
 	gitPolicy["mode"] = "Automatic"
+	if name == coreapi.PlatformName {
+		gitPolicy["allowPlatformUpdate"] = true
+	}
 	previewGroup = updaterapi.Group
 	check(true, "PreviewMismatch")
 	previewGroup = coreapi.Group

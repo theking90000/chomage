@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/integrations/flux/release"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -65,9 +66,8 @@ func (p platformSnapshot) applied(c instance.Config) bool {
 		current(p.sync, "Kustomization", field(p.source, "status", "artifact", "revision"))
 }
 
-// compareObject accepts only exact transitions between the two known
-// delegation states on these objects. Both patches retain their UID and
-// resource version checks and go through the ordinary dispatch checks.
+// Only withdraw authority when the bundle cannot be verified. Both patches
+// retain their UID and resource version checks and go through ordinary dispatch.
 func platformRevocations(c instance.Config, changes []action) []action {
 	var revoke []action
 	for _, a := range changes {
@@ -81,7 +81,7 @@ func platformRevocations(c instance.Config, changes []action) []action {
 				revoke = append(revoke, a)
 			}
 		case "Role/" + coreapi.DefaultSync + "/" + flux.Updater:
-			if !c.Cluster.Updater.Platform {
+			if !updaterapi.PlatformDelegated(c.UpdatePolicies) {
 				revoke = append(revoke, a)
 			}
 		}

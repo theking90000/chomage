@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/distribution"
 )
@@ -15,21 +16,29 @@ func TestUpdatePolicy(t *testing.T) {
 	app.Digest = "sha256:" + strings.Repeat("a", 64)
 	c.Applications["welcome"] = app
 	c.Applications["second"] = app
-	c.Cluster.Updater.Platform = true
+	c.Applications[coreapi.PlatformName] = coreapi.Application{
+		Package: coreapi.Package{Registry: "packages", Name: "releases/chomage"}, Version: "1.0.0", Digest: app.Digest,
+	}
+	policy := updaterapi.UpdatePolicy{Applications: []string{"welcome", "second"}, Track: updaterapi.UpdateTrack{Semver: "minor"}, Interval: "12h", Mode: "Notify"}
+	c.UpdatePolicies = map[string]updaterapi.UpdatePolicy{
+		"stable": policy,
+		"platform": {
+			Applications: []string{coreapi.PlatformName}, Track: updaterapi.UpdateTrack{Tag: "main"},
+			Interval: "12h", Mode: "Automatic", AllowPlatformUpdate: true,
+		},
+	}
 	if !distribution.Includes("updater") {
 		if _, err := Split(c); err == nil {
 			t.Fatal("accepted platform delegation without an updater")
 		}
 		return
 	}
-	policy := updaterapi.UpdatePolicy{Applications: []string{"welcome", "second"}, Track: updaterapi.UpdateTrack{Semver: "minor"}, Interval: "12h", Mode: "Notify"}
-	c.UpdatePolicies = map[string]updaterapi.UpdatePolicy{"stable": policy}
 	files, err := Split(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := Compile(files)
-	if err != nil || !loaded.Cluster.Updater.Platform || !reflect.DeepEqual(loaded.UpdatePolicies, c.UpdatePolicies) || loaded.Applications["welcome"].Digest != app.Digest {
+	if err != nil || loaded.Cluster.Operator.SelfUpdate || !reflect.DeepEqual(loaded.UpdatePolicies, c.UpdatePolicies) || loaded.Applications["welcome"].Digest != app.Digest {
 		t.Fatal("failed to restore updater declarations", err)
 	}
 	if _, err := Declare(files, "UpdatePolicy", "overlap", policy); err == nil {
@@ -38,6 +47,17 @@ func TestUpdatePolicy(t *testing.T) {
 	delete(c.Applications, "second")
 	if _, err := Split(c); err == nil {
 		t.Fatal("accepted missing application")
+	}
+}
+
+func TestClusterRejectsUpdaterDelegation(t *testing.T) {
+	_, files := splitFixture(t)
+	original := files[RootFile]
+	for _, setting := range []string{"true", "false"} {
+		files[RootFile] = append(original, []byte("  updater: {platform: "+setting+"}\n")...)
+		if _, err := Draft(files); err == nil || !strings.Contains(err.Error(), "unknown field in Cluster.spec") {
+			t.Fatal("expected a rejected Cluster setting", err)
+		}
 	}
 }
 
@@ -65,6 +85,8 @@ spec:
 		{"[welcome]", "[]"}, {"[welcome]", "[welcome, welcome]"}, {"1.x", "not-a-version"},
 		{"1.x", "1.x || a b || 2.x"}, {"semver: \"1.x\"", "tag: latest, semver: minor"},
 		{"12h", "0s"}, {"Automatic", "Review"}, {"semver: \"1.x\"", "tag: host/tag"},
+		{"Automatic", "Automatic\n  allowPlatformUpdate: true"},
+		{"Automatic", "Automatic\n  allowPlatformUpdate: \"false\""},
 	} {
 		files["policy.yaml"] = []byte(strings.Replace(policy, change[0], change[1], 1))
 		reject(t, files)

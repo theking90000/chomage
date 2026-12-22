@@ -92,23 +92,25 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 			results[i] = result.with("False", "InvalidPolicy", "Use Notify for an isolated Application")
 		} else if p.Mode == "Automatic" && result.Reason == "UpdateAvailable" {
 			state, _, message := source.ApplicationStatus(apps[i].Object)
-			if state == "Ready" {
-				results[i] = c.publish(ctx, policy, apps[i], registries[i], &approved, result)
-			} else {
-				switch state {
-				case "Failed", "Blocked":
-					results[i] = result.with("False", "ApplicationNotReady", message)
-				case "Progressing":
-					results[i] = result.with("Unknown", "ApplicationProgressing", message)
-				default:
-					results[i] = result.with("Unknown", "ApplicationUnknown", message)
+			switch state {
+			case "Ready":
+				if result.Name == coreapi.PlatformName && !p.DelegatesPlatform() {
+					results[i] = result.with("False", "PlatformUpdatesDisabled", "Set spec.allowPlatformUpdate on this UpdatePolicy and run chomage to grant platform publication")
+				} else {
+					results[i] = c.publish(ctx, policy, apps[i], registries[i], &approved, result)
 				}
+			case "Failed", "Blocked":
+				results[i] = result.with("False", "ApplicationNotReady", message)
+			case "Progressing":
+				results[i] = result.with("Unknown", "ApplicationProgressing", message)
+			default:
+				results[i] = result.with("Unknown", "ApplicationUnknown", message)
 			}
 		}
 		// Application changes already enqueue the policy. Avoid repeatedly
 		// fetching artifacts just because a deployment takes time.
 		switch results[i].Reason {
-		case "UpToDate", "UpdateAvailable", "Published", "ApplicationProgressing", "ApplicationNotReady", "ApplicationUnknown":
+		case "UpToDate", "UpdateAvailable", "Published", "ApplicationProgressing", "ApplicationNotReady", "ApplicationUnknown", "PlatformUpdatesDisabled":
 		default:
 			interval = min(interval, time.Minute)
 		}
@@ -174,7 +176,7 @@ func (c controller) status(ctx context.Context, policy *object, results []observ
 	}
 	if len(results) == 0 {
 		condition.Status, condition.Reason = metav1.ConditionFalse, "InvalidPolicy"
-		condition.Message = "Check the target Applications, mode, track and interval"
+		condition.Message = "Check the target Applications, mode, track, interval and platform delegation"
 	}
 	// A confirmed blocker takes priority over an incomplete observation.
 	// Keep every target's result, including available pins, in the same snapshot.

@@ -302,7 +302,7 @@ func additional(before, after specs, ops []transactions.Operation) ([]permission
 		switch id.GroupKind() {
 		case catalog.GroupKind{Group: coreapi.Group, Kind: "Cluster"}:
 			// Only the workstation can move trust, repository or delegation boundaries.
-			for _, field := range []string{"trust", "operator", "updater", "repository"} {
+			for _, field := range []string{"trust", "operator", "repository"} {
 				if !reflect.DeepEqual(old[field], next[field]) {
 					return nil, errAccess
 				}
@@ -314,6 +314,11 @@ func additional(before, after specs, ops []transactions.Operation) ([]permission
 				extra = append(extra, check)
 			}
 		case catalog.GroupKind{Group: updaterapi.Group, Kind: "UpdatePolicy"}:
+			// Only the workstation can delegate or withdraw platform publication.
+			// This includes creating or deleting a policy carrying the grant.
+			if (old["allowPlatformUpdate"] == true) != (next["allowPlatformUpdate"] == true) {
+				return nil, errAccess
+			}
 			// Choosing an automatic track changes what code runs. Check both
 			// sides so adding or removing targets requires the same authority.
 			for _, all := range []specs{before, after} {

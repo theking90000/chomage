@@ -33,6 +33,9 @@ spec:
             spec:
               type: object
               required: [applications, track, interval, mode]
+              x-kubernetes-validations:
+                - rule: "!has(self.allowPlatformUpdate) || !self.allowPlatformUpdate || (self.mode == 'Automatic' && 'chomage' in self.applications)"
+                  message: allowPlatformUpdate requires Automatic mode and Application/chomage as a target.
               properties:
                 applications:
                   type: array
@@ -63,6 +66,9 @@ spec:
                 mode:
                   type: string
                   enum: [Notify, Automatic]
+                allowPlatformUpdate:
+                  type: boolean
+                  description: Allow the updater to request a new version and digest for Application/chomage in Git.
             status:
               type: object
               properties:

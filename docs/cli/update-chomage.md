@@ -30,13 +30,15 @@ If you used an earlier candidate, include existing workload identities, grants a
 
 Update the declarations and set each [Permission rule](../resources/editor/permission.md#rules) to the API group of the resources it covers. Split rules that cover several groups. Use the CLI matching the 8.0.0 bundle to validate the revised checkout.
 
+Remove `spec.updater` from the Cluster, even if `platform` was set to `false`. If you want the updater to keep selecting Chomage releases in Git, set [`spec.allowPlatformUpdate: true`](../resources/updater/update-policy.md#platform-authority) on the automatic UpdatePolicy that includes `chomage`. Run `chomage` to reconcile the grant.
+
 If you use the [editor API](../../applications/editor/README.md#one-edit), include the group in resource paths and transaction operations. The dashboard ships separately and needs a matching update to publish edits.
 
 ## If an update stalls
 
 Check Git and registry access before changing the selected release. If the operator cannot apply a repair release, take back control of deployment before publishing another digest. The CLI can revoke update permissions even when it reports that the installed bundle is incompatible.
 
-1. Keep the current digest. Disable `Cluster.spec.operator.selfUpdate` and `Cluster.spec.updater.platform` and remove Chomage from any automatic UpdatePolicy. Commit and push those changes.
+1. Keep the current digest. Disable `Cluster.spec.operator.selfUpdate`. Remove `allowPlatformUpdate` and `chomage` from the automatic UpdatePolicy. If `chomage` is its only target, delete the policy instead. Commit and push those changes.
 2. Run `chomage`. Verify that the `chomage-operator-self-update` RoleBinding in `chomage-sync` is absent or has no subjects. An earlier authorized request can still finish while a new revision is being applied.
 3. Commit and push a known working version and digest. Run `chomage` again and [verify the rollout](diagnose.md#chomage-is-still-updating).
 4. To restore delegation, review and publish a separate edit and run `chomage`.

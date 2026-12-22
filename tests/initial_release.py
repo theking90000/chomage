@@ -184,7 +184,7 @@ exit 1
                 child.sendline()
                 child.expect_exact(b"Mode (Notify or Automatic) [Notify] ")
                 child.sendline(b"Automatic")
-                child.expect_exact(b"(Cluster.spec.updater.platform)? [y/N] ")
+                child.expect_exact(b"(UpdatePolicy.spec.allowPlatformUpdate)? [y/N] ")
                 child.sendline(b"y")
                 child.expect_exact(b"(Cluster.spec.operator.selfUpdate)? [y/N] ")
                 child.sendline(b"y")
@@ -253,13 +253,13 @@ exit 1
         assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
         assert b"# keep" in registry.read_bytes() and token not in registry.read_bytes()
         declaration, app, *policies = yaml.safe_load_all(cluster.read_bytes())
+        assert "updater" not in declaration["spec"]
         if instances and "updater" in APPLICATIONS:
-            assert declaration["spec"]["updater"]["platform"] is True
             assert declaration["spec"]["operator"]["selfUpdate"] is True
             policy, = policies
             assert policy["kind"] == "UpdatePolicy" and policy["metadata"]["name"] == "chomage"
             assert policy["spec"] == {"applications": ["chomage"], "track": {"semver": "patch"},
-                                      "interval": "12h", "mode": "Automatic"}
+                                      "interval": "12h", "mode": "Automatic", "allowPlatformUpdate": True}
         else:
             assert not policies
         assert app["spec"] == {"package": {"registry": "chomage", "name": "releases/chomage"}, "version": version,

@@ -2,6 +2,7 @@ package instance
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 
 	"go.yaml.in/yaml/v3"
@@ -21,6 +22,13 @@ var reader = resources.Reader{Catalog: distribution.Catalog(), ValidateYAML: val
 func validateYAML(kind catalog.GroupKind, path []string, node *yaml.Node) error {
 	switch kind.Group {
 	case coreapi.Group:
+		// Reject an unknown Cluster setting before interpreting its children
+		// as typed values. The field name itself may contain sensitive input.
+		if kind.Kind == "Cluster" && len(path) == 2 && path[0] == "spec" {
+			if typ, _ := distribution.Catalog().FieldType(kind, path[1:]); typ == "" {
+				return fmt.Errorf("line %d, unknown field in Cluster.spec", node.Line)
+			}
+		}
 		return coreapi.ValidateYAML(kind.Kind, path, node)
 	case updaterapi.Group:
 		if kind.Kind == "UpdatePolicy" {

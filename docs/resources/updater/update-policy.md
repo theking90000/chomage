@@ -23,7 +23,7 @@ With `welcome` at version `1.0.0`, the updater checks every 12 hours for the lat
 
 ## [Spec](../../../applications/updater/crds/updatepolicies.yaml)
 
-All four fields are required.
+The first four fields are required.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -31,6 +31,7 @@ All four fields are required.
 | `track` | object | A semantic version constraint or an OCI tag. |
 | `interval` | string | Time between checks, such as `10m` or `12h`. |
 | `mode` | string | `Notify` reports available updates. `Automatic` also requests the change in Git. Isolated Applications require `Notify`. |
+| `allowPlatformUpdate` | boolean | Allow the updater to request changes to the Chomage version and digest in Git. Defaults to `false`. |
 
 ### Release selection
 
@@ -50,14 +51,27 @@ Anyone who can change an automatic policy can influence which code runs in the a
 
 ## Platform authority
 
-Two independent [Cluster](../core/cluster.md#spec) settings control how Chomage updates itself.
+To let the updater select a new Chomage release in Git, set `allowPlatformUpdate` to `true` on the automatic policy that includes `chomage`.
 
-- `spec.updater.platform` lets the updater request a new version and digest in Git.
-- `spec.operator.selfUpdate` lets the operator apply the digest selected in Git.
+```yaml
+apiVersion: updater.chomage.dev/v1
+kind: UpdatePolicy
+metadata:
+  name: chomage
+spec:
+  applications: [chomage]
+  track:
+    semver: patch
+  interval: 12h
+  mode: Automatic
+  allowPlatformUpdate: true
+```
+
+Edit this permission directly in Git. Remove `allowPlatformUpdate` when switching to `Notify` or removing `chomage` from the policy. Run `chomage` to grant or revoke the permission, including after deleting the policy.
+
+By default, you still run `chomage` to deploy the selected release. To let the operator deploy it, enable [`Cluster.spec.operator.selfUpdate`](../core/cluster.md#spec) and run `chomage`.
 
 The selected bundle includes the [editor](../../applications/editor.md), which can write to your private repository. Review who can select a bundle before delegating deployment.
-
-Both settings default to `false`. Run `chomage` to grant or revoke either permission. With only the first enabled, you still run `chomage` to deploy the selected release.
 
 ## Status
 

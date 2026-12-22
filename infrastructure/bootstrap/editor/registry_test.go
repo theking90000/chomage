@@ -41,7 +41,7 @@ func TestInitialReleasePolicy(t *testing.T) {
 		must(t, (form{ui}).initialRelease(t.Context(), next, c, app))
 		got, err := instance.Draft(next)
 		must(t, err)
-		if got.Applications["chomage"].Digest != app.Digest || got.Cluster.Updater.Platform || got.Cluster.Operator.SelfUpdate ||
+		if got.Applications["chomage"].Digest != app.Digest || got.Cluster.Operator.SelfUpdate || bytes.Contains(next[path], []byte("allowPlatformUpdate:")) ||
 			len(next) != len(files) || !bytes.HasPrefix(next[path], files[path]) || strings.Contains(out.String(), "Create an UpdatePolicy") != distribution.Includes("updater") {
 			t.Fatal("expected a platform pin with unchanged grants in the original stream")
 		}
@@ -58,34 +58,45 @@ func TestInitialReleasePolicy(t *testing.T) {
 		if !slices.Equal(p.Applications, []string{"chomage"}) || p.Track != test.track || p.Mode != test.mode || p.Interval != "12h" {
 			t.Fatalf("unexpected platform policy %+v", p)
 		}
-		if test.mode == "Automatic" && !strings.Contains(out.String(), "Cluster.spec.updater.platform") {
-			t.Fatal("missing delegation prompt")
+		if strings.Contains(out.String(), "UpdatePolicy.spec.allowPlatformUpdate") != (test.mode == "Automatic") {
+			t.Fatal("expected a publication prompt only for automatic platform updates")
 		}
 	}
 
 	// A single review may enable both grants alongside the first pin.
 	// Interrupting the second decision must discard all three edits.
-	for _, accept := range []bool{false, true} {
-		input := []string{"y", "patch", "", "Automatic", "y"}
-		if accept {
-			input = append(input, "yes")
+	for _, test := range []struct {
+		publish, deploy string
+	}{
+		{"y", ""},
+		{"y", "yes"},
+		{"y", "no"},
+		{"n", "yes"},
+	} {
+		input := []string{"y", "patch", "", "Automatic", test.publish}
+		if test.deploy != "" {
+			input = append(input, test.deploy)
 		}
+		ui := answers(input...)
+		var out bytes.Buffer
+		ui.Out = &out
 		next, got, err := instance.Transact(files, func(draft resources.Files) error {
-			return (form{answers(input...)}).initialRelease(t.Context(), draft, c, app)
+			return (form{ui}).initialRelease(t.Context(), draft, c, app)
 		})
 		if !bytes.Equal(files[path], cluster) {
 			t.Fatal("modified original Cluster before review")
 		}
-		if !accept {
+		if test.deploy == "" {
 			if err == nil || next != nil {
 				t.Fatal("interruption retained a partial grant")
 			}
 			continue
 		}
 		must(t, err)
-		if !got.Cluster.Updater.Platform || !got.Cluster.Operator.SelfUpdate || got.UpdatePolicies["chomage"].Mode != "Automatic" ||
-			got.Applications["chomage"].Digest != app.Digest || len(next) != len(files) {
-			t.Fatal("expected the Cluster grants, pin and policy in one proposal")
+		p := got.UpdatePolicies["chomage"]
+		if p.AllowPlatformUpdate != (test.publish == "y") || got.Cluster.Operator.SelfUpdate != (test.deploy == "yes") || p.Mode != "Automatic" ||
+			got.Applications["chomage"].Digest != app.Digest || len(next) != len(files) || !strings.Contains(out.String(), "run chomage to apply") {
+			t.Fatal("expected independent grants, pin and policy in one proposal", test)
 		}
 	}
 }
@@ -106,9 +117,7 @@ spec:
   talos: v1.14.8
   kubernetes: v1.37.1
   flux: v2.10.2
-  operator: {selfUpdate: true}
-  updater:
-    platform: false # preserve this note
+  operator: {selfUpdate: true} # preserve this note
 `)}
 	must(t, instance.Put(files, "Registry", "packages", "packages.yaml", coreapi.Registry{Repository: distribution.DefaultRegistry}))
 	_, err := instance.StageDeclaration(files, distribution.ID("Application", "chomage"), coreapi.Application{
@@ -126,7 +135,7 @@ spec:
 		})
 		must(t, err)
 		if strings.Contains(out.String(), "operator.selfUpdate") || !got.Cluster.Operator.SelfUpdate ||
-			got.Cluster.Updater.Platform != (answer == "y") || !bytes.Contains(next[path], []byte("# preserve this note")) {
+			got.UpdatePolicies["weekly"].AllowPlatformUpdate != (answer == "y") || !bytes.HasPrefix(next[path], files[path]) {
 			t.Fatal("expected an independent choice for the missing updater grant")
 		}
 	}

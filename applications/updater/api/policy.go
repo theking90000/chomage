@@ -12,10 +12,11 @@ import (
 const Group = "updater.chomage.dev"
 
 type UpdatePolicy struct {
-	Applications []string    `yaml:"applications" json:"applications"`
-	Track        UpdateTrack `yaml:"track" json:"track"`
-	Interval     string      `yaml:"interval" json:"interval"`
-	Mode         string      `yaml:"mode" json:"mode"`
+	Applications        []string    `yaml:"applications" json:"applications"`
+	Track               UpdateTrack `yaml:"track" json:"track"`
+	Interval            string      `yaml:"interval" json:"interval"`
+	Mode                string      `yaml:"mode" json:"mode"`
+	AllowPlatformUpdate bool        `yaml:"allowPlatformUpdate,omitempty" json:"allowPlatformUpdate,omitempty"`
 }
 
 type UpdateTrack struct {

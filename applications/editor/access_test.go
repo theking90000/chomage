@@ -180,6 +180,38 @@ func TestDeniedTransaction(t *testing.T) {
 	}
 }
 
+func TestPlatformUpdateDelegation(t *testing.T) {
+	app := distribution.ID("Application", coreapi.PlatformName)
+	policy := resources.ResourceID{Group: updaterapi.Group, Kind: "UpdatePolicy", Name: "release"}
+	absent := specs{app: {}}
+	automatic := func(enabled bool, interval string) specs {
+		return specs{app: {}, policy: {
+			"mode": "Automatic", "applications": []any{app.Name},
+			"allowPlatformUpdate": enabled, "interval": interval,
+		}}
+	}
+	ordinary, delegated := automatic(false, "12h"), automatic(true, "12h")
+	for _, test := range []struct {
+		op            string
+		before, after specs
+	}{
+		{"create", absent, delegated},
+		{"patch", ordinary, delegated},
+		{"patch", delegated, ordinary},
+		{"delete", delegated, absent},
+	} {
+		op := transactions.Operation{Op: test.op, Group: policy.Group, Kind: policy.Kind, Name: policy.Name}
+		if _, err := additional(test.before, test.after, []transactions.Operation{op}); err != errAccess {
+			t.Errorf("%s changed the updater's platform delegation", test.op)
+		}
+	}
+	op := transactions.Operation{Op: "patch", Group: policy.Group, Kind: policy.Kind, Name: policy.Name}
+	extra, err := additional(delegated, automatic(true, "24h"), []transactions.Operation{op})
+	if err != nil || len(extra) != 2 || extra[0] != (permission{app, "patch", ""}) || extra[1] != (permission{app, "patch", "platform"}) {
+		t.Fatal("editing the schedule requires platform access", extra, err)
+	}
+}
+
 func TestProtectedTransitions(t *testing.T) {
 	for _, test := range []struct {
 		kind, name, field string
@@ -190,7 +222,6 @@ func TestProtectedTransitions(t *testing.T) {
 		{"Permission", "reader", "application", "one", "two", ""},
 		{"Application", "ordinary", "version", "1.0.0", "1.1.0", ""},
 		{"Cluster", "main", "repository", "old", "new", "deny"},
-		{"Cluster", "main", "updater", nil, map[string]any{"platform": true}, "deny"},
 		{"Cluster", "main", "operator", nil, map[string]any{"selfUpdate": true}, "deny"},
 		{"Registry", "mirror", "credential", "a", "b", "credential"},
 		{"Key", "master", "type", "age", "wireguard", "deny"},

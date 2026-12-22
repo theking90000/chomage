@@ -59,7 +59,9 @@ func TestIncompatibleBundleAllowsOnlyRevocation(t *testing.T) {
 	previous := map[string]kubernetes.Object{}
 	for i, enabled := range []bool{false, true, false} {
 		k.config.Cluster.Operator.SelfUpdate = enabled
-		k.config.Cluster.Updater.Platform = enabled && distribution.Includes("updater")
+		if distribution.Includes("updater") {
+			k.config.UpdatePolicies = platformPolicies(enabled)
+		}
 		var changes []action
 		for _, o := range k.desired() {
 			if before, ok := previous[key(o)]; ok &&

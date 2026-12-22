@@ -330,44 +330,38 @@ func (t form) updatePolicy(ctx context.Context, files resources.Files, c instanc
 	if err != nil {
 		return err
 	}
+	var deploy bool
+	if p.AutomaticPlatform() {
+		p.AllowPlatformUpdate, err = t.optIn(ctx, "Allow the updater to publish Chomage pins to Git (UpdatePolicy.spec.allowPlatformUpdate)?")
+		if err != nil {
+			return err
+		}
+		if !p.AllowPlatformUpdate {
+			fmt.Fprintln(t.Out, "Automatic publication of Chomage pins will stay blocked until the updater has this grant.")
+		}
+		if !c.Cluster.Operator.SelfUpdate {
+			deploy, err = t.optIn(ctx, "Allow the operator to deploy any Chomage pin committed to Git (Cluster.spec.operator.selfUpdate)?")
+			if err != nil {
+				return err
+			}
+			if !deploy {
+				fmt.Fprintln(t.Out, "Run chomage to deploy each new platform pin.")
+			}
+		}
+	}
 	if _, err := instance.StageDeclaration(files, distribution.ID("UpdatePolicy", name), p); err != nil {
 		return err
 	}
-	if p.Mode == "Automatic" && slices.Contains(applications, coreapi.PlatformName) {
-		return t.platformDelegation(ctx, files, c.Cluster)
+	if deploy {
+		patch := map[string]any{"operator": map[string]any{"selfUpdate": true}}
+		if err := instance.Stage(files, transactions.Operation{Op: "patch", Group: coreapi.Group, Kind: "Cluster", Name: c.Cluster.Name, Patch: patch}); err != nil {
+			return err
+		}
+	}
+	if p.AllowPlatformUpdate || deploy {
+		fmt.Fprintln(t.Out, "After publishing, run chomage to apply the new grants.")
 	}
 	return nil
-}
-
-func (t form) platformDelegation(ctx context.Context, files resources.Files, cluster instance.Cluster) error {
-	patch := map[string]any{}
-	if !cluster.Updater.Platform {
-		yes, err := t.optIn(ctx, "Allow the updater to publish Chomage pins to Git (Cluster.spec.updater.platform)?")
-		if err != nil {
-			return err
-		}
-		if yes {
-			patch["updater"] = map[string]any{"platform": true}
-		} else {
-			fmt.Fprintln(t.Out, "Automatic publication will stay blocked until the updater has this grant.")
-		}
-	}
-	if !cluster.Operator.SelfUpdate {
-		yes, err := t.optIn(ctx, "Allow the operator to deploy any Chomage pin committed to Git (Cluster.spec.operator.selfUpdate)?")
-		if err != nil {
-			return err
-		}
-		if yes {
-			patch["operator"] = map[string]any{"selfUpdate": true}
-		} else {
-			fmt.Fprintln(t.Out, "Run chomage to deploy each new platform pin.")
-		}
-	}
-	if len(patch) == 0 {
-		return nil
-	}
-	fmt.Fprintln(t.Out, "After publishing, run chomage to apply the new grants.")
-	return instance.Stage(files, transactions.Operation{Op: "patch", Group: coreapi.Group, Kind: "Cluster", Name: cluster.Name, Patch: patch})
 }
 
 func (t form) kubernetesAccess(ctx context.Context) (coreapi.KubernetesAccess, error) {

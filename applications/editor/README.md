@@ -24,12 +24,12 @@ Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. E
 | Patch or delete | `get` and the corresponding `patch` or `delete` on the name. |
 | Edit a named-group Application | Also require the same write verb on `applications/namespace` for the logical group. The updater can patch just the version and digest with `applications/pin`. |
 | Edit an isolated Application | Use trusted Git directly. The editor rejects changes. |
-| Edit an Automatic UpdatePolicy | Also require Application patch authority for the old and new automatic targets, including their namespace or platform checks. |
+| Edit an Automatic UpdatePolicy | Also require Application patch authority for the old and new automatic targets, including their namespace or platform checks. Only the workstation can grant or revoke `allowPlatformUpdate`, including by creating or deleting the policy. |
 | Edit `Application/chomage` or a selected platform Registry | Also require the same verb on `applications/platform` or `registries/platform`. |
 | Edit a Registry with a credential before or after the change | Also require the same verb on `registries/credential`. |
 | Retrieve encrypted Key material | Named `get` on both `keys` and `keys/ciphertext`. Lists and ordinary reads expose only the Key type. Previews show the type and SHA-256 of the encoded ciphertext. |
 
-Even a broad grant cannot replace machine identity pins, change Cluster trust, repository or operator and updater delegations, or alter foundational Keys. Only non-recovery WireGuard and registry Keys may be edited with explicit Key write permissions. Supply already encrypted material. Collection validation checks format and references. Only the workstation can run the full recovery check.
+Even a broad grant cannot replace machine identity pins, change Cluster trust, repository or operator delegation, or alter foundational Keys. Only non-recovery WireGuard and registry Keys may be edited with explicit Key write permissions. Supply already encrypted material. Collection validation checks format and references. Only the workstation can run the full recovery check.
 
 ## One edit
 

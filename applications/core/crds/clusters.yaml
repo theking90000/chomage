@@ -30,11 +30,6 @@ spec:
                     selfUpdate:
                       type: boolean
                   type: object
-                updater:
-                  properties:
-                    platform:
-                      type: boolean
-                  type: object
                 repository:
                   type: string
                 talos:

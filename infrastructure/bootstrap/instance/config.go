@@ -49,7 +49,6 @@ type Config struct {
 type Cluster struct {
 	Network    string                 `yaml:"network,omitempty"`
 	Operator   coreapi.OperatorConfig `yaml:"operator,omitempty"`
-	Updater    coreapi.UpdaterConfig  `yaml:"updater,omitempty"`
 	Name       string                 `yaml:"name"`
 	Talos      string                 `yaml:"talos"`
 	Kubernetes string                 `yaml:"kubernetes"`
@@ -161,8 +160,8 @@ func (c Config) validate(draft bool) error {
 	if err := editorapi.ValidatePermissions(c.Permissions, c.Applications, distribution.Catalog()); err != nil {
 		return err
 	}
-	if !distribution.Includes("updater") && (c.Cluster.Updater.Platform || len(c.UpdatePolicies) != 0) {
-		return errors.New("Cluster.spec.updater.platform and UpdatePolicy require a distribution with the updater")
+	if !distribution.Includes("updater") && len(c.UpdatePolicies) != 0 {
+		return errors.New("UpdatePolicy requires a distribution with the updater")
 	}
 	return updaterapi.ValidateUpdatePolicies(c.UpdatePolicies, c.Applications)
 }
