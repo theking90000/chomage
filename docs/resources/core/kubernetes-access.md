@@ -36,7 +36,7 @@ Choose one of `clusterRole` and `rules`.
 
 ### Namespaced rules
 
-Each rule specifies `namespaces`, `apiGroups`, `resources` and `verbs` as lists. Use the actual Kubernetes [namespace names](application.md#workload-identity) and one API group per rule. Every verb must apply to every resource in the rule.
+Each rule specifies `namespaces`, `apiGroups`, `resources` and `verbs` as lists. Use one API group per rule and the Kubernetes namespace for each [workload group](application.md#application-isolation). For example, use `chomage-work-monitoring` for the `monitoring` group and `chomage-app-console` for an isolated Application named `console`. Every verb must apply to every resource in the rule.
 
 | API group | Resources | Allowed verbs |
 | --- | --- | --- |

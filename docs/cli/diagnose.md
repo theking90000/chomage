@@ -54,7 +54,7 @@ For another application, use the HelmRelease’s `spec.targetNamespace` in the l
 | `RegistryUnapproved` | Review the [Registry](../resources/core/registry.md) and its credentials before approving it with the CLI. |
 | `WaitingForInstaller` | Check the [access controller](../applications/core.md#workload-access) and the installer ServiceAccount in `chomage-apps`. |
 | `WaitingForDefinitions` or `DefinitionsFailed` | Check the Application’s OCIRepository and Kustomization in `chomage-apps`. |
-| `ReleasePlacementConflict` | Check the existing [workload namespace](../resources/core/application.md#workload-identity). Moving a release requires a separate installation and data migration. |
+| `ReleasePlacementConflict` | Check whether [`spec.namespace`](../resources/core/application.md#application-isolation) changed after installation. Moving a release requires a separate installation and data migration. |
 
 ## Chomage is still updating
 

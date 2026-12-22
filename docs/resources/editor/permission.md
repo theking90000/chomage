@@ -31,7 +31,7 @@ If `console` changes the laptop’s address, the editor publishes the change to 
 | `application` | string | Yes | Name of an Application with `spec.namespace: isolated`. |
 | `rules` | list of objects | Yes | One or more rules granting access through the editor. |
 
-Grants apply to the Application’s [runtime identity](../core/application.md#workload-identity). If you delete and recreate the Application, run `chomage` to grant access to its new identity. Anyone who can change the code running as the Application can use its existing privileges.
+If you delete and recreate an [isolated Application](../core/application.md#application-isolation) with the same name, run `chomage` to grant it access again. Anyone who can change the code running as the Application can use its existing privileges.
 
 ### Rules
 

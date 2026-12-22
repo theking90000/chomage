@@ -14,7 +14,7 @@ For each ordinary Application, the operator maintains an OCIRepository and a Kus
 
 ## Workload access
 
-The [access controller](../../applications/core/access/) reconciles the [workload namespace and identities](../resources/core/application.md#workload-identity) for each Application from an approved Registry.
+You can [group Applications together or isolate them](../resources/core/application.md#application-isolation) to control which ones can share credentials and storage.
 
 Once Kubernetes serves an API listed in the Kustomization’s inventory, the controller grants Flux access to sync your declarations in `chomage-apps`. An isolated Application can read and watch the resources it provides and update their status where the API allows it.
 
