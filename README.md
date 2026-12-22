@@ -15,7 +15,7 @@
   <a href="https://chomage.dev/">chomage.dev</a>
 </p>
 
-### Your entire infrastructure in one private Git repository
+<h3 align="center">Your entire infrastructure in one private Git repository</h3>
 
 Chomage is a declarative GitOps infrastructure management tool that continuously reconciles your infrastructure with its declared state.
 
