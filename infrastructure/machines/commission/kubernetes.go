@@ -116,7 +116,7 @@ func (n node) verify(m enrollment, boot string) error {
 	if ips != 1 {
 		return ErrEvidence
 	}
-	if _, ok := meta.Labels[role]; !ok || n.Spec.Unschedulable {
+	if _, ok := meta.Labels[role]; !ok {
 		return fmt.Errorf("%w, control plane registration", ErrPending)
 	}
 	taints := 0
@@ -138,6 +138,9 @@ func (n node) verify(m enrollment, boot string) error {
 	if seen["Ready"] != "True" || seen["MemoryPressure"] != "False" || seen["DiskPressure"] != "False" ||
 		seen["PIDPressure"] != "False" || (seen["NetworkUnavailable"] != "" && seen["NetworkUnavailable"] != "False") {
 		return fmt.Errorf("%w, Kubernetes node health", ErrPending)
+	}
+	if n.Spec.Unschedulable {
+		return fmt.Errorf("%w, Kubernetes node %s is cordoned. Finish maintenance and restore scheduling", ErrPending, m.Hostname)
 	}
 	return nil
 }

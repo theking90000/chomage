@@ -79,12 +79,13 @@ type summary struct {
 }
 
 type nodeSummary struct {
-	Name    string              `json:"name"`
-	Phase   reconcile.Phase     `json:"phase"`
-	Talos   string              `json:"talos,omitempty"`
-	Ready   *bool               `json:"ready"`
-	Healthy *bool               `json:"healthy"`
-	Memory  *reconcile.Capacity `json:"memory,omitempty"`
+	Name     string              `json:"name"`
+	Phase    reconcile.Phase     `json:"phase"`
+	Talos    string              `json:"talos,omitempty"`
+	Ready    *bool               `json:"ready"`
+	Healthy  *bool               `json:"healthy"`
+	Cordoned bool                `json:"cordoned,omitempty"`
+	Memory   *reconcile.Capacity `json:"memory,omitempty"`
 }
 
 func validVersion(v string) string {
@@ -104,7 +105,7 @@ func summarize(c intent.Config, s reconcile.State, p reconcile.Plan, mode string
 		default:
 			a.Phase = "unknown"
 		}
-		r.Nodes = append(r.Nodes, nodeSummary{n, a.Phase, validVersion(a.Talos), a.Ready, a.Healthy, a.Memory})
+		r.Nodes = append(r.Nodes, nodeSummary{n, a.Phase, validVersion(a.Talos), a.Ready, a.Healthy, a.Cordoned, a.Memory})
 	}
 	return r
 }
