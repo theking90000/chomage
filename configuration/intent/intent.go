@@ -18,6 +18,11 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/updater/api"
 )
 
 const MaxDocument = 1 << 20
@@ -33,36 +38,28 @@ type Config struct {
 	Tunnel           *ResolvedNetwork            `yaml:"-"`          // Management network resolved at bootstrap.
 	Additional       map[string]*ResolvedNetwork `json:"-" yaml:"-"` // Other resolved networks on managed machines.
 	Machines         map[string]Machine
-	Networks         map[string]Network
-	NetworkMembers   map[string]NetworkMember
-	ClusterMembers   map[string]ClusterMember
-	ClusterAccess    map[string]ClusterAccess
+	Networks         map[string]networkingapi.Network
+	NetworkMembers   map[string]networkingapi.NetworkMember
+	ClusterMembers   map[string]coreapi.ClusterMember
+	ClusterAccess    map[string]networkingapi.ClusterAccess
 	KubernetesAccess map[string]KubernetesAccess
 	Retired          map[string]string // name -> previous system UUID
 	GitOps           *GitOps
 	Applications     map[string]Application
-	Permissions      map[string]Permission
-	UpdatePolicies   map[string]UpdatePolicy
+	Permissions      map[string]editorapi.Permission
+	UpdatePolicies   map[string]updaterapi.UpdatePolicy
 	Registries       map[string]Registry
 }
 
-type UpdaterConfig struct {
-	Platform bool `yaml:"platform"`
-}
-
-type OperatorConfig struct {
-	SelfUpdate bool `yaml:"selfUpdate"`
-}
-
 type Cluster struct {
-	Network    string         `yaml:"network,omitempty"`
-	Operator   OperatorConfig `yaml:"operator,omitempty"`
-	Updater    UpdaterConfig  `yaml:"updater,omitempty"`
-	Name       string         `yaml:"name"`
-	Talos      string         `yaml:"talos"`
-	Kubernetes string         `yaml:"kubernetes"`
-	Flux       string         `yaml:"flux"`
-	Trust      Trust          `yaml:"-"`
+	Network    string                 `yaml:"network,omitempty"`
+	Operator   coreapi.OperatorConfig `yaml:"operator,omitempty"`
+	Updater    coreapi.UpdaterConfig  `yaml:"updater,omitempty"`
+	Name       string                 `yaml:"name"`
+	Talos      string                 `yaml:"talos"`
+	Kubernetes string                 `yaml:"kubernetes"`
+	Flux       string                 `yaml:"flux"`
+	Trust      Trust                  `yaml:"-"`
 }
 
 type Trust struct {

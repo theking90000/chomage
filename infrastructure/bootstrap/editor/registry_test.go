@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/updater/api"
 	editing "github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -25,11 +26,11 @@ func TestInitialReleasePolicy(t *testing.T) {
 	for _, test := range []struct {
 		input []string
 		mode  string
-		track intent.UpdateTrack
+		track updaterapi.UpdateTrack
 	}{
-		{[]string{""}, "", intent.UpdateTrack{}},
-		{[]string{"yes", "patch", "", ""}, "Notify", intent.UpdateTrack{Semver: "patch"}},
-		{[]string{"y", "", "main", "", "Automatic", "", ""}, "Automatic", intent.UpdateTrack{Tag: "main"}},
+		{[]string{""}, "", updaterapi.UpdateTrack{}},
+		{[]string{"yes", "patch", "", ""}, "Notify", updaterapi.UpdateTrack{Semver: "patch"}},
+		{[]string{"y", "", "main", "", "Automatic", "", ""}, "Automatic", updaterapi.UpdateTrack{Tag: "main"}},
 	} {
 		next := maps.Clone(files)
 		ui := answers(test.input...)

@@ -2,6 +2,10 @@
 **
 !go.mod
 !go.sum
+!applications/core/api/cluster.go
+!applications/editor/api/permission.go
+!applications/networking/api/network.go
+!applications/updater/api/policy.go
 !configuration/intent/application_identity.go
 !configuration/intent/cluster_access.go
 !configuration/intent/endpoint.go

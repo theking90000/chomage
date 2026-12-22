@@ -9,6 +9,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -94,7 +96,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 	if err != nil {
 		return readFailed("NetworkMember", "list-networkmembers", err)
 	}
-	c := intent.Config{Networks: map[string]intent.Network{key.Name: {Subnet: specString(net, "subnet")}}, Machines: map[string]intent.Machine{}, NetworkMembers: map[string]intent.NetworkMember{}}
+	c := intent.Config{Networks: map[string]networkingapi.Network{key.Name: {Subnet: specString(net, "subnet")}}, Machines: map[string]intent.Machine{}, NetworkMembers: map[string]networkingapi.NetworkMember{}}
 	keys := intent.KeySet{}
 	for i := range members {
 		o := &members[i]
@@ -105,7 +107,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 		if err != nil {
 			return ready(ctx, n.Client, net, "False", "InvalidNetwork", "Check the relay flag on NetworkMember/"+o.GetName())
 		}
-		m := intent.NetworkMember{Network: key.Name, Machine: specString(o, "machine"), Key: specString(o, "key"), Address: specString(o, "address"), Endpoint: specString(o, "endpoint"), Relay: relay}
+		m := networkingapi.NetworkMember{Network: key.Name, Machine: specString(o, "machine"), Key: specString(o, "key"), Address: specString(o, "address"), Endpoint: specString(o, "endpoint"), Relay: relay}
 		m.Routes, _, err = unstructured.NestedStringSlice(o.Object, "spec", "routes")
 		if err != nil {
 			return ready(ctx, n.Client, net, "False", "InvalidNetwork", "Check the routes on NetworkMember/"+o.GetName())
@@ -147,7 +149,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 			return ready(ctx, n.Client, net, "False", "DependencyNotReady", "Check that Flux applied exactly one active Cluster")
 		}
 		c.Cluster.Network = specString(cluster, "network")
-		c.ClusterMembers = map[string]intent.ClusterMember{}
+		c.ClusterMembers = map[string]coreapi.ClusterMember{}
 		var roles unstructured.UnstructuredList
 		roles.SetGroupVersionKind(resource("ClusterMemberList").GroupVersionKind())
 		if err := n.List(ctx, &roles, client.InNamespace(key.Namespace)); err != nil {
@@ -157,7 +159,7 @@ func (n networkController) reconcile(ctx context.Context, key client.ObjectKey) 
 			o := &roles.Items[i]
 			machine := specString(o, "machine")
 			if _, ok := c.Machines[machine]; ok && o.GetDeletionTimestamp() == nil {
-				c.ClusterMembers[o.GetName()] = intent.ClusterMember{Machine: machine, Role: specString(o, "role")}
+				c.ClusterMembers[o.GetName()] = coreapi.ClusterMember{Machine: machine, Role: specString(o, "role")}
 			}
 		}
 		if err := c.BindClusterMembers(); err != nil {

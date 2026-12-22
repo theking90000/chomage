@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
@@ -333,8 +334,8 @@ func checkClusterAccess(t *testing.T, cfg []byte, runtime intent.Config) {
 	if len(revoked) == 0 || bytes.Contains(revoked, kube) || bytes.Contains(revoked, talos) {
 		t.Fatal("revocation left an explicit rule")
 	}
-	grant := intent.ClusterAccess{Cluster: runtime.Cluster.Name, NetworkMember: "laptop", APIs: []string{"kubernetes"}}
-	runtime.ClusterAccess = map[string]intent.ClusterAccess{"one": grant, "two": grant}
+	grant := networkingapi.ClusterAccess{Cluster: runtime.Cluster.Name, NetworkMember: "laptop", APIs: []string{"kubernetes"}}
+	runtime.ClusterAccess = map[string]networkingapi.ClusterAccess{"one": grant, "two": grant}
 	limited, err := talosconfig.WithNetworks(revoked, runtime, "beacon", nil, nil)
 	must(t, err)
 	defer clear(limited)

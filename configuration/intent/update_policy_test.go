@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/updater/api"
 )
 
 func TestUpdatePolicy(t *testing.T) {
@@ -13,8 +15,8 @@ func TestUpdatePolicy(t *testing.T) {
 	c.Applications["welcome"] = app
 	c.Applications["second"] = app
 	c.Cluster.Updater.Platform = true
-	policy := UpdatePolicy{Applications: []string{"welcome", "second"}, Track: UpdateTrack{Semver: "minor"}, Interval: "12h", Mode: "Notify"}
-	c.UpdatePolicies = map[string]UpdatePolicy{"stable": policy}
+	policy := updaterapi.UpdatePolicy{Applications: []string{"welcome", "second"}, Track: updaterapi.UpdateTrack{Semver: "minor"}, Interval: "12h", Mode: "Notify"}
+	c.UpdatePolicies = map[string]updaterapi.UpdatePolicy{"stable": policy}
 	files, err := Split(c)
 	if err != nil {
 		t.Fatal(err)

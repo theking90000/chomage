@@ -10,14 +10,15 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
 
 func TestObservePermission(t *testing.T) {
 	ctx := t.Context()
-	p := intent.Permission{Application: "console", Rules: []intent.PermissionRule{{
-		APIGroups: []string{intent.EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get"},
+	p := editorapi.Permission{Application: "console", Rules: []editorapi.PermissionRule{{
+		APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get"},
 	}}}
 	spec, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&p)
 	if err != nil {

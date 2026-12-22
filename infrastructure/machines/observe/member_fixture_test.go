@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -92,7 +93,7 @@ func memberIntent(t *testing.T, phase string) intent.Config {
 			mustMember(t, err)
 			address := fmt.Sprintf("10.68.0.%d", i+1)
 			c.Tunnel.Peers[name] = intent.WireGuardPeer{Address: address, PublicKey: key}
-			c.Tunnel.Members[address] = intent.NetworkMember{Machine: name, Address: address}
+			c.Tunnel.Members[address] = networkingapi.NetworkMember{Machine: name, Address: address}
 		}
 		m.Provisioning.Address = m.Address
 		c.Machines[name] = m

@@ -34,7 +34,7 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 	uids := map[string]string{}
 	for name, p := range k.config.Permissions {
 		a, ok := k.config.Applications[p.Application]
-		if !intent.Name(name) || p.Validate() != nil || !ok || !intent.ValidApplication(p.Application, a.Package, a.Version) || a.Namespace != intent.IsolatedNamespace || a.Digest != "" && !intent.Digest(a.Digest) {
+		if !intent.Name(name) || intent.ValidatePermission(p) != nil || !ok || !intent.ValidApplication(p.Application, a.Package, a.Version) || a.Namespace != intent.IsolatedNamespace || a.Digest != "" && !intent.Digest(a.Digest) {
 			return nil, fmt.Errorf("invalid Permission %s or referenced Application", name)
 		}
 		uids[p.Application] = ""

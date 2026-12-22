@@ -11,6 +11,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -301,7 +302,7 @@ func compareObject(c intent.Config, o kubernetes.Object, live kubernetes.Fields)
 			if o.Kind == "Role" && o.Metadata.Name == flux.Updater && o.Metadata.Namespace == intent.DefaultSync {
 				for _, expected := range []kubernetes.Fields{previous, want} {
 					rules, _ := expected["rules"].([]any)
-					if len(rules) < 3 || !reflect.DeepEqual(rules[2], kubernetes.Fields{"apiGroups": []any{intent.EditorGroup}, "resources": []any{"applications/pin"}, "verbs": []any{"patch"}}) {
+					if len(rules) < 3 || !reflect.DeepEqual(rules[2], kubernetes.Fields{"apiGroups": []any{editorapi.EditorGroup}, "resources": []any{"applications/pin"}, "verbs": []any{"patch"}}) {
 						continue
 					}
 					legacy := maps.Clone(expected)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 	auth "k8s.io/api/authentication/v1"
@@ -58,7 +59,7 @@ func (s *server) check(ctx context.Context, subject authz.SubjectAccessReviewSpe
 		return errAccess
 	}
 	subject.ResourceAttributes = &authz.ResourceAttributes{
-		Namespace: s.binding.Namespace, Group: intent.EditorGroup, Version: "v1", Verb: p.verb,
+		Namespace: s.binding.Namespace, Group: editorapi.EditorGroup, Version: "v1", Verb: p.verb,
 		Resource: resource, Name: p.id.Name, Subresource: p.subresource,
 	}
 	review := authz.SubjectAccessReview{Spec: subject}

@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 )
@@ -56,8 +57,8 @@ func (c permissionController) observe(ctx context.Context, obj *object) error {
 		return ready(ctx, c.Client, obj, state, reason, message)
 	}
 	spec, _ := obj.Object["spec"].(fields)
-	var p intent.Permission
-	if !intent.Name(obj.GetName()) || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || p.Validate() != nil {
+	var p editorapi.Permission
+	if !intent.Name(obj.GetName()) || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || intent.ValidatePermission(p) != nil {
 		return status("False", "InvalidPermission", "Check the Application name and editor rules")
 	}
 	app := resource("Application")

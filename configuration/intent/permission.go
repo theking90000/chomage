@@ -5,23 +5,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/theking90000/chomage/applications/editor/api"
 )
-
-// Permission delegates editor operations to one application. Bootstrap is
-// the only writer of the corresponding Kubernetes role and binding.
-type Permission struct {
-	Application string           `yaml:"application" json:"application"`
-	Rules       []PermissionRule `yaml:"rules" json:"rules"`
-}
-
-// PolicyRule has JSON tags only. Preserve strict YAML field validation and
-// exclude non-resource URLs, which cannot authorize editor operations.
-type PermissionRule struct {
-	APIGroups     []string `yaml:"apiGroups" json:"apiGroups"`
-	Resources     []string `yaml:"resources" json:"resources"`
-	Verbs         []string `yaml:"verbs" json:"verbs"`
-	ResourceNames []string `yaml:"resourceNames,omitempty" json:"resourceNames,omitempty"`
-}
 
 func (c Config) permissionNames() []string { return slices.Sorted(maps.Keys(c.Permissions)) }
 
@@ -34,16 +20,16 @@ func (c Config) validatePermissions() error {
 		if c.Applications[p.Application].Namespace != IsolatedNamespace {
 			return fmt.Errorf("Permission %s requires Application %s to use the isolated namespace", name, p.Application)
 		}
-		if err := p.Validate(); err != nil {
+		if err := ValidatePermission(p); err != nil {
 			return fmt.Errorf("Permission %s, %w", name, err)
 		}
 	}
 	return nil
 }
 
-// Validate checks a single declaration. The caller verifies the referenced
+// ValidatePermission checks a single declaration. The caller verifies the referenced
 // Application against the complete collection or the Kubernetes API.
-func (p Permission) Validate() error {
+func ValidatePermission(p editorapi.Permission) error {
 	if !Name(p.Application) || len(p.Application) > 48 || p.Application == PlatformName {
 		return errors.New("expected an ordinary Application name")
 	}
@@ -51,16 +37,16 @@ func (p Permission) Validate() error {
 		return errors.New("expected at least one rule")
 	}
 	for i, r := range p.Rules {
-		if err := r.validate(); err != nil {
+		if err := validatePermissionRule(r); err != nil {
 			return fmt.Errorf("rule %d, %w", i+1, err)
 		}
 	}
 	return nil
 }
 
-func (r PermissionRule) validate() error {
-	if len(r.APIGroups) != 1 || r.APIGroups[0] != EditorGroup {
-		return errors.New("apiGroups must contain only " + EditorGroup)
+func validatePermissionRule(r editorapi.PermissionRule) error {
+	if len(r.APIGroups) != 1 || r.APIGroups[0] != editorapi.EditorGroup {
+		return errors.New("apiGroups must contain only " + editorapi.EditorGroup)
 	}
 	if len(r.Resources) == 0 || len(r.Verbs) == 0 {
 		return errors.New("resources and verbs must both be nonempty")

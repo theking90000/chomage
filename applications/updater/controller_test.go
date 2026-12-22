@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -45,7 +46,7 @@ func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
 	approval.Name, approval.Namespace = intent.RegistryApprovals, intent.DefaultWorkloads
 	approval.Labels = map[string]string{"chomage.dev/owner": "bootstrap", "chomage.dev/instance": "11223344-5566-7788-9900-aabbccddeeff"}
 	k := fake.NewClientBuilder().WithStatusSubresource(policy).WithObjects(policy, registry, app, approval).Build()
-	c := controller{Client: k, live: k, selectArtifact: func(_ context.Context, _ intent.Registry, a intent.Application, _ intent.UpdateTrack, _ bool, _ string, _ []byte) (intent.Application, error) {
+	c := controller{Client: k, live: k, selectArtifact: func(_ context.Context, _ intent.Registry, a intent.Application, _ updaterapi.UpdateTrack, _ bool, _ string, _ []byte) (intent.Application, error) {
 		a.Digest = "sha256:" + strings.Repeat("a", 64)
 		return a, nil
 	}}

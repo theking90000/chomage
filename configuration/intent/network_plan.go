@@ -8,6 +8,8 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+
+	"github.com/theking90000/chomage/applications/networking/api"
 )
 
 // NetworkPlan contains no private keys. Both readers resolve exactly the
@@ -26,14 +28,14 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 	if !ok {
 		return p, fmt.Errorf("%w: Network %s", ErrNetworkDependency, name)
 	}
-	members := map[string]NetworkMember{}
+	members := map[string]networkingapi.NetworkMember{}
 	for id, m := range c.NetworkMembers {
 		if m.Network == name {
 			m.Routes = slices.Sorted(slices.Values(m.Routes))
 			members[id] = m
 		}
 	}
-	local := Config{Cluster: c.Cluster, Networks: map[string]Network{name: n}, NetworkMembers: members, Machines: c.Machines}
+	local := Config{Cluster: c.Cluster, Networks: map[string]networkingapi.Network{name: n}, NetworkMembers: members, Machines: c.Machines}
 	// Bind verification to the exact inputs, including key rotations. The
 	// controller can do this with encrypted Key objects and no age identity.
 	h := sha256.New()
@@ -75,7 +77,7 @@ func (c Config) PlanNetwork(name string, keys KeySet) (NetworkPlan, error) {
 }
 
 // Topology indexes the active members of a single network by private address.
-type Topology map[string]NetworkMember
+type Topology map[string]networkingapi.NetworkMember
 
 // Both ends of an outbound-only pair must select the same next hop.
 // A stable address breaks ties independently of file and map order.
@@ -117,7 +119,7 @@ func (m Topology) Relays() []string {
 }
 
 type Link struct {
-	Peer       NetworkMember
+	Peer       networkingapi.NetworkMember
 	AllowedIPs []string
 }
 

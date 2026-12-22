@@ -13,6 +13,8 @@ import (
 
 	"filippo.io/age"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 func syntheticHostKey(t *testing.T, seed byte) string {
@@ -243,7 +245,7 @@ func declarations(t *testing.T) (Config, Files) {
 	t.Helper()
 	c := enrollment(t)
 	c.Cluster.Trust = Trust{}
-	c.ClusterMembers = map[string]ClusterMember{"primary": {Machine: "beacon", Role: "controlplane"}}
+	c.ClusterMembers = map[string]coreapi.ClusterMember{"primary": {Machine: "beacon", Role: "controlplane"}}
 	f, err := Split(c)
 	if err != nil {
 		t.Fatal(err)

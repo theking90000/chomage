@@ -15,6 +15,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/flux/source"
 )
@@ -22,7 +23,7 @@ import (
 type controller struct {
 	client.Client
 	live           client.Reader
-	selectArtifact func(context.Context, intent.Registry, intent.Application, intent.UpdateTrack, bool, string, []byte) (intent.Application, error)
+	selectArtifact func(context.Context, intent.Registry, intent.Application, updaterapi.UpdateTrack, bool, string, []byte) (intent.Application, error)
 }
 
 type observation struct {
@@ -62,9 +63,9 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	if !synced(policy) {
 		return ctrl.Result{}, nil
 	}
-	var p intent.UpdatePolicy
+	var p updaterapi.UpdatePolicy
 	spec, _ := policy.Object["spec"].(fields)
-	if runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || p.Validate() != nil {
+	if runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(spec, &p, true) != nil || intent.ValidateUpdatePolicy(p) != nil {
 		return ctrl.Result{}, c.status(ctx, policy, nil)
 	}
 	var approved core.ConfigMap
@@ -115,7 +116,7 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	return ctrl.Result{RequeueAfter: interval}, c.status(ctx, policy, results)
 }
 
-func (c controller) observe(ctx context.Context, key client.ObjectKey, track intent.UpdateTrack, app, registry *object, approved *core.ConfigMap, approvalErr error) observation {
+func (c controller) observe(ctx context.Context, key client.ObjectKey, track updaterapi.UpdateTrack, app, registry *object, approved *core.ConfigMap, approvalErr error) observation {
 	name := key.Name
 	result := observation{Name: name}
 	if err := c.live.Get(ctx, key, app); apierrors.IsNotFound(err) {

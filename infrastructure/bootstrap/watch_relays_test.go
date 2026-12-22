@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/profile"
 )
@@ -167,7 +168,7 @@ func TestPartialRelaySwitch(t *testing.T) {
 		},
 	}
 	for _, ip := range []string{"10.0.0.3", "10.0.0.4", "10.0.0.5", "10.0.0.6"} {
-		tun.Members[ip] = intent.NetworkMember{Address: ip}
+		tun.Members[ip] = networkingapi.NetworkMember{Address: ip}
 		tun.Peers[ip] = intent.WireGuardPeer{Address: ip}
 	}
 	for _, tc := range []struct {

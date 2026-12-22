@@ -7,6 +7,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -31,10 +32,10 @@ func TestRecipientBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = files.Declare("Network", "private", intent.Network{Subnet: "10.68.0.0/24"}); err != nil {
+	if _, err = files.Declare("Network", "private", networkingapi.Network{Subnet: "10.68.0.0/24"}); err != nil {
 		t.Fatal(err)
 	}
-	member := intent.NetworkMember{Network: "private", Key: "peer", Address: "10.68.0.42"}
+	member := networkingapi.NetworkMember{Network: "private", Key: "peer", Address: "10.68.0.42"}
 	if _, err = files.Declare("NetworkMember", "laptop", member, peer); err != nil {
 		t.Fatal(err)
 	}

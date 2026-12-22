@@ -64,6 +64,9 @@ def application(name):
     return Path("applications") / ("core" if name == "operator" else name)
 
 
+# The CLI and every component currently compile configuration/intent.
+INTENT_APIS = ["applications/core/api", "applications/networking/api",
+               "applications/editor/api", "applications/updater/api"]
 PACKAGES = {
     "editor": ["configuration/editor", "integrations/gitaccess"],
     "operator": ["applications/core/operator", "integrations/flux/source"],
@@ -73,7 +76,7 @@ PACKAGES = {
 
 
 def image_paths(name):
-    packages = [application(name), "configuration/intent", *PACKAGES[name]]
+    packages = [application(name), "configuration/intent", *INTENT_APIS, *PACKAGES[name]]
     return ["Makefile", "go.mod", "go.sum", *(f":(glob){pkg}/*.go" for pkg in packages),
             ":(glob,exclude)**/*_test.go"]
 
@@ -175,7 +178,7 @@ def plan():
     before = os.environ["BEFORE"]
     cli = before == "0" * 40 or bool(output(
         "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum", ".github/go-version",
-        "configuration", "integrations", "infrastructure", ".github/workflows/ci.yml",
+        "configuration", *INTENT_APIS, "integrations", "infrastructure", ".github/workflows/ci.yml",
         ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"))
     current_digest, current = manifest(f"{REPO}:main", optional=True)
     changed = current.get("annotations", {}).get(INPUTS) != inputs()

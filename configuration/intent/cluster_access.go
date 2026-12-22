@@ -3,19 +3,8 @@ package intent
 import (
 	"fmt"
 	"net/netip"
-)
 
-// ClusterAccess permits a management-network peer to connect to selected
-// control plane APIs. It conveys no client credentials or API privileges.
-type ClusterAccess struct {
-	Cluster       string   `yaml:"cluster"`
-	NetworkMember string   `yaml:"networkMember"`
-	APIs          []string `yaml:"apis"`
-}
-
-const (
-	KubernetesAPI = "kubernetes"
-	TalosAPI      = "talos"
+	"github.com/theking90000/chomage/applications/networking/api"
 )
 
 func (c Config) validateClusterAccess() error {
@@ -37,7 +26,7 @@ func (c Config) validateClusterAccess() error {
 		}
 		seen := map[string]bool{}
 		for _, api := range grant.APIs {
-			if (api != KubernetesAPI && api != TalosAPI) || seen[api] {
+			if (api != networkingapi.KubernetesAPI && api != networkingapi.TalosAPI) || seen[api] {
 				return fmt.Errorf("ClusterAccess %s accepts kubernetes and talos once each", name)
 			}
 			seen[api] = true

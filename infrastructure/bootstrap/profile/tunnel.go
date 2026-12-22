@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"filippo.io/age"
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/talosconfig"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -112,7 +113,7 @@ func WireGuardConfig(root, name string) ([]byte, error) {
 	seen := map[string]bool{local: true}
 	policy := RelayPolicy{Local: member.Address, PublicKey: local, Members: intent.Topology{}}
 	for ip, m := range plan.Members {
-		policy.Members[ip] = intent.NetworkMember{Address: ip, Endpoint: m.Endpoint, Relay: m.Relay, Routes: m.Routes}
+		policy.Members[ip] = networkingapi.NetworkMember{Address: ip, Endpoint: m.Endpoint, Relay: m.Relay, Routes: m.Routes}
 	}
 	var peers strings.Builder
 	for _, link := range links {

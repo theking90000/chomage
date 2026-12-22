@@ -6,24 +6,9 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
-)
 
-type Network struct {
-	Subnet string `yaml:"subnet"`
-}
-type NetworkMember struct {
-	Network  string   `yaml:"network"`
-	Machine  string   `yaml:"machine,omitempty"`
-	Address  string   `yaml:"address"`
-	Endpoint string   `yaml:"endpoint,omitempty"`
-	Key      string   `yaml:"key"`
-	Relay    bool     `yaml:"relay,omitempty"`
-	Routes   []string `yaml:"routes,omitempty" json:",omitempty"`
-}
-type ClusterMember struct {
-	Machine string `yaml:"machine"`
-	Role    string `yaml:"role"`
-}
+	"github.com/theking90000/chomage/applications/networking/api"
+)
 
 func decodeNamed[T any](r location, dst *map[string]T) error {
 	var spec T
@@ -186,8 +171,8 @@ func RoutedPrefix(p netip.Prefix) bool {
 
 // Choose a stable default socket for client profiles and outbound peers.
 // This preference conveys no authority to initialize or replace a member.
-func (c Config) managementEndpoint() NetworkMember {
-	var best NetworkMember
+func (c Config) managementEndpoint() networkingapi.NetworkMember {
+	var best networkingapi.NetworkMember
 	var lowest netip.Addr
 	for _, m := range c.NetworkMembers {
 		if m.Network != c.Cluster.Network || m.Endpoint == "" || c.Machines[m.Machine].Role != "controlplane" {

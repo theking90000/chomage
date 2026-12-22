@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -166,22 +167,22 @@ func TestChartSelection(t *testing.T) {
 	defer server.Close()
 	r := intent.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
 	app := intent.Application{Package: intent.Package{Registry: "example", Name: "charts/news"}, Version: "1.1.0", Digest: digests["1.1.0"]}
-	check := func(track intent.UpdateTrack) (intent.Application, error) {
+	check := func(track updaterapi.UpdateTrack) (intent.Application, error) {
 		return selectArtifact(t.Context(), r, app, track, false, "", nil, server.Client().Transport)
 	}
 	for expr, want := range map[string]string{"patch": "1.1.1", "minor": "1.9.0", "stable": "2.0.0", "1.x": "1.9.0", ">=1.1.0 <1.2.0": "1.1.1", "<1.1.0": "1.1.0"} {
-		next, err := check(intent.UpdateTrack{Semver: expr})
+		next, err := check(updaterapi.UpdateTrack{Semver: expr})
 		if err != nil || next.Version != want || next.Digest != digests[want] {
 			t.Errorf("track %q: got %v, %v", expr, next, err)
 		}
 	}
-	main := intent.UpdateTrack{Tag: "main"}
+	main := updaterapi.UpdateTrack{Tag: "main"}
 	next, err := check(main)
 	if err != nil || next.Version != app.Version || next.Digest != dev {
 		t.Fatal("did not select same-version rebuild", next, err)
 	}
 	app = next
-	if _, err := check(intent.UpdateTrack{Semver: "1.1.0"}); err == nil {
+	if _, err := check(updaterapi.UpdateTrack{Semver: "1.1.0"}); err == nil {
 		t.Fatal("replaced a stable pin with different content")
 	}
 	app.Version, app.Digest = "1.1.1", digests["1.1.1"]

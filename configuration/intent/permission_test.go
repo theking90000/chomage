@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/editor/api"
 )
 
 func TestApplicationPlacement(t *testing.T) {
@@ -39,8 +41,8 @@ func TestApplicationPlacement(t *testing.T) {
 
 func TestEditorPermissions(t *testing.T) {
 	c, files := splitFixture(t)
-	rule := PermissionRule{APIGroups: []string{EditorGroup}, Resources: []string{"applications/namespace"}, Verbs: []string{"create"}, ResourceNames: []string{"monitoring"}}
-	if _, err := files.Declare("Permission", "deploy", Permission{Application: "welcome", Rules: []PermissionRule{rule}}); err == nil {
+	rule := editorapi.PermissionRule{APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"applications/namespace"}, Verbs: []string{"create"}, ResourceNames: []string{"monitoring"}}
+	if _, err := files.Declare("Permission", "deploy", editorapi.Permission{Application: "welcome", Rules: []editorapi.PermissionRule{rule}}); err == nil {
 		t.Fatal("allowed an editor grant in a shared namespace")
 	}
 	app := c.Applications["welcome"]
@@ -57,12 +59,12 @@ func TestEditorPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, rule := range map[string]PermissionRule{
+	for name, rule := range map[string]editorapi.PermissionRule{
 		"deploy": rule,
-		"read":   {APIGroups: []string{EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
-		"edit":   {APIGroups: []string{EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"patch"}, ResourceNames: []string{"example"}},
+		"read":   {APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"*"}, Verbs: []string{"get", "list"}},
+		"edit":   {APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"patch"}, ResourceNames: []string{"example"}},
 	} {
-		p := Permission{Application: "welcome", Rules: []PermissionRule{rule}}
+		p := editorapi.Permission{Application: "welcome", Rules: []editorapi.PermissionRule{rule}}
 		got, err := files.Declare("Permission", name, p)
 		if err != nil || got != path {
 			t.Fatal("permission should share its application stream", err)

@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -13,7 +14,7 @@ const UpdaterInstaller = Updater + "-install"
 // the additional authority to select the platform itself.
 func updaterEditorRole(platform bool) kubernetes.Object {
 	type fields = kubernetes.Fields
-	group := []string{intent.EditorGroup}
+	group := []string{editorapi.EditorGroup}
 	rules := []fields{
 		{"apiGroups": group, "resources": []string{"applications", "registries", "updatepolicies", "clusters"}, "verbs": []string{"list"}},
 		{"apiGroups": group, "resources": []string{"applications"}, "verbs": []string{"get", "patch"}},

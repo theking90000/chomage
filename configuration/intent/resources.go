@@ -6,21 +6,13 @@ import (
 	"fmt"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
-type ClusterSpec struct {
-	Network    string         `yaml:"network,omitempty"`
-	Operator   OperatorConfig `yaml:"operator,omitempty"`
-	Updater    UpdaterConfig  `yaml:"updater,omitempty"`
-	Repository string         `yaml:"repository,omitempty"`
-	Talos      string         `yaml:"talos"`
-	Kubernetes string         `yaml:"kubernetes"`
-	Flux       string         `yaml:"flux"`
-}
-
-func (c Config) ClusterResource() ClusterSpec {
+func (c Config) ClusterResource() coreapi.ClusterSpec {
 	cl := c.Cluster
-	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Updater: cl.Updater, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux}
+	s := coreapi.ClusterSpec{Network: cl.Network, Operator: cl.Operator, Updater: cl.Updater, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux}
 	if g := c.GitOps; g != nil {
 		s.Repository = g.Repository
 	}
@@ -30,12 +22,8 @@ func (c Config) ClusterResource() ClusterSpec {
 // Unkeyed offline fixtures can include synthetic trust. A live Cluster
 // declaration cannot supply or export these observations.
 type offlineCluster struct {
-	ClusterSpec `yaml:",inline"`
-	Trust       Trust `yaml:"trust,omitempty"`
-}
-
-type retiredSpec struct {
-	UUID string `yaml:"uuid"`
+	coreapi.ClusterSpec `yaml:",inline"`
+	Trust               Trust `yaml:"trust,omitempty"`
 }
 
 func (r location) hasSpecField(name string) bool {
@@ -142,7 +130,7 @@ func (f Files) compile(draft bool) (Config, error) {
 			}
 			c.Machines[name] = m
 		case "RetiredMachine":
-			var s retiredSpec
+			var s coreapi.RetiredMachine
 			if err := content(r, &s); err != nil {
 				return Config{}, err
 			}
@@ -258,7 +246,7 @@ func Split(c Config) (Files, error) {
 		}
 	}
 	for name, id := range c.Retired {
-		if e := add("RetiredMachine", name, "machine-"+name+".yaml", retiredSpec{id}); e != nil {
+		if e := add("RetiredMachine", name, "machine-"+name+".yaml", coreapi.RetiredMachine{UUID: id}); e != nil {
 			return nil, e
 		}
 	}

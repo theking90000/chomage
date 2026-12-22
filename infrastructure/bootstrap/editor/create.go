@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/networking/api"
+	"github.com/theking90000/chomage/applications/updater/api"
 	editing "github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
@@ -136,7 +139,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		if _, err := files.StageDeclaration(kind, name, intent.Network{Subnet: subnet}); err != nil {
+		if _, err := files.StageDeclaration(kind, name, networkingapi.Network{Subnet: subnet}); err != nil {
 			return err
 		}
 		if len(c.Networks) == 0 {
@@ -148,7 +151,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		return err
 	case "networkmember":
 		kind = "NetworkMember"
-		var member intent.NetworkMember
+		var member networkingapi.NetworkMember
 		member.Network, err = t.askDefault(ctx, "Network name", soleName(c.Networks))
 		if err != nil {
 			return err
@@ -259,7 +262,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 		if e != nil {
 			return e
 		}
-		grant := intent.ClusterAccess{Cluster: c.Cluster.Name, NetworkMember: member}
+		grant := networkingapi.ClusterAccess{Cluster: c.Cluster.Name, NetworkMember: member}
 		for _, api := range strings.Split(apis, ",") {
 			grant.APIs = append(grant.APIs, strings.TrimSpace(api))
 		}
@@ -279,7 +282,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 			return err
 		}
 		name = machine
-		spec = intent.ClusterMember{Machine: machine, Role: role}
+		spec = coreapi.ClusterMember{Machine: machine, Role: role}
 	default:
 		return errors.New(createUsage)
 	}
@@ -288,7 +291,7 @@ func (t form) declare(ctx context.Context, files intent.Files, c intent.Config, 
 }
 
 func (t form) updatePolicy(ctx context.Context, files intent.Files, c intent.Config, name string, applications []string) error {
-	p := intent.UpdatePolicy{Applications: applications}
+	p := updaterapi.UpdatePolicy{Applications: applications}
 	var err error
 	p.Track.Semver, err = t.ask(ctx, "Stable versions (patch, minor, stable or constraint, blank to follow an OCI tag)")
 	if err != nil {

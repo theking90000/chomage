@@ -13,6 +13,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
@@ -93,7 +94,7 @@ func TestReplacementRecovery(t *testing.T) {
 		must(t, err)
 		ip := fmt.Sprintf("10.68.0.%d", 2+j)
 		c.Tunnel.Peers[name] = intent.WireGuardPeer{PublicKey: pub, Address: ip}
-		c.Tunnel.Members[ip] = intent.NetworkMember{Machine: name, Address: ip, Endpoint: m.Address + ":51820"}
+		c.Tunnel.Members[ip] = networkingapi.NetworkMember{Machine: name, Address: ip, Endpoint: m.Address + ":51820"}
 	}
 	// The original gateway is fenced. Recovery runs through east.
 	c.Tunnel.DefaultEndpoint = c.Tunnel.Endpoint

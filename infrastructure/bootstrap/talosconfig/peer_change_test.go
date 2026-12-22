@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -319,9 +320,9 @@ func TestReachableWorkerAndExternalReturnRoutes(t *testing.T) {
 		"10.68.0.42": {Address: "10.68.0.42"},
 	}
 	f.c.Cluster.Network = tun.Name
-	f.c.Networks = map[string]intent.Network{"backbone": {Subnet: tun.Subnet}}
-	f.c.NetworkMembers = map[string]intent.NetworkMember{"west": {Machine: "west", Network: "backbone", Address: "10.68.0.2"}}
-	f.c.ClusterAccess = map[string]intent.ClusterAccess{"west": {Cluster: f.c.Cluster.Name, NetworkMember: "west", APIs: []string{"kubernetes", "talos"}}}
+	f.c.Networks = map[string]networkingapi.Network{"backbone": {Subnet: tun.Subnet}}
+	f.c.NetworkMembers = map[string]networkingapi.NetworkMember{"west": {Machine: "west", Network: "backbone", Address: "10.68.0.2"}}
+	f.c.ClusterAccess = map[string]networkingapi.ClusterAccess{"west": {Cluster: f.c.Cluster.Name, NetworkMember: "west", APIs: []string{"kubernetes", "talos"}}}
 	first := initialPayload(t, f, secrets)
 	f.enroll(t, "west")
 	plane := checkedPeerPlan(t, f, "beacon", secrets, first)
@@ -381,12 +382,12 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 	hub := initialPayload(t, f, secrets)
 	f.enroll(t, "west")
 	f.c.Cluster.Network = tunnel.Name
-	f.c.Networks = map[string]intent.Network{"backbone": {Subnet: tunnel.Subnet}}
-	f.c.NetworkMembers = map[string]intent.NetworkMember{
+	f.c.Networks = map[string]networkingapi.Network{"backbone": {Subnet: tunnel.Subnet}}
+	f.c.NetworkMembers = map[string]networkingapi.NetworkMember{
 		"laptop": {Network: "backbone", Address: "10.68.0.42"},
 		"west":   {Network: "backbone", Address: "10.68.0.2", Machine: "west"},
 	}
-	f.c.ClusterAccess = map[string]intent.ClusterAccess{
+	f.c.ClusterAccess = map[string]networkingapi.ClusterAccess{
 		"laptop": {Cluster: f.c.Cluster.Name, NetworkMember: "laptop", APIs: []string{"kubernetes"}},
 		"west":   {Cluster: f.c.Cluster.Name, NetworkMember: "west", APIs: []string{"talos"}},
 	}
@@ -446,7 +447,7 @@ func TestWorkerWithIndependentNetworkChanges(t *testing.T) {
 	defer clear(revoked)
 	apis, err := ChangedClusterAPIs(join.Payload, revoked)
 	must(t, err)
-	if !reflect.DeepEqual(apis, []string{intent.KubernetesAPI}) {
+	if !reflect.DeepEqual(apis, []string{networkingapi.KubernetesAPI}) {
 		t.Fatal("incorrect ClusterAccess revocation plan", apis)
 	}
 	if bytes.Contains(revoked, []byte("chomage-access-kubernetes")) || !bytes.Contains(revoked, []byte(worker.PublicKey)) || !bytes.Contains(revoked, []byte("chomage-access-talos")) {

@@ -1,8 +1,5 @@
 package intent
 
-// EditorGroup separates permission to edit Git from access to live objects.
-const EditorGroup = "editor.chomage.dev"
-
 type ResourceKind struct{ Kind, Resource string }
 
 // ResourceKinds keeps the loader, editor and generated RBAC and admission

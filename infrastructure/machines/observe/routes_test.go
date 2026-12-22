@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/networking"
@@ -233,7 +234,7 @@ func TestObserveIndependentChangesAcrossPartialAdmission(t *testing.T) {
 	laptop, err := networking.PublicKey(bytes.Repeat([]byte{91}, 32))
 	mustMember(t, err)
 	prior.Tunnel.External = map[string]string{"10.68.0.42": laptop}
-	prior.Tunnel.Members["10.68.0.42"] = intent.NetworkMember{Address: "10.68.0.42"}
+	prior.Tunnel.Members["10.68.0.42"] = networkingapi.NetworkMember{Address: "10.68.0.42"}
 	check := buildCheck(t, prior, nil)
 	check.networks = map[string]HostNetwork{}
 	check.declared = extended.Tunnel

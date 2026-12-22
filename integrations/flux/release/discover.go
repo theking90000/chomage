@@ -17,6 +17,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -64,12 +65,12 @@ func discover(ctx context.Context, r intent.Registry, pkg intent.Package, user s
 	if user == "" || len(token) == 0 {
 		return intent.Application{}, errors.New("release discovery requires a registry and pull login")
 	}
-	return selectArtifact(ctx, r, intent.Application{Package: pkg}, intent.UpdateTrack{Semver: "stable"}, true, user, token, transport)
+	return selectArtifact(ctx, r, intent.Application{Package: pkg}, updaterapi.UpdateTrack{Semver: "stable"}, true, user, token, transport)
 }
 
 // Select returns the highest eligible stable release or the current target of a
 // moving tag. Only the version and manifest digest can change.
-func Select(ctx context.Context, r intent.Registry, current intent.Application, track intent.UpdateTrack, platform bool, user string, token []byte) (intent.Application, error) {
+func Select(ctx context.Context, r intent.Registry, current intent.Application, track updaterapi.UpdateTrack, platform bool, user string, token []byte) (intent.Application, error) {
 	if current.Version == "" || (r.Credential != "" && (user == "" || len(token) == 0)) {
 		return intent.Application{}, errors.New("expected a declared version and approved registry access")
 	}
@@ -105,7 +106,7 @@ func repository(r intent.Registry, pkg intent.Package, user string, token []byte
 	return repo, nil
 }
 
-func selectArtifact(ctx context.Context, r intent.Registry, current intent.Application, track intent.UpdateTrack, platform bool, user string, token []byte, transport http.RoundTripper) (intent.Application, error) {
+func selectArtifact(ctx context.Context, r intent.Registry, current intent.Application, track updaterapi.UpdateTrack, platform bool, user string, token []byte, transport http.RoundTripper) (intent.Application, error) {
 	var none intent.Application
 	if err := track.Validate(); err != nil {
 		return none, err

@@ -7,6 +7,8 @@ import (
 	"maps"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/networking/api"
 )
 
 func testTunnelKey(t *testing.T, seed byte) string {
@@ -81,7 +83,7 @@ func TestInvalidManagementNetwork(t *testing.T) {
 		t.Run(a, func(t *testing.T) {
 			n := managementNetwork(t)
 			n.Endpoint = a
-			n.Members["10.68.0.1"] = NetworkMember{Address: "10.68.0.1", Endpoint: a}
+			n.Members["10.68.0.1"] = networkingapi.NetworkMember{Address: "10.68.0.1", Endpoint: a}
 			reject(t, *n)
 		})
 	}

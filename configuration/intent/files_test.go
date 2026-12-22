@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/core/api"
 )
 
 const example = "../../tests/fixtures/offline/chomage.yaml"
@@ -163,7 +165,7 @@ func TestPutPreservesNeighbors(t *testing.T) {
 		spec       any
 	}{
 		{"Application", "welcome", Application{Package: Package{Registry: "packages", Name: "http"}, Version: "2.0.0"}},
-		{"Cluster", "workshop", offlineCluster{ClusterSpec{Repository: repository, Talos: "v1.14.9", Kubernetes: c.Cluster.Kubernetes, Flux: c.Cluster.Flux}, c.Cluster.Trust}},
+		{"Cluster", "workshop", offlineCluster{coreapi.ClusterSpec{Repository: repository, Talos: "v1.14.9", Kubernetes: c.Cluster.Kubernetes, Flux: c.Cluster.Flux}, c.Cluster.Trust}},
 		{"Machine", "beacon", machine},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {

@@ -15,6 +15,10 @@ WORKDIR /src
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=https://proxy.golang.org
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
+COPY applications/core/api/ ./applications/core/api/
+COPY applications/editor/api/ ./applications/editor/api/
+COPY applications/networking/api/ ./applications/networking/api/
+COPY applications/updater/api/ ./applications/updater/api/
 COPY configuration/intent/ ./configuration/intent/
 COPY configuration/editor/ ./configuration/editor/
 COPY integrations/flux/source/ ./integrations/flux/source/

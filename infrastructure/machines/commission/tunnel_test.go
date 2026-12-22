@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 )
@@ -162,7 +163,7 @@ func TestCommissioningThroughPrivateClients(t *testing.T) {
 	changed, other := c, *c.Tunnel
 	other.Endpoint = "203.0.113.9:51920"
 	other.Members = maps.Clone(other.Members)
-	other.Members[nodeIP] = intent.NetworkMember{Address: nodeIP, Machine: "first", Endpoint: other.Endpoint}
+	other.Members[nodeIP] = networkingapi.NetworkMember{Address: nodeIP, Machine: "first", Endpoint: other.Endpoint}
 	changed.Tunnel = &other
 	if err := Bootstrap(ctx, changed, pair, p, currentReservation); !errors.Is(err, ErrProof) {
 		t.Fatal("proof allowed a different public endpoint", err)

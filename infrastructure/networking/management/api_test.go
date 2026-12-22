@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -24,7 +25,7 @@ func TestKubernetesSingleSurvivingGateway(t *testing.T) {
 		c := gatewayFixture()
 		c.Machines["c"] = intent.Machine{Role: "controlplane"}
 		c.Tunnel.Peers["c"] = intent.WireGuardPeer{Address: "10.68.0.4"}
-		c.Tunnel.Members["10.68.0.4"] = intent.NetworkMember{Machine: "c", Address: "10.68.0.4"}
+		c.Tunnel.Members["10.68.0.4"] = networkingapi.NetworkMember{Machine: "c", Address: "10.68.0.4"}
 		hub := netip.MustParseAddrPort("10.68.0.1:6443")
 		survivor := netip.MustParseAddrPort("10.68.0.2:6443")
 		start := time.Now()
@@ -115,7 +116,7 @@ func TestKubernetesReconnect(t *testing.T) {
 	c := gatewayFixture()
 	c.Machines["c"] = intent.Machine{Role: "controlplane"}
 	c.Tunnel.Peers["c"] = intent.WireGuardPeer{Address: "10.68.0.4"}
-	c.Tunnel.Members["10.68.0.4"] = intent.NetworkMember{Machine: "c", Address: "10.68.0.4", Endpoint: "192.0.2.4:51820"}
+	c.Tunnel.Members["10.68.0.4"] = networkingapi.NetworkMember{Machine: "c", Address: "10.68.0.4", Endpoint: "192.0.2.4:51820"}
 	identity := testTLS(t)
 	client := identity.Clone()
 	client.ServerName = intent.KubernetesServerName

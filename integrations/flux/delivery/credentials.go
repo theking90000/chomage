@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/theking90000/chomage/applications/editor/api"
+	"github.com/theking90000/chomage/applications/updater/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"golang.org/x/crypto/ssh"
 )
@@ -64,8 +66,8 @@ func (k client) scope() (deliveryScope, error) {
 	}
 	declarations, err := json.Marshal(struct {
 		Applications     map[string]intent.Application
-		Permissions      map[string]intent.Permission
-		UpdatePolicies   map[string]intent.UpdatePolicy
+		Permissions      map[string]editorapi.Permission
+		UpdatePolicies   map[string]updaterapi.UpdatePolicy
 		KubernetesAccess map[string]intent.KubernetesAccess
 		Registries       map[string]intent.Registry
 	}{c.Applications, c.Permissions, c.UpdatePolicies, c.KubernetesAccess, c.Registries})

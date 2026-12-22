@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/siderolabs/talos/pkg/machinery/constants"
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -16,8 +17,8 @@ var clusterAPIs = []struct {
 	name string
 	port int
 }{
-	{intent.KubernetesAPI, constants.DefaultControlPlanePort},
-	{intent.TalosAPI, constants.ApidPort},
+	{networkingapi.KubernetesAPI, constants.DefaultControlPlanePort},
+	{networkingapi.TalosAPI, constants.ApidPort},
 }
 
 // ChangedClusterAPIs summarizes a verified network edit without exposing
@@ -65,7 +66,7 @@ func clusterAccessRules(c intent.Config, host string) []object {
 			// A waiting machine has no enrolled peer yet. Kubernetes access
 			// for enrolled nodes is already implied by ClusterMember.
 			if c.Tunnel.External[m.Address] == "" {
-				if api.name == intent.KubernetesAPI || m.Machine == host || c.Tunnel.Peers[m.Machine].Address != m.Address {
+				if api.name == networkingapi.KubernetesAPI || m.Machine == host || c.Tunnel.Peers[m.Machine].Address != m.Address {
 					continue
 				}
 			}

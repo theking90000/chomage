@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/machines/commission"
@@ -221,7 +222,7 @@ func TestJoinStartsAfterExistingNetworksAndResumesFromRegistration(t *testing.T)
 	c.Tunnel.Peers["west"] = intent.WireGuardPeer{Address: "10.68.0.2", PublicKey: workerKey}
 	c.Tunnel.External = map[string]string{"10.68.0.42": external}
 	for _, ip := range []string{"10.68.0.2", "10.68.0.42"} {
-		c.Tunnel.Members[ip] = intent.NetworkMember{Address: ip}
+		c.Tunnel.Members[ip] = networkingapi.NetworkMember{Address: ip}
 	}
 	hub := machine(t)
 	worker := hub
@@ -297,7 +298,7 @@ func TestResumeControlPlaneBeforeNodeRegistration(t *testing.T) {
 	c.Tunnel.ControlPlanes = map[string]bool{"beacon": true, "east": true}
 	c.Tunnel.Peers["east"] = intent.WireGuardPeer{PublicKey: public, Address: "10.68.0.2"}
 	// This joining control plane initiates WireGuard to the registered gateway.
-	c.Tunnel.Members["10.68.0.2"] = intent.NetworkMember{Machine: "east", Address: "10.68.0.2"}
+	c.Tunnel.Members["10.68.0.2"] = networkingapi.NetworkMember{Machine: "east", Address: "10.68.0.2"}
 	i := installer{desired: c, verify: func(ctx context.Context) error { return ctx.Err() }}
 	i.ops.machine = func(_ context.Context, _ intent.Config, _ *observe.Profiles, name string) (intent.Machine, error) {
 		if name == "east" {

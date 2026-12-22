@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 )
@@ -84,7 +85,7 @@ func readSnapshot(resources []resource) snapshot {
 		}
 		switch r.Kind {
 		case "Cluster":
-			var cl intent.ClusterSpec
+			var cl coreapi.ClusterSpec
 			if node.Decode(&cl) != nil {
 				continue
 			}

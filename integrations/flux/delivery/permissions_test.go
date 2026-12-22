@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -12,8 +13,8 @@ import (
 func TestPermissionLifecycle(t *testing.T) {
 	c := demo(t)
 	const name = "read"
-	rules := []intent.PermissionRule{{APIGroups: []string{intent.EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"get"}}}
-	c.Permissions = map[string]intent.Permission{name: {Application: "console", Rules: rules}}
+	rules := []editorapi.PermissionRule{{APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"permissions"}, Verbs: []string{"get"}}}
+	c.Permissions = map[string]editorapi.Permission{name: {Application: "console", Rules: rules}}
 	k := client{config: c, uids: map[string]string{}}
 	live := map[string]obj{}
 	uid := ""
@@ -48,7 +49,7 @@ func TestPermissionLifecycle(t *testing.T) {
 	if len(p.apply) != 1 || p.apply[0].patch[2]["path"] != "/rules" || len(p.remove) != 0 {
 		t.Fatal("expected one conditional rules change")
 	}
-	k.config.Permissions[name] = intent.Permission{Application: "second", Rules: rules}
+	k.config.Permissions[name] = editorapi.Permission{Application: "second", Rules: rules}
 	if p := plan(); len(p.remove) != 1 || p.remove[0].object.Kind != "RoleBinding" || len(p.apply) != 2 || !p.apply[1].create {
 		t.Fatal("old subject could inherit the new rules")
 	}
@@ -69,7 +70,7 @@ func TestPermissionLifecycle(t *testing.T) {
 func TestPermissionApplicationObservation(t *testing.T) {
 	c := demo(t)
 	c.Applications["console"] = intent.Application{Namespace: "isolated", Package: intent.Package{Registry: "packages", Name: "console"}, Version: "1.0.0"}
-	c.Permissions = map[string]intent.Permission{"read": {Application: "console", Rules: []intent.PermissionRule{{APIGroups: []string{intent.EditorGroup}, Resources: []string{"applications"}, Verbs: []string{"get"}}}}}
+	c.Permissions = map[string]editorapi.Permission{"read": {Application: "console", Rules: []editorapi.PermissionRule{{APIGroups: []string{editorapi.EditorGroup}, Resources: []string{"applications"}, Verbs: []string{"get"}}}}}
 	ns := intent.DefaultWorkloads
 	app := kubernetes.Resource(intent.LocalAPIVersion, "Application", ns, "console", obj{"spec": obj{"namespace": "isolated", "package": obj{"registry": "packages", "name": "console"}, "version": "1.0.0"}})
 	app.Metadata.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": intent.DefaultSync}

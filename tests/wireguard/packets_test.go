@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/networking"
 	"go.yaml.in/yaml/v3"
@@ -44,7 +45,7 @@ func topology(t *testing.T, extra ...string) (networking.Mesh, map[string][]byte
 			t.Fatal(err)
 		}
 		m.Nodes[name] = networking.Node{Link: "eth0", DHCP4: true, ControlPlane: name == m.Hub, PublicKey: public, Tunnel: ip}
-		member := intent.NetworkMember{Machine: name, Address: ip.String()}
+		member := networkingapi.NetworkMember{Machine: name, Address: ip.String()}
 		if name == m.Hub {
 			member.Endpoint, member.Relay = m.Endpoint.String(), true
 		}
@@ -268,7 +269,7 @@ func TestRelayFailover(t *testing.T) {
 	for name, n := range m.Nodes {
 		ip := n.Tunnel.String()
 		endpoint := map[string]string{"hub": m.Endpoint.String(), "backup": "192.0.2.11:51821"}[name]
-		m.Members[ip] = intent.NetworkMember{Address: ip, Machine: name, Endpoint: endpoint, Relay: endpoint != ""}
+		m.Members[ip] = networkingapi.NetworkMember{Address: ip, Machine: name, Endpoint: endpoint, Relay: endpoint != ""}
 		tun.Peers[name] = intent.WireGuardPeer{PublicKey: n.PublicKey, Address: ip}
 	}
 	host := map[string]*tuntest.ChannelTUN{}

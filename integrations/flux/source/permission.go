@@ -7,6 +7,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/intent"
 )
 
@@ -14,7 +15,7 @@ const PermissionPrefix = "permission-"
 
 // PermissionGrant renders one validated Permission. Independent grants to the
 // same application have independent bindings and can be withdrawn separately.
-func PermissionGrant(syncNS, name string, p intent.Permission, applicationUID string) (rbacv1.Role, rbacv1.RoleBinding) {
+func PermissionGrant(syncNS, name string, p editorapi.Permission, applicationUID string) (rbacv1.Role, rbacv1.RoleBinding) {
 	meta := metav1.ObjectMeta{Namespace: syncNS, Name: PermissionPrefix + name}
 	role := rbacv1.Role{
 		TypeMeta:   metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "Role"},

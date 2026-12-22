@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/theking90000/chomage/applications/editor/api"
 	"github.com/theking90000/chomage/configuration/editor"
 	"github.com/theking90000/chomage/configuration/intent"
 	auth "k8s.io/api/authentication/v1"
@@ -48,7 +49,7 @@ func TestEditorBoundary(t *testing.T) {
 	api.decide = func(spec authz.SubjectAccessReviewSpec) authz.SubjectAccessReviewStatus {
 		a := spec.ResourceAttributes
 		if spec.User != user.Username || spec.UID != user.UID || len(spec.Groups) != 1 || spec.Groups[0] != user.Groups[0] || len(spec.Extra["example"]) != 1 || spec.Extra["example"][0] != "value" ||
-			a.Namespace != "sync" || a.Group != intent.EditorGroup || a.Version != "v1" {
+			a.Namespace != "sync" || a.Group != editorapi.EditorGroup || a.Version != "v1" {
 			t.Fatal("incorrect review subject or scope")
 		}
 		return authz.SubjectAccessReviewStatus{Allowed: a.Resource == "networkmembers" && a.Verb == "list" || a.Resource == "keys" && a.Name == "peer" && a.Verb == "get" && a.Subresource == ""}

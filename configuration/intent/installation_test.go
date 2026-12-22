@@ -1,6 +1,10 @@
 package intent
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/theking90000/chomage/applications/networking/api"
+)
 
 func waitingWorkers(t *testing.T) Config {
 	t.Helper()
@@ -86,8 +90,8 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 	c.Cluster.Trust = Trust{}
 	c.Machines["west"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.11"}}
 	c.Machines["arm"] = Machine{Role: "worker", Provisioning: &Provisioning{Address: "192.168.10.12"}}
-	c.Networks = map[string]Network{"backbone": {Subnet: "10.68.0.0/24"}}
-	c.NetworkMembers = map[string]NetworkMember{
+	c.Networks = map[string]networkingapi.Network{"backbone": {Subnet: "10.68.0.0/24"}}
+	c.NetworkMembers = map[string]networkingapi.NetworkMember{
 		"beacon": {Machine: "beacon", Network: "backbone", Address: "10.68.0.1", Endpoint: "192.0.2.10:51820", Key: "hub"},
 		"west":   {Machine: "west", Network: "backbone", Address: "10.68.0.2", Endpoint: "192.0.2.20:51820", Relay: true, Key: "west"},
 		"arm":    {Machine: "arm", Network: "backbone", Address: "10.68.0.3", Key: "arm"},
@@ -130,8 +134,8 @@ func TestInstallationProjectionUsesCompleteDeclarations(t *testing.T) {
 func TestManagementEndpointFollowsPrivateAddress(t *testing.T) {
 	c := enrollment(t)
 	c.Cluster.Trust = Trust{}
-	c.Networks = map[string]Network{"backbone": {Subnet: "10.68.0.0/24"}}
-	c.NetworkMembers = map[string]NetworkMember{}
+	c.Networks = map[string]networkingapi.Network{"backbone": {Subnet: "10.68.0.0/24"}}
+	c.NetworkMembers = map[string]networkingapi.NetworkMember{}
 	public, keys := map[string]string{"recovery-wireguard": testTunnelKey(t, 9)}, KeySet{}
 	for i, name := range []string{"beacon", "east", "arm", "west"} {
 		role := "controlplane"
@@ -139,7 +143,7 @@ func TestManagementEndpointFollowsPrivateAddress(t *testing.T) {
 			role = "worker"
 		}
 		c.Machines[name] = Machine{Role: role, Address: []string{"192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"}[i]}
-		member := NetworkMember{Network: "backbone", Machine: name, Key: name, Address: []string{"10.68.0.10", "10.68.0.2", "10.68.0.1", "10.68.0.3"}[i]}
+		member := networkingapi.NetworkMember{Network: "backbone", Machine: name, Key: name, Address: []string{"10.68.0.10", "10.68.0.2", "10.68.0.1", "10.68.0.3"}[i]}
 		if name != "arm" {
 			member.Endpoint = c.Machines[name].Address + ":51820"
 		}
