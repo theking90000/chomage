@@ -71,6 +71,31 @@ func TestOnlyCurrentFluxRevision(t *testing.T) {
 	}
 }
 
+func TestExternalAnnotationCannotMaskProtectedDrift(t *testing.T) {
+	_, f := fixture(t, "complete", oci)
+	o := f.expected[gitRepo]
+	for name, edit := range map[string]func(obj){
+		"owner":      func(m obj) { child(child(m, "metadata"), "labels")[flux.OwnerLabel] = "other" },
+		"instance":   func(m obj) { child(child(m, "metadata"), "labels")[flux.InstanceLabel] = "other" },
+		"selector":   func(m obj) { child(child(m, "metadata"), "labels")["reconcile.fluxcd.io/watch"] = "Enabled" },
+		"ownership":  func(m obj) { child(m, "metadata")["managedFields"] = nil },
+		"source":     func(m obj) { child(m, "spec")["url"] = "https://other.invalid" },
+		"credential": func(m obj) { child(child(m, "spec"), "secretRef")["name"] = "other" },
+		"trigger":    func(m obj) { child(child(m, "metadata"), "annotations")["reconcile.fluxcd.io/requestedAt"] = "now" },
+		"helm":       func(m obj) { child(child(m, "metadata"), "annotations")["meta.helm.sh/release-name"] = "other" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			live := serverObject(t, o)
+			child(live, "metadata")["annotations"] = obj{"inventory.example.com/team": "platform"}
+			child(live, "spec")["interval"] = "2m0s"
+			edit(live)
+			if change, err := inspect(o, live); err == nil || change != nil {
+				t.Fatal("unsafe drift allowed alongside timing repair")
+			}
+		})
+	}
+}
+
 func TestOnlyOwnedTimingDriftIsPatchable(t *testing.T) {
 	c := demo(t)
 	for _, o := range flux.BindingResources(c, nil, nil) {

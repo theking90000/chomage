@@ -171,16 +171,32 @@ func TestRefuseChangedCreateEvenAfterConsent(t *testing.T) {
 }
 
 func TestOwnedTimingPatchRemainsNarrow(t *testing.T) {
-	k, f := fixture(t, "complete", oci)
-	child(f.live[kustomization], "spec")["interval"] = "2m0s"
-	changes, err := k.inspectAll(t.Context(), k.desired())
-	must(t, err)
-	if len(changes) != 1 || changes[0].upgrade || changes[0].create {
-		t.Fatal("wrong timing repair")
-	}
-	must(t, k.apply(t.Context(), changes[0]))
-	if len(f.writes) != 1 || f.writes[0] != "patch "+kustomization {
-		t.Fatal("unexpected repair scope")
+	const annotation = "inventory.example.com/team"
+	for _, id := range []string{gitRepo, kustomization, helmRepo} {
+		t.Run(id, func(t *testing.T) {
+			k, f := fixture(t, "complete", oci)
+			child(f.live[id], "metadata")["annotations"] = obj{annotation: "platform"}
+			converged := func() {
+				t.Helper()
+				changes, err := k.inspectAll(t.Context(), k.desired())
+				must(t, err)
+				if len(changes) != 0 || field(f.live[id], "metadata", "annotations", annotation) != "platform" {
+					t.Fatal("unrelated annotation caused drift or was lost")
+				}
+			}
+			converged()
+			child(f.live[id], "spec")["interval"] = "2m0s"
+			changes, err := k.inspectAll(t.Context(), k.desired())
+			must(t, err)
+			if len(changes) != 1 || changes[0].upgrade || changes[0].create {
+				t.Fatal("wrong timing repair")
+			}
+			must(t, k.apply(t.Context(), changes[0]))
+			converged()
+			if len(f.writes) != 1 || f.writes[0] != "patch "+id {
+				t.Fatal("unexpected repair scope")
+			}
+		})
 	}
 }
 
