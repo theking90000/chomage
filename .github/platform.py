@@ -1,213 +1,17 @@
 """Build the Chomage platform on main and promote an exact OCI bundle by digest."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
 
-ROOT = Path("distribution")
-REGISTRY = "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower()
-REPO = REGISTRY + "/releases/chomage"
-COMMIT = os.environ["GITHUB_SHA"]
-VERSION = "org.opencontainers.image.version"
-INPUTS = "dev.chomage.inputs"
-
-
-def run(*args, **kwargs):
-    return subprocess.run(args, check=True, **kwargs)
-
-
-def output(*args):
-    return subprocess.check_output(args, text=True).strip()
-
-
-def summary(line):
-    print(line, flush=True)
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-        print(line, file=f)
-
-
-def require(ok, message):
-    if not ok:
-        sys.exit(message)
-
-
-def check_version(version):
-    require(re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", version, re.ASCII),
-            "Expected an exact X.Y.Z version")
-    return version
-
-
-def manifest(ref, optional=False):
-    """Only a confirmed missing tag is a cache miss. Preserve the registry bytes."""
-    result = subprocess.run(["docker", "buildx", "imagetools", "inspect", ref, "--raw"],
-                            capture_output=True)
-    if result.returncode:
-        error = result.stderr.decode().strip()
-        if optional and error.endswith(f"{ref}: not found"):
-            return None, {}
-        sys.exit(error or f"Could not inspect {ref}")
-    digest = "sha256:" + hashlib.sha256(result.stdout).hexdigest()
-    if "@" in ref:
-        require(ref.endswith("@" + digest), f"Digest mismatch for {ref}")
-    return digest, json.loads(result.stdout)
-
-
-CONTROLLERS = {
-    "operator": "operator",
-    "access": "access",
-    "network": "operator",
-    "permission": "controller",
-}
-
-
-def select_components(owners):
-    apps = json.loads((ROOT / "components.json").read_text())
-    known = {app["application"] for app in apps}
-    require(len(known) == len(apps) and all(re.fullmatch(r"[a-z][a-z0-9-]*", name) for name in known)
-            and all(app["images"] for app in apps), "Invalid Application in distribution/components.json")
-    require(owners == sorted(set(owners)),
-            "Expected a sorted list of unique Application names in distribution/applications.txt")
-    require(set(owners) <= known, "Unknown distribution Application")
-    components = {}
-    for app in apps:
-        name = app["application"]
-        if name not in owners:
-            require(not app.get("required"), f"Distribution requires {name}")
-            continue
-        for dependency in app.get("requires", []):
-            require(dependency in owners, f"{name} requires {dependency}")
-        for image in app["images"]:
-            require(re.fullmatch(r"[a-z][a-z0-9-]*", image) and image not in components,
-                    f"Invalid or duplicate component {image}")
-            components[image] = Path("applications") / name
-    return components
-
-
-APPLICATIONS = (ROOT / "applications.txt").read_text().strip().split("\n")
-COMPONENTS = select_components(APPLICATIONS)
-RELEASES = [owner / "releases" / (image + ".yaml") for image, owner in COMPONENTS.items()]
-
-
-def chart_name(name):
-    return "operator" if name in CONTROLLERS else name
-
-
-CHARTS = sorted({chart_name(name) for name in COMPONENTS})
-
-
-def packaging(name):
-    return Path("packaging/controller") if name in CONTROLLERS else COMPONENTS[name]
-
-
-# The CLI and every component currently compile configuration/intent.
-INTENT_APIS = ["applications/core/api", "applications/networking/api",
-               "applications/editor/api", "applications/updater/api"]
-RELEASE_PACKAGES = ["integrations/flux/release", "integrations/flux/resources",
-                    "integrations/flux/source", "integrations/kubernetes"]
-PACKAGES = {
-    "editor": ["configuration/editor", "integrations/gitaccess"],
-    **{name: ["integrations/kubernetes/controller", "integrations/flux/source"]
-       for name in CONTROLLERS if name != "access"},
-    "access": ["integrations/kubernetes/controller", "integrations/flux/resources", "integrations/flux/source", "integrations/kubernetes"],
-    "updater": ["configuration/editor", *RELEASE_PACKAGES],
-}
-
-
-def schema_inputs():
-    return ["applications/schemas.go", "distribution/schemas.go", "distribution/applications.txt",
-            "distribution/components.json",
-            *(f":(glob){source}/*.yaml" for source in schema_sources())]
-
-
-def image_paths(name):
-    packages = [COMPONENTS[name] / CONTROLLERS.get(name, ""), "configuration/intent",
-                "configuration/catalog", *INTENT_APIS, *PACKAGES[name]]
-    return ["Makefile", "go.mod", "go.sum", *schema_inputs(),
-            *(f":(glob){pkg}/*.go" for pkg in packages), ":(glob,exclude)**/*_test.go"]
-
-
-def image_tag(name):
-    # Hash the same tracked inputs that build() checks out for this binary.
-    files = subprocess.check_output(["git", "ls-files", "-s", "-z", "--",
-                                     ".github/go-version", packaging(name) / "Dockerfile",
-                                     *image_paths(name)])
-    return "src-" + hashlib.sha256(files).hexdigest()
-
-
-def build(arch):
-    require(output("go", "env", "GOARCH") == arch, f"Expected a native {arch} runner")
-    digests = {}
-    for name in json.loads(os.environ["IMAGES"]):
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp)
-            files = subprocess.check_output(["git", "ls-files", "-z", "--", *image_paths(name)])
-            run("git", "checkout-index", "--stdin", "-z", f"--prefix={src}/", input=files)
-            run("make", name, cwd=src)
-            metadata = src / "metadata.json"
-            args = ["--build-arg", f"COMPONENT={name}"] if name in CONTROLLERS else []
-            run("docker", "buildx", "build", "--platform", f"linux/{arch}", *args,
-                "--file", packaging(name) / "Dockerfile", "--metadata-file", metadata,
-                "--label", "org.opencontainers.image.source=https://github.com/" + os.environ["GITHUB_REPOSITORY"],
-                "--output", f"type=image,name={REGISTRY}/images/{name},push-by-digest=true,name-canonical=true,push=true",
-                src / "bin")
-            digests[name] = json.loads(metadata.read_text())["containerimage.digest"]
-    with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        print(f"{arch}={json.dumps(digests)}", file=f)
-
-
-def assemble_images():
-    for name in json.loads(os.environ["IMAGES"]):
-        repo = f"{REGISTRY}/images/{name}"
-        sources = []
-        for arch in ("amd64", "arm64"):
-            digest = json.loads(os.environ[arch.upper()])[name]
-            require(re.fullmatch(r"sha256:[0-9a-f]{64}", digest), f"Invalid {name} {arch} digest")
-            sources.append(f"{repo}@{digest}")
-        run("docker", "buildx", "imagetools", "create", "--tag", f"{repo}:{image_tag(name)}", *sources)
-
-
-def chart_version(name):
-    tree = output("git", "rev-parse", f"HEAD:{packaging(name)}/chart")
-    return "0.0.0-h" + tree
-
-
-def schema_sources():
-    return [Path("applications") / owner / "crds" for owner in APPLICATIONS]
-
-
-def assemble_bundle(bundle):
-    components = bundle / "components"
-    components.mkdir(parents=True)
-    for path in RELEASES:
-        require(path.is_file() and not path.is_symlink(), f"Expected a regular component file: {path}")
-        shutil.copyfile(path, components / path.name)
-    target = bundle / "crds"
-    target.mkdir()
-    for source in schema_sources():
-        definitions = sorted(source.glob("*.yaml"))
-        require(definitions, f"Missing API definitions in {source}")
-        for path in definitions:
-            require(path.is_file() and not path.is_symlink(), f"Expected a regular CRD file: {path}")
-            name = output("yq", "eval", "-N", ".metadata.name", path)
-            require(re.fullmatch(r"[a-z][a-z0-9-]*(?:[.][a-z0-9-]+)+", name),
-                    f"Expected one named CRD in {path}")
-            destination = target / (name + ".yaml")
-            require(not destination.exists(), f"Duplicate CRD name: {name}")
-            shutil.copyfile(path, destination)
-
-
-def inputs():
-    parts = [check_version((ROOT / "VERSION").read_text().strip())]
-    parts.extend(output("git", "rev-parse", f"HEAD:{path}") for path in RELEASES)
-    parts.extend(image_tag(name) for name in COMPONENTS)
-    parts.extend(chart_version(name) for name in CHARTS)
-    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+from builds import ROOT, require
+from bundle import CHARTS, assemble_bundle, chart, inputs, render
+from images import COMPONENTS, assemble_images, build, cli_paths, image_tag, verify_image
+from oci import (COMMIT, INPUTS, REGISTRY, REPO, VERSION, check_version, manifest,
+                 output, run, summary)
 
 
 def verify_candidate(digest, descriptor, version):
@@ -222,11 +26,7 @@ def verify_candidate(digest, descriptor, version):
 
 def plan():
     before = os.environ["BEFORE"]
-    cli = before == "0" * 40 or bool(output(
-        "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum", ".github/go-version",
-        "configuration", *INTENT_APIS, *schema_inputs(), "integrations", "infrastructure", ".github/workflows/ci.yml",
-        *RELEASES,
-        ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"))
+    cli = before == "0" * 40 or bool(output("git", "diff", "--name-only", before, "HEAD", "--", *cli_paths()))
     current_digest, current = manifest(f"{REPO}:main", optional=True)
     changed = current.get("annotations", {}).get(INPUTS) != inputs()
     builds = []
@@ -245,70 +45,6 @@ def plan():
         print("cli=" + json.dumps(cli), file=f)
         print("platform=" + json.dumps(changed), file=f)
         print("images=" + json.dumps(builds), file=f)
-
-
-def verify_image(name, ref):
-    digest, index = manifest(f"{REGISTRY}/images/{name}{ref}")
-    platforms = [item["platform"] for item in index["manifests"] if "platform" in item]
-    require({"amd64", "arm64"} <= {p["architecture"] for p in platforms if p["os"] == "linux"},
-            f"Missing Linux architecture for {name}")
-    return digest
-
-
-def chart(name, work):
-    version = chart_version(name)
-    repo = f"{REGISTRY}/charts/{name}"
-    ref = f"{repo}:{version}"
-    digest, descriptor = manifest(ref, optional=True)
-    filename = f"{name}-{version}.tgz"
-    status = "reused"
-    if not digest:
-        status = "published"
-        run("helm", "package", packaging(name) / "chart", "--version", version, "-d", work)
-        run("helm", "push", work / filename, f"oci://{REGISTRY}/charts")
-        digest, descriptor = manifest(ref)
-    # Render the actual registry artifact, including on a cache hit.
-    target = work / "verified"
-    target.mkdir(exist_ok=True)
-    run("helm", "pull", f"oci://{repo}", "--version", version, "-d", target)
-    archive = target / filename
-    layer = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
-    require(any(item["digest"] == layer and item["mediaType"] == "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
-                for item in descriptor["layers"]), f"Unexpected chart content for {name}")
-    if status == "published":
-        require(archive.read_bytes() == (work / filename).read_bytes(), f"Chart upload mismatch for {name}")
-    summary(f"| {name} chart | {status} | `{digest}` |")
-    return digest, archive
-
-
-def render(bundle, pins, archives):
-    """Use the same substitutions as bootstrap with representative namespace names."""
-    for name in COMPONENTS:
-        path = bundle / "components" / (name + ".yaml")
-        text = path.read_text()
-        for key, pin in pins.items():
-            text = text.replace(f"__{key}_DIGEST__", pin)
-        require("_DIGEST__" not in text, f"Unresolved digest in {path}")
-        path.write_text(text)
-        release = json.loads(output("yq", "-o=json", ".", path))
-        spec = release["spec"]
-        package = chart_name(name)
-        source = spec["chart"]
-        require(source["kind"] == "OCIRepository" and source["spec"]["ref"]["digest"] == pins[package.upper() + "_CHART"] and
-                source["spec"]["url"] == "oci://${registry}/charts/" + package, f"Wrong source for {name}")
-        values = json.dumps(spec.get("values", {}))
-        values = values.replace("${registry}", REGISTRY).replace("${workloadNamespace}", "chomage-apps")
-        values = values.replace("${binding}", "chomage-sync/chomage")
-        require("${" not in values, f"Unresolved template variable for {name}")
-        image = json.loads(values)["image"]
-        require(image["repository"] == f"{REGISTRY}/images/{name}" and
-                image["digest"] == pins[name.upper() + "_IMAGE"], f"Wrong image for {name}")
-        run("helm", "lint", packaging(name) / "chart", "-f", "-", input=values, text=True)
-        rendered = run("helm", "template", spec["releaseName"], archives[package],
-                       "--namespace", release["metadata"]["namespace"], "-f", "-",
-                       input=values, stdout=subprocess.PIPE, text=True).stdout
-        require(rendered.strip(), f"Empty Helm render for {name}")
-        print(f"::group::Rendered {name}\n{rendered}\n::endgroup::")
 
 
 def tag(digest, target):

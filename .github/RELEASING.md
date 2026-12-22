@@ -8,7 +8,9 @@ A push to `main` can publish a candidate. Promotion assigns a stable version to 
 | `sha-<commit>` | Bundle published for a particular build |
 | `X.Y.Z` | Stable release eligible for initial discovery |
 
-When adding a local Go dependency to a component, include it in `image_paths` or `PACKAGES` in [the build plan](platform.py). CI checks out only the selected inputs to build that binary.
+Each Application describes its images and their Go dependencies in `applications/<name>/build.py`. The [editor](../applications/editor/build.py), for example, builds both a service and a controller. Local `make <component>` targets and CI read the same recipes with Python 3.
+
+When adding a local Go dependency to a component, include it in its recipe. The [build helpers](builds.py) supply the dependencies common to controllers. The [image build](images.py) includes the packages shared by all components and checks out only the selected inputs for each binary.
 
 ## Publish a candidate
 

@@ -7,13 +7,8 @@ build:
 	$(BUILD) -o bin/bootstrap ./infrastructure/bootstrap
 	ln -sfn bootstrap bin/chomage
 
-operator: source = core/operator
-access: source = core/access
-network: source = networking/operator
-permission: source = editor/controller
-editor updater: source = $@
 editor operator access network permission updater:
-	$(BUILD) -mod=readonly -o bin/chomage-$@ ./applications/$(source)
+	source=$$(python3 .github/builds.py $@) && $(BUILD) -mod=readonly -o bin/chomage-$@ "./$$source"
 
 test:
 	$(GO) test -count=1 ./...
