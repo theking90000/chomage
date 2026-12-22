@@ -426,7 +426,7 @@ func (a localAPI) controllerAccess(t *testing.T) {
 		a.checkAccess(t, ns, account, intent.DefaultWorkloads, "create", "rbac.authorization.k8s.io", "rolebindings", false)
 	}
 	const target = intent.WorkloadPrefix + intent.DefaultNamespace
-	for _, o := range flux.WorkloadAccess(k.config, target, "") {
+	for _, o := range flux.WorkloadAccess(k.config.Cluster.Trust.SystemUID, target, "") {
 		create(o)
 	}
 	a.checkAccess(t, intent.DefaultWorkloads, target, target, "create", "apps", "deployments", true)

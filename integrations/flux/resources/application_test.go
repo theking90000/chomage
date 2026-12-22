@@ -14,14 +14,31 @@ func TestWorkloadAuthority(t *testing.T) {
 		if uid != "" {
 			target = intent.ApplicationNamespace("console")
 		}
-		objects := WorkloadAccess(config(t), target, uid)
-		binding := objects[len(objects)-1]
+		objects := WorkloadAccess(config(t).Cluster.Trust.SystemUID, target, uid)
+		binding := objects[1]
+		installer := objects[len(objects)-1]
+		if installer.Kind != "ServiceAccount" || installer.Metadata.Namespace != intent.DefaultWorkloads || installer.Metadata.Name != target || installer.Metadata.Labels[intent.ApplicationUIDLabel] != uid || installer.Metadata.Labels[OwnerLabel] != intent.WorkloadOwner {
+			t.Fatal("installer identity must match the workload boundary")
+		}
+		roleName := SharedInstaller
+		if uid != "" {
+			roleName = IsolatedInstaller
+		}
+		ref := binding.Fields["roleRef"].(kubernetes.Fields)
+		if ref["name"] != roleName || ref["kind"] != "ClusterRole" {
+			t.Fatal("unexpected installer role")
+		}
 		subject := binding.Fields["subjects"].([]kubernetes.Fields)[0]
-		if subject["name"] != target || subject["namespace"] != intent.DefaultWorkloads || binding.Metadata.Namespace != target || binding.Fields["roleRef"].(kubernetes.Fields)["kind"] != "Role" {
+		if subject["name"] != target || subject["namespace"] != intent.DefaultWorkloads || binding.Metadata.Namespace != target {
 			t.Fatal("installer must be confined to its workload namespace")
 		}
 		accounts := false
-		for _, rule := range objects[len(objects)-3].Fields["rules"].([]kubernetes.Fields) {
+		roles := WorkloadRoles()
+		i := slices.IndexFunc(roles, func(role kubernetes.Object) bool { return role.Kind == "ClusterRole" && role.Metadata.Name == roleName })
+		if i < 0 {
+			t.Fatal("missing installer role")
+		}
+		for _, rule := range roles[i].Fields["rules"].([]kubernetes.Fields) {
 			for _, r := range rule["resources"].([]string) {
 				switch r {
 				case "serviceaccounts":

@@ -8,7 +8,7 @@ The backend connects to the [editor](../editor/README.md) with a short-lived, au
 
 - The editor lists authorized resources from one revision of main. The dashboard renders public declarations individually, excluding Keys, isolated applications and unsupported fields from YAML views. Labels like `Application/welcome.yaml` identify a resource in the UI. The editor owns Git placement and preserves surrounding documents.
 - With editing enabled, an ordinary Application can change a supported scalar such as replicas, CPU, memory, image digest or message. Infrastructure declarations remain read-only. Package and version changes, privileged clients and arbitrary chart values require direct review in Git.
-- **New application** starts from an existing public template. A blank namespace selects the default group. Named groups require additional editor permission. Creating a trust boundary requires bootstrap. An installed application cannot change groups in place.
+- **New application** starts from an existing public template. A blank namespace selects the default group. Named groups require additional editor permission. An installed application cannot change groups in place.
 - **Validate** requests an editor preview against the original revision. The backend requires exactly one change matching the reviewed resource and retains only one pending approval. Submission requires an exact match to the draft. A restart, concurrent review or upstream change may require another validation. The editor rechecks authority and the Git revision before publishing.
 - Live Application conditions and Flux revisions are independent observations. Unavailable read access leaves them unknown. A successful commit records intent and never proves rollout.
 

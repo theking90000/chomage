@@ -130,7 +130,7 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 		return controller.Diagnostic("read-helmrelease", err)
 	case !missing && current.GetDeletionTimestamp() != nil:
 		return c.status(ctx, app, "Terminating")
-	case !missing && (key.Name == intent.PlatformName || !ownedRelease(current, app)):
+	case !missing && (key.Name == intent.PlatformName || !ownedByApplication(current, app)):
 		return c.status(ctx, app, "ReleaseNameConflict")
 	}
 	if !fluxsource.SyncedBy(app.Object, intent.PlatformName, intent.DefaultSync) {
@@ -146,7 +146,8 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 	if ok, err := c.machineReady(ctx, app, declaration); !ok {
 		return err
 	}
-	if ok, err := c.authorized(ctx, app, declaration, r, target); !ok {
+	instance, err := c.authorized(ctx, app, declaration, r, target)
+	if instance == "" {
 		return err
 	}
 	desired := releaseFor(app, declaration, r, path)
@@ -158,11 +159,26 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 		current.Object["spec"] = desired.Object["spec"]
 		err = c.Update(ctx, current)
 	default:
+		digest := intent.DefinitionDigest(current.Object, declaration.Digest)
+		definitions := "WaitingForDefinitions"
+		if digest != "" {
+			definitions, err = c.reconcileDefinitions(ctx, app, instance, r, path, digest)
+			if err != nil {
+				_ = c.status(ctx, app, "DefinitionsUnavailable")
+				return err
+			}
+			if definitions == "DefinitionOwnershipConflict" || definitions == "DefinitionsFailed" {
+				return c.status(ctx, app, definitions)
+			}
+		}
 		switch fluxsource.HealthAtRevision(current.Object, declaration.Digest) {
 		case fluxsource.Ready:
 			status, _ := current.Object["status"].(fields)
 			if declaration.Digest != "" && status["lastAttemptedRevisionDigest"] != declaration.Digest {
 				return c.status(ctx, app, "WaitingForHelm")
+			}
+			if definitions != "" {
+				return c.status(ctx, app, definitions)
 			}
 			return c.status(ctx, app, "ReleaseReady")
 		case fluxsource.Stalled:
@@ -185,33 +201,35 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 
 // Read the actual bootstrap decision. Registry status is diagnostic and
 // cannot authorize a release or conceal a failed Helm installation.
-func (c applicationController) authorized(ctx context.Context, app *object, a intent.Application, r intent.Registry, target string) (bool, error) {
+func (c applicationController) authorized(ctx context.Context, app *object, a intent.Application, r intent.Registry, target string) (string, error) {
 	var approval core.ConfigMap
 	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: intent.RegistryApprovals}
 	err := c.live.Get(ctx, key, &approval)
 	if state, reason, _ := fluxsource.RegistryApproval(&approval, err, a.Package.Registry, r); state != "True" {
 		if client.IgnoreNotFound(err) != nil {
 			_ = c.status(ctx, app, reason)
-			return false, controller.Diagnostic("read-approval", err)
+			return "", controller.Diagnostic("read-approval", err)
 		}
-		return false, c.status(ctx, app, reason)
+		return "", c.status(ctx, app, reason)
 	}
 	key.Name = target
 	installer := controller.Resource("ServiceAccount")
 	if err := c.live.Get(ctx, key, installer); apierrors.IsNotFound(err) {
-		return false, c.status(ctx, app, "BootstrapRequired")
+		return "", c.status(ctx, app, "WaitingForInstaller")
 	} else if err != nil {
 		_ = c.status(ctx, app, "InstallerReadFailed")
-		return false, controller.Diagnostic("read-installer", err)
+		return "", controller.Diagnostic("read-installer", err)
 	}
 	labels := installer.GetLabels()
-	if !controller.BootstrapOwned(installer) || labels["chomage.dev/instance"] != approval.Labels["chomage.dev/instance"] || installer.Object["automountServiceAccountToken"] != false {
-		return false, c.status(ctx, app, "InstallerOwnershipConflict")
+	if installer.GetUID() == "" || installer.GetResourceVersion() == "" || installer.GetDeletionTimestamp() != nil ||
+		labels["chomage.dev/owner"] != intent.WorkloadOwner || labels["chomage.dev/instance"] != approval.Labels["chomage.dev/instance"] ||
+		installer.Object["automountServiceAccountToken"] != false {
+		return "", c.status(ctx, app, "InstallerOwnershipConflict")
 	}
 	if a.Namespace == intent.IsolatedNamespace && labels[intent.ApplicationUIDLabel] != string(app.GetUID()) {
-		return false, c.status(ctx, app, "BootstrapRequired")
+		return "", c.status(ctx, app, "WaitingForInstaller")
 	}
-	return true, nil
+	return approval.Labels["chomage.dev/instance"], nil
 }
 
 // A bad reference never authorizes a change to the last owned release.
@@ -256,7 +274,7 @@ func releaseFor(app metav1.Object, a intent.Application, registry intent.Registr
 		"spec": fields{
 			"interval": "10m", "releaseName": name, "serviceAccountName": target,
 			"targetNamespace": target, "storageNamespace": target,
-			"chart":          fluxsource.ChartSource(a, registry, path),
+			"chart":          intent.ChartSource(a, registry, path),
 			"driftDetection": fields{"mode": "enabled"}, "install": action(), "upgrade": action(),
 		},
 	}}
@@ -275,7 +293,7 @@ func releaseFor(app metav1.Object, a intent.Application, registry intent.Registr
 	return release
 }
 
-// Only isolated clients have a bootstrap-bound runtime account. Charts needing
+// Only isolated clients have a UID-bound runtime account. Charts needing
 // an audience-specific token must explicitly project one into their pods.
 func workloadPatches(account string) []any {
 	patch := `[
@@ -292,7 +310,7 @@ func workloadPatches(account string) []any {
 	return patches
 }
 
-func ownedRelease(hr, app *object) bool {
+func ownedByApplication(hr, app *object) bool {
 	ref := metav1.GetControllerOf(hr)
 	return ref != nil && ref.APIVersion == intent.APIVersion("Application") && ref.Kind == "Application" &&
 		ref.Name == app.GetName() && ref.UID != "" && ref.UID == app.GetUID()

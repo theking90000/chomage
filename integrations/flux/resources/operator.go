@@ -13,8 +13,8 @@ const (
 	OperatorInstaller    = "chomage-operator-install"
 )
 
-// A shared installer is bound in exactly one bootstrap-owned workload
-// namespace. Isolated editor clients retain a dedicated installer.
+// Each installer is bound in exactly one workload namespace.
+// Isolated editor clients retain a dedicated installer.
 const dedicatedTarget = `object.spec.serviceAccountName == '` + intent.ApplicationPrefix + `' + object.metadata.name`
 const workloadTarget = `(` + dedicatedTarget + ` ||
  object.spec.serviceAccountName.matches('^` + intent.WorkloadPrefix + `[a-z]([a-z0-9-]{0,46}[a-z0-9])?$'))`
@@ -26,10 +26,13 @@ object.spec.targetNamespace == object.spec.serviceAccountName &&
 object.spec.storageNamespace == object.spec.serviceAccountName &&
 !has(object.spec.kubeConfig) && !has(object.spec.chartRef) &&
 object.spec.chart.kind == 'OCIRepository' &&
+!has(variables.source.provider) && !has(variables.source.layerSelector) && !has(variables.source.ignore) &&
+` + trustedSource
+
+const trustedSource = `
 !has(variables.source.serviceAccountName) && !has(variables.source.insecure) &&
-!has(variables.source.provider) && !has(variables.source.proxySecretRef) &&
+!has(variables.source.proxySecretRef) &&
 !has(variables.source.certSecretRef) && !has(variables.source.verify) &&
-!has(variables.source.layerSelector) && !has(variables.source.ignore) &&
 !has(variables.source.suspend) && !has(variables.source.sourceRef) &&
 !has(variables.source.ref.semver) && !has(variables.source.ref.semverFilter) &&
 (has(variables.source.ref.digest)
@@ -100,6 +103,8 @@ func operatorRole() kubernetes.Object {
 		{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications/status"}, "verbs": []string{"update"}},
 		{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": read},
 		{"apiGroups": []string{"helm.toolkit.fluxcd.io"}, "resources": []string{"helmreleases"}, "verbs": []string{"get", "list", "watch", "create", "update"}},
+		{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"ocirepositories"}, "verbs": []string{"get", "create", "update"}},
+		{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "verbs": []string{"get", "create", "update"}},
 		registryApprovalRule(),
 	}})
 }

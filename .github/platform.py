@@ -61,7 +61,7 @@ def manifest(ref, optional=False):
 
 CONTROLLERS = {
     "operator": "applications/core/operator",
-    "extensions": "applications/core/extensions",
+    "access": "applications/core/access",
     "network": "applications/networking/operator",
     "permission": "applications/editor/controller",
 }
@@ -86,8 +86,8 @@ RELEASE_PACKAGES = ["integrations/flux/release", "integrations/flux/resources",
 PACKAGES = {
     "editor": ["configuration/editor", "integrations/gitaccess"],
     **{name: ["integrations/kubernetes/controller", "integrations/flux/source"]
-       for name in CONTROLLERS if name != "extensions"},
-    "extensions": ["integrations/kubernetes/controller", *RELEASE_PACKAGES],
+       for name in CONTROLLERS if name != "access"},
+    "access": ["integrations/kubernetes/controller", "integrations/flux/resources", "integrations/flux/source", "integrations/kubernetes"],
     "updater": ["configuration/editor", *RELEASE_PACKAGES],
 }
 

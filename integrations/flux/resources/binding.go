@@ -136,7 +136,7 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 		objects = append(objects, permissionAdmission()...)
 		objects = append(objects, operatorResources(verbs)...)
 		objects = append(objects, kubernetes.Resource("v1", "ServiceAccount", syncNS, ExtensionReconciler, kubernetes.Fields{"automountServiceAccountToken": false}))
-		objects = append(objects, extensionResources(c)...)
+		objects = append(objects, accessResources(c)...)
 		objects = append(objects, statusControllers()...)
 		objects = append(objects, editorResources(syncNS, verbs)...)
 		objects = append(objects, updaterResources(c, verbs)...)

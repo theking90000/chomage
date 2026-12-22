@@ -5,11 +5,14 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-// WorkloadAccess is installed once by bootstrap. The Helm principal lives
-// outside the workload namespace so charts cannot run as their installer.
-// A namespace is a trust boundary: charts within it can use each other's
-// credentials. Editor clients must always occupy a dedicated namespace.
-func WorkloadAccess(c intent.Config, target, uid string) []kubernetes.Object {
+const (
+	SharedInstaller   = "chomage-release-shared"
+	IsolatedInstaller = "chomage-release-isolated"
+)
+
+// Bootstrap defines the complete authority available to workload installers.
+// The access controller can bind these roles only in workload namespaces.
+func WorkloadRoles() []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const api = "rbac.authorization.k8s.io/v1"
 	verbs := resourceVerbs()
@@ -24,23 +27,47 @@ func WorkloadAccess(c intent.Config, target, uid string) []kubernetes.Object {
 		{"apiGroups": []string{"policy"}, "resources": []string{"poddisruptionbudgets"}, "verbs": verbs},
 		{"apiGroups": []string{"autoscaling"}, "resources": []string{"horizontalpodautoscalers"}, "verbs": verbs},
 	}
-	space := namespace(target)
-	installer := kubernetes.Resource("v1", "ServiceAccount", intent.DefaultWorkloads, target, fields{"automountServiceAccountToken": false})
-	objects := []kubernetes.Object{space}
-	if uid == "" {
-		rules = append(rules, fields{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": verbs})
-	} else {
-		space.Metadata.Labels[intent.ApplicationLabel] = target[len(intent.ApplicationPrefix):]
-		installer.Metadata.Labels = map[string]string{intent.ApplicationUIDLabel: uid}
-		runtime := kubernetes.Resource("v1", "ServiceAccount", target, intent.ApplicationAccount(uid), fields{"automountServiceAccountToken": false})
-		objects = append(objects, runtime)
+	shared := append(rules, fields{"apiGroups": []string{""}, "resources": []string{"serviceaccounts"}, "verbs": verbs})
+	return []kubernetes.Object{
+		kubernetes.Resource(api, "ClusterRole", "", IsolatedInstaller, fields{"rules": rules}),
+		kubernetes.Resource(api, "ClusterRole", "", SharedInstaller, fields{"rules": shared}),
 	}
-	// Activate last, after the namespace, runtime and Role are established.
-	return Owned(c, append(objects,
-		kubernetes.Resource(api, "Role", target, intent.ApplicationInstaller, fields{"rules": rules}),
-		installer,
-		kubernetes.Resource(api, "RoleBinding", target, intent.ApplicationInstaller, fields{
-			"roleRef":  fields{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": intent.ApplicationInstaller},
-			"subjects": []fields{{"kind": "ServiceAccount", "namespace": intent.DefaultWorkloads, "name": target}},
-		})))
+}
+
+// WorkloadAccess returns the boundary in dependency order. The Application
+// controller observes the installer account as the signal that access is ready.
+// The installer lives outside the workload namespace so charts cannot run as it.
+func WorkloadAccess(instance, target, uid string) []kubernetes.Object {
+	type fields = kubernetes.Fields
+	space := namespace(target)
+	role := SharedInstaller
+	if uid != "" {
+		role = IsolatedInstaller
+		space.Metadata.Labels[intent.ApplicationLabel] = target[len(intent.ApplicationPrefix):]
+	}
+	binding := kubernetes.Resource("rbac.authorization.k8s.io/v1", "RoleBinding", target, intent.ApplicationInstaller, fields{
+		"roleRef":  fields{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role},
+		"subjects": []fields{{"kind": "ServiceAccount", "namespace": intent.DefaultWorkloads, "name": target}},
+	})
+	account := func(ns, name string) kubernetes.Object {
+		return kubernetes.Resource("v1", "ServiceAccount", ns, name, fields{"automountServiceAccountToken": false})
+	}
+	objects := []kubernetes.Object{space, binding}
+	if uid != "" {
+		objects = append(objects, account(target, intent.ApplicationAccount(uid)))
+	}
+	objects = append(objects, account(intent.DefaultWorkloads, target))
+	for i := range objects {
+		labels := objects[i].Metadata.Labels
+		if labels == nil {
+			labels = map[string]string{}
+			objects[i].Metadata.Labels = labels
+		}
+		labels[OwnerLabel] = intent.WorkloadOwner
+		labels[InstanceLabel] = instance
+		if uid != "" && objects[i].Kind != "Namespace" {
+			labels[intent.ApplicationUIDLabel] = uid
+		}
+	}
+	return objects
 }

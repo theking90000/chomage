@@ -10,6 +10,10 @@ For Chomage itself, the operator tracks the deployment of the [platform bundle](
 
 ## Resource definitions
 
-The [extension controller](../../applications/core/extensions/) keeps the [resource definitions supplied by an Application](../resources/core/application.md#resources-supplied-by-an-application) in sync with its chart. It checks the approved chart path and uses the digest you pinned or the one Flux reports for the release.
+For each ordinary Application, the operator maintains an OCIRepository and a Kustomization in `chomage-apps`. The OCIRepository selects the [resource definitions](../resources/core/application.md#resources-supplied-by-an-application) from the chart at the digest you pinned or the one Flux reports for the release. Flux keeps the definitions in sync and retains them when you remove the Application.
 
-The controller checks for conflicting API groups before installing the definitions. It reports which definitions Kubernetes has established so the CLI can reconcile access to them.
+## Workload access
+
+The [access controller](../../applications/core/access/) reconciles the [workload namespace and identities](../resources/core/application.md#workload-identity) for each Application from an approved Registry.
+
+Once Kubernetes serves an API listed in the Kustomization’s inventory, the controller grants Flux access to sync your declarations in `chomage-apps`. An isolated Application can read and watch the resources it provides and update their status where the API allows it.

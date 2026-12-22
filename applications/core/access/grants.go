@@ -1,0 +1,269 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+
+	rbac "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/theking90000/chomage/configuration/catalog"
+	"github.com/theking90000/chomage/configuration/intent"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
+	"github.com/theking90000/chomage/integrations/flux/source"
+	"github.com/theking90000/chomage/integrations/kubernetes/controller"
+)
+
+const apiPrefix = "chomage-api-"
+
+type apiGrant struct {
+	role    *rbac.Role
+	binding *rbac.RoleBinding
+}
+
+func grantFor(instance, name, uid string) apiGrant {
+	labels := map[string]string{flux.OwnerLabel: intent.WorkloadOwner, flux.InstanceLabel: instance}
+	subject := rbac.Subject{Kind: "ServiceAccount", Namespace: intent.DefaultSync, Name: flux.ExtensionReconciler}
+	if app, ok := strings.CutPrefix(name, apiPrefix); ok {
+		labels[intent.ApplicationLabel] = app
+		labels[intent.ApplicationUIDLabel] = uid
+		subject.Namespace = intent.ApplicationNamespace(app)
+		subject.Name = intent.ApplicationAccount(uid)
+	}
+	meta := metav1.ObjectMeta{Name: name, Namespace: intent.DefaultWorkloads, Labels: labels}
+	return apiGrant{role: &rbac.Role{ObjectMeta: meta}, binding: &rbac.RoleBinding{
+		ObjectMeta: *meta.DeepCopy(), RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: name}, Subjects: []rbac.Subject{subject},
+	}}
+}
+
+func syncRule(group, plural string) rbac.PolicyRule {
+	return rbac.PolicyRule{APIGroups: []string{group}, Resources: []string{plural}, Verbs: []string{"get", "list", "watch", "create", "patch", "update", "delete"}}
+}
+
+// Flux writes declarations. Only the isolated provider can observe its own
+// kinds and report status, and that grant belongs to one Application UID.
+func desiredGrants(instance string, apps map[string]intent.Application, uids map[string]string, selected *catalog.Catalog) (map[string]apiGrant, error) {
+	if selected == nil || !intent.UUID(instance) {
+		return nil, errors.New("missing extension inventory")
+	}
+	result := map[string]apiGrant{}
+	sync := grantFor(instance, flux.ExtensionReconciler, "")
+	for _, d := range selected.ApplicationDefinitions() {
+		name := d.Application
+		a, ok := apps[name]
+		if !ok || !intent.Name(name) || name == intent.PlatformName || !intent.UUID(uids[name]) {
+			return nil, errors.New("unverified API provider")
+		}
+		g, plural := d.Spec.Group, d.Spec.Names.Plural
+		sync.role.Rules = append(sync.role.Rules, syncRule(g, plural))
+		if a.Namespace != intent.IsolatedNamespace {
+			continue
+		}
+		id := apiPrefix + name
+		grant, ok := result[id]
+		if !ok {
+			grant = grantFor(instance, id, uids[name])
+			result[id] = grant
+		}
+		grant.role.Rules = append(grant.role.Rules, rbac.PolicyRule{APIGroups: []string{g}, Resources: []string{plural}, Verbs: []string{"get", "list", "watch"}})
+		if sub := d.Spec.Versions[0].Subresources; sub != nil && sub.Status != nil {
+			grant.role.Rules = append(grant.role.Rules, rbac.PolicyRule{APIGroups: []string{g}, Resources: []string{plural + "/status"}, Verbs: []string{"get", "patch", "update"}})
+		}
+	}
+	if len(sync.role.Rules) > 0 {
+		result[flux.ExtensionReconciler] = sync
+	}
+	return result, nil
+}
+
+// A second binding to a managed Role would inherit all its future changes.
+// Check the entire namespace before updating or recreating a grant.
+func observedGrants(ctx context.Context, live client.Reader, instance string) (map[string]apiGrant, error) {
+	var roles rbac.RoleList
+	var bindings rbac.RoleBindingList
+	if err := live.List(ctx, &roles, client.InNamespace(intent.DefaultWorkloads)); err != nil {
+		return nil, err
+	}
+	if err := live.List(ctx, &bindings, client.InNamespace(intent.DefaultWorkloads)); err != nil {
+		return nil, err
+	}
+	if roles.Continue != "" || bindings.Continue != "" || roles.RemainingItemCount != nil && *roles.RemainingItemCount != 0 || bindings.RemainingItemCount != nil && *bindings.RemainingItemCount != 0 {
+		return nil, errors.New("incomplete grant inventory")
+	}
+	managed := func(name string) bool { return name == flux.ExtensionReconciler || strings.HasPrefix(name, apiPrefix) }
+	verified := func(m metav1.ObjectMeta) bool {
+		uid := m.Labels[intent.ApplicationUIDLabel]
+		if app, ok := strings.CutPrefix(m.Name, apiPrefix); ok && (!intent.Name(app) || app == intent.PlatformName || !intent.UUID(uid)) {
+			return false
+		}
+		return m.Namespace == intent.DefaultWorkloads && m.UID != "" && m.ResourceVersion != "" && m.DeletionTimestamp == nil && len(m.OwnerReferences) == 0 && maps.Equal(m.Labels, grantFor(instance, m.Name, uid).role.Labels)
+	}
+	result := map[string]apiGrant{}
+	for i := range roles.Items {
+		r := &roles.Items[i]
+		if !managed(r.Name) {
+			continue
+		}
+		if !verified(r.ObjectMeta) {
+			return nil, errors.New("unverified API role")
+		}
+		result[r.Name] = apiGrant{role: r}
+	}
+	for i := range bindings.Items {
+		b := &bindings.Items[i]
+		if !managed(b.Name) && !(b.RoleRef.Kind == "Role" && managed(b.RoleRef.Name)) {
+			continue
+		}
+		expected := grantFor(instance, b.Name, b.Labels[intent.ApplicationUIDLabel]).binding
+		if !managed(b.Name) || !verified(b.ObjectMeta) || b.RoleRef != expected.RoleRef || !slices.Equal(b.Subjects, expected.Subjects) {
+			return nil, errors.New("unverified API binding")
+		}
+		grant := result[b.Name]
+		grant.binding = b
+		result[b.Name] = grant
+	}
+	return result, nil
+}
+
+// Removing an Application and its declarations in one commit must leave
+// Flux able to prune them, even if the same commit introduces new kinds.
+func retainUntilPruned(ctx context.Context, live client.Reader, instance string, old apiGrant, want map[string]apiGrant, complete bool) error {
+	if old.role == nil || old.binding == nil {
+		return nil
+	}
+	next, ok := want[flux.ExtensionReconciler]
+	if !ok {
+		next = grantFor(instance, flux.ExtensionReconciler, "")
+	}
+	var obsolete []rbac.PolicyRule
+	for _, r := range old.role.Rules {
+		if len(r.APIGroups) != 1 || len(r.Resources) != 1 || !catalog.ExternalGroup(r.APIGroups[0]) || len(validation.IsDNS1035Label(r.Resources[0])) != 0 || !reflect.DeepEqual(r, syncRule(r.APIGroups[0], r.Resources[0])) {
+			return errors.New("unverified Flux grant")
+		}
+		if !slices.ContainsFunc(next.role.Rules, func(rule rbac.PolicyRule) bool { return reflect.DeepEqual(r, rule) }) {
+			obsolete = append(obsolete, r)
+		}
+	}
+	if len(obsolete) == 0 {
+		return nil
+	}
+	if complete {
+		pruned, err := syncsCurrent(ctx, live, instance)
+		if err != nil || pruned {
+			return err
+		}
+	}
+	next.role.Rules = append(next.role.Rules, obsolete...)
+	want[flux.ExtensionReconciler] = next
+	return nil
+}
+
+func syncsCurrent(ctx context.Context, live client.Reader, instance string) (bool, error) {
+	revision := ""
+	for _, ref := range [][2]string{{"GitRepository", flux.Binding}, {"Kustomization", flux.Binding}, {"Kustomization", flux.ExtensionBinding}} {
+		kind, name := ref[0], ref[1]
+		obj := controller.Resource(kind)
+		if kind == "GitRepository" {
+			obj.SetAPIVersion("source.toolkit.fluxcd.io/v1")
+		}
+		if err := live.Get(ctx, client.ObjectKey{Namespace: intent.DefaultSync, Name: name}, obj); err != nil {
+			return false, err
+		}
+		if !controller.BootstrapOwned(obj) || obj.GetLabels()[flux.InstanceLabel] != instance {
+			return false, errors.New("unverified Flux inventory")
+		}
+		spec, _ := obj.Object["spec"].(map[string]any)
+		if kind == "GitRepository" {
+			revision, _, _ = unstructured.NestedString(obj.Object, "status", "artifact", "revision")
+		}
+		if revision == "" || source.Health(obj.Object) != source.Ready || !source.ReconciliationEnabled(spec) || kind == "Kustomization" && !source.RevisionMatches(obj.Object, kind, revision) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer, instance string, apps map[string]intent.Application, uids map[string]string, selected *catalog.Catalog, complete bool) error {
+	want, err := desiredGrants(instance, apps, uids, selected)
+	if err != nil {
+		return err
+	}
+	current, err := observedGrants(ctx, live, instance)
+	if err != nil {
+		return err
+	}
+	if err := retainUntilPruned(ctx, live, instance, current[flux.ExtensionReconciler], want, complete); err != nil {
+		return err
+	}
+	pending := maps.Clone(want)
+	for id, got := range current {
+		next := want[id]
+		switch {
+		case next.role == nil:
+			// A pending definition cannot prove withdrawal. A missing provider,
+			// revoked trust or replaced identity is independently authoritative.
+			if app, ok := strings.CutPrefix(id, apiPrefix); ok && !complete && apps[app].Namespace == intent.IsolatedNamespace {
+				uid := uids[app]
+				if uid != "" && (got.role == nil || got.role.Labels[intent.ApplicationUIDLabel] == uid) && (got.binding == nil || got.binding.Labels[intent.ApplicationUIDLabel] == uid) {
+					continue
+				}
+			}
+			pending[id] = apiGrant{}
+		case got.role != nil && got.binding != nil && maps.Equal(got.role.Labels, next.role.Labels) && maps.Equal(got.binding.Labels, next.binding.Labels) && reflect.DeepEqual(got.role.Rules, next.role.Rules):
+			delete(pending, id)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	verified, ids, err := trustedApplications(ctx, live, instance)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(ids, uids) || !maps.EqualFunc(verified, apps, source.SameApplication) {
+		return errors.New("API providers changed")
+	}
+	for _, id := range slices.Sorted(maps.Keys(pending)) {
+		if err := applyGrant(ctx, api, current[id], pending[id]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyGrant(ctx context.Context, api client.Writer, got, next apiGrant) error {
+	// Never activate a stale binding under a new role or give a replacement
+	// Application its predecessor's grant. Observe each removal before reuse.
+	if b := got.binding; b != nil && (next.binding == nil || got.role == nil || !maps.Equal(b.Labels, next.binding.Labels) || !maps.Equal(got.role.Labels, next.role.Labels)) {
+		return api.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion})
+	}
+	r := got.role
+	if r != nil && (next.role == nil || !maps.Equal(r.Labels, next.role.Labels)) {
+		return api.Delete(ctx, r, client.Preconditions{UID: &r.UID, ResourceVersion: &r.ResourceVersion})
+	}
+	if r == nil {
+		r = next.role.DeepCopy()
+		if err := api.Create(ctx, r); err != nil {
+			return err
+		}
+	} else if !reflect.DeepEqual(r.Rules, next.role.Rules) {
+		r.Rules = next.role.Rules
+		if err := api.Update(ctx, r); err != nil {
+			return err
+		}
+	}
+	if got.binding == nil {
+		if !reflect.DeepEqual(r.Rules, next.role.Rules) || !maps.Equal(r.Labels, next.role.Labels) {
+			return errors.New("API role changed before binding")
+		}
+		return api.Create(ctx, next.binding)
+	}
+	return nil
+}

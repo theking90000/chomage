@@ -1,11 +1,11 @@
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
-  name: chomage-extensions
+  name: chomage-access
   namespace: chomage-system
 spec:
   interval: 10m
-  releaseName: chomage-extensions
+  releaseName: chomage-access
   serviceAccountName: chomage-operator-install
   chart:
     kind: OCIRepository
@@ -28,5 +28,5 @@ spec:
   values:
     workloadNamespace: ${workloadNamespace}
     image:
-      repository: ${registry}/images/extensions
-      digest: __EXTENSIONS_IMAGE_DIGEST__
+      repository: ${registry}/images/access
+      digest: __ACCESS_IMAGE_DIGEST__

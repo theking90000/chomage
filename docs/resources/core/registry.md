@@ -4,6 +4,8 @@ A Registry is a source of OCI packages. Several [Applications](application.md) c
 
 Run `chomage` to approve the Registry. Flux can then pull charts from it and the updater can check for new releases.
 
+**Approval covers all charts under the repository prefix, including future releases.** When you declare an [Application](application.md), Flux can install the [resource definitions it supplies](application.md#resources-supplied-by-an-application) across the cluster. Choose a prefix you trust for that purpose.
+
 ## Example
 
 ```yaml

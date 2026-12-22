@@ -3,7 +3,6 @@ package resources
 import (
 	"encoding/json"
 
-	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -56,9 +55,7 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	}
 	get := []string{"get"}
 	read := []string{"get", "list", "watch"}
-	grant(intent.DefaultWorkloads, Editor,
-		fields{"apiGroups": []string{intent.CoreGroup}, "resources": []string{"applications"}, "verbs": get},
-		fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{catalog.Approvals, catalog.Observations}, "verbs": get})
+	grant(intent.DefaultWorkloads, Editor, discoveryRules()...)
 	grant(syncNS, Editor,
 		fields{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"gitrepositories"}, "resourceNames": []string{Binding}, "verbs": get},
 		fields{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": get})

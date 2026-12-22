@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
@@ -161,13 +160,18 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 			}
 		}
 	}
-	if uids[platformSync] != "" && uids["ClusterRoleBinding//"+catalog.Controller] == "" {
-		return inventoryPlan{}, errRole
+	for _, principal := range []struct{ name, ns string }{{flux.AccessController, intent.OperatorNamespace}, {intent.DefinitionInstaller, apps}} {
+		bound := uids["ClusterRoleBinding//"+principal.name] != ""
+		if !bound && uids[platformSync] != "" || bound && (uids["ClusterRole//"+principal.name] == "" || uids["ServiceAccount/"+principal.ns+"/"+principal.name] == "") {
+			return inventoryPlan{}, errRole
+		}
 	}
-	if uids["ClusterRoleBinding//"+catalog.Controller] != "" {
-		for _, dependency := range []string{"ClusterRole//" + catalog.Controller, "ServiceAccount/" + intent.OperatorNamespace + "/" + catalog.Controller, "ValidatingAdmissionPolicy//" + catalog.Controller, "ValidatingAdmissionPolicyBinding//" + catalog.Controller, "ConfigMap/" + apps + "/" + catalog.Approvals} {
-			if uids[dependency] == "" {
-				return inventoryPlan{}, errRole
+	if uids["ClusterRoleBinding//"+flux.AccessController] != "" || uids["ClusterRoleBinding//"+intent.DefinitionInstaller] != "" ||
+		uids["RoleBinding/"+apps+"/"+flux.AccessController] != "" || uids["RoleBinding/"+apps+"/"+flux.Operator] != "" {
+		for _, o := range objects {
+			if (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") &&
+				(strings.HasPrefix(o.Metadata.Name, flux.AccessController+"-") || strings.HasPrefix(o.Metadata.Name, intent.DefinitionInstaller)) && uids[key(o)] == "" {
+				return inventoryPlan{}, fmt.Errorf("%w, missing admission for %s", errRole, o.Metadata.Name)
 			}
 		}
 	}
@@ -276,7 +280,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 		for _, b := range bindings {
 			role := field(b, "roleRef", "name")
-			if (role == flux.OperatorSync || role == flux.PermissionController || role == flux.Updater || role == flux.Editor || role == flux.SelfUpdate) && (field(b, "metadata", "name") != role || field(b, "metadata", "uid") != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
+			if (role == flux.AccessController || role == flux.OperatorSync || role == flux.PermissionController || role == flux.Updater || role == flux.Editor || role == flux.SelfUpdate) && (field(b, "metadata", "name") != role || field(b, "metadata", "uid") != k.uids["RoleBinding/"+intent.DefaultSync+"/"+role]) {
 				return errRole
 			}
 		}
@@ -363,8 +367,12 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			o["kind"], o["apiVersion"] = "RoleBinding", rbac
 		}
 		if name == flux.ExtensionReconciler {
-			_, b := extensionGrant(nil)
-			if change, err := inspect(flux.Owned(k.config, []kubernetes.Object{b})[0], o); err != nil || change != nil {
+			// This binding is maintained in the cluster. Verify the only
+			// permitted subject and role without taking ownership of it.
+			subjects, _ := o["subjects"].([]any)
+			if roleKind != "Role" || field(o, "roleRef", "name") != name ||
+				field(m, "labels", flux.OwnerLabel) != intent.WorkloadOwner || field(m, "labels", flux.InstanceLabel) != k.config.Cluster.Trust.SystemUID ||
+				!reflect.DeepEqual(subjects, []any{kubernetes.Fields{"kind": "ServiceAccount", "namespace": intent.DefaultSync, "name": flux.ExtensionReconciler}}) {
 				return errRole
 			}
 			continue

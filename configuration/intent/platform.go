@@ -3,17 +3,19 @@ package intent
 import "errors"
 
 const (
-	DefaultSync       = "chomage-sync"
-	DefaultWorkloads  = "chomage-apps"
-	PlatformName      = "chomage"
-	PlatformSource    = "chomage-platform"
-	OperatorName      = "chomage-operator"
-	OperatorPackage   = "operator"
-	OperatorNamespace = "chomage-system"
-	EditorNamespace   = "chomage-editor"
-	UpdaterNamespace  = "chomage-updater"
-	PlatformNamespace = DefaultSync
-	CRDSource         = "chomage-crds"
+	DefaultSync         = "chomage-sync"
+	WorkloadOwner       = "access"
+	DefinitionInstaller = "chomage-definition-sync"
+	DefaultWorkloads    = "chomage-apps"
+	PlatformName        = "chomage"
+	PlatformSource      = "chomage-platform"
+	OperatorName        = "chomage-operator"
+	OperatorPackage     = "operator"
+	OperatorNamespace   = "chomage-system"
+	EditorNamespace     = "chomage-editor"
+	UpdaterNamespace    = "chomage-updater"
+	PlatformNamespace   = DefaultSync
+	CRDSource           = "chomage-crds"
 )
 
 func (a Application) ValidPlatform() bool {

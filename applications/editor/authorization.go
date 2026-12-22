@@ -125,12 +125,29 @@ func (s *server) access(ctx context.Context, id editor.Identity, checks []permis
 		}
 	}
 	if discover {
-		selected, _ := intent.Discover(ctx, s.getObject)
+		selected, _ := intent.Discover(ctx, s.getObject, s.listObjects)
 		if selected != nil {
 			return authorization{s, selected}
 		}
 	}
 	return authorization{s, intent.DistributionCatalog()}
+}
+
+func (s *server) listObjects(ctx context.Context, api, kind, namespace string) ([]map[string]any, error) {
+	var list unstructured.UnstructuredList
+	list.SetAPIVersion(api)
+	list.SetKind(kind + "List")
+	if err := s.kube.List(ctx, &list, client.InNamespace(namespace)); err != nil {
+		return nil, err
+	}
+	if list.GetContinue() != "" || list.GetRemainingItemCount() != nil && *list.GetRemainingItemCount() != 0 {
+		return nil, errors.New("incomplete Application list")
+	}
+	out := make([]map[string]any, 0, len(list.Items))
+	for i := range list.Items {
+		out = append(out, list.Items[i].Object)
+	}
+	return out, nil
 }
 
 func (s *server) getObject(ctx context.Context, api, kind, namespace, name string) (map[string]any, error) {

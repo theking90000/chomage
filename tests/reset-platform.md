@@ -45,8 +45,8 @@ printf '{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"%s"}}'
 Check the exit status and verify absence after each step. On a conflict, timeout or stuck finalizer, inspect the object and its controller. Never force deletion or strip finalizers.
 
 1. Check `spec.deletionPolicy=Orphan` on each sync and `prune=false` on the schema sync. Remove the `chomage-extensions`, `chomage` and `chomage-platform` Kustomizations, then the schema Kustomization. Confirm reconciliation has stopped.
-2. Verify backups and each chart’s data retention policy. Remove ordinary Application declarations and wait for the owned HelmReleases to uninstall. Preserve shared workload namespaces and retained data. Resolve any remaining controller finalizers before stopping their controllers.
-3. Remove the updater, editor, Permission, Network and extension controller HelmReleases, then the operator HelmRelease. Keep Flux, installer permissions, accounts and sources available until Helm finishes.
+2. Verify backups and each chart’s data retention policy. Remove ordinary Application declarations and wait for the owned HelmReleases to uninstall and their definition syncs to stop. Preserve shared workload namespaces and retained data. Resolve any remaining controller finalizers before stopping their controllers.
+3. Remove the updater, editor, Permission, Network and access controller HelmReleases, then the operator HelmRelease. Keep Flux, installer permissions, accounts and sources available until Helm finishes.
 4. Remove reviewed remaining declarations, sources and dedicated Chomage namespaces. Verify each Chomage and Flux API has zero instances cluster-wide before removing its CRD. Retire `flux-system` only after Flux has finalized all its objects.
 5. Remove the reviewed cluster bindings before their roles and admission bindings before their policies. Remove only the verified empty, dedicated CRDs.
 

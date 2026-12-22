@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
@@ -110,8 +109,13 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			continue
 		}
 		bindingTarget := principals[o.Metadata.Name] && (o.Kind == "Role" || o.Kind == "ServiceAccount")
-		required := a.object.Kind == "ClusterRoleBinding" && o.Kind != "ClusterRoleBinding" && o.Kind != "Kustomization" &&
-			(o.Metadata.Name == catalog.Controller || o.Metadata.Name == catalog.Approvals || o.Metadata.Name == flux.CRDInstaller || o.Metadata.Name == flux.PermissionRules || o.Metadata.Name == flux.Editor)
+		// Admission must already constrain every delegated identity before
+		// either the local or cluster-wide grants can become effective.
+		guard := a.object.Kind == "ClusterRoleBinding" || principals[flux.AccessController] || principals[flux.Operator]
+		required := guard && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding" || o.Kind == "ConfigMap" && o.Metadata.Name == intent.RegistryApprovals)
+		if a.object.Kind == "ClusterRoleBinding" && (o.Kind == "ClusterRole" || o.Kind == "ServiceAccount") {
+			required = true
+		}
 		if principals[flux.Operator] {
 			if o.Metadata.Name == flux.Operator && (o.Kind == "ValidatingAdmissionPolicy" || o.Kind == "ValidatingAdmissionPolicyBinding") ||
 				o.Kind == "ConfigMap" && o.Metadata.Name == intent.RegistryApprovals {
@@ -189,7 +193,7 @@ func (k client) applyGroup(ctx context.Context, group []action) error {
 	// Recheck remote main after waiting for Flux and before expanding access.
 	if group[0].requiresCurrentSources() || slices.ContainsFunc(group, func(ch action) bool {
 		o := ch.object
-		return o.Metadata.Name == catalog.Approvals || o.Metadata.Name == catalog.Controller || o.Metadata.Name == flux.PermissionController || o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == flux.Updater &&
+		return o.Metadata.Name == intent.DefinitionInstaller || o.Metadata.Name == flux.AccessController || o.Metadata.Name == flux.PermissionController || o.Metadata.Namespace == intent.DefaultSync && o.Metadata.Name == flux.Updater &&
 			(o.Kind == "Role" || o.Kind == "RoleBinding")
 	}) {
 		if err := k.checkSource(ctx); err != nil {

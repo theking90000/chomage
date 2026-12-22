@@ -13,7 +13,7 @@ import (
 
 func admissionProgram(t *testing.T, expression string) cel.Program {
 	t.Helper()
-	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType), cel.Variable("params", cel.DynType))
+	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType), cel.Variable("params", cel.DynType), cel.Variable("variables", cel.DynType), cel.Variable("request", cel.DynType))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestSchemaInstaller(t *testing.T) {
 
 func TestBundleApplyScope(t *testing.T) {
 	c := config(t)
-	want := map[string][]string{intent.OperatorNamespace: {Operator, ExtensionController, NetworkController, PermissionController}, Editor: {Editor}, Updater: {Updater}}
+	want := map[string][]string{intent.OperatorNamespace: {Operator, AccessController, NetworkController, PermissionController}, Editor: {Editor}, Updater: {Updater}}
 	for _, o := range platformResources(c) {
 		if o.Kind != "Role" {
 			continue
@@ -223,17 +223,17 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 
 func TestExtensionAdmission(t *testing.T) {
 	type fields = kubernetes.Fields
-	program := admissionProgram(t, extensionValidation)
+	program := admissionProgram(t, definitionValidation("cluster"))
 	schema := func(group, app string) fields {
 		return fields{
-			"metadata": fields{"labels": fields{OwnerLabel: "extensions", InstanceLabel: "cluster", intent.ApplicationLabel: app, intent.ApplicationUIDLabel: "uid"}},
+			"metadata": fields{"labels": fields{OwnerLabel: "extensions", InstanceLabel: "cluster", intent.ApplicationLabel: app, intent.ApplicationUIDLabel: "uid", "kustomize.toolkit.fluxcd.io/name": "chomage-def-web", "kustomize.toolkit.fluxcd.io/namespace": "chomage-apps"}},
 			"spec":     fields{"group": group, "names": fields{"plural": "httpmessages"}, "scope": "Namespaced", "versions": []fields{{"name": "v1", "served": true, "storage": true}}},
 		}
 	}
 	const group = "http.example.org"
 	check := func(o, old fields, want bool) {
 		t.Helper()
-		input := fields{"params": fields{"data": fields{"_instance": "cluster", "web": "registry.example.org/http"}}, "object": o, "oldObject": nil}
+		input := fields{"object": o, "oldObject": nil}
 		if old != nil {
 			input["oldObject"] = old
 		}

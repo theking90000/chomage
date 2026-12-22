@@ -30,4 +30,4 @@ You can [add a worker](install.md#add-a-worker) later using the same management 
 | [Add a source of OCI packages](../resources/core/registry.md) | `chomage create registry` |
 | [Choose which application updates to follow](../resources/updater/update-policy.md) | `chomage create updatepolicy` |
 
-You can write any resource directly in YAML. To deploy [`welcome`](../resources/core/application.md#example), save its declaration in a `.yaml` file, [validate it](validate.md), then commit and push it to `main`. With an approved Registry and an existing workload group, that’s all you need to do.
+You can write any resource directly in YAML. To deploy [`welcome`](../resources/core/application.md#example), save its declaration in a `.yaml` file, [validate it](validate.md), then commit and push it to `main`. With an approved Registry, that’s all you need to do.

@@ -4,7 +4,7 @@ The editor reads the instance's `main` branch and publishes reviewed transaction
 
 ## Access
 
-Bootstrap isolates the runtime and installer in `chomage-editor`. Bootstrap grants the [updater](../../docs/resources/updater/update-policy.md) Application patch access. Ordinary Applications have no default access. Declare a [Permission](../../docs/resources/editor/permission.md) for a trusted Application and run bootstrap. The ingress policy allows HTTPS from `chomage-updater` and application namespaces with the `chomage.dev/application` label. Access to declarations requires an explicit grant.
+Bootstrap isolates the runtime and installer in `chomage-editor`. Bootstrap grants the [updater](../../docs/resources/updater/update-policy.md) Application patch access. Ordinary Applications have no default editor access. Declare a [Permission](../../docs/resources/editor/permission.md) for a trusted Application and run bootstrap. The ingress policy allows HTTPS from `chomage-updater` and application namespaces with the `chomage.dev/application` label. Access to declarations requires an explicit grant.
 
 Use `https://chomage-editor.chomage-editor.svc` with `ca.crt` from ConfigMap `chomage-editor-tls` in `chomage-editor`. Fetch this public certificate through the Kubernetes API with a projected API token and the cluster CA. Project a separate ServiceAccount token with audience `chomage-editor`. Reload credentials and refresh the certificate on rotation. Send the editor token as a Bearer credential only to the verified service. Never forward a ServiceAccount token to a browser.
 
@@ -14,7 +14,7 @@ For [resources supplied by an Application](../../docs/resources/core/application
 
 ### Permissions
 
-Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. Each binding selects the UID-specific runtime ServiceAccount of an isolated Application. The `permissions` resource follows the same checks as any other declaration. Only a bootstrap run changes live grants.
+Bootstrap creates a Role and RoleBinding per Permission in the sync namespace. Each binding selects the UID-specific runtime ServiceAccount of an isolated Application. The `permissions` resource follows the same checks as any other declaration. Only a bootstrap run changes editor grants.
 
 | Request | Required access |
 | --- | --- |
@@ -52,7 +52,7 @@ Even a broad grant cannot replace machine identity pins, change Cluster trust, r
 ```
 
 3. Review the returned `changes` containing before and after specs. Submit the same body with the returned `approval` added at the top level to `POST /v1/transactions`. The approval binds the ServiceAccount name and UID, base revision, entire Git diff and live binding. The editor repeats authentication and authorization before publication. The API omits neighboring YAML and comments from previews to protect unrelated declarations. A caller that can preview can also submit a change.
-4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. Bootstrap establishes new workload namespaces and reconciles isolated client grants against the current Application UID.
+4. The response contains the verified `revision` and `changed` flag. Flux handles ordinary delivery independently. The access controller reconciles workload namespaces. Bootstrap reconciles editor grants against the current Application UID.
 
 Use one operation per group, kind and name. A `patch` is a merge patch on the spec, with null removing a field and arrays replaced as a whole. A `create` takes a complete `spec`. A `delete` takes only the operation and identity. The editor picks the file, preserves untouched documents and may normalize formatting in edited documents. All operations must leave a valid collection. An unchanged proposal creates no commit.
 

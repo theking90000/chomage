@@ -4,7 +4,7 @@ An Application describes what you want to deploy in your [Cluster](cluster.md).
 
 When you deploy a Helm chart, the [Chomage operator](../../applications/core.md) keeps the corresponding HelmRelease in sync with your declaration. [Flux](../../integrations/flux.md) installs the chart and reconciles the resources it creates.
 
-Once the CLI has approved the [Registry](registry.md) and prepared the workload namespace, you can deploy, update or remove the application through Git alone.
+Once the CLI has approved the [Registry](registry.md), you can deploy, update or remove the application through Git alone.
 
 ## Example
 
@@ -69,19 +69,19 @@ spec:
   message: Hello from Git
 ```
 
-Run `chomage` to approve the chart path for this Application. **The approval covers resource definitions in future versions of the same chart.** These definitions apply to the whole cluster. Pin the digest if you want to review each release before deploying it.
+[Registry approval](registry.md) covers the resource definitions supplied by charts under the repository prefix. These definitions apply to the whole cluster. Pin the digest if you want to review each release before deploying it.
 
-The [extension controller](../../applications/core.md#resource-definitions) reads the definitions from the chart and keeps them in sync. Once Kubernetes serves the API, the CLI reconciles the grants Flux needs to apply your declarations. Run `chomage` when a new resource requires additional access.
+Flux keeps the [definitions](../../applications/core.md#resource-definitions) in sync with the chart. Once Kubernetes serves the API, the [access controller](../../applications/core.md#workload-access) grants Flux the access it needs to apply your declarations.
 
 Set `spec.namespace: isolated` before installation to let the Application read and watch its resources in `chomage-apps` and update their status where the API provides a status subresource. Editing declarations in Git requires a separate [Permission](../editor/permission.md).
 
-Before removing the Application, remove its declarations and any Permission rules that refer to them. Let Flux finish syncing, then remove the Application and run `chomage` to withdraw access. Chomage retains the CRDs because deleting one would delete every stored resource of that type. A new Application with the same name cannot take ownership of them.
+You can remove the Application and its declarations in the same commit. The access controller keeps the grants Flux needs until it finishes syncing. If any [Permission](../editor/permission.md) rules refer to these resources, remove those rules and run `chomage` to withdraw editor access. Chomage retains the CRDs because deleting one would delete every stored resource of that type. A new Application with the same name cannot take ownership of them.
 
 ### Publishing a resource definition
 
 Put one namespaced CRD in each `crds/*.yaml` file at the root of your Helm chart. Use a group you control, a single served and stored version, and a structural OpenAPI schema with a required object `spec`. Include only `metadata.name` in the CRD’s metadata. Conversion webhooks are unsupported.
 
-One Application owns each group. Chomage rejects reserved groups and checks for existing providers in the cluster. Each chart can supply up to 32 definitions, each at most 256 KiB and together at most 1 MiB. The controller reads charts up to 4 MiB compressed and 8 MiB uncompressed.
+Use a separate API group for each provider. Chomage rejects reserved groups and conflicting definitions.
 
 Check that the new schema accepts your existing resources before updating the chart. Changing a stored version or resource identity requires a separate migration.
 
@@ -95,14 +95,14 @@ Applications in the same group share a Kubernetes namespace and can use one anot
 | A group such as `monitoring` | `chomage-work-monitoring` |
 | `isolated` | `chomage-app-<application name>` |
 
-Run `chomage` to establish a new group or an isolated Application. Each isolated Application gets its own runtime identity. Only these Applications can receive [editor permissions](../editor/permission.md).
+The access controller reconciles the namespace and installer for each group or isolated Application. Each isolated Application gets its own runtime identity. Only these Applications can receive [editor permissions](../editor/permission.md).
 
 You cannot change `namespace` after installation. [Moving a release](https://fluxcd.io/flux/components/helm/helmreleases/#target-namespace) requires a separate installation and data migration.
 
 Removing an ordinary Application from Git asks Helm to uninstall it. Chomage retains the namespace. Check the chart’s data retention policy before uninstalling.
 
-After the last release in a non-default group has been uninstalled, run `chomage` to remove the group’s installer and grants. Review any remaining data before reusing the group name.
+After the last release in a non-default group has been uninstalled, the access controller removes the group’s installer and grants. Review any remaining data before reusing the group name.
 
 ## Status
 
-`Ready=True` means Flux has deployed the declared release. If an update is blocked, the previous release can continue serving. The `Ready` condition’s reason tells you what is holding up the update.
+`Ready=True` means Flux has deployed the declared release and synced its resource definitions. If an update is blocked, the previous release can continue serving. The `Ready` condition’s reason tells you what is holding up the update.

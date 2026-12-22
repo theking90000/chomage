@@ -44,6 +44,11 @@ var registryReasons = map[string]diagnosis{
 }
 
 var applicationReasons = map[string]diagnosis{
+	"WaitingForInstaller":          {"Progressing", "Waiting for the access controller to reconcile the workload installer"},
+	"WaitingForDefinitions":        {"Progressing", "Waiting for Flux to reconcile the chart's resource definitions"},
+	"DefinitionOwnershipConflict":  {"Blocked", "Verify ownership of the Application's definition source and Kustomization"},
+	"DefinitionsUnavailable":       {"Unknown", "Cannot reconcile the definition source or Kustomization. Retrying"},
+	"DefinitionsFailed":            {"Failed", "Inspect the Application's definition source and Kustomization conditions"},
 	"ApplicationOwnershipConflict": {"Blocked", "Verify Flux ownership of the Application"},
 	"InvalidApplication":           {"Blocked", "Check the Application package, namespace, version and digest"},
 	"InvalidPackage":               {"Blocked", "Check the package path and registry repository"},

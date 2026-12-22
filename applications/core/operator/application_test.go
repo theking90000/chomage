@@ -92,6 +92,7 @@ func applicationInstaller(app *object) *object {
 	sa.SetUID("installer")
 	sa.Object["automountServiceAccountToken"] = false
 	labels := applicationApproval(app).Labels
+	labels["chomage.dev/owner"] = intent.WorkloadOwner
 	if a.Namespace == intent.IsolatedNamespace {
 		labels[intent.ApplicationUIDLabel] = string(app.GetUID())
 	}
@@ -154,7 +155,7 @@ func TestApplication(t *testing.T) {
 	}
 	result, err := c.Reconcile(ctx, req)
 	check(err)
-	if reason() != "BootstrapRequired" || result.RequeueAfter <= 0 || !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
+	if reason() != "WaitingForInstaller" || result.RequeueAfter <= 0 || !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
 		t.Fatal("created a release before provisioning")
 	}
 	installer := applicationInstaller(app)
@@ -169,7 +170,7 @@ func TestApplication(t *testing.T) {
 	installer.SetLabels(labels)
 	check(api.Update(ctx, installer))
 	reconcile()
-	if reason() != "BootstrapRequired" || !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
+	if reason() != "WaitingForInstaller" || !apierrors.IsNotFound(api.Get(ctx, key, controller.Resource("HelmRelease"))) {
 		t.Fatal("used the installer of a previous Application")
 	}
 	installer.SetLabels(applicationInstaller(app).GetLabels())
@@ -215,7 +216,7 @@ func TestApplication(t *testing.T) {
 		{2, []any{ready, fields{"type": "Reconciling", "status": "True", "observedGeneration": int64(2)}}, "WaitingForHelm"},
 		{2, []any{fields{"type": "Stalled", "status": "True", "observedGeneration": int64(2)}}, "ReleaseStalled"},
 		{-1, []any{fields{"type": "Ready", "status": "False", "observedGeneration": int64(2), "reason": "InstallFailed"}, fields{"type": "Reconciling", "status": "True", "observedGeneration": int64(2)}}, "ReleaseNotReady"},
-		{2, []any{ready}, "ReleaseReady"},
+		{2, []any{ready}, "WaitingForDefinitions"},
 	} {
 		h.Object["status"] = fields{"observedGeneration": tc.observed, "conditions": tc.conditions}
 		check(api.Update(ctx, h))
@@ -242,6 +243,11 @@ func TestApplication(t *testing.T) {
 	}
 	h.Object["status"].(fields)["lastAttemptedRevisionDigest"] = digest
 	check(api.Update(ctx, h))
+	reconcile()
+	if reason() != "WaitingForDefinitions" {
+		t.Fatal("definitions did not gate release readiness")
+	}
+	markDefinitionsReady(t, api, app, digest)
 	reconcile()
 	if reason() != "ReleaseReady" {
 		t.Fatal("matching pin did not converge")

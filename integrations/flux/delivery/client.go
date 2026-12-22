@@ -9,15 +9,12 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
-	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 type client struct {
-	awaitingPrune    bool
-	extensions       *catalog.Catalog
 	registryAuth     map[string][]byte
 	operatorIdentity []byte
 	clusterWriter    []byte
@@ -48,7 +45,7 @@ func collection(o kubernetes.Object) string {
 		"CustomResourceDefinition": "customresourcedefinitions",
 		"ClusterRole":              "clusterroles", "ClusterRoleBinding": "clusterrolebindings",
 		"ValidatingAdmissionPolicy": "validatingadmissionpolicies", "ValidatingAdmissionPolicyBinding": "validatingadmissionpolicybindings",
-		"Cluster": "clusters", "Application": "applications", "KubernetesAccess": "kubernetesaccesses",
+		"Registry": "registries", "Cluster": "clusters", "Application": "applications", "KubernetesAccess": "kubernetesaccesses",
 		"Deployment": "deployments", "Namespace": "namespaces", "ServiceAccount": "serviceaccounts", "Secret": "secrets", "ConfigMap": "configmaps", "Role": "roles", "RoleBinding": "rolebindings",
 		"GitRepository": "gitrepositories", "Kustomization": "kustomizations", "HelmRepository": "helmrepositories", "OCIRepository": "ocirepositories", "HelmRelease": "helmreleases",
 	}[o.Kind]

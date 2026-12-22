@@ -1,0 +1,78 @@
+package main
+
+import (
+	"context"
+	"maps"
+	"reflect"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/integrations/flux/source"
+	"github.com/theking90000/chomage/integrations/kubernetes/controller"
+)
+
+// Helm needs the original chart archive. Flux extracts the same digest for
+// Kustomize with only crds/*.yaml included. Workload installers have no
+// permission to install or change cluster-wide resource definitions.
+func (c applicationController) reconcileDefinitions(ctx context.Context, app *object, instance string, r intent.Registry, path, digest string) (string, error) {
+	name, uid := app.GetName(), string(app.GetUID())
+	registry := source.Application(app.Object).Package.Registry
+	labels := map[string]string{intent.ApplicationLabel: name, intent.ApplicationUIDLabel: uid, "chomage.dev/instance": instance, intent.RegistryLabel: registry}
+	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: intent.DefinitionName(name)}
+	src, sync := controller.Resource("OCIRepository"), controller.Resource("Kustomization")
+	specs := []fields{intent.DefinitionSource(path, digest, registry, r.Credential), intent.DefinitionSync(name, uid, instance)}
+	objects := []*object{src, sync}
+	missing := [2]bool{}
+	// Check both identities before changing the source behind a live sync.
+	for i, o := range objects {
+		err := c.live.Get(ctx, key, o)
+		if apierrors.IsNotFound(err) {
+			missing[i] = true
+			continue
+		}
+		if err != nil {
+			return "", controller.Diagnostic("read-definition-source", err)
+		}
+		if o.GetDeletionTimestamp() != nil || !ownedByApplication(o, app) || len(o.GetOwnerReferences()) != 1 {
+			return "DefinitionOwnershipConflict", nil
+		}
+	}
+	changed := false
+	for i, o := range objects {
+		var err error
+		if missing[i] {
+			o.SetName(key.Name)
+			o.SetNamespace(key.Namespace)
+			o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: intent.APIVersion("Application"), Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true)}})
+			o.SetLabels(labels)
+			o.Object["spec"] = specs[i]
+			err = c.Create(ctx, o)
+		} else if !reflect.DeepEqual(o.Object["spec"], specs[i]) || !maps.Equal(o.GetLabels(), labels) {
+			o.SetLabels(labels)
+			o.Object["spec"] = specs[i]
+			err = c.Update(ctx, o)
+		} else {
+			continue
+		}
+		if err != nil {
+			return "", controller.Diagnostic("write-definition-source", err)
+		}
+		changed = true
+	}
+	if changed {
+		return "WaitingForDefinitions", nil
+	}
+	if intent.DefinitionsReady(src.Object, sync.Object, digest) {
+		return "", nil
+	}
+	for _, o := range objects {
+		switch source.Health(o.Object) {
+		case source.Stalled, source.Failed:
+			return "DefinitionsFailed", nil
+		}
+	}
+	return "WaitingForDefinitions", nil
+}

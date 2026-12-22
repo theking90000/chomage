@@ -29,13 +29,13 @@ Compare the GitRepository’s `status.artifact.revision` with the commit on `mai
 
 If `chomage` or `chomage-platform` reports `DependencyNotReady`, check `chomage-crds` first. For `chomage-extensions`, check `chomage` first.
 
-If Kubernetes still doesn’t recognize a resource supplied by an Application, check the [extension controller’s](../applications/core.md#resource-definitions) report for that Application.
+If Kubernetes still doesn’t recognize a resource supplied by an Application, check its [definition source and sync](../applications/core.md#resource-definitions). For the [HTTPMessage provider](../../applications/http/#serving-httpmessages), run the following command.
 
 ```sh
-chomage kubectl -n chomage-apps get configmap chomage-api-observations -o yaml
+chomage kubectl -n chomage-apps get ocirepository/chomage-def-greetings kustomization/chomage-def-greetings -o yaml
 ```
 
-Compare the generation and digest with the Application and its HelmRelease. If the chart path needs approval or Flux lacks access to a new resource, review `chomage --plan` and run `chomage`.
+Compare the digest with the Application’s pin or the HelmRelease’s `status.lastAttemptedRevisionDigest`. If Flux applied the definition but cannot sync the declarations, check the `chomage-extension-sync` Role and RoleBinding in `chomage-apps`.
 
 ## An application still serves the old release
 
@@ -52,7 +52,8 @@ For another application, use the HelmRelease’s `spec.targetNamespace` in the l
 | Reason | Next check |
 | --- | --- |
 | `RegistryUnapproved` | Review the [Registry](../resources/core/registry.md) and its credentials before approving it with the CLI. |
-| `BootstrapRequired` | Check the plan for a missing namespace, installer or grant. |
+| `WaitingForInstaller` | Check the [access controller](../applications/core.md#workload-access) and the installer ServiceAccount in `chomage-apps`. |
+| `WaitingForDefinitions` or `DefinitionsFailed` | Check the Application’s OCIRepository and Kustomization in `chomage-apps`. |
 | `ReleasePlacementConflict` | Check the existing [workload namespace](../resources/core/application.md#workload-identity). Moving a release requires a separate installation and data migration. |
 
 ## Chomage is still updating

@@ -9,6 +9,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
@@ -38,11 +39,6 @@ func (k client) permissionApplications(ctx context.Context) (map[string]string, 
 			return nil, fmt.Errorf("invalid Permission %s or referenced Application", name)
 		}
 		uids[p.Application] = ""
-	}
-	for name, a := range k.config.Applications {
-		if a.Namespace == intent.IsolatedNamespace {
-			uids[name] = ""
-		}
 	}
 	if len(uids) == 0 || k.uids["Namespace//"+intent.DefaultWorkloads] == "" {
 		return uids, nil
@@ -88,7 +84,6 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 			ns, id := field(item, "metadata", "namespace"), field(item, "metadata", "name")
 			ref := field(item, "roleRef", "name")
 			if kind == "RoleBinding" && ref != id && (strings.HasPrefix(ref, accessPrefix) ||
-				ns == intent.DefaultWorkloads && (strings.HasPrefix(ref, apiControllerPrefix) || ref == flux.ExtensionReconciler) ||
 				ns == intent.DefaultSync && strings.HasPrefix(ref, source.PermissionPrefix)) {
 				return nil, fmt.Errorf("unexpected RoleBinding %s/%s references managed role %s", ns, id, ref)
 			}
@@ -116,12 +111,6 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 				name, ok = id, true
 			}
 
-			if !ok && ns == intent.DefaultWorkloads {
-				name, ok = strings.CutPrefix(id, apiControllerPrefix)
-				if id == flux.ExtensionReconciler {
-					name, ok = id, true
-				}
-			}
 			if !ok && ns == intent.DefaultSync {
 				name, ok = strings.CutPrefix(id, source.PermissionPrefix)
 			}
@@ -165,25 +154,31 @@ func (k client) planPermissions(ctx context.Context, p *permissionPlan) error {
 	if err != nil {
 		return err
 	}
-	if err := k.planWorkloads(ctx, apps, p); err != nil {
-		return err
-	}
+	var selected *catalog.Catalog
+	var discoveryErr error
 	for _, name := range slices.Sorted(maps.Keys(names)) {
+		uid := apps[k.config.Permissions[name].Application]
 		if grant, ok := k.config.Permissions[name]; ok && intent.ValidatePermissionWithCatalog(grant, intent.DistributionCatalog()) != nil {
-			if k.extensions == nil {
+			if uid != "" && selected == nil && k.uids["ConfigMap/"+intent.DefaultWorkloads+"/"+intent.RegistryApprovals] != "" {
+				selected, discoveryErr = k.permissionCatalog(ctx)
+				if selected == nil {
+					return discoveryErr
+				}
+			}
+			if selected == nil || discoveryErr != nil && intent.ValidatePermissionWithCatalog(grant, selected) != nil {
+				p.pending = append(p.pending, "Waiting for the Application and resource definitions used by Permission/"+name)
+				if err := k.planGrantObjects(grantObjects(k.config, name, uid), true, true, live, p); err != nil {
+					return err
+				}
 				continue
 			}
-			if err := intent.ValidatePermissionWithCatalog(grant, k.extensions); err != nil {
+			if err := intent.ValidatePermissionWithCatalog(grant, selected); err != nil {
 				return fmt.Errorf("Permission %s, %w", name, err)
 			}
 		}
-		uid := apps[k.config.Permissions[name].Application]
 		if err := k.planGrant(name, uid, live, p); err != nil {
 			return fmt.Errorf("inspect Permission %s, %w", name, err)
 		}
-	}
-	if err := k.planAPIControllers(apps, live, p); err != nil {
-		return err
 	}
 	return k.planKubernetesAccess(ctx, live, p)
 }
@@ -217,20 +212,12 @@ func (k client) planGrantObjects(objects []kubernetes.Object, active, pending bo
 					return errRole
 				}
 				s, _ := subjects[0].(kubernetes.Fields)
-				if o.Metadata.Name == flux.ExtensionReconciler {
-					if len(s) != 3 || s["kind"] != "ServiceAccount" || s["name"] != flux.ExtensionReconciler || s["namespace"] != intent.DefaultSync {
-						return errRole
-					}
-				} else if name, editor := strings.CutPrefix(o.Metadata.Name, source.PermissionPrefix); editor || apiControllerObject(o) {
+				if name, editor := strings.CutPrefix(o.Metadata.Name, source.PermissionPrefix); editor {
 					app, ok := strings.CutPrefix(field(s, "namespace"), intent.ApplicationPrefix)
 					if s["kind"] != "ServiceAccount" || !intent.ValidApplicationAccount(field(s, "name")) || !ok || !intent.Name(app) || app == intent.PlatformName {
 						return errRole
 					}
-					if editor {
-						retargeted = app != k.config.Permissions[name].Application
-					} else if app != strings.TrimPrefix(o.Metadata.Name, apiControllerPrefix) {
-						return errRole
-					}
+					retargeted = app != k.config.Permissions[name].Application
 				} else if !validUserSubject(s) {
 					return errRole
 				}

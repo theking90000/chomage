@@ -30,12 +30,12 @@ helm push http-1.1.0.tgz oci://registry.example.org/community/charts
 
 1. Copy [controller.yaml](examples/controller.yaml) and [hello.yaml](examples/hello.yaml) into your instance and use the same prefix for the Registry. For a private registry, use [`chomage create registry`](../../docs/cli/create.md) to set up the pull credential.
 2. From the instance root, run `chomage --validate`, then commit and push your declarations to `main`. To [check the message offline](../../docs/cli/validate.md#resources-supplied-by-an-application), add `--schemas /path/to/chomage/applications/http/chart/crds`.
-3. Review `chomage --plan` and run `chomage`. Once you approve the chart path, the [extension controller](../../docs/applications/core.md#resource-definitions) installs the HTTPMessage definition. The CLI reconciles access for Flux and the isolated Application in `chomage-apps`. If the definition is still pending when the CLI exits, run `chomage` again once it’s ready.
+3. If the [Registry](../../docs/resources/core/registry.md) is new, review `chomage --plan` and run `chomage` to approve it. Flux installs the HTTPMessage definition and the [access controller](../../docs/applications/core.md#workload-access) reconciles access for Flux and the isolated Application.
 4. From a workload in your cluster, read `http://greetings.chomage-app-greetings/messages/hello.txt` or its French translation at `/messages/hello/fr.txt`.
 
 With `serveMessages` enabled, a non-root Node.js process reads HTTPMessages every 15 seconds using a projected ServiceAccount token. It serves `spec.message` at `/messages/<name>.txt` and each entry in `spec.translations` at `/messages/<name>/<language>.txt`. Set `spec.enabled: false` or remove the declaration to withdraw the endpoints.
 
-The chart’s own `/message.txt` stays available while bootstrap prepares access. Message endpoints return HTTP 503 until the first complete list. A temporary read failure leaves the last complete list in use. If Kubernetes denies access with HTTP 401 or 403, the controller stops serving those messages.
+The chart’s own `/message.txt` stays available while the controller waits for access. Message endpoints return HTTP 503 until the first complete list. A temporary read failure leaves the last complete list in use. If Kubernetes denies access with HTTP 401 or 403, the controller stops serving those messages.
 
 ## Offline check
 

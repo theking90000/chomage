@@ -52,8 +52,8 @@ A Chomage resource can earn its place by removing duplicated facts, expressing a
 Consider how an ordinary [Application](docs/resources/core/application.md) reaches a running workload.
 
 1. The user declares an Application in Git. Flux syncs it into Kubernetes.
-2. The [Application controller](applications/core/operator/application.go) derives and maintains an owned HelmRelease. It observes the release to report Application status.
-3. Flux reconciles the release through Helm. Kubernetes controllers maintain the resulting workloads.
+2. The [Application controller](applications/core/operator/application.go) derives a HelmRelease and the Flux resources for the chart’s definitions. The [access controller](applications/core/access/) reconciles the workload namespace, identities and grants.
+3. Flux reconciles the definitions through Kustomize and the release through Helm. Kubernetes controllers maintain the resulting workloads.
 
 The Application controller never runs Helm itself. A missing HelmRelease can be rebuilt from the Application and its dependencies. A missing Pod is repaired by the workload controller. Each owner can act without replaying the original installation.
 
@@ -75,11 +75,11 @@ The Application controller never runs Helm itself. A missing HelmRelease can be 
 
 Keep the mail example hypothetical and outside this repository. Use the [HTTP example](applications/http/) for any temporary test CRDs.
 
-Start the [resource catalog](configuration/catalog/) with the CRDs [selected by the distribution](distribution/crds/owners.txt). The [extension controller](applications/core/extensions/) discovers and reconciles [definitions supplied by Applications](docs/resources/core/application.md#resources-supplied-by-an-application) from approved charts. Keep derived definitions out of instance Git. A single commit can declare an Application and resources that depend on its API, even on an empty cluster.
+Start the [resource catalog](configuration/catalog/) with the CRDs [selected by the distribution](distribution/crds/owners.txt). Delegate [definitions supplied by Applications](docs/resources/core/application.md#resources-supplied-by-an-application) to Flux through an OCIRepository and Kustomization for each Application. Use the same digest as the release and retain CRDs on withdrawal. Keep derived definitions out of instance Git. A single commit can declare an Application and resources that depend on its API, even on an empty cluster.
 
 Derive grant targets and online editor schemas from verified, established definitions. Keep typed checks for relationships and behavior Chomage owns. Offline validation checks each declaration’s structure and reports any schema checks it defers. Local schemas are optional and confer no authority. Never accept arbitrary manifests just because an Application supplies them.
 
-**Separate installation from authority.** Registry approval establishes a trusted source. Installing an Application cannot by itself authorize cluster-wide schemas, access to credentials or writes to another Application's resources. An Application may describe its needs. Bootstrap must explicitly grant any additional privileges.
+**Delegate authority at the Registry boundary.** The CLI reconciles Registry trust and the limits on what the cluster can grant. Approval covers charts under the repository prefix, including the namespaced APIs they provide. Derive only the access Flux needs to sync those resources and the isolated provider needs to observe them and report status. Keep editor access and direct client grants separate.
 
 ## Work with the current platform
 
@@ -94,15 +94,15 @@ For a new or changed resource, trace one handwritten example through parsing, va
 
 ### Assign authority
 
-Consult the [ownership matrix](.github/OWNERSHIP.md) before changing a writer. Update it when responsibility moves and distinguish implemented behavior from proposals. Keep ordinary changes within existing grants. An Application using a trusted Registry and established workload group needs only a Git change. Granting it editor access requires bootstrap.
+Consult the [ownership matrix](.github/OWNERSHIP.md) before changing a writer. Update it when responsibility moves and distinguish implemented behavior from proposals. Keep ordinary changes within existing grants. An Application using a trusted Registry needs only a Git change. Granting it editor access requires bootstrap.
 
 | Owner | Responsibility |
 |---|---|
-| Bootstrap CLI | Verify committed `main`, machines and trust. Install and recover without a working cluster. Reconcile Talos networking, platform identities, workload namespaces, installers, chart approvals, privileged grants and admission. Retain namespaces after uninstall. |
+| Bootstrap CLI | Verify committed `main`, machines and trust. Install and recover without a working cluster. Reconcile Talos networking, platform identities, Registry approvals, privileged grants and admission. |
 | CLI editors and editor service | Publish explicit, validated Git transactions. The service authenticates and authorizes callers. |
 | Flux | Fetch Git and OCI artifacts, sync schemas and declarations, and reconcile HelmReleases with scoped identities. |
-| Application controller | Maintain ordinary Applications' HelmReleases and report Application status. |
-| Extension controller | Verify selected charts, reconcile their CRDs and report established definitions. Retain withdrawn CRDs. |
+| Application controller | Maintain each ordinary Application’s HelmRelease, definition source and Kustomization. Report Application status. |
+| Access controller | Reconcile workload namespaces, identities, installers and grants for Flux and isolated providers. Retain namespaces after uninstall. |
 | Updater | Observe approved Registries, report Registry and UpdatePolicy status and request authorized pin edits through the editor. |
 | Permission controller | Compare declared grants with live Roles and bindings and report differences. |
 | Network controller | Share the [network plan](configuration/intent/network_plan.go) with the CLI and report status. Only the CLI verifies and changes Talos interfaces. |
@@ -133,12 +133,12 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 
 ### Deliver the platform
 
-`Application/chomage → pinned OCI bundle → CRDs and component releases → Application, extension, Network and Permission controllers, editor and updater`
+`Application/chomage → pinned OCI bundle → CRDs and component releases → Application, access, Network and Permission controllers, editor and updater`
 
 - `chomage init` creates recovery material without a platform pin. Editing the selected private Registry with `chomage create registry` can propose the first missing pin. Preserve existing pins during discovery.
 - Keep charts portable. Declare placement in the [bundle](distribution/components/). Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
 - Flux Kustomizations in `chomage-sync` apply the distribution’s CRDs without pruning before syncing components and declarations. The `chomage` and `chomage-extensions` Kustomizations [select declarations by API group](integrations/flux/resources/split.go) from the same Git revision. A missing third-party API must never block its provider.
-- The Application, extension, Network and Permission controllers run separately in `chomage-system`, the editor in `chomage-editor` and the updater in `chomage-updater`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
+- The Application, access, Network and Permission controllers run separately in `chomage-system`, the editor in `chomage-editor` and the updater in `chomage-updater`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
 - Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
 - Product pushes to `main` trigger incremental builds. Changed platform inputs publish a verified candidate. Several digests can share a version. Stable promotion tags the selected artifact by digest without rebuilding.
 
@@ -151,7 +151,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 - Decide routine details independently. Ask only about consequential ambiguity or missing authority. Continue independent work while waiting. Read selectively, batch independent operations and reuse verified information. Delegate substantial independent work when requested and useful.
 - Preserve unrelated work and explicit exclusions. Commit coherent changes regularly. Keep progress updates brief. Format changed files and review the complete diff before finishing.
 - Test the invariants most at risk, such as convergence after interruption or refusal to delete on uncertain evidence. Skip low-value coverage tests. Never weaken safeguards for testing.
-- Use focused Go tests or build an affected component when useful (`make build`, `make operator`, `make extensions`, `make network`, `make permission`, `make editor`). Avoid routine full-suite runs. Aim for roughly 10 seconds for the entire local suite, excluding compilation. The user handles integration testing.
+- Use focused Go tests or build an affected component when useful (`make build`, `make operator`, `make access`, `make network`, `make permission`, `make editor`). Avoid routine full-suite runs. Aim for roughly 10 seconds for the entire local suite, excluding compilation. The user handles integration testing.
 - Stop once proportionately verified. Report changes, checks and remaining uncertainty. Distinguish a build, a plan, an applied change and a verified rollout.
 
 ## Respect operational boundaries
