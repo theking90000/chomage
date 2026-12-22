@@ -1,6 +1,6 @@
+import Link from "next/link";
 import Image from "next/image";
 import { Icon } from "@/components/Icon";
-import { repository } from "@/lib/links";
 import { Technologies } from "./Technologies";
 
 const layers = [
@@ -85,9 +85,9 @@ export function Hero() {
             <a className="btn" href="#cluster">
               See how it works <Icon name="down" />
             </a>
-            <a className="btn light" href={`${repository}/tree/main/docs`}>
+            <Link prefetch={false} className="btn light" href="/docs">
               Read the docs <Icon name="out" />
-            </a>
+            </Link>
           </div>
         </div>
         <StackIllustration />

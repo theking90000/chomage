@@ -1,10 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type CSSProperties } from "react";
 import { Icon } from "@/components/Icon";
 import { Kicker } from "@/components/Kicker";
 import { useDemo } from "@/hooks/useDemo";
-import { repository } from "@/lib/links";
 import "./operators.css";
 
 const durationMs = 3000;
@@ -94,12 +94,13 @@ function UpdateSteps({ active, paused }: { active: boolean; paused: boolean }) {
         <span className="micro">
           Step {selected + 1} of {stages.length}
         </span>
-        <a
+        <Link
+          prefetch={false}
           className="more"
-          href={`${repository}/blob/main/docs/resources/update-policy.md#platform-authority`}
+          href="/docs/resources/update-policy#platform-authority"
         >
           How to enable it <Icon name="out" />
-        </a>
+        </Link>
       </div>
       <div
         className={playing ? "rail playing" : "rail"}
