@@ -70,7 +70,7 @@ export function SelfHealing() {
   return (
     <section className="block split wrap" id="how" aria-labelledby="how-title">
       <div className="side">
-        <Kicker number="05">Self-healing</Kicker>
+        <Kicker number="06">Self-healing</Kicker>
         <h2 id="how-title">What if it crashes?</h2>
         <p>
           You want three copies of your site running. If one fails, Kubernetes

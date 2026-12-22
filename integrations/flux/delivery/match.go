@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 
 	"github.com/theking90000/chomage/configuration/intent"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -140,8 +141,22 @@ func defaulted(kind, key string, value any) bool {
 	return false
 }
 
-// Strip only documented server-owned fields and exact admission defaults.
-// All remaining keys, including nested references and metadata, must match.
+// Keep unqualified keys and namespaces used for reconciliation, ownership
+// or admission. Labels always stay in the comparison because of selectors.
+func externalAnnotation(key string) bool {
+	domain, _, qualified := strings.Cut(key, "/")
+	if !qualified || len(content.IsLabelKey(key)) != 0 {
+		return false
+	}
+	for _, reserved := range []string{"chomage.dev", "fluxcd.io", "helm.sh", "kubernetes.io", "k8s.io"} {
+		if domain == reserved || strings.HasSuffix(domain, "."+reserved) {
+			return false
+		}
+	}
+	return true
+}
+
+// Normalize only the comparison copy. Repairs patch individual owned fields.
 func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.Fields, error) {
 	foreign := fmt.Errorf("refusing foreign or unverified %s %s", o.Kind, o.Metadata.Name)
 	if !sameObject(o, live) || !intent.UUID(o.Metadata.Labels[flux.InstanceLabel]) ||
@@ -159,6 +174,19 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 	for key := range o.Metadata.Annotations {
 		if _, exists := child(meta, "annotations")[key]; exists && !owned(live, "metadata", "annotations", key) {
 			return nil, foreign
+		}
+	}
+	if annotations := child(meta, "annotations"); fluxKind(o.Kind) && annotations != nil {
+		annotations = maps.Clone(annotations)
+		maps.DeleteFunc(annotations, func(key string, value any) bool {
+			_, required := o.Metadata.Annotations[key]
+			_, text := value.(string)
+			return !required && text && externalAnnotation(key)
+		})
+		if len(annotations) == 0 {
+			delete(meta, "annotations")
+		} else {
+			meta["annotations"] = annotations
 		}
 	}
 	for _, key := range []string{"managedFields", "resourceVersion", "creationTimestamp", "uid", "generation"} {

@@ -16,6 +16,7 @@ import (
 	"github.com/theking90000/chomage/infrastructure/bootstrap/editor"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/installation"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/flux/controllers"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
@@ -104,6 +105,9 @@ func runReconciliation(ctx context.Context, args []string, out, errOut io.Writer
 			return 1
 		}
 		if desired.GitOps != nil {
+			if err := versions.Check(desired.Cluster); err != nil {
+				return printNeed(out, cmd.json, err.Error(), false)
+			}
 			if err := desired.DeliveryPrerequisites(); err != nil {
 				return printNeed(out, cmd.json, err.Error(), false)
 			}
@@ -147,6 +151,7 @@ func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.
 	p := compare(c, d)
 
 	// Network changes must be confirmed on the hosts before tuning the cluster.
+	cmd.detail("Checking managed networks and API ingress")
 	d, p, err = live.reconcileNetwork(ctx, c, access, d, p, opts)
 	if err != nil {
 		return cmd.stopped(err)

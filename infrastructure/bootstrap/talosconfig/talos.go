@@ -20,17 +20,17 @@ import (
 	yaml "go.yaml.in/yaml/v4"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
 const (
-	Version       = "v1.14.8"
 	limit         = 1 << 20
 	podSubnet     = "10.244.0.0/16"
 	serviceSubnet = "10.96.0.0/12"
 )
 
 var (
-	errTool     = errors.New("unsupported Talos version, expected v1.14.8")
+	errTool     = errors.New("unsupported Talos version, expected " + versions.Talos)
 	errRequest  = errors.New("invalid or incomplete Talos generation request")
 	errInput    = errors.New("invalid, incomplete or expired Talos signing export")
 	errNetwork  = errors.New("expected a scoped Talos network patch matching this node and role")
@@ -38,7 +38,7 @@ var (
 	errVerify   = errors.New("generated Talos material failed identity or safety checks")
 	errValidate = errors.New("generated machine configuration failed strict metal validation")
 	wholeDisk   = regexp.MustCompile(`^/dev/((sd|vd|xvd)[a-z]{1,3}|nvme[0-9]+n[1-9][0-9]*|mmcblk[0-9]+)$`)
-	image       = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+(:v1\.14\.8)?@sha256:[a-f0-9]{64}$`)
+	image       = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+(:` + regexp.QuoteMeta(versions.Talos) + `)?@sha256:[a-f0-9]{64}$`)
 	pods        = netip.MustParsePrefix(podSubnet)
 	services    = netip.MustParsePrefix(serviceSubnet)
 )
@@ -84,8 +84,8 @@ func (r Request) valid() bool {
 
 func (r Request) validTarget() bool {
 	if !intent.Name(r.Name) || !intent.Name(r.Hostname) || (r.Role != "controlplane" && r.Role != "worker") ||
-		!hostAddress(r.Endpoint) || r.TalosVersion != Version || !intent.Version(r.KubernetesVersion) ||
-		!strings.HasPrefix(r.KubernetesVersion, "v1.") || !wholeDisk.MatchString(r.Disk) ||
+		!hostAddress(r.Endpoint) || r.TalosVersion != versions.Talos || r.KubernetesVersion != versions.Kubernetes ||
+		!wholeDisk.MatchString(r.Disk) ||
 		len(r.Installer) > 512 || !image.MatchString(r.Installer) || strings.Contains(r.Installer, "..") ||
 		r.NodeCount < 1 || r.NodeCount > 256 || len(r.AdditionalSANs) > 32 || len(r.NetworkPatch) > limit {
 		return false
@@ -138,10 +138,10 @@ func NewSecrets(ctx context.Context, talosVersion string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if talosVersion != Version {
+	if talosVersion != versions.Talos {
 		return nil, errTool
 	}
-	contract, err := config.ParseContractFromVersion(Version)
+	contract, err := config.ParseContractFromVersion(versions.Talos)
 	if err != nil {
 		return nil, errTool
 	}
@@ -168,7 +168,7 @@ func (r Request) clusterEndpoint() string {
 }
 
 func (r Request) generator() (*generate.Input, error) {
-	contract, err := config.ParseContractFromVersion(Version)
+	contract, err := config.ParseContractFromVersion(versions.Talos)
 	if err != nil {
 		return nil, errTool
 	}

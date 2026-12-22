@@ -16,7 +16,7 @@ Open [localhost:3000](http://localhost:3000). Next.js refreshes the page as you 
 - `src/app/page.tsx` sets the section order. Each section owns its React components, copy and CSS under `src/sections/`. Keep styles local to the section.
 - `src/app/globals.css` holds shared typography, colors and layout. Reusable UI is in `src/components/`.
 - `src/hooks/useDemo.ts` starts scenes on entry and resets them on exit. Use `useDemo` for repeating animations or `useSequence` with a stable array of millisecond offsets for stepped demos. Keep a readable final state for people who pause motion.
-- `public/images/` contains the hero, shared model sheets and network art. The topology overlay in `src/sections/network/Traffic.tsx` uses coordinates in the 1280 × 1024 diorama. When changing the angle, realign the firewall shield and the keyframes in `network.css` together. The packet sheet has 21 frames per row.
+- `public/images/` contains the hero, shared model sheets and network art. The network models and paths share a 1280 × 1024 viewBox in `src/sections/network/Traffic.tsx`. The two rented servers use their cable paths for motion. Keep the vertical home route in `network.css` aligned with the firewall. The packet sheet has 21 frames per row.
 - `public/fonts/` contains local WOFF2 fonts and their licenses. The site makes no runtime font requests to third parties.
 
 ## Checks and static export

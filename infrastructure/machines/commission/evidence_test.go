@@ -7,6 +7,8 @@ import (
 
 	machine "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
 
 func TestEtcdJoinTimeout(t *testing.T) {
@@ -192,6 +194,14 @@ func TestPolling(t *testing.T) {
 	}
 }
 
+func TestCommissioningWaitsForScheduling(t *testing.T) {
+	s, f := fixture(t, true)
+	mutate(t, f.kube, mainNode, `"taints":`, `"unschedulable":true,"taints":`)
+	if uid, err := s.ready(); uid != "" || !errors.Is(err, ErrPending) || !strings.Contains(err.Error(), "example is cordoned") {
+		t.Fatal("expected a named maintenance diagnostic", uid, err)
+	}
+}
+
 func TestRejectFalseReadiness(t *testing.T) {
 	for _, test := range []struct{ name, key, before, after string }{
 		{"waiting status", status, `"ready":true`, `"ready":false`},
@@ -204,7 +214,7 @@ func TestRejectFalseReadiness(t *testing.T) {
 		{"wrong peer port", "etcd members", "2380", "3380"},
 		{"wrong client", "etcd members", "https:", "http:"},
 		{"readiness", "/readyz", "ok", "not ready"},
-		{"release", "/version", kubernetes, "v1.37.0"},
+		{"release", "/version", versions.Kubernetes, "v1.37.0"},
 		{"namespace kind", mainNS, "Namespace", "Pod"},
 		{"namespace uid", mainNS, namespaceID, "bad"},
 		{"namespace inactive", mainNS, "Active", "Terminating"},
@@ -213,7 +223,7 @@ func TestRejectFalseReadiness(t *testing.T) {
 		{"pagination", mainNode, `"metadata":{}`, `"metadata":{"continue":"SECRET"}`},
 		{"missing taint", mainNode, "NoSchedule", "PreferNoSchedule"},
 		{"wrong label", mainNode, "node-role.kubernetes.io/control-plane", "worker"},
-		{"kubelet", mainNode, kubernetes, "v1.37.0"},
+		{"kubelet", mainNode, versions.Kubernetes, "v1.37.0"},
 		{"node IP", mainNode, ip, "192.0.2.25"},
 		{"node identity", mainNode, hardwareID, namespaceID},
 		{"old boot", mainNode, bootID, namespaceID},

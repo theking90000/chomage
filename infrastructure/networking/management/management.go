@@ -6,6 +6,7 @@ package management
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -31,7 +33,29 @@ type KeySource interface {
 	KubernetesTLS(intent.Config) (*tls.Config, error)
 }
 
-var errTransport = errors.New("cannot establish the private operator transport")
+var (
+	errTransport = errors.New("cannot establish the private operator transport")
+	errPeerBusy  = errors.New("WireGuard recovery peer is busy on this workstation. Wait for the other command to finish or stop a running watcher such as chomage watch relays")
+)
+
+// Two tunnels with one identity would compete for the peer's return traffic.
+// A Linux abstract socket reserves a name across checkouts in this network
+// namespace. It never listens, creates no file and disappears on process exit.
+func lockRecoveryPeer(public string) (func(), error) {
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("cannot create WireGuard recovery lock, %w", err)
+	}
+	name := fmt.Sprintf("@chomage-recovery-%x", sha256.Sum256([]byte(public)))
+	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: name}); err != nil {
+		syscall.Close(fd)
+		if err == syscall.EADDRINUSE {
+			return nil, errPeerBusy
+		}
+		return nil, fmt.Errorf("cannot reserve WireGuard recovery peer, %w", err)
+	}
+	return sync.OnceFunc(func() { syscall.Close(fd) }), nil
+}
 
 // Open binds the recovery peer and declared API endpoints to this context.
 // Its caller must close the transport after the last client exits.
@@ -63,10 +87,16 @@ func Open(ctx context.Context, c intent.Config, source KeySource) (context.Conte
 	if err != nil {
 		return ctx, nil, err
 	}
-	dial, closeTunnel, err := openTunnel(local, key, peers)
+	release, err := lockRecoveryPeer(public)
 	if err != nil {
 		return ctx, nil, err
 	}
+	dial, closeDevice, err := openTunnel(local, key, peers)
+	if err != nil {
+		release()
+		return ctx, nil, err
+	}
+	closeTunnel := func() { closeDevice(); release() }
 	if len(c.ControlPlanes()) > 1 {
 		client, err := source.TalosTLS(c)
 		if err != nil {

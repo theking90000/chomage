@@ -13,10 +13,8 @@ import (
 	"sync/atomic"
 
 	"github.com/theking90000/chomage/configuration/intent"
-	"github.com/theking90000/chomage/infrastructure/bootstrap/artifacts"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/versions"
 )
-
-const kubernetes = "v1.37.1"
 
 var (
 	// ErrPending allows polling Check or Ready. Never poll Bootstrap.
@@ -181,7 +179,7 @@ type tunnel struct {
 func target(c intent.Config, phase string) (enrollment, [sha256.Size]byte, error) {
 	trust := c.Cluster.Trust
 	if trust.SystemUID != "" || trust.Joining != "" || trust.Pending != phase || c.ValidateCredentials() != nil ||
-		c.Cluster.Talos != artifacts.Version || c.Cluster.Kubernetes != kubernetes ||
+		versions.Check(c.Cluster) != nil ||
 		len(c.Enrolled().Machines) != 1 || (phase != intent.Installing && phase != intent.StartingEtcd) {
 		return enrollment{}, [sha256.Size]byte{}, ErrRequest
 	}

@@ -33,7 +33,7 @@ func syntheticClientsAt(t *testing.T, endpoint string) (intent.Config, string) {
 	must(t, err)
 	defer clear(secrets)
 	trust, tc, kc, err := talosconfig.InitialClients(t.Context(), talosconfig.Request{
-		Name: c.Cluster.Name, Role: "controlplane", Endpoint: netip.MustParseAddr(endpoint), TalosVersion: c.Cluster.Talos, KubernetesVersion: kubernetes, Secrets: secrets,
+		Name: c.Cluster.Name, Role: "controlplane", Endpoint: netip.MustParseAddr(endpoint), TalosVersion: c.Cluster.Talos, KubernetesVersion: c.Cluster.Kubernetes, Secrets: secrets,
 	})
 	must(t, err)
 	defer clear(tc)
