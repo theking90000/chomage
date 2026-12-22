@@ -57,6 +57,10 @@ func registryApprovals(c intent.Config) kubernetes.Object {
 	return kubernetes.Resource("v1", "ConfigMap", intent.DefaultWorkloads, intent.RegistryApprovals, kubernetes.Fields{"data": data})
 }
 
+func registryApprovalRule() kubernetes.Fields {
+	return kubernetes.Fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{intent.RegistryApprovals}, "verbs": []string{"get"}}
+}
+
 func ChartCredential(namespace, name, ref string, auth []byte) kubernetes.Object {
 	o := PullSecret(namespace, auth)
 	o.Metadata.Name = intent.ChartSecret(name)
@@ -103,7 +107,6 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	g := c.GitOps
 	const syncNS, apps = intent.DefaultSync, intent.DefaultWorkloads
-	verbs := resourceVerbs()
 	const rbac = "rbac.authorization.k8s.io"
 	objects := []kubernetes.Object{namespace(syncNS), namespace(apps)}
 	var dependencies []kustomizev1.DependencyReference
@@ -133,13 +136,10 @@ func BindingResources(c intent.Config, identity, knownHosts []byte) []kubernetes
 	}
 	if c.PlatformRef() != "" {
 		objects = append(objects, crdResources()...)
-		objects = append(objects, permissionAdmission()...)
-		objects = append(objects, operatorResources(verbs)...)
 		objects = append(objects, kubernetes.Resource("v1", "ServiceAccount", syncNS, ExtensionReconciler, kubernetes.Fields{"automountServiceAccountToken": false}))
-		objects = append(objects, accessResources(c)...)
-		objects = append(objects, statusControllers()...)
-		objects = append(objects, editorResources(syncNS, verbs)...)
-		objects = append(objects, updaterResources(c, verbs)...)
+		for _, component := range PlatformComponents() {
+			objects = append(objects, componentPolicies[component.Image].resources(c)...)
+		}
 		objects = append(objects, platformResources(c)...)
 		objects = append(objects, selfUpdateResources(c.Cluster.Operator.SelfUpdate)...)
 		objects = append(objects, declarationSync(ExtensionBinding, ExtensionReconciler, []kustomizev1.DependencyReference{{Name: Binding}}))

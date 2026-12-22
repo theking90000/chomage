@@ -30,7 +30,8 @@ func UpdaterEditorRole(platform bool) kubernetes.Object {
 	return kubernetes.Resource("rbac.authorization.k8s.io/v1", "Role", intent.DefaultSync, Updater, fields{"rules": rules})
 }
 
-func updaterResources(c intent.Config, verbs []string) []kubernetes.Object {
+func updaterResources(c intent.Config) []kubernetes.Object {
+	verbs := resourceVerbs()
 	type fields = kubernetes.Fields
 	const group = "rbac.authorization.k8s.io"
 	const api = group + "/v1"
@@ -78,8 +79,4 @@ func registryReadRules(c intent.Config, local []kubernetes.Fields) []kubernetes.
 		local = append(local, fields{"apiGroups": []string{""}, "resources": []string{"secrets"}, "resourceNames": secrets, "verbs": []string{"get"}})
 	}
 	return local
-}
-
-func registryApprovalRule() kubernetes.Fields {
-	return kubernetes.Fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{intent.RegistryApprovals}, "verbs": []string{"get"}}
 }

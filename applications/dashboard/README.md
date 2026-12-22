@@ -26,4 +26,4 @@ node tests/dashboard_browser.cjs
 
 The browser check uses a synthetic API with Chromium. If Playwright is installed as a standalone CLI, set `PLAYWRIGHT_MODULE="$(dirname "$(realpath "$(command -v playwright)")")"`.
 
-[build_image.py](build_image.py) uses rootless Podman to build and check a portable OCI layout with native and emulated Linux targets. It stages the files listed in [Containerfile.dockerignore](Containerfile.dockerignore) from the Git index, expanding the CRD pattern only for [selected Applications](../../distribution/crds/owners.txt). Inspect the image offline with `python3 audit_image.py <layout> <trusted-index-digest>`.
+[build_image.py](build_image.py) uses rootless Podman to build and check a portable OCI layout with native and emulated Linux targets. It stages the files listed in [Containerfile.dockerignore](Containerfile.dockerignore) from the Git index, expanding the CRD pattern only for [selected Applications](../../distribution/applications.txt). Inspect the image offline with `python3 audit_image.py <layout> <trusted-index-digest>`.

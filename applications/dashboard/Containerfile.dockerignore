@@ -3,7 +3,8 @@
 !go.mod
 !go.sum
 !distribution/schemas.go
-!distribution/crds/owners.txt
+!distribution/components.json
+!distribution/applications.txt
 !applications/schemas.go
 !applications/*/crds/*.yaml
 !configuration/catalog/catalog.go

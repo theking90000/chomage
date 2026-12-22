@@ -11,6 +11,7 @@ import tempfile
 import yaml
 
 TOOL = Path(os.environ.get('BOOTSTRAP', Path(__file__).resolve().parents[1] / 'bin' / 'bootstrap')).resolve()
+APPLICATIONS = (Path(__file__).resolve().parents[1] / "distribution" / "applications.txt").read_text().splitlines()
 
 
 def example(kind, section=None):
@@ -109,14 +110,16 @@ def exercise(root):
     keys = list(yaml.safe_load_all(keyfile.read_bytes()))
     by_name = {d["metadata"]["name"]: d["spec"] for d in keys if d["kind"] == "Key"}
     required = {"master", "operator", "talos-ca", "kubernetes-ca", "etcd-ca", "recovery-wireguard",
-                "machine", "git-reader", "git-bootstrap", "git-writer", "git-host"}
+                "machine", "git-reader", "git-bootstrap", "git-host"}
+    if ("git-writer" in by_name) != ("editor" in APPLICATIONS):
+        raise RuntimeError("The Git writer must follow the editor selection")
     if len(keys) != len(by_name) or not required <= by_name.keys():
         raise RuntimeError("Missing or repeated key resources")
     for spec in by_name.values():
         if set(spec) != {"type", "encrypted"} or not base64.b64decode(spec["encrypted"], validate=True).startswith(b"age-encryption.org/v1\n"):
             raise RuntimeError("Expected a single binary age file per key")
     public = {line for line in output.splitlines() if line.startswith(b"ssh-ed25519 ")}
-    if len(public) != 4 or password in keyfile.read_bytes() or b"PRIVATE KEY" in output:
+    if len(public) != (4 if "editor" in APPLICATIONS else 3) or password in keyfile.read_bytes() or b"PRIVATE KEY" in output:
         raise RuntimeError("Unsafe credential output")
 
     clone = root / "clone"
@@ -128,8 +131,10 @@ def exercise(root):
 
     keyfile = clone / "keys.yaml"
     original = keyfile.read_bytes()
-    # Each pair has identical recipients. The SSH role itself must be verified.
+    # Verify the SSH roles as well as their recipients.
     for left, right in [("machine", "git-bootstrap"), ("git-reader", "git-writer")]:
+        if right not in by_name:
+            continue
         a, b = by_name[left], by_name[right]
         a["encrypted"], b["encrypted"] = b["encrypted"], a["encrypted"]
         keyfile.write_text(yaml.safe_dump_all(keys))

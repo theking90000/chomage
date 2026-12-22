@@ -14,7 +14,6 @@ ROOT = Path("distribution")
 REGISTRY = "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower()
 REPO = REGISTRY + "/releases/chomage"
 COMMIT = os.environ["GITHUB_SHA"]
-COMPONENTS = sorted(path.stem for path in (ROOT / "components").glob("*.yaml"))
 VERSION = "org.opencontainers.image.version"
 INPUTS = "dev.chomage.inputs"
 
@@ -67,6 +66,33 @@ CONTROLLERS = {
 }
 
 
+def select_components(owners):
+    apps = json.loads((ROOT / "components.json").read_text())
+    known = {app["application"] for app in apps}
+    require(len(known) == len(apps) and all(re.fullmatch(r"[a-z][a-z0-9-]*", name) for name in known)
+            and all(app["images"] for app in apps), "Invalid Application in distribution/components.json")
+    require(owners == sorted(set(owners)),
+            "Expected a sorted list of unique Application names in distribution/applications.txt")
+    require(set(owners) <= known, "Unknown distribution Application")
+    images = []
+    for app in apps:
+        name = app["application"]
+        if name not in owners:
+            require(not app.get("required"), f"Distribution requires {name}")
+            continue
+        for dependency in app.get("requires", []):
+            require(dependency in owners, f"{name} requires {dependency}")
+        for image in app["images"]:
+            require(re.fullmatch(r"[a-z][a-z0-9-]*", image) and image not in images,
+                    f"Invalid or duplicate component {image}")
+            images.append(image)
+    return images
+
+
+APPLICATIONS = (ROOT / "applications.txt").read_text().strip().split("\n")
+COMPONENTS = select_components(APPLICATIONS)
+
+
 def chart_name(name):
     return "operator" if name in CONTROLLERS else name
 
@@ -93,7 +119,8 @@ PACKAGES = {
 
 
 def schema_inputs():
-    return ["applications/schemas.go", "distribution/schemas.go", "distribution/crds/owners.txt",
+    return ["applications/schemas.go", "distribution/schemas.go", "distribution/applications.txt",
+            "distribution/components.json",
             *(f":(glob){source}/*.yaml" for source in schema_sources())]
 
 
@@ -150,14 +177,16 @@ def chart_version(name):
 
 
 def schema_sources():
-    owners = (ROOT / "crds" / "owners.txt").read_text().strip().split("\n")
-    require(owners == sorted(set(owners)) and all(re.fullmatch(r"[a-z][a-z0-9-]*", o) for o in owners),
-            "Expected a sorted list of unique Application names in distribution/crds/owners.txt")
-    return [Path("applications") / owner / "crds" for owner in owners]
+    return [Path("applications") / owner / "crds" for owner in APPLICATIONS]
 
 
 def assemble_bundle(bundle):
-    shutil.copytree(ROOT / "components", bundle / "components")
+    components = bundle / "components"
+    components.mkdir(parents=True)
+    for image in COMPONENTS:
+        path = ROOT / "components" / (image + ".yaml")
+        require(path.is_file() and not path.is_symlink(), f"Expected a regular component file: {path}")
+        shutil.copyfile(path, components / path.name)
     target = bundle / "crds"
     target.mkdir()
     for source in schema_sources():
@@ -174,10 +203,8 @@ def assemble_bundle(bundle):
 
 
 def inputs():
-    require(COMPONENTS and all(re.fullmatch(r"[a-z][a-z0-9-]*", name) for name in COMPONENTS),
-            "Expected component files named after their images")
-    parts = [check_version((ROOT / "VERSION").read_text().strip()),
-             output("git", "rev-parse", f"HEAD:{ROOT}/components")]
+    parts = [check_version((ROOT / "VERSION").read_text().strip())]
+    parts.extend(output("git", "rev-parse", f"HEAD:{ROOT}/components/{name}.yaml") for name in COMPONENTS)
     parts.extend(image_tag(name) for name in COMPONENTS)
     parts.extend(chart_version(name) for name in CHARTS)
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
@@ -198,6 +225,7 @@ def plan():
     cli = before == "0" * 40 or bool(output(
         "git", "diff", "--name-only", before, "HEAD", "--", "Makefile", "go.mod", "go.sum", ".github/go-version",
         "configuration", *INTENT_APIS, *schema_inputs(), "integrations", "infrastructure", ".github/workflows/ci.yml",
+        *(ROOT / "components" / (name + ".yaml") for name in COMPONENTS),
         ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md"))
     current_digest, current = manifest(f"{REPO}:main", optional=True)
     changed = current.get("annotations", {}).get(INPUTS) != inputs()

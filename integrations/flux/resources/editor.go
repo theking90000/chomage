@@ -17,7 +17,8 @@ const (
 // Only the installer runs workloads in this namespace. The editor verifies
 // audience-bound tokens and publishes its current public certificate. Client grants
 // belong to separately authorized applications.
-func editorResources(syncNS string, verbs []string) []kubernetes.Object {
+func editorResources(_ intent.Config) []kubernetes.Object {
+	verbs := resourceVerbs()
 	type fields = kubernetes.Fields
 	const group = "rbac.authorization.k8s.io"
 	const api = group + "/v1"
@@ -56,7 +57,7 @@ func editorResources(syncNS string, verbs []string) []kubernetes.Object {
 	get := []string{"get"}
 	read := []string{"get", "list", "watch"}
 	grant(intent.DefaultWorkloads, Editor, discoveryRules()...)
-	grant(syncNS, Editor,
+	grant(intent.DefaultSync, Editor,
 		fields{"apiGroups": []string{"source.toolkit.fluxcd.io"}, "resources": []string{"gitrepositories"}, "resourceNames": []string{Binding}, "verbs": get},
 		fields{"apiGroups": []string{"kustomize.toolkit.fluxcd.io"}, "resources": []string{"kustomizations"}, "resourceNames": []string{Binding}, "verbs": get})
 	grant(Editor, Editor, fields{"apiGroups": []string{""}, "resources": []string{"configmaps"}, "resourceNames": []string{EditorTLS}, "verbs": []string{"get", "update"}})

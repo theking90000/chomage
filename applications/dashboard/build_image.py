@@ -37,7 +37,7 @@ def stage(context):
     ignore = git("cat-file", "blob", ":" + IGNORE)
     rules = [s for s in ignore.decode().splitlines() if s and not s.startswith("#")]
     require(rules and rules.pop(0) == "**", "expected default-deny context")
-    owners = "distribution/crds/owners.txt"
+    owners = "distribution/applications.txt"
     selection = git("cat-file", "blob", ":" + owners)
     rules.remove("!" + owners)
     rules.remove("!applications/*/crds/*.yaml")

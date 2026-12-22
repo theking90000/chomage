@@ -18,7 +18,7 @@ import threading
 import pexpect
 import yaml
 
-from init_recovery import TOOL, environment, invoke
+from init_recovery import APPLICATIONS, TOOL, environment, invoke
 
 PREFIX = "/v2/mirror/team/releases/chomage/"
 ROOT = Path(__file__).resolve().parents[1] / "distribution"
@@ -97,9 +97,10 @@ class Registry(BaseHTTPRequestHandler):
 def archive(component=None, kind=None, **changes):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
-        owners = (ROOT / "crds" / "owners.txt").read_text().splitlines()
-        schemas = [path for owner in owners for path in (ROOT.parent / "applications" / owner / "crds").glob("*.yaml")]
-        for path in [*(ROOT / "components").glob("*.yaml"), *schemas]:
+        schemas = [path for owner in APPLICATIONS for path in (ROOT.parent / "applications" / owner / "crds").glob("*.yaml")]
+        components = [ROOT / "components" / (name + ".yaml") for app in json.loads((ROOT / "components.json").read_text())
+                      if app["application"] in APPLICATIONS for name in app["images"]]
+        for path in [*components, *schemas]:
             # Supply deterministic fixture digests in place of release inputs.
             data = re.sub(rb"__[A-Z_]+_DIGEST__", lambda match: digest(match[0]).encode(), path.read_bytes())
             if path.stem == component:
@@ -127,10 +128,11 @@ def exercise(root, server):
     server.auth = "Basic " + base64.b64encode(b"reader:" + token).decode()
     server.layers = {
         "1.9.9": archive(),
-        "2.5.0": archive("editor", "HelmRelease", values={"binding": "wrong"}),
+        "2.5.0": (archive("editor", "HelmRelease", values={"binding": "wrong"}) if "editor" in APPLICATIONS
+                  else archive("network", "HelmRelease", values={"workloadNamespace": "wrong"})),
         "3.0.0": archive("operator", "HelmRelease", source={"url": "oci://other.invalid/chart"}),
         "4.0.0": archive("operator", "HelmRelease", suspend=True),
-        "5.0.0": archive("updater", "HelmRelease", source={"suspend": True}),
+        "5.0.0": archive("access", "HelmRelease", source={"suspend": True}),
         "6.0.0": archive("machines", "CustomResourceDefinition", scope="Cluster"),
     }
     server.resolved = []
@@ -171,7 +173,7 @@ exit 1
         if login or answer:
             child.expect_exact(b"Look for the first Chomage release in this registry? [y/N] ")
             child.sendline(b"y")
-        if answer:
+        if answer and "updater" in APPLICATIONS:
             child.expect_exact(b"Create an UpdatePolicy to check for Chomage updates? [y/N] ")
             child.sendline(b"y" if policy else b"")
             if policy:
@@ -185,6 +187,7 @@ exit 1
                 child.sendline(b"y")
                 child.expect_exact(b"(Cluster.spec.operator.selfUpdate)? [y/N] ")
                 child.sendline(b"y")
+        if answer:
             child.expect_exact(b"Commit and push main")
             child.expect_exact(b"[y/N] ")
             if change:
@@ -249,7 +252,7 @@ exit 1
         assert invoke(remote, env, "git", "rev-parse", "main") == invoke(work, env, "git", "rev-parse", "HEAD")
         assert b"# keep" in registry.read_bytes() and token not in registry.read_bytes()
         declaration, app, *policies = yaml.safe_load_all(cluster.read_bytes())
-        if instances:
+        if instances and "updater" in APPLICATIONS:
             assert declaration["spec"]["updater"]["platform"] is True
             assert declaration["spec"]["operator"]["selfUpdate"] is True
             policy, = policies

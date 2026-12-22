@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 	"go.yaml.in/yaml/v3"
 )
@@ -101,16 +102,46 @@ func TestInstanceGroupScope(t *testing.T) {
 	}
 }
 
-func TestDirectResources(t *testing.T) {
-	if _, err := exec.LookPath("flux"); err != nil {
-		t.Skip("flux CLI unavailable")
-	}
+func platformConfig(t *testing.T) intent.Config {
+	t.Helper()
 	c := config(t)
 	c.Registries = map[string]intent.Registry{"packages": {Repository: intent.DefaultRegistry}}
 	c.Applications = map[string]intent.Application{intent.PlatformName: {
 		Package: intent.Package{Registry: "packages", Name: "releases/chomage"},
 		Version: "1.2.3", Digest: "sha256:" + strings.Repeat("a", 64),
 	}}
+	return c
+}
+
+func TestDistributionGrants(t *testing.T) {
+	objects := BindingResources(platformConfig(t), nil, nil)
+	seen := map[string]bool{}
+	namespaces := append(PlatformNamespaces(), intent.DefaultWorkloads, intent.DefaultSync)
+	for _, o := range objects {
+		seen[o.Metadata.Name] = true
+		if o.Metadata.Namespace != "" && !slices.Contains(namespaces, o.Metadata.Namespace) {
+			t.Fatal("object outside selected namespaces", o.Kind, o.Metadata.Name)
+		}
+	}
+	for owner, names := range map[string][]string{
+		"core":       {Operator, AccessController, OperatorInstaller, SelfUpdate},
+		"networking": {NetworkController},
+		"editor":     {PermissionRules, PermissionController, Editor, EditorInstaller, EditorTLS},
+		"updater":    {Updater, UpdaterInstaller},
+	} {
+		for _, name := range names {
+			if seen[name] != distribution.Includes(owner) {
+				t.Fatalf("unexpected bootstrap selection for %s (%s)", name, owner)
+			}
+		}
+	}
+}
+
+func TestDirectResources(t *testing.T) {
+	if _, err := exec.LookPath("flux"); err != nil {
+		t.Skip("flux CLI unavailable")
+	}
+	c := platformConfig(t)
 	bindings := map[string]kubernetes.Object{}
 	for _, o := range BindingResources(c, nil, nil) {
 		if o.Kind == "Kustomization" {
@@ -138,6 +169,13 @@ func TestDirectResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream := string(base) + `---
+apiVersion: networking.chomage.dev/v1
+kind: Network
+metadata: {name: backbone}
+spec: {subnet: 10.68.0.0/24}
+`
+	if distribution.Includes("editor") {
+		stream += `---
 apiVersion: editor.chomage.dev/v1
 kind: Permission
 metadata: {name: console-access}
@@ -147,7 +185,9 @@ spec:
     - apiGroups: [chomage.dev]
       resources: [applications]
       verbs: [list]
----
+`
+	}
+	stream += `---
 apiVersion: chomage.dev/v1
 kind: Key
 metadata: {name: workshop}
@@ -216,7 +256,11 @@ spec: {package: {registry: packages, name: news}, version: 3.2.1, values: {messa
 		}
 		got[o.Kind+"/"+o.Metadata.Name] = true
 	}
-	if len(got) != 5 || !got["Permission/console-access"] || !got["Cluster/workshop"] || !got["Key/workshop"] || !got["Machine/beacon"] || !got["Application/reader"] || !strings.Contains(out, "ciphertext") || !strings.Contains(out, "Hello from Git") {
+	if got["Permission/console-access"] != distribution.Includes("editor") {
+		t.Fatal(out)
+	}
+	delete(got, "Permission/console-access")
+	if len(got) != 5 || !got["Network/backbone"] || !got["Cluster/workshop"] || !got["Key/workshop"] || !got["Machine/beacon"] || !got["Application/reader"] || !strings.Contains(out, "ciphertext") || !strings.Contains(out, "Hello from Git") {
 		t.Fatal(out)
 	}
 }

@@ -6,11 +6,9 @@ import (
 )
 
 const (
-	Operator             = intent.OperatorName
-	NetworkController    = "chomage-network"
-	PermissionController = "chomage-permission"
-	OperatorSync         = "chomage-operator-sync"
-	OperatorInstaller    = "chomage-operator-install"
+	Operator          = intent.OperatorName
+	OperatorSync      = "chomage-operator-sync"
+	OperatorInstaller = "chomage-operator-install"
 )
 
 // Each installer is bound in exactly one workload namespace.
@@ -47,7 +45,8 @@ variables.source.url.matches('^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z
 
 // The chart owns only controller Deployments. Neither the Helm installer nor the
 // runtime account can modify the bootstrap-owned roles and bindings.
-func operatorResources(verbs []string) []kubernetes.Object {
+func operatorResources(_ intent.Config) []kubernetes.Object {
+	verbs := resourceVerbs()
 	type fields = kubernetes.Fields
 	const ns = intent.OperatorNamespace
 	const group = "rbac.authorization.k8s.io"

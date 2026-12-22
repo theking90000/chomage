@@ -29,6 +29,9 @@ func admissionProgram(t *testing.T, expression string) cel.Program {
 }
 
 func TestPermissionAdmission(t *testing.T) {
+	if !distribution.Includes("editor") {
+		t.Skip("no Permission API in this distribution")
+	}
 	type fields = kubernetes.Fields
 	spec := permissionAdmission()[0].Fields["spec"].(fields)
 	program := admissionProgram(t, spec["validations"].([]fields)[0]["expression"].(string))
@@ -131,7 +134,14 @@ func TestSchemaInstaller(t *testing.T) {
 
 func TestBundleApplyScope(t *testing.T) {
 	c := config(t)
-	want := map[string][]string{intent.OperatorNamespace: {Operator, AccessController, NetworkController, PermissionController}, Editor: {Editor}, Updater: {Updater}}
+	want := map[string][]string{intent.OperatorNamespace: {Operator, AccessController, NetworkController}}
+	if distribution.Includes("editor") {
+		want[intent.OperatorNamespace] = append(want[intent.OperatorNamespace], PermissionController)
+		want[Editor] = []string{Editor}
+	}
+	if distribution.Includes("updater") {
+		want[Updater] = []string{Updater}
+	}
 	for _, o := range platformResources(c) {
 		if o.Kind != "Role" {
 			continue
@@ -163,8 +173,13 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		OperatorSync:         {"kustomizations"},
 		SelfUpdate:           {"ocirepositories"},
 	}
+	if !distribution.Includes("editor") {
+		delete(reads, PermissionController)
+	}
 	grantReader := false
-	for _, o := range slices.Concat(operatorResources(nil), statusControllers(), selfUpdateResources(true)) {
+	c := platformConfig(t)
+	c.Cluster.Operator.SelfUpdate = true
+	for _, o := range BindingResources(c, nil, nil) {
 		if o.Kind == "Role" && o.Metadata.Name == PermissionController && o.Metadata.Namespace == intent.DefaultSync {
 			rules := o.Fields["rules"].([]kubernetes.Fields)
 			if len(rules) != 1 || !slices.Equal(rules[0]["resources"].([]string), []string{"roles", "rolebindings"}) ||
@@ -216,7 +231,7 @@ func TestControllerReadsAndDelegation(t *testing.T) {
 		}
 		delete(reads, o.Metadata.Name)
 	}
-	if !grantReader || len(reads) != 0 {
+	if grantReader != distribution.Includes("editor") || len(reads) != 0 {
 		t.Fatal("missing controller reads", reads)
 	}
 }

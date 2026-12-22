@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/theking90000/chomage/configuration/intent"
+	"github.com/theking90000/chomage/distribution"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -14,16 +15,30 @@ type PlatformComponent struct {
 	Namespace, Name, Installer, Chart, Image string
 }
 
-// Bootstrap authorizes this inventory. A bundle cannot select its own installers.
+// The distribution selects components. Only bootstrap can authorize a
+// component's installer, placement and grants. None come from the OCI bundle.
+var componentPolicies = map[string]struct {
+	namespace, name, installer, chart string
+	resources                         func(intent.Config) []kubernetes.Object
+}{
+	"operator":   {intent.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, operatorResources},
+	"access":     {intent.OperatorNamespace, AccessController, OperatorInstaller, intent.OperatorPackage, accessResources},
+	"network":    {intent.OperatorNamespace, NetworkController, OperatorInstaller, intent.OperatorPackage, networkResources},
+	"permission": {intent.OperatorNamespace, PermissionController, OperatorInstaller, intent.OperatorPackage, permissionResources},
+	"editor":     {Editor, Editor, EditorInstaller, "editor", editorResources},
+	"updater":    {Updater, Updater, UpdaterInstaller, "updater", updaterResources},
+}
+
 func PlatformComponents() []PlatformComponent {
-	return []PlatformComponent{
-		{intent.OperatorNamespace, Operator, OperatorInstaller, intent.OperatorPackage, "operator"},
-		{intent.OperatorNamespace, AccessController, OperatorInstaller, intent.OperatorPackage, "access"},
-		{intent.OperatorNamespace, NetworkController, OperatorInstaller, intent.OperatorPackage, "network"},
-		{intent.OperatorNamespace, PermissionController, OperatorInstaller, intent.OperatorPackage, "permission"},
-		{Editor, Editor, EditorInstaller, "editor", "editor"},
-		{Updater, Updater, UpdaterInstaller, "updater", "updater"},
+	var components []PlatformComponent
+	for _, image := range distribution.Components() {
+		p, ok := componentPolicies[image]
+		if !ok {
+			panic("missing bootstrap policy for " + image)
+		}
+		components = append(components, PlatformComponent{p.namespace, p.name, p.installer, p.chart, image})
 	}
+	return components
 }
 
 // ValidRelease applies the same installer and placement constraints to a
@@ -122,11 +137,15 @@ func platformResources(c intent.Config) []kubernetes.Object {
 		"interval": "1m", "timeout": "5m", "path": "./crds", "prune": false, "wait": true, "deletionPolicy": "Orphan",
 		"sourceRef": fields{"kind": "OCIRepository", "name": name}, "serviceAccountName": CRDInstaller,
 	}
+	substitutions := fields{"registry": registry.Repository, "workloadNamespace": intent.DefaultWorkloads}
+	if distribution.Includes("editor") {
+		substitutions["binding"] = intent.DefaultSync + "/" + Binding
+	}
 	sync := fields{
 		"dependsOn": []fields{{"name": intent.CRDSource}},
 		"interval":  "1m", "timeout": "5m", "path": "./components", "prune": true, "wait": true, "deletionPolicy": "Orphan",
 		"sourceRef": fields{"kind": "OCIRepository", "name": name}, "serviceAccountName": name,
-		"postBuild": fields{"substitute": fields{"registry": registry.Repository, "workloadNamespace": intent.DefaultWorkloads, "binding": intent.DefaultSync + "/" + Binding}},
+		"postBuild": fields{"substitute": substitutions},
 	}
 	if registry.Credential != "" {
 		source["secretRef"] = fields{"name": RegistrySecret}

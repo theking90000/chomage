@@ -1,0 +1,6 @@
+[
+  {"application": "core", "images": ["operator", "access"], "required": true},
+  {"application": "networking", "images": ["network"], "required": true},
+  {"application": "editor", "images": ["permission", "editor"]},
+  {"application": "updater", "images": ["updater"], "requires": ["editor"]}
+]

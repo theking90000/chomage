@@ -38,12 +38,9 @@ func platformBundle(t *testing.T, omit string) []byte {
 	for path, data := range distribution.Schemas() {
 		add("crds/"+filepath.Base(path), data)
 	}
-	files, err := filepath.Glob("../../../distribution/components/*.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	pin := regexp.MustCompile(`__[A-Z_]+_DIGEST__`)
-	for _, path := range files {
+	for _, image := range distribution.Components() {
+		path := filepath.Join("../../../distribution/components", image+".yaml")
 		if filepath.Base(path) == omit {
 			continue
 		}
@@ -61,6 +58,12 @@ func platformBundle(t *testing.T, omit string) []byte {
 		t.Fatal(err)
 	}
 	return layer.Bytes()
+}
+
+func TestPlatformTemplates(t *testing.T) {
+	if err := checkBundle(platformBundle(t, "")); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCheckPlatformPin(t *testing.T) {
