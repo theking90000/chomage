@@ -15,11 +15,11 @@
   <a href="https://chomage.dev/">chomage.dev</a>
 </p>
 
-<h3 align="center">Your entire infrastructure in one private Git repository</h3>
+### Your entire infrastructure in one private Git repository
 
-Describe your servers, networks and applications in plain YAML.
+Chomage is a GitOps tool for declarative infrastructure management. You define the desired state in plain YAML.
 
-Chomage sets up a complete Kubernetes cluster on your own servers and continuously deploys your applications from Git.
+Run the CLI to enroll machines and configure encrypted WireGuard networks. Chomage and Flux continuously reconcile your Kubernetes applications with the state declared in Git.
 
 ## Chomage components
 
