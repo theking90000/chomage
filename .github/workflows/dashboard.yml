@@ -11,4 +11,4 @@ jobs:
     uses: ./.github/workflows/image.yml
     with:
       name: dashboard
-      file: applications/chomage/dashboard/Containerfile
+      file: applications/dashboard/Containerfile

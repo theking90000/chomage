@@ -10,11 +10,11 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path("applications/chomage")
+ROOT = Path("distribution")
 REGISTRY = "ghcr.io/" + os.environ["GITHUB_REPOSITORY"].lower()
 REPO = REGISTRY + "/releases/chomage"
 COMMIT = os.environ["GITHUB_SHA"]
-COMPONENTS = sorted(path.stem for path in (ROOT / "release/components").glob("*.yaml"))
+COMPONENTS = sorted(path.stem for path in (ROOT / "components").glob("*.yaml"))
 VERSION = "org.opencontainers.image.version"
 INPUTS = "dev.chomage.inputs"
 
@@ -59,16 +59,21 @@ def manifest(ref, optional=False):
     return digest, json.loads(result.stdout)
 
 
+def application(name):
+    # The core chart and image retain their published operator name.
+    return Path("applications") / ("core" if name == "operator" else name)
+
+
 PACKAGES = {
     "editor": ["configuration/editor", "integrations/gitaccess"],
-    "operator": ["integrations/flux/source"],
+    "operator": ["applications/core/operator", "integrations/flux/source"],
     "updater": ["configuration/editor", "integrations/flux/release", "integrations/flux/resources",
                 "integrations/flux/source", "integrations/kubernetes"],
 }
 
 
 def image_paths(name):
-    packages = [ROOT / name, "configuration/intent", *PACKAGES[name]]
+    packages = [application(name), "configuration/intent", *PACKAGES[name]]
     return ["Makefile", "go.mod", "go.sum", *(f":(glob){pkg}/*.go" for pkg in packages),
             ":(glob,exclude)**/*_test.go"]
 
@@ -76,7 +81,7 @@ def image_paths(name):
 def image_tag(name):
     # Hash the same tracked inputs that build() checks out for this binary.
     files = subprocess.check_output(["git", "ls-files", "-s", "-z", "--",
-                                     ".github/go-version", ROOT / name / "Dockerfile",
+                                     ".github/go-version", application(name) / "Dockerfile",
                                      *image_paths(name)])
     return "src-" + hashlib.sha256(files).hexdigest()
 
@@ -92,7 +97,7 @@ def build(arch):
             run("make", name, cwd=src)
             metadata = src / "metadata.json"
             run("docker", "buildx", "build", "--platform", f"linux/{arch}",
-                "--file", ROOT / name / "Dockerfile", "--metadata-file", metadata,
+                "--file", application(name) / "Dockerfile", "--metadata-file", metadata,
                 "--label", "org.opencontainers.image.source=https://github.com/" + os.environ["GITHUB_REPOSITORY"],
                 "--output", f"type=image,name={REGISTRY}/images/{name},push-by-digest=true,name-canonical=true,push=true",
                 src / "bin")
@@ -113,7 +118,7 @@ def assemble_images():
 
 
 def chart_version(name):
-    tree = output("git", "rev-parse", f"HEAD:{ROOT}/{name}/chart")
+    tree = output("git", "rev-parse", f"HEAD:{application(name)}/chart")
     return "0.0.0-h" + tree
 
 
@@ -121,7 +126,7 @@ def inputs():
     require(COMPONENTS and all(re.fullmatch(r"[a-z][a-z0-9-]*", name) for name in COMPONENTS),
             "Expected component files named after their charts")
     parts = [check_version((ROOT / "VERSION").read_text().strip()),
-             output("git", "rev-parse", f"HEAD:{ROOT}/release", f"HEAD:{ROOT}/crds")]
+             output("git", "rev-parse", f"HEAD:{ROOT}/components", f"HEAD:{ROOT}/crds")]
     parts.extend(image_tag(name) for name in COMPONENTS)
     parts.extend(chart_version(name) for name in COMPONENTS)
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
@@ -180,7 +185,7 @@ def chart(name, work):
     status = "reused"
     if not digest:
         status = "published"
-        run("helm", "package", ROOT / name / "chart", "--version", version, "-d", work)
+        run("helm", "package", application(name) / "chart", "--version", version, "-d", work)
         run("helm", "push", work / filename, f"oci://{REGISTRY}/charts")
         digest, descriptor = manifest(ref)
     # Render the actual registry artifact, including on a cache hit.
@@ -219,7 +224,7 @@ def render(bundle, pins, archives):
         image = json.loads(values)["image"]
         require(image["repository"] == f"{REGISTRY}/images/{name}" and
                 image["digest"] == pins[key + "_IMAGE"], f"Wrong image for {name}")
-        run("helm", "lint", ROOT / name / "chart", "-f", "-", input=values, text=True)
+        run("helm", "lint", application(name) / "chart", "-f", "-", input=values, text=True)
         rendered = run("helm", "template", spec["releaseName"], archives[name],
                        "--namespace", release["metadata"]["namespace"], "-f", "-",
                        input=values, stdout=subprocess.PIPE, text=True).stdout
@@ -246,7 +251,7 @@ def publish(work):
         pins[name.upper() + "_CHART"], archives[name] = chart(name, work)
 
     bundle = work / "bundle"
-    shutil.copytree(ROOT / "release", bundle)
+    shutil.copytree(ROOT / "components", bundle / "components")
     shutil.copytree(ROOT / "crds", bundle / "crds")
     definitions = sorted((bundle / "crds").glob("*.yaml"))
     require(definitions, "Missing Chomage API definitions")

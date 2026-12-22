@@ -13,11 +13,11 @@ import (
 
 // A new CLI must be able to select the bundle published from its own tree.
 func TestPlatformTemplates(t *testing.T) {
-	const root = "../../../applications/chomage/"
+	const root = "../../../distribution/"
 	seen := map[string]bool{}
 	pin := regexp.MustCompile(`__[A-Z_]+_DIGEST__`)
 	for dir, validate := range map[string]func(map[string]any) bool{
-		"crds": definition, "release/components": component,
+		"crds": definition, "components": component,
 	} {
 		files, err := filepath.Glob(root + dir + "/*.yaml")
 		if err != nil {

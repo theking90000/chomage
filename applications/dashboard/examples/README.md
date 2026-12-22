@@ -19,4 +19,4 @@ spec:
 
 Review and run bootstrap to prepare the dedicated namespace and apply the grant for the live Application UID. Open the console through a [private port forward](../chart/README.md).
 
-For editing, set `spec.values.editing: true` and review additional [Permission](../../../../docs/resources/permission.md) rules. Patching an application needs `get` and `patch` on `applications`. Creating one requires `create`. Named groups additionally need the corresponding verb on `applications/namespace` with the group in `resourceNames`. Grant only the intended resources. The editor grant authorizes changing deployed code, even when the dashboard UI presents a narrower form.
+For editing, set `spec.values.editing: true` and review additional [Permission](../../../docs/resources/permission.md) rules. Patching an application needs `get` and `patch` on `applications`. Creating one requires `create`. Named groups additionally need the corresponding verb on `applications/namespace` with the group in `resourceNames`. Grant only the intended resources. The editor grant authorizes changing deployed code, even when the dashboard UI presents a narrower form.

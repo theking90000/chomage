@@ -52,7 +52,7 @@ A Chomage resource can earn its place by removing duplicated facts, expressing a
 Consider how an ordinary [Application](docs/resources/application.md) reaches a running workload.
 
 1. The user declares an Application in Git. Flux syncs it into Kubernetes.
-2. The [Application controller](applications/chomage/operator/application.go) derives and maintains an owned HelmRelease. It observes the release to report Application status.
+2. The [Application controller](applications/core/operator/application.go) derives and maintains an owned HelmRelease. It observes the release to report Application status.
 3. Flux reconciles the release through Helm. Kubernetes controllers maintain the resulting workloads.
 
 The Application controller never runs Helm itself. A missing HelmRelease can be rebuilt from the Application and its dependencies. A missing Pod is repaired by the workload controller. Each owner can act without replaying the original installation.
@@ -131,7 +131,7 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 `Application/chomage → pinned OCI bundle → CRDs and component releases → operator and editor`
 
 - `chomage init` creates recovery material without a platform pin. Editing the selected private Registry with `chomage create registry` can propose the first missing pin. Preserve existing pins during discovery.
-- Keep charts portable. Declare placement in the [bundle](applications/chomage/release/components/). Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
+- Keep charts portable. Declare placement in the [bundle](distribution/components/). Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
 - Flux Kustomizations in `chomage-sync` apply cluster-wide CRDs without pruning before syncing components and declarations.
 - Operator workloads run in `chomage-system` and the editor in `chomage-editor`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
 - Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
@@ -161,9 +161,9 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 
 | Question | Start here |
 |---|---|
-| What can a user declare? | [Resource reference](docs/resources/README.md) · [Loader](configuration/intent/) · [CRDs](applications/chomage/crds/) |
+| What can a user declare? | [Resource reference](docs/resources/README.md) · [Loader](configuration/intent/) · [CRDs](distribution/crds/) |
 | Who acts on a change? | [Components](docs/components/README.md) · [Ownership](docs/ownership.md) · [Flux delivery](integrations/flux/delivery/README.md) |
-| How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/chomage/editor/) · [Transactions](configuration/editor/) · [Git](integrations/gitaccess/) |
+| How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/editor/) · [Transactions](configuration/editor/) · [Git](integrations/gitaccess/) |
 | How does bootstrap work? | [CLI](infrastructure/bootstrap/main.go) · [Installation](infrastructure/bootstrap/installation/) · [Networking](infrastructure/networking/) · [Grants](integrations/flux/resources/) · [Verification](integrations/flux/delivery/) |
 | How do I operate an instance? | [Diagnose convergence](docs/cli/diagnose.md) · [Reset a lab platform](tests/reset-platform.md) · [Recover](docs/cli/recovery-check.md) |
 | How do I publish? | [Build and promote](.github/RELEASING.md) · [Build planning](.github/platform.py) |

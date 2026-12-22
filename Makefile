@@ -8,7 +8,7 @@ build:
 	ln -sfn bootstrap bin/chomage
 
 editor operator updater:
-	$(BUILD) -mod=readonly -o bin/chomage-$@ ./applications/chomage/$@
+	$(BUILD) -mod=readonly -o bin/chomage-$@ ./applications/$(patsubst operator,core/operator,$@)
 
 test:
 	$(GO) test -count=1 ./...

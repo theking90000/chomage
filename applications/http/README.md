@@ -1,6 +1,6 @@
 # Private HTTP application
 
-[welcome.yaml](examples/welcome.yaml) declares the [HTTP chart](chart/) from the [`chomage` Registry](../../../docs/resources/registry.md#example). Copy the [Application](../../../docs/resources/application.md#example) into your instance, run `chomage --validate` from its root, then commit and push to `main`.
+[welcome.yaml](examples/welcome.yaml) declares the [HTTP chart](chart/) from the [`chomage` Registry](../../docs/resources/registry.md#example). Copy the [Application](../../docs/resources/application.md#example) into your instance, run `chomage --validate` from its root, then commit and push to `main`.
 
 The chart serves the public `spec.values.message` at `/message.txt` on a ClusterIP Service. For a release named `welcome` in the same namespace, the in-cluster address is `http://welcome/message.txt`. A message edit updates the ConfigMap. Kubelet refreshes the mounted file asynchronously, so check the HTTP response separately from the reconciled Git revision.
 
@@ -19,7 +19,7 @@ If a Machine name and hostname differ, leave `machine` unset. The chart has no s
 With Helm and PyYAML installed, run the following command from the product repository root.
 
 ```sh
-python3 applications/catalog/http/chart-tests/check.py
+python3 applications/http/chart-tests/check.py
 ```
 
 The test lints and packages the chart, renders the example’s public values and checks scheduling, rollout behavior, isolation and schema validation. It does not contact a cluster.

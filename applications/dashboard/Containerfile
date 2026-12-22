@@ -4,10 +4,10 @@ ARG BUILDPLATFORM
 ARG TARGET_BASE=docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 FROM --platform=${BUILDPLATFORM} docker.io/library/node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web
 WORKDIR /src
-COPY applications/chomage/dashboard/frontend/package.json applications/chomage/dashboard/frontend/package-lock.json ./
+COPY applications/dashboard/frontend/package.json applications/dashboard/frontend/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund --no-update-notifier --fetch-retries=1 --fetch-retry-mintimeout=1000
-COPY applications/chomage/dashboard/frontend/index.html applications/chomage/dashboard/frontend/tsconfig.json ./
-COPY applications/chomage/dashboard/frontend/src/ ./src/
+COPY applications/dashboard/frontend/index.html applications/dashboard/frontend/tsconfig.json ./
+COPY applications/dashboard/frontend/src/ ./src/
 RUN --network=none npm run build
 
 FROM --platform=${BUILDPLATFORM} docker.io/library/golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS server
@@ -18,10 +18,10 @@ RUN go mod download && go mod verify
 COPY configuration/intent/ ./configuration/intent/
 COPY configuration/editor/ ./configuration/editor/
 COPY integrations/flux/source/ ./integrations/flux/source/
-COPY applications/chomage/dashboard/backend/ ./applications/chomage/dashboard/backend/
+COPY applications/dashboard/backend/ ./applications/dashboard/backend/
 ARG TARGETARCH
 RUN --network=none GOOS=linux GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" \
-    -o /out/dashboard ./applications/chomage/dashboard/backend
+    -o /out/dashboard ./applications/dashboard/backend
 
 FROM ${TARGET_BASE} AS target
 FROM scratch

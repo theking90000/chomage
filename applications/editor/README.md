@@ -1,14 +1,14 @@
 # Chomage editor
 
-The editor reads the instance's `main` branch and publishes reviewed transactions. It is the only platform workload with the cluster Git writer. The CLI works independently using its own checkout and bootstrap identity. Both use [resource transactions](../../../configuration/editor/) and [Git publication](../../../integrations/gitaccess/).
+The editor reads the instance's `main` branch and publishes reviewed transactions. It is the only platform workload with the cluster Git writer. The CLI works independently using its own checkout and bootstrap identity. Both use [resource transactions](../../configuration/editor/) and [Git publication](../../integrations/gitaccess/).
 
 ## Access
 
-Bootstrap isolates the runtime and installer in `chomage-editor`. Bootstrap grants the [updater](../../../docs/resources/update-policy.md) Application patch access. Ordinary Applications have no default access. Declare a [Permission](../../../docs/resources/permission.md) for a trusted Application and run bootstrap. The ingress policy allows HTTPS from `chomage-updater` and application namespaces with the `chomage.dev/application` label. Access to declarations requires an explicit grant.
+Bootstrap isolates the runtime and installer in `chomage-editor`. Bootstrap grants the [updater](../../docs/resources/update-policy.md) Application patch access. Ordinary Applications have no default access. Declare a [Permission](../../docs/resources/permission.md) for a trusted Application and run bootstrap. The ingress policy allows HTTPS from `chomage-updater` and application namespaces with the `chomage.dev/application` label. Access to declarations requires an explicit grant.
 
 Use `https://chomage-editor.chomage-editor.svc` with `ca.crt` from ConfigMap `chomage-editor-tls` in `chomage-editor`. Fetch this public certificate through the Kubernetes API with a projected API token and the cluster CA. Project a separate ServiceAccount token with audience `chomage-editor`. Reload credentials and refresh the certificate on rotation. Send the editor token as a Bearer credential only to the verified service. Never forward a ServiceAccount token to a browser.
 
-[TokenReview](https://kubernetes.io/docs/concepts/security/service-accounts/) verifies the caller. For each permission the editor sends a [SubjectAccessReview](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/) with the authenticated identity, groups and extra attributes. Checks target the `editor.chomage.dev` group, version `v1`, the instance sync namespace and the [resource's plural name](../../../docs/resources/README.md). This group exists solely for authorization. It grants no direct writes to the live `chomage.dev` objects.
+[TokenReview](https://kubernetes.io/docs/concepts/security/service-accounts/) verifies the caller. For each permission the editor sends a [SubjectAccessReview](https://kubernetes.io/docs/reference/kubernetes-api/definitions/subject-access-review-v1-authorization/) with the authenticated identity, groups and extra attributes. Checks target the `editor.chomage.dev` group, version `v1`, the instance sync namespace and the [resource's plural name](../../docs/resources/README.md). This group exists solely for authorization. It grants no direct writes to the live `chomage.dev` objects.
 
 ### Permissions
 
@@ -59,4 +59,4 @@ A stale revision or invalidated approval returns HTTP 409. Refresh and review th
 
 ## Packaging
 
-Run `make editor` to compile the server. Build the [image](Dockerfile) from the product root. It runs Git and OpenSSH with the pinned host key and separate reader and writer profiles. The [chart](chart/) uses a single replica with a read-only root filesystem and temporary scratch storage. The [platform release](../release/components/editor.yaml) supplies the binding, registry and image digest.
+Run `make editor` to compile the server. Build the [image](Dockerfile) from the product root. It runs Git and OpenSSH with the pinned host key and separate reader and writer profiles. The [chart](chart/) uses a single replica with a read-only root filesystem and temporary scratch storage. The [platform release](../../distribution/components/editor.yaml) supplies the binding, registry and image digest.

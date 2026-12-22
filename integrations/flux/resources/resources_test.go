@@ -34,7 +34,7 @@ func TestSchemaInstaller(t *testing.T) {
 			t.Fatal("bootstrap must not install schemas directly")
 		}
 	}
-	files, err := filepath.Glob("../../../applications/chomage/crds/*.yaml")
+	files, err := filepath.Glob("../../../distribution/crds/*.yaml")
 	if err != nil || len(files) == 0 || len(names) != len(files) {
 		t.Fatal("schema files and installer grants disagree", err)
 	}

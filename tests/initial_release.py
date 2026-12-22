@@ -21,7 +21,7 @@ import yaml
 from init_recovery import TOOL, environment, invoke
 
 PREFIX = "/v2/mirror/team/releases/chomage/"
-ROOT = Path(__file__).resolve().parents[1] / "applications/chomage"
+ROOT = Path(__file__).resolve().parents[1] / "distribution"
 
 
 def digest(data):
@@ -97,7 +97,7 @@ class Registry(BaseHTTPRequestHandler):
 def archive(component=None, kind=None, **changes):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
-        for path in [*(ROOT / "release/components").glob("*.yaml"), *(ROOT / "crds").glob("*.yaml")]:
+        for path in [*(ROOT / "components").glob("*.yaml"), *(ROOT / "crds").glob("*.yaml")]:
             # Supply deterministic fixture digests in place of release inputs.
             data = re.sub(rb"__[A-Z_]+_DIGEST__", lambda match: digest(match[0]).encode(), path.read_bytes())
             if path.stem == component:

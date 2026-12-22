@@ -12,7 +12,7 @@ When adding a local Go dependency to a component, include it in `image_paths` or
 
 ## Publish a candidate
 
-Check [VERSION](../applications/chomage/VERSION). Multiple candidates may share a version. Choose a new `X.Y.Z` before building a replacement for an already promoted version.
+Check [VERSION](../distribution/VERSION). Multiple candidates may share a version. Choose a new `X.Y.Z` before building a replacement for an already promoted version.
 
 ```sh
 git status --short --branch

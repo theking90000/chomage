@@ -7,7 +7,7 @@ The dashboard is a React and TypeScript application. Vite produces static assets
 Use a Node.js version matching `package.json`, such as 22.22.2 or 24.15.0. From this directory, run the following commands.
 
 ```sh
-export npm_config_cache="$PWD/../../../../.cache/npm"
+export npm_config_cache="$PWD/../../../.cache/npm"
 npm ci --ignore-scripts
 npm test
 npm run build
