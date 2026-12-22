@@ -20,6 +20,7 @@ import (
 	auth "k8s.io/api/authentication/v1"
 	authz "k8s.io/api/authorization/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -314,23 +315,22 @@ func additional(before, after specs, ops []transactions.Operation) ([]permission
 				extra = append(extra, check)
 			}
 		case catalog.GroupKind{Group: updaterapi.Group, Kind: "UpdatePolicy"}:
-			// Only the workstation can delegate or withdraw platform publication.
-			// This includes creating or deleting a policy carrying the grant.
-			if (old["allowPlatformUpdate"] == true) != (next["allowPlatformUpdate"] == true) {
-				return nil, errAccess
-			}
 			// Choosing an automatic track changes what code runs. Check both
 			// sides so adding or removing targets requires the same authority.
-			for _, all := range []specs{before, after} {
-				if all[id]["mode"] != "Automatic" {
+			var delegates [2]bool
+			for i, all := range []specs{before, after} {
+				if all[id] == nil {
 					continue
 				}
-				targets, ok := all[id]["applications"].([]any)
-				if !ok {
+				var policy updaterapi.UpdatePolicy
+				if runtime.DefaultUnstructuredConverter.FromUnstructured(all[id], &policy) != nil {
 					return nil, errAccess
 				}
-				for _, target := range targets {
-					name, _ := target.(string)
+				delegates[i] = policy.AutomaticPlatform()
+				if policy.Mode != "Automatic" {
+					continue
+				}
+				for _, name := range policy.Applications {
 					app := distribution.ID("Application", name)
 					if all[app] == nil {
 						return nil, errAccess
@@ -345,6 +345,10 @@ func additional(before, after specs, ops []transactions.Operation) ([]permission
 						}
 					}
 				}
+			}
+			// Only the workstation can delegate or withdraw platform publication.
+			if delegates[0] != delegates[1] {
+				return nil, errAccess
 			}
 		case catalog.GroupKind{Group: coreapi.Group, Kind: "Registry"}:
 			if platformRegistry(before, id.Name) || platformRegistry(after, id.Name) {

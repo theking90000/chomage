@@ -146,7 +146,7 @@ func (e editorClient) update(ctx context.Context, result observation, current fu
 	for _, item := range snapshot.Resources {
 		declarations[item.ID()] = item
 	}
-	// Match the entire policy, including its delegation, so revocation in Git
+	// Match the entire policy, including its targets and mode, so revocation in Git
 	// takes effect even before Flux syncs it or bootstrap withdraws the grant.
 	for _, o := range []*object{policy, registry, app} {
 		id := resources.ResourceID{Group: o.GroupVersionKind().Group, Kind: o.GetKind(), Name: o.GetName()}

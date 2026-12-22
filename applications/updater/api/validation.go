@@ -35,29 +35,22 @@ func (p UpdatePolicy) Validate() error {
 	if p.Mode != "Notify" && p.Mode != "Automatic" {
 		return errors.New("mode must be Notify or Automatic")
 	}
-	if p.AllowPlatformUpdate && !p.AutomaticPlatform() {
-		return errors.New("allowPlatformUpdate requires Automatic mode and Application/chomage as a target")
-	}
 	if d, err := time.ParseDuration(p.Interval); err != nil || d <= 0 {
 		return errors.New("interval must be a positive duration")
 	}
 	return p.Track.Validate()
 }
 
+// AutomaticPlatform reports whether the policy requests new platform pins
+// in Git. Deployment remains a separate decision.
 func (p UpdatePolicy) AutomaticPlatform() bool {
 	return p.Mode == "Automatic" && slices.Contains(p.Applications, coreapi.PlatformName)
-}
-
-// DelegatesPlatform authorizes requesting a new Git pin. Deploying the
-// selected digest remains a separate decision.
-func (p UpdatePolicy) DelegatesPlatform() bool {
-	return p.AllowPlatformUpdate && p.AutomaticPlatform()
 }
 
 // PlatformDelegated derives the bootstrap grant from the validated policies.
 func PlatformDelegated(policies map[string]UpdatePolicy) bool {
 	for _, p := range policies {
-		if p.DelegatesPlatform() {
+		if p.AutomaticPlatform() {
 			return true
 		}
 	}

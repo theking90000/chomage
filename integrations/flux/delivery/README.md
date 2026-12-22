@@ -53,7 +53,7 @@ Bootstrap sets up a dedicated `chomage-editor` namespace. Only the editor instal
 
 ## Updater authority
 
-The [updater](../resources/updater.go) runs in `chomage-updater` with its own installer and runtime accounts. It writes Registry and UpdatePolicy status. It can read approved pull credentials and request Application edits through the editor. Its default-group Application patch grant includes package and values changes. The editor limits its named-group changes to pins and rejects changes to isolated clients. Bootstrap grants access to patch `Application/chomage` only when an automatic UpdatePolicy for `chomage` enables `spec.allowPlatformUpdate`. The operator's separate `Cluster.spec.operator.selfUpdate` delegation controls whether it can deploy a Git-selected platform digest.
+The [updater](../resources/updater.go) runs in `chomage-updater` with its own installer and runtime accounts. It writes Registry and UpdatePolicy status. It can read approved pull credentials and request Application edits through the editor. Its default-group Application patch grant includes package and values changes. The editor limits its named-group changes to pins and rejects changes to isolated clients. Bootstrap grants access to patch `Application/chomage` only when an automatic UpdatePolicy includes `chomage`. The operator's separate `Cluster.spec.operator.selfUpdate` delegation controls whether it can deploy a Git-selected platform digest.
 
 ## Verification limits
 

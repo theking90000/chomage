@@ -50,7 +50,7 @@ func platformDeclarations() (*object, *object, *object) {
 	return policy, registry, app
 }
 
-func TestPlatformPublicationDisabled(t *testing.T) {
+func TestPlatformPublicationFollowsPolicyMode(t *testing.T) {
 	policy, registry, app := platformDeclarations()
 	app.Object["status"] = fields{"observedGeneration": int64(2), "conditions": []any{fields{
 		"type": "Ready", "observedGeneration": int64(2), "status": "True", "reason": "Reconciled",
@@ -64,19 +64,29 @@ func TestPlatformPublicationDisabled(t *testing.T) {
 		return a, nil
 	}}
 	key := client.ObjectKeyFromObject(policy)
-	if _, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
+	check := func(reason string) {
+		t.Helper()
+		if _, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatal(err)
+		}
+		if err := k.Get(t.Context(), key, policy); err != nil {
+			t.Fatal(err)
+		}
+		var state policyStatus
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(policy.Object["status"].(fields), &state); err != nil {
+			t.Fatal(err)
+		}
+		if len(state.Applications) != 1 || state.Applications[0].Reason != reason || state.Applications[0].AvailableDigest == "" {
+			t.Fatalf("unexpected platform status %+v", state)
+		}
+	}
+	// Only Automatic should attempt publication. The fixture has no editor CA.
+	check("EditorUnavailable")
+	policy.Object["spec"].(fields)["mode"] = "Notify"
+	if err := k.Update(t.Context(), policy); err != nil {
 		t.Fatal(err)
 	}
-	if err := k.Get(t.Context(), key, policy); err != nil {
-		t.Fatal(err)
-	}
-	var state policyStatus
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(policy.Object["status"].(fields), &state); err != nil {
-		t.Fatal(err)
-	}
-	if len(state.Applications) != 1 || state.Applications[0].Reason != "PlatformUpdatesDisabled" || state.Applications[0].AvailableDigest == "" {
-		t.Fatalf("unexpected platform status %+v", state)
-	}
+	check("UpdateAvailable")
 }
 
 func TestIndependentTargetsAndStatusConvergence(t *testing.T) {
@@ -187,7 +197,6 @@ func TestEditorTransaction(t *testing.T) {
 
 func TestPlatformEditorTransaction(t *testing.T) {
 	policy, registry, app := platformDeclarations()
-	policy.Object["spec"].(fields)["allowPlatformUpdate"] = true
 	testTransaction(t, policy, registry, app)
 }
 
@@ -210,7 +219,9 @@ func testTransaction(t *testing.T, policy, registry, app *object) {
 			items := []resources.Resource[fields]{
 				distribution.NewResource("Application", name, git),
 				distribution.NewResource("Registry", "community", registry.Object["spec"].(fields)),
-				distribution.NewResource("UpdatePolicy", "weekly", gitPolicy),
+			}
+			if gitPolicy != nil {
+				items = append(items, distribution.NewResource("UpdatePolicy", "weekly", gitPolicy))
 			}
 			json.NewEncoder(w).Encode(fields{"resources": items, "revision": "base"})
 			return w.Result(), nil
@@ -245,18 +256,17 @@ func testTransaction(t *testing.T, policy, registry, app *object) {
 			t.Fatalf("got %+v, expected %s", got, want)
 		}
 	}
-	if name == coreapi.PlatformName {
-		// Revocation in Git must stop publication while the live object
-		// and the updater's editor grant still authorize it.
-		delete(gitPolicy, "allowPlatformUpdate")
-		check(true, "WaitingForGit")
-	}
+	// Withdrawal in Git stops publication before Flux syncs the live policy.
+	currentPolicy := gitPolicy
+	gitPolicy = nil
+	check(true, "WaitingForGit")
+	gitPolicy = currentPolicy
+	gitPolicy["applications"] = []any{"other"}
+	check(true, "WaitingForGit")
+	gitPolicy["applications"] = []any{"other", name}
 	gitPolicy["mode"] = "Notify"
 	check(true, "WaitingForGit")
 	gitPolicy["mode"] = "Automatic"
-	if name == coreapi.PlatformName {
-		gitPolicy["allowPlatformUpdate"] = true
-	}
 	previewGroup = updaterapi.Group
 	check(true, "PreviewMismatch")
 	previewGroup = coreapi.Group

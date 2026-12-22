@@ -184,8 +184,6 @@ exit 1
                 child.sendline()
                 child.expect_exact(b"Mode (Notify or Automatic) [Notify] ")
                 child.sendline(b"Automatic")
-                child.expect_exact(b"(UpdatePolicy.spec.allowPlatformUpdate)? [y/N] ")
-                child.sendline(b"y")
                 child.expect_exact(b"(Cluster.spec.operator.selfUpdate)? [y/N] ")
                 child.sendline(b"y")
         if answer:
@@ -259,7 +257,7 @@ exit 1
             policy, = policies
             assert policy["kind"] == "UpdatePolicy" and policy["metadata"]["name"] == "chomage"
             assert policy["spec"] == {"applications": ["chomage"], "track": {"semver": "patch"},
-                                      "interval": "12h", "mode": "Automatic", "allowPlatformUpdate": True}
+                                      "interval": "12h", "mode": "Automatic"}
         else:
             assert not policies
         assert app["spec"] == {"package": {"registry": "chomage", "name": "releases/chomage"}, "version": version,

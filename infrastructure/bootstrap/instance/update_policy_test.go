@@ -24,7 +24,7 @@ func TestUpdatePolicy(t *testing.T) {
 		"stable": policy,
 		"platform": {
 			Applications: []string{coreapi.PlatformName}, Track: updaterapi.UpdateTrack{Tag: "main"},
-			Interval: "12h", Mode: "Automatic", AllowPlatformUpdate: true,
+			Interval: "12h", Mode: "Automatic",
 		},
 	}
 	if !distribution.Includes("updater") {
@@ -38,7 +38,7 @@ func TestUpdatePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := Compile(files)
-	if err != nil || loaded.Cluster.Operator.SelfUpdate || !reflect.DeepEqual(loaded.UpdatePolicies, c.UpdatePolicies) || loaded.Applications["welcome"].Digest != app.Digest {
+	if err != nil || !updaterapi.PlatformDelegated(loaded.UpdatePolicies) || loaded.Cluster.Operator.SelfUpdate || !reflect.DeepEqual(loaded.UpdatePolicies, c.UpdatePolicies) || loaded.Applications["welcome"].Digest != app.Digest {
 		t.Fatal("failed to restore updater declarations", err)
 	}
 	if _, err := Declare(files, "UpdatePolicy", "overlap", policy); err == nil {
@@ -86,7 +86,7 @@ spec:
 		{"1.x", "1.x || a b || 2.x"}, {"semver: \"1.x\"", "tag: latest, semver: minor"},
 		{"12h", "0s"}, {"Automatic", "Review"}, {"semver: \"1.x\"", "tag: host/tag"},
 		{"Automatic", "Automatic\n  allowPlatformUpdate: true"},
-		{"Automatic", "Automatic\n  allowPlatformUpdate: \"false\""},
+		{"Automatic", "Automatic\n  allowPlatformUpdate: false"},
 	} {
 		files["policy.yaml"] = []byte(strings.Replace(policy, change[0], change[1], 1))
 		reject(t, files)

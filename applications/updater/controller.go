@@ -94,11 +94,7 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 			state, _, message := source.ApplicationStatus(apps[i].Object)
 			switch state {
 			case "Ready":
-				if result.Name == coreapi.PlatformName && !p.DelegatesPlatform() {
-					results[i] = result.with("False", "PlatformUpdatesDisabled", "Set spec.allowPlatformUpdate on this UpdatePolicy and run chomage to grant platform publication")
-				} else {
-					results[i] = c.publish(ctx, policy, apps[i], registries[i], &approved, result)
-				}
+				results[i] = c.publish(ctx, policy, apps[i], registries[i], &approved, result)
 			case "Failed", "Blocked":
 				results[i] = result.with("False", "ApplicationNotReady", message)
 			case "Progressing":
@@ -110,7 +106,7 @@ func (c controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 		// Application changes already enqueue the policy. Avoid repeatedly
 		// fetching artifacts just because a deployment takes time.
 		switch results[i].Reason {
-		case "UpToDate", "UpdateAvailable", "Published", "ApplicationProgressing", "ApplicationNotReady", "ApplicationUnknown", "PlatformUpdatesDisabled":
+		case "UpToDate", "UpdateAvailable", "Published", "ApplicationProgressing", "ApplicationNotReady", "ApplicationUnknown":
 		default:
 			interval = min(interval, time.Minute)
 		}
@@ -176,7 +172,7 @@ func (c controller) status(ctx context.Context, policy *object, results []observ
 	}
 	if len(results) == 0 {
 		condition.Status, condition.Reason = metav1.ConditionFalse, "InvalidPolicy"
-		condition.Message = "Check the target Applications, mode, track, interval and platform delegation"
+		condition.Message = "Check the target Applications, mode, track and interval"
 	}
 	// A confirmed blocker takes priority over an incomplete observation.
 	// Keep every target's result, including available pins, in the same snapshot.

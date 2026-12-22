@@ -182,22 +182,27 @@ func TestDeniedTransaction(t *testing.T) {
 
 func TestPlatformUpdateDelegation(t *testing.T) {
 	app := distribution.ID("Application", coreapi.PlatformName)
+	other := distribution.ID("Application", "welcome")
 	policy := resources.ResourceID{Group: updaterapi.Group, Kind: "UpdatePolicy", Name: "release"}
-	absent := specs{app: {}}
-	automatic := func(enabled bool, interval string) specs {
-		return specs{app: {}, policy: {
-			"mode": "Automatic", "applications": []any{app.Name},
-			"allowPlatformUpdate": enabled, "interval": interval,
+	absent := specs{app: {}, other: {}}
+	withPolicy := func(mode, interval string, targets ...any) specs {
+		return specs{app: {}, other: {}, policy: {
+			"mode": mode, "applications": targets, "interval": interval,
 		}}
 	}
-	ordinary, delegated := automatic(false, "12h"), automatic(true, "12h")
+	notify := withPolicy("Notify", "12h", app.Name)
+	delegated := withPolicy("Automatic", "12h", app.Name)
+	ordinary := withPolicy("Automatic", "12h", other.Name)
+	shared := withPolicy("Automatic", "12h", other.Name, app.Name)
 	for _, test := range []struct {
 		op            string
 		before, after specs
 	}{
 		{"create", absent, delegated},
-		{"patch", ordinary, delegated},
-		{"patch", delegated, ordinary},
+		{"patch", notify, delegated},
+		{"patch", delegated, notify},
+		{"patch", ordinary, shared},
+		{"patch", shared, ordinary},
 		{"delete", delegated, absent},
 	} {
 		op := transactions.Operation{Op: test.op, Group: policy.Group, Kind: policy.Kind, Name: policy.Name}
@@ -206,9 +211,13 @@ func TestPlatformUpdateDelegation(t *testing.T) {
 		}
 	}
 	op := transactions.Operation{Op: "patch", Group: policy.Group, Kind: policy.Kind, Name: policy.Name}
-	extra, err := additional(delegated, automatic(true, "24h"), []transactions.Operation{op})
+	extra, err := additional(delegated, withPolicy("Automatic", "24h", app.Name), []transactions.Operation{op})
 	if err != nil || len(extra) != 2 || extra[0] != (permission{app, "patch", ""}) || extra[1] != (permission{app, "patch", "platform"}) {
 		t.Fatal("editing the schedule requires platform access", extra, err)
+	}
+	op.Op = "create"
+	if extra, err := additional(absent, notify, []transactions.Operation{op}); err != nil || len(extra) != 0 {
+		t.Fatal("notifications must not require platform patch access", extra, err)
 	}
 }
 

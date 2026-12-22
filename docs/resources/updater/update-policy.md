@@ -23,7 +23,7 @@ With `welcome` at version `1.0.0`, the updater checks every 12 hours for the lat
 
 ## [Spec](../../../applications/updater/crds/updatepolicies.yaml)
 
-The first four fields are required.
+All four fields are required.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -31,7 +31,6 @@ The first four fields are required.
 | `track` | object | A semantic version constraint or an OCI tag. |
 | `interval` | string | Time between checks, such as `10m` or `12h`. |
 | `mode` | string | `Notify` reports available updates. `Automatic` also requests the change in Git. Isolated Applications require `Notify`. |
-| `allowPlatformUpdate` | boolean | Allow the updater to request changes to the Chomage version and digest in Git. Defaults to `false`. |
 
 ### Release selection
 
@@ -51,7 +50,7 @@ Anyone who can change an automatic policy can influence which code runs in the a
 
 ## Platform authority
 
-To let the updater select a new Chomage release in Git, set `allowPlatformUpdate` to `true` on the automatic policy that includes `chomage`.
+To let the updater select a new Chomage release in Git, include `chomage` in an automatic UpdatePolicy.
 
 ```yaml
 apiVersion: updater.chomage.dev/v1
@@ -64,10 +63,11 @@ spec:
     semver: patch
   interval: 12h
   mode: Automatic
-  allowPlatformUpdate: true
 ```
 
-Edit this permission directly in Git. Remove `allowPlatformUpdate` when switching to `Notify` or removing `chomage` from the policy. Run `chomage` to grant or revoke the permission, including after deleting the policy.
+Commit and push the policy, then run `chomage` to grant the updater permission to change the version and digest of `Application/chomage` in Git.
+
+To revoke the permission, switch to `Notify`, remove `chomage` from the policy or delete the policy. Commit and push the change, then run `chomage` again.
 
 By default, you still run `chomage` to deploy the selected release. To let the operator deploy it, enable [`Cluster.spec.operator.selfUpdate`](../core/cluster.md#spec) and run `chomage`.
 

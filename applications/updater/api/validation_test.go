@@ -21,25 +21,22 @@ func TestIsolatedApplication(t *testing.T) {
 func TestPlatformDelegation(t *testing.T) {
 	p := UpdatePolicy{Applications: []string{"welcome", coreapi.PlatformName}, Track: UpdateTrack{Tag: "main"}, Interval: "12h", Mode: "Automatic"}
 	policies := map[string]UpdatePolicy{"weekly": p}
-	if err := p.Validate(); err != nil || PlatformDelegated(policies) {
-		t.Fatal("automatic tracking must leave publication disabled by default", err)
-	}
-	p.AllowPlatformUpdate = true
-	policies["weekly"] = p
 	if err := p.Validate(); err != nil || !PlatformDelegated(policies) {
-		t.Fatal("missing explicit platform delegation", err)
+		t.Fatal("missing delegation for automatic platform updates", err)
 	}
 	delete(policies, "weekly")
 	if PlatformDelegated(policies) {
 		t.Fatal("retained delegation after policy removal")
 	}
 	p.Mode = "Notify"
-	if p.Validate() == nil || p.DelegatesPlatform() {
-		t.Fatal("accepted a delegation on a notification policy")
+	policies["weekly"] = p
+	if err := p.Validate(); err != nil || PlatformDelegated(policies) {
+		t.Fatal("a notification policy must leave publication disabled", err)
 	}
 	p.Mode = "Automatic"
 	p.Applications = []string{"welcome"}
-	if p.Validate() == nil || p.DelegatesPlatform() {
-		t.Fatal("accepted a delegation without a platform target")
+	policies["weekly"] = p
+	if err := p.Validate(); err != nil || PlatformDelegated(policies) {
+		t.Fatal("retained delegation after removing the platform target", err)
 	}
 }

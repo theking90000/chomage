@@ -332,13 +332,7 @@ func (t form) updatePolicy(ctx context.Context, files resources.Files, c instanc
 	}
 	var deploy bool
 	if p.AutomaticPlatform() {
-		p.AllowPlatformUpdate, err = t.optIn(ctx, "Allow the updater to publish Chomage pins to Git (UpdatePolicy.spec.allowPlatformUpdate)?")
-		if err != nil {
-			return err
-		}
-		if !p.AllowPlatformUpdate {
-			fmt.Fprintln(t.Out, "Automatic publication of Chomage pins will stay blocked until the updater has this grant.")
-		}
+		fmt.Fprintln(t.Out, "After publishing, run chomage to let the updater change the Chomage version and digest in Git.")
 		if !c.Cluster.Operator.SelfUpdate {
 			deploy, err = t.optIn(ctx, "Allow the operator to deploy any Chomage pin committed to Git (Cluster.spec.operator.selfUpdate)?")
 			if err != nil {
@@ -354,12 +348,7 @@ func (t form) updatePolicy(ctx context.Context, files resources.Files, c instanc
 	}
 	if deploy {
 		patch := map[string]any{"operator": map[string]any{"selfUpdate": true}}
-		if err := instance.Stage(files, transactions.Operation{Op: "patch", Group: coreapi.Group, Kind: "Cluster", Name: c.Cluster.Name, Patch: patch}); err != nil {
-			return err
-		}
-	}
-	if p.AllowPlatformUpdate || deploy {
-		fmt.Fprintln(t.Out, "After publishing, run chomage to apply the new grants.")
+		return instance.Stage(files, transactions.Operation{Op: "patch", Group: coreapi.Group, Kind: "Cluster", Name: c.Cluster.Name, Patch: patch})
 	}
 	return nil
 }

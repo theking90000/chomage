@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -303,21 +304,22 @@ func TestGrantRequiresLiveDelegation(t *testing.T) {
 	}
 }
 
-func platformPolicies(delegate bool) map[string]updaterapi.UpdatePolicy {
+func releasePolicies(mode string, targets ...string) map[string]updaterapi.UpdatePolicy {
 	return map[string]updaterapi.UpdatePolicy{
 		"release": {
-			Applications: []string{coreapi.PlatformName}, Track: updaterapi.UpdateTrack{Tag: "main"},
-			Mode: "Automatic", Interval: "12h", AllowPlatformUpdate: delegate,
+			Applications: targets, Track: updaterapi.UpdateTrack{Tag: "main"},
+			Mode: mode, Interval: "12h",
 		},
 	}
 }
 
 func TestUpdaterPlatformGrant(t *testing.T) {
-	k, _ := fixture(t, "empty", false)
-	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/chomage"}}
-	k.config.Applications = map[string]coreapi.Application{coreapi.PlatformName: testPlatform()}
+	k, _ := fixture(t, "empty", true)
+	k.config.Applications[coreapi.PlatformName] = testPlatform()
+	automatic := releasePolicies("Automatic", "example", coreapi.PlatformName)
+	notify := releasePolicies("Notify", "example", coreapi.PlatformName)
 	if !distribution.Includes("updater") {
-		k.config.UpdatePolicies = platformPolicies(true)
+		k.config.UpdatePolicies = automatic
 		if validScope(k.config) {
 			t.Fatal("accepted a grant without an updater")
 		}
@@ -332,24 +334,31 @@ func TestUpdaterPlatformGrant(t *testing.T) {
 		t.Fatal("missing updater editor grant")
 		return kubernetes.Object{}
 	}
-	k.config.UpdatePolicies = platformPolicies(false)
 	ordinary := role()
-	k.config.UpdatePolicies = platformPolicies(true)
+	k.config.UpdatePolicies = maps.Clone(automatic)
 	platform := role()
 	must(t, k.bindScope())
-	delete(k.config.UpdatePolicies, "release")
-	if k.checkScope() == nil {
-		t.Fatal("an outstanding grant survived removal of the policy from the reviewed scope")
-	}
-	if !reflect.DeepEqual(role(), ordinary) {
-		t.Fatal("removing the policy retained platform access")
+	must(t, k.checkScope())
+	for reason, policies := range map[string]map[string]updaterapi.UpdatePolicy{
+		"switched to Notify": notify,
+		"removed chomage":    releasePolicies("Automatic", "example"),
+		"deleted policy":     nil,
+	} {
+		// Mutate the reviewed map in place to catch accidental aliasing.
+		clear(k.config.UpdatePolicies)
+		maps.Copy(k.config.UpdatePolicies, policies)
+		must(t, k.config.Validate())
+		if k.checkScope() == nil || !reflect.DeepEqual(role(), ordinary) {
+			t.Fatalf("%s retained a pending or desired platform grant", reason)
+		}
 	}
 	for _, enabled := range []bool{false, true} {
 		before, after := platform, ordinary
+		k.config.UpdatePolicies = notify
 		if enabled {
 			before, after = ordinary, platform
+			k.config.UpdatePolicies = automatic
 		}
-		k.config.UpdatePolicies = platformPolicies(enabled)
 		live := serverObject(t, before)
 		change, err := compareObject(k.config, after, live)
 		if err != nil || change == nil || len(change.patch) != 4 {

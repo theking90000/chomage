@@ -57,10 +57,20 @@ func TestIncompatibleBundleAllowsOnlyRevocation(t *testing.T) {
 	k.config.Applications[coreapi.PlatformName] = testPlatform()
 	k.config.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/product"}}
 	previous := map[string]kubernetes.Object{}
-	for i, enabled := range []bool{false, true, false} {
-		k.config.Cluster.Operator.SelfUpdate = enabled
+	// Change the two authorizations in opposite directions. An incompatible
+	// bundle must never permit the new grant alongside the revocation.
+	for _, step := range []struct {
+		deploy bool
+		mode   string
+		revoke string
+	}{
+		{true, "Notify", ""},
+		{false, "Automatic", flux.SelfUpdate},
+		{true, "Notify", flux.Updater},
+	} {
+		k.config.Cluster.Operator.SelfUpdate = step.deploy
 		if distribution.Includes("updater") {
-			k.config.UpdatePolicies = platformPolicies(enabled)
+			k.config.UpdatePolicies = releasePolicies(step.mode, coreapi.PlatformName)
 		}
 		var changes []action
 		for _, o := range k.desired() {
@@ -77,12 +87,13 @@ func TestIncompatibleBundleAllowsOnlyRevocation(t *testing.T) {
 			previous[key(o)] = o
 			changes = append(changes, action{object: o, create: true})
 		}
-		want := []int{0, 0, 1}[i]
-		if i == 2 && distribution.Includes("updater") {
-			want++
-		}
-		if got := platformRevocations(k.config, changes); len(got) != want {
-			t.Fatalf("expected %d revocations, got %d", want, len(got))
+		got := platformRevocations(k.config, changes)
+		if step.revoke == "" || step.revoke == flux.Updater && !distribution.Includes("updater") {
+			if len(got) != 0 {
+				t.Fatal("applied a grant without a verified bundle")
+			}
+		} else if len(got) != 1 || got[0].object.Metadata.Name != step.revoke {
+			t.Fatalf("expected only the revocation for %s", step.revoke)
 		}
 	}
 }
