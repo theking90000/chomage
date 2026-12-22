@@ -170,14 +170,23 @@ func (i *installer) run(ctx context.Context) (intent.Config, error) {
 	}
 	// First verify every registered member. No failed read of an existing
 	// node can put it on the installation path.
+	var registered []string
 	for _, name := range c.Names() {
-		uuid, ok := live.Nodes[name]
-		if !ok || name == hub {
-			continue
+		if _, ok := live.Nodes[name]; ok && name != hub {
+			registered = append(registered, name)
+			i.opts.step("Verifying registered Talos member " + name)
 		}
-		i.opts.step("Verifying registered Talos member " + name)
+	}
+	verified := observe.ReadMachines(registered, func(name string) intent.Machine {
 		m, err := i.ops.machine(ctx, c, i.dir, name)
-		if err != nil || m.Identity.UUID != uuid {
+		if err != nil {
+			return intent.Machine{}
+		}
+		return m
+	})
+	for n, name := range registered {
+		m := verified[n]
+		if m.Identity.UUID == "" || m.Identity.UUID != live.Nodes[name] {
 			return intent.Config{}, fmt.Errorf("cannot verify registered member %s, refusing replacement", name)
 		}
 		state.Machines[name] = m

@@ -151,6 +151,7 @@ func (cmd command) reconcile(ctx context.Context, live liveSession, base intent.
 	p := compare(c, d)
 
 	// Network changes must be confirmed on the hosts before tuning the cluster.
+	cmd.detail("Checking managed networks and API ingress")
 	d, p, err = live.reconcileNetwork(ctx, c, access, d, p, opts)
 	if err != nil {
 		return cmd.stopped(err)

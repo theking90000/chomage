@@ -178,22 +178,12 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	talosNames := map[string]string{}
 	var leaderIP string
 	expected := map[string]string{}
-	names := c.Names()
-	if c.Tunnel != nil {
-		// Verify the hub endpoint before using its Talos proxy.
-		names = append([]string{c.Tunnel.Hub}, slices.DeleteFunc(names, func(n string) bool { return n == c.Tunnel.Hub })...)
-	}
-	for _, name := range names {
+	record := func(name string, t talosNode, issue string) {
 		m := c.Machines[name]
-		if c.Tunnel != nil && name != c.Tunnel.Hub && leaderIP == "" {
-			d.warn(name, "no verified Talos proxy for this tunnel")
-			continue
-		}
-		t, issue := probeTalos(ctx, r, c, name)
 		s.Machines[name] = t.machine
 		if issue != "" {
 			d.warn(name, issue)
-			continue
+			return
 		}
 		talosNames[name] = t.name
 		if m.Role == "controlplane" && t.machine.Role == "controlplane" {
@@ -206,6 +196,31 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 			}
 		}
 	}
+	names := c.Names()
+	if c.Tunnel != nil {
+		// Verify the hub endpoint before using its Talos proxy.
+		hub := c.Tunnel.Hub
+		t, issue := probeTalos(ctx, r, c, hub)
+		record(hub, t, issue)
+		names = slices.DeleteFunc(names, func(n string) bool { return n == hub })
+		if leaderIP == "" {
+			for _, name := range names {
+				d.warn(name, "no verified Talos proxy for this tunnel")
+			}
+			names = nil
+		}
+	}
+	type probe struct {
+		node  talosNode
+		issue string
+	}
+	probes := ReadMachines(names, func(name string) probe {
+		t, issue := probeTalos(ctx, r, c, name)
+		return probe{t, issue}
+	})
+	for i, name := range names {
+		record(name, probes[i].node, probes[i].issue)
+	}
 	if leaderIP == "" {
 		d.warn("cluster", "no authenticated and verified Talos control plane")
 		return d
@@ -213,13 +228,18 @@ func discover(ctx context.Context, r reader, c intent.Config) Discovery {
 	var ids map[string]uint64
 	var err error
 	if planes := c.ControlPlanes(); len(planes) > 1 {
-		for _, name := range planes {
+		rosters := ReadMachines(planes, func(name string) map[string]uint64 {
 			if talosNames[name] == "" {
-				err = errMembers
-				break
+				return nil
 			}
 			local, e := memberVoters(ctx, r, c, name, talosNames[name], "")
-			if e != nil || ids != nil && !maps.Equal(ids, local) {
+			if e != nil {
+				return nil
+			}
+			return local
+		})
+		for _, local := range rosters {
+			if local == nil || ids != nil && !maps.Equal(ids, local) {
 				err = errMembers
 				break
 			}

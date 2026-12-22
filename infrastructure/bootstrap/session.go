@@ -74,7 +74,9 @@ func (cmd command) runLive(ctx context.Context, desired intent.Config, keys inte
 		return cmd.diagnose(ctx, base, dir, apiErr)
 	}
 	remote := gitaccess.Remote{Directory: repo.Directory(), Profile: dir, URL: desired.GitOps.Repository}
-	live := liveSession{source: repo.Source(desired, remote.Head), profile: session, dir: dir, keys: keys}
+	head, closeReader := remote.ReaderSession()
+	defer closeReader()
+	live := liveSession{source: repo.Source(desired, head), profile: session, dir: dir, keys: keys}
 	return cmd.reconcile(ctx, live, base)
 }
 

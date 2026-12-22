@@ -64,12 +64,8 @@ func ValidNode(m *common.Metadata, node string) bool {
 func (t *Talos) Resources(ctx context.Context, node, ns, kind string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(client.WithNode(ctx, node), 12*time.Second)
 	defer cancel()
-	if ns == "" {
-		rd, err := t.ResolveResourceKind(ctx, &ns, kind)
-		if err != nil {
-			return nil, resourceError(err)
-		}
-		kind = rd.TypedSpec().Type
+	if ns == "" || kind == "" {
+		return nil, ErrTalos
 	}
 	list, err := t.COSI.List(ctx, resource.NewMetadata(ns, kind, "", resource.VersionUndefined), state.WithListUnmarshalOptions(state.WithSkipProtobufUnmarshal()))
 	if err != nil {
