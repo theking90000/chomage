@@ -22,7 +22,6 @@ func splitFixture(t *testing.T) (Config, Files) {
 		t.Fatal(err)
 	}
 	c.GitOps = &GitOps{Repository: repository, Branch: "main"}
-	c.Charts = "oci://charts.example.org/project"
 	c.Registries = map[string]Registry{"packages": {Repository: "registry.example.org/project"}}
 	c.Applications = map[string]Application{"welcome": {
 		Package: Package{Registry: "packages", Name: "http"}, Version: "1.2.3",
@@ -284,8 +283,8 @@ func TestStrictResourceStreams(t *testing.T) {
 		{"unknown-machine-reference", "machine: beacon", "machine: UNPRINTABLE"},
 		{"non-string-machine-reference", "machine: beacon", "machine: [beacon]"},
 		{"credentialed-git", repository, "ssh://git:UNPRINTABLE@git.example.org/repo"},
-		{"credentialed-chart", "oci://charts.example.org/project", "https://user:UNPRINTABLE@charts.example.org"},
-		{"ambiguous-chart", "oci://charts.example.org/project", "oci://charts.example.org/path?token=UNPRINTABLE"},
+		{"cluster-registry", repository, repository + "\n  registry: packages"},
+		{"cluster-charts", repository, repository + "\n  charts: oci://charts.example.org/project"},
 		{"unexpected-branch", "repository:", "branch: other\n  repository:"},
 		{"merge", "spec:", "spec:\n  <<: {unknown: UNPRINTABLE}"},
 		{"anchor", "spec:", "spec: &private"},

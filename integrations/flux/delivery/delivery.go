@@ -202,7 +202,7 @@ func deliveryGroups(changes []action) ([][]action, error) {
 	kinds := []string{
 		"Namespace", "ConfigMap", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
 		"ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding",
-		"Secret", "GitRepository", "HelmRepository", "OCIRepository",
+		"Secret", "GitRepository", "OCIRepository",
 	}
 	groups := make([][]action, len(kinds))
 	var platform, instance, access, delegation []action

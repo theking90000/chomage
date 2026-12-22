@@ -12,9 +12,7 @@ type ClusterSpec struct {
 	Network    string         `yaml:"network,omitempty"`
 	Operator   OperatorConfig `yaml:"operator,omitempty"`
 	Updater    UpdaterConfig  `yaml:"updater,omitempty"`
-	Registry   string         `yaml:"registry,omitempty"`
 	Repository string         `yaml:"repository,omitempty"`
-	Charts     string         `yaml:"charts,omitempty"`
 	Talos      string         `yaml:"talos"`
 	Kubernetes string         `yaml:"kubernetes"`
 	Flux       string         `yaml:"flux"`
@@ -22,11 +20,7 @@ type ClusterSpec struct {
 
 func (c Config) ClusterResource() ClusterSpec {
 	cl := c.Cluster
-	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Updater: cl.Updater, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux, Charts: c.Charts}
-	if c.Registry != "" || c.PlatformRef() != "" {
-		s.Registry = c.Registry
-		s.Charts = ""
-	}
+	s := ClusterSpec{Network: cl.Network, Operator: cl.Operator, Updater: cl.Updater, Talos: cl.Talos, Kubernetes: cl.Kubernetes, Flux: cl.Flux}
 	if g := c.GitOps; g != nil {
 		s.Repository = g.Repository
 	}
@@ -102,8 +96,6 @@ func (f Files) compile(draft bool) (Config, error) {
 				return Config{}, errors.New("omit Cluster.spec.trust, bootstrap derives CA pins and observes the cluster identity")
 			}
 			c.Cluster = Cluster{Name: name, Network: s.Network, Operator: s.Operator, Updater: s.Updater, Talos: s.Talos, Kubernetes: s.Kubernetes, Flux: s.Flux, Trust: s.Trust}
-			c.Charts = s.Charts
-			c.Registry = s.Registry
 			if s.Repository != "" {
 				c.GitOps = &GitOps{Repository: s.Repository, Branch: "main"}
 			}
@@ -192,7 +184,7 @@ func (f Files) compile(draft bool) (Config, error) {
 	if keys != nil && c.GitOps == nil {
 		return Config{}, errors.New("an encrypted instance requires a Cluster repository")
 	}
-	if err := c.resolveRegistry(keys); err != nil {
+	if err := c.validateRegistryKeys(keys); err != nil {
 		return Config{}, err
 	}
 	if err := c.bind(keys); err != nil {

@@ -66,12 +66,11 @@ func key(o kubernetes.Object) string {
 // separately so a future renderer change cannot broaden this transition.
 func review(c intent.Config, o kubernetes.Object, live kubernetes.Fields) (*action, error) {
 	a, err := compareObject(c, o, live)
-	if err == nil || c.Charts == "" || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
+	if err == nil || len(c.Applications) == 0 || o.Kind != "Role" || o.Metadata.Name != flux.Reconciler ||
 		o.APIVersion != rbac || o.Metadata.Namespace != intent.DefaultWorkloads {
 		return a, err
 	}
 	base := c
-	base.Charts = ""
 	base.Applications = nil
 	base.Permissions = nil
 	for _, original := range flux.BindingResources(base, nil, nil) {
@@ -180,7 +179,7 @@ func compareAll(c intent.Config, objects []kubernetes.Object, observed []kuberne
 		}
 	}
 	if upgrade != nil {
-		if slices.ContainsFunc(changes, func(a action) bool { return !a.create || a.object.Kind != "HelmRepository" }) {
+		if len(changes) != 0 {
 			return inventoryPlan{}, errRole
 		}
 		changes = append(changes, *upgrade)
@@ -219,7 +218,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	if k.uids["Namespace//"+apps] == "" {
 		return nil
 	}
-	if k.config.Charts == "" {
+	if len(k.config.Applications) == 0 {
 		repo := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "HelmRepository", apps, flux.Binding, nil)
 		if live, err := k.get(ctx, repo); err != nil || live != nil {
 			return errors.New("cannot establish core-only scope, review release resources")
@@ -425,7 +424,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 				return errors.New("cannot grant privileges to a service account with unverified pod use")
 			}
 		}
-		if k.config.Charts == "" {
+		if len(k.config.Applications) == 0 {
 			return nil
 		}
 		pending, err := k.list(ctx, "helm.toolkit.fluxcd.io/v2", "HelmRelease", "/apis/helm.toolkit.fluxcd.io/v2/namespaces/"+apps+"/helmreleases?limit=1")

@@ -19,8 +19,6 @@ spec:
           properties:
             spec:
               properties:
-                charts:
-                  type: string
                 flux:
                   type: string
                 kubernetes:
@@ -37,8 +35,6 @@ spec:
                     platform:
                       type: boolean
                   type: object
-                registry:
-                  type: string
                 repository:
                   type: string
                 talos:

@@ -8,8 +8,6 @@ import (
 
 func TestOptionalPlatform(t *testing.T) {
 	c, _ := splitFixture(t)
-	c.Charts = ""
-	c.Registry = "mirror"
 	const prefix = "mirror.example.org/team/product"
 	c.Registries["mirror"] = Registry{Repository: prefix}
 	files, err := Split(c)
@@ -57,8 +55,6 @@ func TestOptionalPlatform(t *testing.T) {
 
 func TestExplicitPackageLocation(t *testing.T) {
 	c, _ := splitFixture(t)
-	c.Charts = ""
-	c.Registry = "packages"
 	c.Registries["mirror"] = Registry{Repository: "registry.example.org/other"}
 	pin := Application{Package: Package{Registry: "mirror", Name: "custom/production/stack"}, Version: "3.1.0", Digest: "sha256:" + strings.Repeat("a", 64)}
 	c.Applications[PlatformName] = pin
@@ -73,14 +69,13 @@ func TestExplicitPackageLocation(t *testing.T) {
 	if path, ok := got.PackagePath(Package{Registry: "packages", Name: "releases/chomage"}); !ok || path != "registry.example.org/project/releases/chomage" {
 		t.Fatal("registry prefix ignored", path)
 	}
-	got.Registry = ""
 	roundTrip, err := Split(got)
 	if err != nil {
 		t.Fatal(err)
 	}
 	withPackage, err := roundTrip.Compile()
-	if err != nil || withPackage.PlatformRef() != got.PlatformRef() || withPackage.Registry != "" {
-		t.Fatal("package location changed without an editor default", err)
+	if err != nil || withPackage.PlatformRef() != got.PlatformRef() {
+		t.Fatal("package location changed during round trip", err)
 	}
 	for _, name := range []string{"", "/charts/foo", "a//b", "a/../b", "a/", "oci://elsewhere.test/chart", "a@sha256:abc", "foo:1.0.0", "a?q", "a%2fb"} {
 		if _, ok := got.PackagePath(Package{Registry: "packages", Name: name}); ok {

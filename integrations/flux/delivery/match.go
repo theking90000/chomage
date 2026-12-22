@@ -68,9 +68,6 @@ func (a action) description() string {
 			}
 		}
 	}
-	if a.object.Kind == "HelmRepository" {
-		name += " for " + field(a.object.Fields, "spec", "url")
-	}
 	return op + " " + a.object.Kind + " " + name
 }
 
@@ -123,7 +120,7 @@ func declared(o kubernetes.Object) (kubernetes.Fields, error) {
 }
 
 func fluxKind(kind string) bool {
-	return kind == "GitRepository" || kind == "Kustomization" || kind == "HelmRepository" || kind == "OCIRepository"
+	return kind == "GitRepository" || kind == "Kustomization" || kind == "OCIRepository"
 }
 
 // These are the defaults on the embedded Flux v2.10.2 v1 CRDs. An
@@ -134,8 +131,6 @@ func defaulted(kind, key string, value any) bool {
 		return key == "timeout" && value == "60s"
 	case "Kustomization":
 		return key == "force" && value == false
-	case "HelmRepository":
-		return key == "provider" && value == "generic"
 	}
 	return false
 }
@@ -181,7 +176,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 		delete(got, "status")
-	case "GitRepository", "HelmRepository", "OCIRepository", "Kustomization", "HelmRelease":
+	case "GitRepository", "OCIRepository", "Kustomization", "HelmRelease":
 		generation, ok := child(live, "metadata")["generation"].(float64)
 		if !ok || generation < 1 || generation != float64(int64(generation)) {
 			return nil, foreign

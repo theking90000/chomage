@@ -84,7 +84,8 @@ def exercise(root):
     cluster = yaml.safe_load((source / "cluster.yaml").read_bytes())
     registry = yaml.safe_load((source / "registry-chomage.yaml").read_bytes())
     if (cluster["kind"] != "Cluster" or "trust" in cluster["spec"]
-            or registry["kind"] != "Registry" or cluster["spec"]["registry"] != registry["metadata"]["name"]):
+            or registry["kind"] != "Registry" or registry["metadata"]["name"] != "chomage"
+            or {"registry", "charts"}.intersection(cluster["spec"])):
         raise RuntimeError("Unexpected initial platform resources")
     validation = json.loads(invoke(source, first, TOOL, "--validate", "--json"))
     if validation != {"valid": True, "draft": True, "ready": False}:

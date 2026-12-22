@@ -144,7 +144,7 @@ func expectedBindings(c intent.Config) (map[string]object, error) {
 	bindings := map[string]object{}
 	for _, resource := range flux.BindingResources(c, nil, nil) {
 		switch resource.Kind {
-		case "GitRepository", "Kustomization", "HelmRepository", "OCIRepository", "HelmRelease":
+		case "GitRepository", "Kustomization", "OCIRepository", "HelmRelease":
 		default:
 			continue
 		}
@@ -198,9 +198,6 @@ func matchesBinding(want, got object) bool {
 	}
 	if got["kind"] == "Kustomization" && spec["force"] == false {
 		delete(spec, "force")
-	}
-	if got["kind"] == "HelmRepository" && spec["provider"] == "generic" {
-		delete(spec, "provider")
 	}
 	copy["metadata"], copy["spec"] = meta, spec
 	return owned && equivalent(want, copy, field(want, "kind"))

@@ -18,7 +18,6 @@ func demo(t *testing.T) intent.Config {
 	m := c.Machines["beacon"]
 	m.Hostname = "node-one"
 	c.Machines["beacon"] = m
-	c.Charts = "https://charts.example.org/chomage"
 	c.Applications = map[string]intent.Application{}
 	return c
 }

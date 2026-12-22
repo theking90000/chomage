@@ -17,7 +17,6 @@ metadata:
   name: workshop
 spec:
   repository: ssh://git@git.example.org/team/workshop.git
-  registry: chomage
   network: backbone
   talos: v1.14.8
   kubernetes: v1.37.1
@@ -35,8 +34,6 @@ The CLI uses the declared Talos, Kubernetes and Flux versions for installation a
 | `kubernetes` | string | Yes | Kubernetes version. |
 | `flux` | string | Yes | Flux distribution version. |
 | `network` | string | For installation or with multiple networks | Name of the management Network. |
-| `registry` | string | No | [Registry](registry.md) where `chomage create registry` looks for the first Chomage release. |
-| `charts` | string | No | Direct `oci://` or `https://` chart repository URL. Only available without `registry` or a platform package. |
 | `updater.platform` | boolean | No | Allow the updater to request changes to the Chomage version and digest in Git. Defaults to `false`. |
 | `operator.selfUpdate` | boolean | No | Allow the operator to deploy the Chomage release selected in Git. Defaults to `false`. |
 

@@ -239,7 +239,7 @@ func compare(c intent.Config, s State, members *Members) Plan {
 		p.Block("flux", "unknown", "incomplete controller observation")
 	case !s.Flux.SourceReady || !s.Flux.KustomizeReady:
 		p.Change("flux", "repair-flux", "source or kustomize controller missing or unavailable")
-	case c.Charts != "" && !s.Flux.HelmReady:
+	case len(c.Applications) != 0 && !s.Flux.HelmReady:
 		p.Change("flux", "repair-flux", "Helm controller missing or unavailable")
 	case s.Flux.Version == "":
 		p.Block("flux", "unknown", "controller version unknown")

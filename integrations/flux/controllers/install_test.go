@@ -25,12 +25,13 @@ func synthetic() intent.Config {
 	}}}
 }
 
-func withCharts(t *testing.T, c intent.Config) intent.Config {
+func withApplication(t *testing.T, c intent.Config) intent.Config {
 	t.Helper()
 	c.GitOps = &intent.GitOps{
 		Repository: "ssh://git@example.org/owner/instance.git", Branch: "main",
 	}
-	c.Charts = "oci://registry.example.org/charts"
+	c.Registries = map[string]intent.Registry{"packages": {Repository: "registry.example.org/charts"}}
+	c.Applications = map[string]intent.Application{"example": {Package: intent.Package{Registry: "packages", Name: "example"}, Version: "1.0.0"}}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +268,7 @@ func TestOfflineCreateResumeAndNoop(t *testing.T) {
 	if err != nil || !second.Verified || len(second.Proposed)+len(second.Applied) != 0 || len(k.created) != 22 {
 		t.Fatal("not idempotent", err)
 	}
-	// A mismatched export without an explicit chart repository cannot
+	// A mismatched export without an Application cannot
 	// request a privilege change, even with sufficient spare capacity.
 	k.evidence.Machines["hub"].Memory.RequestedMiB = 900
 	k.evidence.Flux = reconcile.Flux{Observed: true, SourceReady: true, KustomizeReady: true, Version: Version}
@@ -283,7 +284,7 @@ func TestOfflineCreateResumeAndNoop(t *testing.T) {
 }
 
 func TestRepairMissingResourcesWithActiveBinding(t *testing.T) {
-	c := withCharts(t, synthetic())
+	c := withApplication(t, synthetic())
 	docs := resources(t, false)
 	k := ownedBase(t, c, docs, true)
 	delete(k.live, "Service/source-controller")
@@ -304,7 +305,7 @@ func TestRepairMissingResourcesWithActiveBinding(t *testing.T) {
 }
 
 func TestHelmRequiresAnAdditionalSlot(t *testing.T) {
-	c, k := withCharts(t, synthetic()), fresh()
+	c, k := withApplication(t, synthetic()), fresh()
 	docs := resources(t, true)
 	opts := Options{Helm: true, Authorize: approve}
 	if _, err := install(t.Context(), k, c, opts, docs); !errors.Is(err, errCapacity) || len(k.created) != 0 {
