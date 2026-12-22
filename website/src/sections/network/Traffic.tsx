@@ -1,10 +1,9 @@
-// Both the paths and the animation coordinates use the original 1280 × 1024 artwork.
 // Each row in packets.webp holds 21 views of the same model at 112 px per frame.
 const routes = [
-  { name: "homeLink", size: 73 },
+  { name: "homeLink", size: 78 },
   { name: "leftLink", size: 92 },
   { name: "rightLink", size: 92 },
-  { name: "stranger", size: 72 },
+  { name: "stranger", size: 78 },
 ];
 
 export function Traffic() {
@@ -17,54 +16,63 @@ export function Traffic() {
           height="224"
           href="/images/network/packets.webp"
         />
-        <linearGradient id="glass" x2=".28" y2="1">
-          <stop stopColor="#155b58" />
-          <stop offset=".18" stopColor="#66ffbc" />
-          <stop offset=".24" stopColor="#26dd90" />
-          <stop offset=".69" stopColor="#00895c" />
-          <stop offset="1" stopColor="#00604a" />
-        </linearGradient>
-        <linearGradient id="ruby" x2=".32" y2="1">
-          <stop stopColor="#88100b" />
-          <stop offset=".17" stopColor="#ff9883" />
-          <stop offset=".31" stopColor="#ff4434" />
-          <stop offset=".79" stopColor="#bd100b" />
-          <stop offset="1" stopColor="#7c0810" />
-        </linearGradient>
-        <path
-          id="enamel"
-          d="M650 324Q661 331 677 334Q674 361 650 375Q625 360 624 334Q639 332 650 324Z"
-        />
-        <path
-          id="tickFace"
-          transform="translate(650 350) scale(0.76) translate(-616 -471)"
-          d="M597 470L610 483L635 458"
-        />
-        <path
-          id="crossFace"
-          transform="translate(650 350) scale(0.76) translate(-616 -471)"
-          d="M602 457L630 485M602 485L630 457"
-        />
       </defs>
-      <g className="allowed">
-        <use
-          href="#enamel"
-          fill="url(#glass)"
-          stroke="#055e47"
-          strokeWidth="2"
-        />
-        <use href="#tickFace" className="cut" stroke="#00492e" y="3" />
-        <use href="#tickFace" className="cut" stroke="white" />
+
+      <g fill="none" stroke="var(--blue)" strokeWidth="8" strokeLinecap="round">
+        <path id="paris-link" d="M512 180 Q282 200 268 506" />
+        <path id="berlin-link" d="M768 180 Q998 200 1012 506" />
+        <path d="M640 254 V642" />
       </g>
-      <g className="refused">
-        <use
-          href="#enamel"
-          fill="url(#ruby)"
-          stroke="#851201"
-          strokeWidth="2"
+
+      <g className="sites">
+        <image
+          href="/images/network/internet.webp"
+          x="462"
+          y="-3"
+          width="356"
+          height="356"
         />
-        <use href="#crossFace" className="cut" stroke="#7d0f09" y="3" />
-        <use href="#crossFace" className="cut" stroke="white" />
+        <image
+          href="/images/network/paris.webp"
+          x="36"
+          y="234"
+          width="392"
+          height="392"
+        />
+        <image
+          href="/images/network/berlin.webp"
+          x="862"
+          y="234"
+          width="392"
+          height="392"
+        />
+        <image
+          href="/images/network/home.webp"
+          x="454"
+          y="600"
+          width="372"
+          height="372"
+        />
+        <image
+          href="/images/network/firewall.webp"
+          x="542"
+          y="402"
+          width="196"
+          height="126"
+        />
+      </g>
+      <g
+        fill="none"
+        strokeWidth="11"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path className="allowed" stroke="#adff51" d="M618 462 l15 15 29 -31" />
+        <path
+          className="refused"
+          stroke="#ff6752"
+          d="M624 446 l32 32 M656 446 l-32 32"
+        />
       </g>
 
       {routes.map(({ name, size }) => (

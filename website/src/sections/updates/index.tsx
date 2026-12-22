@@ -5,7 +5,7 @@ import { Icon } from "@/components/Icon";
 import { Kicker } from "@/components/Kicker";
 import { useDemo } from "@/hooks/useDemo";
 import { repository } from "@/lib/links";
-import "./operators.css";
+import "./updates.css";
 
 const durationMs = 3000;
 
@@ -154,18 +154,18 @@ function UpdateSteps({ active, paused }: { active: boolean; paused: boolean }) {
   );
 }
 
-export function Operators() {
+export function Updates() {
   const { ref, active, paused } = useDemo<HTMLDivElement>();
   return (
     <section
       className="block wrap"
-      id="operators"
-      aria-labelledby="operators-title"
+      id="updates"
+      aria-labelledby="updates-title"
     >
       <div className="head spread">
         <div>
-          <Kicker number="06">Automatic updates</Kicker>
-          <h2 id="operators-title">Even Chomage can update itself.</h2>
+          <Kicker number="07">Automatic updates</Kicker>
+          <h2 id="updates-title">Even Chomage can update itself.</h2>
         </div>
         <p>Turn on automatic updates and let each helper do its part.</p>
       </div>

@@ -6,9 +6,10 @@ import { Footer } from "@/sections/overview/Footer";
 import { Servers } from "@/sections/servers";
 import { Vpn } from "@/sections/vpn";
 import { Network } from "@/sections/network";
+import { Agent } from "@/sections/agent";
 import { Applications } from "@/sections/applications";
 import { SelfHealing } from "@/sections/healing";
-import { Operators } from "@/sections/operators";
+import { Updates } from "@/sections/updates";
 import { Security } from "@/sections/security";
 import "@/sections/overview/overview.css";
 
@@ -69,9 +70,10 @@ export default function Home() {
         <Servers />
         <Vpn />
         <Network />
+        <Agent />
         <Applications />
         <SelfHealing />
-        <Operators />
+        <Updates />
         <Security />
       </main>
       <Footer />

@@ -1,10 +1,10 @@
-#operators .num {
+#updates .num {
   background: #ffbc93;
 }
-#operators .head p {
+#updates .head p {
   max-width: 29ch;
 }
-#operators {
+#updates {
   .flowboard {
     padding: clamp(18px, 2.6vw, 42px);
     background-color: #f5f4f0;

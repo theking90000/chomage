@@ -8,8 +8,8 @@ import { Brand } from "./Brand";
 const navigation = [
   { href: "#how", label: "How it works" },
   { href: "#cluster", label: "Cluster" },
-  { href: "#apps", label: "Apps" },
   { href: "#operators", label: "Operators" },
+  { href: "#apps", label: "Apps" },
   { href: "#security", label: "Security" },
 ];
 
