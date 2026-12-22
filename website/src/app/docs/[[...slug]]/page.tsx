@@ -42,12 +42,12 @@ export default async function Documentation(props: Props) {
       >
         {p.url === "/docs"
           ? "Introduction"
-          : p.url === "/docs/resources"
+          : p.file.endsWith("/README.md")
             ? "Overview"
             : p.title}
       </a>
     ));
-    if (group === "Resources") {
+    if (pages.length > 1) {
       return (
         <details key={group} open={page.group === group}>
           <summary>{group}</summary>

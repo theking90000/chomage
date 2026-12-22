@@ -32,7 +32,8 @@ class HTTPChart(unittest.TestCase):
         spec = APP["spec"]
         helm("lint", ROOT / "chart", "--strict", "-f", "-", values=spec["values"])
         helm("package", ROOT / "chart", "--destination", temp.name)
-        cls.archive = Path(temp.name) / f'{spec["package"]}-{spec["version"]}.tgz'
+        chart = Path(spec["package"]["name"]).name
+        cls.archive = Path(temp.name) / f'{chart}-{spec["version"]}.tgz'
 
     def render(self, reject=False, **override):
         values = {**APP["spec"]["values"], **override}
@@ -42,6 +43,7 @@ class HTTPChart(unittest.TestCase):
 
     def test_isolated_endpoint(self):
         self.assertEqual((APP["apiVersion"], APP["kind"]), ("chomage.dev/v1", "Application"))
+        self.assertEqual(APP["spec"]["package"], {"registry": "chomage", "name": "charts/http"})
         objects = self.render()
         self.assertEqual(set(objects), {"Deployment", "Service", "ConfigMap"})
         for obj in objects.values():

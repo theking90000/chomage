@@ -5,9 +5,7 @@ test("search the static reference and follow Markdown links", async ({
 }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Read the docs" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Chomage documentation",
-  );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Chomage");
   await expect(page.locator("html")).toHaveClass(/paused/);
   await page.keyboard.press("Control+k");
   await page.getByRole("searchbox").fill("Machine");
@@ -21,14 +19,17 @@ test("search the static reference and follow Markdown links", async ({
   await expect(active).toBeVisible();
   await sidebar.getByText("Resources", { exact: true }).click();
   await expect(active).toBeHidden();
-  await page.getByRole("link", { name: "resource naming rules" }).click();
-  await expect(page.locator("#document-fields")).toBeInViewport();
   await expect(
-    page.getByRole("link", { name: "machines", exact: true }),
+    page.locator("article").getByRole("link", { name: "Spec", exact: true }),
   ).toHaveAttribute(
     "href",
-    /\/blob\/main\/applications\/chomage\/crds\/machines.yaml$/,
+    /\/blob\/main\/applications\/chomage\/crds\/machines\.yaml$/,
   );
+  await page
+    .getByRole("link", { name: "network membership", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/docs\/resources\/network-member#example$/);
+  await expect(page.locator("#example")).toBeInViewport();
 });
 
 test("mobile reference works without JavaScript", async ({

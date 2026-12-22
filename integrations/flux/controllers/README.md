@@ -77,7 +77,7 @@ its pinned CRD. Flux v2.10.2 uses `helm.toolkit.fluxcd.io/v2` for HelmRelease
 and `v1` for the other seven resources. A failed list or unexpected API
 version stops installation without falling back to another version.
 
-## Adding Helm later
+## Adding Helm to an existing two-controller installation
 
 Set `Cluster.spec.charts` and review the plan. Enrollment requires the
 exact healthy two-controller installation for this instance at the same

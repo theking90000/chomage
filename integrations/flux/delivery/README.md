@@ -6,7 +6,7 @@ With `--json`, look for `gitops` in the plan. A proposed correction (`drift`) or
 
 ## Authority for one invocation
 
-A reviewed commit on the instance's `main` branch declares what to reconcile. The CLI unlocks the encrypted identities, verifies the checkout and authenticates remote `main`. Standalone delivery, persistent profile approvals and per-binding confirmation callbacks have been retired. An old `delivery.json` is ignored and left untouched. Recovery needs the trusted checkout and master password. [Explicit edits and destructive machine operations](../../../docs/ownership.md) retain their separate approvals.
+A reviewed commit on the instance's `main` branch declares what to reconcile. The CLI unlocks the encrypted identities, verifies the checkout and authenticates remote `main`. [Explicit edits and destructive machine operations](../../../docs/ownership.md) retain their separate approvals.
 
 Delivery binds the plan to the cluster, CA pins, observed system UID, the name and hardware UUID of every control plane, Git URL and revision, namespaces, chart source and platform pin. It locks the temporary session directory and compares the private reader and SSH host pin files with the unlocked credentials. The cluster writer is distinct from the reader. The bootstrap publisher stays outside delivery.
 
@@ -14,7 +14,17 @@ Before applying changes, delivery rechecks the clean checkout and exact remote r
 
 ## Platform releases
 
-The [platform sync](../../../docs/gitops.md#chomage-api-definitions) reads a pinned OCI artifact independently of the Git artifact. Flux applies API definitions directly and manages the operator, editor and updater releases. Bootstrap checks the selected artifact, schema and component Kustomizations, HelmRelease generations and chart digests, and component rollouts. Each HelmRelease selects the chart by digest with an [inline OCIRepository](https://fluxcd.io/flux/components/helm/helmreleases/#chart-template). Flux manages the generated chart sources. See [platform diagnostics](../../../docs/gitops.md#operator).
+The CLI creates three Kustomizations in `chomage-sync`. The [platform inventory](../resources/platform.go) limits which releases and installers the bundle can use.
+
+| Kustomization | Input | Installer |
+| --- | --- | --- |
+| `chomage-crds` | Resource definitions from the pinned OCI bundle | `chomage-crds-install` applies approved definitions. Pruning is disabled and the installer cannot delete them. |
+| `chomage-platform` | Component HelmReleases from the same bundle | `chomage-platform` manages the named releases in their assigned namespaces. |
+| `chomage` | Declarations from the instance repository | `chomage-reconcile` applies Chomage resources in `chomage-apps`. |
+
+Both the component and instance syncs wait for the resource definitions. Removing a definition from the bundle leaves the API and its stored resources in place.
+
+Bootstrap checks the selected artifact, schema and component Kustomizations, HelmRelease generations and chart digests, and component rollouts. Each HelmRelease selects the chart by digest with an [inline OCIRepository](https://fluxcd.io/flux/components/helm/helmreleases/#chart-template). Flux manages the generated chart sources. See [platform diagnostics](../../../docs/cli/diagnose.md#chomage-is-still-updating).
 
 Bootstrap waits for the applied Git revision, verifies the live Cluster and Application and tests admission before delegating the OCI digest to the operator. Revocation precedes a manual digest update. The operator retains named read access to the platform source and the instance, schema and component Kustomizations after revocation.
 
@@ -24,7 +34,7 @@ Delivery checks the selected Registry or canonical chart URL, a healthy Helm con
 
 Once the Git source has the intended revision and any required HTTP chart index is ready, delivery can append the Application rule to the `chomage-reconcile` Role. The JSON patch tests the UID, resource version and exact previous rules. Only the Application controller manages ordinary HelmReleases. The Git reader, reconciler and workload installer remain separate. The installer can manage workloads and Helm storage Secrets in its namespace. No general RBAC repair or downgrade is attempted.
 
-Bootstrap derives [namespace grants](../resources/workload.go) from Application placement. It establishes the default group, one installer per named group and a dedicated runtime and installer for each isolated client. It retains grants until Helm has finished uninstalling, then removes obsolete grants and identities on a subsequent bootstrap. Namespaces and their data remain. See [version 7 upgrades](../../../docs/gitops.md#platform-updates).
+Bootstrap derives [namespace grants](../resources/workload.go) from Application placement. It establishes the default group, one installer per named group and a dedicated runtime and installer for each isolated client. It retains grants until Helm has finished uninstalling, then removes obsolete grants and identities on a subsequent bootstrap. Chomage retains the namespace. Check the chart’s data retention policy and your backups before uninstalling. See [upgrading from version 6](../../../docs/cli/update-chomage.md#upgrading-from-version-6).
 
 Bootstrap records approved repository prefixes and credential references in ConfigMap `chomage-apps/chomage-registries`. The [HelmRelease admission policy](../resources/operator.go) uses that map to constrain each inline OCI chart source and its pull Secret. The Application controller and updater check the same approval. Adding and withdrawing whole Registries requires bootstrap. To change an approved repository or credential reference, declare a new Registry and move its consumers.
 

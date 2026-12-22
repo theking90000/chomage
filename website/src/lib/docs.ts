@@ -15,26 +15,21 @@ import { visit } from "unist-util-visit";
 import { repository } from "./links";
 
 const root = path.resolve(process.cwd(), "..");
-const groups = {
-  "Get started": [
-    "docs/README.md",
-    "infrastructure/bootstrap/scaffold/README.md",
-    "infrastructure/bootstrap/installation/README.md",
-  ],
-  Concepts: ["docs/architecture.md", "docs/gitops.md", "docs/ownership.md"],
-  Resources: [
-    "docs/resources/README.md",
-    ...readdirSync(path.join(root, "docs/resources"))
+function guides(directory: string) {
+  return [
+    directory + "/README.md",
+    ...readdirSync(path.join(root, directory))
       .filter((name) => name.endsWith(".md") && name !== "README.md")
       .sort((a, b) => a.slice(0, -3).localeCompare(b.slice(0, -3), "en"))
-      .map((name) => "docs/resources/" + name),
-  ],
-  Operations: [
-    "docs/recovery.md",
-    "docs/operations/diagnose-convergence.md",
-    "docs/operations/reset-platform.md",
-    "docs/operations/publish-release.md",
-  ],
+      .map((name) => directory + "/" + name),
+  ];
+}
+
+const groups = {
+  "Get started": ["docs/README.md"],
+  CLI: guides("docs/cli"),
+  Resources: guides("docs/resources"),
+  Components: [...guides("docs/components"), "docs/ownership.md"],
 };
 
 const markdown = unified()
@@ -46,9 +41,7 @@ const markdown = unified()
 export const sections = Object.entries(groups).map(([group, files]) => ({
   group,
   pages: files.map((file) => {
-    const url = file
-      .replace("infrastructure/bootstrap/", "docs/")
-      .replace(/\/README\.md$|\.md$/, "");
+    const url = file.replace(/\/README\.md$|\.md$/, "");
     const source = readFileSync(path.join(root, file), "utf8");
     const title = source.match(/^# (.+)/)?.[1];
     if (!title) throw new Error("Missing title in " + file);

@@ -1,25 +1,14 @@
 # Application
 
-An Application selects a package version and supplies values for its Helm release.
+An Application describes what you want to deploy in your [Cluster](cluster.md).
 
-`metadata.name` names the HelmRelease and the Helm release. It must be unique among Applications and at most 48 characters long. The name `chomage` is reserved for selecting the [platform bundle](../gitops.md#platform-updates).
+When you deploy a Helm chart, the [Chomage operator](../components/operator.md) keeps the corresponding HelmRelease in sync with your declaration. [Flux](../components/flux.md) installs the chart and reconciles the resources it creates.
 
-## Spec
-
-| Field | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `spec.package` | object | Yes | OCI package location. |
-| `spec.package.registry` | string | Yes | Name of the [Registry](registry.md) that supplies the repository prefix and optional pull credential. |
-| `spec.package.name` | string | Yes | Path relative to that prefix, including any subdirectories. Omit the scheme, tag and digest. |
-| `spec.version` | string | Yes | Exact package version, up to 128 characters. Accepts `X.Y.Z` with an optional prerelease suffix, such as `1.2.0-rc.1`. No leading `v` or version range. |
-| `spec.namespace` | string | No | Immutable workload group. Omit for `default`, use a name such as `monitoring` to share a new namespace or choose `isolated` for a dedicated client. Omit on `Application/chomage`. |
-| `spec.values` | object | No | Helm values that override chart defaults. The chart defines their meaning. |
-| `spec.values.machine` | string | No | Name of a declared [Machine](machine.md), including a standalone host. The chart determines whether this affects Pod placement. |
-| `spec.digest` | string | Required for `chomage`, optional for charts | OCI manifest digest. Uses `sha256:` followed by 64 lowercase hexadecimal digits. |
-
-Package paths use lowercase letters, digits, dots and hyphens, with `/` between segments. With the registry prefix `ghcr.io/theking90000/chomage`, the path `charts/http` selects `ghcr.io/theking90000/chomage/charts/http`.
+Once the CLI has approved the [Registry](registry.md) and prepared the workload namespace, you can deploy, update or remove the application through Git alone.
 
 ## Example
+
+The [`welcome` application](../../applications/catalog/http/chart/) serves a message at `/message.txt`.
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -27,7 +16,6 @@ kind: Application
 metadata:
   name: welcome
 spec:
-  namespace: monitoring
   package:
     registry: chomage
     name: charts/http
@@ -36,52 +24,56 @@ spec:
     message: Hello from Git
 ```
 
-Any other Application with `spec.namespace: monitoring` shares this workload namespace. After bootstrap establishes the group and Registry, a Git commit suffices to add, update or remove ordinary releases there.
+To change the message, edit `spec.values.message` and push the change to `main`.
 
-## Pins and updates
+## [Spec](../../applications/chomage/crds/applications.yaml)
 
-For an ordinary Application, the operator writes a single HelmRelease with an [inline OCIRepository](https://fluxcd.io/flux/components/helm/helmreleases/#chart-template). Flux manages the underlying source. Without a digest, the version is the exact OCI tag. A publisher can move a tag. With a digest, Flux fetches that manifest even when a newer build has the same version. The version describes the release and provides the starting point for [UpdatePolicy](update-policy.md).
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `package.registry` | string | Yes | Name of the Registry. |
+| `package.name` | string | Yes | Chart path relative to the Registry’s repository prefix. |
+| `version` | string | Yes | Exact version such as `1.0.0` or `1.2.0-rc.1`. |
+| `digest` | string | For Chomage itself | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `values` | object | No | Helm values that override chart defaults. |
+| `values.machine` | string | No | Name of a [Machine](machine.md). The chart determines whether this affects scheduling. |
+| `namespace` | string | No | Workload group. Defaults to `default`. Use `isolated` for a dedicated namespace. |
 
-For a manual upgrade, change the digest with the version or deliberately remove the digest to select by tag. Changing only the version of a pinned chart leaves the deployed artifact unchanged. A chart digest pins chart content. Pin container images independently in the chart or its values.
+Helm uses the Application’s name for the release. Application names and workload group names can contain up to 48 characters.
+
+### Versions and updates
+
+By default, Flux pulls the chart tagged with the declared version. If you pin the chart by digest, Flux pulls that exact artifact even when you change the version.
+
+An [UpdatePolicy](update-policy.md) can keep the version and digest up to date in Git.
+
+### The Chomage platform
+
+The Application named `chomage` selects the [platform bundle](../cli/update-chomage.md). Use `releases/chomage` as the package name, specify both the version and digest, and omit `namespace` and `values`.
+
+Run `chomage create registry` to [select the first release](../cli/init.md#choose-a-chomage-release), then `chomage` to deploy it. You can [delegate subsequent updates](update-policy.md#platform-authority) to the operator.
+
+## Chart requirements
+
+Choose a chart that can run in a single namespace under the Restricted Pod Security standard. The [installer](../../integrations/flux/resources/workload.go) can manage workloads, Services and Ingresses there. It cannot grant permissions, install CRDs or manage cluster-wide resources. If a chart needs those resources, arrange for them separately and disable their creation in the chart.
 
 ## Workload identity
 
-**Choose placement before installation.** Applications in one namespace must trust one another. A chart that creates workloads can use the namespace's ServiceAccounts, Secrets and storage. Treat permission to change a chart or its values as access to the whole group. See [Kubernetes workload creation](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
+Applications in the same group share a Kubernetes namespace and can use one another’s [credentials and storage](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
 
-| `spec.namespace` | Kubernetes target and Helm storage | Runtime identity |
-| --- | --- | --- |
-| Omitted or `default` | `chomage-work-default` | Chart or Kubernetes default |
-| Named group, e.g. `monitoring` | `chomage-work-monitoring` | Chart or Kubernetes default |
-| `isolated` | `chomage-app-<application name>` | Bootstrap creates `chomage-app-<Application UID>` |
+| `namespace` | Kubernetes namespace |
+| --- | --- |
+| Omitted or `default` | `chomage-work-default` |
+| A group such as `monitoring` | `chomage-work-monitoring` |
+| `isolated` | `chomage-app-<application name>` |
 
-Group names start with a lowercase letter, end with a lowercase letter or digit and contain up to 48 lowercase letters, digits or hyphens. The group is a logical name. Chomage derives the physical namespace and installer, so instance YAML needs no Namespace, RoleBinding or HelmRelease.
+Run `chomage` to establish a new group or an isolated Application. Each isolated Application gets its own runtime identity. Only these Applications can receive [editor permissions](permission.md).
 
-The Application and owned HelmRelease live in `chomage-apps`. Flux impersonates the bootstrap installer there whose name matches the target namespace. Only isolated Applications can receive [editor permissions](permission.md). For those, the operator assigns the runtime account to Deployments, StatefulSets and DaemonSets and disables token automount. Recreating an isolated Application requires bootstrap to authorize its new UID.
+You cannot change `namespace` after installation. [Moving a release](https://fluxcd.io/flux/components/helm/helmreleases/#target-namespace) requires a separate installation and data migration.
 
-Changing placement can [cause Flux to uninstall the release](https://fluxcd.io/flux/components/helm/helmreleases/#target-namespace). Chomage rejects in-place changes, including adding an explicit default where the field was omitted. Plan a separate installation and data migration instead. See [upgrading to version 7](../gitops.md#platform-updates).
+Removing an ordinary Application from Git asks Helm to uninstall it. Chomage retains the namespace. Check the chart’s data retention policy before uninstalling.
+
+After the last release in a non-default group has been uninstalled, run `chomage` to remove the group’s installer and grants. Review any remaining data before reusing the group name.
 
 ## Status
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `status.observedGeneration` | integer | Application generation evaluated by the controller. |
-| `status.conditions` | list of objects | The `Ready` condition reports the result of reconciliation. |
-
-Read the condition's **status** and **reason** together. Both observed generations must match `metadata.generation`. The CLI and dashboard show these states for a matching declaration.
-
-| State | Ready | Examples |
-| --- | --- | --- |
-| Ready | `True` | `ReleaseReady` confirms the HelmRelease at the current generation and any selected digest. |
-| Progressing | `Unknown` | `WaitingForHelm` or `Terminating`. Check the owned HelmRelease if progress stops. |
-| Blocked | `False` | `BootstrapRequired` means the installer or isolated identity needs bootstrap. For `RegistryUnapproved`, review the source. For `ReleasePlacementConflict`, check the existing release before planning migration. |
-| Failed | `False` | `ReleaseRejected`, `ReleaseNotReady` or `ReleaseStalled`. Inspect HelmRelease conditions and admission. |
-| Unknown | `Unknown` or stale | `RegistryReadFailed` or `ReleaseWriteUnconfirmed`. The controller rechecks before writing. |
-
-For example, Flux can successfully apply both a new public Registry and its Application while bootstrap approval is outstanding.
-
-```text
-NAME    READY   REASON
-web     False   RegistryUnapproved
-```
-
-The previous release can continue serving during a blocked update. Application status describes delivery of the declared release. Check Pods separately for runtime health.
+`Ready=True` means Flux has deployed the declared release. If an update is blocked, the previous release can continue serving. The `Ready` condition’s reason tells you what is holding up the update.

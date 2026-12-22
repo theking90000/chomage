@@ -147,15 +147,15 @@ The user handles integration testing. Format changed files and review the comple
 - Check workflow triggers before pushing. Automatic CI follows an authorized push. Manual CI, stable promotion, instance changes and live operations each need appropriate authorization.
 - No VM or disposable cluster creation without an explicit request. Stay off production. Access live infrastructure only when explicitly authorized, including for diagnostics.
 - Verify the exact target before destructive actions. Require explicit permission before erasing machines, disks or persistent data, including in a lab.
-- Use instance-scoped `chomage kubectl` and `chomage talosctl`. Fix convergence in the product so rerunning it repairs the system. Keep reusable procedures in [operations](docs/operations/).
+- Use instance-scoped `chomage kubectl` and `chomage talosctl`. Fix convergence in the product so rerunning it repairs the system. Keep instance procedures with the [CLI](docs/cli/README.md), lab procedures with [tests](tests/README.md) and release instructions with the [workflows](.github/RELEASING.md).
 
 ## Where to start
 
 | Question | Start here |
 |---|---|
 | What can a user declare? | [Resource reference](docs/resources/README.md) · [Loader](configuration/intent/) · [CRDs](applications/chomage/crds/) |
-| Who acts on a change? | [Architecture](docs/architecture.md) · [Controllers](applications/chomage/operator/) · [Flux delivery](docs/gitops.md) |
+| Who acts on a change? | [Components](docs/components/README.md) · [Ownership](docs/ownership.md) · [Flux delivery](integrations/flux/delivery/README.md) |
 | How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/chomage/editor/) · [Transactions](configuration/editor/) · [Git](integrations/gitaccess/) |
 | How does bootstrap work? | [CLI](infrastructure/bootstrap/main.go) · [Installation](infrastructure/bootstrap/installation/) · [Networking](infrastructure/networking/) · [Grants](integrations/flux/resources/) · [Verification](integrations/flux/delivery/) |
-| How do I operate an instance? | [Diagnose convergence](docs/operations/diagnose-convergence.md) · [Reset a lab platform](docs/operations/reset-platform.md) · [Recover](docs/recovery.md) |
-| How do I publish? | [Build and promote](docs/operations/publish-release.md) · [Build planning](.github/platform.py) |
+| How do I operate an instance? | [Diagnose convergence](docs/cli/diagnose.md) · [Reset a lab platform](tests/reset-platform.md) · [Recover](docs/cli/recovery-check.md) |
+| How do I publish? | [Build and promote](.github/RELEASING.md) · [Build planning](.github/platform.py) |

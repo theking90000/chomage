@@ -78,7 +78,7 @@ function Requirements() {
               replaces the current operating system and can erase the selected
               disk.
             </p>
-            <Link prefetch={false} className="more" href="/docs/installation">
+            <Link prefetch={false} className="more" href="/docs/cli/install">
               Setup guide <Icon name="out" />
             </Link>
           </div>
