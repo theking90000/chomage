@@ -175,7 +175,7 @@ Check fields and examples against the public schema. Flag discrepancies with the
 ## Respect operational boundaries
 
 - Never inspect or modify `background`. Keep `server-setup` read-only. Leave unrelated applications alone.
-- Check workflow triggers before pushing. Automatic CI follows an authorized push. Manual CI, stable promotion, instance changes and live operations each need appropriate authorization.
+- Check workflow triggers before pushing. Push completed changes to `main` unless instructed otherwise. Automatic CI follows an authorized push. Manual CI, stable promotion, instance changes and live operations each need appropriate authorization.
 - No VM or disposable cluster creation without an explicit request. Stay off production. Access live infrastructure only when explicitly authorized, including for diagnostics.
 - Verify the exact target before destructive actions. Require explicit permission before erasing machines, disks or persistent data, including in a lab.
 - Use instance-scoped `chomage kubectl` and `chomage talosctl`. Fix convergence in the product so rerunning it repairs the system. Keep instance procedures with the [CLI](docs/cli/README.md), lab procedures with [tests](tests/README.md) and release instructions with the [workflows](.github/RELEASING.md).

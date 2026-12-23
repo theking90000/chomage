@@ -58,7 +58,7 @@ For Go code, use released public dependencies and test from the module with `GOW
 
 ## 4. Implement the public contract
 
-Treat the documented outcomes as acceptance criteria for every Application. Write for someone who knows the domain and is learning Chomage. Show what they declare, how Chomage resolves references and defaults, and what changes when they edit or remove a declaration.
+Treat the documented outcomes as acceptance criteria for every Application. When editing user documentation, preserve the author’s wording and emphasis wherever possible.
 
 Check examples against the public schema and verify each outcome independently during implementation. If the schema rejects an intended value or the reconciler cannot produce a documented effect, preserve the contract. Record the gap in `DESIGN.md`, link the engineering issue and specify the check that will prove the fix. Report partial delivery in the PR. Narrowing the contract requires an explicit design decision.
 
