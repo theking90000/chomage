@@ -88,6 +88,7 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 			ns, id := field(item, "metadata", "namespace"), field(item, "metadata", "name")
 			ref := field(item, "roleRef", "name")
 			if kind == "RoleBinding" && ref != id && (strings.HasPrefix(ref, accessPrefix) ||
+				ns == coreapi.DefaultWorkloads && strings.HasPrefix(ref, flux.RuntimeGrantPrefix) ||
 				ns == coreapi.DefaultSync && strings.HasPrefix(ref, source.PermissionPrefix)) {
 				return nil, fmt.Errorf("unexpected RoleBinding %s/%s references managed role %s", ns, id, ref)
 			}
@@ -115,6 +116,9 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 				name, ok = id, true
 			}
 
+			if !ok && ns == coreapi.DefaultWorkloads {
+				name, ok = strings.CutPrefix(id, flux.RuntimeGrantPrefix)
+			}
 			if !ok && ns == coreapi.DefaultSync {
 				name, ok = strings.CutPrefix(id, source.PermissionPrefix)
 			}
@@ -150,7 +154,10 @@ func (k client) planPermissions(ctx context.Context, p *permissionPlan) error {
 			return err
 		}
 	}
-	return k.planKubernetesAccess(ctx, live, p)
+	if err := k.planKubernetesAccess(ctx, live, p); err != nil {
+		return err
+	}
+	return k.planRuntimeAccess(ctx, live, p, false)
 }
 
 func (k client) planEditorGrants(ctx context.Context, live map[string]kubernetes.Fields, p *permissionPlan) error {

@@ -37,6 +37,7 @@ type Source interface {
 // Credential projections are supplied by the unlocked instance in memory.
 // The CLI's own Git publisher stays outside the delivery layer.
 type Options struct {
+	Approve            func(context.Context, string) error
 	Bundle             BundleCheck
 	Runtime            string
 	Reader, KnownHosts []byte
@@ -92,7 +93,7 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 	}
 	defer creds.close()
 	out.Revision = source.Revision()
-	k := client{operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
+	k := client{approve: options.Approve, charts: map[string]map[string]string{}, operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
 		revision: out.Revision, verifyRevision: source.Clean, verifySource: source.Verify}
 	k.reportComponents = out.componentReporter(step)
 	if err := k.bindScope(); err != nil {
@@ -203,6 +204,16 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 			out.Verified = true
 			out.Applications = k.applicationHealth(ctx)
 			return out, nil
+		}
+		// An upgrade may supply the very API the extension sync is waiting
+		// for. Withhold all new grants until the published revision is applied.
+		if !planOnly {
+			if err := k.withdrawReplacedRuntime(ctx, &out); err != nil {
+				return out, err
+			}
+			if out.Pending != "" {
+				return out, nil
+			}
 		}
 		// Poll only the delivery chain. A final full inventory must still
 		// pass before convergence.

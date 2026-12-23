@@ -13,8 +13,8 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-// The CLI needs a live schema only for an explicit editor Permission.
-// The cluster owns all workload and resource synchronization grants.
+// Explicit editor and runtime grants may reference a verified external API.
+// The cluster owns the automatic workload and resource synchronization grants.
 func (k client) permissionCatalog(ctx context.Context) (*catalog.Catalog, error) {
 	get := func(ctx context.Context, api, kind, namespace, name string) (map[string]any, error) {
 		o := kubernetes.Resource(api, kind, namespace, name, nil)

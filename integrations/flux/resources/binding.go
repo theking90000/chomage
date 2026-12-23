@@ -138,6 +138,7 @@ func BindingResources(c instance.Config, identity, knownHosts []byte) []kubernet
 	}
 	if c.PlatformRef() != "" {
 		objects = append(objects, crdResources()...)
+		objects = append(objects, RuntimePolicies(c.Cluster.Trust.SystemUID)...)
 		objects = append(objects, kubernetes.Resource("v1", "ServiceAccount", syncNS, ExtensionReconciler, kubernetes.Fields{"automountServiceAccountToken": false}))
 		for _, component := range PlatformComponents() {
 			objects = append(objects, componentPolicies[component.Image].resources(c)...)
