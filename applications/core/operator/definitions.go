@@ -14,7 +14,6 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/distribution"
-	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -129,7 +128,7 @@ func (c applicationController) readsReady(ctx context.Context, app *object, inst
 	if err != nil {
 		return false, err
 	}
-	role, binding := flux.ReadGrant(instance, app.GetName(), string(app.GetUID()), registry, rules)
+	role, binding := coreapi.ReadGrant(instance, app.GetName(), string(app.GetUID()), registry, rules)
 	var got rbac.Role
 	var bound rbac.RoleBinding
 	key := client.ObjectKeyFromObject(role)

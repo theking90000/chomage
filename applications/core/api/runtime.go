@@ -7,13 +7,18 @@ import (
 	"strings"
 
 	rbac "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	strict "sigs.k8s.io/json"
 
 	"github.com/theking90000/chomage/configuration/catalog"
 )
 
-const RuntimeAnnotation = "chomage.dev/runtime-rules"
+const (
+	RuntimeAnnotation = "chomage.dev/runtime-rules"
+	ReadPrefix        = "chomage-read-"
+	RuntimeLabel      = "chomage.dev/runtime-grant"
+)
 
 var ErrRuntimeRules = errors.New("expected explicit get, list or watch rules on declaration resources other than Keys, without subresources or wildcards")
 var ErrRuntimeTarget = errors.New("runtime read requires a verified, established declaration API")
@@ -150,4 +155,15 @@ func allowsReads(index string, rules []rbac.PolicyRule) bool {
 		}
 	}
 	return true
+}
+
+// Both the access controller and Application readiness use this exact grant.
+func ReadGrant(instance, app, uid, registry string, rules []rbac.PolicyRule) (*rbac.Role, *rbac.RoleBinding) {
+	name := ReadPrefix + app
+	labels := map[string]string{"chomage.dev/owner": WorkloadOwner, "chomage.dev/instance": instance, RuntimeLabel: "true", ApplicationLabel: app, ApplicationUIDLabel: uid, RegistryLabel: registry}
+	meta := metav1.ObjectMeta{Name: name, Namespace: DefaultWorkloads, Labels: labels}
+	return &rbac.Role{ObjectMeta: meta, Rules: rules}, &rbac.RoleBinding{
+		ObjectMeta: *meta.DeepCopy(), RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: name},
+		Subjects: []rbac.Subject{{Kind: "ServiceAccount", Namespace: ApplicationNamespace(app), Name: ApplicationAccount(uid)}},
+	}
 }

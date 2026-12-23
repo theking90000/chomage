@@ -360,7 +360,7 @@ func TestRegistryRuntimeReads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return grants[flux.ReadPrefix+"web"]
+		return grants[coreapi.ReadPrefix+"web"]
 	}
 	reconcile()
 	if err := api.Create(ctx, hr); err != nil {

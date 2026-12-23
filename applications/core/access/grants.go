@@ -25,7 +25,7 @@ import (
 const apiPrefix = "chomage-api-"
 
 func grantApp(name string) (string, bool) {
-	if app, ok := strings.CutPrefix(name, flux.ReadPrefix); ok {
+	if app, ok := strings.CutPrefix(name, coreapi.ReadPrefix); ok {
 		return app, true
 	}
 	return strings.CutPrefix(name, apiPrefix)
@@ -37,8 +37,8 @@ type apiGrant struct {
 }
 
 func grantFor(instance, name, uid, publisher string) apiGrant {
-	if app, ok := strings.CutPrefix(name, flux.ReadPrefix); ok {
-		role, binding := flux.ReadGrant(instance, app, uid, publisher, nil)
+	if app, ok := strings.CutPrefix(name, coreapi.ReadPrefix); ok {
+		role, binding := coreapi.ReadGrant(instance, app, uid, publisher, nil)
 		return apiGrant{role: role, binding: binding}
 	}
 	labels := map[string]string{flux.OwnerLabel: coreapi.WorkloadOwner, flux.InstanceLabel: instance}
@@ -127,7 +127,7 @@ func observedGrants(ctx context.Context, live client.Reader, instance string) (m
 		return nil, errors.New("incomplete grant inventory")
 	}
 	managed := func(name string) bool {
-		return name == flux.ExtensionReconciler || strings.HasPrefix(name, apiPrefix) || strings.HasPrefix(name, flux.ReadPrefix)
+		return name == flux.ExtensionReconciler || strings.HasPrefix(name, apiPrefix) || strings.HasPrefix(name, coreapi.ReadPrefix)
 	}
 	verified := func(m metav1.ObjectMeta) bool {
 		uid := m.Labels[coreapi.ApplicationUIDLabel]
@@ -135,7 +135,7 @@ func observedGrants(ctx context.Context, live client.Reader, instance string) (m
 			return false
 		}
 		publisher := m.Labels[coreapi.PublisherLabel]
-		if strings.HasPrefix(m.Name, flux.ReadPrefix) {
+		if strings.HasPrefix(m.Name, coreapi.ReadPrefix) {
 			publisher = m.Labels[coreapi.RegistryLabel]
 			if !coreapi.Name(publisher) {
 				return false
@@ -255,7 +255,7 @@ func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer,
 		return err
 	}
 	for name, request := range reads {
-		id := flux.ReadPrefix + name
+		id := coreapi.ReadPrefix + name
 		rules, err := coreapi.RuntimeReads(request.raw, selected)
 		if request.pending || errors.Is(err, coreapi.ErrRuntimeTarget) && !complete {
 			// Do not infer withdrawal from an incomplete inventory.
@@ -275,7 +275,7 @@ func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer,
 		if !coreapi.ApprovedReads(approved.Data, registry, request.raw) {
 			return errors.New("Registry read approval changed")
 		}
-		role, binding := flux.ReadGrant(instance, name, uids[name], registry, rules)
+		role, binding := coreapi.ReadGrant(instance, name, uids[name], registry, rules)
 		want[id] = apiGrant{role: role, binding: binding}
 	}
 	pending := maps.Clone(want)
@@ -345,7 +345,7 @@ func applyGrant(ctx context.Context, api client.Writer, got, next apiGrant) erro
 		if err := api.Create(ctx, r); err != nil {
 			return err
 		}
-		if strings.HasPrefix(r.Name, flux.ReadPrefix) {
+		if strings.HasPrefix(r.Name, coreapi.ReadPrefix) {
 			return nil
 		}
 	} else if !reflect.DeepEqual(r.Rules, next.role.Rules) {

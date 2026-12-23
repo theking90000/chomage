@@ -1,18 +1,15 @@
 package resources
 
 import (
-	rbac "k8s.io/api/rbac/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
 const (
-	ReadPrefix         = "chomage-read-"
+	ReadPrefix         = coreapi.ReadPrefix
 	RuntimeGrantPrefix = "chomage-runtime-"
 	RuntimeGuard       = "chomage-runtime"
-	RuntimeLabel       = "chomage.dev/runtime-grant"
+	RuntimeLabel       = coreapi.RuntimeLabel
 )
 
 // RuntimePolicies bind extra reads to the selected release. A HelmRelease upgrade can put different code behind the same ServiceAccount.
@@ -52,14 +49,3 @@ const delegatedReleaseGuard = `params.metadata.name != '` + ReadPrefix + unchang
 const unchangedRelease = `' + object.metadata.name ||
  (oldObject != null && oldObject.spec == object.spec &&
   oldObject.metadata.ownerReferences == object.metadata.ownerReferences)`
-
-// Both the access controller and Application readiness use this exact grant.
-func ReadGrant(instance, app, uid, registry string, rules []rbac.PolicyRule) (*rbac.Role, *rbac.RoleBinding) {
-	name := ReadPrefix + app
-	labels := map[string]string{OwnerLabel: coreapi.WorkloadOwner, InstanceLabel: instance, RuntimeLabel: "true", coreapi.ApplicationLabel: app, coreapi.ApplicationUIDLabel: uid, coreapi.RegistryLabel: registry}
-	meta := metav1.ObjectMeta{Name: name, Namespace: coreapi.DefaultWorkloads, Labels: labels}
-	return &rbac.Role{ObjectMeta: meta, Rules: rules}, &rbac.RoleBinding{
-		ObjectMeta: *meta.DeepCopy(), RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: name},
-		Subjects: []rbac.Subject{{Kind: "ServiceAccount", Namespace: coreapi.ApplicationNamespace(app), Name: coreapi.ApplicationAccount(uid)}},
-	}
-}

@@ -17,7 +17,6 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/distribution"
-	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -181,7 +180,7 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 	desired := releaseFor(app, declaration, r, path)
 	if missing || !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]) {
 		// Wait for observed withdrawal. Admission also closes the race with a concurrent grant.
-		guard := client.ObjectKey{Namespace: key.Namespace, Name: flux.ReadPrefix + key.Name}
+		guard := client.ObjectKey{Namespace: key.Namespace, Name: coreapi.ReadPrefix + key.Name}
 		if err := c.live.Get(ctx, guard, &rbac.Role{}); err == nil {
 			return c.status(ctx, app, "WaitingForRuntimeWithdrawal")
 		} else if !apierrors.IsNotFound(err) {
