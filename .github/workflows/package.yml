@@ -1,0 +1,80 @@
+name: Check and publish one Application
+on:
+  workflow_call:
+    inputs:
+      name:
+        required: true
+        type: string
+      images:
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  APPLICATION: ${{ inputs.name }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.19.0
+      - if: inputs.images
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Run local checks, build images and render the pinned package
+        run: /usr/bin/python3 .github/packages.py build "applications/$APPLICATION" "$RUNNER_TEMP/package"
+      - id: upload
+        if: inputs.images && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ inputs.name }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package/images
+          if-no-files-found: error
+          compression-level: 0
+
+  # Never run package scripts with the release token. Take the chart and its
+  # destinations from the original checkout and accept only OCI image layouts.
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: application-release-${{ inputs.name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.19.0
+      - if: inputs.images && needs.build.outputs.artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/package/images
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the selected release and publish missing artifacts
+        env:
+          CHART: ${{ github.event.inputs.chart }}
+        run: /usr/bin/python3 .github/packages.py publish "$APPLICATION" "$RUNNER_TEMP/package"

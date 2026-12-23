@@ -1,67 +1,52 @@
-name: Build Helm charts
+name: Build independent Applications
 on:
   push:
     branches: [main]
     tags: ['v*']
     paths:
-      - applications/http/chart/**
+      - applications/**
+      - .github/packages.py
+      - .github/oci.py
       - .github/workflows/charts.yml
+      - .github/workflows/package.yml
   workflow_dispatch:
     inputs:
       chart:
-        type: choice
-        options: [all, http, dashboard]
+        description: Chart name, or all automatic packages
+        type: string
         default: all
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  charts:
-    runs-on: ubuntu-latest
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: v3.19.0
-      - name: Validate and package
+      - run: /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
+      - id: plan
         env:
-          CHART: ${{ inputs.chart || 'all' }}
-        run: |
-          mkdir packages
-          for chart in applications/http/chart applications/dashboard/chart; do
-            name=$(awk '/^name:/{print $2}' "$chart/Chart.yaml")
-            # The dashboard is paused unless explicitly selected by a manual dispatch.
-            [[ "$name" != dashboard || "$CHART" == dashboard ]] || continue
-            [[ "$CHART" == all || "$CHART" == "$name" ]] || continue
-            args=()
-            if [[ "$name" == dashboard ]]; then
-              args+=(--set image.repository="ghcr.io/example/chomage/images/$name"
-                     --set image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
-              args+=(--set binding=chomage-sync/chomage --set git.readerSecret=git-reader)
-            fi
-            helm lint "$chart" "${args[@]}"
-            helm package "$chart" -d packages
-          done
-      - name: Publish new chart versions
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          repo="oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts"
-          mkdir verified
-          for file in packages/*.tgz; do
-            name=$(helm show chart "$file" | awk '/^name:/{print $2}')
-            version=$(helm show chart "$file" | awk '/^version:/{print $2}')
-            if helm show chart "$repo/$name" --version "$version" >/dev/null 2>&1; then
-              echo "Skipping published $name $version"
-              continue
-            fi
-            helm push "$file" "$repo"
-            helm pull "$repo/$name" --version "$version" --destination verified
-            cmp "$file" "verified/${file##*/}"
-          done
+          BEFORE: ${{ github.event.before }}
+          CHART: ${{ inputs.chart }}
+        run: /usr/bin/python3 .github/packages.py plan
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.packages != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.packages) }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/package.yml
+    with:
+      name: ${{ matrix.name }}
+      images: ${{ matrix.images }}

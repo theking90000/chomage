@@ -8,9 +8,59 @@ A push to `main` can publish a candidate. Promotion assigns a stable version to 
 | `sha-<commit>` | Bundle published for a particular build |
 | `X.Y.Z` | Stable release eligible for initial discovery |
 
-Each Application describes its images and their Go dependencies in `applications/<name>/build.py`. The [editor](../applications/editor/build.py), for example, builds both a service and a controller. Local `make <component>` targets and CI read the same recipes with Python 3.
+Each Application selected for the platform describes its images and their Go dependencies in `applications/<name>/build.py`. The [editor](../applications/editor/build.py), for example, builds both a service and a controller. Local `make <component>` targets and CI read the same recipes with Python 3.
 
 When adding a local Go dependency to a component, include it in its recipe. The [build helpers](builds.py) supply the dependencies common to controllers and the `INSTANCE_PACKAGES` used by components that validate a complete instance. The [image build](images.py) includes the packages shared by all components and checks out only the selected inputs for each binary.
+
+## Publish an independent Application
+
+The [independent package workflow](workflows/charts.yml) discovers `applications/*/release.json`. Publishing makes a chart available. An instance installs it by declaring an [Application](../docs/resources/core/application.md) from an approved [Registry](../docs/resources/core/registry.md). Leave the platform distribution and its build recipes unchanged.
+
+Use an empty object `{}` for a chart-only package such as [HTTP](../applications/http/release.json). The name and exact version come from `chart/Chart.yaml`. The chart name must match the directory, use lowercase letters, digits and single hyphens, begin with a letter and fit in 48 characters. Platform component names and the selector `all` are reserved. A design or a chart without a release file stays out of the workflow.
+
+For images built with the chart, map each top-level values key to a build file inside the Application. This example builds two images.
+
+```json
+{
+  "images": {
+    "image": "Containerfile",
+    "worker": "worker/Containerfile"
+  }
+}
+```
+
+- The build context is the Application directory. Use regular files, digest-pinned bases, locked dependencies and a build that supports Linux amd64 and arm64 from an amd64 builder. Keep any already-published upstream image pinned directly in the chart.
+- Render each built image as `repository@digest` from its values map. For instance, use `{{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}`. Packaging writes the defaults to a temporary chart, then lints and renders its archive. The default render must use every declared image.
+- The chart goes to `charts/<name>`. The `image` key goes to `images/<name>` and other keys to `images/<name>/<key>`. All destinations use the repository prefix and chart version. Do not put credentials in the build context.
+- An optional `chart-tests/check.py` runs from the Application directory on the build runner. Packages requiring a restricted context can stage it with a local `build_image.py --stage-only <directory>`, placing their build files under `applications/<name>/` in that context. The [dashboard](../applications/dashboard/build_image.py) uses this for its existing platform dependencies.
+
+### Check a standalone copy
+
+Use Python 3.11 or later with PyYAML and Helm 3.19. Image packages also need yq 4 and a Docker Buildx builder with the [OCI exporter](https://docs.docker.com/build/exporters/oci-docker/). The HTTP chart checks use Node.js 22 or later. Run package code in a clean environment without publishing credentials.
+
+Copy `http/` and the [build script](packages.py) to a clean directory and run the following commands there.
+
+```sh
+work=$(mktemp -d)
+python3 packages.py build ./http "$work/release" --registry registry.example.org/community
+helm show chart "$work/release/"*.tgz
+```
+
+The same command builds an image package from its own directory. The output contains the pinned chart archive and one OCI layout per built image in `images/<key>/`. The command never pushes. A separate publisher can copy each image with `skopeo copy --all --preserve-digests` and upload the chart with Helm after checking the destination versions. Verify the pulled copies before recommending an installation.
+
+### Authorize a release
+
+A push to `main` checks changed packages. A `v*` tag or a manual dispatch selects all automatic packages. Set `"manualOnly": true` to require an explicit name on dispatch, as in the [dashboard release](../applications/dashboard/release.json). Use this command only for an authorized HTTP release.
+
+```sh
+gh workflow run charts.yml --ref main -f chart=http
+```
+
+The [publisher](workflows/package.yml) checks out the same revision on a fresh runner and derives the destinations again. Only that job gets package write access. It checks image digests, architecture and labels, pulls the versioned images back, then publishes and verifies the chart. The summary records the OCI digests.
+
+Keep this workflow the sole writer for these package paths. It serializes publication per package. Registry lookups and tag creation are separate operations. It stops on an uncertain lookup or a version collision. Rerunning after an interruption reuses matching content, ignoring only archive metadata when comparing chart files. Choose a new chart version after any content change. Buildx normalizes timestamps and omits the time-dependent provenance attestation from the image index for repeatable digests. The build itself must also be reproducible.
+
+Run `python3 .github/test_packages.py` from the repository root for offline planner, packaging and retry checks.
 
 ## Publish a candidate
 
