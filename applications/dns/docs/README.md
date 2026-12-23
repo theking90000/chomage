@@ -1,20 +1,15 @@
 # DNS
 
-Define your domain once, then add a record for each IP address.
+Use DNS to point a website to a server, give it another name, or prove you own a domain.
 
-For example, if your website runs on two servers, declare one [DNSZone](resources/dns-zone.md) for `example.org` and two [DNSRecords](resources/dns-record.md) for `www.example.org`.
+A [DNSZone](resources/dns-zone.md) tells Chomage **where** to publish records. A [DNSRecord](resources/dns-record.md) tells it **what** to publish.
 
-| Name | Type | Address |
-| --- | --- | --- |
-| www.example.org | A | 192.0.2.1 |
-| www.example.org | A | 192.0.2.2 |
+For example, one zone for `example.org` can hold all three records below.
 
-When a server moves, change its address in Git. When you retire it, remove its record.
+| Name | Type | Value | Purpose |
+| --- | --- | --- | --- |
+| `www.example.org` | `A` | `192.0.2.1` | Point the website to a server |
+| `shop.example.org` | `CNAME` | `www.example.org.` | Give the website another name |
+| `example.org` | `TXT` | `verification=abc123` | Prove domain ownership to a service |
 
-## Set up DNS
-
-1. Add the [DNS mapping](../examples/registry.yaml) to your Registry.
-2. Copy the [two-server example](../examples/dns.yaml) into your instance. Replace the domain and addresses with yours. Run `uuidgen -r` once for `installationID`.
-3. Commit and push to `main`, then run `chomage` to approve the changes.
-
-Chomage checks the records together. In version 0.1.0, you publish them through Cloudflare.
+If the website moves, change the address on `www.example.org`. The shop follows the same name, and the verification record stays untouched.
