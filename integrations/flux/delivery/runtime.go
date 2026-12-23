@@ -86,7 +86,7 @@ func (k client) requestedRules(ctx context.Context, raw string) ([]rbacv1.Policy
 	// Flux inventory and established definition again before binding.
 	selected, err := k.permissionCatalog(ctx)
 	if err != nil || selected == nil {
-		return nil, errors.Join(errRuntimeTarget, err)
+		return nil, errors.New("cannot verify the live provider inventory for runtime reads")
 	}
 	return readRules(raw, selected)
 }
@@ -233,7 +233,7 @@ func (k client) runtimeReady(ctx context.Context, g runtimeGrant) (bool, error) 
 		return false, nil
 	}
 	labels := child(child(account, "metadata"), "labels")
-	if account["imagePullSecrets"] != nil || account["secrets"] != nil || labels[flux.OwnerLabel] != coreapi.WorkloadOwner || labels[flux.InstanceLabel] != k.config.Cluster.Trust.SystemUID || labels[coreapi.ApplicationUIDLabel] != g.uid || account["automountServiceAccountToken"] != false {
+	if child(account, "metadata")["ownerReferences"] != nil || child(account, "metadata")["finalizers"] != nil || account["imagePullSecrets"] != nil || account["secrets"] != nil || labels[flux.OwnerLabel] != coreapi.WorkloadOwner || labels[flux.InstanceLabel] != k.config.Cluster.Trust.SystemUID || labels[coreapi.ApplicationUIDLabel] != g.uid || account["automountServiceAccountToken"] != false {
 		return false, errRole
 	}
 	refs, _ := child(hr, "metadata")["ownerReferences"].([]any)
@@ -296,14 +296,34 @@ func (k client) planRuntimeGrant(ctx context.Context, name string, live map[stri
 			return nil
 		}
 	}
-	if withdrawalsOnly {
-		current, err := k.releaseIdentity(ctx, name)
+	g, err := k.releaseIdentity(ctx, name)
+	if err != nil {
+		return err
+	}
+	if len(undo) > 0 {
+		// A deleted release cannot be recreated while its Role is still a
+		// policy parameter. Distinguish a confirmed absence from a failed read.
+		hr, err := k.get(ctx, kubernetes.Resource("helm.toolkit.fluxcd.io/v2", "HelmRelease", coreapi.DefaultWorkloads, name, nil))
 		if err != nil {
 			return err
 		}
-		if current.uid != "" && current.uid != old.uid {
+		if hr == nil || g.uid != "" && g.uid != old.uid {
 			withdraw()
+			p.pending = append(p.pending, "Run chomage after Helm reconciles the replacement for Application/"+name)
+			return nil
 		}
+		// Approval for a retained API ends with its verified provider. Only a
+		// complete inventory can prove that the target has disappeared.
+		original, _ := json.Marshal(old.rules)
+		if _, err := k.requestedRules(ctx, string(original)); err != nil {
+			if errors.Is(err, errRuntimeTarget) {
+				withdraw()
+			}
+			p.pending = append(p.pending, fmt.Sprintf("Application/%s runtime access, %v", name, err))
+			return nil
+		}
+	}
+	if withdrawalsOnly {
 		return nil
 	}
 	annotations, err := k.chartAnnotations(ctx, name)
@@ -329,10 +349,6 @@ func (k client) planRuntimeGrant(ctx context.Context, name string, live map[stri
 		withdraw()
 		return nil
 	}
-	g, err := k.releaseIdentity(ctx, name)
-	if err != nil {
-		return err
-	}
 	if g.uid == "" {
 		p.pending = append(p.pending, "Waiting for Flux to apply Application/"+name+" before granting runtime access")
 		return nil
@@ -354,7 +370,8 @@ func (k client) planRuntimeGrant(ctx context.Context, name string, live map[stri
 	if len(undo) == 2 {
 		return nil
 	}
-	p.runtimeChanges = append(p.runtimeChanges, "grant "+g.describe())
+	path, _ := k.config.Registries[pin.Package.Registry].Path(pin.Package)
+	p.runtimeChanges = append(p.runtimeChanges, "grant "+g.describe()+" for oci://"+path)
 	p.grants = append(p.grants, g)
 	for _, o := range g.objects(k.config) {
 		if live[key(o)] == nil {

@@ -223,3 +223,54 @@ func TestRuntimeGrantIdentity(t *testing.T) {
 		t.Fatal("stalled the upgrade", f.writes)
 	}
 }
+
+func TestRuntimeGrantRecovery(t *testing.T) {
+	k, f, g := runtimeFixture(t)
+	for _, o := range g.objects(k.config) {
+		f.live[key(o)] = serverObject(t, o)
+	}
+	// A failed read must never unlock the release. A verified deletion must,
+	// even while the Registry cannot be reached to approve a replacement.
+	k.charts = nil
+	request := k.request
+	k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
+		if strings.HasSuffix(path, "/helmreleases/example") {
+			return nil, errRequest
+		}
+		return request(ctx, method, path, b)
+	}
+	if p, err := k.accessChanges(t.Context()); err == nil || len(p.remove) != 0 {
+		t.Fatal("unlocked on failed read", err)
+	}
+	k.request = request
+	delete(f.live, "HelmRelease/chomage-apps/example")
+	if p, err := k.accessChanges(t.Context()); err != nil || len(p.remove) != 2 || len(p.apply) != 0 {
+		t.Fatal("locked release cannot be repaired", err)
+	}
+}
+
+func TestRuntimeGrantTargetWithdrawal(t *testing.T) {
+	k, f, g := runtimeFixture(t)
+	g.rules[0].APIGroups = []string{"http.example.org"}
+	g.rules[0].Resources = []string{"httpmessages"}
+	for _, o := range g.objects(k.config) {
+		f.live[key(o)] = serverObject(t, o)
+	}
+	request := k.request
+	k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
+		if strings.HasSuffix(path, "/applications") {
+			return nil, errRequest
+		}
+		return request(ctx, method, path, b)
+	}
+	if p, err := k.accessChanges(t.Context()); err != nil || len(p.remove) != 0 || len(p.pending) == 0 {
+		t.Fatal("withdrew on failed discovery", err)
+	}
+	k.request = request
+	// An empty verified inventory proves the provider has gone. This
+	// consumer still has a Role, even though its Application is missing.
+	delete(f.live, "Application/chomage-apps/example")
+	if p, err := k.accessChanges(t.Context()); err != nil || len(p.remove) != 2 || len(p.apply) != 0 {
+		t.Fatal("retained rights to a withdrawn API", p.pending, err)
+	}
+}
