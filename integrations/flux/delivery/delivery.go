@@ -93,7 +93,8 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 	}
 	defer creds.close()
 	out.Revision = source.Revision()
-	k := client{approve: options.Approve, charts: map[string]map[string]string{}, operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
+	k := client{approve: options.Approve, charts: map[string]map[string]string{}, upstream: map[string][][]byte{},
+		operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
 		revision: out.Revision, verifyRevision: source.Clean, verifySource: source.Verify}
 	k.reportComponents = out.componentReporter(step)
 	if err := k.bindScope(); err != nil {

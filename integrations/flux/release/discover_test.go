@@ -162,12 +162,12 @@ func TestSelectedMetadata(t *testing.T) {
 	defer server.Close()
 	r := coreapi.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
 	pin := coreapi.Application{Namespace: "isolated", Package: coreapi.Package{Registry: "example", Name: "packages/news"}, Digest: chart, Version: "1.1.1"}
-	annotations, err := chartAnnotations(t.Context(), r, pin, nil, server.Client().Transport)
-	if err != nil || annotations["chomage.dev/runtime-rules"] != "[]" {
+	annotations, files, err := chartRequests(t.Context(), r, pin, nil, server.Client().Transport)
+	if err != nil || len(files) != 0 || annotations["chomage.dev/runtime-rules"] != "[]" {
 		t.Fatalf("read chart requests from verified config: %v", err)
 	}
 	pin.Version = "1.1.2"
-	if _, err := chartAnnotations(t.Context(), r, pin, nil, server.Client().Transport); err == nil {
+	if _, _, err := chartRequests(t.Context(), r, pin, nil, server.Client().Transport); err == nil {
 		t.Fatal("accepted a different release version")
 	}
 	for _, tc := range []struct {

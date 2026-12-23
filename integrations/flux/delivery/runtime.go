@@ -175,9 +175,12 @@ func (k client) chartAnnotations(ctx context.Context, name string) (map[string]s
 	if annotations, ok := k.charts[name]; ok {
 		return annotations, nil
 	}
-	annotations, err := release.ChartAnnotations(ctx, r, pin, k.registryAuth[r.Credential])
+	annotations, files, err := release.ChartRequests(ctx, r, pin, k.registryAuth[r.Credential])
 	if err == nil && k.charts != nil {
 		k.charts[name] = annotations
+		if len(files) > 0 && k.upstream != nil {
+			k.upstream[name] = files
+		}
 	}
 	return annotations, err
 }
