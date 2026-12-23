@@ -180,6 +180,21 @@ func testProviderGrants(t *testing.T, delegated bool) {
 		if err != nil || len(g) != 2 || g[apiPrefix+"web"].role.Labels[coreapi.PublisherLabel] != publisher || g[flux.ExtensionReconciler].role.Rules[0].APIGroups[0] != group {
 			t.Fatal("wrong delegated provider", err)
 		}
+		// Incomplete discovery of a substituted release cannot preserve a
+		// delegated runtime grant, even when the Application UID is unchanged.
+		if err := api.Get(ctx, client.ObjectKeyFromObject(app), app); err != nil {
+			t.Fatal(err)
+		}
+		app.Object["spec"].(fields)["package"].(fields)["name"] = "charts/sibling"
+		if err := api.Update(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+		if err := reconcileAccess(ctx, api, api); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := observedGrants(ctx, api, grantInstance); err != nil || got[apiPrefix+"web"].binding != nil {
+			t.Fatal("substituted package retained its predecessor's grant", err)
+		}
 		if err := api.Get(ctx, client.ObjectKeyFromObject(approvals), approvals); err != nil {
 			t.Fatal(err)
 		}

@@ -50,6 +50,11 @@ func syncRule(group, plural string) rbac.PolicyRule {
 	return rbac.PolicyRule{APIGroups: []string{group}, Resources: []string{plural}, Verbs: []string{"get", "list", "watch", "create", "patch", "update", "delete"}}
 }
 
+func approvedPublisher(data map[string]string, pkg coreapi.Package, id string) bool {
+	return coreapi.ValidPublisher(id) && data[id+".registry"] == pkg.Registry &&
+		data[id+".url"] == "oci://"+data[pkg.Registry]+"/"+pkg.Name
+}
+
 // Flux writes declarations. Only the isolated provider can observe its own
 // kinds and report status, and that grant belongs to one Application UID.
 func desiredGrants(instance string, apps map[string]coreapi.Application, uids, approvals map[string]string, selected *catalog.Catalog) (map[string]apiGrant, error) {
@@ -68,8 +73,7 @@ func desiredGrants(instance string, apps map[string]coreapi.Application, uids, a
 		publisher := ""
 		if catalog.DelegatableGroup(g) {
 			publisher = approvals[coreapi.GroupApprovalPrefix+g]
-			if !coreapi.ValidPublisher(publisher) || approvals[publisher+".registry"] != a.Package.Registry ||
-				approvals[publisher+".url"] != "oci://"+approvals[a.Package.Registry]+"/"+a.Package.Name {
+			if !approvedPublisher(approvals, a.Package, publisher) {
 				return nil, errors.New("unapproved API publisher")
 			}
 		}
@@ -238,7 +242,9 @@ func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer,
 			// revoked trust or replaced identity is independently authoritative.
 			if app, ok := strings.CutPrefix(id, apiPrefix); ok && !complete && apps[app].Namespace == coreapi.IsolatedNamespace {
 				if got.role != nil && slices.ContainsFunc(got.role.Rules, func(r rbac.PolicyRule) bool {
-					return len(r.APIGroups) == 1 && catalog.DelegatableGroup(r.APIGroups[0]) && approved.Data[coreapi.GroupApprovalPrefix+r.APIGroups[0]] != got.role.Labels[coreapi.PublisherLabel]
+					id := got.role.Labels[coreapi.PublisherLabel]
+					return len(r.APIGroups) == 1 && catalog.DelegatableGroup(r.APIGroups[0]) &&
+						(approved.Data[coreapi.GroupApprovalPrefix+r.APIGroups[0]] != id || !approvedPublisher(approved.Data, apps[app].Package, id))
 				}) {
 					pending[id] = apiGrant{}
 					continue
@@ -262,6 +268,13 @@ func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer,
 	}
 	if !maps.Equal(ids, uids) || !maps.EqualFunc(verified, apps, source.SameApplication) {
 		return errors.New("API providers changed")
+	}
+	latest, err := registryApprovals(ctx, live)
+	if err != nil {
+		return err
+	}
+	if latest.UID != approved.UID || latest.ResourceVersion != approved.ResourceVersion {
+		return errors.New("Registry approvals changed")
 	}
 	for _, id := range slices.Sorted(maps.Keys(pending)) {
 		if err := applyGrant(ctx, api, current[id], pending[id]); err != nil {
