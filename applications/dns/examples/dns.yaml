@@ -7,6 +7,7 @@ spec:
     registry: chomage
     name: charts/dns
   version: 0.1.0
+  # Add spec.digest from the verified chart manifest before upstream CRD approval.
   namespace: isolated
   values:
     # Generate a different nonsecret UUIDv4 once for each installation.
