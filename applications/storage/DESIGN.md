@@ -114,14 +114,43 @@ Report missing dependencies as False (PoolUnavailable, DirectoryMissing, BackupU
 
 Use native local PV node affinity for fixed storage. For portable storage preserve the same PV and PVC across moves. The scheduler chooses a node, subject to eligibility and ordinary Pod constraints. With an attachable CSI driver, Kubernetes owns storage.k8s.io/v1 VolumeAttachment intent. No handwritten attachment or scheduler extension. RWO and attachment deletion cannot fence an offline writer.
 
-**Backup.** Storage derives one BackupStorage per portable Storage through the future Backup Application's public API. Stable child identity follows the parent UID. Verify ownership before creating, patching or retiring the requirement. Backup owns status, repository access, encryption, retention and data movement. No backup flag. Local storage works independently.
+### Backup integration
 
-The group, version, namespace, policy selection and fields remain open. Require these guarantees before enabling portability.
+Storage owns the portable lifecycle. It derives one [BackupStorage](backup.md#backupstorage) in `backup.chomage.dev/v1` per portable Storage. Local storage works without Backup. A separate user-managed relationship can protect local data. Reject conflicting view grants for a portable dataset. Never rely on Backup inspecting the Storage variant.
 
-- Distinguish a proven new dataset from missing history. Preserve dataset identity and lineage across cluster recovery independently of Kubernetes UIDs. Require verified recovery binding after a rebuild.
-- Maintain scheduled protection while writable. Accept an idempotent final request tied to dataset, writer epoch and sealed source. Return an immutable, verified, protected recovery point for that exact request. An earlier scheduled backup cannot substitute.
-- Resolve the authoritative recovery point for the accepted lineage. Reject late results from superseded writers. Protect the current point while detached and throughout restore, including on withdrawal until explicit retention disposition.
-- Restore a selected point into isolated staging and attest completion. Provide scoped access to sealed data and staging independently of the consumer PVC. Mounting the same consumer claim to complete detach or restore would introduce a cycle.
+Use the verified isolated Backup namespace, illustrated as `chomage-app-backup`, and name the child `storage-<Storage UID>`. Cross-namespace owner references cannot manage this lifetime. Install parent cleanup protection first, verify the live child UID, sourceUID and authorized writer before conditional edits, and retire it explicitly after protected withdrawal. Bind the unique default repository once. Block on conflicting existing bindings. A recreated object needs verified recovery evidence.
+
+Storage must issue narrowly scoped maintenance views for authorized BackupStorage relationships. Bind each to the durable dataset, Storage UID, BackupStorage UID, purpose, node and PVC UID. Give each period of write authority a distinct live view UID. Provide a read-only live view for scheduling, an immutable view of a sealed source for checkpointing and exclusive empty staging for restore. Revoke stale access at mount time. Exclude maintenance readers from workload demand, but drain them before changing the source. Never remount the consumer claim to complete a transfer. The public view issuance and isolation mechanism remains open.
+
+For [forgejo](#storage), Paris has stopped all writers and Storage has verified the seal. The following derived requirement replaces the scheduled one. Storage durably maps the opaque request ID to this dataset, writer epoch, seal and source view before requesting the checkpoint.
+
+```yaml
+apiVersion: backup.chomage.dev/v1
+kind: BackupStorage
+metadata:
+  namespace: chomage-app-backup
+  name: storage-10fb0f4e-7716-4c7a-b688-2069d59f6724
+spec:
+  storage: forgejo
+  sourceUID: 10fb0f4e-7716-4c7a-b688-2069d59f6724
+  suspended: true
+  checkpoint:
+    id: cp-7f28
+    viewUID: 0edb80d9-ea90-42be-8040-b91d61417969
+```
+
+| Storage observation | Desired BackupStorage spec and required evidence |
+| --- | --- |
+| New reservation | Start suspended. Verify Ready, dataset and repository binding independently of a mounted workload. Prove a new dataset before initializing. Missing history never suffices |
+| Writable placement prepared | Supply the authorized live view, clear completed requests and set suspended=false. Verify schedule readiness before publication. Associate scheduledPoint only with its verified view and epoch |
+| Last workload exits | Block new writers, suspend scheduling, verify scheduled Jobs have drained and seal the source. Request a checkpoint as above. Keep any existing hold |
+| Checkpoint protected | Require Protected=True and a receipt echoing the exact checkpoint. Record the accepted point durably. Replace the request with hold set to that point. Verify heldPoint and Ready before releasing ownership |
+| Detached | Keep suspended=true and the hold. Require no mounted view. Revalidate the point against the durable accepted lineage before cache reuse |
+| Restore needed | Keep suspension and hold. Set restore.id to a stable request ID, restore.point to the accepted full ID and restore.viewUID to fresh staging. Require Restored=True and the exact receipt before accepting staged data |
+
+Verify current generations, UIDs, freshness, repositoryID, dataset and exclusive authority before every transition. Store the accepted lineage independently of Kubernetes status. Only a conditional update for the current writer epoch may advance it. A late scheduled result from Paris cannot supersede Berlin's accepted point. Keep the prior hold until its successor is protected. A crash after accepting a checkpoint but before changing the hold must resume from the durable binding. After restore, persist verified staging identity before clearing the request. Never publish partial data or infer success from a lost receipt.
+
+Storage alone evaluates RequireLatest and AllowStale after verifying fencing. For AllowStale select only an accepted point from the previous authorized lineage, secure its hold and recheck availability before restore. The durable ownership store and recovery binding after cluster loss must be specified before enabling portable writes.
 
 If the API is absent, forbidden, stale or incompatible, surface the specific blocker on Storage. Preserve existing I/O and data. Block new portable publication and clean release until evidence returns. Reconcile when Backup appears or recovers.
 
@@ -132,7 +161,6 @@ If the API is absent, forbidden, stale or incompatible, surface the specific blo
 | [Native local PVs](https://kubernetes.io/docs/concepts/storage/volumes/#local) | Fixed directories and scheduling | Verify mounted filesystem identity at use time, including after disk removal |
 | [Local static provisioner](https://github.com/kubernetes-sigs/sig-storage-local-static-provisioner/blob/master/docs/operations.md) | Discover pre-mounted volumes | Directory discovery requires bind mounts. Direct PV derivation may be simpler for known paths |
 | [Delayed binding](https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode) | Select placement for first use | A bound local PV remains tied to its node |
-| [VolSync](https://volsync.readthedocs.io/en/latest/usage/restic/) | Backup implementation candidate for restoring into a PVC | Backup must still expose the protection and lineage contract |
 | [CSI external-attacher](https://github.com/kubernetes-csi/external-attacher) | Translate Kubernetes attachment requests to CSI calls | The backend must enforce exclusive publication and recovery |
 
 Defer a custom driver. First test an existing backend against the handoff below with an unchanged bound claim. If no backend can gate publication and release on these facts, implement only the missing portable CSI controller and node operations. Reuse standard sidecars. Keep long transfers in Backup reconciliation, independent of RPC lifetimes. A CSI driver alone cannot provide fencing.
