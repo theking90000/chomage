@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
@@ -78,5 +79,82 @@ func TestPublisherApproval(t *testing.T) {
 	k.config.Registries["packages"] = r
 	if _, err := compareObject(k.config, approval(), serverObject(t, approved)); err == nil {
 		t.Fatal("redirected approved source")
+	}
+}
+
+func TestPublisherLifecycle(t *testing.T) {
+	ctx := t.Context()
+	k, api := fixture(t, "complete", true)
+	k.config.Applications[coreapi.PlatformName] = testPlatform()
+	for _, o := range k.desired() {
+		api.expected[key(o)] = o
+		api.live[key(o)] = serverObject(t, o)
+		if previous, ok := flux.BeforeDelegation(o); ok {
+			old := serverObject(t, previous)
+			if a, err := compareObject(k.config, o, old); err != nil || a == nil || a.patch[2]["path"] != "/spec" {
+				t.Fatal("cannot upgrade previous guard", key(o), err)
+			}
+			child(old, "spec")["failurePolicy"] = "Ignore"
+			if _, err := compareObject(k.config, o, old); err == nil {
+				t.Fatal("accepted unrelated drift", key(o))
+			}
+		}
+	}
+	api.platformChildren(k)
+	api.releases = []any{obj{"metadata": obj{"name": "web"}}}
+	reg := k.config.Registries["packages"]
+	reg.APIGroups = map[string]string{"http.chomage.dev": "charts/http"}
+	id := reg.Publisher(coreapi.Package{Registry: "packages", Name: "charts/http"})
+	k.config.Registries["packages"] = reg
+	must(t, k.bindScope())
+	for _, o := range k.desired() {
+		api.expected[key(o)] = o
+	}
+	s := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", coreapi.DefaultWorkloads, id, nil)
+	api.expected[key(s)] = s
+	lists := map[string][2]string{
+		"/apis/apiextensions.k8s.io/v1/customresourcedefinitions":                                         {"apiextensions.k8s.io/v1", "CustomResourceDefinitionList"},
+		"/apis/apiregistration.k8s.io/v1/apiservices":                                                     {"apiregistration.k8s.io/v1", "APIServiceList"},
+		"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-apps/kustomizations":                     {"kustomize.toolkit.fluxcd.io/v1", "KustomizationList"},
+		"/api/v1/namespaces/chomage-apps/pods?fieldSelector=spec.serviceAccountName%3D" + id + "&limit=1": {"v1", "PodList"},
+	}
+	k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
+		if list, ok := lists[path]; method == "GET" && ok {
+			return encode(t, obj{"kind": list[1], "apiVersion": list[0], "metadata": obj{}, "items": []obj{}}), nil
+		}
+		return api.run(ctx, method, path, b)
+	}
+	changes, err := k.inspectAll(ctx, k.desired())
+	if err != nil || len(changes) != 3 {
+		t.Fatal("expected approval, account, and binding", len(changes), err)
+	}
+	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
+	if remaining, err := k.inspectAll(ctx, k.desired()); err != nil || len(remaining) != 0 {
+		t.Fatal("did not converge", err)
+	}
+
+	reg.APIGroups = nil
+	k.config.Registries["packages"] = reg
+	must(t, k.bindScope())
+	plan := func() ([]action, error) {
+		live, err := k.grantInventory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		p := permissionPlan{}
+		err = k.retirePublishers(ctx, live, &p)
+		return p.remove, err
+	}
+	// Removals are applied in reverse order.
+	if remove, err := plan(); err != nil || len(remove) != 2 || remove[1].object.Kind != "ClusterRoleBinding" {
+		t.Fatal("wrong retirement plan", err)
+	}
+	delete(api.live, "ClusterRoleBinding//"+id)
+	if remove, err := plan(); err != nil || len(remove) != 1 || remove[0].object.Kind != "ServiceAccount" {
+		t.Fatal("interrupted retirement", err)
+	}
+	delete(child(child(api.live["ServiceAccount/chomage-apps/"+id], "metadata"), "labels"), flux.InstanceLabel)
+	if _, err := plan(); err == nil {
+		t.Fatal("would retire a foreign principal")
 	}
 }

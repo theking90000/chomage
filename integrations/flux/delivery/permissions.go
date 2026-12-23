@@ -95,6 +95,9 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 				return nil, fmt.Errorf("unexpected binding to installer Role in %s", ns)
 			}
 			if kind != "Role" {
+				if !publisherSubjects(item) {
+					return nil, errRole
+				}
 				subjects, _ := item["subjects"].([]any)
 				for _, subject := range subjects {
 					s, _ := subject.(kubernetes.Fields)
@@ -118,7 +121,8 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 			if !ok && ns == coreapi.DefaultSync {
 				name, ok = strings.CutPrefix(id, source.PermissionPrefix)
 			}
-			if !ok {
+			publisher := kind == "ClusterRoleBinding" && coreapi.ValidPublisher(id)
+			if !ok && !publisher {
 				continue
 			}
 			o := kubernetes.Resource(rbac, kind, ns, id, nil)
@@ -126,7 +130,7 @@ func (k client) grantInventory(ctx context.Context) (map[string]kubernetes.Field
 				return nil, errRole
 			}
 			item["apiVersion"], item["kind"] = rbac, kind
-			if (ns == "") != (kind == "ClusterRoleBinding") || !coreapi.Name(name) || !sameObject(o, item) || live[key(o)] != nil {
+			if (ns == "") != (kind == "ClusterRoleBinding") || !publisher && !coreapi.Name(name) || !sameObject(o, item) || live[key(o)] != nil {
 				return nil, fmt.Errorf("unverified %s identity", key(o))
 			}
 			live[key(o)] = item
@@ -141,6 +145,9 @@ func (k client) planPermissions(ctx context.Context, p *permissionPlan) error {
 		return err
 	}
 	if k.config.PlatformRef() != "" {
+		if err := k.retirePublishers(ctx, live, p); err != nil {
+			return err
+		}
 		if err := k.retireProvisioner(ctx, live, p); err != nil || len(p.pending) != 0 {
 			return err
 		}

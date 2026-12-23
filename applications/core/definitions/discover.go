@@ -174,7 +174,7 @@ func providerDefinitions(ctx context.Context, base *catalog.Catalog, get Get, ap
 	}
 	reg, valid := coreapi.RegistryFromSpec(nestedMap(r, "spec"))
 	path, ok := reg.Path(a)
-	if !valid || !ok || !syncedBy(r, coreapi.PlatformName, coreapi.DefaultSync) || !coreapi.ApprovedRegistry(data, registry, reg) {
+	if !valid || !ok || !syncedBy(r, coreapi.PlatformName, coreapi.DefaultSync) || !coreapi.ApprovedPackage(data, a, reg) {
 		return nil, nil
 	}
 	child := func(api, kind, id string) (map[string]any, error) {
@@ -247,7 +247,8 @@ func installedDefinitions(ctx context.Context, get Get, ks map[string]any, insta
 			established[typ] = cond["status"] == "True"
 		}
 		group, _ := nestedMap(live, "spec")["group"].(string)
-		if catalog.DelegatableGroup(group) && (publisher == "" || approvals[coreapi.GroupApprovalPrefix+group] != publisher || labels[coreapi.PublisherLabel] != publisher) {
+		if catalog.DelegatableGroup(group) != (publisher != "") ||
+			publisher != "" && (approvals[coreapi.GroupApprovalPrefix+group] != publisher || labels[coreapi.PublisherLabel] != publisher) {
 			return nil, errors.New("definition outside the approved publisher's API groups")
 		}
 		if !syncedBy(live, Name(name), coreapi.DefaultWorkloads) || labels["chomage.dev/owner"] != Owner ||

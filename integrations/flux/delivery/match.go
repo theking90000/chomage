@@ -297,6 +297,19 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
+	if previous, ok := flux.BeforeDelegation(o); ok {
+		before, err := declared(previous)
+		if err != nil {
+			return nil, err
+		}
+		if reflect.DeepEqual(before, got) {
+			a := conditional(o, live)
+			a.patch = append(a.patch,
+				kubernetes.Fields{"op": "test", "path": "/spec", "value": before["spec"]},
+				kubernetes.Fields{"op": "replace", "path": "/spec", "value": want["spec"]})
+			return a, nil
+		}
+	}
 	// Only upgrade the exact bootstrap-owned policy that also matched
 	// platform updates. All other policy drift remains protected.
 	if o.Kind == "ValidatingAdmissionPolicy" && o.Metadata.Name == flux.DefinitionSourcePolicy {

@@ -208,7 +208,7 @@ func (c applicationController) authorized(ctx context.Context, app *object, a co
 	var approval core.ConfigMap
 	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: coreapi.RegistryApprovals}
 	err := c.live.Get(ctx, key, &approval)
-	if state, reason, _ := fluxsource.RegistryApproval(&approval, err, a.Package.Registry, r); state != "True" {
+	if state, reason, _ := fluxsource.RegistryApproval(&approval, err, a.Package, r); state != "True" {
 		if client.IgnoreNotFound(err) != nil {
 			_ = c.status(ctx, app, reason)
 			return "", controller.Diagnostic("read-approval", err)

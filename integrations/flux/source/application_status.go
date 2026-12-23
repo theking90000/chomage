@@ -9,7 +9,7 @@ import (
 
 // RegistryApproval checks the bootstrap decision, independently of credential
 // availability. A failed read is never evidence that approval was withheld.
-func RegistryApproval(approved *core.ConfigMap, err error, name string, registry coreapi.Registry) (status, reason, message string) {
+func RegistryApproval(approved *core.ConfigMap, err error, pkg coreapi.Package, registry coreapi.Registry) (status, reason, message string) {
 	switch {
 	case apierrors.IsNotFound(err):
 		reason = "RegistryUnapproved"
@@ -17,12 +17,13 @@ func RegistryApproval(approved *core.ConfigMap, err error, name string, registry
 		reason = "ApprovalReadFailed"
 	case approved.DeletionTimestamp != nil || approved.Labels["chomage.dev/owner"] != "bootstrap" || !coreapi.UUID(approved.Labels["chomage.dev/instance"]):
 		reason = "ApprovalOwnershipConflict"
-	case !coreapi.ApprovedRegistry(approved.Data, name, registry):
+	case pkg.Name == "" && !coreapi.ApprovedRegistry(approved.Data, pkg.Registry, registry),
+		pkg.Name != "" && !coreapi.ApprovedPackage(approved.Data, pkg, registry):
 		reason = "RegistryUnapproved"
 	default:
 		reason = "RegistryApproved"
 	}
-	return ConditionFor(reason, name)
+	return ConditionFor(reason, pkg.Registry)
 }
 
 // Use the same safe descriptions when writing conditions and when presenting

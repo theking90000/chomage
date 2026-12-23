@@ -40,6 +40,10 @@ spec: {message: Hello}
 	if coreapi.ApprovedRegistry(unapproved.Approval("packages"), "packages", reg) {
 		t.Fatal("ordinary approval authorized a delegated package")
 	}
+	if coreapi.ApprovedPackage(unapproved.Approval("packages"), c.Applications["welcome"].Package, reg) ||
+		!coreapi.ApprovedPackage(unapproved.Approval("packages"), coreapi.Package{Registry: "packages", Name: "other"}, reg) {
+		t.Fatal("delegation approval was not scoped to its exact package")
+	}
 	c.Registries["mirror"] = reg
 	if err := c.Validate(); err == nil {
 		t.Fatal("accepted overlapping delegations")

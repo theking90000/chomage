@@ -93,6 +93,24 @@ func (k client) unusedGroups(ctx context.Context, a action) error {
 	if len(added) == 0 {
 		return nil
 	}
+	// A stale Flux object must not regain an installer after withdrawal.
+	if k.uids["Namespace//"+coreapi.DefaultWorkloads] != "" {
+		data := child(a.object.Fields, "data")
+		for group := range added {
+			id := field(data, coreapi.GroupApprovalPrefix+group)
+			if a.previousApproval[id+".url"] != nil {
+				continue
+			}
+			source := kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", coreapi.DefaultWorkloads, id, nil)
+			if live, err := k.get(ctx, source); err != nil || live != nil {
+				return fmt.Errorf("cannot verify absence of previous source for %s", group)
+			}
+			syncs, err := k.list(ctx, "kustomize.toolkit.fluxcd.io/v1", "Kustomization", "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/"+coreapi.DefaultWorkloads+"/kustomizations")
+			if err != nil || slices.ContainsFunc(syncs, func(sync kubernetes.Fields) bool { return field(sync, "spec", "serviceAccountName") == id }) {
+				return fmt.Errorf("cannot verify absence of previous sync for %s", group)
+			}
+		}
+	}
 	checks := []struct{ api, kind, path string }{
 		{"apiextensions.k8s.io/v1", "CustomResourceDefinition", "customresourcedefinitions"},
 		{"apiregistration.k8s.io/v1", "APIService", "apiservices"},
@@ -115,6 +133,86 @@ func (k client) unusedGroups(ctx context.Context, a action) error {
 		}
 		return nil
 	})
+}
+
+// A dormant binding must not give a new definition writer other privileges.
+func publisherSubjects(binding kubernetes.Fields) bool {
+	const ns = coreapi.DefaultWorkloads
+	space := field(binding, "metadata", "namespace")
+	subjects, _ := binding["subjects"].([]any)
+	for _, raw := range subjects {
+		subject, _ := raw.(kubernetes.Fields)
+		name := field(subject, "name")
+		switch subject["kind"] {
+		case "User":
+			if strings.HasPrefix(name, "system:serviceaccount:"+ns+":"+coreapi.PublisherPrefix) {
+				return false
+			}
+		case "Group":
+			if name == "system:serviceaccounts:"+ns {
+				return false
+			}
+		case "ServiceAccount":
+			if !coreapi.ValidPublisher(name) || !(subject["namespace"] == ns || subject["namespace"] == nil && space == ns) {
+				continue
+			}
+			if space != "" || field(binding, "metadata", "name") != name || field(binding, "roleRef", "name") != coreapi.DefinitionInstaller {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Keep retained CRDs untouched. Inventory accounts separately from bindings
+// so another pass can finish an interrupted revocation.
+func (k client) retirePublishers(ctx context.Context, live map[string]kubernetes.Fields, p *permissionPlan) error {
+	const ns = coreapi.DefaultWorkloads
+	if k.uids["Namespace//"+ns] == "" {
+		return nil
+	}
+	accounts, err := k.list(ctx, "v1", "ServiceAccount", "/api/v1/namespaces/"+ns+"/serviceaccounts")
+	if err != nil {
+		return err
+	}
+	for _, item := range accounts {
+		id := field(item, "metadata", "name")
+		if coreapi.ValidPublisher(id) {
+			ref := "ServiceAccount/" + ns + "/" + id
+			if live[ref] != nil || item["kind"] != nil && item["kind"] != "ServiceAccount" || item["apiVersion"] != nil && item["apiVersion"] != "v1" {
+				return errRole
+			}
+			item["apiVersion"], item["kind"] = "v1", "ServiceAccount"
+			live[ref] = item
+		}
+	}
+	active := map[string]bool{}
+	for registry, r := range k.config.Registries {
+		for _, chart := range r.APIGroups {
+			active[r.Publisher(coreapi.Package{Registry: registry, Name: chart})] = true
+		}
+	}
+	retired := map[string]bool{}
+	for _, item := range live {
+		if id := field(item, "metadata", "name"); coreapi.ValidPublisher(id) && !active[id] {
+			retired[id] = true
+		}
+	}
+	// The common permission planner reverses the removal order.
+	for _, id := range slices.Sorted(maps.Keys(retired)) {
+		for _, o := range flux.Owned(k.config, flux.PublisherResources(id)) {
+			got := live[key(o)]
+			if got == nil {
+				continue
+			}
+			if change, err := inspect(o, got); err != nil || change != nil {
+				return fmt.Errorf("cannot verify retired %s", key(o))
+			}
+			k.uids[key(o)] = field(got, "metadata", "uid")
+			p.remove = append(p.remove, *conditional(o, got))
+		}
+	}
+	return nil
 }
 
 // Inventory credentials independently so an interrupted removal can resume.

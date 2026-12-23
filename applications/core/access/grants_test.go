@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"os"
 	"reflect"
 	"strings"
@@ -45,7 +46,7 @@ func TestRuntimeGrantScope(t *testing.T) {
 	apps := map[string]coreapi.Application{"web": {Namespace: coreapi.IsolatedNamespace}}
 	ids := map[string]string{"web": grantUID}
 	selected := grantCatalog(t, true)
-	grants, err := desiredGrants(grantInstance, apps, ids, selected)
+	grants, err := desiredGrants(grantInstance, apps, ids, nil, selected)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,17 +59,26 @@ func TestRuntimeGrantScope(t *testing.T) {
 		t.Fatal("unexpected runtime grant")
 	}
 	apps["web"] = coreapi.Application{}
-	grants, err = desiredGrants(grantInstance, apps, ids, selected)
+	grants, err = desiredGrants(grantInstance, apps, ids, nil, selected)
 	if err != nil || len(grants) != 1 || grants[flux.ExtensionReconciler].binding.Subjects[0].Name != flux.ExtensionReconciler {
 		t.Fatal("unexpected shared grant", err)
 	}
-	if _, err := desiredGrants(grantInstance, apps, nil, selected); err == nil {
+	if _, err := desiredGrants(grantInstance, apps, nil, nil, selected); err == nil {
 		t.Fatal("granted API access without a provider UID")
 	}
 }
 
 func TestReconcileAPIGrants(t *testing.T) {
+	testProviderGrants(t, false)
+}
+
+func TestDelegatedProviderGrants(t *testing.T) {
+	testProviderGrants(t, true)
+}
+
+func testProviderGrants(t *testing.T, delegated bool) {
 	const repo = "registry.example.org/team"
+	const group = "http.chomage.dev"
 	type fields = map[string]any
 	ctx := t.Context()
 	labels := map[string]string{flux.OwnerLabel: flux.Owner, flux.InstanceLabel: grantInstance}
@@ -85,7 +95,13 @@ func TestReconcileAPIGrants(t *testing.T) {
 	app.Object["spec"] = fields{"package": fields{"registry": "community", "name": "charts/http"}, "version": "1.0.0", "namespace": coreapi.IsolatedNamespace}
 	registry := owned("Registry", "community")
 	registry.Object["spec"] = fields{"repository": repo}
-	approvals := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: coreapi.RegistryApprovals, Namespace: coreapi.DefaultWorkloads, UID: grantInstance, Labels: labels}, Data: map[string]string{"community": repo, "community.credential": ""}}
+	reg := coreapi.Registry{Repository: repo}
+	if delegated {
+		reg.APIGroups = map[string]string{group: "charts/http"}
+		registry.Object["spec"].(fields)["apiGroups"] = fields{group: "charts/http"}
+	}
+	approvals := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: coreapi.RegistryApprovals, Namespace: coreapi.DefaultWorkloads, UID: grantInstance, Labels: labels}, Data: reg.Approval("community")}
+	publisher := approvals.Data[coreapi.GroupApprovalPrefix+group]
 	ready := func(kind, name, revision string) *unstructured.Unstructured {
 		obj := owned(kind, name)
 		if kind == "GitRepository" {
@@ -123,10 +139,10 @@ func TestReconcileAPIGrants(t *testing.T) {
 	}
 	path := repo + "/charts/http"
 	target := coreapi.ApplicationNamespace("web")
-	release := child("HelmRelease", "web", fields{"chart": definitions.ChartSource(apps["web"], coreapi.Registry{Repository: repo}, path), "serviceAccountName": target, "storageNamespace": target, "targetNamespace": target})
+	release := child("HelmRelease", "web", fields{"chart": definitions.ChartSource(apps["web"], reg, path), "serviceAccountName": target, "storageNamespace": target, "targetNamespace": target})
 	release.Object["status"].(fields)["lastAttemptedRevisionDigest"] = digest
-	src := child("OCIRepository", id, definitions.Source(path, digest, "community", ""))
-	defs := child("Kustomization", id, definitions.Sync("web", grantUID, grantInstance, ""))
+	src := child("OCIRepository", cmp.Or(publisher, id), definitions.Source(path, digest, "community", ""))
+	defs := child("Kustomization", id, definitions.Sync("web", grantUID, grantInstance, publisher))
 	raw, err := os.ReadFile("../../http/chart/crds/httpmessages.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +152,13 @@ func TestReconcileAPIGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	crd.SetLabels(map[string]string{flux.OwnerLabel: definitions.Owner, flux.InstanceLabel: grantInstance, coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: grantUID, "kustomize.toolkit.fluxcd.io/name": id, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultWorkloads})
+	if delegated {
+		crd.SetName("httpmessages." + group)
+		crd.Object["spec"].(fields)["group"] = group
+		markers := crd.GetLabels()
+		markers[coreapi.PublisherLabel] = publisher
+		crd.SetLabels(markers)
+	}
 	crd.Object["status"] = fields{"conditions": []any{fields{"type": "NamesAccepted", "status": "True"}, fields{"type": "Established", "status": "True"}}}
 	defs.Object["status"].(fields)["inventory"] = fields{"entries": []any{fields{"id": "_" + crd.GetName() + "_apiextensions.k8s.io_CustomResourceDefinition", "v": "v1"}}}
 	for _, obj := range []client.Object{release, src, defs, crd} {
@@ -151,6 +174,31 @@ func TestReconcileAPIGrants(t *testing.T) {
 		if writes != 4 {
 			t.Fatalf("expected two Roles and two bindings to converge, got %d writes", writes)
 		}
+	}
+	if delegated {
+		g, err := observedGrants(ctx, api, grantInstance)
+		if err != nil || len(g) != 2 || g[apiPrefix+"web"].role.Labels[coreapi.PublisherLabel] != publisher || g[flux.ExtensionReconciler].role.Rules[0].APIGroups[0] != group {
+			t.Fatal("wrong delegated provider", err)
+		}
+		if err := api.Get(ctx, client.ObjectKeyFromObject(approvals), approvals); err != nil {
+			t.Fatal(err)
+		}
+		approvals.Data = (coreapi.Registry{Repository: repo}).Approval("community")
+		if err := api.Update(ctx, approvals); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := reconcileAccess(ctx, api, api); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := observedGrants(ctx, api, grantInstance); err != nil || len(got) != 0 {
+			t.Fatal("delegated grants survived withdrawal", err)
+		}
+		if err := api.Get(ctx, client.ObjectKeyFromObject(crd), crd); err != nil {
+			t.Fatal("lost retained definition", err)
+		}
+		return
 	}
 	selected := grantCatalog(t, false)
 	complete := false
@@ -215,7 +263,7 @@ func TestReconcileAPIGrants(t *testing.T) {
 }
 
 func TestRejectAdditionalBinding(t *testing.T) {
-	b := grantFor(grantInstance, apiPrefix+"web", grantUID).binding
+	b := grantFor(grantInstance, apiPrefix+"web", grantUID, "").binding
 	b.Name = "foreign"
 	b.UID = "synthetic-uid"
 	live := fakeWorkloads(t, new(int), b)

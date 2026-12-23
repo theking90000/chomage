@@ -109,6 +109,10 @@ const (
 	GroupApprovalPrefix     = "group."
 )
 
+var publisherID = regexp.MustCompile("^" + PublisherPrefix + "[a-f0-9]{48}$")
+
+func ValidPublisher(id string) bool { return publisherID.MatchString(id) }
+
 // Publisher names one OCIRepository and the only Flux account allowed to
 // apply its delegated definitions. A new source never reuses a stale identity.
 func (r Registry) Publisher(p Package) string {
@@ -146,6 +150,32 @@ func ApprovedRegistry(data map[string]string, name string, r Registry) bool {
 	}
 	for key, expected := range r.Approval(name) {
 		if got, ok := data[key]; !ok || got != expected {
+			return false
+		}
+	}
+	return true
+}
+
+// Changing a delegation must not withdraw unrelated installers in the same
+// Registry. Verify the approved source and every group for this exact chart.
+func ApprovedPackage(data map[string]string, p Package, r Registry) bool {
+	if !p.Valid() || !r.Valid() {
+		return false
+	}
+	approved := Registry{Repository: r.Repository, Credential: r.Credential}
+	if groups := data[p.Registry+".apiGroups"]; groups != "" && json.Unmarshal([]byte(groups), &approved.APIGroups) != nil {
+		return false
+	}
+	if !ApprovedRegistry(data, p.Registry, approved) {
+		return false
+	}
+	for group, chart := range approved.APIGroups {
+		if chart == p.Name && r.APIGroups[group] != chart {
+			return false
+		}
+	}
+	for group, chart := range r.APIGroups {
+		if chart == p.Name && approved.APIGroups[group] != chart {
 			return false
 		}
 	}

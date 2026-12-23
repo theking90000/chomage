@@ -193,6 +193,9 @@ func (k client) applyGroup(ctx context.Context, group []action) error {
 	// Recheck remote main after waiting for Flux and before expanding access.
 	if group[0].requiresCurrentSources() || slices.ContainsFunc(group, func(ch action) bool {
 		o := ch.object
+		if coreapi.ValidPublisher(o.Metadata.Name) || ch.delegationReview() != "" {
+			return true
+		}
 		return o.Metadata.Name == coreapi.DefinitionInstaller || o.Metadata.Name == flux.AccessController || o.Metadata.Name == flux.PermissionController || o.Metadata.Namespace == coreapi.DefaultSync && o.Metadata.Name == flux.Updater &&
 			(o.Kind == "Role" || o.Kind == "RoleBinding")
 	}) {
