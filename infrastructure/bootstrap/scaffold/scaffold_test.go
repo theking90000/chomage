@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -223,7 +224,7 @@ func TestEmptyClone(t *testing.T) {
 	if c.Cluster.Name != "test-cluster" || c.GitOps == nil || c.GitOps.Repository != sshRepo || !c.GitOps.SingleBranch() {
 		t.Fatal("origin missing from template")
 	}
-	if c.Registries["chomage"] != (coreapi.Registry{Repository: distribution.DefaultRegistry}) ||
+	if !reflect.DeepEqual(c.Registries["chomage"], coreapi.Registry{Repository: distribution.DefaultRegistry}) ||
 		c.DeliveryPrerequisites() == nil ||
 		c.PlatformRef() != "" || len(c.Applications) != 0 || bytes.Contains(files[instance.RootFile], []byte("---")) {
 		t.Fatal("expected a default Registry without an initial release")

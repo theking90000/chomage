@@ -259,6 +259,9 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	if next == nil || !reflect.DeepEqual(a, *next) {
 		return errConcurrent
 	}
+	if err := k.unusedGroups(ctx, a); err != nil {
+		return err
+	}
 	// Fixing the overlapping policy may activate a standing delegation.
 	// Require the same digest-only guard as for a new grant.
 	if !a.create && a.object.Kind == "ValidatingAdmissionPolicy" && a.object.Metadata.Name == flux.DefinitionSourcePolicy {

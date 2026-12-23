@@ -210,6 +210,11 @@ func (k *client) planInventory(ctx context.Context, objects []kubernetes.Object,
 	}
 	candidate := *k
 	candidate.uids = plan.uids
+	for _, a := range plan.changes {
+		if err := k.unusedGroups(ctx, a); err != nil {
+			return nil, err
+		}
+	}
 	if err := candidate.guardBindings(ctx, plan.changes); err != nil {
 		return nil, err
 	}

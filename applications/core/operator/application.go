@@ -111,8 +111,9 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 		_ = c.status(ctx, app, "RegistryReadFailed")
 		return controller.Diagnostic("read-registry", err)
 	}
-	r := coreapi.Registry{Repository: controller.SpecString(registry, "repository"), Credential: controller.SpecString(registry, "credential")}
-	if spec, _ := registry.Object["spec"].(fields); !r.Valid() || spec["credential"] != nil && r.Credential == "" {
+	spec, _ := registry.Object["spec"].(fields)
+	r, ok := coreapi.RegistryFromSpec(spec)
+	if !ok {
 		return c.status(ctx, app, "RegistryInvalid")
 	}
 	path, ok := r.Path(declaration.Package)

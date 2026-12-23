@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"reflect"
@@ -21,16 +22,21 @@ import (
 // permission to install or change cluster-wide resource definitions.
 func (c applicationController) reconcileDefinitions(ctx context.Context, app *object, instance string, r coreapi.Registry, path, digest string) (string, error) {
 	name, uid := app.GetName(), string(app.GetUID())
-	registry := source.Application(app.Object).Package.Registry
+	pkg := source.Application(app.Object).Package
+	registry := pkg.Registry
+	publisher := r.Publisher(pkg)
 	labels := map[string]string{coreapi.ApplicationLabel: name, coreapi.ApplicationUIDLabel: uid, "chomage.dev/instance": instance, coreapi.RegistryLabel: registry}
-	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: definitions.Name(name)}
+	keys := []client.ObjectKey{
+		{Namespace: app.GetNamespace(), Name: cmp.Or(publisher, definitions.Name(name))},
+		{Namespace: app.GetNamespace(), Name: definitions.Name(name)},
+	}
 	src, sync := controller.Resource("OCIRepository"), controller.Resource("Kustomization")
-	specs := []fields{definitions.Source(path, digest, registry, r.Credential), definitions.Sync(name, uid, instance)}
+	specs := []fields{definitions.Source(path, digest, registry, r.Credential), definitions.Sync(name, uid, instance, publisher)}
 	objects := []*object{src, sync}
 	missing := [2]bool{}
 	// Check both identities before changing the source behind a live sync.
 	for i, o := range objects {
-		err := c.live.Get(ctx, key, o)
+		err := c.live.Get(ctx, keys[i], o)
 		if apierrors.IsNotFound(err) {
 			missing[i] = true
 			continue
@@ -46,8 +52,8 @@ func (c applicationController) reconcileDefinitions(ctx context.Context, app *ob
 	for i, o := range objects {
 		var err error
 		if missing[i] {
-			o.SetName(key.Name)
-			o.SetNamespace(key.Namespace)
+			o.SetName(keys[i].Name)
+			o.SetNamespace(keys[i].Namespace)
 			o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: distribution.APIVersion("Application"), Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true)}})
 			o.SetLabels(labels)
 			o.Object["spec"] = specs[i]

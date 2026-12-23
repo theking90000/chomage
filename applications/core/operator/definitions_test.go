@@ -132,7 +132,7 @@ func TestFluxDefinitionBuild(t *testing.T) {
 	ks := controller.Resource("Kustomization")
 	ks.SetName(name)
 	ks.SetNamespace(coreapi.DefaultWorkloads)
-	ks.Object["spec"] = definitions.Sync("web", testApplicationUID, instance)
+	ks.Object["spec"] = definitions.Sync("web", testApplicationUID, instance, "")
 	manifest := filepath.Join(tmp, "ks.yaml")
 	raw, err := json.Marshal(ks.Object)
 	check(err)

@@ -233,6 +233,7 @@ func TestProtectedTransitions(t *testing.T) {
 		{"Cluster", "main", "repository", "old", "new", "deny"},
 		{"Cluster", "main", "operator", nil, map[string]any{"selfUpdate": true}, "deny"},
 		{"Registry", "mirror", "credential", "a", "b", "credential"},
+		{"Registry", "mirror", "apiGroups", nil, map[string]any{"http.chomage.dev": "charts/http"}, "deny"},
 		{"Key", "master", "type", "age", "wireguard", "deny"},
 		{"Key", "recovery-wireguard", "type", "wireguard", "wireguard", "deny"},
 		{"Key", "peer", "type", "wireguard", "wireguard", ""},

@@ -105,7 +105,7 @@ func TestDelegatedAdmission(t *testing.T) {
 	labels := fields{coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: uid, InstanceLabel: instance, coreapi.RegistryLabel: "test"}
 	meta := fields{"labels": labels, "namespace": coreapi.DefaultWorkloads, "name": definitions.Name("web"), "ownerReferences": []fields{{"controller": true, "kind": "Application", "apiVersion": distribution.APIVersion("Application"), "uid": uid, "name": "web"}}}
 	src := definitions.Source("example.org/charts/http", "sha256:"+strings.Repeat("a", 64), "test", "")
-	ks := definitions.Sync("web", uid, instance)
+	ks := definitions.Sync("web", uid, instance, "")
 	for resource, spec := range map[string]fields{"ocirepositories": src, "kustomizations": ks} {
 		policy := coreapi.DefinitionInstaller + "-" + resource
 		o := fields{"metadata": meta, "spec": spec}

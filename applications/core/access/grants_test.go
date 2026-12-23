@@ -126,7 +126,7 @@ func TestReconcileAPIGrants(t *testing.T) {
 	release := child("HelmRelease", "web", fields{"chart": definitions.ChartSource(apps["web"], coreapi.Registry{Repository: repo}, path), "serviceAccountName": target, "storageNamespace": target, "targetNamespace": target})
 	release.Object["status"].(fields)["lastAttemptedRevisionDigest"] = digest
 	src := child("OCIRepository", id, definitions.Source(path, digest, "community", ""))
-	defs := child("Kustomization", id, definitions.Sync("web", grantUID, grantInstance))
+	defs := child("Kustomization", id, definitions.Sync("web", grantUID, grantInstance, ""))
 	raw, err := os.ReadFile("../../http/chart/crds/httpmessages.yaml")
 	if err != nil {
 		t.Fatal(err)

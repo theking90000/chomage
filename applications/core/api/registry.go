@@ -1,10 +1,15 @@
 package coreapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/theking90000/chomage/configuration/catalog"
 )
 
 // Package names an OCI repository relative to one declared Registry.
@@ -30,8 +35,31 @@ func (r Registry) Path(p Package) (string, bool) {
 
 // Repository is a registry host and path prefix, without a scheme, tag or digest.
 type Registry struct {
-	Repository string `yaml:"repository"`
-	Credential string `yaml:"credential,omitempty"`
+	Repository string            `yaml:"repository"`
+	Credential string            `yaml:"credential,omitempty"`
+	APIGroups  map[string]string `yaml:"apiGroups,omitempty"`
+}
+
+// RegistryFromSpec is shared by every reader of live Registry declarations.
+// Reject malformed optional fields instead of treating them as absent.
+func RegistryFromSpec(spec map[string]any) (Registry, bool) {
+	var r Registry
+	r.Repository, _ = spec["repository"].(string)
+	r.Credential, _ = spec["credential"].(string)
+	if _, present := spec["credential"]; present && r.Credential == "" {
+		return Registry{}, false
+	}
+	if raw, present := spec["apiGroups"]; present {
+		groups, ok := raw.(map[string]any)
+		if !ok {
+			return Registry{}, false
+		}
+		r.APIGroups = make(map[string]string, len(groups))
+		for group, chart := range groups {
+			r.APIGroups[group], _ = chart.(string)
+		}
+	}
+	return r, r.Valid()
 }
 
 func (r Registry) Host() string {
@@ -40,6 +68,14 @@ func (r Registry) Host() string {
 }
 
 func (r Registry) Valid() bool {
+	if len(r.APIGroups) > 64 {
+		return false
+	}
+	for group, chart := range r.APIGroups {
+		if !catalog.DelegatableGroup(group) || !packagePath.MatchString(chart) || !validImagePath(r.Repository+"/"+chart) {
+			return false
+		}
+	}
 	return validRepositoryPrefix(r.Repository) && (r.Credential == "" || Name(r.Credential))
 }
 
@@ -68,13 +104,52 @@ const (
 	RegistryCredentialLabel = "chomage.dev/registry-credential"
 	RegistryLabel           = "chomage.dev/registry"
 	RegistryApprovals       = "chomage-registries"
+	PublisherLabel          = "chomage.dev/api-publisher"
+	PublisherPrefix         = "chomage-pub-"
+	GroupApprovalPrefix     = "group."
 )
+
+// Publisher names one OCIRepository and the only Flux account allowed to
+// apply its delegated definitions. A new source never reuses a stale identity.
+func (r Registry) Publisher(p Package) string {
+	for _, chart := range r.APIGroups {
+		if chart == p.Name {
+			hash := sha256.Sum256([]byte(p.Registry + "\x00" + r.Repository + "\x00" + r.Credential + "\x00" + chart))
+			return PublisherPrefix + hex.EncodeToString(hash[:24])
+		}
+	}
+	return ""
+}
+
+// Approval is the bootstrap-owned ConfigMap projection. The exact declaration
+// and its admission indexes change together in one conditional write.
+func (r Registry) Approval(name string) map[string]string {
+	data := map[string]string{name: r.Repository, name + ".credential": r.Credential}
+	if len(r.APIGroups) > 0 {
+		groups, _ := json.Marshal(r.APIGroups)
+		data[name+".apiGroups"] = string(groups)
+		for group, chart := range r.APIGroups {
+			id := r.Publisher(Package{Registry: name, Name: chart})
+			data[GroupApprovalPrefix+group] = id
+			data[id+".registry"] = name
+			data[id+".url"] = "oci://" + r.Repository + "/" + chart
+		}
+	}
+	return data
+}
 
 // A public Registry has an explicit empty credential. Missing approval
 // cannot silently downgrade an authenticated source to anonymous access.
 func ApprovedRegistry(data map[string]string, name string, r Registry) bool {
-	credential, present := data[name+".credential"]
-	return present && r.Valid() && data[name] == r.Repository && credential == r.Credential
+	if !r.Valid() || !Name(name) || len(r.APIGroups) == 0 && data[name+".apiGroups"] != "" {
+		return false
+	}
+	for key, expected := range r.Approval(name) {
+		if got, ok := data[key]; !ok || got != expected {
+			return false
+		}
+	}
+	return true
 }
 
 func ChartSecret(name string) string { return "chomage-registry-" + name }

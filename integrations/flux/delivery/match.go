@@ -27,6 +27,7 @@ type action struct {
 	upgrade              bool
 	uid, resourceVersion string
 	patch                []kubernetes.Fields
+	previousApproval     kubernetes.Fields
 }
 
 func (a action) description() string {
@@ -37,6 +38,9 @@ func (a action) description() string {
 	name := a.object.Metadata.Name
 	if ns := a.object.Metadata.Namespace; ns != "" {
 		name = ns + "/" + name
+	}
+	if review := a.delegationReview(); review != "" {
+		return review
 	}
 	if permissionObject(a.object) || userGrantObject(a.object) || a.object.Kind == "Role" && name == coreapi.DefaultSync+"/"+flux.Updater {
 		if a.object.Kind == "Role" {
@@ -328,9 +332,11 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 		if err := checkRegistryChanges(child(got, "data"), child(want, "data")); err != nil {
 			return nil, err
 		}
+		previous := child(got, "data")
 		got["data"] = want["data"]
 		if reflect.DeepEqual(want, got) {
 			a := conditional(o, live)
+			a.previousApproval = previous
 			a.patch = append(a.patch, kubernetes.Fields{"op": "replace", "path": "/data", "value": want["data"]})
 			return a, nil
 		}
