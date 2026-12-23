@@ -141,11 +141,12 @@ func trustedApplications(ctx context.Context, live client.Reader, instance strin
 			}
 			return nil, nil, err
 		}
-		r := coreapi.Registry{Repository: controller.SpecString(registry, "repository"), Credential: controller.SpecString(registry, "credential")}
-		if spec, _ := registry.Object["spec"].(map[string]any); !r.Valid() || spec["credential"] != nil && r.Credential == "" {
+		spec, _ := registry.Object["spec"].(map[string]any)
+		r, ok := coreapi.RegistryFromSpec(spec)
+		if !ok {
 			continue
 		}
-		if registry.GetDeletionTimestamp() != nil || !source.SyncedBy(registry.Object, flux.Binding, coreapi.DefaultSync) || !coreapi.ApprovedRegistry(cm.Data, d.Package.Registry, r) {
+		if registry.GetDeletionTimestamp() != nil || !source.SyncedBy(registry.Object, flux.Binding, coreapi.DefaultSync) || !coreapi.ApprovedPackage(cm.Data, d.Package, r) {
 			continue
 		}
 		if _, ok := r.Path(d.Package); !ok {

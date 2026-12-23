@@ -75,6 +75,9 @@ func editorResources(_ instance.Config) []kubernetes.Object {
 }
 
 // External rules require exact names. Bootstrap verifies them against live schemas before granting access.
+var publisherPermissionGroups = `
+ (!r.apiGroups[0].matches(` + externalGroupPattern + `) || (` + delegatedGroup("r.apiGroups[0]") + ` && 'group.'+r.apiGroups[0] in params.data))`
+
 func permissionAdmission() []kubernetes.Object {
 	type fields = kubernetes.Fields
 	const admission = "admissionregistration.k8s.io/v1"
@@ -99,9 +102,9 @@ func permissionAdmission() []kubernetes.Object {
 	}
 	check := `object.spec.rules.all(r, size(r.apiGroups) == 1 && size(r.resources) > 0 &&
  r.resources.all(res, res in ` + string(allowed) + `[?r.apiGroups[0]].orValue([]) ||
- (r.apiGroups[0].matches('^[a-z0-9-]+([.][a-z0-9-]+)+$') && !r.apiGroups[0].matches(` + externalGroupPattern + `) &&
+ (r.apiGroups[0].matches('^[a-z0-9-]+([.][a-z0-9-]+)+$') &&` + publisherPermissionGroups + ` &&
  res.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$'))))`
-	return []kubernetes.Object{
+	pair := []kubernetes.Object{
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicy", "", PermissionRules, fields{"spec": fields{
 			"failurePolicy": "Fail",
 			"matchConstraints": fields{"matchPolicy": "Exact", "objectSelector": fields{}, "namespaceSelector": fields{},
@@ -112,4 +115,6 @@ func permissionAdmission() []kubernetes.Object {
 			"policyName": PermissionRules, "validationActions": []string{"Deny"},
 		}}),
 	}
+	useRegistryApprovals(pair)
+	return pair
 }

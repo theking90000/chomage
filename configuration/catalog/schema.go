@@ -73,9 +73,26 @@ func closeObjects(s *spec.Schema) {
 	}
 }
 
-// ExternalGroup excludes built-in Kubernetes APIs and the platform's trust
-// boundaries. A CRD never authorizes access to an existing platform group.
+// DelegatableGroup only identifies possible extension names. The platform
+// groups remain reserved even in distributions that omit their providers.
+func DelegatableGroup(group string) bool {
+	label, ok := strings.CutSuffix(group, ".chomage.dev")
+	if !ok || len(validation.IsDNS1123Label(label)) != 0 {
+		return false
+	}
+	switch label {
+	case "networking", "editor", "updater", "git":
+		return false
+	}
+	return true
+}
+
+// ExternalGroup is a structural check for declarations and local schemas.
+// Installation and access require verified publisher authority separately.
 func ExternalGroup(group string) bool {
+	if DelegatableGroup(group) {
+		return true
+	}
 	if !strings.Contains(group, ".") || len(validation.IsDNS1123Subdomain(group)) != 0 {
 		return false
 	}

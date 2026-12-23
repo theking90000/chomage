@@ -351,6 +351,11 @@ func additional(before, after specs, ops []transactions.Operation) ([]permission
 				return nil, errAccess
 			}
 		case catalog.GroupKind{Group: coreapi.Group, Kind: "Registry"}:
+			// Publisher delegation is reviewed on the workstation. A Registry
+			// edit grant must not retarget an approved API group.
+			if !reflect.DeepEqual(old["apiGroups"], next["apiGroups"]) {
+				return nil, errAccess
+			}
 			if platformRegistry(before, id.Name) || platformRegistry(after, id.Name) {
 				extra = append(extra, permission{id, op.Op, "platform"})
 			}

@@ -5,6 +5,7 @@ import (
 	"filippo.io/age"
 	"io"
 	"maps"
+	"reflect"
 	"testing"
 
 	"github.com/theking90000/chomage/applications/core/api"
@@ -70,7 +71,7 @@ func TestRecipientBoundaries(t *testing.T) {
 		t.Fatal("expected credential in new registry file", path, err)
 	}
 	resolved, err := instance.Draft(files)
-	if err != nil || resolved.Registries["packages"] != registry || resolved.ClusterResource() != c.ClusterResource() {
+	if err != nil || !reflect.DeepEqual(resolved.Registries["packages"], registry) || resolved.ClusterResource() != c.ClusterResource() {
 		t.Fatal("registry resolution or round trip", err)
 	}
 	if err = s.CheckProposal(files, resolved, nil); err != nil {

@@ -83,7 +83,7 @@ func TestDiscoverProvider(t *testing.T) {
 				"Application":              {"metadata": object{"name": "web", "uid": uid, "labels": synced}, "spec": object{"package": object{"name": "charts/http", "registry": "community"}, "version": "1.0.0"}},
 				"HelmRelease":              child(object{"chart": object{"kind": "OCIRepository", "metadata": object{"labels": object{coreapi.RegistryLabel: "community"}}, "spec": object{"url": "oci://" + repo + "/charts/http", "ref": object{"tag": "1.0.0"}}}}, object{"lastAttemptedRevisionDigest": digest, "lastAttemptedGeneration": int64(1)}),
 				"OCIRepository":            child(Source(repo+"/charts/http", digest, "community", ""), object{"artifact": object{"revision": digest}}),
-				"Kustomization":            child(Sync("web", uid, instance), object{"lastAppliedRevision": digest, "inventory": object{"entries": []any{object{"id": "_" + crd + "_apiextensions.k8s.io_CustomResourceDefinition", "v": "v1"}}}}),
+				"Kustomization":            child(Sync("web", uid, instance, ""), object{"lastAppliedRevision": digest, "inventory": object{"entries": []any{object{"id": "_" + crd + "_apiextensions.k8s.io_CustomResourceDefinition", "v": "v1"}}}}),
 				"CustomResourceDefinition": live,
 			}
 			tc.change(objects)

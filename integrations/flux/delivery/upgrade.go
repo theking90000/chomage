@@ -153,6 +153,13 @@ func compareAll(c instance.Config, objects []kubernetes.Object, observed []kuber
 			// Delegation and the updater's dedicated reflector grant can
 			// be reconciled after the first platform release.
 			consumer = ""
+		default:
+			if o.Kind == "ClusterRoleBinding" && coreapi.ValidPublisher(name) {
+				consumer = ""
+				if bound && (uids["ValidatingAdmissionPolicy//"+flux.PublisherPolicy] == "" || uids["ValidatingAdmissionPolicyBinding//"+flux.PublisherPolicy] == "") {
+					return inventoryPlan{}, fmt.Errorf("%w, incomplete publisher admission boundary", errRole)
+				}
+			}
 		}
 		if bound && !role || !bound && uids[consumer] != "" {
 			return inventoryPlan{}, fmt.Errorf("%w, incomplete permissions for %s", errRole, name)
@@ -210,6 +217,11 @@ func (k *client) planInventory(ctx context.Context, objects []kubernetes.Object,
 	}
 	candidate := *k
 	candidate.uids = plan.uids
+	for _, a := range plan.changes {
+		if err := candidate.unusedGroups(ctx, a); err != nil {
+			return nil, err
+		}
+	}
 	if err := candidate.guardBindings(ctx, plan.changes); err != nil {
 		return nil, err
 	}
@@ -240,7 +252,13 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	}
 	// A dormant ClusterRoleBinding could silently grant a different
 	// principal access when an installer role is created or extended.
-	if slices.ContainsFunc(changes, func(a action) bool { return a.object.Kind == "ClusterRole" }) {
+	publishers := map[string]bool{}
+	for _, a := range changes {
+		if id := a.object.Metadata.Name; a.create && coreapi.ValidPublisher(id) {
+			publishers[id] = true
+		}
+	}
+	if len(publishers) != 0 || slices.ContainsFunc(changes, func(a action) bool { return a.object.Kind == "ClusterRole" }) {
 		bindings, err := k.list(ctx, rbac, "ClusterRoleBinding", "/apis/"+rbac+"/clusterrolebindings")
 		if err != nil {
 			return err
@@ -252,6 +270,9 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 			return err
 		}
 		for _, b := range append(bindings, local...) {
+			if publishers[field(b, "metadata", "name")] || !publisherSubjects(b) {
+				return errRole
+			}
 			if field(b, "roleRef", "kind") != "ClusterRole" {
 				continue
 			}
@@ -445,6 +466,14 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 	// A running platform may already have HelmReleases when the updater
 	// gains its own reflector. Only the new principal must be unused.
 	active := k.uids["Kustomization/"+coreapi.PlatformNamespace+"/"+coreapi.PlatformSource] != ""
+	if active {
+		for id := range publishers {
+			pods, err := k.list(ctx, "v1", "Pod", "/api/v1/namespaces/"+apps+"/pods?fieldSelector=spec.serviceAccountName%3D"+id+"&limit=1")
+			if err != nil || len(pods) != 0 {
+				return errors.New("cannot activate a publisher identity with unverified pod use")
+			}
+		}
+	}
 	if active && slices.ContainsFunc(changes, func(a action) bool {
 		return a.create && a.object.Metadata.Name == flux.ImageReflector
 	}) {
@@ -454,7 +483,7 @@ func (k client) guardBindings(ctx context.Context, changes []action) error {
 		}
 	}
 	if slices.ContainsFunc(changes, func(a action) bool {
-		if a.object.Metadata.Name == flux.CRDInstaller || a.object.Metadata.Name == flux.SelfUpdate || active && a.object.Metadata.Name == flux.ImageReflector {
+		if a.object.Metadata.Name == flux.CRDInstaller || a.object.Metadata.Name == flux.SelfUpdate || active && (a.object.Metadata.Name == flux.ImageReflector || publishers[a.object.Metadata.Name]) {
 			return false
 		}
 		return a.upgrade || a.create && (a.object.Kind == "Role" || a.object.Kind == "RoleBinding" || a.object.Kind == "ServiceAccount" || a.object.Kind == "ClusterRoleBinding" || a.object.Kind == "ClusterRole")

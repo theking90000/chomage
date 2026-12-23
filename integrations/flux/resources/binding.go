@@ -53,8 +53,9 @@ func fluxSpec(spec any) kubernetes.Fields {
 func registryApprovals(c instance.Config) kubernetes.Object {
 	data := kubernetes.Fields{}
 	for name, r := range c.Registries {
-		data[name] = r.Repository
-		data[name+".credential"] = r.Credential
+		for key, value := range r.Approval(name) {
+			data[key] = value
+		}
 	}
 	return kubernetes.Resource("v1", "ConfigMap", coreapi.DefaultWorkloads, coreapi.RegistryApprovals, kubernetes.Fields{"data": data})
 }

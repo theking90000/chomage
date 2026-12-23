@@ -68,13 +68,25 @@ func accessResources(c instance.Config) []kubernetes.Object {
   (!has(variables.target.metadata.ownerReferences) || size(variables.target.metadata.ownerReferences) == 0) &&
   (!has(variables.target.metadata.finalizers) || size(variables.target.metadata.finalizers) == 0) &&
   (request.operation != 'UPDATE' || oldObject.metadata.labels == object.metadata.labels) && (`, c.Cluster.Trust.SystemUID) + rule.expression + ")"
-		objects = append(objects, policy(name+"-"+rule.resource, coreapi.OperatorNamespace, name, rule.group, rule.resource, rule.scope, rule.operations, expr)...)
+		pair := policy(name+"-"+rule.resource, coreapi.OperatorNamespace, name, rule.group, rule.resource, rule.scope, rule.operations, expr)
+		if rule.resource == "roles" {
+			useRegistryApprovals(pair)
+		}
+		objects = append(objects, pair...)
 	}
 	return append(objects, definitionResources(c)...)
 }
 
 // Bind only fixed installer roles in reserved namespaces. The two dynamic
 // grants live in chomage-apps and can contain only exact external resources.
+var publisherRoleGroups = `(!r.apiGroups[0].matches(` + externalGroupPattern + `) ||
+   (` + delegatedGroup("r.apiGroups[0]") + ` &&
+    (request.operation=='DELETE' ||
+     ('group.'+r.apiGroups[0] in params.data &&
+      (variables.target.metadata.name=='` + ExtensionReconciler + `' ||
+       variables.target.metadata.labels['chomage.dev/api-publisher']==params.data['group.'+r.apiGroups[0]]))))) &&
+  `
+
 var accessPolicies = []struct {
 	group, resource, scope string
 	operations             []string
@@ -107,7 +119,7 @@ var accessPolicies = []struct {
  request.namespace=='chomage-apps' && size(variables.target.rules)>0 &&
  variables.target.rules.all(r,
   size(r.apiGroups)==1 && r.apiGroups[0].matches('^[a-z0-9-]+([.][a-z0-9-]+)+$') &&
-  !r.apiGroups[0].matches(` + externalGroupPattern + `) && size(r.resources)==1 &&
+  ` + publisherRoleGroups + `size(r.resources)==1 &&
   (!has(r.nonResourceURLs) || size(r.nonResourceURLs)==0) &&
   (variables.target.metadata.name=='` + ExtensionReconciler + `'
    ? r.resources[0].matches('^[a-z][a-z0-9-]*$') && r.verbs==['get','list','watch','create','patch','update','delete']

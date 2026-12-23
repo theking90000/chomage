@@ -83,9 +83,16 @@ func ValidApplicationAccount(name string) bool {
 func ApplicationNamespace(application string) string { return ApplicationPrefix + application }
 
 func ValidateApplications(git *GitOps, applications map[string]Application, registries map[string]Registry, machines map[string]Machine) error {
+	groups := map[string]string{}
 	for name, r := range registries {
 		if !Name(name) || !r.Valid() {
-			return errors.New("Registry needs a valid name, host and optional repository prefix without a scheme, tag or digest")
+			return errors.New("Registry needs a valid name and repository prefix, with apiGroups mapping unused single-label chomage.dev subgroups to relative chart paths")
+		}
+		for group := range r.APIGroups {
+			if groups[group] != "" {
+				return fmt.Errorf("API group %s requires exactly one Registry", group)
+			}
+			groups[group] = name
 		}
 	}
 	if git == nil {
@@ -97,6 +104,7 @@ func ValidateApplications(git *GitOps, applications map[string]Application, regi
 	if err := git.validate(); err != nil {
 		return err
 	}
+	providers := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(applications)) {
 		a := applications[name]
 		if !ValidNamespace(a.Namespace) {
@@ -107,6 +115,12 @@ func ValidateApplications(git *GitOps, applications map[string]Application, regi
 		}
 		if _, ok := registries[a.Package.Registry].Path(a.Package); !ok {
 			return fmt.Errorf("application %s requires a declared package.registry and valid OCI path", name)
+		}
+		if id := registries[a.Package.Registry].Publisher(a.Package); id != "" {
+			if name == PlatformName || providers[id] != "" {
+				return fmt.Errorf("delegated package %s requires one ordinary Application", a.Package.Name)
+			}
+			providers[id] = name
 		}
 		if name == PlatformName {
 			if err := DeliveryPrerequisites(applications, registries); err != nil {

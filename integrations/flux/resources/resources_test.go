@@ -41,7 +41,7 @@ func TestPermissionAdmission(t *testing.T) {
 	check := func(groups, resources []string, want bool) {
 		t.Helper()
 		rules := []fields{{"apiGroups": groups, "resources": resources}}
-		value, _, err := program.Eval(fields{"object": fields{"spec": fields{"rules": rules}}})
+		value, _, err := program.Eval(fields{"object": fields{"spec": fields{"rules": rules}}, "params": fields{"data": fields{"group.http.chomage.dev": "publisher"}}})
 		if err != nil || value.Value() != want {
 			t.Fatalf("admission for %v %v expected %t, got %v (%v)", groups, resources, want, value, err)
 		}
@@ -59,6 +59,8 @@ func TestPermissionAdmission(t *testing.T) {
 	check([]string{"http.example.org"}, []string{"*"}, false)
 	check([]string{"http.example.org"}, []string{"machines/status"}, false)
 	check([]string{"other.chomage.dev"}, []string{"machines"}, false)
+	check([]string{"http.chomage.dev"}, []string{"httpmessages"}, true)
+	check([]string{"http.chomage.dev"}, []string{"*"}, false)
 	check([]string{coreapi.Group}, []string{"httpmessages"}, false)
 }
 

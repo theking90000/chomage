@@ -28,12 +28,15 @@ type apiGrant struct {
 	binding *rbac.RoleBinding
 }
 
-func grantFor(instance, name, uid string) apiGrant {
+func grantFor(instance, name, uid, publisher string) apiGrant {
 	labels := map[string]string{flux.OwnerLabel: coreapi.WorkloadOwner, flux.InstanceLabel: instance}
 	subject := rbac.Subject{Kind: "ServiceAccount", Namespace: coreapi.DefaultSync, Name: flux.ExtensionReconciler}
 	if app, ok := strings.CutPrefix(name, apiPrefix); ok {
 		labels[coreapi.ApplicationLabel] = app
 		labels[coreapi.ApplicationUIDLabel] = uid
+		if publisher != "" {
+			labels[coreapi.PublisherLabel] = publisher
+		}
 		subject.Namespace = coreapi.ApplicationNamespace(app)
 		subject.Name = coreapi.ApplicationAccount(uid)
 	}
@@ -47,14 +50,19 @@ func syncRule(group, plural string) rbac.PolicyRule {
 	return rbac.PolicyRule{APIGroups: []string{group}, Resources: []string{plural}, Verbs: []string{"get", "list", "watch", "create", "patch", "update", "delete"}}
 }
 
+func approvedPublisher(data map[string]string, pkg coreapi.Package, id string) bool {
+	return coreapi.ValidPublisher(id) && data[id+".registry"] == pkg.Registry &&
+		data[id+".url"] == "oci://"+data[pkg.Registry]+"/"+pkg.Name
+}
+
 // Flux writes declarations. Only the isolated provider can observe its own
 // kinds and report status, and that grant belongs to one Application UID.
-func desiredGrants(instance string, apps map[string]coreapi.Application, uids map[string]string, selected *catalog.Catalog) (map[string]apiGrant, error) {
+func desiredGrants(instance string, apps map[string]coreapi.Application, uids, approvals map[string]string, selected *catalog.Catalog) (map[string]apiGrant, error) {
 	if selected == nil || !coreapi.UUID(instance) {
 		return nil, errors.New("missing extension inventory")
 	}
 	result := map[string]apiGrant{}
-	sync := grantFor(instance, flux.ExtensionReconciler, "")
+	sync := grantFor(instance, flux.ExtensionReconciler, "", "")
 	for _, d := range selected.ExternalDefinitions() {
 		name := d.Owner
 		a, ok := apps[name]
@@ -62,6 +70,13 @@ func desiredGrants(instance string, apps map[string]coreapi.Application, uids ma
 			return nil, errors.New("unverified API provider")
 		}
 		g, plural := d.Spec.Group, d.Spec.Names.Plural
+		publisher := ""
+		if catalog.DelegatableGroup(g) {
+			publisher = approvals[coreapi.GroupApprovalPrefix+g]
+			if !approvedPublisher(approvals, a.Package, publisher) {
+				return nil, errors.New("unapproved API publisher")
+			}
+		}
 		sync.role.Rules = append(sync.role.Rules, syncRule(g, plural))
 		if a.Namespace != coreapi.IsolatedNamespace {
 			continue
@@ -69,8 +84,10 @@ func desiredGrants(instance string, apps map[string]coreapi.Application, uids ma
 		id := apiPrefix + name
 		grant, ok := result[id]
 		if !ok {
-			grant = grantFor(instance, id, uids[name])
+			grant = grantFor(instance, id, uids[name], publisher)
 			result[id] = grant
+		} else if grant.role.Labels[coreapi.PublisherLabel] != publisher {
+			return nil, errors.New("inconsistent API publisher")
 		}
 		grant.role.Rules = append(grant.role.Rules, rbac.PolicyRule{APIGroups: []string{g}, Resources: []string{plural}, Verbs: []string{"get", "list", "watch"}})
 		if sub := d.Spec.Versions[0].Subresources; sub != nil && sub.Status != nil {
@@ -103,7 +120,9 @@ func observedGrants(ctx context.Context, live client.Reader, instance string) (m
 		if app, ok := strings.CutPrefix(m.Name, apiPrefix); ok && (!coreapi.Name(app) || app == coreapi.PlatformName || !coreapi.UUID(uid)) {
 			return false
 		}
-		return m.Namespace == coreapi.DefaultWorkloads && m.UID != "" && m.ResourceVersion != "" && m.DeletionTimestamp == nil && len(m.OwnerReferences) == 0 && maps.Equal(m.Labels, grantFor(instance, m.Name, uid).role.Labels)
+		publisher := m.Labels[coreapi.PublisherLabel]
+		return (publisher == "" || coreapi.ValidPublisher(publisher)) &&
+			m.Namespace == coreapi.DefaultWorkloads && m.UID != "" && m.ResourceVersion != "" && m.DeletionTimestamp == nil && len(m.OwnerReferences) == 0 && maps.Equal(m.Labels, grantFor(instance, m.Name, uid, publisher).role.Labels)
 	}
 	result := map[string]apiGrant{}
 	for i := range roles.Items {
@@ -121,7 +140,7 @@ func observedGrants(ctx context.Context, live client.Reader, instance string) (m
 		if !managed(b.Name) && !(b.RoleRef.Kind == "Role" && managed(b.RoleRef.Name)) {
 			continue
 		}
-		expected := grantFor(instance, b.Name, b.Labels[coreapi.ApplicationUIDLabel]).binding
+		expected := grantFor(instance, b.Name, b.Labels[coreapi.ApplicationUIDLabel], b.Labels[coreapi.PublisherLabel]).binding
 		if !managed(b.Name) || !verified(b.ObjectMeta) || b.RoleRef != expected.RoleRef || !slices.Equal(b.Subjects, expected.Subjects) {
 			return nil, errors.New("unverified API binding")
 		}
@@ -134,18 +153,23 @@ func observedGrants(ctx context.Context, live client.Reader, instance string) (m
 
 // Removing an Application and its declarations in one commit must leave
 // Flux able to prune them, even if the same commit introduces new kinds.
-func retainUntilPruned(ctx context.Context, live client.Reader, instance string, old apiGrant, want map[string]apiGrant, complete bool) error {
+func retainUntilPruned(ctx context.Context, live client.Reader, instance string, old apiGrant, want map[string]apiGrant, complete bool, approvals map[string]string) error {
 	if old.role == nil || old.binding == nil {
 		return nil
 	}
 	next, ok := want[flux.ExtensionReconciler]
 	if !ok {
-		next = grantFor(instance, flux.ExtensionReconciler, "")
+		next = grantFor(instance, flux.ExtensionReconciler, "", "")
 	}
 	var obsolete []rbac.PolicyRule
 	for _, r := range old.role.Rules {
 		if len(r.APIGroups) != 1 || len(r.Resources) != 1 || !catalog.ExternalGroup(r.APIGroups[0]) || len(validation.IsDNS1035Label(r.Resources[0])) != 0 || !reflect.DeepEqual(r, syncRule(r.APIGroups[0], r.Resources[0])) {
 			return errors.New("unverified Flux grant")
+		}
+		// Revocation ends the right to prune too. Withdraw declarations
+		// before removing their Registry delegation.
+		if group := r.APIGroups[0]; catalog.DelegatableGroup(group) && approvals[coreapi.GroupApprovalPrefix+group] == "" {
+			continue
 		}
 		if !slices.ContainsFunc(next.role.Rules, func(rule rbac.PolicyRule) bool { return reflect.DeepEqual(r, rule) }) {
 			obsolete = append(obsolete, r)
@@ -191,7 +215,14 @@ func syncsCurrent(ctx context.Context, live client.Reader, instance string) (boo
 }
 
 func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer, instance string, apps map[string]coreapi.Application, uids map[string]string, selected *catalog.Catalog, complete bool) error {
-	want, err := desiredGrants(instance, apps, uids, selected)
+	approved, err := registryApprovals(ctx, live)
+	if err != nil {
+		return err
+	}
+	if approved.Labels[flux.InstanceLabel] != instance {
+		return errors.New("Registry approvals changed instance")
+	}
+	want, err := desiredGrants(instance, apps, uids, approved.Data, selected)
 	if err != nil {
 		return err
 	}
@@ -199,7 +230,7 @@ func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer,
 	if err != nil {
 		return err
 	}
-	if err := retainUntilPruned(ctx, live, instance, current[flux.ExtensionReconciler], want, complete); err != nil {
+	if err := retainUntilPruned(ctx, live, instance, current[flux.ExtensionReconciler], want, complete, approved.Data); err != nil {
 		return err
 	}
 	pending := maps.Clone(want)
@@ -210,6 +241,14 @@ func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer,
 			// A pending definition cannot prove withdrawal. A missing provider,
 			// revoked trust or replaced identity is independently authoritative.
 			if app, ok := strings.CutPrefix(id, apiPrefix); ok && !complete && apps[app].Namespace == coreapi.IsolatedNamespace {
+				if got.role != nil && slices.ContainsFunc(got.role.Rules, func(r rbac.PolicyRule) bool {
+					id := got.role.Labels[coreapi.PublisherLabel]
+					return len(r.APIGroups) == 1 && catalog.DelegatableGroup(r.APIGroups[0]) &&
+						(approved.Data[coreapi.GroupApprovalPrefix+r.APIGroups[0]] != id || !approvedPublisher(approved.Data, apps[app].Package, id))
+				}) {
+					pending[id] = apiGrant{}
+					continue
+				}
 				uid := uids[app]
 				if uid != "" && (got.role == nil || got.role.Labels[coreapi.ApplicationUIDLabel] == uid) && (got.binding == nil || got.binding.Labels[coreapi.ApplicationUIDLabel] == uid) {
 					continue
@@ -229,6 +268,13 @@ func reconcileGrants(ctx context.Context, live client.Reader, api client.Writer,
 	}
 	if !maps.Equal(ids, uids) || !maps.EqualFunc(verified, apps, source.SameApplication) {
 		return errors.New("API providers changed")
+	}
+	latest, err := registryApprovals(ctx, live)
+	if err != nil {
+		return err
+	}
+	if latest.UID != approved.UID || latest.ResourceVersion != approved.ResourceVersion {
+		return errors.New("Registry approvals changed")
 	}
 	for _, id := range slices.Sorted(maps.Keys(pending)) {
 		if err := applyGrant(ctx, api, current[id], pending[id]); err != nil {

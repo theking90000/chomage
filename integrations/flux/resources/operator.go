@@ -44,6 +44,19 @@ variables.source.url.matches('^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9]+([._-]+[a-z
  : variables.source.secretRef.name == '` + RegistrySecret + `-' + variables.registry)
 `
 
+// A release that holds a delegated provider's runtime identity cannot be
+// redirected to another package or drop the binding during revocation.
+const publisherRelease = `
+(!('chomage.dev/api-publisher' in object.spec.chart.metadata.labels) ||
+ (params.data[object.spec.chart.metadata.labels['chomage.dev/api-publisher']+'.registry'] == variables.registry &&
+  params.data[object.spec.chart.metadata.labels['chomage.dev/api-publisher']+'.url'] == variables.source.url)) &&
+(oldObject == null ||
+ (!('chomage.dev/api-publisher' in oldObject.spec.chart.metadata.labels) &&
+  !('chomage.dev/api-publisher' in object.spec.chart.metadata.labels)) ||
+ (oldObject.spec.chart.metadata.labels == object.spec.chart.metadata.labels &&
+  oldObject.spec.chart.spec.url == variables.source.url &&
+  oldObject.metadata.ownerReferences == object.metadata.ownerReferences))`
+
 // The chart owns only controller Deployments. Neither the Helm installer nor the
 // runtime account can modify the bootstrap-owned roles and bindings.
 func operatorResources(_ instance.Config) []kubernetes.Object {
@@ -73,6 +86,7 @@ func operatorResources(_ instance.Config) []kubernetes.Object {
 			"validations": []fields{
 				{"expression": "request.namespace == '" + apps + "' && " + localApplication, "reason": "Forbidden", "message": "Application releases must use their own installer and target namespace with a local chart source"},
 				{"expression": "oldObject == null || (oldObject.spec.targetNamespace == object.spec.targetNamespace && oldObject.spec.storageNamespace == object.spec.storageNamespace && oldObject.spec.serviceAccountName == object.spec.serviceAccountName)", "reason": "Forbidden", "message": "Changing the destination would uninstall the release"},
+				{"expression": publisherRelease, "reason": "Forbidden", "message": "A delegated publisher requires its own approved package and Application identity"},
 			},
 		}}),
 		kubernetes.Resource(admission, "ValidatingAdmissionPolicyBinding", "", Operator, fields{"spec": fields{

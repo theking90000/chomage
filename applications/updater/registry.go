@@ -22,13 +22,12 @@ func (c controller) registryAccess(ctx context.Context, registry *object, approv
 		return r, "", nil, "RegistryOwnershipConflict"
 	}
 	spec, _ := registry.Object["spec"].(fields)
-	r.Repository, _ = spec["repository"].(string)
-	r.Credential, _ = spec["credential"].(string)
-	if !r.Valid() || spec["credential"] != nil && r.Credential == "" {
+	r, valid := coreapi.RegistryFromSpec(spec)
+	if !valid {
 		return r, "", nil, "RegistryInvalid"
 	}
 	name := registry.GetName()
-	if status, reason, _ := source.RegistryApproval(approved, approvalErr, name, r); status != "True" || r.Credential == "" {
+	if status, reason, _ := source.RegistryApproval(approved, approvalErr, coreapi.Package{Registry: name}, r); status != "True" || r.Credential == "" {
 		return r, "", nil, reason
 	}
 	key := client.ObjectKey{Namespace: registry.GetNamespace(), Name: coreapi.ChartSecret(name)}

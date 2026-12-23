@@ -86,10 +86,14 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	a := group[0]
 	targets := make(map[string]kubernetes.Object, len(group))
 	principals := map[string]bool{}
+	var publisher string
 	for _, ch := range group {
 		targets[key(ch.object)] = ch.object
 		if ch.create && ch.object.Kind == "RoleBinding" {
 			principals[ch.object.Metadata.Name] = true
+		}
+		if ch.object.Kind == "ClusterRoleBinding" && coreapi.ValidPublisher(ch.object.Metadata.Name) {
+			publisher = ch.object.Metadata.Name
 		}
 	}
 	var dependencies []kubernetes.Object
@@ -162,6 +166,13 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 			return errSourcePending
 		}
 	}
+	// The same policy guards every publisher in this batch. Probe even
+	// when an interrupted pass already persisted both admission objects.
+	if publisher != "" {
+		if err := k.verifyPublisherGuard(ctx, publisher); err != nil {
+			return err
+		}
+	}
 	if a.grantsSelfUpdate() {
 		if _, state, err := k.liveDeclarations(ctx); err != nil {
 			return err
@@ -193,6 +204,9 @@ func (k client) applyGroup(ctx context.Context, group []action) error {
 	// Recheck remote main after waiting for Flux and before expanding access.
 	if group[0].requiresCurrentSources() || slices.ContainsFunc(group, func(ch action) bool {
 		o := ch.object
+		if coreapi.ValidPublisher(o.Metadata.Name) || ch.delegationReview() != "" {
+			return true
+		}
 		return o.Metadata.Name == coreapi.DefinitionInstaller || o.Metadata.Name == flux.AccessController || o.Metadata.Name == flux.PermissionController || o.Metadata.Namespace == coreapi.DefaultSync && o.Metadata.Name == flux.Updater &&
 			(o.Kind == "Role" || o.Kind == "RoleBinding")
 	}) {
@@ -258,6 +272,9 @@ func (k client) applyOnce(ctx context.Context, a action) error {
 	}
 	if next == nil || !reflect.DeepEqual(a, *next) {
 		return errConcurrent
+	}
+	if err := k.unusedGroups(ctx, a); err != nil {
+		return err
 	}
 	// Fixing the overlapping policy may activate a standing delegation.
 	// Require the same digest-only guard as for a new grant.

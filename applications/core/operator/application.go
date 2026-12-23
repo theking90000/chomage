@@ -111,8 +111,9 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 		_ = c.status(ctx, app, "RegistryReadFailed")
 		return controller.Diagnostic("read-registry", err)
 	}
-	r := coreapi.Registry{Repository: controller.SpecString(registry, "repository"), Credential: controller.SpecString(registry, "credential")}
-	if spec, _ := registry.Object["spec"].(fields); !r.Valid() || spec["credential"] != nil && r.Credential == "" {
+	spec, _ := registry.Object["spec"].(fields)
+	r, ok := coreapi.RegistryFromSpec(spec)
+	if !ok {
 		return c.status(ctx, app, "RegistryInvalid")
 	}
 	path, ok := r.Path(declaration.Package)
@@ -207,7 +208,7 @@ func (c applicationController) authorized(ctx context.Context, app *object, a co
 	var approval core.ConfigMap
 	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: coreapi.RegistryApprovals}
 	err := c.live.Get(ctx, key, &approval)
-	if state, reason, _ := fluxsource.RegistryApproval(&approval, err, a.Package.Registry, r); state != "True" {
+	if state, reason, _ := fluxsource.RegistryApproval(&approval, err, a.Package, r); state != "True" {
 		if client.IgnoreNotFound(err) != nil {
 			_ = c.status(ctx, app, reason)
 			return "", controller.Diagnostic("read-approval", err)
