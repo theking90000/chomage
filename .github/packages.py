@@ -41,7 +41,7 @@ def require(ok, message):
 
 def unique(pairs):
     result = dict(pairs)
-    require(len(pairs) == len(result), "Duplicate release field or image name")
+    require(len(pairs) == len(result), "Duplicate JSON field")
     return result
 
 
@@ -149,7 +149,7 @@ def image_digest(layout, title):
 
     def blob(desc):
         pin = desc["digest"]
-        require(re.fullmatch(r"sha256:[0-9a-f]{64}", pin) and "urls" not in desc,
+        require(re.fullmatch(r"sha256:[0-9a-f]{64}", pin) and not {"urls", "data"}.intersection(desc),
                 f"Expected a local OCI blob in {layout}")
         path = layout / "blobs/sha256" / pin[7:]
         with path.open("rb") as stream:
@@ -158,12 +158,17 @@ def image_digest(layout, title):
                     f"Corrupt image blob in {layout}")
         return path
 
-    root, = json.loads((layout / "index.json").read_bytes())["manifests"]
-    descriptors = json.loads(blob(root).read_bytes())["manifests"]
+    def document(desc, kind):
+        require(desc["mediaType"] == f"application/vnd.oci.image.{kind}.v1+json",
+                f"Expected an OCI {kind} in {layout}")
+        return json.loads(blob(desc).read_bytes(), object_pairs_hook=unique)
+
+    root, = json.loads((layout / "index.json").read_bytes(), object_pairs_hook=unique)["manifests"]
+    descriptors = document(root, "index")["manifests"]
     platforms = []
     for desc in descriptors:
-        manifest = json.loads(blob(desc).read_bytes())
-        config = json.loads(blob(manifest["config"]).read_bytes())
+        manifest = document(desc, "manifest")
+        config = document(manifest["config"], "config")
         require(config["config"]["Labels"]["org.opencontainers.image.title"] == title,
                 f"Expected image {title} in {layout}")
         for layer in manifest["layers"]:
