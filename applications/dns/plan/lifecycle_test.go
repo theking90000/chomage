@@ -41,6 +41,16 @@ func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
 	expect("Blocked")
 	inventory.Owned[key] = Observation{s.UID, s.Version, []string{"192.0.2.1", "192.0.2.2"}}
 	expect("Converged")
+	p := Build(installation, zones, records)
+	if !Verified(records[0], p, inventory, now) || Verified(records[0], p, inventory, inventory.ValidUntil) {
+		t.Fatal("wrong verification lifetime")
+	}
+	inventory.Owned[key] = Observation{s.UID, s.Version, []string{"192.0.2.1"}}
+	if Verified(records[0], p, inventory, now) {
+		t.Fatal("verified a partial union")
+	}
+	expect("Blocked")
+	inventory.Owned[key] = Observation{s.UID, s.Version, Targets(s.Active)}
 	original := records[0].UID
 	records[0].UID = "replacement"
 	expect("Blocked")
@@ -51,25 +61,30 @@ func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
 	deletion := metav1.NewTime(now)
 	records[0].DeletionTimestamp = &deletion
 	d := expect("Replace")
-	if !slices.Equal(targets(d.Active), []string{"192.0.2.2"}) || len(d.Retiring) != 1 || d.Retiring[0].UID != string(original) || d.UID != s.UID || d.Version != s.Version {
+	if !slices.Equal(Targets(d.Active), []string{"192.0.2.2"}) || len(d.Retiring) != 1 || d.Retiring[0].UID != string(original) || d.UID != s.UID || d.Version != s.Version {
 		t.Fatal("lost survivor, retiring UID or write preconditions", d)
 	}
 	s.Version, s.Active, s.Retiring = "7", d.Active, d.Retiring
 	inventory.Sources[key] = s
 	expect("Blocked")
-	inventory.Owned[key] = Observation{s.UID, s.Version, targets(s.Active)}
+	inventory.Owned[key] = Observation{s.UID, s.Version, Targets(s.Active)}
 	ack := expect("Acknowledge")
 	s.Version, s.Retiring = "8", ack.Retiring
 	inventory.Sources[key] = s
 	expect("Blocked") // identical answers do not refresh proof for a new revision
-	inventory.Owned[key] = Observation{s.UID, s.Version, targets(s.Active)}
+	inventory.Owned[key] = Observation{s.UID, s.Version, Targets(s.Active)}
 	if release := expect("Release"); release.UID != string(original) {
 		t.Fatal("wrong finalizer", release)
 	}
 	records = records[1:]
 	expect("Converged")
 
+	zones[0].DeletionTimestamp = &deletion
 	records[0].DeletionTimestamp = &deletion
+	expect("Replace")
+	// A source still waiting for its first publication can be cancelled
+	// without first making a provider write.
+	inventory.Owned[key] = Observation{s.UID, s.Version, []string{}}
 	d = expect("Replace")
 	if len(d.Active) != 0 || len(d.Retiring) != 1 {
 		t.Fatal("last removal must retain an empty child")
@@ -100,7 +115,7 @@ func TestMovePreservesPriorSource(t *testing.T) {
 		Active: []Member{{r.Name, string(r.UID), 1, r.Spec.Value}}}
 	i := Snapshot{ValidUntil: now.Add(time.Minute), Bindings: map[string]Binding{string(z.UID): {now.Add(time.Minute), z.Generation, profile}},
 		Sources: map[Key]Source{old: src}, Owned: map[Key]Observation{
-			old: {src.UID, src.Version, targets(src.Active)}, next: {Targets: []string{}},
+			old: {src.UID, src.Version, Targets(src.Active)}, next: {Targets: []string{}},
 		}}
 	compare := func() Difference { return Compare(installation, []api.DNSZone{z}, []api.DNSRecord{r}, i, now) }
 	add := compare()
@@ -112,9 +127,21 @@ func TestMovePreservesPriorSource(t *testing.T) {
 	if compare().Action != "Blocked" {
 		t.Fatal("source alone confirmed the move")
 	}
-	i.Owned[next] = Observation{src.UID, src.Version, targets(src.Active)}
+	i.Owned[next] = Observation{src.UID, src.Version, Targets(src.Active)}
+	if Verified(r, Build(installation, []api.DNSZone{z}, []api.DNSRecord{r}), i, now) {
+		t.Fatal("verified before withdrawal")
+	}
 	if d := compare(); d.Action != "Replace" || d.Key != old || len(d.Retiring) != 1 || len(d.Active) != 0 {
 		t.Fatal("expected conditional withdrawal of the old source", d)
+	}
+	// Interrupt just before withdrawing old and rename again. Neither
+	// established source may disappear before the latest target converges.
+	r.Generation++
+	r.Spec.Domain = "third.example.org"
+	third := Key{string(z.UID), r.Spec.Domain, "A"}
+	i.Owned[third] = Observation{Targets: []string{}}
+	if d := compare(); d.Action != "Create" || d.Key != third {
+		t.Fatal("lost prior targets on second move", d)
 	}
 	src.Namespace = api.Namespace
 	i.Sources[next] = src
@@ -147,4 +174,65 @@ func TestIndependentBindings(t *testing.T) {
 	check("Protect")
 	obs.Bindings[string(b.UID)] = binding(b, "one")
 	check("Blocked")
+}
+
+func TestIndependentOwners(t *testing.T) {
+	z := zone("example", "example.org")
+	bad := record("bad", "bad.example.org", "invalid")
+	good := record("good", "good.example.org", "192.0.2.1")
+	expiry := now.Add(time.Minute)
+	profile := evidence.Zone{Provider: z.Spec.Provider, InstallationID: installation, Domain: z.Spec.Domain, AccountID: "acct", ZoneID: "zone"}
+	obs := Snapshot{ValidUntil: expiry, Bindings: map[string]Binding{string(z.UID): {expiry, z.Generation, profile}}, Sources: map[Key]Source{}, Owned: map[Key]Observation{}}
+	if d := Compare(installation, []api.DNSZone{z}, []api.DNSRecord{bad, good}, obs, now); d.Action != "Protect" || d.UID != string(good.UID) {
+		t.Fatal("independent owner blocked", d)
+	}
+}
+
+func TestSwapRetainsOldAnswersUntilBothArrive(t *testing.T) {
+	z := zone("example", "example.org")
+	zones := []api.DNSZone{z}
+	profile := evidence.Zone{Provider: z.Spec.Provider, InstallationID: installation, Domain: z.Spec.Domain, AccountID: "acct", ZoneID: "zone"}
+	expiry := now.Add(time.Minute)
+	obs := Snapshot{ValidUntil: expiry, Bindings: map[string]Binding{string(z.UID): {expiry, z.Generation, profile}}, Sources: map[Key]Source{}, Owned: map[Key]Observation{}}
+	records := []api.DNSRecord{record("a", "a.example.org", "192.0.2.1"), record("b", "b.example.org", "192.0.2.2")}
+	for i := range records {
+		r := &records[i]
+		r.Finalizers = []string{"dns.chomage.dev/publication"}
+		key := Key{string(z.UID), r.Spec.Domain, "A"}
+		obs.Sources[key] = Source{Namespace: profile.Namespace(), Name: profile.ChildName(key.Domain, key.Type), UID: r.Name, Version: "1", Active: []Member{{r.Name, string(r.UID), r.Generation, r.Spec.Value}}}
+		obs.Owned[key] = Observation{r.Name, "1", []string{r.Spec.Value}}
+		r.Generation++
+	}
+	records[0].Spec.Domain, records[1].Spec.Domain = records[1].Spec.Domain, records[0].Spec.Domain
+	for step := 0; step < 10; step++ {
+		d := Compare(installation, zones, records, obs, now)
+		if d.Action == "Converged" {
+			p := Build(installation, zones, records)
+			if !Verified(records[0], p, obs, now) || !Verified(records[1], p, obs, now) {
+				t.Fatal("unverified swap")
+			}
+			return
+		}
+		if d.Action != "Replace" && d.Action != "Acknowledge" {
+			t.Fatal(d)
+		}
+		src := obs.Sources[d.Key]
+		src.Active, src.Retiring = d.Active, d.Retiring
+		src.Version += "1"
+		obs.Sources[d.Key] = src
+		for _, r := range records {
+			present := false
+			for _, source := range obs.Sources {
+				present = present || slices.Contains(Targets(source.Active), r.Spec.Value)
+			}
+			if !present {
+				t.Fatal("dropped answer during swap")
+			}
+		}
+		if Compare(installation, zones, records, obs, now).Action != "Blocked" {
+			t.Fatal("advanced without provider proof")
+		}
+		obs.Owned[d.Key] = Observation{src.UID, src.Version, Targets(src.Active)}
+	}
+	t.Fatal("cyclic move failed to converge")
 }

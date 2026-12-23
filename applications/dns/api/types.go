@@ -35,7 +35,17 @@ type RecordSpec struct {
 	Zone   string `json:"zone,omitempty"`
 }
 
+type ZoneReference struct {
+	Name       string `json:"name"`
+	UID        string `json:"uid"`
+	Generation int64  `json:"generation"`
+	ZoneID     string `json:"zoneID"`
+}
+
 type Status struct {
+	ZoneID             string             `json:"zoneID,omitempty"`
+	Zone               *ZoneReference     `json:"zone,omitempty"`
+	VerifiedUntil      *metav1.Time       `json:"verifiedUntil,omitempty"`
 	ObservedGeneration int64              `json:"observedGeneration"`
 	Conditions         []metav1.Condition `json:"conditions"`
 	Proposal           *Proposal          `json:"proposal,omitempty"`

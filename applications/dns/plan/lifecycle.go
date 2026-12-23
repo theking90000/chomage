@@ -1,21 +1,23 @@
 package plan
 
 import (
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/theking90000/chomage/applications/dns/api"
 	"github.com/theking90000/chomage/applications/dns/evidence"
 )
 
-// Snapshot is the input a trusted observer would have to provide for one
-// complete comparison. The running operator has no such authority. This is
-// neither a public resource nor data that a declaration or status can supply.
+// Snapshot contains verified, non-secret observations from one inventory pass.
 type Snapshot struct {
-	ValidUntil time.Time
-	Bindings   map[string]Binding  // verified by live zone UID
-	Sources    map[Key]Source      // protected DNSEndpoints, including retiring ones
-	Owned      map[Key]Observation // exact answers and marker, [] for verified absence of both
+	MissingSources bool         // a prior destination could not be inspected
+	Recovery       map[Key]bool // explicit recovery authorization bound to this provider revision
+	ValidUntil     time.Time
+	Bindings       map[string]Binding  // verified by live zone UID
+	Sources        map[Key]Source      // protected DNSEndpoints, including retiring ones
+	Owned          map[Key]Observation // exact answers and marker, [] for verified absence of both
 }
 
 // Observation binds the provider comparison to the exact source revision.
@@ -37,7 +39,7 @@ type Source struct {
 }
 
 // Difference describes at most one conditional change. A new comparison is
-// required after any result. No writer consumes these differences.
+// required after any result.
 type Difference struct {
 	Action           string
 	UID, Version     string
@@ -54,102 +56,99 @@ func Compare(installationID string, zones []api.DNSZone, records []api.DNSRecord
 		observed.Sources == nil || observed.Owned == nil {
 		return blocked
 	}
-	// The source inventory is global. Provider observations expire independently.
-	// Keep a move in one comparison, including every previous destination.
-	groups := map[string]string{}
-	claimed := map[string]string{}
-	for _, z := range zones {
-		uid := string(z.UID)
-		if uid == "" || groups[uid] != "" {
-			return blocked
+	p := Build(installationID, zones, records)
+	// Group an owner's competing claims and join both sides of any move via
+	// the record's name. Keeping old and new UIDs together prevents adoption.
+	type owner struct{ zone, domain string }
+	names := map[owner][]string{}
+	locations := map[string][]owner{}
+	keys := map[owner]map[Key]bool{}
+	attach := func(k Key, name string) {
+		o := owner{k.ZoneUID, k.Domain}
+		if keys[o] == nil {
+			keys[o] = map[Key]bool{}
 		}
-		groups[uid] = uid
+		keys[o][k] = true
+		names[o] = append(names[o], name)
+		locations[name] = append(locations[name], o)
 	}
-	root := func(uid string) string {
-		for groups[uid] != uid {
-			uid = groups[uid]
-		}
-		return uid
-	}
-	join := func(a, b string) { groups[root(a)] = root(b) }
-	for uid := range observed.Bindings {
-		if groups[uid] == "" {
-			return blocked
-		}
-	}
-	// Without a verified identity, another binding at the same provider
-	// and apex might own the same destination.
-	for i, z := range zones {
-		for _, other := range zones[:i] {
-			a, b := string(z.UID), string(other.UID)
-			x, y := observed.Bindings[a], observed.Bindings[b]
-			if z.Spec.Provider != other.Spec.Provider {
-				continue
-			}
-			sameID := x.Zone.AccountID == y.Zone.AccountID && x.Zone.ZoneID == y.Zone.ZoneID && x.Zone.ZoneID != ""
-			if sameID || z.Spec.Domain == other.Spec.Domain && (!x.current(z, installationID, now) || !y.current(other, installationID, now)) {
-				join(a, b)
-			}
-		}
-	}
-	for k, src := range observed.Sources {
-		if groups[k.ZoneUID] == "" {
-			return blocked
-		}
-		for _, m := range slices.Concat(src.Active, src.Retiring) {
-			if old := claimed[m.Name]; old != "" {
-				join(old, k.ZoneUID)
-			}
-			claimed[m.Name] = k.ZoneUID
-		}
-	}
+	live := map[string]api.DNSRecord{}
 	result := Difference{Action: "Converged"}
 	for _, r := range records {
-		z, _ := selectZone(zones, r.Spec)
+		if _, dup := live[r.Name]; dup {
+			return blocked
+		}
+		live[r.Name] = r
+		z := SelectedZone(zones, r)
 		if z == nil {
 			result = blocked
 			continue
 		}
-		uid := string(z.UID)
-		if old := claimed[r.Name]; old != "" {
-			join(old, uid)
-		}
-		claimed[r.Name] = uid
+		attach(Key{string(z.UID), r.Spec.Domain, r.Spec.Type}, r.Name)
 	}
-	for k := range observed.Owned {
-		if groups[k.ZoneUID] == "" {
+	for key, src := range observed.Sources {
+		if len(src.Active)+len(src.Retiring) == 0 {
 			return blocked
 		}
+		for _, m := range slices.Concat(src.Active, src.Retiring) {
+			attach(key, m.Name)
+		}
 	}
-	p := Build(installationID, zones, records)
-	for uid := range groups {
-		if root(uid) != uid {
+	unsafeZone := map[string]bool{}
+	for k, data := range observed.Owned {
+		if _, ok := observed.Sources[k]; !ok && len(data.Targets) > 0 && (!observed.Recovery[k] || !slices.Equal(data.Targets, Targets(p.Sets[k]))) {
+			// Surviving provider data must first be reconciled with a complete
+			// recovery inventory. A normal create must never adopt these records.
+			unsafeZone[k.ZoneUID] = true
+			result = blocked
+		}
+	}
+	seen := map[string]bool{}
+	for _, name := range slices.Sorted(maps.Keys(locations)) {
+		if seen[name] {
 			continue
 		}
-		local := Snapshot{Bindings: map[string]Binding{}, Sources: map[Key]Source{}, Owned: map[Key]Observation{}}
+		owners := map[owner]bool{}
+		queue := []string{name}
 		var members []api.DNSRecord
-		for _, z := range zones {
-			id := string(z.UID)
-			if root(id) == uid {
-				local.Bindings[id] = observed.Bindings[id]
+		for len(queue) > 0 {
+			n := queue[0]
+			queue = queue[1:]
+			if seen[n] {
+				continue
+			}
+			seen[n] = true
+			members = append(members, live[n])
+			for _, o := range locations[n] {
+				if owners[o] {
+					continue
+				}
+				owners[o] = true
+				queue = append(queue, names[o]...)
 			}
 		}
-		for _, r := range records {
-			if root(claimed[r.Name]) == uid {
-				members = append(members, r)
+		local := Snapshot{Recovery: observed.Recovery, Bindings: map[string]Binding{}, Sources: map[Key]Source{}, Owned: map[Key]Observation{}}
+		localPlan := p
+		localPlan.Sets = map[Key][]Member{}
+		for o := range owners {
+			local.Bindings[o.zone] = observed.Bindings[o.zone]
+			if unsafeZone[o.zone] {
+				local.Bindings[o.zone] = Binding{}
+			}
+			for k := range keys[o] {
+				if src, ok := observed.Sources[k]; ok {
+					local.Sources[k] = src
+				}
+				if data, ok := observed.Owned[k]; ok {
+					local.Owned[k] = data
+				}
+				if want, ok := p.Sets[k]; ok {
+					localPlan.Sets[k] = want
+				}
 			}
 		}
-		for k, src := range observed.Sources {
-			if root(k.ZoneUID) == uid {
-				local.Sources[k] = src
-			}
-		}
-		for k, data := range observed.Owned {
-			if root(k.ZoneUID) == uid {
-				local.Owned[k] = data
-			}
-		}
-		d := compareGroup(installationID, zones, members, local, now, p)
+		slices.SortFunc(members, func(a, b api.DNSRecord) int { return strings.Compare(a.Name, b.Name) })
+		d := compareGroup(members, local, localPlan, observed.Bindings, now)
 		switch d.Action {
 		case "Blocked":
 			result = d
@@ -167,38 +166,78 @@ func (b Binding) current(z api.DNSZone, installationID string, now time.Time) bo
 		(z.Spec.ZoneID == "" || z.Spec.ZoneID == b.Zone.ZoneID)
 }
 
-func compareGroup(installationID string, zones []api.DNSZone, records []api.DNSRecord, observed Snapshot, now time.Time, p Plan) Difference {
-	blocked := Difference{Action: "Blocked"}
-	ids := map[[3]string]bool{}
-	for _, z := range zones {
-		b, ok := observed.Bindings[string(z.UID)]
-		if !ok {
+// A second declaration for the same apex requires two distinct,
+// positively verified identities before either can publish.
+func UniqueBinding(uid string, p Plan, bindings map[string]Binding, now time.Time) bool {
+	if uid == "" {
+		return false
+	}
+	b := bindings[uid]
+	found := false
+	for _, z := range p.zones {
+		id := string(z.UID)
+		if id == uid {
+			if found || !b.current(z, p.installationID, now) || z.DeletionTimestamp == nil && p.Zones[z.Name].Reason != pending.Reason {
+				return false
+			}
+			found = true
 			continue
 		}
-		id := [3]string{b.Zone.Provider, b.Zone.AccountID, b.Zone.ZoneID}
-		if !b.current(z, installationID, now) || z.DeletionTimestamp == nil && p.Zones[z.Name].Reason != disabled.Reason || ids[id] {
+		if z.Spec.Provider != b.Zone.Provider {
+			continue
+		}
+		other := bindings[id]
+		if other.Zone.AccountID == b.Zone.AccountID && other.Zone.ZoneID == b.Zone.ZoneID || z.Spec.Domain == b.Zone.Domain && !other.current(z, p.installationID, now) {
+			return false
+		}
+	}
+	return found
+}
+
+func sortedKeys[V any](m map[Key]V) []Key {
+	return slices.SortedFunc(maps.Keys(m), func(a, b Key) int {
+		if a.ZoneUID != b.ZoneUID {
+			return strings.Compare(a.ZoneUID, b.ZoneUID)
+		}
+		if a.Domain != b.Domain {
+			return strings.Compare(a.Domain, b.Domain)
+		}
+		return strings.Compare(a.Type, b.Type)
+	})
+}
+
+func compareGroup(records []api.DNSRecord, observed Snapshot, p Plan, bindings map[string]Binding, now time.Time) Difference {
+	blocked := Difference{Action: "Blocked"}
+	for uid, b := range observed.Bindings {
+		if b.Zone.ZoneID == "" || !UniqueBinding(uid, p, bindings, now) {
 			return blocked
 		}
-		ids[id] = true
 	}
 	live := map[string]api.DNSRecord{}
 	for _, r := range records {
-		if r.UID == "" || r.ResourceVersion == "" || r.DeletionTimestamp == nil && p.Records[r.Name].Proposal == nil {
+		if r.UID == "" || r.ResourceVersion == "" || SelectedZone(p.zones, r) == nil || r.DeletionTimestamp == nil && p.Records[r.Name].Proposal == nil {
 			return blocked
 		}
 		live[r.Name] = r
 	}
 	for k, data := range observed.Owned {
 		s, exists := observed.Sources[k]
-		if data.Targets == nil || data.UID != s.UID || data.Version != s.Version || !exists && len(data.Targets) > 0 {
+		if data.Targets == nil || data.UID != s.UID || data.Version != s.Version || !exists && len(data.Targets) > 0 && !observed.Recovery[k] {
 			return blocked
 		}
 	}
+	pending := map[Key]bool{}
 	for key, s := range observed.Sources {
 		profile := observed.Bindings[key.ZoneUID].Zone
 		data := observed.Owned[key].Targets
+		// A second edit can supersede an in-flight source. Replan its spec
+		// without publishing an obsolete intermediate union. Only exact evidence
+		// permits acknowledging, deleting or relying on it as a move destination.
+		if !slices.Equal(data, Targets(s.Active)) {
+			pending[key] = true
+		}
 		if s.UID == "" || s.Version == "" || len(s.Active)+len(s.Retiring) == 0 || s.Name != profile.ChildName(key.Domain, key.Type) || s.Namespace != profile.Namespace() ||
-			data == nil || !slices.Equal(data, targets(s.Active)) {
+			data == nil {
 			return blocked
 		}
 		if _, err := profile.Index([]evidence.Set{{Domain: key.Domain, Type: key.Type, Targets: data}}); err != nil {
@@ -223,8 +262,14 @@ func compareGroup(installationID string, zones []api.DNSZone, records []api.DNSR
 	}
 	// Establish new targets first. A surviving owned set with no source
 	// requires recovery and cannot be adopted during normal reconciliation.
-	for key, want := range p.Sets {
-		if _, ok := observed.Bindings[key.ZoneUID]; !ok {
+	sourceKeys := sortedKeys(observed.Sources)
+	for _, key := range sortedKeys(p.Sets) {
+		want := p.Sets[key]
+		// A newly declared alias cannot coexist with an older address set,
+		// even if its final contributor is already terminating.
+		if slices.ContainsFunc(sourceKeys, func(old Key) bool {
+			return old.ZoneUID == key.ZoneUID && old.Domain == key.Domain && old.Type != key.Type && (old.Type == "CNAME" || key.Type == "CNAME")
+		}) {
 			continue
 		}
 		if _, exists := observed.Sources[key]; !exists {
@@ -234,13 +279,15 @@ func compareGroup(installationID string, zones []api.DNSZone, records []api.DNSR
 			return Difference{Action: "Create", Key: key, Active: want}
 		}
 	}
-	waiting := false
-	for key, s := range observed.Sources {
+	waiting := len(pending) > 0
+	for _, key := range sourceKeys {
+		s := observed.Sources[key]
 		want := p.Sets[key]
 		d := Difference{Key: key, UID: s.UID, Version: s.Version, Active: want}
 		switch {
 		case !slices.Equal(s.Active, want):
 			d.Action = "Replace"
+			d.Active = slices.Clone(want)
 			d.Retiring = slices.Clone(s.Retiring)
 			for _, m := range s.Active {
 				if slices.Contains(want, m) {
@@ -249,18 +296,27 @@ func compareGroup(installationID string, zones []api.DNSZone, records []api.DNSR
 				r := live[m.Name]
 				if r.DeletionTimestamp == nil {
 					destination := Key{p.Records[m.Name].Proposal.ZoneUID, r.Spec.Domain, r.Spec.Type}
-					if destination != key && !slices.Equal(observed.Sources[destination].Active, p.Sets[destination]) {
-						// Update the destination before dropping the old contribution.
+					if destination != key && (pending[destination] || !slices.ContainsFunc(observed.Sources[destination].Active, func(current Member) bool {
+						return current.UID == m.UID && current.Generation == r.Generation && slices.Contains(p.Sets[destination], current)
+					})) {
+						// During a swap, add incoming values while retaining each
+						// outgoing contribution until its new publication is verified.
 						waiting = true
-						d.Action = ""
-						break
+						d.Active = append(d.Active, m)
+						continue
 					}
 				}
 				d.Retiring = append(d.Retiring, m)
 			}
-			if d.Action != "" {
+			slices.SortFunc(d.Active, func(a, b Member) int { return strings.Compare(a.UID, b.UID) })
+			if key.Type == "CNAME" && len(Targets(d.Active)) > 1 {
+				continue
+			}
+			if !slices.Equal(s.Active, d.Active) {
 				return d
 			}
+		case pending[key]:
+			continue
 		case len(want) == 0:
 			// Already observed an empty source and exact provider absence.
 			d.Action = "Delete"
@@ -277,8 +333,8 @@ func compareGroup(installationID string, zones []api.DNSZone, records []api.DNSR
 	// the retiring UID is referenced anywhere.
 	for _, r := range records {
 		if r.DeletionTimestamp != nil && protected(r) {
-			z, _ := selectZone(zones, r.Spec)
-			if z == nil || observed.Owned[Key{string(z.UID), r.Spec.Domain, r.Spec.Type}].Targets == nil {
+			z := SelectedZone(p.zones, r)
+			if observed.MissingSources || z == nil || observed.Owned[Key{string(z.UID), r.Spec.Domain, r.Spec.Type}].Targets == nil {
 				return blocked
 			}
 			return Difference{Action: "Release", UID: string(r.UID), Version: r.ResourceVersion}
@@ -289,4 +345,50 @@ func compareGroup(installationID string, zones []api.DNSZone, records []api.DNSR
 
 func protected(r api.DNSRecord) bool {
 	return slices.Contains(r.Finalizers, "dns.chomage.dev/publication")
+}
+
+// ZoneChanged detects an implicit move even after a restart.
+func ZoneChanged(r api.DNSRecord, p Plan, s Snapshot) bool {
+	proposal := p.Records[r.Name].Proposal
+	if r.Spec.Zone != "" || proposal == nil {
+		return false
+	}
+	for k, src := range s.Sources {
+		if k.ZoneUID != proposal.ZoneUID && slices.ContainsFunc(slices.Concat(src.Active, src.Retiring), func(m Member) bool { return m.UID == string(r.UID) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// Verified requires a current backend comparison for exactly this union,
+// and no surviving reference to the record at any previous destination.
+func Verified(r api.DNSRecord, p Plan, s Snapshot, now time.Time) bool {
+	f := p.Records[r.Name]
+	if f.Proposal == nil || f.Reason != pending.Reason || !protected(r) || r.DeletionTimestamp != nil || !now.Before(s.ValidUntil) {
+		return false
+	}
+	key := Key{f.Proposal.ZoneUID, r.Spec.Domain, r.Spec.Type}
+	if !UniqueBinding(key.ZoneUID, p, s.Bindings, now) {
+		return false
+	}
+	src, obs, z := s.Sources[key], s.Owned[key], s.Bindings[key.ZoneUID].Zone
+	if src.UID == "" || src.Version == "" || src.Namespace != z.Namespace() || src.Name != z.ChildName(key.Domain, key.Type) || len(src.Retiring) > 0 ||
+		obs.UID != src.UID || obs.Version != src.Version || !slices.Equal(src.Active, p.Sets[key]) || !slices.Equal(obs.Targets, Targets(src.Active)) {
+		return false
+	}
+	if !slices.ContainsFunc(src.Active, func(m Member) bool { return m.UID == string(r.UID) && m.Generation == r.Generation && m.Name == r.Name }) {
+		return false
+	}
+	for k, observation := range s.Owned {
+		if k.ZoneUID == key.ZoneUID && len(observation.Targets) > 0 && s.Sources[k].UID == "" {
+			return false
+		}
+	}
+	for k, other := range s.Sources {
+		if k != key && slices.ContainsFunc(slices.Concat(other.Active, other.Retiring), func(m Member) bool { return m.Name == r.Name || m.UID == string(r.UID) }) {
+			return false
+		}
+	}
+	return true
 }

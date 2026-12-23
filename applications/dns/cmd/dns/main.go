@@ -1,4 +1,4 @@
-// Command dns reports a preview. It has no provider client or writer mode.
+// Command dns reconciles declarations and scoped ExternalDNS publication.
 package main
 
 import (
@@ -29,13 +29,17 @@ func main() {
 	defer cancel()
 	installationID := os.Getenv("INSTALLATION_ID")
 	for {
-		if err := operator.Reconcile(ctx, client, installationID, time.Now()); err != nil && ctx.Err() == nil {
-			log.Print("DNS observation incomplete. Check API establishment and isolated status grants. Retrying in 15 seconds.")
+		delay := 15 * time.Second
+		changed, err := operator.Reconcile(ctx, client, installationID, time.Now())
+		if changed && err == nil {
+			delay = 250 * time.Millisecond
+		} else if err != nil && ctx.Err() == nil {
+			log.Print("DNS reconciliation incomplete. Check API access and restricted writer bindings. Retrying in 15 seconds.")
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(15 * time.Second):
+		case <-time.After(delay):
 		}
 	}
 }

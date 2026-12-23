@@ -1,5 +1,4 @@
-// Package operator observes the two public APIs. Its only effect is a
-// conditional patch to the status subresource of a declaration it just read.
+// Package operator reconciles DNS declarations against protected writer sources and live provider observations.
 package operator
 
 import (
@@ -46,10 +45,12 @@ func list[T any](ctx context.Context, c dynamic.ResourceInterface, kind string) 
 	return items, nil
 }
 
-func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectMeta, current api.Status, f plan.Finding, now time.Time) error {
+func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectMeta, current api.Status, f plan.Finding, zone *api.ZoneReference, until time.Time, now time.Time) error {
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: f.Reason, Message: f.Message,
 		ObservedGeneration: obj.Generation, LastTransitionTime: metav1.NewTime(now.Truncate(time.Second))}
-	if f.Reason == plan.Incomplete.Reason {
+	if !until.IsZero() && now.Before(until) {
+		condition.Status = metav1.ConditionTrue
+	} else if f.Reason == plan.Incomplete.Reason || f.Reason == "EvidenceUnavailable" {
 		condition.Status = metav1.ConditionUnknown
 	}
 	for _, old := range current.Conditions {
@@ -58,6 +59,20 @@ func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectM
 		}
 	}
 	desired := api.Status{ObservedGeneration: obj.Generation, Conditions: []metav1.Condition{condition}, Proposal: f.Proposal}
+	desired.Zone = current.Zone
+	desired.ZoneID = current.ZoneID
+	if condition.Status == metav1.ConditionTrue && zone != nil {
+		if f.Proposal != nil {
+			desired.Zone = zone
+		} else {
+			desired.ZoneID = zone.ZoneID
+		}
+		expiry := metav1.NewTime(until.Local().Truncate(time.Second))
+		desired.VerifiedUntil = &expiry
+		if current.VerifiedUntil != nil && current.VerifiedUntil.After(now.Add(15*time.Second)) && current.VerifiedUntil.Before(&expiry) {
+			desired.VerifiedUntil = current.VerifiedUntil
+		}
+	}
 	if reflect.DeepEqual(current, desired) {
 		return nil
 	}
@@ -79,36 +94,65 @@ func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectM
 	return nil
 }
 
-// Reconcile starts from fresh lists on every pass, including after a conflict.
-// A failed list makes the peer inventory unknown, never empty.
-func Reconcile(ctx context.Context, c dynamic.Interface, installationID string, now time.Time) error {
-	zc, rc := resource(c, "dnszones"), resource(c, "dnsrecords")
-	zones, zerr := list[api.DNSZone](ctx, zc, "DNSZone")
-	records, rerr := list[api.DNSRecord](ctx, rc, "DNSRecord")
-	inventoryErr := errors.Join(zerr, rerr)
-	var p plan.Plan
-	if inventoryErr == nil {
-		p = plan.Build(installationID, zones, records)
+func (i *inventory) readiness(uid string, now time.Time) (plan.Finding, *api.ZoneReference, time.Time) {
+	var empty time.Time
+	b := i.Bindings[uid]
+	switch {
+	case i.problems[uid] == errConflict:
+		return plan.Finding{Reason: "OwnershipConflict", Message: "Verify provider ownership markers and the complete recovery inventory."}, nil, empty
+	case i.problems[uid] == errWriter && i.workloads[uid] != nil:
+		return plan.Finding{Reason: "KeyUnavailable", Message: "Check approval, credential revision, destination and restricted writer readiness."}, nil, empty
+	case i.problems[uid] != nil || !now.Before(b.ValidUntil.Truncate(time.Second)):
+		return plan.Finding{Reason: "EvidenceUnavailable", Message: "Waiting for a complete, current writer and provider inventory."}, nil, empty
+	case !plan.UniqueBinding(uid, i.p, i.Bindings, now):
+		return plan.Finding{Reason: "ClaimConflict", Message: "Resolve competing zone identities before publication."}, nil, empty
 	}
+	for _, z := range i.zones {
+		if string(z.UID) == uid {
+			return plan.Finding{Reason: "ZoneVerified", Message: "Verified the hosted zone and restricted writer binding."}, &api.ZoneReference{Name: z.Name, UID: uid, Generation: z.Generation, ZoneID: b.Zone.ZoneID}, b.ValidUntil
+		}
+	}
+	return plan.Incomplete, nil, empty
+}
 
+func (i *inventory) report(ctx context.Context, c dynamic.Interface, now time.Time, incomplete bool) error {
 	var statusErr error
-	for _, z := range zones {
-		f := p.Zones[z.Name]
-		if inventoryErr != nil {
+	for _, z := range i.zones {
+		f := i.p.Zones[z.Name]
+		var ref *api.ZoneReference
+		var until time.Time
+		if incomplete {
 			f = plan.Incomplete
+		} else if f.Reason == "PublicationPending" {
+			f, ref, until = i.readiness(string(z.UID), now)
 		}
-		if err := report(ctx, zc, z.ObjectMeta, z.Status, f, now); err != nil {
+		if err := report(ctx, resource(c, "dnszones"), z.ObjectMeta, z.Status, f, ref, until, now); err != nil {
 			statusErr = err
 		}
 	}
-	for _, r := range records {
-		f := p.Records[r.Name]
-		if inventoryErr != nil {
+	for _, r := range i.records {
+		f := i.p.Records[r.Name]
+		var ref *api.ZoneReference
+		var until time.Time
+		if incomplete {
 			f = plan.Incomplete
+		} else if f.Reason == "PublicationPending" && f.Proposal != nil {
+			issue, zone, expiry := i.readiness(f.Proposal.ZoneUID, now)
+			switch {
+			case plan.ZoneChanged(r, i.p, i.Snapshot):
+				f.Reason, f.Message = "ZoneChanged", "Select spec.zone explicitly to move the published record."
+			case zone == nil:
+				f.Reason, f.Message = issue.Reason, issue.Message
+			case i.MissingSources:
+				f.Reason, f.Message = "EvidenceUnavailable", "Waiting for the complete source inventory to verify prior destinations."
+			case plan.Verified(r, i.p, i.Snapshot, now):
+				f.Reason, f.Message = "Published", "Verified the complete owned record set at the provider."
+				ref, until = zone, expiry
+			}
 		}
-		if err := report(ctx, rc, r.ObjectMeta, r.Status, f, now); err != nil {
+		if err := report(ctx, resource(c, "dnsrecords"), r.ObjectMeta, r.Status, f, ref, until, now); err != nil {
 			statusErr = err
 		}
 	}
-	return errors.Join(inventoryErr, statusErr)
+	return statusErr
 }

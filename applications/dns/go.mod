@@ -4,6 +4,7 @@ go 1.26.5
 
 require (
 	github.com/miekg/dns v1.1.74
+	gopkg.in/evanphx/json-patch.v4 v4.13.0
 	k8s.io/apimachinery v0.37.1
 	k8s.io/client-go v0.37.1
 )

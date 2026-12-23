@@ -53,6 +53,8 @@ spec:
             status:
               type: object
               properties:
+                zoneID: {type: string}
+                verifiedUntil: {type: string, format: date-time}
                 observedGeneration:
                   type: integer
                   format: int64

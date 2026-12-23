@@ -27,6 +27,8 @@ spec:
           env:
             - name: INSTALLATION_ID
               value: {{ .Values.installationID | quote }}
+            - name: EXTERNAL_DNS_IMAGE
+              value: {{ index .Chart.Annotations "dns.chomage.dev/external-dns-image" | quote }}
           resources:
             requests:
               cpu: 10m

@@ -2,7 +2,7 @@
 
 [Installation and status](docs/README.md) · [Design](DESIGN.md) · [Provider verification](VERIFICATION.md)
 
-This independent module checks DNS declarations. The [operator](operator/operator.go) receives only the isolated Application’s Kubernetes identity. It reports [candidate sets](plan/plan.go) without reading provider data or changing finalizers. The [lifecycle comparison](plan/lifecycle.go) has no live input or executor. It exercises what a future writer would need to prove. Never connect fixture data or proposal status to publication.
+The [operator](operator/) groups declarations, maintains protected DNSEndpoints and requests a scoped ExternalDNS writer per zone. It checks observed provider records and ownership markers before reporting readiness or releasing finalizers. The external [RestrictedWorkload contract](DESIGN.md#external-workload-contract) supplies credential binding, observations and guarded execution. This module assumes that API exists. Without it, DNS cannot publish.
 
 ## Check the standalone directory
 
@@ -34,8 +34,8 @@ Verify the resulting archive and the controller image before independent publica
 
 The [upstream DNSEndpoint definition](chart/upstream/dnsendpoints.externaldns.k8s.io.yaml) is the unmodified [ExternalDNS v0.23.0 chart CRD](https://github.com/kubernetes-sigs/external-dns/blob/a10c5665a5bc30e7163eb17e853e317964500e99/charts/external-dns/crds/dnsendpoints.externaldns.k8s.io.yaml) under its [Apache license](chart/LICENSE.external-dns). It matches the standard CRD used for verification apart from the generator annotation. Its file hash is checked independently of the [chart’s ExternalDNS image pin](chart/Chart.yaml).
 
-Review the image digest, upstream CRD, source behavior, flag profile and live verification prerequisites together on upgrades. Only the two public DNS declarations belong under `chart/crds/`. The upstream definition stays outside ordinary sync and requires separate bootstrap approval for a digest-pinned Application. No Helm hook, upstream Deployment or credential is present.
+Review the image digest, upstream CRD, source behavior, flag profile and live verification prerequisites together on upgrades. Only the two public DNS declarations belong under `chart/crds/`. The upstream definition stays outside ordinary sync and requires separate bootstrap approval for a digest-pinned Application. The chart deploys the DNS controller. The workload runtime starts ExternalDNS with the approved credential.
 
 ## Remaining checks
 
-On an authorized compatible instance, follow the [installation example](docs/README.md) to check one-commit installation, delegated definitions, the UID-specific account and status updates through Flux. Confirm that identity replacement denies old grants and that removing the declarations and chart retains the definitions. Separately verify [provider ownership and recovery](VERIFICATION.md) before considering any writer implementation.
+On an authorized compatible instance, follow the [installation example](docs/README.md) to check one-commit installation, delegated definitions, the UID-specific account and status updates through Flux. Confirm that identity replacement denies old grants and that removing the declarations and chart retains the definitions. Separately verify [provider ownership and recovery](VERIFICATION.md) before authorizing provider changes.

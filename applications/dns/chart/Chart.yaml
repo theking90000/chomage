@@ -1,10 +1,9 @@
 apiVersion: v2
 name: dns
-description: Validate DNS declarations and reconcile proposed record sets
+description: Reconcile DNS record sets through scoped ExternalDNS writers
 type: application
-version: 0.2.0
+version: 0.3.0
 annotations:
   chomage.dev/upstream-crds: '["upstream/dnsendpoints.externaldns.k8s.io.yaml"]'
-  # The upstream controller remains stopped. This pin is for verification only.
   dns.chomage.dev/external-dns-version: v0.23.0
   dns.chomage.dev/external-dns-image: registry.k8s.io/external-dns/external-dns@sha256:1854499e2b08cee47c40a08e356bff20dcb192dbcfde8378fc3f900f12cad5a3

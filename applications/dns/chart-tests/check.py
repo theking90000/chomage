@@ -64,7 +64,7 @@ class DNSChart(unittest.TestCase):
             upstream = archive.extractfile("dns/" + UPSTREAM).read()
             self.assertEqual(hashlib.sha256(upstream).hexdigest(), CRD_HASH)
 
-    def test_only_the_observer_runs(self):
+    def test_controller_and_pinned_writer(self):
         for installation in ["", self.app["spec"]["values"]["installationID"]]:
             options = ["--set-string", "installationID=" + installation] if installation else []
             obj, = yaml.safe_load_all(helm("template", "dns", self.archive, "--namespace", "chomage-app-dns", *options))
@@ -75,7 +75,8 @@ class DNSChart(unittest.TestCase):
             self.assertNotIn("initContainers", pod)
             container, = pod["containers"]
             self.assertEqual(container["image"], IMAGE["repository"] + "@" + IMAGE["digest"])
-            self.assertEqual(container["env"], [{"name": "INSTALLATION_ID", "value": installation}])
+            self.assertEqual(container["env"], [{"name": "INSTALLATION_ID", "value": installation},
+                                                {"name": "EXTERNAL_DNS_IMAGE", "value": WRITER}])
             self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
             volume, = pod["volumes"]
             token, ca = volume["projected"]["sources"]

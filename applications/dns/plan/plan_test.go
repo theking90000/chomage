@@ -32,7 +32,7 @@ func TestSelectBeforeReadiness(t *testing.T) {
 	run := func(zones ...api.DNSZone) Finding {
 		return Build(installation, zones, []api.DNSRecord{r}).Records[r.Name]
 	}
-	if got := run(local, parent); got.Proposal == nil || got.Proposal.Zone != "child" || got.Reason != "PublicationDisabled" {
+	if got := run(local, parent); got.Proposal == nil || got.Proposal.Zone != "child" || got.Reason != "PublicationPending" {
 		t.Fatal("wrong most specific zone", got)
 	}
 	if got := Build("", []api.DNSZone{parent}, []api.DNSRecord{r}); got.Records[r.Name].Reason != "InstallationIDRequired" {

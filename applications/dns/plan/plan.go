@@ -17,6 +17,8 @@ type Finding struct {
 }
 
 type Plan struct {
+	installationID string
+	zones          []api.DNSZone
 	Zones, Records map[string]Finding
 	Sets           map[Key][]Member
 }
@@ -35,9 +37,9 @@ type Member struct {
 }
 
 var (
-	disabled    = Finding{Reason: "PublicationDisabled", Message: "Provider verification, protected source writes and safe sync are unavailable. No provider changes are made."}
+	pending     = Finding{Reason: "PublicationPending", Message: "Waiting for current provider evidence."}
 	missingID   = Finding{Reason: "InstallationIDRequired", Message: "Set spec.values.installationID on the DNS Application to a stable, lowercase UUIDv4."}
-	terminating = Finding{Reason: "Terminating", Message: "This declaration is terminating. No cleanup is authorized."}
+	terminating = Finding{Reason: "Terminating", Message: "Waiting for verified cleanup."}
 	conflict    = Finding{Reason: "ClaimConflict", Message: "Resolve conflicting zone bindings or incompatible record types, alias targets or invalid contributors."}
 	invalid     = Finding{Reason: "InvalidRecord", Message: "Check the record name, domain, type, marker length and record data."}
 	Incomplete  = Finding{Reason: "InventoryUnavailable", Message: "Check both DNS APIs and the isolated provider's access. Waiting for complete inventories."}
@@ -73,15 +75,21 @@ func selectZone(zones []api.DNSZone, r api.RecordSpec) (*api.DNSZone, Finding) {
 	return selected, Finding{}
 }
 
+// SelectedZone resolves deleting declarations by the same rules as live ones.
+func SelectedZone(zones []api.DNSZone, r api.DNSRecord) *api.DNSZone {
+	z, _ := selectZone(zones, r.Spec)
+	return z
+}
+
 // Build requires complete inventories. Proposals group by declared binding
 // only. They neither assume provider identity nor authorize publication.
 func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) Plan {
-	out := Plan{Zones: map[string]Finding{}, Records: map[string]Finding{}, Sets: map[Key][]Member{}}
+	out := Plan{installationID: installationID, zones: zones, Zones: map[string]Finding{}, Records: map[string]Finding{}, Sets: map[Key][]Member{}}
 	byUID := make(map[string]*api.DNSZone)
 	for i := range zones {
 		z := &zones[i]
 		byUID[string(z.UID)] = z
-		f := disabled
+		f := pending
 		switch {
 		case z.DeletionTimestamp != nil:
 			f = terminating
@@ -123,7 +131,7 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 			continue
 		}
 		issue = out.Zones[z.Name]
-		if issue.Reason != disabled.Reason && issue.Reason != missingID.Reason {
+		if issue.Reason != pending.Reason && issue.Reason != missingID.Reason {
 			if z.DeletionTimestamp != nil {
 				issue = Finding{Reason: "ZoneTerminating", Message: "The selected zone is terminating. No fallback is allowed."}
 			}
@@ -133,7 +141,7 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 		out.Sets[key] = append(out.Sets[key], Member{r.Name, string(r.UID), r.Generation, answers[0]})
 	}
 	for key, members := range out.Sets {
-		values := targets(members)
+		values := Targets(members)
 		if blocked[key] || incompatible[owner{key.ZoneUID, key.Domain}] || key.Type == "CNAME" && len(values) > 1 {
 			for _, member := range members {
 				out.Records[member.Name] = conflict
@@ -153,7 +161,7 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 	return out
 }
 
-func targets(members []Member) []string {
+func Targets(members []Member) []string {
 	values := make([]string, len(members))
 	for i, m := range members {
 		values[i] = m.Value
