@@ -24,9 +24,8 @@ type Plan struct {
 // Key is scoped to a specific declaration. Only a separate, verified binding
 // to the same UID and generation could turn this into a provider destination.
 type Key struct {
-	ZoneUID        string
-	ZoneGeneration int64
-	Domain, Type   string
+	ZoneUID      string
+	Domain, Type string
 }
 
 type Member struct {
@@ -114,7 +113,7 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 			out.Records[r.Name] = issue
 			continue
 		}
-		key := Key{string(z.UID), z.Generation, r.Spec.Domain, r.Spec.Type}
+		key := Key{string(z.UID), r.Spec.Domain, r.Spec.Type}
 		answers, err := evidence.CanonicalTargets(key.Type, []string{r.Spec.Value})
 		if err != nil || len(validation.IsDNS1035Label(r.Name)) != 0 || !evidence.ValidDomain(key.Domain) ||
 			len(evidence.MarkerName(key.Domain, key.Type)) > 253 {
@@ -143,7 +142,7 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 		slices.SortFunc(members, func(a, b Member) int { return strings.Compare(a.UID, b.UID) })
 		z := byUID[key.ZoneUID]
 		f := out.Zones[z.Name]
-		f.Proposal = &api.Proposal{Zone: z.Name, ZoneUID: key.ZoneUID, ZoneGeneration: key.ZoneGeneration,
+		f.Proposal = &api.Proposal{Zone: z.Name, ZoneUID: key.ZoneUID, ZoneGeneration: z.Generation,
 			Contributors: len(members), Targets: targets(members)}
 		for _, member := range members {
 			out.Records[member.Name] = f
