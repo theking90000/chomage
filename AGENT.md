@@ -150,14 +150,13 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 - Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
 - Product pushes to `main` trigger incremental builds. Changed platform inputs publish a verified candidate. Several digests can share a version. Stable promotion tags the selected artifact by digest without rebuilding.
 
-## Write user documentation from the user's perspective
+## Write user documentation
 
-**Every time you write or revise user-facing documentation, delegate the prose to a fresh subagent with no conversation history (`fork_turns="none"`).** This applies to user guides, concepts, resource references and user-facing README sections, including documentation written during a code change. The assigned writer drafts the text directly without further delegation. Engineering designs and contributor instructions are separate.
+**Always delegate user-facing documentation to a fresh subagent with no conversation history (`fork_turns="none"`).** This includes revisions and documentation written during code changes. The writer works only from the brief, uses no tools, reads no files and returns Markdown directly to you. Send revisions back to the same writer.
 
-1. **Prepare a brief.** Give the writer the reader's goal, the one idea they should remember, the intended public behavior, the choices the user makes and one concrete example. Use the user's instructions and the approved public design. Supply only the relevant schema facts and any user-facing prose needed for context. Never forward implementation notes, code excerpts, diffs, development history or internal design discussions.
-2. **Keep the writer isolated.** Explicitly deny permission to read even one line of implementation code. Instruct the writer to use only the brief, call no tools, inspect no files and return Markdown to the parent. Never reuse an agent that has seen the implementation. If context is missing, the writer asks the parent. If code enters the writer's context, discard the draft and start fresh.
-3. **Explain the API as intended.** Start with what the user can accomplish and why it matters. Show how the resources fit together, what to declare and what a change means. Leave out internal machinery, implementation progress and comparisons with the code. A partial implementation must never redefine a resource. For example, a DNSRecord declares one value for a DNS name and type. An IP address is one possible value.
-4. **Review the contract.** The parent checks field names, types, required fields, defaults, allowed values and YAML examples against the public schema. Neither parent nor writer may consult implementation code or tests to infer, verify or qualify behavior for user documentation. Never claim that the prose matches the code. If the schema and intended behavior disagree, flag the discrepancy separately for the maintainer and use a schema-valid example. Send prose revisions back to the isolated writer. The parent applies the text and checks links and formatting.
+Give the writer the user's wording, notes and instructions. Preserve their voice, emphasis and choice of what to leave implicit. Supply only the relevant public design, schema and existing prose. Neither you nor the writer may use implementation code or tests to define or verify the public API for documentation.
+
+Check fields and examples against the public schema. Flag discrepancies with the intended design separately. Apply the text and check links and formatting.
 
 ## Keep changes simple and verifiable
 
