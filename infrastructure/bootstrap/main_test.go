@@ -159,6 +159,7 @@ func TestValidateExternalSchemas(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "checkout.yaml")
 	const schemas = "../../applications/http/chart/crds"
+	unknownField := strings.Replace(string(example), "message: Hello!", "message: Hello!\n  typo: true", 1)
 	for _, tc := range []struct {
 		spec     string
 		options  []string
@@ -168,6 +169,8 @@ func TestValidateExternalSchemas(t *testing.T) {
 		{string(example), nil, 0, "Deferred schema validation for http.example.org/v1alpha1 HTTPMessage"},
 		{string(example), []string{"--json"}, 0, `"deferredSchemas":["http.example.org/v1alpha1 HTTPMessage"]`},
 		{string(example), []string{"--json", "--schemas", schemas}, 0, `{"valid":true}`},
+		{unknownField, []string{"--json"}, 0, `"deferredSchemas":["http.example.org/v1alpha1 HTTPMessage"]`},
+		{unknownField, []string{"--schemas", schemas + "/httpmessages.yaml"}, 1, "HTTPMessage/hello"},
 		{strings.Replace(string(example), "Hello!", "false", 1), []string{"--schemas", schemas}, 1, "HTTPMessage/hello"},
 		{strings.Replace(string(example), "v1alpha1", "v2", 1), []string{"--schemas", schemas}, 1, "missing schema for http.example.org/v2 HTTPMessage"},
 	} {
