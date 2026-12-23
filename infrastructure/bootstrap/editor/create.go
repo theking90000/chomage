@@ -21,7 +21,7 @@ import (
 )
 
 func createKinds() []string {
-	kinds := []string{"machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry"}
+	kinds := []string{"machine", "network", "networkmember", "clustermember", "clusteraccess", "kubernetesaccess", "registry", "key"}
 	if distribution.Includes("updater") {
 		kinds = append(kinds, "updatepolicy")
 	}
@@ -42,6 +42,8 @@ KubernetesAccess grants namespaced or cluster-wide access. Run chomage to apply 
 A private Registry includes its encrypted pull credential. For the selected
 Registry, propose the first missing platform release.
 For ghcr.io, gh can help set up a read-only token.
+Use chomage create key < /private/credential to create or rotate an opaque
+Key. Supply 1 to 65536 bytes on standard input and enter the name at the prompt.
 `
 	if distribution.Includes("updater") {
 		usage += `You can add an UpdatePolicy when selecting the first release.

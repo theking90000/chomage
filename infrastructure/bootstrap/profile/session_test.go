@@ -73,7 +73,7 @@ func TestRecipientBoundaries(t *testing.T) {
 	if err != nil || resolved.Registries["packages"] != registry || resolved.ClusterResource() != c.ClusterResource() {
 		t.Fatal("registry resolution or round trip", err)
 	}
-	if err = s.CheckProposal(files, resolved); err != nil {
+	if err = s.CheckProposal(files, resolved, nil); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := instance.Keys(files)

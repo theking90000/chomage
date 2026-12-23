@@ -41,6 +41,9 @@ spec:
               x-kubernetes-preserve-unknown-fields: true
           required:
             - spec
+          x-kubernetes-validations:
+            - rule: 'self.spec.type != "opaque" || self.metadata.name.matches("^opaque-[a-z0-9-]{0,55}[a-z0-9]$")'
+              message: An opaque Key requires a DNS label starting with opaque-.
           type: object
       served: true
       storage: true
