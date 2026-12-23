@@ -1,0 +1,41 @@
+// Command dns reports a preview. It has no provider client or writer mode.
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+
+	"github.com/theking90000/chomage/applications/dns/operator"
+)
+
+func main() {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		log.Fatal("Kubernetes API connection or projected identity unavailable")
+	}
+	cfg.Timeout = 10 * time.Second
+	client, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		log.Fatal("Cannot initialize the Kubernetes API client")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	installationID := os.Getenv("INSTALLATION_ID")
+	for {
+		if err := operator.Reconcile(ctx, client, installationID, time.Now()); err != nil && ctx.Err() == nil {
+			log.Print("DNS observation incomplete. Check API establishment and isolated status grants. Retrying in 15 seconds.")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(15 * time.Second):
+		}
+	}
+}

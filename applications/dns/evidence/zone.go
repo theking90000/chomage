@@ -27,7 +27,7 @@ var (
 	label        = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 )
 
-func domainName(name string) bool {
+func ValidDomain(name string) bool {
 	if len(name) > 253 || !strings.Contains(name, ".") {
 		return false
 	}
@@ -39,9 +39,11 @@ func domainName(name string) bool {
 	return true
 }
 
+func ValidInstallationID(id string) bool { return installation.MatchString(id) }
+
 func (z Zone) Validate() error {
-	if !installation.MatchString(z.InstallationID) || !providerID.MatchString(z.AccountID) ||
-		!providerID.MatchString(z.ZoneID) || !domainName(z.Domain) {
+	if !ValidInstallationID(z.InstallationID) || !providerID.MatchString(z.AccountID) ||
+		!providerID.MatchString(z.ZoneID) || !ValidDomain(z.Domain) {
 		return errors.New("expected a lowercase installation UUIDv4, Cloudflare account and zone IDs and a canonical domain")
 	}
 	return nil
@@ -93,7 +95,7 @@ func (z Zone) Index(expected []Set) (map[string]Set, error) {
 	}
 	out := make(map[string]Set, len(expected))
 	for _, s := range expected {
-		if !domainName(s.Domain) || s.Domain != z.Domain && !strings.HasSuffix(s.Domain, "."+z.Domain) ||
+		if !ValidDomain(s.Domain) || s.Domain != z.Domain && !strings.HasSuffix(s.Domain, "."+z.Domain) ||
 			len(MarkerName(s.Domain, s.Type)) > 253 || s.Targets == nil {
 			return nil, errors.New("invalid or out-of-zone record set")
 		}
