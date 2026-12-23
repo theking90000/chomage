@@ -138,7 +138,7 @@ func TestBearerPullScope(t *testing.T) {
 // Helm config, so any attempt to list tags or pull content fails.
 func TestSelectedMetadata(t *testing.T) {
 	const base = "/v2/example/packages/news/"
-	const config = `{"version":"1.1.1"}`
+	const config = `{"name":"news","version":"1.1.1","annotations":{"chomage.dev/runtime-rules":"[]"}}`
 	configDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(config)))
 	layer := "sha256:" + strings.Repeat("a", 64)
 	registry := http.NewServeMux()
@@ -161,6 +161,15 @@ func TestSelectedMetadata(t *testing.T) {
 	server := httptest.NewTLSServer(registry)
 	defer server.Close()
 	r := coreapi.Registry{Repository: strings.TrimPrefix(server.URL, "https://") + "/example"}
+	pin := coreapi.Application{Namespace: "isolated", Package: coreapi.Package{Registry: "example", Name: "packages/news"}, Digest: chart, Version: "1.1.1"}
+	annotations, err := chartAnnotations(t.Context(), r, pin, nil, server.Client().Transport)
+	if err != nil || annotations["chomage.dev/runtime-rules"] != "[]" {
+		t.Fatalf("read chart requests from verified config: %v", err)
+	}
+	pin.Version = "1.1.2"
+	if _, err := chartAnnotations(t.Context(), r, pin, nil, server.Client().Transport); err == nil {
+		t.Fatal("accepted a different release version")
+	}
 	for _, tc := range []struct {
 		digest   string
 		platform bool
