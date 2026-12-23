@@ -6,6 +6,7 @@ A single declaration can require several changes. For example, Flux applies a [P
 | --- | --- | --- |
 | [Edits to the instance repository](../docs/cli/create.md) | The CLI or editor validates the proposed collection and checks the Git revision | You, the CLI on approval, or the editor on an authorized request |
 | Credentials and recovery identities | The CLI checks the encrypted [Keys](../docs/resources/core/key.md) | The CLI creates credentials during initialization or an explicit edit |
+| [Delivery of an opaque Key](../docs/resources/core/key.md#delivery-to-an-application) | Bootstrap checks the ciphertext revision, approved package, Application UID and consumer readiness | Bootstrap owns the restricted namespace, immutable Secret, consumer Pod and scheduling gate. The kubelet mounts the Secret and reports readiness. The administrator revokes the provider credential |
 | [Machine enrollment](../docs/cli/install.md) | The CLI verifies the published revision, hardware, installed system and cluster identity | The CLI installs Talos after disk approval and initializes the first control plane only after verifying that etcd is empty |
 | Additional cluster members | The CLI checks node identity, membership and quorum | The CLI prepares each join. Talos joins the existing cluster |
 | [Failed control plane replacement](../docs/cli/replace-control-plane.md) | The CLI verifies the failed voter, its replacement and the two surviving voters | The CLI removes the fenced voter and stale Node after explicit approval |

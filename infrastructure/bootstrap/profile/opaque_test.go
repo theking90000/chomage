@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"crypto/rand"
 	"maps"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"filippo.io/age"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 )
 
 func checkOpaqueKey(t *testing.T, s *Session) {
@@ -28,6 +32,7 @@ func checkOpaqueKey(t *testing.T, s *Session) {
 	}
 	ring := maps.Clone(s.ring)
 	ring[name] = key
+	t.Run("delivery", func(t *testing.T) { checkDelivery(t, s, key, input) })
 	recovered, err := unlock(*s.desired, ring, s.master)
 	if err != nil {
 		t.Fatal(err)
@@ -92,5 +97,77 @@ func checkOpaqueKey(t *testing.T, s *Session) {
 		if check, err := unlock(*s.desired, ring, s.master); err == nil || check != nil {
 			t.Fatalf("recovery accepted %s opaque Key", reason)
 		}
+	}
+}
+
+func checkDelivery(t *testing.T, s *Session, key coreapi.Key, expected []byte) {
+	const name = "opaque-example"
+	c := *s.desired
+	c.Registries = map[string]coreapi.Registry{"packages": {Repository: "registry.example.org/product"}}
+	app := coreapi.Application{Namespace: "isolated", Package: coreapi.Package{Registry: "packages", Name: "charts/example"}, Version: "1.0.0", Digest: "sha256:" + strings.Repeat("a", 64)}
+	c.Applications = map[string]coreapi.Application{"example": app}
+	files, err := instance.Split(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring := maps.Clone(s.ring)
+	key.DeliverTo = "example"
+	ring[name] = key
+	root := t.TempDir()
+	write := func() {
+		t.Helper()
+		if err := instance.PutKeys(files, ring); err != nil {
+			t.Fatal(err)
+		}
+		for path, data := range files {
+			if err := os.WriteFile(filepath.Join(root, path), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write()
+	c, err = instance.Draft(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := unlock(c, ring, s.master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recovered.Close()
+	claim := c.KeyDeliveries[name]
+	var projected []byte
+	if err := recovered.ProjectOpaque(root, name, claim, func(data []byte) error {
+		if !bytes.Equal(data, expected) {
+			t.Fatal("wrong bytes")
+		}
+		projected = data
+		return nil
+	}); err != nil || len(projected) == 0 || !bytes.Equal(projected, make([]byte, len(projected))) {
+		t.Fatal("projection or cleanup", err)
+	}
+	deny := func(who string, request coreapi.KeyDelivery) {
+		t.Helper()
+		if recovered.ProjectOpaque(root, who, request, func([]byte) error { t.Fatal("released unauthorized bytes"); return nil }) == nil {
+			t.Fatal("accepted changed authority")
+		}
+	}
+	deny("git-bootstrap", claim)
+	deny(name, coreapi.KeyDelivery{Application: "other", Revision: claim.Revision})
+	deny(name, coreapi.KeyDelivery{Application: "example", Revision: app.Digest})
+	rotated, err := recovered.SealOpaque(name, expected[:5])
+	if err != nil || rotated.DeliverTo != claim.Application || rotated.Encrypted == key.Encrypted {
+		t.Fatal("lost recipient on rotation", err)
+	}
+	ring = maps.Clone(ring)
+	ring[name] = rotated
+	write()
+	deny(name, claim)
+	if _, err := ring.Deliveries(nil); err == nil {
+		t.Fatal("missing recipient")
+	}
+	app.Namespace = ""
+	if _, err := ring.Deliveries(map[string]coreapi.Application{"example": app}); err == nil {
+		t.Fatal("shared recipient")
 	}
 }

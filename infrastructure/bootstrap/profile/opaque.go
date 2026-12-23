@@ -56,5 +56,22 @@ func (s *Session) SealOpaque(name string, value []byte) (coreapi.Key, error) {
 	}
 	raw := append(s.opaqueHeader(name), value...)
 	defer clear(raw)
-	return seal("opaque", raw, s.master.Recipient())
+	k, err := seal("opaque", raw, s.master.Recipient())
+	k.DeliverTo = s.ring[name].DeliverTo
+	return k, err
+}
+
+// ProjectOpaque opens exactly the requested revision for the bootstrap
+// consumer after rechecking the checkout and all encrypted Keys. It never
+// accepts ciphertext from the cluster or hands out a decryption identity.
+func (s *Session) ProjectOpaque(root, name string, request coreapi.KeyDelivery, consume func([]byte) error) error {
+	if s.desired == nil || request.Application == "" || request != s.desired.KeyDeliveries[name] || s.ring[name].DeliverTo != request.Application || s.Verify(root, *s.desired) != nil {
+		return errOwner
+	}
+	raw, err := s.openOpaque(name)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	return consume(raw)
 }

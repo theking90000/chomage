@@ -170,6 +170,11 @@ func (r summary) print(w io.Writer, asJSON bool) error {
 			fmt.Fprintf(&applications, "  %s · %s · %s\n", app.Name, app.State, app.Message)
 		}
 	}
+	if r.Delivery != nil {
+		for _, binding := range r.Delivery.Credentials {
+			fmt.Fprintf(&applications, "Key/%s · %s · Application/%s UID %s · %s/consumer ready %t\n", binding.Key, binding.Revision, binding.Application, binding.UID, binding.Namespace, binding.Ready)
+		}
+	}
 	if r.Mode == "reconcile" && r.Converged && r.Delivery != nil && r.Delivery.Verified {
 		_, err := fmt.Fprintf(w, "Platform ready · %d machine(s) · Kubernetes %s · Flux %s · main %.12s\n%s", len(r.Nodes), r.Kubernetes, r.Flux.Version, r.Delivery.Revision, applications.String())
 		return err

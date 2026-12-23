@@ -39,7 +39,14 @@ func KeysIn(rr []resources.Location) (coreapi.KeySet, error) {
 			continue
 		}
 		var key coreapi.Key
-		if r.Decode(&key) != nil || len(r.Doc.Spec.Content) != 4 {
+		if r.Decode(&key) != nil {
+			return nil, coreapi.ErrKey
+		}
+		fields := 2
+		if key.DeliverTo != "" {
+			fields++
+		}
+		if len(r.Doc.Spec.Content) != 2*fields {
 			return nil, coreapi.ErrKey
 		}
 		if keys == nil {

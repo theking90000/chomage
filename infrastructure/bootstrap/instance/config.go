@@ -44,6 +44,7 @@ type Config struct {
 	Permissions      map[string]editorapi.Permission
 	UpdatePolicies   map[string]updaterapi.UpdatePolicy
 	Registries       map[string]coreapi.Registry
+	KeyDeliveries    map[string]coreapi.KeyDelivery `json:"-" yaml:"-"`
 }
 
 type Cluster struct {

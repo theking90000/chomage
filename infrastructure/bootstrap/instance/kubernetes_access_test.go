@@ -35,6 +35,11 @@ spec:
 	if err != nil || !reflect.DeepEqual(round.KubernetesAccess, got.KubernetesAccess) {
 		t.Fatal("round trip", err)
 	}
+	const observer = "chomage-key-0123456789abcdef0123456789abcdef"
+	f["other/names.yaml"] = []byte(strings.NewReplacer("development", observer, "pods, pods/log, services", "pods").Replace(raw))
+	if _, err := Draft(f); err != nil {
+		t.Fatal("Pod observer rejected", err)
+	}
 	prefix, _, _ := strings.Cut(raw, "  rules:")
 	for _, role := range []string{"view", "cluster-admin"} {
 		f["other/names.yaml"] = []byte(prefix + "  clusterRole: " + role + "\n")
@@ -53,7 +58,7 @@ spec:
 		{"rules:\n", "clusterRole: view\n  rules:\n"},
 		{"rules:\n", "networkMember: laptop\n  rules:\n"},
 		{"[development, qa]", "[]"}, {"development", "chomage-sync"}, {"development", "chomage-updater"}, {"development", "kube-system"},
-		{"development", "qa"}, {"development", "true"}, {"development", "'*'"}, {"development", "foo/bar"},
+		{"development", observer}, {"development", "qa"}, {"development", "true"}, {"development", "'*'"}, {"development", "foo/bar"},
 		{"pods/log", "pods/exec"}, {"pods/log", "secrets"}, {"pods/log", "*"}, {"list", "create"},
 		{"[apps]", "[apps, batch]"}, {"[apps]", "[rbac.authorization.k8s.io]"},
 		{"deployments/scale", "deployments"}, {"[get, patch]", "[]"}, {"[get, patch]", "[bind]"},

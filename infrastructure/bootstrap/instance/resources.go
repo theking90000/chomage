@@ -174,6 +174,10 @@ func compile(f resources.Files, draft bool) (Config, error) {
 	if err := coreapi.ValidateRegistryKeys(c.Registries, keys); err != nil {
 		return Config{}, err
 	}
+	c.KeyDeliveries, err = keys.Deliveries(c.Applications)
+	if err != nil {
+		return Config{}, err
+	}
 	if err := c.bind(keys); err != nil {
 		return Config{}, err
 	}

@@ -71,6 +71,12 @@ spec:
                         minItems: 1
                         items:
                           type: string
+                    allOf:
+                      - anyOf:
+                          - properties:
+                              namespaces: {items: {not: {pattern: '^chomage-key-[0-9a-f]{32}$'}}}
+                          - properties:
+                              resources: {items: {enum: [pods]}}
                     oneOf:
                       - properties:
                           apiGroups: {items: {enum: [""]}}

@@ -3,6 +3,7 @@ package coreapi
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -16,6 +17,8 @@ const (
 	EditorNamespace   = "chomage-editor"
 	UpdaterNamespace  = "chomage-updater"
 )
+
+var credentialNamespace = regexp.MustCompile(`^chomage-key-[0-9a-f]{32}$`)
 
 // KubernetesAccess grants one client a cluster role or explicit namespaced rules.
 // The declaration's live UID distinguishes successive holders of the same name.
@@ -83,6 +86,9 @@ func (r KubernetesRule) validate() error {
 		return errors.New("provide namespaces, one API group, resources and verbs")
 	}
 	for i, ns := range r.Namespaces {
+		if credentialNamespace.MatchString(ns) && (r.APIGroups[0] != "" || !slices.Equal(r.Resources, []string{"pods"})) {
+			return errors.New("a credential namespace allows only Pod observation")
+		}
 		if len(validation.IsDNS1123Label(ns)) != 0 || strings.HasPrefix(ns, "kube-") ||
 			ns == DefaultSync || ns == DefaultWorkloads || ns == OperatorNamespace || ns == EditorNamespace || ns == UpdaterNamespace ||
 			slices.Contains(r.Namespaces[:i], ns) {

@@ -71,7 +71,8 @@ func (k client) scope() (deliveryScope, error) {
 		UpdatePolicies   map[string]updaterapi.UpdatePolicy
 		KubernetesAccess map[string]coreapi.KubernetesAccess
 		Registries       map[string]coreapi.Registry
-	}{c.Applications, c.Permissions, c.UpdatePolicies, c.KubernetesAccess, c.Registries})
+		KeyDeliveries    map[string]coreapi.KeyDelivery
+	}{c.Applications, c.Permissions, c.UpdatePolicies, c.KubernetesAccess, c.Registries, c.KeyDeliveries})
 	if err != nil {
 		return deliveryScope{}, errors.New("invalid delivery declarations")
 	}

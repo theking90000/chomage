@@ -51,6 +51,10 @@ The [access controller](../../../applications/core/access/workloads.go) derives 
 
 Bootstrap records approved repository prefixes and credential references in ConfigMap `chomage-apps/chomage-registries`. The [HelmRelease admission policy](../resources/operator.go) uses that map to constrain each inline OCI chart source and its pull Secret. The Application controller, access controller and updater check the same approval. Adding and withdrawing whole Registries requires bootstrap. To change an approved repository or credential reference, declare a new Registry and move its consumers.
 
+## Restricted credential delivery
+
+An [opaque Key request](../../../docs/resources/core/key.md#delivery-to-an-application) selects one isolated Application. Only bootstrap can approve and project its contents into the [dedicated consumer](credentials.md). The Application and its Helm installer have no role in this namespace.
+
 ## Editor isolation
 
 Bootstrap sets up a dedicated `chomage-editor` namespace. Only the editor installer may deploy the service there. The runtime can create TokenReviews and SubjectAccessReviews, read the named Git source, instance sync and [live resource catalog](../../../applications/core/definitions/discover.go), and update the named ConfigMap containing its public certificate. ServiceAccounts can read the public certificate. Each [Permission](../../../docs/resources/editor/permission.md) produces an independent Role and RoleBinding in the sync namespace. Bootstrap checks managed ownership, withdraws obsolete bindings before retargeting them and verifies the resulting inventory. The Permission controller observes the same grants with read-only RBAC access. Only the editor namespace receives a writer. Bootstrap refuses to seed Git credentials under existing workloads. Selection of a platform bundle authorizes its editor executable to use that writer.
