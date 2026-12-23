@@ -81,12 +81,23 @@ func Compare(installationID string, zones []api.DNSZone, records []api.DNSRecord
 		live[r.Name] = r
 		z := SelectedZone(zones, r)
 		if z == nil {
+			if r.DeletionTimestamp != nil && protected(r) {
+				// A failed rename may have no destination. Find the record by
+				// its prior source membership, even after the last child is gone.
+				locations[r.Name] = nil
+				continue
+			}
 			result = blocked
 			continue
 		}
 		attach(Key{string(z.UID), r.Spec.Domain, r.Spec.Type}, r.Name)
 	}
+	incomplete := observed.MissingSources
 	for key, src := range observed.Sources {
+		data := observed.Owned[key]
+		if data.UID != src.UID || data.Version != src.Version || data.Targets == nil {
+			incomplete = true
+		}
 		if len(src.Active)+len(src.Retiring) == 0 {
 			return blocked
 		}
@@ -96,7 +107,13 @@ func Compare(installationID string, zones []api.DNSZone, records []api.DNSRecord
 	}
 	unsafeZone := map[string]bool{}
 	for k, data := range observed.Owned {
-		if _, ok := observed.Sources[k]; !ok && len(data.Targets) > 0 && (!observed.Recovery[k] || !slices.Equal(data.Targets, Targets(p.Sets[k]))) {
+		if _, ok := observed.Sources[k]; ok {
+			continue
+		}
+		if data.UID != "" || data.Version != "" || len(data.Targets) > 0 {
+			incomplete = true
+		}
+		if len(data.Targets) > 0 && (!observed.Recovery[k] || !slices.Equal(data.Targets, Targets(p.Sets[k]))) {
 			// Surviving provider data must first be reconciled with a complete
 			// recovery inventory. A normal create must never adopt these records.
 			unsafeZone[k.ZoneUID] = true
@@ -127,7 +144,10 @@ func Compare(installationID string, zones []api.DNSZone, records []api.DNSRecord
 				queue = append(queue, names[o]...)
 			}
 		}
-		local := Snapshot{Recovery: observed.Recovery, Bindings: map[string]Binding{}, Sources: map[Key]Source{}, Owned: map[Key]Observation{}}
+		local := Snapshot{MissingSources: observed.MissingSources, Recovery: observed.Recovery, Bindings: map[string]Binding{}, Sources: map[Key]Source{}, Owned: map[Key]Observation{}}
+		if len(owners) == 0 {
+			local.MissingSources = incomplete
+		}
 		localPlan := p
 		localPlan.Sets = map[Key][]Member{}
 		for o := range owners {
@@ -215,7 +235,10 @@ func compareGroup(records []api.DNSRecord, observed Snapshot, p Plan, bindings m
 	}
 	live := map[string]api.DNSRecord{}
 	for _, r := range records {
-		if r.UID == "" || r.ResourceVersion == "" || SelectedZone(p.zones, r) == nil || r.DeletionTimestamp == nil && p.Records[r.Name].Proposal == nil {
+		if r.UID == "" || r.ResourceVersion == "" {
+			return blocked
+		}
+		if r.DeletionTimestamp == nil && (p.Records[r.Name].Proposal == nil || ZoneChanged(r, p, observed) || observed.MissingSources && protected(r) && r.Spec.Zone == "") {
 			return blocked
 		}
 		live[r.Name] = r
@@ -334,7 +357,19 @@ func compareGroup(records []api.DNSRecord, observed Snapshot, p Plan, bindings m
 	for _, r := range records {
 		if r.DeletionTimestamp != nil && protected(r) {
 			z := SelectedZone(p.zones, r)
-			if observed.MissingSources || z == nil || observed.Owned[Key{string(z.UID), r.Spec.Domain, r.Spec.Type}].Targets == nil {
+			if z == nil {
+				// Without a selected zone, require fresh evidence for every
+				// possible prior writer before releasing protection.
+				if len(bindings) == 0 {
+					return blocked
+				}
+				for _, prior := range p.zones {
+					if !UniqueBinding(string(prior.UID), p, bindings, now) {
+						return blocked
+					}
+				}
+			}
+			if observed.MissingSources || z != nil && observed.Owned[Key{string(z.UID), r.Spec.Domain, r.Spec.Type}].Targets == nil {
 				return blocked
 			}
 			return Difference{Action: "Release", UID: string(r.UID), Version: r.ResourceVersion}
@@ -352,6 +387,9 @@ func ZoneChanged(r api.DNSRecord, p Plan, s Snapshot) bool {
 	proposal := p.Records[r.Name].Proposal
 	if r.Spec.Zone != "" || proposal == nil {
 		return false
+	}
+	if r.Status.Zone != nil && r.Status.Zone.UID != proposal.ZoneUID {
+		return true
 	}
 	for k, src := range s.Sources {
 		if k.ZoneUID != proposal.ZoneUID && slices.ContainsFunc(slices.Concat(src.Active, src.Retiring), func(m Member) bool { return m.UID == string(r.UID) }) {

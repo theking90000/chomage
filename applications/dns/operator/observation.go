@@ -82,7 +82,7 @@ func (o observation) compare(keys map[plan.Key]bool, src map[plan.Key]plan.Sourc
 	type rr struct{ name, kind string }
 	sets := map[rr][]string{}
 	markers := map[string]string{}
-	aliases := map[string]bool{}
+	aliases := map[string]string{}
 	for _, set := range o.Records {
 		k := rr{set.Domain, set.Type}
 		if k.name == "" || k.kind == "" || len(set.Targets) == 0 || sets[k] != nil || k.name != o.Zone.Domain && !strings.HasSuffix(k.name, "."+o.Zone.Domain) {
@@ -102,7 +102,7 @@ func (o observation) compare(keys map[plan.Key]bool, src map[plan.Key]plan.Sourc
 			}
 		}
 		if k.kind == "CNAME" || k.kind == "DNAME" {
-			aliases[k.name] = true
+			aliases[k.name] = k.kind
 		}
 	}
 	result := map[plan.Key]plan.Observation{}
@@ -114,12 +114,18 @@ func (o observation) compare(keys map[plan.Key]bool, src map[plan.Key]plan.Sourc
 			return nil, errConflict
 		}
 		delete(markers, name)
-		if aliases[k.Domain] && (k.Type != "CNAME" || len(data) == 0) {
+		// An incompatible replacement waits for the old owned source to
+		// retire. Foreign data must still block the replacement.
+		retiring := func(kind string) bool {
+			old := plan.Key{ZoneUID: k.ZoneUID, Domain: k.Domain, Type: kind}
+			return len(data) == 0 && src[k].UID == "" && keys[old] && src[old].UID != ""
+		}
+		if alias := aliases[k.Domain]; alias != "" && alias != k.Type && !retiring(alias) {
 			return nil, errConflict
 		}
 		if k.Type == "CNAME" {
 			for other := range sets {
-				if other.name == k.Domain && other.kind != "CNAME" {
+				if other.name == k.Domain && other.kind != "CNAME" && !retiring(other.kind) {
 					return nil, errConflict
 				}
 			}

@@ -272,7 +272,9 @@ func Reconcile(ctx context.Context, c dynamic.Interface, id string, now time.Tim
 				}
 				return true, changeFinalizer(ctx, zc, z.ObjectMeta, false)
 			}
-			if i.problems[uid] == nil && plan.UniqueBinding(uid, i.p, i.Bindings, now) {
+			// Retiring an unused writer does not publish or remove records.
+			// Requiring uniqueness here would deadlock duplicate bindings.
+			if i.problems[uid] == nil {
 				if err := check(); err != nil {
 					return false, err
 				}

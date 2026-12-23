@@ -35,6 +35,9 @@ func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
 		}
 		records[i].Finalizers = []string{"dns.chomage.dev/publication"}
 	}
+	inventory.MissingSources = true
+	expect("Blocked")
+	inventory.MissingSources = false
 	add := expect("Create")
 	s := Source{Namespace: profile.Namespace(), Name: profile.ChildName(key.Domain, key.Type), UID: "child", Version: "6", Active: add.Active}
 	inventory.Sources[key] = s
@@ -59,6 +62,9 @@ func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
 	expect("Blocked")
 	zones[0].UID = z.UID
 	deletion := metav1.NewTime(now)
+	records[0].Spec.Domain = "unmatched.example.net"
+	records[0].Generation++
+	expect("Blocked")
 	records[0].DeletionTimestamp = &deletion
 	d := expect("Replace")
 	if !slices.Equal(Targets(d.Active), []string{"192.0.2.2"}) || len(d.Retiring) != 1 || d.Retiring[0].UID != string(original) || d.UID != s.UID || d.Version != s.Version {
@@ -73,6 +79,9 @@ func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
 	inventory.Sources[key] = s
 	expect("Blocked") // identical answers do not refresh proof for a new revision
 	inventory.Owned[key] = Observation{s.UID, s.Version, Targets(s.Active)}
+	inventory.MissingSources = true
+	expect("Blocked")
+	inventory.MissingSources = false
 	if release := expect("Release"); release.UID != string(original) {
 		t.Fatal("wrong finalizer", release)
 	}
