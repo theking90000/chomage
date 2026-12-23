@@ -1,8 +1,10 @@
 # Designing a Chomage Application
 
-Use this file as a guide for writing `.github/application-design/<application>.md`. The audience is the person implementing or revisiting the design after the original discussion is gone. Keep implementation proposals here. Write user documentation separately when the behavior ships.
+Use this template to write a design that someone can implement without the original discussion. The target home is `applications/<name>/DESIGN.md`. Until [#68](https://github.com/theking90000/chomage/issues/68) moves designs and updates the repository instructions, use `.github/application-design/<name>.md`. See [Edge](edge.md) for a worked example.
 
-Copy the numbered headings below. Replace the prompts with concrete decisions, field contracts and examples. Give the document the Application's name, mark its implementation status and identify any provisional contracts. Use the same names in YAML, status, diagrams and reconciliation rules. See [Edge](edge.md) for a worked design.
+Copy the numbered headings below and replace the prompts with concrete decisions, field contracts and examples. Give the document the Application's name and implementation status. Use consistent names in YAML, status, diagrams and reconciliation rules. Link each missing guarantee to its issue beside the behavior it blocks. An open proposal supplies no runtime guarantees.
+
+Use [IMPLEMENT.md](IMPLEMENT.md) for the implementation handoff. [#78](https://github.com/theking90000/chomage/issues/78) tracks the work needed for a PR confined to one Application directory. Include only the dependencies relevant to this design.
 
 ## 1. Role and design decisions
 
@@ -43,13 +45,15 @@ For each resource, distinguish who maintains the spec from who reconciles its ef
 | What did reconciliation establish? | Status on the resource responsible for the result |
 | What only matters to the implementation? | Internal code |
 
-Give each new CRD a reason to exist. Prefer references to copying addresses, credentials or other facts. Keep derived children, progress markers and observations out of instance YAML.
+Give each new CRD a reason to exist. Prefer references to copying addresses, credentials or other facts. Keep durable user choices in instance YAML. Derive children from current intent and observations. Explain how ownership, namespace and writer permissions prevent competing changes without a per-kind Git exclusion list.
 
 ### Shared API conventions
 
 Specify the API group, served version, scope, namespace, declaration identity and reference rules. Explain how missing, deleting or recreated targets affect resolution. Distinguish references by name from ownership tied to a live UID.
 
-Explain which checks belong to the structural schema, the Application's typed validation of a complete collection, admission and runtime observation. Account for offline validation, editor transactions and Flux applying related objects in either order. Identify invalid states that can still arise after valid input.
+Use an eligible publisher-controlled group for an independent chart. Official groups such as `dns.chomage.dev` depend on [#71](https://github.com/theking90000/chomage/issues/71), which proposes explicit Registry delegation of unused single-label subgroups. The apex, platform groups and existing owners remain protected.
+
+Describe what the CRD schema can check, what the offline CLI defers without schemas and what the editor can verify against established definitions. Keep domain decisions in the owning reconciler. Show how it handles incomplete inputs, conflicting claims and related resources arriving in either order. Include one example that passes schema validation but must block an effect. Avoid compiled Application validators in the CLI or editor and extra validation frameworks ([#70](https://github.com/theking90000/chomage/issues/70)).
 
 ### Repeat for each kind
 
@@ -89,6 +93,12 @@ For each required or optional dependency, identify:
 
 Use the smallest public contract sufficient for the effect. Do not prescribe another Application's internals. If its API does not exist yet, distinguish the guarantees required from a suggested wire format. Name the unresolved decision and which part of the design depends on it. If there are no dependencies, say so briefly.
 
+### Bundled dependencies
+
+If the Application bundles an upstream controller, explain how it pins, installs, upgrades and retires that dependency. Specify the approved source of its definitions, the writer's scope and what happens if another installation already owns the API. Show why an object outside that scope cannot cause an effect. [#75](https://github.com/theking90000/chomage/issues/75) tracks support for protected upstream definitions.
+
+In the [proposed DNS installation](https://github.com/theking90000/chomage/issues/77), DNS bundles ExternalDNS so users declare only one Application. [#76](https://github.com/theking90000/chomage/issues/76) tracks how to prove publication and withdrawal and how to keep an empty source from causing deletion during recovery.
+
 ## 4. Operator and reconciliation
 
 Map each managed effect to one authoritative reconciler. Several reconcilers may share a process. Explain any split required by trust, lifecycle or execution environment.
@@ -120,12 +130,24 @@ Interrupt the design after each write. Explain how a new process discovers what 
 
 ## 5. Delivery and authority
 
-Record implementation constraints that affect the design. Keep this section proportionate to the privileges and dependencies involved.
+### Installation and release
 
-- Identify where the schemas, typed checks, planning logic, controllers and release definitions belong. State the distribution dependencies and which features remain optional.
-- Trace each supported path to admission and reconciliation. For user intent, cover loading, validation, editing and Flux sync. For derived intent, cover the parent controller’s observations, authority and writes. Link relevant implementation boundaries. Distinguish current support from required platform changes.
-- Describe who may cause each effect, including indirectly by editing a referenced resource. Specify runtime identities, namespaces, verbs, subresources, admission limits and the owner of any privileged grant. A trusted package alone grants no extra authority.
-- Separate Git edits from runtime writes. Identify credential custody, retained data and what must remain recoverable after a workstation or cluster loss.
-- Record unresolved decisions beside the behavior they block. Explain what can ship independently and what evidence or authority is still missing.
+Show the smallest installation from an approved [Registry](../../docs/resources/core/registry.md). Official optional charts are installed by declaring an [Application](../../docs/resources/core/application.md). Explain what remains absent when only the Registry exists. Leave the [platform bundle](../../distribution/README.md) unchanged for independent charts.
 
-Consult the [ownership matrix](../OWNERSHIP.md) and [distribution contract](../../distribution/README.md). Keep proposals distinguishable from implemented responsibilities. Add further sections only when they preserve an important decision that the preceding structure cannot explain clearly.
+Describe the release artifacts, dependencies and local checks under `applications/<name>/`. Keep chart definitions in `chart/crds/`, user guidance in `docs/` and CRD references in `docs/resources/`. Go Applications own their module. Link pending [documentation discovery](https://github.com/theking90000/chomage/issues/68), [package publication](https://github.com/theking90000/chomage/issues/69) or [standalone builds](https://github.com/theking90000/chomage/issues/70) only where relevant.
+
+### Authority
+
+Trace handwritten intent through editing and Flux sync, and derived intent through the parent's Kubernetes writes. Identify who can cause each effect, including indirectly by editing a reference. Consult the [ownership matrix](../OWNERSHIP.md). Separate runtime access, Git editing and credential use.
+
+Start with existing grants. For each additional permission, specify the ServiceAccount, namespace, native Kubernetes RBAC rule, purpose, approver and revocation condition. Explain how an upgrade requesting wider access or a recreated Application is handled. A package can request rights but cannot approve them. [#72](https://github.com/theking90000/chomage/issues/72) tracks this work.
+
+Where RBAC cannot express a restriction, identify the narrowest necessary enforcement and what stays disabled without it. For example, how does admission prevent a finalizer patch from changing the spec? Avoid inventing another permission vocabulary.
+
+### Credentials and recovery
+
+If credentials are needed, distinguish who can decrypt the stored bytes from who can receive plaintext. Describe the approved consumer, who can replace its workload or mount its Secret, and what non-secret evidence other reconcilers need. Explain rotation, withdrawal, provider-side revocation and recovery after workstation or cluster loss.
+
+[Opaque Keys](https://github.com/theking90000/chomage/issues/73) and [restricted delivery](https://github.com/theking90000/chomage/issues/74) are separate proposals. Keep credential formats with the Application. Explain what actually enforces isolation. Introduce a separate binding only when the relationship needs an independent lifecycle.
+
+Close with the smallest set of tests that demonstrates the design. Identify what can ship independently, which effects remain blocked and how to verify the missing guarantees.
