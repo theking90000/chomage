@@ -71,6 +71,10 @@ You can declare these resources alongside the Application that provides them, ju
 
 If you publish your own Helm chart, put each resource definition in a separate `crds/*.yaml` file at the root of your chart.
 
+Use a group you control. A single-label group under `chomage.dev` requires [explicit Registry delegation](registry.md#delegating-an-api-group) to this package. The chart must provide namespaced CRDs with one served storage version and no conversion webhook. The provider needs `namespace: isolated` for automatic read and status access to its resources. Offline validation reports deferred checks when no schema is available. Local schemas never authorize installation or access.
+
+Choose a delegated package before installing it. A deployed release cannot switch into or out of a delegated package in place. Flux retains the CRDs after uninstall. [Review ownership and recovery](registry.md#withdrawal-and-reinstallation) before replacing the provider.
+
 ## Application isolation
 
 By default, Applications share a Kubernetes namespace and can access one another’s [credentials and storage](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
