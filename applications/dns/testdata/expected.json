@@ -1,5 +1,6 @@
 {
   "zone": {
+    "provider": "cloudflare",
     "installationID": "e6d51aa7-9c2e-4441-8c43-495a53ce720b",
     "accountID": "11111111111111111111111111111111",
     "zoneID": "22222222222222222222222222222222",

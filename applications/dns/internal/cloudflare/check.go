@@ -26,10 +26,14 @@ func (s Snapshot) Verify(z evidence.Zone, expected []evidence.Set, now time.Time
 	}
 
 	owners := map[string]bool{}
+	aliases := map[string]bool{}
 	markers := map[string]string{}
 	for _, set := range sets {
 		owners[set.Domain] = true
 		if len(set.Targets) > 0 {
+			if set.Type == "CNAME" {
+				aliases[set.Domain] = true
+			}
 			markers[evidence.MarkerName(set.Domain, set.Type)] = z.MarkerValue(set.Domain, set.Type)
 		}
 	}
@@ -49,7 +53,7 @@ func (s Snapshot) Verify(z evidence.Zone, expected []evidence.Set, now time.Time
 		if !owners[row.Name] {
 			continue
 		}
-		if row.Type == "CNAME" || row.Type == "DNAME" {
+		if (row.Type == "CNAME") != aliases[row.Name] || row.Type == "DNAME" {
 			return errAnswers
 		}
 		key := z.ChildName(row.Name, row.Type)
@@ -57,7 +61,23 @@ func (s Snapshot) Verify(z evidence.Zone, expected []evidence.Set, now time.Time
 			if row.Name != set.Domain || row.Type != set.Type || row.Proxied == nil || *row.Proxied || row.PrivateRouting {
 				return errAnswers
 			}
-			actual[key] = append(actual[key], row.Content)
+			value := row.Content
+			switch row.Type {
+			case "CNAME", "SRV":
+				// The provider may omit the root dot on an absolute target.
+				if value == "" {
+					return errAnswers
+				}
+				if !strings.HasSuffix(value, ".") {
+					value += "."
+				}
+			case "TXT":
+				// Unquoted provider text cannot establish exact segment boundaries.
+				if !strings.HasPrefix(value, `"`) {
+					return errAnswers
+				}
+			}
+			actual[key] = append(actual[key], value)
 		}
 	}
 	if len(markers) != 0 {

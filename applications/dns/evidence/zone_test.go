@@ -7,8 +7,8 @@ import (
 )
 
 var zone = Zone{
-	InstallationID: "e6d51aa7-9c2e-4441-8c43-495a53ce720b",
-	AccountID:      "11111111111111111111111111111111", ZoneID: "22222222222222222222222222222222",
+	Provider: "cloudflare", InstallationID: "e6d51aa7-9c2e-4441-8c43-495a53ce720b",
+	AccountID: "11111111111111111111111111111111", ZoneID: "22222222222222222222222222222222",
 	Domain: "example.org",
 }
 
@@ -35,7 +35,7 @@ func TestRecoveredIdentity(t *testing.T) {
 func TestSetScope(t *testing.T) {
 	for _, set := range []Set{
 		{"badexample.org", "A", []string{}}, {"*.example.org", "A", []string{}},
-		{"example.org", "A", nil}, {"example.org", "A", []string{"::1"}}, {"example.org", "TXT", []string{}},
+		{"example.org", "A", nil}, {"example.org", "A", []string{"::1"}}, {"example.org", "BOGUS", []string{}},
 		{"example.org", "AAAA", []string{"::ffff:192.0.2.1"}}, {"example.org", "AAAA", []string{"fe80::1%eth0"}},
 		{strings.Repeat(strings.Repeat("a", 59)+".", 4) + "example.org", "A", []string{}},
 	} {
@@ -76,5 +76,18 @@ func TestSourceReconstruction(t *testing.T) {
 	if zone.CheckSource(sets, empty) == nil || zone.CheckSource(nil, empty) == nil ||
 		zone.CheckSource(append(sets, Set{"example.org", "AAAA", []string{"2001:db8::1"}}), []byte(list)) == nil {
 		t.Fatal("empty or incomplete restored inventory passed")
+	}
+}
+
+func TestRecordData(t *testing.T) {
+	long := strings.Repeat("x", 255)
+	answers, err := CanonicalTargets("TXT", []string{long + "y", `"a" "b"`, "ab", `"ab"`, " Case  "})
+	if err != nil || !slices.Equal(answers, []string{`" Case  "`, `"a" "b"`, `"ab"`, `"` + long + `" "y"`}) {
+		t.Fatal(answers, err)
+	}
+	for _, bad := range [][2]string{{"CNAME", "relative"}, {"SRV", "1 2 65536 example.org."}, {"TXT", `"a" ;ignored`}, {"TXT", "\"a\"\nother IN A 192.0.2.2"}, {"SRV", "0 0 1 relative"}} {
+		if _, err := CanonicalTargets(bad[0], []string{bad[1]}); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
 	}
 }

@@ -54,15 +54,16 @@ func Compare(installationID string, zones []api.DNSZone, records []api.DNSRecord
 		return blocked
 	}
 	p := Build(installationID, zones, records)
-	ids := map[string]bool{}
+	ids := map[[3]string]bool{}
 	for _, z := range zones {
 		b, ok := observed.Bindings[string(z.UID)]
+		id := [3]string{b.Zone.Provider, b.Zone.AccountID, b.Zone.ZoneID}
 		if !ok || z.UID == "" || z.DeletionTimestamp == nil && p.Zones[z.Name].Reason != disabled.Reason || b.Generation != z.Generation || b.Zone.Validate() != nil ||
-			b.Zone.InstallationID != installationID || b.Zone.Domain != z.Spec.Domain || ids[b.Zone.ZoneID] ||
+			b.Zone.Provider != z.Spec.Provider || b.Zone.InstallationID != installationID || b.Zone.Domain != z.Spec.Domain || ids[id] ||
 			z.Spec.ZoneID != "" && z.Spec.ZoneID != b.Zone.ZoneID {
 			return blocked
 		}
-		ids[b.Zone.ZoneID] = true
+		ids[id] = true
 	}
 
 	live := map[string]api.DNSRecord{}

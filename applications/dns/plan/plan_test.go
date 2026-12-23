@@ -85,3 +85,28 @@ func TestCandidateUnionsAndConflicts(t *testing.T) {
 		t.Fatal("duplicate external binding", p)
 	}
 }
+
+func TestProviderIndependentRecords(t *testing.T) {
+	z := zone("primary", "example.org")
+	z.Spec.Provider, z.Spec.ZoneID = "custom.example", "Z123"
+	other := zone("secondary", "example.net")
+	other.Spec.ZoneID = z.Spec.ZoneID
+	a := record("first", "shop.example.org", "WWW.example.org.")
+	a.Spec.Type = "CNAME"
+	b := record("second", a.Spec.Domain, "www.example.org.")
+	b.Spec.Type = "CNAME"
+	srv := record("service", "_sip._tcp.example.org", "10 5 5060 SIP.example.org.")
+	srv.Spec.Type = "SRV"
+	run := func() Plan { return Build(installation, []api.DNSZone{z, other}, []api.DNSRecord{a, b, srv}) }
+	p := run()
+	if len(p.Sets) != 2 || p.Records["first"].Proposal.Contributors != 2 || !slices.Equal(p.Records["first"].Proposal.Targets, []string{"www.example.org."}) || p.Records["service"].Proposal.Targets[0] != "10 5 5060 sip.example.org." {
+		t.Fatal(p)
+	}
+	for _, kind := range []string{"CNAME", "TXT"} {
+		b.Spec.Type, b.Spec.Value = kind, "other.example.org."
+		p = run()
+		if len(p.Sets) != 1 || p.Records["first"].Reason != "ClaimConflict" || p.Records["second"].Reason != "ClaimConflict" || p.Records["service"].Proposal == nil {
+			t.Fatal(p)
+		}
+	}
+}

@@ -13,9 +13,11 @@ spec:
   key: opaque-example-dns
 ```
 
-`spec.key` names an encrypted opaque [Key](../../../../docs/resources/core/key.md) containing a Cloudflare API token scoped to the zone. Separately approve delivery of the Key to the DNS Application.
+`spec.provider` identifies the DNS provider. This example uses Cloudflare.
 
-If Cloudflare returns several zones for the domain, set `spec.zoneID` to the Cloudflare zone ID, using 32 lowercase hexadecimal characters.
+`spec.key` names an encrypted opaque [Key](../../../../docs/resources/core/key.md) containing credentials scoped to the zone, such as a Cloudflare API token. Separately approve delivery of the Key to the DNS Application.
+
+If the provider returns several zones for the domain, set `spec.zoneID` to the zone ID exactly as the provider supplies it.
 
 `spec.domain`, `spec.provider` and `spec.zoneID` are immutable. To change one, declare a new DNSZone and move the records to it.
 
@@ -31,4 +33,4 @@ A [DNSRecord](dns-record.md) matches a zone at its apex or below it. Chomage sel
 
 ## Removal
 
-Move or withdraw the records first. Keep the DNSZone and its credential available until Chomage finishes removing the old records. Deleting the DNSZone leaves the hosted zone at Cloudflare.
+Move or withdraw the records first. Keep the DNSZone and its credential available until Chomage finishes removing the old records. Deleting the DNSZone leaves the hosted zone with your DNS provider.

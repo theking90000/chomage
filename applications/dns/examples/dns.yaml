@@ -6,7 +6,7 @@ spec:
   package:
     registry: chomage
     name: charts/dns
-  version: 0.1.0
+  version: 0.2.0
   # Add spec.digest from the verified chart manifest before upstream CRD approval.
   namespace: isolated
   values:

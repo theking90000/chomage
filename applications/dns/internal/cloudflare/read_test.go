@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	zone = evidence.Zone{InstallationID: "e6d51aa7-9c2e-4441-8c43-495a53ce720b", AccountID: strings.Repeat("1", 32),
+	zone = evidence.Zone{Provider: "cloudflare", InstallationID: "e6d51aa7-9c2e-4441-8c43-495a53ce720b", AccountID: strings.Repeat("1", 32),
 		ZoneID: strings.Repeat("2", 32), Domain: "example.org"}
 	now = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 )
@@ -151,6 +151,23 @@ func TestUnknownIsNotAbsence(t *testing.T) {
 	} {
 		if snapshot, err := replay(t, replies...); err == nil || snapshot.rows != nil {
 			t.Fatalf("trusted %s", reason)
+		}
+	}
+}
+
+func TestExactRecordData(t *testing.T) {
+	for _, set := range []evidence.Set{
+		{Domain: domain, Type: "CNAME", Targets: []string{"other.example.org."}},
+		{Domain: "_sip._tcp.example.org", Type: "SRV", Targets: []string{"1 2 5060 sip.example.org."}},
+		{Domain: "_verify.example.org", Type: "TXT", Targets: []string{`"ab" "cd"`}},
+	} {
+		marker := row("1", evidence.MarkerName(set.Domain, set.Type), "TXT", zone.MarkerValue(set.Domain, set.Type))
+		data := row("2", set.Domain, set.Type, strings.TrimSuffix(set.Targets[0], "."))
+		if err := read(t, marker, data).Verify(zone, []evidence.Set{set}, now); err != nil {
+			t.Fatal(set.Type, err)
+		}
+		if set.Type == "TXT" && read(t, marker, row("2", set.Domain, "TXT", `"abcd"`)).Verify(zone, []evidence.Set{set}, now) == nil {
+			t.Fatal("lost segment boundaries")
 		}
 	}
 }

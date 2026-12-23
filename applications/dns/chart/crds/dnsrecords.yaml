@@ -35,17 +35,17 @@ spec:
                 domain:
                   type: string
                   maxLength: 253
-                  pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+                  pattern: '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?|_[a-z0-9]([a-z0-9-]{0,60}[a-z0-9])?)([.]([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?|_[a-z0-9]([a-z0-9-]{0,60}[a-z0-9])?))+$'
                 type:
                   type: string
-                  enum: [A, AAAA]
+                  enum: [A, AAAA, CNAME, TXT, SRV]
                   x-kubernetes-validations:
                     - rule: 'self == oldSelf'
-                      message: Use a new record to change the address family.
+                      message: Use a new record to change the record type.
                 value:
                   type: string
                   minLength: 1
-                  maxLength: 45
+                  maxLength: 16384
                 zone:
                   type: string
                   maxLength: 63

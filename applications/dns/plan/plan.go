@@ -38,8 +38,8 @@ var (
 	disabled    = Finding{Reason: "PublicationDisabled", Message: "Provider verification, protected source writes and safe sync are unavailable. No provider changes are made."}
 	missingID   = Finding{Reason: "InstallationIDRequired", Message: "Set spec.values.installationID on the DNS Application to a stable, lowercase UUIDv4."}
 	terminating = Finding{Reason: "Terminating", Message: "This declaration is terminating. No cleanup is authorized."}
-	conflict    = Finding{Reason: "ClaimConflict", Message: "Resolve conflicting zone bindings or invalid contributors to this set."}
-	invalid     = Finding{Reason: "InvalidRecord", Message: "Check the record name, domain, supported family, marker length and IP address."}
+	conflict    = Finding{Reason: "ClaimConflict", Message: "Resolve conflicting zone bindings or incompatible record types, alias targets or invalid contributors."}
+	invalid     = Finding{Reason: "InvalidRecord", Message: "Check the record name, domain, type, marker length and record data."}
 	Incomplete  = Finding{Reason: "InventoryUnavailable", Message: "Check both DNS APIs and the isolated provider's access. Waiting for complete inventories."}
 )
 
@@ -77,10 +77,10 @@ func selectZone(zones []api.DNSZone, r api.RecordSpec) (*api.DNSZone, Finding) {
 // only. They neither assume provider identity nor authorize publication.
 func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) Plan {
 	out := Plan{Zones: map[string]Finding{}, Records: map[string]Finding{}, Sets: map[Key][]Member{}}
-	ids := map[string]int{}
+	ids := map[[2]string]int{}
 	for _, z := range zones {
 		if z.Spec.ZoneID != "" {
-			ids[z.Spec.ZoneID]++
+			ids[[2]string{z.Spec.Provider, z.Spec.ZoneID}]++
 		}
 	}
 	byUID := make(map[string]*api.DNSZone)
@@ -92,9 +92,9 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 		case z.DeletionTimestamp != nil:
 			f = terminating
 		case len(validation.IsDNS1035Label(z.Name)) != 0 || !evidence.ValidDomain(z.Spec.Domain) ||
-			z.Spec.Provider != "cloudflare" || !strings.HasPrefix(z.Spec.Key, "opaque-") || len(validation.IsDNS1035Label(z.Spec.Key)) != 0:
-			f = Finding{Reason: "InvalidZone", Message: "Check the zone name, canonical domain, Cloudflare provider and opaque Key name."}
-		case ids[z.Spec.ZoneID] > 1:
+			!evidence.ValidProvider(z.Spec.Provider) || !strings.HasPrefix(z.Spec.Key, "opaque-") || len(validation.IsDNS1035Label(z.Spec.Key)) != 0:
+			f = Finding{Reason: "InvalidZone", Message: "Check the zone name, canonical domain, provider identifier and opaque Key name."}
+		case ids[[2]string{z.Spec.Provider, z.Spec.ZoneID}] > 1:
 			f = conflict
 		case !evidence.ValidInstallationID(installationID):
 			f = missingID
@@ -103,6 +103,10 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 	}
 
 	blocked := map[Key]bool{}
+	// A CNAME excludes other types at the same owner, even across declarations.
+	type owner struct{ zoneUID, domain string }
+	firstType := map[owner]string{}
+	incompatible := map[owner]bool{}
 	for _, r := range records {
 		if r.DeletionTimestamp != nil {
 			out.Records[r.Name] = terminating
@@ -114,8 +118,13 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 			continue
 		}
 		key := Key{string(z.UID), r.Spec.Domain, r.Spec.Type}
+		o := owner{key.ZoneUID, key.Domain}
+		if previous := firstType[o]; previous != "" && previous != key.Type && (previous == "CNAME" || key.Type == "CNAME") {
+			incompatible[o] = true
+		}
+		firstType[o] = key.Type
 		answers, err := evidence.CanonicalTargets(key.Type, []string{r.Spec.Value})
-		if err != nil || len(validation.IsDNS1035Label(r.Name)) != 0 || !evidence.ValidDomain(key.Domain) ||
+		if err != nil || len(validation.IsDNS1035Label(r.Name)) != 0 || !evidence.ValidOwner(key.Domain, key.Type) || key.Type == "CNAME" && (key.Domain == z.Spec.Domain || answers[0] == key.Domain+".") ||
 			len(evidence.MarkerName(key.Domain, key.Type)) > 253 {
 			out.Records[r.Name] = invalid
 			blocked[key] = true
@@ -132,7 +141,8 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 		out.Sets[key] = append(out.Sets[key], Member{r.Name, string(r.UID), r.Generation, answers[0]})
 	}
 	for key, members := range out.Sets {
-		if blocked[key] {
+		values := targets(members)
+		if blocked[key] || incompatible[owner{key.ZoneUID, key.Domain}] || key.Type == "CNAME" && len(values) > 1 {
 			for _, member := range members {
 				out.Records[member.Name] = conflict
 			}
@@ -143,7 +153,7 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 		z := byUID[key.ZoneUID]
 		f := out.Zones[z.Name]
 		f.Proposal = &api.Proposal{Zone: z.Name, ZoneUID: key.ZoneUID, ZoneGeneration: z.Generation,
-			Contributors: len(members), Targets: targets(members)}
+			Contributors: len(members), Targets: values}
 		for _, member := range members {
 			out.Records[member.Name] = f
 		}

@@ -27,6 +27,7 @@ var (
 	errRead    = errors.New("Cloudflare read failed or returned incomplete data")
 	errZone    = errors.New("expected an active, unpaused full zone with the approved account, ID and domain")
 	errStale   = errors.New("provider evidence expired or changed during observation")
+	providerID = regexp.MustCompile("^[a-f0-9]{32}$")
 	recordType = regexp.MustCompile("^[A-Z][A-Z0-9]*$")
 )
 
@@ -144,6 +145,9 @@ func Observe(ctx context.Context, z evidence.Zone, token []byte) (Snapshot, erro
 func observe(ctx context.Context, z evidence.Zone, token []byte, transport http.RoundTripper, started time.Time) (Snapshot, error) {
 	if err := z.Validate(); err != nil {
 		return Snapshot{}, err
+	}
+	if z.Provider != "cloudflare" || !providerID.MatchString(z.AccountID) || !providerID.MatchString(z.ZoneID) {
+		return Snapshot{}, errZone
 	}
 	if len(token) == 0 || len(token) > 4096 {
 		return Snapshot{}, errRead

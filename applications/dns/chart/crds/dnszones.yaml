@@ -38,14 +38,15 @@ spec:
                   pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
                 provider:
                   type: string
-                  enum: [cloudflare]
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
                 key:
                   type: string
                   maxLength: 63
                   pattern: '^opaque-[a-z0-9-]*[a-z0-9]$'
                 zoneID:
                   type: string
-                  pattern: '^[a-f0-9]{32}$'
+                  pattern: '^[!-~]{1,512}$'
               x-kubernetes-validations:
                 - rule: 'self.domain == oldSelf.domain && self.provider == oldSelf.provider && has(self.zoneID) == has(oldSelf.zoneID) && (!has(self.zoneID) || self.zoneID == oldSelf.zoneID)'
                   message: Create a separate zone for a different destination.

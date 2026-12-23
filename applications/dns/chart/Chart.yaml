@@ -1,8 +1,8 @@
 apiVersion: v2
 name: dns
-description: Check DNS declarations and proposed address sets without publishing records
+description: Validate DNS declarations and reconcile proposed record sets
 type: application
-version: 0.1.0
+version: 0.2.0
 annotations:
   chomage.dev/upstream-crds: '["upstream/dnsendpoints.externaldns.k8s.io.yaml"]'
   # The upstream controller remains stopped. This pin is for verification only.

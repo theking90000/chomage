@@ -19,7 +19,7 @@ registry.k8s.io/external-dns/external-dns@sha256:1854499e2b08cee47c40a08e356bff2
 
 ## Scope of the candidate
 
-One active, unpaused Cloudflare full zone per writer, verified by account ID, zone ID and exact apex. Only DNS-only A and AAAA sets at ordinary ASCII hostnames or the apex are checked. Wildcards, proxied answers, other providers and user TXT data are outside this profile. TTL belongs to ExternalDNS. Provider credentials remain separate.
+One active, unpaused Cloudflare full zone per writer, verified by account ID, zone ID and exact apex. The read-only comparison checks A, AAAA, CNAME, SRV and quoted TXT data. The candidate writer profile below remains limited to A and AAAA. The diagnostic requires an explicit `zone.provider` in comparison files and accepts only `cloudflare` for network reads. Wildcards and proxied answers are outside this profile. TTL belongs to ExternalDNS. Provider credentials remain separate.
 
 - Use a dedicated API token limited to **Zone Read and DNS Read on this zone only** for the [standalone checker](cmd/verify/). Keep the token outside Git and supply it on standard input. The DNS reconciler receives no token.
 - A future writer would need a separate [Zone Read and DNS Edit token](https://github.com/kubernetes-sigs/external-dns/blob/a10c5665a5bc30e7163eb17e853e317964500e99/docs/tutorials/cloudflare.md#L20-L35) limited to that same zone. Never use global API keys. Only the approved writer would mount its token using `CF_API_TOKEN=file:/<private-mount>/token`.

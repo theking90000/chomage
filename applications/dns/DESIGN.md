@@ -1,18 +1,18 @@
 # DNS
 
-**Status** — The optional [DNS chart](chart/) supplies declaration checks and status for Cloudflare A and AAAA sets. The product does not publish DNS records. The [read-only verification harness](VERIFICATION.md) and [lifecycle comparison](plan/lifecycle.go) exercise prerequisites for future publication. Restricted credential delivery, enforceable ownership during writes, safe source recovery and live lifecycle evidence remain open.
+**Status** — The optional [DNS chart](chart/) supplies declaration checks and status for A, AAAA, TXT, CNAME and SRV sets across provider identifiers. The product does not publish DNS records. The [read-only verification harness](VERIFICATION.md) and [lifecycle comparison](plan/lifecycle.go) exercise prerequisites for future publication. Restricted credential delivery, enforceable ownership during writes, safe source recovery and live lifecycle evidence remain open.
 
 The [user guide](docs/README.md) defines the intended behavior. For [DNS implementation #77](https://github.com/theking90000/chomage/issues/77), verify these outcomes before claiming delivery.
 
 | Public outcome | Current gap | Acceptance check |
 | --- | --- | --- |
-| Declare A, AAAA, CNAME, TXT and SRV records | The schema admits only A and AAAA, limits values to 45 characters and rejects service labels with underscores. | Admit the [record examples](docs/resources/dns-record.md), reject conflicting aliases and preserve TXT segments and SRV fields through changes and withdrawal. |
+| Declare A, AAAA, CNAME, TXT and SRV records | All five types are admitted and planned. Provider round trips remain unverified. | Admit the [record examples](docs/resources/dns-record.md), reject conflicting aliases and preserve TXT segments and SRV fields through changes and withdrawal. |
 | Publish and maintain each set | The controller reports proposals. It has no credential binding, writer or live provider evidence. | Verify the exact owned set, repair drift and expire readiness when verification stops. |
 | Remove one contribution or recover after interruption | The lifecycle comparison runs offline. | Preserve other answers, verify final absence and prove that an incomplete restore cannot trigger deletion. |
 
 ## 1. Role and design decisions
 
-Each DNSRecord requests one value. DNS groups declarations by selected DNSZone UID, canonical domain and type. Each record gets a proposal for the complete address set. These are candidate bindings. Creating a DNSEndpoint would additionally require verification of the exact external identity and every contributor. ExternalDNS would be the only reconciler of provider records and ownership markers.
+Each DNSRecord requests one value. DNS groups declarations by selected DNSZone UID, canonical domain and type. Each record gets a proposal for the complete record set. These are candidate bindings. Creating a DNSEndpoint would additionally require verification of the exact external identity and every contributor. ExternalDNS would be the only reconciler of provider records and ownership markers.
 
 A direct backend resource would leave each caller responsible for routing, ownership conflicts and interpreting backend status. DNS centralizes those decisions. Core needs no DNS routing logic. Registration, delegation, hosted zone creation, cluster service discovery and recursive resolution stay outside this Application.
 
@@ -65,7 +65,7 @@ Plural `dnsrecords`, CRD `dnsrecords.dns.chomage.dev`. Flux maintains handwritte
 
 ### Names and record data
 
-The chart schemas admit lowercase ASCII hostnames without a trailing dot, 1–63 octets per label and at most 253 characters overall. The planner also checks that the type-specific marker fits. The two supported address families use Go `net/netip`. Reject scopes, family mismatches and IPv4-mapped IPv6. Deduplicate equivalent values across declarations and sort the canonical answers deterministically. Preserve submitted spelling in Git. Leave TTL to ExternalDNS for the whole set.
+The chart schemas admit lowercase ASCII names without a trailing dot, 1–63 octets per label and at most 253 characters overall. The planner also checks that the type-specific marker fits. The two supported address families use Go `net/netip`. Reject scopes, family mismatches and IPv4-mapped IPv6. Deduplicate equivalent values across declarations and sort the canonical answers deterministically. Preserve submitted spelling in Git. Leave TTL to ExternalDNS for the whole set.
 
 Reject wildcards. Require absolute domain names in CNAME and SRV data and allow service and protocol labels in SRV owners. Each type needs a verified round trip through creation, change and withdrawal. For TXT preserve explicit segments, whitespace and content, distinguishing multiple segments of one answer from multiple answers. See the [provider checks](VERIFICATION.md).
 
@@ -91,9 +91,11 @@ spec:
 | Spec field | Wire type | Contract |
 | --- | --- | --- |
 | `domain` | string | Required immutable zone apex, use the zone name rules above |
-| `provider` | string | Required immutable `cloudflare` |
+| `provider` | string | Required immutable provider identifier. Backend availability is a separate check. |
 | `key` | string | Required name of the intended opaque Key. No lookup or decryption authority |
 | `zoneID` | string | Optional immutable provider identifier when exact apex lookup alone is ambiguous. Verify the apex even when supplied |
+
+Provider selection is data. The reconciler has no provider list. A provider identifier selects neither executable code nor an arbitrary network endpoint. Only an independently authorized backend can establish support for a provider and record type. The standalone Cloudflare diagnostic is separate from the controller.
 
 Before publication, require one verified external zone identity including provider, account and hosted zone ID. Reject duplicate bindings to that identity. A credential rotation must resolve to the same destination. A change of destination requires a new binding. Keep the old credential usable through cleanup.
 
@@ -110,7 +112,7 @@ An explicit parent zone targets that zone only. It cannot change which servers a
 
 ### Validation and status
 
-Use structural schemas for required fields, patterns and field types, with admission rules for immutable fields. Generic CLI validation reports deferred schemas when they are unavailable. The editor uses established definitions. Neither imports DNS. The DNS controller reads both complete inventories every 15 seconds and checks addresses, selection and competing claims. It cannot verify Key compatibility or provider identity. It patches status only when changed, testing UID and resource version. A failed inventory gives `Unknown` on readable peers. A failed patch requires a new observation.
+Use structural schemas for required fields, patterns and field types, with admission rules for immutable fields. Generic CLI validation reports deferred schemas when they are unavailable. The editor uses established definitions. Neither imports DNS. The DNS controller reads both complete inventories every 15 seconds and checks record data, selection and competing claims. It cannot verify Key compatibility or provider identity. It patches status only when changed, testing UID and resource version. A failed inventory gives `Unknown` on readable peers. A failed patch requires a new observation.
 
 Current status includes `observedGeneration`, `conditions` and, on valid records, a `proposal` with the selected zone name, UID, generation, contributor count and targets. Proposals grant no authority. The additional verified fields and readiness rules below are requirements for a future publishing release.
 
@@ -150,7 +152,7 @@ The [pinned flag profile](VERIFICATION.md#scope-of-the-candidate) sets A and AAA
 
 Give each verified zone binding a dedicated ExternalDNS writer and restricted source namespace. For the [Cloudflare profile](VERIFICATION.md#scope-of-the-candidate), limit the token to the one zone and require both zone ID and domain filters. Permit only A and AAAA plus registry markers. Keep credentials and configuration with the writer across cleanup.
 
-Use the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md) with a stable, unique `--txt-owner-id` derived from a recoverable installation identity and verified zone identity. Preserve an installation UUIDv4 in the Application’s Git values. [Derive](evidence/zone.go) the owner ID and source namespace from that UUID, Cloudflare account, zone ID and exact apex. Keep the namespace distinct from both declarations and workloads. Reserve `_chomage-%{record_type}.` for registry markers and reject wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
+Use the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md) with a stable, unique `--txt-owner-id` derived from a recoverable installation identity and verified zone identity. Preserve an installation UUIDv4 in the Application’s Git values. [Derive](evidence/zone.go) the owner ID and source namespace from that UUID, provider, account, zone ID and exact apex. Keep the namespace distinct from both declarations and workloads. Reserve `_chomage-%{record_type}.` for registry markers and reject wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
 
 Withdrawal requires `--policy=sync`. An empty source under that policy can authorize removal of owned records. Keep the writer stopped during recovery until complete source reconstruction and ownership verification. A failed inventory read, missing namespace or unverified replacement must never be treated as intentional withdrawal.
 
@@ -158,7 +160,7 @@ Withdrawal requires `--policy=sync`. An empty source under that policy can autho
 
 `DNSEndpoint.status.observedGeneration` acknowledges observation only. Neither endpoint deletion nor a public DNS lookup proves provider-side cleanup. Never renew `verifiedUntil` from these signals alone.
 
-The [standalone checker](cmd/verify/) uses a separate read-only token. It compares two bounded reads of the complete zone with the reconstructed sets and exact TXT owner and source labels. An explicit withdrawal requires both answers and marker to be absent. A fresh process can [compare a recovered namespace](VERIFICATION.md#recovery-gate-and-remaining-blockers) with the same intent and provider state. A partial list, unexpected marker, changed observation or expired result blocks verification.
+The Cloudflare [standalone checker](cmd/verify/) uses a separate read-only token. It compares two bounded reads of the complete zone with the reconstructed sets and exact TXT owner and source labels. An explicit withdrawal requires both answers and marker to be absent. A fresh process can [compare a recovered namespace](VERIFICATION.md#recovery-gate-and-remaining-blockers) with the same intent and provider state. A partial list, unexpected marker, changed observation or expired result blocks verification.
 
 These checks are diagnostic. The pinned source accepts `spec.endpoints: []`, but sync also interprets omissions from a partial inventory as withdrawals. The adapter can retry individual writes without checking the current marker. Enabling publication requires a protected complete source on every pass, exclusive writer authority, conditional provider changes or equivalent exclusion and live evidence of safe withdrawal. DNS would also need a trusted, current observation bound to the exact approved inputs. Keep provider credentials out of the DNS reconciler. ExternalDNS remains the only prospective writer.
 
