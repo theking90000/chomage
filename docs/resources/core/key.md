@@ -41,3 +41,18 @@ The CLI creates additional Keys when you add a [WireGuard peer](../networking/ne
 | `wireguard` | `recovery-wireguard`, the workstation recovery key | Master identity |
 | `wireguard` | Private key dedicated to one network member | Master or operator identity |
 | `talos` | One [Talos credential](../../../infrastructure/bootstrap/talosconfig/keys.go), such as a token or a CA certificate and signing key | Master identity |
+| `opaque` | Binary credential supplied by the administrator | Master identity |
+
+## Opaque credentials
+
+Use an opaque Key for a credential whose format the Application understands. Keep the source file outside the repository. Run this command from the instance checkout.
+
+```sh
+chomage create key < /private/credential
+```
+
+Enter a name such as `opaque-publisher` at the terminal. The name must be a DNS label starting with `opaque-`, up to 63 characters in total. The CLI reads 1 to 65,536 bytes from standard input, including zero bytes and any trailing newlines. A pipe also works. Keep the credential out of command arguments and shell history.
+
+Review the [combined Git diff](../../cli/create.md) before approving publication. The new `Key` has `spec.type: opaque` and an encrypted value bound to the Key name, Cluster name and repository. Only the master identity can decrypt it. A reference grants no access to the bytes. This command creates no runtime Secret.
+
+To rotate, repeat the command with new bytes and the same name. Confirm the rotation and review the diff. Identical bytes leave the ciphertext unchanged. Reconciliation never rotates a Key. To retire an unused credential, remove the declaration from Git. Old ciphertext remains in history, so revoke unused credentials at the provider.

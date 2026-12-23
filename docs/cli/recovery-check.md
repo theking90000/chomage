@@ -8,6 +8,8 @@ chomage recovery check
 
 Chomage unlocks and verifies the encrypted [Keys](../resources/core/key.md) offline. It also displays the public keys you can register with your Git host or install on a Debian machine.
 
+For each [opaque Key](../resources/core/key.md#opaque-credentials), the check verifies the master-only recipient, the encrypted name and instance binding, and the payload size. It never prints the bytes or contacts the provider. Check separately whether the provider still accepts the credential.
+
 The CLI prepares temporary credentials for each command. You can now [inspect the cluster](kubectl.md) or [connect to a machine](talosctl.md). Run [`chomage --plan`](plan.md) to check what needs attention. You can recover access without applying any changes.
 
 ## If you can’t connect
