@@ -27,6 +27,7 @@ func TestDefinitions(t *testing.T) {
 		"wrong name":     strings.Replace(crd, "httpmessages.", "unrelated.", 1),
 		"unserved":       strings.Replace(crd, "served: true", "served: false", 1),
 		"conversion":     strings.Replace(crd, "  group:", "  conversion: {strategy: Webhook}\n  group:", 1),
+		"optional spec":  strings.Replace(crd, "required: [spec]", "", 1),
 		"missing schema": strings.Replace(crd, "openAPIV3Schema:", "missing:", 1),
 		"nonstructural":  strings.Replace(crd, "type: boolean", "description: missing type", 1),
 		"case mismatch":  strings.Replace(crd, "  group:", "  Group:", 1),
