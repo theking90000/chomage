@@ -34,7 +34,7 @@ func main() {
 		if changed && err == nil {
 			delay = 250 * time.Millisecond
 		} else if err != nil && ctx.Err() == nil {
-			log.Print("DNS reconciliation incomplete. Check API access and restricted writer bindings. Retrying in 15 seconds.")
+			log.Print("DNS reconciliation incomplete. Check API access and DNS status. Retrying in 15 seconds.")
 		}
 		select {
 		case <-ctx.Done():

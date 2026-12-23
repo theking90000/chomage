@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -183,6 +184,36 @@ func applySource(ctx context.Context, c dynamic.Interface, z evidence.Zone, d pl
 	}
 	key, s, err := decodeSource(saved, z, d.Key.ZoneUID)
 	if err != nil || key != d.Key || d.UID != "" && s.UID != d.UID || !slices.Equal(s.Active, d.Active) || !slices.Equal(s.Retiring, d.Retiring) {
+		return errSource
+	}
+	return nil
+}
+
+// Retain the namespace across withdrawal. Never adopt a namespace solely
+// because it has the expected name.
+var namespaces = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+var errNamespace = errors.New("source namespace absent")
+
+const ownerAnnotation = "dns.chomage.dev/owner"
+
+func sourceNamespace(ctx context.Context, c dynamic.Interface, z evidence.Zone) (string, error) {
+	ns, err := c.Resource(namespaces).Get(ctx, z.Namespace(), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return "", errNamespace
+	}
+	if err != nil || ns.GetName() != z.Namespace() || ns.GetUID() == "" || ns.GetDeletionTimestamp() != nil || ns.GetAnnotations()[ownerAnnotation] != z.OwnerID() {
+		return "", errSource
+	}
+	return string(ns.GetUID()), nil
+}
+
+func createNamespace(ctx context.Context, c dynamic.Interface, z evidence.Zone) error {
+	ns := &unstructured.Unstructured{}
+	ns.SetAPIVersion("v1")
+	ns.SetKind("Namespace")
+	ns.SetName(z.Namespace())
+	ns.SetAnnotations(map[string]string{ownerAnnotation: z.OwnerID()})
+	if _, err := c.Resource(namespaces).Create(ctx, ns, metav1.CreateOptions{}); err != nil {
 		return errSource
 	}
 	return nil

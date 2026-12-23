@@ -49,36 +49,6 @@ func TestSetScope(t *testing.T) {
 	}
 }
 
-func TestSourceReconstruction(t *testing.T) {
-	const list = `{"apiVersion":"externaldns.k8s.io/v1alpha1","kind":"DNSEndpointList","metadata":{"resourceVersion":"14"},"items":[
-   {"apiVersion":"externaldns.k8s.io/v1alpha1","kind":"DNSEndpoint","metadata":{"resourceVersion":"13","uid":"replacement",
-     "namespace":"chomage-dns-b167d84fc25aa3d73e143dd5189dc49f","name":"dns-7f69364751abe3f4bc6d183f3763aede"},
-    "spec":{"endpoints":[{"dnsName":"www.example.org","recordType":"A","targets":["192.0.2.1"]}]}}
- ]}`
-	sets := []Set{{"www.example.org", "A", []string{"192.0.2.1", "192.0.2.1"}}}
-	if err := zone.CheckSource(sets, []byte(list)); err != nil {
-		t.Fatal(err)
-	}
-	for _, pair := range [][2]string{
-		{`"14"`, `"14","continue":"next"`},
-		{`"13"`, `"13","deletionTimestamp":"2026-10-12T10:00:00Z"`},
-		{"chomage-dns-b167d84fc25aa3d73e143dd5189dc49f", "chomage-apps"},
-		{"dns-7f69364751abe3f4bc6d183f3763aede", "substitute"},
-		{`"targets":`, `"labels":{"owner":"other"},"targets":`},
-		{`{"dnsName":"www.example.org","recordType":"A","targets":["192.0.2.1"]}`, ""},
-		{"192.0.2.1", "192.0.2.2"},
-	} {
-		if err := zone.CheckSource(sets, []byte(strings.Replace(list, pair[0], pair[1], 1))); err == nil {
-			t.Fatalf("accepted source change %s", pair[1])
-		}
-	}
-	empty := []byte(`{"apiVersion":"externaldns.k8s.io/v1alpha1","kind":"DNSEndpointList","metadata":{"resourceVersion":"15"},"items":[]}`)
-	if zone.CheckSource(sets, empty) == nil || zone.CheckSource(nil, empty) == nil ||
-		zone.CheckSource(append(sets, Set{"example.org", "AAAA", []string{"2001:db8::1"}}), []byte(list)) == nil {
-		t.Fatal("empty or incomplete restored inventory passed")
-	}
-}
-
 func TestRecordData(t *testing.T) {
 	long := strings.Repeat("x", 255)
 	answers, err := CanonicalTargets("TXT", []string{long + "y", `"a" "b"`, "ab", `"ab"`, " Case  "})

@@ -45,7 +45,7 @@ func list[T any](ctx context.Context, c dynamic.ResourceInterface, kind string) 
 	return items, nil
 }
 
-func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectMeta, current api.Status, f plan.Finding, zone *api.ZoneReference, until time.Time, now time.Time) error {
+func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectMeta, current api.Status, f plan.Finding, zone *api.ZoneReference, ownerID string, until time.Time, now time.Time) error {
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: f.Reason, Message: f.Message,
 		ObservedGeneration: obj.Generation, LastTransitionTime: metav1.NewTime(now.Truncate(time.Second))}
 	if !until.IsZero() && now.Before(until) {
@@ -61,11 +61,13 @@ func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectM
 	desired := api.Status{ObservedGeneration: obj.Generation, Conditions: []metav1.Condition{condition}, Proposal: f.Proposal}
 	desired.Zone = current.Zone
 	desired.ZoneID = current.ZoneID
+	desired.OwnerID = current.OwnerID
 	if condition.Status == metav1.ConditionTrue && zone != nil {
 		if f.Proposal != nil {
 			desired.Zone = zone
 		} else {
 			desired.ZoneID = zone.ZoneID
+			desired.OwnerID = ownerID
 		}
 		expiry := metav1.NewTime(until.Local().Truncate(time.Second))
 		desired.VerifiedUntil = &expiry
@@ -100,16 +102,18 @@ func (i *inventory) readiness(uid string, now time.Time) (plan.Finding, *api.Zon
 	switch {
 	case i.problems[uid] == errConflict:
 		return plan.Finding{Reason: "OwnershipConflict", Message: "Verify provider ownership markers and the complete recovery inventory."}, nil, empty
-	case i.problems[uid] == errWriter && i.workloads[uid] != nil:
-		return plan.Finding{Reason: "KeyUnavailable", Message: "Check approval, credential revision, destination and restricted writer readiness."}, nil, empty
+	case i.problems[uid] == errKey:
+		return plan.Finding{Reason: "KeyUnavailable", Message: "Check delivery of the approved DNS credential."}, nil, empty
+	case i.problems[uid] == errPublish:
+		return plan.Finding{Reason: "PublicationFailed", Message: "Check provider access and record support. Waiting for fresh verification."}, nil, empty
 	case i.problems[uid] != nil || !now.Before(b.ValidUntil.Truncate(time.Second)):
-		return plan.Finding{Reason: "EvidenceUnavailable", Message: "Waiting for a complete, current writer and provider inventory."}, nil, empty
+		return plan.Finding{Reason: "EvidenceUnavailable", Message: "Waiting for a complete, current source and provider inventory."}, nil, empty
 	case !plan.UniqueBinding(uid, i.p, i.Bindings, now):
 		return plan.Finding{Reason: "ClaimConflict", Message: "Resolve competing zone identities before publication."}, nil, empty
 	}
 	for _, z := range i.zones {
 		if string(z.UID) == uid {
-			return plan.Finding{Reason: "ZoneVerified", Message: "Verified the hosted zone and restricted writer binding."}, &api.ZoneReference{Name: z.Name, UID: uid, Generation: z.Generation, ZoneID: b.Zone.ZoneID}, b.ValidUntil
+			return plan.Finding{Reason: "ZoneVerified", Message: "Verified the hosted zone and credential binding."}, &api.ZoneReference{Name: z.Name, UID: uid, Generation: z.Generation, ZoneID: b.Zone.ZoneID}, b.ValidUntil
 		}
 	}
 	return plan.Incomplete, nil, empty
@@ -126,7 +130,7 @@ func (i *inventory) report(ctx context.Context, c dynamic.Interface, now time.Ti
 		} else if f.Reason == "PublicationPending" {
 			f, ref, until = i.readiness(string(z.UID), now)
 		}
-		if err := report(ctx, resource(c, "dnszones"), z.ObjectMeta, z.Status, f, ref, until, now); err != nil {
+		if err := report(ctx, resource(c, "dnszones"), z.ObjectMeta, z.Status, f, ref, i.Bindings[string(z.UID)].Zone.OwnerID(), until, now); err != nil {
 			statusErr = err
 		}
 	}
@@ -150,7 +154,7 @@ func (i *inventory) report(ctx context.Context, c dynamic.Interface, now time.Ti
 				ref, until = zone, expiry
 			}
 		}
-		if err := report(ctx, resource(c, "dnsrecords"), r.ObjectMeta, r.Status, f, ref, until, now); err != nil {
+		if err := report(ctx, resource(c, "dnsrecords"), r.ObjectMeta, r.Status, f, ref, "", until, now); err != nil {
 			statusErr = err
 		}
 	}

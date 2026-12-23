@@ -2,10 +2,13 @@ package operator
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,17 +23,25 @@ import (
 
 	"github.com/theking90000/chomage/applications/dns/api"
 	"github.com/theking90000/chomage/applications/dns/evidence"
+	"github.com/theking90000/chomage/applications/dns/plan"
 )
 
-// Drive the real dynamic client. The provider changes only when the test
-// observes a permit for the exact revision and explicitly simulates a sync.
+// Use the real dynamic client and simulate the ExternalDNS provider boundary.
 func TestPublication(t *testing.T) {
-	t.Setenv("EXTERNAL_DNS_IMAGE", writerImage)
 	now := time.Now().UTC().Truncate(time.Second)
 	profile := sourceZone()
 	id := profile.InstallationID
 	z := api.DNSZone{ObjectMeta: metav1.ObjectMeta{Name: "example", UID: "zone", Namespace: api.Namespace, ResourceVersion: "1", Generation: 1, Finalizers: []string{finalizer}}, Spec: api.ZoneSpec{Provider: profile.Provider, Domain: profile.Domain, Key: "opaque-example"}}
-	w := fixtureWriter(id, z, profile, now)
+	w := writer{directory: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(w.directory, z.Spec.Key), []byte(t.Name()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ns := &unstructured.Unstructured{}
+	ns.SetAPIVersion("v1")
+	ns.SetKind("Namespace")
+	ns.SetName(profile.Namespace())
+	ns.SetUID("ns")
+	ns.SetAnnotations(map[string]string{ownerAnnotation: profile.OwnerID()})
 	domain := "www.example.org"
 	r := api.DNSRecord{ObjectMeta: metav1.ObjectMeta{Name: "web", UID: "record", Namespace: api.Namespace, ResourceVersion: "2", Generation: 1}, Spec: api.RecordSpec{Domain: domain, Type: "A", Value: "192.0.2.1"}}
 	encode := func(v any) []byte {
@@ -60,8 +71,8 @@ func TestPublication(t *testing.T) {
 			target, kind, version = zone, "DNSZone", "dns.chomage.dev/v1"
 		case strings.Contains(path, "/dnsrecords"):
 			target, kind, version = record, "DNSRecord", "dns.chomage.dev/v1"
-		case strings.Contains(path, "/restrictedworkloads/"):
-			target = w
+		case path == "/api/v1/namespaces/"+profile.Namespace():
+			target = ns
 		case strings.Contains(path, "/dnsendpoints"):
 			target, kind, version = child, "DNSEndpoint", endpointResource.GroupVersion().String()
 		default:
@@ -130,27 +141,33 @@ func TestPublication(t *testing.T) {
 	answers := []string{}
 	revision := 0
 	foreign := false
-	run := func() error {
-		refs := []sourceRevision{}
-		if child != nil {
-			refs = append(refs, sourceRevision{child.GetName(), string(child.GetUID()), child.GetResourceVersion()})
+	w.read = func(ctx context.Context, want evidence.Zone, credential []byte) (evidence.Zone, []evidence.Set, string, error) {
+		if want.Provider != profile.Provider || string(credential) != t.Name() {
+			t.Fatal("wrong credential or provider")
 		}
-		o := observation{permit: permit{WriterUID: string(w.GetUID()), Generation: w.GetGeneration(), KeyUID: "credential", KeyRevision: "v1", Revision: strconv.Itoa(revision), Sources: refs, ValidUntil: now.Add(45 * time.Second)}, Complete: true, Zone: profile, ObservedAt: now, Records: []evidence.Set{}}
+		var sets = []evidence.Set{}
 		if len(answers) > 0 {
 			marker := profile.MarkerValue(domain, "A")
 			if foreign {
 				marker = "foreign"
 			}
-			o.Records = []evidence.Set{{Domain: domain, Type: "A", Targets: answers}, {Domain: evidence.MarkerName(domain, "A"), Type: "TXT", Targets: []string{marker}}}
+			sets = []evidence.Set{{Domain: domain, Type: "A", Targets: answers}, {Domain: evidence.MarkerName(domain, "A"), Type: "TXT", Targets: []string{marker}}}
 		}
-		var raw map[string]any
-		if err := json.Unmarshal(encode(o), &raw); err != nil {
-			t.Fatal(err)
-		}
-		w.Object["status"].(map[string]any)["observation"] = raw
-		_, err := Reconcile(t.Context(), c, id, now)
-		return err
+		return profile, sets, strconv.Itoa(revision), nil
 	}
+	w.apply = func(ctx context.Context, zone evidence.Zone, credential []byte, rev string, before, after []evidence.Set) error {
+		if child == nil || zone != profile || rev != strconv.Itoa(revision) || !slices.Equal(before[0].Targets, answers) || foreign {
+			t.Fatal("unverified provider update")
+		}
+		_, src, err := decodeSource(child, profile, string(z.UID))
+		if err != nil || !slices.Equal(after[0].Targets, plan.Targets(src.Active)) || !slices.Equal(after[1].Targets, pair(profile, plan.Key{Domain: domain, Type: "A"}, after[0].Targets)[1].Targets) {
+			t.Fatal("wrong publication")
+		}
+		answers = after[0].Targets
+		revision++
+		return nil
+	}
+	run := func() error { _, err := w.reconcile(t.Context(), c, id, now); return err }
 	step := func() {
 		t.Helper()
 		if err := run(); err != nil {
@@ -159,24 +176,12 @@ func TestPublication(t *testing.T) {
 	}
 	sync := func(want ...string) {
 		t.Helper()
-		var permit permit
-		if json.Unmarshal([]byte(w.GetAnnotations()[permitKey]), &permit) != nil || permit.Revision != strconv.Itoa(revision) || len(permit.Sources) != 1 || permit.Sources[0].Version != child.GetResourceVersion() {
-			t.Fatal("missing or stale permit", revision, w.GetAnnotations())
+		if !slices.Equal(want, answers) {
+			t.Fatal("wrong provider answers", answers)
 		}
-		_, src, err := decodeSource(child, profile, string(z.UID))
-		if err != nil {
-			t.Fatal(err)
-		}
-		answers = nil
-		for _, m := range src.Active {
-			answers = append(answers, m.Value)
-		}
-		if !slices.Equal(answers, want) {
-			t.Fatal("wrong sync", answers)
-		}
-		revision++
-		step() // revoke consumed permit
+		step()
 	}
+	step() // pin external identity
 	step() // protect
 	if run() == nil || child == nil {
 		t.Fatal("expected interrupted creation")
@@ -199,26 +204,27 @@ func TestPublication(t *testing.T) {
 	if count != writes {
 		t.Fatal("converged pass wrote", count, writes)
 	}
-	// A surviving marker is not authority to adopt a missing source.
+	// Restore only an exact surviving set with the original owner.
 	child = nil
+	answers = []string{"192.0.2.9"}
 	step()
-	if child != nil || ready() || w.GetAnnotations()[permitKey] != "" {
-		t.Fatal("unapproved recovery")
+	if child != nil || ready() || revision != 1 {
+		t.Fatal("adopted mismatched recovery")
 	}
-	w.Object["status"].(map[string]any)["binding"].(map[string]any)["recoveryRevision"] = strconv.Itoa(revision)
+	answers = []string{"192.0.2.1"}
 	step()
 	if child == nil {
 		t.Fatal("source not reconstructed")
 	}
 	step()
-	if !ready() || w.GetAnnotations()[permitKey] != "" {
+	if !ready() || revision != 1 {
 		t.Fatal("recovery unexpectedly changed provider")
 	}
 	answers = []string{"192.0.2.9"}
 	revision++
 	foreign = true
 	step()
-	if ready() || w.GetAnnotations()[permitKey] != "" {
+	if ready() || revision != 2 {
 		t.Fatal("accepted foreign ownership")
 	}
 	foreign = false

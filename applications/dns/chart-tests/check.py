@@ -60,6 +60,7 @@ class DNSChart(unittest.TestCase):
         annotations = yaml.safe_load(helm("show", "chart", self.archive))["annotations"]
         self.assertEqual(json.loads(annotations["chomage.dev/upstream-crds"]), [UPSTREAM])
         self.assertEqual(annotations["dns.chomage.dev/external-dns-image"], WRITER)
+        self.assertIn(f"FROM {WRITER} AS externaldns", (ROOT / "Containerfile").read_text())
         with tarfile.open(self.archive) as archive:
             upstream = archive.extractfile("dns/" + UPSTREAM).read()
             self.assertEqual(hashlib.sha256(upstream).hexdigest(), CRD_HASH)
@@ -75,10 +76,13 @@ class DNSChart(unittest.TestCase):
             self.assertNotIn("initContainers", pod)
             container, = pod["containers"]
             self.assertEqual(container["image"], IMAGE["repository"] + "@" + IMAGE["digest"])
-            self.assertEqual(container["env"], [{"name": "INSTALLATION_ID", "value": installation},
-                                                {"name": "EXTERNAL_DNS_IMAGE", "value": WRITER}])
+            self.assertEqual(container["env"], [{"name": "INSTALLATION_ID", "value": installation}])
+            self.assertEqual(obj["spec"]["strategy"]["type"], "Recreate")
+            self.assertEqual(container["volumeMounts"][0], {"name": "credentials", "readOnly": True,
+                                                          "mountPath": "/var/run/dns/credentials"})
             self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
-            volume, = pod["volumes"]
+            credentials, volume = pod["volumes"]
+            self.assertEqual(credentials["secret"], {"secretName": "dns-credentials", "optional": True})
             token, ca = volume["projected"]["sources"]
             self.assertEqual(token, {"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}})
             self.assertEqual(ca["configMap"]["name"], "kube-root-ca.crt")

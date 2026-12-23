@@ -13,7 +13,7 @@ import (
 // Snapshot contains verified, non-secret observations from one inventory pass.
 type Snapshot struct {
 	MissingSources bool         // a prior destination could not be inspected
-	Recovery       map[Key]bool // explicit recovery authorization bound to this provider revision
+	Recovery       map[Key]bool // exact surviving ownership and union verified on this pass
 	ValidUntil     time.Time
 	Bindings       map[string]Binding  // verified by live zone UID
 	Sources        map[Key]Source      // protected DNSEndpoints, including retiring ones

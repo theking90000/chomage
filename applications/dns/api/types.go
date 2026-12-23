@@ -43,6 +43,7 @@ type ZoneReference struct {
 }
 
 type Status struct {
+	OwnerID            string             `json:"ownerID,omitempty"`
 	ZoneID             string             `json:"zoneID,omitempty"`
 	Zone               *ZoneReference     `json:"zone,omitempty"`
 	VerifiedUntil      *metav1.Time       `json:"verifiedUntil,omitempty"`

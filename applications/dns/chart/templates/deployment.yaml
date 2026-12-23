@@ -5,6 +5,8 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name | quote }}
@@ -27,8 +29,6 @@ spec:
           env:
             - name: INSTALLATION_ID
               value: {{ .Values.installationID | quote }}
-            - name: EXTERNAL_DNS_IMAGE
-              value: {{ index .Chart.Annotations "dns.chomage.dev/external-dns-image" | quote }}
           resources:
             requests:
               cpu: 10m
@@ -39,10 +39,17 @@ spec:
             capabilities:
               drop: ["ALL"]
           volumeMounts:
+            - name: credentials
+              readOnly: true
+              mountPath: /var/run/dns/credentials
             - name: api
               readOnly: true
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
       volumes:
+        - name: credentials
+          secret:
+            secretName: dns-credentials
+            optional: true
         - name: api
           projected:
             sources:

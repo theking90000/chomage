@@ -10,77 +10,75 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/theking90000/chomage/applications/dns/api"
+	"github.com/theking90000/chomage/applications/dns/evidence"
 	"github.com/theking90000/chomage/applications/dns/plan"
 )
 
 const finalizer = "dns.chomage.dev/publication"
-const permitKey = "dns.chomage.dev/permit"
 
 type inventory struct {
 	zones   []api.DNSZone
 	records []api.DNSRecord
 	p       plan.Plan
 	plan.Snapshot
-	workloads map[string]*unstructured.Unstructured
-	problems  map[string]error
-	permits   map[string]permit
+	observations map[string]observation
+	problems     map[string]error
+	namespaces   map[string]string
 }
 
-func observe(ctx context.Context, c dynamic.Interface, id string, now time.Time) (*inventory, error) {
+func (w writer) observeAll(ctx context.Context, c dynamic.Interface, id string, now time.Time) (*inventory, error) {
 	zones, a := list[api.DNSZone](ctx, resource(c, "dnszones"), "DNSZone")
 	records, b := list[api.DNSRecord](ctx, resource(c, "dnsrecords"), "DNSRecord")
 	i := &inventory{zones: zones, records: records, p: plan.Build(id, zones, records),
-		Snapshot:  plan.Snapshot{Bindings: map[string]plan.Binding{}, Sources: map[plan.Key]plan.Source{}, Owned: map[plan.Key]plan.Observation{}, Recovery: map[plan.Key]bool{}, ValidUntil: now.Add(time.Minute)},
-		workloads: map[string]*unstructured.Unstructured{}, problems: map[string]error{}, permits: map[string]permit{}}
+		Snapshot:     plan.Snapshot{Bindings: map[string]plan.Binding{}, Sources: map[plan.Key]plan.Source{}, Owned: map[plan.Key]plan.Observation{}, Recovery: map[plan.Key]bool{}, ValidUntil: now.Add(time.Minute)},
+		observations: map[string]observation{}, namespaces: map[string]string{}, problems: map[string]error{}}
 	if a != nil || b != nil {
 		return i, errInventory
 	}
 	for _, z := range zones {
-		if !slices.Contains(z.Finalizers, finalizer) {
+		if !slices.Contains(z.Finalizers, finalizer) && i.p.Zones[z.Name].Reason != "PublicationPending" {
 			continue
 		}
 		uid := string(z.UID)
-		if err := i.zone(ctx, c, id, z, now); err != nil {
+		if err := i.zone(ctx, c, id, z, now, w); err != nil {
 			i.problems[uid] = err
 		}
 	}
 	return i, nil
 }
 
-func (i *inventory) zone(ctx context.Context, c dynamic.Interface, id string, z api.DNSZone, now time.Time) error {
+func (i *inventory) zone(ctx context.Context, c dynamic.Interface, id string, z api.DNSZone, now time.Time, w writer) error {
 	uid := string(z.UID)
-	w, err := readWriter(ctx, c, id, z)
+
+	want := evidence.Zone{InstallationID: id, Provider: z.Spec.Provider, Domain: z.Spec.Domain, ZoneID: z.Spec.ZoneID}
+	o, err := w.observe(ctx, want, z.Spec.Key)
+	if err != nil || z.Status.ZoneID != "" && z.Status.ZoneID != o.Zone.ZoneID || z.Status.OwnerID != "" && z.Status.OwnerID != o.Zone.OwnerID() {
+		if slices.Contains(z.Finalizers, finalizer) {
+			i.MissingSources = true
+		}
+		if err != nil {
+			return err
+		}
+		return errConflict
+	}
+	i.observations[uid] = o
+	b := plan.Binding{Zone: o.Zone, Generation: z.Generation, ValidUntil: now.Add(30 * time.Second)}
+	ns, err := sourceNamespace(ctx, c, o.Zone)
 	if err != nil {
 		i.MissingSources = true
 		return err
 	}
-	i.workloads[uid] = w
-	if w == nil {
-		if z.Status.ZoneID != "" {
-			i.MissingSources = true
-		}
-		return errWriter
-	}
-	b, err := writerBinding(w, id, z, now)
-	if err != nil || z.Status.ZoneID != "" && z.Status.ZoneID != b.Zone.ZoneID {
-		i.MissingSources = true
-		return errWriter
-	}
+	i.namespaces[uid] = ns
 	src, err := listSources(ctx, c, b.Zone, uid)
 	if err != nil {
 		i.MissingSources = true
 		return err
 	}
 	maps.Copy(i.Sources, src)
-	o, err := observationFor(w, b, src, now)
-	if err != nil {
-		return err
-	}
 	keys := map[plan.Key]bool{}
 	for k := range src {
 		keys[k] = true
@@ -101,18 +99,16 @@ func (i *inventory) zone(ctx context.Context, c dynamic.Interface, id string, z 
 	if err != nil {
 		return err
 	}
-	if !recoverable(o, i.p, owned, src, w) {
-		return errConflict
-	}
 	for k, data := range owned {
 		if data.UID == "" && len(data.Targets) > 0 {
+			if !slices.Equal(data.Targets, plan.Targets(i.p.Sets[k])) {
+				return errConflict
+			}
 			i.Recovery[k] = true
 		}
 	}
-	b.ValidUntil = o.ValidUntil
 	i.Bindings[uid] = b
 	maps.Copy(i.Owned, owned)
-	i.permits[uid] = o.permit
 	return nil
 }
 
@@ -150,7 +146,8 @@ func changeFinalizer(ctx context.Context, c dynamic.ResourceInterface, m metav1.
 	return nil
 }
 
-func (i *inventory) syncNeeded(uid string, now time.Time) bool {
+func (i *inventory) publishable(k plan.Key, src plan.Source, now time.Time) bool {
+	uid := k.ZoneUID
 	if !plan.UniqueBinding(uid, i.p, i.Bindings, now) {
 		return false
 	}
@@ -163,74 +160,42 @@ func (i *inventory) syncNeeded(uid string, now time.Time) bool {
 	for _, r := range i.records {
 		records[r.Name] = r
 	}
-	changed := false
-	for k, src := range i.Sources {
-		if k.ZoneUID != uid {
-			continue
-		}
-		for _, m := range slices.Concat(src.Active, src.Retiring) {
-			r, ok := records[m.Name]
-			if !ok || string(r.UID) != m.UID || r.Generation < m.Generation || !slices.Contains(r.Finalizers, finalizer) ||
-				r.DeletionTimestamp == nil && (i.p.Records[r.Name].Proposal == nil || plan.ZoneChanged(r, i.p, i.Snapshot)) {
-				return false
-			}
-		}
-		data := i.Owned[k]
-		if data.Targets == nil || data.UID != src.UID || data.Version != src.Version {
+	for _, m := range slices.Concat(src.Active, src.Retiring) {
+		r, ok := records[m.Name]
+		if !ok || string(r.UID) != m.UID || r.Generation < m.Generation || !slices.Contains(r.Finalizers, finalizer) ||
+			r.DeletionTimestamp == nil && (i.p.Records[r.Name].Proposal == nil || plan.ZoneChanged(r, i.p, i.Snapshot)) {
 			return false
 		}
-		if !slices.Equal(data.Targets, plan.Targets(src.Active)) {
-			// Do not publish a stale source that became obsolete during a rollout.
-			if len(src.Active) > 0 && !slices.ContainsFunc(src.Active, func(m plan.Member) bool { return slices.Contains(i.p.Sets[k], m) }) {
-				return false
-			}
-			changed = true
-		}
 	}
-	return changed
-}
-
-func (i *inventory) permitFor(uid string, now time.Time) string {
-	if !i.syncNeeded(uid, now) {
-		return ""
+	data := i.Owned[k]
+	if data.Targets == nil || data.UID != src.UID || data.Version != src.Version {
+		return false
 	}
-	raw, _ := json.Marshal(i.permits[uid])
-	return string(raw)
-}
-
-func setPermit(ctx context.Context, c dynamic.Interface, w *unstructured.Unstructured, value string) error {
-	annotations := w.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
+	if slices.Equal(data.Targets, plan.Targets(src.Active)) {
+		return false
 	}
-	if value == "" {
-		delete(annotations, permitKey)
-	} else {
-		annotations[permitKey] = value
+	// Do not publish a stale source that became obsolete during a rollout.
+	if len(src.Active) > 0 && !slices.ContainsFunc(src.Active, func(m plan.Member) bool { return slices.Contains(i.p.Sets[k], m) }) {
+		return false
 	}
-	body, _ := json.Marshal([]map[string]any{
-		{"op": "test", "path": "/metadata/uid", "value": w.GetUID()},
-		{"op": "test", "path": "/metadata/resourceVersion", "value": w.GetResourceVersion()},
-		{"op": "add", "path": "/metadata/annotations", "value": annotations},
-	})
-	saved, err := c.Resource(writerGVR).Namespace(api.Namespace).Patch(ctx, w.GetName(), types.JSONPatchType, body, metav1.PatchOptions{})
-	if err != nil || saved.GetUID() != w.GetUID() || saved.GetAnnotations()[permitKey] != value {
-		return errWriter
-	}
-	return nil
+	return true
 }
 
 // Reconcile returns true after a mutation so the caller can promptly reobserve.
 // Refresh all inputs just before a write. The target's own UID and resource
 // version are checked again by the API server. A new pass follows any outcome.
 func Reconcile(ctx context.Context, c dynamic.Interface, id string, now time.Time) (bool, error) {
+	return externalDNS.reconcile(ctx, c, id, now)
+}
+
+func (w writer) reconcile(ctx context.Context, c dynamic.Interface, id string, now time.Time) (bool, error) {
 	start := time.Now()
-	i, err := observe(ctx, c, id, now)
+	i, err := w.observeAll(ctx, c, id, now)
 	if err != nil {
 		return false, errors.Join(err, i.report(ctx, c, now, true))
 	}
 	check := func() error {
-		fresh, err := observe(ctx, c, id, now)
+		fresh, err := w.observeAll(ctx, c, id, now)
 		if err != nil || !reflect.DeepEqual(i, fresh) {
 			return errInventory
 		}
@@ -242,11 +207,11 @@ func Reconcile(ctx context.Context, c dynamic.Interface, id string, now time.Tim
 		return nil
 	}
 	zc := resource(c, "dnszones")
-	var problem error
 	for _, z := range i.zones {
 		uid := string(z.UID)
+
 		if !slices.Contains(z.Finalizers, finalizer) {
-			if z.DeletionTimestamp == nil && i.p.Zones[z.Name].Reason == "PublicationPending" {
+			if _, ok := i.observations[uid]; ok && z.DeletionTimestamp == nil {
 				if err := check(); err != nil {
 					return false, err
 				}
@@ -254,52 +219,29 @@ func Reconcile(ctx context.Context, c dynamic.Interface, id string, now time.Tim
 			}
 			continue
 		}
-		w, known := i.workloads[uid]
-		if !known {
-			problem = errWriter
-			continue
-		}
-		if w != nil && w.GetAnnotations()[permitKey] != "" && i.permitFor(uid, now) == "" {
+		if i.problems[uid] == errNamespace {
 			if err := check(); err != nil {
 				return false, err
 			}
-			return true, setPermit(ctx, c, w, "")
+			return true, createNamespace(ctx, c, i.observations[uid].Zone)
 		}
-		if z.DeletionTimestamp != nil && !i.referenced(z) {
-			if w == nil {
-				if err := check(); err != nil {
-					return false, err
-				}
-				return true, changeFinalizer(ctx, zc, z.ObjectMeta, false)
-			}
-			// Retiring an unused writer does not publish or remove records.
-			// Requiring uniqueness here would deadlock duplicate bindings.
-			if i.problems[uid] == nil {
-				if err := check(); err != nil {
-					return false, err
-				}
-				_, err := writer(ctx, c, id, z, true, w)
-				return true, err
-			}
-		}
-		if i.problems[uid] == errWriter && (w != nil || z.DeletionTimestamp == nil) {
+		if z.DeletionTimestamp != nil && !i.referenced(z) && (i.problems[uid] == nil || z.Status.OwnerID == "") {
 			if err := check(); err != nil {
 				return false, err
 			}
-			current, err := writer(ctx, c, id, z, false)
-			if err != nil {
-				problem = err
-				continue
+			return true, changeFinalizer(ctx, zc, z.ObjectMeta, false)
+		}
+		// Pin the full provider identity before creating the first child.
+		if _, ok := i.Bindings[uid]; ok && z.Status.OwnerID == "" && z.DeletionTimestamp == nil && plan.UniqueBinding(uid, i.p, i.Bindings, now) {
+			if err := check(); err != nil {
+				return false, err
 			}
-			if current == nil {
-				return true, nil
-			}
+			return true, i.report(ctx, c, now, false)
 		}
 	}
 	d := plan.Compare(id, i.zones, i.records, i.Snapshot, now)
 	switch d.Action {
 	case "Protect", "Release":
-
 		for _, r := range i.records {
 			if string(r.UID) == d.UID && r.ResourceVersion == d.Version {
 				if err := check(); err != nil {
@@ -317,14 +259,20 @@ func Reconcile(ctx context.Context, c dynamic.Interface, id string, now time.Tim
 	}
 	for _, z := range i.zones {
 		uid := string(z.UID)
-		if w := i.workloads[uid]; w != nil {
-			if value := i.permitFor(uid, now); value != "" && value != w.GetAnnotations()[permitKey] {
-				if err := check(); err != nil {
-					return false, err
-				}
-				return true, setPermit(ctx, c, w, value)
+		for k, src := range i.Sources {
+			if k.ZoneUID != uid || !i.publishable(k, src, now) {
+				continue
 			}
+			if err := check(); err != nil {
+				return false, err
+			}
+			err := w.publish(ctx, z.Spec.Key, i.observations[uid], k, i.Owned[k].Targets, plan.Targets(src.Active))
+			if err != nil {
+				i.problems[uid] = err
+				return false, errors.Join(err, i.report(ctx, c, now.Add(time.Since(start)), false))
+			}
+			return true, nil
 		}
 	}
-	return false, errors.Join(problem, i.report(ctx, c, now.Add(time.Since(start)), false))
+	return false, i.report(ctx, c, now.Add(time.Since(start)), false)
 }
