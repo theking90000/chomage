@@ -1,16 +1,16 @@
 # DNS
 
-**Status** — Proposed optional Application. The [read-only verification harness](VERIFICATION.md) targets ExternalDNS v0.23.0 with Cloudflare DNS-only A and AAAA sets. No provider mutations are enabled. Restricted credential delivery, enforceable ownership during writes, safe source recovery and live lifecycle evidence remain open.
+**Status** — The optional [DNS chart](chart/) supplies declaration checks and status for Cloudflare A and AAAA sets. [Installation and limitations](docs/README.md) describe this release. The product does not publish DNS records. The [read-only verification harness](VERIFICATION.md) and [lifecycle comparison](plan/lifecycle.go) exercise prerequisites for future publication. Restricted credential delivery, enforceable ownership during writes, safe source recovery and live lifecycle evidence remain open.
 
 ## 1. Role and design decisions
 
-Each DNSRecord requests one value. DNS groups declarations by resolved hosted zone, canonical domain and type, then maintains one complete record set per group. The DNS Application resolves the destination and maintains one DNSEndpoint per group. ExternalDNS alone reconciles provider records and ownership markers.
+Each DNSRecord requests one value. DNS groups declarations by selected DNSZone UID, canonical domain and type. Each record gets a proposal for the complete address set. These are candidate bindings. Creating a DNSEndpoint would additionally require verification of the exact external identity and every contributor. ExternalDNS would be the only reconciler of provider records and ownership markers.
 
 A direct backend resource would leave each caller responsible for routing, ownership conflicts and interpreting backend status. DNS centralizes those decisions. Core needs no DNS routing logic. Registration, delegation, hosted zone creation, cluster service discovery and recursive resolution stay outside this Application.
 
 ### Trace one declaration
 
-With an approved zone for `example.org`, the entire publication is
+With a declared zone for `example.org`, one request is
 
 ```yaml
 apiVersion: dns.chomage.dev/v1
@@ -23,9 +23,9 @@ spec:
   value: 1.1.1.1
 ```
 
-Flux syncs the declaration into `chomage-apps`. DNS selects the zone, checks the claim and derives one DNSEndpoint. ExternalDNS maintains exactly `www.example.org. A 1.1.1.1` in that zone. DNS reports success only when it can verify the owned set. This says nothing about delegation, cached answers or service health.
+Flux syncs the declaration into `chomage-apps`. DNS selects the zone, checks the claim and reports `status.proposal.targets: ["1.1.1.1"]` with `Ready=False`. Even a future verified publication could attest only to the provider’s owned set. Delegation, cached answers and service health are separate questions.
 
-Changing `value` to `1.0.0.1` replaces the sole answer. To serve both, keep the first declaration and add a second one.
+Changing `value` to `1.0.0.1` replaces the sole proposed answer. To propose both, keep the first declaration and add a second one.
 
 ```yaml
 apiVersion: dns.chomage.dev/v1
@@ -38,7 +38,7 @@ spec:
   value: 1.0.0.1
 ```
 
-DNS now requests one A set with targets `[1.0.0.1, 1.1.1.1]`. An AAAA declaration forms a separate group. Deleting `named` leaves `1.0.0.1`. Deleting the last contributor withdraws the owned A set. Losing access to the zone leaves the request intact and blocks verification. Neither event authorizes deleting the zone or unrelated records.
+DNS proposes one A set with targets `[1.0.0.1, 1.1.1.1]`. An AAAA declaration forms a separate group. Deleting `named` leaves `1.0.0.1`. Withdrawing a real set on last removal would require verified provider absence. Deleting the zone or unrelated records is never authorized.
 
 ## 2. CRDs and validation
 
@@ -46,42 +46,28 @@ Both kinds are namespaced in `chomage-apps`, served and stored at `dns.chomage.d
 
 ### DNSRecord
 
-Plural `dnsrecords`, CRD `dnsrecords.dns.chomage.dev`. Flux maintains handwritten specs. An authorized parent controller may instead maintain a child directly, with a reserved name and controller owner reference to its live UID. Admission separates those writers. Both paths have identical publication semantics. DNS alone writes status and its cleanup finalizer.
+Plural `dnsrecords`, CRD `dnsrecords.dns.chomage.dev`. Flux maintains handwritten specs. Only the isolated DNS controller writes status. Controller-derived contributions and cleanup finalizers require independent admission that protects the live parent UID and allowed field changes. They remain disabled.
 
 | Spec field | Wire type | Contract |
 | --- | --- | --- |
 | `domain` | string | Required full owner name, including the zone apex when appropriate |
-| `type` | string | Required immutable uppercase mnemonic from the distribution’s supported ExternalDNS types |
+| `type` | string | Required immutable `A` or `AAAA` |
 | `value` | string | Required data (RDATA) for exactly one record of the specified type |
 | `zone` | string | Optional DNSZone name. Omit for automatic selection |
 
 ### Names and record data
 
-Limit the CRD enum and offline validation to types tested with the distribution’s pinned ExternalDNS release and CRD source. At runtime further restrict publication to the types enabled and verified for the selected provider and zone. Use the same supported types to configure the writer. Reject unknown mnemonics and numeric aliases. Expanding support requires a verified round trip through create, change and withdrawal.
+The chart schemas admit lowercase ASCII hostnames without a trailing dot, 1–63 octets per label and at most 253 characters overall. The planner also checks that the type-specific marker fits. The two supported address families use Go `net/netip`. Reject scopes, family mismatches and IPv4-mapped IPv6. Deduplicate equivalent values across declarations and sort the canonical answers deterministically. Preserve submitted spelling in Git. Leave TTL to ExternalDNS for the whole set.
 
-Use lowercase ASCII owner names without a trailing dot, 1–63 octets per label and at most 253 characters overall. Allow underscores in owner labels and a wildcard only as the complete leftmost label. Zone names may contain underscores for delegated subzones but cannot contain wildcards. Evaluate wildcard authority separately.
-
-Each string describes one RR. Use an established DNS library to parse exactly one RDATA value in DNS presentation format, independent of the selected zone. Require absolute domain names in RDATA. Reject extra records, directives and relative references. For TXT accept ordinary text as one logical value. Encode long values as consecutive character-strings of at most 255 octets each within one answer. A leading double quote selects DNS presentation syntax for explicit segments. Preserve case, whitespace and content on round trip. Reject explicit segmentation if the provider cannot preserve it. Multiple segments of one TXT answer differ from multiple answers.
-
-| Type | Domain | YAML `value` |
-| --- | --- | --- |
-| A | `www.example.org` | `1.1.1.1` |
-| AAAA | `www.example.org` | `'2001:db8::1'` |
-| CNAME | `docs.example.org` | `www.example.org.` |
-| SRV | `_sip._tcp.example.org` | `'10 20 5060 sip.example.org.'` |
-| TXT | `example.org` | `'"first segment" "second segment"'` |
-
-Compare canonical wire data according to each type’s semantics. Fold case only for case-insensitive fields. For addresses check family with Go `net/netip` and reject scopes and IPv4-mapped IPv6. Deduplicate equivalent values across declarations and sort the canonical answers deterministically. Preserve submitted spelling in Git. Enforce set cardinality and cross-type constraints, including one CNAME target and no incompatible data at its owner. Leave TTL to ExternalDNS for the whole set.
+Wildcards, aliases, service records and user TXT data remain unsupported. Any future extension needs a verified round trip through creation, change and withdrawal. For TXT preserve explicit segments, whitespace and content, distinguishing multiple segments of one answer from multiple answers. See the [provider checks](VERIFICATION.md).
 
 ### Concurrent contributions
 
-Combine all authorized contributions, including handwritten and controller-derived records. Keep each UID independently even when values coincide. Two identical CNAME targets produce one answer. Two distinct targets give `ClaimConflict` on both declarations and preserve the last verified publication. Check incompatible types across the entire owner name in the same zone. Never merge foreign provider data. Each contributor can withdraw only its own requirement.
-
-For example, two TXT declarations at `_verify.example.org` with values `alpha` and `beta` produce two answers. A third declaration for `alpha` leaves the answers unchanged. Removing both contributors of `alpha` leaves only `beta`. Never follow a CNAME into another publication scope automatically.
+Combine all declarations in each candidate set. An invalid contributor blocks its peers. Future publication must also authorize handwritten and controller-derived claims independently. Keep each UID independently even when values coincide. Distinct address targets form a union. Any future alias support must flag two distinct CNAME targets as a conflict and preserve the last verified publication. Check incompatible types across the entire owner name in the same zone. Never merge foreign provider data. Each contributor can withdraw only its own requirement.
 
 ### DNSZone
 
-Plural `dnszones`, CRD `dnszones.dns.chomage.dev`. An administrator declares a reusable publication destination. Flux owns the spec. DNS owns status and protects the binding during cleanup. Removing this resource retires access to an existing zone. It never requests deletion of the hosted zone.
+Plural `dnszones`, CRD `dnszones.dns.chomage.dev`. An administrator declares a reusable publication destination. Flux owns the spec. DNS owns status. Binding protection during cleanup requires the additional authority below. Removing this resource withdraws the proposed binding. It never requests deletion of the hosted zone.
 
 ```yaml
 apiVersion: dns.chomage.dev/v1
@@ -91,17 +77,17 @@ metadata:
 spec:
   domain: example.org
   provider: cloudflare
-  key: example-dns
+  key: opaque-example-dns
 ```
 
 | Spec field | Wire type | Contract |
 | --- | --- | --- |
 | `domain` | string | Required immutable zone apex, use the zone name rules above |
-| `provider` | string | Required immutable identifier from the supported backend profiles. `cloudflare` illustrates a candidate |
-| `key` | string | Required reference to an encrypted `chomage.dev/v1` Key for that profile |
+| `provider` | string | Required immutable `cloudflare` |
+| `key` | string | Required name of the intended opaque Key. No lookup or decryption authority |
 | `zoneID` | string | Optional immutable provider identifier when exact apex lookup alone is ambiguous. Verify the apex even when supplied |
 
-Require one verified external zone identity including provider, account and hosted zone ID. Reject duplicate bindings to that identity. A credential rotation must resolve to the same destination. A change of destination requires a new binding. Keep the old credential usable through cleanup.
+Before publication, require one verified external zone identity including provider, account and hosted zone ID. Reject duplicate bindings to that identity. A credential rotation must resolve to the same destination. A change of destination requires a new binding. Keep the old credential usable through cleanup.
 
 A Key already has an independent rotation and recovery lifecycle. A DNSCreds object pointing at the same Key would add no decision. Revisit a separate account resource if multiple zones need to share independently managed provider settings.
 
@@ -110,13 +96,15 @@ A Key already has an independent rotation and recovery lifecycle. A DNSCreds obj
 1. Read the complete declared zone inventory. Match the exact apex or a suffix beginning at a label boundary. `badexample.org` never matches `example.org`. Do not infer a registrable domain or search every zone accessible to a credential.
 2. With `spec.zone`, require that exact matching zone and authorization for it. Never fall back. Otherwise keep only matches with the most labels. For `www.eu.example.org`, prefer `eu.example.org` over `example.org`.
 3. No match gives `ZoneNotFound`. A tie gives `AmbiguousZone` and requires an explicit name. Include pending and terminating zones in selection. Check readiness and authorization **after** selection so a broken child zone cannot redirect writes to its parent.
-4. Recompute on inventory changes. If an existing request would switch destinations through inference, freeze it with `ZoneChanged`. Require an explicit selection to move it. A recreated binding also requires fresh identity verification. Never infer cleanup authority from the new match.
+4. Recompute on inventory changes. The preview recalculates the proposed destination. A future writer must freeze any inferred change of an established destination with `ZoneChanged`. Require an explicit selection to move it. A recreated binding also requires fresh identity verification. Never infer cleanup authority from the new match.
 
 An explicit parent zone targets that zone only. It cannot change which servers are authoritative below a delegation. The grouping key is verified external zone identity, canonical owner name and type.
 
 ### Validation and status
 
-Use structural schemas for required fields, patterns and field types, with admission rules for immutable fields. Reject unknown spec fields, nulls and empty strings. Typed checks on the complete proposed Git collection validate record data, Key compatibility, zone resolution and detectable incompatible claims. Permit removal of references and targets together. Offline checks cannot establish provider identity or see derived claims. Repeat checks against live resources regardless of Flux ordering. Incomplete inputs block the affected comparison.
+Use structural schemas for required fields, patterns and field types, with admission rules for immutable fields. Generic CLI validation reports deferred schemas when they are unavailable. The editor uses established definitions. Neither imports DNS. The DNS controller reads both complete inventories every 15 seconds and checks addresses, selection and competing claims. It cannot verify Key compatibility or provider identity. It patches status only when changed, testing UID and resource version. A failed inventory gives `Unknown` on readable peers. A failed patch requires a new observation.
+
+Current status includes `observedGeneration`, `conditions` and, on valid records, a `proposal` with the selected zone name, UID, generation, contributor count and targets. Proposals grant no authority. The additional verified fields and readiness rules below are requirements for a future publishing release.
 
 | Status field | Wire type | Evidence |
 | --- | --- | --- |
@@ -134,6 +122,8 @@ Readers require a live object, current generation and unexpired positive evidenc
 
 ### ExternalDNS
 
+The chart packages the upstream definition and records the image pin. No backend workload runs in this version. The proposed publication contract follows.
+
 Use the [CRD source](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/sources/crd.md) exclusively. DNS owns the spec and protected membership metadata of each namespaced `externaldns.k8s.io/v1alpha1` DNSEndpoint. ExternalDNS reads these children and writes their status. With both example A declarations the derived spec is
 
 ```yaml
@@ -144,9 +134,9 @@ spec:
       targets: ["1.0.0.1", "1.1.1.1"]
 ```
 
-Translate canonical values to the target syntax of the pinned release. Each distinct answer contributes one target, including a TXT answer composed of several character-strings. Never expose provider flags or registry annotations in DNSRecord.
+Translate canonical values to the target syntax of the pinned release. Each distinct answer contributes one target. Never expose provider flags or registry annotations in DNSRecord.
 
-Use [v0.23.0 flags](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/flags.md) as the design reference. The documented managed types are A, AAAA, CNAME, DNAME, NS, SRV, TLSA and TXT. The [endpoint package](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/endpoint/endpoint.go) also recognizes MX, NAPTR and PTR. A recognized mnemonic alone does not establish support. Verify each combination before including it. Enable TXT explicitly with `--managed-record-types=TXT`. A known provider limitation gives `Ready=False` with `UnsupportedRecordType`. Unreadable capabilities give `Ready=Unknown`. Preserve the existing request in either case.
+The [pinned flag profile](VERIFICATION.md#scope-of-the-candidate) sets A and AAAA explicitly. Recognition of other mnemonics by ExternalDNS establishes no publication guarantee.
 
 ### Writer scope and ownership
 
@@ -169,6 +159,8 @@ These checks are diagnostic. The pinned source accepts `spec.endpoints: []`, but
 The [Key](../../docs/resources/core/key.md) contract supplies `spec.type` and encrypted `spec.encrypted`. A supported DNS credential profile and a restricted delivery mechanism are prerequisites. Do not assume arbitrary Keys can already be mounted. Only the approved credential owner may materialize a scoped Secret for the selected backend identity. DNS needs a non-secret binding result, including Key UID and revision, with no plaintext or general Secret access. A missing, replaced or unreadable Key invalidates readiness until reverified.
 
 ## 4. Operator and reconciliation
+
+The deployed [operator](operator/operator.go) only reports the [plan](plan/plan.go). The following table and cleanup rules describe the conditions needed for **future publication**. [Compare](plan/lifecycle.go) evaluates conditional differences from a complete, verified, revision-bound snapshot. No running component constructs this input or applies these differences.
 
 | Reconciler | Primary object and triggers | Authorized writes | Convergence |
 | --- | --- | --- | --- |
@@ -197,13 +189,11 @@ Immediately before mutation re-read all contributors, binding, competing claims 
 
 ## 5. Delivery and authority
 
-Follow the [distribution contract](../../distribution/README.md) and [ownership matrix](../../.github/OWNERSHIP.md). Keep proposed CRDs, typed checks, planning, operator and releases under `applications/dns/`. Select DNS optionally in the distribution and build the CLI and bundle together. Deliver the pinned ExternalDNS release and matching upstream CRD through Flux. Keep DNSEndpoints outside instance Git. Define the approved installer, writer placement and per-zone configuration ownership before enabling DNS.
+Publish the [independent module](go.mod), controller image and [chart](chart/) via the local [release inputs](release.json). Installation requires explicit selection of `charts/dns` with `namespace: isolated`. Keep DNS out of the platform distribution. Publishing or approving the Registry alone starts nothing.
 
-- The [catalog](../../configuration/catalog/schema.go) loads selected schemas. The [instance package](../../infrastructure/bootstrap/instance/) invokes DNS collection checks for offline validation and editor transactions. Flux syncs approved declarations. Authorized controllers reconstruct their own children directly from parent intent and withdraw them by UID.
-- Separate zone administration and credential binding from record publication. Authorize the effective zone, name and type even for inferred destinations. A grant to add an address can redirect traffic even when other answers remain. Restrict who can contribute to sensitive names through policy. Recheck grants when zones change. Admission must protect generated identities, live parent ownership, existing objects on updates and deletes, and DNS finalizers. A controller allowed to edit a parent can indirectly redirect its records.
-- Give DNS a dedicated ServiceAccount with get/list/watch on its two kinds in `chomage-apps`, patch on status and narrowly admission-constrained finalizer patches on the objects. Allow read-only binding evidence and get/list/watch/create/patch/delete on scoped DNSEndpoints. Give each ExternalDNS ServiceAccount get/list/watch on its source and status update access only in its namespace. No Git writer, general Secret reads or provider tokens for DNS.
-- Bootstrap must approve grants and admission through the [platform inventory](../../integrations/flux/resources/platform.go). Existing observation and status grants are insufficient. Keep publication disabled until routing, credential custody and backend enforcement are established.
+- [Registry delegation](https://github.com/theking90000/chomage/issues/71) restricts `dns.chomage.dev` to that exact package path. Flux syncs both [public CRDs](chart/crds/) from the release digest. Keep the pinned [upstream definition](chart/upstream/) outside that directory. [Upstream approval](https://github.com/theking90000/chomage/issues/75) requires an explicit Application chart digest and must verify identity, establishment, upgrade and retention independently. Installation must not give ordinary sync access to the writer’s namespace.
+- The UID-specific isolated account has `get/list/watch` on the two public kinds and `get/patch/update` on their status subresources in `chomage-apps`. It receives a projected API token and CA. No chart-created grants, Git writer, general Secret reads, Key access or provider credentials. [Native access](https://github.com/theking90000/chomage/issues/72) must be complemented by admission before enabling finalizer-only patches and tightly scoped source writes. Tests must deny spec changes, foreign children and inherited authority after replacement.
+- [Opaque Keys](https://github.com/theking90000/chomage/issues/73) protect credentials in Git. [Restricted delivery](https://github.com/theking90000/chomage/issues/74) must independently isolate a future writer’s image, configuration and mounts. Verify rotation and deny access to sibling processes. A Key name never authorizes delivery.
+- Keep provider effects disabled until [publication evidence](https://github.com/theking90000/chomage/issues/76) can be supplied online with ownership exclusion, complete source recovery and verified withdrawal. The [verification procedure](VERIFICATION.md) distinguishes local fixtures from outstanding integration evidence.
 
-Retire records and verify cleanup before removing bindings, credentials, controllers or grants. If a controller disappears, restore it with its original ownership scope. Preserve the private checkout, encrypted Keys and independent provider access. After cluster loss, Kubernetes UIDs change. Require a verified recovery binding to surviving ownership evidence before resuming destructive sync.
-
-Before shipping, test the pinned release against each supported provider. Cover A set replacement, duplicate contributions, TXT rotation and withdrawal, long and multi-value TXT answers, marker collisions, CNAME conflicts, foreign records, interrupted deletion, drift and recovery with an empty source inventory. Confirm a converged second pass leaves both the provider and child specs unchanged.
+For this release follow [diagnosis and removal](docs/README.md). For any future writer, retire records and verify cleanup before removing bindings, credentials, controllers or grants. Preserve the private checkout, encrypted Keys and independent provider access. Require fresh approval after cluster loss even when the ownership identity survives.
