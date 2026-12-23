@@ -30,6 +30,7 @@ spec:
                     - known-hosts
                     - wireguard
                     - talos
+                    - opaque
                   type: string
               required:
                 - type

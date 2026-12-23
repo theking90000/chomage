@@ -209,6 +209,15 @@ func (s *Session) read(c instance.Config) error {
 		if name == "git-writer" && k.Type == "ssh" && roles[name] == "" {
 			continue
 		}
+		if k.Type == "opaque" {
+			// Verify at unlock, without retaining any bytes for runtime use.
+			value, err := s.openOpaque(name)
+			clear(value)
+			if err != nil {
+				return fmt.Errorf("cannot verify opaque Key/%s", name)
+			}
+			continue
+		}
 		shared := name == "git-reader" || k.Type == "registry" || k.Type == "wireguard" && name != "recovery-wireguard"
 		count := 1
 		if shared {
