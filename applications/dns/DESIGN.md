@@ -1,6 +1,14 @@
 # DNS
 
-**Status** — The optional [DNS chart](chart/) supplies declaration checks and status for Cloudflare A and AAAA sets. [Installation and limitations](docs/README.md) describe this release. The product does not publish DNS records. The [read-only verification harness](VERIFICATION.md) and [lifecycle comparison](plan/lifecycle.go) exercise prerequisites for future publication. Restricted credential delivery, enforceable ownership during writes, safe source recovery and live lifecycle evidence remain open.
+**Status** — The optional [DNS chart](chart/) supplies declaration checks and status for Cloudflare A and AAAA sets. The product does not publish DNS records. The [read-only verification harness](VERIFICATION.md) and [lifecycle comparison](plan/lifecycle.go) exercise prerequisites for future publication. Restricted credential delivery, enforceable ownership during writes, safe source recovery and live lifecycle evidence remain open.
+
+The [user guide](docs/README.md) defines the intended behavior. For [DNS implementation #77](https://github.com/theking90000/chomage/issues/77), verify these outcomes before claiming delivery.
+
+| Public outcome | Current gap | Acceptance check |
+| --- | --- | --- |
+| Declare A, AAAA, CNAME, TXT and SRV records | The schema admits only A and AAAA, limits values to 45 characters and rejects service labels with underscores. | Admit the [record examples](docs/resources/dns-record.md), reject conflicting aliases and preserve TXT segments and SRV fields through changes and withdrawal. |
+| Publish and maintain each set | The controller reports proposals. It has no credential binding, writer or live provider evidence. | Verify the exact owned set, repair drift and expire readiness when verification stops. |
+| Remove one contribution or recover after interruption | The lifecycle comparison runs offline. | Preserve other answers, verify final absence and prove that an incomplete restore cannot trigger deletion. |
 
 ## 1. Role and design decisions
 
@@ -51,7 +59,7 @@ Plural `dnsrecords`, CRD `dnsrecords.dns.chomage.dev`. Flux maintains handwritte
 | Spec field | Wire type | Contract |
 | --- | --- | --- |
 | `domain` | string | Required full owner name, including the zone apex when appropriate |
-| `type` | string | Required immutable `A` or `AAAA` |
+| `type` | string | Required immutable `A`, `AAAA`, `CNAME`, `TXT` or `SRV` |
 | `value` | string | Required data (RDATA) for exactly one record of the specified type |
 | `zone` | string | Optional DNSZone name. Omit for automatic selection |
 
@@ -59,11 +67,11 @@ Plural `dnsrecords`, CRD `dnsrecords.dns.chomage.dev`. Flux maintains handwritte
 
 The chart schemas admit lowercase ASCII hostnames without a trailing dot, 1–63 octets per label and at most 253 characters overall. The planner also checks that the type-specific marker fits. The two supported address families use Go `net/netip`. Reject scopes, family mismatches and IPv4-mapped IPv6. Deduplicate equivalent values across declarations and sort the canonical answers deterministically. Preserve submitted spelling in Git. Leave TTL to ExternalDNS for the whole set.
 
-Wildcards, aliases, service records and user TXT data remain unsupported. Any future extension needs a verified round trip through creation, change and withdrawal. For TXT preserve explicit segments, whitespace and content, distinguishing multiple segments of one answer from multiple answers. See the [provider checks](VERIFICATION.md).
+Reject wildcards. Require absolute domain names in CNAME and SRV data and allow service and protocol labels in SRV owners. Each type needs a verified round trip through creation, change and withdrawal. For TXT preserve explicit segments, whitespace and content, distinguishing multiple segments of one answer from multiple answers. See the [provider checks](VERIFICATION.md).
 
 ### Concurrent contributions
 
-Combine all declarations in each candidate set. An invalid contributor blocks its peers. Future publication must also authorize handwritten and controller-derived claims independently. Keep each UID independently even when values coincide. Distinct address targets form a union. Any future alias support must flag two distinct CNAME targets as a conflict and preserve the last verified publication. Check incompatible types across the entire owner name in the same zone. Never merge foreign provider data. Each contributor can withdraw only its own requirement.
+Combine all declarations in each candidate set. An invalid contributor blocks its peers. Future publication must also authorize handwritten and controller-derived claims independently. Keep each UID independently even when values coincide. Distinct address targets form a union. Flag two distinct CNAME targets as a conflict and preserve the last verified publication. Check incompatible types across the entire owner name in the same zone. Never merge foreign provider data. Each contributor can withdraw only its own requirement.
 
 ### DNSZone
 
@@ -202,4 +210,4 @@ The smallest additional workload contract would bind the approved writer image, 
 
 Even those changes cannot make the [current backend](VERIFICATION.md#recovery-gate-and-remaining-blockers) safe. ExternalDNS would have to reject incomplete snapshots on every pass and its provider adapter would have to enforce the ownership precondition through each write and retry. Keep publication disabled until those behaviors and live lifecycle evidence are available.
 
-For this release follow [diagnosis and removal](docs/README.md). For any future writer, retire records and verify cleanup before removing bindings, credentials, controllers or grants. Preserve the private checkout, encrypted Keys and independent provider access. Require fresh approval after cluster loss even when the ownership identity survives.
+For a publishing installation, retire records and verify cleanup before removing bindings, credentials, controllers or grants. Preserve the private checkout, encrypted Keys and independent provider access. Require fresh approval after cluster loss even when the ownership identity survives.
