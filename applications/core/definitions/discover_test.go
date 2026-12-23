@@ -48,6 +48,9 @@ func TestDiscoverProvider(t *testing.T) {
 		{"foreign CRD", func(m fixture) {
 			nestedMap(m["CustomResourceDefinition"], "metadata", "labels")[coreapi.ApplicationUIDLabel] = "other"
 		}, false, true},
+		{"bootstrap dependency in public inventory", func(m fixture) {
+			nestedMap(m["CustomResourceDefinition"], "metadata", "labels")["chomage.dev/owner"] = "bootstrap"
+		}, false, true},
 		{"other sync", func(m fixture) {
 			nestedMap(m["CustomResourceDefinition"], "metadata", "labels")["kustomize.toolkit.fluxcd.io/name"] = "other"
 		}, false, true},
