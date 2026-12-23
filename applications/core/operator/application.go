@@ -6,6 +6,7 @@ import (
 	"time"
 
 	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -16,6 +17,7 @@ import (
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/distribution"
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	fluxsource "github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -70,7 +72,12 @@ func applicationInstallerIndex(o client.Object) []string {
 	if o.GetName() == coreapi.PlatformName {
 		return nil
 	}
-	return []string{fluxsource.Application(o.(*object).Object).WorkloadNamespace(o.GetName())}
+	a := fluxsource.Application(o.(*object).Object)
+	targets := []string{a.WorkloadNamespace(o.GetName())}
+	if a.Namespace == "" {
+		targets = append(targets, coreapi.ApplicationNamespace(o.GetName()))
+	}
+	return targets
 }
 
 func (c applicationController) dependency(field string) handler.EventHandler {
@@ -139,29 +146,56 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 	if !fluxsource.SyncedBy(app.Object, coreapi.PlatformName, coreapi.DefaultSync) {
 		return c.status(ctx, app, "ApplicationOwnershipConflict")
 	}
-	target := declaration.WorkloadNamespace(key.Name)
-	if !missing && (controller.SpecString(current, "targetNamespace") != target || controller.SpecString(current, "storageNamespace") != target || controller.SpecString(current, "serviceAccountName") != target) {
-		return c.status(ctx, app, "ReleasePlacementConflict")
-	}
 	if !fluxsource.SyncedBy(registry.Object, coreapi.PlatformName, coreapi.DefaultSync) {
 		return c.status(ctx, app, "RegistryOwnershipConflict")
 	}
 	if ok, err := c.machineReady(ctx, app, declaration); !ok {
 		return err
 	}
-	instance, err := c.authorized(ctx, app, declaration, r, target)
-	if instance == "" {
+	approval, err := c.authorized(ctx, app, declaration, r)
+	if approval == nil {
+		return err
+	}
+	instance := approval.Labels["chomage.dev/instance"]
+	declaration, reads, reason, err := c.resolve(ctx, app, instance, declaration, r, path)
+	if reason != "" {
+		if err != nil {
+			_ = c.status(ctx, app, reason)
+			return err
+		}
+		return c.status(ctx, app, reason)
+	}
+	if reads != "" && !coreapi.ApprovedReads(approval.Data, declaration.Package.Registry, reads) {
+		return c.status(ctx, app, "RegistryUnapproved")
+	}
+	if !missing && declaration.Namespace == "" && controller.SpecString(current, "targetNamespace") == coreapi.ApplicationNamespace(key.Name) {
+		declaration.Namespace = coreapi.IsolatedNamespace
+	}
+	target := declaration.WorkloadNamespace(key.Name)
+	if !missing && (controller.SpecString(current, "targetNamespace") != target || controller.SpecString(current, "storageNamespace") != target || controller.SpecString(current, "serviceAccountName") != target) {
+		return c.status(ctx, app, "ReleasePlacementConflict")
+	}
+	if ok, err := c.installer(ctx, app, declaration, instance, target); !ok {
 		return err
 	}
 	desired := releaseFor(app, declaration, r, path)
-	switch {
-	case missing:
-		err = c.Create(ctx, desired)
-	case !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]):
-		// Preserve Flux finalizers and use the observed resourceVersion for concurrency.
-		current.Object["spec"] = desired.Object["spec"]
-		err = c.Update(ctx, current)
-	default:
+	if missing || !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]) {
+		// Wait for observed withdrawal. Admission also closes the race with a concurrent grant.
+		guard := client.ObjectKey{Namespace: key.Namespace, Name: flux.ReadPrefix + key.Name}
+		if err := c.live.Get(ctx, guard, &rbac.Role{}); err == nil {
+			return c.status(ctx, app, "WaitingForRuntimeWithdrawal")
+		} else if !apierrors.IsNotFound(err) {
+			_ = c.status(ctx, app, "RuntimeAccessUnknown")
+			return controller.Diagnostic("read-runtime-guard", err)
+		}
+		if missing {
+			err = c.Create(ctx, desired)
+		} else {
+			// Preserve Flux finalizers and use the observed resourceVersion for concurrency.
+			current.Object["spec"] = desired.Object["spec"]
+			err = c.Update(ctx, current)
+		}
+	} else {
 		digest := definitions.Digest(current.Object, declaration.Digest)
 		definitions := "WaitingForDefinitions"
 		if digest != "" {
@@ -182,6 +216,16 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 			}
 			if definitions != "" {
 				return c.status(ctx, app, definitions)
+			}
+			if reads != "" {
+				ready, err := c.readsReady(ctx, app, instance, declaration.Package.Registry, reads)
+				if err != nil {
+					_ = c.status(ctx, app, "RuntimeAccessUnknown")
+					return controller.Diagnostic("read-runtime-grant", err)
+				}
+				if !ready {
+					return c.status(ctx, app, "WaitingForRuntimeAccess")
+				}
 			}
 			return c.status(ctx, app, "ReleaseReady")
 		case fluxsource.Stalled:
@@ -204,35 +248,39 @@ func (c applicationController) reconcile(ctx context.Context, app *object) error
 
 // Read the actual bootstrap decision. Registry status is diagnostic and
 // cannot authorize a release or conceal a failed Helm installation.
-func (c applicationController) authorized(ctx context.Context, app *object, a coreapi.Application, r coreapi.Registry, target string) (string, error) {
+func (c applicationController) authorized(ctx context.Context, app *object, a coreapi.Application, r coreapi.Registry) (*core.ConfigMap, error) {
 	var approval core.ConfigMap
 	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: coreapi.RegistryApprovals}
 	err := c.live.Get(ctx, key, &approval)
 	if state, reason, _ := fluxsource.RegistryApproval(&approval, err, a.Package, r); state != "True" {
 		if client.IgnoreNotFound(err) != nil {
 			_ = c.status(ctx, app, reason)
-			return "", controller.Diagnostic("read-approval", err)
+			return nil, controller.Diagnostic("read-approval", err)
 		}
-		return "", c.status(ctx, app, reason)
+		return nil, c.status(ctx, app, reason)
 	}
-	key.Name = target
+	return &approval, nil
+}
+
+func (c applicationController) installer(ctx context.Context, app *object, a coreapi.Application, instance, target string) (bool, error) {
+	key := client.ObjectKey{Namespace: app.GetNamespace(), Name: target}
 	installer := controller.Resource("ServiceAccount")
 	if err := c.live.Get(ctx, key, installer); apierrors.IsNotFound(err) {
-		return "", c.status(ctx, app, "WaitingForInstaller")
+		return false, c.status(ctx, app, "WaitingForInstaller")
 	} else if err != nil {
 		_ = c.status(ctx, app, "InstallerReadFailed")
-		return "", controller.Diagnostic("read-installer", err)
+		return false, controller.Diagnostic("read-installer", err)
 	}
 	labels := installer.GetLabels()
 	if installer.GetUID() == "" || installer.GetResourceVersion() == "" || installer.GetDeletionTimestamp() != nil ||
-		labels["chomage.dev/owner"] != coreapi.WorkloadOwner || labels["chomage.dev/instance"] != approval.Labels["chomage.dev/instance"] ||
+		labels["chomage.dev/owner"] != coreapi.WorkloadOwner || labels["chomage.dev/instance"] != instance ||
 		installer.Object["automountServiceAccountToken"] != false {
-		return "", c.status(ctx, app, "InstallerOwnershipConflict")
+		return false, c.status(ctx, app, "InstallerOwnershipConflict")
 	}
 	if a.Namespace == coreapi.IsolatedNamespace && labels[coreapi.ApplicationUIDLabel] != string(app.GetUID()) {
-		return "", c.status(ctx, app, "WaitingForInstaller")
+		return false, c.status(ctx, app, "WaitingForInstaller")
 	}
-	return approval.Labels["chomage.dev/instance"], nil
+	return true, nil
 }
 
 // A bad reference never authorizes a change to the last owned release.

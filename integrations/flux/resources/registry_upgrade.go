@@ -12,6 +12,7 @@ import (
 // current renderer. Preserve distribution-specific rules and instance IDs.
 // The delivery planner compares the whole object before replacing its spec.
 func BeforeDelegation(o kubernetes.Object) (kubernetes.Object, bool) {
+	o, _ = BeforePackageResolution(o)
 	type fields = kubernetes.Fields
 	if o.Kind != "ValidatingAdmissionPolicy" && o.Kind != "ValidatingAdmissionPolicyBinding" {
 		return o, false
@@ -51,5 +52,30 @@ object.spec.sourceRef.kind=='OCIRepository' && object.spec.sourceRef.name==objec
 	rule := maps.Clone(spec["validations"].([]fields)[0])
 	rule["expression"] = strings.Replace(rule["expression"].(string), current, previous, 1)
 	spec["validations"] = []fields{rule}
+	return o, true
+}
+
+// BeforePackageResolution recognizes only the exact preceding policy.
+func BeforePackageResolution(o kubernetes.Object) (kubernetes.Object, bool) {
+	type fields = kubernetes.Fields
+	if o.Kind != "ValidatingAdmissionPolicy" {
+		return o, false
+	}
+	var replace *strings.Replacer
+	switch o.Metadata.Name {
+	case DefinitionSourcePolicy:
+		replace = strings.NewReplacer(packageSourceNames, publisherSourceName, packageValidation(), sourceValidation())
+	case AccessController + "-roles":
+		replace = strings.NewReplacer(readRole, "")
+	case AccessController + "-rolebindings":
+		replace = strings.NewReplacer(runtimeBindingName, providerBindingName)
+	default:
+		return o, false
+	}
+	spec := maps.Clone(o.Fields["spec"].(fields))
+	rule := maps.Clone(spec["validations"].([]fields)[0])
+	rule["expression"] = replace.Replace(rule["expression"].(string))
+	spec["validations"] = []fields{rule}
+	o.Fields = fields{"spec": spec}
 	return o, true
 }

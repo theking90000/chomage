@@ -43,7 +43,7 @@ func accessResources(c instance.Config) []kubernetes.Object {
 		fields{"apiGroups": []string{accessRBAC}, "resources": []string{"roles"}, "verbs": []string{"list", "create", "update", "delete", "bind", "escalate"}},
 		fields{"apiGroups": []string{accessRBAC}, "resources": []string{"rolebindings"}, "verbs": []string{"list", "create", "delete"}},
 	)
-	objects := WorkloadRoles()
+	objects := append(WorkloadRoles(), delegatedPolicies(c.Cluster.Trust.SystemUID)...)
 	objects = append(objects,
 		kubernetes.Resource("v1", "ServiceAccount", coreapi.OperatorNamespace, name, fields{"automountServiceAccountToken": true}),
 		kubernetes.Resource(accessAPI, "Role", apps, name, fields{"rules": local}),
@@ -87,6 +87,25 @@ var publisherRoleGroups = `(!r.apiGroups[0].matches(` + externalGroupPattern + `
        variables.target.metadata.labels['chomage.dev/api-publisher']==params.data['group.'+r.apiGroups[0]]))))) &&
   `
 
+const providerBindingName = `variables.target.metadata.name=='chomage-api-'+variables.target.metadata.labels['chomage.dev/application']`
+const readName = `variables.target.metadata.name=='` + ReadPrefix + `'+variables.target.metadata.labels['chomage.dev/application'] &&
+ variables.target.metadata.labels['chomage.dev/runtime-grant']=='true'`
+const runtimeBindingName = "(" + providerBindingName + " || (" + readName + "))"
+const readIndex = `params.data[variables.target.metadata.labels['chomage.dev/registry']+'.reads']`
+const readRole = `
+ request.namespace=='chomage-apps' && ` + readName + ` &&
+ (request.operation=='DELETE' || (size(variables.target.rules)>0 &&
+ variables.target.rules.all(r,
+  size(r.apiGroups)==1 && r.apiGroups[0].matches('^[a-z0-9.-]+$') &&
+  (!has(r.nonResourceURLs) || size(r.nonResourceURLs)==0) &&
+  size(r.resources)>0 && size(r.verbs)>0 &&
+  r.resources.all(res, res.matches('^[a-z0-9-]+$') &&
+   r.verbs.all(v, v in ['get','list','watch'] &&
+    (` + readIndex + `.contains('|'+r.apiGroups[0]+'/'+res+'/'+v+'/|') ||
+     (has(r.resourceNames) && size(r.resourceNames)>0 &&
+      r.resourceNames.all(n, n.matches('^[a-z0-9.-]+$') &&
+       ` + readIndex + `.contains('|'+r.apiGroups[0]+'/'+res+'/'+v+'/'+n+'|'))))))))) ||`
+
 var accessPolicies = []struct {
 	group, resource, scope string
 	operations             []string
@@ -112,10 +131,10 @@ var accessPolicies = []struct {
    variables.target.roleRef.name==variables.target.metadata.name &&
    ((variables.target.metadata.name=='` + ExtensionReconciler + `' && variables.target.subjects[0].namespace=='chomage-sync' &&
      variables.target.subjects[0].name=='` + ExtensionReconciler + `') ||
-    (variables.target.metadata.name=='chomage-api-'+variables.target.metadata.labels['chomage.dev/application'] &&
+    (` + runtimeBindingName + ` &&
      variables.target.subjects[0].namespace=='chomage-app-'+variables.target.metadata.labels['chomage.dev/application'] &&
      variables.target.subjects[0].name=='chomage-app-'+variables.target.metadata.labels['chomage.dev/application-uid']))))`},
-	{accessRBAC, "roles", "Namespaced", []string{"CREATE", "UPDATE", "DELETE"}, `
+	{accessRBAC, "roles", "Namespaced", []string{"CREATE", "UPDATE", "DELETE"}, readRole + `
  request.namespace=='chomage-apps' && size(variables.target.rules)>0 &&
  variables.target.rules.all(r,
   size(r.apiGroups)==1 && r.apiGroups[0].matches('^[a-z0-9-]+([.][a-z0-9-]+)+$') &&

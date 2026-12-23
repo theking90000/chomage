@@ -13,8 +13,6 @@ import (
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/util/validation"
-	strict "sigs.k8s.io/json"
 
 	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/applications/core/definitions"
@@ -28,53 +26,16 @@ import (
 )
 
 const (
-	runtimeRules = "chomage.dev/runtime-rules"
+	runtimeRules = coreapi.RuntimeAnnotation
 	runtimePin   = "chomage.dev/runtime-digest"
 	runtimeSpec  = "chomage.dev/release-spec"
 )
 
-var errRuntimeRules = errors.New("expected explicit get, list or watch rules on declaration resources other than Keys, without subresources or wildcards")
-var errRuntimeTarget = errors.New("runtime read requires a verified, established declaration API")
+var errRuntimeRules = coreapi.ErrRuntimeRules
+var errRuntimeTarget = coreapi.ErrRuntimeTarget
 
-// Accept native PolicyRule JSON, never manifests or subjects. RBAC alone
-// cannot constrain a patch to a finalizer or a write to an owned child.
 func readRules(raw string, selected *catalog.Catalog) ([]rbacv1.PolicyRule, error) {
-	if len(raw) > 16384 {
-		return nil, errRuntimeRules
-	}
-	var rules []rbacv1.PolicyRule
-	problems, err := strict.UnmarshalStrict([]byte(raw), &rules)
-	if err != nil || len(problems) > 0 || rules == nil || len(rules) > 32 {
-		return nil, errRuntimeRules
-	}
-	for _, r := range rules {
-		if len(r.APIGroups) != 1 || len(r.Resources) == 0 || len(r.Verbs) == 0 || r.NonResourceURLs != nil || r.ResourceNames != nil && len(r.ResourceNames) == 0 {
-			return nil, errRuntimeRules
-		}
-		for _, verb := range r.Verbs {
-			if verb != "get" && verb != "list" && verb != "watch" {
-				return nil, errRuntimeRules
-			}
-		}
-		for _, name := range r.ResourceNames {
-			if len(validation.IsDNS1123Subdomain(name)) != 0 {
-				return nil, errRuntimeRules
-			}
-		}
-		group := r.APIGroups[0]
-		for _, resource := range r.Resources {
-			if group == coreapi.Group && resource == "keys" || len(validation.IsDNS1123Label(resource)) != 0 {
-				return nil, errRuntimeRules
-			}
-			if !slices.Contains(selected.GroupResources(group), resource) {
-				if catalog.ExternalGroup(group) {
-					return nil, errRuntimeTarget
-				}
-				return nil, errRuntimeRules
-			}
-		}
-	}
-	return rules, nil
+	return coreapi.RuntimeReads(raw, selected)
 }
 
 func (k client) requestedRules(ctx context.Context, raw string) ([]rbacv1.PolicyRule, error) {
@@ -154,6 +115,28 @@ func (k client) previousGrant(name string, live map[string]kubernetes.Fields) (r
 func (k client) chartAnnotations(ctx context.Context, name string) (map[string]string, error) {
 	pin := k.config.Applications[name]
 	r := k.config.Registries[pin.Package.Registry]
+	if pin.Namespace == "" {
+		// Only an authenticated manifest can imply an isolated upstream consumer.
+		pkg, err := k.get(ctx, kubernetes.Resource("source.toolkit.fluxcd.io/v1", "OCIRepository", coreapi.DefaultWorkloads, definitions.PackageName(name), nil))
+		if err != nil {
+			return nil, err
+		}
+		if field(pkg, "status", "artifact", "metadata", release.UpstreamCRDs) == "" {
+			return nil, nil
+		}
+		app, err := k.get(ctx, kubernetes.Resource(distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, name, nil))
+		if err != nil {
+			return nil, err
+		}
+		if !source.SyncedBy(app, flux.Binding, coreapi.DefaultSync) || !source.SameApplication(pin, source.Application(app)) {
+			return nil, errConcurrent
+		}
+		resolved, _, reason := definitions.ResolvePackage(pkg, name, field(app, "metadata", "uid"), k.config.Cluster.Trust.SystemUID, pin, r)
+		if reason != "" || resolved.Namespace != coreapi.IsolatedNamespace {
+			return nil, errRole
+		}
+		pin = resolved
+	}
 	// Do not contact a new source with a pull credential until bootstrap
 	// has verified its approval for this revision.
 	approval := kubernetes.Resource("v1", "ConfigMap", coreapi.DefaultWorkloads, coreapi.RegistryApprovals, nil)
@@ -208,6 +191,9 @@ func (k client) selectedRelease(name, uid string) (runtimeGrant, error) {
 	pin := k.config.Applications[name]
 	g := runtimeGrant{name: name, uid: uid, digest: pin.Digest}
 	r := k.config.Registries[pin.Package.Registry]
+	if _, upstream := k.charts[name][release.UpstreamCRDs]; upstream && pin.Namespace == "" {
+		pin.Namespace = coreapi.IsolatedNamespace
+	}
 	path, ok := r.Path(pin.Package)
 	if !ok || !coreapi.Digest(pin.Digest) || pin.Namespace != coreapi.IsolatedNamespace || !coreapi.UUID(uid) {
 		return g, errRole
@@ -282,7 +268,7 @@ func (k client) planRuntimeGrant(ctx context.Context, name string, live map[stri
 		}
 	}
 	pin := k.config.Applications[name]
-	if pin.Namespace != coreapi.IsolatedNamespace || pin.Digest == "" {
+	if len(k.config.Registries[pin.Package.Registry].RuntimeRules) > 0 || pin.Namespace != coreapi.IsolatedNamespace || pin.Digest == "" {
 		withdraw()
 		return nil
 	}

@@ -28,6 +28,9 @@ func checkRegistryChanges(current, desired kubernetes.Fields) error {
 		if raw := field(current, name+".apiGroups"); raw != "" && json.Unmarshal([]byte(raw), &r.APIGroups) != nil {
 			return errRole
 		}
+		if raw := field(current, name+".runtimeRules"); raw != "" && json.Unmarshal([]byte(raw), &r.RuntimeRules) != nil {
+			return errRole
+		}
 		if !r.Valid() {
 			return errRole
 		}
@@ -77,6 +80,20 @@ func (a action) delegations() (added, removed map[string]string) {
 func (a action) delegationReview() string {
 	added, removed := a.delegations()
 	var changes []string
+	if a.object.Kind == "ConfigMap" && a.object.Metadata.Name == coreapi.RegistryApprovals {
+		next := child(a.object.Fields, "data")
+		for _, data := range []kubernetes.Fields{a.previousApproval, next} {
+			for _, key := range slices.Sorted(maps.Keys(data)) {
+				if name, ok := strings.CutSuffix(key, ".runtimeRules"); ok && next[key] != a.previousApproval[key] {
+					verb := "withdraw"
+					if data[key] == next[key] {
+						verb = "delegate"
+					}
+					changes = append(changes, verb+" declaration reads for every chart in Registry/"+name+" ("+field(data, name)+") "+field(data, key))
+				}
+			}
+		}
+	}
 	for _, group := range slices.Sorted(maps.Keys(removed)) {
 		changes = append(changes, "withdraw "+group+" from "+removed[group])
 	}

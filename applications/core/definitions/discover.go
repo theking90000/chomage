@@ -197,6 +197,19 @@ func providerDefinitions(ctx context.Context, base *catalog.Catalog, get Get, ap
 	}
 	release := nestedMap(hr, "spec")
 	expected := ChartSource(coreapi.Application{Package: a, Version: version, Digest: pin}, reg, path)
+	if pin == "" && !reflect.DeepEqual(release["chart"], expected) {
+		meta, err := child("source.toolkit.fluxcd.io/v1", "OCIRepository", PackageName(name))
+		if err != nil {
+			return nil, err
+		}
+		ns, _ := nestedMap(app, "spec")["namespace"].(string)
+		resolved, _, reason := ResolvePackage(meta, name, uid, instance, coreapi.Application{Package: a, Version: version, Namespace: ns}, reg)
+		if reason != "" {
+			return nil, errors.New("waiting for selected package")
+		}
+		pin = resolved.Digest
+		expected = ChartSource(resolved, reg, path)
+	}
 	digest := Digest(hr, pin)
 	if digest == "" || !reflect.DeepEqual(release["chart"], expected) || release["chartRef"] != nil || release["suspend"] == true {
 		return nil, errors.New("waiting for selected chart")
@@ -269,7 +282,11 @@ func Ready(src, ks map[string]any, digest string) bool {
 	if !coreapi.Digest(digest) || nestedMap(src, "status", "artifact")["revision"] != digest || nestedMap(ks, "status")["lastAppliedRevision"] != digest {
 		return false
 	}
-	for _, obj := range []map[string]any{src, ks} {
+	return current(src, ks)
+}
+
+func current(objects ...map[string]any) bool {
+	for _, obj := range objects {
 		generation := nestedMap(obj, "metadata")["generation"]
 		if !positiveGeneration(generation) || nestedMap(obj, "status")["observedGeneration"] != generation {
 			return false

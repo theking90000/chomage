@@ -85,6 +85,9 @@ func ApplicationNamespace(application string) string { return ApplicationPrefix 
 func ValidateApplications(git *GitOps, applications map[string]Application, registries map[string]Registry, machines map[string]Machine) error {
 	groups := map[string]string{}
 	for name, r := range registries {
+		if !r.validReads() {
+			return fmt.Errorf("Registry/%s runtimeRules requires explicit declaration read rules, excluding Keys", name)
+		}
 		if !Name(name) || !r.Valid() {
 			return errors.New("Registry needs a valid name and repository prefix, with apiGroups mapping unused single-label chomage.dev subgroups to relative chart paths")
 		}

@@ -20,7 +20,6 @@ spec:
     registry: chomage
     name: charts/dns
   version: 1.0.0
-  namespace: isolated
 ```
 
 DNS bundles ExternalDNS and owns its version, configuration, upgrades and removal. Users supply their zones, records, credentials and any required approvals. With only the Registry present, no DNS controller, writer or DNS-specific grant should appear.
@@ -73,6 +72,8 @@ Make domain decisions once in the Application using current observations. For ex
 ### Derived objects and access
 
 Keep durable choices in instance Git. Reconstruct generated children through the Kubernetes API. Avoid per-kind Git exclusion logic. Enforce ownership and authority where writes take effect. For example, a DNSEndpoint in the ordinary declaration namespace must have no effect on a writer watching a dedicated source namespace. [#75](https://github.com/theking90000/chomage/issues/75) tracks approved upstream definitions and scoped writers. Never relax protected API groups to install a dependency.
+
+Keep shared placement by default. When the chart needs its own runtime identity, publish `chomage.dev/isolated: 'true'` on the OCI manifest. A nonempty `chomage.dev/runtime-rules` request already requires isolation. Keep those declaration reads within the [Registry’s approved rules](../../docs/resources/core/registry.md#runtime-access).
 
 Start with the existing isolated provider grants for observing its definitions and reporting status. Describe additional access using native Kubernetes RBAC rules, including the subject, namespace, API groups, resources, subresources and verbs. Keep Git editing separate. [#72](https://github.com/theking90000/chomage/issues/72) tracks package requests, administrator approval and UID-specific enforcement. Verify that upgrades cannot expand authority silently and a replacement cannot inherit grants.
 

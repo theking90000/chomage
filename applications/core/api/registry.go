@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	strict "sigs.k8s.io/json"
+
 	"github.com/theking90000/chomage/configuration/catalog"
 )
 
@@ -35,9 +37,10 @@ func (r Registry) Path(p Package) (string, bool) {
 
 // Repository is a registry host and path prefix, without a scheme, tag or digest.
 type Registry struct {
-	Repository string            `yaml:"repository"`
-	Credential string            `yaml:"credential,omitempty"`
-	APIGroups  map[string]string `yaml:"apiGroups,omitempty"`
+	Repository   string            `yaml:"repository"`
+	Credential   string            `yaml:"credential,omitempty"`
+	RuntimeRules []RuntimeRule     `yaml:"runtimeRules,omitempty"`
+	APIGroups    map[string]string `yaml:"apiGroups,omitempty"`
 }
 
 // RegistryFromSpec is shared by every reader of live Registry declarations.
@@ -59,6 +62,16 @@ func RegistryFromSpec(spec map[string]any) (Registry, bool) {
 			r.APIGroups[group], _ = chart.(string)
 		}
 	}
+	if raw, ok := spec["runtimeRules"]; ok {
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return Registry{}, false
+		}
+		problems, err := strict.UnmarshalStrict(data, &r.RuntimeRules)
+		if err != nil || len(problems) != 0 || r.RuntimeRules == nil {
+			return Registry{}, false
+		}
+	}
 	return r, r.Valid()
 }
 
@@ -68,7 +81,7 @@ func (r Registry) Host() string {
 }
 
 func (r Registry) Valid() bool {
-	if len(r.APIGroups) > 64 {
+	if !r.validReads() || len(r.APIGroups) > 64 {
 		return false
 	}
 	for group, chart := range r.APIGroups {
@@ -129,6 +142,11 @@ func (r Registry) Publisher(p Package) string {
 // and its admission indexes change together in one conditional write.
 func (r Registry) Approval(name string) map[string]string {
 	data := map[string]string{name: r.Repository, name + ".credential": r.Credential}
+	if len(r.RuntimeRules) > 0 {
+		raw, _ := json.Marshal(r.RuntimeRules)
+		data[name+".runtimeRules"] = string(raw)
+		data[name+".reads"] = r.readIndex()
+	}
 	if len(r.APIGroups) > 0 {
 		groups, _ := json.Marshal(r.APIGroups)
 		data[name+".apiGroups"] = string(groups)
@@ -145,7 +163,7 @@ func (r Registry) Approval(name string) map[string]string {
 // A public Registry has an explicit empty credential. Missing approval
 // cannot silently downgrade an authenticated source to anonymous access.
 func ApprovedRegistry(data map[string]string, name string, r Registry) bool {
-	if !r.Valid() || !Name(name) || len(r.APIGroups) == 0 && data[name+".apiGroups"] != "" {
+	if !r.Valid() || !Name(name) || len(r.RuntimeRules) == 0 && (data[name+".runtimeRules"] != "" || data[name+".reads"] != "") || len(r.APIGroups) == 0 && data[name+".apiGroups"] != "" {
 		return false
 	}
 	for key, expected := range r.Approval(name) {
@@ -164,6 +182,9 @@ func ApprovedPackage(data map[string]string, p Package, r Registry) bool {
 	}
 	approved := Registry{Repository: r.Repository, Credential: r.Credential}
 	if groups := data[p.Registry+".apiGroups"]; groups != "" && json.Unmarshal([]byte(groups), &approved.APIGroups) != nil {
+		return false
+	}
+	if raw := data[p.Registry+".runtimeRules"]; raw != "" && json.Unmarshal([]byte(raw), &approved.RuntimeRules) != nil {
 		return false
 	}
 	if !ApprovedRegistry(data, p.Registry, approved) {

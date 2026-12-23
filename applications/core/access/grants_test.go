@@ -116,7 +116,7 @@ func testProviderGrants(t *testing.T, delegated bool) {
 	sync := ready("Kustomization", flux.ExtensionBinding, "stale")
 	writes := 0
 	api := fakeWorkloads(t, &writes, app, registry, approvals, ready("GitRepository", flux.Binding, revision), ready("Kustomization", flux.Binding, revision), sync)
-	apps, ids, err := trustedApplications(ctx, api, grantInstance)
+	apps, ids, err := trustedApplications(ctx, api, grantInstance, map[string]readRequest{})
 	if err != nil || ids["web"] != grantUID {
 		t.Fatal("missing trusted provider", err)
 	}
@@ -219,7 +219,7 @@ func testProviderGrants(t *testing.T, delegated bool) {
 	complete := false
 	run := func() map[string]apiGrant {
 		t.Helper()
-		if err := reconcileGrants(ctx, api, api, grantInstance, apps, ids, selected, complete); err != nil {
+		if err := reconcileGrants(ctx, api, api, grantInstance, apps, ids, nil, selected, complete); err != nil {
 			t.Fatal(err)
 		}
 		result, err := observedGrants(ctx, api, grantInstance)
@@ -249,10 +249,10 @@ func testProviderGrants(t *testing.T, delegated bool) {
 		t.Fatal(err)
 	}
 	selected = distribution.Catalog()
-	if err := reconcileGrants(ctx, api, api, grantInstance, apps, ids, selected, complete); err == nil {
+	if err := reconcileGrants(ctx, api, api, grantInstance, apps, ids, nil, selected, complete); err == nil {
 		t.Fatal("accepted a stale identity")
 	}
-	apps, ids, err = trustedApplications(ctx, api, grantInstance)
+	apps, ids, err = trustedApplications(ctx, api, grantInstance, map[string]readRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,5 +284,108 @@ func TestRejectAdditionalBinding(t *testing.T) {
 	live := fakeWorkloads(t, new(int), b)
 	if _, err := observedGrants(t.Context(), live, grantInstance); err == nil {
 		t.Fatal("accepted a dormant binding to a managed role")
+	}
+}
+
+func TestRegistryRuntimeReads(t *testing.T) {
+	ctx := t.Context()
+	type fields = map[string]any
+	const repo = "example.org/charts"
+	const raw = `[{"apiGroups":["chomage.dev"],"resources":["machines"],"verbs":["get"],"resourceNames":["one"]}]`
+	digest := "sha256:" + strings.Repeat("a", 64)
+	obj := func(kind, name string) *unstructured.Unstructured {
+		o := controller.Resource(kind)
+		o.SetName(name)
+		o.SetNamespace(coreapi.DefaultWorkloads)
+		o.SetUID(grantUID)
+		o.SetGeneration(1)
+		o.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": flux.Binding, "kustomize.toolkit.fluxcd.io/namespace": coreapi.DefaultSync})
+		return o
+	}
+	reg := obj("Registry", "packages")
+	reg.Object["spec"] = fields{"repository": repo, "runtimeRules": []any{fields{"apiGroups": []any{coreapi.Group}, "resources": []any{"machines"}, "verbs": []any{"get", "list"}}}}
+	r, ok := coreapi.RegistryFromSpec(reg.Object["spec"].(fields))
+	if !ok {
+		t.Fatal("invalid Registry")
+	}
+	approval := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: coreapi.RegistryApprovals, Namespace: coreapi.DefaultWorkloads, UID: grantInstance, Labels: map[string]string{flux.OwnerLabel: flux.Owner, flux.InstanceLabel: grantInstance}}, Data: r.Approval("packages")}
+	app := obj("Application", "web")
+	app.Object["spec"] = fields{"version": "1.0.0", "package": fields{"registry": "packages", "name": "http"}}
+	a := coreapi.Application{Package: coreapi.Package{Registry: "packages", Name: "http"}, Version: "1.0.0"}
+	pkg := obj("OCIRepository", definitions.PackageName("web"))
+	pkg.SetLabels(map[string]string{coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: grantUID, coreapi.RegistryLabel: "packages", flux.InstanceLabel: grantInstance})
+	pkg.Object["spec"] = definitions.PackageSource(a, r, repo+"/http")
+	hr := obj("HelmRelease", "web")
+	for _, o := range []*unstructured.Unstructured{pkg, hr} {
+		o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: app.GetAPIVersion(), Kind: "Application", Name: "web", UID: grantUID, Controller: new(true)}})
+		o.Object["status"] = fields{"observedGeneration": int64(1), "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}}
+	}
+	annotations := fields{coreapi.RuntimeAnnotation: raw}
+	pkg.Object["status"].(fields)["artifact"] = fields{"revision": "1.0.0@" + digest, "metadata": annotations}
+	resolve := func(ns, want string) coreapi.Application {
+		a.Namespace = ns
+		selected, _, reason := definitions.ResolvePackage(pkg.Object, "web", grantUID, grantInstance, a, r)
+		if reason != want {
+			t.Fatalf("got %s, expected %s", reason, want)
+		}
+		return selected
+	}
+	resolve("default", "IsolationRequired")
+	annotations[coreapi.RuntimeAnnotation] = strings.Replace(raw, "get", "watch", 1)
+	resolve("", "RuntimeAccessDenied")
+	delete(annotations, coreapi.RuntimeAnnotation)
+	if resolve("monitoring", "").Namespace != "monitoring" {
+		t.Fatal("lost shared group")
+	}
+	annotations["chomage.dev/isolated"] = "true"
+	if resolve("", "").Namespace != "isolated" {
+		t.Fatal("ignored required isolation")
+	}
+	delete(annotations, "chomage.dev/isolated")
+	annotations[coreapi.RuntimeAnnotation] = raw
+	selected := resolve("", "")
+	if selected.Namespace != "isolated" || selected.Digest != digest {
+		t.Fatal("wrong placement or pin")
+	}
+	hr.Object["spec"] = definitions.ReleaseSpec("web", grantUID, selected, r, repo+"/http")
+	hr.Object["status"].(fields)["lastAttemptedRevisionDigest"] = digest
+	writes := 0
+	api := fakeWorkloads(t, &writes, app, reg, approval, pkg)
+	reconcile := func() apiGrant {
+		t.Helper()
+		if err := reconcileAccess(ctx, api, api); err != nil {
+			t.Fatal(err)
+		}
+		grants, err := observedGrants(ctx, api, grantInstance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return grants[flux.ReadPrefix+"web"]
+	}
+	reconcile()
+	if err := api.Create(ctx, hr); err != nil {
+		t.Fatal(err)
+	}
+	if g := reconcile(); g.role == nil || g.binding != nil {
+		t.Fatal("expected guard before binding")
+	}
+	g := reconcile()
+	if g.binding == nil || g.binding.Subjects[0].Name != coreapi.ApplicationAccount(grantUID) || len(g.role.Rules) != 1 || !reflect.DeepEqual(g.role.Rules[0].ResourceNames, []string{"one"}) {
+		t.Fatal("wrong grant")
+	}
+	before := writes
+	reconcile()
+	if writes != before {
+		t.Fatal("converged grant changed")
+	}
+	app.Object["spec"].(fields)["values"] = fields{"replicas": int64(2)}
+	if err := api.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if g := reconcile(); g.binding != nil || g.role == nil {
+		t.Fatal("upgrade must withdraw binding first")
+	}
+	if g := reconcile(); g.role != nil {
+		t.Fatal("release still held after withdrawal")
 	}
 }

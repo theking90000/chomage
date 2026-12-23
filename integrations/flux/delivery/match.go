@@ -328,7 +328,11 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 	if reflect.DeepEqual(want, got) {
 		return nil, nil
 	}
-	if previous, ok := flux.BeforeDelegation(o); ok {
+	for _, prior := range []func(kubernetes.Object) (kubernetes.Object, bool){flux.BeforePackageResolution, flux.BeforeDelegation} {
+		previous, ok := prior(o)
+		if !ok {
+			continue
+		}
 		before, err := declared(previous)
 		if err != nil {
 			return nil, err

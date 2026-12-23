@@ -79,7 +79,7 @@ request.userInfo.username.startsWith('system:serviceaccount:` + apps + ":" + cor
 		objects = append(objects, PublisherResources(id)...)
 	}
 	for _, rule := range []struct{ group, resource, nameCheck, expr string }{
-		{"source.toolkit.fluxcd.io", "ocirepositories", publisherSourceName, sourceValidation()},
+		{"source.toolkit.fluxcd.io", "ocirepositories", packageSourceNames, packageValidation()},
 		{"kustomize.toolkit.fluxcd.io", "kustomizations", definitionName, syncValidation},
 	} {
 		id := name + "-" + rule.resource
@@ -121,6 +121,16 @@ const publisherSourceName = `(` + definitionName + ` ||
  (object.metadata.name.startsWith('` + coreapi.PublisherPrefix + `') &&
   params.data[object.metadata.name+'.registry'] == variables.registry &&
   params.data[object.metadata.name+'.url'] == object.spec.url))`
+
+const packageName = "object.metadata.name == 'chomage-meta-'+object.metadata.labels['chomage.dev/application']"
+const packageSourceNames = "(" + packageName + " || " + publisherSourceName + ")"
+
+func packageValidation() string {
+	return packageName + " ? (" + trustedSource + ` && object.spec.provider=='generic' &&
+ object.spec.layerSelector.operation=='copy' &&
+ object.spec.layerSelector.mediaType=='application/vnd.cncf.helm.chart.content.v1.tar+gzip' &&
+ !has(object.spec.ignore)) : (` + sourceValidation() + ")"
+}
 
 func sourceValidation() string {
 	return trustedSource + ` && object.spec.provider == 'generic' && has(object.spec.ref.digest) &&

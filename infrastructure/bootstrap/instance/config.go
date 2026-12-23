@@ -14,6 +14,7 @@ import (
 	"github.com/theking90000/chomage/applications/networking/api"
 	"github.com/theking90000/chomage/applications/networking/plan"
 	"github.com/theking90000/chomage/applications/updater/api"
+	"github.com/theking90000/chomage/configuration/catalog"
 	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/distribution"
 )
@@ -154,6 +155,19 @@ func (c Config) validate(draft bool) error {
 	}
 	if err := coreapi.ValidateApplications(c.GitOps, c.Applications, c.Registries, declarations); err != nil {
 		return err
+	}
+	for name, registry := range c.Registries {
+		for _, rule := range registry.RuntimeRules {
+			group := rule.APIGroups[0]
+			if catalog.ExternalGroup(group) {
+				continue
+			}
+			for _, resource := range rule.Resources {
+				if !slices.Contains(distribution.Catalog().GroupResources(group), resource) {
+					return fmt.Errorf("Registry/%s runtimeRules requires a declaration resource, got %s/%s", name, group, resource)
+				}
+			}
+		}
 	}
 	if len(c.Permissions) != 0 && !distribution.Includes("editor") {
 		return errors.New("Permission requires a distribution with the editor")

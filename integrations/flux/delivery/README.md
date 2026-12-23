@@ -73,7 +73,11 @@ Restrict concurrent administration. A privileged actor can imitate managed-field
 
 ## Additional runtime reads
 
-Bootstrap obtains [native rules](../../../docs/resources/core/application.md#additional-runtime-access) from the OCI Helm configuration verified against the selected manifest digest. It compares the Git-owned Application with the live object, checks the exact generated HelmRelease including values and post-renderers, and requires current readiness at that digest. The provider's automatic status grant stays under the access controller.
+The Application controller asks Flux to resolve the selected chart through `chomage-meta-<application>`. Both controllers verify the source and current revision before interpreting OCI manifest annotations. The Application controller pins Helm and the definition source to that digest. Existing releases retain their placement.
+
+When the Registry delegates reads, the access controller verifies the requested subset against the approved rules and established APIs. It creates `chomage-read-<application>` after Helm reports the selected digest ready. On a subsequent pass it verifies the Role and release before binding the UID-specific account. A separate admission policy holds the release until the controller withdraws the binding and Role.
+
+For individual approval, bootstrap obtains [native rules](../../../docs/resources/core/application.md#additional-runtime-access) from the OCI Helm configuration verified against the selected manifest digest. It compares the Git-owned Application with the live object, checks the exact generated HelmRelease including values and post-renderers, and requires current readiness at that digest. The provider's automatic status grant stays under the access controller.
 
 Each `chomage-runtime-<application>` Role doubles as an admission policy parameter. It prevents replacement of the HelmRelease spec or owner while preserving finalizer updates and deletion. Bootstrap probes admission using an allowed and a denied dry run before creating a binding. After interruption it re-observes the Role, checks for unexpected bindings and requires approval before activating access. A missing binding can be repaired. Unrecognized subjects, conflicting field ownership and incomplete lists block the affected change.
 

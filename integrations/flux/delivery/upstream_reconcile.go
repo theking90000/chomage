@@ -35,6 +35,13 @@ func (k client) reconcileUpstream(ctx context.Context, planOnly bool, out *Resul
 	}
 	owners := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(k.config.Applications)) {
+		pin := k.config.Applications[name]
+		delegated := len(k.config.Registries[pin.Package.Registry].RuntimeRules) > 0
+		if name != coreapi.PlatformName && (pin.Namespace == "" || pin.Namespace == coreapi.IsolatedNamespace && delegated) && pin.Digest != "" {
+			if _, err := k.chartAnnotations(ctx, name); err != nil {
+				return err
+			}
+		}
 		if _, ok := k.charts[name][release.UpstreamCRDs]; !ok {
 			continue
 		}

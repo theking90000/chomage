@@ -45,6 +45,15 @@ var registryReasons = map[string]diagnosis{
 }
 
 var applicationReasons = map[string]diagnosis{
+	"WaitingForPackage":            {"Progressing", "Waiting for Flux to resolve the selected chart"},
+	"PackageOwnershipConflict":     {"Blocked", "Verify ownership of the Application package source"},
+	"PackageUnavailable":           {"Unknown", "Check the package OCIRepository and Registry approval"},
+	"IsolationRequired":            {"Blocked", "This chart requires isolation. Remove the shared namespace selection before installation"},
+	"InvalidPackageRequirements":   {"Blocked", "Check the chart's isolation and runtime read annotations"},
+	"RuntimeAccessDenied":          {"Blocked", "Review the requested reads and the approved Registry runtime rules"},
+	"WaitingForRuntimeWithdrawal":  {"Progressing", "Waiting for the previous runtime grant to be withdrawn"},
+	"RuntimeAccessUnknown":         {"Unknown", "Cannot verify the Application runtime grant. Retrying"},
+	"WaitingForRuntimeAccess":      {"Progressing", "Waiting for established declaration APIs and the approved runtime grant"},
 	"WaitingForInstaller":          {"Progressing", "Waiting for the access controller to reconcile the workload installer"},
 	"WaitingForDefinitions":        {"Progressing", "Waiting for Flux to reconcile the chart's resource definitions"},
 	"DefinitionOwnershipConflict":  {"Blocked", "Verify ownership of the Application's definition source and Kustomization"},

@@ -30,6 +30,19 @@ func TestPublisherApproval(t *testing.T) {
 		return kubernetes.Object{}
 	}
 	ordinary := approval()
+	r.RuntimeRules = []coreapi.RuntimeRule{{APIGroups: []string{coreapi.Group}, Resources: []string{"machines"}, Verbs: []string{"get"}}}
+	k.config.Registries["packages"] = r
+	reads := approval()
+	for _, tc := range []struct {
+		before, after kubernetes.Object
+		verb          string
+	}{{ordinary, reads, "delegate"}, {reads, ordinary, "withdraw"}} {
+		change, err := compareObject(k.config, tc.after, serverObject(t, tc.before))
+		if err != nil || change == nil || !strings.Contains(change.description(), tc.verb+" declaration reads for every chart in Registry/packages") || !strings.Contains(change.description(), "machines") {
+			t.Fatal("missing read scope", change, err)
+		}
+	}
+	r.RuntimeRules = nil
 	r.APIGroups = map[string]string{group: "charts/http"}
 	k.config.Registries["packages"] = r
 	approved := approval()
@@ -93,7 +106,11 @@ func TestPublisherLifecycle(t *testing.T) {
 	for _, o := range k.desired() {
 		api.expected[key(o)] = o
 		api.live[key(o)] = serverObject(t, o)
-		if previous, ok := flux.BeforeDelegation(o); ok {
+		for _, prior := range []func(kubernetes.Object) (kubernetes.Object, bool){flux.BeforeDelegation, flux.BeforePackageResolution} {
+			previous, ok := prior(o)
+			if !ok {
+				continue
+			}
 			old := serverObject(t, previous)
 			if a, err := compareObject(k.config, o, old); err != nil || a == nil || a.patch[2]["path"] != "/spec" {
 				t.Fatal("cannot upgrade previous guard", key(o), err)

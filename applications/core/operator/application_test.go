@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/applications/core/definitions"
 	"github.com/theking90000/chomage/integrations/flux/source"
 	"github.com/theking90000/chomage/integrations/kubernetes/controller"
 )
@@ -35,7 +36,7 @@ func TestRetryDiagnostics(t *testing.T) {
 	app.SetGeneration(1)
 	app.Object["spec"] = fields{"package": fields{"registry": "packages", "name": "charts/http"}, "version": "1.0.0"}
 	var readErr error
-	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, packageRegistry(app), applicationInstaller(app), applicationApproval(app)).WithInterceptorFuncs(interceptor.Funcs{
+	api := fake.NewClientBuilder().WithStatusSubresource(app).WithObjects(app, applicationPackage(app), packageRegistry(app), applicationInstaller(app), applicationApproval(app)).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 			if readErr != nil && o.GetObjectKind().GroupVersionKind().Kind == "HelmRelease" {
 				return readErr
@@ -100,6 +101,21 @@ func applicationInstaller(app *object) *object {
 	return sa
 }
 
+var resolvedDigest = "sha256:" + strings.Repeat("b", 64)
+
+func applicationPackage(app *object) *object {
+	a := source.Application(app.Object)
+	pkg := controller.Resource("OCIRepository")
+	pkg.SetNamespace(app.GetNamespace())
+	pkg.SetName(definitions.PackageName(app.GetName()))
+	pkg.SetGeneration(1)
+	pkg.SetLabels(map[string]string{coreapi.RegistryLabel: "packages", coreapi.ApplicationLabel: app.GetName(), coreapi.ApplicationUIDLabel: string(app.GetUID()), "chomage.dev/instance": testApplicationUID})
+	pkg.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: app.GetAPIVersion(), Kind: "Application", Name: app.GetName(), UID: app.GetUID(), Controller: new(true)}})
+	pkg.Object["spec"] = definitions.PackageSource(a, coreapi.Registry{}, "registry.example.org/team/charts/http")
+	pkg.Object["status"] = fields{"observedGeneration": int64(1), "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}, "artifact": fields{"revision": a.Version + "@" + resolvedDigest}}
+	return pkg
+}
+
 func applicationApproval(app *object) *core.ConfigMap {
 	approval := &core.ConfigMap{Data: map[string]string{"packages": "registry.example.org/team", "packages.credential": ""}}
 	approval.Name, approval.Namespace, approval.UID = coreapi.RegistryApprovals, app.GetNamespace(), testApplicationUID
@@ -131,7 +147,7 @@ func TestApplication(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	api := fake.NewClientBuilder().WithStatusSubresource(controller.Resource("Application")).WithObjects(app, packageRegistry(app), applicationApproval(app)).Build()
+	api := fake.NewClientBuilder().WithStatusSubresource(controller.Resource("Application")).WithObjects(app, applicationPackage(app), packageRegistry(app), applicationApproval(app)).Build()
 	c := applicationController{Client: api, live: api}
 	key := client.ObjectKeyFromObject(app)
 	req := ctrl.Request{NamespacedName: key}
@@ -182,7 +198,7 @@ func TestApplication(t *testing.T) {
 	target := coreapi.ApplicationNamespace(key.Name)
 	if !metav1.IsControlledBy(h, app) || spec["serviceAccountName"] != target ||
 		spec["targetNamespace"] != target || spec["storageNamespace"] != target || spec["kubeConfig"] != nil ||
-		spec["values"].(fields)["replicas"] != int64(2) || spec["chart"].(fields)["kind"] != "OCIRepository" || chart["url"] != "oci://registry.example.org/team/charts/http" || chart["ref"].(fields)["tag"] != "1.0.0" || chart["secretRef"] != nil {
+		spec["values"].(fields)["replicas"] != int64(2) || spec["chart"].(fields)["kind"] != "OCIRepository" || chart["url"] != "oci://registry.example.org/team/charts/http" || chart["ref"].(fields)["digest"] != resolvedDigest || chart["secretRef"] != nil {
 		t.Fatal("incorrect release")
 	}
 	patches := spec["postRenderers"].([]any)[0].(fields)["kustomize"].(fields)["patches"].([]any)
@@ -218,7 +234,7 @@ func TestApplication(t *testing.T) {
 		{-1, []any{fields{"type": "Ready", "status": "False", "observedGeneration": int64(2), "reason": "InstallFailed"}, fields{"type": "Reconciling", "status": "True", "observedGeneration": int64(2)}}, "ReleaseNotReady"},
 		{2, []any{ready}, "WaitingForDefinitions"},
 	} {
-		h.Object["status"] = fields{"observedGeneration": tc.observed, "conditions": tc.conditions}
+		h.Object["status"] = fields{"lastAttemptedRevisionDigest": resolvedDigest, "observedGeneration": tc.observed, "conditions": tc.conditions}
 		check(api.Update(ctx, h))
 		reconcile()
 		if got := reason(); got != tc.want {
@@ -231,6 +247,14 @@ func TestApplication(t *testing.T) {
 	updated := readApp()
 	updated.Object["spec"].(fields)["digest"] = digest
 	check(api.Update(ctx, updated))
+	reconcile()
+	if reason() != "WaitingForPackage" {
+		t.Fatal("used stale manifest")
+	}
+	pkg := controller.Resource("OCIRepository")
+	check(api.Get(ctx, client.ObjectKeyFromObject(applicationPackage(app)), pkg))
+	pkg.Object["status"].(fields)["artifact"] = fields{"revision": digest}
+	check(api.Update(ctx, pkg))
 	reconcile()
 	h = get()
 	ref := h.Object["spec"].(fields)["chart"].(fields)["spec"].(fields)["ref"].(fields)
@@ -528,7 +552,7 @@ func TestMachineDependency(t *testing.T) {
 	machine.Object["spec"] = fields{}
 	unavailable := false
 	api := fake.NewClientBuilder().WithIndex(controller.Resource("Application"), "machine", applicationMachines).
-		WithStatusSubresource(app).WithObjects(app, packageRegistry(app), applicationInstaller(app), applicationApproval(app)).WithInterceptorFuncs(interceptor.Funcs{
+		WithStatusSubresource(app).WithObjects(app, applicationPackage(app), packageRegistry(app), applicationInstaller(app), applicationApproval(app)).WithInterceptorFuncs(interceptor.Funcs{
 		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
 			if unavailable && key.Name == "one" {
 				return context.DeadlineExceeded
@@ -641,6 +665,17 @@ func TestRegistryApprovalAndDelivery(t *testing.T) {
 	if err := api.Update(ctx, approval); err != nil {
 		t.Fatal(err)
 	}
+	check("Progressing", "WaitingForPackage")
+	pkg := controller.Resource("OCIRepository")
+	expected := applicationPackage(app)
+	if err := api.Get(ctx, client.ObjectKeyFromObject(expected), pkg); err != nil {
+		t.Fatal(err)
+	}
+	pkg.SetGeneration(1)
+	pkg.Object["status"] = expected.Object["status"]
+	if err := api.Update(ctx, pkg); err != nil {
+		t.Fatal(err)
+	}
 	check("Progressing", "WaitingForHelm")
 	hr := controller.Resource("HelmRelease")
 	if err := api.Get(ctx, key, hr); err != nil {
@@ -670,6 +705,9 @@ func TestSharedInstaller(t *testing.T) {
 			app.Object["spec"].(fields)["namespace"] = "monitoring"
 		}
 		if err := api.Create(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+		if err := api.Create(ctx, applicationPackage(app)); err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {

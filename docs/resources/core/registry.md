@@ -25,11 +25,28 @@ For the [`welcome` Application](application.md#example), Chomage combines the re
 | --- | --- | --- | --- |
 | `repository` | string | Yes | Registry host with an optional port and path prefix, without a scheme, tag or digest. |
 | `credential` | string | No | Name of a [Key](key.md) of type `registry` for the same host and port. Omit for anonymous pulls. |
+| `runtimeRules` | array | No | Nonempty list of Kubernetes read rules that limit the [runtime access](#runtime-access) charts under this repository prefix can request. |
 | `apiGroups` | map | No | Up to 64 unused single-label subgroups of `chomage.dev`, each mapped to the exact relative package path allowed to supply its definitions. |
 
 Every ordinary Application can use an approved Registry. Use a read-only credential scoped to the packages you intend to share. Configure [private container image pulls](https://kubernetes.io/docs/concepts/containers/images/#specifying-imagepullsecrets-on-a-pod) separately through the chart.
 
 Approval covers the repository prefix and the credential reference. To change either, declare a new Registry and approve it before switching Applications. To rotate the credential under the same Key or withdraw a Registry, update Git and run `chomage`.
+
+## Runtime access
+
+Use `spec.runtimeRules` to set the maximum Kubernetes read access any chart under the Registry’s repository prefix can request. Supply a nonempty list of rules.
+
+```yaml
+spec:
+  runtimeRules:
+    - apiGroups: ["chomage.dev"]
+      resources: ["machines"]
+      verbs: ["get", "list", "watch"]
+```
+
+Run `chomage` to approve these rules once for the repository prefix. Run it again whenever you change the rules. You can then install or update an Application within those limits with a Git change alone.
+
+Chomage grants only the reads the chart requests, and only to the isolated Application’s runtime ServiceAccount, which is tied to the Application’s UID. Chomage revokes access automatically when an update drops a request or you remove the Application. Registry approval grants neither editor access nor credentials.
 
 ## Delegating an API group
 

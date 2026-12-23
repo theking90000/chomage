@@ -65,7 +65,7 @@ func upstreamObject(c instance.Config, name, uid string, file []byte) (kubernete
 	}
 	pin := c.Applications[name]
 	repository, ok := c.Registries[pin.Package.Registry].Path(pin.Package)
-	if !ok || !coreapi.UUID(uid) || !coreapi.Digest(pin.Digest) || pin.Namespace != coreapi.IsolatedNamespace {
+	if !ok || !coreapi.UUID(uid) || !coreapi.Digest(pin.Digest) || pin.Namespace != "" && pin.Namespace != coreapi.IsolatedNamespace {
 		return kubernetes.Object{}, errUpstream
 	}
 	crdv1.SetDefaults_CustomResourceDefinitionSpec(&crd.Spec)

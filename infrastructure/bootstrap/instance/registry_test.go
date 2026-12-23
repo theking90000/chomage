@@ -2,6 +2,7 @@ package instance
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ func TestDelegatedDeclarations(t *testing.T) {
 	c, _ := splitFixture(t)
 	reg := c.Registries["packages"]
 	reg.APIGroups = map[string]string{group: "http"}
+	reg.RuntimeRules = []coreapi.RuntimeRule{{APIGroups: []string{coreapi.Group}, Resources: []string{"machines"}, Verbs: []string{"get"}, ResourceNames: []string{"one"}}}
 	c.Registries["packages"] = reg
 	files, err := Split(c)
 	if err != nil {
@@ -27,6 +29,9 @@ spec: {message: Hello}
 	got, err := Compile(files)
 	if err != nil || len(got.ExternalKinds()) != 1 || got.ExternalKinds()[0].Group != group || got.Registries["packages"].APIGroups[group] != "http" {
 		t.Fatal("expected a deferred declaration alongside its provider", err)
+	}
+	if !reflect.DeepEqual(got.Registries["packages"].RuntimeRules, reg.RuntimeRules) {
+		t.Fatal("lost Registry read limits")
 	}
 	raw, err := os.ReadFile("../../../applications/http/chart/crds/httpmessages.yaml")
 	if err != nil {

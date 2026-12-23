@@ -17,7 +17,7 @@ func TestDelegatedAdmission(t *testing.T) {
 	instance := c.Cluster.Trust.SystemUID
 	const uid = "11223344-5566-7788-9900-aabbccddeeff"
 	const group = "http.chomage.dev"
-	registry := coreapi.Registry{Repository: "example.org/charts", APIGroups: map[string]string{group: "http"}}
+	registry := coreapi.Registry{RuntimeRules: []coreapi.RuntimeRule{{APIGroups: []string{coreapi.Group}, Resources: []string{"machines"}, Verbs: []string{"get"}, ResourceNames: []string{"one"}}}, Repository: "example.org/charts", APIGroups: map[string]string{group: "http"}}
 	approval := registry.Approval("test")
 	id := approval[coreapi.GroupApprovalPrefix+group]
 	username := "system:serviceaccount:chomage-apps:" + id
@@ -135,6 +135,27 @@ func TestDelegatedAdmission(t *testing.T) {
 			spec["serviceAccountName"] = "default"
 		}
 		check(policy, o, "CREATE", false)
+	}
+	meta["name"] = definitions.PackageName("web")
+	pkg := definitions.PackageSource(coreapi.Application{Package: coreapi.Package{Registry: "test", Name: "http"}, Version: "1.0.0"}, registry, "example.org/charts/http")
+	check(DefinitionSourcePolicy, fields{"metadata": meta, "spec": pkg}, "CREATE", true)
+	pkg["url"] = "oci://example.org/other/http"
+	check(DefinitionSourcePolicy, fields{"metadata": meta, "spec": pkg}, "CREATE", false)
+	{
+		name := ReadPrefix + "web"
+		labels := fields{OwnerLabel: coreapi.WorkloadOwner, InstanceLabel: instance, RuntimeLabel: "true", coreapi.ApplicationLabel: "web", coreapi.ApplicationUIDLabel: uid, coreapi.RegistryLabel: "test"}
+		m := fields{"name": name, "namespace": coreapi.DefaultWorkloads, "labels": labels}
+		rule := fields{"apiGroups": []string{coreapi.Group}, "resources": []string{"machines"}, "verbs": []string{"get"}, "resourceNames": []string{"one"}}
+		role := fields{"metadata": m, "rules": []fields{rule}}
+		check(AccessController+"-roles", role, "CREATE", true)
+		binding := fields{"metadata": m, "roleRef": fields{"apiGroup": accessRBAC, "kind": "Role", "name": name}, "subjects": []fields{{"kind": "ServiceAccount", "name": coreapi.ApplicationAccount(uid), "namespace": coreapi.ApplicationNamespace("web")}}}
+		check(AccessController+"-rolebindings", binding, "CREATE", true)
+		rule["resourceNames"] = []string{"one", "two"}
+		check(AccessController+"-roles", role, "CREATE", false)
+		delete(rule, "resourceNames")
+		check(AccessController+"-roles", role, "CREATE", false)
+		delete(approval, "test.reads")
+		check(AccessController+"-roles", role, "DELETE", true)
 	}
 	// Publisher access follows the authenticated account and its exact
 	// admitted source, independent of labels a chart may include.

@@ -6,10 +6,12 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"time"
 
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -50,7 +52,8 @@ func reconcileAccess(ctx context.Context, live client.Reader, api client.Writer)
 		return err
 	}
 	instance := approvals.Labels[flux.InstanceLabel]
-	apps, uids, err := trustedApplications(ctx, live, instance)
+	reads := map[string]readRequest{}
+	apps, uids, err := trustedApplications(ctx, live, instance, reads)
 	if err != nil {
 		return err
 	}
@@ -74,7 +77,7 @@ func reconcileAccess(ctx context.Context, live client.Reader, api client.Writer)
 			return errors.New("provider identity changed during discovery")
 		}
 	}
-	return errors.Join(workloadErr, reconcileGrants(ctx, live, api, instance, apps, uids, selected, err == nil))
+	return errors.Join(workloadErr, reconcileGrants(ctx, live, api, instance, apps, uids, reads, selected, err == nil))
 }
 
 func inventory(live client.Reader) func(context.Context, string, string, string) ([]map[string]any, error) {
@@ -107,7 +110,12 @@ func registryApprovals(ctx context.Context, live client.Reader) (*core.ConfigMap
 	return &cm, nil
 }
 
-func trustedApplications(ctx context.Context, live client.Reader, instance string) (map[string]coreapi.Application, map[string]string, error) {
+type readRequest struct {
+	raw     string
+	pending bool
+}
+
+func trustedApplications(ctx context.Context, live client.Reader, instance string, reads map[string]readRequest) (map[string]coreapi.Application, map[string]string, error) {
 	items, err := inventory(live)(ctx, distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads)
 	if err != nil {
 		return nil, nil, err
@@ -149,11 +157,62 @@ func trustedApplications(ctx context.Context, live client.Reader, instance strin
 		if registry.GetDeletionTimestamp() != nil || !source.SyncedBy(registry.Object, flux.Binding, coreapi.DefaultSync) || !coreapi.ApprovedPackage(cm.Data, d.Package, r) {
 			continue
 		}
-		if _, ok := r.Path(d.Package); !ok {
+		path, ok := r.Path(d.Package)
+		if !ok {
 			return nil, nil, errors.New("invalid Application chart path")
 		}
-		apps[name] = d
+		// An unresolved source cannot authorize a new grant. Preserve the
+		// placement of a verified installed release while Flux is fetching.
+		pkg := controller.Resource("OCIRepository")
+		err := live.Get(ctx, client.ObjectKey{Namespace: app.GetNamespace(), Name: definitions.PackageName(name)}, pkg)
+		if client.IgnoreNotFound(err) != nil {
+			return nil, nil, err
+		}
+		resolved, raw, reason := definitions.ResolvePackage(pkg.Object, name, string(app.GetUID()), instance, d, r)
+		hr := controller.Resource("HelmRelease")
+		err = live.Get(ctx, client.ObjectKeyFromObject(app), hr)
+		if client.IgnoreNotFound(err) != nil {
+			return nil, nil, err
+		}
+		ref := metav1.GetControllerOf(hr)
+		owned := err == nil && hr.GetDeletionTimestamp() == nil && len(hr.GetOwnerReferences()) == 1 && ref != nil && ref.UID == app.GetUID() && ref.Kind == "Application" && ref.APIVersion == app.GetAPIVersion() && ref.Name == name
+		if owned && d.Namespace == "" && controller.SpecString(hr, "targetNamespace") == coreapi.ApplicationNamespace(name) {
+			resolved.Namespace = coreapi.IsolatedNamespace
+		}
+		if reason != "" {
+			if owned && len(r.RuntimeRules) > 0 && (reason == "WaitingForPackage" || reason == "PackageOwnershipConflict") {
+				reads[name] = readRequest{pending: true}
+			}
+		} else if raw != "" && coreapi.ApprovedReads(cm.Data, d.Package.Registry, raw) && owned && reflect.DeepEqual(hr.Object["spec"], definitions.ReleaseSpec(name, string(app.GetUID()), resolved, r, path)) {
+			// A previous workload can still use this account during a rollout.
+			ready := source.HealthAtRevision(hr.Object, resolved.Digest) == source.Ready && controllerStatusDigest(hr) == resolved.Digest
+			if ready {
+				account, err := boundaryObject(ctx, live, "v1", "ServiceAccount", coreapi.ApplicationNamespace(name), coreapi.ApplicationAccount(string(app.GetUID())))
+				if err != nil {
+					return nil, nil, err
+				}
+				ready = runtimeAccount(account, instance, string(app.GetUID()))
+			}
+			reads[name] = readRequest{raw: raw, pending: !ready}
+		}
+		apps[name] = resolved
 		uids[name] = string(app.GetUID())
 	}
 	return apps, uids, nil
+}
+
+func controllerStatusDigest(hr *unstructured.Unstructured) string {
+	digest, _, _ := unstructured.NestedString(hr.Object, "status", "lastAttemptedRevisionDigest")
+	return digest
+}
+
+func runtimeAccount(account *unstructured.Unstructured, instance, uid string) bool {
+	if account == nil {
+		return false
+	}
+	labels := account.GetLabels()
+	return account.GetUID() != "" && account.GetResourceVersion() != "" && account.GetDeletionTimestamp() == nil &&
+		labels[flux.OwnerLabel] == coreapi.WorkloadOwner && labels[flux.InstanceLabel] == instance && labels[coreapi.ApplicationUIDLabel] == uid &&
+		len(account.GetOwnerReferences()) == 0 && len(account.GetFinalizers()) == 0 && account.Object["automountServiceAccountToken"] == false &&
+		account.Object["secrets"] == nil && account.Object["imagePullSecrets"] == nil
 }

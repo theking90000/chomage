@@ -96,6 +96,10 @@ func operatorResources(_ instance.Config) []kubernetes.Object {
 		kubernetes.Resource("v1", "ServiceAccount", ns, Operator, fields{"automountServiceAccountToken": true}),
 		operatorRole(),
 		controllerBinding(apps, Operator, Operator),
+		kubernetes.Resource(group+"/v1", "Role", apps, Operator+"-reads", fields{"rules": []fields{
+			{"apiGroups": []string{group}, "resources": []string{"roles", "rolebindings"}, "verbs": []string{"get"}},
+		}}),
+		controllerBinding(apps, Operator+"-reads", Operator),
 		operatorSyncRole(),
 		controllerBinding(coreapi.DefaultSync, OperatorSync, Operator),
 		kubernetes.Resource("v1", "ServiceAccount", ns, OperatorInstaller, fields{"automountServiceAccountToken": false}),
