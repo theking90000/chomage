@@ -2,8 +2,10 @@ package coreapi
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 
 	"filippo.io/age"
@@ -13,6 +15,7 @@ import (
 type Key struct {
 	Type      string `yaml:"type"`
 	Encrypted string `yaml:"encrypted"`
+	DeliverTo string `yaml:"deliverTo,omitempty"`
 }
 type KeySet map[string]Key
 
@@ -50,6 +53,9 @@ func (keys KeySet) Validate() error {
 		if !Name(name) {
 			return ErrKey
 		}
+		if k.DeliverTo != "" && (k.Type != "opaque" || !ApplicationName(k.DeliverTo) || k.DeliverTo == PlatformName) {
+			return errors.New("only an opaque Key can request delivery to an ordinary Application")
+		}
 		switch k.Type {
 		case "age":
 			if name != "master" && name != "operator" {
@@ -68,4 +74,35 @@ func (keys KeySet) Validate() error {
 		}
 	}
 	return nil
+}
+
+// KeyDelivery is the nonsecret projection of a request. It carries no authority.
+// Hash the canonical ciphertext, never low-entropy credential bytes.
+type KeyDelivery struct{ Application, Revision string }
+
+func (keys KeySet) Deliveries(apps map[string]Application) (map[string]KeyDelivery, error) {
+	var selected map[string]KeyDelivery
+	consumers := map[string]bool{}
+	for name, k := range keys {
+		if k.DeliverTo == "" {
+			continue
+		}
+		app := apps[k.DeliverTo]
+		if k.Type != "opaque" || !OpaqueKeyName(name) || !ApplicationName(k.DeliverTo) || k.DeliverTo == PlatformName || app.Namespace != IsolatedNamespace || !Digest(app.Digest) {
+			return nil, errors.New("Key.deliverTo requires an opaque Key and a digest-pinned isolated Application")
+		}
+		if consumers[k.DeliverTo] {
+			return nil, errors.New("only one opaque Key can select an Application")
+		}
+		consumers[k.DeliverTo] = true
+		encrypted, err := k.Ciphertext()
+		if err != nil {
+			return nil, err
+		}
+		if selected == nil {
+			selected = map[string]KeyDelivery{}
+		}
+		selected[name] = KeyDelivery{Application: k.DeliverTo, Revision: fmt.Sprintf("sha256:%x", sha256.Sum256(encrypted))}
+	}
+	return selected, nil
 }

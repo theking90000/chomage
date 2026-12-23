@@ -19,6 +19,10 @@ spec:
           properties:
             spec:
               properties:
+                deliverTo:
+                  type: string
+                  maxLength: 48
+                  pattern: '^[a-z]([a-z0-9-]*[a-z0-9])?$'
                 encrypted:
                   pattern: ^YWdlLWVuY3J5cHRpb24ub3JnL3Yx[A-Za-z0-9+/]+={0,2}$
                   type: string
@@ -44,6 +48,8 @@ spec:
           x-kubernetes-validations:
             - rule: 'self.spec.type != "opaque" || self.metadata.name.matches("^opaque-[a-z0-9-]{0,55}[a-z0-9]$")'
               message: An opaque Key requires a DNS label starting with opaque-.
+            - rule: '!has(self.spec.deliverTo) || (self.spec.type == "opaque" && self.spec.deliverTo != "chomage")'
+              message: Only an opaque Key can request delivery to an ordinary Application.
           type: object
       served: true
       storage: true
