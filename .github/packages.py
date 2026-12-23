@@ -111,11 +111,25 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+def check(app):
+    """Check one copied package without the parent module or workspace."""
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = shutil.copytree(app.directory, Path(tmp) / app.name)
+        env = {**os.environ, "GOWORK": "off"}
+        if (directory / "go.mod").is_file():
+            module = json.loads(subprocess.check_output(
+                ["go", "mod", "edit", "-json"], cwd=directory, env=env))
+            for replacement in module.get("Replace") or []:
+                require(replacement["New"].get("Version"),
+                        f"{app.name} must use released dependencies, remove local Go replacements")
+            for command in ("build", "test"):
+                run("go", command, "-mod=readonly", "-buildvcs=false", "./...", cwd=directory, env=env)
+        if (directory / "chart-tests/check.py").is_file():
+            run(sys.executable, "chart-tests/check.py", cwd=directory, env=env)
+
+
 def build(app, work):
-    """Run package code and the container build only on the unprivileged runner."""
-    check = app.directory / "chart-tests/check.py"
-    if check.exists():
-        run(sys.executable, "chart-tests/check.py", cwd=app.directory)
+    """Build only from the selected Application's original inputs."""
     if not app.images:
         return
     context = files = app.directory
@@ -284,6 +298,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("plan")
+    commands.add_parser("check").add_argument("directory", type=Path)
     build_command = commands.add_parser("build")
     build_command.add_argument("directory", type=Path)
     build_command.add_argument("work", type=Path)
@@ -294,6 +309,8 @@ def main():
     args = parser.parse_args()
     if args.action == "plan":
         return plan()
+    if args.action == "check":
+        return check(package(args.directory.absolute()))
     if args.action == "build":
         app = package(args.directory.absolute())
         require(not args.work.resolve().is_relative_to(app.directory.resolve()),

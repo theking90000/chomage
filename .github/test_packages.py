@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -79,6 +80,41 @@ class Discovery(unittest.TestCase):
             shutil.copytree("applications/http", app)
             with self.assertRaisesRegex(ValueError, "unique Application directory"):
                 packages.package(app)
+
+
+class Module(unittest.TestCase):
+    def test_isolated_go_check(self):
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, GOWORK="/missing/go.work"):
+            app = Path(work) / "http"
+            (app / "chart").mkdir(parents=True)
+            (app / "chart/Chart.yaml").write_text("name: http\nversion: 1.0.0\n")
+            (app / "release.json").write_text("{}")
+            package = packages.package(app)
+            with mock.patch.object(packages, "run") as run:
+                packages.check(package)
+                run.assert_not_called()
+
+            (app / "go.mod").write_text("module example.org/http\ngo 1.22\n")
+            (app / "main.go").write_text("package main\nfunc main() {}\n")
+            (app / "main_test.go").write_text("""package main
+
+import (
+    "os"
+    "testing"
+)
+
+func TestLocation(t *testing.T) {
+    if _, err := os.Stat("../parent"); !os.IsNotExist(err) || os.Getenv("GOWORK") != "off" {
+        t.Fatal("package was not isolated")
+    }
+}
+""")
+            (app.parent / "parent").touch()
+            packages.check(package)
+            with (app / "go.mod").open("a") as mod:
+                mod.write("replace example.org/shared => ../shared\n")
+            with self.assertRaisesRegex(ValueError, "local Go replacements"):
+                packages.check(package)
 
 
 def layout(root):
