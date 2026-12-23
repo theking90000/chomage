@@ -170,7 +170,7 @@ The [Key](../../docs/resources/core/key.md) contract supplies `spec.type` and en
 
 ## 4. Operator and reconciliation
 
-The deployed [operator](operator/operator.go) only reports the [plan](plan/plan.go). The following table and cleanup rules describe the conditions needed for **future publication**. [Compare](plan/lifecycle.go) evaluates conditional differences from a complete, verified, revision-bound snapshot. No running component constructs this input or applies these differences.
+The deployed [operator](operator/operator.go) only reports the [plan](plan/plan.go). The following table and cleanup rules describe the conditions needed for **future publication**. [Compare](plan/lifecycle.go) evaluates conditional differences from a complete, verified, revision-bound snapshot. No running component constructs this input or applies these differences. A complete source inventory links zones during moves. Independent bindings expire separately. Compare the full provider, account and zone identity before declaring a duplicate.
 
 | Reconciler | Primary object and triggers | Authorized writes | Convergence |
 | --- | --- | --- | --- |

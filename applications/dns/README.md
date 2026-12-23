@@ -18,13 +18,17 @@ The chart check injects a synthetic controller image digest in a temporary chart
 
 ## Package the release
 
-The publisher discovers [release.json](release.json). The [Containerfile](Containerfile) builds from this directory alone. The publisher builds Linux amd64 and arm64 images, fills the chart’s `image.repository` and `image.digest` defaults and checks the packaged chart. The source values intentionally lack an unpublished image pin. For an offline build with Docker Buildx, Helm and yq, use a copy of the publisher's [package tool](../../.github/packages.py) alongside the standalone directory.
+The publisher discovers [release.json](release.json). The [Containerfile](Containerfile) builds from this directory alone. The publisher builds Linux amd64 and arm64 images, fills the chart’s `image.repository` and `image.digest` defaults and checks the packaged chart. The source values intentionally lack an unpublished image pin. To package a standalone copy with Helm 3 and yq, set `IMAGE_REPOSITORY` and `IMAGE_DIGEST` to the verified controller image repository and manifest digest. Run from the module root.
 
 ```sh
-python3 packages.py build ./dns ./output --registry registry.example.org/project
+work=$(mktemp -d)
+cp -R chart "$work/chart"
+yq -i '.image.repository = strenv(IMAGE_REPOSITORY) | .image.digest = strenv(IMAGE_DIGEST)' "$work/chart/values.yaml"
+helm lint --strict "$work/chart"
+helm package "$work/chart" --destination "$work"
 ```
 
-Verify the resulting archive and OCI image layouts before independent publication. A real release needs a new chart version after any content change. Do not select DNS in the platform distribution. A release must remain optional.
+Verify the resulting archive and the controller image before independent publication. A real release needs a new chart version after any content change. Do not select DNS in the platform distribution. A release must remain optional.
 
 ## Maintain the dependency
 

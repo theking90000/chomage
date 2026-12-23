@@ -81,8 +81,8 @@ func TestCandidateUnionsAndConflicts(t *testing.T) {
 	second.Spec.ZoneID = z.Spec.ZoneID
 	a.Spec.Zone = z.Name
 	p = Build(installation, []api.DNSZone{z, second}, []api.DNSRecord{a})
-	if len(p.Sets) != 0 || p.Records["a"].Reason != "ClaimConflict" {
-		t.Fatal("duplicate external binding", p)
+	if len(p.Sets) != 1 || p.Records["a"].Proposal == nil {
+		t.Fatal("a zone ID alone cannot establish duplicate ownership", p)
 	}
 }
 

@@ -18,7 +18,7 @@ func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
 	zones := []api.DNSZone{z}
 	records := []api.DNSRecord{record("first", "www.example.org", "192.0.2.1"), record("second", "www.example.org", "192.0.2.2")}
 	key := Key{string(z.UID), records[0].Spec.Domain, "A"}
-	inventory := Snapshot{ValidUntil: now.Add(time.Minute), Bindings: map[string]Binding{string(z.UID): {z.Generation, profile}},
+	inventory := Snapshot{ValidUntil: now.Add(time.Minute), Bindings: map[string]Binding{string(z.UID): {now.Add(time.Minute), z.Generation, profile}},
 		Sources: map[Key]Source{}, Owned: map[Key]Observation{key: {Targets: []string{}}}}
 	expect := func(action string) Difference {
 		t.Helper()
@@ -98,7 +98,7 @@ func TestMovePreservesPriorSource(t *testing.T) {
 	next := Key{string(z.UID), r.Spec.Domain, "A"}
 	src := Source{Namespace: profile.Namespace(), Name: profile.ChildName(old.Domain, old.Type), UID: "old", Version: "1",
 		Active: []Member{{r.Name, string(r.UID), 1, r.Spec.Value}}}
-	i := Snapshot{ValidUntil: now.Add(time.Minute), Bindings: map[string]Binding{string(z.UID): {z.Generation, profile}},
+	i := Snapshot{ValidUntil: now.Add(time.Minute), Bindings: map[string]Binding{string(z.UID): {now.Add(time.Minute), z.Generation, profile}},
 		Sources: map[Key]Source{old: src}, Owned: map[Key]Observation{
 			old: {src.UID, src.Version, targets(src.Active)}, next: {Targets: []string{}},
 		}}
@@ -121,4 +121,30 @@ func TestMovePreservesPriorSource(t *testing.T) {
 	if compare().Action != "Blocked" {
 		t.Fatal("trusted a source in the declaration namespace")
 	}
+}
+
+func TestIndependentBindings(t *testing.T) {
+	a, b := zone("a", "example.org"), zone("b", "example.net")
+	a.Spec.ZoneID, b.Spec.ZoneID = "shared", "shared"
+	r := record("first", "www.example.org", "192.0.2.1")
+	r.Spec.Zone = a.Name
+	expiry := now.Add(time.Minute)
+	binding := func(z api.DNSZone, account string) Binding {
+		return Binding{expiry, z.Generation, evidence.Zone{Provider: z.Spec.Provider, InstallationID: installation, Domain: z.Spec.Domain, AccountID: account, ZoneID: z.Spec.ZoneID}}
+	}
+	obs := Snapshot{ValidUntil: expiry, Bindings: map[string]Binding{string(a.UID): binding(a, "one")}, Sources: map[Key]Source{}, Owned: map[Key]Observation{}}
+	check := func(want string) {
+		t.Helper()
+		d := Compare(installation, []api.DNSZone{a, b}, []api.DNSRecord{r}, obs, now)
+		if d.Action != want {
+			t.Fatalf("want %s, got %+v", want, d)
+		}
+	}
+	check("Protect") // an independent provider read is missing
+	b.Spec.Domain = a.Spec.Domain
+	check("Blocked") // the same apex could refer to the same destination
+	obs.Bindings[string(b.UID)] = binding(b, "two")
+	check("Protect")
+	obs.Bindings[string(b.UID)] = binding(b, "one")
+	check("Blocked")
 }

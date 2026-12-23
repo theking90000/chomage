@@ -77,12 +77,6 @@ func selectZone(zones []api.DNSZone, r api.RecordSpec) (*api.DNSZone, Finding) {
 // only. They neither assume provider identity nor authorize publication.
 func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) Plan {
 	out := Plan{Zones: map[string]Finding{}, Records: map[string]Finding{}, Sets: map[Key][]Member{}}
-	ids := map[[2]string]int{}
-	for _, z := range zones {
-		if z.Spec.ZoneID != "" {
-			ids[[2]string{z.Spec.Provider, z.Spec.ZoneID}]++
-		}
-	}
 	byUID := make(map[string]*api.DNSZone)
 	for i := range zones {
 		z := &zones[i]
@@ -94,8 +88,6 @@ func Build(installationID string, zones []api.DNSZone, records []api.DNSRecord) 
 		case len(validation.IsDNS1035Label(z.Name)) != 0 || !evidence.ValidDomain(z.Spec.Domain) ||
 			!evidence.ValidProvider(z.Spec.Provider) || !strings.HasPrefix(z.Spec.Key, "opaque-") || len(validation.IsDNS1035Label(z.Spec.Key)) != 0:
 			f = Finding{Reason: "InvalidZone", Message: "Check the zone name, canonical domain, provider identifier and opaque Key name."}
-		case ids[[2]string{z.Spec.Provider, z.Spec.ZoneID}] > 1:
-			f = conflict
 		case !evidence.ValidInstallationID(installationID):
 			f = missingID
 		}
