@@ -1,6 +1,6 @@
 # Edge Application design
 
-**Status** — Proposed optional distribution component. No Edge or DNS controller ships today. This is the implementation specification for the first version. Names and wire formats for DNSRecord remain provisional until the DNS Application defines them.
+**Status** — Proposed optional distribution component. No Edge or DNS controller ships today. This is the implementation specification for the first version. Publication follows the proposed [DNSRecord contract](dns.md#dnsrecord).
 
 1. [Role and design decisions](#1-role-and-design-decisions)
 2. [CRDs and validation](#2-crds-and-validation)
@@ -16,7 +16,7 @@ Edge maintains a named set of IP addresses for a group of machines. Each optiona
 | --- | --- | --- |
 | [Entrypoint](#entrypoint) | One receiving Machine and one address or address selector | One IPv4 or IPv6 address associated with that Machine |
 | [Edge](#edge-resource) | A set of Entrypoints | The complete mapping from Entrypoints to Machines and addresses |
-| [EdgeDomain](#edgedomain) | A DNS name that should follow an Edge | Up to two DNSRecord resources, one per address family |
+| [EdgeDomain](#edgedomain) | A DNS name that should follow an Edge | One DNSRecord per distinct IP address |
 
 Edge describes IP topology. It does not configure interfaces, open ports, allocate listeners, change firewalls, forward packets, select backends or probe services. A published address says nothing about which ports work there.
 
@@ -42,10 +42,9 @@ Machine  <── Entrypoint  <── Edge  <── EdgeDomain
                                          │
                                     owns specs
                                          │
-                               ┌─────────┴─────────┐
-                            DNSRecord A       DNSRecord AAAA
-                               │                   │
-                               └── DNS reconciler ─┘
+                          DNSRecords (one per address)
+                                         │
+                                   DNS reconciler
                                          │
                                 external record sets
 ```
@@ -112,14 +111,14 @@ spec:
   domain: paris.example.org
 ```
 
-Once DNS confirms publication, the authoritative records should match this table.
+Edge derives three DNSRecords for `www.example.org` and two for `paris.example.org`. With no other contributors, DNS combines those five requests into four verified record sets.
 
 | Name | A | AAAA |
 | --- | --- | --- |
 | `www.example.org` | `192.0.2.10`, `198.51.100.20` | `2001:db8::10` |
 | `paris.example.org` | `192.0.2.10` | `2001:db8::10` |
 
-Remove `paris-v6` from `public.spec.entrypoints` and commit. Flux syncs the changed Edge. Its controller resolves the remaining two Entrypoints. The EdgeDomain controller withdraws only the AAAA resource for `www.example.org`. DNS removes that record set. Neither Paris's own name nor the Entrypoint changes.
+Remove `paris-v6` from `public.spec.entrypoints` and commit. Flux syncs the changed Edge. Its controller resolves the remaining two Entrypoints. The EdgeDomain controller withdraws only the AAAA resource for `www.example.org`. DNS removes that record set because it has no other contributors. Neither Paris's own name nor the Entrypoint changes.
 
 Deleting the Entrypoint while either Edge still references it gives a different result. The reference is broken. Both affected publications retain their previous records until the references are repaired.
 
@@ -133,8 +132,8 @@ Follow the [catalog parser](../../configuration/catalog/schema.go) and [resource
 
 - Validate declaration names and reference strings as DNS-1035 labels, at most 63 characters. These are Chomage resource names. The DNS hostname field follows different rules.
 - Omitted optional fields are absent. Reject nulls, unknown spec properties, empty strings, duplicate members and empty topology. Do not default an address family or derive a domain from metadata.
-- Use `x-kubernetes-list-type: set` for membership. Use map lists keyed by `type` for conditions and records and by `name` for resolved members. Emit deterministic order regardless of the order returned by the API.
-- Validate a whole proposed collection after decoding every document. Reject dangling Machine, Entrypoint and Edge references and competing EdgeDomains for the same canonical hostname. Allow simultaneous changes which remove all dependents or repoint them. Never require the DNS API, live addresses or provider credentials to validate Git.
+- Use `x-kubernetes-list-type: set` for membership. Use map lists keyed by `type` for conditions and by `name` for records and resolved members. Emit deterministic order regardless of the order returned by the API.
+- Validate a whole proposed collection after decoding every document. Reject dangling Machine, Entrypoint and Edge references. Allow simultaneous changes which remove all dependents or repoint them. Never require the DNS API, live addresses or provider credentials to validate Git.
 - Enforce local shape at admission. Use typed checks for address semantics and relationships, including at reconciliation time. Schema validation alone cannot prove cross-object uniqueness. Flux may present transiently incomplete graphs while applying an otherwise valid revision. Do not make admission depend on object creation order.
 
 Every status has these fields in addition to the resource-specific fields below. Before the first reconciliation, status may be absent.
@@ -245,7 +244,7 @@ A missing or invalid member gives `Ready=False` with its name and reason. Uncert
 
 **CRD** `edgedomains.edge.chomage.dev`
 
-An EdgeDomain binds one DNS name to one Edge. It always follows the complete Edge. Several names can independently reference the same Edge.
+An EdgeDomain binds one DNS name to one Edge. It always follows the complete Edge. Several names can independently reference the same Edge. Several authorized EdgeDomains may contribute to one hostname. Each owns only its own children.
 
 #### Spec
 
@@ -254,20 +253,20 @@ An EdgeDomain binds one DNS name to one Edge. It always follows the complete Edg
 | `edge` | string | Yes | Name of an Edge |
 | `domain` | string | Yes | Fully qualified DNS hostname, lowercase ASCII without a trailing dot, wildcard, scheme, path or port |
 
-Use ordinary hostname labels of 1–63 characters, at most 253 characters in total. The first version assumes one unambiguous DNS destination per hostname. If several DNS views could own the same name, DNS must reject ambiguous publication. Separate public and private views for one name need a future DNSRecord contract.
+Use ordinary hostname labels of 1–63 characters, at most 253 characters in total. The first version assumes one unambiguous DNS destination per hostname. If several DNS views could own the same name, DNS must reject ambiguous publication. Edge omits `spec.zone` and cannot select between views.
 
 #### Status
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `edgeUID` | string | UID of the Edge evaluated |
-| `records` | list keyed by `type` | Desired record sets from the last complete comparison |
+| `records` | list keyed by `name` | One desired child per distinct address, sorted by name |
 | `records[].type` | enum | `A` or `AAAA` |
 | `records[].name` | string | Kubernetes name of the derived DNSRecord |
-| `records[].values` | list of strings | Distinct, numerically sorted addresses for this family |
+| `records[].value` | string | Canonical IP address for this child |
 | `records[].ready` | enum | `True`, `False` or `Unknown` from the current child comparison |
 
-`Ready=True` with reason `Published` requires all desired children to match and report current success, with no obsolete owned records remaining. A successful API write alone gives `PendingDNS`. DNS caches and service reachability are outside this condition.
+`Ready=True` with reason `Published` requires all desired children to match and report current success, with no obsolete owned records remaining. This proves the requested contributions were published. Other authorized answers may coexist. A successful API write alone gives `PendingDNS`. DNS caches and service reachability are outside this condition.
 
 ## 3. Integration contracts
 
@@ -279,22 +278,22 @@ A deleted and recreated Machine invalidates the old resolution immediately. Re-e
 
 ### Optional DNSRecord contract
 
-DNS is a proposed Application. **DNSRecord is the only DNS API Edge needs.** The following shape illustrates the minimum contract to agree with its author. Edge does not discover zones, select providers, handle credentials or call DNS servers. DNS has no reason to read Edge resources.
+DNS is a proposed Application. **DNSRecord is the only DNS API Edge needs.** This example shows the first of two IPv4 children for `www.example.org`. Edge does not discover zones, select providers, handle credentials or call DNS servers. DNS has no reason to read Edge resources.
 
 ```yaml
 apiVersion: dns.chomage.dev/v1
 kind: DNSRecord
 metadata:
-  name: edge-3600fda3-8d81-4478-bd43-23fbfc3f58fc-a
+  name: edge-5nbacrdjiwd6x6xr5a5i3575vxrdits5wx4iznujiddhbh4bwgzq
 spec:
   domain: www.example.org
   type: A
-  values: [192.0.2.10, 198.51.100.20]
+  value: 192.0.2.10
 ```
 
-The example omits the generated owner reference. Each child has a same-namespace controller owner reference to the EdgeDomain UID. Its stable name uses that UID and the lowercase record type. Edge owns the child spec. DNS owns status and the external record set, including provider selection, TTL defaults, conflict detection and verified withdrawal.
+The example omits the generated controller owner reference to EdgeDomain UID `3600fda3-8d81-4478-bd43-23fbfc3f58fc`. The second child has its own name and `value: 198.51.100.20`. Edge owns each child spec. DNS combines all live contributions by resolved zone, domain and type, including independently declared records. DNS owns status, provider selection, TTL defaults, conflict detection and verified withdrawal.
 
-DNSRecord must support changes to the complete value set and safe withdrawal of the previous target on a domain change. DNS must reject competing ownership of the same DNS name and type, including conflicts with independently declared records. A Kubernetes object name alone proves no authority over an external record. DNS must retain enough ownership evidence to clean up after interruption and hold deletion with a finalizer until external cleanup is verified.
+Deletion withdraws only that child’s contribution. DNS holds its finalizer until it verifies the remaining set or deletion of the last owned set. An identical value requested elsewhere remains published. Edge verifies cleanup by observing the owned child disappear.
 
 | Observation | EdgeDomain response |
 | --- | --- |
@@ -303,7 +302,7 @@ DNSRecord must support changes to the complete value set and safe withdrawal of 
 | API exists but access is denied | `Ready=False`, `AccessDenied`. Report the missing operation. |
 | Child has no current status, including a retained CRD with no running controller | `Ready=False`, `PendingDNS`. Check the DNS controller. |
 | DNS reports a conflict or rejection | Surface the child's reason and resource name. Never take over another record. |
-| DNS confirms the exact generation | Count that family as published. |
+| DNS confirms the exact generation with unexpired `status.verifiedUntil` | Count that address as published. |
 
 An old successful condition proves only the last confirmed publication. A retained CRD cannot establish controller liveness. Edge does not inspect another Application's deployment to infer it.
 
@@ -315,7 +314,7 @@ Use one Edge operator with three reconcilers. Only the EdgeDomain reconciler nee
 | --- | --- | --- |
 | Entrypoint | Entrypoint, referenced Machine, interface observation changes or expiry | Entrypoint status |
 | Edge | Edge and referenced Entrypoint changes, including status and deletion | Edge status |
-| EdgeDomain | EdgeDomain, referenced Edge, scheduled reads of the two DNSRecord names and API discovery | EdgeDomain status and owned DNSRecord specifications, metadata and deletion requests |
+| EdgeDomain | EdgeDomain, referenced Edge, scheduled discovery of all owned DNSRecords and API discovery | EdgeDomain status and owned DNSRecord specifications, metadata and deletion requests |
 
 Index references in reverse so a changed address reaches all dependent names. Reconcile from current objects on startup and periodically resync to repair missed events. Schedule expiry checks even without events. Compare normalized results before writing. A converged pass writes nothing.
 
@@ -328,7 +327,6 @@ Use the [shared manager](../../integrations/kubernetes/controller/manager.go) wi
 | Entrypoint | `spec.machine` | Machine event → all Entrypoints for that Machine |
 | Edge | each `spec.entrypoints[]` | Entrypoint event → all containing Edges |
 | EdgeDomain | `spec.edge` | Edge event → all publications |
-| EdgeDomain | `spec.domain` | Publication create, rename or removal → peers for both old and new names |
 
 Handle deletes, replacements and status-only changes. A generation-only predicate on dependencies would miss address and readiness changes. On a primary object's edit enqueue the object even if the new reference has no target. On index failure report a bounded diagnostic and rely on resync. Do not interpret a failed lookup as an empty set.
 
@@ -349,31 +347,34 @@ Calculate all output fields and conditions together. Compare the entire normaliz
 ### Publication and recovery rules
 
 1. Read the current EdgeDomain and resolve its entire dependency chain. Batch independent reads. Verify UIDs, generations, deletion state, current addresses and expiry against the status snapshots. A changed address can leave the Edge generation unchanged. Wait for refreshed status on any mismatch.
-2. Group the complete addresses by family. Derive one A resource for a nonempty IPv4 set and one AAAA resource for a nonempty IPv6 set. An empty family is meaningful only after complete resolution.
+2. Deduplicate canonical IPs within this EdgeDomain. Derive one child per address with `type: A` for IPv4 or `type: AAAA` for IPv6 and the address as `value`.
 3. Read existing children. Verify ownership by parent UID before every mutation. A name collision is a conflict. Recheck inputs before writes, use resource versions for updates and UID and version preconditions for deletion. After timeout or conflict, read again.
-4. Create or repair desired children. Wait for current DNS confirmation before deleting obsolete owned children. A family change may temporarily leave both record types present. The two records cannot switch atomically. Re-read before reporting success.
+4. Create or repair desired children. Wait for current DNS confirmation before deleting obsolete owned children. An address replacement can temporarily publish both old and new answers, even within one family. Re-read before reporting success.
 5. On explicit EdgeDomain deletion, Kubernetes garbage collection withdraws its children by owner UID even when the Edge is missing. DNSRecord finalizers protect external cleanup. Deleting a referenced Machine, Entrypoint or Edge alone never authorizes withdrawal. A recreated parent cannot adopt its predecessor's children.
 
 ### Child identity and comparison
 
-Derive the two possible child names from the live parent UID even when only one family is desired. Read both directly. This bounds the read set and finds obsolete records after a restart without trusting a previous status or listing unrelated DNSRecords. Admission must enforce the name formula and unique controller owner. Reserve the generated identity space against direct Git declarations. A matching prefix, domain, label or spec is insufficient evidence of ownership.
+Name each child `edge-` followed by lowercase unpadded base32 of SHA-256 over the UTF-8 string `<EdgeDomain UID>/<canonical IP>`. Reordering members or removing one of two Entrypoints with the same IP leaves the name unchanged. Admission reserves this name pattern and checks the formula and unique controller owner.
 
-The owner reference contains `apiVersion: edge.chomage.dev/v1`, `kind: EdgeDomain`, the parent name and UID, and `controller: true`. Leave `blockOwnerDeletion` unset. Keep the same UID and child names across value edits. For the proposed DNS contract, a rename updates the domain on the existing children. DNS must own the complete old-target withdrawal before acknowledging the new generation. If that contract cannot be provided, make the hostname immutable before shipping and require separate publications for a rename.
+List DNSRecord metadata in `chomage-apps` and select children by controller owner UID, including terminating ones. Batch this inventory across publications. Fetch full objects for owned and expected names. A failed or partial list blocks cleanup and positive status. This discovers obsolete addresses after a restart without relying on previous status. Never mutate a foreign child or trust a name alone.
 
-| Desired family | Observed child | Decision |
+The owner reference contains `apiVersion: edge.chomage.dev/v1`, `kind: EdgeDomain`, the parent name and UID, and `controller: true`. Leave `blockOwnerDeletion` unset. An address change creates a different child. A hostname change patches only `domain` on continuing children. DNS verifies the new target and retirement of the old contribution before acknowledging the generation.
+
+| Desired address | Observed child | Decision |
 | --- | --- | --- |
 | Either | Unknown, foreign owner or malformed owner reference | Block mutation and explain the failed read or ownership conflict |
 | Present | Confirmed absent | Create the complete child with its owner reference in one request |
 | Present | Owned and terminating | Wait for deletion and re-read before recreating |
-| Present | Owned, differing managed fields | Conditionally patch only domain, type and complete values, preserving DNS status, finalizers and unrelated metadata |
+| Present | Owned, only domain differs | Conditionally patch domain, preserving DNS status, finalizers and unrelated metadata |
+| Either | Inconsistent type, address, name or unexpected zone | Block mutation and report the invalid child |
 | Present | Exact spec, stale or absent acknowledgement | Wait without resubmitting |
 | Present | Exact spec, current negative condition | Report the DNS refusal or pending reason |
 | Present | Exact spec, current positive condition | No write |
-| Absent | Owned, nonterminating | Withdraw only after all desired families are confirmed |
+| Absent | Owned, nonterminating | Withdraw only after all desired addresses are confirmed |
 | Absent | Owned and terminating | Wait for verified cleanup |
 | Absent | Confirmed absent | No write |
 
-Check blockers across both families before mutation. Treat addresses as sets for comparison. An exact spec match with a stale positive condition still means pending. Require DNSRecord's Ready condition to refer to its current generation and identity. Report a terminating child as pending even when it still carries a positive condition.
+Check blockers across all children before mutation. Treat addresses as sets for comparison. An exact spec match with a stale positive condition still means pending. Require DNSRecord's Ready condition to refer to its current generation and identity. Recheck before the earliest DNS verification expiry and treat expired evidence as pending. Report a terminating child as pending even when it still carries a positive condition.
 
 Use the cache to schedule work and an uncached reader to recheck relevant inputs before mutations. Compare parent UID and generation, the referenced Edge UID and spec, each Entrypoint UID, generation and address evidence, and Machine UIDs. Reject incomplete or superseded reads. Do not compare resource versions numerically across objects. Kubernetes offers no atomic snapshot across these resources. A concurrent change can race a conditional child write. Bound the effect to the owned child, re-read after each mutation and plan again. Never roll back by replaying a previous diff.
 
@@ -384,9 +385,10 @@ Use the cache to schedule work and an uncached reader to recheck relevant inputs
 | A exists, AAAA creation timed out | Read both. Create only if absent. Never infer failure from the timeout. |
 | A previously existed and only AAAA is now desired | Publish AAAA and wait for confirmation before deleting A. If confirmation fails, keep A and report incomplete convergence. |
 | DNS is unavailable during an address change | Report the blocked name. Recompute from the latest topology when DNS returns, skipping superseded addresses. |
-| Two live EdgeDomains claim a hostname | Block both on `DomainConflict` without deleting existing children. Requeue peers on withdrawal. DNS independently arbitrates races and direct records. |
+| Two EdgeDomains publish the same IP at one name | Each maintains a distinct child. DNS publishes one answer until the last contribution ends. |
+| Two Entrypoints share an IP in one Edge | Removing one leaves the child unchanged. Removing the last reference withdraws the child after replacement addresses are verified. |
 | Last valid answer is stale because a member disappeared | Retain children and name the unresolved member. Only valid replacement intent or explicit parent deletion permits withdrawal. |
-| Parent name was reused during cleanup | Distinct UIDs produce distinct children. DNS must prevent stale cleanup from deleting a replacement's values. Wait for old ownership to be released. |
+| Parent name was reused during cleanup | Distinct UIDs produce distinct children. DNS removes only the old UID’s contribution and preserves any answer still requested by the replacement. |
 | A DNSRecord was manually removed | Recreate from a fresh, complete parent graph after the old object is gone. Never remove a DNS finalizer. |
 
 ### Retirement
@@ -408,7 +410,7 @@ Use the following boundaries when implementing the proposal.
 | Location | Responsibility |
 | --- | --- |
 | `applications/edge/api` and `crds/` | Wire types, group-qualified identities, structural schemas and typed invariants |
-| `applications/edge/plan` | Address and membership resolution, record set derivation, blockers and conditional differences |
+| `applications/edge/plan` | Address and membership resolution, per-address child derivation, blockers and conditional differences |
 | `applications/edge/operator` | Manager setup, ownership checks, reads, status updates and optional DNSRecord adapter |
 | `applications/edge/releases` and `build.py` | Component packaging, placement and dedicated runtime identity |
 | [Distribution](../../distribution/README.md) | Select Edge as optional and build CLI and bundle from the same selection. Do not require DNS. |
@@ -425,18 +427,18 @@ Flux syncs the three declarations through the [distribution group selection](../
 | Machines | get, list, watch |
 | Entrypoints, Edges, EdgeDomains | get, list, watch |
 | Their status subresources | get, update |
-| DNSRecords, when authorized | get, create, patch, delete |
+| DNSRecords, when authorized | get, list, create, patch, delete |
 | DNSRecord status and finalizers | No writes |
 | DNS API discovery | Read supported resource discovery only. No CRD mutation. |
 
 Use the [platform inventory](../../integrations/flux/resources/platform.go) to derive installer and runtime boundaries. The [isolated provider grant](../../applications/core/access/grants.go) only covers observation and status on its own APIs. A new approved cross-group grant and enforcement rules are implementation prerequisites. Keep the DNS grant conditional on verified API identity and approved policy. Do not grant wildcard verbs or access to all API groups.
 
-RBAC alone cannot constrain the domain, parent UID or values on a create request. Admission must independently verify the caller, namespace, live parent and derived identity, permitted hostname scope, family and allowed changes. Protect the old object on updates and deletes. Preserve DNS-owned metadata and reject unrelated spec fields. Account for Kubernetes garbage collection of orphans separately from operator-initiated deletion. If the required policy cannot be enforced, leave DNS publication disabled. An installed CRD or a reference in Git confers no authority.
+Listing metadata minimizes data read, though namespace list permission also allows reading unrelated DNSRecords. Account for that visibility in grant approval. RBAC alone cannot constrain the domain, parent UID or address on a create request. Admission must independently verify the caller, namespace, live parent and derived identity, permitted hostname scope, matching address and family, omitted zone and allowed changes. Protect the old object on updates and deletes. Preserve DNS-owned metadata and reject unrelated spec fields. Account for Kubernetes garbage collection of orphans separately from operator-initiated deletion. If the required policy cannot be enforced, leave DNS publication disabled. An installed CRD or a reference in Git confers no authority.
 
 ### Implementation sequence and outstanding decisions
 
 1. Ship static Entrypoint and Edge resolution with the typed schemas and shared validation. Permit EdgeDomain declarations to report a missing dependency without blocking the rest of Edge.
-2. Agree on the DNSRecord group, record set shape, acknowledgement, conflict and cleanup semantics with the DNS design. Implement the authorized adapter only once those guarantees and admission constraints exist.
+2. Verify per-address publication, aggregation, acknowledgement and cleanup against the DNS design. Implement the authorized adapter only once those guarantees and admission constraints exist.
 3. Add interface selection only after choosing an authenticated observation source, its freshness bound and invalidation rules. An address discovered through an external router would need a separate source contract.
 
 The initial design intentionally leaves DNS view selection, wildcard names, TTL customization and automated failover outside the API. Revisit them only when their owning resource and required evidence are clear.

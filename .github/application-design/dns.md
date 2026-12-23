@@ -4,7 +4,7 @@
 
 ## 1. Role and design decisions
 
-Maintain one complete DNS record set in an existing hosted zone. A caller supplies the name, type and desired answers. The DNS Application resolves the destination and requests publication through an existing DNS controller. Only that controller talks to the provider.
+Each DNSRecord requests one value. DNS groups declarations by resolved hosted zone, canonical domain and type, then maintains one complete record set per group. The DNS Application resolves the destination and requests publication through an existing DNS controller. Only that controller talks to the provider.
 
 A direct backend resource would leave each caller responsible for routing, ownership conflicts and interpreting backend status. DNS centralizes those decisions. Core needs no DNS routing logic. Registration, delegation, hosted zone creation, cluster service discovery and recursive resolution stay outside this Application.
 
@@ -25,9 +25,20 @@ spec:
 
 Flux syncs the declaration into `chomage-apps`. DNS selects the zone, checks the claim and derives one backend request. The backend maintains exactly `www.example.org. A 1.1.1.1` in that zone. DNS reports success after the backend verifies the set. This says nothing about delegation, cached answers or service health.
 
-Changing `value` to `1.0.0.1` replaces the sole answer. To serve both, replace `value` with `values: [1.1.1.1, 1.0.0.1]`. A second declaration for the same set would compete with the first. An AAAA declaration is independent.
+Changing `value` to `1.0.0.1` replaces the sole answer. To serve both, keep the first declaration and add a second one.
 
-Deleting the record withdraws the owned A set. Losing access to the zone leaves the request intact and blocks verification. Neither event authorizes deleting the zone or unrelated records.
+```yaml
+apiVersion: dns.chomage.dev/v1
+kind: DNSRecord
+metadata:
+  name: alternate
+spec:
+  domain: www.example.org
+  type: A
+  value: 1.0.0.1
+```
+
+DNS now requests one A set with targets `[1.0.0.1, 1.1.1.1]`. An AAAA declaration forms a separate group. Deleting `named` leaves `1.0.0.1`. Deleting the last contributor withdraws the owned A set. Losing access to the zone leaves the request intact and blocks verification. Neither event authorizes deleting the zone or unrelated records.
 
 ## 2. CRDs and validation
 
@@ -41,9 +52,7 @@ Plural `dnsrecords`, CRD `dnsrecords.dns.chomage.dev`. Flux maintains handwritte
 | --- | --- | --- |
 | `domain` | string | Required full owner name, including the zone apex when appropriate |
 | `type` | string | Required, immutable uppercase DNS mnemonic or `TYPE<number>` for an unrecognized type |
-| `value` | string | One record’s data (RDATA). Exactly one of `value` and `values` is required |
-| `values` | array of strings | Nonempty set of RDATA strings, including a possible singleton. Order has no meaning |
-| `mode` | string | Immutable. Defaults to `Exclusive` for the whole set. `Shared` contributes values to a jointly managed set |
+| `value` | string | Required data (RDATA) for exactly one record of the specified type |
 | `zone` | string | Optional DNSZone name. Omit for automatic selection |
 
 ### Names and record data
@@ -64,11 +73,11 @@ Each string describes one RR. Use an established DNS library to parse exactly on
 | CAA | `example.org` | `'0 issue "letsencrypt.org"'` |
 | TXT | `example.org` | `'"first segment" "second segment"'` |
 
-Compare canonical wire data according to each type’s semantics. Fold case only for case-insensitive fields. For addresses check family with Go `net/netip` and reject scopes and IPv4-mapped IPv6. Reject duplicate values within one declaration after normalization. Preserve submitted spelling in Git. Enforce set cardinality and cross-type constraints, including one CNAME target and no incompatible data at its owner. Leave TTL to the backend for the whole set.
+Compare canonical wire data according to each type’s semantics. Fold case only for case-insensitive fields. For addresses check family with Go `net/netip` and reject scopes and IPv4-mapped IPv6. Deduplicate equivalent values across declarations and sort the canonical answers deterministically. Preserve submitted spelling in Git. Enforce set cardinality and cross-type constraints, including one CNAME target and no incompatible data at its owner. Leave TTL to the backend for the whole set.
 
 ### Concurrent contributions
 
-By default, two declarations for one set conflict. Allow a union only when every contributor explicitly selects `Shared`, has permission to contribute and the type allows multiple values. Never merge foreign provider data. Each contributor can withdraw only its own requirement.
+Combine all authorized contributions, including handwritten and controller-derived records. Keep each UID independently even when values coincide. Two identical CNAME targets produce one answer. Two distinct targets give `ClaimConflict` on both declarations and preserve the last verified publication. Check incompatible types across the entire owner name in the same zone. Never merge foreign provider data. Each contributor can withdraw only its own requirement.
 
 ```yaml
 apiVersion: dns.chomage.dev/v1
@@ -78,11 +87,10 @@ metadata:
 spec:
   domain: _acme-challenge.example.org
   type: TXT
-  mode: Shared
   value: "illustrative-proof-one"
 ```
 
-[ACME DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge) can require concurrent proofs for `example.org` and `*.example.org`. A second shared declaration with value `illustrative-proof-two` produces two separate TXT answers at the same owner. Deleting the first leaves only the second. If both require the same value it remains until both withdraw. Temporary records belong to the requesting controller and stay out of Git. That controller handles challenge expiry and propagation checks. DNS never follows a CNAME into another publication scope automatically.
+[ACME DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge) can require concurrent proofs for `example.org` and `*.example.org`. A second declaration with value `illustrative-proof-two` produces two separate TXT answers at the same owner. Deleting the first leaves only the second. If both require the same value it remains until both withdraw. Temporary records belong to the requesting controller and stay out of Git. That controller handles challenge expiry and propagation checks. DNS never follows a CNAME into another publication scope automatically.
 
 ### DNSZone
 
@@ -117,11 +125,11 @@ A Key already has an independent rotation and recovery lifecycle. A DNSCreds obj
 3. No match gives `ZoneNotFound`. A tie gives `AmbiguousZone` and requires an explicit name. Include pending and terminating zones in selection. Check readiness and authorization **after** selection so a broken child zone cannot redirect writes to its parent.
 4. Recompute on inventory changes. If an existing request would switch destinations through inference, freeze it with `ZoneChanged`. Require an explicit selection to move it. A recreated binding also requires fresh identity verification. Never infer cleanup authority from the new match.
 
-An explicit parent zone targets that zone only. It cannot change which servers are authoritative below a delegation. The conflict key is verified external zone identity, canonical owner name and type.
+An explicit parent zone targets that zone only. It cannot change which servers are authoritative below a delegation. The grouping key is verified external zone identity, canonical owner name and type.
 
 ### Validation and status
 
-Use structural schemas for required fields, patterns, enums and set lists, with admission rules for exclusivity and immutability. Reject unknown spec fields, nulls and empty strings. Typed checks on the complete proposed Git collection validate record data, Key compatibility, zone resolution and detectable incompatible claims. Permit removal of references and targets together. Offline checks cannot establish provider identity or see derived claims. Repeat checks against live resources regardless of Flux ordering. Incomplete inputs block the affected comparison.
+Use structural schemas for required fields, patterns and field types, with admission rules for immutable fields. Reject unknown spec fields, nulls and empty strings. Typed checks on the complete proposed Git collection validate record data, Key compatibility, zone resolution and detectable incompatible claims. Permit removal of references and targets together. Offline checks cannot establish provider identity or see derived claims. Repeat checks against live resources regardless of Flux ordering. Incomplete inputs block the affected comparison.
 
 | Status field | Wire type | Evidence |
 | --- | --- | --- |
@@ -131,7 +139,7 @@ Use structural schemas for required fields, patterns, enums and set lists, with 
 | `zone` on DNSRecord | object | Last verified binding with string `name`, `uid`, `zoneID` and int64 `generation`. Omit before first verification |
 | `verifiedUntil` | RFC 3339 string | Expiry of positive backend evidence. Omit on failure |
 
-Zone readiness requires a verified exact destination and usable backend configuration. Record readiness requires an exact owned set for this generation and verified retirement of previous contributions. For shared sets verify the complete current union and contributor identities before acknowledging any member. Use `Ready=False` for known blockers such as `ClaimConflict`, `KeyUnavailable` or `PendingPublication`, and `Unknown` for unreadable dependencies or expired evidence. Retained identity fields alone authorize nothing.
+Zone readiness requires a verified exact destination and usable backend configuration. Record readiness requires an exact owned set for this generation and verified retirement of previous contributions. Verify the complete current union and contributor identities before acknowledging any member. Use `Ready=False` for known blockers such as `ClaimConflict`, `KeyUnavailable` or `PendingPublication`, and `Unknown` for unreadable dependencies or expired evidence. Retained identity fields alone authorize nothing.
 
 Readers require a live object, current generation and unexpired positive evidence. DNS also checks dependencies afresh before mutations. Bound record validity by zone and backend validity. Renew only on fresh verification near expiry. The backend must supply bounded evidence or support an explicit fresh check. A retained successful status cannot stay valid indefinitely after the controller stops.
 
@@ -139,14 +147,14 @@ Readers require a live object, current generation and unexpired positive evidenc
 
 ### Publication backend
 
-First candidate to evaluate is [ExternalDNS with its CRD source](https://kubernetes-sigs.github.io/external-dns/latest/docs/sources/crd/). DNS would maintain a namespaced `externaldns.k8s.io/v1alpha1` DNSEndpoint in a restricted backend namespace. For the example, the derived spec is
+First candidate to evaluate is [ExternalDNS with its CRD source](https://kubernetes-sigs.github.io/external-dns/latest/docs/sources/crd/). DNS would maintain a namespaced `externaldns.k8s.io/v1alpha1` DNSEndpoint in a restricted backend namespace. With both example A declarations, the derived spec is
 
 ```yaml
 spec:
   endpoints:
     - dnsName: www.example.org
       recordType: A
-      targets: ["1.1.1.1"]
+      targets: ["1.0.0.1", "1.1.1.1"]
 ```
 
 Check capabilities for the exact backend version, provider and zone. The [ExternalDNS source](https://kubernetes-sigs.github.io/external-dns/latest/docs/sources/crd/) requires configuration of managed types. Verify lossless translation and readback per type, including TXT quoting and segmentation. Keep backend ownership markers separate from user TXT data. Provider-managed SOA, delegation and DNSSEC data require explicit authority and backend support. Report `Ready=False` with `UnsupportedRecordType` for a known limitation or `Ready=Unknown` for unreadable capabilities. Preserve existing publications in both cases. Support for arbitrary types in the schema alone cannot establish backend coverage.
@@ -174,20 +182,20 @@ The [Key](../../docs/resources/core/key.md) contract supplies `spec.type` and en
 | DNS publication | DNSRecord, zone inventory, competing claims and backend children | Record status, cleanup finalizer and owned backend requests | Current set verified and obsolete targets gone |
 | Existing backend | Scoped requests and external drift | Provider record sets, ownership evidence and backend status | Exact owned state or verified absence |
 
-Run the first two in the DNS Application. Batch zone and claim reads. Index by domain suffix, explicit reference, external target and source UID. Requeue peers on conflict resolution. Watch status changes and deletions. Periodically recheck drift and refresh before expiry with jitter and bounded backoff. Missing or incompatible APIs, forbidden reads and stale status block dependent work only. Retry discovery for late installations.
+Run the first two in the DNS Application. Batch zone and claim reads. Index by domain suffix, explicit reference, external target and source UID. Requeue all peers at both old and new owners on any contribution or binding change, even when their own generations stay constant. Watch status changes and deletions. Periodically recheck drift and refresh before expiry with jitter and bounded backoff. Missing or incompatible APIs, forbidden reads and stale status block dependent work only. Retry discovery for late installations.
 
-Reconcile once per verified zone identity, canonical owner and numeric type. Derive one backend child name from a digest of that tuple. Verify its full immutable identity and DNS ownership before each write. Store the contributing source UIDs and their canonical value sets as protected metadata on the same request, updated atomically with the desired union. Index this membership by UID to rediscover prior targets after moves or interruption. A shared request must survive any single contributor. Never give it a controller owner reference to a contributor.
+Reconcile once per verified zone identity, canonical owner and numeric type. Derive one backend child name from a digest of that tuple. Verify its full immutable identity and DNS ownership before each write. Store the contributing source UIDs and their individual canonical values as protected metadata on the same request, updated atomically with the desired union. Index this membership by UID to rediscover prior targets after moves or interruption. A shared request must survive any single contributor. Never give it a controller owner reference to a contributor.
 
 Require a complete view of contributors. Preserve a member’s previous contribution during a move until the new target is verified. For a withdrawal, wait for the remaining union to be verified before forgetting the departing UID. Retain retiring UIDs in protected membership metadata until that acknowledgement, including across restart. Keep the last request discoverable through verified external deletion. Fail closed if membership or backend evidence is missing.
 
 | Observation | Authorized difference |
 | --- | --- |
-| Valid exclusive claim or shared union, request confirmed absent | Persist finalizers on all contributors first. Recheck membership and binding before creation |
+| Valid nonempty union, request confirmed absent | Persist finalizers on all contributors first. Recheck membership and binding before creation |
 | Same target, changed membership or answers | Conditionally patch membership and desired set together. Skip provider changes when the union is unchanged |
 | Matching request | Await backend evidence. Write nothing when evidence and status are current |
 | Incompatible claims or foreign ownership | Block contenders, preserve existing requests and require resolution. Backend exclusion must also protect against races |
 | Domain edit or authorized move | Verify the new set before withdrawing obsolete owned targets. Both may be visible during the transition. Acknowledge only after cleanup |
-| Record deleting | Recompute each affected set without that UID. Delete only the last contributor’s empty set. Release the finalizer after verified remaining membership and answers or verified absence |
+| Record deleting | Recompute each affected set without that UID. Withdraw the owned set only when no contributors remain. Release the finalizer after verified remaining membership and answers or verified absence |
 | Zone deleting | Refuse new publications. Retain the binding for cleanup until no requests or claims depend on it. Never cascade record deletion |
 | Incomplete inventory or uncertain ownership | Preserve requests and finalizers. Restore access or resolve identity before retrying |
 
@@ -198,7 +206,7 @@ Immediately before mutation re-read all contributors, binding, competing claims 
 Follow the [distribution contract](../../distribution/README.md) and [ownership matrix](../OWNERSHIP.md). Keep proposed CRDs, typed checks, planning, operator and releases under `applications/dns/`. Select DNS optionally in the distribution and build the CLI and bundle together. Keep the backend API and derived children outside instance Git. No change to existing writers is proposed in this draft.
 
 - The [catalog](../../configuration/catalog/schema.go) loads selected schemas. The [instance package](../../infrastructure/bootstrap/instance/) invokes DNS collection checks for offline validation and editor transactions. Flux syncs approved declarations. Authorized controllers reconstruct their own children directly from parent intent and withdraw them by UID.
-- Separate zone administration and credential binding from record publication. Authorize the effective zone, name, type and sharing mode even for inferred destinations. Restrict proof writers to shared TXT contributions at approved challenge names. Treat this as certificate issuance authority. Recheck grants when zones change. Admission must protect generated identities, live parent ownership, existing objects on updates and deletes, and DNS finalizers. A controller allowed to edit a parent can indirectly redirect its records.
+- Separate zone administration and credential binding from record publication. Authorize the effective zone, name and type even for inferred destinations. Restrict proof writers to TXT contributions at approved challenge names. Treat this as certificate issuance authority. A grant to add an address can redirect traffic even when other answers remain. Restrict who can contribute to sensitive names through policy. Recheck grants when zones change. Admission must protect generated identities, live parent ownership, existing objects on updates and deletes, and DNS finalizers. A controller allowed to edit a parent can indirectly redirect its records.
 - Give DNS a dedicated ServiceAccount with get/list/watch on its two kinds in `chomage-apps`, patch on status and narrowly admission-constrained finalizer patches on the objects. Allow read-only binding evidence and get/list/watch/create/patch/delete on scoped backend requests. Reserve backend status for the backend. No Git writer, general Secret reads or provider tokens for DNS.
 - Bootstrap must approve grants and admission through the [platform inventory](../../integrations/flux/resources/platform.go). Existing observation and status grants are insufficient. Keep publication disabled until routing, credential custody and backend enforcement are established.
 
