@@ -2,9 +2,13 @@ package delivery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/theking90000/chomage/applications/core/api"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
@@ -101,6 +105,8 @@ func TestPublisherLifecycle(t *testing.T) {
 		}
 	}
 	api.platformChildren(k)
+	delete(api.live, "ValidatingAdmissionPolicy//"+flux.PublisherPolicy)
+	delete(api.live, "ValidatingAdmissionPolicyBinding//"+flux.PublisherPolicy)
 	api.releases = []any{obj{"metadata": obj{"name": "web"}}}
 	reg := k.config.Registries["packages"]
 	reg.APIGroups = map[string]string{"http.chomage.dev": "charts/http"}
@@ -118,16 +124,50 @@ func TestPublisherLifecycle(t *testing.T) {
 		"/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/chomage-apps/kustomizations":                     {"kustomize.toolkit.fluxcd.io/v1", "KustomizationList"},
 		"/api/v1/namespaces/chomage-apps/pods?fieldSelector=spec.serviceAccountName%3D" + id + "&limit=1": {"v1", "PodList"},
 	}
+	first, interrupt := context.WithCancel(ctx)
+	defer interrupt()
+	var enforcing, allowControl bool
 	k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
+		if method == "POST" && path == "/apis/apiextensions.k8s.io/v1/customresourcedefinitions?dryRun=All&fieldManager="+manager {
+			if api.live["ValidatingAdmissionPolicyBinding//"+flux.PublisherPolicy] == nil || api.live["ClusterRoleBinding//"+id] != nil {
+				t.Fatal("unsafe publisher grant order")
+			}
+			var crd obj
+			must(t, json.Unmarshal(b, &crd))
+			claim := field(crd, "metadata", "labels", coreapi.PublisherLabel)
+			if !enforcing {
+				if claim != id {
+					t.Fatal("probe did not claim the intended publisher")
+				}
+				interrupt() // admission has not propagated
+				return b, nil
+			}
+			if claim != "" || !allowControl {
+				return nil, apierrors.NewForbidden(schema.GroupResource{}, "", errors.New("denied"))
+			}
+			return b, nil
+		}
 		if list, ok := lists[path]; method == "GET" && ok {
 			return encode(t, obj{"kind": list[1], "apiVersion": list[0], "metadata": obj{}, "items": []obj{}}), nil
 		}
 		return api.run(ctx, method, path, b)
 	}
 	changes, err := k.inspectAll(ctx, k.desired())
-	if err != nil || len(changes) != 3 {
-		t.Fatal("expected approval, account, and binding", len(changes), err)
+	if err != nil || len(changes) != 5 {
+		t.Fatal("expected approval, admission, account, and binding", len(changes), err)
 	}
+	if err := k.applyChanges(first, changes, nil, &Result{}); !errors.Is(err, context.Canceled) {
+		t.Fatal("granted before admission propagated", err)
+	}
+	changes, err = k.inspectAll(ctx, k.desired())
+	if err != nil || len(changes) != 1 || key(changes[0].object) != "ClusterRoleBinding//"+id {
+		t.Fatal("only the unbound publisher should remain", err)
+	}
+	enforcing = true
+	if err := k.applyChanges(ctx, changes, nil, &Result{}); err == nil || api.live["ClusterRoleBinding//"+id] != nil {
+		t.Fatal("resumed without a successful control probe")
+	}
+	allowControl = true
 	must(t, k.applyChanges(ctx, changes, nil, &Result{}))
 	if remaining, err := k.inspectAll(ctx, k.desired()); err != nil || len(remaining) != 0 {
 		t.Fatal("did not converge", err)

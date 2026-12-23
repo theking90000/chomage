@@ -158,6 +158,21 @@ func TestDelegatedAdmission(t *testing.T) {
 	}
 	crd := definition(uid)
 	check(PublisherPolicy, crd, "CREATE", true)
+	match := admissionProgram(t, policies[PublisherPolicy]["matchConditions"].([]fields)[0]["expression"].(string))
+	probe := func(user string, dryRun bool, metadata fields, want bool) {
+		t.Helper()
+		result, _, err := match.Eval(fields{
+			"request": fields{"userInfo": fields{"username": user}, "dryRun": dryRun},
+			"object":  fields{"metadata": metadata},
+		})
+		if err != nil || result.Value() != want {
+			t.Fatalf("publisher admission match = %v, want %t: %v", result, want, err)
+		}
+	}
+	probe(username, false, fields{}, true)
+	probe("bootstrap", true, crd["metadata"].(fields), true)
+	probe("bootstrap", true, fields{}, false)
+	probe("bootstrap", false, crd["metadata"].(fields), false)
 	check(coreapi.DefinitionInstaller, crd, "CREATE", false)
 	old = definition(uid)
 	check(PublisherPolicy, crd, "UPDATE", true)

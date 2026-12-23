@@ -86,10 +86,14 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 	a := group[0]
 	targets := make(map[string]kubernetes.Object, len(group))
 	principals := map[string]bool{}
+	var publisher string
 	for _, ch := range group {
 		targets[key(ch.object)] = ch.object
 		if ch.create && ch.object.Kind == "RoleBinding" {
 			principals[ch.object.Metadata.Name] = true
+		}
+		if ch.object.Kind == "ClusterRoleBinding" && coreapi.ValidPublisher(ch.object.Metadata.Name) {
+			publisher = ch.object.Metadata.Name
 		}
 	}
 	var dependencies []kubernetes.Object
@@ -160,6 +164,13 @@ func (k client) dependencies(ctx context.Context, group []action) error {
 				return fmt.Errorf("%w, %s no longer observes the published revision", errOperatorPending, o.Kind)
 			}
 			return errSourcePending
+		}
+	}
+	// The same policy guards every publisher in this batch. Probe even
+	// when an interrupted pass already persisted both admission objects.
+	if publisher != "" {
+		if err := k.verifyPublisherGuard(ctx, publisher); err != nil {
+			return err
 		}
 	}
 	if a.grantsSelfUpdate() {

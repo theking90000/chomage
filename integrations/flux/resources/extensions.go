@@ -63,7 +63,11 @@ func definitionResources(c instance.Config) []kubernetes.Object {
 	objects = append(objects, policy(name, apps, name, "apiextensions.k8s.io", "customresourcedefinitions", "Cluster", writes, definitionValidation(instance))...)
 	pair := policy(PublisherPolicy, apps, coreapi.PublisherPrefix, "apiextensions.k8s.io", "customresourcedefinitions", "Cluster", writes, publisherValidation(instance))
 	useRegistryApprovals(pair)
-	pair[0].Fields["spec"].(fields)["matchConditions"] = []fields{{"name": "principal", "expression": "request.userInfo.username.startsWith('system:serviceaccount:" + apps + ":" + coreapi.PublisherPrefix + "')"}}
+	// Match publishers even without labels. A labeled dry run also lets
+	// bootstrap prove enforcement without impersonating a publisher.
+	pair[0].Fields["spec"].(fields)["matchConditions"] = []fields{{"name": "principal", "expression": `
+request.userInfo.username.startsWith('system:serviceaccount:` + apps + ":" + coreapi.PublisherPrefix + `') ||
+(request.dryRun == true && has(object.metadata.labels) && '` + coreapi.PublisherLabel + `' in object.metadata.labels)`}}
 	objects = append(objects, pair...)
 	publishers := map[string]bool{}
 	for registry, r := range c.Registries {

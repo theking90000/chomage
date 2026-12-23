@@ -52,7 +52,7 @@ The apex, `networking.chomage.dev`, `editor.chomage.dev`, `updater.chomage.dev` 
 
 1. Edit the Registry directly in your trusted instance checkout. Commit and push the Registry, the [Application](application.md#resources-supplied-by-an-application) and any declarations for its API. They can share one commit.
 2. Run `chomage --plan`. Check the group, Registry and complete chart URL. Bootstrap checks existing CRDs and aggregated APIs across the group. An unavailable or incomplete inventory blocks approval.
-3. Run `chomage` to approve the delegation. Flux installs definitions from the selected chart digest under a dedicated identity. The access controller waits for established definitions in the current provider’s verified Flux inventory before granting access.
+3. Run `chomage` to approve the delegation. Before granting the dedicated installer access, bootstrap checks that Kubernetes rejects a dry run claiming the publisher label and accepts the same definition without it. If admission is still propagating, rerun `chomage`. Flux installs definitions from the selected chart digest under the dedicated identity. The access controller waits for established definitions in the current provider’s verified Flux inventory before granting access.
 
 ### Withdrawal and reinstallation
 
