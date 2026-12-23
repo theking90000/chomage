@@ -79,7 +79,7 @@ A Key can select one Application and an Application can receive one Key. Commit 
 
 Bootstrap places the plaintext in an immutable Kubernetes Secret in a restricted namespace dedicated to this Key. A single Pod called `consumer` receives the file. **Only approve an image you trust with the credential.** The image can copy or send the bytes elsewhere. Confirm that you trust the cluster, Secret admission webhooks and administrators before approving.
 
-Run `chomage --plan --json` and inspect `delivery.credentials`. Each entry identifies the binding, revision, namespace and readiness. After the namespace exists, a separate observer can use [KubernetesAccess](kubernetes-access.md) with the core API group, resource `pods` and verb `get` in that namespace. The observer can read the Pod's `chomage.dev/credential-binding` annotation and Ready condition without reading the Secret.
+Run `chomage --plan --json` and inspect `delivery.credentials`. Each entry identifies the binding, revision, namespace and readiness. After the namespace exists, a separate observer can use [KubernetesAccess](kubernetes-access.md) with the core API group, resource `pods` and verb `get` in that namespace. Namespaced grants here are limited to reading Pods. Log access and workload changes are excluded. The observer can read the Pod's `chomage.dev/credential-binding` annotation and Ready condition without reading the Secret.
 
 ### Rotation, withdrawal and recovery
 

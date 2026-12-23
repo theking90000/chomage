@@ -30,11 +30,23 @@ func (k client) superseded(ctx context.Context, b consumer) (bool, error) {
 	if g.digest != b.Digest || g.spec != b.Spec {
 		return true, nil
 	}
-	app, err := k.get(ctx, kubernetes.Resource(distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, b.Application, nil))
+	target := kubernetes.Resource(distribution.APIVersion("Application"), "Application", coreapi.DefaultWorkloads, b.Application, nil)
+	app, err := k.get(ctx, target)
 	if err != nil {
 		return false, err
 	}
 	if app == nil {
+		// A missing API can also return 404. Require a complete collection
+		// before treating an unchanged declaration as a deleted identity.
+		applications, err := k.list(ctx, target.APIVersion, target.Kind, collection(target))
+		if err != nil {
+			return false, err
+		}
+		for _, item := range applications {
+			if field(item, "metadata", "name") == b.Application {
+				return false, errConcurrent
+			}
+		}
 		return true, nil
 	}
 	if !source.SyncedBy(app, flux.Binding, coreapi.DefaultSync) {

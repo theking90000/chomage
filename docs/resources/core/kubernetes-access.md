@@ -51,6 +51,8 @@ Each rule specifies `namespaces`, `apiGroups`, `resources` and `verbs` as lists.
 
 Each rule adds to the access granted by the others. Rules cannot include wildcards, namespaces beginning with `kube-` or Chomage system namespaces.
 
+In a [credential consumer namespace](key.md#delivery-to-an-application), namespaced rules can grant only `get`, `list` or `watch` on `pods`. Exclude `pods/log` and other resources. Obtain the namespace from `delivery.credentials` in `chomage --plan --json` once bootstrap has created it.
+
 ## Export a kubeconfig
 
 After running `chomage`, export Alice’s kubeconfig from your trusted checkout. **The file contains the client’s private key.** Keep it outside Git.

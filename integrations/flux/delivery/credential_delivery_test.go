@@ -345,6 +345,19 @@ func TestCredentialPublishedAuthority(t *testing.T) {
 		t.Fatal("released gate after published intent changed")
 	}
 	k.verifySource = context.Context.Err
+	// During recovery both the requested object and its API may return
+	// NotFound. A failed collection read does not prove a withdrawal.
+	request := k.request
+	k.request = func(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+		if strings.Contains(path, "/applications") {
+			return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "applications"}, b.Application)
+		}
+		return request(ctx, method, path, body)
+	}
+	if k.withdrawSupersededConsumers(t.Context(), false, &Result{}) == nil || len(f.writes) != 3 {
+		t.Fatal("stopped the consumer on a missing API")
+	}
+	k.request = request
 	// A replacement may not be healthy yet. Confirmed UID change still
 	// justifies stopping the previous consumer, never deleting its Secret.
 	child(f.live["Application/chomage-apps/example"], "metadata")["uid"] = "30384f4d-bd1f-46a9-9b06-128ec2fae63d"
