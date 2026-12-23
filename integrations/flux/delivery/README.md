@@ -62,3 +62,11 @@ Delivery checks object identity, labels and [field ownership](https://kubernetes
 Restrict concurrent administration. A privileged actor can imitate managed-field metadata. Namespace checks cannot exclude cluster-wide grants, other authorizers or future changes. Git and Kubernetes offer no transaction across these reads and writes. Inspect a partial result with a fresh plan.
 
 `go test ./integrations/flux/delivery` uses synthetic sessions and API responses. The [isolated API suite](../../../tests/local_api.sh) exercises real Kubernetes admission and RBAC with simulated controller status.
+
+## Additional runtime reads
+
+Bootstrap obtains [native rules](../../../docs/resources/core/application.md#additional-runtime-access) from the OCI Helm configuration verified against the selected manifest digest. It compares the Git-owned Application with the live object, checks the exact generated HelmRelease including values and post-renderers, and requires current readiness at that digest. The provider's automatic status grant stays under the access controller.
+
+Each `chomage-runtime-<application>` Role doubles as an admission policy parameter. It prevents replacement of the HelmRelease spec or owner while preserving finalizer updates and deletion. Bootstrap probes admission using an allowed and a denied dry run before creating a binding. After interruption it re-observes the Role, checks for unexpected bindings and requires approval before activating access. A missing binding can be repaired. Unrecognized subjects, conflicting field ownership and incomplete lists block the affected change.
+
+Revocation deletes the binding conditionally and confirms absence before deleting the Role. Bootstrap can release an obsolete grant while the extension sync is waiting for a definition in the next chart. It verifies the current Git revision before granting the replacement. Check admission propagation, release upgrades, withdrawal, and the actual allowed and denied reads under the isolated account during integration.
