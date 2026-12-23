@@ -142,6 +142,9 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 		if err := k.reconcileAccess(ctx, true, &out); err != nil {
 			return out, err
 		}
+		if err := k.reconcileUpstream(ctx, true, &out); err != nil {
+			return out, err
+		}
 		// New approvals and grants can be the reason an Application is blocked.
 		// Show that observation alongside the proposed bootstrap changes.
 		if len(out.Proposed) > 0 || out.Pending != "" {
@@ -191,7 +194,11 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 			// revision. Never reuse a grant plan across a controller wait.
 			if !planOnly {
 				detail("Checking access grants and status")
-				if err = k.reconcileAccess(ctx, false, &out); err != nil || out.Pending != "" {
+				if err = k.reconcileAccess(ctx, false, &out); err != nil {
+					return out, err
+				}
+				// A dependent release can still be waiting for this API.
+				if err = k.reconcileUpstream(ctx, false, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
 				if err = k.recordAccessStatus(ctx); err != nil {
