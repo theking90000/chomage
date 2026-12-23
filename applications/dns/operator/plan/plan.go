@@ -8,7 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/theking90000/chomage/applications/dns/api"
-	"github.com/theking90000/chomage/applications/dns/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
 )
 
 type Finding struct {

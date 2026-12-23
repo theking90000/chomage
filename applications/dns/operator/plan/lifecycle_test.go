@@ -9,12 +9,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/theking90000/chomage/applications/dns/api"
-	"github.com/theking90000/chomage/applications/dns/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
 )
 
 func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
 	z := zone("example", "example.org")
-	profile := evidence.Zone{Provider: "cloudflare", InstallationID: installation, Domain: z.Spec.Domain, AccountID: strings.Repeat("a", 32), ZoneID: strings.Repeat("1", 32)}
+	profile := evidence.Zone{Provider: "example", InstallationID: installation, Domain: z.Spec.Domain, AccountID: strings.Repeat("a", 32), ZoneID: strings.Repeat("1", 32)}
 	zones := []api.DNSZone{z}
 	records := []api.DNSRecord{record("first", "www.example.org", "192.0.2.1"), record("second", "www.example.org", "192.0.2.2")}
 	key := Key{string(z.UID), records[0].Spec.Domain, "A"}
@@ -114,7 +114,7 @@ func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
 
 func TestMovePreservesPriorSource(t *testing.T) {
 	z := zone("example", "example.org")
-	profile := evidence.Zone{Provider: "cloudflare", InstallationID: installation, Domain: z.Spec.Domain, AccountID: strings.Repeat("a", 32), ZoneID: strings.Repeat("1", 32)}
+	profile := evidence.Zone{Provider: "example", InstallationID: installation, Domain: z.Spec.Domain, AccountID: strings.Repeat("a", 32), ZoneID: strings.Repeat("1", 32)}
 	r := record("first", "new.example.org", "192.0.2.1")
 	r.Finalizers = []string{"dns.chomage.dev/publication"}
 	r.Generation = 2

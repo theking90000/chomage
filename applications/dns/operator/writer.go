@@ -1,4 +1,4 @@
-package operator
+package main
 
 import (
 	"context"
@@ -11,9 +11,9 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/theking90000/chomage/applications/dns/evidence"
-	"github.com/theking90000/chomage/applications/dns/internal/webhook"
-	"github.com/theking90000/chomage/applications/dns/plan"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/plan"
+	"github.com/theking90000/chomage/applications/dns/operator/webhook"
 )
 
 var errKey = errors.New("DNS credential unavailable or changed")

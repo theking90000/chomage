@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/theking90000/chomage/applications/dns/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
 )
 
 const address = "127.0.0.1:8888"

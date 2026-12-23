@@ -20,7 +20,7 @@ func meta(name string) metav1.ObjectMeta {
 	return metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name), Generation: 1, ResourceVersion: "5"}
 }
 func zone(name, domain string) api.DNSZone {
-	return api.DNSZone{ObjectMeta: meta(name), Spec: api.ZoneSpec{Domain: domain, Provider: "cloudflare", Key: "opaque-example"}}
+	return api.DNSZone{ObjectMeta: meta(name), Spec: api.ZoneSpec{Domain: domain, Provider: "example", Key: "opaque-example"}}
 }
 func record(name, domain, value string) api.DNSRecord {
 	return api.DNSRecord{ObjectMeta: meta(name), Spec: api.RecordSpec{Domain: domain, Type: "A", Value: value}}

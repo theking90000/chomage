@@ -1,5 +1,4 @@
-// Package operator reconciles DNS declarations against protected writer sources and live provider observations.
-package operator
+package main
 
 import (
 	"context"
@@ -15,7 +14,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/theking90000/chomage/applications/dns/api"
-	"github.com/theking90000/chomage/applications/dns/plan"
+	"github.com/theking90000/chomage/applications/dns/operator/plan"
 )
 
 var (

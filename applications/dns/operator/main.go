@@ -11,8 +11,6 @@ import (
 
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
-
-	"github.com/theking90000/chomage/applications/dns/operator"
 )
 
 func main() {
@@ -30,7 +28,7 @@ func main() {
 	installationID := os.Getenv("INSTALLATION_ID")
 	for {
 		delay := 15 * time.Second
-		changed, err := operator.Reconcile(ctx, client, installationID, time.Now())
+		changed, err := Reconcile(ctx, client, installationID, time.Now())
 		if changed && err == nil {
 			delay = 250 * time.Millisecond
 		} else if err != nil && ctx.Err() == nil {

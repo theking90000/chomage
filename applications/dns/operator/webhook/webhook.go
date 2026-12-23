@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theking90000/chomage/applications/dns/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
 )
 
 const media = "application/external.dns.webhook+json;version=1"

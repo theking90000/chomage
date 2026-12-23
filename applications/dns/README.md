@@ -2,21 +2,18 @@
 
 [Installation and status](docs/README.md) · [Design](DESIGN.md) · [Provider verification](VERIFICATION.md)
 
-The [operator](operator/) maintains protected DNSEndpoints, checks the complete answer sets and their TXT ownership markers, and delegates provider reads and writes to [ExternalDNS](internal/webhook/). See [credential custody](DESIGN.md#credential-custody) for the mounted Key format and [delivery](DESIGN.md#5-delivery-and-authority) for the permissions assumed by the chart.
+The [operator](operator/) maintains protected DNSEndpoints, checks the complete answer sets and their TXT ownership markers, and delegates provider reads and writes to [ExternalDNS](operator/webhook/). See [credential custody](DESIGN.md#credential-custody) for the mounted Key format and [delivery](DESIGN.md#5-delivery-and-authority) for the permissions assumed by the chart.
 
 ## Check the standalone directory
 
-Use Go 1.26.5 or newer, Helm 3 and Python 3 with PyYAML. From this directory or a copy named `dns` outside the platform checkout, run
+Use Go 1.26.5 or newer. From this directory or a copy named `dns` outside the platform checkout, run
 
 ```sh
 GOWORK=off go test -mod=readonly -buildvcs=false ./...
 GOWORK=off go build -mod=readonly -buildvcs=false ./...
-python3 chart-tests/check.py
 ```
 
 Set `EXTERNAL_DNS_TEST_BINARY` to the absolute path of the pinned executable to run the five-type in-memory round trip as part of the Go tests.
-
-The chart check injects a synthetic controller image digest in a temporary chart, packages the archive, verifies both public CRDs and the upstream file, and checks the rendered Deployment and rejection of unsupported settings. It never pulls an image or contacts a cluster.
 
 ## Package the release
 

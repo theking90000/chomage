@@ -4,9 +4,9 @@ Manage DNS records declaratively in Chomage. A [DNSZone](resources/dns-zone.md) 
 
 ## Set up DNS
 
-1. Add the [Registry mapping](../examples/registry.yaml) to delegate `dns.chomage.dev` to `charts/dns`.
+1. In the Registry’s `spec.apiGroups`, delegate `dns.chomage.dev` to `charts/dns`.
 2. Create an encrypted opaque [Key](../../../docs/resources/core/key.md) for your DNS provider’s credentials scoped to your existing zone.
-3. Adapt the [two-address example](../examples/dns.yaml) to your instance. It declares an isolated `dns` Application, a zone and two records. Run `uuidgen -r` once and use the result for `spec.values.installationID` on the Application.
+3. Declare a `dns` Application for `charts/dns`, a DNSZone and two DNSRecords. Set the Application’s `spec.namespace` to `isolated` and `spec.digest` to the verified chart digest. Run `uuidgen -r` once and use the result for `spec.values.installationID`.
 4. Commit the declarations, push to `main` and run `chomage`. Review the requested approvals. Approve delivery of the Key to the DNS Application separately.
 
 ## Change and verify records

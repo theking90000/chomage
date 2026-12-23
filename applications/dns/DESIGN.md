@@ -1,6 +1,6 @@
 # DNS
 
-The [DNS controller](operator/) reconciles A, AAAA, TXT, CNAME and SRV sets through the [ExternalDNS provider interface](internal/webhook/). The [verification checks](VERIFICATION.md) cover the pinned executable with its in-memory provider. Live provider and cluster verification remain outstanding.
+The [DNS controller](operator/) reconciles A, AAAA, TXT, CNAME and SRV sets through the [ExternalDNS provider interface](operator/webhook/). The [verification checks](VERIFICATION.md) cover the pinned executable with its in-memory provider. Live provider and cluster verification remain outstanding.
 
 The [user guide](docs/README.md) defines the intended behavior. For [DNS implementation #77](https://github.com/theking90000/chomage/issues/77), verify these outcomes before claiming delivery.
 
@@ -84,7 +84,7 @@ metadata:
   name: example
 spec:
   domain: example.org
-  provider: cloudflare
+  provider: webhook
   key: opaque-example-dns
 ```
 
@@ -146,13 +146,13 @@ spec:
 
 Translate canonical values to the target syntax of the pinned release. Each distinct answer contributes one target. Never expose provider flags or registry annotations in DNSRecord.
 
-The [provider process](internal/webhook/process.go) receives its provider, domain and zone filters as fixed arguments. DNS checks each adjusted endpoint before submitting a change.
+The [provider process](operator/webhook/process.go) receives its provider, domain and zone filters as fixed arguments. DNS checks each adjusted endpoint before submitting a change.
 
 ### Writer scope and ownership
 
 Run one ExternalDNS process at a time in the isolated DNS Pod. Reserve the managed sets and markers for one writer. ExternalDNS has no portable atomic compare-and-swap operation. A competing writer can invalidate a comparison between the final read and the provider write.
 
-Use the format of the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md) with a stable, unique owner ID derived from a recoverable installation identity and verified zone identity. Preserve an installation UUIDv4 in the Application’s Git values. [Derive](evidence/zone.go) the owner ID and source namespace from that UUID, provider, account, zone ID and exact apex. Keep the namespace distinct from both declarations and workloads. Reserve `_chomage-%{record_type}.` for registry markers and reject wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
+Use the format of the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md) with a stable, unique owner ID derived from a recoverable installation identity and verified zone identity. Preserve an installation UUIDv4 in the Application’s Git values. [Derive](operator/evidence/zone.go) the owner ID and source namespace from that UUID, provider, account, zone ID and exact apex. Keep the namespace distinct from both declarations and workloads. Reserve `_chomage-%{record_type}.` for registry markers and reject wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
 
 Withdrawal requires an explicitly emptied owned source. DNS sends only the affected answer set and marker to ExternalDNS. A failed inventory read, missing namespace or unverified replacement cannot authorize a deletion. Reconstruct missing sources only when every surviving marker and answer matches the current authorized declarations.
 
@@ -172,7 +172,7 @@ ExternalDNS has no common account or hosted-zone discovery API. The approved Key
 
 ## 4. Operator and reconciliation
 
-The [operator](operator/operator.go) builds the [plan](plan/plan.go), verifies the writer binding, [lists the sources](operator/sources.go) and checks provider observations. [Compare](plan/lifecycle.go) selects conditional changes. A complete source inventory links zones during moves. Independent bindings expire separately. Compare the full provider, account and zone identity before declaring a duplicate.
+The [operator](operator/operator.go) builds the [plan](operator/plan/plan.go), verifies the writer binding, [lists the sources](operator/sources.go) and checks provider observations. [Compare](operator/plan/lifecycle.go) selects conditional changes. A complete source inventory links zones during moves. Independent bindings expire separately. Compare the full provider, account and zone identity before declaring a duplicate.
 
 | Reconciler | Primary object and triggers | Authorized writes | Convergence |
 | --- | --- | --- | --- |

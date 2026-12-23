@@ -1,4 +1,4 @@
-package operator
+package main
 
 import (
 	"encoding/json"
@@ -29,7 +29,7 @@ func TestUnavailableWriter(t *testing.T) {
 	stub := roundTrip(func(req *http.Request) (*http.Response, error) {
 		path := strings.TrimPrefix(req.URL.Path, prefix)
 		plural, _, _ := strings.Cut(path, "/")
-		kind, spec := "DNSZone", `{"provider":"cloudflare","domain":"example.org","key":"opaque-example"}`
+		kind, spec := "DNSZone", `{"provider":"example","domain":"example.org","key":"opaque-example"}`
 		switch plural {
 		case "dnszones":
 		case "dnsrecords":

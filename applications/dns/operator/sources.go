@@ -1,4 +1,4 @@
-package operator
+package main
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/theking90000/chomage/applications/dns/evidence"
-	"github.com/theking90000/chomage/applications/dns/plan"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/plan"
 )
 
 const sourceAnnotation = "dns.chomage.dev/source"

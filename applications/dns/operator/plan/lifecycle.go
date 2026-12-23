@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/dns/api"
-	"github.com/theking90000/chomage/applications/dns/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
 )
 
 // Snapshot contains verified, non-secret observations from one inventory pass.

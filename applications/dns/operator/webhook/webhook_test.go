@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/theking90000/chomage/applications/dns/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
 )
 
 func TestWebhook(t *testing.T) {

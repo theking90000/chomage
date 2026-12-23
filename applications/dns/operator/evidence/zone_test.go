@@ -7,14 +7,14 @@ import (
 )
 
 var zone = Zone{
-	Provider: "cloudflare", InstallationID: "e6d51aa7-9c2e-4441-8c43-495a53ce720b",
-	AccountID: "11111111111111111111111111111111", ZoneID: "22222222222222222222222222222222",
+	Provider: "example", InstallationID: "e6d51aa7-9c2e-4441-8c43-495a53ce720b",
+	AccountID: "account", ZoneID: "zone",
 	Domain: "example.org",
 }
 
 func TestRecoveredIdentity(t *testing.T) {
 	const name = "www.example.org"
-	const marker = `"heritage=external-dns,external-dns/owner=chomage-b167d84fc25aa3d73e143dd5189dc49f,external-dns/resource=crd/chomage-dns-b167d84fc25aa3d73e143dd5189dc49f/dns-7f69364751abe3f4bc6d183f3763aede"`
+	const marker = `"heritage=external-dns,external-dns/owner=chomage-fe93e4e642095c533e4ad7f028201221,external-dns/resource=crd/chomage-dns-fe93e4e642095c533e4ad7f028201221/dns-11773d713acab0e75b41eaa75fc8141b"`
 	if zone.MarkerValue(name, "A") != marker || MarkerName(name, "A") != "_chomage-a.www.example.org" ||
 		MarkerName(zone.Domain, "AAAA") != "_chomage-aaaa.example.org" || zone.ChildName(name, "A") == zone.ChildName(name, "AAAA") {
 		t.Fatal("incorrect ExternalDNS registry identity")

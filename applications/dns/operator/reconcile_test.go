@@ -1,4 +1,4 @@
-package operator
+package main
 
 import (
 	"bytes"
@@ -22,8 +22,8 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/theking90000/chomage/applications/dns/api"
-	"github.com/theking90000/chomage/applications/dns/evidence"
-	"github.com/theking90000/chomage/applications/dns/plan"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/plan"
 )
 
 // Use the real dynamic client and simulate the ExternalDNS provider boundary.

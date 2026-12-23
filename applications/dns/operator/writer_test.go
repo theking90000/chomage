@@ -1,11 +1,11 @@
-package operator
+package main
 
 import (
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/theking90000/chomage/applications/dns/plan"
+	"github.com/theking90000/chomage/applications/dns/operator/plan"
 )
 
 func TestCredentialChangeStopsWrite(t *testing.T) {

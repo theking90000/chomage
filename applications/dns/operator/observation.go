@@ -1,12 +1,12 @@
-package operator
+package main
 
 import (
 	"crypto/sha256"
 	"errors"
 	"strings"
 
-	"github.com/theking90000/chomage/applications/dns/evidence"
-	"github.com/theking90000/chomage/applications/dns/plan"
+	"github.com/theking90000/chomage/applications/dns/operator/evidence"
+	"github.com/theking90000/chomage/applications/dns/operator/plan"
 )
 
 var (

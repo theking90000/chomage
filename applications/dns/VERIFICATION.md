@@ -2,7 +2,7 @@
 
 The [operator test](operator/reconcile_test.go) uses a simulated Kubernetes API and provider. It checks interruption, source recovery, drift repair, ownership conflicts, a superseded update and verified withdrawal.
 
-The [provider test](internal/webhook/webhook_test.go) runs the ExternalDNS executable from the [pinned image](Containerfile) against its in-memory provider. Set `EXTERNAL_DNS_TEST_BINARY` to the absolute path of that executable and run `GOWORK=off go test -count=1 ./internal/webhook`. It creates, updates and withdraws A, AAAA, CNAME, TXT and SRV sets with their ownership markers.
+The [provider test](operator/webhook/webhook_test.go) runs the ExternalDNS executable from the [pinned image](Containerfile) against its in-memory provider. Set `EXTERNAL_DNS_TEST_BINARY` to the absolute path of that executable and run `GOWORK=off go test -count=1 ./operator/webhook`. It creates, updates and withdraws A, AAAA, CNAME, TXT and SRV sets with their ownership markers.
 
 ## Live verification
 
