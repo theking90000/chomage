@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/integrations/flux/release"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -39,7 +40,7 @@ func credentialFixture(t *testing.T) (*client, *fakeAPI, consumer, []byte) {
 	must(t, err)
 	t.Cleanup(func() { clear(raw) })
 	k.projectOpaque = func(name string, request coreapi.KeyDelivery, use func([]byte) error) error {
-		if name != opaqueName || request != k.config.KeyDeliveries[name] {
+		if request.Application == "" || request != k.config.KeyDeliveries[name] {
 			t.Fatal("unbound projection")
 		}
 		return use(raw)
@@ -50,7 +51,8 @@ func credentialFixture(t *testing.T) (*client, *fakeAPI, consumer, []byte) {
 	}
 	request := k.request
 	k.request = func(ctx context.Context, method, path string, body []byte) ([]byte, error) {
-		if strings.Contains(path, "/"+b.namespace()+"/") {
+		if _, target, ok := strings.Cut(path, "/namespaces/"); ok && strings.HasPrefix(target, "chomage-key-") && strings.Contains(target, "/") {
+			ns, _, _ := strings.Cut(target, "/")
 			if strings.Contains(path, "?dryRun=All") {
 				var probe obj
 				must(t, json.Unmarshal(body, &probe))
@@ -68,12 +70,12 @@ func credentialFixture(t *testing.T) (*client, *fakeAPI, consumer, []byte) {
 					if kind == "RoleBinding" {
 						api = rbac
 					}
-					if path != collection(kubernetes.Resource(api, kind, b.namespace(), "", nil)) {
+					if path != collection(kubernetes.Resource(api, kind, ns, "", nil)) {
 						continue
 					}
 					items := []any{}
 					for _, o := range f.live {
-						if o["kind"] == kind && field(o, "metadata", "namespace") == b.namespace() {
+						if o["kind"] == kind && field(o, "metadata", "namespace") == ns {
 							items = append(items, o)
 						}
 					}
@@ -86,7 +88,7 @@ func credentialFixture(t *testing.T) (*client, *fakeAPI, consumer, []byte) {
 				if len(ops) != 3 || !reflect.DeepEqual(ops[2], obj{"op": "remove", "path": "/spec/schedulingGates"}) {
 					t.Fatal("unexpected gate patch")
 				}
-				id := key(k.consumerPod(b, true))
+				id := "Pod/" + ns + "/" + flux.CredentialConsumer
 				ungated := f.expected[id]
 				delete(child(ungated.Fields, "spec"), "schedulingGates")
 				f.expected[id] = ungated
@@ -125,7 +127,7 @@ func markConsumed(pod obj) {
 	spec := child(pod, "spec")
 	spec["nodeName"] = "node-one"
 	spec["serviceAccount"] = "default"
-	spec["tolerations"] = []any{obj{"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoExecute"}}
+	spec["tolerations"] = []any{obj{"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": float64(300)}}
 	pod["status"] = obj{"phase": "Running", "conditions": []any{obj{"type": "Ready", "status": "True"}},
 		"containerStatuses": []any{obj{"name": "consumer", "ready": true, "state": obj{"running": obj{}}}}}
 }
@@ -278,5 +280,97 @@ func TestCredentialRefusals(t *testing.T) {
 	must(t, k.reconcileCredentials(t.Context(), false, &Result{}))
 	if len(f.writes) != 3 {
 		t.Fatal("read-only Pod observation blocked delivery")
+	}
+}
+
+func TestCredentialSwitch(t *testing.T) {
+	k, f, b, raw := credentialFixture(t)
+	old := k.consumerPod(b, false)
+	oldSecret := k.payload(b, raw)
+	for _, o := range []kubernetes.Object{k.credentialSpace(b.Key), old, oldSecret} {
+		f.live[key(o)] = serverObject(t, o)
+	}
+	markConsumed(f.live[key(old)])
+	// The newly requested Key sorts before the current one.
+	next := b
+	next.Key = "opaque-a"
+	next.Revision = "sha256:" + strings.Repeat("c", 64)
+	k.config.KeyDeliveries = map[string]coreapi.KeyDelivery{next.Key: {Revision: next.Revision, Application: b.Application}}
+	must(t, k.bindScope())
+	_, err := rand.Read(raw)
+	must(t, err)
+	for _, o := range []kubernetes.Object{k.credentialSpace(next.Key), k.consumerPod(next, true), k.payload(next, raw)} {
+		f.expected[key(o)] = o
+	}
+	k.approve = func(context.Context, string) error { return nil }
+	reconcile := func() Result {
+		t.Helper()
+		var out Result
+		must(t, k.withdrawSupersededConsumers(t.Context(), false, &out))
+		if out.Pending == "" {
+			must(t, k.reconcileCredentials(t.Context(), false, &out))
+		}
+		return out
+	}
+	if k.exclusiveConsumer(t.Context(), next) == nil {
+		t.Fatal("overlapping consumers allowed")
+	}
+	if out := reconcile(); out.Pending == "" || len(f.writes) != 1 || f.writes[0] != "remove "+key(old) {
+		t.Fatal("did not withdraw old consumer first")
+	}
+	if out := reconcile(); out.Pending == "" || len(f.writes) != 1 {
+		t.Fatal("ignored terminating consumer")
+	}
+	delete(f.live, key(old))
+	if out := reconcile(); out.Pending == "" || f.live[key(oldSecret)] == nil {
+		t.Fatal("retired old Key before consumption")
+	}
+	markConsumed(f.live[key(k.consumerPod(next, false))])
+	if out := reconcile(); out.Pending != "" || f.live[key(oldSecret)] != nil || len(f.writes) != 6 {
+		t.Fatal("did not retire obsolete Key", f.writes)
+	}
+}
+
+func TestCredentialPublishedAuthority(t *testing.T) {
+	k, f, b, _ := credentialFixture(t)
+	k.approve = func(context.Context, string) error { return nil }
+	id := key(k.consumerPod(b, true))
+	k.verifySource = func(context.Context) error {
+		if f.live[id] != nil {
+			return errConcurrent
+		}
+		return nil
+	}
+	if !errors.Is(k.reconcileCredentials(t.Context(), false, &Result{}), errConcurrent) || len(f.writes) != 3 || child(f.live[id], "spec")["schedulingGates"] == nil {
+		t.Fatal("released gate after published intent changed")
+	}
+	k.verifySource = context.Context.Err
+	// A replacement may not be healthy yet. Confirmed UID change still
+	// justifies stopping the previous consumer, never deleting its Secret.
+	child(f.live["Application/chomage-apps/example"], "metadata")["uid"] = "30384f4d-bd1f-46a9-9b06-128ec2fae63d"
+	delete(f.live, "HelmRelease/chomage-apps/example")
+	var out Result
+	must(t, k.withdrawSupersededConsumers(t.Context(), false, &out))
+	if out.Pending == "" || len(f.writes) != 4 || f.live[key(k.payload(b, nil))] == nil {
+		t.Fatal("obsolete approval survived UID change")
+	}
+}
+
+func TestCredentialDependency(t *testing.T) {
+	k, f, b, _ := credentialFixture(t)
+	raw := []byte(httpDefinition(t))
+	k.charts[b.Application][release.UpstreamCRDs] = `["upstream/http.yaml"]`
+	k.upstream = map[string][][]byte{b.Application: {raw}}
+	crd, err := upstreamObject(k.config, b.Application, b.UID, raw)
+	must(t, err)
+	f.expected[key(crd)] = crd
+	k.approve = func(context.Context, string) error {
+		t.Fatal("unapproved API enabled credential delivery")
+		return errConsumer
+	}
+	var out Result
+	must(t, k.reconcileCredentials(t.Context(), false, &out))
+	if out.Pending == "" || len(f.writes) != 0 {
+		t.Fatal("ignored a missing private API")
 	}
 }

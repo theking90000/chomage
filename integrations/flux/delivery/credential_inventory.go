@@ -37,7 +37,11 @@ func (k client) credentialNames(ctx context.Context) ([]string, error) {
 		if !coreapi.OpaqueKeyName(name) || id != flux.CredentialNamespace(name).Metadata.Name || !coreapi.UUID(field(ns, "metadata", "uid")) {
 			return nil, errConsumer
 		}
-		k.uids["Namespace//"+id] = field(ns, "metadata", "uid")
+		uid := field(ns, "metadata", "uid")
+		if previous := k.uids["Namespace//"+id]; previous != "" && previous != uid {
+			return nil, errConcurrent
+		}
+		k.uids["Namespace//"+id] = uid
 		names[name] = true
 	}
 	return slices.Sorted(maps.Keys(names)), nil

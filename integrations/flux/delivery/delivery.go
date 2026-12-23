@@ -141,11 +141,19 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 	for _, ch := range changes {
 		out.Proposed = append(out.Proposed, ch.description())
 	}
+	// An obsolete consumer must stop even when Flux or its successor is
+	// waiting for an API. No new delivery can start during a withdrawal.
+	if err := k.withdrawSupersededConsumers(ctx, planOnly, &out); err != nil || out.Pending != "" {
+		return out, err
+	}
 	if planOnly && bundleErr == nil {
 		if err := k.reconcileAccess(ctx, true, &out); err != nil {
 			return out, err
 		}
 		if err := k.reconcileUpstream(ctx, true, &out); err != nil {
+			return out, err
+		}
+		if err := k.reconcileCredentials(ctx, true, &out); err != nil {
 			return out, err
 		}
 		// New approvals and grants can be the reason an Application is blocked.
@@ -202,6 +210,9 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 				}
 				// A dependent release can still be waiting for this API.
 				if err = k.reconcileUpstream(ctx, false, &out); err != nil || out.Pending != "" {
+					return out, err
+				}
+				if err = k.reconcileCredentials(ctx, false, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
 				if err = k.recordAccessStatus(ctx); err != nil {

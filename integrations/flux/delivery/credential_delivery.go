@@ -108,17 +108,23 @@ func (k client) project(ctx context.Context, b consumer, create bool) error {
 }
 
 func (k client) reconcileCredentials(ctx context.Context, planOnly bool, out *Result) error {
-	if k.projectOpaque == nil {
-		if len(k.config.KeyDeliveries) > 0 {
-			return errProjection
-		}
-		return nil
+	if k.projectOpaque == nil && len(k.config.KeyDeliveries) > 0 {
+		return errProjection
 	}
 	names, err := k.credentialNames(ctx)
 	if err != nil {
 		return err
 	}
+	// Check requested consumers before removing any previous Key.
+	for _, name := range slices.Sorted(maps.Keys(k.config.KeyDeliveries)) {
+		if err := k.reconcileKey(ctx, name, planOnly, out); err != nil {
+			return fmt.Errorf("Key/%s, %w", name, err)
+		}
+	}
 	for _, name := range names {
+		if _, wanted := k.config.KeyDeliveries[name]; wanted {
+			continue
+		}
 		if err := k.reconcileKey(ctx, name, planOnly, out); err != nil {
 			return fmt.Errorf("Key/%s, %w", name, err)
 		}
@@ -127,7 +133,7 @@ func (k client) reconcileCredentials(ctx context.Context, planOnly bool, out *Re
 }
 
 func (k client) reconcileKey(ctx context.Context, name string, planOnly bool, out *Result) error {
-	space := flux.Owned(k.config, []kubernetes.Object{flux.CredentialNamespace(name)})[0]
+	space := k.credentialSpace(name)
 	pending := func(reason string) error {
 		out.Pending = strings.TrimPrefix(out.Pending+". Key/"+name+" "+reason+", rerun chomage", ". ")
 		return nil
@@ -175,23 +181,21 @@ func (k client) reconcileKey(ctx context.Context, name string, planOnly bool, ou
 		if planOnly {
 			return nil
 		}
-		if !approved {
-			if target.Key != "" && op != retireSecret {
-				if k.approve == nil {
-					return errors.New("interactive approval required for credential delivery")
-				}
-				question := "Deliver " + target.describe() + "?"
-				if s.active.Key != "" && (s.active != target || op == stopPod) {
-					question = "Stop " + s.active.describe() + "\n" + question
-				}
-				if err := k.approve(ctx, question); err != nil {
-					return err
-				}
-				approved = true
+		if !approved && target.Key != "" && op != retireSecret {
+			if k.approve == nil {
+				return errors.New("interactive approval required for credential delivery")
 			}
-			if err := k.checkSource(ctx); err != nil {
+			question := "Deliver " + target.describe() + "?"
+			if s.active.Key != "" && (s.active != target || op == stopPod) {
+				question = "Stop " + s.active.describe() + "\n" + question
+			}
+			if err := k.approve(ctx, question); err != nil {
 				return err
 			}
+			approved = true
+		}
+		if err := k.checkSource(ctx); err != nil {
+			return err
 		}
 		if op == stageSecret || op == createPod || op == activatePod {
 			if err := k.credentialGuard(ctx, space.Metadata.Name); err != nil {
@@ -208,6 +212,20 @@ func (k client) reconcileKey(ctx context.Context, name string, planOnly bool, ou
 		fresh, err := k.selectedConsumer(ctx, name)
 		if err != nil || fresh != target {
 			return errConcurrent
+		}
+		if op == retireSecret {
+			ok, err := k.replacementConsumed(ctx, a.object)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return pending("retaining the previous Secret until the replacement consumer acknowledges its Key")
+			}
+		}
+		if op == activatePod {
+			if err := k.exclusiveConsumer(ctx, target); err != nil {
+				return err
+			}
 		}
 		if err := k.checkDispatch(ctx); err != nil {
 			return err

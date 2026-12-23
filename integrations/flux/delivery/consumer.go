@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/applications/core/api"
+	"github.com/theking90000/chomage/integrations/flux/release"
 	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
@@ -20,7 +21,7 @@ const (
 
 var errConsumer = errors.New("unverified credential consumer or Secret, check namespace ownership and access")
 var errProjection = errors.New("could not verify the selected opaque Key projection, recheck the checkout and rerun bootstrap")
-var errConsumerPending = errors.New("waiting for the selected Application, HelmRelease and runtime account")
+var errConsumerPending = errors.New("waiting for the selected Application, HelmRelease, runtime account and requested APIs")
 
 // This is also the nonsecret identity stored on the Pod and immutable Secret.
 // A reused Application name or changed values cannot select the old projection.
@@ -129,6 +130,33 @@ func (k client) selectedConsumer(ctx context.Context, name string) (consumer, er
 	}
 	if !ready {
 		return b, errConsumerPending
+	}
+	// A HelmRelease can already be ready while the chart's private API is
+	// still awaiting approval. Recheck its identity after terminal review.
+	if _, requested := annotations[release.UpstreamCRDs]; requested {
+		if len(k.upstream[g.name]) == 0 {
+			return b, errUpstream
+		}
+		for _, file := range k.upstream[g.name] {
+			o, err := upstreamObject(k.config, g.name, g.uid, file)
+			if err != nil {
+				return b, err
+			}
+			live, err := k.stable(ctx, o)
+			if err != nil {
+				return b, err
+			}
+			if change, err := inspect(o, live); err != nil || change != nil {
+				return b, errConsumerPending
+			}
+			ready, err := k.upstreamReady(ctx, o, live)
+			if err != nil {
+				return b, err
+			}
+			if !ready {
+				return b, errConsumerPending
+			}
+		}
 	}
 	return b, nil
 }

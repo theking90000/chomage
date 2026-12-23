@@ -42,13 +42,6 @@ func (k client) accessChanges(ctx context.Context) (permissionPlan, error) {
 }
 
 func (k client) reconcileAccess(ctx context.Context, planOnly bool, out *Result) error {
-	if err := k.reconcileGrants(ctx, planOnly, out); err != nil {
-		return err
-	}
-	return k.reconcileCredentials(ctx, planOnly, out)
-}
-
-func (k client) reconcileGrants(ctx context.Context, planOnly bool, out *Result) error {
 	p, err := k.accessChanges(ctx)
 	if err != nil {
 		return err
