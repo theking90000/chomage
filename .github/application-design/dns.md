@@ -13,7 +13,7 @@ A direct backend resource would leave each caller responsible for routing, owner
 With an approved zone for `example.org`, the entire publication is
 
 ```yaml
-apiVersion: dns.chomage.dev/v1alpha1
+apiVersion: dns.chomage.dev/v1
 kind: DNSRecord
 metadata:
   name: named
@@ -31,7 +31,7 @@ Deleting the record withdraws the owned A set. Losing access to the zone leaves 
 
 ## 2. CRDs and validation
 
-Both kinds are namespaced in `chomage-apps`, served and stored at `dns.chomage.dev/v1alpha1`, with required object specs and status subresources. Identity is group, kind and name. References are same-namespace names of a fixed kind. Use DNS-1035 labels up to 63 characters for resource names and references. Resolve live UIDs before acting. Reusing a name never transfers ownership.
+Both kinds are namespaced in `chomage-apps`, served and stored at `dns.chomage.dev/v1`, with required object specs and status subresources. Identity is group, kind and name. References are same-namespace names of a fixed kind. Use DNS-1035 labels up to 63 characters for resource names and references. Resolve live UIDs before acting. Reusing a name never transfers ownership.
 
 ### DNSRecord
 
@@ -52,7 +52,7 @@ Use lowercase ASCII hostname labels of 1–63 characters, no leading or trailing
 Plural `dnszones`, CRD `dnszones.dns.chomage.dev`. An administrator declares a reusable publication destination. Flux owns the spec. DNS owns status and protects the binding during cleanup. Removing this resource retires access to an existing zone. It never requests deletion of the hosted zone.
 
 ```yaml
-apiVersion: dns.chomage.dev/v1alpha1
+apiVersion: dns.chomage.dev/v1
 kind: DNSZone
 metadata:
   name: example

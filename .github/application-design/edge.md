@@ -57,7 +57,7 @@ Arrows on the first line point from a declaration to its input. Events propagate
 Two machines receive traffic for `www.example.org`. Paris has both address families. Berlin has only IPv4. A second name, `paris.example.org`, should always point to Paris alone. Assume the [Machines](../../docs/resources/core/machine.md) already exist.
 
 ```yaml
-apiVersion: edge.chomage.dev/v1alpha1
+apiVersion: edge.chomage.dev/v1
 kind: Entrypoint
 metadata:
   name: paris-v4
@@ -65,7 +65,7 @@ spec:
   machine: paris
   address: 192.0.2.10
 ---
-apiVersion: edge.chomage.dev/v1alpha1
+apiVersion: edge.chomage.dev/v1
 kind: Entrypoint
 metadata:
   name: paris-v6
@@ -73,7 +73,7 @@ spec:
   machine: paris
   address: 2001:db8::10
 ---
-apiVersion: edge.chomage.dev/v1alpha1
+apiVersion: edge.chomage.dev/v1
 kind: Entrypoint
 metadata:
   name: berlin-v4
@@ -81,21 +81,21 @@ spec:
   machine: berlin
   address: 198.51.100.20
 ---
-apiVersion: edge.chomage.dev/v1alpha1
+apiVersion: edge.chomage.dev/v1
 kind: Edge
 metadata:
   name: public
 spec:
   entrypoints: [paris-v4, paris-v6, berlin-v4]
 ---
-apiVersion: edge.chomage.dev/v1alpha1
+apiVersion: edge.chomage.dev/v1
 kind: Edge
 metadata:
   name: paris-only
 spec:
   entrypoints: [paris-v4, paris-v6]
 ---
-apiVersion: edge.chomage.dev/v1alpha1
+apiVersion: edge.chomage.dev/v1
 kind: EdgeDomain
 metadata:
   name: website
@@ -103,7 +103,7 @@ spec:
   edge: public
   domain: www.example.org
 ---
-apiVersion: edge.chomage.dev/v1alpha1
+apiVersion: edge.chomage.dev/v1
 kind: EdgeDomain
 metadata:
   name: paris
@@ -127,7 +127,7 @@ Deleting the Entrypoint while either Edge still references it gives a different 
 
 ### Shared wire contract
 
-The three proposed CRDs are namespaced, served at `edge.chomage.dev/v1alpha1`, with a status subresource. Instance declarations live in `chomage-apps`. References are names in the same namespace with a fixed API group and kind. Document order and list order have no meaning. Git contains the user's declarations. Controllers write status and derived children in Kubernetes.
+The three proposed CRDs are namespaced, served at `edge.chomage.dev/v1`, with a status subresource. Instance declarations live in `chomage-apps`. References are names in the same namespace with a fixed API group and kind. Document order and list order have no meaning. Git contains the user's declarations. Controllers write status and derived children in Kubernetes.
 
 Follow the [catalog parser](../../configuration/catalog/schema.go) and [resource reader](../../configuration/resources/reader.go). Each CRD has one served storage version, no conversion webhook, a required object spec, structural OpenAPI schema and a typed status. Use `EntrypointList`, `EdgeList` and `EdgeDomainList`. Use the lowercase kind for the singular. Expose Ready and Reason as printer columns plus Address for Entrypoint and Domain for EdgeDomain.
 
@@ -182,7 +182,7 @@ An explicit address is an administrator assertion. Derive its family directly. A
 An interface selector can follow a changing address.
 
 ```yaml
-apiVersion: edge.chomage.dev/v1alpha1
+apiVersion: edge.chomage.dev/v1
 kind: Entrypoint
 metadata:
   name: raspberry-lan
@@ -282,7 +282,7 @@ A deleted and recreated Machine invalidates the old resolution immediately. Re-e
 DNS is a proposed Application. **DNSRecord is the only DNS API Edge needs.** The following shape illustrates the minimum contract to agree with its author. Edge does not discover zones, select providers, handle credentials or call DNS servers. DNS has no reason to read Edge resources.
 
 ```yaml
-apiVersion: dns.chomage.dev/v1alpha1
+apiVersion: dns.chomage.dev/v1
 kind: DNSRecord
 metadata:
   name: edge-3600fda3-8d81-4478-bd43-23fbfc3f58fc-a
@@ -358,7 +358,7 @@ Calculate all output fields and conditions together. Compare the entire normaliz
 
 Derive the two possible child names from the live parent UID even when only one family is desired. Read both directly. This bounds the read set and finds obsolete records after a restart without trusting a previous status or listing unrelated DNSRecords. Admission must enforce the name formula and unique controller owner. Reserve the generated identity space against direct Git declarations. A matching prefix, domain, label or spec is insufficient evidence of ownership.
 
-The owner reference contains `apiVersion: edge.chomage.dev/v1alpha1`, `kind: EdgeDomain`, the parent name and UID, and `controller: true`. Leave `blockOwnerDeletion` unset. Keep the same UID and child names across value edits. For the proposed DNS contract, a rename updates the domain on the existing children. DNS must own the complete old-target withdrawal before acknowledging the new generation. If that contract cannot be provided, make the hostname immutable before shipping and require separate publications for a rename.
+The owner reference contains `apiVersion: edge.chomage.dev/v1`, `kind: EdgeDomain`, the parent name and UID, and `controller: true`. Leave `blockOwnerDeletion` unset. Keep the same UID and child names across value edits. For the proposed DNS contract, a rename updates the domain on the existing children. DNS must own the complete old-target withdrawal before acknowledging the new generation. If that contract cannot be provided, make the hostname immutable before shipping and require separate publications for a rename.
 
 | Desired family | Observed child | Decision |
 | --- | --- | --- |
