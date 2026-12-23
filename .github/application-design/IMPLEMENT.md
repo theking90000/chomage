@@ -42,7 +42,7 @@ Create only the parts the design needs under `applications/<name>/`. The [HTTP e
 | Relative path | Responsibility |
 | --- | --- |
 | `DESIGN.md`, `README.md` | Design decisions, status and contributor guidance |
-| `docs/README.md`, `docs/resources/*.md`, `examples/` | Shipped behavior, CRD references, installation, ownership, diagnosis, recovery and safe removal |
+| `docs/README.md`, `docs/resources/*.md`, `examples/` | Intended public behavior, resource references, installation, ownership, diagnosis, recovery and safe removal |
 | `chart/Chart.yaml`, `chart/values.yaml`, `chart/templates/` | Versioned package, installation choices, pinned workloads and dependencies |
 | `chart/crds/*.yaml` | One supported namespaced public definition per file, with structural schema and status where applicable |
 | `release.json` | Opt into the official [publication workflow](../RELEASING.md) and declare local image inputs or a manual release policy |
@@ -57,6 +57,10 @@ The [website](../../website/README.md#documentation) discovers user pages from `
 For Go code, use released public dependencies and test from the module with `GOWORK=off go test ./...`. Verify a copy builds outside the checkout. Avoid parent workspace requirements, relative replacements and imports of controller internals. [#70](https://github.com/theking90000/chomage/issues/70) tracks standalone builds and validation. Chart-only packages need no Go scaffolding.
 
 ## 4. Implement the public contract
+
+Treat the documented outcomes as acceptance criteria for every Application. Write for someone who knows the domain and is learning Chomage. Show what they declare, how Chomage resolves references and defaults, and what changes when they edit or remove a declaration.
+
+Check examples against the public schema and verify each outcome independently during implementation. If the schema rejects an intended value or the reconciler cannot produce a documented effect, preserve the contract. Record the gap in `DESIGN.md`, link the engineering issue and specify the check that will prove the fix. Report partial delivery in the PR. Narrowing the contract requires an explicit design decision.
 
 ### Declarations and validation
 
@@ -91,7 +95,7 @@ For DNS, test two records contributing to one set. Removing one preserves the ot
 - Run focused checks, lint and render the chart, package it locally and inspect the archive. Check CRDs, image pins, identities and rendered privileges.
 - Test creation, change, drift, conflicting claims, interrupted writes, identity replacement, deletion and recovery. A converged second pass writes nothing. Incomplete observations must never trigger cleanup.
 - Cover late dependencies, upgrades and removal. Document which effects need cleanup while the controller and credentials still exist. Identify retained data and definitions.
-- Review the full diff. Keep implementation, tests, ownership notes and shipped documentation inside the Application. Link any separate platform prerequisites. Check that another publisher could build the directory and an instance could install, upgrade and retire it without rebuilding the CLI, editing another Application or shipping a platform bundle.
+- Review the full diff. Keep implementation, tests, ownership notes and user documentation inside the Application. Link any separate platform prerequisites. Check that another publisher could build the directory and an instance could install, upgrade and retire it without rebuilding the CLI, editing another Application or shipping a platform bundle.
 - When authorized to open a PR, use a short descriptive branch, commit coherent changes, check workflow triggers before pushing and open it ready for review. Include the installation example, effects, privileges, checks run and outstanding integration evidence. Keep publication, promotion and live testing separate.
 
 Use `Implement <name>` when the designed behavior is implemented. If a missing contract prevents a required effect, identify the delivered subset in the title and describe the blocker. Distinguish local tests from a verified rollout.

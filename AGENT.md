@@ -152,6 +152,8 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 
 ## Write user documentation
 
+Assume readers know the domain and are new to Chomage. Explain each Application’s intended public behavior. Preserve documented functionality when implementation lags. Track gaps in the design and engineering issues.
+
 **Always delegate user-facing documentation to a fresh subagent with no conversation history (`fork_turns="none"`).** This includes revisions and documentation written during code changes. The writer works only from the brief, uses no tools, reads no files and returns Markdown directly to you. Send revisions back to the same writer.
 
 Give the writer the user's wording, notes and instructions. Preserve their voice, emphasis and choice of what to leave implicit. Supply only the relevant public design, schema and existing prose. Neither you nor the writer may use implementation code or tests to define or verify the public API for documentation.

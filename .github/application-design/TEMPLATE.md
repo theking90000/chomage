@@ -10,6 +10,10 @@ Use [IMPLEMENT.md](IMPLEMENT.md) for the implementation handoff. [#78](https://g
 
 Start with one desired outcome the Application must maintain. Trace a declaration from its source to the observable result. Then explain what happens when its owner changes or withdraws it.
 
+Define the public contract for a reader who knows the domain and is new to Chomage. Identify the decisions they make, what Chomage derives and how they can verify the result. Use that contract for the Application’s user documentation. Skip domain introductions.
+
+Keep implementation status separate. For each gap between the intended behavior and the current schema or runtime, record the affected outcome, issue and acceptance check here. Preserve the intended behavior in the user guide and resource references.
+
 Define the boundary before naming controllers or choosing software.
 
 - **Purpose.** What repeated coordination, duplicated knowledge or independent lifecycle justifies this Application? Can an existing public resource already express the intent?
