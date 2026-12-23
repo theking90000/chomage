@@ -33,10 +33,10 @@ request.userInfo.username=='admin' && (!has(request.subResource) || request.subR
   object.type=='Opaque' && object.immutable) ||
  (request.resource.resource=='pods' && object.metadata.name=='consumer' &&
   !has(object.spec.nodeName) &&
-  ((request.operation=='CREATE' && size(object.spec.schedulingGates)==1 &&
+  ((request.operation=='CREATE' && has(object.spec.schedulingGates) && size(object.spec.schedulingGates)==1 &&
       object.spec.schedulingGates[0].name=='chomage.dev/credential-approved') ||
    (request.operation=='UPDATE' && !has(object.spec.schedulingGates) &&
-      size(oldObject.spec.schedulingGates)==1 && oldObject.spec.schedulingGates[0].name=='chomage.dev/credential-approved' &&
+      has(oldObject.spec.schedulingGates) && size(oldObject.spec.schedulingGates)==1 && oldObject.spec.schedulingGates[0].name=='chomage.dev/credential-approved' &&
       object.spec.containers==oldObject.spec.containers && object.spec.volumes==oldObject.spec.volumes)) &&
   object.spec.serviceAccountName=='default' && object.spec.automountServiceAccountToken==false &&
   size(object.spec.containers)==1 && size(object.spec.volumes)==1 &&
