@@ -1,6 +1,6 @@
 # Designing a Chomage Application
 
-Use this template to write a design that someone can implement without the original discussion. The target home is `applications/<name>/DESIGN.md`. Until [#68](https://github.com/theking90000/chomage/issues/68) moves designs and updates the repository instructions, use `.github/application-design/<name>.md`. See [Edge](edge.md) for a worked example.
+Use this template to write a design that someone can implement without the original discussion. Save the proposal as `applications/<name>/DESIGN.md`. See [Edge](../../applications/edge/DESIGN.md) for a worked example.
 
 Copy the numbered headings below and replace the prompts with concrete decisions, field contracts and examples. Give the document the Application's name and implementation status. Use consistent names in YAML, status, diagrams and reconciliation rules. Link each missing guarantee to its issue beside the behavior it blocks. An open proposal supplies no runtime guarantees.
 
@@ -134,7 +134,7 @@ Interrupt the design after each write. Explain how a new process discovers what 
 
 Show the smallest installation from an approved [Registry](../../docs/resources/core/registry.md). Official optional charts are installed by declaring an [Application](../../docs/resources/core/application.md). Explain what remains absent when only the Registry exists. Leave the [platform bundle](../../distribution/README.md) unchanged for independent charts.
 
-Describe the release artifacts, dependencies and local checks under `applications/<name>/`. Keep chart definitions in `chart/crds/`, user guidance in `docs/` and CRD references in `docs/resources/`. Go Applications own their module. Link pending [documentation discovery](https://github.com/theking90000/chomage/issues/68), [package publication](https://github.com/theking90000/chomage/issues/69) or [standalone builds](https://github.com/theking90000/chomage/issues/70) only where relevant.
+Describe the release artifacts, dependencies and local checks under `applications/<name>/`. Keep chart definitions in `chart/crds/`, user guidance in `docs/` and CRD references in `docs/resources/`. Go Applications own their module. Link pending [package publication](https://github.com/theking90000/chomage/issues/69) or [standalone builds](https://github.com/theking90000/chomage/issues/70) only where relevant.
 
 ### Authority
 

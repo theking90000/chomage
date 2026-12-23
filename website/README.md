@@ -34,8 +34,10 @@ The production build writes a static site to `out/`. Serve that directory at the
 
 ## Documentation
 
-Build from a full checkout. The website reads Markdown from the parent repository at build time. Include changes to `docs/**` in the host's build triggers alongside `website/**`.
+Build from a full checkout. The website reads Markdown from the parent repository at build time. Include `docs/**` and `applications/*/docs/**` in the host’s build triggers alongside `website/**`.
 
 Edit the original Markdown and use relative links as on GitHub. Start each page with a single H1. The navigation in `src/lib/docs.ts` discovers pages in the CLI, resources, applications and integrations directories automatically. Fumadocs Core generates heading targets, the table of contents, highlighted examples and a static search index. Restart the dev server after editing Markdown outside the website.
+
+For an independent Application, add `applications/<name>/docs/README.md` to publish the overview at `/docs/applications/<name>`. Guides under `docs/` keep their relative path below that URL. Put resource references in `docs/resources/<slug>.md` to publish them at `/docs/resources/<name>/<slug>`. The build adds links to both indexes, uses the directory name for resource ownership and rejects duplicate routes. Keep proposals in `DESIGN.md` and contributor instructions in the Application’s top-level README, outside the published tree. See the [HTTP example](../applications/http/docs/README.md).
 
 Serve `out/` with clean HTML URLs. On Cloudflare Pages, `public/_redirects` redirects the old component and resource URLs to the new pages. For example, `/v1/machine` and `/docs/resources/machine` both lead to `/docs/resources/core/machine`. Other hosts need equivalent HTTP redirects. To check the rules locally, run `npx wrangler pages dev out` after building. The Next.js dev server does not process this file.

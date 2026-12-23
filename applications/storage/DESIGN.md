@@ -116,7 +116,7 @@ Use native local PV node affinity for fixed storage. For portable storage preser
 
 ### Backup integration
 
-Storage owns the portable lifecycle. It derives one [BackupStorage](backup.md#backupstorage) in `backup.chomage.dev/v1` per portable Storage. Local storage works without Backup. A separate user-managed relationship can protect local data. Reject conflicting view grants for a portable dataset. Never rely on Backup inspecting the Storage variant.
+Storage owns the portable lifecycle. It derives one [BackupStorage](../backup/DESIGN.md#backupstorage) in `backup.chomage.dev/v1` per portable Storage. Local storage works without Backup. A separate user-managed relationship can protect local data. Reject conflicting view grants for a portable dataset. Never rely on Backup inspecting the Storage variant.
 
 Use the verified isolated Backup namespace, illustrated as `chomage-app-backup`, and name the child `storage-<Storage UID>`. Cross-namespace owner references cannot manage this lifetime. Install parent cleanup protection first, verify the live child UID, sourceUID and authorized writer before conditional edits, and retire it explicitly after protected withdrawal. Bind the unique default repository once. Block on conflicting existing bindings. A recreated object needs verified recovery evidence.
 
@@ -204,9 +204,9 @@ On withdrawal stop new use, drain consumers and complete portable handoff before
 
 ## 5. Delivery and authority
 
-Proposed optional Application under `applications/storage/`. Follow the [distribution contract](../../distribution/README.md) for bundled schemas, typed checks and releases. Offline validation and editor transactions check the complete collection. Flux syncs approved declarations. Derived PVs, attachments, cache records and BackupStorage requirements stay out of Git.
+Proposed optional Application under `applications/storage/`. Publish an independent chart following the [implementation guide](../../.github/application-design/IMPLEMENT.md). Offline validation and editor transactions use available schemas. Storage checks relationships before acting. Flux syncs approved declarations. Derived PVs, attachments, cache records and BackupStorage requirements stay out of Git.
 
-The [ownership matrix](../OWNERSHIP.md) and [workload roles](../../integrations/flux/resources/workload.go) do not grant these proposed privileges. Bootstrap must constrain cluster-scoped PV creation, node access and any privileged node plugin. Separate the controller's resource access from node-local filesystem authority. Restrict status writes to owned resources and Backup writes to derived requirements. Admission must bind volume sources, claim targets and node operations to approved allocations. Import authority exposes existing data. Keep it separate from ordinary workload deployment.
+The [ownership matrix](../../.github/OWNERSHIP.md) and [workload roles](../../integrations/flux/resources/workload.go) do not grant these proposed privileges. Bootstrap must constrain cluster-scoped PV creation, node access and any privileged node plugin. Separate the controller's resource access from node-local filesystem authority. Restrict status writes to owned resources and Backup writes to derived requirements. Admission must bind volume sources, claim targets and node operations to approved allocations. Import authority exposes existing data. Keep it separate from ordinary workload deployment.
 
 Before implementation specify runtime namespaces, ServiceAccounts, exact grants, admission enforcement, capacity reporting and claim lifecycle. Start with implicit local storage. External pools require Talos integration. Portable storage additionally requires Backup, safe fencing and a demonstrated handoff with unchanged PV/PVC identities.
 

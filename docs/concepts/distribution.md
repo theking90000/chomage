@@ -20,4 +20,4 @@ Without these applications, you can still edit your configuration and select new
 
 ## Adding your own applications
 
-You can deploy applications from any [Registry](../resources/core/registry.md) you’ve approved. Declare each [Application](../resources/core/application.md) in Git and choose its release independently of the Chomage distribution.
+Publishing an official chart makes it available for you to choose. Only components selected by your distribution install with the platform. You can deploy independent applications from any [Registry](../resources/core/registry.md) you’ve approved. Declare each [Application](../resources/core/application.md) in Git and choose its release independently of the Chomage distribution.
