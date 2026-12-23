@@ -1,6 +1,6 @@
 # DNSRecord
 
-Each DNSRecord proposes one address. The [DNS preview](../README.md) combines all matching declarations with the same selected [DNSZone](dns-zone.md), owner name and address family. Identical values count as separate contributors to one answer.
+A DNSRecord associates a name such as `www.example.org` with one IP address.
 
 ```yaml
 apiVersion: dns.chomage.dev/v1
@@ -13,17 +13,8 @@ spec:
   value: 192.0.2.1
 ```
 
-## [Spec](../../chart/crds/dnsrecords.yaml)
+Use `A` for IPv4 and `AAAA` for IPv6.
 
-| Field | Contract |
-| --- | --- |
-| `domain` | Required lowercase ASCII owner name, including the apex when appropriate. Use labels of 1–63 letters, digits or internal hyphens without a trailing dot. Allow room for the ownership prefix within the 253-character limit. |
-| `type` | Required immutable `A` or `AAAA`. |
-| `value` | Required string containing one IPv4 or IPv6 address of that family. The controller rejects mapped IPv4 and scoped IPv6 addresses. |
-| `zone` | Optional DNSZone name. The owner must be at or below its apex. |
+For a second address, copy the record and change `metadata.name` and `spec.value`. Keep `spec.domain` the same.
 
-Use a lowercase resource name beginning with a letter, up to 63 characters, with digits and internal hyphens allowed. Without an explicit reference, the longest matching zone wins. A tie requires `spec.zone`. No match, a missing explicit zone or a terminating selected zone blocks the proposal.
-
-## Status
-
-Check that `status.observedGeneration` and the Ready condition match the current generation. The `proposal` contains `zone`, `zoneUID`, `zoneGeneration`, `contributors` and the sorted distinct `targets`. The [two-record example](../../examples/dns.yaml) shows how to combine addresses. Editing or removing a contributor changes the proposal only. This release never reports successful publication or provider withdrawal.
+Chomage chooses the most specific matching [DNSZone](dns-zone.md). To choose one yourself, set `spec.zone` to its name.
