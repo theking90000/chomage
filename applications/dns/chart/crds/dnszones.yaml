@@ -1,0 +1,71 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: dnszones.dns.chomage.dev
+spec:
+  group: dns.chomage.dev
+  names:
+    kind: DNSZone
+    plural: dnszones
+    singular: dnszone
+  scope: Namespaced
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Ready
+          type: string
+          jsonPath: '.status.conditions[?(@.type=="Ready")].status'
+        - name: Reason
+          type: string
+          jsonPath: '.status.conditions[?(@.type=="Ready")].reason'
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [domain, provider, key]
+              properties:
+                domain:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+                provider:
+                  type: string
+                  enum: [cloudflare]
+                key:
+                  type: string
+                  maxLength: 63
+                  pattern: '^opaque-[a-z0-9-]*[a-z0-9]$'
+                zoneID:
+                  type: string
+                  pattern: '^[a-f0-9]{32}$'
+              x-kubernetes-validations:
+                - rule: 'self.domain == oldSelf.domain && self.provider == oldSelf.provider && has(self.zoneID) == has(oldSelf.zoneID) && (!has(self.zoneID) || self.zoneID == oldSelf.zoneID)'
+                  message: Create a separate zone for a different destination.
+            status:
+              type: object
+              properties:
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason, message, observedGeneration, lastTransitionTime]
+                    properties:
+                      type: {type: string}
+                      status: {type: string, enum: ["True", "False", Unknown]}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}

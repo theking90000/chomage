@@ -1,0 +1,8 @@
+apiVersion: chomage.dev/v1
+kind: Registry
+metadata:
+  name: chomage
+spec:
+  repository: ghcr.io/theking90000/chomage
+  apiGroups:
+    dns.chomage.dev: charts/dns

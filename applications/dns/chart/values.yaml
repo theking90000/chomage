@@ -1,0 +1,7 @@
+# Release packaging fills both fields before publishing the chart.
+image:
+  repository: ""
+  digest: ""
+
+# Supply a stable, nonsecret UUIDv4 in the Application. Never generate one here.
+installationID: ""

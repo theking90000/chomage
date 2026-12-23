@@ -1,0 +1,37 @@
+# DNS Application
+
+[Installation and status](docs/README.md) · [Design](DESIGN.md) · [Provider verification](VERIFICATION.md)
+
+This independent module checks DNS declarations. The [operator](operator/operator.go) receives only the isolated Application’s Kubernetes identity. It reports [candidate sets](plan/plan.go) without reading provider data or changing finalizers. The [lifecycle comparison](plan/lifecycle.go) has no live input or executor. It exercises what a future writer would need to prove. Never connect fixture data or proposal status to publication.
+
+## Check the standalone directory
+
+Use Go 1.26.5 or newer, Helm 3 and Python 3 with PyYAML. From this directory or a copy named `dns` outside the platform checkout, run
+
+```sh
+GOWORK=off go test -mod=readonly -buildvcs=false ./...
+GOWORK=off go build -mod=readonly -buildvcs=false ./...
+python3 chart-tests/check.py
+```
+
+The chart check injects a synthetic controller image digest in a temporary chart, packages the archive, verifies both public CRDs and the upstream file, and checks the rendered Deployment and rejection of unsupported settings. It never pulls an image or contacts a cluster. The [standalone checker](cmd/verify/) has a separate, optional read-only provider integration. Its client is excluded from the controller build.
+
+## Package the release
+
+The publisher discovers [release.json](release.json). The [Containerfile](Containerfile) builds from this directory alone. The publisher builds Linux amd64 and arm64 images, fills the chart’s `image.repository` and `image.digest` defaults and checks the packaged chart. The source values intentionally lack an unpublished image pin. For an offline build with Docker Buildx, Helm and yq, use a copy of the publisher's [package tool](../../.github/packages.py) alongside the standalone directory.
+
+```sh
+python3 packages.py build ./dns ./output --registry registry.example.org/project
+```
+
+Verify the resulting archive and OCI image layouts before independent publication. A real release needs a new chart version after any content change. Do not select DNS in the platform distribution. A release must remain optional.
+
+## Maintain the dependency
+
+The [upstream DNSEndpoint definition](chart/upstream/dnsendpoints.externaldns.k8s.io.yaml) is the unmodified [ExternalDNS v0.23.0 chart CRD](https://github.com/kubernetes-sigs/external-dns/blob/a10c5665a5bc30e7163eb17e853e317964500e99/charts/external-dns/crds/dnsendpoints.externaldns.k8s.io.yaml) under its [Apache license](chart/LICENSE.external-dns). It matches the standard CRD used for verification apart from the generator annotation. Its file hash is checked independently of the [chart’s ExternalDNS image pin](chart/Chart.yaml).
+
+Review the image digest, upstream CRD, source behavior, flag profile and live verification prerequisites together on upgrades. Only the two public DNS declarations belong under `chart/crds/`. The upstream definition stays outside ordinary sync and requires separate bootstrap approval for a digest-pinned Application. No Helm hook, upstream Deployment or credential is present.
+
+## Remaining checks
+
+On an authorized compatible instance, follow the [installation example](docs/README.md) to check one-commit installation, delegated definitions, the UID-specific account and status updates through Flux. Confirm that identity replacement denies old grants and that removing the declarations and chart retains the definitions. Separately verify [provider ownership and recovery](VERIFICATION.md) before considering any writer implementation.

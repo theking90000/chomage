@@ -1,0 +1,124 @@
+package plan
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/theking90000/chomage/applications/dns/api"
+	"github.com/theking90000/chomage/applications/dns/evidence"
+)
+
+func TestVerifiedWithdrawalAcrossInterruptions(t *testing.T) {
+	z := zone("example", "example.org")
+	profile := evidence.Zone{InstallationID: installation, Domain: z.Spec.Domain, AccountID: strings.Repeat("a", 32), ZoneID: strings.Repeat("1", 32)}
+	zones := []api.DNSZone{z}
+	records := []api.DNSRecord{record("first", "www.example.org", "192.0.2.1"), record("second", "www.example.org", "192.0.2.2")}
+	key := Key{string(z.UID), records[0].Spec.Domain, "A"}
+	inventory := Snapshot{ValidUntil: now.Add(time.Minute), Bindings: map[string]Binding{string(z.UID): {z.Generation, profile}},
+		Sources: map[Key]Source{}, Owned: map[Key]Observation{key: {Targets: []string{}}}}
+	expect := func(action string) Difference {
+		t.Helper()
+		d := Compare(installation, zones, records, inventory, now)
+		if d.Action != action {
+			t.Fatalf("want %s, got %+v", action, d)
+		}
+		return d
+	}
+	for i, r := range records {
+		d := expect("Protect")
+		if d.UID != string(r.UID) || d.Version != r.ResourceVersion {
+			t.Fatal("unconditional protection")
+		}
+		records[i].Finalizers = []string{"dns.chomage.dev/publication"}
+	}
+	add := expect("Create")
+	s := Source{Namespace: profile.Namespace(), Name: profile.ChildName(key.Domain, key.Type), UID: "child", Version: "6", Active: add.Active}
+	inventory.Sources[key] = s
+	expect("Blocked")
+	inventory.Owned[key] = Observation{s.UID, s.Version, []string{"192.0.2.1", "192.0.2.2"}}
+	expect("Converged")
+	original := records[0].UID
+	records[0].UID = "replacement"
+	expect("Blocked")
+	records[0].UID = original
+	zones[0].UID = "new-zone"
+	expect("Blocked")
+	zones[0].UID = z.UID
+	deletion := metav1.NewTime(now)
+	records[0].DeletionTimestamp = &deletion
+	d := expect("Replace")
+	if !slices.Equal(targets(d.Active), []string{"192.0.2.2"}) || len(d.Retiring) != 1 || d.Retiring[0].UID != string(original) || d.UID != s.UID || d.Version != s.Version {
+		t.Fatal("lost survivor, retiring UID or write preconditions", d)
+	}
+	s.Version, s.Active, s.Retiring = "7", d.Active, d.Retiring
+	inventory.Sources[key] = s
+	expect("Blocked")
+	inventory.Owned[key] = Observation{s.UID, s.Version, targets(s.Active)}
+	ack := expect("Acknowledge")
+	s.Version, s.Retiring = "8", ack.Retiring
+	inventory.Sources[key] = s
+	expect("Blocked") // identical answers do not refresh proof for a new revision
+	inventory.Owned[key] = Observation{s.UID, s.Version, targets(s.Active)}
+	if release := expect("Release"); release.UID != string(original) {
+		t.Fatal("wrong finalizer", release)
+	}
+	records = records[1:]
+	expect("Converged")
+
+	records[0].DeletionTimestamp = &deletion
+	d = expect("Replace")
+	if len(d.Active) != 0 || len(d.Retiring) != 1 {
+		t.Fatal("last removal must retain an empty child")
+	}
+	s.Version, s.Active, s.Retiring = "9", d.Active, d.Retiring
+	inventory.Sources[key] = s
+	inventory.Owned[key] = Observation{s.UID, s.Version, nil}
+	expect("Blocked")
+	inventory.Owned[key] = Observation{s.UID, s.Version, []string{}}
+	expect("Delete")
+	delete(inventory.Sources, key)
+	expect("Blocked")
+	inventory.Owned[key] = Observation{Targets: []string{}}
+	expect("Release")
+	inventory.ValidUntil = now
+	expect("Blocked")
+}
+
+func TestMovePreservesPriorSource(t *testing.T) {
+	z := zone("example", "example.org")
+	profile := evidence.Zone{InstallationID: installation, Domain: z.Spec.Domain, AccountID: strings.Repeat("a", 32), ZoneID: strings.Repeat("1", 32)}
+	r := record("first", "new.example.org", "192.0.2.1")
+	r.Finalizers = []string{"dns.chomage.dev/publication"}
+	r.Generation = 2
+	old := Key{string(z.UID), "old.example.org", "A"}
+	next := Key{string(z.UID), r.Spec.Domain, "A"}
+	src := Source{Namespace: profile.Namespace(), Name: profile.ChildName(old.Domain, old.Type), UID: "old", Version: "1",
+		Active: []Member{{r.Name, string(r.UID), 1, r.Spec.Value}}}
+	i := Snapshot{ValidUntil: now.Add(time.Minute), Bindings: map[string]Binding{string(z.UID): {z.Generation, profile}},
+		Sources: map[Key]Source{old: src}, Owned: map[Key]Observation{
+			old: {src.UID, src.Version, targets(src.Active)}, next: {Targets: []string{}},
+		}}
+	compare := func() Difference { return Compare(installation, []api.DNSZone{z}, []api.DNSRecord{r}, i, now) }
+	add := compare()
+	if add.Action != "Create" || add.Key != next {
+		t.Fatal("did not establish replacement first", add)
+	}
+	src.Name, src.UID, src.Active = profile.ChildName(next.Domain, next.Type), "new", add.Active
+	i.Sources[next] = src
+	if compare().Action != "Blocked" {
+		t.Fatal("source alone confirmed the move")
+	}
+	i.Owned[next] = Observation{src.UID, src.Version, targets(src.Active)}
+	if d := compare(); d.Action != "Replace" || d.Key != old || len(d.Retiring) != 1 || len(d.Active) != 0 {
+		t.Fatal("expected conditional withdrawal of the old source", d)
+	}
+	src.Namespace = api.Namespace
+	i.Sources[next] = src
+	if compare().Action != "Blocked" {
+		t.Fatal("trusted a source in the declaration namespace")
+	}
+}
