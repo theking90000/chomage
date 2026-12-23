@@ -2,7 +2,7 @@
 
 > Implement the Application described in `applications/<name>/DESIGN.md`. Follow this guide, verify the lifecycle and open a ready-for-review PR scoped to `applications/<name>/`.
 
-The [design template](TEMPLATE.md) and this guide stay here. [#78](https://github.com/theking90000/chomage/issues/78) tracks independent delivery. The issues below describe pending work. Check the implementation before relying on a capability.
+The [design template](TEMPLATE.md) and this guide stay here. [#78](https://github.com/theking90000/chomage/issues/78) tracks independent delivery. The issues below describe the contracts being introduced. Verify support in the intended release before relying on a capability.
 
 ## 1. Trace one installation
 
@@ -45,6 +45,7 @@ Create only the parts the design needs under `applications/<name>/`. The [HTTP e
 | `docs/README.md`, `docs/resources/*.md`, `examples/` | Shipped behavior, CRD references, installation, ownership, diagnosis, recovery and safe removal |
 | `chart/Chart.yaml`, `chart/values.yaml`, `chart/templates/` | Versioned package, installation choices, pinned workloads and dependencies |
 | `chart/crds/*.yaml` | One supported namespaced public definition per file, with structural schema and status where applicable |
+| `release.json` | Opt into the official [publication workflow](../RELEASING.md) and declare local image inputs or a manual release policy |
 | `go.mod`, `go.sum` | Independent module and dependency pins for Go Applications |
 | `api/`, `plan/`, `operator/` | Public types, domain decisions and reconciliation |
 | `*_test.go`, `chart-tests/`, `testdata/` | Domain, reconciliation and rendered package tests |
@@ -59,7 +60,7 @@ For Go code, use released public dependencies and test from the module with `GOW
 
 ### Declarations and validation
 
-Use group, kind and name for declaration identity. Check live UIDs for ownership. Independent publishers can use eligible groups they control. The [catalog](../../configuration/catalog/schema.go) currently reserves `chomage.dev` and its subdomains. [#71](https://github.com/theking90000/chomage/issues/71) proposes delegating unused single-label groups such as `dns.chomage.dev` to an explicitly approved publisher. Preserve the apex and platform groups even when their components are absent.
+Use group, kind and name for declaration identity. Check live UIDs for ownership. Independent publishers can use eligible groups they control. The [catalog](../../configuration/catalog/schema.go) reserves `chomage.dev` and platform groups even when their components are absent. An unused single-label subgroup such as `dns.chomage.dev` needs explicit [Registry delegation](https://github.com/theking90000/chomage/issues/71) to the publishing chart. An ordinary Registry approval is insufficient.
 
 Put structural checks in the CRD. Exercise [offline validation](../../docs/cli/validate.md) with and without local schemas, including deferred checks. Verify editor behavior against established definitions. Local schemas confer no authority. Flux installs definitions from the release digest and retains them on withdrawal. Check that one commit can introduce both the provider and its declarations.
 
@@ -75,7 +76,7 @@ RBAC authorizes a patch to a resource. If only a finalizer may change, require a
 
 ### Credentials
 
-Separate encrypted storage from access to plaintext. [#73](https://github.com/theking90000/chomage/issues/73) proposes master-only opaque binary Keys by default. Keep provider formats in the Application. [#74](https://github.com/theking90000/chomage/issues/74) tracks restricted delivery. A reference to a Key never authorizes release of its contents.
+Separate encrypted storage from access to plaintext. Use [master-only opaque Keys](https://github.com/theking90000/chomage/issues/73) for binary credentials. Keep provider formats in the Application. Check the [Key contract](../../docs/resources/core/key.md) for [restricted delivery](https://github.com/theking90000/chomage/issues/74). A reference to a Key never authorizes release of its contents.
 
 Identify who decrypts, who consumes and who can change the consuming workload or mount the same Secret. Test substitution, rotation, withdrawal and recovery. Keep observers limited to non-secret evidence. Use existing mechanisms when sufficient. A new binding resource needs an independent lifecycle and an owner that enforces the decision.
 

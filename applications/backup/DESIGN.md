@@ -10,7 +10,7 @@ Backup verifies what it copied and where it restored it. The caller decides when
 
 ### Trace one declaration
 
-Assume [Storage/photos](storage.md#trace-one-declaration) already exists and the administrator has provisioned an encrypted Restic repository and two [Keys](../../docs/resources/core/key.md). The user commits the following declarations. The endpoint and names are examples.
+Assume [Storage/photos](../storage/DESIGN.md#trace-one-declaration) already exists and the administrator has provisioned an encrypted Restic repository and two [Keys](../../docs/resources/core/key.md). The user commits the following declarations. The endpoint and names are examples.
 
 ```yaml
 apiVersion: backup.chomage.dev/v1
@@ -113,7 +113,7 @@ Report NoDefaultRepository, ScheduleMissed, SourceConflict, CheckpointPending or
 
 ### Sources and maintenance views
 
-Resolve namespaced `storage.chomage.dev/v1` Storage in `chomage-apps` for identity and authorized data access only. Do not inspect its placement policy. A missing source blocks transfers but leaves repository checks and existing holds intact. The proposed [view contract](storage.md#backup-integration) must bind the dataset, source and relationship UIDs, purpose, node and core/v1 PVC UID. Require a live read-only view for scheduling, an immutable read-only view for a checkpoint or exclusive empty staging for restore. Verify access at mount time. Never use a host path or bind a second claim to the same PV.
+Resolve namespaced `storage.chomage.dev/v1` Storage in `chomage-apps` for identity and authorized data access only. Do not inspect its placement policy. A missing source blocks transfers but leaves repository checks and existing holds intact. The proposed [view contract](../storage/DESIGN.md#backup-integration) must bind the dataset, source and relationship UIDs, purpose, node and core/v1 PVC UID. Require a live read-only view for scheduling, an immutable read-only view for a checkpoint or exclusive empty staging for restore. Verify access at mount time. Never use a host path or bind a second claim to the same PV.
 
 [K8up schedules mounted RWO claims on the consumer node](https://docs.k8up.io/k8up/explanations/backup-pod-scheduling.html) and [mounts backup data read-only](https://github.com/k8up-io/k8up/blob/v2.16.1/operator/backupcontroller/backup_utils.go). ReadWriteOnce allows multiple Pods on one node but provides no consistent snapshot. ReadWriteOncePod prevents a second simultaneous mount. Jobs in the isolated namespace need their own authorized views because PVCs are namespaced.
 
@@ -181,11 +181,11 @@ spec:
   namespace: isolated
 ```
 
-Registry approval alone installs no controller, credentials or grants. Leave the [platform bundle](../../distribution/README.md) unchanged. Under `applications/backup/` keep the Go module, controller, focused tests, chart dependency lock, public definitions in `chart/crds/`, shipped guidance in `docs/` and references in `docs/resources/`. Check standalone builds, lint and render the packaged chart, inspect image pins and permissions, and verify definition ordering. See [publication #69](https://github.com/theking90000/chomage/issues/69) and the [implementation guide](IMPLEMENT.md).
+Registry approval alone installs no controller, credentials or grants. Leave the [platform bundle](../../distribution/README.md) unchanged. Under `applications/backup/` keep the Go module, controller, focused tests, chart dependency lock, public definitions in `chart/crds/`, shipped guidance in `docs/` and references in `docs/resources/`. Check standalone builds, lint and render the packaged chart, inspect image pins and permissions, and verify definition ordering. See [publication #69](https://github.com/theking90000/chomage/issues/69) and the [implementation guide](../../.github/application-design/IMPLEMENT.md).
 
 ### Authority
 
-The [ownership matrix](../OWNERSHIP.md) keeps Git editing, bootstrap grants and application reconciliation separate. A user or authorized editor publishes the complete collection. Flux applies declarations with its scoped identity. Authorized callers write derived requirements directly. Neither controller needs Git access. Editing a repository endpoint or dataset reference can export data. Require explicit approval of the source, destination and credential pairing, including resolution of defaults.
+The [ownership matrix](../../.github/OWNERSHIP.md) keeps Git editing, bootstrap grants and application reconciliation separate. A user or authorized editor publishes the complete collection. Flux applies declarations with its scoped identity. Authorized callers write derived requirements directly. Neither controller needs Git access. Editing a repository endpoint or dataset reference can export data. Require explicit approval of the source, destination and credential pairing, including resolution of defaults.
 
 Start with isolated provider read and status grants. The following proposed additional rules require administrator approval through bootstrap under [#72](https://github.com/theking90000/chomage/issues/72). Names below denote UID-specific ServiceAccounts in the respective isolated namespaces. Revoke on withdrawal, scope reduction or UID replacement after safe cleanup. Wider upgrades need new approval.
 

@@ -116,7 +116,7 @@ Use native local PV node affinity for fixed storage. For portable storage preser
 
 ### Backup integration
 
-Storage owns the portable lifecycle. It derives one [BackupStorage](backup.md#backupstorage) in `backup.chomage.dev/v1` per portable Storage. Local storage works without Backup. A separate user-managed relationship can protect local data. Reject conflicting view grants for a portable dataset. Never rely on Backup inspecting the Storage variant.
+Storage owns the portable lifecycle. It derives one [BackupStorage](../backup/DESIGN.md#backupstorage) in `backup.chomage.dev/v1` per portable Storage. Local storage works without Backup. A separate user-managed relationship can protect local data. Reject conflicting view grants for a portable dataset. Never rely on Backup inspecting the Storage variant.
 
 Use the verified isolated Backup namespace, illustrated as `chomage-app-backup`, and name the child `storage-<Storage UID>`. Cross-namespace owner references cannot manage this lifetime. Install parent cleanup protection first, verify the live child UID, sourceUID and authorized writer before conditional edits, and retire it explicitly after protected withdrawal. Bind the unique default repository once. Block on conflicting existing bindings. A recreated object needs verified recovery evidence.
 
