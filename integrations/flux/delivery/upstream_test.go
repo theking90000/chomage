@@ -96,10 +96,34 @@ func TestUpstreamLifecycle(t *testing.T) {
 		return key(o)
 	}
 	id := install(raw)
-	var served, interrupted bool
+	var served, interrupted, incomplete, replaced bool
+	var competing obj
+	registration := obj{"metadata": obj{"name": "v1alpha1.http.example.org", "labels": obj{"kube-aggregator.kubernetes.io/automanaged": "true"}}, "spec": obj{"group": "http.example.org", "version": "v1alpha1"}}
 	request := k.request
 	k.request = func(ctx context.Context, method, path string, b []byte) ([]byte, error) {
 		switch path {
+		case "/apis/apiextensions.k8s.io/v1/customresourcedefinitions":
+			items := []obj{}
+			if live := f.live[id]; live != nil {
+				if replaced {
+					live = obj{"metadata": obj{"name": f.expected[id].Metadata.Name, "uid": g.uid}, "spec": live["spec"]}
+				}
+				items = append(items, live)
+			}
+			if competing != nil {
+				items = append(items, competing)
+			}
+			return encode(t, obj{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinitionList", "metadata": obj{}, "items": items}), nil
+		case "/apis/apiregistration.k8s.io/v1/apiservices":
+			items := []obj{{"metadata": obj{"name": "v1."}}}
+			if f.live[id] != nil || child(registration, "spec")["service"] != nil {
+				items = append(items, registration)
+			}
+			meta := obj{}
+			if incomplete {
+				meta["continue"] = "more"
+			}
+			return encode(t, obj{"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIServiceList", "metadata": meta, "items": items}), nil
 		case "/apis/http.example.org":
 			if !served {
 				return nil, apierrors.NewNotFound(schema.GroupResource{}, "http.example.org")
@@ -132,6 +156,25 @@ func TestUpstreamLifecycle(t *testing.T) {
 	if err := k.reconcileUpstream(t.Context(), false, &Result{}); err == nil || len(f.writes) != 0 {
 		t.Fatal("chart self-approved")
 	}
+	// All three are invisible to discovery. None establishes vacancy.
+	incomplete = true
+	if err := k.reconcileUpstream(t.Context(), true, &Result{}); err == nil {
+		t.Fatal("relied on incomplete APIService inventory")
+	}
+	incomplete = false
+	child(registration, "spec")["service"] = obj{"name": "other", "namespace": "default"}
+	if err := k.reconcileUpstream(t.Context(), true, &Result{}); err == nil {
+		t.Fatal("missed unavailable aggregated API")
+	}
+	delete(child(registration, "spec"), "service")
+	k.approve = func(_ context.Context, _ string) error {
+		competing = obj{"metadata": obj{"name": "othermessages.http.example.org"}, "spec": obj{"group": "http.example.org"}}
+		return nil
+	}
+	if err := k.reconcileUpstream(t.Context(), false, &Result{}); err == nil || len(f.writes) != 0 {
+		t.Fatal("installed into group claimed during review")
+	}
+	competing = nil
 	app := f.live["Application/chomage-apps/example"]
 	k.approve = func(_ context.Context, _ string) error {
 		child(app, "metadata")["uid"] = k.config.Cluster.Trust.SystemUID
@@ -162,6 +205,11 @@ func TestUpstreamLifecycle(t *testing.T) {
 	if out := reconcile(false); out.Pending == "" || len(f.writes) != 1 || approvals != 1 {
 		t.Fatal("created without waiting for establishment", f.writes)
 	}
+	replaced = true
+	if err := k.reconcileUpstream(t.Context(), true, &Result{}); err == nil {
+		t.Fatal("ignored a pending definition with a different UID")
+	}
+	replaced = false
 	served = true
 	if out := reconcile(false); out.Pending == "" || len(f.writes) != 1 {
 		t.Fatal("discovery alone proved establishment")
@@ -180,6 +228,11 @@ func TestUpstreamLifecycle(t *testing.T) {
 	must(t, k.bindScope())
 	child(app, "spec")["digest"] = pin.Digest
 	install(strings.Replace(raw, "enabled:", "extra: {type: string}\n                enabled:", 1))
+	child(registration, "spec")["service"] = obj{"name": "other", "namespace": "default"}
+	if err := k.reconcileUpstream(t.Context(), false, &Result{}); err == nil || len(f.writes) != 1 {
+		t.Fatal("upgraded despite an aggregated API under the same name")
+	}
+	delete(child(registration, "spec"), "service")
 	child(f.live[id], "status")["storedVersions"] = []any{"v1alpha1", "v1"}
 	if err := k.reconcileUpstream(t.Context(), false, &Result{}); err == nil || len(f.writes) != 1 {
 		t.Fatal("ignored stored version")

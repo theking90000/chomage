@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	crdv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -13,9 +14,57 @@ import (
 	"github.com/theking90000/chomage/integrations/kubernetes"
 )
 
-// One upstream definition owns its whole API group. Check discovery as
-// well as the CRD name so an aggregated or differently named API conflicts.
+// A missing discovery endpoint does not prove a vacant group. Unestablished
+// CRDs and unavailable aggregated APIs also reserve it. The aggregator can
+// register this exact CRD version locally once the owned definition exists.
+func (k client) upstreamInventory(ctx context.Context, o kubernetes.Object, live kubernetes.Fields) error {
+	spec := o.Fields["spec"].(crdv1.CustomResourceDefinitionSpec)
+	checks := []struct{ api, kind, path string }{
+		{o.APIVersion, o.Kind, collection(o)},
+		{"apiregistration.k8s.io/v1", "APIService", "/apis/apiregistration.k8s.io/v1/apiservices"},
+	}
+	return kubernetes.Parallel(ctx, len(checks), func(i int) error {
+		check := checks[i]
+		items, err := k.list(ctx, check.api, check.kind, check.path)
+		if err != nil {
+			return fmt.Errorf("cannot verify upstream group %s, %w", spec.Group, err)
+		}
+		found := false
+		for _, item := range items {
+			name, group := field(item, "metadata", "name"), field(item, "spec", "group")
+			_, suffix, ok := strings.Cut(name, ".")
+			if !ok || suffix != group || group == "" && !(check.kind == "APIService" && name == "v1.") {
+				return errConcurrent
+			}
+			if group != spec.Group {
+				continue
+			}
+			conflict := fmt.Errorf("upstream group %s already claimed by %s/%s", group, check.kind, name)
+			if live == nil || found || child(item, "metadata")["deletionTimestamp"] != nil {
+				return conflict
+			}
+			found = true
+			if check.kind == o.Kind {
+				if name != o.Metadata.Name || field(item, "metadata", "uid") != field(live, "metadata", "uid") {
+					return conflict
+				}
+			} else if name != spec.Versions[0].Name+"."+group || field(item, "spec", "version") != spec.Versions[0].Name ||
+				child(item, "spec")["service"] != nil || field(item, "metadata", "labels", "kube-aggregator.kubernetes.io/automanaged") != "true" {
+				return conflict
+			}
+		}
+		if check.kind == o.Kind && !found && live != nil {
+			return errConcurrent
+		}
+		return nil
+	})
+}
+
+// Check the whole group during planning, again after approval and after a write.
 func (k client) upstreamReady(ctx context.Context, o kubernetes.Object, live kubernetes.Fields) (bool, error) {
+	if err := k.upstreamInventory(ctx, o, live); err != nil {
+		return false, err
+	}
 	spec := o.Fields["spec"].(crdv1.CustomResourceDefinitionSpec)
 	version := spec.Versions[0]
 	conflict := fmt.Errorf("upstream API group %s conflicts with another definition, version or stored data", spec.Group)
