@@ -1,6 +1,6 @@
 # Edge Application design
 
-**Status** — Proposed optional distribution component. No Edge or DNS controller ships today. This is the implementation specification for the first version. Publication follows the proposed [DNSRecord contract](dns.md#dnsrecord).
+**Status** — Proposed independently installed Application. This is the implementation specification for the first version. Publication follows the proposed [DNSRecord contract](../dns/DESIGN.md#dnsrecord).
 
 1. [Role and design decisions](#1-role-and-design-decisions)
 2. [CRDs and validation](#2-crds-and-validation)
@@ -399,7 +399,7 @@ To retire the integration, remove EdgeDomains and verify DNSRecord cleanup while
 
 ### Packaging and validation
 
-Package Edge as an optional Application with its own schemas, validation and tests. Bootstrap retains responsibility for host networking. Update the [ownership matrix](../OWNERSHIP.md) when these controllers ship.
+Package Edge as an optional Application with its own schemas, validation and tests. Bootstrap retains responsibility for host networking. Keep Edge ownership and cleanup in its documentation. The [ownership matrix](../../.github/OWNERSHIP.md) covers shared responsibilities.
 
 The operator needs read access to Machines and its own resources, status writes for its three kinds, and conditional access to DNSRecords in the publication namespace. It needs no Talos credentials, provider secrets, Git writer or authority to change Machines. The existing grant to report status on an Application's own definitions does not provide cross-group writes.
 
@@ -409,16 +409,14 @@ Use the following boundaries when implementing the proposal.
 
 | Location | Responsibility |
 | --- | --- |
-| `applications/edge/api` and `crds/` | Wire types, group-qualified identities, structural schemas and typed invariants |
+| `applications/edge/api` and `chart/crds/` | Wire types, group-qualified identities, structural schemas and typed invariants |
 | `applications/edge/plan` | Address and membership resolution, per-address child derivation, blockers and conditional differences |
 | `applications/edge/operator` | Manager setup, ownership checks, reads, status updates and optional DNSRecord adapter |
-| `applications/edge/releases` and `build.py` | Component packaging, placement and dedicated runtime identity |
-| [Distribution](../../distribution/README.md) | Select Edge as optional and build CLI and bundle from the same selection. Do not require DNS. |
-| [Instance compiler](../../infrastructure/bootstrap/instance/resources.go) | Call Edge-owned relationship validation after collection assembly for CLI and editor transactions |
+| `applications/edge/chart` | Independent package, placement and isolated runtime identity |
 
-The [catalog](../../configuration/catalog/schema.go) reserves groups under `chomage.dev`. These proposed groups therefore assume distribution-owned definitions. Do not add a bypass for external charts. An independent implementation must use its own authorized group. The optional DNSRecord adapter must only address the agreed API identity. A local schema cannot authorize a target.
+Use an explicitly approved Registry and an Application declaration. The proposed group under `chomage.dev` requires [Registry delegation](https://github.com/theking90000/chomage/issues/71). Local schemas cannot authorize it. Check relationships in Edge and use the public DNSRecord API when available.
 
-Flux syncs the three declarations through the [distribution group selection](../../integrations/flux/resources/split.go). Only the EdgeDomain reconciler generates DNSRecords. Keep all derived children outside the Git inventory. Do not put typed Edge logic in the YAML reader or special-case it in the editor.
+Flux syncs the three declarations through the [extension sync](../../integrations/flux/resources/split.go). Only the EdgeDomain reconciler generates DNSRecords. Keep all derived children outside the Git inventory. Do not put typed Edge logic in the YAML reader or special-case it in the editor.
 
 ### Runtime permissions
 

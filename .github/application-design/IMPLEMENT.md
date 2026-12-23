@@ -2,7 +2,7 @@
 
 > Implement the Application described in `applications/<name>/DESIGN.md`. Follow this guide, verify the lifecycle and open a ready-for-review PR scoped to `applications/<name>/`.
 
-Until [#68](https://github.com/theking90000/chomage/issues/68) moves the designs, use the existing proposal in `.github/application-design/<name>.md`. The [design template](TEMPLATE.md) and this guide stay here. [#78](https://github.com/theking90000/chomage/issues/78) tracks independent delivery. The issues below describe pending work. Check the implementation before relying on a capability.
+The [design template](TEMPLATE.md) and this guide stay here. [#78](https://github.com/theking90000/chomage/issues/78) tracks independent delivery. The issues below describe pending work. Check the implementation before relying on a capability.
 
 ## 1. Trace one installation
 
@@ -33,7 +33,7 @@ Read the design, [ownership matrix](../OWNERSHIP.md) and public contracts of the
 
 For a missing runtime dependency, report the blocker on the affected resource and continue independent work. For a missing platform guarantee, link the prerequisite issue in the design, name the affected behavior and define a test for it. Keep shared changes in a separate PR. Never weaken the guarantee or add a special case to another Application.
 
-The [DNS proposal](dns.md) still assumes platform delivery and compiled collection checks. Reconcile those assumptions with [#77](https://github.com/theking90000/chomage/issues/77) before shipping. Keep publication disabled until [#76](https://github.com/theking90000/chomage/issues/76) demonstrates fresh evidence of provider ownership, exact answers and withdrawal, plus safe startup after cluster loss.
+The [DNS proposal](../../applications/dns/DESIGN.md) still assumes platform delivery and compiled collection checks. Reconcile those assumptions with [#77](https://github.com/theking90000/chomage/issues/77) before shipping. Keep publication disabled until [#76](https://github.com/theking90000/chomage/issues/76) demonstrates fresh evidence of provider ownership, exact answers and withdrawal, plus safe startup after cluster loss.
 
 ## 3. Keep the implementation together
 
@@ -49,7 +49,9 @@ Create only the parts the design needs under `applications/<name>/`. The [HTTP e
 | `api/`, `plan/`, `operator/` | Public types, domain decisions and reconciliation |
 | `*_test.go`, `chart-tests/`, `testdata/` | Domain, reconciliation and rendered package tests |
 
-Keep image build inputs and release metadata local. Automatic website discovery is tracked in [#68](https://github.com/theking90000/chomage/issues/68) and independent chart and image publication in [#69](https://github.com/theking90000/chomage/issues/69). Until those land, verify local artifacts and report any remaining publication steps. Avoid registering package names in shared workflows.
+Keep image build inputs and release metadata local. Independent chart and image publication is tracked in [#69](https://github.com/theking90000/chomage/issues/69). Verify local artifacts and report any remaining publication steps. Avoid registering package names in shared workflows.
+
+The [website](../../website/README.md#documentation) discovers user pages from `docs/README.md`, including relative links to resource references and other guides. A design and a contributor README alone stay out of the public catalog. Document which resources the Application owns and how to retire them locally. Update the shared ownership matrix only when a shared responsibility changes. No central index edit is needed.
 
 For Go code, use released public dependencies and test from the module with `GOWORK=off go test ./...`. Verify a copy builds outside the checkout. Avoid parent workspace requirements, relative replacements and imports of controller internals. [#70](https://github.com/theking90000/chomage/issues/70) tracks standalone builds and validation. Chart-only packages need no Go scaffolding.
 
