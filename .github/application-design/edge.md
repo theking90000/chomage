@@ -1,6 +1,6 @@
 # Edge Application design
 
-**Status** — Proposed independently installed Application. This is the implementation specification for the first version. Publication follows the proposed [DNSRecord contract](../dns/DESIGN.md#dnsrecord).
+**Status** — Proposed independently installed Application. This is the implementation specification for the first version. Publication follows the proposed [DNSRecord contract](../../applications/dns/DESIGN.md#dnsrecord).
 
 1. [Role and design decisions](#1-role-and-design-decisions)
 2. [CRDs and validation](#2-crds-and-validation)
@@ -399,7 +399,7 @@ To retire the integration, remove EdgeDomains and verify DNSRecord cleanup while
 
 ### Packaging and validation
 
-Package Edge as an optional Application with its own schemas, validation and tests. Bootstrap retains responsibility for host networking. Keep Edge ownership and cleanup in its documentation. The [ownership matrix](../../.github/OWNERSHIP.md) covers shared responsibilities.
+Package Edge as an optional Application with its own schemas, validation and tests. Bootstrap retains responsibility for host networking. Keep Edge ownership and cleanup in its documentation. The [ownership matrix](../OWNERSHIP.md) covers shared responsibilities.
 
 The operator needs read access to Machines and its own resources, status writes for its three kinds, and conditional access to DNSRecords in the publication namespace. It needs no Talos credentials, provider secrets, Git writer or authority to change Machines. The existing grant to report status on an Application's own definitions does not provide cross-group writes.
 

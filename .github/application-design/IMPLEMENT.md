@@ -1,6 +1,6 @@
 # Implement an Application from an approved design
 
-> Implement the Application described in `applications/<name>/DESIGN.md`. Follow this guide, verify the lifecycle and open a ready-for-review PR scoped to `applications/<name>/`.
+> Implement the proposal in `.github/application-design/<name>.md` and move it to `applications/<name>/DESIGN.md`. Follow this guide, verify the lifecycle and open a ready-for-review PR scoped to `applications/<name>/`.
 
 The [design template](TEMPLATE.md) and this guide stay here. [#78](https://github.com/theking90000/chomage/issues/78) tracks independent delivery. The issues below describe the contracts being introduced. Verify support in the intended release before relying on a capability.
 

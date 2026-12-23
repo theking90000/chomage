@@ -1,6 +1,6 @@
 # Designing a Chomage Application
 
-Use this template to write a design that someone can implement without the original discussion. Save the proposal as `applications/<name>/DESIGN.md`. See [Edge](../../applications/edge/DESIGN.md) for a worked example.
+Use this template to write a design that someone can implement without the original discussion. Keep proposals in `.github/application-design/<name>.md` until implementation begins. Move the design to `applications/<name>/DESIGN.md` with the first implementation. See [Edge](edge.md) for a worked example.
 
 Copy the numbered headings below and replace the prompts with concrete decisions, field contracts and examples. Give the document the Application's name and implementation status. Use consistent names in YAML, status, diagrams and reconciliation rules. Link each missing guarantee to its issue beside the behavior it blocks. An open proposal supplies no runtime guarantees.
 

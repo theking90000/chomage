@@ -84,7 +84,7 @@ Derive grant targets and online editor schemas from verified, established defini
 
 ### Designing a new Application
 
-Use the [Application design template](.github/application-design/TEMPLATE.md) to define the Application’s purpose, scope, CRDs, status and reconciliation. Describe only the dependencies it needs to understand. Keep each proposal and its implementation status in `applications/<name>/DESIGN.md`. Follow the [implementation guide](.github/application-design/IMPLEMENT.md). Keep contributor guidance in the Application’s README and explain the public API, its use and the effects of removal in its `docs/` directory. Only changes to shared responsibilities require a central ownership edit.
+Use the [Application design template](.github/application-design/TEMPLATE.md) to define the Application’s purpose, scope, CRDs, status and reconciliation. Describe only the dependencies it needs to understand. Keep proposals in `.github/application-design/` until implementation begins. Follow the [implementation guide](.github/application-design/IMPLEMENT.md). Keep contributor guidance in the Application’s README and explain the public API, its use and the effects of removal in its `docs/` directory. Only changes to shared responsibilities require a central ownership edit.
 
 ## Work with the current platform
 
