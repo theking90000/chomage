@@ -16,6 +16,25 @@ env:
   APPLICATION: ${{ inputs.name }}
 
 jobs:
+  # Tests have their own runner. They cannot change the image or chart inputs.
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
+      - if: hashFiles(format('applications/{0}/go.mod', inputs.name)) != ''
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: applications/${{ inputs.name }}/go.mod
+          cache: false
+      - if: hashFiles(format('applications/{0}/chart-tests/check.py', inputs.name)) != ''
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.19.0
+      - run: /usr/bin/python3 .github/packages.py check "applications/$APPLICATION"
+
   build:
     runs-on: ubuntu-24.04
     permissions:
@@ -32,7 +51,7 @@ jobs:
           version: v3.19.0
       - if: inputs.images
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Run local checks, build images and render the pinned package
+      - name: Build images and render the pinned package
         run: /usr/bin/python3 .github/packages.py build "applications/$APPLICATION" "$RUNNER_TEMP/package"
       - id: upload
         if: inputs.images && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
@@ -46,7 +65,7 @@ jobs:
   # Never run package scripts with the release token. Take the chart and its
   # destinations from the original checkout and accept only OCI image layouts.
   publish:
-    needs: build
+    needs: [check, build]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     concurrency:

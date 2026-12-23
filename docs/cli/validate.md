@@ -23,3 +23,7 @@ chomage --validate --schemas /path/to/chart/crds
 ```
 
 You can supply a single CRD file or a directory with one CRD per `.yaml` file. With `--schemas`, every resource you use must have a definition.
+
+For example, without a local schema the CLI lists `http.example.org/v1alpha1 HTTPMessage` as deferred. With the [HTTP definition](../../applications/http/chart/crds/httpmessages.yaml), it rejects an unknown field such as `spec.typo` or a boolean in `spec.message`.
+
+A successful schema check means the spec passes the supported OpenAPI checks in the supplied definition. Local files cannot install an API, approve its publisher or grant access. The online editor requires a verified, established definition for each external resource it edits and checks the caller’s permissions separately. An unrelated pending API can stay in the checkout. The owning Application still checks domain rules and dependencies before applying a change.

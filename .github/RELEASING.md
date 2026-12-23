@@ -32,7 +32,22 @@ For images built with the chart, map each top-level values key to a build file i
 - The build context is the Application directory. Use regular files, digest-pinned bases, locked dependencies and a build that supports Linux amd64 and arm64 from an amd64 builder. Keep any already-published upstream image pinned directly in the chart.
 - Render each built image as `repository@digest` from its values map. For instance, use `{{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}`. Packaging writes the defaults to a temporary chart, then lints and renders its archive. The default render must use every declared image.
 - The chart goes to `charts/<name>`. The `image` key goes to `images/<name>` and other keys to `images/<name>/<key>`. All destinations use the repository prefix and chart version. Do not put credentials in the build context.
-- An optional `chart-tests/check.py` runs from the Application directory on the build runner. Packages requiring a restricted context can stage it with a local `build_image.py --stage-only <directory>`, placing their build files under `applications/<name>/` in that context. The [dashboard](../applications/dashboard/build_image.py) uses this for its existing platform dependencies.
+- An optional `chart-tests/check.py` runs from the copied Application directory on the test runner. Packages requiring a restricted context can stage it with a local `build_image.py --stage-only <directory>`, placing their build files under `applications/<name>/` in that context. The [dashboard](../applications/dashboard/build_image.py) uses this for its existing platform dependencies.
+
+### Go Applications
+
+Keep `go.mod`, the generated `go.sum`, source, tests and image build files in the Application directory. Use released public dependencies. Avoid local replacements and imports of other controllers’ internals. You need no registration in the root module, platform recipes or a parent workspace. Chart-only packages can omit Go entirely.
+
+Run these commands from the module directory.
+
+```sh
+GOWORK=off go build -mod=readonly ./...
+GOWORK=off go test -mod=readonly ./...
+```
+
+The check job detects `go.mod`, selects its Go version and checks a temporary copy outside the checkout with workspace mode disabled. It rejects filesystem replacements even if they happen to resolve locally. It runs in parallel with the image and chart build on a separate runner. Publication requires both jobs to succeed.
+
+Put structural validation in the CRDs and keep domain decisions in the reconciler. The [offline validator](../docs/cli/validate.md#resources-supplied-by-an-application) and editor consume schemas without compiling the Application.
 
 ### Check a standalone copy
 
@@ -42,6 +57,7 @@ Copy `http/` and the [build script](packages.py) to a clean directory and run th
 
 ```sh
 work=$(mktemp -d)
+python3 packages.py check ./http
 python3 packages.py build ./http "$work/release" --registry registry.example.org/community
 helm show chart "$work/release/"*.tgz
 ```
@@ -60,7 +76,7 @@ The [publisher](workflows/package.yml) checks out the same revision on a fresh r
 
 Keep this workflow the sole writer for these package paths. It serializes publication per package. Registry lookups and tag creation are separate operations. It stops on an uncertain lookup or a version collision. Rerunning after an interruption reuses matching content, ignoring only archive metadata when comparing chart files. Choose a new chart version after any content change. Buildx normalizes timestamps and omits the time-dependent provenance attestation from the image index for repeatable digests. The build itself must also be reproducible.
 
-Run `python3 .github/test_packages.py` from the repository root for offline planner, packaging and retry checks.
+Run `python3 .github/test_packages.py` from the repository root for offline planner, standalone Go, packaging and retry checks.
 
 ## Publish a candidate
 
