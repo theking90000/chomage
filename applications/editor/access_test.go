@@ -235,6 +235,7 @@ func TestProtectedTransitions(t *testing.T) {
 		{"Registry", "mirror", "credential", "a", "b", "credential"},
 		{"Key", "master", "type", "age", "wireguard", "deny"},
 		{"Key", "recovery-wireguard", "type", "wireguard", "wireguard", "deny"},
+		{"Key", "opaque-example", "type", "opaque", "opaque", "deny"},
 		{"Key", "peer", "type", "wireguard", "wireguard", ""},
 	} {
 		id := distribution.ID(test.kind, test.name)

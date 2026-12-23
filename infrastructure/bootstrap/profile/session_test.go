@@ -23,6 +23,7 @@ func TestRecipientBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	t.Run("opaque", func(t *testing.T) { checkOpaqueKey(t, s) })
 	// A checkout may retain the encrypted writer after changing distribution.
 	// Only the editor requires a usable key. Never substitute the CLI publisher.
 	stored := maps.Clone(ring)
@@ -72,7 +73,7 @@ func TestRecipientBoundaries(t *testing.T) {
 	if err != nil || resolved.Registries["packages"] != registry || resolved.ClusterResource() != c.ClusterResource() {
 		t.Fatal("registry resolution or round trip", err)
 	}
-	if err = s.CheckProposal(files, resolved); err != nil {
+	if err = s.CheckProposal(files, resolved, nil); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := instance.Keys(files)

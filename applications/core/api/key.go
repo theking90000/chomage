@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"strings"
 
 	"filippo.io/age"
 )
@@ -16,6 +17,12 @@ type Key struct {
 type KeySet map[string]Key
 
 var ErrKey = errors.New("expected a Key type and base64-encoded age ciphertext")
+
+// Keep opaque names distinct from fixed platform roles, including the
+// optional Git writer. Other Key types retain their existing naming rules.
+func OpaqueKeyName(name string) bool {
+	return Name(name) && strings.HasPrefix(name, "opaque-")
+}
 
 func (k Key) Ciphertext() ([]byte, error) {
 	if len(k.Encrypted) > base64.StdEncoding.EncodedLen(4<<20) {
@@ -47,6 +54,10 @@ func (keys KeySet) Validate() error {
 		case "age":
 			if name != "master" && name != "operator" {
 				return ErrKey
+			}
+		case "opaque":
+			if !OpaqueKeyName(name) {
+				return errors.New("an opaque Key name must start with opaque-")
 			}
 		case "registry", "ssh", "known-hosts", "wireguard", "talos":
 		default:

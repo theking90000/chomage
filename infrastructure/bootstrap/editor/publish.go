@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/configuration/resources"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
@@ -25,15 +27,21 @@ type transaction struct {
 }
 
 func proposal(ctx context.Context, ui review.Terminal, original resources.Files, c instance.Config, keys *profile.Session, kind string) (resources.Files, instance.Config, error) {
+	var rotation *resources.Resource[coreapi.Key]
 	files, next, err := instance.Transact(original, func(files resources.Files) error {
 		return ui.Interactive(func(t review.Terminal) error {
+			if kind == "key" {
+				var err error
+				rotation, err = form{t}.opaqueKey(ctx, files, keys, os.Stdin)
+				return err
+			}
 			return form{t}.declare(ctx, files, c, keys, kind)
 		})
 	})
 	if err != nil {
 		return nil, c, err
 	}
-	if err = keys.CheckProposal(files, next); err != nil {
+	if err = keys.CheckProposal(files, next, rotation); err != nil {
 		return nil, c, err
 	}
 	return files, next, nil

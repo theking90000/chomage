@@ -74,15 +74,18 @@ func (s *Session) Verify(root string, c instance.Config) error {
 	return nil
 }
 
-// Validate a proposed transaction before showing the diff. The password
-// recipient and both identities remain unchanged during resource creation.
-func (s *Session) CheckProposal(files resources.Files, c instance.Config) error {
+// Existing Keys are immutable except for the exact opaque rotation
+// requested at the terminal. Verify all credentials before showing the diff.
+func (s *Session) CheckProposal(files resources.Files, c instance.Config, rotation *resources.Resource[coreapi.Key]) error {
 	ring, err := instance.Keys(files)
 	if err != nil {
 		return err
 	}
 	for name, k := range s.ring {
-		if ring[name] != k {
+		if ring[name] == k {
+			continue
+		}
+		if rotation == nil || name != rotation.Metadata.Name || k.Type != "opaque" || ring[name].Type != "opaque" || ring[name] != rotation.Spec {
 			return errDesired
 		}
 	}
