@@ -84,7 +84,7 @@ Derive grant targets and online editor schemas from verified, established defini
 
 ### Designing a new Application
 
-Use the [Application design template](.github/application-design/TEMPLATE.md) to define the Application’s purpose, scope, CRDs, status and reconciliation. Describe only the dependencies it needs to understand. Keep each proposal and its implementation status in `applications/<name>/DESIGN.md`. Follow the [implementation guide](.github/application-design/IMPLEMENT.md). Keep contributor guidance in the Application’s README and document shipped behavior, ownership and cleanup in its `docs/` directory. Only changes to shared responsibilities require a central ownership edit.
+Use the [Application design template](.github/application-design/TEMPLATE.md) to define the Application’s purpose, scope, CRDs, status and reconciliation. Describe only the dependencies it needs to understand. Keep each proposal and its implementation status in `applications/<name>/DESIGN.md`. Follow the [implementation guide](.github/application-design/IMPLEMENT.md). Keep contributor guidance in the Application’s README and explain the public API, its use and the effects of removal in its `docs/` directory. Only changes to shared responsibilities require a central ownership edit.
 
 ## Work with the current platform
 
@@ -150,9 +150,18 @@ Reconciliation never edits Git directly. A policy authorizing a change to durabl
 - Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
 - Product pushes to `main` trigger incremental builds. Changed platform inputs publish a verified candidate. Several digests can share a version. Stable promotion tags the selected artifact by digest without rebuilding.
 
+## Write user documentation from the user's perspective
+
+**Every time you write or revise user-facing documentation, delegate the prose to a fresh subagent with no conversation history (`fork_turns="none"`).** This applies to user guides, concepts, resource references and user-facing README sections, including documentation written during a code change. The assigned writer drafts the text directly without further delegation. Engineering designs and contributor instructions are separate.
+
+1. **Prepare a brief.** Give the writer the reader's goal, the one idea they should remember, the intended public behavior, the choices the user makes and one concrete example. Use the user's instructions and the approved public design. Supply only the relevant schema facts and any user-facing prose needed for context. Never forward implementation notes, code excerpts, diffs, development history or internal design discussions.
+2. **Keep the writer isolated.** Explicitly deny permission to read even one line of implementation code. Instruct the writer to use only the brief, call no tools, inspect no files and return Markdown to the parent. Never reuse an agent that has seen the implementation. If context is missing, the writer asks the parent. If code enters the writer's context, discard the draft and start fresh.
+3. **Explain the API as intended.** Start with what the user can accomplish and why it matters. Show how the resources fit together, what to declare and what a change means. Leave out internal machinery, implementation progress and comparisons with the code. A partial implementation must never redefine a resource. For example, a DNSRecord declares one value for a DNS name and type. An IP address is one possible value.
+4. **Review the contract.** The parent checks field names, types, required fields, defaults, allowed values and YAML examples against the public schema. Neither parent nor writer may consult implementation code or tests to infer, verify or qualify behavior for user documentation. Never claim that the prose matches the code. If the schema and intended behavior disagree, flag the discrepancy separately for the maintainer and use a schema-valid example. Send prose revisions back to the isolated writer. The parent applies the text and checks links and formatting.
+
 ## Keep changes simple and verifiable
 
-- Use English throughout. Inspect the implementation first. Discuss design requests before editing. Challenge assumptions and explain disagreements.
+- Use English throughout. For engineering work, inspect the implementation first. For user documentation, follow the writing rule above. Discuss design requests before editing. Challenge assumptions and explain disagreements.
 - Prefer one coherent behavior, native Kubernetes, Flux, Helm, Talos and WireGuard mechanisms and established Go libraries. Share decisions across callers. Minimize configuration, dependencies and moving parts. Avoid special cases for particular applications, providers or installations.
 - Generalize from concrete needs. Question earlier decisions and refactor when it substantially simplifies the result. Prefer a clean breaking change over a compatibility layer unless the user requests backward compatibility. Remove superseded implementations, aliases, formats and obsolete tests. Avoid speculative migrations.
 - Keep documentation current. Explain breaking changes and their operational consequences. Always preserve user data, interruption safety and recovery guarantees.
