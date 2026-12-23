@@ -2,16 +2,20 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
+	flux "github.com/theking90000/chomage/integrations/flux/resources"
 	"github.com/theking90000/chomage/integrations/flux/source"
 )
 
 // Revoke bindings before changing roles or granting a new identity.
 type permissionPlan struct {
-	remove, apply []action
-	pending       []string
+	runtimeChanges []string
+	grants         []runtimeGrant
+	remove, apply  []action
+	pending        []string
 }
 
 // Tie each grant change to its declaration, including revocations after
@@ -42,6 +46,7 @@ func (k client) reconcileAccess(ctx context.Context, planOnly bool, out *Result)
 	if err != nil {
 		return err
 	}
+	out.Proposed = append(out.Proposed, p.runtimeChanges...)
 	for _, a := range p.remove {
 		out.Proposed = append(out.Proposed, grantDescription(a, "remove "+key(a.object)))
 	}
@@ -51,6 +56,14 @@ func (k client) reconcileAccess(ctx context.Context, planOnly bool, out *Result)
 	if planOnly || len(p.remove)+len(p.apply) == 0 {
 		out.Pending = strings.Join(p.pending, ". ")
 		return nil
+	}
+	if len(p.grants) > 0 {
+		if k.approve == nil {
+			return errors.New("interactive approval required for extra Application access")
+		}
+		if err := k.approve(ctx, strings.Join(p.runtimeChanges, "\n")+"\nApprove these runtime grants?"); err != nil {
+			return err
+		}
 	}
 	if err := k.checkSource(ctx); err != nil {
 		return err
@@ -65,10 +78,25 @@ func (k client) reconcileAccess(ctx context.Context, planOnly bool, out *Result)
 		return err
 	}
 	for _, a := range p.apply {
+		if name, ok := strings.CutPrefix(a.object.Metadata.Name, flux.RuntimeGrantPrefix); ok {
+			i := slices.IndexFunc(p.grants, func(g runtimeGrant) bool { return g.name == name })
+			if i < 0 {
+				return errRole
+			}
+			if err := k.checkRuntimeGrant(ctx, p.grants[i], a.object.Kind == "RoleBinding"); err != nil {
+				return err
+			}
+		}
 		if err := k.applyOnce(ctx, a); err != nil {
 			return err
 		}
 		out.Applied = append(out.Applied, grantDescription(a, "verified "+a.description()))
+	}
+	// A withdrawal may immediately make a new subject eligible. Its grant
+	// requires a separate plan and approval. Each write above was verified.
+	if len(p.pending) != 0 && len(p.remove) != 0 {
+		out.Pending = strings.Join(p.pending, ". ")
+		return nil
 	}
 	again, err := k.accessChanges(ctx)
 	if err != nil {

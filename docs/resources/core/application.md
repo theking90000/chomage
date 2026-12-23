@@ -2,7 +2,7 @@
 
 An Application describes what to deploy in your [Cluster](cluster.md), which version to use and how to configure it.
 
-Once you’ve approved its [Registry](registry.md) with `chomage`, you can deploy, update or remove the Application by pushing changes to `main`.
+Once you’ve approved its [Registry](registry.md) with `chomage`, you can deploy, update or remove an ordinary Application by pushing changes to `main`. [Additional runtime access](#additional-runtime-access) requires separate approval.
 
 ## Example
 
@@ -31,7 +31,7 @@ To change the message, edit `spec.values.message` and push the change to `main`.
 | `package.registry` | string | Yes | Name of the Registry. |
 | `package.name` | string | Yes | Chart path relative to the Registry’s repository prefix. |
 | `version` | string | Yes | Exact version such as `1.0.0` or `1.2.0-rc.1`. |
-| `digest` | string | For Chomage | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `digest` | string | For Chomage and additional runtime access | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `values` | object | No | Helm values that override chart defaults. |
 | `values.machine` | string | No | Name of a [Machine](machine.md). The chart determines whether this affects scheduling. |
 | `namespace` | string | No | Group of Applications that share a namespace. Defaults to `default`. Use `isolated` for a dedicated namespace. |
@@ -82,6 +82,23 @@ By default, Applications share a Kubernetes namespace and can access one another
 Set `spec.namespace` to the same group name, such as `monitoring`, to group related Applications together. Use `isolated` to give an Application its own namespace. Only isolated Applications can receive [editor permissions](../editor/permission.md).
 
 Choose the group before installation. Moving an Application later requires a new installation and data migration.
+
+## Additional runtime access
+
+An isolated Application can request read access to declarations outside its own API. For example, a chart that needs to read Machines can include this annotation in its `Chart.yaml`.
+
+```yaml
+annotations:
+  chomage.dev/runtime-rules: '[{"apiGroups":["chomage.dev"],"resources":["machines"],"verbs":["get","list","watch"]}]'
+```
+
+Set `spec.namespace: isolated` and pin the OCI digest in Git. Once Helm has deployed that digest, run `chomage --plan`. Check the package, exact rules and ServiceAccount. Run `chomage` and approve the grant on your terminal. An interrupted grant needs fresh approval. With no requested rules the ordinary provider permissions stay unchanged.
+
+The annotation contains native [Kubernetes PolicyRules](https://kubernetes.io/docs/reference/access-authn-authz/rbac/), with up to 32 rules in 16 KiB of JSON. Use one explicit API group per rule, plural declaration resources and only `get`, `list` and `watch`. You can restrict a rule to particular `resourceNames`. For restricted lists and watches, include the matching name field selector. An external resource needs a verified provider and an established definition. Bootstrap rejects Keys, Secrets, wildcards, subresources and writes. A patch permission could also alter a spec. Kubernetes RBAC alone cannot constrain a patch to a finalizer or a write to a particular parent's children.
+
+The grant applies to the UID-specific account in the isolated Application namespace. **Trust the entire chart and its values** because its installer can run multiple Pods under this account. The grant targets `chomage-apps` only. It confers no editor access, decryption or client credentials. An Application must be able to start and report missing permissions before approval.
+
+When changing the release or its values, run `chomage` to revoke the previous binding and allow the change. Review the new request after Helm reconciles and run `chomage` again. A release held for withdrawal can report `ReleaseRejected`. Run bootstrap after uninstalling to remove obsolete rights. A recreated Application has a new account and needs new approval.
 
 ## Status
 

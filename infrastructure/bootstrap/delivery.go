@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
+	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
 	"github.com/theking90000/chomage/infrastructure/machines/observe"
 	"github.com/theking90000/chomage/integrations/flux/delivery"
@@ -28,7 +29,12 @@ func (live liveSession) deliver(ctx context.Context, cmd command, c instance.Con
 		return nil, e
 	}
 	result, e := delivery.Reconcile(ctx, c, live.source, state, delivery.Options{
-		Bundle:   live.bundle,
+		Bundle: live.bundle,
+		Approve: func(ctx context.Context, question string) error {
+			return (review.Terminal{}).Interactive(func(t review.Terminal) error {
+				return review.Ask(ctx, t.Out, t.Line, question)
+			})
+		},
 		PlanOnly: cmd.planOnly, Runtime: live.gitDir, Step: cmd.step, Detail: cmd.detail, Access: access,
 		Reader: reader, KnownHosts: hosts, ClusterWriter: writer, RegistryAuth: registryAuth, OperatorIdentity: operatorIdentity,
 	})

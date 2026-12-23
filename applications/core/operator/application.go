@@ -267,50 +267,16 @@ func ordinaryApplication(app metav1.Object, a coreapi.Application) bool {
 // together requires only one conditional HelmRelease write.
 func releaseFor(app metav1.Object, a coreapi.Application, registry coreapi.Registry, path string) *object {
 	name := app.GetName()
-	target := a.WorkloadNamespace(name)
-	// Let Flux recover after a delayed binding or an unavailable dependency.
-	action := func() fields {
-		return fields{"crds": "Skip", "strategy": fields{"name": "RetryOnFailure", "retryInterval": "1m"}}
-	}
 	release := &object{Object: fields{
 		"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease",
-		"spec": fields{
-			"interval": "10m", "releaseName": name, "serviceAccountName": target,
-			"targetNamespace": target, "storageNamespace": target,
-			"chart":          definitions.ChartSource(a, registry, path),
-			"driftDetection": fields{"mode": "enabled"}, "install": action(), "upgrade": action(),
-		},
+		"spec": definitions.ReleaseSpec(name, string(app.GetUID()), a, registry, path),
 	}}
-	if a.Namespace == coreapi.IsolatedNamespace {
-		account := coreapi.ApplicationAccount(string(app.GetUID()))
-		release.Object["spec"].(fields)["postRenderers"] = []any{fields{"kustomize": fields{"patches": workloadPatches(account)}}}
-	}
-	if a.Values != nil {
-		release.Object["spec"].(fields)["values"] = a.Values
-	}
 	release.SetName(name)
 	release.SetNamespace(app.GetNamespace())
 	release.SetOwnerReferences([]metav1.OwnerReference{{
 		APIVersion: distribution.APIVersion("Application"), Kind: "Application", Name: name, UID: app.GetUID(), Controller: new(true),
 	}})
 	return release
-}
-
-// Only isolated clients have a UID-bound runtime account. Charts needing
-// an audience-specific token must explicitly project one into their pods.
-func workloadPatches(account string) []any {
-	patch := `[
-  {"op":"add","path":"/spec/template/spec/serviceAccountName","value":"` + account + `"},
-  {"op":"add","path":"/spec/template/spec/automountServiceAccountToken","value":false}
-]`
-	var patches []any
-	for _, kind := range []string{"Deployment", "StatefulSet", "DaemonSet"} {
-		patches = append(patches, fields{
-			"target": fields{"group": "apps", "version": "v1", "kind": kind},
-			"patch":  patch,
-		})
-	}
-	return patches
 }
 
 func ownedByApplication(hr, app *object) bool {

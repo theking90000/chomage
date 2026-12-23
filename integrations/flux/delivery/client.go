@@ -16,6 +16,8 @@ import (
 )
 
 type client struct {
+	approve          func(context.Context, string) error
+	charts           map[string]map[string]string // verified OCI annotations for this immutable session
 	reportComponents func([]ComponentStatus)
 	registryAuth     map[string][]byte
 	operatorIdentity []byte
