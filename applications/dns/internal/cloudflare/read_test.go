@@ -142,6 +142,8 @@ func TestUnknownIsNotAbsence(t *testing.T) {
 		"wrong apex":        {strings.Replace(detail, zone.Domain, "other.example", 1)},
 		"partial page":      {detail, strings.Replace(empty, `"total_count":0`, `"total_count":1`, 1)},
 		"missing total":     {detail, strings.Replace(empty, "total_count", "other", 1)},
+		"other zone row":    {detail, pageFor(strings.Replace(marker, `"id":`, `"zone_id":"other","id":`, 1))},
+		"cursor":            {detail, strings.Replace(empty, `"count":`, `"prev_cursor":"previous","count":`, 1)},
 		"duplicate ID":      {detail, pageFor(marker, marker)},
 		"null":              {detail, strings.Replace(empty, "[]", "null", 1)},
 		"owner race":        {detail, pageFor(marker), detail, pageFor(strings.Replace(marker, zone.OwnerID(), "other", 1))},

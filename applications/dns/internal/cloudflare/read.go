@@ -38,6 +38,7 @@ type zoneDetail struct {
 
 type record struct {
 	ID, Name, Type, Content string
+	ZoneID                  string `json:"zone_id"`
 	Proxied                 *bool
 	PrivateRouting          bool      `json:"private_routing"`
 	ModifiedOn              time.Time `json:"modified_on"`
@@ -50,6 +51,7 @@ type page struct {
 	TotalCount *int `json:"total_count"`
 	TotalPages *int `json:"total_pages"`
 	Cursor     string
+	PrevCursor string `json:"prev_cursor"`
 }
 
 type reader struct {
@@ -110,7 +112,7 @@ func (r *reader) inventory(ctx context.Context, z evidence.Zone) ([]record, erro
 	if err != nil {
 		return nil, err
 	}
-	if rows == nil || p.Page != 1 || p.Cursor != "" || p.PerPage != maxRecords || len(rows) > maxRecords ||
+	if rows == nil || p.Page != 1 || p.Cursor != "" || p.PrevCursor != "" || p.PerPage != maxRecords || len(rows) > maxRecords ||
 		p.Count == nil || *p.Count != len(rows) || p.TotalCount == nil || *p.TotalCount != len(rows) ||
 		p.TotalPages == nil || *p.TotalPages != 1 && !(len(rows) == 0 && *p.TotalPages == 0) {
 		return nil, errRead
@@ -118,6 +120,7 @@ func (r *reader) inventory(ctx context.Context, z evidence.Zone) ([]record, erro
 	slices.SortFunc(rows, func(a, b record) int { return strings.Compare(a.ID, b.ID) })
 	for i, row := range rows {
 		if row.ID == "" || i > 0 && rows[i-1].ID == row.ID || row.ModifiedOn.IsZero() ||
+			row.ZoneID != "" && row.ZoneID != z.ZoneID ||
 			row.Name != z.Domain && !strings.HasSuffix(row.Name, "."+z.Domain) || row.Name != strings.ToLower(row.Name) ||
 			!recordType.MatchString(row.Type) || row.Content == "" && (row.Type == "TXT" || row.Type == "A" || row.Type == "AAAA") {
 			return nil, errRead

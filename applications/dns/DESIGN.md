@@ -1,6 +1,6 @@
 # DNS
 
-**Status** — Proposed optional Application. ExternalDNS is the selected provider controller. No implementation ships today. Credential delivery, zone verification and evidence of publication and cleanup remain open.
+**Status** — Proposed optional Application. The [read-only verification harness](VERIFICATION.md) targets ExternalDNS v0.23.0 with Cloudflare DNS-only A and AAAA sets. No provider mutations are enabled. Restricted credential delivery, enforceable ownership during writes, safe source recovery and live lifecycle evidence remain open.
 
 ## 1. Role and design decisions
 
@@ -150,9 +150,9 @@ Use [v0.23.0 flags](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0
 
 ### Writer scope and ownership
 
-Give each verified zone binding a dedicated ExternalDNS writer and restricted source namespace. Limit it to its DNSEndpoints, managed types, provider credential and exact hosted zone. Require provider-enforced credential scope or verified zone ID filtering when a domain filter is ambiguous. Block a binding if routing cannot exclude other zones. Keep credentials and configuration with the writer across cleanup.
+Give each verified zone binding a dedicated ExternalDNS writer and restricted source namespace. For the [Cloudflare profile](VERIFICATION.md#scope-of-the-candidate), limit the token to the one zone and require both zone ID and domain filters. Permit only A and AAAA plus registry markers. Keep credentials and configuration with the writer across cleanup.
 
-Use the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md) with a stable, unique `--txt-owner-id` derived from a recoverable installation identity and verified zone identity. Reserve a type-aware ownership prefix distinct from user data. Check conflicts at apex and wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
+Use the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md) with a stable, unique `--txt-owner-id` derived from a recoverable installation identity and verified zone identity. Preserve an installation UUIDv4 in the Application’s Git values. [Derive](evidence/zone.go) the owner ID and source namespace from that UUID, Cloudflare account, zone ID and exact apex. Keep the namespace distinct from both declarations and workloads. Reserve `_chomage-%{record_type}.` for registry markers and reject wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
 
 Withdrawal requires `--policy=sync`. An empty source under that policy can authorize removal of owned records. Keep the writer stopped during recovery until complete source reconstruction and ownership verification. A failed inventory read, missing namespace or unverified replacement must never be treated as intentional withdrawal.
 
@@ -160,7 +160,9 @@ Withdrawal requires `--policy=sync`. An empty source under that policy can autho
 
 `DNSEndpoint.status.observedGeneration` acknowledges observation only. Neither endpoint deletion nor a public DNS lookup proves provider-side cleanup. Never renew `verifiedUntil` from these signals alone.
 
-The implementation must establish a fresh, read-only observation of the exact zone, ownership markers and complete provider set, including absence after withdrawal. The public evidence source and recovery identity are unresolved. Keep publication disabled until these checks and safe sync startup are demonstrated. Do not add a second provider writer or give the DNS reconciler provider credentials.
+The [standalone checker](cmd/verify/) uses a separate read-only token. It compares two bounded reads of the complete zone with the reconstructed sets and exact TXT owner and source labels. An explicit withdrawal requires both answers and marker to be absent. A fresh process can [compare a recovered namespace](VERIFICATION.md#recovery-gate-and-remaining-blockers) with the same intent and provider state. A partial list, unexpected marker, changed observation or expired result blocks verification.
+
+These checks are diagnostic. The pinned source accepts `spec.endpoints: []`, but sync also interprets omissions from a partial inventory as withdrawals. The adapter can retry individual writes without checking the current marker. Enabling publication requires a protected complete source on every pass, exclusive writer authority, conditional provider changes or equivalent exclusion and live evidence of safe withdrawal. DNS would also need a trusted, current observation bound to the exact approved inputs. Keep provider credentials out of the DNS reconciler. ExternalDNS remains the only prospective writer.
 
 ### Credential custody
 
@@ -176,9 +178,9 @@ The [Key](../../docs/resources/core/key.md) contract supplies `spec.type` and en
 
 Run the first two in the DNS Application. Batch zone and claim reads. Index by domain suffix, explicit reference, external target and source UID. Requeue all peers at both old and new owners on any contribution or binding change, even when their own generations stay constant. Watch status changes and deletions. Periodically recheck drift and refresh before expiry with jitter and bounded backoff. Missing or incompatible APIs, forbidden reads and stale status block dependent work only. Retry discovery for late installations.
 
-Reconcile once per verified zone identity, canonical owner and numeric type. Derive one backend child name from a digest of that tuple. Verify its full immutable identity and DNS ownership before each write. Store the contributing source UIDs and their individual canonical values as protected metadata on the same request, updated atomically with the desired union. Index this membership by UID to rediscover prior targets after moves or interruption. A shared request must survive any single contributor. Never give it a controller owner reference to a contributor.
+Reconcile once per verified zone identity, canonical owner and uppercase record type. Derive one backend child name from a digest of that tuple. Verify its full immutable identity and DNS ownership before each write. Store the contributing source UIDs and their individual canonical values as protected metadata on the same request, updated atomically with the desired union. Index this membership by UID to rediscover prior targets after moves or interruption. A shared request must survive any single contributor. Never give it a controller owner reference to a contributor.
 
-Require a complete view of contributors. Preserve a member’s previous contribution during a move until the new target is verified. For a withdrawal, wait for the remaining union to be verified before forgetting the departing UID. Retain retiring UIDs in protected membership metadata until that acknowledgement, including across restart. For the last contributor, conditionally set `spec.endpoints: []` on the owned DNSEndpoint. Retain its identity and retiring UIDs while ExternalDNS reconciles the empty list. Delete the child only after verified external absence and a fresh check for new contributors. Verify this empty-list behavior against the pinned source before enabling withdrawals. Fail closed if membership or backend evidence is missing.
+Require a complete view of contributors. Preserve a member’s previous contribution during a move until the new target is verified. For a withdrawal, wait for the remaining union to be verified before forgetting the departing UID. Retain retiring UIDs in protected membership metadata until that acknowledgement, including across restart. For the last contributor, conditionally set `spec.endpoints: []` on the owned DNSEndpoint. Retain its identity and retiring UIDs while ExternalDNS reconciles the empty list. Delete the child only after verified external absence and a fresh check for new contributors. Verify the entire empty-list lifecycle against the provider before enabling withdrawals. Fail closed if membership or backend evidence is missing.
 
 | Observation | Authorized difference |
 | --- | --- |
