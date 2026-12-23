@@ -1,6 +1,6 @@
 import { toString } from "hast-util-to-string";
 import { VFile } from "vfile";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   remarkHeading,
@@ -28,6 +28,9 @@ function guides(directory: string) {
   ];
 }
 
+// Source paths stay relative to the repository for Markdown and GitHub links.
+// Public paths remain stable when moving a guide out of the central docs tree.
+const routes = new Map<string, string>();
 const groups = {
   "Get started": ["docs/README.md", "docs/concepts/distribution.md"],
   CLI: guides("docs/cli"),
@@ -36,23 +39,58 @@ const groups = {
   Integrations: guides("docs/integrations"),
 };
 
+for (const entry of readdirSync(path.join(root, "applications"), {
+  withFileTypes: true,
+})) {
+  if (!entry.isDirectory()) continue;
+  const dir = `applications/${entry.name}/docs`;
+  if (!existsSync(path.join(root, dir, "README.md"))) continue;
+  for (const file of guides(dir)) {
+    const relative = file.slice(dir.length + 1);
+    const resource = relative.startsWith("resources/");
+    const route = resource
+      ? `docs/resources/${entry.name}/${relative.slice("resources/".length)}`
+      : `docs/applications/${entry.name}/${relative}`;
+    routes.set(file, route);
+    (resource ? groups.Resources : groups.Applications).push(file);
+  }
+}
+
 const markdown = unified()
   .use(parse)
   .use(remarkGfm)
   .use(remarkHeading)
   .use(remarkStructure)
   .use(toHtml);
-export const sections = Object.entries(groups).map(([group, files]) => ({
-  group,
-  pages: files.map((file) => {
-    const url = file.replace(/\/README\.md$|\.md$/, "");
+const sources = new Map<string, string>();
+export const sections = Object.entries(groups).map(([group, files]) => {
+  const pages = files.map((file) => {
+    const route = routes.get(file) ?? file;
+    const url = "/" + route.replace(/\/README\.md$|\.md$/, "");
+    const previous = sources.get(url);
+    if (previous)
+      throw new Error(`Duplicate route ${url} in ${previous} and ${file}`);
+    sources.set(url, file);
     const source = readFileSync(path.join(root, file), "utf8");
     const title = source.match(/^# (.+)/)?.[1];
     if (!title) throw new Error("Missing title in " + file);
-    const owner = file.match(/^docs\/resources\/([^/]+)\//)?.[1];
-    return { file, title, group, owner, url: "/" + url, source };
-  }),
-}));
+    const owner = route.match(/^docs\/resources\/([^/]+)\//)?.[1];
+    return { file, title, group, owner, url, source };
+  });
+  const local = pages.filter((p) => routes.has(p.file));
+  if (local.length) {
+    const [index, ...rest] = pages;
+    rest.sort((a, b) => a.url.localeCompare(b.url, "en"));
+    const links = local.map((p) => {
+      const file = path.posix.relative(path.posix.dirname(index.file), p.file);
+      return `- [${p.title}](${file})`;
+    });
+    index.source +=
+      "\n## Independent applications\n\n" + links.sort().join("\n");
+    return { group, pages: [index, ...rest] };
+  }
+  return { group, pages };
+});
 export const pages = sections.flatMap((section) => section.pages);
 export type Page = (typeof pages)[number];
 
