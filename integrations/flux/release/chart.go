@@ -1,15 +1,21 @@
 package release
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"path"
+	"regexp"
+	"strings"
 	"time"
 
 	oci "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/theking90000/chomage/applications/core/api"
+	"go.yaml.in/yaml/v3"
 	"oras.land/oras-go/v2/registry/remote"
 )
 
@@ -45,15 +51,15 @@ func helmChart(ctx context.Context, repo *remote.Repository, m oci.Manifest) (ch
 	return chart, layer, err
 }
 
-// ChartAnnotations reads package requests directly from the Helm config
+// ChartRequests reads package requests directly from the Helm config
 // authenticated by a pinned OCI manifest. Never resolve a mutable tag here.
-func ChartAnnotations(ctx context.Context, r coreapi.Registry, pin coreapi.Application, auth []byte) (map[string]string, error) {
-	return chartAnnotations(ctx, r, pin, auth, http.DefaultTransport)
+func ChartRequests(ctx context.Context, r coreapi.Registry, pin coreapi.Application, auth []byte) (map[string]string, [][]byte, error) {
+	return chartRequests(ctx, r, pin, auth, http.DefaultTransport)
 }
 
-func chartAnnotations(ctx context.Context, r coreapi.Registry, pin coreapi.Application, auth []byte, transport http.RoundTripper) (map[string]string, error) {
+func chartRequests(ctx context.Context, r coreapi.Registry, pin coreapi.Application, auth []byte, transport http.RoundTripper) (map[string]string, [][]byte, error) {
 	if !coreapi.Digest(pin.Digest) || pin.Namespace != coreapi.IsolatedNamespace || pin.Version == "" {
-		return nil, errors.New("expected a digest-pinned isolated Application")
+		return nil, nil, errors.New("expected a digest-pinned isolated Application")
 	}
 	var user string
 	var token []byte
@@ -61,26 +67,109 @@ func chartAnnotations(ctx context.Context, r coreapi.Registry, pin coreapi.Appli
 		var ok bool
 		user, token, ok = coreapi.DecodeRegistryLogin(auth, r.Host())
 		if !ok {
-			return nil, errors.New("invalid chart Registry credential")
+			return nil, nil, errors.New("invalid chart Registry credential")
 		}
 		defer clear(token)
 	}
 	repo, err := repository(r, pin.Package, user, token, transport)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	m, digest, err := manifest(ctx, repo, pin.Digest)
 	if err != nil {
-		return nil, failure(ctx, err, "verify pinned chart manifest")
+		return nil, nil, failure(ctx, err, "verify pinned chart manifest")
 	}
 	chart, layer, err := helmChart(ctx, repo, m)
 	if err != nil {
-		return nil, failure(ctx, err, "verify pinned chart metadata")
+		return nil, nil, failure(ctx, err, "verify pinned chart metadata")
 	}
 	if digest != pin.Digest || layer.Digest == "" || chart.Name != path.Base(pin.Package.Name) || chart.Version != pin.Version {
-		return nil, errors.New("expected Helm metadata matching the selected chart and version")
+		return nil, nil, errors.New("expected Helm metadata matching the selected chart and version")
 	}
-	return chart.Annotations, ctx.Err()
+	request, ok := chart.Annotations[UpstreamCRDs]
+	if !ok {
+		return chart.Annotations, nil, ctx.Err()
+	}
+	layerData, err := fetch(ctx, repo.Blobs(), layer)
+	if err != nil {
+		return nil, nil, failure(ctx, err, "verify pinned chart layer")
+	}
+	files, err := upstreamFiles(chart, request, layerData)
+	if err != nil {
+		return nil, nil, err
+	}
+	return chart.Annotations, files, ctx.Err()
+}
+
+const UpstreamCRDs = "chomage.dev/upstream-crds"
+
+var upstreamPath = regexp.MustCompile(`^upstream/[a-zA-Z0-9][a-zA-Z0-9._-]*[.]yaml$`)
+
+// Read only explicitly requested files from the digest-verified root chart.
+// Never extract into the filesystem or interpret a subchart, template or hook.
+func upstreamFiles(chart chartMetadata, request string, layer []byte) ([][]byte, error) {
+	var paths []string
+	if json.Unmarshal([]byte(request), &paths) != nil || len(paths) == 0 {
+		return nil, errArchive
+	}
+	requested := map[string]int{}
+	for i, name := range paths {
+		if !upstreamPath.MatchString(name) {
+			return nil, errArchive
+		}
+		requested[chart.Name+"/"+name] = i
+	}
+	raw, err := unpack(layer)
+	if err != nil {
+		return nil, errArchive
+	}
+	archive := tar.NewReader(bytes.NewReader(raw))
+	remaining := int64(maxArchiveSize)
+	files := make([][]byte, len(paths))
+	metadata := false
+	for {
+		h, err := archive.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil || !strings.HasPrefix(h.Name, chart.Name+"/") || path.Clean(h.Name) != strings.TrimSuffix(h.Name, "/") {
+			return nil, errArchive
+		}
+		if h.Typeflag == tar.TypeDir {
+			continue
+		}
+		remaining -= h.Size
+		if h.Typeflag != tar.TypeReg || remaining < 0 {
+			return nil, errArchive
+		}
+		if h.Name == chart.Name+"/Chart.yaml" {
+			var embedded chartMetadata
+			decoder := yaml.NewDecoder(archive)
+			if metadata || decoder.Decode(&embedded) != nil || decoder.Decode(new(any)) != io.EOF ||
+				embedded.Name != chart.Name || embedded.Version != chart.Version || embedded.Annotations[UpstreamCRDs] != request {
+				return nil, errArchive
+			}
+			metadata = true
+		}
+		if i, ok := requested[h.Name]; ok {
+			if files[i] != nil || h.Size == 0 {
+				return nil, errArchive
+			}
+			files[i], err = io.ReadAll(archive)
+			if err != nil {
+				return nil, errArchive
+			}
+		}
+	}
+	if !metadata {
+		return nil, errArchive
+	}
+	for _, file := range files {
+		if file == nil {
+			return nil, errArchive
+		}
+	}
+	return files, nil
 }

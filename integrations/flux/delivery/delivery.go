@@ -93,7 +93,8 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 	}
 	defer creds.close()
 	out.Revision = source.Revision()
-	k := client{approve: options.Approve, charts: map[string]map[string]string{}, operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
+	k := client{approve: options.Approve, charts: map[string]map[string]string{}, upstream: map[string][][]byte{},
+		operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
 		revision: out.Revision, verifyRevision: source.Clean, verifySource: source.Verify}
 	k.reportComponents = out.componentReporter(step)
 	if err := k.bindScope(); err != nil {
@@ -139,6 +140,9 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 	}
 	if planOnly && bundleErr == nil {
 		if err := k.reconcileAccess(ctx, true, &out); err != nil {
+			return out, err
+		}
+		if err := k.reconcileUpstream(ctx, true, &out); err != nil {
 			return out, err
 		}
 		// New approvals and grants can be the reason an Application is blocked.
@@ -190,7 +194,11 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 			// revision. Never reuse a grant plan across a controller wait.
 			if !planOnly {
 				detail("Checking access grants and status")
-				if err = k.reconcileAccess(ctx, false, &out); err != nil || out.Pending != "" {
+				if err = k.reconcileAccess(ctx, false, &out); err != nil {
+					return out, err
+				}
+				// A dependent release can still be waiting for this API.
+				if err = k.reconcileUpstream(ctx, false, &out); err != nil || out.Pending != "" {
 					return out, err
 				}
 				if err = k.recordAccessStatus(ctx); err != nil {

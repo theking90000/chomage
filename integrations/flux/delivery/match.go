@@ -205,7 +205,7 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 			return nil, foreign
 		}
 		delete(got, "status")
-	case "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding":
+	case "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "CustomResourceDefinition":
 		if !owned(live, "spec") {
 			return nil, foreign
 		}
@@ -325,6 +325,9 @@ func compareObject(c instance.Config, o kubernetes.Object, live kubernetes.Field
 				return a, nil
 			}
 		}
+	}
+	if o.Kind == "CustomResourceDefinition" {
+		return upstreamUpgrade(o, want, got, live)
 	}
 	if o.Kind == "RoleBinding" && o.Metadata.Namespace == coreapi.PlatformNamespace && o.Metadata.Name == flux.SelfUpdate {
 		op := kubernetes.Fields{"path": "/subjects"}

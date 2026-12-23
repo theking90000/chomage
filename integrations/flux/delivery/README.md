@@ -39,6 +39,8 @@ Bootstrap checks the selected artifact, schema and component Kustomizations, Hel
 
 Bootstrap waits for the applied Git revision, verifies the live Cluster and Application and tests admission before delegating the OCI digest to the operator. Revocation precedes a manual digest update. The operator retains named read access to the platform source and the instance, schema and component Kustomizations after revocation.
 
+An isolated chart can also request [private upstream definitions](upstream.md). Bootstrap reviews and verifies these separately. They grant no access to the instance sync or workloads.
+
 ## Enabling Applications on an existing binding
 
 Delivery checks the declared Registries, a healthy Helm controller and the complete owned core binding. An existing repository URL cannot be replaced automatically. Bootstrap verifies the reconciler account, Role, RoleBinding and registry approvals, including surviving grants after interruption. It checks RoleBindings and pods using the dedicated accounts and rejects unexpected existing releases.

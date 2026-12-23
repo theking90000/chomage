@@ -15,10 +15,12 @@ import (
 	strict "sigs.k8s.io/json"
 )
 
-func parse(obj map[string]any) (definition, error) {
+// NamespacedDefinition checks a single structural namespaced API without
+// registering it for instance declarations or granting any access.
+func NamespacedDefinition(obj map[string]any) (*v1.CustomResourceDefinition, error) {
 	b, err := json.Marshal(obj)
 	if err != nil {
-		return definition{}, errors.New("invalid CRD")
+		return nil, errors.New("invalid CRD")
 	}
 	var crd v1.CustomResourceDefinition
 	problems, err := strict.UnmarshalStrict(b, &crd)
@@ -26,26 +28,41 @@ func parse(obj map[string]any) (definition, error) {
 	if err != nil || len(problems) != 0 || crd.APIVersion != "apiextensions.k8s.io/v1" || crd.Kind != "CustomResourceDefinition" ||
 		s.Scope != v1.NamespaceScoped || len(s.Versions) != 1 || s.PreserveUnknownFields ||
 		s.Conversion != nil && (s.Conversion.Strategy != v1.NoneConverter || s.Conversion.Webhook != nil) {
-		return definition{}, errors.New("expected a namespaced CRD with one version and no conversion webhook")
+		return nil, errors.New("expected a namespaced CRD with one version and no conversion webhook")
 	}
 	v := s.Versions[0]
-	k := ResourceKind{Group: s.Group, Kind: s.Names.Kind, Resource: s.Names.Plural, Version: v.Name}
-	if len(validation.IsDNS1123Subdomain(k.Group)) != 0 || len(validation.IsDNS1035Label(k.Resource)) != 0 ||
-		len(validation.IsDNS1035Label(strings.ToLower(k.Kind))) != 0 || len(validation.IsDNS1035Label(k.Version)) != 0 ||
-		crd.Name != k.Resource+"."+k.Group || !v.Served || !v.Storage || v.Schema == nil || v.Schema.OpenAPIV3Schema == nil {
-		return definition{}, errors.New("invalid CRD identity, version or schema")
+	if len(validation.IsDNS1123Subdomain(s.Group)) != 0 || len(validation.IsDNS1035Label(s.Names.Plural)) != 0 ||
+		len(validation.IsDNS1035Label(strings.ToLower(s.Names.Kind))) != 0 || len(validation.IsDNS1035Label(v.Name)) != 0 ||
+		crd.Name != s.Names.Plural+"."+s.Group || !v.Served || !v.Storage || v.Schema == nil || v.Schema.OpenAPIV3Schema == nil {
+		return nil, errors.New("invalid CRD identity, version or schema")
 	}
 	root := v.Schema.OpenAPIV3Schema
 	body := root.Properties["spec"]
 	var converted internal.JSONSchemaProps
-	if root.Type != "object" || body.Type != "object" || !slices.Contains(root.Required, "spec") ||
+	if root.Type != "object" || body.Type != "object" ||
 		v1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(root, &converted, nil) != nil {
-		return definition{}, errors.New("expected an object schema with a required spec")
+		return nil, errors.New("expected an object schema with a spec")
 	}
 	structural, err := schema.NewStructural(&converted)
 	if err != nil || len(schema.ValidateStructural(field.NewPath("schema"), structural)) != 0 {
-		return definition{}, errors.New("invalid structural OpenAPI schema")
+		return nil, errors.New("invalid structural OpenAPI schema")
 	}
+	return &crd, nil
+}
+
+func parse(obj map[string]any) (definition, error) {
+	crd, err := NamespacedDefinition(obj)
+	if err != nil {
+		return definition{}, err
+	}
+	s := &crd.Spec
+	v := s.Versions[0]
+	k := ResourceKind{Group: s.Group, Kind: s.Names.Kind, Resource: s.Names.Plural, Version: v.Name}
+	root := v.Schema.OpenAPIV3Schema
+	if !slices.Contains(root.Required, "spec") {
+		return definition{}, errors.New("expected an object schema with a required spec")
+	}
+	body := root.Properties["spec"]
 	raw, err := json.Marshal(body)
 	var contract spec.Schema
 	if err != nil || json.Unmarshal(raw, &contract) != nil {

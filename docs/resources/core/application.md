@@ -31,7 +31,7 @@ To change the message, edit `spec.values.message` and push the change to `main`.
 | `package.registry` | string | Yes | Name of the Registry. |
 | `package.name` | string | Yes | Chart path relative to the Registry’s repository prefix. |
 | `version` | string | Yes | Exact version such as `1.0.0` or `1.2.0-rc.1`. |
-| `digest` | string | For Chomage and additional runtime access | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
+| `digest` | string | For Chomage, additional runtime access and private upstream definitions | OCI manifest digest, `sha256:` followed by 64 lowercase hexadecimal digits. |
 | `values` | object | No | Helm values that override chart defaults. |
 | `values.machine` | string | No | Name of a [Machine](machine.md). The chart determines whether this affects scheduling. |
 | `namespace` | string | No | Group of Applications that share a namespace. Defaults to `default`. Use `isolated` for a dedicated namespace. |
@@ -99,6 +99,10 @@ The annotation contains native [Kubernetes PolicyRules](https://kubernetes.io/do
 The grant applies to the UID-specific account in the isolated Application namespace. **Trust the entire chart and its values** because its installer can run multiple Pods under this account. The grant targets `chomage-apps` only. It confers no editor access, decryption or client credentials. An Application must be able to start and report missing permissions before approval.
 
 When changing the release or its values, run `chomage` to revoke the previous binding and allow the change. Review the new request after Helm reconciles and run `chomage` again. A release held for withdrawal can report `ReleaseRejected`. Run bootstrap after uninstalling to remove obsolete rights. A recreated Application has a new account and needs new approval.
+
+## Private upstream definitions
+
+An isolated chart can bundle an upstream controller and request the API it needs. Pin the chart digest and [review its upstream definitions](../../../integrations/flux/delivery/upstream.md) with `chomage`. The definitions remain after uninstall. Approving them grants no workload or instance sync access.
 
 ## Status
 
