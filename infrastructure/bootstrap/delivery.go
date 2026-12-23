@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/theking90000/chomage/applications/core/api"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/instance"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/internal/review"
 	"github.com/theking90000/chomage/infrastructure/bootstrap/reconcile"
@@ -30,6 +31,9 @@ func (live liveSession) deliver(ctx context.Context, cmd command, c instance.Con
 	}
 	result, e := delivery.Reconcile(ctx, c, live.source, state, delivery.Options{
 		Bundle: live.bundle,
+		ProjectOpaque: func(name string, request coreapi.KeyDelivery, use func([]byte) error) error {
+			return live.profile.ProjectOpaque(live.source.Directory(), name, request, use)
+		},
 		Approve: func(ctx context.Context, question string) error {
 			return (review.Terminal{}).Interactive(func(t review.Terminal) error {
 				return review.Ask(ctx, t.Out, t.Line, question)

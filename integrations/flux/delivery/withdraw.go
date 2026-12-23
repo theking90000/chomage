@@ -10,7 +10,7 @@ import (
 
 // Never delete a namespace or cascade through unrelated resources. Bind
 // each withdrawal to the exact managed object observed during planning.
-func (k client) withdraw(ctx context.Context, a action) error {
+func (k client) requestWithdrawal(ctx context.Context, a action) error {
 	if err := k.checkDispatch(ctx); err != nil {
 		return err
 	}
@@ -33,6 +33,13 @@ func (k client) withdraw(ctx context.Context, a action) error {
 	clear(reply)
 	if err != nil {
 		return fmt.Errorf("unconfirmed removal of %s, %w", key(a.object), err)
+	}
+	return nil
+}
+
+func (k client) withdraw(ctx context.Context, a action) error {
+	if err := k.requestWithdrawal(ctx, a); err != nil {
+		return err
 	}
 	remaining, err := k.get(ctx, a.object)
 	if err != nil {

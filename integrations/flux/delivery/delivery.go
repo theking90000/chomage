@@ -17,6 +17,7 @@ import (
 )
 
 type Result struct {
+	Credentials  []CredentialStatus `json:"credentials,omitempty"`
 	Revision     string             `json:"revision,omitempty"`
 	Proposed     []string           `json:"proposed,omitempty"`
 	Applied      []string           `json:"applied,omitempty"`
@@ -37,6 +38,7 @@ type Source interface {
 // Credential projections are supplied by the unlocked instance in memory.
 // The CLI's own Git publisher stays outside the delivery layer.
 type Options struct {
+	ProjectOpaque      func(string, coreapi.KeyDelivery, func([]byte) error) error
 	Approve            func(context.Context, string) error
 	Bundle             BundleCheck
 	Runtime            string
@@ -97,6 +99,7 @@ func Reconcile(ctx context.Context, c instance.Config, source Source, state reco
 		operatorIdentity: options.OperatorIdentity, clusterWriter: options.ClusterWriter, registryAuth: options.RegistryAuth, access: options.Access, config: c, credentials: creds,
 		revision: out.Revision, verifyRevision: source.Clean, verifySource: source.Verify}
 	k.reportComponents = out.componentReporter(step)
+	k.projectOpaque = options.ProjectOpaque
 	if err := k.bindScope(); err != nil {
 		return out, err
 	}

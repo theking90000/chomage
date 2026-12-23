@@ -227,6 +227,24 @@ func comparable(o kubernetes.Object, want, live kubernetes.Fields) (kubernetes.F
 		}
 		got["spec"] = spec
 		delete(got, "status")
+	case "Pod":
+		if !owned(live, "spec", "containers") || !owned(live, "spec", "volumes") {
+			return nil, foreign
+		}
+		// These fields are assigned by the API server or scheduler and grant
+		// no control over container arguments, hooks, volumes or credentials.
+		spec := maps.Clone(child(live, "spec"))
+		if spec["serviceAccount"] == "default" {
+			delete(spec, "serviceAccount")
+		}
+		if spec["schedulingGates"] == nil {
+			delete(spec, "nodeName")
+		}
+		for _, name := range []string{"priority", "preemptionPolicy", "tolerations"} {
+			delete(spec, name)
+		}
+		got["spec"] = spec
+		delete(got, "status")
 	case "ConfigMap":
 		// The editor publishes its ephemeral public certificate. Bootstrap
 		// owns the named object and labels, never the rotating contents.
