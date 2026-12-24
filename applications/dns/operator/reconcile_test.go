@@ -28,7 +28,7 @@ import (
 func TestDelegatedSource(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	profile := sourceZone()
-	profile.AccountID, profile.ZoneID = "opaque-example", profile.Domain
+	profile.AccountID, profile.ZoneID = "example", profile.Domain
 	id := profile.InstallationID
 	z := api.DNSZone{ObjectMeta: metav1.ObjectMeta{Name: "example", UID: "zone", Namespace: "declarations", ResourceVersion: "1", Generation: 1, Finalizers: []string{finalizer}}, Spec: api.ZoneSpec{Provider: profile.Provider, Domain: profile.Domain, Key: "opaque-example"}}
 	domain := "www.example.org"

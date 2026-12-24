@@ -13,7 +13,7 @@ import (
 // Snapshot contains verified, non-secret observations from one inventory pass.
 type Snapshot struct {
 	MissingSources bool         // a prior destination could not be inspected
-	Recovery       map[Key]bool // missing source verified absent or exactly recoverable
+	Recovery       map[Key]bool // reconstruction authorized, publication still unverified
 	ValidUntil     time.Time
 	Bindings       map[string]Binding  // verified by live zone UID
 	Sources        map[Key]Source      // protected DNSEndpoints, including retiring ones
@@ -260,10 +260,13 @@ func compareGroup(records []api.DNSRecord, observed Snapshot, p Plan, bindings m
 			pending[key] = true
 		}
 		if s.UID == "" || s.Version == "" || len(s.Active)+len(s.Retiring) == 0 || s.Name != profile.ChildName(key.Domain, key.Type) || s.Namespace != profile.Namespace() ||
-			data == nil {
+			data == nil && !observed.Recovery[key] {
 			return blocked
 		}
-		if _, err := profile.Index([]evidence.Set{{Domain: key.Domain, Type: key.Type, Targets: data}}); err != nil {
+		if data == nil {
+			// A staged source cannot authorize moves or withdrawal.
+			pending[key] = true
+		} else if _, err := profile.Index([]evidence.Set{{Domain: key.Domain, Type: key.Type, Targets: data}}); err != nil {
 			return blocked
 		}
 		for _, m := range slices.Concat(s.Active, s.Retiring) {
@@ -300,6 +303,11 @@ func compareGroup(records []api.DNSRecord, observed Snapshot, p Plan, bindings m
 				return blocked
 			}
 			return Difference{Action: "Create", Key: key, Active: want}
+		}
+	}
+	for _, key := range sourceKeys {
+		if observed.Owned[key].Targets == nil {
+			return blocked
 		}
 	}
 	waiting := len(pending) > 0

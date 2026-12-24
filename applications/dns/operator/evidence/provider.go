@@ -87,8 +87,11 @@ func (z Zone) matches(records []*endpoint.Endpoint, sets, missing []Set, before 
 		actual, err := CanonicalTargets(s.Type, current)
 		return err == nil && slices.Equal(actual, s.Targets)
 	}
+	// Staged children may have no answers yet. Until all sources exist,
+	// this result can authorize reconstruction only.
+	reconstructing := slices.ContainsFunc(missing, func(s Set) bool { return len(s.Targets) > 0 })
 	for _, s := range sets {
-		if !check(s, before, before) {
+		if !check(s, before || reconstructing, before || reconstructing) {
 			return false
 		}
 	}

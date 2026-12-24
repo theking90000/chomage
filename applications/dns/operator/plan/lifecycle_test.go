@@ -245,3 +245,25 @@ func TestSwapRetainsOldAnswersUntilBothArrive(t *testing.T) {
 	}
 	t.Fatal("cyclic move failed to converge")
 }
+
+func TestReconstructMultipleSetsBeforePublication(t *testing.T) {
+	z := zone("example", "example.org")
+	profile := evidence.Zone{Provider: "example", InstallationID: installation, Domain: z.Spec.Domain, AccountID: z.Name, ZoneID: z.Spec.Domain}
+	records := []api.DNSRecord{record("first", "a.example.org", "192.0.2.1"), record("second", "b.example.org", "192.0.2.2")}
+	zones := []api.DNSZone{z}
+	snapshot := Snapshot{ValidUntil: now.Add(time.Minute), Bindings: map[string]Binding{string(z.UID): {now.Add(time.Minute), z.Generation, profile}}, Recovery: map[Key]bool{}, Sources: map[Key]Source{}, Owned: map[Key]Observation{}}
+	for n := range records {
+		records[n].Finalizers = []string{"dns.chomage.dev/publication"}
+		snapshot.Recovery[Key{string(z.UID), records[n].Spec.Domain, "A"}] = true
+	}
+	for range records {
+		d := Compare(installation, zones, records, snapshot, now)
+		if d.Action != "Create" {
+			t.Fatal("blocked reconstruction", d)
+		}
+		snapshot.Sources[d.Key] = Source{Namespace: profile.Namespace(), Name: profile.ChildName(d.Key.Domain, d.Key.Type), UID: d.Key.Domain, Version: "1", Active: d.Active}
+	}
+	if Verified(records[0], Build(installation, zones, records), snapshot, now) || Compare(installation, zones, records, snapshot, now).Action != "Blocked" {
+		t.Fatal("staging claimed publication")
+	}
+}

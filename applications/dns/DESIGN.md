@@ -12,7 +12,7 @@ The [user guide](docs/README.md) defines the intended behavior. For [DNS impleme
 
 ## 1. Role and design decisions
 
-Each DNSRecord requests one value. DNS groups declarations by selected DNSZone UID, canonical domain and type. Each record gets a proposal for the complete record set. These are candidate bindings. Creating a DNSEndpoint also requires verification of the exact external identity and every contributor. Only ExternalDNS calls the provider.
+Each DNSRecord requests one value. DNS groups declarations by selected DNSZone UID, canonical domain and type. Each record gets a proposal for the complete record set. These are candidate bindings. Creating a DNSEndpoint also requires verification of the exact external identity and every contributor. Only ExternalDNS changes provider records. The verifier uses the upstream provider library for reads.
 
 A direct backend resource would leave each caller responsible for routing, ownership conflicts and interpreting backend status. DNS centralizes those decisions. Core needs no DNS routing logic. Registration, delegation, hosted zone creation, cluster service discovery and recursive resolution stay outside this Application.
 
@@ -164,7 +164,7 @@ The operator checks Job completion, workload inputs and a digest covering the zo
 
 The approved source namespace must contain the `external-dns` ServiceAccount and a Secret named after the [Key](../../docs/resources/core/key.md). The Job receives the approved provider environment through `envFrom`. Only the writer Pod, including its read-only checks, receives those values. Restrict delivery to provider configuration and credentials. Exclude overrides of the executable, source, registry, filters and policy.
 
-ExternalDNS has no portable account or zone discovery interface. The implementation uses the approved Key name as the account scope and the explicit zone ID or unique apex as the zone scope. Approval must bind those inputs to one hosted zone and exclude other writers. The verifier cannot independently attest the account ID or distinguish a provider returning an inaccessible zone as an empty inventory. Rotate credentials under the same Key name. Changing that name changes the derived namespace and registry owner. Withdraw records first.
+ExternalDNS has no portable account or zone discovery interface. The implementation uses the stable DNSZone name as the logical account scope and the explicit zone ID or unique apex as the zone scope. Approval must bind those inputs to one hosted zone and exclude other writers. The verifier cannot independently attest the account ID or distinguish a provider returning an inaccessible zone as an empty inventory. A credential change requires approval for the same account and zone. It preserves the namespace and registry owner.
 
 ## 4. Operator and reconciliation
 

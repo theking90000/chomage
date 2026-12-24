@@ -34,10 +34,11 @@ type images struct{ verifier, external, namespace string }
 // The writer only sees a complete protected source. While reconstructing
 // missing children the Job is read-only, even for an empty cluster.
 type inventoryCheck struct {
-	Zone          evidence.Zone
-	ZoneUID       string
-	Revisions     []string
-	Sets, Missing []evidence.Set
+	Zone           evidence.Zone
+	ZoneUID        string
+	ExplicitZoneID bool
+	Revisions      []string
+	Sets, Missing  []evidence.Set
 }
 
 func (q inventoryCheck) args() []string {
@@ -48,7 +49,7 @@ func (q inventoryCheck) args() []string {
 		"--registry=txt", "--txt-owner-id=" + z.OwnerID(), "--txt-prefix=" + evidence.TXTPrefix,
 		"--policy=sync", "--log-level=error",
 	}
-	if z.ZoneID != z.Domain {
+	if q.ExplicitZoneID {
 		args = append(args, "--zone-id-filter="+z.ZoneID)
 	}
 	for _, t := range []string{"A", "AAAA", "CNAME", "TXT", "SRV"} {
@@ -190,7 +191,7 @@ func runJob(ctx context.Context, c dynamic.Interface, want *batch.Job, now time.
 
 func desiredCheck(profile evidence.Zone, z api.DNSZone, i *inventory) (inventoryCheck, []string) {
 	uid := string(z.UID)
-	q := inventoryCheck{Zone: profile}
+	q := inventoryCheck{Zone: profile, ExplicitZoneID: z.Spec.ZoneID != ""}
 	var revisions []string
 	keys := map[plan.Key]bool{}
 	for k, s := range i.Sources {
@@ -221,9 +222,8 @@ func desiredCheck(profile evidence.Zone, z api.DNSZone, i *inventory) (inventory
 	return q, revisions
 }
 
-// An authorized, zone-scoped credential supplies the account boundary.
-// Keep the Key name stable across rotation. An explicit provider zone ID
-// narrows the filter further when the apex alone is ambiguous.
+// Approval binds the named zone to one account. Credential rotation must
+// never change the protected source namespace or the TXT owner.
 func (d controller) publication(ctx context.Context, c dynamic.Interface, i *inventory, now time.Time, apply bool) error {
 	candidates := map[string]plan.Binding{}
 	live := map[string]api.DNSRecord{}
@@ -237,7 +237,7 @@ func (d controller) publication(ctx context.Context, c dynamic.Interface, i *inv
 		if zoneID == "" {
 			zoneID = z.Spec.Domain
 		}
-		profile := evidence.Zone{Provider: z.Spec.Provider, InstallationID: d.installationID, AccountID: z.Spec.Key, ZoneID: zoneID, Domain: z.Spec.Domain}
+		profile := evidence.Zone{Provider: z.Spec.Provider, InstallationID: d.installationID, AccountID: z.Name, ZoneID: zoneID, Domain: z.Spec.Domain}
 		if strings.Contains(zoneID, "$") || profile.Validate() != nil || z.Status.ZoneID != "" && z.Status.ZoneID != zoneID || profile.Namespace() == d.namespace || profile.Namespace() == d.images.namespace {
 			return errInventory
 		}
@@ -280,8 +280,13 @@ func (d controller) publication(ctx context.Context, c dynamic.Interface, i *inv
 		}
 		b.ValidUntil = until
 		i.Bindings[uid] = b
+		reconstructing := slices.ContainsFunc(q.Missing, func(s evidence.Set) bool { return len(s.Targets) > 0 })
 		for _, set := range q.Sets {
 			k := plan.Key{ZoneUID: uid, Domain: set.Domain, Type: set.Type}
+			if reconstructing {
+				i.Recovery[k] = true
+				continue
+			}
 			s := sources[k]
 			i.Owned[k] = plan.Observation{UID: s.UID, Version: s.Version, Targets: set.Targets}
 		}
