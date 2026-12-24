@@ -112,6 +112,10 @@ an API under the same name can give an old binding a new meaning. A transferred 
 must receive a fresh account name. Prevent API reassignment until obsolete access has been
 removed and verified. Generation-specific Role names alone cannot prevent that transfer.
 
+An approval for a specific API stays bound to the original namespace and API assignment
+even after the old pair is removed. A new assignment can qualify under an approval that
+covers future APIs in that family.
+
 Matching objects prove that the declared RBAC rules are in place. Effective access can lag
 behind creation or removal. An independent check can confirm the outcome of a particular
 request at that moment. It cannot establish future access or global denial.
@@ -119,6 +123,10 @@ request at that moment. It cannot establish future access or global denial.
 Existing RBAC grants have no expiry. If evidence becomes unavailable or admission or
 reconciliation stops, existing access may persist indefinitely. Removing this binding also
 leaves independent grants intact.
+
+Restoring an old snapshot can restore access that was already withdrawn. Before serving
+the restored state, isolate affected identities and workloads. Keep them isolated until
+each right has been verified against current approvals or safely removed.
 
 See the [implementation guide](implementation/kubernetes-rbac.md).
 

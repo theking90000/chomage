@@ -11,6 +11,9 @@ Authorization checks whether their evidence satisfies the approval.
 Authorization is optional and can itself ship as a package. Its model has no concept of a
 package, registry or installation.
 
+See [Kubernetes RBAC](kubernetes-rbac.md), [Credentials](credentials.md),
+[Cryptography](cryptography.md) and the [implementation guide](implementation/authorization.md).
+
 ## What an approval covers
 
 | Concept | Fields | Who supplies it |
@@ -43,9 +46,10 @@ uncertainty. Evidence expires or becomes invalid when its inputs change.
 The action owner supplies current observations to `Check`. The checker performs no I/O and
 executes no provider code.
 
-The trusted verifier’s observation must identify the actual recipient or capability
-specified at that step. The final recipient must be the authenticated caller. The relation
-and object must match the approval exactly. A shared name proves nothing.
+The verifier must identify the actual recipient or capability at each step.
+The relation and object must match the approval exactly. Preparing access before
+the recipient starts requires a protected, exclusive identity assignment and an
+authenticated, authorized request for that exact recipient and right.
 
 Verifying a relationship gives the verifier no permission to exercise or pass on the
 resulting capability.
@@ -68,12 +72,12 @@ paths cannot contribute pieces of a permission that neither grants independently
 The decision is a pure function.
 
 ```text
-Check(caller, capability, evidence) → Allowed, Blocked or Unknown
+Check(recipient, capability, evidence) → Allowed, Blocked or Unknown
 ```
 
-Each owner checks the actual effects of a change, including indirect effects. The evidence
-must establish a current approval, an authenticated caller and every required relationship.
-Mandatory protections always apply.
+At use, authenticate the recipient. Preparing access establishes no proof of
+identity. Each owner checks direct and indirect effects against current approvals,
+verified relationships and mandatory protections.
 
 | Result | Meaning |
 |---|---|
@@ -138,8 +142,10 @@ into Authorization.
 
 ## Include future operations
 
-A standing approval can cover a family of operations. An approved verifier can establish
-that a new operation belongs to that family using the same three fields.
+A standing approval can cover future operations. A new verifier may supply
+evidence within independently approved limits. The trusted verifier checks it
+and remains responsible for confirming the relationship. Permission to pass
+on a capability never includes permission to trust another verifier.
 
 ```yaml
 subject: {action: backup.example/snapshot, target: inventory-data}
@@ -159,15 +165,16 @@ When access must be maintained in another system, reconcile it like any other re
 ```text
 observe requested and existing access
 for each request or existing right:
-    check current authority and eligibility
-    if evidence is missing, record Unknown and skip
-    if a request is denied, record Blocked
-    if withdrawal is proven, verify independent cleanup authority
-    compare authorized access with observed access
-    apply only verified differences against the current revision
+    evaluate every path and mandatory check
+    a proven failure defeats uncertainty within a path
+    if the requested change is authorized:
+        apply only verified differences against the observed revision
+    else if requested, record Blocked or Unknown
+    if all justifications fail or a shared prerequisite has ended:
+        verify current ownership and independent cleanup authority
+        remove only proven obsolete access
     record Pending after writes or for immediate work
-return the highest priority result
-    Pending > Blocked > Unknown > Converged
+return Pending > Blocked > Unknown > Converged
 ```
 
 Stop on cancellation and report operational errors separately. Remove only owned access
@@ -187,6 +194,7 @@ External permissions can remain effective until removal completes. Verify their 
 independently. Operations requiring immediate withdrawal must pass through a live check with
 no alternate access path.
 
-Routine changes within an approval proceed unattended. Irreversible destruction requires
-approval bound to the exact change and consumed once before execution. If recoverability is
-unknown, stop. The owner capable of destroying the data must enforce that protection.
+Routine changes within an approval proceed unattended. The owner capable of
+destroying data must stop if recoverability is unknown. Before dispatching an
+irreversible change, it must atomically claim approval for that exact change
+so no other attempt can use it.

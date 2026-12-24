@@ -140,6 +140,10 @@ Changing who can open an envelope can leave the provider credential unchanged. C
 whether another Key still depends on it before revocation. To isolate holders, rotate the
 underlying credential.
 
+Anyone who kept a copy also gains any new privileges granted to that credential. Missing
+Delivery records do not prove those copies are gone. Use a separate credential unless
+every past holder is authorized for the new privileges.
+
 Withdrawing one delivery path leaves others open. A response already in flight may still
 reach its recipient. Check every path and verify that the provider rejects the credential
 and has ended any remaining sessions. Irreversibly destroying recovery material requires a

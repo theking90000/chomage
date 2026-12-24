@@ -98,6 +98,44 @@ above. Consumer code must work with a test verifier without importing an Applica
 implementation. Read the witness facts again before a write. A label, a saved Grant or an
 unsigned status value proves nothing.
 
+### Establish the first assignment
+
+Here is one concrete way to obtain the protected facts below. The API owner applies these
+rules. The writer and webhook consume its verified observations. The owner can be supplied
+independently of the RBAC package.
+
+1. Trusted setup delegates an exclusive group allocation to a verified catalog. For this
+   fixture the catalog binds each product to one unique, immutable DNS label. The approved
+   mapping assigns the product with label `reports` the exact group `reports.example`.
+   Derive the group from the catalog’s protected identity binding. A chart cannot choose
+   its label or prove ownership by spelling the group. No per-product bootstrap decision
+   is needed.
+2. The API owner independently verifies the selected artifact, allocated product,
+   requested endpoint and current catalog binding. Require one authoritative assignment.
+   Conflicting signed allocations block both candidates. A second product claiming the
+   first product’s group cannot qualify even if it arrives first.
+3. Reserve the exact cluster and group for that product with a conditional create in the
+   protected assignment inventory. On conflict read the winner and verify the binding. For
+   a new endpoint, verify that no existing definition, alternate API provider or surviving
+   access conflicts. Never adopt an existing endpoint without prior protected ownership
+   evidence. Unknown inventory stops the change.
+4. A separately authorized definition owner establishes the approved namespaced API. The
+   API owner checks the live definition identity, served versions, full read effects and
+   target namespace UID. Bind those facts to the protected assignment, here `api-9`. An
+   interrupted registration remains reserved. Re-observe the same assignment and endpoint
+   before proceeding.
+5. The assignment owner verifies that the protected workload `p-7` belongs to that product
+   and that the full grantable ceiling is safe. For this example the approved readers may
+   see **all** stored report data and metadata in the assigned collection. Verify the
+   approved data boundary and who can populate it. A schema cannot establish
+   confidentiality by itself. Only then attest the exact `P` to `C` relationship. The
+   scope verifier independently checks that C fits the approved family.
+
+The allocation above illustrates one verifier’s contract. Do not implement the catalog or
+allocation algorithm in the RBAC writer. If the deployment cannot protect these facts,
+leave access blocked. On transfer, retire the old assignment and all obsolete rights
+before allowing a replacement as described below.
+
 ### Worked decision
 
 In this fixture let `P` be principal `p-7` and `C` the exact capability below. The
@@ -160,6 +198,15 @@ that name. Accept it only if the approval covers that meaning. Never add verbs o
 subresources as a convenience. This package declines filtered lists and watches, including
 the special case of an exact `metadata.name` selector supported by Kubernetes. A client
 needing multiple requests must qualify for each.
+
+An exact target still contains names. To approve only a present namespace and API, require
+a signed condition binding C to an immutable reference for the cluster, namespace UID and
+API assignment together. For example, the trusted API owner can attest
+`(C, apis.example/boundTo, binding-9)`. Require that fixed reference for the current-only
+rule. Only an explicitly approved family may requalify replacements without that pin. The
+approval issuer, writer and guard must reject a bare reusable name as proof of this
+binding. A fresh generated pair name alone cannot stop an old approval from minting new
+access.
 
 A grant must explicitly cover **the whole power** of the generated rule, including
 readable fields, alternate served versions, changes via patch and any effects another
@@ -550,7 +597,14 @@ namespace replacement. Immutable distinct names matter even when the final state
 correct. If two authorization caches refresh in different orders, a reused Role name could
 combine a new set of rights with a previous recipient.
 
-Report only verified facts. Distinguish:
+Before serving a restored inventory, keep the affected workload identities isolated from
+the API. Restored native grants can be effective immediately. Permit independent recovery
+owners to verify or withdraw surviving rights under the
+[current authority](authorization.md#rotation-and-recovery). Release each subject only
+after its complete assignment and effective rights are safe. Restarting admission alone
+does not revalidate existing objects.
+
+Report separately what each observation establishes.
 
 - **Pair present or absent** from fresh reads of the two owned objects.
 - **Authorization for one request** from a trusted independent
@@ -578,6 +632,8 @@ separately authorized real-cluster exercise, not a side effect of unit tests.
 |---|---|
 | Verified new API from an approved source | Exact pair after two ordered changes and re-observation. Next pass makes no writes |
 | Another publisher or a different API in the same Registry | No cross-assignment, even with separate valid origin proofs |
+| First registration interrupted, earlier foreign definition or competing allocations | Resume only a verified reservation. No first-writer ownership or silent adoption |
+| Replacement namespace or API after complete cleanup | An old fixed approval cannot produce a new pair. An approved family can qualify a replacement through fresh checks |
 | Only package provenance or a copied Grant | No access |
 | Recipient request asks for list only | No get, watch, separate status endpoint, second resource, cluster-wide list or access in another namespace |
 | Two verbs requested for different resources | Separate pairs with no accidental cross product |

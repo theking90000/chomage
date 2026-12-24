@@ -223,6 +223,14 @@ issuance. Before any planned change of powers, including first activation, verif
 approved transition within that bound. On unapproved drift, stop new delivery and require
 provider-side containment of prior copies.
 
+A temporary Delivery inventory cannot prove who still has a copy. Across every Key version
+representing the same provider credential, include past recipients, possible deliveries,
+former custodians and holders of retained envelopes. When exact history is unavailable,
+assume everyone ever eligible could still hold it. If that set or its continuing authority
+cannot be proven, forbid any expansion of this credential’s powers. Use a distinct
+provider credential with its own independently approved limits and verify retirement of
+the old one and its sessions. This requires no delivery journal.
+
 A custodian must have the physical opening authority and be the designated releaser.
 Possession of that private authority makes the custodian trusted for every record it can
 open. A software check cannot reduce the power of a copied key. Individualized custody,
@@ -603,6 +611,7 @@ committed effect. No provider, cluster or external store is needed for routine t
 | Only some consumers have adopted the candidate | No routine retirement of the working version |
 | Provider returns the new secret only once and a reply is lost | Discover and securely resolve that issuance or block |
 | Delivery withdrawn, retained external session | Report remaining access until the provider confirms loss |
+| Old Delivery removed and another Key wraps the same provider credential | Previous holders may still have the bytes. No enlargement of powers from incomplete holder history |
 | Recipient receives provider scope exceeding its authority | Refuse disclosure. Require mediation or a narrower credential |
 | Checkout and password only | Recover exact test bytes offline without a cluster. Policy recovery is separately verified |
 | Wrong password, truncated envelope or missing record | No plaintext, new credential, partial restore or destructive cleanup |
