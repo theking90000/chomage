@@ -118,7 +118,9 @@ covers future APIs in that family.
 
 Matching objects prove that the declared RBAC rules are in place. Effective access can lag
 behind creation or removal. An independent check can confirm the outcome of a particular
-request at that moment. It cannot establish future access or global denial.
+request at that moment. It cannot establish future access or global denial. An existing
+watch can keep receiving events until it closes, even after Kubernetes denies new
+requests.
 
 Existing RBAC grants have no expiry. If evidence becomes unavailable or admission or
 reconciliation stops, existing access may persist indefinitely. Removing this binding also

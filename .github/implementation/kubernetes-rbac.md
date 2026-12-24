@@ -648,6 +648,7 @@ separately authorized real-cluster exercise, not a side effect of unit tests.
 | Authorization withdrawn between admission and persistence | A later pass discovers and removes the delayed object |
 | Grant for only owned rows, or only one API version | Refuse direct list permission |
 | Guard activation and replacement | A binding created during setup is caught by the final audit. A disabled or stale guard cannot justify releasing the writer credential |
+| Withdraw while an authorized watch is open | Check new requests and the existing stream separately. When termination matters, verify the old stream has closed or isolate the recipient |
 | Split cache refresh | Present the old binding and new Role, then the reverse. New name pairs must never produce a cross-release grant |
 | Destructive side effects | A binding allowing a write with uncontrolled deletion or owner references is refused |
 | Clean restart without local state | Reconstruct the same descriptors and outcomes without incidental host files |

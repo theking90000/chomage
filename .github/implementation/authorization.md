@@ -468,52 +468,57 @@ a pass or rewrite unchanged status.
 ### One protected record per scope
 
 Use a single namespaced `authorization.chomage.dev/v1` `ApprovalSet` named `current` in
-the independently assigned authority collection. It is an internal record. An
+the independently assigned authority collection. This is a machine-managed record. An
 administrator reviews rules through a trusted client. An ordinary declaration writer
-cannot replace it. The protected store must support these three operations on the
-**same record**.
+cannot replace it.
 
-| Operation | Exact effect |
+| Field | Contract |
 |---|---|
-| Read | Return current `spec.envelope`, `spec.claimed`, immutable record identity and revision |
-| Activate | Replace the signed set against the expected current record and clear the spent IDs in the **same atomic update** |
-| Claim | Insert exactly one unused ID against that record while retaining the envelope and every prior ID |
+| `spec.envelope` | Padded standard base64 of the serialized DSSE envelope |
+| `spec.revision` | Must equal the positive revision inside the verified body |
+| `status.revision` | Signed revision to which the recorded claims belong |
+| `status.claimed` | Nonempty, sorted set of spent confirmation IDs for that revision |
 
-`spec.envelope` is padded standard base64 of the serialized DSSE envelope. `spec.claimed`
-is the sorted list of spent confirmation IDs in the current head. Require both fields. No
-status, device journal, list of derived grants or second mutable head. The IDs are
-authoritative consumption records. Keep them out of user declarations and out of any
-automatic sync that could restore an earlier list.
+Require both spec fields. Status is absent before the first claim. Whenever present it
+must contain both status fields. Storage can validate transitions without decoding signed
+bytes. Always check `spec.revision` against the signed revision when reading. A status
+revision may lag. Use the signed head for policy identity. Inserting a claim changes the
+record’s storage version without changing that head.
 
-Use the signed head for policy identity. Inserting a claim changes the record revision
-without changing that head. The trusted binding selects one authority store, immutable
-record identity, active signer and scope. Require current consistent reads, durable
-conditional updates and protection against rollback or competing copies. In a Resources
-implementation, condition each update on the same UID and resourceVersion. Forbid ordinary
-deletion, recreation, replacement of ownership, and every patch, status, restore or
-alternative write that could bypass the transitions.
+The trusted binding selects one authority store, immutable record identity, active signer
+and scope. Require current consistent reads, durable conditional updates and protection
+against rollback or competing copies. Keep the claims out of user declarations and
+automatic synchronization. Losing status can mean losing evidence that an approval was
+spent.
 
-**Enforce the transitions independently of writers.** Only the trusted setup authority can
-initialize and activate. Only designated trusted effect owners can claim. Require
-server-side validation of the authenticated identity, immutable fields and complete
-old-to-new difference. A claimant cannot activate, erase claims or change trust. A writer
-with an unrestricted update permission is insufficient. The effect owner validates the
-complete signed confirmation. The store sees only its ID and validates the claimant,
-unchanged envelope, exact record preconditions, capacity and addition of one well-formed
-ID to the sorted set. Claim writers are trusted for availability. An inserted ID can
-prevent use but cannot authorize dispatch.
+| Operation | Exact effect on this record |
+|---|---|
+| Read | Verify the current set, record identity and storage version. A future status revision is invalid |
+| Activate | Trusted setup replaces only the spec with the next signed revision. Prior status is preserved |
+| Claim | A designated effect owner inserts exactly one unused signed ID through the status subresource against the same observed record |
 
-- Initialize once under independent authority, with a verified revision 1 and empty
-  claims. Missing state is never a request to initialize. Authenticate and pin the
-  resulting record. A private signing key is never needed for an ordinary read or claim.
+**Claim only under the verified current head.** If the status revision equals the active
+revision, retain every previous ID and insert one. If status is absent on a continuously
+protected record, or its revision is older, the first claim writes the active revision and
+a singleton set. No separate reset is needed. Two first claimants race the same
+conditional write. The loser must observe again.
+
+The effect owner verifies the complete signed confirmation. The store sees only its ID and
+enforces the authenticated writer, record preconditions, capacity and allowed transition.
+An inserted ID can prevent use but cannot authorize dispatch. Claimants are trusted for
+availability. They cannot change policy or erase another claim under the active revision.
+
+- Initialize once under independent authority, with a verified revision 1. Authenticate
+  and pin the resulting record. A missing record is never a request to initialize. An
+  ordinary read or claim needs no private signing key.
 - Under the same signer, activate an explicitly approved replacement only after verifying
   the type, pinned issuer, scope, complete schema and next revision. Check the expected
   predecessor at commit. A competing activation must be resolved from the winning record.
   Never resubmit the losing policy against a different predecessor automatically.
 - If the intended head is already current, verify it and leave **all** claims unchanged.
-  The same revision with different content conflicts. An old or unapproved future
-  signature cannot change the active set. A corrupt candidate never means “no rules.”
-  Preserve a previously verified set only if it can still be established as current.
+  Re-encoding an envelope is never an activation. The same revision with different content
+  conflicts. A corrupt candidate never means “no rules.” Preserve a previously verified
+  set only if it can still be established as current.
 - In a disposable environment a trusted input may supply the current signed set and proof
   of freshness for that pass. Independent reconcilers receive the protected view through
   Resources. A disposable replica, checkout alone or in-memory cache cannot serve as the
@@ -527,40 +532,61 @@ insufficient.
 
 ### Enforce the record on Kubernetes
 
-This binding applies only to a protected, durable Kubernetes API. The checker has no
-Kubernetes dependency.
+This binding applies only to a protected, durable API. Use the native
+[status subresource](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource)
+to separate writers.
 
-- Use [named RBAC access](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
-  for `get` and `update` of the singleton. Claimants need neither create, patch nor
-  delete. Establish the initial record and protections independently. Protect the
-  namespace, definition, signer binding, admission controls and executor identities from
-  claimants.
-- Use a
-  [ValidatingAdmissionPolicy and binding](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
-  with `failurePolicy: Fail` and `Deny`. Require authenticated, nonreusable identities.
-  Only the trusted activation client may change the envelope. Only designated claimants
-  may update with the envelope unchanged. Reject changes to user-controlled metadata,
-  especially ownership and finalizers. Exclude no matching writer via a mutable selector.
-- Require `claimed` as an array of unique IDs with `x-kubernetes-list-type: set`. Bound
-  the array and strings in the structural schema. Require
-  [sorted IDs](https://kubernetes.io/docs/reference/using-api/cel/) and validate this
-  transition at `spec` using
-  [set union and equality](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#validation-rules).
+- Limit
+  [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
+  to `resourceNames: ["current"]` in the assigned namespace. Claimants receive `get` on
+  `approvalsets` and `update` on `approvalsets/status` only. Trusted activation receives
+  `get` and `update` on `approvalsets`. Provision initial creation separately. Exclude
+  patch, deletion, replacement, impersonation and control over the namespace, definition,
+  admission, issuer or other identities.
+- Use conditional updates with the observed UID and resourceVersion. An update to the main
+  endpoint cannot set status. A status update cannot replace the signed policy. Never use
+  apply, upsert or blind retry for a claim.
+- Require positive integer revisions up to `2^53 - 1`. Define `claimed` with
+  `x-kubernetes-list-type: set`, 1 to 4,096 items, each matching `^[0-9a-f]{32}$`. Bound
+  `envelope` to 524,288 base64 characters. Use one served storage version. Protect the
+  schema and every write route independently of both clients.
+
+Use two
+[CEL validation rules](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#validation-rules)
+at the **object root**, each with a short `message`. Putting the transition only under the
+optional status field can miss its removal. The first requires a
+[sorted set](https://kubernetes.io/docs/reference/using-api/cel/) for a current or earlier
+revision.
 
 ```text
-self.claimed.isSorted()
-self.envelope == oldSelf.envelope
-  ? (self.claimed.size() == oldSelf.claimed.size() + 1
-     && self.claimed + oldSelf.claimed == self.claimed)
-  : self.claimed.size() == 0
+!has(self.status) || (self.status.revision <= self.spec.revision &&
+  self.status.claimed.isSorted())
 ```
 
-These are two validation rules. The first is unconditional. The transition rule checks the
-shape of an update. Require an empty set on initial creation. The independently trusted
-activation client verifies signatures and the **next signed revision**. Merely re-encoding
-an envelope is never an activation. CEL cannot establish this signature check or protect
-against restoring a backup. Require verified admission coverage before granting update
-rights. If that boundary or storage continuity is unavailable, disable claims.
+The second requires a single insertion on a claim or a single revision advance on
+activation. Set union verifies that no ID disappeared. A first claim may replace only an
+obsolete set. A no-op needs no update. Signature and signed revision verification remain
+the responsibility of the trusted clients.
+
+```text
+self.spec == oldSelf.spec
+  ? has(self.status) && self.status.revision == self.spec.revision &&
+    ((!has(oldSelf.status) || oldSelf.status.revision < self.spec.revision)
+      ? self.status.claimed.size() == 1
+      : self.status.claimed.size() == oldSelf.status.claimed.size() + 1 &&
+        self.status.claimed + oldSelf.status.claimed == self.status.claimed)
+  : self.spec.revision == oldSelf.spec.revision + 1 &&
+    self.spec.envelope != oldSelf.spec.envelope &&
+    has(self.status) == has(oldSelf.status) &&
+    (!has(self.status) || self.status == oldSelf.status)
+```
+
+Before enabling claims, verify both update paths on the target API version. On `/status`,
+reject attempts to omit the status, replace it with null or an empty object, change a
+spent ID, or claim against an old revision. Verify that a status writer cannot change the
+spec or ownership. If these guarantees or storage continuity are unavailable, disable
+claims. This protects the authority record independently of the
+[RBAC writer’s admission guard](kubernetes-rbac.md).
 
 ### Confirm irreversible loss
 
@@ -622,11 +648,11 @@ Require an acknowledgement of this invocation’s
 **committed transition from absent to present**. A
 [dry run](https://kubernetes.io/docs/reference/using-api/api-concepts/#make-a-dry-run-request),
 a later read, a no-op update or success synthesized by a retry helper cannot establish
-that. Verify the committed response identifies the original record, unchanged envelope and
-precisely the expected addition to the prior IDs. After claiming, require that
-acknowledgement and the same active head. Recheck all other conditions without requiring
-the ID to be unused again. Another claim under the same head may have changed the storage
-revision.
+that. Verify the committed response identifies the original record, unchanged spec, active
+status revision and precisely the expected addition to the **current revision’s** IDs.
+After claiming, require that acknowledgement and the same active head. Recheck all other
+conditions without requiring the ID to be unused again. Another claim under the same head
+may have changed the storage revision.
 
 1. A definite conflict before claiming requires a fresh read and full comparison. An ID
    already present is spent. Its presence is never permission to proceed, even for the
@@ -674,9 +700,9 @@ Treat changing the pinned signer or restoring an untrusted store as an
    independently.
 2. Authorize the exact replacement scope binding, store identity, new signer pin and
    signed head outside the affected system. Preserve the trust scope. Verify under the new
-   pin. For planned rotation with proven continuity advance the revision. If the
-   high-water mark cannot be trusted, use a never-before-used signer and initialize a new
-   protected record at revision 1. No previous head may recur.
+   pin. For planned rotation with proven continuity advance the revision. If the last
+   revision cannot be trusted or the counter is exhausted, use a never-before-used signer
+   and initialize a new protected record at revision 1. No previous head may recur.
 3. Read back the exact replacement and retire the old pin and binding. Allow only
    independent recovery owners to resume under the verified authority. If cutover is
    interrupted, keep normal use disabled.
@@ -804,7 +830,8 @@ test material and no live infrastructure.
 | Dry run, duplicate presentation, no-op update or second ID under the same head | Only an acknowledged insertion can proceed. A different ID does not invalidate it |
 | Response lost after claim or interruption after dispatch | No automatic retry. Observe the target and outstanding operations |
 | Restored same-head snapshot without claims, untrusted replacement pin | No use until independent recovery protects against replay |
-| Claim update drops an ID, changes metadata or substitutes the inserted ID | Storage rejects removal and metadata changes. No dispatch on a mismatched response |
+| Claim omits status, drops an active ID, changes metadata or substitutes a different ID | No removal or change of ownership. No dispatch on a mismatched response |
+| Full prior set, two policy activations, two simultaneous first claims | Each activation preserves old status. Only one first write wins. A distinct second claim must preserve the winner’s ID |
 | Planned rotation, lost revision history or interruption during signer replacement | Fresh pin selected independently. No use while the authority is ambiguous |
 | Attaching a confirmation changes only the resource version | The original plan still matches. A simultaneous intent or target change invalidates it |
 | Other authority, executor, target, time window, session or plan | Refuse the confirmation even if the signature is authentic |
