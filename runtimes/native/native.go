@@ -57,10 +57,12 @@ func ServeFunc(reconcile func(context.Context, json.RawMessage) (base.Result, er
 	}
 }
 
-// Reconciler reuses one child process. Call its methods serially.
+// Reconciler reuses one child process. Only the trusted command is
+// serialized. Keep it fixed while running and call methods serially.
 type Reconciler struct {
-	path    string
-	args    []string
+	Path string   `json:"path"`
+	Args []string `json:"args,omitempty"`
+
 	cmd     *exec.Cmd
 	in      io.Writer
 	out     io.ReadCloser
@@ -70,11 +72,11 @@ type Reconciler struct {
 // New selects a trusted executable running as the current user. The host
 // supplies an empty OS environment. Call Destroy when finished.
 func New(path string, args ...string) *Reconciler {
-	return &Reconciler{path: path, args: args}
+	return &Reconciler{Path: path, Args: args}
 }
 
 func (r *Reconciler) start() error {
-	cmd := exec.Command(r.path, r.args...)
+	cmd := exec.Command(r.Path, r.Args...)
 	cmd.Env = []string{}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()

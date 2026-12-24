@@ -17,14 +17,32 @@ go build -o resources ./packages/resources/cmd/resources
 
 ## Run with the native host
 
-The native host passes `-kubeconfig <path>` and sends reconciliation requests.
-Choose a new, unused file path in an existing private directory for each
-process. Running the binary alone leaves it waiting for a request.
+Resources waits for reconciliation requests on standard input. Each request
+supplies one trusted native child command as the environment. Keep the
+command fixed across passes. Resources reuses the same child. Use Compose
+to share access among several reconcilers.
 
-The first reconciliation starts the HTTPS server on loopback and writes a
-private kubeconfig. Once the server is ready, that pass returns `Pending`.
-Subsequent healthy passes return `Converged`.
+Try two passes with an empty Compose instance.
+
+```sh
+go build -o compose ./packages/compose/cmd/compose
+printf '%s\n' '{"path":"./compose"}' '{"path":"./compose"}' | ./resources
+```
+
+The first pass starts the authenticated HTTPS API on loopback, checks
+readiness, invokes the child and returns `Pending`. Later passes report the
+child’s result. Empty Compose returns `Converged` on the second pass.
+
+## Use the inventory
+
+Resources keeps the kubeconfig in memory and passes it to the child in
+`resources.Environment`. The `Kubeconfig []byte` field is encoded as base64
+in the JSON field `kubeconfig`. Pass the bytes to
+`clientcmd.RESTConfigFromKubeConfig` to configure `client-go`.
+
+When embedding Resources in Go, supply one `base.Reconciler` through
+`base.WithEnvironment`.
 
 **Anyone with the kubeconfig has full access to the local inventory.**
-The inventory disappears when the process exits. The host must then
-delete the session’s kubeconfig.
+Accept only trusted child commands. The inventory disappears when Resources
+exits.

@@ -104,19 +104,21 @@ errors and unresolved conditions in the report.
 
 ## Resources design
 
-Parameterize Resources by the children it hosts. One distribution might
+Supply exactly one `base.Reconciler` as the Resources environment. Use a
+Compose group as that child to share the API. One distribution might
 select Filesystem and Applications, another Git and Applications, and a
 third Filesystem and Machine. The same Resources implementation must work
 with all three without knowing those children by name. Two Resources
 parents in one tree can maintain independent inventories.
 
 For local runs, Resources maintains an authenticated in-memory API server
-and supplies its children with the connection configuration they need.
+and supplies its child with a `resources.Environment` containing the
+kubeconfig. Only the executable entry point decodes the trusted child
+command. Reuse its process across passes and keep the command fixed.
 The server can live across passes. Its inventory and status can disappear
 on exit. Use the Kubernetes API and CRD format so the same clients can
 work against an established Kubernetes API. Support only the features
-we need. The current file-based kubeconfig handoff is a prototype that
-violates the in-memory environment requirement.
+we need.
 
 Distinguish initial access from discovery. A child needs a way to reach
 the API before it can read any resource. Once connected, independent

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
 	"time"
 
 	client "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/typed/apiextensions/v1"
@@ -14,59 +13,67 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/compose"
 )
 
-// Reconciler owns one server for the lifetime of the native process.
+// Environment gives one child access to the local Resources API.
+type Environment struct {
+	Kubeconfig []byte `json:"kubeconfig"`
+}
+
+// Reconciler owns one server across passes. Call Destroy when finished.
 type Reconciler struct {
-	Kubeconfig string
-	config     []byte
+	config []byte
+	stop   context.CancelFunc
+}
+
+func (r *Reconciler) Destroy() {
+	if r.stop != nil {
+		r.stop()
+		*r = Reconciler{}
+	}
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return base.Result{}, err
 	}
-	if r.Kubeconfig == "" {
-		return base.Result{State: base.Blocked, Message: "Provide -kubeconfig in a private session directory"}, nil
-	}
-	state := base.Converged
-	info, err := os.Lstat(r.Kubeconfig)
-	if errors.Is(err, os.ErrNotExist) {
-		if r.config == nil {
-			r.config, err = start(context.Background())
-			if err != nil {
-				return base.Result{}, err
-			}
-		}
-		file, err := os.OpenFile(r.Kubeconfig, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return base.Result{}, err
-		}
-		_, err = file.Write(r.config)
-		if err := errors.Join(err, file.Close()); err != nil {
-			return base.Result{}, err
-		}
-		state = base.Pending
-	} else if err != nil {
-		return base.Result{}, err
-	} else if r.config == nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-		return base.Result{State: base.Blocked, Message: "Use a fresh private kubeconfig path"}, nil
+	child, ok := base.EnvironmentFrom[base.Reconciler](ctx)
+	if !ok {
+		return base.Result{}, errors.New("resources requires one child reconciler")
 	}
 
-	data, err := os.ReadFile(r.Kubeconfig)
+	state := base.Converged
+	if r.config == nil {
+		lifetime, stop := context.WithCancel(context.Background())
+		config, err := start(lifetime)
+		if err != nil {
+			stop()
+			return base.Result{}, err
+		}
+		r.config, r.stop = config, stop
+		state = base.Pending
+	}
+	if err := ready(ctx, r.config); err != nil {
+		return base.Result{}, err
+	}
+
+	env := Environment{Kubeconfig: bytes.Clone(r.config)}
+	result, err := child.Reconcile(base.WithEnvironment(ctx, env))
 	if err != nil {
 		return base.Result{}, err
 	}
-	if !bytes.Equal(data, r.config) {
-		return base.Result{State: base.Blocked, Message: "Session kubeconfig has changed"}, nil
-	}
+	return compose.Merge(base.Result{State: state}, result), nil
+}
+
+func ready(ctx context.Context, data []byte) error {
 	cfg, err := clientcmd.RESTConfigFromKubeConfig(data)
 	if err != nil {
-		return base.Result{}, err
+		return err
 	}
 	api, err := client.NewForConfig(cfg)
 	if err != nil {
-		return base.Result{}, err
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -74,10 +81,8 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		return api.RESTClient().Get().AbsPath("/readyz").Do(ctx).Error() == nil, nil
 	})
 	if err != nil {
-		return base.Result{}, err
+		return err
 	}
-	if _, err := api.CustomResourceDefinitions().List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
-		return base.Result{}, err
-	}
-	return base.Result{State: state, Message: "Local CRD API is serving"}, nil
+	_, err = api.CustomResourceDefinitions().List(ctx, metav1.ListOptions{Limit: 1})
+	return err
 }
