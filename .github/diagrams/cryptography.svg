@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="583" viewBox="0 0 960 583" role="img" aria-labelledby="title description">
+  <title id="title">One password, two separate keys</title>
+  <desc id="description">A trusted local client opens only the private record it needs. The recovery identity opens sealed Key records. The optional signer signs a reviewed approval. The cluster needs only public trust to verify signatures.</desc>
+  <defs>
+    <marker id="blue" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#154d95"/></marker>
+    <marker id="teal" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#006e63"/></marker>
+  </defs>
+  <g font-family="DejaVu Sans,Arial,sans-serif">
+    <rect x="1" y="1" width="958" height="581" rx="18" fill="#f6f9fc" stroke="#cad8e2" stroke-width="1.5"/>
+    <rect x="26" y="23" width="45" height="34" rx="8" fill="#102d49"/>
+    <text x="48.5" y="46" font-size="19" font-weight="700" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans Mono,monospace">03</text>
+    <text x="87" y="49" font-size="26" font-weight="700" fill="#10283e" text-anchor="start">One password, two separate keys</text>
+    <!-- Operator on a trusted host -->
+    <rect x="26" y="80" width="908" height="79" rx="12" fill="#e8f1fe" stroke="#b3cde9" stroke-width="1.5"/>
+    <text x="480" y="111" font-size="21" font-weight="700" fill="#154d95" text-anchor="middle">Trusted local client</text>
+    <text x="480" y="138" font-size="18" font-weight="400" fill="#203e58" text-anchor="middle">Enter the master password for the selected operation.</text>
+    <path d="M246 160v39" stroke="#154d95" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#blue)"/>
+    <path d="M714 160v39" stroke="#154d95" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#blue)"/>
+    <!-- Only unlock the selected file -->
+    <rect x="26" y="204" width="440" height="116" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <rect x="494" y="204" width="440" height="116" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="246" y="239" font-size="21" font-weight="700" fill="#10283e" text-anchor="middle">Encrypted recovery identity</text>
+    <text x="246" y="270" font-size="18" font-weight="400" fill="#203e58" text-anchor="middle">Opens the selected records</text>
+    <text x="246" y="296" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">within the approved recovery session</text>
+    <text x="714" y="239" font-size="21" font-weight="700" fill="#10283e" text-anchor="middle">Encrypted signer, if needed</text>
+    <text x="714" y="270" font-size="18" font-weight="400" fill="#203e58" text-anchor="middle">Signs the exact decision</text>
+    <text x="714" y="296" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">the operator reviewed</text>
+    <path d="M246 321v38" stroke="#006e63" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#teal)"/>
+    <path d="M714 321v38" stroke="#006e63" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#teal)"/>
+    <!-- Different outcomes -->
+    <rect x="26" y="364" width="440" height="101" rx="12" fill="#d9f3eb" stroke="#a8ddd0" stroke-width="1.5"/>
+    <rect x="494" y="364" width="440" height="101" rx="12" fill="#d9f3eb" stroke="#a8ddd0" stroke-width="1.5"/>
+    <text x="246" y="403" font-size="20" font-weight="700" fill="#006e63" text-anchor="middle">Recover a credential</text>
+    <text x="246" y="437" font-size="17" font-weight="400" fill="#203e58" text-anchor="middle">Signing key remains locked</text>
+    <text x="714" y="403" font-size="20" font-weight="700" fill="#006e63" text-anchor="middle">Publish a signed approval</text>
+    <text x="714" y="437" font-size="17" font-weight="400" fill="#203e58" text-anchor="middle">Verification needs only public trust</text>
+    <rect x="26" y="486" width="908" height="72" rx="12" fill="#102d49"/>
+    <text x="480" y="516" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">Neither private key goes to the cluster.</text>
+    <text x="480" y="542" font-size="17" font-weight="400" fill="#d4e4f6" text-anchor="middle">Anyone with both files and the password can open both.</text>
+  </g>
+</svg>
