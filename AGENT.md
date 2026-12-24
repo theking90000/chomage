@@ -83,8 +83,10 @@ out of command arguments, logs and results.
 
 ## Reconcile in rounds
 
-One pass invokes one reconciler. A composite gives each available child
-one pass, in any order, and combines the outcomes with its own. Propagate
+One pass invokes one reconciler. Use `compose.Group` for independent
+children. Use `compose.Sequential` for prerequisites. A sequential pass
+starts at the first child and stops at the first error or non-converged
+state. Propagate
 `Pending` up the tree so the outermost runner repeats the **whole round**,
 including siblings that previously reported `Converged`. Never loop inside
 a subtree waiting for a sibling to establish a prerequisite. Preserve

@@ -32,6 +32,28 @@ func (g Group) Reconcile(ctx context.Context) (base.Result, error) {
 	return Merge(results...), errors.Join(errs...)
 }
 
+// Sequential rechecks prerequisites from the start on every pass.
+// Each child runs only after all preceding children have converged.
+type Sequential []base.Reconciler
+
+func (s Sequential) Reconcile(ctx context.Context) (base.Result, error) {
+	var results []base.Result
+	for _, child := range s {
+		if err := ctx.Err(); err != nil {
+			return base.Result{}, err
+		}
+		result, err := child.Reconcile(ctx)
+		if err != nil {
+			return base.Result{}, err
+		}
+		results = append(results, result)
+		if result.State != base.Converged {
+			break
+		}
+	}
+	return Merge(results...), ctx.Err()
+}
+
 // Merge retains child messages in order. An empty group has converged.
 func Merge(results ...base.Result) base.Result {
 	priority := map[base.State]int{
