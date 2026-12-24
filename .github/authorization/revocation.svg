@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="446" viewBox="0 0 960 446" role="img" aria-labelledby="title description">
+  <title id="title">When does access actually end?</title>
+  <desc id="description">After the request is withdrawn, new checks for Inventory deny. A RoleBinding in Kubernetes can remain effective until removal is verified. For immediate decisions use a live check with no direct bypass.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#3e566c"/></marker>
+  </defs>
+  <g font-family="DejaVu Sans,Arial,sans-serif">
+    <rect x="1" y="1" width="958" height="444" rx="18" fill="#f6f9fc" stroke="#cad8e2" stroke-width="1.5"/>
+    <rect x="26" y="23" width="45" height="34" rx="8" fill="#102d49"/>
+    <text x="48.5" y="46" font-size="19" font-weight="700" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans Mono,monospace">03</text>
+    <text x="87" y="49" font-size="26" font-weight="700" fill="#10283e" text-anchor="start">When does access actually end?</text>
+    <!-- Logical decision and actual access over time -->
+    <text x="27" y="89" font-size="18" font-weight="400" fill="#3e566c" text-anchor="start">Inventory stops requesting the read. No other approval permits it.</text>
+    <rect x="573" y="120" width="176" height="213" rx="12" fill="#fff0cc"/>
+    <text x="311" y="148" font-size="18" font-weight="700" fill="#10283e" text-anchor="middle">Read</text>
+    <text x="311" y="171" font-size="18" font-weight="700" fill="#10283e" text-anchor="middle">granted</text>
+    <text x="486" y="148" font-size="18" font-weight="700" fill="#10283e" text-anchor="middle">Binding</text>
+    <text x="486" y="171" font-size="18" font-weight="700" fill="#10283e" text-anchor="middle">effective</text>
+    <text x="661" y="148" font-size="18" font-weight="700" fill="#10283e" text-anchor="middle">Request</text>
+    <text x="661" y="171" font-size="18" font-weight="700" fill="#10283e" text-anchor="middle">withdrawn</text>
+    <text x="836" y="148" font-size="18" font-weight="700" fill="#10283e" text-anchor="middle">Removal</text>
+    <text x="836" y="171" font-size="18" font-weight="700" fill="#10283e" text-anchor="middle">verified</text>
+    <text x="27" y="190" font-size="15" font-weight="700" fill="#607789" text-anchor="start">TIME</text>
+    <path d="M98 185H925" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <circle cx="311" cy="185" r="5" fill="#102d49" stroke="#ffffff" stroke-width="1.3"/>
+    <circle cx="486" cy="185" r="5" fill="#102d49" stroke="#ffffff" stroke-width="1.3"/>
+    <circle cx="661" cy="185" r="5" fill="#8d4811" stroke="#ffffff" stroke-width="1.3"/>
+    <circle cx="836" cy="185" r="5" fill="#102d49" stroke="#ffffff" stroke-width="1.3"/>
+    <text x="27" y="231" font-size="18" font-weight="700" fill="#10283e" text-anchor="start">Live decision</text>
+    <text x="27" y="253" font-size="16" font-weight="400" fill="#3e566c" text-anchor="start">Check Inventory</text>
+    <text x="27" y="298" font-size="18" font-weight="700" fill="#10283e" text-anchor="start">Kubernetes</text>
+    <text x="27" y="320" font-size="16" font-weight="400" fill="#3e566c" text-anchor="start">Direct API access</text>
+    <path d="M28 266H932" stroke="#cad8e2" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" fill="none" />
+    <rect x="233" y="213" width="156" height="40" rx="7" fill="#d9f3eb"/>
+    <text x="311" y="239" font-size="17" font-weight="700" fill="#006e63" text-anchor="middle">Allow</text>
+    <rect x="233" y="280" width="156" height="40" rx="7" fill="#e6ecf2"/>
+    <text x="311" y="306" font-size="17" font-weight="700" fill="#3e566c" text-anchor="middle">Denied</text>
+    <rect x="408" y="213" width="156" height="40" rx="7" fill="#d9f3eb"/>
+    <text x="486" y="239" font-size="17" font-weight="700" fill="#006e63" text-anchor="middle">Allow</text>
+    <rect x="408" y="280" width="156" height="40" rx="7" fill="#d9f3eb"/>
+    <text x="486" y="306" font-size="17" font-weight="700" fill="#006e63" text-anchor="middle">Allowed</text>
+    <rect x="583" y="213" width="156" height="40" rx="7" fill="#ffebe5"/>
+    <text x="661" y="239" font-size="17" font-weight="700" fill="#ac352c" text-anchor="middle">Deny</text>
+    <rect x="583" y="280" width="156" height="40" rx="7" fill="#8d4811"/>
+    <text x="661" y="306" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">May still work</text>
+    <rect x="758" y="213" width="156" height="40" rx="7" fill="#ffebe5"/>
+    <text x="836" y="239" font-size="17" font-weight="700" fill="#ac352c" text-anchor="middle">Deny</text>
+    <rect x="758" y="280" width="156" height="40" rx="7" fill="#e6ecf2"/>
+    <text x="836" y="306" font-size="17" font-weight="700" fill="#3e566c" text-anchor="middle">Denied</text>
+    <rect x="26" y="353" width="908" height="68" rx="11" fill="#102d49"/>
+    <text x="48" y="381" font-size="19" font-weight="700" fill="#ffffff" text-anchor="start">If the delay is unacceptable, require a live check on every use.</text>
+    <text x="48" y="406" font-size="17" font-weight="400" fill="#d4e4f6" text-anchor="start">Close direct access paths. An operation that already started can still finish.</text>
+  </g>
+</svg>

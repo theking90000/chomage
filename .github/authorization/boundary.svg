@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="530" viewBox="0 0 960 530" role="img" aria-labelledby="title description">
+  <title id="title">Granting a right and using it</title>
+  <desc id="description">Standing approvals, authenticated identities and verified facts feed the same authorization rules. The issuer derives grants when reconciling, and an effect owner checks the caller before acting. A grant alone performs no action.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#3e566c"/></marker>
+    <marker id="blue" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#154d95"/></marker>
+    <marker id="teal" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#006e63"/></marker>
+  </defs>
+  <g font-family="DejaVu Sans,Arial,sans-serif">
+    <rect x="1" y="1" width="958" height="528" rx="18" fill="#f6f9fc" stroke="#cad8e2" stroke-width="1.5"/>
+    <rect x="26" y="23" width="45" height="34" rx="8" fill="#102d49"/>
+    <text x="48.5" y="46" font-size="19" font-weight="700" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans Mono,monospace">01</text>
+    <text x="87" y="49" font-size="26" font-weight="700" fill="#10283e" text-anchor="start">Granting a right and using it</text>
+    <!-- External inputs -->
+    <rect x="26" y="80" width="288" height="81" rx="10" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="170" y="112" font-size="19" font-weight="700" fill="#10283e" text-anchor="middle">Standing approvals</text>
+    <text x="170" y="139" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">What was approved</text>
+    <rect x="336" y="80" width="288" height="81" rx="10" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="480" y="112" font-size="19" font-weight="700" fill="#10283e" text-anchor="middle">Authentication</text>
+    <text x="480" y="139" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">Who is asking</text>
+    <rect x="646" y="80" width="288" height="81" rx="10" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="790" y="112" font-size="19" font-weight="700" fill="#10283e" text-anchor="middle">Package owner</text>
+    <text x="790" y="139" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">What the action does</text>
+    <path d="M170 162v26" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <path d="M480 162v26" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <path d="M790 162v26" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <!-- Authorization -->
+    <rect x="26" y="190" width="908" height="195" rx="14" fill="#102d49"/>
+    <text x="48" y="224" font-size="22" font-weight="700" fill="#ffffff" text-anchor="start">Authorization</text>
+    <text x="910" y="222" font-size="17" font-weight="400" fill="#d7e8f6" text-anchor="end">Same rules for every package</text>
+    <rect x="47" y="243" width="394" height="119" rx="9" fill="#ffffff"/>
+    <rect x="519" y="243" width="394" height="119" rx="9" fill="#ffffff"/>
+    <text x="65" y="274" font-size="21" font-weight="700" fill="#154d95" text-anchor="start">Derive a grant</text>
+    <text x="65" y="306" font-size="17" font-weight="400" fill="#203e58" text-anchor="start">May this issuer pass this right</text>
+    <text x="65" y="331" font-size="17" font-weight="400" fill="#203e58" text-anchor="start">to this recipient?</text>
+    <text x="537" y="274" font-size="21" font-weight="700" fill="#006e63" text-anchor="start">Check an effect</text>
+    <text x="537" y="306" font-size="17" font-weight="400" fill="#203e58" text-anchor="start">Can this caller perform this action</text>
+    <text x="537" y="331" font-size="17" font-weight="400" fill="#203e58" text-anchor="start">on this target now?</text>
+    <path d="M235 385v29" stroke="#154d95" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#blue)"/>
+    <path d="M447 306H513m-9 -6l9 6 -9 6" stroke="#e3f0ff" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" fill="none" />
+    <path d="M725 385v29" stroke="#006e63" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#teal)"/>
+    <!-- Effects under separate ownership -->
+    <rect x="26" y="417" width="418" height="81" rx="10" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="235" y="449" font-size="19" font-weight="700" fill="#10283e" text-anchor="middle">Explain the decision</text>
+    <text x="235" y="476" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">Who qualifies and why</text>
+    <rect x="516" y="417" width="418" height="81" rx="10" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="725" y="449" font-size="19" font-weight="700" fill="#10283e" text-anchor="middle">Enforcement at the target</text>
+    <text x="725" y="476" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">Allow only a verified effect</text>
+  </g>
+</svg>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="499" viewBox="0 0 960 499" role="img" aria-labelledby="title description">
+  <title id="title">One approval can cover future packages</title>
+  <desc id="description">The access controller may issue a scoped list grant to any eligible runtime. Two independently verified installations qualify, including a future package. A request to change machines is outside this grant.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#3e566c"/></marker>
+  </defs>
+  <g font-family="DejaVu Sans,Arial,sans-serif">
+    <rect x="1" y="1" width="958" height="497" rx="18" fill="#f6f9fc" stroke="#cad8e2" stroke-width="1.5"/>
+    <rect x="26" y="23" width="45" height="34" rx="8" fill="#102d49"/>
+    <text x="48.5" y="46" font-size="19" font-weight="700" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans Mono,monospace">02</text>
+    <text x="87" y="49" font-size="26" font-weight="700" fill="#10283e" text-anchor="start">One approval can cover future packages</text>
+    <!-- Standing grant -->
+    <rect x="26" y="79" width="908" height="113" rx="12" fill="#102d49"/>
+    <text x="49" y="113" font-size="22" font-weight="700" fill="#ffffff" text-anchor="start">The Access controller may grant one permission</text>
+    <rect x="752" y="91" width="157" height="28" rx="14" fill="#e8f1fe"/>
+    <text x="830.5" y="110.5" font-size="15" font-weight="700" fill="#154d95" text-anchor="middle">ISSUE ONLY</text>
+    <text x="49" y="146" font-size="19" font-weight="400" fill="#ffffff" text-anchor="start">List Machines in chomage-apps on cluster-a. Resources defines the operation.</text>
+    <text x="49" y="173" font-size="18" font-weight="400" fill="#cde9fc" text-anchor="start">Only isolated packages from the approved registry that request this read qualify.</text>
+    <path d="M480 192V218M168 218H792" stroke="#3e566c" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" fill="none" />
+    <path d="M168 218V247" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <path d="M480 218V247" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <path d="M792 218V247" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <!-- Independent children under the same authorization -->
+    <rect x="26" y="250" width="284" height="217" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="44" y="281" font-size="16" font-weight="700" fill="#607789" text-anchor="start">First installation</text>
+    <text x="44" y="318" font-size="21" font-weight="700" fill="#10283e" text-anchor="start">Inventory</text>
+    <text x="44" y="348" font-size="17" font-weight="400" fill="#3e566c" text-anchor="start">Needs to list Machines</text>
+    <path d="M44 367h248" stroke="#cad8e2" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" fill="none" />
+    <rect x="44" y="384" width="118" height="28" rx="14" fill="#d9f3eb"/>
+    <text x="103" y="403.5" font-size="15" font-weight="700" fill="#006e63" text-anchor="middle">USE ONLY</text>
+    <text x="44" y="442" font-size="17" font-weight="700" fill="#006e63" text-anchor="start">Access granted</text>
+    <rect x="338" y="250" width="284" height="217" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="356" y="281" font-size="16" font-weight="700" fill="#607789" text-anchor="start">Later installation</text>
+    <text x="356" y="318" font-size="21" font-weight="700" fill="#10283e" text-anchor="start">Capacity</text>
+    <text x="356" y="348" font-size="17" font-weight="400" fill="#3e566c" text-anchor="start">Same request and checks</text>
+    <path d="M356 367h248" stroke="#cad8e2" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" fill="none" />
+    <rect x="356" y="384" width="118" height="28" rx="14" fill="#d9f3eb"/>
+    <text x="415" y="403.5" font-size="15" font-weight="700" fill="#006e63" text-anchor="middle">USE ONLY</text>
+    <text x="356" y="442" font-size="17" font-weight="700" fill="#006e63" text-anchor="start">Access granted</text>
+    <rect x="650" y="250" width="284" height="217" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="668" y="281" font-size="16" font-weight="700" fill="#607789" text-anchor="start">Out of scope</text>
+    <text x="668" y="318" font-size="21" font-weight="700" fill="#10283e" text-anchor="start">Inventory</text>
+    <text x="668" y="348" font-size="17" font-weight="400" fill="#3e566c" text-anchor="start">Needs to edit Machines</text>
+    <path d="M668 367h248" stroke="#cad8e2" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" fill="none" />
+    <rect x="668" y="384" width="134" height="28" rx="14" fill="#ffebe5"/>
+    <text x="735" y="403.5" font-size="15" font-weight="700" fill="#ac352c" text-anchor="middle">NO GRANT</text>
+    <text x="668" y="442" font-size="17" font-weight="700" fill="#ac352c" text-anchor="start">Write access denied</text>
+  </g>
+</svg>
