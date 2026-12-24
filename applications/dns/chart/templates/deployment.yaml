@@ -27,6 +27,12 @@ spec:
         - name: dns
           image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
           env:
+            - name: DNS_IMAGE
+              value: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
+            - name: EXTERNAL_DNS_IMAGE
+              value: {{ index .Chart.Annotations "dns.chomage.dev/external-dns-image" | quote }}
+            - name: WORKLOAD_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
             - name: DECLARATION_NAMESPACE
               value: {{ .Values.declarationNamespace | quote }}
             - name: INSTALLATION_ID

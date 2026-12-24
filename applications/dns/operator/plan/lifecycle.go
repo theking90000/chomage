@@ -13,7 +13,7 @@ import (
 // Snapshot contains verified, non-secret observations from one inventory pass.
 type Snapshot struct {
 	MissingSources bool         // a prior destination could not be inspected
-	Recovery       map[Key]bool // exact surviving ownership and union verified on this pass
+	Recovery       map[Key]bool // missing source verified absent or exactly recoverable
 	ValidUntil     time.Time
 	Bindings       map[string]Binding  // verified by live zone UID
 	Sources        map[Key]Source      // protected DNSEndpoints, including retiring ones
@@ -296,7 +296,7 @@ func compareGroup(records []api.DNSRecord, observed Snapshot, p Plan, bindings m
 			continue
 		}
 		if _, exists := observed.Sources[key]; !exists {
-			if observed.Owned[key].Targets == nil {
+			if observed.Owned[key].Targets == nil && !observed.Recovery[key] {
 				return blocked
 			}
 			return Difference{Action: "Create", Key: key, Active: want}

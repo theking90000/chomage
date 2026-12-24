@@ -15,6 +15,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "verify" || os.Args[1] == "preflight") {
+		if !verifyProvider() {
+			os.Exit(1)
+		}
+		return
+	}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		log.Fatal("Kubernetes API connection or projected identity unavailable")
@@ -30,7 +36,7 @@ func main() {
 	if len(validation.IsDNS1123Label(namespace)) != 0 {
 		log.Fatal("DECLARATION_NAMESPACE must name a single authorized namespace")
 	}
-	dns := controller{namespace: namespace, installationID: os.Getenv("INSTALLATION_ID")}
+	dns := controller{images: images{os.Getenv("DNS_IMAGE"), os.Getenv("EXTERNAL_DNS_IMAGE"), os.Getenv("WORKLOAD_NAMESPACE")}, namespace: namespace, installationID: os.Getenv("INSTALLATION_ID")}
 	for {
 		delay := 15 * time.Second
 		changed, err := dns.reconcile(ctx, client, time.Now())

@@ -1,10 +1,10 @@
 # ExternalDNS publication and recovery checks
 
-The [operator test](operator/reconcile_test.go) uses a simulated Kubernetes API and supplied observations. It checks interruption, convergence, updates and withdrawal. A source acknowledgement alone leaves the record unverified. Unknown provider state preserves the source and finalizer.
+The [operator test](operator/reconcile_test.go) exercises a simulated Kubernetes API. It checks read-only startup, Job creation, source revisions, interrupted creation, convergence, updates and withdrawal. A source acknowledgement alone leaves the record unverified. [Provider checks](operator/evidence/zone_test.go) reject foreign ownership, orphaned markers, missing markers and incorrect answers.
 
-In a separate local check, the [pinned ExternalDNS image](chart/Chart.yaml) ran against a simulated Kubernetes list and watch with the in-memory provider. The writer used `--source=crd`, `--namespace=dns-source`, `--registry=txt`, `--txt-owner-id=chomage-test`, `--txt-prefix=_chomage-%{record_type}.`, `--policy=sync` and domain and zone filters for `example.org`. It created two A answers and the TXT marker, updated the set to one answer and deleted the remaining answer and marker on `spec.endpoints: []`. This check covered the upstream writer independently of the DNS controller.
+A local run exercised the generated container arguments with the [pinned ExternalDNS binary](chart/Chart.yaml), the verifier and simulated Kubernetes and provider APIs. The writer published A, AAAA, CNAME, TXT and SRV records. The verifier read back the answers and ownership markers. Withdrawing one of two A contributions preserved the other. Empty sources withdrew the final answers and markers. The fresh source revision check was tested separately.
 
-Live publication remains disabled pending [#76](https://github.com/theking90000/chomage/issues/76). The controller needs fresh non-secret observations of the approved binding, provider ownership and withdrawal. The following checks require a separately authorized writer.
+These checks do not establish live provider behavior or cluster recovery. [#76](https://github.com/theking90000/chomage/issues/76) tracks that evidence.
 
 ## Live verification
 

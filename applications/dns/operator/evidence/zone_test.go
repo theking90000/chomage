@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/external-dns/endpoint"
 )
 
 var zone = Zone{
@@ -58,5 +60,33 @@ func TestRecordData(t *testing.T) {
 		if _, err := CanonicalTargets(bad[0], []string{bad[1]}); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}
+	}
+}
+
+func TestProviderOwnership(t *testing.T) {
+	s := Set{"www.example.org", "A", []string{"192.0.2.1"}}
+	sets := []Set{s}
+	labels := endpoint.Labels{endpoint.OwnerLabelKey: zone.OwnerID(), endpoint.ResourceLabelKey: "crd/" + zone.Namespace() + "/" + zone.ChildName(s.Domain, s.Type)}
+	marker := endpoint.NewEndpoint(MarkerName(s.Domain, s.Type), "TXT", labels.SerializePlain(true))
+	answer := endpoint.NewEndpoint(s.Domain, s.Type, slices.Clone(s.Targets)...)
+	records := []*endpoint.Endpoint{answer, marker}
+	if !zone.matches(records, sets, nil, false) || !zone.matches(records, nil, sets, false) {
+		t.Fatal("owned answer rejected")
+	}
+	if zone.matches(records, nil, nil, true) || zone.matches(records[:1], sets, nil, true) || zone.matches(records[1:], sets, nil, true) {
+		t.Fatal("accepted incomplete ownership")
+	}
+	answer.Targets[0] = "192.0.2.2"
+	if zone.matches(records, sets, nil, false) || zone.matches(records, nil, sets, false) {
+		t.Fatal("accepted wrong answer")
+	}
+	sets[0].Targets = []string{}
+	if !zone.matches(records, sets, nil, true) || zone.matches(records, sets, nil, false) || !zone.matches(nil, sets, nil, false) {
+		t.Fatal("incorrect withdrawal")
+	}
+	labels[endpoint.OwnerLabelKey] = "other"
+	marker.Targets[0] = labels.SerializePlain(true)
+	if zone.matches(records, sets, nil, true) {
+		t.Fatal("accepted foreign ownership")
 	}
 }

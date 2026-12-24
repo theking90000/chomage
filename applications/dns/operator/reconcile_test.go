@@ -2,10 +2,10 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	batch "k8s.io/api/batch/v1"
 	"net/http"
 	"slices"
 	"strconv"
@@ -28,6 +28,7 @@ import (
 func TestDelegatedSource(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	profile := sourceZone()
+	profile.AccountID, profile.ZoneID = "opaque-example", profile.Domain
 	id := profile.InstallationID
 	z := api.DNSZone{ObjectMeta: metav1.ObjectMeta{Name: "example", UID: "zone", Namespace: "declarations", ResourceVersion: "1", Generation: 1, Finalizers: []string{finalizer}}, Spec: api.ZoneSpec{Provider: profile.Provider, Domain: profile.Domain, Key: "opaque-example"}}
 	domain := "www.example.org"
@@ -50,8 +51,54 @@ func TestDelegatedSource(t *testing.T) {
 	var child *unstructured.Unstructured
 	writes := 0
 	lost := true
+	var job *batch.Job
+	complete := func() {
+		t.Helper()
+		if job == nil {
+			t.Fatal("missing verification job")
+		}
+		when := metav1.NewTime(now)
+		job.Status.CompletionTime = &when
+		job.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: "True"}}
+	}
+
 	stub := roundTrip(func(req *http.Request) (*http.Response, error) {
 		path := req.URL.Path
+		if strings.HasPrefix(path, "/apis/batch/v1/namespaces/"+profile.Namespace()+"/jobs") {
+			code := 200
+			var body any
+			switch req.Method {
+			case "GET":
+				if job == nil {
+					code = 404
+					body = metav1.Status{Status: "Failure", Reason: "NotFound", Code: 404}
+				} else {
+					body = job
+				}
+			case "POST":
+				writes++
+				if job != nil || json.NewDecoder(req.Body).Decode(&job) != nil {
+					t.Fatal("bad writer creation")
+				}
+				job.UID = "job"
+				job.ResourceVersion = "1"
+				spec := job.Spec.Template.Spec
+				if child == nil && len(spec.InitContainers) > 0 {
+					t.Fatal("writer started before reconstruction")
+				}
+				if child != nil && (len(spec.InitContainers) != 2 || spec.InitContainers[1].Image != "upstream" || !slices.Contains(spec.InitContainers[1].Args, "--source=crd") || !slices.Contains(spec.InitContainers[1].Args, "--policy=sync")) {
+					t.Fatal("wrong writer")
+				}
+				body = job
+			case "DELETE":
+				writes++
+				job = nil
+				body = metav1.Status{Status: "Success"}
+			default:
+				t.Fatal(req.Method)
+			}
+			return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(encode(body)))}, nil
+		}
 		var target *unstructured.Unstructured
 		var kind, version string
 		switch {
@@ -125,17 +172,7 @@ func TestDelegatedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := plan.Key{ZoneUID: string(z.UID), Domain: domain, Type: "A"}
-	expiry := now.Add(time.Minute)
-	answers := []string{}
-	d := controller{namespace: "declarations", installationID: id}
-	d.evidence = func(context.Context, []api.DNSZone, []api.DNSRecord) (plan.Snapshot, error) {
-		data := plan.Observation{Targets: answers}
-		if child != nil {
-			data.UID = string(child.GetUID())
-			data.Version = child.GetResourceVersion()
-		}
-		return plan.Snapshot{ValidUntil: expiry, Bindings: map[string]plan.Binding{key.ZoneUID: {Generation: z.Generation, Zone: profile, ValidUntil: expiry}}, Owned: map[plan.Key]plan.Observation{key: data}}, nil
-	}
+	d := controller{namespace: "declarations", installationID: id, images: images{"verifier", "upstream", "isolated"}}
 	run := func() error { _, err := d.reconcile(t.Context(), c, now); return err }
 	step := func() {
 		t.Helper()
@@ -157,6 +194,8 @@ func TestDelegatedSource(t *testing.T) {
 		}
 		return len(status.Conditions) == 1 && status.Conditions[0].Status == "True" && status.VerifiedUntil != nil
 	}
+	step() // check for surviving provider state
+	complete()
 	step() // protect the record
 	if run() == nil || child == nil {
 		t.Fatal("expected interrupted creation")
@@ -167,7 +206,16 @@ func TestDelegatedSource(t *testing.T) {
 	if ready() {
 		t.Fatal("source acknowledgement claimed publication")
 	}
-	answers = []string{"192.0.2.1"}
+	step()
+	var check inventoryCheck
+	if err := json.Unmarshal([]byte(job.Spec.Template.Spec.Containers[0].Env[0].Value), &check); err != nil || !check.current(t.Context(), c) {
+		t.Fatal("preflight rejected current source", err)
+	}
+	check.Revisions = []string{"stale"}
+	if check.current(t.Context(), c) {
+		t.Fatal("preflight accepted superseded source")
+	}
+	complete()
 	step()
 	if !ready() {
 		t.Fatal("missing verified status")
@@ -181,8 +229,13 @@ func TestDelegatedSource(t *testing.T) {
 	record.Object["spec"].(map[string]any)["value"] = "192.0.2.2"
 	step()
 	source("192.0.2.2")
-	answers = []string{"192.0.2.2"}
+	step()
+	step()
+	complete()
 	step() // acknowledge retired contribution
+	step()
+	step()
+	complete()
 	step()
 	if !ready() {
 		t.Fatal("update not verified")
@@ -196,13 +249,16 @@ func TestDelegatedSource(t *testing.T) {
 	if child == nil || len(record.GetFinalizers()) == 0 {
 		t.Fatal("premature cleanup")
 	}
-	answers = nil // unknown, not absence
+	// unknown, not absence
 	step()
 	if child == nil || len(record.GetFinalizers()) == 0 {
 		t.Fatal("unknown was treated as absence")
 	}
-	answers = []string{}
+	complete()
 	step()
+	step()
+	step()
+	complete()
 	step()
 	if child != nil || len(record.GetFinalizers()) != 0 {
 		t.Fatal("verified withdrawal not completed")

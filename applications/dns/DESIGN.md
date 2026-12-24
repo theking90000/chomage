@@ -146,21 +146,25 @@ Translate canonical values to the target syntax of the pinned release. Each dist
 
 ### Writer scope and ownership
 
-Each verified binding requires one writer using the [pinned image](chart/Chart.yaml). Scope its CRD source to the dedicated, pre-existing namespace with `--source=crd` and `--namespace`. Set `--provider`, `--zone-id-filter` and `--domain-filter` from the verified binding. Limit managed types to those verified for that provider.
+Each verified binding requires one writer using the [pinned image](chart/Chart.yaml). Scope its CRD source to the dedicated, pre-existing namespace with `--source=crd` and `--namespace`. Set `--provider` and `--domain-filter` from the binding. Include `--zone-id-filter` when the declaration supplies a zone ID. Limit managed types to those verified for that provider.
 
 Use `--registry=txt` for the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md). Set `--txt-owner-id` to a stable identifier derived from a recoverable installation identity and verified zone identity. Preserve an installation UUIDv4 in the Application’s Git values. [Derive](operator/evidence/zone.go) the owner ID and source namespace from that UUID, provider, account, zone ID and exact apex. Keep the namespace distinct from both declarations and workloads. Reserve `_chomage-%{record_type}.` for registry markers and reject wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
 
 With `--policy=sync`, ExternalDNS withdraws owned answers and markers when DNS empties a protected source. An incomplete source can also cause deletion. Keep the writer stopped during recovery until the complete inventory and ownership have been verified.
 
-### Evidence required before enabling publication
+### Verification
 
 `DNSEndpoint.status.observedGeneration` acknowledges a source read. Provider verification must cover the exact owned answers and TXT marker, or the absence of both, for the current source UID and revision. A lookup or a deleted child cannot establish ownership or cleanup.
 
-The deployed controller has no trusted source of these observations. It reports `Ready=Unknown` with `EvidenceUnavailable` for otherwise valid proposals. It leaves finalizers and DNSEndpoints untouched. The chart deploys no writer. [#76](https://github.com/theking90000/chomage/issues/76) tracks verification of publication, withdrawal and recovery.
+The operator reconciles one [Job](operator/publication.go) named `external-dns` in each source namespace. When a child is missing, a read-only check allows reconstruction only for absent sets or exact owned answers. An unexpected surviving ownership marker blocks recovery. For a complete source, an init container checks ownership and re-lists the source revisions. The next init container runs the pinned ExternalDNS image with `--once`. The final container reads the provider through [ExternalDNS’s provider factory](operator/evidence/provider.go) and verifies the answers, marker owner and source label or the absence of both answers and marker.
+
+The operator checks Job completion, workload inputs and a digest covering the zone UID, generation and source revisions. Evidence expires after one minute. Failed, changed or expired Jobs require a fresh pass. Kubernetes removes finished Jobs after three minutes. The [verification notes](VERIFICATION.md) describe the checks still outstanding under [#76](https://github.com/theking90000/chomage/issues/76).
 
 ### Credential custody
 
-Only the approved ExternalDNS writer receives the zone-scoped credential. DNS uses the [Key](../../docs/resources/core/key.md) name as a reference. A missing, replaced or unreadable Key invalidates the binding until reverified.
+The approved source namespace must contain the `external-dns` ServiceAccount and a Secret named after the [Key](../../docs/resources/core/key.md). The Job receives the approved provider environment through `envFrom`. Only the writer Pod, including its read-only checks, receives those values. Restrict delivery to provider configuration and credentials. Exclude overrides of the executable, source, registry, filters and policy.
+
+ExternalDNS has no portable account or zone discovery interface. The implementation uses the approved Key name as the account scope and the explicit zone ID or unique apex as the zone scope. Approval must bind those inputs to one hosted zone and exclude other writers. The verifier cannot independently attest the account ID or distinguish a provider returning an inaccessible zone as an empty inventory. Rotate credentials under the same Key name. Changing that name changes the derived namespace and registry owner. Withdraw records first.
 
 ## 4. Operator and reconciliation
 
@@ -198,4 +202,4 @@ Publish the [independent module](go.mod), controller image and [chart](chart/) v
 - [Registry delegation](https://github.com/theking90000/chomage/issues/71) restricts `dns.chomage.dev` to that exact package path. Flux syncs both [public CRDs](chart/crds/) from the release digest. Keep the pinned [upstream definition](chart/upstream/) outside that directory. [Upstream approval](https://github.com/theking90000/chomage/issues/75) requires an explicit Application chart digest and must verify identity, establishment, upgrade and retention independently. Installation must not give ordinary sync access to the writer’s namespace.
 - The standalone module imports no other Chomage package. Helm renders the controller Deployment with a projected ServiceAccount token and the CA from `kube-root-ca.crt`. The operator lists DNSZones and DNSRecords and patches their status in the configured declaration namespace.
 - With verified evidence and approved access, the operator also patches finalizers on those declarations and lists, gets, creates, patches and deletes DNSEndpoints in the provisioned source namespace. ExternalDNS needs discovery, list and watch access for that source and permission to update its status.
-- DNS makes no Namespace, Secret, Key, workload or RBAC API calls. Namespace provisioning, identities and enforcement of these limits belong to the [general permission model](https://github.com/theking90000/chomage/issues/90).
+- The operator gets, creates and deletes `batch/v1` Jobs in the source namespace. Authorization to create a Job requires admission limits on its image, arguments, ServiceAccount and Secret references. DNS makes no Namespace, Secret, Key or RBAC API calls. Namespace provisioning, identities and enforcement of these limits belong to the [general permission model](https://github.com/theking90000/chomage/issues/90).

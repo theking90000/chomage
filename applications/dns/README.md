@@ -2,11 +2,13 @@
 
 [Installation and status](docs/README.md) · [Design](DESIGN.md) · [Provider verification](VERIFICATION.md)
 
-The [operator](operator/) validates DNS declarations and reports the proposed record sets. ExternalDNS owns provider changes and TXT markers. The [DNSEndpoint handoff](operator/reconcile.go) requires verified zone and provider observations. The deployed controller has no source of those observations, so it leaves publication and withdrawal disabled pending [#76](https://github.com/theking90000/chomage/issues/76).
+The [operator](operator/) reconciles protected DNSEndpoints and a [Kubernetes Job](operator/publication.go) per zone. The Job runs the pinned ExternalDNS image against the CRD source. Its [verifier](operator/evidence/provider.go) reads the provider through the matching ExternalDNS Go module. Only ExternalDNS changes answers and registry markers.
+
+See [credential custody](DESIGN.md#credential-custody) for the required namespace, ServiceAccount and Secret. A successful Job applies only to the source revisions it checked.
 
 ## Check the standalone directory
 
-Use Go 1.26.5 or newer. From this directory or a copy named `dns` outside the platform checkout, run
+Use Go 1.27.0 or newer. From this directory or a copy named `dns` outside the platform checkout, run
 
 ```sh
 GOWORK=off go test -mod=readonly -buildvcs=false ./...
@@ -31,7 +33,7 @@ Verify the resulting archive and the controller image before independent publica
 
 The [upstream DNSEndpoint definition](chart/upstream/dnsendpoints.externaldns.k8s.io.yaml) is the unmodified [ExternalDNS v0.23.0 chart CRD](https://github.com/kubernetes-sigs/external-dns/blob/a10c5665a5bc30e7163eb17e853e317964500e99/charts/external-dns/crds/dnsendpoints.externaldns.k8s.io.yaml) under its [Apache license](chart/LICENSE.external-dns). It matches the standard CRD used for verification apart from the generator annotation. Its file hash is checked independently of the [chart’s ExternalDNS image pin](chart/Chart.yaml).
 
-Review the image digest, upstream CRD, source behavior, flag profile and live verification prerequisites together on upgrades. Only the two public DNS declarations belong under `chart/crds/`. The upstream definition stays outside ordinary sync and requires separate bootstrap approval for a digest-pinned Application. The chart deploys only the DNS controller. It records the ExternalDNS image digest separately.
+Review the image digest, upstream CRD, source behavior, flag profile and live verification prerequisites together on upgrades. Only the two public DNS declarations belong under `chart/crds/`. The upstream definition stays outside ordinary sync and requires separate bootstrap approval for a digest-pinned Application. The chart supplies the ExternalDNS image digest to the controller. Update the Go module version and image together.
 
 ## Remaining checks
 

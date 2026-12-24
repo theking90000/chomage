@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -22,9 +21,7 @@ const finalizer = "dns.chomage.dev/publication"
 type controller struct {
 	namespace, installationID string
 
-	// #76 is still open. A DNSEndpoint generation acknowledges a source
-	// read only. Never infer provider ownership or absence from it.
-	evidence func(context.Context, []api.DNSZone, []api.DNSRecord) (plan.Snapshot, error)
+	images images
 }
 
 type inventory struct {
@@ -35,7 +32,7 @@ type inventory struct {
 	plan.Snapshot
 }
 
-func (d controller) observe(ctx context.Context, c dynamic.Interface, now time.Time) (*inventory, error) {
+func (d controller) observe(ctx context.Context, c dynamic.Interface, now time.Time, apply bool) (*inventory, error) {
 	ns := d.namespace
 	zones, a := list[api.DNSZone](ctx, resource(c, ns, "dnszones"), ns, "DNSZone")
 	records, b := list[api.DNSRecord](ctx, resource(c, ns, "dnsrecords"), ns, "DNSRecord")
@@ -43,42 +40,10 @@ func (d controller) observe(ctx context.Context, c dynamic.Interface, now time.T
 	if a != nil || b != nil {
 		return i, errInventory
 	}
-	if d.evidence == nil {
+	if d.images.external == "" || d.images.verifier == "" || d.images.namespace == "" {
 		return i, nil
 	}
-	snapshot, err := d.evidence(ctx, zones, records)
-	if err != nil {
-		return i, errInventory
-	}
-	if !now.Before(snapshot.ValidUntil) || snapshot.Owned == nil {
-		return i, nil
-	}
-	snapshot.Bindings = maps.Clone(snapshot.Bindings)
-	snapshot.Sources = map[plan.Key]plan.Source{}
-	for _, z := range zones {
-		uid := string(z.UID)
-		binding, ok := snapshot.Bindings[uid]
-		if !ok {
-			if slices.Contains(z.Finalizers, finalizer) {
-				snapshot.MissingSources = true
-			}
-			continue
-		}
-		if binding.Zone.Namespace() == ns || !binding.Current(z, d.installationID, now) || z.Status.ZoneID != "" && z.Status.ZoneID != binding.Zone.ZoneID {
-			return i, errInventory
-		}
-		if snapshot.ValidUntil.Before(binding.ValidUntil) {
-			binding.ValidUntil = snapshot.ValidUntil
-			snapshot.Bindings[uid] = binding
-		}
-		sources, err := listSources(ctx, c, binding.Zone, uid)
-		if err != nil {
-			return i, errSource
-		}
-		maps.Copy(snapshot.Sources, sources)
-	}
-	i.Snapshot = snapshot
-	return i, nil
+	return i, d.publication(ctx, c, i, now, apply)
 }
 
 func (i *inventory) referenced(z api.DNSZone) bool {
@@ -120,11 +85,10 @@ func changeFinalizer(ctx context.Context, c dynamic.ResourceInterface, m metav1.
 	return nil
 }
 
-// DNS writes only declarations' status and finalizers and scoped
-// DNSEndpoints. ExternalDNS owns every provider mutation and registry TXT.
+// Only ExternalDNS mutates provider records and registry TXT markers.
 func (d controller) reconcile(ctx context.Context, c dynamic.Interface, now time.Time) (bool, error) {
 	start := time.Now()
-	i, err := d.observe(ctx, c, now)
+	i, err := d.observe(ctx, c, now, true)
 	if err != nil {
 		return false, errors.Join(err, i.report(ctx, c, now, true))
 	}
@@ -132,7 +96,7 @@ func (d controller) reconcile(ctx context.Context, c dynamic.Interface, now time
 		return false, i.report(ctx, c, now, false)
 	}
 	check := func() error {
-		fresh, err := d.observe(ctx, c, now)
+		fresh, err := d.observe(ctx, c, now, false)
 		at := now.Add(time.Since(start))
 		if err != nil || !reflect.DeepEqual(i, fresh) || !at.Before(fresh.ValidUntil) {
 			return errInventory
