@@ -16,9 +16,20 @@ ServiceAccount. Kubernetes authenticates the running caller. In this example the
 is `inventory-reader` in `inventory`. Its name is never reused. The request fits the
 approval and needs no further human decision.
 
-The optional Kubernetes RBAC package requires a real Kubernetes cluster. It translates an
-authorized capability into [Kubernetes RBAC][rbac] objects and maintains them for as long
-as the grant holds.
+The optional Kubernetes RBAC package maintains [Kubernetes RBAC][rbac] objects for
+authorized grants. Bootstrap, ordinary operation and recovery all use the same reconciler
+and the same comparison and verification rules.
+
+## Running locally
+
+A reconciler running on a workstation can target a real Kubernetes cluster. Each local
+process uses its own credentials and needs the same grants as a process running in the
+cluster.
+
+The local in-memory Resources service currently uses one privileged credential and has no
+native RBAC enforcement. Isolation there requires separate process identities and
+equivalent enforcement. If either is missing, keep delegation disabled. Never fall back to
+the shared credential.
 
 ## Decide what to grant
 
@@ -34,10 +45,26 @@ identity. Missing or stale evidence leaves the decision unknown and blocks new a
 
 ## Bound the writer
 
-Trusted setup selects the namespaces where the writer may operate. It reserves the
-generated names, establishes independent [admission][admission] protection and verifies
-that protection before delegating any authority. Keep delegation disabled unless the
-webhook can authenticate API servers through mutual TLS.
+Trusted setup selects the namespaces where the writer may operate and reserves the
+generated names. Independent owners establish the API, identities, trust, TLS and
+[admission][admission] guard.
+
+Bootstrap or recovery can authorize a temporary, isolated invocation of the RBAC
+reconciler under a setup identity. A running reconciler never gains setup privileges.
+
+The setup invocation reconciles explicit, protected RBAC declarations. It first
+establishes and verifies the minimum read access needed to obtain evidence and run the
+guard.
+
+Before granting the ordinary writer any authority, setup verifies that the guard protects
+every delegated write, including changes to the writer’s own Role and RoleBinding. Keep
+delegation disabled unless the webhook can authenticate API servers through mutual TLS.
+
+Only then may the setup invocation reconcile the ordinary writer’s Role and RoleBinding.
+The ordinary writer cannot grant itself access.
+
+Setup authority to write ends with the invocation. Every right that remains, including the
+writer’s own access, needs independent, continuing authorization.
 
 Within those namespaces the writer can get, list, create and delete Roles and
 RoleBindings. It can [`escalate` and `bind` Roles][limits] there. This lets it create

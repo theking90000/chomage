@@ -5,10 +5,11 @@ guide specifies the proposed behavior. All resource names in examples are illust
 
 ## Deliverable
 
-Build a reconciler that maintains
+For ordinary workloads maintain
 **one namespaced Role and one RoleBinding for each distinct authorized right of one workload identity**.
-Run a separately protected validating webhook for the writes. A trusted setup authority
-provisions the boundaries below. Keep all three authorities separate.
+Run a separately protected validating webhook for the writes. The same reconciler
+maintains its own protected RBAC prerequisites only under separately supplied setup
+authority. Keep setup, ordinary writer and guard identities separate.
 
 The writer and webhook share pure Go functions for normalization, comparison and the
 authorization decision. Each obtains its own trusted inputs. Neither asks the other for
@@ -32,11 +33,11 @@ permission. The webhook never trusts the writer’s rendering of a Grant.
 
 ## One end-to-end case
 
-A trusted rule covers present and future releases from a particular publisher listing the
-resources of their own assigned APIs in `data`. A package requests a list of Reports. The
-provider verifies the release, its assignment to the Reports API and its exclusive runtime
-identity. Authorization can derive this read even when the API group was unknown at
-bootstrap.
+A root grant lets an allocator grant present and future releases from a particular
+publisher the right to list their assigned APIs in `data`. A package requests a list of
+Reports. The provider verifies the release, its assignment to the Reports API and its
+exclusive runtime identity. The allocator issues a child Grant under that root. The API
+group need not be known at bootstrap.
 
 The writer creates a Role. Only after a fresh read confirms that exact Role can the writer
 create the binding. The webhook verifies each write independently. A subsequent list is
@@ -45,16 +46,16 @@ eligibility are invisible to native RBAC until the resulting binding changes.
 
 ## Inputs and ownership
 
-The writer consumes the following protected inputs through Resources. Only the last two
-rows concern managed target objects.
+For ordinary projections the writer consumes these protected inputs through Resources.
 
 | Input | Authoritative source | Required check |
 |---|---|---|
 | Current approvals | Independently trusted approval authority | Correct trust scope, authentic, fresh, protected against rollback |
+| Grant chain | Current roots and authenticated issuers | Verify the issuer, parent, delegation, inherited conditions and terminal use independently of the request |
 | Request | Authorized publisher of the workload’s requests | Exact recipient and capability requested for this release |
 | Recipient assignment | Trusted workload owner | One current protected assignment of verified code, one exclusive ServiceAccount |
 | API assignment | Trusted API owner | Exact namespace, API identity, scope, endpoints, allowed effects and publisher assignment |
-| Applicable relationships | Verifiers selected by the standing rule | Source, subject, relation, object, version and validity all match |
+| Applicable relationships | Verifiers trusted for each requirement | Source, subject, relation, object, version and validity all match |
 | Role | RBAC writer under admission | One allowed rule and exact ownership evidence |
 | RoleBinding | Same writer under admission | One intended subject and exact reference to the verified Role |
 
@@ -67,9 +68,9 @@ RBAC policy.
 
 1. Enumerate current request observations of the form
    `(principal, resources.chomage.dev/v1/requests, capability)`. The authority managing
-   that principal authenticates and publishes the request as a handoff for that recipient.
-   Its mere presence supplies no grant. A request must be bound to the same code and
-   configuration as the workload assignment.
+   that principal authenticates and publishes intent for that recipient. Its mere presence
+   supplies no grant. A request must be bound to the same code and configuration as the
+   workload assignment.
 2. Resolve `principal` to a protected workload assignment. It contains the opaque
    principal reference, cluster reference, ServiceAccount namespace, name and UID,
    verified release reference and verification inputs. For the first run, establish the
@@ -85,7 +86,7 @@ RBAC policy.
    assigned the API in the requested capability. Two packages from the same Registry
    cannot claim each other’s API merely by sharing an origin. This join belongs to the
    domain verifier. The checker only matches verified facts.
-5. Check the proposed handoff for the intended recipient using
+5. Check the proposed right for the intended recipient using
    `Check(principal, capability, evidence)`. The trusted assignment authenticates the
    proposed subject before startup. It supplies no runtime credential. Kubernetes
    authenticates the actual caller on use. The Kubernetes writer is separately authorized
@@ -95,8 +96,8 @@ RBAC policy.
 The workload and API owners can publish independently protected facts alongside their own
 resources. The adapters must expose opaque identifiers and the current verified values
 above. Consumer code must work with a test verifier without importing an Applications
-implementation. Read the witness facts again before a write. A label, a saved Grant or an
-unsigned status value proves nothing.
+implementation. Read the witness facts again before a write. A label, a copied Grant or an
+unauthenticated status value proves nothing.
 
 ### Establish the first assignment
 
@@ -139,8 +140,9 @@ before allowing a replacement as described below.
 ### Worked decision
 
 In this fixture let `P` be principal `p-7` and `C` the exact capability below. The
-standing read rule accepts a single use-only recipient. The first observation supplies
-intent. The other three must all be checked in the same decision.
+allocator issues a use-only Grant for P and C under the
+[root grant](authorization.md#inherit-restrictions-by-intersection). The first observation
+supplies intent. The other three must all be checked in the same decision.
 
 | Verified by | Subject | Relation | Object |
 |---|---|---|---|
@@ -155,7 +157,7 @@ to the exact endpoint. Its assertion covers the safety of the principal’s comb
 authority for that assignment. Bind it to the full independently approved ceiling and the
 current identity. The writer and webhook must both read that assertion through Resources.
 A changed ceiling or assignment invalidates it. Supply these verifiers and relation
-identifiers through the approved rule. No registry relation is built into the RBAC
+identifiers through the governing grant. No registry relation is built into the RBAC
 compiler. All observations must be current and tied to the same protected assignment.
 Omitting the third line would grant access across packages sharing that Registry.
 
@@ -200,7 +202,7 @@ the special case of an exact `metadata.name` selector supported by Kubernetes. A
 needing multiple requests must qualify for each.
 
 An exact target still contains names. To approve only a present namespace and API, require
-a signed condition binding C to an immutable reference for the cluster, namespace UID and
+a grant condition binding C to an immutable reference for the cluster, namespace UID and
 API assignment together. For example, the trusted API owner can attest
 `(C, apis.example/boundTo, binding-9)`. Require that fixed reference for the current-only
 rule. Only an explicitly approved family may requalify replacements without that pin. The
@@ -314,45 +316,149 @@ pass.
 
 ## Bootstrap the boundary
 
-The namespace where a Role lives determines where the new permission applies. The
-ServiceAccount can live in another namespace. Select the destination namespaces
-explicitly. Keep the writer, webhook, control credentials, evidence stores and serving
-dependencies outside them. A name match alone never authorizes reuse of a replacement
-namespace.
+**Run one RBAC reconciler with different authority.** Use the same executable, input
+contract, comparison, conditional writer, verification and withdrawal logic for every
+pass. No bootstrap controller, mode flag, installer hook or trusted position in a process
+tree. Authority comes from an independently authenticated client and a current mandate for
+the specific change. A flag, document field or the mere possession of powerful credentials
+cannot select privileged work.
 
-A trusted bootstrap authority reconciles the following prerequisites. Each must be
-verifiable again after interruption. Do not give the running writer the installer’s
-credentials.
+Keep three decisions separate on every pass.
 
-1. Establish the initial approval trust, independent publisher identities and protected
-   evidence reads. Prove that the claimant cannot write the facts used to approve it or
-   choose its own privileged identity. An environment that gives all subprocesses one
-   privileged kubeconfig cannot supply this isolation.
-2. Exclude competing writers, drain earlier writes, reserve the managed names and audit
-   all existing Roles, RoleBindings, references and workload identities. An unknown
-   existing object in the reserved set is a conflict. Do not adopt it. Prevent account
-   name reuse, unauthorized workload creation, token issuance and impersonation as
-   protected identities.
-3. Deploy the independent webhook and its protected TLS trust. Verify readiness, request
-   matching and denial on every API-server path in scope, including newly added servers.
-   Use a harmless dry-run of a reserved object as a foreign identity with ordinary
-   creation permission and verify the specific admission rejection. An unrelated
-   authorization failure proves nothing. A successful configuration write, a healthy
-   endpoint and an informer’s initial sync flag are each insufficient. Verify the expected
-   admission response on each serving path. Under verified protection, repeat the complete
-   audit before allowing any writer. After interruption restart these checks.
-4. Only then enable namespace-local writer delegation. Before exposing the writer’s
-   identity to its process, verify that a writer dry-run requesting unrelated rights is
-   denied by the webhook. Verify denial during a simulated matching webhook outage in an
-   authorized test environment. Keep the privileges disabled where enforcement is
-   unsupported or unproven. These negative probes suffice for the initial gate.
-5. Release the protected writer credential. Check a positive Role on the first eligible
-   request, **after** enabling the writer. Test the positive binding and altered subject
-   only against an actual verified Role. A
-   [dry-run Role](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
-   does not persist.
+| Question | Required evidence |
+|---|---|
+| Should this right exist? | Continuing authority for the recipient and exact effect |
+| May this invocation maintain it? | Independently authorized actor, target, objects, permitted changes and lifetime |
+| Is the target safe to change now? | Verified prerequisites, enforcement, ownership and current versions |
 
-In a target namespace such as `data`, use this **bootstrap** Role for the writer’s RBAC
+The assignment of a continuing right may outlive the session that wrote it. A child
+derived **from a temporary grant** expires with its parent. Never turn temporary
+privileges into standing delegation by copying a binding. Native bindings have no
+deadline. Keep time-limited permissions behind a live enforcing boundary.
+
+### One comparison
+
+Accept two sources of desired pairs. Both feed the
+[same algorithm](#reconciliation-algorithm).
+
+- Independently protected declarations specify the exact infrastructure rights, including
+  the guard’s evidence reads, the writer’s reads and its reserved `access-writer` pair
+  below. Bind each to a verified namespace incarnation, exact rules, recipient assignment,
+  reserved names, owner and current authorization. Supply these facts from the trusted
+  initial environment when necessary. Only independent setup authority may maintain these
+  pairs.
+- A current request plus a [live grant chain](authorization.md#check-one-live-chain)
+  determines each ordinary pair. Derive it only through the narrow compiler above. A
+  requester cannot mark a right as infrastructure. Never feed an arbitrary Role manifest
+  to an elevated process.
+
+Normalize both sources to the expected Role, RoleBinding and protected ownership evidence.
+The fixed infrastructure Role can contain several explicitly approved rules. Its exact
+declaration and reservation replace the generated single-right descriptor for that pair.
+The source determines how to derive the objects, never how privileged the current
+invocation is.
+
+```text
+for each managed pair in scope:
+    compare current intent, authority and observed pair
+    if no difference, verify and continue
+    choose the next conditional change
+    require permission for this actor to make this change
+    require independent protections for this pair
+    apply and verify through the ordinary pair reconciler
+```
+
+An ordinary invocation can observe a missing writer binding if it still has read access.
+It reports the missing authority and cannot repair its own privileges. No automatic retry
+with broader credentials. An authorized isolated invocation can repair that same binding.
+Protected declarations must remain readable without depending on the right being repaired.
+
+### Break the initial dependencies
+
+A host cannot obtain its first credential from the RBAC rights it is about to install.
+Independently establish the target API and authentication, the initial trust source,
+protected intent and the narrow ability to observe and reconcile its prerequisites. The
+owners of namespaces, identities, TLS and admission reconcile their own effects. RBAC only
+maintains permissions. Those owners need an independent initial path for effects that this
+namespaced writer cannot express, such as creating the first namespace or configuring
+cluster-wide admission.
+
+Recompute these conditions each round. They describe dependencies, not a startup sequence
+to replay.
+
+1. Select the permitted target namespaces by protected identity. Keep control credentials,
+   writer, webhook and evidence services outside them. Exclude competing writers, drain
+   earlier writes, reserve names and audit existing Roles, RoleBindings, references and
+   identities. Never adopt an unknown object. Prevent account reuse, token theft,
+   impersonation and unauthorized workload creation.
+2. Before the guard can serve, the same reconciler under temporary setup authority can
+   maintain only the independently approved minimum prerequisite pairs in an isolated
+   boundary. Include the guard’s narrowly scoped inspection rights and the minimum
+   protected access needed to publish and read evidence. The setup invocation must be able
+   to read those declarations independently. Verify each before relying on it. Keep
+   ordinary delegation disabled. Never rely solely on evidence that cannot be produced
+   until these rights exist.
+3. Require the independent guard and TLS trust to be ready before granting the writer
+   mutation rights. Verify actual matching and rejection on **every** serving API-server
+   path, including new servers. A foreign identity permitted to create objects submits a
+   harmless dry-run of a reserved object. Require the intended admission rejection. An
+   unrelated authorization failure, healthy endpoint or initial cache sync proves nothing.
+   Repeat the inventory audit under verified protection.
+4. Only then may a setup-authorized invocation reconcile the writer’s namespace-local
+   pair. Keep the writer isolated while an independent probe verifies that unrelated
+   rights requested under its identity are denied. Test a matching webhook outage in an
+   authorized test environment. Withhold use of the writer if enforcement is unproven.
+   Verify a positive Role on the first eligible request. Test the binding against the
+   actual verified Role since a
+   [dry run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run) does
+   not persist it.
+5. The ordinary writer reconciles other recipients’ eligible requests. Keep any control
+   permissions outside the data compiler as exact protected declarations maintained by
+   this same reconciler under an appropriate independent mandate. Independent owners
+   maintain their identity and assignment. Never distribute setup credentials to start a
+   dependent reconciler.
+
+If a failed webhook blocks repairs to its own reads, restore its serving and read path
+first. For example, provide the guard with an independently authorized, temporary
+read-only credential restricted to its normal observations. Its issuance must not depend
+on a matching RBAC write. Verify the guard, repair the ordinary read grants using the same
+RBAC reconciler, then withdraw that credential. Never disable a matching guard to unblock
+an ordinary writer. If isolation or recovery cannot be established, stop the affected
+work.
+
+### Bound the invocation
+
+Start a fresh, verified instance of the same executable under a separate, explicitly
+authorized setup identity. Bind the session to the approved target, changes and deadline.
+Verify the client really has the required native permissions. Authorization cannot
+manufacture them. Use independently expiring or externally revocable authority. A
+successful process exit alone cannot invalidate a copied credential.
+
+Keep the credential and clients isolated from the ordinary process, descendants, shared
+environments and caches. Recheck before each mutation. End access on completion,
+cancellation or expiry and close the isolated process. On interruption, fence outstanding
+operations and observe the actual target before authorizing another invocation. A recovery
+session starts from these same checks.
+
+### Local execution
+
+Location does not select the grant. A local reconciler targeting a cluster receives its
+own verified assignment and narrowly scoped credentials. Use the same protected recipient
+identity model and ordinary pairs. For example, an independent identity owner can supply
+[short-lived ServiceAccount credentials](https://kubernetes.io/docs/concepts/security/service-accounts/)
+for an exclusively assigned local process. The RBAC writer never mints or carries them.
+
+A disposable Resources inventory is a different target. Today it shares one privileged
+identity. To support delegation there, Resources must authenticate each child separately,
+expose the RBAC objects and enforce their semantics and the independent write protections
+at the API boundary. Supply individual in-memory client environments only after identity
+isolation is established. Until then treat it as one trusted participant. Block delegated
+operation there, including use as a trusted evidence store across mutually untrusted
+processes. Never fall back to a shared administrator credential.
+
+### Writer permissions
+
+In a target namespace such as `data`, use this **ordinary** Role for the writer’s RBAC
 mutations. Bind it only to the independently installed writer in the control namespace.
 Reserve the bootstrap Role and binding name `access-writer` separately from the generated
 prefix.
@@ -465,7 +571,7 @@ controlled by the writer.
 
 | Request | Required outcome |
 |---|---|
-| Bootstrap Role, binding or any reference to the bootstrap Role | Only pinned setup may create the exact approved delegation or conditionally retire it. Deny all other references and changes |
+| Protected infrastructure Role, binding or reference to such a Role | Only pinned setup may create the exact approved pair or conditionally retire it. Check prerequisites independently. Deny all other references and changes |
 | Pinned setup performing recovery of generated objects | Delete only under the same ownership, withdrawal and conditional checks as the writer |
 | Non-writer touching any reserved object or referencing a reserved Role | Deny, including a foreign binding that would become effective later |
 | Non-writer touching unrelated objects | No additional restriction from this webhook. Native authorization still applies |
@@ -480,6 +586,10 @@ types. Control-plane cleanup and namespace retirement require verified withdrawa
 independent path, never a generic exemption for controllers or administrators.
 
 ### Create
+
+For protected pairs the guard compares both objects to the exact independently approved
+declaration, including recipient and ownership. Only the pinned setup identity qualifies.
+The following descriptor checks apply to ordinary generated pairs.
 
 - Require exact name, namespace and approved writer. Parse the descriptor only as an
   untrusted lookup key. Reject duplicate or unknown fields, wrong format, inconsistent
@@ -506,13 +616,15 @@ explicit `Background` propagation. Reject orphan, foreground, unsafe or unrecogn
 deletion options. Never use a managed pair as a garbage collection parent. Protect against
 unintended cascading effects before delegating deletion.
 
-Recompute authorization for **all** justifications of that descriptor. A removed request,
-positively revoked rule or verified end of an assignment can prove loss of eligibility. A
-verified loss of a mandatory prerequisite eliminates every path that needs it, even if the
-package or API is gone. Resolve the old scope from its protected descriptor and retained
-withdrawal evidence. Never require a new deployment or an old live account to retire
-access. Stale data, an initial empty cache or an incomplete list prove nothing. Verify the
-writer’s separate authority to retire that owned object.
+For protected infrastructure, verify the pinned setup identity, original pair, independent
+authority to withdraw it and continuing safety of dependent controls. For generated
+access, recompute authorization for **all** justifications of that descriptor. A removed
+request, positively revoked rule or verified end of an assignment can prove loss of
+eligibility. A verified loss of a mandatory prerequisite eliminates every path that needs
+it, even if the package or API is gone. Resolve the old scope from its protected
+descriptor and retained withdrawal evidence. Never require a new deployment or an old live
+account to retire access. Stale data, an initial empty cache or an incomplete list prove
+nothing. Verify the writer’s separate authority to retire that owned object.
 
 Deleting a Role requires a most-recent complete read proving no RoleBinding still refers
 to it. Do not silently release a reserved name for another owner. A conflicting object,
@@ -520,6 +632,11 @@ malformed old descriptor or impossible ownership claim blocks mutation and requi
 independent recovery.
 
 ## Reconciliation algorithm
+
+Run this comparison for the selected scope on every invocation. Include protected pair
+declarations and reservations alongside the generated descriptors. Evaluate the authority
+to maintain each difference independently of the recipient’s right. Work outside the
+selected scope never becomes obsolete because this invocation cannot see it.
 
 Use fresh, authenticated reads. Use Kubernetes most-recent reads (resourceVersion unset),
 finish all pages of an inventory at one consistent revision and restart an expired
@@ -573,13 +690,13 @@ drain in-flight writes and verify final inventory. If this cannot be established
 protection enabled.
 
 When a webhook fails, isolate the writer through the independent control namespace and
-restore the guard first. The separate setup credential has standing authority to stop the
-writer, deny it new credentials and conditionally withdraw its exact bootstrap binding
-even when package evidence has been lost. The guard checks the protected setup identity,
-approved bootstrap objects and their original versions before that retirement. This
-exception does not authorize removal of generated objects without withdrawal proof. On
-loss of coverage, treat access as unverified, fence the writer externally and audit all
-affected rights before redelegating.
+restore the guard first. Independent recovery authority can isolate the writer and stop
+issuing credentials. It can temporarily authorize this same reconciler to withdraw its
+exact bootstrap binding even when package evidence has been lost. The guard checks the
+protected setup identity, approved bootstrap objects and their original versions before
+that retirement. This exception does not authorize removal of generated objects without
+withdrawal proof. On loss of coverage, treat access as unverified, fence the writer
+externally and audit all affected rights before redelegating.
 
 Before replacing a served API, the API owner publishes a verified end of the old
 assignment. Both writer and webhook treat this as withdrawal for every pair requiring that
@@ -630,6 +747,12 @@ separately authorized real-cluster exercise, not a side effect of unit tests.
 
 | Fixture | Required result |
 |---|---|
+| Identical observed state and intent under ordinary and setup identities | Same planned difference. Only the authorized invocation may apply the protected change |
+| Guard has no evidence reads yet | Isolated setup establishes only pinned prerequisites. No writer mutation authority before independent guard proof |
+| Interrupted setup or expired temporary credential | Stop privileged writes. A fresh authorized invocation re-observes and repairs without repeating completed writes |
+| End of setup session | Independently authorized rights remain. Grants depending on expired authority cannot justify fresh access |
+| Local and in-cluster workloads | Same decision for equivalent assignments. No shared administrator client or privilege inherited from process ancestry |
+| Local inventory without enforcement | No delegated writes or claims of isolation |
 | Verified new API from an approved source | Exact pair after two ordered changes and re-observation. Next pass makes no writes |
 | Another publisher or a different API in the same Registry | No cross-assignment, even with separate valid origin proofs |
 | First registration interrupted, earlier foreign definition or competing allocations | Resume only a verified reservation. No first-writer ownership or silent adoption |
