@@ -15,20 +15,11 @@ import (
 	"github.com/theking90000/chomage/base"
 )
 
-// Lifetime determines whether a successful pass retains its guest instance.
-type Lifetime uint8
-
-const (
-	Cold Lifetime = iota // Start every pass with fresh memory and globals.
-	Warm                 // Reuse an instance until a pass fails or the reconciler closes.
-)
-
 // Reconciler owns one compiled guest. Call its methods serially.
 type Reconciler struct {
-	runtime  wazero.Runtime
-	code     wazero.CompiledModule
-	lifetime Lifetime
-	guest    api.Module
+	runtime wazero.Runtime
+	code    wazero.CompiledModule
+	guest   api.Module
 }
 
 var _ base.Reconciler = (*Reconciler)(nil)
@@ -42,10 +33,7 @@ var _ base.Reconciler = (*Reconciler)(nil)
 // contains one base.State byte followed by a UTF-8 message, at most
 // 64 KiB in total. Keep it valid until the next call. The host copies
 // the message before reusing or closing the instance.
-func New(ctx context.Context, wasm []byte, lifetime Lifetime) (*Reconciler, error) {
-	if lifetime != Cold && lifetime != Warm {
-		return nil, errors.New("invalid WASM instance lifetime")
-	}
+func New(ctx context.Context, wasm []byte) (*Reconciler, error) {
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(1024).WithCloseOnContextDone(true))
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
@@ -65,7 +53,18 @@ func New(ctx context.Context, wasm []byte, lifetime Lifetime) (*Reconciler, erro
 		rt.Close(ctx)
 		return nil, errors.New("expected WASM exports memory, _initialize() and reconcile() -> i64")
 	}
-	return &Reconciler{runtime: rt, code: code, lifetime: lifetime}, nil
+	return &Reconciler{runtime: rt, code: code}, nil
+}
+
+// Destroy discards the current instance, if any. The next pass starts
+// with fresh memory and globals using the same compiled module.
+func (r *Reconciler) Destroy() error {
+	guest := r.guest
+	r.guest = nil
+	if guest == nil {
+		return nil
+	}
+	return guest.Close(context.Background())
 }
 
 // Close releases both the instance and its compiled code.
@@ -74,7 +73,8 @@ func (r *Reconciler) Close(ctx context.Context) error {
 	return r.runtime.Close(ctx)
 }
 
-// Reconcile runs one pass. Supply a context deadline to bound execution.
+// Reconcile reuses the guest until Destroy or a failed execution.
+// Supply a context deadline to bound execution.
 func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return base.Result{}, err
@@ -94,9 +94,8 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		r.guest = guest
 	}
 	result, err := run(ctx, r.guest)
-	if r.lifetime == Cold || err != nil {
-		r.guest.Close(ctx)
-		r.guest = nil
+	if err != nil {
+		r.Destroy()
 	}
 	return result, err
 }

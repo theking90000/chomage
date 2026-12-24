@@ -25,16 +25,12 @@ func TestReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	open := func(lifetime Lifetime) *Reconciler {
-		t.Helper()
-		r, err := New(ctx, code, lifetime)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { r.Close(context.Background()) })
-		return r
+	r, err := New(ctx, code)
+	if err != nil {
+		t.Fatal(err)
 	}
-	check := func(t *testing.T, r *Reconciler, count string) base.Result {
+	t.Cleanup(func() { r.Close(context.Background()) })
+	check := func(t *testing.T, count string) base.Result {
 		t.Helper()
 		got, err := r.Reconcile(ctx)
 		if err != nil || got != (base.Result{State: base.Converged, Message: count}) {
@@ -42,32 +38,37 @@ func TestReconcile(t *testing.T) {
 		}
 		return got
 	}
-	warm, cold := open(Warm), open(Cold)
-	first := check(t, warm, "1")
-	check(t, cold, "1")
-	check(t, warm, "2")
-	check(t, cold, "1")
+	first := check(t, "1")
+	check(t, "2")
 	if first.Message != "1" {
 		t.Fatal("result aliases guest memory")
 	}
+	previous := r.guest
+	if err := r.Destroy(); err != nil {
+		t.Fatal(err)
+	}
+	if !previous.IsClosed() {
+		t.Fatal("Destroy left the previous instance open")
+	}
+	check(t, "1")
 
 	// Inject faults into this instance only. A replacement must recover
 	// with a clean counter and no fault configuration.
 	for i, name := range []string{"trap", "empty", "out of bounds", "state", "UTF-8", "loop", "oversize"} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := warm.guest.ExportedFunction("set_mode").Call(ctx, uint64(i+1)); err != nil {
+			if _, err := r.guest.ExportedFunction("set_mode").Call(ctx, uint64(i+1)); err != nil {
 				t.Fatal(err)
 			}
 			callCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 			defer cancel()
-			got, err := warm.Reconcile(callCtx)
+			got, err := r.Reconcile(callCtx)
 			if err == nil || got != (base.Result{}) {
 				t.Fatalf("expected failure without a result, got %+v, %v", got, err)
 			}
 			if errors.Is(err, context.DeadlineExceeded) != (name == "loop") {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			check(t, warm, "1")
+			check(t, "1")
 		})
 	}
 }
