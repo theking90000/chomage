@@ -1,0 +1,55 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: approvalsets.authorization.chomage.dev
+spec:
+  group: authorization.chomage.dev
+  scope: Namespaced
+  names:
+    kind: ApprovalSet
+    plural: approvalsets
+    singular: approvalset
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          x-kubernetes-validations:
+            - rule: >-
+                !has(self.status) || (self.status.revision <= self.spec.revision &&
+                  self.status.claimed.isSorted())
+              message: Claims must be sorted and cannot refer to a future revision
+            - rule: >-
+                self.spec == oldSelf.spec
+                  ? has(self.status) && self.status.revision == self.spec.revision &&
+                    ((!has(oldSelf.status) || oldSelf.status.revision < self.spec.revision)
+                      ? self.status.claimed.size() == 1
+                      : self.status.claimed.size() == oldSelf.status.claimed.size() + 1 &&
+                        self.status.claimed + oldSelf.status.claimed == self.status.claimed)
+                  : self.spec.revision == oldSelf.spec.revision + 1 &&
+                    self.spec.document != oldSelf.spec.document &&
+                    has(self.status) == has(oldSelf.status) &&
+                    (!has(self.status) || self.status == oldSelf.status)
+              message: Insert one claim or advance one revision without changing claims
+          properties:
+            spec:
+              type: object
+              required: [revision, document]
+              properties:
+                revision: &revision {type: integer, minimum: 1, maximum: 9007199254740991}
+                document: {type: string, minLength: 1, maxLength: 524288}
+            status:
+              type: object
+              required: [revision, claimed]
+              properties:
+                revision: *revision
+                claimed:
+                  type: array
+                  x-kubernetes-list-type: set
+                  minItems: 1
+                  maxItems: 4096
+                  items: {type: string, maxLength: 32, pattern: '^[0-9a-f]{32}$'}
