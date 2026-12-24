@@ -32,7 +32,7 @@ Read the design, [ownership matrix](../OWNERSHIP.md) and public contracts of the
 
 For a missing runtime dependency, report the blocker on the affected resource and continue independent work. For a missing platform guarantee, link the prerequisite issue in the design, name the affected behavior and define a test for it. Keep shared changes in a separate PR. Never weaken the guarantee or add a special case to another Application.
 
-For [DNS](../../applications/dns/DESIGN.md), follow the independent packaging and validation requirements in [#77](https://github.com/theking90000/chomage/issues/77). Keep publication disabled until [#76](https://github.com/theking90000/chomage/issues/76) demonstrates fresh evidence of provider ownership, exact answers and withdrawal, plus safe startup after cluster loss.
+For [DNS](dns.md), follow the independent packaging and validation requirements in [#77](https://github.com/theking90000/chomage/issues/77). Keep publication disabled until [#76](https://github.com/theking90000/chomage/issues/76) demonstrates fresh evidence of provider ownership, exact answers and withdrawal, plus safe startup after cluster loss.
 
 ## 3. Keep the implementation together
 

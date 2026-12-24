@@ -1,6 +1,6 @@
 # Edge Application design
 
-**Status** — Proposed independently installed Application. This is the implementation specification for the first version. Publication follows the proposed [DNSRecord contract](../../applications/dns/DESIGN.md#dnsrecord).
+**Status** — Proposed independently installed Application. This is the implementation specification for the first version. Publication follows the proposed [DNSRecord contract](dns.md#dnsrecord).
 
 1. [Role and design decisions](#1-role-and-design-decisions)
 2. [CRDs and validation](#2-crds-and-validation)
