@@ -21,6 +21,8 @@ func TestReconcile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	t.Run("environment", func(t *testing.T) { testEnvironment(t, ctx, bin) })
+
 	r := native.New(bin)
 	defer r.Destroy()
 	var direct probe.Reconciler
@@ -54,4 +56,34 @@ func TestReconcile(t *testing.T) {
 		t.Fatalf("expected cancellation of blocked pass, got %v", err)
 	}
 	firstPass(waiting)
+}
+
+func testEnvironment(t *testing.T, ctx context.Context, bin string) {
+	child := native.New(bin, "environment")
+	defer child.Destroy()
+	var direct probe.Reconciler
+	offline := base.WithEnvironment(ctx, probe.Environment{Offline: true})
+	online := base.WithEnvironment(offline, probe.Environment{})
+	for _, r := range []base.Reconciler{&direct, child} {
+		if got, err := r.Reconcile(offline); err != nil || got.State != base.Blocked {
+			t.Fatalf("%T offline: got %+v, %v", r, got, err)
+		}
+		// The second pass omits the offline field but keeps the same process.
+		if got, err := r.Reconcile(online); err != nil || got.State != base.Pending {
+			t.Fatalf("%T online: got %+v, %v", r, got, err)
+		}
+	}
+	for _, invalid := range []context.Context{
+		base.WithEnvironment(offline, nil),
+		base.WithEnvironment(ctx, "wrong type"),
+	} {
+		if _, err := child.Reconcile(invalid); err == nil {
+			t.Fatal("accepted missing or invalid environment")
+		}
+	}
+	plain := native.New(bin)
+	defer plain.Destroy()
+	if _, err := plain.Reconcile(offline); err == nil {
+		t.Fatal("accepted an unexpected environment")
+	}
 }

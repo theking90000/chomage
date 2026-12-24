@@ -10,12 +10,19 @@ import (
 	"github.com/theking90000/chomage/base"
 )
 
+type Environment struct {
+	Offline bool `json:"offline,omitempty"`
+}
+
 type Reconciler struct {
 	passes int
 }
 
-func (r *Reconciler) Reconcile(context.Context) (base.Result, error) {
+func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	r.passes++
+	if env, ok := base.EnvironmentFrom[Environment](ctx); ok && env.Offline {
+		return base.Result{State: base.Blocked}, nil
+	}
 	switch r.passes {
 	case 1:
 		return base.Result{State: base.Unknown}, nil

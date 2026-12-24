@@ -20,6 +20,20 @@ type Reconciler interface {
 	Reconcile(context.Context) (Result, error)
 }
 
+type environmentKey struct{}
+
+// WithEnvironment derives a context with one explicit environment for this
+// pass. It replaces any inherited environment. Pass nil to clear it.
+func WithEnvironment(ctx context.Context, env any) context.Context {
+	return context.WithValue(ctx, environmentKey{}, env)
+}
+
+// EnvironmentFrom reports whether the pass has an environment of type E.
+func EnvironmentFrom[E any](ctx context.Context) (E, bool) {
+	env, ok := ctx.Value(environmentKey{}).(E)
+	return env, ok
+}
+
 // Result describes the outcome of a completed pass.
 type Result struct {
 	State   State

@@ -14,17 +14,42 @@ import (
 	"github.com/theking90000/chomage/base"
 )
 
+const maxMessage = 1 << 20 // 1 MiB per JSON line, including the newline.
+
 type reply struct {
 	Result *base.Result `json:",omitempty"`
 	Error  *string      `json:",omitempty"`
 }
 
-// Serve runs r once per request until EOF. Call it from main. Reserve stdin
-// and stdout for reconciliation and log to stderr. Replies must fit in 1 MiB.
+// Serve runs r without an explicit environment. Call it from main. Reserve
+// stdin and stdout for reconciliation and log to stderr.
 func Serve(r base.Reconciler) {
+	serve[struct{}](r, false)
+}
+
+// ServeWithEnvironment decodes a fresh environment of type E for each pass.
+// JSON null is reserved for Serve. Requests and replies must fit in 1 MiB.
+func ServeWithEnvironment[E any](r base.Reconciler) {
+	serve[E](r, true)
+}
+
+func serve[E any](r base.Reconciler, requireEnvironment bool) {
 	in, out := bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)
-	for in.Scan() && in.Text() == "reconcile" {
-		result, err := r.Reconcile(context.Background())
+	in.Buffer(nil, maxMessage)
+	for in.Scan() {
+		var env *E
+		err := json.Unmarshal(in.Bytes(), &env)
+		hasEnvironment := env != nil
+		if err != nil || hasEnvironment != requireEnvironment {
+			message := "invalid reconciliation environment"
+			out.Encode(reply{Error: &message})
+			return
+		}
+		ctx := context.Background()
+		if hasEnvironment {
+			ctx = base.WithEnvironment(ctx, *env)
+		}
+		result, err := r.Reconcile(ctx)
 		response := reply{Result: &result}
 		if err != nil {
 			message := err.Error()
@@ -47,7 +72,7 @@ type Reconciler struct {
 }
 
 // New selects a trusted executable running as the current user. The host
-// supplies an empty environment. Call Destroy when finished.
+// supplies an empty OS environment. Call Destroy when finished.
 func New(path string, args ...string) *Reconciler {
 	return &Reconciler{path: path, args: args}
 }
@@ -70,7 +95,7 @@ func (r *Reconciler) start() error {
 	}
 	r.cmd, r.in, r.out = cmd, in, out
 	r.replies = bufio.NewScanner(out)
-	r.replies.Buffer(nil, 1<<20) // Bound each JSON reply to 1 MiB.
+	r.replies.Buffer(nil, maxMessage)
 	return nil
 }
 
@@ -83,8 +108,9 @@ func (r *Reconciler) Destroy() {
 	}
 }
 
-// Reconcile requests one pass. Cancellation stops the process. A failed
-// pass is never replayed automatically because a write may have succeeded.
+// Reconcile sends only the explicit Base environment as JSON over stdin.
+// Cancellation stops the process. A failed pass is never replayed
+// automatically because a write may have succeeded.
 func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return base.Result{}, err
@@ -99,7 +125,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		process.Kill()
 		out.Close()
 	})
-	result, err := r.call()
+	result, err := r.call(ctx)
 	stop()
 	err = cmp.Or(ctx.Err(), err)
 	if err != nil {
@@ -109,8 +135,16 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return result, nil
 }
 
-func (r *Reconciler) call() (base.Result, error) {
-	if _, err := io.WriteString(r.in, "reconcile\n"); err != nil {
+func (r *Reconciler) call(ctx context.Context) (base.Result, error) {
+	env, _ := base.EnvironmentFrom[any](ctx)
+	data, err := json.Marshal(env)
+	if err != nil {
+		return base.Result{}, errors.New("cannot encode reconciliation environment")
+	}
+	if len(data) >= maxMessage {
+		return base.Result{}, errors.New("reconciliation request exceeds 1 MiB")
+	}
+	if _, err := r.in.Write(append(data, '\n')); err != nil {
 		return base.Result{}, err
 	}
 	if !r.replies.Scan() {

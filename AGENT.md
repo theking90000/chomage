@@ -65,11 +65,21 @@ Keep the runner responsible for driving rounds and the native runtime
 responsible for executing subprocesses. Neither needs to know which
 packages are present or how to interpret their configuration.
 
-Keep initialization data in memory. Running a reconciler must leave no
+Each pass can carry one explicit environment. Use `base.WithEnvironment`
+to supply or replace it and `base.EnvironmentFrom[E]` to retrieve it.
+Forwarding a context also forwards its environment. Before invoking a
+child, select what it may receive. Pass nil to clear the environment.
+
+Keep native runtime imports in executable entry points. Register a child
+with `native.ServeWithEnvironment[E]` or use `native.Serve` when it needs
+no explicit environment. The native runtime sends one JSON line per pass
+over stdin. JSON null means no environment. Only the subprocess boundary
+requires JSON serialization.
+
+Keep the environment in memory. Running a reconciler must leave no
 runtime files or other incidental state on the host. Do not synchronize
 through files, temporary directories or shared memory. Keep credentials
-out of command arguments, logs and results. How to pass opaque inputs to
-an independently compiled child remains open.
+out of command arguments, logs and results.
 
 ## Reconcile in rounds
 
@@ -106,7 +116,7 @@ The server can live across passes. Its inventory and status can disappear
 on exit. Use the Kubernetes API and CRD format so the same clients can
 work against an established Kubernetes API. Support only the features
 we need. The current file-based kubeconfig handoff is a prototype that
-violates the in-memory initialization requirement.
+violates the in-memory environment requirement.
 
 Distinguish initial access from discovery. A child needs a way to reach
 the API before it can read any resource. Once connected, independent
