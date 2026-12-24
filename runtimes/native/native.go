@@ -28,7 +28,8 @@ func Serve(r base.Reconciler) {
 }
 
 // ServeWithEnvironment decodes a fresh environment of type E for each pass.
-// JSON null is reserved for Serve. Requests and replies must fit in 1 MiB.
+// Use json.RawMessage to forward requests, including null (no environment).
+// Requests and replies must fit in 1 MiB.
 func ServeWithEnvironment[E any](r base.Reconciler) {
 	serve[E](r, true)
 }
@@ -40,7 +41,8 @@ func serve[E any](r base.Reconciler, requireEnvironment bool) {
 		var env *E
 		err := json.Unmarshal(in.Bytes(), &env)
 		hasEnvironment := env != nil
-		if err != nil || hasEnvironment != requireEnvironment {
+		_, forwarding := any(env).(*json.RawMessage)
+		if err != nil || (!forwarding && hasEnvironment != requireEnvironment) {
 			message := "invalid reconciliation environment"
 			out.Encode(reply{Error: &message})
 			return
