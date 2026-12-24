@@ -39,16 +39,46 @@ reconciler's internals, invocation order or execution history. Continue
 independent work when a dependency is unavailable.
 
 Separate authority to observe, act and delegate. A notification prompts
-another observation and grants no authority. The CLI is a client. A
-distribution selects initial implementations and supplies an entry point.
-Keep domain workflows out of that composition. Establish initial trust
-independently of the system being reconciled.
+another observation and grants no authority. The CLI is a client. Establish
+initial trust independently of the system being reconciled.
+
+## Compose reconcilers recursively
+
+A distribution selects the initial reconcilers, their arrangement and the
+conditions they need to start. It can be as small as a shell invocation
+running two independent reconcilers. Resources, Applications and Git are
+all optional. Keep domain workflows out of the distribution.
+
+A parent can itself implement `base.Reconciler` and reconcile a whole
+subtree. Its caller uses the same contract as for a leaf. No separate
+distribution interface is needed. Children can be linked into the same
+executable or supplied as independent executables unknown at compile time.
+The initial tree can grow through reconciliation. For example, Applications
+can derive its children from Application declarations.
+
+Let each parent establish and maintain the environment it provides to its
+children. It owns the lifetime of the processes and services it starts,
+including cleanup when a child is withdrawn or the parent stops. Tree
+position alone grants no authority and provides no security isolation.
+
+Keep the runner responsible for driving rounds and the native runtime
+responsible for executing subprocesses. Neither needs to know which
+packages are present or how to interpret their configuration.
+
+Keep initialization data in memory. Running a reconciler must leave no
+runtime files or other incidental state on the host. Do not synchronize
+through files, temporary directories or shared memory. Keep credentials
+out of command arguments, logs and results. How to pass opaque inputs to
+an independently compiled child remains open.
 
 ## Reconcile in rounds
 
-One pass invokes one reconciler. One round gives every available reconciler
-a pass, in any order. If any pass returns `Pending`, run another full round,
-including reconcilers that previously reported `Converged`.
+One pass invokes one reconciler. A composite gives each available child
+one pass, in any order, and combines the outcomes with its own. Propagate
+`Pending` up the tree so the outermost runner repeats the **whole round**,
+including siblings that previously reported `Converged`. Never loop inside
+a subtree waiting for a sibling to establish a prerequisite. Preserve
+errors and unresolved conditions in the report.
 
 - Return `Pending` when you change a condition that could affect another
   pass, even if your own work is complete. Also return it when you can make
@@ -64,10 +94,25 @@ including reconcilers that previously reported `Converged`.
 
 ## Resources design
 
-Use the Kubernetes CRD format and support only the features we need.
-Start with an in-memory provider for local runs. Its inventory and status
-can disappear on exit. Keep the provider contract implementable by a
-future Kubernetes integration. Reuse existing mechanisms where they fit.
+Parameterize Resources by the children it hosts. One distribution might
+select Filesystem and Applications, another Git and Applications, and a
+third Filesystem and Machine. The same Resources implementation must work
+with all three without knowing those children by name. Two Resources
+parents in one tree can maintain independent inventories.
+
+For local runs, Resources maintains an authenticated in-memory API server
+and supplies its children with the connection configuration they need.
+The server can live across passes. Its inventory and status can disappear
+on exit. Use the Kubernetes API and CRD format so the same clients can
+work against an established Kubernetes API. Support only the features
+we need. The current file-based kubeconfig handoff is a prototype that
+violates the in-memory initialization requirement.
+
+Distinguish initial access from discovery. A child needs a way to reach
+the API before it can read any resource. Once connected, independent
+reconcilers discover and exchange domain information exclusively through
+resources. Do not add a parallel registry or use reconciliation results
+to relay credentials or domain data.
 
 For example, the Machine reconciler maintains its own ResourceDefinition.
 The YAML reconciler publishes declarations it can validate and reports
