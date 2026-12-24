@@ -40,8 +40,10 @@ Resources keeps the kubeconfig in memory and passes it to the child in
 in the JSON field `kubeconfig`. Pass the bytes to
 `clientcmd.RESTConfigFromKubeConfig` to configure `client-go`.
 
-When embedding Resources in Go, supply one `base.Reconciler` through
-`base.WithEnvironment`.
+When embedding Resources in Go, import
+`github.com/theking90000/chomage/packages/resources/server`, pass one child
+to `server.Reconciler` through `base.WithEnvironment` and call its
+`Destroy()` method when finished.
 
 **Anyone with the kubeconfig has full access to the local inventory.**
 Accept only trusted child commands. The inventory disappears when Resources

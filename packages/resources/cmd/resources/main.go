@@ -7,12 +7,12 @@ import (
 	"slices"
 
 	"github.com/theking90000/chomage/base"
-	"github.com/theking90000/chomage/packages/resources"
+	"github.com/theking90000/chomage/packages/resources/server"
 	"github.com/theking90000/chomage/runtimes/native"
 )
 
 func main() {
-	var r resources.Reconciler
+	var r server.Reconciler
 	defer r.Destroy()
 	var child native.Reconciler
 	defer child.Destroy()

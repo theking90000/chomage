@@ -1,5 +1,5 @@
-// Package resources reconciles the local, ephemeral CRD API server.
-package resources
+// Package server reconciles the local, ephemeral CRD API server.
+package server
 
 import (
 	"bytes"
@@ -14,12 +14,8 @@ import (
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/resources"
 )
-
-// Environment gives one child access to the local Resources API.
-type Environment struct {
-	Kubeconfig []byte `json:"kubeconfig"`
-}
 
 // Reconciler owns one server across passes. Call Destroy when finished.
 type Reconciler struct {
@@ -58,7 +54,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		return base.Result{}, err
 	}
 
-	env := Environment{Kubeconfig: bytes.Clone(r.config)}
+	env := resources.Environment{Kubeconfig: bytes.Clone(r.config)}
 	result, err := child.Reconcile(base.WithEnvironment(ctx, env))
 	if err != nil {
 		return base.Result{}, err
