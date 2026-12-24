@@ -3,8 +3,6 @@ package main
 import (
 	"os"
 	"unsafe"
-
-	"github.com/theking90000/chomage/base"
 )
 
 var (
@@ -20,11 +18,11 @@ func setMode(value uint32) { mode = value }
 func reconcile() uint64 {
 	passes++
 	// Check isolation afresh. Only the diagnostic depends on retained state.
-	state := base.Converged
+	tag := byte(3) // Converged
 	if _, present := os.LookupEnv("CHOMAGE_TEST_HOST"); present || len(os.Args) > 1 {
-		state = base.Blocked
+		tag = 2 // Blocked
 	}
-	result = [2]byte{byte(state), '0' + passes}
+	result = [2]byte{tag, '0' + passes}
 	switch mode {
 	case 1:
 		panic("trap")
@@ -41,6 +39,9 @@ func reconcile() uint64 {
 		}
 	case 7:
 		return 65537
+	case 8:
+		result[0] = 4 // Execution error without a message.
+		return uint64(uintptr(unsafe.Pointer(&result[0])))<<32 | 1
 	}
 	return uint64(uintptr(unsafe.Pointer(&result[0])))<<32 | uint64(len(result))
 }

@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"unicode/utf8"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/runtimes/wasm/internal/abi"
 )
 
 // Reconciler owns one compiled guest. Call its methods serially.
@@ -30,9 +30,10 @@ var _ base.Reconciler = (*Reconciler)(nil)
 // Each instance exports memory, _initialize() and reconcile() -> i64.
 // After initialization, each reconcile call returns the byte offset in
 // the high 32 bits and the byte length in the low 32 bits. The record
-// contains one base.State byte followed by a UTF-8 message, at most
-// 64 KiB in total. Keep it valid until the next call. The host copies
-// the message before reusing or closing the instance.
+// begins with one byte (0 Unknown, 1 Pending, 2 Blocked, 3 Converged,
+// 4 execution error), followed by a UTF-8 message, at most 64 KiB in
+// total. Keep it valid until the next call. Go reactors can delegate
+// this protocol to the guest package.
 func New(ctx context.Context, wasm []byte) (*Reconciler, error) {
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(1024).WithCloseOnContextDone(true))
@@ -109,12 +110,12 @@ func run(ctx context.Context, guest api.Module) (base.Result, error) {
 		return base.Result{}, fmt.Errorf("call reconcile: %w", err)
 	}
 	offset, length := uint32(values[0]>>32), uint32(values[0])
-	if length == 0 || length > 64<<10 {
+	if length == 0 || length > abi.MaxSize {
 		return base.Result{}, fmt.Errorf("invalid WASM result length %d", length)
 	}
 	data, ok := guest.ExportedMemory("memory").Read(offset, length)
-	if !ok || base.State(data[0]) > base.Converged || !utf8.Valid(data[1:]) {
+	if !ok {
 		return base.Result{}, errors.New("invalid WASM result")
 	}
-	return base.Result{State: base.State(data[0]), Message: string(data[1:])}, nil
+	return abi.Decode(data)
 }
