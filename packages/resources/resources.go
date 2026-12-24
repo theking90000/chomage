@@ -2,63 +2,82 @@
 package resources
 
 import (
-	"cmp"
+	"bytes"
 	"context"
+	"errors"
+	"os"
+	"time"
+
+	client "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/typed/apiextensions/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/theking90000/chomage/base"
 )
 
-// ServerState describes the availability of the local CRD API.
-type ServerState uint8
-
-const (
-	Unknown ServerState = iota // Includes a server that may still be starting.
-	Absent
-	Serving
-)
-
-// Reconciler maintains a local API server for the lifetime of the host.
+// Reconciler owns one server for the lifetime of the native process.
 type Reconciler struct {
-	// Probe reports Serving only after verifying the intended server's
-	// CRD API. A failed connection alone cannot establish absence.
-	Probe func(context.Context) (ServerState, error)
-	// Launch must recheck ownership, authority and absence before starting.
-	Launch func(context.Context) error
+	Kubeconfig string
+	config     []byte
 }
 
-func (r Reconciler) observe(ctx context.Context) (ServerState, error) {
+func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
-		return Unknown, err
-	}
-	state, err := r.Probe(ctx)
-	return state, cmp.Or(err, ctx.Err())
-}
-
-func (r Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	if r.Probe == nil || r.Launch == nil {
-		return base.Result{State: base.Blocked, Message: "Local API server is not configured"}, nil
-	}
-	state, err := r.observe(ctx)
-	if err != nil {
 		return base.Result{}, err
 	}
-	if state == Serving {
-		return base.Result{State: base.Converged, Message: "API server is serving"}, nil
+	if r.Kubeconfig == "" {
+		return base.Result{State: base.Blocked, Message: "Provide -kubeconfig in a private session directory"}, nil
 	}
-	if state == Absent {
-		if err := r.Launch(ctx); err != nil {
-			return base.Result{}, err
+	state := base.Converged
+	info, err := os.Lstat(r.Kubeconfig)
+	if errors.Is(err, os.ErrNotExist) {
+		if r.config == nil {
+			r.config, err = start(context.Background())
+			if err != nil {
+				return base.Result{}, err
+			}
 		}
-		state, err = r.observe(ctx)
+		file, err := os.OpenFile(r.Kubeconfig, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
 			return base.Result{}, err
 		}
-		switch state {
-		case Serving:
-			return base.Result{State: base.Pending, Message: "API server started and is serving"}, nil
-		case Absent:
-			return base.Result{State: base.Blocked, Message: "API server is absent after launch"}, nil
+		_, err = file.Write(r.config)
+		if err := errors.Join(err, file.Close()); err != nil {
+			return base.Result{}, err
 		}
+		state = base.Pending
+	} else if err != nil {
+		return base.Result{}, err
+	} else if r.config == nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return base.Result{State: base.Blocked, Message: "Use a fresh private kubeconfig path"}, nil
 	}
-	return base.Result{State: base.Unknown, Message: "Cannot verify API server state"}, nil
+
+	data, err := os.ReadFile(r.Kubeconfig)
+	if err != nil {
+		return base.Result{}, err
+	}
+	if !bytes.Equal(data, r.config) {
+		return base.Result{State: base.Blocked, Message: "Session kubeconfig has changed"}, nil
+	}
+	cfg, err := clientcmd.RESTConfigFromKubeConfig(data)
+	if err != nil {
+		return base.Result{}, err
+	}
+	api, err := client.NewForConfig(cfg)
+	if err != nil {
+		return base.Result{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err = wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		return api.RESTClient().Get().AbsPath("/readyz").Do(ctx).Error() == nil, nil
+	})
+	if err != nil {
+		return base.Result{}, err
+	}
+	if _, err := api.CustomResourceDefinitions().List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
+		return base.Result{}, err
+	}
+	return base.Result{State: state, Message: "Local CRD API is serving"}, nil
 }
