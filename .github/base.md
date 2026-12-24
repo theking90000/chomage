@@ -3,9 +3,9 @@
 **Working hypothesis.** Independently published reconcilers can share a
 resource contract and a reconciliation contract. The same reconciler could
 run once on an external host for bootstrap or recovery, then continuously
-on a long-lived host. WebAssembly (WASM) is the first candidate to explore
-for running these reconcilers before Kubernetes exists. The runtime and
-framework remain open.
+on a long-lived host. The native runtime runs a trusted executable and
+reuses the process across passes. A fresh process must be able to resume
+from current observations.
 
 ## Boundaries
 
@@ -41,7 +41,7 @@ outcome, a fresh run must be able to observe and compare again before retrying.
 
 - What is the least information a resource must carry for a different host
   to resume reconciliation safely?
-- Can a WASM host enforce separate capabilities to observe, act and delegate
-  without giving a reconciler ambient access to the host?
+- Which capabilities can a host restrict when a reconciler runs under
+  the same operating system account?
 - Would a signed approval limited to a specific effect and time window be
   sufficient? How should a host handle changed evidence or a repeated request?

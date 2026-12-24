@@ -1,9 +1,11 @@
-// Package probe exercises the same reconciler natively and in a reactor.
+// Package probe exercises the same reconciler directly and in a subprocess.
 package probe
 
 import (
 	"context"
 	"errors"
+	"os"
+	"time"
 
 	"github.com/theking90000/chomage/base"
 )
@@ -18,6 +20,9 @@ func (r *Reconciler) Reconcile(context.Context) (base.Result, error) {
 	case 1:
 		return base.Result{State: base.Unknown}, nil
 	case 2:
+		if len(os.Args) > 1 && os.Args[1] == "wait" {
+			time.Sleep(time.Minute)
+		}
 		return base.Result{State: base.Pending, Message: "waiting…"}, nil
 	case 3:
 		return base.Result{State: base.Blocked, Message: "no access"}, nil
