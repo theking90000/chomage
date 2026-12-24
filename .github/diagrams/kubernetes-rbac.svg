@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="624" viewBox="0 0 960 624" role="img" aria-labelledby="title description">
+  <title id="title">Who can grant the read?</title>
+  <desc id="description">The writer and admission webhook separately verify the same approval, request, identity and API. The Kubernetes API checks the writer and asks the webhook before accepting each write. Normal reads use native RBAC without invoking the webhook.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#3e566c"/></marker>
+    <marker id="blue" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#154d95"/></marker>
+    <marker id="teal" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#006e63"/></marker>
+  </defs>
+  <g font-family="DejaVu Sans,Arial,sans-serif">
+    <rect x="1" y="1" width="958" height="622" rx="18" fill="#f6f9fc" stroke="#cad8e2" stroke-width="1.5"/>
+    <rect x="26" y="23" width="45" height="34" rx="8" fill="#102d49"/>
+    <text x="48.5" y="46" font-size="19" font-weight="700" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans Mono,monospace">01</text>
+    <text x="87" y="49" font-size="26" font-weight="700" fill="#10283e" text-anchor="start">Who can grant the read?</text>
+    <!-- Current evidence from Resources -->
+    <rect x="26" y="80" width="908" height="79" rx="12" fill="#e8f1fe" stroke="#b3cde9" stroke-width="1.5"/>
+    <text x="480" y="111" font-size="20" font-weight="700" fill="#154d95" text-anchor="middle">Current approval, request and verified relationships</text>
+    <text x="480" y="138" font-size="17" font-weight="400" fill="#203e58" text-anchor="middle">The writer and the webhook check the same facts independently.</text>
+    <path d="M184 160V206" stroke="#154d95" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#blue)"/>
+    <path d="M776 160V206" stroke="#154d95" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#blue)"/>
+    <!-- Separate authorities -->
+    <rect x="26" y="211" width="284" height="179" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="168" y="247" font-size="21" font-weight="700" fill="#10283e" text-anchor="middle">RBAC writer</text>
+    <text x="168" y="280" font-size="18" font-weight="400" fill="#203e58" text-anchor="middle">Proposes one exact</text>
+    <text x="168" y="306" font-size="18" font-weight="400" fill="#203e58" text-anchor="middle">Role or RoleBinding</text>
+    <rect x="60" y="337" width="216" height="28" rx="14" fill="#e8f1fe"/>
+    <text x="168" y="356.5" font-size="15" font-weight="700" fill="#154d95" text-anchor="middle">CANNOT APPROVE</text>
+    <rect x="369" y="211" width="222" height="179" rx="12" fill="#102d49"/>
+    <text x="480" y="245" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">Kubernetes API</text>
+    <text x="480" y="283" font-size="17" font-weight="400" fill="#d4e4f6" text-anchor="middle">Checks the writer</text>
+    <text x="480" y="310" font-size="17" font-weight="400" fill="#d4e4f6" text-anchor="middle">and requests an</text>
+    <text x="480" y="337" font-size="17" font-weight="400" fill="#d4e4f6" text-anchor="middle">admission decision</text>
+    <rect x="650" y="211" width="284" height="179" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="792" y="247" font-size="21" font-weight="700" fill="#10283e" text-anchor="middle">Admission webhook</text>
+    <text x="792" y="280" font-size="18" font-weight="400" fill="#203e58" text-anchor="middle">Verifies the exact right</text>
+    <text x="792" y="306" font-size="18" font-weight="400" fill="#203e58" text-anchor="middle">and intended recipient</text>
+    <rect x="678" y="337" width="228" height="28" rx="14" fill="#d9f3eb"/>
+    <text x="792" y="356.5" font-size="15" font-weight="700" fill="#006e63" text-anchor="middle">CANNOT WRITE RBAC</text>
+    <path d="M312 300H364" stroke="#154d95" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#blue)"/>
+    <path d="M593 280H645" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <path d="M648 324H596" stroke="#006e63" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#teal)"/>
+    <path d="M480 391V435" stroke="#006e63" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#teal)"/>
+    <rect x="26" y="439" width="908" height="71" rx="12" fill="#d9f3eb" stroke="#a8ddd0" stroke-width="1.5"/>
+    <text x="480" y="468" font-size="20" font-weight="700" fill="#006e63" text-anchor="middle">Only an authorized change takes effect</text>
+    <text x="480" y="493" font-size="17" font-weight="400" fill="#203e58" text-anchor="middle">If the webhook cannot verify the change, the API rejects it.</text>
+    <!-- Enforcement at read time -->
+    <rect x="26" y="530" width="908" height="70" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="49" y="558" font-size="18" font-weight="700" fill="#10283e" text-anchor="start">Later reads use Kubernetes RBAC directly.</text>
+    <text x="49" y="584" font-size="17" font-weight="400" fill="#3e566c" text-anchor="start">The webhook is not called again. Access can outlast the approval until removal.</text>
+  </g>
+</svg>
