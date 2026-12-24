@@ -27,28 +27,26 @@ func Serve(r base.Reconciler) {
 	serve[struct{}](r, false)
 }
 
-// ServeWithEnvironment decodes a fresh environment of type E for each pass.
-// Use json.RawMessage to forward requests, including null (no environment).
+// ServeWithEnvironment decodes an optional environment of type E per pass.
+// JSON null calls r without an environment. Only r decides if one is required.
 // Requests and replies must fit in 1 MiB.
 func ServeWithEnvironment[E any](r base.Reconciler) {
 	serve[E](r, true)
 }
 
-func serve[E any](r base.Reconciler, requireEnvironment bool) {
+func serve[E any](r base.Reconciler, allowEnvironment bool) {
 	in, out := bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)
 	in.Buffer(nil, maxMessage)
 	for in.Scan() {
 		var env *E
 		err := json.Unmarshal(in.Bytes(), &env)
-		hasEnvironment := env != nil
-		_, forwarding := any(env).(*json.RawMessage)
-		if err != nil || (!forwarding && hasEnvironment != requireEnvironment) {
+		if err != nil || (env != nil && !allowEnvironment) {
 			message := "invalid reconciliation environment"
 			out.Encode(reply{Error: &message})
 			return
 		}
 		ctx := context.Background()
-		if hasEnvironment {
+		if env != nil {
 			ctx = base.WithEnvironment(ctx, *env)
 		}
 		result, err := r.Reconcile(ctx)

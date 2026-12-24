@@ -15,12 +15,17 @@ type Environment struct {
 }
 
 type Reconciler struct {
-	passes int
+	Required bool
+	passes   int
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	r.passes++
-	if env, ok := base.EnvironmentFrom[Environment](ctx); ok && env.Offline {
+	env, ok := base.EnvironmentFrom[Environment](ctx)
+	if !ok && r.Required {
+		return base.Result{}, errors.New("probe requires environment")
+	}
+	if env.Offline {
 		return base.Result{State: base.Blocked}, nil
 	}
 	switch r.passes {
