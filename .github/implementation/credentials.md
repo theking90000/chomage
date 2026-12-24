@@ -179,6 +179,12 @@ identity to this exact verified recipient assignment. If the provider offers no 
 require an equivalent independently verified binding to the exact material. Do not
 silently substitute an account name.
 
+A [delegated grant](authorization.md#inherit-restrictions-by-intersection) can add
+conditions, but must preserve these checks on the final recipient. Permission to arrange
+delivery cannot replace permission to receive or open the material. Authenticate the grant
+chain through the selected source. A trust decision about a publisher does not establish
+custody.
+
 A standing approval may cover replacements under that owner while the required
 observations agree. The owner selects the version in its own authoritative resource. The
 publisher reads back the committed record and checks the authorized producer. The verifier
@@ -196,8 +202,8 @@ producer or provider evidence cannot authorize a new disclosure.
 
 Use the [Authorization](../authorization.md) checker with the following domain-owned
 actions. Scope every target to the current trust domain. Only the owner may map its own
-stable purpose to a provider account. A signer approving a package installation does not
-inherently approve possession of that account’s credential.
+stable purpose to a provider account. Approval of a package installation alone confers no
+right to that account’s credential.
 
 | Caller | Check | Exact target and effect |
 |---|---|---|

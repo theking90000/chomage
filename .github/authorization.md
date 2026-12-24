@@ -1,108 +1,74 @@
 # Authorization
 
-**Design proposal.** An action is allowed when a current approval covers it and the caller
-satisfies the relationships that approval requires.
-
-The owner of each relationship verifies it. The owner of each action enforces it.
-Authorization checks whether their evidence satisfies the approval.
-
-![A standing approval, verified relationship and authenticated request feed the same check. The action owner enforces the decision.](authorization/boundary.svg)
+**Design proposal.** Give someone a permission and decide whether they may use it, pass it
+on, or both. Anyone allowed to delegate can make the same decision for others within the
+limits they received.
 
 Authorization is optional and can itself ship as a package. Its model has no concept of a
-package, registry or installation.
+package, Registry or installation.
+
+![How approvals, verified relationships and action owners work together](authorization/boundary.svg)
 
 See [Kubernetes RBAC](kubernetes-rbac.md), [Credentials](credentials.md),
-[Cryptography](cryptography.md) and the [implementation guide](implementation/authorization.md).
+[Cryptography](cryptography.md) and the
+[implementation guide](implementation/authorization.md).
 
-## What an approval covers
+## Three concepts
 
-| Concept | Fields | Who supplies it |
+| Concept | Meaning |
+|---|---|
+| Capability | An action and its target. The owner defines both. |
+| Relationship | A verified fact connecting a subject to an object. |
+| Grant | A protected resource giving a subject authority over a capability. |
+
+## Establish authority
+
+Every chain starts with an independently authorized Grant. It identifies the subject, the
+capability or approved family of capabilities, and whether the subject may use or delegate
+it.
+
+The authority can supply its decisions through protected, authenticated policy or sign
+them for distribution. Signatures are optional. The chosen source must establish
+authenticity and freshness. An unavailable source never authorizes accepting a weaker
+alternative.
+
+Protect current decisions against replay, including during recovery. If their freshness
+cannot be established, privileged operations must stop.
+
+## Delegate a permission
+
+| `use` | `delegate` | What the holder can do |
 |---|---|---|
-| Capability | `action`, `target` | The owner defines the operation and its target. |
-| Relationship | `subject`, `relation`, `object` | A trusted verifier observes the fact. |
-| Grant | `parent`, `subject`, `capability` | Authorization derives it from current approvals and evidence. |
+| Yes | No | Exercise the capability. |
+| No | Yes | Give others permission to exercise it or delegate it further. |
+| Yes | Yes | Exercise the capability and pass it on. |
 
-A **standing approval** determines which capabilities may be granted, which relationships
-qualify a recipient and whose observations count for each relationship and object.
+Delegation alone is powerful. Someone who can choose who receives access may be able to
+direct a recipient they control to exercise it.
 
-Start with current rules signed by an independently trusted authority. Protect the current
-approval revision against replay, including during recovery, and block privileged actions
-until its freshness is established. Permission to publish and read observations must exist
-independently of the rights they establish.
+Each child names exactly one parent by its stable identity. Authenticate the issuer as the
+parent’s holder and verify the parent permits delegation. Protect the accepted Grant
+against unauthorized changes.
+
+A child inherits the parent’s capability and restrictions. It may narrow the capability or
+add requirements. It cannot remove inherited limits.
+
+There is no need to predict future recipients, relationships or the number of delegation
+steps.
+
+## Keep requirements attached to the right subject
+
+A requirement on a holder continues to apply to that holder throughout the chain. If a
+team leader can delegate only while leading the team, every Grant issued under that
+authority depends on their continued leadership.
+
+A requirement on the recipient applies to whoever ultimately exercises the capability or
+receives access in another system. If only team members may read a collection, every
+delegation preserves that restriction.
+
+An `issuer` requirement can restrict delegation to team leads at every step.
 
 ## Verify a relationship
-
-Any package can define actions and relationships within its own domain. The owner defines
-what a relationship means and how to verify it.
-
-Where Resources is available, reconcilers exchange verified observations only through
-Resources. The verifier publishes a protected `Relationship`. The three fields describe the
-observed fact. Resources authenticates the publisher and protects its identity, verified
-inputs and evidence lifetime separately from those fields.
-
-The verifier rechecks the relationship and renews its evidence, confirms absence or reports
-uncertainty. Evidence expires or becomes invalid when its inputs change.
-
-The action owner supplies current observations to `Check`. The checker performs no I/O and
-executes no provider code.
-
-The verifier must identify the actual recipient or capability at each step.
-The relation and object must match the approval exactly. Preparing access before
-the recipient starts requires a protected, exclusive identity assignment and an
-authenticated, authorized request for that exact recipient and right.
-
-Verifying a relationship gives the verifier no permission to exercise or pass on the
-resulting capability.
-
-## Pass a permission on
-
-An approval can let a recipient exercise a capability, pass it on, or both. It determines
-who qualifies at each successive step.
-
-Exercising the permission requires explicit authority to use it. Every step requires current
-eligibility and a matching request or authorized handoff. Every inherited restriction
-continues to apply. A recipient cannot skip a step, introduce another step or create a
-cycle.
-
-One complete path must authorize the requested action on the requested target. Separate
-paths cannot contribute pieces of a permission that neither grants independently.
-
-## Check a request
-
-The decision is a pure function.
-
-```text
-Check(recipient, capability, evidence) → Allowed, Blocked or Unknown
-```
-
-At use, authenticate the recipient. Preparing access establishes no proof of
-identity. Each owner checks direct and indirect effects against current approvals,
-verified relationships and mandatory protections.
-
-| Result | Meaning |
-|---|---|
-| `Allowed` | A complete path authorizes the effect and all mandatory protections pass. |
-| `Blocked` | The effect exceeds the approval or violates a protection. |
-| `Unknown` | Required evidence is missing or too old to establish the answer. |
-
-Both `Blocked` and `Unknown` prevent execution. An unrelated incomplete path cannot
-invalidate a complete one.
-
-## Example — Applications from a trusted Registry
-
-> Let Applications from this Registry list Machines when they request access. Include future Applications and releases.
-
-![Applications verifies Inventory’s origin, Authorization matches that evidence to the request, and Resources enforces the read.](authorization/relationship.svg)
-
-Resources defines `resources.example/list` and owns the `machines` collection. Applications
-defines `applications.example/fromRegistry`.
-
-The administrator approves a rule called `inventory-reads`. It permits listing the
-collection when Applications verifies that the caller comes from `trusted-registry`.
-
-Inventory requests the read. Applications resolves the exact release artifact, verifies its
-origin against the approved source and confirms the workload uses that artifact. It
-publishes the following relationship through Resources.
 
 ```yaml
 subject: inventory
@@ -110,42 +76,30 @@ relation: applications.example/fromRegistry
 object: trusted-registry
 ```
 
-The example uses readable names. The actual evidence identifies the verified workload and
-release. Identical YAML published by Inventory or evidence covering a different release
-cannot qualify.
+The approval determines whose observations count for a particular relation and object. The
+three fields alone cannot establish who observed the fact.
 
-Resources supplies the authenticated caller, requested capability and current evidence to
-`Check`. The rule requires the caller’s `applications.example/fromRegistry` relationship
-with `trusted-registry` under Applications’ protected identity. Authorization can now derive
-the Grant.
+The verifier publishes a protected `Relationship` through Resources. Resources
+authenticates the publisher and protects its identity, verified inputs and evidence
+lifetime separately from the three fields.
 
-```yaml
-parent: inventory-reads
-subject: inventory
-capability:
-  action: resources.example/list
-  target: machines
-```
+The verifier rechecks the relationship when its inputs change. Confirmed absence rules out
+a path that requires it. Missing or expired evidence leaves that path uncertain.
 
-`parent` identifies the approval or preceding Grant. Nobody has to write Grants. A saved
-Grant can explain a decision but cannot serve as a credential.
+Permission to verify a relationship gives no right to exercise or delegate the resulting
+capability. Permission to delegate a capability gives no right to appoint a trusted
+verifier.
 
-Resources checks the authenticated caller against that decision before allowing the read.
-Inventory may use the permission but cannot delegate it.
-
-A new release must qualify independently. If another Application requests the same read and
-qualifies, it receives access automatically. Neither change requires another administrator
-decision.
-
-The same mechanism can use team membership verified by a directory without introducing teams
-into Authorization.
+Reconcilers exchange observations through Resources. Authorization receives verified
+evidence directly and executes no provider code.
 
 ## Include future operations
 
-A standing approval can cover future operations. A new verifier may supply
-evidence within independently approved limits. The trusted verifier checks it
-and remains responsible for confirming the relationship. Permission to pass
-on a capability never includes permission to trust another verifier.
+Any package can introduce actions and relationships within its own domain. Their owners
+define their meaning. Other domains retain control over the effects they provide.
+
+A standing approval can cover a family of operations. The trusted verifier can establish
+that a new capability belongs to that family using the same relationship model.
 
 ```yaml
 subject: {action: backup.example/snapshot, target: inventory-data}
@@ -153,48 +107,90 @@ relation: backup.example/belongsTo
 object: approved-backups
 ```
 
-The backup relationship qualifies the snapshot operation. A separate verified relationship
-must establish that the caller owns `inventory-data`. The verifier checks that the
-repository permits only new backups at the approved destination. An action’s name or prefix
-alone grants nothing.
+A separate relationship can establish that the recipient owns the dataset.
+
+A new verifier may supply evidence within independently approved limits. The trusted
+verifier checks that evidence and remains responsible for confirming the relationship. An
+operation’s name alone proves nothing.
+
+## Example — Let Applications list Machines
+
+An administrator chooses Access to allocate permission to list Machines. The administrator
+requires every recipient to come from a trusted Registry.
+
+The starting Grant `root-reads` gives Access permission to delegate
+`resources.example/list` on `machines`. Access cannot perform the read.
+
+![Access grants Inventory a read after Applications verifies its origin](authorization/relationship.svg)
+
+Applications resolves Inventory’s exact release, verifies its origin against the approved
+Registry and confirms the workload identity assigned to it. Applications publishes the
+relationship shown above.
+
+Access can now issue this Grant.
+
+```yaml
+apiVersion: authorization.chomage.dev/v1
+kind: Grant
+metadata:
+  name: inventory-read
+spec:
+  parent: root-reads
+  subject: inventory
+  use: true
+  delegate: false
+```
+
+Inventory inherits the capability and recipient requirement from its parent. It may list
+Machines but cannot delegate that permission.
+
+The example uses readable names. Reusing the name Inventory cannot transfer access. A new
+release must qualify against its actual code and identity.
+
+Access can issue another Grant to Capacity under the same approval. It can also authorize
+another allocator to make further decisions within those limits. Neither requires another
+administrator decision.
+
+## Check the actual effect
+
+```text
+Check(recipient, capability, evidence) → Allowed, Blocked or Unknown
+```
+
+The checker performs no I/O. Each owner supplies current evidence and checks the actual
+effects of a change, including indirect effects.
+
+Follow each Grant to its starting authority. Verify the issuer and delegation permission
+at every step, all inherited requirements and the final recipient’s permission to use the
+capability. Reject cycles.
+
+One complete live chain suffices. Separate chains cannot contribute pieces of a permission
+that neither establishes independently.
+
+Mandatory protections apply across all chains. A proven prohibition blocks the operation.
+Missing evidence yields `Unknown` when it could change the decision. Both `Blocked` and
+`Unknown` prevent execution.
+
+Authenticate the recipient at use. Preparing access before the recipient starts requires a
+protected, exclusive identity assignment and an authorized request for that exact
+recipient and capability.
 
 ## Reconcile access
 
-When access must be maintained in another system, reconcile it like any other resource.
+Compare authorized access with observed rights. Apply verified differences conditionally
+and recheck after writes. Remove owned access only when every justification has failed or
+a shared prerequisite has ended. Verify cleanup authority independently. Denying a request
+or losing evidence never justifies removal on its own.
 
-```text
-observe requested and existing access
-for each request or existing right:
-    evaluate every path and mandatory check
-    a proven failure defeats uncertainty within a path
-    if the requested change is authorized:
-        apply only verified differences against the observed revision
-    else if requested, record Blocked or Unknown
-    if all justifications fail or a shared prerequisite has ended:
-        verify current ownership and independent cleanup authority
-        remove only proven obsolete access
-    record Pending after writes or for immediate work
-return Pending > Blocked > Unknown > Converged
-```
+## Withdraw authority
 
-Stop on cancellation and report operational errors separately. Remove only owned access
-proven obsolete. Verify convergence before reporting success. A converged pass writes
-nothing.
-
-## Withdraw at the source
-
-Withdraw the request, approval or qualifying relationship at its source. When a step ceases
-to qualify, its Grant and dependent Grants disappear. Another complete path may
-independently preserve access.
-
-Confirmed absence rules out that path. Missing evidence cannot justify a new grant or prove
-that access should be deleted.
+Revoking a Grant invalidates every chain that depends on it. Revoking the starting Grant
+invalidates all its descendants. An independent chain may still justify access.
 
 External permissions can remain effective until removal completes. Verify their removal
-independently. Operations requiring immediate withdrawal must pass through a live check with
-no alternate access path.
+independently. Immediate withdrawal requires a live check with no alternate access path.
 
-Routine changes within an approval proceed unattended. The owner capable of
-destroying data must stop if recoverability is unknown. Before dispatching an
-irreversible change, it must atomically claim approval for that exact change
-so no other attempt can use it.
+Routine changes within an approval proceed unattended. The owner capable of destroying
+irreplaceable data must establish recoverability or require approval for the exact
+irreversible change. If recoverability is unknown, stop. Claim one-use approval atomically
+before dispatch and verify uncertain outcomes before attempting another change.

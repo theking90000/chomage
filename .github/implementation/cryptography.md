@@ -26,8 +26,8 @@ decryption service.
 No API endpoint accepts arbitrary content for signing or opening. The caller must enforce
 current authority before a private operation and before dispatching its result. The
 library enforces handle type, identity, scope, lifetime and data integrity. Do not import
-Authorization from Cryptography. Authorization needs public verification to establish its
-first decision.
+Authorization from Cryptography. The signed source needs public verification to establish
+its first decision.
 
 ### Dependencies
 
@@ -309,6 +309,13 @@ remote disclosure.
 
 ## Signatures
 
+Use this adapter only for inputs whose independently configured source requires
+signatures. Root publication and one-use confirmation may choose different sources. The
+[direct source](authorization.md#authenticate-the-two-inputs) needs no signer, DSSE
+envelope or signature verification. It requires authenticated publisher provenance and
+equivalent freshness checks. Never infer the source from incoming bytes or retry a
+rejected signature as direct input.
+
 Use [DSSE v1](https://github.com/dsse-lf/dsse/blob/master/protocol.md) envelopes over
 **exact bytes** from the reviewing owner. The supported signing profile is one pinned
 Ed25519 signer per envelope. No key discovery, certificate chain processing or threshold
@@ -316,13 +323,13 @@ policy is required.
 
 | Decision | Required authenticated payload type |
 |---|---|
-| Standing approvals | `application/vnd.chomage.approval-set.v1+json` |
+| Current root grants | `application/vnd.chomage.approval-set.v1+json` |
 | One-use authorization | `application/vnd.chomage.confirmation.v1+json` |
 
-The [Authorization contract](../authorization.md) owns the meaning of the body and its
-acceptance rules. Keep this table at the signing and verification call sites. The library
-treats the approved type and bytes as opaque. Never take the expected type or issuer
-identity from the received envelope.
+The [Authorization adapter](authorization.md#root-authority) owns the meaning of the body
+and its acceptance rules. Keep this table at the signing and verification call sites. The
+library treats the approved type and bytes as opaque. Never take the expected type or
+issuer identity from the received envelope.
 
 1. At trusted review time, validate the entire typed decision and freeze its bytes.
    Present exactly that decision to the operator. Reject changes after review. A daemon
@@ -411,6 +418,7 @@ pinned packages. No master keys, test passwords or private encodings belong in f
 
 | Scenario | Expected result |
 |---|---|
+| Direct source for roots and confirmations | Check protected decisions without a signing key. Never accept unsigned input on a signed route |
 | Only recovery material present | Recover selected records offline without ever loading the signer |
 | Signing file unlocked alone | A typed statement can be signed. No recovery opener becomes accessible |
 | Two independently generated roles | Distinct public pins and role-specific handle capabilities |

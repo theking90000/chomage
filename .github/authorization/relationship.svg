@@ -12,8 +12,8 @@
     <text x="87" y="49" font-size="26" font-weight="700" fill="#10283e" text-anchor="start">Why Inventory qualifies</text>
     <!-- One standing approval for present and future callers -->
     <rect x="26" y="79" width="908" height="79" rx="12" fill="#e8f1fe" stroke="#bdcfeb" stroke-width="1.5"/>
-    <text x="45" y="109" font-size="19" font-weight="700" fill="#154d95" text-anchor="start">Standing approval</text>
-    <text x="45" y="137" font-size="18" font-weight="400" fill="#203e58" text-anchor="start">Allow listing Machines when Applications verifies the approved Registry as the source.</text>
+    <text x="45" y="109" font-size="19" font-weight="700" fill="#154d95" text-anchor="start">Root Grant to Access</text>
+    <text x="45" y="137" font-size="18" font-weight="400" fill="#203e58" text-anchor="start">Access may delegate listing Machines to apps from the approved Registry.</text>
     <!-- Both inputs come from outside Authorization -->
     <rect x="26" y="181" width="439" height="120" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
     <text x="245.5" y="215" font-size="20" font-weight="700" fill="#10283e" text-anchor="middle">Applications verifies the release</text>
@@ -27,7 +27,7 @@
     <path d="M714.5 302v31" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
     <!-- Decision and enforcement -->
     <rect x="26" y="338" width="908" height="92" rx="12" fill="#102d49"/>
-    <text x="480" y="374" font-size="21" font-weight="700" fill="#ffffff" text-anchor="middle">Authorization matches the fact to the request</text>
+    <text x="480" y="374" font-size="21" font-weight="700" fill="#ffffff" text-anchor="middle">Access issues Inventory a child Grant.</text>
     <text x="480" y="404" font-size="18" font-weight="400" fill="#deedfd" text-anchor="middle">Same subject, trusted verifier, required relationship and approved target.</text>
     <path d="M480 431v31" stroke="#006e63" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#teal)"/>
     <rect x="26" y="466" width="908" height="80" rx="12" fill="#d9f3eb" stroke="#a8ddd0" stroke-width="1.5"/>
