@@ -1,8 +1,0 @@
-apiVersion: http.example.org/v1alpha1
-kind: HTTPMessage
-metadata:
-  name: hello
-spec:
-  message: Hello!
-  translations:
-    fr: Bonjour !

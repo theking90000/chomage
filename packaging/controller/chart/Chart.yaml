@@ -1,5 +1,0 @@
-apiVersion: v2
-name: operator
-description: Run a Chomage resource controller
-type: application
-version: 1.3.0

@@ -1,5 +1,0 @@
-apiVersion: v2
-name: updater
-description: Reconcile Chomage update policies
-type: application
-version: 1.0.0
