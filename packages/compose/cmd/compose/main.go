@@ -2,7 +2,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 
 	"github.com/theking90000/chomage/packages/compose"
@@ -16,5 +15,5 @@ func main() {
 		defer child.Destroy()
 		group = append(group, child)
 	}
-	native.ServeWithEnvironment[json.RawMessage](group)
+	native.Serve(group)
 }

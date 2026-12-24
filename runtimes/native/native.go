@@ -3,6 +3,7 @@ package native
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -21,35 +22,30 @@ type reply struct {
 	Error  *string      `json:",omitempty"`
 }
 
-// Serve runs r without an explicit environment. Call it from main. Reserve
-// stdin and stdout for reconciliation and log to stderr.
+// Serve passes the environment to r as json.RawMessage. JSON null means
+// no explicit environment.
 func Serve(r base.Reconciler) {
-	serve[struct{}](r, false)
+	ServeFunc(func(ctx context.Context, data json.RawMessage) (base.Result, error) {
+		if string(data) != "null" {
+			ctx = base.WithEnvironment(ctx, data)
+		}
+		return r.Reconcile(ctx)
+	})
 }
 
-// ServeWithEnvironment decodes an optional environment of type E per pass.
-// JSON null calls r without an environment. Only r decides if one is required.
-// Requests and replies must fit in 1 MiB.
-func ServeWithEnvironment[E any](r base.Reconciler) {
-	serve[E](r, true)
-}
-
-func serve[E any](r base.Reconciler, allowEnvironment bool) {
+// ServeFunc passes each valid JSON request, including null, to reconcile.
+// Reserve stdin and stdout for requests and replies of at most 1 MiB each.
+func ServeFunc(reconcile func(context.Context, json.RawMessage) (base.Result, error)) {
 	in, out := bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)
 	in.Buffer(nil, maxMessage)
 	for in.Scan() {
-		var env *E
-		err := json.Unmarshal(in.Bytes(), &env)
-		if err != nil || (env != nil && !allowEnvironment) {
+		if !json.Valid(in.Bytes()) {
 			message := "invalid reconciliation environment"
 			out.Encode(reply{Error: &message})
 			return
 		}
-		ctx := context.Background()
-		if env != nil {
-			ctx = base.WithEnvironment(ctx, *env)
-		}
-		result, err := r.Reconcile(ctx)
+		data := bytes.Clone(bytes.TrimSpace(in.Bytes()))
+		result, err := reconcile(context.Background(), data)
 		response := reply{Result: &result}
 		if err != nil {
 			message := err.Error()

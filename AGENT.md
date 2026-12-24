@@ -70,11 +70,11 @@ to supply or replace it and `base.EnvironmentFrom[E]` to retrieve it.
 Forwarding a context also forwards its environment. Before invoking a
 child, select what it may receive. Pass nil to clear the environment.
 
-Keep native runtime imports in executable entry points. Register a child
-with `native.ServeWithEnvironment[E]` or use `native.Serve` when it needs
-no explicit environment. The native runtime sends one JSON line per pass
-over stdin. JSON null means no environment. Only the subprocess boundary
-requires JSON serialization.
+Keep native runtime imports in executable entry points. Use `native.Serve`
+to pass an opaque JSON environment through unchanged. Use `native.ServeFunc`
+when the entry point needs to decode it. The native runtime sends one JSON
+line per pass over stdin. JSON null means no environment. Only the
+subprocess boundary requires JSON serialization.
 
 Keep the environment in memory. Running a reconciler must leave no
 runtime files or other incidental state on the host. Do not synchronize

@@ -61,10 +61,12 @@ func TestReconcile(t *testing.T) {
 func testEnvironment(t *testing.T, ctx context.Context, bin string) {
 	child := native.New(bin, "environment")
 	defer child.Destroy()
+	relay := native.New(bin, "forward")
+	defer relay.Destroy()
 	var direct probe.Reconciler
 	offline := base.WithEnvironment(ctx, probe.Environment{Offline: true})
 	online := base.WithEnvironment(offline, probe.Environment{})
-	for _, r := range []base.Reconciler{&direct, child} {
+	for _, r := range []base.Reconciler{&direct, child, relay} {
 		if got, err := r.Reconcile(offline); err != nil || got.State != base.Blocked {
 			t.Fatalf("%T offline: got %+v, %v", r, got, err)
 		}
@@ -83,10 +85,5 @@ func testEnvironment(t *testing.T, ctx context.Context, bin string) {
 	defer required.Destroy()
 	if _, err := required.Reconcile(ctx); err == nil || err.Error() != "probe requires environment" {
 		t.Fatalf("expected the probe's own error, got %v", err)
-	}
-	plain := native.New(bin)
-	defer plain.Destroy()
-	if _, err := plain.Reconcile(offline); err == nil {
-		t.Fatal("accepted an unexpected environment")
 	}
 }
