@@ -70,11 +70,6 @@ func MarkerName(domain, recordType string) string {
 	return strings.ReplaceAll(TXTPrefix, "%{record_type}", strings.ToLower(recordType)) + domain
 }
 
-func (z Zone) MarkerValue(domain, recordType string) string {
-	return "\"heritage=external-dns,external-dns/owner=" + z.OwnerID() +
-		",external-dns/resource=crd/" + z.Namespace() + "/" + z.ChildName(domain, recordType) + "\""
-}
-
 // Set describes one complete union. An explicit [] requests verification of
 // absence. A missing targets field is never interpreted as a withdrawal.
 type Set struct {

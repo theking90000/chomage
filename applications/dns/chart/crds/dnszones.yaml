@@ -54,7 +54,6 @@ spec:
               type: object
               properties:
                 zoneID: {type: string}
-                ownerID: {type: string}
                 verifiedUntil: {type: string, format: date-time}
                 observedGeneration:
                   type: integer

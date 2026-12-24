@@ -27,6 +27,8 @@ spec:
         - name: dns
           image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
           env:
+            - name: DECLARATION_NAMESPACE
+              value: {{ .Values.declarationNamespace | quote }}
             - name: INSTALLATION_ID
               value: {{ .Values.installationID | quote }}
           resources:
@@ -39,17 +41,10 @@ spec:
             capabilities:
               drop: ["ALL"]
           volumeMounts:
-            - name: credentials
-              readOnly: true
-              mountPath: /var/run/dns/credentials
             - name: api
               readOnly: true
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
       volumes:
-        - name: credentials
-          secret:
-            secretName: dns-credentials
-            optional: true
         - name: api
           projected:
             sources:

@@ -3,5 +3,8 @@ image:
   repository: ""
   digest: ""
 
+# Namespace authorized for the two public DNS declarations.
+declarationNamespace: ""
+
 # Supply a stable, nonsecret UUIDv4 in the Application. Never generate one here.
 installationID: ""

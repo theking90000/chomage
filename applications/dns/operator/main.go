@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 )
@@ -25,10 +26,14 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	installationID := os.Getenv("INSTALLATION_ID")
+	namespace := os.Getenv("DECLARATION_NAMESPACE")
+	if len(validation.IsDNS1123Label(namespace)) != 0 {
+		log.Fatal("DECLARATION_NAMESPACE must name a single authorized namespace")
+	}
+	dns := controller{namespace: namespace, installationID: os.Getenv("INSTALLATION_ID")}
 	for {
 		delay := 15 * time.Second
-		changed, err := Reconcile(ctx, client, installationID, time.Now())
+		changed, err := dns.reconcile(ctx, client, time.Now())
 		if changed && err == nil {
 			delay = 250 * time.Millisecond
 		} else if err != nil && ctx.Err() == nil {

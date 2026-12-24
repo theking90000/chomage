@@ -152,7 +152,7 @@ func TestMovePreservesPriorSource(t *testing.T) {
 	if d := compare(); d.Action != "Create" || d.Key != third {
 		t.Fatal("lost prior targets on second move", d)
 	}
-	src.Namespace = api.Namespace
+	src.Namespace = "declarations"
 	i.Sources[next] = src
 	if compare().Action != "Blocked" {
 		t.Fatal("trusted a source in the declaration namespace")

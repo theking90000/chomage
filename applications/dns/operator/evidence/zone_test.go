@@ -14,8 +14,7 @@ var zone = Zone{
 
 func TestRecoveredIdentity(t *testing.T) {
 	const name = "www.example.org"
-	const marker = `"heritage=external-dns,external-dns/owner=chomage-fe93e4e642095c533e4ad7f028201221,external-dns/resource=crd/chomage-dns-fe93e4e642095c533e4ad7f028201221/dns-11773d713acab0e75b41eaa75fc8141b"`
-	if zone.MarkerValue(name, "A") != marker || MarkerName(name, "A") != "_chomage-a.www.example.org" ||
+	if zone.OwnerID() != "chomage-fe93e4e642095c533e4ad7f028201221" || MarkerName(name, "A") != "_chomage-a.www.example.org" ||
 		MarkerName(zone.Domain, "AAAA") != "_chomage-aaaa.example.org" || zone.ChildName(name, "A") == zone.ChildName(name, "AAAA") {
 		t.Fatal("incorrect ExternalDNS registry identity")
 	}

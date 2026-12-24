@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,28 +20,18 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/theking90000/chomage/applications/dns/api"
-	"github.com/theking90000/chomage/applications/dns/operator/evidence"
 	"github.com/theking90000/chomage/applications/dns/operator/plan"
 )
 
-// Use the real dynamic client and simulate the ExternalDNS provider boundary.
-func TestPublication(t *testing.T) {
+// Exercise the real dynamic client with an isolated CRD source. Only the
+// independent read-only evidence is simulated, never a provider write.
+func TestDelegatedSource(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	profile := sourceZone()
 	id := profile.InstallationID
-	z := api.DNSZone{ObjectMeta: metav1.ObjectMeta{Name: "example", UID: "zone", Namespace: api.Namespace, ResourceVersion: "1", Generation: 1, Finalizers: []string{finalizer}}, Spec: api.ZoneSpec{Provider: profile.Provider, Domain: profile.Domain, Key: "opaque-example"}}
-	w := writer{directory: t.TempDir()}
-	if err := os.WriteFile(filepath.Join(w.directory, z.Spec.Key), []byte(t.Name()), 0600); err != nil {
-		t.Fatal(err)
-	}
-	ns := &unstructured.Unstructured{}
-	ns.SetAPIVersion("v1")
-	ns.SetKind("Namespace")
-	ns.SetName(profile.Namespace())
-	ns.SetUID("ns")
-	ns.SetAnnotations(map[string]string{ownerAnnotation: profile.OwnerID()})
+	z := api.DNSZone{ObjectMeta: metav1.ObjectMeta{Name: "example", UID: "zone", Namespace: "declarations", ResourceVersion: "1", Generation: 1, Finalizers: []string{finalizer}}, Spec: api.ZoneSpec{Provider: profile.Provider, Domain: profile.Domain, Key: "opaque-example"}}
 	domain := "www.example.org"
-	r := api.DNSRecord{ObjectMeta: metav1.ObjectMeta{Name: "web", UID: "record", Namespace: api.Namespace, ResourceVersion: "2", Generation: 1}, Spec: api.RecordSpec{Domain: domain, Type: "A", Value: "192.0.2.1"}}
+	r := api.DNSRecord{ObjectMeta: metav1.ObjectMeta{Name: "web", UID: "record", Namespace: "declarations", ResourceVersion: "2", Generation: 1}, Spec: api.RecordSpec{Domain: domain, Type: "A", Value: "192.0.2.1"}}
 	encode := func(v any) []byte {
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -67,13 +55,11 @@ func TestPublication(t *testing.T) {
 		var target *unstructured.Unstructured
 		var kind, version string
 		switch {
-		case strings.Contains(path, "/dnszones"):
+		case strings.HasPrefix(path, "/apis/dns.chomage.dev/v1/namespaces/declarations/dnszones"):
 			target, kind, version = zone, "DNSZone", "dns.chomage.dev/v1"
-		case strings.Contains(path, "/dnsrecords"):
+		case strings.HasPrefix(path, "/apis/dns.chomage.dev/v1/namespaces/declarations/dnsrecords"):
 			target, kind, version = record, "DNSRecord", "dns.chomage.dev/v1"
-		case path == "/api/v1/namespaces/"+profile.Namespace():
-			target = ns
-		case strings.Contains(path, "/dnsendpoints"):
+		case strings.HasPrefix(path, "/apis/externaldns.k8s.io/v1alpha1/namespaces/"+profile.Namespace()+"/dnsendpoints"):
 			target, kind, version = child, "DNSEndpoint", endpointResource.GroupVersion().String()
 		default:
 			t.Fatal("unexpected resource", path)
@@ -138,107 +124,65 @@ func TestPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	key := plan.Key{ZoneUID: string(z.UID), Domain: domain, Type: "A"}
+	expiry := now.Add(time.Minute)
 	answers := []string{}
-	revision := 0
-	foreign := false
-	w.read = func(ctx context.Context, want evidence.Zone, credential []byte) (evidence.Zone, []evidence.Set, string, error) {
-		if want.Provider != profile.Provider || string(credential) != t.Name() {
-			t.Fatal("wrong credential or provider")
+	d := controller{namespace: "declarations", installationID: id}
+	d.evidence = func(context.Context, []api.DNSZone, []api.DNSRecord) (plan.Snapshot, error) {
+		data := plan.Observation{Targets: answers}
+		if child != nil {
+			data.UID = string(child.GetUID())
+			data.Version = child.GetResourceVersion()
 		}
-		var sets = []evidence.Set{}
-		if len(answers) > 0 {
-			marker := profile.MarkerValue(domain, "A")
-			if foreign {
-				marker = "foreign"
-			}
-			sets = []evidence.Set{{Domain: domain, Type: "A", Targets: answers}, {Domain: evidence.MarkerName(domain, "A"), Type: "TXT", Targets: []string{marker}}}
-		}
-		return profile, sets, strconv.Itoa(revision), nil
+		return plan.Snapshot{ValidUntil: expiry, Bindings: map[string]plan.Binding{key.ZoneUID: {Generation: z.Generation, Zone: profile, ValidUntil: expiry}}, Owned: map[plan.Key]plan.Observation{key: data}}, nil
 	}
-	w.apply = func(ctx context.Context, zone evidence.Zone, credential []byte, rev string, before, after []evidence.Set) error {
-		if child == nil || zone != profile || rev != strconv.Itoa(revision) || !slices.Equal(before[0].Targets, answers) || foreign {
-			t.Fatal("unverified provider update")
-		}
-		_, src, err := decodeSource(child, profile, string(z.UID))
-		if err != nil || !slices.Equal(after[0].Targets, plan.Targets(src.Active)) || !slices.Equal(after[1].Targets, pair(profile, plan.Key{Domain: domain, Type: "A"}, after[0].Targets)[1].Targets) {
-			t.Fatal("wrong publication")
-		}
-		answers = after[0].Targets
-		revision++
-		return nil
-	}
-	run := func() error { _, err := w.reconcile(t.Context(), c, id, now); return err }
+	run := func() error { _, err := d.reconcile(t.Context(), c, now); return err }
 	step := func() {
 		t.Helper()
 		if err := run(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	sync := func(want ...string) {
+	source := func(want ...string) {
 		t.Helper()
-		if !slices.Equal(want, answers) {
-			t.Fatal("wrong provider answers", answers)
+		_, src, err := decodeSource(child, profile, key.ZoneUID)
+		if err != nil || !slices.Equal(plan.Targets(src.Active), want) {
+			t.Fatal("unexpected source", src, err)
 		}
-		step()
 	}
-	step() // pin external identity
-	step() // protect
+	ready := func() bool {
+		var status api.Status
+		if err := json.Unmarshal(encode(record.Object["status"]), &status); err != nil {
+			t.Fatal(err)
+		}
+		return len(status.Conditions) == 1 && status.Conditions[0].Status == "True" && status.VerifiedUntil != nil
+	}
+	step() // protect the record
 	if run() == nil || child == nil {
 		t.Fatal("expected interrupted creation")
 	}
+	source("192.0.2.1")
+	child.Object["status"] = map[string]any{"observedGeneration": int64(1)}
 	step()
-	sync("192.0.2.1")
-	step()
-	ready := func() bool {
-		var s api.Status
-		if err := json.Unmarshal(encode(record.Object["status"]), &s); err != nil {
-			t.Fatal(err)
-		}
-		return s.Zone != nil && s.Zone.ZoneID == profile.ZoneID && s.VerifiedUntil != nil && s.Conditions[0].Status == "True"
+	if ready() {
+		t.Fatal("source acknowledgement claimed publication")
 	}
+	answers = []string{"192.0.2.1"}
+	step()
 	if !ready() {
-		t.Fatal("missing publication proof", record.Object["status"])
+		t.Fatal("missing verified status")
 	}
 	count := writes
 	step()
 	if count != writes {
-		t.Fatal("converged pass wrote", count, writes)
+		t.Fatal("wrote after convergence")
 	}
-	// Restore only an exact surviving set with the original owner.
-	child = nil
-	answers = []string{"192.0.2.9"}
-	step()
-	if child != nil || ready() || revision != 1 {
-		t.Fatal("adopted mismatched recovery")
-	}
-	answers = []string{"192.0.2.1"}
-	step()
-	if child == nil {
-		t.Fatal("source not reconstructed")
-	}
-	step()
-	if !ready() || revision != 1 {
-		t.Fatal("recovery unexpectedly changed provider")
-	}
-	answers = []string{"192.0.2.9"}
-	revision++
-	foreign = true
-	step()
-	if ready() || revision != 2 {
-		t.Fatal("accepted foreign ownership")
-	}
-	foreign = false
-	step()
-	sync("192.0.2.1") // drift repair
 	record.SetGeneration(2)
-	record.Object["spec"].(map[string]any)["value"] = "192.0.2.5"
-	step() // supersede this request before the writer publishes it
-	record.SetGeneration(3)
 	record.Object["spec"].(map[string]any)["value"] = "192.0.2.2"
 	step()
-	step()
-	sync("192.0.2.2")
-	step()
+	source("192.0.2.2")
+	answers = []string{"192.0.2.2"}
+	step() // acknowledge retired contribution
 	step()
 	if !ready() {
 		t.Fatal("update not verified")
@@ -246,14 +190,21 @@ func TestPublication(t *testing.T) {
 	deleted := metav1.NewTime(now)
 	record.SetDeletionTimestamp(&deleted)
 	step()
+	source()
+	child.Object["status"] = map[string]any{"observedGeneration": int64(3)}
 	step()
-	if len(record.GetFinalizers()) == 0 {
-		t.Fatal("premature release")
+	if child == nil || len(record.GetFinalizers()) == 0 {
+		t.Fatal("premature cleanup")
 	}
-	sync()
+	answers = nil // unknown, not absence
+	step()
+	if child == nil || len(record.GetFinalizers()) == 0 {
+		t.Fatal("unknown was treated as absence")
+	}
+	answers = []string{}
 	step()
 	step()
 	if child != nil || len(record.GetFinalizers()) != 0 {
-		t.Fatal("withdrawal not verified")
+		t.Fatal("verified withdrawal not completed")
 	}
 }

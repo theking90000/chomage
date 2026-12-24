@@ -1,6 +1,6 @@
 # DNS
 
-The [DNS controller](operator/) reconciles A, AAAA, TXT, CNAME and SRV sets through the [ExternalDNS provider interface](operator/webhook/). The [verification checks](VERIFICATION.md) cover the pinned executable with its in-memory provider. Live provider and cluster verification remain outstanding.
+The [DNS controller](operator/) groups A, AAAA, TXT, CNAME and SRV contributions into DNSEndpoints. ExternalDNS owns publication and withdrawal. The [verification checks](VERIFICATION.md) describe what has been exercised locally and what still blocks publication.
 
 The [user guide](docs/README.md) defines the intended behavior. For [DNS implementation #77](https://github.com/theking90000/chomage/issues/77), verify these outcomes before claiming delivery.
 
@@ -31,7 +31,7 @@ spec:
   value: 1.1.1.1
 ```
 
-Flux syncs the declaration into `chomage-apps`. DNS selects the zone, checks the claim and reports `status.proposal.targets: ["1.1.1.1"]`. Once protected, the contribution enters the zone’s DNSEndpoint. Readiness requires fresh evidence of the provider’s exact owned set. Delegation, cached answers and service health are separate questions.
+Flux syncs the declaration into the configured declaration namespace. DNS selects the zone, checks the claim and reports `status.proposal.targets: ["1.1.1.1"]`. Once protected, the contribution enters the zone’s DNSEndpoint. Readiness requires fresh evidence of the provider’s exact owned set. Delegation, cached answers and service health are separate questions.
 
 Changing `value` to `1.0.0.1` replaces the sole answer. To publish both, keep the first declaration and add a second one.
 
@@ -50,7 +50,7 @@ DNS maintains one A set with targets `[1.0.0.1, 1.1.1.1]`. An AAAA declaration f
 
 ## 2. CRDs and validation
 
-Both kinds are namespaced in `chomage-apps`, served and stored at `dns.chomage.dev/v1`, with required object specs and status subresources. Identity is group, kind and name. References are same-namespace names of a fixed kind. Use DNS-1035 labels up to 63 characters for resource names and references. Resolve live UIDs before acting. Reusing a name never transfers ownership.
+Both kinds are namespaced in the namespace configured by `declarationNamespace`, served and stored at `dns.chomage.dev/v1`, with required object specs and status subresources. Identity is group, kind and name. References are same-namespace names of a fixed kind. Use DNS-1035 labels up to 63 characters for resource names and references. Resolve live UIDs before acting. Reusing a name never transfers ownership.
 
 ### DNSRecord
 
@@ -132,9 +132,7 @@ Readers require a live object, current generation and unexpired positive evidenc
 
 ### ExternalDNS
 
-The [Containerfile](Containerfile) packages the pinned ExternalDNS executable. The [operator](operator/writer.go) starts it in [webhook server mode](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/controller/execute.go) on loopback. DNS reads the complete provider inventory, verifies ownership and sends explicit changes through ExternalDNS. Provider selection, normalization and provider API calls belong to ExternalDNS.
-
-DNS maintains the spec and protected membership of each namespaced `externaldns.k8s.io/v1alpha1` DNSEndpoint. The operator reads these objects itself. The webhook server has no autonomous polling loop. With both example A declarations the derived spec is
+Use the [CRD source](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/sources/crd.md) exclusively. DNS owns each namespaced `externaldns.k8s.io/v1alpha1` DNSEndpoint’s spec and protected membership. ExternalDNS reads the children and updates their status. With both example A declarations the derived spec is
 
 ```yaml
 spec:
@@ -146,29 +144,23 @@ spec:
 
 Translate canonical values to the target syntax of the pinned release. Each distinct answer contributes one target. Never expose provider flags or registry annotations in DNSRecord.
 
-The [provider process](operator/webhook/process.go) receives its provider, domain and zone filters as fixed arguments. DNS checks each adjusted endpoint before submitting a change.
-
 ### Writer scope and ownership
 
-Run one ExternalDNS process at a time in the isolated DNS Pod. Reserve the managed sets and markers for one writer. ExternalDNS has no portable atomic compare-and-swap operation. A competing writer can invalidate a comparison between the final read and the provider write.
+Each verified binding requires one writer using the [pinned image](chart/Chart.yaml). Scope its CRD source to the dedicated, pre-existing namespace with `--source=crd` and `--namespace`. Set `--provider`, `--zone-id-filter` and `--domain-filter` from the verified binding. Limit managed types to those verified for that provider.
 
-Use the format of the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md) with a stable, unique owner ID derived from a recoverable installation identity and verified zone identity. Preserve an installation UUIDv4 in the Application’s Git values. [Derive](operator/evidence/zone.go) the owner ID and source namespace from that UUID, provider, account, zone ID and exact apex. Keep the namespace distinct from both declarations and workloads. Reserve `_chomage-%{record_type}.` for registry markers and reject wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
+Use `--registry=txt` for the [TXT registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/txt.md). Set `--txt-owner-id` to a stable identifier derived from a recoverable installation identity and verified zone identity. Preserve an installation UUIDv4 in the Application’s Git values. [Derive](operator/evidence/zone.go) the owner ID and source namespace from that UUID, provider, account, zone ID and exact apex. Keep the namespace distinct from both declarations and workloads. Reserve `_chomage-%{record_type}.` for registry markers and reject wildcard names. Never adopt foreign sets, even if answers match. The [CRD registry](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/docs/registry/crd.md) relies on cluster state and misses external drift.
 
-Withdrawal requires an explicitly emptied owned source. DNS sends only the affected answer set and marker to ExternalDNS. A failed inventory read, missing namespace or unverified replacement cannot authorize a deletion. Reconstruct missing sources only when every surviving marker and answer matches the current authorized declarations.
+With `--policy=sync`, ExternalDNS withdraws owned answers and markers when DNS empties a protected source. An incomplete source can also cause deletion. Keep the writer stopped during recovery until the complete inventory and ownership have been verified.
 
 ### Evidence required before enabling publication
 
-`DNSEndpoint.status.observedGeneration` acknowledges observation only. Neither endpoint deletion nor a public DNS lookup proves provider-side cleanup. Never renew `verifiedUntil` from these signals alone.
+`DNSEndpoint.status.observedGeneration` acknowledges a source read. Provider verification must cover the exact owned answers and TXT marker, or the absence of both, for the current source UID and revision. A lookup or a deleted child cannot establish ownership or cleanup.
 
-The DNS controller reads the selected provider through ExternalDNS. An explicit withdrawal requires both answers and marker to be absent. A partial source list, unexpected marker, changed observation or expired result blocks verification.
-
-ExternalDNS owns provider-specific retries. DNS checks the observed revision before each submission and re-observes after any result. A partially applied change that leaves unmatched answers or markers blocks automatic cleanup.
+The deployed controller has no trusted source of these observations. It reports `Ready=Unknown` with `EvidenceUnavailable` for otherwise valid proposals. It leaves finalizers and DNSEndpoints untouched. The chart deploys no writer. [#76](https://github.com/theking90000/chomage/issues/76) tracks verification of publication, withdrawal and recovery.
 
 ### Credential custody
 
-Generic delivery projects approved [opaque Keys](../../docs/resources/core/key.md) as entries named after each Key in the read-only `dns-credentials` Secret in the isolated workload namespace. The chart mounts it at `/var/run/dns/credentials`. The operator never requests Secrets from Kubernetes. Each [Key](docs/resources/dns-zone.md) specifies the approved provider, account, hosted zone, apex and ExternalDNS environment. Only the selected environment is passed to the child process. The operator suppresses its output and rechecks the credential before publication.
-
-ExternalDNS has no common account or hosted-zone discovery API. The approved Key supplies those identities. Require zone-scoped access and check the returned record names against the apex. Persist `status.ownerID` on the zone to reject identity changes during rotation. A successful provider read cannot independently attest the account ID.
+Only the approved ExternalDNS writer receives the zone-scoped credential. DNS uses the [Key](../../docs/resources/core/key.md) name as a reference. A missing, replaced or unreadable Key invalidates the binding until reverified.
 
 ## 4. Operator and reconciliation
 
@@ -176,9 +168,9 @@ The [operator](operator/operator.go) builds the [plan](operator/plan/plan.go), v
 
 | Reconciler | Primary object and triggers | Authorized writes | Convergence |
 | --- | --- | --- | --- |
-| DNS zone | DNSZone, mounted credential and provider inventory | Zone status, cleanup finalizer and protected source namespace | Approved identity pinned and provider readable |
+| DNS zone | DNSZone, verified binding and provider inventory | Zone status and cleanup finalizer | Approved identity pinned and provider readable |
 | DNS publication | DNSRecord, zone inventory, competing claims and backend children | Record status, cleanup finalizer and owned backend requests | Current set verified and obsolete targets gone |
-| ExternalDNS | Explicit changes sent to its local webhook server | Provider records and TXT ownership markers | DNS verifies the next provider read against the scoped requests |
+| ExternalDNS | Protected DNSEndpoints in the dedicated source namespace | Provider records and TXT ownership markers | DNS verifies the next provider read against the scoped requests |
 
 DNS polls both inventories, including status and deletion changes, and recomputes affected peers at previous and current destinations. Recheck drift and refresh before expiry. Retry missing APIs and failed observations on a fresh pass.
 
@@ -204,6 +196,6 @@ Immediately before mutation re-read all contributors, binding, competing claims 
 Publish the [independent module](go.mod), controller image and [chart](chart/) via the local [release inputs](release.json). Select `charts/dns` for isolated installation. Keep DNS out of the platform distribution. Publishing or approving the Registry alone starts nothing.
 
 - [Registry delegation](https://github.com/theking90000/chomage/issues/71) restricts `dns.chomage.dev` to that exact package path. Flux syncs both [public CRDs](chart/crds/) from the release digest. Keep the pinned [upstream definition](chart/upstream/) outside that directory. [Upstream approval](https://github.com/theking90000/chomage/issues/75) requires an explicit Application chart digest and must verify identity, establishment, upgrade and retention independently. Installation must not give ordinary sync access to the writer’s namespace.
-- Allow the isolated account to read the public declarations in `chomage-apps`, patch status and finalizers, get and create owned source namespaces and list, get, create, patch and delete owned DNSEndpoints there. Keep unrelated source writes and Secret access outside these grants. Retain source namespaces on withdrawal.
-- The chart assumes generic credential projection into the isolated workload. The current [standalone credential consumer](../../integrations/flux/delivery/credentials.md) receives a single file in a separate Pod. It cannot provide this mount.
-- Before enabling provider writes, verify single-writer access and [provider behavior](VERIFICATION.md). Withdraw records and verify cleanup before removing the Application or its credentials.
+- The standalone module imports no other Chomage package. Helm renders the controller Deployment with a projected ServiceAccount token and the CA from `kube-root-ca.crt`. The operator lists DNSZones and DNSRecords and patches their status in the configured declaration namespace.
+- With verified evidence and approved access, the operator also patches finalizers on those declarations and lists, gets, creates, patches and deletes DNSEndpoints in the provisioned source namespace. ExternalDNS needs discovery, list and watch access for that source and permission to update its status.
+- DNS makes no Namespace, Secret, Key, workload or RBAC API calls. Namespace provisioning, identities and enforcement of these limits belong to the [general permission model](https://github.com/theking90000/chomage/issues/90).

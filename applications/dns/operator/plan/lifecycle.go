@@ -180,7 +180,7 @@ func Compare(installationID string, zones []api.DNSZone, records []api.DNSRecord
 	return result
 }
 
-func (b Binding) current(z api.DNSZone, installationID string, now time.Time) bool {
+func (b Binding) Current(z api.DNSZone, installationID string, now time.Time) bool {
 	return now.Before(b.ValidUntil) && b.Generation == z.Generation && b.Zone.Validate() == nil &&
 		b.Zone.Provider == z.Spec.Provider && b.Zone.InstallationID == installationID && b.Zone.Domain == z.Spec.Domain &&
 		(z.Spec.ZoneID == "" || z.Spec.ZoneID == b.Zone.ZoneID)
@@ -197,7 +197,7 @@ func UniqueBinding(uid string, p Plan, bindings map[string]Binding, now time.Tim
 	for _, z := range p.zones {
 		id := string(z.UID)
 		if id == uid {
-			if found || !b.current(z, p.installationID, now) || z.DeletionTimestamp == nil && p.Zones[z.Name].Reason != pending.Reason {
+			if found || !b.Current(z, p.installationID, now) || z.DeletionTimestamp == nil && p.Zones[z.Name].Reason != pending.Reason {
 				return false
 			}
 			found = true
@@ -207,7 +207,7 @@ func UniqueBinding(uid string, p Plan, bindings map[string]Binding, now time.Tim
 			continue
 		}
 		other := bindings[id]
-		if other.Zone.AccountID == b.Zone.AccountID && other.Zone.ZoneID == b.Zone.ZoneID || z.Spec.Domain == b.Zone.Domain && !other.current(z, p.installationID, now) {
+		if other.Zone.AccountID == b.Zone.AccountID && other.Zone.ZoneID == b.Zone.ZoneID || z.Spec.Domain == b.Zone.Domain && !other.Current(z, p.installationID, now) {
 			return false
 		}
 	}

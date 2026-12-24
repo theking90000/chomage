@@ -20,7 +20,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestUnavailableWriter(t *testing.T) {
-	const prefix = "/apis/dns.chomage.dev/v1/namespaces/chomage-apps/"
+	const prefix = "/apis/dns.chomage.dev/v1/namespaces/declared-here/"
 	const installation = "e6d51aa7-9c2e-4441-8c43-495a53ce720b"
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	saved := map[string]string{"dnszones": "{}", "dnsrecords": "{}"}
@@ -38,7 +38,7 @@ func TestUnavailableWriter(t *testing.T) {
 			t.Fatal("unexpected resource", req.URL.Path)
 		}
 		item := func() string {
-			return fmt.Sprintf(`{"apiVersion":"dns.chomage.dev/v1","kind":%q,"metadata":{"name":"example","namespace":"chomage-apps","uid":%q,"resourceVersion":"42","generation":2,"finalizers":["dns.chomage.dev/publication"]},"spec":%s,"status":%s}`, kind, plural, spec, saved[plural])
+			return fmt.Sprintf(`{"apiVersion":"dns.chomage.dev/v1","kind":%q,"metadata":{"name":"example","namespace":"declared-here","uid":%q,"resourceVersion":"42","generation":2,"finalizers":["dns.chomage.dev/publication"]},"spec":%s,"status":%s}`, kind, plural, spec, saved[plural])
 		}
 		code := 200
 		var body string
@@ -78,10 +78,7 @@ func TestUnavailableWriter(t *testing.T) {
 	}
 	run := func() error {
 		now = now.Add(time.Minute)
-		i, err := externalDNS.observeAll(t.Context(), client, installation, now)
-		if e := i.report(t.Context(), client, now, err != nil); e != nil {
-			return e
-		}
+		_, err := (controller{namespace: "declared-here", installationID: installation}).reconcile(t.Context(), client, now)
 		return err
 	}
 	read := func() api.Status {
@@ -95,7 +92,7 @@ func TestUnavailableWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := read()
-	if status.ObservedGeneration != 2 || status.Conditions[0].Reason != "KeyUnavailable" || status.Conditions[0].Status != "False" ||
+	if status.ObservedGeneration != 2 || status.Conditions[0].Reason != "EvidenceUnavailable" || status.Conditions[0].Status != "Unknown" ||
 		status.Proposal == nil || status.Proposal.ZoneUID != "dnszones" || status.Proposal.Targets[0] != "192.0.2.1" {
 		t.Fatalf("unverified proposal was misreported: %#v", status)
 	}

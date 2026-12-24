@@ -22,11 +22,11 @@ var (
 	errStatus    = errors.New("status update failed or changed")
 )
 
-func resource(c dynamic.Interface, plural string) dynamic.ResourceInterface {
-	return c.Resource(schema.GroupVersionResource{Group: api.Group, Version: api.Version, Resource: plural}).Namespace(api.Namespace)
+func resource(c dynamic.Interface, namespace, plural string) dynamic.ResourceInterface {
+	return c.Resource(schema.GroupVersionResource{Group: api.Group, Version: api.Version, Resource: plural}).Namespace(namespace)
 }
 
-func list[T any](ctx context.Context, c dynamic.ResourceInterface, kind string) ([]T, error) {
+func list[T any](ctx context.Context, c dynamic.ResourceInterface, namespace, kind string) ([]T, error) {
 	page, err := c.List(ctx, metav1.ListOptions{})
 	if err != nil || page.GetAPIVersion() != api.Group+"/"+api.Version || page.GetKind() != kind+"List" ||
 		page.GetResourceVersion() == "" || page.GetContinue() != "" ||
@@ -35,7 +35,7 @@ func list[T any](ctx context.Context, c dynamic.ResourceInterface, kind string) 
 	}
 	items := make([]T, len(page.Items))
 	for i, item := range page.Items {
-		if item.GetAPIVersion() != page.GetAPIVersion() || item.GetKind() != kind || item.GetNamespace() != api.Namespace ||
+		if item.GetAPIVersion() != page.GetAPIVersion() || item.GetKind() != kind || item.GetNamespace() != namespace ||
 			item.GetName() == "" || item.GetGeneration() < 1 || item.GetUID() == "" || item.GetResourceVersion() == "" ||
 			runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, &items[i]) != nil {
 			return nil, errInventory
@@ -44,7 +44,7 @@ func list[T any](ctx context.Context, c dynamic.ResourceInterface, kind string) 
 	return items, nil
 }
 
-func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectMeta, current api.Status, f plan.Finding, zone *api.ZoneReference, ownerID string, until time.Time, now time.Time) error {
+func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectMeta, current api.Status, f plan.Finding, zone *api.ZoneReference, until time.Time, now time.Time) error {
 	condition := metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse, Reason: f.Reason, Message: f.Message,
 		ObservedGeneration: obj.Generation, LastTransitionTime: metav1.NewTime(now.Truncate(time.Second))}
 	if !until.IsZero() && now.Before(until) {
@@ -60,13 +60,11 @@ func report(ctx context.Context, c dynamic.ResourceInterface, obj metav1.ObjectM
 	desired := api.Status{ObservedGeneration: obj.Generation, Conditions: []metav1.Condition{condition}, Proposal: f.Proposal}
 	desired.Zone = current.Zone
 	desired.ZoneID = current.ZoneID
-	desired.OwnerID = current.OwnerID
 	if condition.Status == metav1.ConditionTrue && zone != nil {
 		if f.Proposal != nil {
 			desired.Zone = zone
 		} else {
 			desired.ZoneID = zone.ZoneID
-			desired.OwnerID = ownerID
 		}
 		expiry := metav1.NewTime(until.Local().Truncate(time.Second))
 		desired.VerifiedUntil = &expiry
@@ -99,14 +97,8 @@ func (i *inventory) readiness(uid string, now time.Time) (plan.Finding, *api.Zon
 	var empty time.Time
 	b := i.Bindings[uid]
 	switch {
-	case i.problems[uid] == errConflict:
-		return plan.Finding{Reason: "OwnershipConflict", Message: "Verify provider ownership markers and the complete recovery inventory."}, nil, empty
-	case i.problems[uid] == errKey:
-		return plan.Finding{Reason: "KeyUnavailable", Message: "Check delivery of the approved DNS credential."}, nil, empty
-	case i.problems[uid] == errPublish:
-		return plan.Finding{Reason: "PublicationFailed", Message: "Check provider access and record support. Waiting for fresh verification."}, nil, empty
-	case i.problems[uid] != nil || !now.Before(b.ValidUntil.Truncate(time.Second)):
-		return plan.Finding{Reason: "EvidenceUnavailable", Message: "Waiting for a complete, current source and provider inventory."}, nil, empty
+	case !now.Before(i.ValidUntil) || !now.Before(b.ValidUntil.Truncate(time.Second)):
+		return plan.Finding{Reason: "EvidenceUnavailable", Message: "Waiting for a verified zone binding and fresh ExternalDNS publication evidence."}, nil, empty
 	case !plan.UniqueBinding(uid, i.p, i.Bindings, now):
 		return plan.Finding{Reason: "ClaimConflict", Message: "Resolve competing zone identities before publication."}, nil, empty
 	}
@@ -129,7 +121,7 @@ func (i *inventory) report(ctx context.Context, c dynamic.Interface, now time.Ti
 		} else if f.Reason == "PublicationPending" {
 			f, ref, until = i.readiness(string(z.UID), now)
 		}
-		if err := report(ctx, resource(c, "dnszones"), z.ObjectMeta, z.Status, f, ref, i.Bindings[string(z.UID)].Zone.OwnerID(), until, now); err != nil {
+		if err := report(ctx, resource(c, i.namespace, "dnszones"), z.ObjectMeta, z.Status, f, ref, until, now); err != nil {
 			statusErr = err
 		}
 	}
@@ -153,7 +145,7 @@ func (i *inventory) report(ctx context.Context, c dynamic.Interface, now time.Ti
 				ref, until = zone, expiry
 			}
 		}
-		if err := report(ctx, resource(c, "dnsrecords"), r.ObjectMeta, r.Status, f, ref, "", until, now); err != nil {
+		if err := report(ctx, resource(c, i.namespace, "dnsrecords"), r.ObjectMeta, r.Status, f, ref, until, now); err != nil {
 			statusErr = err
 		}
 	}

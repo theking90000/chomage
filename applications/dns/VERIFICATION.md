@@ -1,8 +1,10 @@
 # ExternalDNS publication and recovery checks
 
-The [operator test](operator/reconcile_test.go) uses a simulated Kubernetes API and provider. It checks interruption, source recovery, drift repair, ownership conflicts, a superseded update and verified withdrawal.
+The [operator test](operator/reconcile_test.go) uses a simulated Kubernetes API and supplied observations. It checks interruption, convergence, updates and withdrawal. A source acknowledgement alone leaves the record unverified. Unknown provider state preserves the source and finalizer.
 
-The [provider test](operator/webhook/webhook_test.go) runs the ExternalDNS executable from the [pinned image](Containerfile) against its in-memory provider. Set `EXTERNAL_DNS_TEST_BINARY` to the absolute path of that executable and run `GOWORK=off go test -count=1 ./operator/webhook`. It creates, updates and withdraws A, AAAA, CNAME, TXT and SRV sets with their ownership markers.
+In a separate local check, the [pinned ExternalDNS image](chart/Chart.yaml) ran against a simulated Kubernetes list and watch with the in-memory provider. The writer used `--source=crd`, `--namespace=dns-source`, `--registry=txt`, `--txt-owner-id=chomage-test`, `--txt-prefix=_chomage-%{record_type}.`, `--policy=sync` and domain and zone filters for `example.org`. It created two A answers and the TXT marker, updated the set to one answer and deleted the remaining answer and marker on `spec.endpoints: []`. This check covered the upstream writer independently of the DNS controller.
+
+Live publication remains disabled pending [#76](https://github.com/theking90000/chomage/issues/76). The controller needs fresh non-secret observations of the approved binding, provider ownership and withdrawal. The following checks require a separately authorized writer.
 
 ## Live verification
 

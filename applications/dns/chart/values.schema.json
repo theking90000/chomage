@@ -2,8 +2,15 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "installationID"],
+  "required": ["image", "installationID", "declarationNamespace"],
+  "if": {"properties": {"installationID": {"minLength": 1}}},
+  "then": {"properties": {"declarationNamespace": {"minLength": 1}}},
   "properties": {
+    "declarationNamespace": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?)?$"
+    },
     "installationID": {
       "type": "string",
       "pattern": "^([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})?$"
