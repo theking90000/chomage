@@ -39,17 +39,3 @@ const (
 	// Converged means fresh observations verified all desired effects.
 	Converged
 )
-
-// NewInvalidationSignal returns a nonblocking callback and its coalescing
-// signal. A signal suggests another observation and grants no authority.
-// Receive before starting a pass so a notification arriving during the
-// pass remains available for the next one.
-func NewInvalidationSignal() (invalidate func(), signal <-chan struct{}) {
-	ch := make(chan struct{}, 1)
-	return func() {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}, ch
-}
