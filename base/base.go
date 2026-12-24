@@ -26,13 +26,18 @@ type Result struct {
 	Message string // What was verified or what prevents verification.
 }
 
-// State summarizes convergence across the scope of a pass.
+// State summarizes one pass. Only Pending requests another immediate round.
 type State uint8
 
 const (
 	// Unknown means evidence is insufficient to determine the outcome.
 	Unknown State = iota
-	// Pending means more work or time is needed to reach convergence.
+	// Pending requests another immediate round for all reconcilers.
+	// Return it when this pass changed a condition that could affect
+	// another pass, even if its own work is complete. Also return it
+	// when more work can proceed now, even if some work is blocked.
+	// Waiting for a timer, an external event or approval alone never
+	// warrants another immediate round.
 	Pending
 	// Blocked means a known obstacle prevents progress.
 	Blocked
