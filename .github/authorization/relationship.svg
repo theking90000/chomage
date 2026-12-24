@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="573" viewBox="0 0 960 573" role="img" aria-labelledby="title description">
+  <title id="title">Why Inventory qualifies</title>
+  <desc id="description">Applications verifies the origin of the release and publishes a protected relationship through Resources. Inventory requests a read. Authorization matches the caller and verified fact to the standing approval. Resources enforces the decision.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#3e566c"/></marker>
+    <marker id="teal" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#006e63"/></marker>
+  </defs>
+  <g font-family="DejaVu Sans,Arial,sans-serif">
+    <rect x="1" y="1" width="958" height="571" rx="18" fill="#f6f9fc" stroke="#cad8e2" stroke-width="1.5"/>
+    <rect x="26" y="23" width="45" height="34" rx="8" fill="#102d49"/>
+    <text x="48.5" y="46" font-size="19" font-weight="700" fill="#ffffff" text-anchor="middle" font-family="DejaVu Sans Mono,monospace">02</text>
+    <text x="87" y="49" font-size="26" font-weight="700" fill="#10283e" text-anchor="start">Why Inventory qualifies</text>
+    <!-- One standing approval for present and future callers -->
+    <rect x="26" y="79" width="908" height="79" rx="12" fill="#e8f1fe" stroke="#bdcfeb" stroke-width="1.5"/>
+    <text x="45" y="109" font-size="19" font-weight="700" fill="#154d95" text-anchor="start">Standing approval</text>
+    <text x="45" y="137" font-size="18" font-weight="400" fill="#203e58" text-anchor="start">Allow listing Machines when Applications verifies the approved Registry as the source.</text>
+    <!-- Both inputs come from outside Authorization -->
+    <rect x="26" y="181" width="439" height="120" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="245.5" y="215" font-size="20" font-weight="700" fill="#10283e" text-anchor="middle">Applications verifies the release</text>
+    <text x="245.5" y="249" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">Publishes the verified origin of Inventory</text>
+    <text x="245.5" y="274" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">as a protected fact through Resources.</text>
+    <path d="M245.5 302v31" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <rect x="495" y="181" width="439" height="120" rx="12" fill="#ffffff" stroke="#cad8e2" stroke-width="1.5"/>
+    <text x="714.5" y="215" font-size="20" font-weight="700" fill="#10283e" text-anchor="middle">Inventory requests a read</text>
+    <text x="714.5" y="249" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">Resources identifies the caller and the</text>
+    <text x="714.5" y="274" font-size="17" font-weight="400" fill="#3e566c" text-anchor="middle">exact operation on the Machines collection.</text>
+    <path d="M714.5 302v31" stroke="#3e566c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#arrow)"/>
+    <!-- Decision and enforcement -->
+    <rect x="26" y="338" width="908" height="92" rx="12" fill="#102d49"/>
+    <text x="480" y="374" font-size="21" font-weight="700" fill="#ffffff" text-anchor="middle">Authorization matches the fact to the request</text>
+    <text x="480" y="404" font-size="18" font-weight="400" fill="#deedfd" text-anchor="middle">Same subject, trusted verifier, required relationship and approved target.</text>
+    <path d="M480 431v31" stroke="#006e63" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" fill="none" marker-end="url(#teal)"/>
+    <rect x="26" y="466" width="908" height="80" rx="12" fill="#d9f3eb" stroke="#a8ddd0" stroke-width="1.5"/>
+    <text x="480" y="499" font-size="20" font-weight="700" fill="#006e63" text-anchor="middle">Resources allows Inventory to list Machines</text>
+    <text x="480" y="528" font-size="17" font-weight="400" fill="#203e58" text-anchor="middle">This approval gives no permission to edit them or pass the read on.</text>
+  </g>
+</svg>

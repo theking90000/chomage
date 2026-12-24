@@ -1,238 +1,192 @@
-# Authorization in Chomage
+# Authorization
 
-> Let isolated Applications from this Registry list Machines in `chomage-apps` on `cluster-a` when they need to. Include future Applications and releases.
+**Design proposal.** An action is allowed when a current approval covers it and the caller
+satisfies the relationships that approval requires.
 
-**Design proposal for [#90][issue90].** The administrator approves the rule once. Chomage
-maintains access for every request that continues to qualify. The administrator writes no
-authorization objects in Git.
+The owner of each relationship verifies it. The owner of each action enforces it.
+Authorization checks whether their evidence satisfies the approval.
 
-![Approvals, verified identities and package rules determine who may grant access and who may use it. The target enforces the decision.](authorization/boundary.svg)
+![A standing approval, verified relationship and authenticated request feed the same check. The action owner enforces the decision.](authorization/boundary.svg)
 
-## Approve once
+Authorization is optional and can itself ship as a package. Its model has no concept of a
+package, registry or installation.
 
-A standing approval describes what is allowed, who may receive it and who can pass it on.
-Each package defines the capabilities it provides.
+## What an approval covers
 
-An independently configured signer approves one installation’s rules and revision. The CLI
-has no special privilege.
+| Concept | Fields | Who supplies it |
+|---|---|---|
+| Capability | `action`, `target` | The owner defines the operation and its target. |
+| Relationship | `subject`, `relation`, `object` | A trusted verifier observes the fact. |
+| Grant | `parent`, `subject`, `capability` | Authorization derives it from current approvals and evidence. |
 
-The approval can cover a particular operation or a family of future operations.
-Installation, upgrades, replacement, credential renewal, repair and withdrawal proceed
-unattended within those limits.
+A **standing approval** determines which capabilities may be granted, which relationships
+qualify a recipient and whose observations count for each relationship and object.
 
-A new release needs fresh verification. It needs no further approval if it still qualifies.
-If the requested access exceeds the approval, it stays blocked.
+Start with current rules signed by an independently trusted authority. Protect the current
+approval revision against replay, including during recovery, and block privileged actions
+until its freshness is established. Permission to publish and read observations must exist
+independently of the rights they establish.
 
-## Follow one permission
+## Verify a relationship
 
-A **capability** describes an operation and its target. Resources defines `list` and what
-constitutes a collection.
+Any package can define actions and relationships within its own domain. The owner defines
+what a relationship means and how to verify it.
 
-Inventory and Capacity are example Applications. The approval allows the
-[Access controller][grants] to pass this permission to qualifying Applications. Access
-cannot exercise it. Inventory can exercise it but cannot pass it further.
+Where Resources is available, reconcilers exchange verified observations only through
+Resources. The verifier publishes a protected `Relationship`. The three fields describe the
+observed fact. Resources authenticates the publisher and protects its identity, verified
+inputs and evidence lifetime separately from those fields.
 
-![Access can grant Inventory and Capacity permission to list Machines. Neither can edit them.](authorization/delegation.svg)
+The verifier rechecks the relationship and renews its evidence, confirms absence or reports
+uncertainty. Evidence expires or becomes invalid when its inputs change.
 
-Before starting Inventory, its installer requests access for the workload. Access verifies
-the selected code, configuration and assigned identity. The resulting **Grant** describes
-what Inventory currently receives.
+The action owner supplies current observations to `Check`. The checker performs no I/O and
+executes no provider code.
 
-```yaml
-parent: application-machine-reads
-subject: inventory
-capability:
-  action: resources.chomage.dev/v1/list
-  target:
-    cluster: cluster-a
-    resource: machines.chomage.dev
-    namespace: chomage-apps
+The trusted verifier’s observation must identify the actual recipient or capability
+specified at that step. The final recipient must be the authenticated caller. The relation
+and object must match the approval exactly. A shared name proves nothing.
+
+Verifying a relationship gives the verifier no permission to exercise or pass on the
+resulting capability.
+
+## Pass a permission on
+
+An approval can let a recipient exercise a capability, pass it on, or both. It determines
+who qualifies at each successive step.
+
+Exercising the permission requires explicit authority to use it. Every step requires current
+eligibility and a matching request or authorized handoff. Every inherited restriction
+continues to apply. A recipient cannot skip a step, introduce another step or create a
+cycle.
+
+One complete path must authorize the requested action on the requested target. Separate
+paths cannot contribute pieces of a permission that neither grants independently.
+
+## Check a request
+
+The decision is a pure function.
+
+```text
+Check(caller, capability, evidence) → Allowed, Blocked or Unknown
 ```
 
-`parent` identifies the approval or preceding Grant. `subject` identifies the authenticated
-recipient. The example uses readable names. Reusing the name Inventory cannot transfer
-access.
+Each owner checks the actual effects of a change, including indirect effects. The evidence
+must establish a current approval, an authenticated caller and every required relationship.
+Mandatory protections always apply.
 
-This permits [listing][verbs] complete [Machine][machine] objects in that collection,
-including future Machines, across served versions. It gives no permission to modify
-Machines, watch them or read Secrets.
+| Result | Meaning |
+|---|---|
+| `Allowed` | A complete path authorizes the effect and all mandatory protections pass. |
+| `Blocked` | The effect exceeds the approval or violates a protection. |
+| `Unknown` | Required evidence is missing or too old to establish the answer. |
 
-When Capacity requests the same read, Access checks it independently.
+Both `Blocked` and `Unknown` prevent execution. An unrelated incomplete path cannot
+invalidate a complete one.
 
-A route can have several steps. Each step specifies who qualifies next and whether that
-recipient can exercise the permission. Nobody can skip a step, form a cycle or widen the
-original limits.
+## Example — Applications from a trusted Registry
 
-The controller derives each Grant from current observations. An Application that never
-requests it receives nothing. A saved copy can explain access. It cannot authorize a request
-or serve as a credential.
+> Let Applications from this Registry list Machines when they request access. Include future Applications and releases.
 
-## Check the actual effect
+![Applications verifies Inventory’s origin, Authorization matches that evidence to the request, and Resources enforces the read.](authorization/relationship.svg)
 
-Resources can check each read live. When Inventory lists Machines, Resources checks the
-caller, the requested collection and the entire route back to a trusted approval.
+Resources defines `resources.example/list` and owns the `machines` collection. Applications
+defines `applications.example/fromRegistry`.
 
-Every restriction along one route must hold for that same operation. Two incomplete routes
-cannot establish a permission together. One complete route suffices when all mandatory
-protections pass. An unrelated incomplete route cannot invalidate a valid proof.
+The administrator approves a rule called `inventory-reads`. It permits listing the
+collection when Applications verifies that the caller comes from `trusted-registry`.
 
-`Check(caller, effect, evidence)` returns `Allowed` with supporting evidence, `Blocked` when
-permission is denied or a mandatory check fails, and `Unknown` when required evidence is
-missing. Only `Allowed` permits the operation.
+Inventory requests the read. Applications resolves the exact release artifact, verifies its
+origin against the approved source and confirms the workload uses that artifact. It
+publishes the following relationship through Resources.
 
-Consider changing which code runs as Inventory. Whoever controls that code can exercise
-Inventory’s permissions. Check the [whole change][transitions], including the previous and
-proposed state, before accepting it.
+```yaml
+subject: inventory
+relation: applications.example/fromRegistry
+object: trusted-registry
+```
 
-[Git sync][sync] gives a declaration no additional authority. Verify its origin or restrict
-it to effects already approved for every writer of that source.
+The example uses readable names. The actual evidence identifies the verified workload and
+release. Identical YAML published by Inventory or evidence covering a different release
+cannot qualify.
+
+Resources supplies the authenticated caller, requested capability and current evidence to
+`Check`. The rule requires the caller’s `applications.example/fromRegistry` relationship
+with `trusted-registry` under Applications’ protected identity. Authorization can now derive
+the Grant.
+
+```yaml
+parent: inventory-reads
+subject: inventory
+capability:
+  action: resources.example/list
+  target: machines
+```
+
+`parent` identifies the approval or preceding Grant. Nobody has to write Grants. A saved
+Grant can explain a decision but cannot serve as a credential.
+
+Resources checks the authenticated caller against that decision before allowing the read.
+Inventory may use the permission but cannot delegate it.
+
+A new release must qualify independently. If another Application requests the same read and
+qualifies, it receives access automatically. Neither change requires another administrator
+decision.
+
+The same mechanism can use team membership verified by a directory without introducing teams
+into Authorization.
+
+## Include future operations
+
+A standing approval can cover a family of operations. An approved verifier can establish
+that a new operation belongs to that family using the same three fields.
+
+```yaml
+subject: {action: backup.example/snapshot, target: inventory-data}
+relation: backup.example/belongsTo
+object: approved-backups
+```
+
+The backup relationship qualifies the snapshot operation. A separate verified relationship
+must establish that the caller owns `inventory-data`. The verifier checks that the
+repository permits only new backups at the approved destination. An action’s name or prefix
+alone grants nothing.
 
 ## Reconcile access
 
-Use the existing Resources API and reconciliation rounds. Issuers derive Grants from
-ordinary package requests. Each effect owner checks the result before acting.
+When access must be maintained in another system, reconcile it like any other resource.
 
 ```text
-observe approvals, requests, identities and existing access
-derive the access justified by complete verified routes
-compare it with what the target currently permits
-
-for each verified difference:
-    recheck authority, evidence and target revision
-    apply only if Allowed
-
-if a write occurred or immediate work remains, return Pending
-if a request was denied, return Blocked
-if required evidence is missing, return Unknown
-return Converged
+observe requested and existing access
+for each request or existing right:
+    check current authority and eligibility
+    if evidence is missing, record Unknown and skip
+    if a request is denied, record Blocked
+    if withdrawal is proven, verify independent cleanup authority
+    compare authorized access with observed access
+    apply only verified differences against the current revision
+    record Pending after writes or for immediate work
+return the highest priority result
+    Pending > Blocked > Unknown > Converged
 ```
 
-Continue independent work when one dependency is unavailable. Each owner independently
-verifies withdrawal. An incomplete view never authorizes deletion. Use
-[conditional writes][cas] and observe again after conflicts or interruptions. Stop on
-cancellation and report operational errors separately.
-
-A second pass over a converged target writes nothing.
+Stop on cancellation and report operational errors separately. Remove only owned access
+proven obsolete. Verify convergence before reporting success. A converged pass writes
+nothing.
 
 ## Withdraw at the source
 
-![A live check denies access after revocation. A Kubernetes RoleBinding may still work until its removal has been verified.](authorization/revocation.svg)
+Withdraw the request, approval or qualifying relationship at its source. When a step ceases
+to qualify, its Grant and dependent Grants disappear. Another complete path may
+independently preserve access.
 
-Remove Inventory’s request and its Grant disappears. Restore the request and it can qualify
-again. To exclude Inventory permanently, change the rule that determines eligibility.
+Confirmed absence rules out that path. Missing evidence cannot justify a new grant or prove
+that access should be deleted.
 
-Removing a standing approval invalidates every route that depends on it. Check whether
-another independent approval still permits the operation.
+External permissions can remain effective until removal completes. Verify their removal
+independently. Operations requiring immediate withdrawal must pass through a live check with
+no alternate access path.
 
-Kubernetes can enforce this read through a [RoleBinding][binding]. A trusted writer may
-create and delete bindings and [bind][permissions] only the protected Role. A
-[validating webhook][admission] verifies the exact Role, recipient and current Grant on
-creation. Never reuse account names. Keep independent authority to remove the binding after
-Inventory loses access.
-
-Kubernetes may continue allowing reads until the binding is removed. Keep the
-[release guard][guard] closed until [obsolete access][references] is gone. If every
-[read][reads] must reflect current eligibility immediately, require a mediator that checks
-each request and prevent direct access.
-
-Keep the latest accepted revision of the signed approvals in protected, durable installation
-state and [update it conditionally][cas]. Reject older revisions. If recovery cannot
-establish [freshness][tuf], block privileged reads and writes.
-
-## Packages define their own permissions
-
-Imagine a backup package published after the administrator approved backups of each
-Application’s own data.
-
-![An authorized caller requests a snapshot. Backup checks its own action and uses a separate right to write to the repository.](authorization/extension.svg)
-
-Any package can introduce permissions within its own domain. A verified publisher receives
-an exclusive action prefix automatically under its standing approval. A new backup package
-can introduce `backup.example/v1/snapshot` within that prefix.
-
-The source restricts reads to the caller’s dataset. The repository permits only new backups
-at the approved destination. Existing backups cannot be read, overwritten or restored.
-
-Any new operation satisfying those limits qualifies automatically. The package cannot
-establish eligibility by naming its operation or declaring itself safe.
-
-Each [owner][owners] defines its operations and checks access to the effects it provides.
-The checker uses independently verified facts without executing package code. Authorization
-needs no central catalog of permissions.
-
-## Confirm irreversible loss
-
-Removing a replaceable replica proceeds unattended. Destroying the sole recoverable copy
-requires explicit confirmation. If recoverability is unknown, stop and establish it first.
-
-Bind confirmation to the exact operation, target, revision, executor and expiry. Claim it
-atomically before acting. If the outcome is uncertain, observe what happened before seeking
-fresh confirmation.
-
-This protection belongs wherever the data can actually be destroyed. A workload with
-unrestricted access to the underlying storage could bypass a confirmation performed
-elsewhere.
-
-## Cases the design must handle
-
-Keep [editor publication][editor], [direct client access][direct] and
-[Flux installation][flux] independently authorized. Isolate recipients of private grants.
-Reserve [shared namespaces][workload] for mutually trusted workloads.
-
-| Case | Required outcome |
-|---|---|
-| [Registry][registry] | Match canonical repository paths at segment boundaries. Reserve an API group to its package even after withdrawal. Publishing a CRD or sharing a [field manager][definitions] conveys no authority. Keep separate digest and specification approval for [private upstream CRDs][upstream]. Check schema changes for [data loss][prune]. |
-| [Key][key] | A mediator can use a credential without disclosing it. Delivery gives the recipient possession. A signed permission cannot decrypt anything. Renew automatically within scope and rotate exposed credentials at the provider. |
-| [DNS][issue77] | Authorize contributions independently. Restrict the [DNS owner][dns] to verified parents, permitted fields and its own finalizer. Give isolated ExternalDNS separate source, status and zone rights. The [generic consumer][consumer] lacks Kubernetes API access. Keep publication disabled until routing, credentials and ownership checks are enforceable. |
-| [Matrix discovery][matrixurl] | Permit the two exact [discovery responses][matrix] and independently authorize a safe replacement when their issuer disappears, preventing silent transfer to the [website fallback][www]. |
-| [Prometheus scraping][prom] | The first target supplies authentication for the entire job. Removing or reordering targets can redirect credentials intended for [Reposilite][reposilite]. Recompute the complete set of recipients and reject unauthorized delivery before applying the change. |
-
-## Introduce it incrementally
-
-For [#90][issue90], consolidate scattered decisions in one pure Go checker. Borrow
-[delegation chains][spki], [verified relationships][openfga] and [attenuation][biscuit].
-Start by comparing Registry decisions without writes. Resolve differences, then replace one
-owner’s decision at a time. Verify obsolete access has disappeared before enabling
-conflicting rights. Remove each superseded decision without combining permissions.
-
-On `next`, the [local credential][local] and [native process tree][native] share trust.
-Independent authorization requires identities and credentials that callers cannot borrow
-from one another.
-
-[issue90]: https://github.com/theking90000/chomage/issues/90
-[grants]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/applications/core/access/grants.go#L257-L342
-[verbs]: https://kubernetes.io/docs/reference/access-authn-authz/authorization/#request-verbs-and-authorization
-[machine]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/applications/core/crds/machines.yaml#L1-L31
-[transitions]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/applications/editor/authorization.go#L290-L387
-[sync]: https://fluxcd.io/flux/components/kustomize/kustomizations/
-[cas]: https://kubernetes.io/docs/reference/using-api/api-concepts/
-[binding]: https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/
-[permissions]: https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping
-[admission]: https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
-[guard]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/integrations/flux/resources/runtime.go#L15-L51
-[references]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/applications/core/access/grants.go#L115-L172
-[reads]: https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/
-[tuf]: https://theupdateframework.github.io/specification/latest/
-[owners]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/.github/OWNERSHIP.md
-[editor]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/resources/editor/permission.md
-[direct]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/resources/core/kubernetes-access.md
-[flux]: https://fluxcd.io/flux/components/helm/helmreleases/
-[workload]: https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation
-[registry]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/resources/core/registry.md#L26-L78
-[definitions]: https://github.com/theking90000/chomage/blob/2a6c5f9bac0c1d695f34364aba0b21816cce82b8/packages/resources/definitions.go#L104-L142
-[upstream]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/integrations/flux/delivery/upstream.md
-[prune]: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#field-pruning
-[key]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/resources/core/key.md#L69-L90
-[issue77]: https://github.com/theking90000/chomage/issues/77
-[dns]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/.github/application-design/dns.md#L151-L205
-[consumer]: https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/integrations/flux/delivery/credentials.md
-[matrixurl]: https://github.com/theking90000/server-setup/blob/8d149910c753998e1e409aff115ee16ce3a8cc7a/nixos/modules/applications/synapse.nix#L39-L60
-[matrix]: https://github.com/theking90000/server-setup/blob/8d149910c753998e1e409aff115ee16ce3a8cc7a/nixos/modules/applications/synapse.nix#L322-L383
-[www]: https://github.com/theking90000/server-setup/blob/8d149910c753998e1e409aff115ee16ce3a8cc7a/nixos/modules/applications/www.nix#L45-L68
-[prom]: https://github.com/theking90000/server-setup/blob/8d149910c753998e1e409aff115ee16ce3a8cc7a/nixos/modules/monitoring/prometheus.nix#L14-L48
-[reposilite]: https://github.com/theking90000/server-setup/blob/8d149910c753998e1e409aff115ee16ce3a8cc7a/nixos/modules/applications/reposilite.nix#L78-L89
-[spki]: https://www.rfc-editor.org/rfc/rfc2693#section-6.3
-[openfga]: https://openfga.dev/docs/concepts
-[biscuit]: https://doc.biscuitsec.org/getting-started/introduction
-[local]: https://github.com/theking90000/chomage/blob/2a6c5f9bac0c1d695f34364aba0b21816cce82b8/packages/resources/server/server.go#L68-L73
-[native]: https://github.com/theking90000/chomage/blob/2a6c5f9bac0c1d695f34364aba0b21816cce82b8/runtimes/native/native.go#L60-L82
+Routine changes within an approval proceed unattended. Irreversible destruction requires
+approval bound to the exact change and consumed once before execution. If recoverability is
+unknown, stop. The owner capable of destroying the data must enforce that protection.
