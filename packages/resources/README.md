@@ -48,3 +48,23 @@ to `server.Reconciler` through `base.WithEnvironment` and call its
 **Anyone with the kubeconfig has full access to the local inventory.**
 Accept only trusted child commands. The inventory disappears when Resources
 exits.
+
+## Register package CRDs
+
+Keep your package’s `apiextensions.k8s.io/v1` YAML definitions in `crds/`.
+`resources.Definitions` accepts an `fs.FS`.
+
+```go
+//go:embed crds/*.yaml
+var definitions embed.FS
+```
+
+Place the definitions before the child that needs them.
+
+```go
+compose.Sequential{resources.Definitions(definitions), child}
+```
+
+Resources checks the definitions on every pass and returns `Pending` after
+changes. Compose runs the child once the definitions converge. Removing a
+file leaves the CRD in the inventory.
