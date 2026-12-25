@@ -14,61 +14,34 @@ import (
 	"github.com/theking90000/chomage/base"
 )
 
-const generated = "chomage-g-a77vobr35qmzydpyy545m64ithdg5hjhiqwrjrv37wyc45iw74va"
-
-var target = Right{
-	Capability:   Operation{actionPrefix + "list", Target{Cluster: "primary", Namespace: "data", Group: "reports.example", Resource: "reports"}},
-	NamespaceUID: "ns-42", APIAssignment: "api-9", Principal: "p-7", Release: "release-a",
-	AccountNamespace: "inventory", AccountName: "inventory-reader", AccountUID: "sa-1",
+func testPair(namespace string) pair {
+	rule := policyRule("list", "reports.example", "reports", "", "")
+	return newPair(namespace, "inventory", "inventory-reader", rule, []byte("assignment-"+namespace))
 }
 
-func TestCompile(t *testing.T) {
-	p, ok := target.compile()
-	if !ok || p.role.Name != generated || p.binding.Name != generated {
-		t.Fatal("descriptor fixture failed")
+func TestNativePair(t *testing.T) {
+	p := testPair("data")
+	if p.role.Name == "" || p.role.Name != p.binding.Name || p.role.Namespace != "data" || p.binding.Namespace != "data" {
+		t.Fatal("inconsistent RBAC pair")
 	}
 	rule := v1.PolicyRule{Verbs: []string{"list"}, APIGroups: []string{"reports.example"}, Resources: []string{"reports"}}
 	subject := v1.Subject{Kind: "ServiceAccount", Namespace: "inventory", Name: "inventory-reader"}
 	if !reflect.DeepEqual(p.role.Rules, []v1.PolicyRule{rule}) || !slices.Equal(p.binding.Subjects, []v1.Subject{subject}) ||
-		p.binding.RoleRef != (v1.RoleRef{APIGroup: v1.GroupName, Kind: "Role", Name: generated}) {
+		p.binding.RoleRef != (v1.RoleRef{APIGroup: v1.GroupName, Kind: "Role", Name: p.role.Name}) {
 		t.Fatal("broadened projection")
 	}
-	for _, edit := range []func(*Right){
-		func(r *Right) { r.Capability.Target.Name = "filter" },
-		func(r *Right) { r.Capability.Target.Group = v1.GroupName },
-		func(r *Right) { r.Capability.Target.Resource = "reports/status" },
-		func(r *Right) { r.Capability.Target.Resource = "*" },
-		func(r *Right) { r.Capability.Target.Subresource = "status" },
-		func(r *Right) { r.Capability.Action = actionPrefix + "bind" },
-		func(r *Right) { r.Capability.Action = "other/list" },
-	} {
-		r := target
-		edit(&r)
-		if _, ok = r.compile(); ok {
-			t.Fatal("unsupported operation")
-		}
-	}
-	r := target
-	r.Capability.Action = actionPrefix + "patch"
-	r.Capability.Target.Subresource = "status"
-	r.Capability.Target.Name = "only"
-	status, ok := r.compile()
-	if !ok || status.role.Rules[0].Resources[0] != "reports/status" || status.role.Rules[0].ResourceNames[0] != "only" {
+	status := policyRule("patch", "reports.example", "reports", "status", "only")
+	if !slices.Equal(status.Resources, []string{"reports/status"}) || !slices.Equal(status.ResourceNames, []string{"only"}) {
 		t.Fatal("wrong restriction")
 	}
-	r = target
-	r.AccountUID = "replacement"
-	other, _ := r.compile()
-	if other.role.Name == generated || other.binding.RoleRef.Name == generated {
+	other := newPair("data", "inventory", "inventory-reader", rule, []byte("replacement"))
+	if other.role.Name == p.role.Name || other.binding.RoleRef.Name == p.role.Name {
 		t.Fatal("reused role")
 	}
 }
 
 func TestLifecycle(t *testing.T) {
-	p, ok := target.compile()
-	if !ok {
-		t.Fatal("invalid fixture")
-	}
+	p := testPair("data")
 	live := observed{}
 	want := intent{pair: p}
 	step := func(verb, resource string) difference {
@@ -108,20 +81,25 @@ func TestLifecycle(t *testing.T) {
 }
 
 func TestPermissionNamespaces(t *testing.T) {
-	second := target
-	second.Capability.Target.Namespace = "archive"
-	second.NamespaceUID = "ns-99"
-	p, _ := second.compile()
-	desired, err := project([]Right{target, target}, []Right{target, second})
+	first, second := testPair("data"), testPair("archive")
+	desired, err := project([]pair{first, first}, []pair{first, second})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(desired) != 2 || len(desired["data"]) != 1 || desired["data"][generated].retire {
+	if len(desired) != 2 || len(desired["data"]) != 1 || desired["data"][first.role.Name].retire {
 		t.Fatal("duplicate permission or withdrawing a still-authorized pair")
 	}
-	retired := desired["archive"][p.role.Name]
+	retired := desired["archive"][second.role.Name]
 	if !retired.retire || retired.binding.Namespace != "archive" || retired.binding.Subjects[0].Namespace != "inventory" {
 		t.Fatal("wrong withdrawal or service account namespace")
+	}
+}
+
+func TestConflictingPair(t *testing.T) {
+	first, second := testPair("data"), testPair("data")
+	second.binding.Subjects[0].Name = "another"
+	if _, err := project([]pair{first}, []pair{second}); err == nil {
+		t.Fatal("accepted conflicting bindings")
 	}
 }
 
@@ -132,10 +110,7 @@ func TestIndependentNamespaces(t *testing.T) {
 	}
 	api := fake.NewSimpleDynamicClient(scheme)
 	env := environment{api: api}
-	second := target
-	second.Capability.Target.Namespace = "archive"
-	second.NamespaceUID = "ns-99"
-	desired, err := project([]Right{target, second}, nil)
+	desired, err := project([]pair{testPair("data"), testPair("archive")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +148,7 @@ func TestLostResponse(t *testing.T) {
 	if err := v1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := target.compile()
+	p := testPair("data")
 	d, _ := observed{}.compare(intent{pair: p})
 	role := p.role.DeepCopy()
 	role.UID, role.ResourceVersion = "role", "1"

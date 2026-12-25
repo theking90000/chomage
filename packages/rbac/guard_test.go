@@ -49,7 +49,7 @@ func review(actor Identity, obj metav1.Object, opts *metav1.DeleteOptions) admis
 }
 
 func TestAdmissionFailsClosed(t *testing.T) {
-	p, _ := target.compile()
+	p := testPair("data")
 	q := review(Identity{"writer", "uid"}, &p.role, nil)
 	for _, trust := range []bool{false, true} {
 		body := raw(admission.AdmissionReview{TypeMeta: metav1.TypeMeta{APIVersion: "admission.k8s.io/v1", Kind: "AdmissionReview"}, Request: &q})
@@ -78,7 +78,7 @@ func TestAdmissionFailsClosed(t *testing.T) {
 func TestAdmission(t *testing.T) {
 	writer := Identity{"writer", "uid"}
 	other := Identity{"other", "foreign"}
-	p, _ := target.compile()
+	p := testPair("data")
 	g := Guard{Writer: writer}
 	var current difference
 	check := func(actor Identity, obj metav1.Object, opts *metav1.DeleteOptions, want bool) {
@@ -146,7 +146,7 @@ func TestAdmission(t *testing.T) {
 }
 
 func TestForeignReference(t *testing.T) {
-	p, _ := target.compile()
+	p := testPair("data")
 	o := observed{foreignRef: true}
 	if _, s := o.compare(intent{pair: p}); s.State != base.Blocked {
 		t.Fatal("activated a dangling reference")

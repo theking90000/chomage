@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
-	"encoding/json"
 	"errors"
 	"maps"
 	"reflect"
@@ -19,10 +18,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/theking90000/chomage/base"
-	auth "github.com/theking90000/chomage/packages/authorization"
 	"github.com/theking90000/chomage/packages/compose"
 )
 
@@ -83,35 +80,41 @@ type inventory map[string]map[string]intent // namespace → pair name → desir
 func (e environment) desired(ctx context.Context) (inventory, error) {
 	// TODO: not designed. Read this cluster's authorized permissions and
 	// proven withdrawals through Resources. Absence is never withdrawal.
+	// TODO: not designed. Use the Kubernetes capability contract to obtain
+	// the validated operation and target for each permission. Build its
+	// native rule and pair here for both authorization and withdrawal.
 	return project(authorized, withdrawn)
 }
 
-func project(authorized, withdrawn []Right) (inventory, error) {
-	// An authorization still backed by any grant wins over a withdrawal.
-	retire := make(map[Right]bool)
-	for _, right := range withdrawn {
-		retire[right] = true
-	}
-	for _, right := range authorized {
-		retire[right] = false
-	}
-
+func project(authorized, withdrawn []pair) (inventory, error) {
 	desired := inventory{}
-	for right, remove := range retire {
-		p, ok := right.compile()
-		if !ok {
-			return nil, errors.New("permission has no exact RBAC projection")
+	for _, p := range withdrawn {
+		if err := desired.add(p, true); err != nil {
+			return nil, err
 		}
-		ns, name := p.role.Namespace, p.role.Name
-		if desired[ns] == nil {
-			desired[ns] = map[string]intent{}
+	}
+	for _, p := range authorized {
+		if err := desired.add(p, false); err != nil {
+			return nil, err
 		}
-		if _, duplicate := desired[ns][name]; duplicate {
-			return nil, errors.New("conflicting RBAC descriptors")
-		}
-		desired[ns][name] = intent{p, remove}
 	}
 	return desired, nil
+}
+
+func (desired inventory) add(p pair, retire bool) error {
+	ns, name := p.role.Namespace, p.role.Name
+	if desired[ns] == nil {
+		desired[ns] = map[string]intent{}
+	}
+	if previous, found := desired[ns][name]; found {
+		if !previous.matchesRole(&p.role) || !previous.matchesBinding(&p.binding) {
+			return errors.New("conflicting RBAC descriptors")
+		}
+		// Any remaining authorization keeps the pair.
+		retire = retire && previous.retire
+	}
+	desired[ns][name] = intent{p, retire}
+	return nil
 }
 
 var errRead = errors.New("cannot establish current RBAC inventory")
@@ -282,82 +285,22 @@ func (e environment) verify(ctx context.Context, d difference, writeErr error) (
 }
 
 const (
-	prefix       = "chomage-g-"
-	managed      = "rbac.chomage.dev/managed"
-	descriptor   = "rbac.chomage.dev/descriptor"
-	actionPrefix = "resources.chomage.dev/v1/"
+	prefix     = "chomage-g-"
+	managed    = "rbac.chomage.dev/managed"
+	descriptor = "rbac.chomage.dev/descriptor"
 )
 
-// Right identifies one assignment generation. All fields are immutable
-// references except the exact operation, which is itself part of the identity.
-type Right struct {
-	Capability       Operation `json:"capability"`
-	NamespaceUID     string    `json:"namespaceUID"`
-	APIAssignment    string    `json:"apiAssignment"`
-	Principal        string    `json:"principal"`
-	Release          string    `json:"release"`
-	AccountNamespace string    `json:"accountNamespace"`
-	AccountName      string    `json:"accountName"`
-	AccountUID       string    `json:"accountUID"`
-}
-
-type Operation struct {
-	Action string `json:"action"`
-	Target Target `json:"target"`
-}
-
-type Target struct {
-	Cluster     string `json:"cluster"`
-	Namespace   string `json:"namespace"`
-	Group       string `json:"group"`
-	Resource    string `json:"resource"`
-	Subresource string `json:"subresource,omitempty"`
-	Name        string `json:"name,omitempty"`
-}
-
-// Reject operations that would require widening the requested permission.
-func (o Operation) rule() (v1.PolicyRule, bool) {
-	t := o.Target
-	var rule v1.PolicyRule
-	verb, ok := strings.CutPrefix(o.Action, actionPrefix)
-	if !ok || !auth.Identifier(o.Action) || !auth.Identifier(t.Cluster) || strings.Contains(t.Cluster, "/") ||
-		len(validation.IsDNS1123Label(t.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(t.Group)) != 0 ||
-		len(validation.IsDNS1035Label(t.Resource)) != 0 || (t.Name != "" && len(validation.IsDNS1123Subdomain(t.Name)) != 0) {
-		return rule, false
+// A native rule represents one exact operation. Kubernetes spells
+// subresources as resource/subresource and names as resourceNames.
+func policyRule(verb, group, resource, subresource, name string) v1.PolicyRule {
+	if subresource != "" {
+		resource += "/" + subresource
 	}
-	if t.Group == v1.GroupName {
-		return rule, false
+	rule := v1.PolicyRule{APIGroups: []string{group}, Resources: []string{resource}, Verbs: []string{verb}}
+	if name != "" {
+		rule.ResourceNames = []string{name}
 	}
-	switch verb {
-	case "get", "patch", "update":
-		if t.Subresource != "" && t.Subresource != "status" {
-			return rule, false
-		}
-	case "list", "watch", "create":
-		if t.Name != "" || t.Subresource != "" {
-			return rule, false
-		}
-	case "delete":
-		if t.Subresource != "" {
-			return rule, false
-		}
-	default:
-		return rule, false
-	}
-	resource := t.Resource
-	if t.Subresource != "" {
-		resource += "/" + t.Subresource
-	}
-	rule = v1.PolicyRule{APIGroups: []string{t.Group}, Resources: []string{resource}, Verbs: []string{verb}}
-	if t.Name != "" {
-		rule.ResourceNames = []string{t.Name}
-	}
-	return rule, true
-}
-
-type encoding struct {
-	Format string `json:"format"`
-	Right
+	return rule
 }
 
 type pair struct {
@@ -365,32 +308,21 @@ type pair struct {
 	binding v1.RoleBinding
 }
 
-func (r Right) compile() (pair, bool) {
-	rule, ok := r.Capability.rule()
-	if !ok || len(validation.IsDNS1123Label(r.AccountNamespace)) != 0 || len(validation.IsDNS1123Subdomain(r.AccountName)) != 0 {
-		return pair{}, false
-	}
-	for _, ref := range []string{r.NamespaceUID, r.APIAssignment, r.Principal, r.Release, r.AccountUID} {
-		if !auth.Identifier(ref) {
-			return pair{}, false
-		}
-	}
-	data, err := json.Marshal(encoding{"v1", r})
-	if err != nil {
-		return pair{}, false
-	}
+// The descriptor identifies the exact permission and assignment generation.
+// Keep the full canonical bytes for ownership checks, not just the name hash.
+func newPair(namespace, accountNamespace, accountName string, rule v1.PolicyRule, data []byte) pair {
 	sum := sha256.Sum256(data)
 	name := prefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:]))
-	meta := metav1.ObjectMeta{Name: name, Namespace: r.Capability.Target.Namespace,
+	meta := metav1.ObjectMeta{Name: name, Namespace: namespace,
 		Labels: map[string]string{managed: "true"}, Annotations: map[string]string{descriptor: string(data)}}
 	return pair{
 		role: v1.Role{ObjectMeta: meta, Rules: []v1.PolicyRule{rule}},
 		binding: v1.RoleBinding{
 			ObjectMeta: *meta.DeepCopy(),
 			RoleRef:    v1.RoleRef{APIGroup: v1.GroupName, Kind: "Role", Name: name},
-			Subjects:   []v1.Subject{{Kind: "ServiceAccount", Namespace: r.AccountNamespace, Name: r.AccountName}},
+			Subjects:   []v1.Subject{{Kind: "ServiceAccount", Namespace: accountNamespace, Name: accountName}},
 		},
-	}, true
+	}
 }
 
 func sameMetadata(got, want metav1.ObjectMeta) bool {
