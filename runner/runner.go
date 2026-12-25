@@ -3,23 +3,18 @@ package runner
 
 import (
 	"context"
-	"errors"
 
 	"github.com/theking90000/chomage/base"
 )
 
-const maxRounds = 1024
-
-// Run repeats the whole root while it reports Pending. It returns the last
-// result and an error on failure, cancellation or exhaustion of the round limit.
+// Run repeats the whole root while it reports Pending.
+// The caller bounds execution through cancellation or a deadline on ctx.
 func Run(ctx context.Context, root base.Reconciler) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return base.Result{}, err
 	}
-	var result base.Result
-	for range maxRounds {
-		var err error
-		result, err = root.Reconcile(ctx)
+	for {
+		result, err := root.Reconcile(ctx)
 		if err != nil {
 			return result, err
 		}
@@ -27,5 +22,4 @@ func Run(ctx context.Context, root base.Reconciler) (base.Result, error) {
 			return result, err
 		}
 	}
-	return result, errors.New("runner: reconciliation round limit reached")
 }

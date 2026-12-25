@@ -62,13 +62,21 @@ func TestCancellation(t *testing.T) {
 	}
 }
 
-func TestRoundLimit(t *testing.T) {
+func TestPendingUntilCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const cancelAt = 1025 // Beyond the former round limit.
 	calls := 0
-	got, err := Run(t.Context(), pass(func(context.Context) (base.Result, error) {
+	got, err := Run(ctx, pass(func(context.Context) (base.Result, error) {
 		calls++
+		if calls == cancelAt {
+			cancel()
+		} else if calls > cancelAt {
+			t.Fatal("started another round after cancellation")
+		}
 		return base.Result{State: base.Pending}, nil
 	}))
-	if err == nil || calls != maxRounds || got.State != base.Pending {
+	if err != context.Canceled || calls != cancelAt || got.State != base.Pending {
 		t.Fatalf("got %+v after %d calls: %v", got, calls, err)
 	}
 }
