@@ -46,6 +46,14 @@ inconsistent decisions. Exchange requests, evidence and results through
 the established public contract. Most modules use Resources. Reconcilers
 that share a Resources API exchange domain data exclusively through it.
 
+For example, RBAC required callers to supply a snapshot through `Observe`
+and decide through `Mandate` whether each proposed write was authorized.
+Even with a working kubeconfig, a caller had to understand RBAC policy.
+The reconciler should read requests and evidence through Resources and
+derive the exact Role and RoleBinding. Kubernetes checks the writer’s
+permissions. The admission guard independently derives the same objects
+from Resources and rejects writes outside the approved grant.
+
 Modules own their domain logic and public definitions. Compose through
 public contracts and observable conditions. Never depend on another
 reconciler's internals, invocation order or execution history. Continue
