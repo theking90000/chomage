@@ -54,4 +54,9 @@ func TestDefinitions(t *testing.T) {
 	files["crds/http.yaml"].Data = []byte(crd + "        description: An HTTP message\n")
 	check(base.Pending, 1)
 	check(base.Converged, 2)
+
+	// The same reconciler must switch clients when the host replaces its API.
+	host.Destroy()
+	check(base.Pending, 2)
+	check(base.Converged, 3)
 }

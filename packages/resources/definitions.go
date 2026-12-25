@@ -3,6 +3,7 @@ package resources
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,25 +29,34 @@ import (
 )
 
 // Definitions reconciles the v1 CRDs in a YAML filesystem. It never deletes CRDs.
-func Definitions(files fs.FS) base.Reconciler { return definitions{files} }
+// Reuse the reconciler across sequential passes.
+func Definitions(files fs.FS) base.Reconciler { return &definitions{files: files} }
 
-type definitions struct{ files fs.FS }
+type definitions struct {
+	files      fs.FS
+	api        *clientset.Clientset
+	configHash [sha256.Size]byte
+}
 
-func (d definitions) Reconcile(ctx context.Context) (base.Result, error) {
+func (d *definitions) Reconcile(ctx context.Context) (base.Result, error) {
 	env, ok := base.EnvironmentFrom[Environment](ctx)
 	if !ok {
 		return base.Result{}, errors.New("missing resources environment")
 	}
-	cfg, err := clientcmd.RESTConfigFromKubeConfig(env.Kubeconfig)
-	if err != nil {
-		return base.Result{}, err
-	}
-	api, err := clientset.NewForConfig(cfg)
-	if err != nil {
-		return base.Result{}, err
+	hash := sha256.Sum256(env.Kubeconfig)
+	if d.api == nil || hash != d.configHash {
+		cfg, err := clientcmd.RESTConfigFromKubeConfig(env.Kubeconfig)
+		if err != nil {
+			return base.Result{}, err
+		}
+		d.api, err = clientset.NewForConfig(cfg)
+		if err != nil {
+			return base.Result{}, err
+		}
+		d.configHash = hash
 	}
 
-	group, err := d.load(api)
+	group, err := d.load()
 	if err != nil {
 		return base.Result{}, err
 	}
@@ -54,7 +64,7 @@ func (d definitions) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 // Read the entire set before allowing any definition to write.
-func (d definitions) load(api *clientset.Clientset) (compose.Group, error) {
+func (d *definitions) load() (compose.Group, error) {
 	var group compose.Group
 	seen := map[string]bool{}
 	err := fs.WalkDir(d.files, ".", func(name string, entry fs.DirEntry, err error) error {
@@ -90,7 +100,7 @@ func (d definitions) load(api *clientset.Clientset) (compose.Group, error) {
 				return fmt.Errorf("%s: duplicate CRD %s", name, crd.Name)
 			}
 			seen[crd.Name] = true
-			group = append(group, definition{api, crd})
+			group = append(group, definition{d.api, crd})
 		}
 	})
 	return group, err

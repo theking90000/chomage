@@ -20,6 +20,7 @@ import (
 // Reconciler owns one server across passes. Call Destroy when finished.
 type Reconciler struct {
 	config []byte
+	api    *client.ApiextensionsV1Client
 	stop   context.CancelFunc
 }
 
@@ -50,7 +51,17 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		r.config, r.stop = config, stop
 		state = base.Pending
 	}
-	if err := ready(ctx, r.config); err != nil {
+	if r.api == nil {
+		cfg, err := clientcmd.RESTConfigFromKubeConfig(r.config)
+		if err != nil {
+			return base.Result{}, err
+		}
+		r.api, err = client.NewForConfig(cfg)
+		if err != nil {
+			return base.Result{}, err
+		}
+	}
+	if err := ready(ctx, r.api); err != nil {
 		return base.Result{}, err
 	}
 
@@ -62,18 +73,10 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return compose.Merge(base.Result{State: state}, result), nil
 }
 
-func ready(ctx context.Context, data []byte) error {
-	cfg, err := clientcmd.RESTConfigFromKubeConfig(data)
-	if err != nil {
-		return err
-	}
-	api, err := client.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
+func ready(ctx context.Context, api *client.ApiextensionsV1Client) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err = wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+	err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
 		return api.RESTClient().Get().AbsPath("/readyz").Do(ctx).Error() == nil, nil
 	})
 	if err != nil {
