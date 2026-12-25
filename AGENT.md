@@ -33,6 +33,11 @@ reconciler chooses its scope and obtains its own intent and observations.
 Keep Git, Kubernetes, resource formats, execution technology, scheduling
 and authorization policy outside Base.
 
+Each reconciler must be able to run from its declared environment alone.
+Build clients from that environment and use its authenticated identity to
+act. Implement observation and authority checks inside the module. Never
+require callers to inject clients, snapshots or callbacks to complete a pass.
+
 Modules own their domain logic and public definitions. Compose through
 public contracts and observable conditions. Never depend on another
 reconciler's internals, invocation order or execution history. Continue
