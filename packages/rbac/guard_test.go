@@ -90,15 +90,15 @@ func TestAdmission(t *testing.T) {
 		}
 	}
 	live := observed{}
-	next := func(retire bool) {
+	next := func(desired inventory) {
 		t.Helper()
-		d, status := live.compare(intent{p, retire})
+		d, status := desired.compare(p.key(), live)
 		if status.State != base.Pending {
 			t.Fatal(status)
 		}
 		current = d
 	}
-	next(false)
+	next(inventory{p.key(): p})
 	check(writer, &p.role, nil, true)
 	wrongNamespace := p.role.DeepCopy()
 	wrongNamespace.Namespace = "another"
@@ -117,7 +117,7 @@ func TestAdmission(t *testing.T) {
 	check(other, unrelated, nil, true)
 	check(writer, unrelated, nil, false)
 	live.role = p.role.DeepCopy()
-	next(false)
+	next(inventory{p.key(): p})
 	check(writer, &p.binding, nil, true)
 	extra := p.binding.DeepCopy()
 	extra.Subjects = append(extra.Subjects, extra.Subjects[0])
@@ -133,7 +133,7 @@ func TestAdmission(t *testing.T) {
 	live.binding = old
 	opts := difference{UID: string(old.UID), Version: old.ResourceVersion}.deletion()
 	check(writer, old, &opts, false)
-	next(true)
+	next(inventory{})
 	check(writer, old, &opts, true)
 	check(Identity{"setup", "setup-uid"}, old, &opts, false)
 	check(other, old, &opts, false)
@@ -148,7 +148,7 @@ func TestAdmission(t *testing.T) {
 func TestForeignReference(t *testing.T) {
 	p := testPair(t, testProjection("data"))
 	o := observed{foreignRef: true}
-	if _, s := o.compare(intent{pair: p}); s.State != base.Blocked {
+	if _, s := (inventory{p.key(): p}).compare(p.key(), o); s.State != base.Blocked {
 		t.Fatal("activated a dangling reference")
 	}
 }

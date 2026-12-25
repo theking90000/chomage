@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
+	"encoding/json"
 	"errors"
 	"maps"
 	"reflect"
@@ -40,93 +41,80 @@ func (Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return base.Result{}, err
 	}
+	// A namespace may still have managed objects after its last permission
+	// disappears. Observe it independently of the desired set.
+	live, err := env.read(ctx, metav1.NamespaceAll)
+	if err != nil {
+		return base.Result{}, err
+	}
 	var results []base.Result
 	var failures []error
-	for namespace, pairs := range desired {
-		live, err := env.read(ctx, namespace)
-		if err != nil {
-			failures = append(failures, err)
-			continue
+	for key := range desired.keys(live) {
+		if err := ctx.Err(); err != nil {
+			return base.Result{}, err
 		}
-		for name, obj := range live {
-			if _, known := pairs[name]; !known && (strings.HasPrefix(name, prefix) || obj.marked()) {
-				results = append(results, base.Result{State: base.Unknown, Message: "no verified intent for existing RBAC object"})
+		d, status := desired.compare(key, live[key])
+		if status.State == base.Pending {
+			status, err = env.change(ctx, d)
+			if err != nil {
+				failures = append(failures, err)
+				continue
 			}
 		}
-		for name, want := range pairs {
-			if err := ctx.Err(); err != nil {
-				return base.Result{}, err
-			}
-			d, status := live[name].compare(want)
-			if status.State == base.Pending {
-				status, err = env.change(ctx, d)
-				if err != nil {
-					failures = append(failures, err)
-					continue
-				}
-			}
-			results = append(results, status)
-		}
+		results = append(results, status)
 	}
 	return compose.Merge(results...), errors.Join(append(failures, ctx.Err())...)
 }
 
-type intent struct {
-	pair
-	retire bool
-}
+type inventory map[types.NamespacedName]pair
 
-type inventory map[string]map[string]intent // namespace → pair name → desired state
-
-// Both the writer and the independent guard read fresh intent here.
+// The writer and guard independently require a complete, current read.
 func (e environment) desired(ctx context.Context) (inventory, error) {
-	// TODO: not designed. Read this cluster's authorized permissions and
-	// proven withdrawals through Resources. Absence is never withdrawal.
-	return project(authorized, withdrawn)
+	// TODO: not designed. Discover the authoritative inventory of authorized
+	// permissions through Resources. Only a verified complete read may return
+	// an empty set. Missing, stale or partial evidence must return an error.
+	return project(authorized)
 }
 
-// A projection identifies one native pair. The descriptor covers the exact
-// permission and assignment generation, including the ServiceAccount identity.
+// The RBAC descriptor records enough to verify either half of an immutable
+// pair after a restart, even if the permission no longer exists.
 type projection struct {
-	capability authorization.Capability
-	scope      capabilities.Scope
-	account    types.NamespacedName
-	descriptor []byte
+	Capability authorization.Capability `json:"capability"`
+	Scope      capabilities.Scope       `json:"scope"`
+	Account    types.NamespacedName     `json:"account"`
+	Assignment []byte                   `json:"assignment"`
 }
 
-func project(authorized, withdrawn []projection) (inventory, error) {
-	desired := inventory{}
-	for _, p := range withdrawn {
-		if err := desired.add(p, true); err != nil {
-			return nil, err
-		}
+func project(authorized []projection) (inventory, error) {
+	if authorized == nil {
+		return nil, errors.New("missing authorized permission inventory")
 	}
-	for _, p := range authorized {
-		if err := desired.add(p, false); err != nil {
+	desired := inventory{}
+	for _, input := range authorized {
+		p, err := input.pair()
+		if err != nil {
 			return nil, err
 		}
+		key := p.key()
+		if previous, found := desired[key]; found && (!previous.matchesRole(&p.role) || !previous.matchesBinding(&p.binding)) {
+			return nil, errors.New("conflicting RBAC descriptors")
+		}
+		desired[key] = p
 	}
 	return desired, nil
 }
 
-func (desired inventory) add(input projection, retire bool) error {
-	p, err := input.pair()
-	if err != nil {
-		return err
+func (desired inventory) keys(live map[types.NamespacedName]observed) map[types.NamespacedName]bool {
+	keys := map[types.NamespacedName]bool{}
+	for key := range desired {
+		keys[key] = true
 	}
-	ns, name := p.role.Namespace, p.role.Name
-	if desired[ns] == nil {
-		desired[ns] = map[string]intent{}
-	}
-	if previous, found := desired[ns][name]; found {
-		if !previous.matchesRole(&p.role) || !previous.matchesBinding(&p.binding) {
-			return errors.New("conflicting RBAC descriptors")
+	for key, obj := range live {
+		if strings.HasPrefix(key.Name, prefix) || obj.marked() {
+			keys[key] = true
 		}
-		// Any remaining authorization keeps the pair.
-		retire = retire && previous.retire
 	}
-	desired[ns][name] = intent{p, retire}
-	return nil
+	return keys
 }
 
 var errRead = errors.New("cannot establish current RBAC inventory")
@@ -149,8 +137,8 @@ func (o observed) marked() bool {
 
 // Read both complete collections, including bindings outside the reserved
 // names. A foreign reference would activate as soon as the Role appeared.
-func (e environment) read(ctx context.Context, namespace string) (map[string]observed, error) {
-	live := map[string]observed{}
+func (e environment) read(ctx context.Context, namespace string) (map[types.NamespacedName]observed, error) {
+	live := map[types.NamespacedName]observed{}
 	for _, resource := range []string{"roles", "rolebindings"} {
 		list, err := e.objects(namespace, resource).List(ctx, metav1.ListOptions{})
 		if err != nil || list.GetContinue() != "" {
@@ -158,11 +146,12 @@ func (e environment) read(ctx context.Context, namespace string) (map[string]obs
 		}
 		for i := range list.Items {
 			item := &list.Items[i]
-			name := item.GetName()
-			if name == "" || item.GetNamespace() != namespace || item.GetUID() == "" || item.GetResourceVersion() == "" {
+			key := types.NamespacedName{Namespace: item.GetNamespace(), Name: item.GetName()}
+			if key.Name == "" || key.Namespace == "" || item.GetUID() == "" || item.GetResourceVersion() == "" ||
+				(namespace != metav1.NamespaceAll && key.Namespace != namespace) {
 				return nil, errRead
 			}
-			obj := live[name]
+			obj := live[key]
 			raw, err := item.MarshalJSON()
 			if err != nil {
 				return nil, errRead
@@ -175,13 +164,14 @@ func (e environment) read(ctx context.Context, namespace string) (map[string]obs
 				if obj.binding != nil || !decodeStrict(raw, &obj.binding) {
 					return nil, errRead
 				}
-				if ref := obj.binding.RoleRef; ref.Kind == "Role" && ref.Name != name {
-					target := live[ref.Name]
+				if ref := obj.binding.RoleRef; ref.Kind == "Role" && ref.Name != key.Name {
+					roleKey := types.NamespacedName{Namespace: key.Namespace, Name: ref.Name}
+					target := live[roleKey]
 					target.foreignRef = true
-					live[ref.Name] = target
+					live[roleKey] = target
 				}
 			}
-			live[name] = obj
+			live[key] = obj
 		}
 	}
 	return live, nil
@@ -193,19 +183,49 @@ type difference struct {
 	expected             pair
 }
 
-func (o observed) compare(want intent) (difference, base.Result) {
-	if o.foreignRef || o.role != nil && !want.matchesRole(o.role) || o.binding != nil && !want.matchesBinding(o.binding) {
-		return difference{}, base.Result{State: base.Blocked, Message: "RBAC identity, ownership or reference conflict"}
+func (desired inventory) compare(key types.NamespacedName, o observed) (difference, base.Result) {
+	if desired == nil {
+		return difference{}, base.Result{State: base.Unknown, Message: "missing authorized permission inventory"}
 	}
-	d := difference{Name: want.role.Name, expected: want.pair}
+	conflict := base.Result{State: base.Blocked, Message: "RBAC identity, ownership or reference conflict"}
+	if o.foreignRef {
+		return difference{}, conflict
+	}
+	want, present := desired[key]
+	if !present {
+		// Reconstruct only to verify ownership. A stored descriptor can
+		// never authorize creation. Either object can survive interruption.
+		var input projection
+		var data string
+		switch {
+		case o.binding != nil:
+			data = o.binding.Annotations[descriptor]
+		case o.role != nil:
+			data = o.role.Annotations[descriptor]
+		default:
+			return difference{}, base.Result{State: base.Converged}
+		}
+		if !decodeStrict([]byte(data), &input) {
+			return difference{}, conflict
+		}
+		var err error
+		want, err = input.pair()
+		if err != nil || want.key() != key {
+			return difference{}, conflict
+		}
+	}
+	if o.role != nil && !want.matchesRole(o.role) || o.binding != nil && !want.matchesBinding(o.binding) {
+		return difference{}, conflict
+	}
+	d := difference{Name: key.Name, expected: want}
 	switch {
-	case want.retire && o.binding != nil:
+	case !present && o.binding != nil:
 		d.Resource, d.Verb, d.UID, d.Version = "rolebindings", "delete", string(o.binding.UID), o.binding.ResourceVersion
-	case want.retire && o.role != nil:
+	case !present && o.role != nil:
 		d.Resource, d.Verb, d.UID, d.Version = "roles", "delete", string(o.role.UID), o.role.ResourceVersion
-	case !want.retire && o.role == nil:
+	case present && o.role == nil:
 		d.Resource, d.Verb = "roles", "create"
-	case !want.retire && o.binding == nil:
+	case present && o.binding == nil:
 		d.Resource, d.Verb = "rolebindings", "create"
 	default:
 		return difference{}, base.Result{State: base.Converged}
@@ -247,15 +267,12 @@ func (e environment) next(ctx context.Context, namespace, name string) (differen
 	if err != nil {
 		return difference{}, base.Result{}, err
 	}
-	want, found := desired[namespace][name]
-	if !found {
-		return difference{}, base.Result{State: base.Unknown, Message: "RBAC intent unavailable"}, nil
-	}
 	live, err := e.read(ctx, namespace)
 	if err != nil {
 		return difference{}, base.Result{}, err
 	}
-	d, status := live[name].compare(want)
+	key := types.NamespacedName{Namespace: namespace, Name: name}
+	d, status := desired.compare(key, live[key])
 	return d, status, nil
 }
 
@@ -279,7 +296,7 @@ func (e environment) verify(ctx context.Context, d difference, writeErr error) (
 	if err != nil {
 		return base.Result{}, err
 	}
-	o := after[d.Name]
+	o := after[d.expected.key()]
 	absent, exact := o.role == nil, o.role != nil && d.expected.matchesRole(o.role)
 	if d.Resource == "rolebindings" {
 		absent, exact = o.binding == nil, o.binding != nil && d.expected.matchesBinding(o.binding)
@@ -321,8 +338,12 @@ type pair struct {
 	binding v1.RoleBinding
 }
 
+func (p pair) key() types.NamespacedName {
+	return types.NamespacedName{Namespace: p.role.Namespace, Name: p.role.Name}
+}
+
 func (p projection) pair() (pair, error) {
-	op, ok := capabilities.Parse(p.capability, p.scope)
+	op, ok := capabilities.Parse(p.Capability, p.Scope)
 	if !ok {
 		return pair{}, errors.New("invalid Kubernetes capability")
 	}
@@ -330,19 +351,23 @@ func (p projection) pair() (pair, error) {
 	if op.Target.Namespace == "" {
 		return pair{}, errors.New("RBAC projection requires a single target namespace")
 	}
-	if p.account.Namespace == "" || p.account.Name == "" || len(p.descriptor) == 0 {
+	if p.Account.Namespace == "" || p.Account.Name == "" || len(p.Assignment) == 0 {
 		return pair{}, errors.New("missing RBAC assignment identity")
 	}
-	sum := sha256.Sum256(p.descriptor)
+	data, err := json.Marshal(p)
+	if err != nil {
+		return pair{}, err
+	}
+	sum := sha256.Sum256(data)
 	name := prefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:]))
 	meta := metav1.ObjectMeta{Name: name, Namespace: op.Target.Namespace,
-		Labels: map[string]string{managed: "true"}, Annotations: map[string]string{descriptor: string(p.descriptor)}}
+		Labels: map[string]string{managed: "true"}, Annotations: map[string]string{descriptor: string(data)}}
 	return pair{
 		role: v1.Role{ObjectMeta: meta, Rules: []v1.PolicyRule{policyRule(op)}},
 		binding: v1.RoleBinding{
 			ObjectMeta: *meta.DeepCopy(),
 			RoleRef:    v1.RoleRef{APIGroup: v1.GroupName, Kind: "Role", Name: name},
-			Subjects:   []v1.Subject{{Kind: "ServiceAccount", Namespace: p.account.Namespace, Name: p.account.Name}},
+			Subjects:   []v1.Subject{{Kind: "ServiceAccount", Namespace: p.Account.Namespace, Name: p.Account.Name}},
 		},
 	}, nil
 }
