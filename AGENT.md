@@ -38,6 +38,14 @@ Build clients from that environment and use its authenticated identity to
 act. Implement observation and authority checks inside the module. Never
 require callers to inject clients, snapshots or callbacks to complete a pass.
 
+Independent reconcilers exchange requests, evidence and results exclusively
+through Resources. During design and implementation, keep asking yourself
+“Am I working within this subsystem, or am I bypassing its public contract
+and introducing unnecessary complexity and coupling?”
+In RBAC, the injected Observe and Mandate callbacks made callers responsible
+for supplying observations and authority decisions. Read the evidence through
+Resources and evaluate it within the subsystem that needs it.
+
 Modules own their domain logic and public definitions. Compose through
 public contracts and observable conditions. Never depend on another
 reconciler's internals, invocation order or execution history. Continue
