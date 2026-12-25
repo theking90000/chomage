@@ -26,6 +26,30 @@ domain must define sufficient evidence. An empty inventory during startup
 or a failed read cannot establish withdrawal. Require explicit approval for
 destructive operations such as erasing a disk.
 
+## Work inside one subsystem
+
+Treat every system as a subsystem of a larger one. Before writing code,
+take as much time as needed to identify what the selected subsystem owns,
+what it needs from others and where its responsibility ends. Repeat this
+review whenever a dependency appears. Reason from the subsystem's public
+contracts. Leave the design of the enclosing system and its peers alone.
+
+Implement only what belongs inside the selected subsystem. For every
+interaction that crosses its boundary, follow one of these two rules.
+
+- If the public contract exists, use it directly. In most modules this
+  means reading or writing resources through the Resources API.
+- If a required contract has yet to be designed, write `// TODO: not designed`
+  at the point of use and describe the missing interaction. Leave the
+  dependency unresolved so the affected code fails to compile. Never
+  invent a resource format, interface, adapter, callback, stub or fallback
+  to make it build.
+
+If the code compiles despite a missing required contract, treat that as a
+failure. Revisit the boundary and remove whatever concealed the dependency.
+Report which interaction is missing and why it prevents compilation. Leave
+the design of any new subsystem for a separate, explicit task.
+
 ## Keep modules independent
 
 Use the [Base contract](base/base.go) wherever reconciliation occurs. Each
