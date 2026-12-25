@@ -56,19 +56,13 @@ func Webhook(namespaces []string, client registration.WebhookClientConfig) (regi
 // Guard has its own read-only clients and authenticated evidence sources.
 // Clients pins the API server leaf certificates in addition to CA verification.
 type Guard struct {
-	Targets     map[string]Boundary
 	Environment resources.Environment
 	Clients     []*x509.Certificate
 }
 
 func (g Guard) Server(address string, serving tls.Certificate, ca *x509.CertPool) (*http.Server, error) {
-	if ca == nil || len(g.Clients) == 0 || len(g.Targets) == 0 || len(serving.Certificate) == 0 || serving.PrivateKey == nil {
+	if ca == nil || len(g.Clients) == 0 || len(g.Environment.Kubeconfig) == 0 || len(serving.Certificate) == 0 || serving.PrivateKey == nil {
 		return nil, errors.New("missing mutual TLS boundary")
-	}
-	for name, b := range g.Targets {
-		if name != b.Namespace || !b.valid() {
-			return nil, errObserve
-		}
 	}
 	return &http.Server{
 		Addr: address, Handler: g, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 5 * time.Second, MaxHeaderBytes: 32 << 10,
@@ -105,8 +99,7 @@ func (g Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 	req := review.Request
-	b, ok := g.Targets[req.Namespace]
-	allowed := ok && b.valid() && b.Namespace == req.Namespace && b.admit(ctx, g.Environment, req) && ctx.Err() == nil
+	allowed := g.admit(base.WithEnvironment(ctx, g.Environment), req) && ctx.Err() == nil
 	response := &admission.AdmissionResponse{UID: req.UID, Allowed: allowed}
 	if !allowed {
 		response.Result = &metav1.Status{Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden, Message: "RBAC change denied by " + guardName}
@@ -144,7 +137,7 @@ func decodeObject(req *admission.AdmissionRequest, raw []byte) (proposal, bool) 
 		obj.meta.Name == req.Name && obj.meta.Namespace == req.Namespace
 }
 
-func (b Boundary) protected(o proposal) bool {
+func (b plan) protected(o proposal) bool {
 	return b.reserved(o.meta.Name) || marked(o.meta) || (o.binding != nil && o.binding.RoleRef.Kind == "Role" && b.reserved(o.binding.RoleRef.Name))
 }
 
@@ -163,9 +156,9 @@ func (d difference) deleteMatches(raw []byte, old metav1.ObjectMeta) bool {
 		d.UID == string(old.UID) && d.Version == old.ResourceVersion
 }
 
-func (b Boundary) admit(ctx context.Context, env resources.Environment, q *admission.AdmissionRequest) bool {
+func (g Guard) admit(ctx context.Context, q *admission.AdmissionRequest) bool {
 	if q.Resource.Group != v1.GroupName || q.Kind.Group != v1.GroupName || q.Kind.Version != "v1" || q.Resource.Version != "v1" ||
-		q.SubResource != "" || q.RequestSubResource != "" || q.Name == "" || q.Namespace != b.Namespace || q.UserInfo.Username == "" || q.UserInfo.Username == "system:anonymous" {
+		q.SubResource != "" || q.RequestSubResource != "" || q.Name == "" || q.Namespace == "" || q.UserInfo.Username == "" || q.UserInfo.Username == "system:anonymous" {
 		return false
 	}
 	if q.RequestKind != nil && (q.RequestKind.Group != q.Kind.Group || q.RequestKind.Kind != q.Kind.Kind) {
@@ -175,8 +168,18 @@ func (b Boundary) admit(ctx context.Context, env resources.Environment, q *admis
 		return false
 	}
 	actor := Identity{q.UserInfo.Username, q.UserInfo.UID}
-	writer := b.Writer.identity()
-	if actor.Username == writer.Username && actor != writer || actor.Username == b.Setup.Username && actor != b.Setup {
+	env, err := connect(ctx, q.Namespace)
+	if err != nil {
+		return false
+	}
+	b, err := env.plan(ctx, &actor)
+	return err == nil && b.allows(q)
+}
+
+func (b plan) allows(q *admission.AdmissionRequest) bool {
+	actor := Identity{q.UserInfo.Username, q.UserInfo.UID}
+	writer := b.writer
+	if actor.Username == writer.Username && actor != writer || actor.Username == b.setup.Username && actor != b.setup {
 		return false
 	}
 	var obj proposal
@@ -207,11 +210,11 @@ func (b Boundary) admit(ctx context.Context, env resources.Environment, q *admis
 	if !b.protected(obj) {
 		return actor != writer
 	}
-	if actor != writer && actor != b.Setup || !b.reserved(q.Name) {
+	if !b.mayManage(actor, q.Name, verb) {
 		return false
 	}
-	diff, status, err := b.recheck(ctx, env, actor, q.Name)
-	if err != nil || status.State != base.Pending || diff.Resource != q.Resource.Resource || diff.Verb != verb {
+	diff, pending := b.changes[q.Name]
+	if !pending || diff.Resource != q.Resource.Resource || diff.Verb != verb {
 		return false
 	}
 	if verb == "delete" && !diff.deleteMatches(q.Options.Raw, obj.meta) {
