@@ -9,18 +9,37 @@ import (
 	v1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic/fake"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/authorization"
+	"github.com/theking90000/chomage/packages/kubernetes-capabilities"
 )
 
-func testPair(namespace string) pair {
-	rule := policyRule("list", "reports.example", "reports", "", "")
-	return newPair(namespace, "inventory", "inventory-reader", rule, []byte("assignment-"+namespace))
+func testProjection(namespace string) projection {
+	return projection{
+		capability: authorization.Capability{
+			Action: capabilities.ActionPrefix + capabilities.List,
+			Target: map[string]string{"resource": "reports.reports.example", "namespace": namespace},
+		},
+		scope:      capabilities.Namespaced,
+		account:    types.NamespacedName{Namespace: "inventory", Name: "inventory-reader"},
+		descriptor: []byte("assignment-" + namespace),
+	}
+}
+
+func testPair(t *testing.T, input projection) pair {
+	t.Helper()
+	p, err := input.pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestNativePair(t *testing.T) {
-	p := testPair("data")
+	p := testPair(t, testProjection("data"))
 	if p.role.Name == "" || p.role.Name != p.binding.Name || p.role.Namespace != "data" || p.binding.Namespace != "data" {
 		t.Fatal("inconsistent RBAC pair")
 	}
@@ -30,18 +49,62 @@ func TestNativePair(t *testing.T) {
 		p.binding.RoleRef != (v1.RoleRef{APIGroup: v1.GroupName, Kind: "Role", Name: p.role.Name}) {
 		t.Fatal("broadened projection")
 	}
-	status := policyRule("patch", "reports.example", "reports", "status", "only")
+	patch := testProjection("data")
+	patch.capability.Action = capabilities.ActionPrefix + capabilities.Patch
+	patch.capability.Target["subresource"] = "status"
+	patch.capability.Target["name"] = "only"
+	status := testPair(t, patch).role.Rules[0]
 	if !slices.Equal(status.Resources, []string{"reports/status"}) || !slices.Equal(status.ResourceNames, []string{"only"}) {
 		t.Fatal("wrong restriction")
 	}
-	other := newPair("data", "inventory", "inventory-reader", rule, []byte("replacement"))
+	replacement := testProjection("data")
+	replacement.descriptor = []byte("replacement")
+	other := testPair(t, replacement)
 	if other.role.Name == p.role.Name || other.binding.RoleRef.Name == p.role.Name {
 		t.Fatal("reused role")
 	}
 }
 
+func TestCoreResource(t *testing.T) {
+	input := testProjection("production")
+	input.capability.Action = capabilities.ActionPrefix + capabilities.Get
+	input.capability.Target["resource"] = "pods"
+	p := testPair(t, input)
+	want := v1.PolicyRule{Verbs: []string{"get"}, APIGroups: []string{""}, Resources: []string{"pods"}}
+	if !reflect.DeepEqual(p.role.Rules, []v1.PolicyRule{want}) {
+		t.Fatal(p.role.Rules)
+	}
+}
+
+func TestRejectUnrepresentableProjection(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit func(*projection)
+	}{
+		{"unknown field", func(p *projection) { p.capability.Target["cluster"] = "primary" }},
+		{"invalid name restriction", func(p *projection) { p.capability.Target["name"] = "only" }},
+		{"all namespaces", func(p *projection) { delete(p.capability.Target, "namespace") }},
+		{"cluster scoped", func(p *projection) {
+			p.scope = capabilities.ClusterScoped
+			p.capability.Target = map[string]string{"resource": "nodes"}
+		}},
+		{"missing assignment", func(p *projection) { p.descriptor = nil }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := testProjection("data")
+			test.edit(&input)
+			if _, err := project([]projection{input}, nil); err == nil {
+				t.Fatal("accepted authorization")
+			}
+			if _, err := project(nil, []projection{input}); err == nil {
+				t.Fatal("accepted withdrawal")
+			}
+		})
+	}
+}
+
 func TestLifecycle(t *testing.T) {
-	p := testPair("data")
+	p := testPair(t, testProjection("data"))
 	live := observed{}
 	want := intent{pair: p}
 	step := func(verb, resource string) difference {
@@ -81,24 +144,24 @@ func TestLifecycle(t *testing.T) {
 }
 
 func TestPermissionNamespaces(t *testing.T) {
-	first, second := testPair("data"), testPair("archive")
-	desired, err := project([]pair{first, first}, []pair{first, second})
+	first, second := testProjection("data"), testProjection("archive")
+	desired, err := project([]projection{first, first}, []projection{first, second})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(desired) != 2 || len(desired["data"]) != 1 || desired["data"][first.role.Name].retire {
+	if len(desired) != 2 || len(desired["data"]) != 1 || desired["data"][testPair(t, first).role.Name].retire {
 		t.Fatal("duplicate permission or withdrawing a still-authorized pair")
 	}
-	retired := desired["archive"][second.role.Name]
+	retired := desired["archive"][testPair(t, second).role.Name]
 	if !retired.retire || retired.binding.Namespace != "archive" || retired.binding.Subjects[0].Namespace != "inventory" {
 		t.Fatal("wrong withdrawal or service account namespace")
 	}
 }
 
 func TestConflictingPair(t *testing.T) {
-	first, second := testPair("data"), testPair("data")
-	second.binding.Subjects[0].Name = "another"
-	if _, err := project([]pair{first}, []pair{second}); err == nil {
+	first, second := testProjection("data"), testProjection("data")
+	second.account.Name = "another"
+	if _, err := project([]projection{first}, []projection{second}); err == nil {
 		t.Fatal("accepted conflicting bindings")
 	}
 }
@@ -110,7 +173,7 @@ func TestIndependentNamespaces(t *testing.T) {
 	}
 	api := fake.NewSimpleDynamicClient(scheme)
 	env := environment{api: api}
-	desired, err := project([]pair{testPair("data"), testPair("archive")}, nil)
+	desired, err := project([]projection{testProjection("data"), testProjection("archive")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +211,7 @@ func TestLostResponse(t *testing.T) {
 	if err := v1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	p := testPair("data")
+	p := testPair(t, testProjection("data"))
 	d, _ := observed{}.compare(intent{pair: p})
 	role := p.role.DeepCopy()
 	role.UID, role.ResourceVersion = "role", "1"

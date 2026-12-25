@@ -20,7 +20,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/authorization"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/kubernetes-capabilities"
 )
 
 // Reconciler projects already authorized rights into namespaced RBAC.
@@ -80,13 +82,19 @@ type inventory map[string]map[string]intent // namespace → pair name → desir
 func (e environment) desired(ctx context.Context) (inventory, error) {
 	// TODO: not designed. Read this cluster's authorized permissions and
 	// proven withdrawals through Resources. Absence is never withdrawal.
-	// TODO: not designed. Use the Kubernetes capability contract to obtain
-	// the validated operation and target for each permission. Build its
-	// native rule and pair here for both authorization and withdrawal.
 	return project(authorized, withdrawn)
 }
 
-func project(authorized, withdrawn []pair) (inventory, error) {
+// A projection identifies one native pair. The descriptor covers the exact
+// permission and assignment generation, including the ServiceAccount identity.
+type projection struct {
+	capability authorization.Capability
+	scope      capabilities.Scope
+	account    types.NamespacedName
+	descriptor []byte
+}
+
+func project(authorized, withdrawn []projection) (inventory, error) {
 	desired := inventory{}
 	for _, p := range withdrawn {
 		if err := desired.add(p, true); err != nil {
@@ -101,7 +109,11 @@ func project(authorized, withdrawn []pair) (inventory, error) {
 	return desired, nil
 }
 
-func (desired inventory) add(p pair, retire bool) error {
+func (desired inventory) add(input projection, retire bool) error {
+	p, err := input.pair()
+	if err != nil {
+		return err
+	}
 	ns, name := p.role.Namespace, p.role.Name
 	if desired[ns] == nil {
 		desired[ns] = map[string]intent{}
@@ -292,13 +304,14 @@ const (
 
 // A native rule represents one exact operation. Kubernetes spells
 // subresources as resource/subresource and names as resourceNames.
-func policyRule(verb, group, resource, subresource, name string) v1.PolicyRule {
-	if subresource != "" {
-		resource += "/" + subresource
+func policyRule(op capabilities.Operation) v1.PolicyRule {
+	resource, group := op.Target.SplitResource()
+	if op.Target.Subresource != "" {
+		resource += "/" + op.Target.Subresource
 	}
-	rule := v1.PolicyRule{APIGroups: []string{group}, Resources: []string{resource}, Verbs: []string{verb}}
-	if name != "" {
-		rule.ResourceNames = []string{name}
+	rule := v1.PolicyRule{APIGroups: []string{group}, Resources: []string{resource}, Verbs: []string{op.Verb}}
+	if op.Target.Name != "" {
+		rule.ResourceNames = []string{op.Target.Name}
 	}
 	return rule
 }
@@ -308,21 +321,30 @@ type pair struct {
 	binding v1.RoleBinding
 }
 
-// The descriptor identifies the exact permission and assignment generation.
-// Keep the full canonical bytes for ownership checks, not just the name hash.
-func newPair(namespace, accountNamespace, accountName string, rule v1.PolicyRule, data []byte) pair {
-	sum := sha256.Sum256(data)
+func (p projection) pair() (pair, error) {
+	op, ok := capabilities.Parse(p.capability, p.scope)
+	if !ok {
+		return pair{}, errors.New("invalid Kubernetes capability")
+	}
+	// A namespaced Role cannot express cluster-wide access.
+	if op.Target.Namespace == "" {
+		return pair{}, errors.New("RBAC projection requires a single target namespace")
+	}
+	if p.account.Namespace == "" || p.account.Name == "" || len(p.descriptor) == 0 {
+		return pair{}, errors.New("missing RBAC assignment identity")
+	}
+	sum := sha256.Sum256(p.descriptor)
 	name := prefix + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:]))
-	meta := metav1.ObjectMeta{Name: name, Namespace: namespace,
-		Labels: map[string]string{managed: "true"}, Annotations: map[string]string{descriptor: string(data)}}
+	meta := metav1.ObjectMeta{Name: name, Namespace: op.Target.Namespace,
+		Labels: map[string]string{managed: "true"}, Annotations: map[string]string{descriptor: string(p.descriptor)}}
 	return pair{
-		role: v1.Role{ObjectMeta: meta, Rules: []v1.PolicyRule{rule}},
+		role: v1.Role{ObjectMeta: meta, Rules: []v1.PolicyRule{policyRule(op)}},
 		binding: v1.RoleBinding{
 			ObjectMeta: *meta.DeepCopy(),
 			RoleRef:    v1.RoleRef{APIGroup: v1.GroupName, Kind: "Role", Name: name},
-			Subjects:   []v1.Subject{{Kind: "ServiceAccount", Namespace: accountNamespace, Name: accountName}},
+			Subjects:   []v1.Subject{{Kind: "ServiceAccount", Namespace: p.account.Namespace, Name: p.account.Name}},
 		},
-	}
+	}, nil
 }
 
 func sameMetadata(got, want metav1.ObjectMeta) bool {
