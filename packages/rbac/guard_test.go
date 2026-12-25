@@ -17,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/theking90000/chomage/base"
-	auth "github.com/theking90000/chomage/packages/authorization"
 )
 
 func raw(obj any) runtime.RawExtension {
@@ -60,7 +59,7 @@ func TestAdmissionFailsClosed(t *testing.T) {
 		if trust {
 			req.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{cert}}, PeerCertificates: []*x509.Certificate{cert}}
 		}
-		g := Guard{Clients: []*x509.Certificate{cert}}
+		g := Guard{Writer: Identity{"writer", "uid"}, Clients: []*x509.Certificate{cert}}
 		w := httptest.NewRecorder()
 		g.ServeHTTP(w, req)
 		if !trust {
@@ -80,11 +79,13 @@ func TestAdmission(t *testing.T) {
 	writer := Identity{"writer", "uid"}
 	other := Identity{"other", "foreign"}
 	p, _ := target.compile()
-	b := plan{writer: writer, setup: Identity{"setup", "setup-uid"}, changes: map[string]difference{}}
+	g := Guard{Writer: writer}
+	var current difference
 	check := func(actor Identity, obj metav1.Object, opts *metav1.DeleteOptions, want bool) {
 		t.Helper()
 		q := review(actor, obj, opts)
-		if got := b.allows(&q); got != want {
+		candidate, ok := g.check(&q)
+		if got := ok && (!candidate.protected() || current.matches(&q, candidate)); got != want {
 			t.Fatalf("%s %s by %s: got %v, want %v", q.Operation, q.Kind.Kind, actor.Username, got, want)
 		}
 	}
@@ -95,12 +96,15 @@ func TestAdmission(t *testing.T) {
 		if status.State != base.Pending {
 			t.Fatal(status)
 		}
-		b.changes[generated] = d
+		current = d
 	}
 	next(false)
 	check(writer, &p.role, nil, true)
+	wrongNamespace := p.role.DeepCopy()
+	wrongNamespace.Namespace = "another"
+	check(writer, wrongNamespace, nil, false)
 	check(other, &p.role, nil, false)
-	check(b.setup, &p.role, nil, false)
+	check(Identity{"setup", "setup-uid"}, &p.role, nil, false)
 	check(Identity{writer.Username, "new"}, &p.role, nil, false)
 	check(writer, &p.binding, nil, false)
 	altered := p.role.DeepCopy()
@@ -131,7 +135,7 @@ func TestAdmission(t *testing.T) {
 	check(writer, old, &opts, false)
 	next(true)
 	check(writer, old, &opts, true)
-	check(b.setup, old, &opts, true)
+	check(Identity{"setup", "setup-uid"}, old, &opts, false)
 	check(other, old, &opts, false)
 	check(writer, old, &metav1.DeleteOptions{}, false)
 	*opts.PropagationPolicy = metav1.DeletePropagationForeground
@@ -146,25 +150,6 @@ func TestForeignReference(t *testing.T) {
 	o := observed{foreignRef: true}
 	if _, s := o.compare(intent{pair: p}); s.State != base.Blocked {
 		t.Fatal("activated a dangling reference")
-	}
-}
-
-func TestSetup(t *testing.T) {
-	writer := Account{"control", "writer", "uid"}
-	guard := Account{"control", "guard", "guard-uid"}
-	b := plan{writer: writer.identity(), setup: Identity{"setup", "setup-uid"}, reservations: []string{"guard-read"}}
-	i := Infrastructure{Name: writerRole, Owner: "owner", NamespaceUID: "ns-42", Account: writer, Rules: WriterRules(), Authority: auth.Allowed}
-	p, ok := i.compile("data", "ns-42", writer, guard)
-	if !ok {
-		t.Fatal("writer declaration")
-	}
-	d, _ := observed{}.compare(intent{pair: p})
-	if b.mayManage(b.writer, d.Name, d.Verb) || !b.mayManage(b.setup, d.Name, d.Verb) || d.protected(false, true) || !d.protected(true, false) {
-		t.Fatal("invalid writer delegation")
-	}
-	d.Name = "guard-read"
-	if !d.protected(false, true) || d.protected(false, false) {
-		t.Fatal("expected isolated setup only")
 	}
 }
 

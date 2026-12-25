@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -53,15 +54,19 @@ func Webhook(namespaces []string, client registration.WebhookClientConfig) (regi
 	}, nil
 }
 
-// Guard has its own read-only clients and authenticated evidence sources.
+type Identity struct{ Username, UID string }
+
+// Guard reads permissions independently with its own read-only kubeconfig.
+// Writer pins the authenticated writer permitted to touch generated pairs.
 // Clients pins the API server leaf certificates in addition to CA verification.
 type Guard struct {
+	Writer      Identity
 	Environment resources.Environment
 	Clients     []*x509.Certificate
 }
 
 func (g Guard) Server(address string, serving tls.Certificate, ca *x509.CertPool) (*http.Server, error) {
-	if ca == nil || len(g.Clients) == 0 || len(g.Environment.Kubeconfig) == 0 || len(serving.Certificate) == 0 || serving.PrivateKey == nil {
+	if g.Writer.Username == "" || g.Writer.UID == "" || ca == nil || len(g.Clients) == 0 || len(g.Environment.Kubeconfig) == 0 || len(serving.Certificate) == 0 || serving.PrivateKey == nil {
 		return nil, errors.New("missing mutual TLS boundary")
 	}
 	return &http.Server{
@@ -99,7 +104,7 @@ func (g Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 	req := review.Request
-	allowed := g.admit(base.WithEnvironment(ctx, g.Environment), req) && ctx.Err() == nil
+	allowed := g.admit(ctx, req) && ctx.Err() == nil
 	response := &admission.AdmissionResponse{UID: req.UID, Allowed: allowed}
 	if !allowed {
 		response.Result = &metav1.Status{Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden, Message: "RBAC change denied by " + guardName}
@@ -137,8 +142,9 @@ func decodeObject(req *admission.AdmissionRequest, raw []byte) (proposal, bool) 
 		obj.meta.Name == req.Name && obj.meta.Namespace == req.Namespace
 }
 
-func (b plan) protected(o proposal) bool {
-	return b.reserved(o.meta.Name) || marked(o.meta) || (o.binding != nil && o.binding.RoleRef.Kind == "Role" && b.reserved(o.binding.RoleRef.Name))
+func (o proposal) protected() bool {
+	reserved := func(name string) bool { return strings.HasPrefix(name, prefix) || name == "access-writer" }
+	return reserved(o.meta.Name) || marked(o.meta) || (o.binding != nil && o.binding.RoleRef.Kind == "Role" && reserved(o.binding.RoleRef.Name))
 }
 
 func (d difference) deleteMatches(raw []byte, old metav1.ObjectMeta) bool {
@@ -167,61 +173,60 @@ func (g Guard) admit(ctx context.Context, q *admission.AdmissionRequest) bool {
 	if q.RequestResource != nil && (q.RequestResource.Group != q.Resource.Group || q.RequestResource.Resource != q.Resource.Resource) {
 		return false
 	}
-	actor := Identity{q.UserInfo.Username, q.UserInfo.UID}
-	env, err := connect(ctx, q.Namespace)
+	obj, ok := g.check(q)
+	if !ok || !obj.protected() {
+		return ok
+	}
+	env, err := connect(base.WithEnvironment(ctx, g.Environment))
 	if err != nil {
 		return false
 	}
-	b, err := env.plan(ctx, &actor)
-	return err == nil && b.allows(q)
+	d, status, err := env.next(ctx, q.Namespace, q.Name)
+	return err == nil && status.State == base.Pending && d.matches(q, obj)
 }
 
-func (b plan) allows(q *admission.AdmissionRequest) bool {
-	actor := Identity{q.UserInfo.Username, q.UserInfo.UID}
-	writer := b.writer
-	if actor.Username == writer.Username && actor != writer || actor.Username == b.setup.Username && actor != b.setup {
-		return false
-	}
+// Only the pinned writer may propose changes to generated pairs. The
+// writer cannot touch unrelated objects or alter its own privileges.
+func (g Guard) check(q *admission.AdmissionRequest) (proposal, bool) {
 	var obj proposal
+	actor := Identity{q.UserInfo.Username, q.UserInfo.UID}
+	if g.Writer.Username == "" || g.Writer.UID == "" || actor.Username == g.Writer.Username && actor != g.Writer {
+		return obj, false
+	}
 	var ok bool
-	verb := "create"
 	switch q.Operation {
 	case admission.Create:
 		if len(q.OldObject.Raw) != 0 {
-			return false
+			return obj, false
 		}
 		obj, ok = decodeObject(q, q.Object.Raw)
+	case admission.Delete:
+		if len(q.Object.Raw) != 0 {
+			return obj, false
+		}
+		obj, ok = decodeObject(q, q.OldObject.Raw)
 	case admission.Update:
 		old, valid := decodeObject(q, q.OldObject.Raw)
 		next, validNew := decodeObject(q, q.Object.Raw)
-		return valid && validNew && actor != writer && !b.protected(old) && !b.protected(next)
-	case admission.Delete:
-		if len(q.Object.Raw) != 0 {
-			return false
-		}
-		obj, ok = decodeObject(q, q.OldObject.Raw)
-		verb = "delete"
+		return next, valid && validNew && actor != g.Writer && !old.protected() && !next.protected()
 	default:
+		return obj, false
+	}
+	if !ok || !obj.protected() {
+		return obj, ok && actor != g.Writer
+	}
+	return obj, actor == g.Writer && strings.HasPrefix(q.Name, prefix)
+}
+
+func (d difference) matches(q *admission.AdmissionRequest, obj proposal) bool {
+	if d.Resource != q.Resource.Resource || d.Verb != strings.ToLower(string(q.Operation)) {
 		return false
 	}
-	if !ok {
-		return false
-	}
-	if !b.protected(obj) {
-		return actor != writer
-	}
-	if !b.mayManage(actor, q.Name, verb) {
-		return false
-	}
-	diff, pending := b.changes[q.Name]
-	if !pending || diff.Resource != q.Resource.Resource || diff.Verb != verb {
-		return false
-	}
-	if verb == "delete" && !diff.deleteMatches(q.Options.Raw, obj.meta) {
+	if q.Operation == admission.Delete && !d.deleteMatches(q.Options.Raw, obj.meta) {
 		return false
 	}
 	if obj.role != nil {
-		return diff.expected.matchesRole(obj.role)
+		return d.expected.matchesRole(obj.role)
 	}
-	return diff.expected.matchesBinding(obj.binding)
+	return d.expected.matchesBinding(obj.binding)
 }

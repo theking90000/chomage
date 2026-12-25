@@ -1,12 +1,10 @@
 package rbac
 
 import (
-	"encoding/json"
 	"io"
 	"reflect"
 	"slices"
 	"testing"
-	"time"
 
 	v1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,12 +12,10 @@ import (
 	"k8s.io/client-go/dynamic/fake"
 
 	"github.com/theking90000/chomage/base"
-	auth "github.com/theking90000/chomage/packages/authorization"
 )
 
 const generated = "chomage-g-a77vobr35qmzydpyy545m64ithdg5hjhiqwrjrv37wyc45iw74va"
 
-var now = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 var target = Right{
 	Capability:   Operation{actionPrefix + "list", Target{Cluster: "primary", Namespace: "data", Group: "reports.example", Resource: "reports"}},
 	NamespaceUID: "ns-42", APIAssignment: "api-9", Principal: "p-7", Release: "release-a",
@@ -68,42 +64,6 @@ func TestCompile(t *testing.T) {
 	}
 }
 
-type request struct {
-	Right
-	Bound, Assigned auth.Requirement
-	Evidence        auth.Evidence
-}
-
-func testRequest(t *testing.T) request {
-	c := target.Capability.exact()
-	assigned := auth.Requirement{By: "api-owner", Subject: "recipient", Relation: "apis.example/assigned", Object: auth.Object{Term: "capability"}}
-	bound := auth.Requirement{By: "scope-verifier", Subject: "capability", Relation: "access.example/memberOf", Object: auth.Object{Ref: "data-collection-reads"}}
-	origin := auth.Requirement{By: "release-verifier", Subject: "recipient", Relation: "applications.example/fromRegistry", Object: auth.Object{Ref: "trusted-registry"}}
-	root := auth.Root{ID: "read-assigned-collections", Grant: auth.Grant{Subject: "allocator", Delegate: true, Require: []auth.Requirement{origin, assigned, bound}}}
-	body, _ := json.Marshal(auth.ApprovalSet{Scope: "home", Issuer: "owner", Revision: 1, Grants: []auth.Root{root}})
-	policy, err := (auth.Source{Publisher: "owner"}).VerifyPolicy(t.Context(), "home", auth.Document{Publisher: "owner", Bytes: body})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, op := auth.Endpoint{Ref: target.Principal}, auth.Endpoint{Capability: &c}
-	fact := func(by, relation string, subject, object auth.Endpoint) auth.Observation {
-		inputs := map[string]string{"assignment-7": "31", "api-9": "41", "ceiling-2": "5"}
-		return auth.Observation{By: by, Relationship: auth.Relationship{Subject: subject, Relation: relation, Object: object},
-			Status: auth.Status{State: "Present", Inputs: inputs, ValidUntil: "2030-01-01T01:00:00Z"}, Current: inputs}
-	}
-	e := auth.Evidence{Scope: "home", Time: auth.Window{Earliest: now, Latest: now}, Policy: policy, Complete: true, Mandatory: auth.Allowed,
-		Intent:   &auth.Intent{Recipient: target.Principal, Capability: c, Assignment: target.Release, RequestAssignment: target.Release},
-		Children: []auth.Issued{{ID: "leaf", Issuer: "allocator", Child: auth.Child{Parent: root.ID, Grant: auth.Grant{Subject: target.Principal, Use: true, Capability: &c}}}},
-		Facts: []auth.Observation{
-			fact("publisher", actionPrefix+"requests", p, op),
-			fact(origin.By, origin.Relation, p, auth.Endpoint{Ref: origin.Object.Ref}),
-			fact(assigned.By, assigned.Relation, p, op),
-			fact(bound.By, bound.Relation, op, auth.Endpoint{Ref: bound.Object.Ref}),
-		},
-	}
-	return request{target, bound, assigned, e}
-}
-
 func TestLifecycle(t *testing.T) {
 	p, ok := target.compile()
 	if !ok {
@@ -147,45 +107,57 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
-func TestSharedRight(t *testing.T) {
-	for _, first := range []bool{false, true} {
-		desired := map[string]intent{}
-		for _, retire := range []bool{first, !first} {
-			if err := addRight(desired, target, "primary", "data", "ns-42", retire); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if len(desired) != 1 || desired[generated].retire {
-			t.Fatal("retiring a justified pair")
-		}
-		if err := addRight(desired, target, "primary", "data", "replacement", false); err == nil {
-			t.Fatal("accepted a replacement namespace")
-		}
+func TestPermissionNamespaces(t *testing.T) {
+	second := target
+	second.Capability.Target.Namespace = "archive"
+	second.NamespaceUID = "ns-99"
+	p, _ := second.compile()
+	desired, err := project([]Right{target, target}, []Right{target, second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(desired) != 2 || len(desired["data"]) != 1 || desired["data"][generated].retire {
+		t.Fatal("duplicate permission or withdrawing a still-authorized pair")
+	}
+	retired := desired["archive"][p.role.Name]
+	if !retired.retire || retired.binding.Namespace != "archive" || retired.binding.Subjects[0].Namespace != "inventory" {
+		t.Fatal("wrong withdrawal or service account namespace")
 	}
 }
 
-func TestEligibility(t *testing.T) {
-	control := Identity{"writer", "writer-uid"}
-	for _, tc := range []struct {
-		name string
-		edit func(*request)
-		want auth.Verdict
-	}{
-		{"complete grant", func(*request) {}, auth.Allowed},
-		{"stale assignment", func(r *request) { r.Evidence.Facts[2].Current = nil }, auth.Unknown},
-		{"name reuse", func(r *request) { r.Release = "changed" }, auth.Blocked},
-		{"API replacement", func(r *request) { r.APIAssignment = "api-10" }, auth.Unknown},
-		{"self", func(r *request) { r.AccountUID = control.UID }, auth.Blocked},
-		{"incomplete power", func(r *request) { r.Evidence.Mandatory = auth.Blocked }, auth.Blocked},
-		{"expiry", func(r *request) { r.Evidence.Children[0].Until = "2030-01-01T00:01:00Z" }, auth.Blocked},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := testRequest(t)
-			tc.edit(&r)
-			if got := r.eligible(r.Evidence, "publisher", r.Bound, r.Assigned, control); got != tc.want {
-				t.Fatalf("got %v, want %v", got, tc.want)
+func TestIndependentNamespaces(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := v1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	api := fake.NewSimpleDynamicClient(scheme)
+	env := environment{api: api}
+	second := target
+	second.Capability.Target.Namespace = "archive"
+	second.NamespaceUID = "ns-99"
+	desired, err := project([]Right{target, second}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, namespace := range []string{"data", "archive"} {
+		for _, want := range desired[namespace] {
+			d, status := observed{}.compare(want)
+			if status.State != base.Pending {
+				t.Fatal(status)
 			}
-		})
+			if err := env.apply(t.Context(), d); err != nil {
+				t.Fatal(err)
+			}
+			got, err := api.Resource(v1.SchemeGroupVersion.WithResource("roles")).Namespace(namespace).Get(t.Context(), d.Name, metav1.GetOptions{})
+			if err != nil || got.GetNamespace() != namespace {
+				t.Fatalf("missing role in %s: %v", namespace, err)
+			}
+		}
+	}
+	for _, action := range api.Actions() {
+		if action.GetNamespace() != "data" && action.GetNamespace() != "archive" {
+			t.Fatal("unexpected namespace", action.GetNamespace())
+		}
 	}
 }
 
@@ -205,7 +177,7 @@ func TestLostResponse(t *testing.T) {
 	d, _ := observed{}.compare(intent{pair: p})
 	role := p.role.DeepCopy()
 	role.UID, role.ResourceVersion = "role", "1"
-	env := environment{api: fake.NewSimpleDynamicClient(scheme, role), namespace: "data"}
+	env := environment{api: fake.NewSimpleDynamicClient(scheme, role)}
 	status, err := env.verify(t.Context(), d, io.ErrUnexpectedEOF)
 	if err != nil || status.State != base.Pending {
 		t.Fatalf("unconfirmed write: %v %v", status, err)
