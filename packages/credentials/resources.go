@@ -26,7 +26,7 @@ import (
 //go:embed crds/*.yaml
 var definitions embed.FS
 
-func Definitions() base.Reconciler { return resources.Definitions(definitions) }
+func New() base.Reconciler { return resources.Definitions(definitions) }
 
 var (
 	keys       = schema.GroupVersionResource{Group: "credentials.chomage.dev", Version: "v1", Resource: "keys"}

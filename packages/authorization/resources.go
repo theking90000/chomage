@@ -25,7 +25,7 @@ import (
 //go:embed crds/*.yaml
 var definitions embed.FS
 
-func Definitions() base.Reconciler { return resources.Definitions(definitions) }
+func New() base.Reconciler { return resources.Definitions(definitions) }
 
 // Collection is a trusted assignment of an exclusive publisher. The host
 // protects this binding, the API endpoint and all access routes independently.
