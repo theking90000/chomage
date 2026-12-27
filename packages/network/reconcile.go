@@ -4,7 +4,6 @@ import (
 	"context"
 	"embed"
 	"errors"
-	"net/netip"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,15 +26,6 @@ func New() base.Reconciler {
 	return compose.Sequential{resources.Definitions(definitions), reconciler{}}
 }
 
-// View combines a member's declaration and verified topology. Compare
-// Revision when using multiple views of a network in the same decision.
-type View struct {
-	Subnet   netip.Prefix
-	Revision string
-	Member
-	Status
-}
-
 func (g *group) currentRevision() (string, error) {
 	revision, err := g.revision()
 	if err != nil {
@@ -51,8 +41,8 @@ func (g *group) currentRevision() (string, error) {
 }
 
 // Readers and the reconciler require the same evidence for an equal status.
-func (s Status) published(o *unstructured.Unstructured) (bool, error) {
-	if !s.matches(o) {
+func published(s Status, o *unstructured.Unstructured) (bool, error) {
+	if !statusMatches(s, o) {
 		return false, nil
 	}
 	// TODO: not designed. Authenticate the authorized status writer for
@@ -94,7 +84,7 @@ func Current(ctx context.Context, namespace, name string) (View, error) {
 			return View{}, ErrIncomplete
 		}
 		status := Status{Topology: r.topology(name)}
-		ok, err := status.published(o)
+		ok, err := published(status, o)
 		if err != nil || !ok {
 			return View{}, ErrIncomplete
 		}
@@ -159,7 +149,7 @@ func reconcile(ctx context.Context, api dynamic.Interface, id types.NamespacedNa
 	result := base.Result{State: base.Converged}
 	for _, name := range r.order {
 		want := Status{Topology: r.topology(name)}
-		ok, err := want.published(g.members[name])
+		ok, err := published(want, g.members[name])
 		if err != nil {
 			return result, err
 		}
@@ -181,7 +171,7 @@ func reconcile(ctx context.Context, api dynamic.Interface, id types.NamespacedNa
 			return base.Result{State: base.Pending}, nil
 		}
 		o := fresh[id].members[name]
-		ok, err = want.published(o)
+		ok, err = published(want, o)
 		if err != nil {
 			return result, err
 		}
@@ -193,7 +183,7 @@ func reconcile(ctx context.Context, api dynamic.Interface, id types.NamespacedNa
 		if !mayPublish {
 			return compose.Merge(result, base.Result{State: base.Blocked, Message: "missing topology publication authority"}), nil
 		}
-		if err := want.update(ctx, api, o); err != nil {
+		if err := updateStatus(ctx, api, o, want); err != nil {
 			return result, err
 		}
 		result.State = base.Pending

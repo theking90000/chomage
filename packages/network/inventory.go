@@ -115,7 +115,7 @@ func (g *group) plan() (routing, error) {
 	return plan(subnet, specs)
 }
 
-func (s Status) matches(o *unstructured.Unstructured) bool {
+func statusMatches(s Status, o *unstructured.Unstructured) bool {
 	raw, ok := o.Object["status"].(map[string]any)
 	var got Status
 	return ok && runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(raw, &got, true) == nil &&
@@ -124,7 +124,7 @@ func (s Status) matches(o *unstructured.Unstructured) bool {
 
 // Use the observed resourceVersion for the conditional status update.
 // A lost response is resolved by reading the same member back.
-func (s Status) update(ctx context.Context, api dynamic.Interface, o *unstructured.Unstructured) error {
+func updateStatus(ctx context.Context, api dynamic.Interface, o *unstructured.Unstructured, s Status) error {
 	data, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&s)
 	if err != nil {
 		return err
@@ -138,7 +138,7 @@ func (s Status) update(ctx context.Context, api dynamic.Interface, o *unstructur
 		return errors.Join(writeErr, err)
 	}
 	if after.GetUID() != o.GetUID() || after.GetGeneration() != o.GetGeneration() ||
-		after.GetDeletionTimestamp() != nil || !s.matches(after) {
+		after.GetDeletionTimestamp() != nil || !statusMatches(s, after) {
 		if writeErr != nil && !apierrors.IsConflict(writeErr) {
 			return writeErr
 		}

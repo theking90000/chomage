@@ -100,8 +100,8 @@ at `10.68.0.3`.
     phone            beacon        .1/32, .2/32
 ```
 
-Network never opens a private key, configures an interface, enables
-forwarding or tests reachability.
+The Network reconciler never opens a private key, configures an interface,
+enables forwarding or tests reachability.
 
 ## Reconciliation
 
@@ -132,3 +132,34 @@ out of status so an edit that leaves a view unchanged causes no write there.
 the source declarations. Network needs evidence of complete publication,
 including for an empty inventory, and of who may write and who wrote each
 status. These checks remain explicitly unresolved in the reconciler.
+
+## Userspace connections
+
+The [WireGuard library](../packages/network/wireguard/network.go) runs
+inside the caller. It opens a private network in memory without changing
+host interfaces or routes. It reads no resources or credentials on its own.
+
+```text
+Current source member view ----+
+                               +--> wireguard.Open --> Network
+Matching private key ----------+                        |
+                                                        +-- DialTCP(ctx, dst) --> net.Conn
+                                                        +-- DialUDP(ctx, dst) --> net.Conn
+                                                        +-- Close()
+```
+
+Pass the [source view](../packages/network/topology/view.go) from
+`network.Current` and the member's raw 32-byte private key. `Open` checks
+the key against the declared public key and installs the view's peer
+routes. An advertised endpoint sets the local UDP listen port. Otherwise
+the OS assigns a port.
+
+Each destination is a `netip.AddrPort` with a peer's private address and a
+service port. Only published /32 destinations are dialable, including
+those routed through a relay. The library never falls back to a host
+route. Opening the network or a UDP connection does not prove reachability.
+
+Share one open network across connections from the same member. Avoid
+running two devices with the same key because peers can switch between
+their endpoints. Close the connections before closing the network. Reopen
+it when the source identity or topology changes.

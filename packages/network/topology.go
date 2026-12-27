@@ -10,32 +10,15 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+
+	"github.com/theking90000/chomage/packages/network/topology"
 )
 
-// Member is the public identity declared in NetworkMember.spec.
-type Member struct {
-	Network   string `json:"network"`
-	Address   string `json:"address"`
-	PublicKey string `json:"publicKey"`
-	Endpoint  string `json:"endpoint,omitempty"`
-	Relay     bool   `json:"relay,omitempty"`
-}
-
-type Status struct {
-	Topology Topology `json:"topology"`
-}
-
-// Topology describes the desired WireGuard configuration from one member's perspective.
-type Topology struct {
-	Address string `json:"address"`
-	Peers   []Peer `json:"peers"`
-}
-
-type Peer struct {
-	PublicKey  string   `json:"publicKey"`
-	Endpoint   string   `json:"endpoint,omitempty"`
-	AllowedIPs []string `json:"allowedIPs"`
-}
+type View = topology.View
+type Member = topology.Member
+type Status = topology.Status
+type Topology = topology.Topology
+type Peer = topology.Peer
 
 // Check the public input with a fixed X25519 probe. No member secret is needed.
 func validKey(key string) bool {
