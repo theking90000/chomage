@@ -1,10 +1,50 @@
 # Working on Chomage
 
+Operators should find it easy to manage their infrastructure as a whole.
+Maintainers should find it easy to understand and change one subsystem at
+a time. Give both goals equal weight in every design decision.
+
 See [Engineering workflow](.github/engineering-workflow.md) for task scope,
 proportionate verification and review against the agreed design.
 
-Start from one desired outcome. Trace who declares it, who can observe and
-change it, and how a fresh run can verify it after interruption.
+## Philosophy
+
+### For operators
+
+An operator should be able to start with a personal computer and existing
+machines. One private Git repository on any Git host should hold the
+desired state of the entire infrastructure. Use the same declarative model
+for machine enrollment, networking and the application lifecycle.
+
+Chomage should pull changes automatically and continuously reconcile the
+infrastructure. An authorized commit should ordinarily be enough to deploy
+or update an application that knows nothing about Chomage. When human
+intervention is necessary, make clear what is missing or needs approval.
+
+Let operators delegate work progressively until reconciliation continues
+with the workstation offline. If the infrastructure is lost, operators
+should be able to rebuild from a trusted checkout and independently
+preserved recovery material, then restore application data from backups.
+
+### For developers and maintainers
+
+Reason from first principles. Start from one desired outcome. Trace who
+declares it, who can observe and change it, and how a fresh run can verify
+it after interruption.
+
+Let complex behavior emerge from the explicit interactions of small,
+independent subsystems. Each should be understandable in isolation, even
+when it is itself composed of smaller subsystems.
+
+Treat reconciliation as a feedback loop. Observe, compare, correct and
+observe again. Trace how a change made by one loop affects the others.
+Can they converge together? Can two loops undo each other's work or wait
+forever for one another? Make the cause of a stalled loop observable.
+
+Compose existing tools so there is as little Chomage-specific code as
+possible to maintain. Code should express the properties of the architecture
+directly. Before adding a mechanism, ask whether the desired behavior
+already follows from the existing contracts.
 
 ## Reconcile every managed condition
 
