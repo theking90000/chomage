@@ -17,21 +17,21 @@ spec:
           required: [spec]
           properties:
             spec:
+              description: One WireGuard identity on a Network in the same namespace.
               type: object
               required: [network, address, publicKey]
               properties:
                 network: {type: string, minLength: 1, maxLength: 253}
                 address: {type: string, minLength: 1, maxLength: 15}
-                endpoint: {type: string, minLength: 1, maxLength: 21}
                 publicKey: {type: string, minLength: 44, maxLength: 44}
-                key: {type: string, minLength: 1, maxLength: 253}
+                endpoint: {type: string, minLength: 1, maxLength: 21}
                 relay: {type: boolean}
             status:
               type: object
-              required: [revision, topology]
+              required: [topology]
               properties:
-                revision: {type: string}
                 topology:
+                  description: Desired WireGuard address and peer routes from this member's perspective.
                   type: object
                   required: [address, peers]
                   properties:

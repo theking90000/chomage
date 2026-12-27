@@ -1,16 +1,32 @@
-# Derive WireGuard peers
+# Network and NetworkMember
 
-**Proposal.** Given a Network and its NetworkMembers, publish the view from
-each member. This can converge with every computer switched off. Live
-connectivity is an observation made by whoever uses that view.
+Network derives the desired WireGuard topology for each member. It can
+converge with every peer offline.
 
-Network knows the subnet, addresses, public keys, endpoints and willingness
-to relay traffic. It never reads a Machine, chooses an administrator, opens
-a private key or contacts a node.
+```text
+Operator writes                    Network reconciles
++--------------------+             +----------------------------+
+| Network.spec       |----+        | One network at a time      |
++--------------------+    |        |                            |
+                          +------->| Validate all declarations  |
++--------------------+    |        | Select peers and routes    |
+| NetworkMember.spec |----+        | Compare each member's view |
++--------------------+             +-------------+--------------+
+         | network                               | writes
+         v                                       v
+    Network name                     NetworkMember.status.topology
+```
+
+All declarations and published views pass through Resources. Network
+maintains the [Network](../packages/network/crds/networks.yaml) and
+[NetworkMember](../packages/network/crds/networkmembers.yaml) CRDs. Its
+only writes to instances are to the NetworkMember status subresource.
 
 ## Two declared peers
 
-The following example uses placeholders for the public keys.
+A Network defines a private IPv4 subnet. Each NetworkMember names a Network
+in the same namespace and declares its own address and WireGuard public key.
+An optional endpoint tells peers where to initiate a connection.
 
 ```yaml
 apiVersion: networking.chomage.dev/v1
@@ -23,13 +39,12 @@ spec:
 apiVersion: networking.chomage.dev/v1
 kind: NetworkMember
 metadata:
-  name: beacon-backbone
+  name: beacon
 spec:
   network: backbone
   address: 10.68.0.1
+  publicKey: Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=
   endpoint: 192.0.2.10:51820
-  publicKey: <beacon WireGuard public key>
-  key: beacon-wireguard-1
 ---
 apiVersion: networking.chomage.dev/v1
 kind: NetworkMember
@@ -38,90 +53,82 @@ metadata:
 spec:
   network: backbone
   address: 10.68.0.2
-  publicKey: <client WireGuard public key>
-  key: laptop-wireguard-1
+  publicKey: xUcY1EKI+qLoYEw8bfiAYMpNALQjdADWLIhD3nwvHXk=
 ```
+
+The example uses disposable public keys. Each address, public key and
+advertised endpoint must be unique within the network. Use a canonical
+subnet with usable host addresses. Exclude the network and broadcast
+addresses. Endpoints are IPv4 addresses outside that subnet with a
+nonzero UDP port. The two peers also fit in a /30. No address is reserved
+for an implicit member.
 
 ## What a member sees
 
-Network writes the following to `beacon-backbone` through the status
-subresource.
+Network publishes this view on `laptop`.
 
 ```yaml
 status:
-  revision: <digest of the current network and member inputs>
-  topology:
-    address: 10.68.0.1/32
-    peers:
-      - publicKey: <client WireGuard public key>
-        allowedIPs: [10.68.0.2/32]
-```
-
-The corresponding view on `laptop` has the same revision.
-
-```yaml
-status:
-  revision: <same digest>
   topology:
     address: 10.68.0.2/32
     peers:
-      - publicKey: <beacon WireGuard public key>
+      - publicKey: Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=
         endpoint: 192.0.2.10:51820
         allowedIPs: [10.68.0.1/32]
 ```
 
-The laptop initiates the connection. Beacon learns the laptop's endpoint
-from authenticated traffic. No third peer exists. On this subnet `.254` is
-available to any explicitly declared member. A /30 can hold this entire pair.
+The reverse view on `beacon` assigns `10.68.0.2/32` to the laptop's public
+key. It omits the endpoint because the laptop initiates the connection.
 
-The public key in the declaration lets Network calculate routes without
-decrypting [Keys](credentials.md#keep-one-key-per-version). The optional
-`key` names a private credential version for an authorized consumer. A peer
-managed elsewhere can publish only its public key. Before using a private
-key, a consumer verifies that its public half matches the declaration.
+Each other member's /32 belongs to exactly one peer. A pair connects
+directly if either member advertises an endpoint. Two outbound-only
+members need an explicit relay. Set `relay: true` on a member with an
+endpoint to offer forwarding. The lowest numeric address among eligible
+relays wins. Peers and their allowed destinations follow numeric address
+order.
 
-## One comparison per network
+For example, enable relaying on `beacon` and add an outbound-only `phone`
+at `10.68.0.3`.
 
-The [planner](../packages/network/topology.go) assigns destinations. The
-[reconciler](../packages/network/reconcile.go) maintains the [Network](../packages/network/crds/networks.yaml)
-and [NetworkMember](../packages/network/crds/networkmembers.yaml) definitions
-and publishes at most one changed member per network per pass.
+```text
+    laptop (.2) -----> beacon (.1) <----- phone (.3)
 
-| What Network observes | Smallest action |
+    View from        Peer          Allowed destinations
+    beacon           laptop        .2/32
+                     phone         .3/32
+    laptop           beacon        .1/32, .3/32
+    phone            beacon        .1/32, .2/32
+```
+
+Network never opens a private key, configures an interface, enables
+forwarding or tests reachability.
+
+## Reconciliation
+
+Validate the complete network before publishing any view. Recheck the
+declarations and writer before each conditional status update. Read the
+result back. A change requests another round. Matching views require no
+writes.
+
+| Observation | Result |
 | --- | --- |
-| Missing network, incomplete inventory or uncertain ownership | Report the missing evidence. Preserve existing status. |
-| Duplicate address, public key or endpoint, or an unusable host address | Block publication for this network and identify the conflict. |
-| One or both peers advertise an endpoint | Assign the destination /32 directly to its own public key. |
-| Neither advertises an endpoint | Use the lowest numeric address among members with an endpoint and explicit `relay: true`. Without one, report the unreachable pair. |
-| The calculated view differs | Recheck the inputs and writer, conditionally update that member's status and read it back. |
-| All current views match | Return `Converged` without a write. |
-
-Use canonical private IPv4 subnets with usable host addresses. Exclude the
-network and broadcast addresses. Keep endpoints outside the tunnel subnet.
-Sort peers and destinations numerically. A relay receives direct routes to
-both clients. Each client assigns the other client's /32 to the relay along
-with the relay's own /32. Each destination has exactly one next hop. The
-relay must actually forward traffic for such a path to work.
+| Complete network with zero or one member | An empty network converges. A sole member gets its own /32 and `peers: []`. |
+| Member added, edited or withdrawn | Recompute the network and update only changed views. |
+| Relay withdrawn | Select the next eligible relay or block the network if one is still needed. |
+| Invalid subnet, conflicting identities or unreachable pair | Report `Blocked` for this network and preserve its previous views. |
+| Missing parent, incomplete membership or uncertain publication | Report `Unknown`. Preserve existing views and continue independent work. |
+| Published topology differs from the derived view | Repair the affected status under current authority. |
 
 ## Can I use this status?
 
-Network owns the public read operation `network.Current`. It reads
-Resources again, checks the authenticated status writer and compares the
-revision against the complete inputs. Hash the namespace, names, UIDs and
-specs of the network and its members in name order. Exclude status and
-resource versions to avoid a write triggering its own invalidation.
-Use resource versions separately for conditional writes.
+A stored view can outlive its inputs or belong to an interrupted round.
+Use [`network.Current`](../packages/network/reconcile.go) to check its
+publisher and compare it with the view derived from the complete current
+declarations. When combining views, require the same network and revision.
+The revision is computed on read from names, identities and specs. It stays
+out of status so an edit that leaves a view unchanged causes no write there.
 
-If publication stops halfway, the two views may disagree. Withhold use of
-stale views even if the old pair still agrees with itself. Consumers never
-recompute peer selection. A fresh API may need to republish every view.
-
-An API list can succeed while declarations are still loading. Without
-evidence that the source inventory is complete, a missing member cannot
-authorize withdrawing a live peer. A consumer also needs evidence of
-ownership and withdrawal of the exact old assignment. Preserving an
-existing tunnel while evidence is missing grants no new access.
-
-The direct and relay rules come from `Topology.LinksVia` on
-[`main`](https://github.com/theking90000/chomage/blob/50dda719f013a6e45713c3150af62e6f42613e29/applications/networking/plan/plan.go).
-Leave out the machine lookup, cluster roles and synthetic recovery peer.
+**Unresolved contracts.** A successful list can still contain only part of
+the source declarations. Network needs evidence of complete publication,
+including for an empty inventory, and of who may write and who wrote each
+status. These checks remain explicitly unresolved in the reconciler.

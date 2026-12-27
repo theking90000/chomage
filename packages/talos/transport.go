@@ -88,9 +88,9 @@ func (t target) connect(ctx context.Context, private []byte, localKey, remoteKey
 }
 
 func (t target) installed(ctx context.Context) (session, error) {
-	// TODO: not designed. Obtain authenticated credential assignments for
-	// t.from.Key and the Talos client profile through Resources. Accept only
-	// selected versions for this principal, target and exclusive peer use.
+	// TODO: not designed. Obtain the assigned private key matching
+	// t.from.PublicKey and the Talos client profile through Resources.
+	// Require current assignments and exclusive use of the client peer.
 	defer clear(clientProfile)
 	defer clear(localPrivate)
 	cfg, err := clientconfig.FromBytes(clientProfile)

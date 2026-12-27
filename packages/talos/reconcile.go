@@ -91,8 +91,7 @@ func readTarget(ctx context.Context, o *unstructured.Unstructured) (target, erro
 		return target{}, err
 	}
 	ep, err := netip.ParseAddrPort(node.Endpoint)
-	if err != nil || ep.Port() != 51820 || node.Network != from.Network ||
-		node.Key == "" || from.Key == "" || node.Key == from.Key {
+	if err != nil || ep.Port() != 51820 || node.Network != from.Network || node.PublicKey == from.PublicKey {
 		return target{}, errConflict
 	}
 	if node.Revision != from.Revision {

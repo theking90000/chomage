@@ -19,4 +19,8 @@ spec:
               type: object
               required: [subnet]
               properties:
-                subnet: {type: string, minLength: 1, maxLength: 18}
+                subnet:
+                  description: Private IPv4 prefix containing the WireGuard member addresses.
+                  type: string
+                  minLength: 1
+                  maxLength: 18

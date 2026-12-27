@@ -1,5 +1,4 @@
-// Package network projects a Network into a WireGuard view for each member.
-// All inputs are public. No running peers are needed to plan the network.
+// Package network derives a WireGuard topology for each declared member.
 package network
 
 import (
@@ -7,26 +6,26 @@ import (
 	"crypto/ecdh"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
-
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
+// Member is the public identity declared in NetworkMember.spec.
 type Member struct {
 	Network   string `json:"network"`
 	Address   string `json:"address"`
 	PublicKey string `json:"publicKey"`
-	Key       string `json:"key,omitempty"`
 	Endpoint  string `json:"endpoint,omitempty"`
 	Relay     bool   `json:"relay,omitempty"`
 }
 
 type Status struct {
-	Revision string   `json:"revision"`
 	Topology Topology `json:"topology"`
 }
 
+// Topology describes the desired WireGuard configuration from one member's perspective.
 type Topology struct {
 	Address string `json:"address"`
 	Peers   []Peer `json:"peers"`
@@ -38,8 +37,7 @@ type Peer struct {
 	AllowedIPs []string `json:"allowedIPs"`
 }
 
-// Require a canonical public key that the standard WireGuard curve accepts.
-// The fixed probe only checks public input. No member key is opened here.
+// Check the public input with a fixed X25519 probe. No member secret is needed.
 func validKey(key string) bool {
 	raw, err := base64.StdEncoding.Strict().DecodeString(key)
 	if err != nil || len(raw) != 32 || raw[31]&128 != 0 || base64.StdEncoding.EncodeToString(raw) != key {
@@ -71,72 +69,90 @@ func privateSubnet(p netip.Prefix) bool {
 	return false
 }
 
-// Each pair is direct if either end can be called. For two outbound-only
-// peers both ends must pick the same explicitly enabled relay.
-func plan(subnet string, members map[string]Member) (map[string]Topology, error) {
+type routing struct {
+	subnet  netip.Prefix
+	members map[string]Member
+	order   []string // Member names in numeric address order.
+	relay   string
+}
+
+// Validate the entire network before deriving even one member's view.
+func plan(subnet string, members map[string]Member) (routing, error) {
 	pool, err := netip.ParsePrefix(subnet)
 	if err != nil || !privateSubnet(pool) || pool.String() != subnet {
-		return nil, errors.New("expected a canonical private IPv4 subnet with usable hosts")
+		return routing{}, errors.New("expected a canonical private IPv4 subnet with usable hosts")
 	}
-	byIP := map[netip.Addr]string{}
-	var ips []netip.Addr
-	var relay netip.Addr
-	keys, endpoints := map[string]bool{}, map[string]bool{}
-	for name, m := range members {
+	addresses := map[netip.Addr]string{}
+	keys, endpoints := map[string]string{}, map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		m := members[name]
 		ip, err := netip.ParseAddr(m.Address)
-		if err != nil || !pool.Contains(ip) || ip == pool.Addr() || !pool.Contains(ip.Next()) || byIP[ip] != "" {
-			return nil, errors.New("invalid or duplicate member address")
+		if err != nil || !pool.Contains(ip) || ip == pool.Addr() || !pool.Contains(ip.Next()) {
+			return routing{}, fmt.Errorf("%s: unusable address in %s", name, subnet)
 		}
-		if !validKey(m.PublicKey) || keys[m.PublicKey] {
-			return nil, errors.New("invalid or duplicate WireGuard public key")
+		if other, ok := addresses[ip]; ok {
+			return routing{}, fmt.Errorf("%s and %s share address %s", other, name, ip)
 		}
-		if m.Key != "" && len(validation.IsDNS1123Subdomain(m.Key)) != 0 {
-			return nil, errors.New("invalid private key reference")
+		if !validKey(m.PublicKey) {
+			return routing{}, fmt.Errorf("%s: invalid WireGuard public key", name)
 		}
-		if m.Endpoint != "" {
-			ep, err := netip.ParseAddrPort(m.Endpoint)
-			if err != nil || !ep.Addr().Is4() || !ep.Addr().IsGlobalUnicast() || ep.Port() == 0 ||
-				ep.String() != m.Endpoint || pool.Contains(ep.Addr()) || endpoints[m.Endpoint] {
-				return nil, errors.New("invalid or duplicate endpoint")
+		if other, ok := keys[m.PublicKey]; ok {
+			return routing{}, fmt.Errorf("%s and %s share a WireGuard public key", other, name)
+		}
+		addresses[ip], keys[m.PublicKey] = name, name
+		if m.Endpoint == "" {
+			if m.Relay {
+				return routing{}, fmt.Errorf("%s: a relay needs an endpoint", name)
 			}
-			endpoints[m.Endpoint] = true
+			continue
 		}
-		if m.Relay {
-			if m.Endpoint == "" {
-				return nil, errors.New("a relay needs an endpoint")
-			}
-			if !relay.IsValid() || ip.Less(relay) {
-				relay = ip
-			}
+		ep, err := netip.ParseAddrPort(m.Endpoint)
+		if err != nil || !ep.Addr().Is4() || !ep.Addr().IsGlobalUnicast() || ep.Port() == 0 ||
+			ep.String() != m.Endpoint || pool.Contains(ep.Addr()) {
+			return routing{}, fmt.Errorf("%s: expected an IPv4 endpoint outside %s with a nonzero port", name, subnet)
 		}
-		keys[m.PublicKey], byIP[ip] = true, name
-		ips = append(ips, ip)
+		if other, ok := endpoints[m.Endpoint]; ok {
+			return routing{}, fmt.Errorf("%s and %s share endpoint %s", other, name, m.Endpoint)
+		}
+		endpoints[m.Endpoint] = name
 	}
-	slices.SortFunc(ips, netip.Addr.Compare)
-	views := map[string]Topology{}
-	for _, local := range ips {
-		routes := map[netip.Addr][]string{}
-		for _, dst := range ips {
-			if local == dst {
-				continue
-			}
-			next := dst
-			if members[byIP[local]].Endpoint == "" && members[byIP[dst]].Endpoint == "" {
-				if !relay.IsValid() {
-					return nil, errors.New("two outbound-only members need a reachable relay")
-				}
-				next = relay
-			}
-			routes[next] = append(routes[next], dst.String()+"/32")
+
+	r := routing{subnet: pool, members: members}
+	for _, addr := range slices.SortedFunc(maps.Keys(addresses), netip.Addr.Compare) {
+		name := addresses[addr]
+		r.order = append(r.order, name)
+		if members[name].Relay && r.relay == "" {
+			r.relay = name
 		}
-		t := Topology{Address: local.String() + "/32", Peers: []Peer{}}
-		for _, next := range ips {
-			if allowed := routes[next]; len(allowed) > 0 {
-				m := members[byIP[next]]
-				t.Peers = append(t.Peers, Peer{PublicKey: m.PublicKey, Endpoint: m.Endpoint, AllowedIPs: allowed})
-			}
-		}
-		views[byIP[local]] = t
 	}
-	return views, nil
+	if len(members)-len(endpoints) > 1 && r.relay == "" {
+		return routing{}, errors.New("two outbound-only members need a relay with an endpoint")
+	}
+	return r, nil
+}
+
+// Assign each remote /32 exactly once. Two outbound-only members route
+// through the same relay. Either end having an endpoint makes a pair direct.
+func (r routing) topology(name string) Topology {
+	local := r.members[name]
+	routes := map[string][]string{}
+	for _, dst := range r.order {
+		if dst == name {
+			continue
+		}
+		peer := dst
+		if local.Endpoint == "" && r.members[dst].Endpoint == "" {
+			peer = r.relay
+		}
+		routes[peer] = append(routes[peer], r.members[dst].Address+"/32")
+	}
+
+	view := Topology{Address: local.Address + "/32", Peers: []Peer{}}
+	for _, next := range r.order {
+		if ips := routes[next]; len(ips) != 0 {
+			m := r.members[next]
+			view.Peers = append(view.Peers, Peer{PublicKey: m.PublicKey, Endpoint: m.Endpoint, AllowedIPs: ips})
+		}
+	}
+	return view
 }
