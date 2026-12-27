@@ -9,7 +9,7 @@ Caller supplies                         Talos library
                                         +-------------------+
 Native YAML documents ----------------> | Build, Validate   | --> Native YAML or error
                                         |                   |
-TLS settings and dial(ctx) -----------> | NewClient         |
+Open net.Conn and TLS settings -------> | NewClient         |
                                         |   Version, Apply  | <--> Talos API
                                         |   Close           |
                                         +-------------------+
@@ -20,19 +20,21 @@ one native configuration. Talos rejects conflicting documents. `Validate`
 checks YAML locally in metal mode. Both work offline. The caller supplies
 all values and keeps sensitive configuration in memory.
 
-[NewClient](../packages/talos/client.go) takes a TLS configuration and a
-dialer. The caller chooses how to reach the peer. The library never looks
-up an address or chooses a route.
+[NewClient](../packages/talos/client.go) takes one open connection and a
+TLS configuration. The caller chooses how to reach the peer. The first
+API call starts TLS over that connection.
 
 ```text
-Caller                            Talos client
-  | <-------- dial(ctx) --------- | first RPC or reconnect
-  | --------- net.Conn ---------> | TLS handshake, then gRPC
+Caller                               Talos client
+  | ---- net.Conn + TLS settings --> | NewClient
+  | ---- Version or Apply ---------> | use the same connection
+  | <--- error on connection loss -- |
 ```
 
-The dialer may hand over an already connected socket once. Each subsequent
-call must return a fresh connection or an error. The client owns each
-connection it receives. Close the client after use.
+On success the client owns the connection. Call `Close` even if you make
+no API calls. If construction fails, the caller retains the connection.
+Talos never resolves an address or reconnects. After connection loss,
+the caller decides when to open a new connection and create a new client.
 
 Set `tls.Config.ServerName` to the expected certificate name or IP address.
 If standard verification is disabled, the caller must supply a

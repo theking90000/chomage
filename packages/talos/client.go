@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"sync/atomic"
 
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
@@ -13,7 +14,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-type Client struct{ api *client.Client }
+type Client struct {
+	api     *client.Client
+	conn    net.Conn
+	claimed atomic.Bool
+}
 
 // The SDK always uses dns:/// for a single endpoint. Pass its service name
 // through unresolved on this client so only the caller chooses a route.
@@ -21,12 +26,12 @@ type passthroughResolver struct{ resolver.Builder }
 
 func (passthroughResolver) Scheme() string { return "dns" }
 
-// NewClient calls dial on the first RPC and on reconnect. Each successful
-// dial transfers a fresh connection to the client, which runs TLS over it.
-// The caller must close the client.
-func NewClient(ctx context.Context, auth *tls.Config, dial func(context.Context) (net.Conn, error)) (*Client, error) {
-	if dial == nil || auth == nil {
-		return nil, errors.New("Talos requires a dialer and TLS configuration")
+// NewClient takes ownership of an open connection on success. The first RPC
+// starts TLS. Close the client even if no RPC is made. A lost connection
+// requires a new client.
+func NewClient(ctx context.Context, conn net.Conn, auth *tls.Config) (*Client, error) {
+	if conn == nil || auth == nil {
+		return nil, errors.New("Talos requires a connection and TLS configuration")
 	}
 	if !auth.InsecureSkipVerify && auth.ServerName == "" {
 		return nil, errors.New("Talos requires a TLS server name")
@@ -34,12 +39,14 @@ func NewClient(ctx context.Context, auth *tls.Config, dial func(context.Context)
 	if auth.InsecureSkipVerify && auth.VerifyConnection == nil {
 		return nil, errors.New("Talos requires server verification")
 	}
+	c := &Client{conn: conn}
 	api, err := client.New(ctx,
 		client.WithEndpoints("talos"),
 		client.WithTLSConfig(auth),
 		client.WithGRPCDialOptions(
 			grpc.WithResolvers(passthroughResolver{resolver.Get("passthrough")}),
-			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return dial(ctx) }),
+			grpc.WithContextDialer(c.dial),
+			grpc.WithIdleTimeout(0),
 			grpc.WithNoProxy(),
 			grpc.WithDisableRetry(),
 		),
@@ -47,10 +54,25 @@ func NewClient(ctx context.Context, auth *tls.Config, dial func(context.Context)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{api: api}, nil
+	c.api = api
+	return c, nil
 }
 
-func (c *Client) Close() error { return c.api.Close() }
+// gRPC can ask for another connection after a failure. Hand it the stream once.
+func (c *Client) dial(context.Context, string) (net.Conn, error) {
+	if c.claimed.Swap(true) {
+		return nil, net.ErrClosed
+	}
+	return c.conn, nil
+}
+
+func (c *Client) Close() error {
+	// Until the first dial, gRPC has no connection to close.
+	if !c.claimed.Swap(true) {
+		return errors.Join(c.conn.Close(), c.api.Close())
+	}
+	return c.api.Close()
+}
 
 // Version returns the running Talos release tag reported by the peer.
 func (c *Client) Version(ctx context.Context) (string, error) {
