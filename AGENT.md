@@ -1,5 +1,8 @@
 # Working on Chomage
 
+See [Engineering workflow](.github/engineering-workflow.md) for task scope,
+proportionate verification and review against the agreed design.
+
 Start from one desired outcome. Trace who declares it, who can observe and
 change it, and how a fresh run can verify it after interruption.
 
