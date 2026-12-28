@@ -91,6 +91,12 @@ separately.
 Use [feedback and progress](progress.md) to explain why an arrangement
 settles or stalls.
 
+## Reach an application
+
+Follow a [client request](service.md) through [DNS](names.md),
+[certificate adoption](certificates.md) and a [traffic move](traffic.md).
+The private path for machine management is a separate condition.
+
 ## How to read the designs
 
 An **owner** is responsible for a specific effect within a scope. A name
