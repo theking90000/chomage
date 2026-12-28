@@ -3,54 +3,56 @@
 **What can independent systems accomplish together that none of them
 can accomplish alone?**
 
-Imagine discarding the entire project. We still want to change the world
-by describing an outcome, leave the participants to maintain it and
-understand a failure by following a small number of interactions.
-Every previous design choice is up for challenge, including this one.
+Chomage explores how to operate infrastructure by composing independent
+systems. An operator should be able to describe an outcome and rely on
+the whole to maintain it. A maintainer should be able to explain and
+change one small part at a time.
+
+Start with an empty project. Every line of code, previous decision and
+proposed way of dividing the work can be discarded. Try this idea on
+one outcome that someone outside the system can verify.
 
 ```text
-  From outside
+  From outside, a team can publish an edition under a familiar name.
 
-          conditions we can supply ----> [ S ] ----> result we can verify
+      team supplies edition --> [ Publication ] --> reader finds edition
 
-  Look inside S
+  Look inside one possible publication.
 
-          +------------------------- S -------------------------+
-          |                                                     |
-          |     [ A ] ---- makes a condition observable ---+    |
-          |                                                v    |
-          |     [ B ] ---- supplies another condition -> [ C ]  |
-          |       ^                                        |    |
-          |       +----------- observes an effect ---------+    |
-          |                                                     |
-          +-----------------------------------------------------+
+      +----------------------- Publication ----------------------+
+      |                                                          |
+      |   [ Keep a copy ] -- retained address ---> [ Keep name ] |
+      |          ^                                      |        |
+      |          +---- addresses still promised --------+        |
+      |                                                          |
+      +----------------------------------------------------------+
 
-  Zoom out
+  Zoom out. A catalog can use two publications.
 
-          [ S ] ---- participates in a larger composition ----> [ T ]
+      [ Manual publication ] -------+
+                                    +---> [ Catalog ] ---> one offer
+      [ Price publication  ] -------+
 ```
 
-The interesting design decision is the boundary. From outside, a team
-should be able to rely on S without learning its internals. Inside, a
-maintainer should be able to change B by understanding its own behavior
-and the few interactions that cross its boundary. A change to B can still
-break the whole. Show how the participants influence each other and
-test the resulting behavior.
+The team no longer supplies an address. The participants now owe readers
+each copy for [as long as its address was promised](composition/readers.md).
+The catalog introduces another obligation. Can a reader get a price and
+a manual for the same edition? No individual publication can answer
+that question alone.
 
-An agent here means a participant that observes its surroundings and
-acts on a condition it owns. An existing system may already do the job.
-A composition can play the same part in another arrangement. Its boundary
-can be drawn without adding a single program.
+An **agent** observes its surroundings, acts on a condition it owns and
+checks the result. A composition can play that same role in another
+arrangement. Explain the behavior at each scale through explicit
+interactions. Drawing a larger box creates no new actor, authority or
+ability to observe the world.
 
 ## Read the argument
 
-[Try removing every agent](composition/necessity.md).
-[Build a composition](composition/README.md) from an observable outcome.
-[Try to break it](composition/counterexamples.md) by removing an input,
-changing the timing or replacing a participant. Ask whether a maintainer
-can [change just one part](composition/maintenance.md). Then
-[compare concrete arrangements](examples/README.md) that make different
-choices about how to achieve the same result.
+[See why the catalog settles](composition/convergence.md) or
+[try removing every agent](composition/necessity.md). Explore
+[how to build and challenge a composition](composition/README.md).
+Then [compare concrete arrangements](examples/README.md) against the
+same operator need.
 
 The decision to write Chomage-specific software comes last. If removing
 it leaves the promised behavior intact and the system equally easy to

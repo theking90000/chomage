@@ -65,27 +65,22 @@ readiness check. Naming may be an independent service. Each can change
 internally as long as its observable behavior still satisfies the other.
 A third system can now rely on the whole to send a request by name.
 
-## Try it yourself
+## Follow the publication example
 
-First, [try removing every agent](necessity.md). A small change in the
-reader's requirement can justify a new interaction or make it impossible.
+See [how two systems become one](inside.md), then
+[why the catalog settles](convergence.md). Try publishing
+[two editions at once](editions.md). One late write can leave a
+correct announcement pointing at the wrong documents.
 
-Follow [two systems becoming one](inside.md) through two levels of
-composition. See [why the catalog settles](convergence.md) even when its
-participants act in different orders. [Move a decision across the
-boundary](cuts.md) and see what breaks [while a reader still holds an
-old answer](readers.md). Ask [what the whole can honestly report](evidence.md).
+## Explore a question
 
-Ask [what the outside must still supply](environment.md). Remove
-the editor's computer, then the serving site. See [what it would
-take to start again](start.md).
-
-[Regroup the participants](regroup.md) without changing their interactions.
-[Trace what crosses a boundary](boundary.md), [check a substitution](substitution.md)
-and [estimate the maintenance cost](maintenance.md).
-Then [change the order of events](interleavings.md),
-[overlap two editions](editions.md) or
-[let two corrections interact](feedback.md). Each can reveal a
-[counterexample](counterexamples.md) even when each participant keeps
-its own promise. [Put a limit on capacity](capacity.md) and see why
-one loop recovers quickly but keeps making unnecessary changes.
+| What are you trying to understand? | Try this |
+|---|---|
+| Does anything need to run? | [Take every agent away](necessity.md) |
+| Can the participants work together? | [Compare what one supplies with what another needs](boundary.md) |
+| Who should make a shared decision? | [Put it in different places](cuts.md) and [regroup the participants](regroup.md) |
+| What does the operator still owe? | [Turn off the editor's computer](environment.md) and [start after a loss](start.md) |
+| Can the previous answer be retired? | [Follow an outstanding reader](readers.md) and [try every ordering](interleavings.md) |
+| Why do independent corrections keep repeating? | [Give two sites a switch each](feedback.md) or [limit the available capacity](capacity.md) |
+| Can we trust the overall result? | [Compare two successful checks](evidence.md) and [try to break the promise](counterexamples.md) |
+| Will a change stay small? | [Replace a participant](substitution.md) and [count the decisions that must change together](maintenance.md) |
