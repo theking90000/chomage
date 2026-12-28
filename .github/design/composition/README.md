@@ -82,6 +82,7 @@ correct announcement pointing at the wrong documents.
 | Is this participant really special? | [Try the first-run rule after a loss](exceptions.md) |
 | Can the participants work together? | [Compare what one supplies with what another needs](boundary.md) |
 | Should two participants even interact? | [Remove a connection and try to make the answer wrong](connections.md) |
+| Can two changes proceed separately? | [Mix one old choice with one new one](independence.md) |
 | Who should make a shared decision? | [Put it in different places](cuts.md) and [regroup the participants](regroup.md) |
 | Does a shared outcome need one writer? | [Let two teams retain the same copy](shared.md) |
 | Can we reuse a guarantee? | [Offer one spare machine to two services](reserve.md) |

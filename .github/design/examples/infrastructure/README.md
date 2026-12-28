@@ -27,7 +27,7 @@ and [what happens when participants disappear](arrangement-loss.md).
 | Can an ordinary change install an app? | [One commit](notes.md), [different charts](profiles.md), [the automation target](coverage.md) |
 | What if the computer is off? | [Disconnection](absence.md), [restart](first-pull.md), [self-update](publisher-update.md) |
 | How can a dashboard supply a secret? | [Token import](credential-import.md), [custody](custody.md), [native consumption](application-secrets.md) |
-| Can a release install a controller? | [New API](new-api.md), [first report](first-report.md), [assigned rights](access.md) |
+| Can a release install a controller? | [New API](new-api.md), [first report](first-report.md), [assigned rights](access.md), [sharing](shared-api.md) |
 | Would the team know it was working? | [Partial update](diagnosis.md), [repair](repair.md), [silence](silence.md) |
 | Can the team start over? | [What survives](data.md), [rebuild](rebuild.md), [outside effects](../after-loss.md) |
 | What could we remove? | [Existing tools only](../native/README.md), [comparison](../native/comparison.md), [earlier proposals](prior.md) |

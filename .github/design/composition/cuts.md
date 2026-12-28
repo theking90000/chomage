@@ -6,8 +6,9 @@ A catalog must show a manual and a price list for the same edition. A new
 price becomes available a minute before the corresponding manual. What
 should a reader see during that minute?
 
-Assume the previous complete edition may still be served. Try several
-ways of meeting that promise.
+Assume the previous complete edition may still be served. Compare
+[all four old and new combinations](independence.md). Try several ways
+of meeting that promise.
 
 ## Put the decision in the publication
 

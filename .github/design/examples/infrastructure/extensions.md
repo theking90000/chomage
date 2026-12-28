@@ -66,3 +66,6 @@ definitions while other owners depend on them.
 
 The same reasoning applies to a release of Chomage itself. Its name
 grants neither lifecycle privileges nor authority over other releases.
+
+Try [two releases depending on the same extension](shared-api.md) and
+remove the first one.
