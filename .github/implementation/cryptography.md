@@ -1,7 +1,6 @@
 # Implement Cryptography as a local library
 
-Read the [design](../cryptography.md) and
-[Credentials contract](credentials.md#seal-and-deliver).
+Read the [design](../cryptography.md).
 On a replacement computer, an operator with an independently authenticated checkout
 and the right password can recover selected sealed material without a cluster or
 previous workstation. The same operator can verify approvals without opening private
@@ -18,8 +17,8 @@ decryption service.
 | Caller | Chooses and verifies | Library responsibility |
 |---|---|---|
 | Trusted local client | Which protected record and operation the operator authorized | Create or unlock only the selected private identity |
-| Credentials owner | Version, recipient set, custody, context, publisher and permission to disclose | Seal bytes or open them with the designated identity |
-| Recipient | Exclusive session identity and verified response context | Generate a local recipient and open one delivery |
+| Data owner | Recipient set, context, publisher and permission to disclose | Seal bytes or open them with the designated identity |
+| Session owner | Session identity and verified context | Generate a temporary recipient and open one sealed value |
 | Approval issuer | Exact reviewed decision bytes and purpose | Sign a typed statement with a separate signing identity |
 | Signature verifier | Independently pinned signer, expected type and current trust | Verify the signature and return the exact signed bytes |
 
@@ -66,13 +65,9 @@ lifetime. It has no Resources client. A fresh session opener never needs a passw
 record. Provisioning a persistent identity is a separately authorized operation. It is
 never a fallback for failed unlock.
 
-**Session creation.** Generate the local recipient first. The pending handle cannot
-decrypt. Its scope, selected version, authenticated principal, intended releaser and
-deadline are already fixed. Submit the public recipient through Resources. Only after a
-trusted read confirms the exact request, including its assigned object identity, may the
-caller bind the pending handle to that request. Resolve a lost reply using the same
-immutable name and inputs. Deny rebinding, including after same-name replacement.
-Abandonment requires closing this handle and starting a fresh request.
+**Session creation.** A pending session handle cannot decrypt. Bind it once to the
+complete, independently verified context. Reject any change to the original fields.
+Close the handle when the session ends.
 
 **Online restart.** The independently secured loader supplies the existing native private
 identity in process to the trusted loading function. Parse there, check the exact
@@ -106,20 +101,16 @@ marshaling. A copy of an exported wrapper cannot extend a closed handle’s life
   for that callback. Never keep it for subsequent reconciliation rounds. Closing
   invalidates every wrapper over that handle. Stop new work and coordinate any outstanding
   use before returning from close.
-- A designated online custodian can retain its separate opening authority while its
-  protected assignment is valid. An individual open still requires the exact authorization
-  for that record. Its ability to open previous copies continues wherever its private key
-  is retained.
-- Keep the session recipient only until its Delivery is consumed, abandoned or expired. A
-  process restart creates a different recipient and requires a fresh Delivery. Persisting
-  a private session key would silently change this guarantee.
+- Retain a loaded opener only while its assignment is valid. Keeping a private
+  key can preserve access to previous copies.
+- A session opener expires after one successful use, closure or cancellation.
 - Prefer short-lived buffers and minimal copies. Best-effort clearing cannot prove memory
   erasure, especially for strings, garbage-collected values and library copies. Anyone
   controlling the process or its memory can use the identities available to it.
 
 ## Identity records
 
-### Recovery and delivery openers
+### Opening identities
 
 Use `age.GenerateHybridIdentity`. Obtain its public recipient through
 `Recipient().String()`. Parse each public identity separately with
@@ -129,8 +120,7 @@ duplicate recipients. Enforce the caller’s exact approved recipient set before
 
 Use `age.ParseHybridIdentity` only inside a trusted local private-record loader. Verify
 the derived public recipient against the independently selected pin before use. A matching
-name is insufficient. Neither the file being opened nor an incoming delivery chooses its
-own trusted pin.
+name is insufficient. Select the trusted pin independently of the file being opened.
 
 ### Approval signers
 
@@ -215,31 +205,6 @@ The library checks purpose and context against independently derived expectation
 callers own their schemas. Do not dynamically recognize providers, release types or
 resource kind names inside the library.
 
-### Credentials interoperability
-
-These are the exact inputs the Credentials adapter supplies. They are required in full. An
-extra field is a context mismatch.
-
-| Purpose | Context keys | Allowed recipients |
-|---|---|---|
-| `credential-key/v1` | `scope`, `owner`, `key`, `custody` | Verified recovery recipient and optionally one specifically approved online custodian |
-| `credential-delivery/v1` | `scope`, `owner`, `key`, `request`, `principal`, `recipientKey`, `releaser` | Exactly one session public recipient |
-
-- The durable custody plan reference `custody` identifies the original set of approved
-  recipients. Keep it with the trusted version history. Recovering a previous version
-  requires its own context.
-- `request` identifies the exact authenticated request instance. `principal` identifies
-  its verified recipient. `recipientKey` is the canonical public recipient generated for
-  that session. `releaser` identifies the single trusted producer of the response.
-- Construct the context from protected inputs. Never let the ciphertext, an
-  unauthenticated caller or a package declaration specify what a successful match should
-  be. Check permission for the operation independently of the match.
-- Encode the **finished binary file** once as padded standard base64 in `Key.spec.sealed`
-  or `Delivery.status.sealed`. A plaintext field never crosses Resources. Do not use a
-  textual armoring layer or a second credential format.
-- Seal the delivery for that session only. Never copy the recovery envelope into a
-  Delivery or include a recovery or operator recipient on the delivered copy.
-
 Native age encryption authenticates the encrypted contents under the file key. Anyone
 knowing a public recipient can create a ciphertext. A recipient cannot determine every
 other recipient by successfully opening a file. The designated producer enforces the list
@@ -289,22 +254,6 @@ calling domain bounds. Do not buffer an unbounded request just to check its size
 4. Only now let the intended local consumer use the result. Never stream unchecked
    plaintext to a provider, status writer, importer or public output.
 
-### Which permission protects an opening
-
-For a custodian opening a Key to fulfill a Delivery, use the action
-`cryptography.chomage.dev/v1/open` with exact target `{scope, handle, purpose, record}`.
-The handle is an independently assigned opaque reference bound to one pinned public
-identity. The purpose is `credential-key/v1`. The record is the immutable Key name in that
-scope. Bind the protected Key, owner and custody assignment to the same decision. Do not
-accept the requested handle solely from the client.
-
-Check permission for the designated opener and the intended recipient independently before
-opening and again before publication or local handoff. This also applies if one process
-both opens and receives the material. Local opening of a session response by its recipient
-does not convey permission to open a recovery record. Explicit offline recovery relies on
-the operator’s independent recovery authority and never implies permission to make a new
-remote disclosure.
-
 ## Signatures
 
 The caller independently selects the expected signer and payload type. Never infer
@@ -350,8 +299,7 @@ the approved type and bytes as opaque.
 
 A verification key is public. It does not enable signing or opening. Conversely, someone
 with the signing key can issue statements as that signer. Protect its control and scope
-separately from custody. No delivery recipient or online custodian automatically receives
-signing authority.
+separately from the keys used to open encrypted data.
 
 ## Recovery, changes and interruption
 
@@ -364,8 +312,8 @@ of those bytes. It is not evidence that the version, approval or signer is still
 |---|---|---|
 | First identity | Generate a distinct identity only for the chosen role. Produce its encrypted record and public pin. Commit both conditionally | Read the published bytes, unlock in a fresh process and verify the pin before use |
 | Password change | Rewrap every identity required by the retained recovery set, including historical openers. Publish all new wrappers conditionally | Verify every new wrapper and unchanged public pin before switching. Old snapshots remain readable with the old password |
-| New recovery opener | Generate and test the new recovery identity under independent authority. Establish new immutable sealed versions for retained credentials | Verify each new version and preserve access to historical records or retire them explicitly under separate authority |
-| Online custody change | Requalify the replacement holder. Reopen under trusted recovery and create a new Key version with its approved recipients | Confirm the new path works. Old recipients may retain access to previous copies |
+| New recovery opener | Generate and test the new recovery identity under independent authority. Seal retained values for the new identity | Verify each new version and preserve access to historical records or retire them explicitly under separate authority |
+| Recipient change | Verify the new recipient and seal the value for the updated set of recipients | Confirm the new path works. Old recipients may retain access to previous copies |
 | Signing key rotation | Establish the replacement pin through an independently trusted authority change. Publish current approvals for the new signer | Verify current head and signatures under the replacement. Previously trusted signatures cannot reactivate prior policy |
 | Suspected exposure | Stop affected use, isolate the holder and reestablish trust independently | Rotate exposed provider credentials, revoke authorizations and verify remaining holders and sessions separately |
 
@@ -408,11 +356,11 @@ pinned packages. No master keys, test passwords or private encodings belong in f
 | Only recovery material present | Recover selected records offline without ever loading the signer |
 | Signing file unlocked alone | A typed statement can be signed. No recovery opener becomes accessible |
 | Two independently generated roles | Distinct public pins and role-specific handle capabilities |
-| Recovery plus one designated custodian | Each can independently open that version. A separate recipient cannot |
+| Two intended recipients | Each can independently open that version. A separate recipient cannot |
 | Session response and a restarted consumer | Only the original session identity opens its envelope. A new process requests a new one |
-| Delivery creation reply lost | Bind only after re-reading the exact request. Never rebind to a different object or new session |
+| Second attempt to bind a session opener | Refuse to change the binding |
 | Caller mutates its original input after review | No change to a frozen statement, pin or context |
-| Custodian restarts with a missing loader or mismatched pin | Block opening without switching to recovery authority |
+| Reader restarts with a missing loader or mismatched pin | Block opening without switching to recovery authority |
 | Same plaintext sealed twice | Both open. Reconciliation preserves the first committed record |
 | Valid encryption from an unauthenticated producer | Refuse custody or release based on missing publisher evidence |
 | Incorrect owner, purpose, scope, request identity or version | No bytes released |
@@ -424,7 +372,7 @@ pinned packages. No master keys, test passwords or private encodings belong in f
 | Correctly signed historical approval | Signature verification can succeed. The caller rejects stale scope or revision |
 | Unexpected signer, altered body or valid signature under a different payload type | No verified decision |
 | Two operations competing for the last permitted use | One authorized dispatch at most. Closure and cancellation release no late plaintext |
-| Inaccessible session or custodian after restart | Known lock reported. No operator fallback or replacement of durable keys |
+| Inaccessible opening identity after restart | Known lock reported. No operator fallback or replacement of durable keys |
 
 Run a cold-process exercise with only the trusted checkout and operator input. Assert byte
 equality in memory and public outcomes without printing material. Exercise the binary age

@@ -16,12 +16,11 @@ revision you trust before opening anything.
 Cryptography is a library that runs inside the process using it. The CLI is one client.
 There’s no cryptography server, controller or resource to declare.
 
-- [Credentials](credentials.md) chooses who can open each secret, who holds the private
-  material and when to release it.
+- The caller chooses the intended recipients and supplies the expected identity.
 - Cryptography seals and opens data, signs approvals and verifies signatures.
 
-The library doesn’t need to understand a package or a Key declaration. The owner of each
-managed effect observes the target, applies the authorized change and verifies the result.
+For example, [Credentials](credentials.md) supplies a binding for the requested
+scope, namespace and name. The library treats the binding as opaque data.
 
 ## Seal and open
 
@@ -32,11 +31,6 @@ private identity.
 Successfully opening a file tells you neither who produced it nor everyone else who can
 open it. Rely on a trusted producer to seal it for the intended recipients and
 independently authenticate the published version you use.
-
-The recipient creates a one-time identity locally before making the request and binds it
-to that authenticated request. Publishing a response the recipient can decrypt already
-discloses the secret. The sender checks authority before publishing. The recipient checks
-that the response matches this exact request and session before using it.
 
 Password protection with age is reserved for local recovery secrets. One master password
 can protect two separately encrypted files. One holds the recovery identity. The other
@@ -70,10 +64,8 @@ authorization or independent recovery authority. Unlock only what that operation
 Access ends when the operation or authorized recovery session finishes or is cancelled.
 Closing a handle doesn’t guarantee that every copy in memory has been erased.
 
-The master identity and password stay off the cluster. For unattended use, an isolated
-online custodian holds a separate, limited key. Its private handle stays inside the
-custodian and is never serialized into a reconciler’s environment. It depends on an
-independent source to unlock its private material.
+Keep recovery material separate from unattended use. Supply each reader with
+its own limited opening handle. Keep that handle in the process that uses it.
 
 ## Loss and rotation
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="583" viewBox="0 0 960 583" role="img" aria-labelledby="title description">
   <title id="title">One password, two separate keys</title>
-  <desc id="description">A trusted local client opens only the private record it needs. The recovery identity opens sealed Key records. The optional signer signs a reviewed approval. The cluster needs only public trust to verify signatures.</desc>
+  <desc id="description">A trusted local client opens only the private record it needs. The recovery identity opens encrypted values. The optional signer signs a reviewed approval. The cluster needs only public trust to verify signatures.</desc>
   <defs>
     <marker id="blue" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#154d95"/></marker>
     <marker id="teal" markerWidth="8" markerHeight="8" orient="auto" refX="7" refY="4"><path d="M1 1L7 4L1 7Z" fill="#006e63"/></marker>

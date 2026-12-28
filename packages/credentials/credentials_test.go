@@ -4,359 +4,126 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"io"
+	"errors"
 	"io/fs"
 	"testing"
 	"time"
 
 	"filippo.io/age"
-	apiext "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
-	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	"k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/client-go/dynamic/fake"
-	ktest "k8s.io/client-go/testing"
 
 	"github.com/theking90000/chomage/base"
-	crypto "github.com/theking90000/chomage/packages/cryptography"
+	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/cryptography"
+	"github.com/theking90000/chomage/packages/resources"
+	"github.com/theking90000/chomage/packages/resources/server"
 )
 
-var (
-	now     = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	window  = TimeWindow{Earliest: now, Latest: now}
-	version = Version{"home", "owner/access", "key-1", "plan-1"}
-)
+type consumer func(context.Context)
 
-func TestDefinitions(t *testing.T) {
-	for _, name := range []string{"deliveries", "keys"} {
-		data, err := definitions.ReadFile("crds/" + name + ".yaml")
-		var def v1.CustomResourceDefinition
-		if err != nil || yaml.UnmarshalStrict(data, &def) != nil {
-			t.Fatal(name)
-		}
-		v1.SetDefaults_CustomResourceDefinition(&def)
-		var internal apiext.CustomResourceDefinition
-		if err = v1.Convert_v1_CustomResourceDefinition_To_apiextensions_CustomResourceDefinition(&def, &internal, nil); err != nil {
-			t.Fatal(err)
-		}
-		if errs := validation.ValidateCustomResourceDefinition(t.Context(), &internal); len(errs) > 0 {
-			t.Fatal(name, errs)
+func (f consumer) Reconcile(ctx context.Context) (base.Result, error) {
+	f(ctx)
+	return base.Result{State: base.Converged}, nil
+}
+
+func TestCredential(t *testing.T) {
+	var host server.Reconciler
+	defer host.Destroy()
+	read := consumer(func(ctx context.Context) { testResolve(t, ctx) })
+	ctx := base.WithEnvironment(t.Context(), compose.Sequential{New(), read})
+	for _, want := range []base.State{base.Pending, base.Converged} {
+		got, err := host.Reconcile(ctx)
+		if err != nil || got.State != want {
+			t.Fatalf("definition: want %v, got %+v, %v", want, got, err)
 		}
 	}
 }
 
-func opener(t *testing.T) (crypto.Opener, string) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	t.Cleanup(cancel)
+func testResolve(t *testing.T, ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	api, err := resources.ClientFromContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := Ref{"test", "example", "token"}
+	other := Ref{"test", "example", "copy"}
 	key, err := age.GenerateHybridIdentity()
 	if err != nil {
-		t.Fatal("identity")
+		t.Fatal(err)
 	}
 	pin := key.Recipient().String()
-	o, err := crypto.LoadOpener(ctx, "home", pin, []crypto.Binding{version.Binding()}, func(context.Context) ([]byte, error) { return []byte(key.String()), nil })
-	if err != nil {
-		t.Fatal("loader")
-	}
-	t.Cleanup(o.Close)
-	return o, pin
-}
-
-func pass(t *testing.T, r base.Reconciler, want base.State) {
-	t.Helper()
-	got, err := r.Reconcile(t.Context())
-	if err != nil || got.State != want {
-		t.Fatalf("expected state %d, got %d, error %v", want, got.State, err)
-	}
-}
-
-type publisher struct {
-	record Reservation
-	close  bool
-}
-
-func (p *publisher) Read(context.Context, Version) (Reservation, error) { return p.record, nil }
-func (p *publisher) Publish(_ context.Context, old Reservation, k Key) error {
-	if p.close {
-		p.record.Abandoned = true
-	}
-	if old == p.record {
-		p.record.Committed = &k
-		p.record.Revision = "2"
-	}
-	return io.ErrUnexpectedEOF
-}
-
-func TestEnrollment(t *testing.T) {
-	o, pin := opener(t)
-	_, online := opener(t)
-	expected := Reservation{Version: version, Attempt: "new", Producer: "importer", Revision: "1", Recovery: pin, Online: online}
-	store := &publisher{record: expected}
-	material := []byte(rand.Text())
-	n := 0
-	allowed := false
-	enrollment := Enrollment{Expected: expected, Store: store,
-		Authorize: func(_ context.Context, actual Reservation) error {
-			if !allowed || actual != expected {
-				return fs.ErrPermission
-			}
-			return nil
-		},
-		Import: func(context.Context) ([]byte, error) { n++; return bytes.Clone(material), nil },
-	}
-	pass(t, enrollment, base.Blocked)
-	if n != 0 || store.record.Committed != nil {
-		t.Fatal("imported despite denied access")
-	}
-	allowed = true
-	pass(t, enrollment, base.Pending)
-	pass(t, enrollment, base.Converged)
-	if n != 1 {
-		t.Fatal("regenerated material")
-	}
-	if err := Recover(t.Context(), version, *store.record.Committed, o, func(b []byte) error {
-		if !bytes.Equal(b, material) {
-			t.Fatal("unexpected recovered material")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	store.record = Reservation{}
-	pass(t, enrollment, base.Unknown)
-	if n != 1 {
-		t.Fatal("issued from missing history")
-	}
-	store.record = expected
-	store.close = true
-	pass(t, enrollment, base.Blocked)
-	if store.record.Committed != nil {
-		t.Fatal("published after abandonment")
-	}
-	pass(t, enrollment, base.Blocked)
-}
-
-type fixture struct {
-	api              *fake.FakeDynamicClient
-	release          Release
-	data             []byte
-	request          *Recipient
-	custodian        Custodian
-	writes, accepted int
-	time             TimeWindow
-}
-
-func setup(t *testing.T) *fixture {
-	o, pin := opener(t)
-	f := &fixture{data: []byte(rand.Text()), time: window}
-	sealed, err := crypto.Seal(t.Context(), version.Binding(), f.data, pin)
+	// Allow both names so copying ciphertext must fail inside the envelope.
+	opener, err := cryptography.LoadOpener(ctx, ref.Scope, pin, []cryptography.Binding{ref.Binding(), other.Binding()},
+		func(context.Context) ([]byte, error) { return []byte(key.String()), nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := Release{Version: version, Time: window, Until: now.Add(time.Hour),
-		Principal: "consumer", Session: "session", Releaser: "custodian", Handle: "handle"}
-	r.Selected.Account, r.Selected.Credential = "account", "id"
-	r.Committed.Account, r.Committed.Credential = "account", "id"
-	r.Committed.Custody, r.Committed.Digest = version.Custody, sha256.Sum256(sealed)
-	r.Assigned.By, r.Assigned.Account, r.Assigned.ID, r.Assigned.Session = "verifier", "account", "1", r.Session
-	r.Provider.Account, r.Provider.Credential = "account", "id"
-	r.Provider.Assignment, r.Provider.Digest = "1", r.Committed.Digest
-	f.release = r
-	ns := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace"}}
-	ns.SetName("vault")
-	ns.SetUID("vault-uid")
-	key := &unstructured.Unstructured{Object: map[string]any{"apiVersion": apiVersion, "kind": "Key",
-		"spec": map[string]any{"owner": version.Owner, "sealed": base64.StdEncoding.EncodeToString(sealed)}}}
-	key.SetNamespace("vault")
-	key.SetName(version.Name)
-	key.SetUID("key-uid")
-	key.SetResourceVersion("4")
-	api := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{deliveries: "DeliveryList"}, ns)
-	// The fake guesses "keies" for Key. Use the actual CRD plural.
-	if err := api.Tracker().Create(keys, key, "vault"); err != nil {
-		t.Fatal("seed key")
+	defer opener.Close()
+
+	check := func(r Ref, want []byte, wantErr error) {
+		t.Helper()
+		value, err := Resolve(ctx, r, opener)
+		defer clear(value)
+		if !errors.Is(err, wantErr) || !bytes.Equal(value, want) {
+			t.Fatalf("unexpected resolution of %s: %v", r.Name, err)
+		}
 	}
-	f.api = api
-	// Simulate a committed write followed by loss of the acknowledgement.
-	api.PrependReactor("create", "deliveries", func(a ktest.Action) (bool, runtime.Object, error) {
-		obj := a.(ktest.CreateAction).GetObject().(*unstructured.Unstructured)
-		if _, ok := obj.Object["status"]; ok {
-			t.Fatal("submitted response")
-		}
-		obj.SetUID("request-1")
-		obj.SetResourceVersion("1")
-		obj.SetCreationTimestamp(metav1.NewTime(now))
-		if err := api.Tracker().Create(deliveries, obj, "vault"); err != nil {
-			t.Fatal("create")
-		}
-		return true, nil, io.ErrUnexpectedEOF
-	})
-	api.PrependReactor("update", "deliveries", func(a ktest.Action) (bool, runtime.Object, error) {
-		obj := a.(ktest.UpdateAction).GetObject().(*unstructured.Unstructured)
-		if a.GetSubresource() != "status" || obj.GetUID() != "request-1" || obj.GetResourceVersion() != "1" {
-			t.Fatal("unconditional write")
-		}
-		f.writes++
-		obj.SetResourceVersion("2")
-		if err := api.Tracker().Update(deliveries, obj, "vault"); err != nil {
-			t.Fatal("update")
-		}
-		return true, nil, io.ErrUnexpectedEOF
-	})
-	collection := Collection{API: api, Scope: "home", Namespace: "vault", UID: "vault-uid",
-		Authenticate: func(_ context.Context, q Request) (Assignment, error) {
-			return Assignment{Request: q, Principal: "consumer", Session: "session", Releaser: "custodian", Time: f.time, Until: now.Add(time.Hour), Cleanup: true}, nil
-		},
-		Observe: func(context.Context, Assignment) (Release, error) { return f.release, nil }}
-	f.custodian = Custodian{collection, "custodian", "handle", o}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	t.Cleanup(cancel)
-	f.request, err = NewRecipient(ctx, collection, version, "consumer", "session", "custodian", func(data []byte) error {
-		f.accepted++
-		if !bytes.Equal(data, f.data) {
-			t.Fatal("wrong delivery")
-		}
-		return nil
-	})
+	client := api.Resource(credentials).Namespace(ref.Namespace)
+	create := func(name, encrypted string) (*unstructured.Unstructured, error) {
+		return client.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "credentials.chomage.dev/v1", "kind": "Credential",
+			"metadata": map[string]any{"name": name}, "spec": map[string]any{"encrypted": encrypted},
+		}}, metav1.CreateOptions{})
+	}
+	check(ref, nil, fs.ErrNotExist)
+	if _, err := create(ref.Name, "plaintext"); !apierrors.IsInvalid(err) {
+		t.Fatal("expected the API to reject plaintext")
+	}
+
+	first := []byte(rand.Text())
+	sealed, err := Seal(ctx, ref, first, pin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(f.request.Close)
-	pass(t, f.request, base.Pending)
-	return f
-}
-
-func TestDelivery(t *testing.T) {
-	f := setup(t)
-	pass(t, f.request, base.Blocked)
-	pass(t, f.custodian, base.Pending)
-	f.custodian.Opener.Close()
-	pass(t, f.custodian, base.Converged)
-	pass(t, f.request, base.Pending)
-	pass(t, f.request, base.Converged)
-	if f.writes != 1 || f.accepted != 1 {
-		t.Fatal("repeated disclosure")
-	}
-	f.time = TimeWindow{Earliest: now.Add(10 * time.Minute), Latest: now.Add(10 * time.Minute)}
-	pass(t, f.custodian, base.Pending)
-	pass(t, f.custodian, base.Converged)
-	if _, err := f.api.Resource(keys).Namespace("vault").Get(t.Context(), version.Name, metav1.GetOptions{}); err != nil {
-		t.Fatal("recovery key deleted")
-	}
-}
-
-func TestWithhold(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		change func(*fixture)
-		want   base.State
-	}{
-		{"access denied", func(f *fixture) {
-			f.custodian.Observe = func(context.Context, Assignment) (Release, error) {
-				return Release{}, fs.ErrPermission
-			}
-		}, base.Blocked},
-		{"missing observer", func(f *fixture) { f.custodian.Observe = nil }, base.Unknown},
-		{"self assignment", func(f *fixture) { f.release.Assigned.By = f.release.Principal }, base.Unknown},
-		{"wrong opener", func(f *fixture) { f.release.Handle = "other" }, base.Blocked},
-		{"locked", func(f *fixture) { f.custodian.Opener.Close() }, base.Blocked},
-		{"different assignment", func(f *fixture) { f.release.Provider.Assignment = "2" }, base.Unknown},
-		{"different credential", func(f *fixture) { f.release.Selected.Credential = "other" }, base.Unknown},
-		{"different record", func(f *fixture) { f.release.Committed.Digest[0] ^= 1 }, base.Unknown},
-		{"unverified selection", func(f *fixture) { f.release.Selected.Account = "" }, base.Unknown},
-		{"expired", func(f *fixture) { f.release.Until = now }, base.Blocked},
-		{"time uncertainty", func(f *fixture) { f.time.Latest = now.Add(10 * time.Minute) }, base.Unknown},
-		{"replacement", func(f *fixture) { f.release.Principal = "other" }, base.Unknown},
-		{"revoked during opening", func(f *fixture) {
-			n := 0
-			f.custodian.Observe = func(context.Context, Assignment) (Release, error) {
-				n++
-				if n == 2 {
-					return Release{}, fs.ErrPermission
-				}
-				return f.release, nil
-			}
-		}, base.Blocked},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := setup(t)
-			tc.change(f)
-			pass(t, f.custodian, tc.want)
-			if f.writes != 0 || f.accepted != 0 {
-				t.Fatal("unauthorized response")
-			}
-		})
-	}
-}
-
-func TestSessionReplacement(t *testing.T) {
-	f := setup(t)
-	pass(t, f.custodian, base.Pending)
-	a := f.request.assignment
-	api := f.api.Resource(deliveries).Namespace("vault")
-	obj, err := api.Get(t.Context(), a.Name, metav1.GetOptions{})
+	obj, err := create(ref.Name, sealed)
 	if err != nil {
-		t.Fatal("missing request")
+		t.Fatal(err)
 	}
-	obj.SetUID("replacement")
-	if err = f.api.Tracker().Update(deliveries, obj, "vault"); err != nil {
-		t.Fatal("replace request")
+	check(ref, first, nil)
+	if _, err := create(other.Name, sealed); err != nil {
+		t.Fatal(err)
 	}
-	pass(t, f.request, base.Blocked)
-	if f.accepted != 0 {
-		t.Fatal("adopted a different delivery")
-	}
-	result, err := f.request.Withdraw(t.Context())
-	if err != nil || result.State != base.Blocked {
-		t.Fatal("deleted replacement")
-	}
-}
+	check(other, nil, cryptography.ErrInvalid)
 
-func TestCancellationBeforePublication(t *testing.T) {
-	f := setup(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	n := 0
-	f.custodian.Observe = func(context.Context, Assignment) (Release, error) {
-		n++
-		if n == 2 {
-			cancel()
+	// A repeated read sees rotation without any intervening controller pass.
+	rotate := func(value []byte, recipient string) {
+		t.Helper()
+		encrypted, err := Seal(ctx, ref, value, recipient)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return f.release, nil
+		obj.Object["spec"] = map[string]any{"encrypted": encrypted}
+		obj, err = client.Update(ctx, obj, metav1.UpdateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := f.custodian.Reconcile(ctx); err == nil || f.writes != 0 {
-		t.Fatal("late publication")
-	}
-}
-
-func TestLocalHandoff(t *testing.T) {
-	f := setup(t)
-	obj, err := f.api.Resource(keys).Namespace("vault").Get(t.Context(), version.Name, metav1.GetOptions{})
+	wrong, err := age.GenerateHybridIdentity()
 	if err != nil {
-		t.Fatal("missing key")
+		t.Fatal(err)
 	}
-	sealed, _, _ := unstructured.NestedString(obj.Object, "spec", "sealed")
-	seen := 0
-	output := func(b []byte) error {
-		seen++
-		if !bytes.Equal(b, f.data) {
-			t.Fatal("wrong local handoff")
-		}
-		return nil
+	second := []byte(rand.Text())
+	rotate(second, wrong.Recipient().String())
+	check(ref, nil, cryptography.ErrInvalid)
+	rotate(second, pin)
+	check(ref, second, nil)
+	opener.Close()
+	check(ref, nil, cryptography.ErrLocked)
+	if err := client.Delete(ctx, ref.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
 	}
-	observe := func(context.Context) (Release, Key, error) { return f.release, Key{version.Owner, sealed}, nil }
-	got, err := Local(t.Context(), f.custodian.Opener, observe, output)
-	if err != nil || got.State != base.Converged || seen != 1 {
-		t.Fatal("local release failed")
-	}
-	observe = func(context.Context) (Release, Key, error) { return Release{}, Key{}, fs.ErrPermission }
-	got, err = Local(t.Context(), f.custodian.Opener, observe, output)
-	if err != nil || got.State != base.Blocked || seen != 1 {
-		t.Fatal("unauthorized local handoff")
-	}
+	check(ref, nil, fs.ErrNotExist)
 }
