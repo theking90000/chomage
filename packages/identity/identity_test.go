@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"os"
 	"testing"
 	"time"
 
@@ -96,6 +97,31 @@ func TestIdentityScopeAndRotation(t *testing.T) {
 	}
 	if _, err := credentials.Resolve(sibling.ctx, ref); err == nil {
 		t.Fatal("sibling received the child's identity")
+	}
+
+	// The mounted key replaces inherited access, even after rotation.
+	path := t.TempDir() + "/identity"
+	var pod observer
+	mount := Mounted(path, &pod)
+	check(os.WriteFile(path, []byte(key.String()), 0600))
+	_, err = mount.Reconcile(sibling.ctx)
+	check(err)
+	_, err = credentials.Resolve(pod.ctx, ref)
+	check(err)
+	other, err := age.GenerateHybridIdentity()
+	check(err)
+	check(os.WriteFile(path, []byte(other.String()), 0600))
+	_, err = mount.Reconcile(child.ctx)
+	check(err)
+	if _, err := credentials.Resolve(pod.ctx, ref); err == nil {
+		t.Fatal("rotated mount retained previous or inherited access")
+	}
+	pod.ctx = nil
+	check(os.WriteFile(path, []byte("invalid"), 0600))
+	result, err := mount.Reconcile(child.ctx)
+	check(err)
+	if result.State != base.Blocked || pod.ctx != nil {
+		t.Fatal("invalid mount did not block the child")
 	}
 
 	// A changed declaration cannot reuse the previous unlock.

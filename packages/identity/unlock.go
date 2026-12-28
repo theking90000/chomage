@@ -44,7 +44,11 @@ func unlock(obj *unstructured.Unstructured, input *bufio.Reader) (age.Identity, 
 		return nil, errors.New("invalid encryption mode")
 	}
 	defer clear(plaintext)
-	ids, err := age.ParseIdentities(bytes.NewReader(plaintext))
+	return parseIdentity(bytes.NewReader(plaintext))
+}
+
+func parseIdentity(r io.Reader) (age.Identity, error) {
+	ids, err := age.ParseIdentities(r)
 	if err != nil || len(ids) != 1 {
 		return nil, errors.New("expected one age identity")
 	}

@@ -25,6 +25,33 @@ var definitions embed.FS
 
 var identities = schema.GroupVersionResource{Group: "credentials.chomage.dev", Version: "v1", Resource: "identities"}
 
+// Mounted replaces inherited identities with the single age identity at path.
+// Reopen the file each pass to follow Secret volume rotation.
+func Mounted(path string, child base.Reconciler) base.Reconciler {
+	return mounted{path, child}
+}
+
+type mounted struct {
+	path  string
+	child base.Reconciler
+}
+
+func (m mounted) Reconcile(ctx context.Context) (base.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return base.Result{}, err
+	}
+	file, err := os.Open(m.path)
+	if err != nil {
+		return base.Result{State: base.Blocked, Message: err.Error()}, nil
+	}
+	id, err := parseIdentity(file)
+	file.Close()
+	if err != nil {
+		return base.Result{State: base.Blocked, Message: m.path + ": " + err.Error()}, nil
+	}
+	return m.child.Reconcile(credentials.WithIdentities(ctx, id))
+}
+
 // New maintains the Identity definition and scopes the cache to this execution.
 func New(child base.Reconciler) base.Reconciler {
 	return compose.Sequential{resources.Definitions(definitions), &reconciler{child: child}}
