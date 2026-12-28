@@ -18,11 +18,12 @@ through the upgrade test.
      Challenge access ---------------> renew the serving certificate
 ```
 
-## Change one surviving condition at a time
+## Compare what survives
 
 Cold checks below start after restarting the agents, losing their process
 state and expiring their previous sessions. The target's own durable
-objects remain. “Read now” uses the existing running service. Test the
+objects remain. Assume the existing publisher can start from an already
+verified image. “Read now” uses the existing running service. Test the
 other columns independently after restart.
 
 | What survives without the computer | Read now | Pull after restart | Install a new image from an edit | Renew existing name |
@@ -35,8 +36,9 @@ other columns independently after restart.
 
 For this example the release owner, issuer, workload identity, API,
 data and observation paths otherwise work. The last column needs no new
-source edit. Installing a new image requires a fresh source pull. A cached
-image would invalidate that test.
+source edit. Installing a new application image requires a fresh source
+pull and independent registry access. A cached copy of that application
+image would invalidate the test.
 
 ## What breaks the apparent independence?
 

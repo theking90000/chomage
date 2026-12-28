@@ -51,8 +51,10 @@ the team requires it to detect that rollback. See
 An author can work with ordinary Git and no provider-specific editor.
 That goal leaves open where acceptance, current selection, confidentiality
 and exclusive updates are enforced. If a host cannot limit reads to one
-directory, assume its repository reader sees every reachable protected
-input. Encrypt or relocate material outside that reader's permitted view.
+directory, assume its repository reader sees every reachable file and
+revision. An encrypted declaration can keep its contents private from
+a reader without opening authority. Its visible metadata remains exposed.
+Keep material the reader cannot be trusted to see outside that scope.
 
 A repository can remain the single place to express desired infrastructure
 without being the sole authority able to establish every required fact.

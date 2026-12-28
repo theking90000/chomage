@@ -37,8 +37,8 @@ with the first computer offline. Replacing hardware may require a person.
   independently verified provisioning path. Machine and private
   [network selections](private-network.md) describe their intended use.
   The owner here maintains the [cluster role](cluster.md) as part of
-  the effective configuration.
-  No standalone enrollment competes for the same host.
+  the effective configuration. No standalone enrollment competes for
+  the same host.
 - A trusted workload assignment and narrow source reader for the
   surviving target. The reader can publish only the approved application
   scope. Treat everything its repository credential can read as visible
@@ -79,8 +79,9 @@ They use the target's API for the declarations and observations they share.
 For this trial an independent issuer recognizes the target's assigned
 workloads. Assume the source and artifact readers can reacquire limited
 access after losing their sessions. The supervisor can [obtain the
-publisher image](first-pull.md) without a running publisher. A separate authorized holder can
-open the selected `notes-db-3` record and maintain the [native Secret](application-secrets.md).
+publisher image](first-pull.md) without a running publisher.
+A separate authorized holder can open the selected `notes-db-3` record
+and maintain the [native Secret](application-secrets.md).
 An independent recovery holder can recover the same version. The source
 reader does not need to open it. These are assumptions to test, including
 who can change or run code as each holder.

@@ -2,7 +2,9 @@
 
 [Design](../../README.md) / [Infrastructure example](README.md) / [First access](initial-access.md)
 
-The publisher has stopped. A verified supervisor, its workload assignment,
+Now [remove the assumption](absence.md#compare-what-survives) that a
+publisher image is available. The publisher has stopped.
+A verified supervisor, its workload assignment,
 working provider accounts and network routes survive. The team wants a
 fresh read of the accepted source and then a new, uncached private image.
 The team is deciding what must be available independently.
