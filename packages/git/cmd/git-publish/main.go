@@ -8,7 +8,7 @@ import (
 	"flag"
 	"os"
 
-	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+	githttp "github.com/go-git/go-git/v6/plumbing/transport/http"
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/git"
@@ -19,9 +19,8 @@ import (
 func main() {
 	var source git.Reconciler
 	flag.StringVar(&source.Name, "name", "", "stable publisher name")
-	flag.StringVar(&source.URL, "repo", "", "HTTPS URL or absolute Git repository path")
+	flag.StringVar(&source.URL, "repo", "", "Git repository")
 	flag.StringVar(&source.Branch, "branch", "", "branch to read")
-	flag.StringVar(&source.Directory, "dir", ".", "declarations directory within the commit")
 	authFile := flag.String("auth-file", "", "mounted JSON file with HTTPS username and password")
 	flag.Parse()
 

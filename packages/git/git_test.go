@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"filippo.io/age"
-	gogit "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing/object"
+	gogit "github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/plumbing/object"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -45,7 +45,7 @@ func check(t *testing.T, err error) {
 }
 
 // Use a real repository with an uncommitted worktree independent of its branch.
-func repository(t *testing.T) (git.Reconciler, func(string)) {
+func repository(t *testing.T) (git.Reconciler, func(string, string)) {
 	t.Helper()
 	dir := t.TempDir()
 	repo, err := gogit.PlainInit(dir, false)
@@ -53,15 +53,15 @@ func repository(t *testing.T) (git.Reconciler, func(string)) {
 	work, err := repo.Worktree()
 	check(t, err)
 	check(t, os.Mkdir(filepath.Join(dir, "inventory"), 0700))
-	check(t, os.WriteFile(filepath.Join(dir, "other.yaml"), []byte("outside: ["), 0600))
-	_, err = work.Add("other.yaml")
-	check(t, err)
-	source := git.Reconciler{Name: "infra", URL: dir, Branch: "master", Directory: "inventory"}
-	return source, func(contents string) {
+	source := git.Reconciler{Name: "infra", URL: dir, Branch: "master"}
+	return source, func(file, contents string) {
 		t.Helper()
-		const file = "inventory/declarations.yaml"
-		check(t, os.WriteFile(filepath.Join(dir, file), []byte(contents), 0600))
-		_, err := work.Add(file)
+		if contents == "" {
+			_, err = work.Remove(file)
+		} else {
+			check(t, os.WriteFile(filepath.Join(dir, file), []byte(contents), 0600))
+			_, err = work.Add(file)
+		}
 		check(t, err)
 		_, err = work.Commit("Update declarations", &gogit.CommitOptions{
 			Author: &object.Signature{Name: "Test", Email: "test@example.invalid", When: time.Now()},
@@ -81,6 +81,7 @@ func TestPublishRevision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	source, commit := repository(t)
+	const file = "inventory/declarations.yaml"
 	key, err := age.GenerateHybridIdentity()
 	check(t, err)
 	ref := credentials.Ref{Name: "token"}
@@ -93,13 +94,13 @@ kind: Credential
 metadata: {name: token}
 spec:
   encrypted: ` + encrypted + "\n"
-	commit(beacon + credential)
+	commit("README.md", "ignored: [")
+	commit(file, beacon+credential)
 
 	var host server.Reconciler
 	defer host.Destroy()
 	var inventory observer
-	// Git can run before its siblings publish the definitions.
-	root := base.WithEnvironment(ctx, compose.Group{&source, machine.New(), credentials.New(), &inventory})
+	root := base.WithEnvironment(ctx, compose.Group{machine.New(), credentials.New(), &source, &inventory})
 	pass := func(want base.State) {
 		t.Helper()
 		got, err := host.Reconcile(root)
@@ -107,9 +108,11 @@ spec:
 			t.Fatalf("want %v, got %+v, %v", want, got, err)
 		}
 	}
-	pass(base.Pending)
-	pass(base.Pending)
-	pass(base.Converged)
+	result, err := runner.Run(root, &host)
+	check(t, err)
+	if result.State != base.Converged {
+		t.Fatalf("initial publication: %+v", result)
+	}
 	got, err := credentials.Resolve(base.WithEnvironment(ctx, inventory.env), ref, key)
 	check(t, err)
 	if !bytes.Equal(got, value) {
@@ -126,7 +129,7 @@ spec:
 		return obj
 	}
 	version := read().GetResourceVersion()
-	check(t, os.WriteFile(filepath.Join(source.URL, "inventory/declarations.yaml"), []byte("dirty: ["), 0600))
+	check(t, os.WriteFile(filepath.Join(source.URL, file), []byte("dirty: ["), 0600))
 	pass(base.Converged)
 	if read().GetResourceVersion() != version {
 		t.Fatal("unchanged declarations caused a write")
@@ -148,15 +151,15 @@ spec:
 	pass(base.Blocked)
 	source.Name = "infra"
 	changed := strings.ReplaceAll(beacon, "192.0.2.1", "192.0.2.3")
-	commit(changed + "---\nkind: [private value")
+	commit(file, changed+"---\nkind: [private value")
 	if _, err := host.Reconcile(root); err == nil || strings.Contains(err.Error(), "private value") {
 		t.Fatal("malformed source must fail without disclosing contents")
 	}
-	commit(changed + "---\n" + beacon)
+	commit(file, changed+"---\n"+beacon)
 	if _, err := host.Reconcile(root); err == nil {
 		t.Fatal("duplicate declarations must fail before publication")
 	}
-	commit(changed + strings.Replace(credential, encrypted, "private value", 1))
+	commit(file, changed+strings.Replace(credential, encrypted, "private value", 1))
 	pass(base.Blocked)
 	source.Branch = "missing"
 	if _, err := host.Reconcile(root); err == nil {
@@ -166,7 +169,7 @@ spec:
 	if read().GetResourceVersion() != version {
 		t.Fatal("another owner or invalid revision changed a resource")
 	}
-	commit(changed + "---\napiVersion: unknown.example.org/v1\nkind: Unknown\nmetadata: {name: test}\n")
+	commit(file, changed+"---\napiVersion: unknown.example.org/v1\nkind: Unknown\nmetadata: {name: test}\n")
 	pass(base.Pending)
 	pass(base.Blocked)
 	preserved, err := credentials.Resolve(base.WithEnvironment(ctx, inventory.env), ref, key)
@@ -176,8 +179,8 @@ spec:
 	}
 
 	// No declaration of this kind remains. A fresh publisher must rediscover it.
-	commit(changed)
-	source = git.Reconciler{Name: source.Name, URL: source.URL, Branch: source.Branch, Directory: source.Directory}
+	commit(file, changed)
+	source = git.Reconciler{Name: source.Name, URL: source.URL, Branch: source.Branch}
 	pass(base.Pending)
 	pass(base.Converged)
 	if addr, _, _ := unstructured.NestedString(read().Object, "spec", "provisioning", "ssh", "address"); addr != "192.0.2.3" {
@@ -186,37 +189,18 @@ spec:
 	if _, err := credentials.Resolve(base.WithEnvironment(ctx, inventory.env), ref, key); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("omitted Credential still present or unreadable: %v", err)
 	}
-}
 
-func TestEmptyRevisionWithdrawsOnlyOwnedDeclarations(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	var host server.Reconciler
-	defer host.Destroy()
-	var inventory observer
-	root := base.WithEnvironment(ctx, compose.Group{machine.New(), &inventory})
-	got, err := runner.Run(root, &host)
-	check(t, err)
-	if got.State != base.Converged {
-		t.Fatalf("inventory did not converge: %+v", got)
-	}
-	ctx = base.WithEnvironment(ctx, inventory.env)
-	api, err := resources.Client(inventory.env)
-	check(t, err)
-	machines := api.Resource(machine.Machines)
-
-	source, commit := repository(t)
-	pass := func(want base.State) {
-		t.Helper()
-		got, err := source.Reconcile(ctx)
-		if err != nil || got.State != want {
-			t.Fatalf("want %v, got %+v, %v", want, got, err)
-		}
-	}
-	commit(beacon)
-	pass(base.Pending)
+	// A file move preserves the resource.
+	version = read().GetResourceVersion()
+	commit("README.md", "")
+	commit("root.yml", changed)
+	commit(file, "")
 	pass(base.Converged)
+	if read().GetResourceVersion() != version {
+		t.Fatal("moving an unchanged declaration caused a write")
+	}
 
+	// Removing the last tracked file must withdraw only this source's objects.
 	for _, name := range []string{"foreign", "unmanaged"} {
 		obj := &unstructured.Unstructured{Object: map[string]any{
 			"kind": "Machine", "apiVersion": "chomage.dev/v1",
@@ -228,22 +212,15 @@ func TestEmptyRevisionWithdrawsOnlyOwnedDeclarations(t *testing.T) {
 		_, err := machines.Create(ctx, obj, metav1.CreateOptions{})
 		check(t, err)
 	}
-	source.Directory = "unavailable"
-	if _, err := source.Reconcile(ctx); err == nil {
-		t.Fatal("missing source directory reported success")
-	}
-	source.Directory = "inventory"
-	obj, err := machines.Get(ctx, "beacon", metav1.GetOptions{})
-	check(t, err)
+	obj = read()
 	obj.SetFinalizers([]string{"example.org/hold"})
 	_, err = machines.Update(ctx, obj, metav1.UpdateOptions{})
 	check(t, err)
 
-	commit("# no declarations\n")
+	commit("root.yml", "")
 	pass(base.Pending)
 	pass(base.Blocked)
-	obj, err = machines.Get(ctx, "beacon", metav1.GetOptions{})
-	check(t, err)
+	obj = read()
 	if obj.GetDeletionTimestamp() == nil {
 		t.Fatal("withdrawal did not request deletion")
 	}
