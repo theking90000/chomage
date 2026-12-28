@@ -31,6 +31,7 @@ and [what happens when participants disappear](arrangement-loss.md).
 | Would the team know it was working? | [Partial update](diagnosis.md), [repair](repair.md), [silence](silence.md) |
 | Can the team start over? | [What survives](data.md), [rebuild](rebuild.md), [outside effects](../after-loss.md) |
 | What could we remove? | [Existing tools only](../native/README.md), [comparison](../native/comparison.md), [earlier proposals](prior.md) |
+| What still needs proof? | [Open questions](../unresolved.md), [first comparison](../trial.md) |
 
 ## Look up an interaction
 

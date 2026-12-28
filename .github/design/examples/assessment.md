@@ -34,6 +34,8 @@ a complete loss of the target.
 These are judgments about the unresolved interactions in this example.
 A managed provider may already own the hardest one. No estimate of code
 size, calendar time or automation coverage follows from the diagrams.
+See [the remaining questions](unresolved.md) for what would change
+the assessment.
 
 ## What to build first
 
