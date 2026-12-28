@@ -95,8 +95,8 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	s := t.provisioning.SSH
-	if s.HostKey == "" || len(validation.IsDNS1123Subdomain(s.Key)) != 0 {
-		return blocked("inspection of Machine/%s requires a trusted Ed25519 ssh.hostKey and ssh.key Credential", t.Machine)
+	if len(validation.IsDNS1123Subdomain(s.Key)) != 0 {
+		return blocked("Machine/%s requires a valid Credential name in spec.provisioning.ssh.key", t.Machine)
 	}
 	access := "root"
 	switch s.User {
@@ -110,6 +110,9 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 		s.Port = 22
 	}
 	desc := fmt.Sprintf("Talos did not answer over WireGuard. Inspect provisional Machine/%s at %q port %d as %s using Credential/%s?", t.Machine, s.Address, s.Port, access, s.Key)
+	if s.HostKey == "" {
+		desc += "\nNo host key declared. The first Ed25519 key will be pinned for this inspection and handoff only."
+	}
 	if err := approve(ctx, desc, "INSPECT "+t.Machine); err != nil {
 		return err
 	}

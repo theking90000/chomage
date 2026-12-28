@@ -156,10 +156,19 @@ without repeating an erase or checking the health of its cluster.
 A private API timeout leaves the installation unknown. With optional
 [provisioning access](machine.md#optional-provisioning-access), the
 operator can explicitly authorize inspection on the controlling terminal.
-Supply a trusted Ed25519 host public key and an SSH Credential. The prompt
-identifies the SSH endpoint and the requested account, either `root` or
-`debian` with `sudo -n`. The client checks the pinned host key and the
-inspector checks the guest's SSH socket. A forwarded address can differ
+Supply an SSH Credential in `spec.provisioning.ssh.key`. The prompt identifies
+the SSH endpoint and the requested account, either `root` or `debian` with
+`sudo -n`.
+
+The optional `ssh.hostKey` pins the server's OpenSSH Ed25519 public key
+without a comment. A mismatch stops inspection. If omitted, enrollment
+observes the server key in a signed handshake and requires the same key
+on a fresh connection before authenticating. The pin lasts only for this
+handoff. A consistent first-use key alone cannot establish who owns the
+server. Check the displayed SHA-256 fingerprint against the guest console
+before approving a boot or disk erasure.
+
+The inspector checks the guest's SSH socket. A forwarded address can differ
 from the actual uplink. Preserve DHCP or the observed static address,
 gateway and DNS. Reject ambiguous storage, overlapping routes, active
 swap and unresolved boot operations.

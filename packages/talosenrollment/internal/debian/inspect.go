@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -63,6 +64,56 @@ func (g *Guest) Close() {
 	g.client.Close()
 }
 
+func dial(ctx context.Context, address string) (net.Conn, func() bool, error) {
+	raw, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, nil, ErrIncomplete
+	}
+	if raw.SetDeadline(time.Now().Add(25*time.Second)) != nil {
+		raw.Close()
+		return nil, nil, ErrIncomplete
+	}
+	return raw, context.AfterFunc(ctx, func() { raw.Close() }), nil
+}
+
+// End the first signed key exchange before authentication. The second
+// connection must present the same key before it can use the SSH credential.
+type presentedHostKey struct{ key ssh.PublicKey }
+
+func (*presentedHostKey) Error() string { return "SSH host key observed" }
+
+func hostKey(ctx context.Context, address, declared string, cfg ssh.ClientConfig) (ssh.PublicKey, error) {
+	if declared != "" {
+		pin, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(declared))
+		if err != nil || len(options) != 0 || len(rest) != 0 || pin.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(pin)) != declared+"\n" {
+			return nil, errors.New("ssh.hostKey must be an OpenSSH Ed25519 public key without a comment")
+		}
+		return pin, nil
+	}
+	raw, stop, err := dial(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	defer stop()
+	defer raw.Close()
+	cfg.HostKeyCallback = func(name string, _ net.Addr, key ssh.PublicKey) error {
+		if name != address || key.Type() != ssh.KeyAlgoED25519 {
+			return ErrIdentity
+		}
+		return &presentedHostKey{key}
+	}
+	conn, _, _, err := ssh.NewClientConn(raw, address, &cfg)
+	if conn != nil {
+		conn.Close()
+		return nil, ErrIdentity
+	}
+	var offered *presentedHostKey
+	if !errors.As(err, &offered) {
+		return nil, errors.New("cannot establish the server's Ed25519 host key")
+	}
+	return offered.key, nil
+}
+
 func Open(ctx context.Context, t machine.SSH, key []byte) (*Guest, error) {
 	if t.Port == 0 {
 		t.Port = 22
@@ -72,10 +123,6 @@ func Open(ctx context.Context, t machine.SSH, key []byte) (*Guest, error) {
 	}
 	if t.User != "root" && t.User != "debian" {
 		return nil, ErrUnsupported
-	}
-	pin, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(t.HostKey))
-	if err != nil || len(options) != 0 || len(rest) != 0 || pin.Type() != ssh.KeyAlgoED25519 || string(ssh.MarshalAuthorizedKey(pin)) != t.HostKey+"\n" {
-		return nil, ErrIdentity
 	}
 	signer, err := ssh.ParsePrivateKey(key)
 	if err != nil || signer.PublicKey().Type() == ssh.InsecureKeyAlgoDSA {
@@ -92,38 +139,34 @@ func Open(ctx context.Context, t machine.SSH, key []byte) (*Guest, error) {
 		}
 	}
 	address := net.JoinHostPort(t.Address, strconv.Itoa(int(t.Port)))
-	raw, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
-	if err != nil {
-		return nil, ErrIncomplete
-	}
-	stop := context.AfterFunc(ctx, func() { raw.Close() })
-	ok := false
-	defer func() {
-		if !ok {
-			stop()
-			raw.Close()
-		}
-	}()
-	if raw.SetDeadline(time.Now().Add(25*time.Second)) != nil {
-		return nil, ErrIncomplete
-	}
 	alg := ssh.SupportedAlgorithms()
-	var attempted atomic.Bool
-	cfg := &ssh.ClientConfig{
+	cfg := ssh.ClientConfig{
 		Config:            ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
-		User:              t.User,
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
-		HostKeyCallback:   ssh.FixedHostKey(pin),
-		Auth: []ssh.AuthMethod{ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
-			attempted.Store(true)
-			return []ssh.Signer{signer}, nil
-		})},
 	}
-	c, ch, requests, err := ssh.NewClientConn(raw, address, cfg)
+	pin, err := hostKey(ctx, address, t.HostKey, cfg)
+	if err != nil {
+		return nil, err
+	}
+	// Only the guest's private copy carries the pin into every inspection.
+	t.HostKey = strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(pin)), "\n")
+	raw, stop, err := dial(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	var attempted atomic.Bool
+	cfg.User = t.User
+	cfg.HostKeyCallback = ssh.FixedHostKey(pin)
+	cfg.Auth = []ssh.AuthMethod{ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+		attempted.Store(true)
+		return []ssh.Signer{signer}, nil
+	})}
+	c, ch, requests, err := ssh.NewClientConn(raw, address, &cfg)
 	if err != nil || !attempted.Load() {
+		stop()
+		raw.Close()
 		return nil, ErrIdentity
 	}
-	ok = true
 	return &Guest{t, raw, ssh.NewClient(c, ch, requests), stop}, nil
 }
 

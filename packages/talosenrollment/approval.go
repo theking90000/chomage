@@ -53,6 +53,9 @@ func (t *target) approveBoot(ctx context.Context, f debian.Facts, maintenanceID 
 	what := fmt.Sprintf("Machine/%s at %q port %d, SSH %s\nHardware UUID %s, uplink %s, Debian boot %s\nRoot disk %s (%d bytes), Talos %s %s, TalosConfiguration/%s, NetworkMember/%s",
 		t.Machine, t.provisioning.SSH.Address, f.SSHPort, ssh.FingerprintSHA256(pin), f.Identity.UUID, f.Identity.MAC, f.BootID,
 		f.Identity.Disk, f.Identity.Bytes, debian.Version, f.Arch, t.Configuration, t.Network.Member)
+	if t.provisioning.SSH.HostKey == "" {
+		what += "\nFirst use. Verify the SSH fingerprint independently before approving."
+	}
 	if f.UsesGRUB() && maintenanceID == "" {
 		return approve(ctx, what+"\nStage a one-shot GRUB entry and reboot into temporary Talos maintenance.",
 			"BOOT "+t.Machine+" "+f.BootID)

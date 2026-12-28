@@ -41,6 +41,8 @@ spec:
 can lead to a different address and port on the host. The defaults are
 port `22` and user `root`. The required `key` names the client credential.
 The optional `hostKey` is the independently trusted public key of the SSH server.
+[TalosEnrollment](talos-enrollment.md#first-installation) also supports
+first-use verification when this field is omitted.
 
 Declaring access grants no permission to use it. SSH can disappear without
 causing drift. Remove `provisioning` when the access details no longer apply.
