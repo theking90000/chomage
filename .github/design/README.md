@@ -83,6 +83,14 @@ Start with [existing machines](machines.md). Check [first contact](first-contact
 Test [live route changes](network-changes.md) and [cluster formation](cluster.md)
 separately.
 
+## Change the arrangement of agents
+
+[Distributions](distributions.md) describe who participates. Inspect
+[first access](initial-access.md), [child lifetimes](lifetime.md),
+[interactions across targets](two-targets.md) and [ownership handover](handover.md).
+Use [feedback and progress](progress.md) to explain why an arrangement
+settles or stalls.
+
 ## How to read the designs
 
 An **owner** is responsible for a specific effect within a scope. A name
