@@ -73,10 +73,11 @@ machine or installed member. Block all conflicting claims. A machine can
 belong to only one cluster at a time. Several targets can share an
 `accessFrom` member. Continue checking independent targets.
 
-Obtain native documents for `spec.configuration` through the proposed
-`talos.Current(ctx, name)` reader. Enrollment alone combines
-them with the machine's verified installation and network settings and
-writes to the host. It never writes to the referenced declarations.
+Obtain native documents for `spec.configuration` through
+[`talos.Current(ctx, name)`](talos-configuration.md#read-a-configuration).
+Enrollment combines them with the machine's verified installation and
+network settings. It is the only writer on the host and leaves the
+referenced declarations untouched.
 An unavailable configuration leaves the installation untouched.
 
 Read both views with [network.Current](../packages/network/reconcile.go).

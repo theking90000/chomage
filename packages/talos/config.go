@@ -29,6 +29,10 @@ func Build(documents ...[]byte) ([]byte, error) {
 		}
 		docs = append(docs, part.Documents()...)
 	}
+	return encode(docs...)
+}
+
+func encode(docs ...config.Document) ([]byte, error) {
 	cfg, err := container.New(docs...)
 	if err != nil || len(docs) == 0 {
 		return nil, errors.New("empty or conflicting Talos documents")

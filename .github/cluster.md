@@ -36,8 +36,12 @@ inventory.
 | Field | Value after decryption |
 |---|---|
 | `secret` | Talos cluster secret, the base64 text encoding 32 bytes. |
-| `trustdToken` | The Talos trustd token used to establish machine trust. |
-| `talosCA` | The native `certs.os` YAML value from the Talos secrets bundle, with `crt` and `key` for the CA certificate and signing key. |
+| `trustdToken` | The Talos trustd token, six lowercase letters or digits, a dot and sixteen lowercase letters or digits. |
+| `talosCA` | The native `certs.os` YAML value from the Talos secrets bundle. Its `crt` and `key` fields hold the base64-encoded PEM certificate and signing key. |
+
+[`talos.Current`](talos-configuration.md#read-a-configuration) trims
+surrounding whitespace from the secret and token. Supply the CA pair
+as one YAML document with `crt` and `key` at the top level.
 
 These are the [Talos 1.14.8 generation inputs](https://github.com/siderolabs/talos/blob/e3d06c54ff647f9d532478881b710e6d02f25853/pkg/machinery/config/generate/secrets/bundle.go#L474-L565)
 with Kubernetes and etcd disabled. The operator supplies them and preserves

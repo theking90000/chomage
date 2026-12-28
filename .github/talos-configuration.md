@@ -43,17 +43,21 @@ and needs a reachable issuer. Never promote a worker to obtain access.
 The [Talos reconciler](talos.md#resource-definitions) maintains both
 definitions. It does not render configurations or write status.
 
-## Proposed reader for enrollment
+## Read a configuration
 
-The proposed `talos.Current` function would render a named configuration
-on demand using the caller's context.
+[`talos.Current`](../packages/talos/current.go) renders a named configuration
+on demand using the caller's Resources access and age identities.
 
 ```go
-func Current(ctx context.Context, name string) ([]byte, error)
+documents, err := talos.Current(ctx, "beacon-os")
+if err != nil {
+    return err
+}
+defer clear(documents)
 ```
 
-It returns a stream of native Talos YAML documents in the caller's
-process. The caller owns the bytes and clears them after use.
+The result contains two native YAML documents, the `v1alpha1` machine
+configuration and `DiscoveryIdentityConfig`. The caller owns the bytes.
 No plaintext configuration is published in Resources.
 
 ```text
@@ -74,10 +78,10 @@ Machine observations --> Enrollment <-- current member view and key
 The reader fetches both declarations from Resources on each call.
 It resolves required values with
 [`credentials.Resolve(ctx, ref)`](../packages/credentials/credentials.go)
-using the caller's age identities. It checks the inputs and uses the
-[Talos library](talos.md) for native encoding. The same inputs must give
-equivalent documents across runs. Clear intermediate secrets and omit
-their contents from diagnostics.
+using the caller's age identities. The [renderer](../packages/talos/render.go)
+checks the Talos CA certificate and matching private key, includes the
+key only for a control plane and validates the encoded documents locally.
+It generates no credentials, installation instructions or network settings.
 
 | Owner | Contribution to the final configuration |
 |---|---|
@@ -92,11 +96,11 @@ applying any change. Only enrollment opens a connection to the machine.
 
 ## Freshness and failure
 
-Recheck the declarations and resolved inputs before returning the
-configuration. If the Cluster changes during a read, discard the result.
-Enrollment reads again before dispatch and discards a plan based on
-different inputs. A change to a Credential can matter even if the
-TalosConfiguration declaration is unchanged.
+Before returning, `Current` resolves the three Credentials again and
+compares their plaintext. It also checks the UID and resource version
+of both declarations. A change discards the result. These reads cannot
+lock the inventory. Enrollment must read again before dispatch and
+discard a plan based on different inputs.
 
 A missing or terminating dependency, invalid material or denied read
 returns no configuration. Identify the operation and resource in the

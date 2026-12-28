@@ -25,6 +25,7 @@ Callers can use the library functions without running the reconciler.
 ```text
 Caller supplies                         Talos library
                                         +-------------------+
+Context and TalosConfiguration name --> | Current           | --> Native YAML or error
 Native YAML documents ----------------> | Build, Validate   | --> Native YAML or error
                                         |                   |
 Open net.Conn and TLS settings -------> | NewClient         |
@@ -32,6 +33,10 @@ Open net.Conn and TLS settings -------> | NewClient         |
                                         |   Close           |
                                         +-------------------+
 ```
+
+[Current](talos-configuration.md#read-a-configuration) reads a configuration
+and its Cluster from Resources and resolves the referenced Credentials
+with the caller's age identities. Clear the returned bytes after use.
 
 [Build](../packages/talos/config.go) assembles the supplied documents into
 one native configuration. Talos rejects conflicting documents. `Validate`
