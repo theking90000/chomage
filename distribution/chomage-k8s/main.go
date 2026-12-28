@@ -1,0 +1,44 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/git"
+	"github.com/theking90000/chomage/packages/machine"
+	"github.com/theking90000/chomage/packages/network"
+	"github.com/theking90000/chomage/packages/resources/server"
+	"github.com/theking90000/chomage/runner"
+)
+
+func main() { os.Exit(run()) }
+
+func run() int {
+	var source git.Reconciler
+	flag.StringVar(&source.Dir, "dir", ".", "local Git repository")
+	flag.StringVar(&source.Commit, "commit", "HEAD", "commit hash or Git reference")
+	flag.Parse()
+
+	children := compose.Group{machine.New(), network.New(), credentials.New(), source}
+	var root server.Reconciler
+	defer root.Destroy()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	result, err := runner.Run(base.WithEnvironment(ctx, children), &root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if result.State != base.Converged {
+		fmt.Fprintln(os.Stderr, result.Message)
+		return 2
+	}
+	fmt.Println("Converged")
+	return 0
+}
