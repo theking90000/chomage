@@ -46,4 +46,5 @@ If the application is placed behind a stable, independently maintained
 endpoint, the name owner need never observe machine placement. This
 removes a dependency across that boundary. The owner of the stable
 endpoint must still manage the changing backend. Check where the work
-went and what fails when that owner is unavailable.
+went and what fails when that owner is unavailable. Try
+[removing one connection](connections.md) without losing necessary evidence.

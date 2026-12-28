@@ -64,3 +64,4 @@ within a contract that protects it against reuse and unauthorized changes.
 An object with the same name after replacement may require fresh adoption.
 
 See [withdrawal](withdrawal.md) for what happens when intent disappears.
+When it changes, [check which owners should notice](changes.md).

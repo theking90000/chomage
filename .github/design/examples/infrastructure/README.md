@@ -27,15 +27,11 @@ below explore one installation from different points of view.
      Selected declarations -----> Existing owners ------+
 ```
 
-## Look at this arrangement
-
-| Question | Read |
-|---|---|
-| What should an operator be able to do? | [Operator scenarios](outcomes.md) |
-| What does one agent promise? | [The feedback loop](agent.md) |
-| Where does an agent get its inputs and powers? | [The environment](environment.md) |
-| How can small loops work together? | [Composition and interaction](composition.md) |
-| When should Chomage own new code? | [The deletion test](deletion-test.md) |
+Follow the [operator's scenarios](outcomes.md), or pick a single change
+and ask [who should notice it](changes.md). For a maintainer, start with
+[one feedback loop](agent.md) in [its own environment](environment.md).
+Compare [execution and information flow](composition.md). Then
+[try deleting the proposed software](deletion-test.md).
 
 ## Follow a declaration
 
