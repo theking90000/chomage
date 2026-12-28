@@ -35,6 +35,7 @@ assignments survive before attempting replacement.
 
 If the team requires uninterrupted control during this loss, reject this
 placement. Its independent workers cannot supply the missing control plane.
+If adding replacement capacity, test [who else counts on the same spare](../../composition/reserve.md).
 
 ## Remove atlas
 

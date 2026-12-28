@@ -56,4 +56,7 @@ connecting the parts. A fact supplied internally for one failure can
 still be an external requirement after a different loss. Redraw the
 boundary for the failure the operator actually wants to survive.
 
+When two participants rely on [one spare](reserve.md), check how much of
+that condition each can count on if both need it at the same time.
+
 [Try starting from no working copy](start.md).
