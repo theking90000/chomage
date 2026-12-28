@@ -42,3 +42,8 @@ The two [competing proposals](native/comparison.md) are still proposals.
 None of the calculations about order, timing or survival verifies an
 actual product combination. The [first trial](trial.md) explains what
 could provide that evidence without adopting the entire design.
+
+Even a successful trial covers only the application and conditions
+tested. The [98% automation target](infrastructure/coverage.md) remains
+unmeasured. To assess it, keep the same starting conditions and count
+the applications that need an integration, extra input or approval too.
