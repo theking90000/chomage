@@ -34,6 +34,9 @@ tools. Keep the original computer off during the application checks.
 
 Use controlled test data. A failed isolation check ends the affected
 exercise. No real user data, account or destructive operation is needed.
+Verify both [a real correction and a quiet repeat](infrastructure/progress.md#would-a-stopped-agent-pass-the-test).
+The client's deliberate test writes belong to this isolated exercise.
+They are never a recurring effect of reconciling a release.
 
 ## Could the wrong participant have produced the success?
 

@@ -23,6 +23,25 @@ quiet system.
 | Nothing inside the loop can enable work | The source is unavailable and both need it | Report the external dependency. Keep other work moving. |
 | Every pass creates more work | Two owners set different values for one field | Resolve competing ownership or inconsistent comparisons. |
 
+## Would a stopped agent pass the test?
+
+On a disposable target, observe the same [address set](names.md)
+through the provider and the owner. Change one managed value, then
+leave it alone. Compare what the target actually received.
+
+```text
+       initial match     owned change     fresh match     access lost
+           |                  |                 |              |
+       no write           repair           no write       no write
+       verified           verify again     verified       unknown
+```
+
+The last result assumes the owner can no longer read the record.
+Only the middle correction shows it can still act. For the matched
+cases, an unchanged value alone cannot rule out repeated writes of the
+same value. Use the provider's evidence of attempted changes where it
+exists. Report the verification limit where it does not.
+
 ## An example that never settles
 
 A publisher rewrites a request whenever any field on the object changes.
