@@ -3,7 +3,6 @@ package wireguard
 
 import (
 	"context"
-	"crypto/ecdh"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -28,9 +27,8 @@ type Network struct {
 // Open takes a view from network.Current and the member's raw
 // 32-byte WireGuard private key. The caller owns the returned network.
 func Open(view topology.View, privateKey []byte) (*Network, error) {
-	key, err := ecdh.X25519().NewPrivateKey(privateKey)
-	if err != nil || device.NoisePrivateKey(privateKey).IsZero() ||
-		base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()) != view.PublicKey {
+	publicKey, err := topology.PublicKey(privateKey)
+	if err != nil || publicKey != view.PublicKey {
 		return nil, errors.New("WireGuard private key does not match the member")
 	}
 	local, err := netip.ParseAddr(view.Address)

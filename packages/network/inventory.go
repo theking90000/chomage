@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 
@@ -13,6 +14,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/network/topology"
 )
 
 var (
@@ -73,8 +77,8 @@ func observe(ctx context.Context, api dynamic.Interface, name string) (*group, e
 	return selected, nil
 }
 
-// Revision covers the selected Network and its members in stable name order.
-func (g *group) revision() (string, error) {
+// Include derived public keys so rotating a Credential changes the revision.
+func (g *group) revision(resolved map[string]Member) (string, error) {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	add := func(o *unstructured.Unstructured) error {
@@ -90,11 +94,14 @@ func (g *group) revision() (string, error) {
 		if err := add(g.members[name]); err != nil {
 			return "", err
 		}
+		if err := enc.Encode(resolved[name].PublicKey); err != nil {
+			return "", err
+		}
 	}
 	return fmt.Sprintf("sha256:%x", h.Sum(nil)), nil
 }
 
-func (g *group) plan() (routing, error) {
+func (g *group) plan(ctx context.Context) (routing, error) {
 	subnet, ok, err := unstructured.NestedString(g.network.Object, "spec", "subnet")
 	if err != nil || !ok {
 		return routing{}, ErrIncomplete
@@ -106,6 +113,16 @@ func (g *group) plan() (routing, error) {
 		if !ok || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(raw, &m, true) != nil {
 			return routing{}, ErrIncomplete
 		}
+		private, err := credentials.Resolve(ctx, credentials.Ref{Name: m.Key})
+		if err == nil {
+			m.PublicKey, err = topology.PublicKey(private)
+			clear(private)
+		}
+		if err != nil {
+			slog.DebugContext(ctx, "Cannot derive WireGuard public key", "network", m.Network, "member", name, "credential", m.Key)
+			return routing{}, fmt.Errorf("member %s, Credential %s: %w", name, m.Key, err)
+		}
+		slog.DebugContext(ctx, "Derived WireGuard public key", "network", m.Network, "member", name, "credential", m.Key)
 		specs[name] = m
 	}
 	return plan(subnet, specs)

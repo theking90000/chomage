@@ -11,10 +11,9 @@ NetworkMember "laptop" --- spec.network ---+
 
 A [Network](../packages/network/crds/networks.yaml) defines a private IPv4
 subnet. Each [NetworkMember](../packages/network/crds/networkmembers.yaml)
-names a network in the same inventory and declares its own address and
-WireGuard public key. Each member must also name the [Credential](credentials.md)
-holding its private key in `spec.key`. Network derives routes without reading
-Credentials. An optional endpoint tells peers where to initiate a connection.
+names a network and declares its own address. Its required `spec.key` names
+the [Credential](credentials.md) holding its raw 32-byte WireGuard private
+key. An optional endpoint tells peers where to initiate a connection.
 
 Membership follows `NetworkMember.spec.network` alone. Add or delete one
 member declaration to join or leave. Change that field to move a member.
@@ -38,7 +37,6 @@ spec:
   network: backbone
   address: 10.68.0.1
   key: beacon-wireguard
-  publicKey: Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=
   endpoint: 192.0.2.10:51820
 ---
 apiVersion: networking.chomage.dev/v1
@@ -49,11 +47,10 @@ spec:
   network: backbone
   address: 10.68.0.2
   key: laptop-wireguard
-  publicKey: xUcY1EKI+qLoYEw8bfiAYMpNALQjdADWLIhD3nwvHXk=
 ```
 
-The example uses disposable public keys. Each address, public key and
-advertised endpoint must be unique within the network. Use a canonical
+Each address, derived public key and advertised endpoint must be unique
+within the network. Use a canonical
 subnet with usable host addresses. Exclude the network and broadcast
 addresses. Endpoints are IPv4 addresses outside that subnet with a
 nonzero UDP port. The two peers also fit in a /30. No address is reserved
@@ -62,9 +59,10 @@ for an implicit member.
 ## What a member sees
 
 [`network.Current(ctx, name)`](../packages/network/reconcile.go)
-reads the Network and NetworkMember declarations through Resources,
-validates the selected network and returns one member's view in memory.
-For `laptop`, the view contains this topology.
+reads the selected network's members and resolves their Credentials with
+the caller's [age identities](identity.md). It derives each public key and
+clears the private key bytes. If any member's key is unavailable or invalid,
+the caller receives no view. For example, `laptop` might see this topology.
 
 ```yaml
 address: 10.68.0.2/32
@@ -103,8 +101,8 @@ at `10.68.0.3`.
 Network reconciler ------ maintains -----> two CRDs
 
 Network.spec -----------+
-                        +---> network.Current ---> member view
-NetworkMember.spec -----+
+NetworkMember.spec -----+---> network.Current ---> member view
+Credential (via key) ---+
 ```
 
 The reconciler converges when Resources serves the two expected CRDs.
@@ -118,8 +116,8 @@ parent, a terminating input, a truncated list or a failed API read yields
 an error and no usable view.
 
 When using two views together, require the same network and revision.
-The revision covers the names, identities and specs of the selected
-network and its members. Read both views again if their revisions differ.
+The revision covers the selected network and its members, including their
+derived public keys. Read both views again if their revisions differ.
 
 Each read reflects the declarations visible in Resources. A source
 publishing several declarations must account for intermediate states.
@@ -142,7 +140,7 @@ Matching private key ----------+                        |
 
 Pass the [source view](../packages/network/topology/view.go) from
 `network.Current` and the member's raw 32-byte private key. `Open` checks
-the key against the declared public key and installs the view's peer
+the key against the derived public key and installs the view's peer
 routes. An advertised endpoint sets the local UDP listen port. Otherwise
 the OS assigns a port.
 

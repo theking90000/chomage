@@ -18,11 +18,10 @@ spec:
             spec:
               description: One WireGuard identity on the named Network.
               type: object
-              required: [network, address, publicKey, key]
+              required: [network, address, key]
               properties:
                 network: {type: string, minLength: 1, maxLength: 253}
                 address: {type: string, minLength: 1, maxLength: 15}
-                publicKey: {type: string, minLength: 44, maxLength: 44}
                 key: {type: string, minLength: 1, maxLength: 253}
                 endpoint: {type: string, minLength: 1, maxLength: 21}
                 relay: {type: boolean}

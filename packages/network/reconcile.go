@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -39,13 +40,16 @@ func Current(ctx context.Context, name string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	revision, err := g.revision()
-	if err != nil {
-		return View{}, err
-	}
-	r, err := g.plan()
+	r, err := g.plan(ctx)
 	if err != nil {
 		return View{}, fmt.Errorf("network %s: %w", g.network.GetName(), err)
 	}
-	return View{Subnet: r.subnet, Revision: revision, Member: r.members[name], Topology: r.topology(name)}, nil
+	revision, err := g.revision(r.members)
+	if err != nil {
+		return View{}, err
+	}
+	view := View{Subnet: r.subnet, Revision: revision, Member: r.members[name], Topology: r.topology(name)}
+	slog.DebugContext(ctx, "Derived WireGuard topology", "network", view.Network, "member", name,
+		"members", len(r.members), "peers", len(view.Topology.Peers), "revision", revision)
+	return view, nil
 }

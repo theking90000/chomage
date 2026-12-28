@@ -2,11 +2,9 @@
 package network
 
 import (
-	"bytes"
-	"crypto/ecdh"
-	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/netip"
 	"slices"
@@ -18,25 +16,6 @@ type View = topology.View
 type Member = topology.Member
 type Topology = topology.Topology
 type Peer = topology.Peer
-
-// Check the public input with a fixed X25519 probe. No member secret is needed.
-func validKey(key string) bool {
-	raw, err := base64.StdEncoding.Strict().DecodeString(key)
-	if err != nil || len(raw) != 32 || raw[31]&128 != 0 || base64.StdEncoding.EncodeToString(raw) != key {
-		return false
-	}
-	curve := ecdh.X25519()
-	peer, err := curve.NewPublicKey(raw)
-	if err != nil {
-		return false
-	}
-	probe, err := curve.NewPrivateKey(bytes.Repeat([]byte{1}, 32))
-	if err != nil {
-		return false
-	}
-	_, err = probe.ECDH(peer)
-	return err == nil
-}
 
 func privateSubnet(p netip.Prefix) bool {
 	if !p.Addr().Is4() || p != p.Masked() || p.Bits() > 30 {
@@ -74,9 +53,6 @@ func plan(subnet string, members map[string]Member) (routing, error) {
 		}
 		if other, ok := addresses[ip]; ok {
 			return routing{}, fmt.Errorf("%s and %s share address %s", other, name, ip)
-		}
-		if !validKey(m.PublicKey) {
-			return routing{}, fmt.Errorf("%s: invalid WireGuard public key", name)
 		}
 		if other, ok := keys[m.PublicKey]; ok {
 			return routing{}, fmt.Errorf("%s and %s share a WireGuard public key", other, name)
@@ -126,6 +102,7 @@ func (r routing) topology(name string) Topology {
 		if local.Endpoint == "" && r.members[dst].Endpoint == "" {
 			peer = r.relay
 		}
+		slog.Debug("Selected WireGuard peer", "network", local.Network, "member", name, "destination", dst, "via", peer)
 		routes[peer] = append(routes[peer], r.members[dst].Address+"/32")
 	}
 
