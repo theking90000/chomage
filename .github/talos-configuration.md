@@ -94,7 +94,7 @@ for the machine type and preserves the discovery identity and service.
 The native [KubeClusterConfig](https://docs.siderolabs.com/talos/v1.15/reference/configuration/kubernetes/kubeclusterconfig)
 requires a URL. For Kubernetes, `Current` renders the shared private name
 `https://api.chomage.invalid:6443` in the base configuration.
-The [proposed enrollment step](talos-enrollment.md#kubernetes-api-endpoints)
+[Enrollment](talos-enrollment.md#kubernetes-api-endpoints)
 finalizes the URL and host records from the enrolled WireGuard addresses.
 Rendering never lists enrollments or contacts running services. It can
 produce a worker configuration before a control plane boots.

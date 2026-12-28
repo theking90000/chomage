@@ -92,7 +92,7 @@ The caller owns connectivity, trust, authorization and host reconciliation.
 An acknowledgement alone cannot establish convergence. After an uncertain
 response, observe the target before deciding whether another change is needed.
 
-## Proposed control plane integration
+## Control plane integration
 
 The [extended configuration reader](talos-configuration.md#configuration-references)
 keeps native rendering in Talos. The etcd and Kubernetes packages each
@@ -111,10 +111,11 @@ Admin caller
     +-- kubernetes.ClientFromContext --> talos.KubernetesClientTLS
 ```
 
-[Enrollment](talos-enrollment.md#kubernetes-api-endpoints) can use
+[Enrollment](talos-enrollment.md#kubernetes-api-endpoints) uses
 `LookupConfiguration` to compute API endpoints without resolving peer secrets.
-Keep the Talos SDK here, including reads of membership, outstanding
-bootstrap requests, etcd health, KubePrism and static pod status.
+The [etcd client](../packages/talos/etcd.go) reads membership, outstanding
+requests, storage and voter health. [KubernetesHealth](../packages/talos/health.go)
+checks KubePrism and static pod status on the same connection.
 [Enrollment](talos-enrollment.md#etcd-bootstrap-and-health) decides when
 to call [Bootstrap](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/client/client.go#L487).
 [KubernetesClientTLS](../packages/talos/kubernetes.go) issues a temporary

@@ -69,7 +69,17 @@ func (t *target) sshKey(ctx context.Context) ([]byte, error) {
 
 func (t *target) checkUplink(f debian.Facts) error {
 	subnet := t.node.Subnet
-	if subnet.Overlaps(netip.PrefixFrom(netip.MustParseAddr(f.GuestAddress), f.Link.PrefixLength)) ||
+	uplink := netip.PrefixFrom(netip.MustParseAddr(f.GuestAddress), f.Link.PrefixLength)
+	if t.selection.Kubernetes != "" {
+		docs, err := parse(t.config)
+		if err != nil {
+			return err
+		}
+		if err := checkRanges(docs, uplink); err != nil {
+			return err
+		}
+	}
+	if subnet.Overlaps(uplink) ||
 		subnet.Contains(netip.MustParseAddr(f.SSHPeerIPv4)) || subnet.Contains(netip.MustParseAddr(f.Link.Gateway)) {
 		return blocked("WireGuard subnet overlaps the Debian management network")
 	}

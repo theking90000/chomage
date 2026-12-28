@@ -35,7 +35,7 @@ select different machines and WireGuard addresses.
    `EtcdCAConfig` and [`EtcdMemberConfig`](https://docs.siderolabs.com/talos/v1.15/reference/configuration/etcd/etcdmemberconfig).
    Workers receive neither document.
 
-The [proposed enrollment integration](talos-enrollment.md#proposed-cluster-reconciliation)
+[TalosEnrollment](talos-enrollment.md#cluster-reconciliation)
 selects the enrolled WireGuard address for advertisement and listening
 and [bootstraps one member](talos-enrollment.md#etcd-bootstrap-and-health)
 when the entire group is verified empty and waiting to join. These

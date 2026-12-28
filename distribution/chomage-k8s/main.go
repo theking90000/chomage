@@ -36,16 +36,16 @@ func run() int {
 	}
 
 	children := compose.Group{
-		source,
 		machine.New(),
 		credentials.New(),
 		etcd.New(),
 		kubernetes.New(),
 		talos.New(),
-		identity.New(compose.Group{
+		// A failed or partial publication cannot establish the voter set.
+		compose.Sequential{source, identity.New(compose.Group{
 			network.New(),
 			talosenrollment.New(),
-		}),
+		})},
 	}
 	var root server.Reconciler
 	defer root.Destroy()

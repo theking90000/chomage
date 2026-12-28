@@ -2,7 +2,7 @@
 
 [TalosEnrollment](../packages/talosenrollment/enrollment.go) maintains its
 [cluster-scoped definition](../packages/talosenrollment/crds/talosenrollments.yaml)
-and reconciles standalone Talos on the declared machines. It owns the
+and reconciles Talos on the declared machines. It owns the
 installation and management network on each host. It leaves the source
 declarations untouched. Removing an enrollment stops management and
 preserves the machine.
@@ -70,13 +70,13 @@ clients across rounds. A TLS failure or denied Talos read stops that target.
 
 | Operation | Credential resolved with the caller's identities |
 |---|---|
-| Render native documents | Cluster secret, trustd token and Talos CA pair |
+| Render native documents | Cluster secret, trustd token, Talos CA pair and any selected etcd CA and Kubernetes bundle |
 | Issue the client certificate | Talos CA pair |
 | Open the private route | `accessFrom` member's WireGuard key |
 | Render the installed interface | Target member's WireGuard key |
 | Inspect a provisional host | `Machine.spec.provisioning.ssh.key` |
 
-### Control-plane ingress
+### Cluster ingress
 
 The [firewall](../packages/talosenrollment/firewall.go) defaults to
 blocking ingress. In addition to the Talos API on TCP 50000 and the
@@ -93,6 +93,11 @@ Enrollment matches declared machines by Cluster reference, role and
 network. It uses individual routed `/32` addresses from one Network
 revision. It never waits for a peer to boot. These rules do not start
 etcd or Kubernetes. Workers and temporary GRUB boots receive none of them.
+
+On Kubernetes nodes, including workers, enrollment also allows TCP
+10250 from Kubernetes control planes and UDP 4789 from Kubernetes nodes.
+Both rules use routed WireGuard addresses in the same cluster. Flannel
+uses VXLAN over `wg0` with the WireGuard transport MTU.
 
 The 6443 rule includes management clients and members reached through
 relays. It follows the published routes without a separate allowlist.
@@ -130,15 +135,13 @@ pass verifies the live effect. Peer withdrawal, identity replacement,
 release changes and moves between clusters require separate recovery
 evidence. Enrollment leaves them blocked.
 
-## Proposed cluster reconciliation
+## Cluster reconciliation
 
 The [configuration references](talos-configuration.md#configuration-references)
-leave the TalosEnrollment CRD unchanged. Today, Enrollment reports
-`Blocked` for these references because the rendered base lacks the
-machine-specific etcd bindings and Kubernetes API routes. It cannot
-apply that base safely or verify the cluster yet. Extend the existing
-[reconciler](../packages/talosenrollment/enrollment.go) with one decision
-per Cluster after the individual machine checks.
+leave the TalosEnrollment CRD unchanged. The
+[reconciler](../packages/talosenrollment/enrollment.go) makes one
+[bootstrap decision](../packages/talosenrollment/etcd.go) per Cluster
+after checking the individual machines.
 
 ```text
 TalosEnrollment.Reconcile
@@ -155,8 +158,8 @@ TalosEnrollment.Reconcile
           +-- Bootstrap if empty and verify the resulting cluster
 ```
 
-Reuse the [peer classification](../packages/talosenrollment/firewall.go)
-for ingress, API addresses and membership. Read each enrollment's role,
+The [peer classification](../packages/talosenrollment/kubernetes.go)
+supplies ingress and API addresses. Read each enrollment's role,
 Cluster and optional configuration references with `talos.LookupConfiguration`.
 Group by the referenced Cluster, even when the machines use different
 TalosConfigurations. Check that the members agree on the etcd and
@@ -208,12 +211,13 @@ where those components are enabled. Advertise the API server on that
 private address. Check for overlapping network ranges and validate the
 combined documents before applying them.
 
-The [current comparison](../packages/talosenrollment/verify.go) handles
-discovery, ingress and WireGuard changes. Extend it to compare the
-fields and documents supplied by the Talos renderer. Preserve the
-observed installer, host identity, unrelated settings and any unrecognized
-documents. Reject conflicting ownership or an unsafe change. Use the
-existing preview, fresh checks, apply and readback path.
+The [comparison](../packages/talosenrollment/verify.go) checks the
+[machine-specific documents](../packages/talosenrollment/components.go)
+alongside discovery, ingress and WireGuard. It preserves the installer,
+host identity and unrelated documents. It can enable components, update
+component images and add API hosts. A conflicting issuer, trust material,
+encryption configuration or established network range blocks the edit.
+All edits use the same preview, fresh checks, apply and readback path.
 
 For example, adding both references to `beacon-os` should configure the
 already installed `beacon` through its Talos API. This change never invokes
@@ -245,7 +249,11 @@ Bootstrap requires no Kubernetes API access.
 
 The last case requires a complete, nonempty group. Every member must
 report [`joining`](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/resources/etcd/membership_phase.go)
-with no member ID, outstanding error, existing data or pending bootstrap.
+with no member ID, launch decision, data, recovery snapshot or bootstrap
+request. The [Talos 1.15 join loop](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/pkg/controllers/etcd/membership.go#L816-L850)
+can report no discovered endpoints or an initial member-list timeout
+while waiting for the first peer. Only these two waiting conditions can
+accompany verified empty storage. Other errors prevent initialization.
 For example, if `quay` is joining and `beacon` is unreachable, the state
 of `beacon` is unknown. Never initialize `quay` to repair that outage.
 
@@ -259,9 +267,11 @@ Inspect the request and its effects before considering another write.
 Run a single initializer per Cluster. Independent processes choosing
 the same member could still send competing requests.
 
-Verify a common etcd cluster ID, the expected voting members and peer
-addresses, a leader and healthy quorum. Preserve unexpected members and
-report the discrepancy. For Kubernetes, verify KubePrism health and the
+Talos [status and member list](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/internal/server/v1alpha1/v1alpha1_server.go#L2406-L2457)
+omit etcd's numeric cluster ID. Enrollment verifies the Talos cluster ID,
+etcd CA, exact voter IDs, peer and client URLs, service health, leader
+and Raft term across all expected voters. Unexpected members are preserved
+and reported. For Kubernetes, verify KubePrism health and the
 [static pod status](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/resources/k8s/static_pod_status.go)
 of the API server, controller manager and scheduler through Talos.
 Loss of quorum or Kubernetes readiness cannot justify bootstrap.
@@ -282,9 +292,8 @@ The metal installer uses the Linux platform manifest digest from the
 [Image Factory index](https://factory.talos.dev/v2/metal-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba/manifests/v1.15.0).
 This path supports Debian 13 KVM guests on amd64 or arm64, a single plain
 root disk and a verified IPv4 uplink. Enrollment applies the machine type
-from `talos.Current` in any order. It never requires another machine to
-exist or checks cluster readiness. The current implementation installs
-standalone Talos.
+from `talos.Current` in any order. Kubernetes nodes need the declared
+control plane addresses. The control planes can still be offline.
 
 A worker can be installed first. Its [Talos API certificate controller](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/pkg/controllers/secrets/api.go#L264-L295)
 observes discovered control planes and requests a certificate from

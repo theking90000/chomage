@@ -30,8 +30,8 @@ and from the machine and WireGuard networks.
 revision without decrypting the bundle. Use a release in `major.minor.patch`
 form supported by Talos 1.15. Supply one CIDR per address family, in the
 same order in both lists. The reader rejects overlapping pod and service
-ranges. The [enrollment proposal](talos-enrollment.md#kubernetes-api-endpoints)
-covers checks against machine networks and the final API addresses.
+ranges. [Enrollment](talos-enrollment.md#kubernetes-api-endpoints)
+checks the WireGuard subnet and uplink and computes the final API addresses.
 
 ## One Credential per Kubernetes cluster
 
@@ -72,7 +72,7 @@ for the cluster, network, kubelet, node, KubePrism and API trust documents. Cont
 planes also receive the API server, controller manager, scheduler, signing
 and encryption settings. The base configuration uses
 `https://api.chomage.invalid:6443`. [Enrollment](talos-enrollment.md#machine-configuration)
-still needs to bind the node address and supply the private host records
+binds the node address and supplies the private host records
 before applying it.
 
 ## Connect to the managed cluster

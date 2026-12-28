@@ -3,9 +3,10 @@ package talosenrollment
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/netip"
 	"slices"
+
+	"k8s.io/client-go/dynamic"
 
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources"
@@ -33,55 +34,107 @@ func KubernetesEndpoints(ctx context.Context) (KubernetesAPI, error) {
 		return KubernetesAPI{}, err
 	}
 
-	var route KubernetesAPI
-	var store string
+	var selected talos.ConfigurationSpec
 	for _, r := range all {
-		if !r.validReferences() {
-			return KubernetesAPI{}, fmt.Errorf("invalid references on TalosEnrollment/%s", r.name)
+		if r.unresolved != "" {
+			return KubernetesAPI{}, errors.New(r.unresolved)
 		}
-		c, err := talos.LookupConfiguration(ctx, r.Configuration)
-		if err != nil {
-			return KubernetesAPI{}, err
-		}
+		c := r.selection
 		if c.Kubernetes == "" {
 			continue
 		}
-		if route.Cluster != "" && (route.Cluster != c.Cluster || route.Configuration != c.Kubernetes) {
-			return KubernetesAPI{}, errors.New("ambiguous Kubernetes cluster or configuration in enrollment inventory")
+		if selected.Cluster != "" && selected.Cluster != c.Cluster {
+			return KubernetesAPI{}, errors.New("ambiguous Kubernetes cluster in enrollment inventory")
 		}
-		route.Cluster, route.Configuration = c.Cluster, c.Kubernetes
-		if c.Type != "controlplane" {
+		selected = c
+	}
+	if selected.Kubernetes == "" {
+		return KubernetesAPI{}, errors.New("no enrollment selects a KubernetesConfiguration")
+	}
+	route := KubernetesAPI{Cluster: selected.Cluster, Configuration: selected.Kubernetes}
+	route.AccessFrom, route.Source, err = all.management(ctx, selected.Cluster)
+	if err != nil {
+		return KubernetesAPI{}, err
+	}
+	peers, err := all.peers(ctx, api, route.AccessFrom, route.Source, selected)
+	if err != nil {
+		return KubernetesAPI{}, err
+	}
+	route.Addresses = peers.servers
+	return route, nil
+}
+
+// Use the same routed, declared control planes for external clients, local
+// API records and firewall decisions. A peer need not be online.
+func (all requests) peers(ctx context.Context, api dynamic.Interface, source string, node network.View, local talos.ConfigurationSpec) (clusterIngress, error) {
+	var a clusterIngress
+	if local.Type != "controlplane" && local.Kubernetes == "" {
+		return a, nil
+	}
+	a.roles = make(map[string]string)
+	if local.Kubernetes != "" {
+		a.kubernetes = make(map[string]string)
+	}
+	store, kube := local.Etcd, local.Kubernetes
+	for _, r := range all {
+		c := r.selection
+		if r.unresolved != "" || !r.validReferences() {
+			if local.Etcd != "" || local.Kubernetes != "" {
+				return a, unknown("cannot classify TalosEnrollment/%s", r.name)
+			}
+			a.incomplete = true
 			continue
 		}
-		if r.conflict || store != "" && store != c.Etcd {
-			return KubernetesAPI{}, fmt.Errorf("conflicting Kubernetes control plane on TalosEnrollment/%s", r.name)
+		if c.Cluster != local.Cluster {
+			continue
 		}
-		if store == "" {
-			store = c.Etcd
-			route.AccessFrom, route.Source, err = all.management(ctx, c.Cluster)
-			if err != nil {
-				return KubernetesAPI{}, err
+		if local.Etcd != "" || local.Kubernetes != "" {
+			if r.conflict || c.Etcd != "" && store != "" && store != c.Etcd ||
+				c.Kubernetes != "" && kube != "" && kube != c.Kubernetes {
+				return a, blocked("conflicting cluster declarations on TalosEnrollment/%s", r.name)
+			}
+			if c.Etcd != "" {
+				store = c.Etcd
+			}
+			if c.Kubernetes != "" {
+				kube = c.Kubernetes
 			}
 		}
-		if _, _, err := readMachine(ctx, api, r.Machine); err != nil {
-			return KubernetesAPI{}, err
+
+		v := node
+		if r.Network.Member != source {
+			var err error
+			v, err = member(ctx, r.Network.Member)
+			if err == nil {
+				err = checkRoute(node, v)
+			}
+			if err == nil {
+				_, _, err = readMachine(ctx, api, r.Machine)
+			}
+			if err != nil || r.conflict {
+				if err != nil && c.Type == "controlplane" && (c.Kubernetes != "" && local.Kubernetes != "" || c.Etcd != "" && local.Etcd != "") {
+					return a, err
+				}
+				a.incomplete = true
+				continue
+			}
+			a.roles[v.Topology.Address] = c.Type
 		}
-		node, err := member(ctx, r.Network.Member)
-		if err != nil {
-			return KubernetesAPI{}, err
+		if local.Kubernetes != "" && c.Kubernetes == local.Kubernetes {
+			a.kubernetes[v.Topology.Address] = c.Type
+			if c.Type == "controlplane" {
+				ip, err := netip.ParseAddr(v.Address)
+				if err != nil || !ip.Is4() || !node.Subnet.Contains(ip) {
+					return a, blocked("invalid address on NetworkMember/%s", r.Network.Member)
+				}
+				a.servers = append(a.servers, ip)
+			}
 		}
-		if err = checkRoute(route.Source, node); err != nil {
-			return KubernetesAPI{}, fmt.Errorf("Kubernetes endpoint on Machine/%s: %w", r.Machine, err)
-		}
-		addr, err := netip.ParseAddr(node.Address)
-		if err != nil || !addr.Is4() || !route.Source.Subnet.Contains(addr) {
-			return KubernetesAPI{}, fmt.Errorf("invalid address on NetworkMember/%s", r.Network.Member)
-		}
-		route.Addresses = append(route.Addresses, addr)
 	}
-	if len(route.Addresses) == 0 {
-		return KubernetesAPI{}, errors.New("no control plane enrollment selects a KubernetesConfiguration")
+	if local.Kubernetes != "" && len(a.servers) == 0 {
+		return a, blocked("no control plane enrollment selects KubernetesConfiguration/%s", local.Kubernetes)
 	}
-	slices.SortFunc(route.Addresses, netip.Addr.Compare)
-	return route, nil
+	slices.SortFunc(a.servers, netip.Addr.Compare)
+	a.servers = slices.Compact(a.servers)
+	return a, ctx.Err()
 }

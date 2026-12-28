@@ -79,9 +79,8 @@ give TalosConfiguration two optional inputs,
 [EtcdConfiguration](../etcd-configuration.md) and
 [KubernetesConfiguration](../kubernetes-configuration.md).
 `talos.Current` renders these inputs before any node boots.
-The [enrollment proposal](../talos-enrollment.md#proposed-cluster-reconciliation)
-covers binding those settings to the private network and deciding whether
-to bootstrap etcd. Enrollment currently manages standalone machines.
+[Enrollment](../talos-enrollment.md#cluster-reconciliation) binds those
+settings to the private network and decides whether to bootstrap etcd.
 
 ## Compose recursively
 
@@ -97,27 +96,28 @@ provides access to a shared API for a single child. That child is a
   Resources
       |
       +-- Group
-           |-- Git                  publishes declarations
            |-- Machine              maintains its definition
            |-- Credentials          maintains its definition
            |-- Etcd                 maintains the EtcdConfiguration definition
            |-- Kubernetes           maintains the KubernetesConfiguration definition
            |-- Talos                maintains Cluster and TalosConfiguration definitions
-           +-- Identity             supplies unlocked age identities
-                +-- Group
-                     |-- Network            publishes member views
-                     +-- TalosEnrollment    maintains its definition and standalone hosts
+           +-- Sequential
+                |-- Git                  publishes declarations
+                +-- Identity             supplies unlocked age identities
+                     +-- Group
+                          |-- Network            publishes member views
+                          +-- TalosEnrollment    maintains hosts and bootstraps etcd
 ```
 
 The tree shows who runs whom. The references above show who needs what.
 If Git runs before the Machine definition exists, it can publish `beacon`
 on a later pass. Machine never needs to know Git exists.
 
-[Git](../../distribution/chomage-k8s/main.go) returns before enrollment
-runs in this distribution. [Group](../../packages/compose/compose.go)
-also continues after a child fails. A failed publication can leave a
-partial list of machines. A distribution enabling automatic bootstrap
-must supply a complete inventory before initialization. Enrollment
+In [chomage-k8s](../../distribution/chomage-k8s/main.go),
+[Sequential](../../packages/compose/compose.go) requires a converged
+publication before running the Identity subtree. A failed publication
+could otherwise leave enrollment with a partial list of etcd members.
+Other compositions must also supply a complete inventory. Enrollment
 reads Resources and has no dependency on Git.
 
 Replace [Git](../git.md) with a publisher that reads a directory and the

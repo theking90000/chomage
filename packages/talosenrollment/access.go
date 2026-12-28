@@ -69,7 +69,7 @@ func (t *target) connect(ctx context.Context, timeout time.Duration) (*talos.Cli
 	return client, nil
 }
 
-func (t *target) installed(ctx context.Context, boot *attempt) error {
+func (t *target) installed(ctx context.Context, boot *attempt, check *memberCheck) error {
 	timeout := 6 * time.Second
 	if t.node.Endpoint == "" && t.from.Endpoint != "" {
 		// This side learns the remote endpoint from its 25 second keepalive.
@@ -102,14 +102,31 @@ func (t *target) installed(ctx context.Context, boot *attempt) error {
 	}
 	defer clear(change)
 	if len(change) == 0 {
-		return t.recheck(probe)
+		if err := t.recheck(probe); err != nil {
+			return err
+		}
+		if t.selection.Etcd != "" {
+			if err := check.observeEtcd(probe, t, client, o); err != nil {
+				return err
+			}
+		}
+		// A waiting API server must not suppress the etcd observation.
+		if t.selection.Kubernetes != "" {
+			if err := client.KubernetesHealth(probe, t.selection.Type == "controlplane"); err != nil {
+				if denied(err) {
+					return blocked("read Kubernetes health: access denied")
+				}
+				return unknown("Kubernetes on Machine/%s: %v", t.Machine, err)
+			}
+		}
+		return nil
 	}
 
 	if err = t.recheck(probe); err != nil {
 		return err
 	}
 	if err = client.Apply(probe, change, talos.NoReboot, true); err != nil {
-		return blocked("preview Talos configuration update: %v", err)
+		return blocked("Talos rejected the no-reboot preview, check restart requirements: %v", err)
 	}
 	latest, err := observe(probe, client)
 	if err != nil {

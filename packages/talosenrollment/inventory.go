@@ -40,9 +40,11 @@ type revision struct {
 
 type request struct {
 	spec
-	name     string
-	revision revision
-	conflict bool
+	name       string
+	revision   revision
+	conflict   bool
+	selection  talos.ConfigurationSpec
+	unresolved string
 }
 type requests []request
 
@@ -92,11 +94,16 @@ func inventory(ctx context.Context, api dynamic.Interface) (requests, error) {
 		members[r.Network.Member]++
 		out = append(out, r)
 	}
+	// Classify every claim before deriving routes or an etcd voter set.
 	for i := range out {
 		r := &out[i]
 		r.conflict = machines[r.Machine] > 1 || members[r.Network.Member] > 1
+		r.selection, err = talos.LookupConfiguration(ctx, r.Configuration)
+		if err != nil {
+			r.unresolved = err.Error()
+		}
 	}
-	return out, nil
+	return out, ctx.Err()
 }
 
 type target struct {
@@ -188,10 +195,10 @@ func (r request) resolve(ctx context.Context, all requests) (*target, error) {
 	if err != nil {
 		return nil, err
 	}
-	local, err := talos.LookupConfiguration(ctx, r.Configuration)
-	if err != nil {
-		return nil, blocked("read TalosConfiguration/%s: %v", r.Configuration, err)
+	if r.unresolved != "" {
+		return nil, blocked("read TalosConfiguration/%s: %s", r.Configuration, r.unresolved)
 	}
+	local := r.selection
 	source, from, err := all.management(ctx, local.Cluster)
 	if err != nil {
 		return nil, err
@@ -199,18 +206,20 @@ func (r request) resolve(ctx context.Context, all requests) (*target, error) {
 	if err := checkRoute(from, node); err != nil {
 		return nil, err
 	}
-	// The shared documents lack per-machine etcd bindings and API host
-	// records. Never install them directly or report a standalone host current.
-	if local.Etcd != "" || local.Kubernetes != "" {
-		return nil, blocked("TalosConfiguration/%s requires cluster networking that enrollment cannot apply yet", r.Configuration)
-	}
-	ingress, err := r.clusterIngress(ctx, api, all, node, local)
+	ingress, err := all.peers(ctx, api, r.Network.Member, node, local)
 	if err != nil {
 		return nil, err
 	}
 	data, err := talos.Current(ctx, r.Configuration)
 	if err != nil {
 		return nil, blocked("read TalosConfiguration/%s: %v", r.Configuration, err)
+	}
+	if local.Etcd != "" || local.Kubernetes != "" {
+		defer clear(data)
+		data, err = bindComponents(data, local, node, ingress.servers)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &target{request: r, machineRev: rev, provisioning: m.Provisioning, node: node, accessFrom: source, from: from, config: data, ingress: ingress}, nil
 }

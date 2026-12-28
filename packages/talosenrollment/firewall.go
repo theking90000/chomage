@@ -1,82 +1,49 @@
 package talosenrollment
 
 import (
-	"context"
+	"net/netip"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
-	"k8s.io/client-go/dynamic"
-
 	"github.com/theking90000/chomage/packages/network"
-	"github.com/theking90000/chomage/packages/talos"
 )
 
 const (
-	trustRule = "chomage-trustd"
-	etcdRule  = "chomage-etcd"
-	kubeRule  = "chomage-kube-api"
+	trustRule   = "chomage-trustd"
+	etcdRule    = "chomage-etcd"
+	kubeRule    = "chomage-kube-api"
+	kubeletRule = "chomage-kubelet"
+	overlayRule = "chomage-overlay"
+	overlayPort = 4789
 )
 
 // trustd and etcd require an enrolled node role. The API uses the
 // dedicated network's routed addresses directly.
 type clusterIngress struct {
-	roles      map[string]string
-	incomplete bool
-}
-
-func (r request) clusterIngress(ctx context.Context, api dynamic.Interface, all requests, node network.View, local talos.ConfigurationSpec) (clusterIngress, error) {
-	var access clusterIngress
-	if local.Type != "controlplane" {
-		return access, nil
-	}
-	access.roles = make(map[string]string)
-	for _, other := range all {
-		if other.name == r.name {
-			continue
-		}
-		if other.conflict || !other.validReferences() {
-			access.incomplete = true
-			continue
-		}
-		peer, err := talos.LookupConfiguration(ctx, other.Configuration)
-		if err != nil {
-			access.incomplete = true
-			continue
-		}
-		if peer.Cluster != local.Cluster {
-			continue
-		}
-		v, err := member(ctx, other.Network.Member)
-		if err != nil {
-			access.incomplete = true
-			continue
-		}
-		if v.Network != node.Network {
-			continue
-		}
-		if v.Revision != node.Revision {
-			return access, unknown("network publication changed during cluster ingress lookup")
-		}
-		if _, _, err := readMachine(ctx, api, other.Machine); err != nil {
-			access.incomplete = true
-			continue
-		}
-		access.roles[v.Address+"/32"] = peer.Type
-	}
-	return access, ctx.Err()
+	roles, kubernetes map[string]string
+	servers           []netip.Addr
+	incomplete        bool
 }
 
 // Iterate the target's published /32s in their stable order. No peer can
 // authorize an entire subnet, even when it carries routes for other nodes.
 func (a clusterIngress) rules(role string, node network.View) documents {
-	if role != "controlplane" {
-		return nil
-	}
-	var nodes, control, api []any
+	var nodes, control, api, overlay, kubelet []any
 	for _, peer := range node.Topology.Peers {
 		for _, ip := range peer.AllowedIPs {
 			source := object{"subnet": ip}
+			switch a.kubernetes[ip] {
+			case "controlplane":
+				kubelet = append(kubelet, source)
+				fallthrough
+			case "worker":
+				overlay = append(overlay, source)
+			}
+			if role != "controlplane" {
+				continue
+			}
 			api = append(api, source)
 			switch a.roles[ip] {
 			case "controlplane":
@@ -97,20 +64,38 @@ func (a clusterIngress) rules(role string, node network.View) documents {
 	if len(api) > 0 {
 		docs = append(docs, rule(kubeRule, "tcp", api, 6443))
 	}
+	if len(kubelet) > 0 {
+		docs = append(docs, rule(kubeletRule, "tcp", kubelet, 10250))
+	}
+	if len(overlay) > 0 {
+		docs = append(docs, rule(overlayRule, "udp", overlay, overlayPort))
+	}
 	return docs
 }
 
 // Keep unrelated firewall rules, but do not claim a private port is
 // restricted when another rule could also admit connections to it.
-func overlapsClusterPorts(d object) bool {
+func overlapsClusterPorts(d object, kubernetes bool) bool {
 	selector := child(d, "portSelector")
-	if text(selector, "protocol") != "tcp" {
+	var ports []int
+	switch text(selector, "protocol") {
+	case "tcp":
+		ports = []int{50001, 2379, 2380, 6443}
+		if kubernetes {
+			ports = append(ports, 10250)
+		}
+	case "udp":
+		if kubernetes {
+			ports = []int{overlayPort}
+		}
+	}
+	if len(ports) == 0 {
 		return false
 	}
 	for _, p := range list(selector, "ports") {
 		switch v := p.(type) {
 		case int:
-			if v == 50001 || v == 2379 || v == 2380 || v == 6443 {
+			if slices.Contains(ports, v) {
 				return true
 			}
 		case string:
@@ -120,7 +105,7 @@ func overlapsClusterPorts(d object) bool {
 			if !ok || e1 != nil || e2 != nil {
 				return true
 			}
-			for _, port := range []int{50001, 2379, 2380, 6443} {
+			for _, port := range ports {
 				if lo <= port && port <= hi {
 					return true
 				}
@@ -133,7 +118,7 @@ func overlapsClusterPorts(d object) bool {
 }
 
 // Peer roles can change without altering any WireGuard routes. Reconcile
-// the three named rules even when the network publication is unchanged.
+// the named rules even when the network publication is unchanged.
 func (a clusterIngress) reconcile(docs documents, role string, node network.View) (documents, bool, error) {
 	want := a.rules(role, node)
 	var kept documents
@@ -145,7 +130,7 @@ func (a clusterIngress) reconcile(docs documents, role string, node network.View
 		}
 		name := text(d, "name")
 		switch name {
-		case trustRule, etcdRule, kubeRule:
+		case trustRule, etcdRule, kubeRule, kubeletRule, overlayRule:
 			next := want.find("NetworkRuleConfig", name)
 			if !reflect.DeepEqual(d, next) {
 				if a.incomplete && name != kubeRule {
@@ -154,7 +139,7 @@ func (a clusterIngress) reconcile(docs documents, role string, node network.View
 				changed = true
 			}
 		default:
-			if overlapsClusterPorts(d) {
+			if overlapsClusterPorts(d, a.kubernetes != nil) {
 				return nil, false, blocked("another firewall rule covers a managed cluster port")
 			}
 			kept = append(kept, d)

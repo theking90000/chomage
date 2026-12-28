@@ -346,6 +346,20 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 	if err = checkLink(o, before); err != nil {
 		return nil, err
 	}
+	if t.selection.Kubernetes != "" {
+		uplink, _, _ := physicalUplink(o)
+		for _, a := range o.Addresses {
+			if a.Link == uplink {
+				if err = checkRanges(base, a.Prefix); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	docs, componentsChanged, err := t.reconcileComponents(docs, base)
+	if err != nil {
+		return nil, err
+	}
 	docs, discoveryChanged, err := reconcileDiscovery(docs, base)
 	if err != nil {
 		return nil, err
@@ -355,7 +369,7 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 		return nil, err
 	}
 	topologyChanged := !reflect.DeepEqual(before.Topology, t.node.Topology)
-	if !topologyChanged && !discoveryChanged && !ingressChanged {
+	if !topologyChanged && !discoveryChanged && !ingressChanged && !componentsChanged {
 		return nil, nil
 	}
 	if topologyChanged {
