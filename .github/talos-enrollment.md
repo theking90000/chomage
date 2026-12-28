@@ -1,9 +1,9 @@
 # TalosEnrollment
 
-**Reconciliation plan.** The first change maintains one cluster-scoped
-`TalosEnrollment` definition. An operator can name an existing machine
-and the two WireGuard identities involved in enrollment. This requires
-only Resources access. Convergence means the API serves the expected
+**Reconciliation plan.** [TalosEnrollment](../packages/talosenrollment/enrollment.go)
+maintains one [cluster-scoped definition](../packages/talosenrollment/crds/talosenrollments.yaml).
+An operator selects a machine, its configuration and two WireGuard
+identities. Convergence currently means the API serves the expected
 definition. No machine is contacted.
 
 The proposed host reconciler would keep that machine booting standalone
@@ -20,8 +20,8 @@ current observations, regardless of which actions ran before it.
 
 ## 1. Publish the definition
 
-The operator owns the declaration. These three references are the entire
-initial spec. The name of the enrollment can differ from the machine name.
+The operator owns the declaration. All four references are required.
+The name of the enrollment can differ from the machine name.
 
 ```yaml
 apiVersion: talos.chomage.dev/v1
@@ -30,6 +30,7 @@ metadata:
   name: beacon
 spec:
   machine: beacon
+  configuration: beacon-os
   network:
     member: beacon-backbone
     accessFrom: laptop
@@ -39,37 +40,44 @@ spec:
 TalosEnrollment "beacon"
   |
   +-- machine ------------> Machine "beacon"
+  +-- configuration ------> TalosConfiguration "beacon-os"
+  |                             +-- cluster --> Cluster "harbor"
   |
   +-- network.member -----> NetworkMember "beacon-backbone" --+
   |                                                           +--> Network "backbone"
   +-- network.accessFrom -> NetworkMember "laptop" -----------+
 ```
 
+`configuration` names a proposed [TalosConfiguration](talos-configuration.md).
+It selects the [Cluster](cluster.md) and supplies native Talos documents.
+The enrollment CRD accepts the reference before that definition exists.
+
 `member` selects the identity installed on the host. `accessFrom` selects
 the identity the reconciler uses to reach it. The schema requires distinct
-member names. It accepts declarations before the referenced objects exist.
-No name or address carries an administrator role.
+member names. No name or address carries an administrator role.
 
-Use [resources.Definitions](../packages/resources/definitions.go) as for
-[Machine](machine.md). A change returns `Pending`. The next pass checks
-the stored definition and discovery. Verify that the API retains all three
-references, rejects a repeated member and leaves both the definition and
-declaration untouched on a fresh pass.
+[chomage-k8s](../distribution/chomage-k8s/main.go) runs TalosEnrollment
+and Network as independent children of the same [Identity](identity.md)
+group. Both receive the unlocked age identities. Maintaining the definition
+works with an empty set. [resources.Definitions](../packages/resources/definitions.go)
+returns `Pending` after a change. The next pass checks the stored definition
+and discovery. At convergence it writes nothing.
 
 ## 2. Verify an existing installation
 
-Add the host pass after the definition with `compose.Sequential`. Run it
-alongside Network under an [Identity](identity.md) parent when that parent
-is authorized to supply both with the same decryption access. Neither
-reconciler needs to run first.
+Add the host pass after the definition with `compose.Sequential`.
+Use `resources.ClientFromContext(ctx)` to list enrollments and read each
+referenced [Machine](../packages/machine/machine.go) on each pass.
+Before acting, check the complete list for competing claims on the same
+machine or installed member. Block all conflicting claims. A machine can
+belong to only one cluster at a time. Several targets can share an
+`accessFrom` member. Continue checking independent targets.
 
-On each pass, use `resources.ClientFromContext(ctx)` to list enrollments
-and read each referenced [Machine](../packages/machine/machine.go).
-Leave Machine, Network, NetworkMember and Credential resources to their
-owners. Enrollment needs no additional resource or saved phase.
-Check for competing claims on the same host or installed member before
-acting. Several targets can share an `accessFrom` member. Continue checking
-independent targets when one is blocked.
+Obtain native documents for `spec.configuration` through the proposed
+`talosconfiguration.Current(ctx, name)` reader. Enrollment alone combines
+them with the machine's verified installation and network settings and
+writes to the host. It never writes to the referenced declarations.
+An unavailable configuration leaves the installation untouched.
 
 Read both views with [network.Current](../packages/network/reconcile.go).
 Require the same network and revision. A partial publication leaves the
@@ -82,7 +90,7 @@ It cannot establish that an entire source commit has been published.
 ```text
 Configuring the machine
 
-  member view + matching key + installation intent
+  native documents + verified host settings + member view and key
                          |
                          v
               Native Talos configuration
@@ -173,8 +181,8 @@ during observation. Only the first can converge.
 | A permission or approval is missing | Report `Blocked` with the operation and target. |
 
 Immediately before a write, recheck the enrollment and Machine identities
-and versions, both views, relevant credentials, authority, boot ID and
-configuration used for the comparison. Discard a stale plan. After applying
+and versions, desired documents, both views, relevant credentials, authority,
+boot ID and observed configuration. Discard a stale plan. After applying
 the change, read back stored and live settings, including after a lost
 reply. Verify that the next matching pass makes no writes.
 
@@ -184,9 +192,8 @@ approval alone never requests a round. Report execution failures and
 cancellation as errors.
 
 Confirmed withdrawal of a `TalosEnrollment` stops management and leaves the
-installation intact. A missing Machine or NetworkMember is an unresolved
-dependency. An empty startup inventory or failed read cannot establish
-withdrawal.
+installation intact. A missing reference is an unresolved dependency.
+An empty startup inventory or failed read cannot establish withdrawal.
 
 ## 4. Provision a verified Debian host
 
@@ -219,11 +226,11 @@ interactive installer.
 
 ## Decisions before managing hosts
 
-- How should the enrollment select the release, whole disk, trusted
-  hardware identity and native settings it owns?
-- Which Credentials supply Talos server trust, client identity and
-  installation secrets? Who may read each key, inspect the host, change
-  configuration or authorize a boot?
+- How should the enrollment select the release, whole disk and trusted
+  hardware identity?
+- How is an authorized Talos API client certificate and key supplied
+  independently of the cluster signing key? Who may inspect the host,
+  change configuration or authorize a boot?
 - GRUB on `main` boots a temporary private network before sending the
   install configuration. Its kexec path embeds the full configuration.
   How should a fresh process verify continuity across either handoff,

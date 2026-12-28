@@ -14,6 +14,7 @@ Resources
     Identity
       Group
         Network
+        TalosEnrollment
 ```
 
 In `chomage-k8s`, Git publishes the declarations. Identity maintains the
@@ -22,7 +23,8 @@ all Identity objects on each pass. It supplies the complete set of unlocked
 identities to its child through `credentials.WithIdentities`. An empty set
 gives the child no decryption access. Git, Machine and Credentials retain
 their original context. Network uses its identities to derive the public
-keys in [member views](network.md).
+keys in [member views](network.md). [TalosEnrollment](talos-enrollment.md)
+receives the same context. Maintaining its definition needs no keys.
 
 ## Passphrase
 

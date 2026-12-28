@@ -40,13 +40,16 @@ contract says what crosses the boundary, who maintains it and what
 decision it informs.
 
 Suppose we want `beacon` to boot Talos and remain reachable over
-WireGuard. In the [TalosEnrollment proposal](../talos-enrollment.md),
-the operator names the host and both network identities explicitly.
+WireGuard. In the [enrollment plan](../talos-enrollment.md), the operator
+selects the host, a [TalosConfiguration](../talos-configuration.md)
+and both network identities. The configuration selects a [Cluster](../cluster.md).
 
 ```text
   TalosEnrollment "beacon"
       |
       +-- machine ------------> Machine "beacon"
+      +-- configuration ------> TalosConfiguration "beacon-os"
+      |                             +-- cluster --> Cluster "harbor"
       +-- network.member -----> NetworkMember "beacon-backbone"
       +-- network.accessFrom -> NetworkMember "laptop"
 
@@ -60,12 +63,13 @@ the operator names the host and both network identities explicitly.
                               Talos on "beacon"
 ```
 
-Enrollment uses the [Network library](../network.md) to read two
+Enrollment combines the native configuration with settings specific to
+the machine. It uses the [Network library](../network.md) to read two
 published WireGuard views. It uses the `beacon-backbone`
 view to configure the host and the `laptop` view to reach it. It passes
 an open connection to the [Talos client](../talos.md).
 
-Change the requested Talos release and enrollment rechecks the
+Change the selected configuration and enrollment rechecks the
 installation. Machine and Network need no knowledge of Talos. Change
 only `accessFrom` and enrollment can use another authorized peer
 without rewriting an already correct installation.
@@ -83,11 +87,16 @@ provides access to a shared API for a single child. That child is a
 ```text
   Resources
       |
-      +-- Group                gives each child a pass
-           |-- Git             publishes declarations to the API
-           |-- Machine         maintains the Machine definition
-           |-- Network         publishes member views
-           +-- TalosEnrollment maintains its definition and the installation
+      +-- Group
+           |-- Git                  publishes declarations
+           |-- Machine              maintains its definition
+           |-- Credentials          maintains its definition
+           |-- Cluster              maintains its definition
+           |-- TalosConfiguration   maintains its definition
+           +-- Identity             supplies unlocked age identities
+                +-- Group
+                     |-- Network            publishes member views
+                     +-- TalosEnrollment    manages the installation
 ```
 
 The tree shows who runs whom. The references above show who needs what.
