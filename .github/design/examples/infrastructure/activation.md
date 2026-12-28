@@ -41,6 +41,13 @@ For a private network, membership and route selection can be one unit.
 For two unrelated applications, separate publication may preserve useful
 progress. A single repository does not imply a single indivisible release.
 
+Suppose another application receives a new commit every minute while
+verifying the `notes` artifacts takes longer. Discarding all verified
+work whenever the branch advances can [prevent every release](../../composition/churn.md).
+Reuse a result only when its full inputs still match. Include shared
+values, dependencies and applicable policy. Recheck the authority for
+the current selection even if its artifact bytes have not changed.
+
 The publisher might stage a complete independent selection and the target
 might atomically choose it. An alternative is to publish individual
 declarations, withhold dependent changes until the exact set is verified

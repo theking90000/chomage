@@ -3,8 +3,8 @@
 [Design](../README.md) / [Catalog](convergence.md)
 
 Edition 0 is current. The team accepts edition 1, then edition 2.
-Publication of 1 is still in progress when work on 2 starts.
-Both attempts belong to the same publication owner.
+Both publication attempts are pending before the first modeled write.
+They belong to the same publication owner.
 
 ```text
      a   write manual 1   -> b   write prices 1   -> c   announce 1
