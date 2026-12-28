@@ -64,3 +64,5 @@ a separate selection owner only for an observable need.
 Neither arrangement should infer a complete empty selection from an
 unavailable source. A valid partial publication can enable independent
 work while [consumers of a whole set](publication.md) still wait.
+Check [when a broken document can be isolated](partial.md) before
+assuming the unaffected inputs can be identified.

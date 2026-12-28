@@ -35,7 +35,7 @@ observation. Keep that decision out of the definition owner.
 | Require a shared runtime to report delivery | Replace a child with an independently supervised equivalent | A valid observation becomes unusable because its process has a different parent. |
 | Treat the last successful observation as current | Replace the target under the same name | A prior success can now authorize an effect on an unrelated object. |
 | Generate a credential when no runtime copy is visible | Lose the target API but preserve the database | The replacement can cut off access to existing data. |
-| Watch the whole repository for one group's cleanup | Make an unrelated group's declaration invalid | An independent withdrawal becomes blocked without a shared reason. |
+| Require every declaration before cleaning up an [independent scope](partial.md) | Break another group's declaration | An unrelated withdrawal becomes blocked. |
 
 In each case the revealing question is which observable decision changed
 and who now has to supply something extra. A successful demonstration

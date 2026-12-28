@@ -60,7 +60,8 @@ declaration without changing either agent.
 | Either stops after writing | Another pass reads the definition and declaration that actually exist. | Matching objects remain untouched. |
 
 If the source also contains an independent, supported kind, publication
-of that kind can continue while Machine is unavailable. A missing kind
+of that kind can continue while Machine is unavailable. Establish
+[independence of the affected scopes](partial.md) first. A missing kind
 cannot justify erasing earlier declarations.
 
 ## Compose again
