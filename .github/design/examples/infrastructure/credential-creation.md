@@ -38,6 +38,9 @@ winner and verify the binding. Uncommitted candidates must never become
 active. On an uncertain reply, resolve the outcome from the durable source.
 Consumers wait for the same selected version.
 
+Try [publishing the generated value through a separate Git writer](credential-publication.md)
+and verify why the next pull leaves the selection unchanged.
+
 The absence of a runtime Secret is insufficient evidence of a new
 allocation. If a surviving database may depend on the old password,
 generating a replacement can destroy access to the data.

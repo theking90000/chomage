@@ -29,7 +29,8 @@ still holds.
 A private repository can contain all desired declarations and sealed
 recovery material without containing every independent authority record,
 software artifact or user database. State exactly what a replacement can
-recover from the repository alone.
+recover from the repository alone. [Remove every other source](repository-boundary.md)
+to test the limit.
 
 ## A practical loss test
 

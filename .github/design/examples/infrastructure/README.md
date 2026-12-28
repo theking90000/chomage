@@ -40,6 +40,7 @@ Compare [execution and information flow](composition.md). Then
 | Question | Read |
 |---|---|
 | Where does an edit become intent? | [Git publication](git.md) |
+| What can a trusted checkout establish by itself? | [Repository boundary](repository-boundary.md) |
 | Is a writer a single participant? | [Inside the writer](authoring.md) |
 | Who reads the selected documents and maintains the target? | [Checkout and publication](checkout.md) |
 | What does the shared API owner promise? | [Resources](resources.md) |
@@ -70,6 +71,7 @@ Compare [execution and information flow](composition.md). Then
 | What does a reference select? | [Credentials](credentials.md) |
 | How can a dashboard supply an existing token? | [Import from an editor](credential-import.md) |
 | How can an application obtain a new secret unattended? | [Creation under contention](credential-creation.md) |
+| Can the producer publish a generated version to Git? | [One bounded edit](credential-publication.md) |
 | Who opens the material? | [Custody choices](custody.md) |
 | What if the application knows nothing about Chomage? | [Native secret consumption](application-secrets.md) |
 | When is the old access really gone? | [Rotation](credential-rotation.md) |
