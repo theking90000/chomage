@@ -1,54 +1,30 @@
 # TalosEnrollment
 
-**Design proposal.** A `TalosEnrollment` declares that an existing machine
-should boot a particular standalone Talos installation and remain manageable
-through a declared WireGuard network. Kubernetes, etcd and cluster membership
-are outside this scope.
+**Reconciliation plan.** The first change maintains one cluster-scoped
+`TalosEnrollment` definition. An operator can name an existing machine
+and the two WireGuard identities involved in enrollment. This requires
+only Resources access. Convergence means the API serves the expected
+definition. No machine is contacted.
+
+The proposed host reconciler would keep that machine booting standalone
+Talos from the intended disk and manageable over WireGuard. Kubernetes,
+etcd and cluster membership are outside its scope.
 
 Suppose the original workstation is lost and the machine no longer offers
 SSH. A fresh run on a replacement workstation must be able to identify the
 same host using recovered declarations, credentials and trusted evidence.
 If the installation matches, the run must converge without writing anything.
 
-## What belongs to enrollment?
+The sections below give the implementation order. Each pass starts from
+current observations, regardless of which actions ran before it.
 
-```text
-Operator                  Resources                TalosEnrollment reconciler
-   |                                                        |
-   +---- declares ------> TalosEnrollment <---- reads ------+
-                          TalosEnrollment CRD <- maintains -+
-                          Machine             <- reads -----+
-                          Network             <- reads -----+
-                          NetworkMember       <- reads -----+
-                                                            |
-                                      observes and corrects |
-                                                            v
-                                                     Real machine
-                                                     + Boot disk
-                                                     + Talos release
-                                                     + Native configuration
-                                                     + WireGuard identity
-                                                     + Management access
-```
+## 1. Publish the definition
 
-The operator owns the declaration. TalosEnrollment maintains its CRD and
-reconciles the installation on the host. It verifies that the machine boots
-the intended Talos image from the intended disk. It maintains the persistent
-and live settings it owns, including WireGuard membership and authenticated
-management access, and preserves unrelated settings.
-
-[Machine](machine.md) names the host and can describe initial SSH access.
-[Network](network.md) provides `network.Current` to read published
-member views from Resources. TalosEnrollment reads these
-resources without modifying them or invoking their reconcilers. It uses
-the [Talos library](talos.md) for native configuration and API calls.
-There is no separate Talos resource.
-
-## Which machine and which identities?
-
-This fragment shows the three references. The installation fields remain open.
+The operator owns the declaration. These three references are the entire
+initial spec. The name of the enrollment can differ from the machine name.
 
 ```yaml
+apiVersion: talos.chomage.dev/v1
 kind: TalosEnrollment
 metadata:
   name: beacon
@@ -70,11 +46,38 @@ TalosEnrollment "beacon"
 ```
 
 `member` selects the identity installed on the host. `accessFrom` selects
-the identity the reconciler uses to reach it. These are two distinct,
-ordinary members. TalosEnrollment requires current views from the same
-network and revision. No name or address carries an administrator role.
+the identity the reconciler uses to reach it. The schema requires distinct
+member names. It accepts declarations before the referenced objects exist.
+No name or address carries an administrator role.
 
-## How the two views are used
+Use [resources.Definitions](../packages/resources/definitions.go) as for
+[Machine](machine.md). A change returns `Pending`. The next pass checks
+the stored definition and discovery. Verify that the API retains all three
+references, rejects a repeated member and leaves both the definition and
+declaration untouched on a fresh pass.
+
+## 2. Verify an existing installation
+
+Add the host pass after the definition with `compose.Sequential`. Run it
+alongside Network under an [Identity](identity.md) parent when that parent
+is authorized to supply both with the same decryption access. Neither
+reconciler needs to run first.
+
+On each pass, use `resources.ClientFromContext(ctx)` to list enrollments
+and read each referenced [Machine](../packages/machine/machine.go).
+Leave Machine, Network, NetworkMember and Credential resources to their
+owners. Enrollment needs no additional resource or saved phase.
+Check for competing claims on the same host or installed member before
+acting. Several targets can share an `accessFrom` member. Continue checking
+independent targets when one is blocked.
+
+Read both views with [network.Current](../packages/network/reconcile.go).
+Require the same network and revision. A partial publication leaves the
+target unresolved. When Network publishes a change, its `Pending` result
+gives enrollment another pass. A revision describes Network's observations.
+It cannot establish that an entire source commit has been published.
+
+### Use the two views
 
 ```text
 Configuring the machine
@@ -101,11 +104,23 @@ Reaching the machine from TalosEnrollment
                                 Talos client <----> Talos API
 ```
 
-TalosEnrollment opens and closes the
-[userspace network](network.md#userspace-connections). It shares one device
-across connections from the same member. The Talos client takes ownership
-of one open connection and authenticates the peer. On connection loss,
-TalosEnrollment decides when to open a new connection and observe again.
+Resolve keys only when needed with
+[`credentials.Resolve(ctx, credentials.Ref{Name: name})`](../packages/credentials/credentials.go).
+It reads the current Credential using Resources and the age identities
+already in the context. Clear returned bytes after use.
+
+| Operation | Credential name | Check |
+|---|---|---|
+| Open the [userspace network](network.md#userspace-connections) | `accessFrom` view's `Key` | `wireguard.Open` checks the private key against the published public key. |
+| Render the host interface | `member` view's `Key` | Match the derived public key to the view before rendering. |
+| Inspect a provisional host | `Machine.spec.provisioning.ssh.key` | Verify the independently trusted SSH host key on every connection. |
+
+Share one device across connections from the same source member and
+revision. Dial the target's private address on TCP 50000 using `DialTCP`.
+Pass the open connection and TLS settings to [talos.NewClient](talos.md).
+Verify the server identity and present the authorized client certificate.
+Close clients before the device. After connection loss, open a fresh
+connection through the selected peer and observe again.
 
 Changing only `accessFrom` changes which peer initiates the connection.
 It grants no Talos privileges and creates no firewall rule. If the target's
@@ -113,13 +128,23 @@ topology and access policy still match, this edit requires no host writes.
 If the selected member is unavailable, the reconciler reports the problem
 and never silently substitutes another member.
 
-## Reconcile from observations
+### Prove the installed boot
 
-Start each pass by resolving current intent and observing the machine.
-An existing installation can already satisfy the declaration. When authorized,
-TalosEnrollment may use the SSH access described by Machine for initial
-provisioning. Verify the trusted SSH host key on every connection. Debian
-and SSH can disappear once the machine boots Talos.
+Start with authenticated Talos observations. To verify a matching host,
+enrollment needs neither SSH nor a separate lookup of the host's WireGuard
+private key. Network already derives its public key. Read the boot ID
+before and after the checks. Compare the hardware UUID, uplink MAC,
+installed image and phase, system disk and capacity, system volumes, active
+and persistent configuration, and live WireGuard address, peers and routes.
+Temporary media can run the same release.
+
+The [Talos client](../packages/talos/client.go) exposes `Version` and
+`Apply`. The other observations need a public read contract in the Talos
+library, which owns SDK access. Test a fresh run against a matching
+installation, a RAM boot of the same version and a boot that changes
+during observation. Only the first can converge.
+
+## 3. Correct an owned difference
 
 ```text
   Desired installation + fresh observations
@@ -142,52 +167,65 @@ and SSH can disappear once the machine boots Talos.
 
 | Observation | Response |
 |---|---|
-| An authenticated Talos API reports the expected release | Verify the boot disk and managed settings. Temporary media can run the same release. |
-| The verified host runs another OS | Establish whether provisioning is authorized and safe for this host and disk. |
-| The installed Talos release differs from the desired release | Evaluate the release change against the verified installation. Preserve the existing installation if authority or recovery is uncertain. |
-| The declarations imply a different peer configuration | Compare it with the host and repair only the owned differences. Preserve a way to recover access. |
-| The API is unreachable and the current installation is unknown | Preserve the host and report `Unknown`. A failed connection cannot establish that Talos is absent. |
-| A required operation is denied | Report `Blocked` and preserve the host. |
+| A managed peer or route differs | Preserve unrelated settings and a working management path. Validate the candidate locally and preview with `NoReboot`. Block changes that would cut off the only recovery path. |
+| The installed release differs | Require a supported upgrade and recovery path. Preserve the installation if either is missing. |
+| The API is unreachable and current state is unknown | Report `Unknown`. A failed connection cannot justify provisioning. |
+| A permission or approval is missing | Report `Blocked` with the operation and target. |
 
-After a change, return `Pending` for another round. At convergence, write
-nothing. An acknowledgement, a saved phase or a previous status cannot
-establish the current state.
+Immediately before a write, recheck the enrollment and Machine identities
+and versions, both views, relevant credentials, authority, boot ID and
+configuration used for the comparison. Discard a stale plan. After applying
+the change, read back stored and live settings, including after a lost
+reply. Verify that the next matching pass makes no writes.
 
-### Interruption and withdrawal
-
-Erasing a disk requires explicit approval for that exact machine, disk and
-change. If the process stops after dispatch, the installation may already
-be underway. Observe the actual machine before deciding what remains to do.
-An uncertain outcome cannot justify repeating the erase.
+Merge target results with `compose.Merge`. A change or immediately available
+work requests another whole round with `Pending`. Waiting for a reboot or
+approval alone never requests a round. Report execution failures and
+cancellation as errors.
 
 Confirmed withdrawal of a `TalosEnrollment` stops management and leaves the
 installation intact. A missing Machine or NetworkMember is an unresolved
-dependency. A failed inventory read cannot establish withdrawal.
+dependency. An empty startup inventory or failed read cannot establish
+withdrawal.
 
-## What does “when authorized” mean?
+## 4. Provision a verified Debian host
 
-**Open question.** What access does enrollment need for each operation?
-Consider `beacon`, whose Machine references the SSH key `beacon-ssh-1`.
-Declaring how to reach a host grants no permission to act. Review these
-questions alongside [Credentials](credentials.md).
+Use SSH only with independent authority to inspect a provisional machine.
+The [Machine](machine.md) address and port can be forwarded. Identify the
+actual uplink on the guest. Preserve DHCP or the observed static address,
+gateway and DNS. Check the boot, firmware, architecture, hardware, disk
+layout and any pending handoff before proposing a boot change.
 
-- Who may request inspection of `beacon`, and who verifies that request?
-- Who may receive the key? If it grants root access, where can a narrower
-  permission to inspect the host actually be enforced?
-- Who authorizes a boot change or installation, and who checks the actual
-  effect immediately before it happens?
-- How does a fresh run establish whether an approval for an irreversible
-  change has already been used?
+Bind explicit erase approval to the verified machine, disk and exact
+change. Recheck the target under the guest's exclusive guard before
+dispatch. A lost reply can mean installation has started. After interruption,
+observe the installed or maintenance boot again. Never repeat an erase on
+the strength of an earlier approval. Test interruption on both sides of
+dispatch and recovery from a different workstation.
 
-The same custody question applies to WireGuard. The library runs inside
-TalosEnrollment, so the process holds every private key it passes to the
-library. Naming a member alone cannot establish authority to receive its key.
+## What to reuse from main
 
-## Other open questions
+The [installation code at `300a158`](https://github.com/theking90000/chomage/tree/300a158e2b1867d0486b99550f97833b9a6e7cd7/infrastructure)
+combines enrollment with cluster bootstrap. Port the following checks and
+their relevant tests independently of Git, the cluster profile and the
+interactive installer.
 
-- How should the declaration select the image and installation disk, and
-  which native Talos settings does enrollment own?
-- How do we establish first contact before the target has WireGuard, prove
-  continuity from SSH to Talos, and verify the actual boot disk after restart?
-- How are the SSH, WireGuard and Talos credentials selected, delivered and
-  recovered independently of the original workstation?
+| Source under `infrastructure/` | Adaptation for enrollment |
+|---|---|
+| `machines/commission/talos.go`, `machines/observe/talos.go` | Keep installed boot and hardware checks. Omit etcd, node registration and quorum checks. |
+| `machines/peering/native.go`, `machines/peering/no_reboot.go` | Compare active and saved configuration on one boot, preview, recheck and verify the write. Use the selected peer directly. |
+| `bootstrap/installation/enroll.go`, `machines/debian/` | Retain pinned SSH, disk and uplink inspection, GRUB and kexec preflight and the guarded transfer. Replace the installer wait loop with fresh observations. |
+| `bootstrap/artifacts/release.go`, `bootstrap/talosconfig/` | Keep architecture-specific kernel, initramfs and installer pins. Build and validate standalone native documents in memory. |
+
+## Decisions before managing hosts
+
+- How should the enrollment select the release, whole disk, trusted
+  hardware identity and native settings it owns?
+- Which Credentials supply Talos server trust, client identity and
+  installation secrets? Who may read each key, inspect the host, change
+  configuration or authorize a boot?
+- GRUB on `main` boots a temporary private network before sending the
+  install configuration. Its kexec path embeds the full configuration.
+  How should a fresh process verify continuity across either handoff,
+  recover temporary access and establish whether erase approval was spent
+  after losing the in-memory inventory?
