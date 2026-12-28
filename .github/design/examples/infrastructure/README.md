@@ -10,6 +10,7 @@ below explore one installation from different points of view.
 
 [Give the same team only existing tools](../native/README.md) and
 [compare the results that would matter](../native/comparison.md).
+[Reconsider earlier proposals](prior.md) against the same expectations.
 
 ```text
    Approved editor or automation            Independent observers
@@ -50,6 +51,7 @@ below explore one installation from different points of view.
 |---|---|
 | Which actor is actually involved? | [Identity](identity.md) |
 | What makes this particular change permissible? | [Conditions on an effect](permission.md) |
+| Is a separate policy, grant or relationship needed? | [Try removing all three](policy.md) |
 | Can a writer act indirectly through another agent? | [Indirect access](indirect-access.md) |
 | What powers move with a job? | [Delegation](delegation.md) |
 | Which rights should actually exist? | [Access](access.md) |
@@ -86,7 +88,7 @@ separately.
 [first access](initial-access.md), [child lifetimes](lifetime.md),
 [interactions across targets](two-targets.md) and [ownership handover](handover.md).
 Use [feedback and progress](progress.md) to explain why an arrangement
-settles or stalls.
+settles or stalls. Try [removing the common runtime](execution.md).
 
 ## Reach an application
 

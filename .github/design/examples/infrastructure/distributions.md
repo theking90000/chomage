@@ -67,3 +67,6 @@ the requirement.
 See [first access](initial-access.md), [two targets](two-targets.md) and
 [agent lifetimes](lifetime.md). The [interaction graph](composition.md)
 explains a different aspect of the same installation.
+
+Try [removing the common runtime](execution.md) without changing the
+interaction.

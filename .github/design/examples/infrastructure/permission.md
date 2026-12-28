@@ -53,5 +53,6 @@ remains undecided. This proposal assumes no universal permission CRDs.
 When a necessary check is unresolved, stop that effect. Missing policy
 cannot silently widen the environment.
 
-See [which actor is involved](identity.md), [indirect control](indirect-access.md)
+Try [removing the proposed records](policy.md). See
+[which actor is involved](identity.md), [indirect control](indirect-access.md)
 and [exact confirmation](confirmation.md).
