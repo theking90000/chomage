@@ -44,6 +44,9 @@ controller to report success. The access owner can evaluate the finite
 request. The target enforces the resulting scope. Verify both a permitted
 read and a neighboring operation that must remain unavailable.
 
+Try [the first report under different admission rules](first-report.md).
+One change to the verifier can make the assignment impossible to establish.
+
 The definition owner establishes compatibility with live objects and
 discoverability. The publisher can now publish the report. The controller
 observes it and eventually produces the expected artifact. The reader
