@@ -28,7 +28,9 @@ The team wants the same limits and no extra human approval for routine work.
 
 These are separate responsibilities. An existing repository service may
 already combine several. If a delegated writer can bypass its checks with
-a direct push, the separation drawn here does not hold.
+a direct push, the separation drawn here does not hold. A host without
+the needed distinction can still participate if
+[another owner enforces acceptance](git-host.md).
 
 ## A request can end after one edit
 

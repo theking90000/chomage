@@ -81,3 +81,5 @@ published as a new authorized change.
 
 See [checkout and publication](checkout.md), [partial publication](publication.md),
 [Resources](resources.md) and [withdrawal](withdrawal.md).
+Then [change the repository host](git-host.md) and test
+[which participants need to move](move-source.md).

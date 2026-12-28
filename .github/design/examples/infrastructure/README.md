@@ -40,6 +40,7 @@ Compare [execution and information flow](composition.md). Then
 | Question | Read |
 |---|---|
 | Where does an edit become intent? | [Git publication](git.md) |
+| Can the team change Git hosts? | [Host requirements](git-host.md) and [repository transfer](move-source.md) |
 | What can a trusted checkout establish by itself? | [Repository boundary](repository-boundary.md) |
 | Is a writer a single participant? | [Inside the writer](authoring.md) |
 | Who reads the selected documents and maintains the target? | [Checkout and publication](checkout.md) |
