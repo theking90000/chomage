@@ -2,21 +2,17 @@
 
 [Design](../README.md) / Composition
 
-Imagine a reader who always uses the same name to reach a service. The
-machine serving it can disappear. The reader wants the same service to
-be reachable again without learning a new address.
-
-What would have to remain true? First ask someone outside the system to
-demonstrate the result.
+Suppose the machine serving an application disappears. A reader wants
+to reach the same service again without learning a new address.
+Ask the reader to demonstrate the result.
 
 ```text
   Before a move       reader -- same name --> intended service on A
   After a move        reader -- same name --> intended service on B
 ```
 
-The reader can check the identity and content of the answer. They care
-about the interruption they experienced. They have no reason to specify
-how many processes maintain the behavior.
+The reader checks the identity and content of the answer and measures
+the interruption. The number of processes involved can stay open.
 
 ## Find a composition
 
@@ -48,9 +44,9 @@ means to maintain the name. The reader still needs to reach the result.
 
 ## Check the connection
 
-Placement might expose the assigned address before the service is ready.
-Naming might need an address that already serves the correct content.
-Similar field names hid a gap. Publishing faster would make it worse.
+Placement might expose an assigned address before the service is ready.
+Naming needs a destination already serving the correct content.
+Publishing faster would make the gap worse.
 
 A solution might already exist. Placement may expose a verified serving
 endpoint which Naming can use directly. Another arrangement might keep

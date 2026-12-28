@@ -50,6 +50,11 @@ it can change. Explain how the outcome emerges from those local rules and
 explicit interactions. Distinguish the execution tree from the flow of
 intent and observations between agents.
 
+Connect only the participants that need to interact. Identify what
+crosses each boundary and which decision depends on it. If two agents
+depend on the same limited supply, account for that condition without
+inventing a direct dependency between them.
+
 Treat reconciliation as a feedback loop. Trace how a change made by one
 agent affects the others through their public contracts. Can the loops
 converge together? Can they undo each other's work or wait forever for
@@ -66,10 +71,9 @@ already follows from the existing contracts.
 
 **[Default to no exceptions](.github/design/composition/exceptions.md).**
 Treat a proposed special case as a design defect until its necessity
-is demonstrated. First reconsider the ownership
-boundary and try to express the behavior through ordinary reconciliation
-and composition. Keep domain-specific rules inside the subsystem that
-owns them.
+is demonstrated. First reconsider the ownership boundary and try to
+express the behavior through ordinary reconciliation and composition.
+Keep domain-specific rules inside the subsystem that owns them.
 
 Never turn a familiar deployment example into an architectural rule.
 Execution location alone determines neither purpose nor authority.

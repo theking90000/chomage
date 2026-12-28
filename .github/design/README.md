@@ -43,9 +43,13 @@ that question alone.
 
 An **agent** observes its surroundings, acts on a condition it owns and
 checks the result. A composition can play that same role in another
-arrangement. Explain the behavior at each scale through explicit
-interactions. Drawing a larger box creates no new actor, authority or
+arrangement. Drawing a larger box creates no new actor, authority or
 ability to observe the world.
+
+Make every interaction explicit. For each connection, show what crosses
+it and which decision could change. [Leave unnecessary connections out](composition/connections.md).
+Two participants can depend on the same limited supply without ever
+needing to communicate with each other.
 
 Give no participant a special place in the design. When a rule seems
 to need an [exception](composition/exceptions.md), isolate the missing
