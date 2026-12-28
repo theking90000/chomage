@@ -24,6 +24,9 @@ independent path. Then try losing that path during renewal. If the
 installation still cannot recover under its promised failure model,
 the new arrangement also fails.
 
+[Start with only the facts that survive](start.md) to distinguish a
+useful feedback loop from an impossible starting condition.
+
 ## Other counterexamples
 
 | Looks right when inspected separately | Failure of the whole | What to challenge |

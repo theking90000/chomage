@@ -35,7 +35,7 @@ chosen address. Neither promise alone satisfies the reader.
   Connect the matching conditions
 
              +-----------------------------------------------+
-  Capacity ->| Placement ---- current location ----> Naming   |-> Stable name
+  Capacity ->| Placement ---- current location ----> Naming  |-> Stable name
              +-----------------------------------------------+
                                     |
                        Who can see a stale location?
@@ -70,6 +70,10 @@ A third system can now rely on the whole to send a request by name.
 Follow [two systems becoming one](inside.md) through two levels of
 composition. [Move a decision across the boundary](cuts.md) and see what
 breaks [while a reader still holds an old answer](readers.md).
+
+Ask [what the outside must still supply](environment.md). Remove
+the editor's computer, then the serving site. See [what it would
+take to start again](start.md).
 
 [Trace what crosses a boundary](boundary.md) and [check a substitution](substitution.md).
 Then [change the order of events](interleavings.md) or
