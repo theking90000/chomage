@@ -63,6 +63,7 @@ Compare [execution and information flow](composition.md). Then
 | Which rights should actually exist? | [Access](access.md) |
 | Can a right expire during an outage? | [Enforcement at the deadline](expiry.md) |
 | What if an irreversible operation is interrupted? | [Confirmation](confirmation.md) |
+| Can a recovered decision be used again? | [Two possible histories](history.md) |
 
 ## Follow a credential
 

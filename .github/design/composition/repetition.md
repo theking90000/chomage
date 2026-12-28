@@ -42,3 +42,5 @@ physical delivery. Preserve the actual need.
 The same interruption can occur inside an otherwise repeatable
 composition. Draw the boundary around the effect the outside can observe.
 A retry of the enclosing process still has to respect that boundary.
+
+Now let [two replacements act on the same permission](claim.md).

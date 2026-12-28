@@ -60,6 +60,8 @@ destructive write occurred.
 
 The [lost reply example](../../composition/repetition.md) separates
 permission to attempt an action from evidence that the effect took place.
+Try [two simultaneous replacements](../../composition/claim.md) and
+[restoring an older decision](history.md).
 
 **Open.** Establish who can confirm an exact effect, how the owner verifies
 freshness and what can prevent a second dispatch across independent
