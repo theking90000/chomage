@@ -22,6 +22,9 @@ intact.
   problem without deploying any software maintained by Chomage.
 - [Connect two ordinary tools](direct.md). Change one observation and
   see what extra behavior appears without a shared control service.
+- [Give two existing machines different jobs](hosts/README.md). Disconnect
+  the original computer. Change how release decisions arrive without
+  changing how the application runs.
 - [Give two arrangements the same infrastructure test](team.md).
   The team also wants to supply its own machines, approve changes in
   a private repository and recover the installation independently.
