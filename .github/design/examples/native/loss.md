@@ -51,4 +51,5 @@ Repeat without granting the old installation's writers access to the
 replacement. Nothing here requires a dedicated recovery runtime.
 
 Use the [same saved note and recovery point](../team.md#use-identical-inputs)
-to compare the two arrangements.
+to compare the two arrangements. Verify [a later revocation and an export](../after-loss.md)
+that survive independently of the restored database.

@@ -39,6 +39,10 @@ useful feedback loop from an impossible starting condition.
 
 ## Challenge the model too
 
+A repeated action can create new harm even when its surrounding process
+is safe to restart. Try [losing an acknowledgment](repetition.md) before
+assuming every unfinished request can be repeated.
+
 A single existing service might meet the outcome more simply than any
 composition we propose. A one-time human decision might be the only
 legitimate source of intent. A static artifact might require no active

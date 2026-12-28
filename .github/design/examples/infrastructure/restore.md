@@ -55,6 +55,9 @@ the intended application access, check it through an isolated client and
 only then allow [traffic](traffic.md). A newer live copy discovered
 mid-recovery changes the decision. Reevaluate it before changing access.
 
+Check which [permissions and outside effects](../after-loss.md) changed
+since P. The database timestamp cannot establish their current state.
+
 If only the [06:00 point](backup.md#example-policy-for-notes) is usable,
 report an eight-hour exposure against the six-hour objective. Preserve it.
 The owner of the data decides whether that loss can be accepted.

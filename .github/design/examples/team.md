@@ -51,6 +51,9 @@ point at 10:30. Commit `N-1080` at 12:45. Simulate loss at 14:00 without
 deleting either record in between. A restore from 10:30 has to include
 the first. It offers no promise about the second.
 
+Now [leave the rest of the world running](after-loss.md). Keep a later
+revocation and a completed report outside the backup.
+
 ## What counts as a pass?
 
 | Intervention | Evidence to ask for |

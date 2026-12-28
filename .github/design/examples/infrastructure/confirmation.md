@@ -58,6 +58,9 @@ proves use of the permission. It does not prove execution or success.
 Abandoning a spent decision can require another review even when no
 destructive write occurred.
 
+The [lost reply example](../../composition/repetition.md) separates
+permission to attempt an action from evidence that the effect took place.
+
 **Open.** Establish who can confirm an exact effect, how the owner verifies
 freshness and what can prevent a second dispatch across independent
 executions. Until those answers are demonstrated, automated observation
