@@ -17,6 +17,7 @@ import (
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
+	"github.com/theking90000/chomage/packages/operator"
 	"github.com/theking90000/chomage/packages/resources/server"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
@@ -45,6 +46,7 @@ func run() int {
 		compose.Sequential{source, identity.New(compose.Group{
 			network.New(),
 			talosenrollment.New(),
+			operator.WithIdentity(),
 		})},
 	}
 	var root server.Reconciler

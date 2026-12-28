@@ -48,8 +48,15 @@ func New() base.Reconciler {
 	return compose.Sequential{resources.Definitions(definitions), reconciler{}}
 }
 
+// WithIdentity also provisions the optional age key. Both reconcilers need
+// the definition, but neither depends on the other's convergence.
+func WithIdentity() base.Reconciler {
+	return compose.Sequential{resources.Definitions(definitions), compose.Group{
+		reconciler{}, Identity(),
+	}}
+}
+
 // Identity supplies the optional age key independently of installation.
-// Include it only in distributions able to unlock the referenced Credential.
 func Identity() base.Reconciler { return reconciler{identity: true} }
 
 type reconciler struct{ identity bool }
