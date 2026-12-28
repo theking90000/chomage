@@ -79,6 +79,9 @@ Try [existing tools alone](native/README.md) and
 Both proposals leave open questions. An untried tool, a missing guarantee
 or an untested recovery procedure remains an open result in either one.
 
+[One concrete placement](infrastructure/arrangement.md) makes the second
+proposal specific enough to test against the loss of each machine.
+
 The [comparison](native/comparison.md) identifies which differences could
 actually change the outcome. The infrastructure installation is one use of
 the [composition argument](../composition/README.md). Another team can

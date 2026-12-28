@@ -49,6 +49,9 @@ access to their inputs and B can observe the capacity it consumes.
 Either composition can use a workstation, a hosted service or a cluster.
 They need no continuously running link to one another.
 
+Try [one concrete placement](arrangement.md) and
+[remove one participant at a time](arrangement-loss.md).
+
 If B must also renew its private network configuration during A's
 absence, the drawing exposes a missing owner. Assign that precise effect
 and the means to exercise it. Moving every privilege in A would exceed
