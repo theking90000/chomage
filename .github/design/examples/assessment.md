@@ -38,7 +38,7 @@ Compare [the counterexamples](findings.md) with
 [the remaining questions](unresolved.md) to see what would change the
 assessment.
 
-## What to build first
+## Which trial should come first?
 
 Try [existing tools alone](native/README.md) for a [small comparison](trial.md).
 Preserve the observations that fail. For each, consider changing the

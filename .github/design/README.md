@@ -22,7 +22,7 @@ assumptions. Actual tools still have to demonstrate the promised behavior.
 
       +----------------------- Publication ----------------------+
       |                                                          |
-      |   [ Keep a copy ] -- retained address ---> [ Keep name ] |
+      |   [ Copy store ] --- retained address ---> [ Directory ] |
       |          ^                                      |        |
       |          +---- addresses still promised --------+        |
       |                                                          |
@@ -35,11 +35,11 @@ assumptions. Actual tools still have to demonstrate the promised behavior.
       [ Price publication  ] -------+
 ```
 
-The team no longer supplies an address. The participants now owe readers
-each copy for [as long as its address was promised](composition/readers.md).
-The catalog introduces another obligation. Can a reader get a price and
-a manual for the same edition? No individual publication can answer
-that question alone.
+The team no longer has to supply an address. The store and directory
+must keep each copy available [as long as readers can rely on its address](composition/readers.md).
+The catalog introduces another obligation. Can a reader get a price
+and a manual for the same edition? Neither publication can establish
+that alone.
 
 An **agent** observes its surroundings, acts on a condition it owns and
 checks the result. A composition can play that same role in another
