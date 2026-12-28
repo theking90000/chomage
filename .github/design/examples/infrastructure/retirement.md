@@ -48,3 +48,6 @@ operation still needs evidence of the exact target, authority and the
 application name cannot silently adopt or destroy the previous dataset.
 
 See [withdrawal](withdrawal.md) for proof that an absent request is real.
+If the team wants to [replace Chomage but keep the application](../exit.md),
+the service remains desired. Transferring responsibility changes which
+actor may maintain it.

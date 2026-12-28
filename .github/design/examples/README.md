@@ -38,4 +38,6 @@ the team's requirements for delegation or recovery.
 
 For a decision on the team's larger request, read
 [the feasibility assessment](assessment.md) and
-[a small comparison that could change it](trial.md).
+[a small comparison that could change it](trial.md). Then
+[remove Chomage from a working installation](exit.md) and see what
+the team still depends on.

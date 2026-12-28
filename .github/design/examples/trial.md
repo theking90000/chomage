@@ -55,3 +55,6 @@ A passing trial justifies that arrangement for this case. It cannot
 establish [broad application coverage](infrastructure/coverage.md),
 [machine continuity](infrastructure/first-contact.md) or
 [recovery after a total loss](after-loss.md). Test those claims separately.
+
+The strongest substitution test is to [remove every Chomage-specific
+component](exit.md) and keep the service operating.
