@@ -1,19 +1,21 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { repository } from "@/lib/links";
 import { Brand } from "./Brand";
 
 const navigation = [
-  { href: "#how", label: "How it works" },
-  { href: "#cluster", label: "Cluster" },
-  { href: "#operators", label: "Operators" },
-  { href: "#apps", label: "Apps" },
-  { href: "#security", label: "Security" },
+  { href: "/", label: "Overview" },
+  { href: "/principles", label: "Principles" },
+  { href: "/architecture", label: "Architecture" },
+  { href: "/packages", label: "Packages" },
+  { href: "/docs", label: "Docs" },
 ];
 
 export function Header() {
+  const path = usePathname();
   const [open, setOpen] = useState(false);
   const links = useRef<HTMLElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
@@ -55,7 +57,7 @@ export function Header() {
       <a className="btn skip-link" href="#main">
         Skip to content
       </a>
-      <Brand />
+      <Brand href="/" />
       <nav
         id="links"
         ref={links}
@@ -63,7 +65,12 @@ export function Header() {
         className={open ? "row open" : "row"}
       >
         {navigation.map(({ href, label }) => (
-          <a key={href} href={href} onClick={() => setOpen(false)}>
+          <a
+            key={href}
+            href={href}
+            aria-current={path === href ? "page" : undefined}
+            onClick={() => setOpen(false)}
+          >
             {label}
           </a>
         ))}

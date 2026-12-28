@@ -1,11 +1,26 @@
 #cluster .num {
   background: #bcdffd;
 }
-.fleet {
-  background-color: #e4f0ff;
-  background-image: radial-gradient(#22448524 0.9px, transparent 1px);
-  background-size: 18px 18px;
-  padding: 4.2% 3.2%;
+#cluster .head {
+  text-align: center;
+}
+#cluster .kicker {
+  justify-content: center;
+}
+.fleet.board {
+  position: relative;
+  isolation: isolate;
+  border: 0;
+  background: transparent;
+  padding: 3% 0;
+}
+.fleet:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(#38297535 1px, transparent 1px) 0 0/18px 18px;
+  mask-image: radial-gradient(ellipse, #000 25%, transparent 73%);
 }
 .machines {
   display: grid;
@@ -17,18 +32,21 @@
 .machine {
   text-align: center;
 }
-.machine .model {
-  width: 85%;
+.machine .unit {
+  width: 94%;
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 14px 10px #38297522);
   margin: 0 auto 1.4vw;
   animation: bob 6s ease infinite;
   transition:
     opacity 0.55s,
     translate 0.65s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.machine .mini {
+.machine .unit-house {
   animation-delay: -2s;
 }
-.machine .rental {
+.machine .unit-rack {
   animation-delay: -4s;
 }
 .machine h3 {
@@ -85,8 +103,8 @@
 .fleet[data-count="2"] .second i {
   opacity: 0;
 }
-.fleet[data-count="1"] .cable + .machine .model,
-.fleet[data-count="2"] .second + .machine .model {
+.fleet[data-count="1"] .cable + .machine .unit,
+.fleet[data-count="2"] .second + .machine .unit {
   opacity: 0.35;
   translate: 0 10px;
 }
@@ -194,7 +212,7 @@
     margin: 8px auto 0;
     grid-template-columns: 29% 6.5% 29% 6.5% 29%;
   }
-  .fleet .model {
+  .fleet .unit {
     width: 96%;
     margin-bottom: 6px;
   }

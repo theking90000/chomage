@@ -15,12 +15,12 @@ export function Agent() {
     >
       <div className="head spread">
         <div>
-          <Kicker number="04">Kubernetes operators</Kicker>
-          <h2 id="operators-title">Your setup stays in sync.</h2>
+          <Kicker number="02">Repair</Kicker>
+          <h2 id="operators-title">Just the missing piece.</h2>
         </div>
         <p>
-          An agent checks your server against your plan, fixes any differences
-          and checks again.
+          Chomage restores the missing piece, then checks that everything
+          matches.
         </p>
       </div>
       <div

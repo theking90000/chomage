@@ -61,7 +61,9 @@
     top: 17.5%;
     left: 6%;
     width: 40%;
-    height: 34%;
+    height: auto;
+    scale: 1 0.85;
+    transform-origin: top;
     rotate: -5deg;
     filter: drop-shadow(0 0.3cqw 0.22cqw #39144263);
   }

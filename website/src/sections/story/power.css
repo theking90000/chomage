@@ -1,0 +1,110 @@
+.storyScroll.outage {
+  padding: 0;
+  background: #080e26;
+  color: white;
+}
+.blackout {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  padding: clamp(68px, 8vw, 140px) 0;
+  background: radial-gradient(ellipse at 75% 65%, #403174, transparent 55%);
+}
+.blackout:before {
+  content: "";
+  position: absolute;
+  inset: -50px;
+  z-index: -1;
+  background:
+    radial-gradient(#fff9 1px, transparent 1.4px) 0 0/81px 89px,
+    radial-gradient(#fff6 1px, transparent 1.5px) 0 0/113px 61px;
+  mask-image: linear-gradient(90deg, transparent 30%, black);
+  translate: 0 calc(-40px * var(--progress));
+}
+.blackout[data-stage="1"] {
+  background: #020616;
+}
+.blackout .wrap {
+  display: grid;
+  grid-template-columns: 38% 60%;
+  gap: 2%;
+  align-items: center;
+}
+.blackout .num {
+  color: var(--ink);
+}
+.blackout .side p {
+  color: #e2e4ff;
+}
+.powerUnit {
+  width: min(78%, 550px);
+  justify-self: center;
+  position: relative;
+}
+.powerUnit img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.powerUnit img + img {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.blackout[data-stage="1"] img:first-child {
+  visibility: hidden;
+}
+.blackout[data-stage="1"] img + img {
+  visibility: visible;
+}
+.powerEvent {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font: 600 clamp(14px, 1.18vw, 20px) var(--display);
+  margin-top: 28px;
+}
+.powerEvent i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #bbff89;
+  box-shadow:
+    0 0 0 5px #9aff5a26,
+    0 0 18px #9aff5a66;
+}
+.blackout[data-stage="1"] i {
+  background: #ff926e;
+  box-shadow: 0 0 0 5px #fe8e6726;
+}
+.blackout:is(
+    [data-stage="0"],
+    [data-stage="2"],
+    [data-stage="3"],
+    [data-stage="4"]
+  )
+  i {
+  border: 2px solid #bcaeff;
+  border-right-color: transparent;
+  box-shadow: none;
+  background: none;
+  width: 15px;
+  height: 15px;
+  animation: rotate 1s linear infinite;
+}
+@media (max-width: 850px) {
+  .blackout .wrap {
+    grid-template-columns: 100%;
+    gap: 38px;
+  }
+  .powerUnit {
+    width: min(90%, 400px);
+    margin: auto;
+  }
+  .blackout:before {
+    mask-image: linear-gradient(transparent 25%, black);
+  }
+  .blackout .side p {
+    max-width: 42ch;
+  }
+}

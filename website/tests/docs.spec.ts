@@ -23,7 +23,7 @@ test("search the static reference and follow Markdown links", async ({
     page.locator("article").getByRole("link", { name: "Spec", exact: true }),
   ).toHaveAttribute(
     "href",
-    /\/blob\/main\/applications\/core\/crds\/machines\.yaml$/,
+    /\/blob\/300a158e2b1867d0486b99550f97833b9a6e7cd7\/applications\/core\/crds\/machines\.yaml$/,
   );
   await page
     .getByRole("link", { name: "network membership", exact: true })
@@ -65,36 +65,42 @@ test("mobile reference works without JavaScript", async ({
   await page.close();
 });
 
-test("discover Application guides and resource pages at their public routes", async ({
+test("follow Application guides and resource pages at their public routes", async ({
   page,
 }) => {
   await page.goto("/docs/applications");
   const article = page.locator("article");
   const sidebar = page.getByRole("navigation", { name: "Documentation" });
   await expect(
-    sidebar.getByRole("link", { name: "HTTP", exact: true }),
+    sidebar.getByRole("link", { name: "Networking", exact: true }),
   ).toBeVisible();
-  await article.getByRole("link", { name: "HTTP", exact: true }).click();
-  await expect(page).toHaveURL(/\/docs\/applications\/http$/);
+  await article.getByRole("link", { name: "Networking", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/applications\/networking$/);
   await expect(
-    article.getByRole("link", { name: "Application", exact: true }),
-  ).toHaveAttribute("href", "/docs/resources/core/application#example");
-  await article.getByRole("link", { name: "HTTPMessage", exact: true }).click();
-  await expect(page).toHaveURL(/\/docs\/resources\/http\/http-message$/);
-  await expect(sidebar.locator("strong", { hasText: /^http$/ })).toBeVisible();
+    article.getByRole("link", { name: "Network", exact: true }),
+  ).toHaveAttribute("href", "/docs/resources/networking/network");
+  await article
+    .getByRole("link", { name: "NetworkMember", exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    /\/docs\/resources\/networking\/network-member$/,
+  );
+  await expect(
+    sidebar.locator("strong", { hasText: /^networking$/ }),
+  ).toBeVisible();
   await expect(
     article.getByRole("link", { name: "Spec", exact: true }),
   ).toHaveAttribute(
     "href",
-    /\/blob\/main\/applications\/http\/chart\/crds\/httpmessages.yaml$/,
+    /\/blob\/300a158e2b1867d0486b99550f97833b9a6e7cd7\/applications\/networking\/crds\/networkmembers\.yaml$/,
   );
   await page.goto("/docs/resources");
   await expect(
-    article.getByRole("link", { name: "HTTPMessage" }),
-  ).toHaveAttribute("href", "/docs/resources/http/http-message");
+    article.getByRole("link", { name: "NetworkMember" }),
+  ).toHaveAttribute("href", "/docs/resources/networking/network-member");
   await page.keyboard.press("Control+k");
-  await page.getByRole("searchbox").fill("HTTPMessage");
+  await page.getByRole("searchbox").fill("NetworkMember");
   await expect(
-    page.getByRole("dialog").getByRole("link", { name: /^HTTPMessage/ }),
-  ).toHaveAttribute("href", "/docs/resources/http/http-message");
+    page.getByRole("dialog").getByRole("link", { name: /^NetworkMember/ }),
+  ).toHaveAttribute("href", "/docs/resources/networking/network-member");
 });
