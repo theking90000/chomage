@@ -68,8 +68,10 @@ A third system can now rely on the whole to send a request by name.
 ## Try it yourself
 
 Follow [two systems becoming one](inside.md) through two levels of
-composition. [Move a decision across the boundary](cuts.md) and see what
-breaks [while a reader still holds an old answer](readers.md).
+composition. See [why the catalog settles](convergence.md) even when its
+participants act in different orders. [Move a decision across the
+boundary](cuts.md) and see what breaks [while a reader still holds an
+old answer](readers.md).
 
 Ask [what the outside must still supply](environment.md). Remove
 the editor's computer, then the serving site. See [what it would

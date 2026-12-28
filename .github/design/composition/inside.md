@@ -69,5 +69,6 @@ This is why composition is more than grouping participants. It can remove
 a burden from the outside, introduce an obligation inside, and reveal a
 condition that no participant previously owned.
 
-[Try changing the boundary](cuts.md) or
+[Derive the catalog's behavior](convergence.md),
+[try changing the boundary](cuts.md) or
 [follow a reader during replacement](readers.md).

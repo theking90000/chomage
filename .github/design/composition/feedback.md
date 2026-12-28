@@ -55,4 +55,5 @@ One writer per switch makes the local rules easy to understand. It leaves
 the relationship between the switches unowned. Look for the smallest
 boundary within which someone can actually maintain that relationship.
 
-See [what can happen during transfer](interleavings.md#a-writer-overlaps-a-transfer).
+Compare [corrections that preserve one another](convergence.md) and see
+[what can happen during transfer](interleavings.md#a-writer-overlaps-a-transfer).
