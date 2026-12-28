@@ -4,7 +4,7 @@ metadata:
   name: networkmembers.networking.chomage.dev
 spec:
   group: networking.chomage.dev
-  scope: Namespaced
+  scope: Cluster
   names: {kind: NetworkMember, plural: networkmembers, singular: networkmember}
   versions:
     - name: v1
@@ -16,7 +16,7 @@ spec:
           required: [spec]
           properties:
             spec:
-              description: One WireGuard identity on a Network in the same namespace.
+              description: One WireGuard identity on the named Network.
               type: object
               required: [network, address, publicKey]
               properties:

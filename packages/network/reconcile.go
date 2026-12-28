@@ -22,17 +22,17 @@ func New() base.Reconciler { return resources.Definitions(definitions) }
 // ErrIncomplete means the requested declarations could not be resolved.
 var ErrIncomplete = errors.New("network view unavailable")
 
-// Current derives a member's view from the declarations in its namespace.
+// Current derives a member's view from the supplied inventory.
 // Callers combining views must use the same network and revision.
-func Current(ctx context.Context, namespace, name string) (View, error) {
-	if len(validation.IsDNS1123Subdomain(name)) != 0 || len(validation.IsDNS1123Label(namespace)) != 0 {
+func Current(ctx context.Context, name string) (View, error) {
+	if len(validation.IsDNS1123Subdomain(name)) != 0 {
 		return View{}, ErrIncomplete
 	}
 	api, err := resources.ClientFromContext(ctx)
 	if err != nil {
 		return View{}, err
 	}
-	g, err := observe(ctx, api, namespace, name)
+	g, err := observe(ctx, api, name)
 	if apierrors.IsNotFound(err) {
 		return View{}, ErrIncomplete
 	}
@@ -45,7 +45,7 @@ func Current(ctx context.Context, namespace, name string) (View, error) {
 	}
 	r, err := g.plan()
 	if err != nil {
-		return View{}, fmt.Errorf("network %s/%s: %w", namespace, g.network.GetName(), err)
+		return View{}, fmt.Errorf("network %s: %w", g.network.GetName(), err)
 	}
 	return View{Subnet: r.subnet, Revision: revision, Member: r.members[name], Topology: r.topology(name)}, nil
 }

@@ -18,7 +18,7 @@ metadata:
 spec:
   group: http.example.org
   names: {kind: HTTPMessage, plural: httpmessages}
-  scope: Namespaced
+  scope: Cluster
   versions:
   - name: v1alpha1
     served: true

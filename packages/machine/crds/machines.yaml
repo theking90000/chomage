@@ -4,7 +4,7 @@ metadata:
   name: machines.chomage.dev
 spec:
   group: chomage.dev
-  scope: Namespaced
+  scope: Cluster
   names: {kind: Machine, plural: machines, singular: machine}
   versions:
     - name: v1

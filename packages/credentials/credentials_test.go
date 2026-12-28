@@ -48,8 +48,8 @@ func testResolve(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := Ref{"test", "example", "token"}
-	other := Ref{"test", "example", "copy"}
+	ref := Ref{Scope: "test", Name: "token"}
+	other := Ref{Scope: "test", Name: "copy"}
 	key, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func testResolve(t *testing.T, ctx context.Context) {
 			t.Fatalf("unexpected resolution of %s: %v", r.Name, err)
 		}
 	}
-	client := api.Resource(credentials).Namespace(ref.Namespace)
+	client := api.Resource(credentials)
 	create := func(name, encrypted string) (*unstructured.Unstructured, error) {
 		return client.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "credentials.chomage.dev/v1", "kind": "Credential",

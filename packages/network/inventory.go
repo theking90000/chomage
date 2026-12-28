@@ -26,13 +26,13 @@ type group struct {
 	members map[string]*unstructured.Unstructured
 }
 
-// Membership is determined solely by spec.network in this namespace.
-func observe(ctx context.Context, api dynamic.Interface, namespace, name string) (*group, error) {
-	nets, err := api.Resource(networks).Namespace(namespace).List(ctx, metav1.ListOptions{})
+// Membership is determined solely by spec.network.
+func observe(ctx context.Context, api dynamic.Interface, name string) (*group, error) {
+	nets, err := api.Resource(networks).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	all, err := api.Resource(members).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	all, err := api.Resource(members).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +43,7 @@ func observe(ctx context.Context, api dynamic.Interface, namespace, name string)
 	groups := map[string]*group{}
 	for i := range nets.Items {
 		n := &nets.Items[i]
-		if n.GetNamespace() != namespace || n.GetName() == "" || groups[n.GetName()] != nil {
+		if n.GetNamespace() != "" || n.GetName() == "" || groups[n.GetName()] != nil {
 			return nil, ErrIncomplete
 		}
 		groups[n.GetName()] = &group{network: n, members: map[string]*unstructured.Unstructured{}}
@@ -52,7 +52,7 @@ func observe(ctx context.Context, api dynamic.Interface, namespace, name string)
 	for i := range all.Items {
 		m := &all.Items[i]
 		parent, ok, err := unstructured.NestedString(m.Object, "spec", "network")
-		if err != nil || !ok || parent == "" || m.GetNamespace() != namespace || m.GetName() == "" {
+		if err != nil || !ok || parent == "" || m.GetNamespace() != "" || m.GetName() == "" {
 			return nil, ErrIncomplete
 		}
 		g := groups[parent]
@@ -81,7 +81,7 @@ func (g *group) revision() (string, error) {
 		if o.GetUID() == "" || o.GetResourceVersion() == "" || o.GetDeletionTimestamp() != nil {
 			return ErrIncomplete
 		}
-		return enc.Encode([]any{o.GetNamespace(), o.GetName(), o.GetUID(), o.Object["spec"]})
+		return enc.Encode([]any{o.GetName(), o.GetUID(), o.Object["spec"]})
 	}
 	if err := add(g.network); err != nil {
 		return "", err

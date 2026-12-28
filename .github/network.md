@@ -11,7 +11,7 @@ NetworkMember "laptop" --- spec.network ---+
 
 A [Network](../packages/network/crds/networks.yaml) defines a private IPv4
 subnet. Each [NetworkMember](../packages/network/crds/networkmembers.yaml)
-names its network in the same namespace and declares its own address and
+names a network in the same inventory and declares its own address and
 WireGuard public key. An optional endpoint tells peers where to initiate
 a connection.
 
@@ -58,7 +58,7 @@ for an implicit member.
 
 ## What a member sees
 
-[`network.Current(ctx, namespace, name)`](../packages/network/reconcile.go)
+[`network.Current(ctx, name)`](../packages/network/reconcile.go)
 reads the Network and NetworkMember declarations through Resources,
 validates the selected network and returns one member's view in memory.
 For `laptop`, the view contains this topology.
@@ -108,7 +108,7 @@ The reconciler converges when Resources serves the two expected CRDs.
 It never writes to instances. NetworkMember has no status subresource.
 A caller can derive routes with all peers offline.
 
-`Current` lists both kinds in the requested namespace on each call.
+`Current` lists both kinds in the supplied inventory on each call.
 A sole member has an empty peer list. Invalid addresses or keys, duplicate
 identities and unreachable pairs fail validation. A missing member or
 parent, a terminating input, a truncated list or a failed API read yields

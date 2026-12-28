@@ -7,6 +7,21 @@ to access the inventory. Conversion webhooks are unsupported.
 The upstream Kubernetes API extensions server runs locally with Kine
 providing in-memory storage. It requires no cluster or external etcd.
 
+## Resource identity
+
+A Chomage resource is identified by its kind and name in the supplied
+inventory. For example, `Machine/beacon` and `NetworkMember/beacon` can
+coexist. Two independent inventories can each contain `Machine/beacon`.
+
+Chomage CRDs use `scope: Cluster`, the Kubernetes term for an API-wide
+resource. A declaration needs only `metadata.name` for identification.
+Native Kubernetes resources keep their own scoping rules.
+
+Kubernetes fixes a CRD's scope at creation. Resources reports `Blocked`
+when an older definition has a different scope and leaves its data intact.
+Before importing into a fresh inventory, resolve duplicate names within
+each kind and reseal any credentials bound to the old namespace.
+
 ## Build
 
 From the repository root with Go 1.26.5 or later, run

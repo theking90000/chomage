@@ -19,8 +19,8 @@ There’s no cryptography server, controller or resource to declare.
 - The caller chooses the intended recipients and supplies the expected identity.
 - Cryptography seals and opens data, signs approvals and verifies signatures.
 
-For example, [Credentials](credentials.md) supplies a binding for the requested
-scope, namespace and name. The library treats the binding as opaque data.
+For example, [Credentials](credentials.md) binds a value to the expected
+name and cryptographic scope. The library treats the binding as opaque data.
 
 ## Seal and open
 

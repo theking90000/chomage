@@ -1,6 +1,6 @@
 # Machine
 
-A `Machine` names an existing physical or virtual machine within a namespace.
+A `Machine` names an existing physical or virtual machine in the inventory.
 The operator owns the declaration. Machine reconciles only the
 [CRD](../packages/machine/crds/machines.yaml).
 

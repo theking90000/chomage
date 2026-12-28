@@ -4,7 +4,7 @@ metadata:
   name: networks.networking.chomage.dev
 spec:
   group: networking.chomage.dev
-  scope: Namespaced
+  scope: Cluster
   names: {kind: Network, plural: networks, singular: network}
   versions:
     - name: v1

@@ -6,7 +6,6 @@ A Credential is a secret with a name. Keep the name when the secret changes.
 apiVersion: credentials.chomage.dev/v1
 kind: Credential
 metadata:
-  namespace: example
   name: token
 spec:
   encrypted: <output of credentials.Seal>
@@ -31,13 +30,12 @@ Read on each pass
 ## One reference, two operations
 
 ```go
-ref := credentials.Ref{Scope: "home", Namespace: "example", Name: "token"}
+ref := credentials.Ref{Name: "token", Scope: "home"}
 ```
 
-The scope is a stable name chosen by the caller. Keep it with the
-reference so the same declaration works after a rebuild. The encrypted
-value is bound to all three names. Copying it to a different reference
-fails.
+The name selects one Credential in the supplied inventory. `Scope` is
+the caller's cryptographic context. Changing it still selects the same
+record, but decryption requires the original scope and name.
 
 - `credentials.Seal(ctx, ref, value, recipients...)` returns the exact
   string to store in `spec.encrypted`. Include a public key whose private

@@ -28,19 +28,19 @@ func New() base.Reconciler { return resources.Definitions(definitions) }
 
 var credentials = schema.GroupVersionResource{Group: "credentials.chomage.dev", Version: "v1", Resource: "credentials"}
 
-// Ref names a Credential within a caller-supplied trust scope.
+// Ref selects a Credential by name. Scope binds the encrypted value to the caller's trust domain.
 type Ref struct {
-	Scope, Namespace, Name string
+	Scope, Name string
 }
 
 func (r Ref) valid() bool {
-	return r.Scope != "" && len(validation.IsDNS1123Label(r.Namespace)) == 0 && len(validation.IsDNS1123Subdomain(r.Name)) == 0
+	return r.Scope != "" && len(validation.IsDNS1123Subdomain(r.Name)) == 0
 }
 
 // Binding is the exact identity to allow when preparing an opener.
 func (r Ref) Binding() cryptography.Binding {
 	return cryptography.Binding{Purpose: "credential/v1", Context: map[string]string{
-		"scope": r.Scope, "namespace": r.Namespace, "name": r.Name,
+		"scope": r.Scope, "name": r.Name,
 	}}
 }
 
@@ -69,7 +69,7 @@ func Resolve(ctx context.Context, ref Ref, opener cryptography.Opener) ([]byte, 
 	if err != nil {
 		return nil, errors.New("cannot open Resources client for Credential lookup")
 	}
-	obj, err := api.Resource(credentials).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+	obj, err := api.Resource(credentials).Get(ctx, ref.Name, metav1.GetOptions{})
 	if err != nil {
 		// The server may echo submitted data. Report only the operation and target.
 		cause := errors.New("read failed")
@@ -81,10 +81,10 @@ func Resolve(ctx context.Context, ref Ref, opener cryptography.Opener) ([]byte, 
 		case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 			cause = fs.ErrPermission
 		}
-		return nil, fmt.Errorf("get Credential %s/%s: %w", ref.Namespace, ref.Name, cause)
+		return nil, fmt.Errorf("get Credential %s: %w", ref.Name, cause)
 	}
 	if obj.GetAPIVersion() != credentials.GroupVersion().String() || obj.GetKind() != "Credential" ||
-		obj.GetNamespace() != ref.Namespace || obj.GetName() != ref.Name || obj.GetDeletionTimestamp() != nil {
+		obj.GetNamespace() != "" || obj.GetName() != ref.Name || obj.GetDeletionTimestamp() != nil {
 		return nil, cryptography.ErrInvalid
 	}
 	encoded, ok, err := unstructured.NestedString(obj.Object, "spec", "encrypted")
