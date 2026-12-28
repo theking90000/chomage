@@ -38,7 +38,8 @@ the team's requirements for delegation or recovery.
 
 For a decision on the team's larger request, read
 [the feasibility assessment](assessment.md),
-[what remains unproven](unresolved.md) and
-[a small comparison that could change the assessment](trial.md). Then
+[what the exercises establish](findings.md) and
+[what remains unproven](unresolved.md). Try
+[a small comparison](trial.md). Then
 [remove Chomage from a working installation](exit.md) and see what
 the team still depends on.
