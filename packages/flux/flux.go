@@ -1,4 +1,4 @@
-// Package flux installs Flux Operator and maintains its HelmRelease.
+// Package flux installs Flux Operator and maintains its FluxInstance and HelmRelease.
 package flux
 
 import (
@@ -39,8 +39,7 @@ var release string
 
 type reconciler struct{}
 
-// New installs the operator in flux-system. A separate FluxInstance supplies
-// the source and Helm controllers and their APIs.
+// New maintains Flux in flux-system without configuring repository sync.
 func New() base.Reconciler { return reconciler{} }
 
 func (reconciler) Reconcile(ctx context.Context) (base.Result, error) {

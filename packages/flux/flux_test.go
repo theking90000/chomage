@@ -48,6 +48,22 @@ func TestOperatorHandoff(t *testing.T) {
 	pass(base.Pending)
 	pass(base.Converged)
 
+	instances := client.Resource(schema.GroupVersionResource{Group: "fluxcd.controlplane.io", Version: "v1", Resource: "fluxinstances"}).Namespace(namespace)
+	instance, err := instances.Get(ctx, "flux", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := instance.Object["spec"].(map[string]any)
+	if _, ok := spec["sync"]; ok {
+		t.Fatal("unexpected repository sync")
+	}
+	spec["components"] = []any{"source-controller"}
+	if _, err := instances.Update(ctx, instance, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass(base.Pending)
+	pass(base.Converged)
+
 	releases := client.Resource(schema.GroupVersionResource{Group: "helm.toolkit.fluxcd.io", Version: "v2", Resource: "helmreleases"}).Namespace(namespace)
 	hr, err := releases.Get(ctx, operator, metav1.GetOptions{})
 	if err != nil {
