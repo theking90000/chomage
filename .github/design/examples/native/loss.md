@@ -49,3 +49,6 @@ between the verified point and the failure. Record which independent
 accounts, decisions and external service guarantees were necessary.
 Repeat without granting the old installation's writers access to the
 replacement. Nothing here requires a dedicated recovery runtime.
+
+Use the [same saved note and recovery point](../infrastructure/restore.md)
+to compare the two arrangements.

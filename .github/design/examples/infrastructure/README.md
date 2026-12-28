@@ -94,6 +94,13 @@ Follow a [client request](service.md) through [DNS](names.md),
 [certificate adoption](certificates.md) and a [traffic move](traffic.md).
 The private path for machine management is a separate condition.
 
+## Keep a user's data
+
+Start with [what has to survive](data.md). Follow a dataset from its
+[storage binding](storage.md) to a [usable backup](backup.md). Check a
+[restore](restore.md) and a [complete rebuild](rebuild.md) independently.
+Try [retiring the application](retirement.md) while retaining the data.
+
 ## How to read the designs
 
 An **owner** is responsible for a specific effect within a scope. A name

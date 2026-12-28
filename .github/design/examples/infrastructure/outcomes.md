@@ -80,8 +80,9 @@ data recoverable. A repeated pass on the same verified state is quiet.
 **Acceptance.** Begin with no process state, previous API inventory or
 working cluster. Recover access independently. Rebuild only what can be
 identified and safely owned. Read a note saved before the loss and report
-the actual recovery point. If an irreplaceable input is missing, identify
-it before creating an empty replacement that could hide the loss.
+the [actual recovery point](restore.md). If an irreplaceable input is
+missing, identify it before creating an empty replacement that could
+hide the loss.
 
 These are product tests. The same [feedback loop](agent.md) must explain
 these outcomes.

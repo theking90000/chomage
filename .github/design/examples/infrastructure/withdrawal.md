@@ -62,3 +62,6 @@ transferred. No amount of waiting creates missing authority.
 Before deleting a parent object, inspect its transitive effects. A native
 cascade that would erase retained data requires a different ownership
 arrangement or explicit approval of the destructive change.
+
+Try [removing the service and retaining the data](retirement.md) after
+the release is already running.

@@ -71,3 +71,4 @@ rotate the password.
 
 A one-commit installation succeeds when the user can use the service.
 The human did not order the components or approve each internal write.
+Now [lose the installation](rebuild.md) and check which notes survive.
