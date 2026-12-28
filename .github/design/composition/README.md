@@ -80,6 +80,7 @@ correct announcement pointing at the wrong documents.
 | Can the participants work together? | [Compare what one supplies with what another needs](boundary.md) |
 | Should two participants even interact? | [Remove a connection and try to make the answer wrong](connections.md) |
 | Who should make a shared decision? | [Put it in different places](cuts.md) and [regroup the participants](regroup.md) |
+| Does a shared outcome need one writer? | [Let two teams retain the same copy](shared.md) |
 | What does the operator still owe? | [Turn off the editor's computer](environment.md) and [start after a loss](start.md) |
 | Can the previous answer be retired? | [Follow an outstanding reader](readers.md) and [try every ordering](interleavings.md) |
 | Did the work happen before the interruption? | [Lose the answer to an irreversible request](repetition.md) |

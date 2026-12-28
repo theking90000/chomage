@@ -74,6 +74,9 @@ would change the actual effect.
 | The last request is gone from a complete inventory | Locate the old assignment even if its namespace is absent from current requests. Verify ownership before removing it. |
 | An unowned binding still grants access | Report remaining exposure. Removing an owned binding alone cannot establish revocation. |
 
+Try [losing policy access just before expiry](expiry.md). A promise
+about the latest permitted use depends on the enforcement point.
+
 **Open.** Each installation needs a protected source for both the complete
 request set and historical ownership of the rights it projects. The
 [publication contract](publication.md) spells out the proof needed. The

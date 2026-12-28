@@ -43,11 +43,12 @@ independent evidence of ownership before editing or withdrawing it.
 | The owned condition matches | Make no write, including a status refresh. |
 | A specific difference is safe to correct | Recheck the target, intent, ownership, permissions and dependencies. Change only that difference and observe again. |
 | A known constraint prevents the change | Report the constraint and what could remove it. |
-| Evidence is missing, stale or contradictory | Preserve the affected state and name the missing observation. |
+| Evidence is missing, stale or contradictory | Withhold changes that need it. Name the missing observation. Enforce any independently established limit. |
 | An operation failed or its reply was lost | Surface the failure. Read the actual target before considering another attempt. |
 
 These are observable behaviors. An existing tool may implement them using
-its own scheduling and reporting conventions.
+its own scheduling and reporting conventions. An [expired permission](expiry.md)
+can still require enforcement while its source is unavailable.
 
 ## Explain progress
 

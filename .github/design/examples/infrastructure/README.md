@@ -58,6 +58,7 @@ Compare [execution and information flow](composition.md). Then
 | Can a writer act indirectly through another agent? | [Indirect access](indirect-access.md) |
 | What powers move with a job? | [Delegation](delegation.md) |
 | Which rights should actually exist? | [Access](access.md) |
+| Can a right expire during an outage? | [Enforcement at the deadline](expiry.md) |
 | What if an irreversible operation is interrupted? | [Confirmation](confirmation.md) |
 
 ## Follow a credential

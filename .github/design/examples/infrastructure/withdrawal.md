@@ -52,6 +52,10 @@ A missing dependency is a different observation. If a key disappears while
 the application still requests it, report loss of access. Never infer that
 the application or its data should disappear.
 
+Preserving state under an uncertain withdrawal does not extend an
+[independently established deadline](expiry.md). Keep that distinction
+visible when an operator asks whether access has actually ended.
+
 ## Prove that cleanup can finish
 
 Removing the only agent able to clean up its effects can strand them.

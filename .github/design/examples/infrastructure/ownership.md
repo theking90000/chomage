@@ -48,6 +48,11 @@ none remain. When A and B make incompatible exclusive claims, preserve
 the contested effect and report both sources. Ordering the writers
 differently cannot resolve that conflict.
 
+Sometimes the target already combines several independent contributions.
+An example is [a store with separate retention holds](../../composition/shared.md).
+Then each participant can own its contribution and leave the aggregate
+rule with the store.
+
 ## Existing objects
 
 An operator may introduce a declaration after the external object already
