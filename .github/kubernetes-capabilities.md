@@ -1,9 +1,5 @@
 # Kubernetes Capabilities
 
-> **Scope.** This vocabulary can describe one requested operation. The
-> [access example](design/examples/infrastructure/access.md) separates
-> the requested operations from policy and observed access.
-
 **Design proposal.** A Kubernetes capability describes one verb on a resource.
 Optional fields narrow its scope. It follows the generic capability contract
 from [Authorization](authorization.md#three-concepts).

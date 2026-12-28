@@ -7,7 +7,7 @@ contracts define the system; this guide defines the work process.
 When exploring a new design, start with [composition](design/README.md).
 An earlier proposal, existing implementation or worked example can be
 removed from the design exercise. When implementing an agreed contract,
-check for [changes to what others must supply or can rely on](design/examples/infrastructure/drift.md).
+[check for changes to what others must supply or can rely on](#preserve-the-original-contract).
 
 ## Start with the requested outcome
 

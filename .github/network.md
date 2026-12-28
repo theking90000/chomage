@@ -1,9 +1,5 @@
 # Network and NetworkMember
 
-> **Scope.** This page describes one WireGuard arrangement. Compare
-> [the conditions needed by a consumer](design/examples/infrastructure/private-network.md)
-> and [the effect of changing a live route](design/examples/infrastructure/network-changes.md).
-
 Network derives the desired WireGuard topology for each member. It can
 converge with every peer offline.
 

@@ -1,9 +1,5 @@
 # Talos
 
-> **Scope.** This page describes the existing library.
-> [Verifying an installation](design/examples/infrastructure/installation.md)
-> requires additional evidence from the owner of the actual machine change.
-
 [`packages/talos`](../packages/talos) is a Go library. It is the only
 Chomage package that imports the Talos SDK. Its public contract uses native
 YAML, standard Go types and two apply modes.

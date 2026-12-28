@@ -1,9 +1,5 @@
 # Implement the Kubernetes RBAC package
 
-> **Scope.** This guide explores one enforcement arrangement. Establish the
-> [requested rights and ownership evidence](../design/examples/infrastructure/access.md)
-> before applying this design to an installation.
-
 Read the [design](../kubernetes-rbac.md) and [Authorization](../authorization.md). This
 guide specifies the proposed behavior. All resource names in examples are illustrative.
 

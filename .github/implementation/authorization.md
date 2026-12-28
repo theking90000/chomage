@@ -1,9 +1,5 @@
 # Implement Authorization
 
-> **Scope.** This guide applies to the multi-record proposal. Compare
-> [which decisions need a separate record](../design/examples/infrastructure/policy.md)
-> before choosing that proposal for a new design.
-
 Read the [design](../authorization.md). Start with a new workload requesting one read. The
 root grant predates both the workload and the API. If the approved verifiers establish the
 exact assignment and scope, the read can be prepared without asking the administrator

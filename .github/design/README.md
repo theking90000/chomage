@@ -1,69 +1,104 @@
-# Chomage as composition
+# Chomage
 
-**What can independent systems accomplish together that none of them
-can accomplish alone?**
+**Chomage is a multi-agent system for operating infrastructure.** Each
+agent independently reconciles what it owns. Agents interact through
+explicit contracts. A composition of agents can itself act as one agent.
 
-Chomage explores how to operate infrastructure by composing independent
-systems. An operator should be able to describe an outcome and rely on
-the whole to maintain it. A maintainer should be able to explain and
-change one small part at a time.
+Start with a laptop and machines you already have. Declare the
+infrastructure and applications you want. Delegate the work a little
+at a time until you can turn the laptop off. If you lose the
+infrastructure, you should be able to rebuild from declarations,
+credentials and backups preserved independently of it.
 
-Start with an empty project. Every line of code, previous decision and
-proposed way of dividing the work can be discarded. These pages are
-design proposals. Their examples test an argument under stated
-assumptions. Actual tools still have to demonstrate the promised behavior.
+## Reconcile what you own
+
+Give each managed effect one owner. That agent compares what it observes
+with what was requested, makes the smallest change it is authorized to
+make, then checks the result.
 
 ```text
-  From outside, a team can publish an edition under a familiar name.
-
-      team supplies edition --> [ Publication ] --> reader finds edition
-
-  Look inside one possible publication.
-
-      +----------------------- Publication ----------------------+
-      |                                                          |
-      |   [ Copy store ] --- retained address ---> [ Directory ] |
-      |          ^                                      |        |
-      |          +---- addresses still promised --------+        |
-      |                                                          |
-      +----------------------------------------------------------+
-
-  Zoom out. A catalog can use two publications.
-
-      [ Manual publication ] -------+
-                                    +---> [ Catalog ] ---> one offer
-      [ Price publication  ] -------+
+  Desired state ---> Compare <--------- Observe
+                        |                  ^
+                 authorized change         |
+                        v                  |
+                     Actual state ---------+
 ```
 
-The team no longer has to supply an address. The store and directory
-must keep each copy available [as long as readers can rely on its address](composition/readers.md).
-The catalog introduces another obligation. Can a reader get a price
-and a manual for the same edition? Neither publication can establish
-that alone.
+When the two match, the agent writes nothing. After an interruption,
+it observes again before acting. If it cannot act safely, it explains
+what is missing. The same loop handles first use and repair.
 
-An **agent** observes its surroundings, acts on a condition it owns and
-checks the result. A composition can play that same role in another
-arrangement. Drawing a larger box creates no new actor, authority or
-ability to observe the world.
+For example, [Machine](../machine.md) maintains the resource definition
+that lets an operator declare a machine called `beacon`. If the definition
+disappears, Machine restores it. If `beacon` goes offline, Machine has
+nothing to repair. Its job ends at the definition.
 
-Make every interaction explicit. For each connection, show what crosses
-it and which decision could change. [Leave unnecessary connections out](composition/connections.md).
-Two participants can depend on the same limited supply without ever
-needing to communicate with each other.
+## Make interactions explicit
 
-Give no participant a special place in the design. When a rule seems
-to need an [exception](composition/exceptions.md), isolate the missing
-condition and try changing the composition.
+Connect agents only where one needs something another supplies. Their
+contract says what crosses the boundary, who maintains it and what
+decision it informs.
 
-## Read the argument
+Suppose we want `beacon` to boot Talos and remain reachable over
+WireGuard. In the [TalosEnrollment proposal](../talos-enrollment.md),
+the operator names the host and both network identities explicitly.
 
-[Ask who reconciles the whole](composition/whole.md).
-[See why the catalog settles](composition/convergence.md) or
-[try removing every agent](composition/necessity.md). Explore
-[how to build and challenge a composition](composition/README.md).
-Then [compare concrete arrangements](examples/README.md) against the
-same operator need.
+```text
+  TalosEnrollment "beacon"
+      |
+      +-- machine ------------> Machine "beacon"
+      +-- network.member -----> NetworkMember "beacon-backbone"
+      +-- network.accessFrom -> NetworkMember "laptop"
 
-The [decision to write Chomage-specific software](composition/value.md)
-comes last. If removing it leaves the promised behavior intact and the
-system equally easy to operate and maintain, leave it out.
+  Network --writes--> member views <--reads-- TalosEnrollment
+                                                     |
+                                           observes and corrects
+                                                     v
+                                             Talos on "beacon"
+```
+
+[Network](../network.md) writes each member's desired WireGuard topology
+to `NetworkMember.status.topology`. Enrollment uses the view for
+`beacon-backbone` to configure the host and the view for `laptop` to
+reach it. It passes an open connection to the [Talos client](../talos.md).
+
+Change the requested Talos release and enrollment rechecks the
+installation. Machine and Network need no knowledge of Talos. Change
+only `accessFrom` and enrollment can use another authorized peer
+without rewriting an already correct installation.
+
+## Compose recursively
+
+A group of reconcilers has the [same contract](../../base/base.go) as
+any one of its members. Its caller asks for a reconciliation pass and
+receives a result.
+
+In one possible arrangement, [Resources](../../packages/resources/README.md)
+provides access to a shared API for a single child. That child is a
+[group](../../packages/compose/compose.go).
+
+```text
+  Resources
+      |
+      +-- Group                gives each child a pass
+           |-- Git             publishes declarations to the API
+           |-- Machine         maintains the Machine definition
+           |-- Network         maintains definitions and peer views
+           +-- TalosEnrollment maintains its definition and the installation
+```
+
+The tree shows who runs whom. The references above show who needs what.
+If Git runs before the Machine definition exists, it can publish `beacon`
+on a later pass. Machine never needs to know Git exists.
+
+Replace Git with a publisher that reads a directory and the other
+agents keep their contracts. A larger group could run two such trees,
+each with its own API and declarations.
+
+Moving an agent to another computer grants it no authority. You can
+turn the laptop off once the remaining agents have the inputs and
+permissions they need to act and verify the results without it.
+
+Keep each part small enough to understand in isolation. If an existing
+tool already maintains the condition you need, compose it. Write
+Chomage code only for the work that remains.

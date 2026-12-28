@@ -1,9 +1,5 @@
 # Cryptography
 
-> **Scope.** This proposal assumes a particular recovery and signing arrangement.
-> First identify [which actors need which operations](design/examples/infrastructure/identity.md)
-> and [what has to survive](design/examples/infrastructure/data.md).
-
 **Design proposal.** To recover on a replacement computer, start with a checkout you trust
 independently and enter your master password. The CLI opens the encrypted recovery
 identity for this session. With it, you can recover the credentials you need from the

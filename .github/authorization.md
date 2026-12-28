@@ -1,8 +1,5 @@
 # Authorization
 
-> **Scope.** Compare the [same decisions without these records](design/examples/infrastructure/policy.md).
-> The proposal below explores one form of delegated authority.
-
 **Design proposal.** Give someone a permission and decide whether they may use it, pass it
 on, or both. Anyone allowed to delegate can make the same decision for others within the
 limits they received.

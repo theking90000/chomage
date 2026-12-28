@@ -1,9 +1,5 @@
 # Implement Credentials
 
-> **Scope.** This guide assumes both Key and Delivery. A
-> [different custody arrangement](../design/examples/infrastructure/custody.md)
-> can change which of these interactions is needed.
-
 Start with the [design](../credentials.md). The objective is observable. After an
 authorized request, the right process can authenticate as the intended provider identity.
 An unrelated process, a caller requesting only a domain operation and an operator that

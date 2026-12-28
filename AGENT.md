@@ -69,7 +69,7 @@ already follows from the existing contracts.
 
 ### Challenge every architectural exception
 
-**[Default to no exceptions](.github/design/composition/exceptions.md).**
+**Default to no exceptions.**
 Treat a proposed special case as a design defect until its necessity
 is demonstrated. First reconsider the ownership boundary and try to
 express the behavior through ordinary reconciliation and composition.
@@ -88,20 +88,19 @@ alone is insufficient.
 
 ### A concrete operator goal
 
-For the [infrastructure example](.github/design/examples/team.md), one
-private Git repository on any Git host should hold the desired state of
-the entire installation. Use the same declarative model for machine
-enrollment, networking and the application lifecycle. An authorized
-commit should ordinarily be enough to deploy or update an application
-that knows nothing about Chomage. Test rebuilding from a trusted
-checkout, independent recovery material and application backups.
+In one possible arrangement, a private Git repository on any Git host
+holds the desired state of the entire installation. Use the same
+declarative model for machine enrollment, networking and the application
+lifecycle. An authorized commit should ordinarily be enough to deploy
+or update an application that knows nothing about Chomage. Test rebuilding
+from a trusted checkout, independent recovery material and application
+backups.
 
-Git and Resources are ordinary reconcilers in
-[one possible arrangement](.github/design/examples/infrastructure/README.md).
-GitOps emerges when agents automatically pull versioned declarations
-from Git and continuously reconcile them. Compare
-[other arrangements](.github/design/examples/README.md) before assuming
-that any particular participant is needed.
+Git and Resources are ordinary reconcilers in this
+[composition](.github/design/README.md#compose-recursively). GitOps
+emerges when agents automatically pull versioned declarations from Git
+and continuously reconcile them. Consider which participants the
+operator actually needs.
 
 ## Working with the current implementation
 
