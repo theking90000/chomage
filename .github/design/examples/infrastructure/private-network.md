@@ -9,7 +9,10 @@ offline. The ability to reach a service requires its own observation.
 ## One concrete binding
 
 The following fragment names two explicitly declared members. It shows
-relationships only. It cannot authorize installation.
+relationships only. It cannot authorize installation. Here the host
+`beacon` uses member `beacon-backbone`. The [standalone network example](../../../network.md#two-declared-peers)
+uses the shorter member name `beacon`. These are separate examples.
+Use one consistent member name for the selected address and key.
 
 ```yaml
 kind: TalosEnrollment

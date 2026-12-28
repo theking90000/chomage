@@ -37,6 +37,9 @@ When the owner can verify a condition through an existing public tool,
 use it directly. Missing boot evidence cannot be replaced with a version
 comparison. Keep the unverifiable condition explicit.
 
+Try [an installed system and temporary media with the same peer and
+version](host-proof.md) to test whether an observation distinguishes them.
+
 ## Crash exercise
 
 | Stop immediately after | What another agent with the same assignment must do |

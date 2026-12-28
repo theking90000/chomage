@@ -48,3 +48,7 @@ without Chomage managing its machines.
 These questions are independently reviewable. The list specifies no
 installation order. For the case of one exposed host, start with the
 actual missing condition.
+
+Try [removing the separate Machine declaration](host-choice.md).
+Then [compare two possible boot sources](host-proof.md) that answer the
+same version query.

@@ -22,6 +22,12 @@ reach each other. In the initial view of `laptop`, `10.68.0.3/32` belongs
 to the peer for `beacon`. In the intended view it belongs to `atlas`.
 The reverse path must also work.
 
+Under the [example planner's rule](../../../network.md#what-a-member-sees),
+adding `atlas` as another relay leaves `beacon` selected because its
+address is lower. The intended view assumes `beacon` no longer offers the
+relay role. Ending that offer and actually disabling forwarding for old
+users have different consequences.
+
 ## Who can prove what?
 
 | Owner | Can verify |
