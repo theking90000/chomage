@@ -42,6 +42,8 @@ below explore one installation from different points of view.
 | Question | Read |
 |---|---|
 | Where does an edit become intent? | [Git publication](git.md) |
+| Is a writer a single participant? | [Inside the writer](authoring.md) |
+| Who reads the selected documents and maintains the target? | [Checkout and publication](checkout.md) |
 | What does the shared API owner promise? | [Resources](resources.md) |
 | How can several agents use a consistent revision? | [Complete sets](publication.md) |
 | When does a new decision take effect? | [Activation and delay](activation.md) |

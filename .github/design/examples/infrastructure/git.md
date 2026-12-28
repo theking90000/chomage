@@ -36,9 +36,9 @@ for which an [outcome was verified](diagnosis.md). They can differ.
 | Effect owner | The corresponding change in the real world | Independent observation of the actual target |
 | Reader or dashboard | Presentation of the evidence available to it | The display distinguishes accepted, applied, verified and unknown |
 
-A Git writer can itself be a composition. For example, an editor validates
-one requested change and a separately entrusted publisher checks the
-actual difference before committing. A signer may attest to a revision.
+A [Git writer](authoring.md) can itself be a composition. An editor can
+validate one requested change and a separately entrusted publisher can
+check the actual difference before committing. A signer may attest to a revision.
 A signature alone says nothing about whether the signer could change a
 specific target or whether that revision is still current.
 
@@ -76,5 +76,5 @@ path set and destination. Treat a surprising reset, an incomplete fetch
 or an unverified source as loss of evidence. A deliberate rollback can be
 published as a new authorized change.
 
-See [partial publication](publication.md), [Resources](resources.md)
-and [withdrawal](withdrawal.md).
+See [checkout and publication](checkout.md), [partial publication](publication.md),
+[Resources](resources.md) and [withdrawal](withdrawal.md).
