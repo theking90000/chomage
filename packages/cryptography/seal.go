@@ -34,6 +34,11 @@ type Binding struct {
 	Context map[string]string `json:"context"`
 }
 
+// NamedBinding binds a value to a name within a cryptographic scope.
+func NamedBinding(scope, purpose, name string) Binding {
+	return Binding{Purpose: purpose, Context: map[string]string{"scope": scope, "name": name}}
+}
+
 func validType(s string) bool {
 	if len(s) == 0 || len(s) > 128 {
 		return false
@@ -85,6 +90,17 @@ func recipient(pin string) (*age.HybridRecipient, error) {
 func ValidRecipient(pin string) bool {
 	_, err := recipient(pin)
 	return err == nil
+}
+
+// Recipients groups public pins with the scope selected by their owner.
+type Recipients struct {
+	Scope string
+	Pins  []string
+}
+
+// SealNamed binds the value to the given purpose and name.
+func (r Recipients) SealNamed(ctx context.Context, purpose, name string, data []byte) ([]byte, error) {
+	return Seal(ctx, NamedBinding(r.Scope, purpose, name), data, r.Pins...)
 }
 
 // Seal uses exactly the canonical public pins approved by the caller.
@@ -186,6 +202,7 @@ func (private) MarshalJSON() ([]byte, error) { return nil, ErrLocked }
 
 type Opener struct {
 	private
+	scope string
 	state *opening
 }
 
@@ -226,7 +243,7 @@ func NewSession(life context.Context, known Binding) (Opener, string, error) {
 		return Opener{}, "", err
 	}
 	s := &opening{life: life, key: key, allowed: []Binding{known}, pending: true, session: true}
-	return Opener{state: s}, key.Recipient().String(), nil
+	return Opener{scope: known.Context["scope"], state: s}, key.Recipient().String(), nil
 }
 
 func (o Opener) Bind(complete Binding) error {
@@ -286,7 +303,7 @@ func LoadOpener(life context.Context, scope, pin string, allowed []Binding, load
 	if err = life.Err(); err != nil {
 		return Opener{}, err
 	}
-	return Opener{state: s}, nil
+	return Opener{scope: scope, state: s}, nil
 }
 
 func parseOpener(secret []byte, pin string) (*age.HybridIdentity, error) {
@@ -295,6 +312,11 @@ func parseOpener(secret []byte, pin string) (*age.HybridIdentity, error) {
 		return nil, ErrInvalid
 	}
 	return key, nil
+}
+
+// OpenNamed uses the scope fixed when this opener was created.
+func (o Opener) OpenNamed(ctx context.Context, purpose, name string, sealed []byte) ([]byte, error) {
+	return o.Open(ctx, NamedBinding(o.scope, purpose, name), sealed)
 }
 
 // Open releases only a complete authenticated value. A successful session

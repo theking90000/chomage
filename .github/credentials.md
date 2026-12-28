@@ -13,38 +13,31 @@ spec:
 
 The [reconciler](../packages/credentials/credentials.go) maintains only
 the [Credential definition](../packages/credentials/crds/credentials.yaml).
-The owner writes the encrypted value. The reader chooses a name and
-supplies its own decryption key.
+
+A reference contains only the name. The caller supplies the inventory
+through [Resources](../packages/resources/README.md) and the recipients
+or opener through [Cryptography](cryptography.md).
 
 ```text
-Write once per change
+Write    name + value + recipients ---> Seal ---> spec.encrypted
 
-  value + public keys + reference ---> Seal ---> spec.encrypted
-
-Read on each pass
-
-  reference ---> get Credential ---+
-  decryption key ------------------+---> Resolve ---> value in memory
+Read     name + opener ---> Resolve ---> value in memory
+                               |
+                               +---> get Credential by name
 ```
-
-## One reference, two operations
 
 ```go
-ref := credentials.Ref{Name: "token", Scope: "home"}
+ref := credentials.Ref{Name: "token"}
 ```
 
-The name selects one Credential in the supplied inventory. `Scope` is
-the caller's cryptographic context. Changing it still selects the same
-record, but decryption requires the original scope and name.
+- `credentials.Seal(ctx, ref, value, recipients)` returns the string to
+  store in `spec.encrypted`. Include a public key whose private key you
+  can recover independently.
+- `credentials.Resolve(ctx, ref, opener)` reads and opens the current
+  value. Clear the returned bytes after use.
 
-- `credentials.Seal(ctx, ref, value, recipients...)` returns the exact
-  string to store in `spec.encrypted`. Include a public key whose private
-  key you can recover independently.
-- `credentials.Resolve(ctx, ref, opener)` reads that one Credential
-  from [Resources](../packages/resources/README.md) and opens it with
-  the supplied [Cryptography](cryptography.md) handle. Allow
-  `ref.Binding()` when preparing the handle. Clear the returned bytes
-  after use.
+Copying the encrypted value to a different name fails on read. To rename
+a Credential, seal its value for the new name.
 
 Resolution never writes or caches anything. A missing declaration,
 denied read, wrong key or invalid value returns an error and no secret.

@@ -19,8 +19,10 @@ There’s no cryptography server, controller or resource to declare.
 - The caller chooses the intended recipients and supplies the expected identity.
 - Cryptography seals and opens data, signs approvals and verifies signatures.
 
-For example, [Credentials](credentials.md) binds a value to the expected
-name and cryptographic scope. The library treats the binding as opaque data.
+For example, [Credentials](credentials.md) supplies a purpose and a name.
+`Recipients.SealNamed` and `Opener.OpenNamed` use the cryptographic scope
+selected when preparing the recipients or opener. To prepare an opener
+for a Credential, allow `NamedBinding(scope, credentials.Purpose, ref.Name)`.
 
 ## Seal and open
 

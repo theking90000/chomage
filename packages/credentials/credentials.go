@@ -28,28 +28,24 @@ func New() base.Reconciler { return resources.Definitions(definitions) }
 
 var credentials = schema.GroupVersionResource{Group: "credentials.chomage.dev", Version: "v1", Resource: "credentials"}
 
-// Ref selects a Credential by name. Scope binds the encrypted value to the caller's trust domain.
+// Ref selects a Credential by name in the current inventory.
 type Ref struct {
-	Scope, Name string
+	Name string
 }
 
 func (r Ref) valid() bool {
-	return r.Scope != "" && len(validation.IsDNS1123Subdomain(r.Name)) == 0
+	return len(validation.IsDNS1123Subdomain(r.Name)) == 0
 }
 
-// Binding is the exact identity to allow when preparing an opener.
-func (r Ref) Binding() cryptography.Binding {
-	return cryptography.Binding{Purpose: "credential/v1", Context: map[string]string{
-		"scope": r.Scope, "name": r.Name,
-	}}
-}
+// Purpose identifies encrypted Credential values when preparing an opener.
+const Purpose = "credential/v1"
 
 // Seal prepares spec.encrypted for the selected public recipients.
-func Seal(ctx context.Context, ref Ref, value []byte, recipients ...string) (string, error) {
+func Seal(ctx context.Context, ref Ref, value []byte, recipients cryptography.Recipients) (string, error) {
 	if !ref.valid() {
 		return "", cryptography.ErrInvalid
 	}
-	sealed, err := cryptography.Seal(ctx, ref.Binding(), value, recipients...)
+	sealed, err := recipients.SealNamed(ctx, Purpose, ref.Name, value)
 	if err != nil {
 		return "", err
 	}
@@ -95,5 +91,5 @@ func Resolve(ctx context.Context, ref Ref, opener cryptography.Opener) ([]byte, 
 	if err != nil || base64.StdEncoding.EncodeToString(sealed) != encoded {
 		return nil, cryptography.ErrInvalid
 	}
-	return opener.Open(ctx, ref.Binding(), sealed)
+	return opener.OpenNamed(ctx, Purpose, ref.Name, sealed)
 }

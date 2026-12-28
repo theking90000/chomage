@@ -48,15 +48,20 @@ func testResolve(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := Ref{Scope: "test", Name: "token"}
-	other := Ref{Scope: "test", Name: "copy"}
+	ref := Ref{Name: "token"}
+	other := Ref{Name: "copy"}
 	key, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	pin := key.Recipient().String()
+	recipients := cryptography.Recipients{Scope: "test", Pins: []string{pin}}
 	// Allow both names so copying ciphertext must fail inside the envelope.
-	opener, err := cryptography.LoadOpener(ctx, ref.Scope, pin, []cryptography.Binding{ref.Binding(), other.Binding()},
+	allowed := []cryptography.Binding{
+		cryptography.NamedBinding(recipients.Scope, Purpose, ref.Name),
+		cryptography.NamedBinding(recipients.Scope, Purpose, other.Name),
+	}
+	opener, err := cryptography.LoadOpener(ctx, recipients.Scope, pin, allowed,
 		func(context.Context) ([]byte, error) { return []byte(key.String()), nil })
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +89,7 @@ func testResolve(t *testing.T, ctx context.Context) {
 	}
 
 	first := []byte(rand.Text())
-	sealed, err := Seal(ctx, ref, first, pin)
+	sealed, err := Seal(ctx, ref, first, recipients)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +104,7 @@ func testResolve(t *testing.T, ctx context.Context) {
 	check(other, nil, cryptography.ErrInvalid)
 
 	// A repeated read sees rotation without any intervening controller pass.
-	rotate := func(value []byte, recipient string) {
+	rotate := func(value []byte, recipient cryptography.Recipients) {
 		t.Helper()
 		encrypted, err := Seal(ctx, ref, value, recipient)
 		if err != nil {
@@ -116,9 +121,9 @@ func testResolve(t *testing.T, ctx context.Context) {
 		t.Fatal(err)
 	}
 	second := []byte(rand.Text())
-	rotate(second, wrong.Recipient().String())
+	rotate(second, cryptography.Recipients{Scope: recipients.Scope, Pins: []string{wrong.Recipient().String()}})
 	check(ref, nil, cryptography.ErrInvalid)
-	rotate(second, pin)
+	rotate(second, recipients)
 	check(ref, second, nil)
 	opener.Close()
 	check(ref, nil, cryptography.ErrLocked)
