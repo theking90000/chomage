@@ -4,6 +4,7 @@ package editor
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -29,6 +30,29 @@ var (
 func (id ID) valid() bool {
 	return versionPattern.MatchString(id.APIVersion) && kindPattern.MatchString(id.Kind) &&
 		len(id.Name) <= 253 && namePattern.MatchString(id.Name)
+}
+
+// ErrNotFound is returned by Get, Patch and Delete for an absent resource.
+var ErrNotFound = errors.New("resource not found")
+
+// Resource is a detached copy of a complete declaration. It may contain
+// sensitive values. Editing the copy has no effect on the session.
+type Resource map[string]any
+
+// ID returns the declaration's exact identity.
+func (r Resource) ID() ID {
+	var id ID
+	id.APIVersion, _ = r["apiVersion"].(string)
+	id.Kind, _ = r["kind"].(string)
+	meta, _ := r["metadata"].(map[string]any)
+	id.Name, _ = meta["name"].(string)
+	return id
+}
+
+// Spec returns the fields targeted by Patch.
+func (r Resource) Spec() map[string]any {
+	spec, _ := r["spec"].(map[string]any)
+	return spec
 }
 
 // A Session holds a fixed commit and the caller's edits in memory.
@@ -59,6 +83,35 @@ func (d *document) present() bool {
 
 func (f *file) empty() bool {
 	return !slices.ContainsFunc(f.docs, (*document).present)
+}
+
+// Get returns the current declaration, including any edits made in this session.
+func (s *Session) Get(id ID) (Resource, error) {
+	doc := s.resources[id]
+	if !doc.present() {
+		return nil, ErrNotFound
+	}
+	return doc.resource()
+}
+
+// List returns all current declarations ordered by API version, kind and name.
+func (s *Session) List() ([]Resource, error) {
+	items := make([]Resource, 0, len(s.resources))
+	for _, doc := range s.resources {
+		if !doc.present() {
+			continue
+		}
+		item, err := doc.resource()
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	slices.SortFunc(items, func(a, b Resource) int {
+		x, y := a.ID(), b.ID()
+		return cmp.Or(cmp.Compare(x.APIVersion, y.APIVersion), cmp.Compare(x.Kind, y.Kind), cmp.Compare(x.Name, y.Name))
+	})
+	return items, nil
 }
 
 // Create adds a resource with a complete spec. If beside identifies an
@@ -120,7 +173,7 @@ func (s *Session) newFile(stem string) *file {
 func (s *Session) Patch(id ID, patch map[string]any) error {
 	doc := s.resources[id]
 	if !doc.present() {
-		return errors.New("resource not found")
+		return ErrNotFound
 	}
 	data, err := doc.patched(patch)
 	if err != nil {
@@ -134,7 +187,7 @@ func (s *Session) Patch(id ID, patch map[string]any) error {
 func (s *Session) Delete(id ID) error {
 	doc := s.resources[id]
 	if !doc.present() {
-		return errors.New("resource not found")
+		return ErrNotFound
 	}
 	doc.current = nil
 	if doc.original == nil {

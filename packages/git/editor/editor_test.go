@@ -2,6 +2,7 @@ package editor_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -209,6 +210,56 @@ func TestSessionReversalsAndFailures(t *testing.T) {
 	must(t, s.Create(id, map[string]any{"message": "Hello", "count": 2}, nil))
 	if len(diff(t, s)) != 0 {
 		t.Fatal("recreating the same declaration lost its original location or bytes")
+	}
+}
+
+func TestReadSessionEdits(t *testing.T) {
+	r := initRepo(t)
+	r.write(t, "messages.yml", `apiVersion: example.org/v1
+kind: Message
+metadata: {name: welcome, labels: {team: west}}
+spec: {translations: {fr: Bonjour, de: Hallo}}
+`)
+	s, err := editor.Open(string(r), r.commit(t))
+	must(t, err)
+	original, err := s.Get(id)
+	must(t, err)
+	must(t, s.Patch(id, map[string]any{"translations": map[string]any{"fr": "Salut", "de": nil}}))
+	current, err := s.Get(id)
+	must(t, err)
+	translations := current.Spec()["translations"].(map[string]any)
+	if len(translations) != 1 || translations["fr"] != "Salut" || original.Spec()["translations"].(map[string]any)["fr"] != "Bonjour" {
+		t.Fatal("Get did not return independent snapshots of the spec")
+	}
+	if current["metadata"].(map[string]any)["labels"].(map[string]any)["team"] != "west" {
+		t.Fatal("Get lost authored metadata")
+	}
+
+	other := id
+	other.Name = "hello"
+	must(t, s.Create(other, map[string]any{"message": "Hi"}, &id))
+	saved := diff(t, s)
+	translations["fr"] = "changed outside session"
+	items, err := s.List()
+	must(t, err)
+	if len(items) != 2 || items[0].ID() != other || items[1].ID() != id || items[1].Spec()["translations"].(map[string]any)["fr"] != "Salut" {
+		t.Fatal("List did not reflect the created and patched resources")
+	}
+	items[0].Spec()["message"] = "changed outside session"
+	created, err := s.Get(other)
+	must(t, err)
+	if created.Spec()["message"] != "Hi" || !bytes.Equal(saved, diff(t, s)) {
+		t.Fatal("mutating a read result affected the session")
+	}
+
+	must(t, s.Delete(id))
+	if _, err := s.Get(id); !errors.Is(err, editor.ErrNotFound) {
+		t.Fatalf("Get after delete: %v", err)
+	}
+	items, err = s.List()
+	must(t, err)
+	if len(items) != 1 || items[0].ID() != other {
+		t.Fatal("List included a deleted declaration")
 	}
 }
 

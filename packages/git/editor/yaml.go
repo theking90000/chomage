@@ -94,13 +94,17 @@ func identity(n *yaml.Node) (ID, bool) {
 	if !plain(n) || n.Load(&obj) != nil {
 		return ID{}, false
 	}
-	var id ID
-	id.APIVersion, _ = obj["apiVersion"].(string)
-	id.Kind, _ = obj["kind"].(string)
-	meta, _ := obj["metadata"].(map[string]any)
-	id.Name, _ = meta["name"].(string)
-	_, ok := obj["spec"].(map[string]any)
-	return id, ok && id.valid()
+	r := Resource(obj)
+	id := r.ID()
+	return id, id.valid() && r.Spec() != nil
+}
+
+func (d *document) resource() (Resource, error) {
+	var obj map[string]any
+	if yaml.Load(d.current, &obj) != nil {
+		return nil, errors.New("cannot decode declaration")
+	}
+	return obj, nil
 }
 
 // Aliases and merge keys can make one edit affect other fields. Only accept
