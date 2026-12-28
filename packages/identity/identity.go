@@ -52,9 +52,12 @@ func (m mounted) Reconcile(ctx context.Context) (base.Result, error) {
 	return m.child.Reconcile(credentials.WithIdentities(ctx, id))
 }
 
+// Resources maintains only the Identity CRD, without unlocking any identities.
+func Resources() base.Reconciler { return resources.Definitions(definitions) }
+
 // New maintains the Identity definition and scopes the cache to this execution.
 func New(child base.Reconciler) base.Reconciler {
-	return compose.Sequential{resources.Definitions(definitions), &reconciler{child: child}}
+	return compose.Sequential{Resources(), &reconciler{child: child}}
 }
 
 type revision struct {

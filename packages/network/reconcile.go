@@ -22,9 +22,12 @@ import (
 //go:embed crds/*.yaml
 var definitions embed.FS
 
+// Resources maintains only the Network and NetworkMember CRDs.
+func Resources() base.Reconciler { return resources.Definitions(definitions) }
+
 // New maintains both definitions and the public view of each NetworkMember.
 func New() base.Reconciler {
-	return compose.Sequential{resources.Definitions(definitions), reconciler{}}
+	return compose.Sequential{Resources(), reconciler{}}
 }
 
 type reconciler struct{}

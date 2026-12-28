@@ -17,9 +17,12 @@ import (
 //go:embed crds/*.yaml
 var definitions embed.FS
 
+// Resources maintains only the TalosEnrollment CRD, without contacting hosts.
+func Resources() base.Reconciler { return resources.Definitions(definitions) }
+
 // New maintains the enrollment definition and checks each declared target once per pass.
 func New() base.Reconciler {
-	return compose.Sequential{resources.Definitions(definitions), &reconciler{boots: make(map[string]*attempt)}}
+	return compose.Sequential{Resources(), &reconciler{boots: make(map[string]*attempt)}}
 }
 
 // A boot is remembered only to verify an approved handoff or prevent a replay.
