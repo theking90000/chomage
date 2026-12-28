@@ -68,5 +68,8 @@ A name, label or cached inventory can aid discovery. Use it as proof only
 within a contract that protects it against reuse and unauthorized changes.
 An object with the same name after replacement may require fresh adoption.
 
+Try [starting from a manually maintained name](adoption.md). Taking
+responsibility for future repair need not change its current value.
+
 See [withdrawal](withdrawal.md) for what happens when intent disappears.
 When it changes, [check which owners should notice](changes.md).

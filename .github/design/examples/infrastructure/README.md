@@ -54,7 +54,8 @@ marks a decision or missing proof.
 | Verify the installation | [Boot evidence](host-proof.md), [correction](installation.md), [cluster membership](cluster.md) |
 | Maintain a private path | [Network identities](private-network.md), [membership](membership.md), [topology](topology.md), [live changes](network-changes.md), [relay move](relay-move.md) |
 | Delegate work | [Distributions](distributions.md), [first access](initial-access.md), [lifetimes](lifetime.md), [two targets](two-targets.md), [handover](handover.md) |
-| Preserve data | [Storage](storage.md), [backup](backup.md), [restore](restore.md), [withdrawal](withdrawal.md), [retirement](retirement.md) |
+| Take over existing work | [Adoption](adoption.md), [ownership](ownership.md), [withdrawal](withdrawal.md) |
+| Preserve data | [Storage](storage.md), [backup](backup.md), [restore](restore.md), [retirement](retirement.md) |
 
 ## Review one design choice
 

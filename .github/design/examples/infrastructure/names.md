@@ -39,6 +39,9 @@ the entire set, a writer cannot safely assume it owns only one entry
 alongside independent writers. Establish a common set owner or leave
 the contested record alone.
 
+The example assumes responsibility for this record is already established.
+If it existed before the first declaration, [check the assignment](adoption.md).
+
 ## A blank answer has several meanings
 
 - A service can be waiting for its first address.
